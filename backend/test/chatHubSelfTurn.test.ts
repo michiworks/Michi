@@ -1076,6 +1076,21 @@ describe('ChatHub.startRequestedSelfTurn with a visible message (send_to_thread)
     }
   });
 
+  it('keeps the category of the runtime_error a requested turn ended with, for the plan that asked for it', async () => {
+    const hub = requestedHub([]);
+    const run = async (turnId: string, events: NormalizedEvent[]) => {
+      const started = await hub.startRequestedSelfTurn({
+        chatId: `${turnId}-chat`, nodeId: `${turnId}-chat`, turnId, text: 'work', displayText: 'work', session: sessionFrom(events),
+      });
+      await started.done;
+    };
+    await run('rate-limited', [{ kind: 'runtime_error', error: 'Slow down', code: 'generic', category: 'capacity' }]);
+    await run('uncategorized', [{ kind: 'runtime_error', error: 'Model failed' }]);
+    assert.equal(hub.turnErrorCategory('rate-limited'), 'capacity');
+    assert.equal(hub.turnErrorCategory('uncategorized'), null);
+    assert.equal(hub.turnErrorCategory('unknown-turn'), null);
+  });
+
   it('does not dispatch a requested turn cancelled while its provisional rows commit', async () => {
     let releaseBegin!: () => void;
     const blocked = new Promise<void>((resolve) => { releaseBegin = resolve; });

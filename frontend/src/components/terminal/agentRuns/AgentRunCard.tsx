@@ -11,6 +11,7 @@ import {
   hasRecoveredAttempt,
   runIdentity,
   runtimeProfileLabel,
+  serviceTierLabel,
   type LocatedAgentRun,
 } from './agentRunSelectors';
 
@@ -35,6 +36,7 @@ export function AgentRunCard({ run: resource, attempts = [], events = [], now, o
   const handoff = compactRunHandoff(run);
   const recovered = hasRecoveredAttempt(attempts, events);
   const environment = run.executionEnvironment.kind === 'git_worktree' ? 'isolated worktree' : 'shared workspace';
+  const serviceTier = serviceTierLabel(run);
   const settled = run.status === AgentRunStatus.Completed || run.status === AgentRunStatus.Failed;
   // A new status fades in in its colour; the handoff grows in when the run settles.
   return (
@@ -64,6 +66,7 @@ export function AgentRunCard({ run: resource, attempts = [], events = [], now, o
       </RevealOnShow>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
         <span>{runtimeProfileLabel(run)}</span>
+        {serviceTier && <><span aria-hidden>·</span><span>{serviceTier}</span></>}
         <span aria-hidden>·</span>
         <span>{environment}</span>
         <span aria-hidden>·</span>

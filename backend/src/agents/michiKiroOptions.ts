@@ -4,7 +4,7 @@ import type { AntigravityAdapterOptions } from "michi-runtime/internal/adapters/
 import { skillMountRoot } from "../services/skills/mounts";
 import { skillsAvailable } from "../services/skills/paths";
 import { agentSpawnEnv } from "./agentSpawnEnv";
-import { approveTimeoutMs } from "./approveTimeout";
+import { customAgentsFeature } from "../services/customAgentsFeatureGate";
 
 // Michi's environment settings for the Kiro, Crew and Antigravity adapters,
 // read here so the adapters read none themselves, each when the adapter used
@@ -31,7 +31,7 @@ const KIRO_ACP_IDLE_TIMEOUT_MS = (() => {
  * (Crew pins its own engine). Besides the module constants above, the
  * concurrency cap is read when the runtime is created, as AcpAgentRuntime's
  * constructor read it; the functions are called where the adapter read the
- * variable (each question, catalog, kiro-cli lookup and spawn, where the
+ * variable (each catalog, kiro-cli lookup and spawn, where the
  * tool-preload switch was read off the spawn environment).
  */
 export function kiroEnvOptions(): Omit<KiroAdapterOptions, "host" | "engine"> {
@@ -42,8 +42,7 @@ export function kiroEnvOptions(): Omit<KiroAdapterOptions, "host" | "engine"> {
         acpIdleTimeoutMs: KIRO_ACP_IDLE_TIMEOUT_MS,
         concurrencyCap: parseInt(process.env.MICHI_KIRO_MAX_CONCURRENT ?? "100", 10),
         sessionIdleTtlMs: kiroSessionIdleTtlMs(),
-        approveTimeoutMs: () => approveTimeoutMs(),
-        customAgents: () => process.env.MICHI_CUSTOM_AGENTS === "1",
+        customAgents: () => customAgentsFeature.isEnabled(),
         kiroCli: () => ({ kiroCliBin: process.env.KIRO_CLI_BIN, localAppData: process.env.LOCALAPPDATA }),
         // The live environment less the backend's own; Crew's adapter and agy get it too.
         spawnEnv: () => agentSpawnEnv(),

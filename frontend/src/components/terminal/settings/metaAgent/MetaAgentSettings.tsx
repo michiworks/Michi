@@ -22,7 +22,7 @@ import type { ResolvedNodeBinding } from '../../../../state/nodeBindingResolutio
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
 import { filterAvailableRuntimes } from '../../../../lib/runtimeVisibility';
 import { useBackendScope } from '../../../../hooks/useBackendScope';
-import { resolveComposerReasoning } from '../../composerReasoning';
+import { resolveComposerModel, resolveComposerReasoning } from '../../composerReasoning';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
 import { Button, Switch } from '../../../ui/controls';
@@ -166,6 +166,7 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
         {errorNote}
       </SettingsRow>
       {custom && <CustomRuntime settings={settings} resolved={resolved} agentStatus={agentStatus} saving={saving} onSave={(patch) => { void save(patch); }} />}
+      <BackgroundSpeed settings={settings} resolved={resolved} saving={saving} onSave={(patch) => { void save(patch); }} />
     </>
   );
 
@@ -189,6 +190,32 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
       </SettingsRow>
     </>
   );
+}
+
+function BackgroundSpeed({ settings, resolved, saving, onSave }: {
+  settings: Settings;
+  resolved: MetaAgentInfo['resolved'];
+  saving: boolean;
+  onSave: (patch: MetaAgentSettingsPatch) => void;
+}) {
+  const catalog = useRuntimeCatalog({ enabled: true, connectionId: LOCAL_BACKEND_CONNECTION_ID,
+    runtime: resolved.runtimeId, provider: resolved.providerId });
+  const model = resolveComposerModel({ runtime: resolved.runtimeId, provider: resolved.providerId ?? undefined,
+    model: resolved.modelId ?? undefined, reasoning: resolved.reasoning ?? undefined, source: 'global' }, null, catalog.models, catalog.providers);
+  const tiers = model?.serviceTiers ?? [];
+  const unavailable = settings.serviceTier && !tiers.some((tier) => tier.id === settings.serviceTier);
+  return <>
+    {tiers.map((tier) => (
+      <SettingsRow key={tier.id} label={tier.name}
+        control={<Switch on={settings.serviceTier === tier.id} disabled={saving} aria-label={`Background work ${tier.name}`}
+          onChange={(on) => onSave({ serviceTier: on ? tier.id : null })} />} />
+    ))}
+    {unavailable && model && !catalog.loading && !catalog.error && (
+      <SettingsRow label="Speed">
+        <p className="settings-row__note" role="status">The selected model does not offer {settings.serviceTier}; background work uses standard speed.</p>
+      </SettingsRow>
+    )}
+  </>;
 }
 
 /** A custom runtime that can't run: why, in plain words, and how to install it behind a link. */

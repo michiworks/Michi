@@ -15,6 +15,8 @@ import { AgentRunContextView } from './AgentRunContextView';
 import { AgentRunInteractions } from './AgentRunInteractions';
 import { AgentRunTimeline } from './AgentRunTimeline';
 import { elapsedRunLabel, runIdentity, runtimeProfileLabel, type LocatedAgentRun } from './agentRunSelectors';
+import type { RunDelegation } from '../../../services/api/delegationPolicies';
+import { taskClassLabel } from '../delegation/delegationPresentation';
 import { CloseIcon, WarningIcon } from '../icons';
 import { AgentRunActions } from './AgentRunActions';
 import { Button } from '../../ui/controls';
@@ -129,6 +131,8 @@ const STATUS_TEXT_COLOR: Partial<Record<AgentRunStatus, string>> = {
 export interface AgentRunPaneProps {
   run: LocatedAgentRun;
   attempts?: readonly AgentRunAttemptDtoV1[];
+  /** The delegation policy rule the Run was spawned under, from its detail. */
+  delegation?: RunDelegation | null;
   events?: readonly AgentRunEventV1[];
   interactions?: readonly AgentRunInteractionDtoV1[];
   now?: number;
@@ -149,7 +153,7 @@ export interface AgentRunPaneProps {
  * Context / Attempts sections carried lives in the metadata popover.
  */
 export function AgentRunPane({
-  run: resource, attempts = [], events = [], interactions = [], now, busy = false,
+  run: resource, attempts = [], delegation, events = [], interactions = [], now, busy = false,
   onClose, onCancel, onSendInput, onRespondInteraction, onOpenParent,
 }: AgentRunPaneProps) {
   const run = resource.value;
@@ -211,6 +215,7 @@ export function AgentRunPane({
           <dl style={{ margin: 0, padding: '5px 0', fontSize: 'var(--fs-md)' }}>
             <MetaRow label="definition" value={run.definitionId ? `snapshotted at spawn · r${run.definitionRevision}` : 'ephemeral snapshot'} />
             <MetaRow label="runtime" value={runtimeProfileLabel(run)} />
+            {delegation && <MetaRow label="policy" value={delegation.taskClass ? `${taskClassLabel(delegation.taskClass)} → ${delegation.profileName}` : delegation.profileName} />}
             {fallbacks > 0 && <MetaRow label="fallback" value={`${fallbacks} fallback${fallbacks === 1 ? '' : 's'} · now ${activeAttempt ? [activeAttempt.runtimeProfile.runtimeId, activeAttempt.runtimeProfile.modelId].filter(Boolean).join(' · ') : '—'}`} />}
             <MetaRow label="environment" value={run.executionEnvironment.kind.replace('_', ' ')} />
             <MetaRow label="permissions" value={`${run.effectiveDefinition.permissionPolicy.preset} preset`} />

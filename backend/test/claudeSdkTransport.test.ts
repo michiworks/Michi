@@ -94,6 +94,39 @@ test('SDK permission callbacks carry the native tool ID and abort signal', async
   assert.equal(result.behavior, 'deny');
 });
 
+test('child tool activity retains the native agent identity without changing the permission verdict', async t => {
+  const h = harness(t);
+  const activity: unknown[][] = [];
+  let deny = false;
+  await h.create({
+    onAgentToolUse: (...args) => { activity.push(args); },
+    preToolUse: async () => deny ? { behavior: 'deny', message: 'Denied' } : undefined,
+  });
+  const input = { command: 'npm test', description: 'Check cancellation paths' };
+  const hook = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: input, tool_use_id: 'tool-1' };
+  const callback = h.options.hooks.PreToolUse[0].hooks[0];
+  const context = { signal: new AbortController().signal };
+  assert.deepEqual(await callback({ ...hook, agent_id: 'native-child' }, undefined, context), {});
+  await callback(hook, undefined, context);
+  deny = true;
+  const denied = await callback({ ...hook, agent_id: 'native-child' }, undefined, context);
+  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
+  assert.deepEqual(activity, [['native-child', 'Bash', input]], 'parent and denied calls do not become workflow activity');
+});
+
+test('workflow activity failures cannot change a tool permission decision', async t => {
+  const h = harness(t);
+  await h.create({
+    onAgentToolUse: () => { throw new Error('observer unavailable'); },
+    preToolUse: async (_name, updatedInput) => ({ behavior: 'allow', updatedInput }),
+    log: () => {},
+  });
+  const result = await h.options.hooks.PreToolUse[0].hooks[0]({
+    hook_event_name: 'PreToolUse', agent_id: 'child', tool_name: 'Read', tool_input: { file_path: 'a.ts' }, tool_use_id: 'tool-1',
+  }, undefined, { signal: new AbortController().signal });
+  assert.equal(result.hookSpecificOutput.permissionDecision, 'allow');
+});
+
 test('restricted provider settings retain auth without loading user hooks or putting credentials in argv', async t => {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-sdk-settings-'));
   t.after(() => fs.rmSync(configDir, { recursive: true, force: true }));
@@ -145,6 +178,15 @@ test('Ultracode reaches the flag settings explicitly, off included, except where
   await isolated.create({ restricted: true, bare: true, ultracode: false });
   assert.deepEqual(isolated.options.settingSources, []);
   assert.equal('ultracode' in isolated.options.settings, false);
+});
+
+test('a prompt-cache TTL reaches the flag settings, which the user\'s own CLAUDE_CODE_PROMPT_CACHE_TTL still outranks', async t => {
+  const chat = harness(t);
+  await chat.create({ promptCacheTtl: '1h' });
+  assert.equal(chat.options.settings.promptCacheTtl, '1h');
+  const unset = harness(t);
+  await unset.create();
+  assert.equal('promptCacheTtl' in unset.options.settings, false, 'the CLI\'s own TTL');
 });
 
 test('added folders reach the SDK in every mode: chat, isolated, the restricted assistant and bare', async t => {

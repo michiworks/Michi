@@ -4,6 +4,7 @@ import { getDb, runInTransaction } from '../db';
 import { randomUUID } from 'node:crypto';
 import { getWorkspace } from './workspaces';
 import { isWorkspaceTombstoned, TOMBSTONE_TTL_MS, gcContextTombstones } from './tombstones';
+import { retireSavedPageQuietly, syncSavedPageQuietly, unifiedPagesFeature } from '../pages/savedPages';
 
 export interface ContextRow {
   id: string;
@@ -31,6 +32,8 @@ export interface ContextRow {
   /** Per-row sync version (sync L2, migration 0006). NULL = predates versioning
    *  / no claim. Stamped by leaf save* via COALESCE; guard reads it in L2.2. */
   rev?: number | null;
+  /** The Artifact's page (migration 0107, services/pages/savedPages.ts). Server-owned: saveContext never writes it. */
+  page_id?: string | null;
 }
 
 // --- Context CRUD ---
@@ -51,7 +54,9 @@ export function saveContext(ctx: ContextRow, userId?: string): void {
   }
   // Tombstone guard — contexts inside a purged workspace stay purged.
   if (isWorkspaceTombstoned(ctx.workspace_id) || isContextTombstoned(ctx.id)) return;
-  getDb().prepare(`
+  // page_id is the sync's (unified pages): an upsert, from a client that never
+  // heard of it too, leaves the stored one as it is.
+  const write = () => getDb().prepare(`
     INSERT INTO contexts (id, workspace_id, name, file_path, size, auto_inject, source, type, url, origin_node_id, origin_message_id, kind, pinned_at, created_at, updated_at, rev)
     VALUES (@id, @workspace_id, @name, @file_path, @size, @auto_inject, @source, @type, @url, @origin_node_id, @origin_message_id, @kind, @pinned_at, @created_at, @updated_at, @rev)
     ON CONFLICT(id) DO UPDATE SET
@@ -61,15 +66,32 @@ export function saveContext(ctx: ContextRow, userId?: string): void {
       kind=excluded.kind, pinned_at=excluded.pinned_at, updated_at=excluded.updated_at,
       rev=COALESCE(excluded.rev, contexts.rev)
   `).run({
-    ...ctx,
+    id: ctx.id,
+    workspace_id: ctx.workspace_id,
+    name: ctx.name,
+    file_path: ctx.file_path,
     size: ctx.size ?? null,
+    auto_inject: ctx.auto_inject,
+    source: ctx.source,
     type: ctx.type ?? null,
     url: ctx.url ?? null,
     origin_node_id: ctx.origin_node_id ?? null,
     origin_message_id: ctx.origin_message_id ?? null,
     kind: ctx.kind ?? null,
     pinned_at: ctx.pinned_at ?? null,
+    created_at: ctx.created_at,
+    updated_at: ctx.updated_at,
     rev: ctx.rev ?? null,
+  });
+  if (!unifiedPagesFeature.isEnabled()) {
+    write();
+    return;
+  }
+  // The Artifact's page follows it in the same transaction; a failed sync
+  // rolls back alone and leaves the row written (reconcile repairs the page).
+  runInTransaction(() => {
+    write();
+    syncSavedPageQuietly(ctx.id);
   });
 }
 
@@ -130,7 +152,7 @@ export function upsertAgentContextMetadata(input: {
  */
 export function deleteContext(id: string, userId?: string): boolean {
   const db = getDb();
-  const row = db.prepare('SELECT workspace_id FROM contexts WHERE id = ?').get(id) as { workspace_id: string } | undefined;
+  const row = db.prepare('SELECT * FROM contexts WHERE id = ?').get(id) as (ContextRow & { page_id: string | null }) | undefined;
   if (!row) return false;
   const deleted = process.env.MICHI_CLOUD === '1' && userId !== undefined
     ? db.prepare(
@@ -139,10 +161,24 @@ export function deleteContext(id: string, userId?: string): boolean {
     : db.prepare('DELETE FROM contexts WHERE id = ?').run(id);
   if (Number(deleted.changes) === 0) return false;
   const now = Date.now();
-  db.prepare('INSERT OR IGNORE INTO context_tombstones (id, workspace_id, deleted_at) VALUES (?, ?, ?)')
-    .run(id, row.workspace_id, now);
+  // What the Artifact was, so restoring its page from the trash can register it again (migration 0108).
+  db.prepare('INSERT OR IGNORE INTO context_tombstones (id, workspace_id, deleted_at, snapshot) VALUES (?, ?, ?, ?)')
+    .run(id, row.workspace_id, now, JSON.stringify(contextSnapshot(row)));
   gcContextTombstones(now - TOMBSTONE_TTL_MS);
+  // Its page keeps its notes, or goes to the page trash without any (unified pages).
+  if (row.page_id && unifiedPagesFeature.isEnabled()) retireSavedPageQuietly(row.page_id);
   return true;
+}
+
+/** The fields a deleted Artifact needs to come back as it was (savedPages.ts restoreSavedPageArtifacts). */
+export type ContextSnapshot = Pick<ContextRow, 'name' | 'file_path' | 'size' | 'source' | 'type' | 'url' | 'origin_node_id' | 'origin_message_id' | 'kind' | 'pinned_at' | 'created_at'>;
+
+function contextSnapshot(row: ContextRow): ContextSnapshot {
+  return {
+    name: row.name, file_path: row.file_path, size: row.size ?? null, source: row.source, type: row.type ?? null, url: row.url ?? null,
+    origin_node_id: row.origin_node_id ?? null, origin_message_id: row.origin_message_id ?? null, kind: row.kind ?? null,
+    pinned_at: row.pinned_at ?? null, created_at: row.created_at,
+  };
 }
 
 /** deleteContext in a transaction of its own, for a caller outside one (delete_artifact). */
@@ -156,6 +192,12 @@ export function deleteContextAtomically(id: string, userId?: string): boolean {
  */
 export function isContextTombstoned(id: string): boolean {
   return getDb().prepare('SELECT 1 FROM context_tombstones WHERE id = ?').get(id) !== undefined;
+}
+
+/** The page of the artifact `id` (unified pages), or null when it has none. */
+export function contextPageId(id: string): string | null {
+  const row = getDb().prepare('SELECT page_id FROM contexts WHERE id = ?').get(id) as { page_id: string | null } | undefined;
+  return row?.page_id ?? null;
 }
 
 /** The workspace an artifact `id` was deleted from (deleteContext), or null when it was not. */

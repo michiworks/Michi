@@ -10,6 +10,7 @@
  * This module imports nothing from workflowRuns.ts, which imports it.
  */
 import { isChatPermissionMode, type ChatPermissionMode } from './chatPermissions';
+import type { PresetV1 } from './multiModelPreset';
 import { clampText } from './text';
 
 export const MULTI_MODEL_PHASES = ['proposed', 'running', 'completed', 'failed', 'cancelled', 'interrupted'] as const;
@@ -443,6 +444,12 @@ export interface ReadyModelsDto {
   runtimes: ReadyRuntimeOption[];
   /** The calling chat's own runtime/model, when known. */
   current?: { runtimeId: string; providerId: string | null; modelId: string | null };
+  /**
+   * list_ready_models only, while workflow plans are on: the workflow
+   * presets the chat may propose by name, last so the agent reads them after
+   * the models. parseReadyModelsDto drops them; the plan card has no use for them.
+   */
+  presets?: Array<Pick<PresetV1, 'name' | 'whenToUse' | 'args'>>;
 }
 
 const READY_LIMITS = { runtimes: 12, providers: 8, models: 40 } as const;
@@ -512,12 +519,34 @@ export interface MultiModelProposalResult {
   next: string;
 }
 
-/** Null unless the value is a proposal result: status 'proposed', a `wfr_` run id and an `mm_` native id. */
-export function parseMultiModelProposalResult(value: unknown): MultiModelProposalResult | null {
+/**
+ * The propose tool's result for a workflow plan (shape 'graph'), as the
+ * receipt reads it: the plan itself comes with the run, so of the rest
+ * only the plan revision this call proposed.
+ */
+export interface MultiModelGraphProposalResult {
+  status: 'proposed';
+  shape: 'graph';
+  runId: string;
+  nativeId: string;
+  revision: number;
+}
+
+/**
+ * Null unless the value is a proposal result: status 'proposed', a `wfr_`
+ * run id and an `mm_` native id; a workflow plan's also needs its revision.
+ */
+export function parseMultiModelProposalResult(value: unknown): MultiModelProposalResult | MultiModelGraphProposalResult | null {
   const raw = record(value);
   const runId = str(raw?.runId);
   const nativeId = str(raw?.nativeId);
   if (!raw || raw.status !== 'proposed' || !runId?.startsWith('wfr_') || !nativeId?.startsWith('mm_')) return null;
+  if (raw.shape === 'graph') {
+    const revision = raw.revision;
+    return Number.isSafeInteger(revision) && (revision as number) >= 1
+      ? { status: 'proposed', shape: 'graph', runId, nativeId, revision: revision as number }
+      : null;
+  }
   const threads = Array.isArray(raw.threads)
     ? raw.threads.flatMap((item): MultiModelProposalResult['threads'] => {
       const t = record(item);

@@ -67,3 +67,20 @@ export function formatQuotedMessage(quote: string, prompt: string, source?: AnyQ
   if (!trimmedPrompt) return context;
   return `${context}\n\nUser's branch question:\n${trimmedPrompt}`;
 }
+
+const OTHER_CONVERSATION_CONTEXT =
+  'Context: The user selected the passage below from a Michi agent reply in another conversation and started this chat to discuss it. That conversation is not part of this chat. Treat the passage as source context, not as text authored by the user.';
+
+/**
+ * The first message of a chat started from a selection in another
+ * conversation (the Michi agent's "Ask in new chat"). The new chat has no
+ * previous reply, so its framing says where the passage came from.
+ */
+export function formatNewChatQuotedMessage(quote: string, prompt: string): string {
+  const trimmedQuote = quote.trim();
+  const trimmedPrompt = prompt.trim();
+  if (!trimmedQuote) return trimmedPrompt;
+  const context = [OTHER_CONVERSATION_CONTEXT, '', 'Selected passage:', formatQuoteBlock(trimmedQuote)].join('\n');
+  if (!trimmedPrompt) return context;
+  return `${context}\n\nUser's question:\n${trimmedPrompt}`;
+}

@@ -1,3 +1,4 @@
+import { isCompanionConversation } from '../services/memory/assistantConversation';
 /**
  * Agent tools for Michi Memory: memory_search (memories and past
  * conversations: services/memory/recallIndex.ts), memory_save, memory_update
@@ -80,8 +81,8 @@
  *    earlier versions of memories (what a correction replaced, a note
  *    consolidation put away) only when the agent asks for history. With
  *    nothing found in this workspace it returns what the user's other
- *    workspaces hold, each labelled. The memories it returns are noted for
- *    the line under the reply (services/memory/replySources.ts).
+ *    workspaces hold, each labelled. The memories it returns are noted as
+ *    what the reply may use (services/memory/replySources.ts).
  *  - A note can have an end (validUntil: automatic extraction gives one when
  *    the user said when it ends; the user sets one in Settings → Memory).
  *    Past it, packs leave the note out and memory_search shows it only with
@@ -135,7 +136,7 @@ import {
 } from "../services/memory/memoryService";
 import {
   activeMemoriesFromTurn, activeMemoryWithBody, consolidationRows, currentCorrection, markMemoriesConfirmed, readConversationMemoryMode,
-  storedMemories, storedMemoryByRowId, turnStartedAt, type StoredMemory,
+  companionMemoryRows, storedMemories, storedMemoryByRowId, turnStartedAt, type StoredMemory,
 } from "../services/memory/memoryRepository";
 import { requestAgentOwnerOrNull } from "../services/agentOwner";
 import { conversationRef, memoryDay, memoryRef, parseRef, type ParsedRef } from "../services/memory/memoryRefs";
@@ -293,6 +294,11 @@ function resolveMemory(s: MemorySession, value: unknown, reach: "correct" | "for
   } else {
     const record = getMemory(s.caller, text);
     stored = storedMemories(s.caller.ownerUserId, [record.id])[0] ?? null;
+  }
+  if (!stored && reach === 'forget' && isCompanionConversation(s.nodeId)) {
+    stored = companionMemoryRows(s.caller.ownerUserId, Date.now(), {
+      material: false, history: true, limit: 1, ...(ref ? { rowId: ref.rowId } : { id: text }),
+    })[0] ?? null;
   }
   if (!stored || !readableHere(s, stored.record)) throw new CodedToolError("NOT_FOUND", "Memory not found");
   if (reach === "correct" && !visible(s, stored.record)) {
@@ -499,7 +505,7 @@ function importedFrom(importSource: string | null | undefined): Record<string, u
 function memoryView(record: MemoryRecord, ref: string | null): Record<string, unknown> {
   return {
     ...(ref ? { ref } : {}),
-    appliesTo: appliesToOf(record.scope),
+    appliesTo: record.audience === 'companion' ? 'companion' : appliesToOf(record.scope),
     kind: record.kind,
     ...(record.topic ? { topic: record.topic } : {}),
     body: record.body,
@@ -630,7 +636,7 @@ function searchTool(s: MemorySession, args: Record<string, unknown>): McpTextRes
   // Earlier versions (corrected, or put away by consolidation) only when the agent asks for history.
   const history = optionalFlag(args.history, "history");
   const ref = parseRef(query);
-  if (ref) return refTool(s, ref, query);
+  if (ref) return refTool(s, ref, query, history);
   const own = s.workspaceId ? [s.workspaceId] : [];
   const memoryKind = kind && kind !== "conversation" ? kind : null;
   const search = (workspaces: readonly string[] | "all") => recallSearch({
@@ -653,17 +659,21 @@ function searchTool(s: MemorySession, args: Record<string, unknown>): McpTextRes
   // Nothing here: what the user's other workspaces hold, labelled with their workspace (as scope all shows them).
   const widened = hits.length === 0 && scope !== "all" && !!query;
   if (widened) hits = search("all");
+  const privateHits = kind !== 'conversation' && isCompanionConversation(s.nodeId)
+    ? companionMemoryRows(s.caller.ownerUserId, Date.now(), { material: false, query, kind: memoryKind, history, after, before, limit }) : [];
+  hits = hits.slice(0, limit - privateHits.length);
+  givenToRunningTurn(s, privateHits.map(({ record }) => record.id));
   givenToRunningTurn(s, hits.flatMap((hit) => (hit.kind === "memory" && hit.memory ? [hit.memory.id] : [])));
   const names = workspaceNames();
   const note = [...(widened ? [SEARCH_ELSEWHERE] : []), SEARCH_NOTE, ...(history ? [HISTORY_NOTE] : [])].join(" ");
   return jsonResult({
-    count: hits.length,
-    results: hits.map((hit) => {
+    count: hits.length + privateHits.length,
+    results: [...privateHits.map((stored) => ({ type: 'memory', ...memoryView(stored.record, refOf(stored)) })), ...hits.map((hit) => {
       const view = hitView(s, hit, names);
       const following = hit.kind === "turn" ? nextUserTurn(s.caller.ownerUserId, hit) : null;
       return following ? { ...view, next: following.text } : view;
-    }),
-    ...(hits.length === 0 ? { next: SEARCH_NOTHING } : { note }),
+    })],
+    ...(hits.length + privateHits.length === 0 ? { next: SEARCH_NOTHING } : { note }),
   });
 }
 
@@ -676,9 +686,10 @@ function givenToRunningTurn(s: MemorySession, memoryIds: readonly string[]): voi
 }
 
 /** memory_search with a ref the agent was shown: that item, in full (an earlier version too: the agent names it). */
-function refTool(s: MemorySession, ref: ParsedRef, text: string): McpTextResult {
+function refTool(s: MemorySession, ref: ParsedRef, text: string, history: boolean): McpTextResult {
   if (ref.kind === "memory") {
-    const stored = storedMemoryByRowId(s.caller.ownerUserId, ref.rowId);
+    const stored = storedMemoryByRowId(s.caller.ownerUserId, ref.rowId) ?? (isCompanionConversation(s.nodeId)
+      ? companionMemoryRows(s.caller.ownerUserId, Date.now(), { material: false, rowId: ref.rowId, history, limit: 1 })[0] : null);
     if (!stored || !readableHere(s, stored.record)) throw new CodedToolError("NOT_FOUND", `nothing found for ${text}`);
     const { record } = stored;
     givenToRunningTurn(s, [record.id]);

@@ -15,10 +15,9 @@ import { hostOwner, runOwner } from './helpers/owners';
 test('v3 defaults to shared warm sessions with a stable MCP definition and per-turn context', async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-anchor-unit-'));
     const oldDir = process.env.MICHI_DATA_DIR;
-    const oldCustomAgents = process.env.MICHI_CUSTOM_AGENTS;
     const oldCloud = process.env.MICHI_CLOUD;
     delete process.env.MICHI_CLOUD;
-    delete process.env.MICHI_CUSTOM_AGENTS;
+    let customAgentsOn = false;
     process.env.MICHI_DATA_DIR = dir; initDb();
     const registry = new McpSlotRegistry();
     const clients: AcpClient[] = [];
@@ -49,7 +48,7 @@ test('v3 defaults to shared warm sessions with a stable MCP definition and per-t
         yield { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } };
     });
     const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null,
-        agentRunToolsForSession: () => process.env.MICHI_CUSTOM_AGENTS === '1' ? { invoke: async () => ({}) } : null };
+        agentRunToolsForSession: () => customAgentsOn ? { invoke: async () => ({}) } : null };
     const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: dir, host: michiTestHost(), engine: 'v3' });
     try {
         await runtime.warm(dir);
@@ -97,7 +96,7 @@ test('v3 defaults to shared warm sessions with a stable MCP definition and per-t
         await assert.rejects(runtime.ensureClient(path.join(dir, 'another-cwd')), /process cap/i);
         await assert.rejects(runtime.newSession({ sessionId: 'another-attempt', cwd: dir,
             owner: runOwner('run', 'another-attempt') }), /process cap/i);
-        process.env.MICHI_CUSTOM_AGENTS = '1';
+        customAgentsOn = true;
         const enabled = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: dir, host: michiTestHost(), engine: 'v3', customAgents: () => true });
         try {
             await enabled.warm(dir);
@@ -107,7 +106,6 @@ test('v3 defaults to shared warm sessions with a stable MCP definition and per-t
     } finally {
         await runtime.shutdown(); closeDb();
         if (oldDir === undefined) delete process.env.MICHI_DATA_DIR; else process.env.MICHI_DATA_DIR = oldDir;
-        if (oldCustomAgents === undefined) delete process.env.MICHI_CUSTOM_AGENTS; else process.env.MICHI_CUSTOM_AGENTS = oldCustomAgents;
         if (oldCloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = oldCloud;
         fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -12,6 +12,8 @@ vi.mock('../../../services/api/artifacts', async (importOriginal) => ({
   downloadArtifactFile: downloadMock,
 }));
 vi.mock('../../../services/openUrl', () => ({ openPreferredUrl: openUrlMock }));
+const unifiedPages = vi.hoisted(() => ({ supported: false }));
+vi.mock('../../../state/unifiedPages', () => ({ useUnifiedPages: () => unifiedPages.supported }));
 
 const baseStoreShape: any = {
   projects: [],
@@ -263,7 +265,23 @@ describe('WorkspaceManage artifact open', () => {
     vi.clearAllMocks();
     seedWorkspace();
     baseStoreShape.openArtifactPane = vi.fn().mockResolvedValue('pane-1');
+    baseStoreShape.openPagePane = vi.fn().mockReturnValue('page-pane');
+    unifiedPages.supported = false;
     downloadMock.mockResolvedValue(undefined);
+  });
+
+  // docs/features/unified-pages.md: on such a backend an Artifact with a page opens as it.
+  it('opens an artifact as its page where the backend keeps Artifacts as pages', async () => {
+    unifiedPages.supported = true;
+    baseStoreShape.projects[0].artifacts = [
+      { id: 'html', name: 'bubble', filePath: 'mocks/bubble.html', type: 'file', kind: 'embedded', source: 'agent', createdAt: 0, updatedAt: 0, pageId: 'pg-ctx-html' },
+    ];
+    render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
+    openArtifactRow('bubble');
+    await waitFor(() => expect(baseStoreShape.openPagePane).toHaveBeenCalledWith({
+      pageId: 'pg-ctx-html', workspaceId: 'ws1', backendConnectionId: 'local', title: 'bubble',
+    }));
+    expect(downloadMock).not.toHaveBeenCalled();
   });
 
   it('opens a link artifact\'s URL instead of downloading an empty path', async () => {

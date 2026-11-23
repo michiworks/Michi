@@ -138,6 +138,7 @@ negotiated them.
 | Host tools | ✓ MCP over HTTP; v3 chats share one endpoint per directory | ✓ through the App's stdio relay, which needs a Michi installation | ✓ MCP over HTTP; the user's own configured MCP servers are turned off | ✓ MCP over HTTP |
 | Titles | from a side session the user turns on | from the Gateway | generated beside the first turn | from a minimal CLI on the host's title model, beside the first turn; with the warm pool on, one is kept started |
 | Turns the agent starts itself | v3: when a workflow it launched finishes | — | — (goals are off) | ✓ when a background task completes |
+| Workflow lane (`capabilities.workflowLane`; absent means ✓) | ✓ with the host's `guardedAgent`, `false` without one | `false` | ✓ | ✓ |
 | Unattended runs (`startHeadlessSession`) | ✓ steering queued natively | — | ✓ steering through `turn/steer` | ✓ allowlisted tools, steering on the next turn |
 
 Kiro runs engine v2 unless the host passes `engine: 'v3'`.

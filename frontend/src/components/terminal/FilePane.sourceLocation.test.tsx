@@ -274,3 +274,13 @@ describe('FilePane source locations', () => {
     expect(readFilePreview).not.toHaveBeenCalled();
   });
 });
+
+it('hands PDF bytes to the PDF viewer instead of rendering source', async () => {
+  const dataUrl = 'data:application/pdf;base64,JVBERi0xLjc=';
+  H.mockFetchArtifactContent.mockResolvedValue({ pdf: true, content: dataUrl, extension: 'pdf', size: 8, modifiedAt: 1 });
+  const { findByLabelText, container } = renderPane(makeItem({ filePath: 'report.pdf' }));
+  const viewer = await findByLabelText('report.pdf');
+  expect(viewer.getAttribute('type')).toBe('application/pdf');
+  expect(viewer.getAttribute('data')).toBe(dataUrl);
+  expect(container.querySelector('pre')).toBeNull();
+});

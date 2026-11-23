@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SUBAGENT_LIMITS, SUBAGENT_UNTRACKED_ERROR, type MultiModelRunView, type WorkflowRunDtoV1 } from 'michi-shared';
+import { SUBAGENT_LIMITS, SUBAGENT_UNTRACKED_ERROR, type MultiModelGraphView, type MultiModelRunView, type WorkflowRunDtoV1 } from 'michi-shared';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from './chatTypes';
 import type { LocatedWorkflowRun } from './workflowDomain';
 import {
@@ -625,6 +625,38 @@ describe('selectBackgroundWork: multi-model runs', () => {
     expect(runIds(selectBackgroundWork(node, [proposed, cancelled, started]).workflows)).toEqual(['started']);
     const keep = { runKeys: new Set([JSON.stringify(['local', 'proposed'])]) };
     expect(runIds(selectBackgroundWork(node, [proposed, cancelled], keep).workflows)).toEqual(['proposed']);
+  });
+
+  const graph = (id: string, multiModelGraph: WorkflowRunDtoV1['multiModelGraph'], patch: Partial<WorkflowRunDtoV1> = {}) =>
+    run({ id, runtime: 'michi', status: 'running', startedAt: 110, multiModelGraph, ...patch });
+  const workflowPlan = (patch: Partial<MultiModelGraphView> = {}): MultiModelGraphView => ({
+    version: 2, phase: 'running', title: 'Review', taskPreview: '', planRevision: 1, callerNodeId: 'n1', callerMessageId: 'plan',
+    autonomyChoices: [], budget: { limitTokens: null, usedTokens: 0 }, lanes: [], steps: [], finish: { kind: 'synthesize', status: 'pending' },
+    startedAt: 120, ...patch,
+  });
+
+  it('leaves out plans of a newer version, even kept', () => {
+    const newer = graph('newer', { version: 3, phase: 'running', title: 'Next', unsupported: true });
+    const keep = { runKeys: new Set([JSON.stringify(['local', 'newer'])]) };
+    expect(runIds(selectBackgroundWork(chat(messages), [newer, plan('started', {})], keep).workflows)).toEqual(['started']);
+  });
+
+  it('lists a started workflow plan at the message that proposed it, and one waiting for Start only kept', () => {
+    const started = graph('workflow', workflowPlan());
+    const [item] = selectBackgroundWork(chat(messages), [started]).workflows;
+    expect([item.run.value.id, item.messageId, item.active, item.latestTurn]).toEqual(['workflow', 'plan', true, false]);
+    // Proposed in the latest turn, which would list it otherwise.
+    const proposed = graph('proposed', workflowPlan({ phase: 'proposed', startedAt: undefined, callerMessageId: 'later' }), { status: 'paused' });
+    expect(selectBackgroundWork(chat(messages), [proposed]).workflows).toEqual([]);
+    expect(runIds(selectBackgroundWork(chat(messages), [proposed], { runKeys: new Set([JSON.stringify(['local', 'proposed'])]) }).workflows)).toEqual(['proposed']);
+  });
+
+  it('keeps a finished workflow plan with the turn its finish wrote', () => {
+    const finished = (patch: Partial<MultiModelGraphView> = {}) => graph('done', workflowPlan({ phase: 'completed', ...patch }), { status: 'completed' });
+    // The plan message is not the latest turn any more, and nothing runs.
+    expect(selectBackgroundWork(chat(messages), [finished()]).workflows).toEqual([]);
+    const [item] = selectBackgroundWork(chat(messages), [finished({ lastMessageId: 'later' })]).workflows;
+    expect([item.run.value.id, item.messageId, item.active, item.latestTurn]).toEqual(['done', 'plan', false, true]);
   });
 
   it('places a run at its plan message and keeps it with the turn of its synthesis or latest addendum', () => {

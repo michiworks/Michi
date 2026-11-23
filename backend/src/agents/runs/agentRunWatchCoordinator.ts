@@ -1,4 +1,4 @@
-import type { AgentRunDtoV1, AgentRunWatchDtoV1, WatchConditionV1 } from 'michi-shared';
+import { AgentRunCompletionMode, type AgentRunDtoV1, type AgentRunWatchDtoV1, type WatchConditionV1 } from 'michi-shared';
 import { isTerminalRunStatus } from './agentRunStateMachine';
 import { compactResultHandoff } from './resultBundle';
 import type {
@@ -21,8 +21,22 @@ export function watchConditionSatisfied(condition: WatchConditionV1,
   }
 }
 
+type ParentTurn = Pick<AgentRunWatchDtoV1, 'ownerUserId' | 'workspaceId' | 'parentRunId' | 'parentNodeId' | 'parentTurnId'>;
+
+function parentTurnKey(turn: ParentTurn): string {
+  return JSON.stringify([turn.ownerUserId, turn.workspaceId, turn.parentRunId, turn.parentNodeId, turn.parentTurnId]);
+}
+
+/** Whether watchSpawnedRun made a Watch, told from durable state: an all wake Watch over Runs its Parent turn spawned with wake. */
+function isSpawnWatch(watch: AgentRunWatchDtoV1, runs: readonly AgentRunDtoV1[]): boolean {
+  return watch.completionMode === 'wake' && watch.condition.kind === 'all' && runs.every((run) =>
+    run.completionMode === AgentRunCompletionMode.Wake && parentTurnKey(run) === parentTurnKey(watch));
+}
+
 export class AgentRunWatchCoordinator {
   private readonly clock: AgentRunClock;
+  /** The active Watch each Parent turn's Runs spawned with wake join; a hint that does not survive a restart. */
+  private readonly spawnWatches = new Map<string, string>();
 
   constructor(
     private readonly repository: AgentRunRepositoryPort,
@@ -38,6 +52,36 @@ export class AgentRunWatchCoordinator {
     return this.repository.createWatch(ownerUserId, workspaceId, runIds, condition, completionMode, parent, operationId);
   }
 
+  /**
+   * Watches a Run spawned with completionMode wake, so its Parent need not.
+   * The Runs one Parent turn spawns share a Watch: they wake the Parent once,
+   * when all of them have ended, even if one fails first.
+   */
+  watchSpawnedRun(run: AgentRunDtoV1): AgentRunWatchDtoV1 | null {
+    if (run.completionMode !== AgentRunCompletionMode.Wake || isTerminalRunStatus(run.status)) return null;
+    if (!run.parentRunId && !run.parentNodeId) return null;
+    const key = parentTurnKey(run);
+    const current = this.spawnWatches.get(key);
+    if (current && this.repository.getWatch(run.ownerUserId, current)?.status === 'active') {
+      this.repository.addWatchMembers(run.ownerUserId, current, [run.id]);
+      return this.repository.getWatch(run.ownerUserId, current);
+    }
+    const watch = this.repository.createWatch(run.ownerUserId, run.workspaceId, [run.id], { version: 1, kind: 'all' }, 'wake',
+      { parentRunId: run.parentRunId, parentNodeId: run.parentNodeId, parentTurnId: run.parentTurnId }, `${run.id}:wake`);
+    this.spawnWatches.set(key, watch.id);
+    return watch;
+  }
+
+  /** The active Watch watchSpawnedRun made that already holds every given Run and wakes the given Parent. */
+  spawnWatchHolding(ownerUserId: string, runIds: readonly string[],
+    parent: { parentRunId: string | null; parentNodeId: string | null }): AgentRunWatchDtoV1 | null {
+    const first = this.repository.getRun(ownerUserId, runIds[0]);
+    const watchId = first ? this.spawnWatches.get(parentTurnKey(first)) : undefined;
+    const watch = watchId ? this.repository.getWatch(ownerUserId, watchId) : null;
+    return watch?.status === 'active' && watch.parentRunId === parent.parentRunId && watch.parentNodeId === parent.parentNodeId
+      && runIds.every((runId) => watch.runIds.includes(runId)) ? watch : null;
+  }
+
   addRuns(ownerUserId: string, watchId: string, runIds: readonly string[]): number {
     return this.repository.addWatchMembers(ownerUserId, watchId, runIds);
   }
@@ -48,11 +92,16 @@ export class AgentRunWatchCoordinator {
     // Watch membership can become empty after historical Run deletion. Such a
     // record remains queryable but can never fire, including for deadline or
     // manual conditions.
-    if (watch.runIds.length === 0) return false;
+    if (watch.runIds.length === 0) {
+      this.forgetSpawnWatch(watch);
+      return false;
+    }
     const runs = watch.runIds.map((runId) => this.repository.getRun(ownerUserId, runId))
       .filter((run): run is AgentRunDtoV1 => !!run);
     const failedMember = runs.some((run) => run.status === 'failed' || run.status === 'cancelled');
-    const failureShortCircuits = (watch.condition.kind === 'all' || watch.condition.kind === 'quorum') && failedMember;
+    // A spawn Watch waits for every Run, so its one wake carries all their results.
+    const failureShortCircuits = !isSpawnWatch(watch, runs)
+      && (watch.condition.kind === 'all' || watch.condition.kind === 'quorum') && failedMember;
     if (runs.length !== watch.runIds.length
       || (!failureShortCircuits && !watchConditionSatisfied(watch.condition, runs, this.clock.now(), manual))) {
       return false;
@@ -60,6 +109,7 @@ export class AgentRunWatchCoordinator {
     // Atomic active -> fired is the exactly-once claim. Delivery sinks must
     // additionally dedupe by deliveryId for crash-after-delivery recovery.
     if (!this.repository.fireWatch(ownerUserId, watchId)) return false;
+    this.forgetSpawnWatch(watch);
     if (watch.completionMode === 'notify') {
       await Promise.all(runs.map((run) => this.notifier.notify(ownerUserId, run)));
       this.repository.markWatchDelivery(ownerUserId, watchId, 'delivered');
@@ -80,6 +130,11 @@ export class AgentRunWatchCoordinator {
     });
     this.repository.markWatchDelivery(ownerUserId, watchId, result);
     return true;
+  }
+
+  private forgetSpawnWatch(watch: AgentRunWatchDtoV1): void {
+    const key = parentTurnKey(watch);
+    if (this.spawnWatches.get(key) === watch.id) this.spawnWatches.delete(key);
   }
 
   /** Retry a fired delivery after restart. The sink's durable deliveryId makes

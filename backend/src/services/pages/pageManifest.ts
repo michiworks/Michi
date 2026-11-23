@@ -173,13 +173,14 @@ export function buildPageManifest(input: BuildPageManifestInput): string {
     if (!node || node.kind !== 'chat') return '';
 
     const db = getDb();
+    // Artifacts' pages (savedPages.ts) stay out: the turn finds them with list_artifacts and search_artifacts.
     const total = (db.prepare(`SELECT COUNT(*) AS count FROM pages
-      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL`)
+      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL AND collection IS NULL`)
       .get(input.workspaceId, ownerUserId) as { count: number }).count;
     if (total === 0) return '';
 
     const rows = db.prepare(`SELECT id,parent_id,title,updated_at,updated_by FROM pages
-      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL
+      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL AND collection IS NULL
       ORDER BY updated_at DESC,id LIMIT ?`)
       .all(input.workspaceId, ownerUserId, PAGE_MANIFEST_ENTRY_LIMIT) as unknown as ManifestPageRow[];
     const currentTurn = input.turnId
@@ -191,15 +192,14 @@ export function buildPageManifest(input: BuildPageManifestInput): string {
       .get(input.nodeId, turnStartedAt) as { started_at: number | null } | undefined;
     const previousTurnAt = previous?.started_at ?? null;
 
-    const spaces = rows.map((page) => db.prepare(`WITH RECURSIVE ancestors(id,parent_id,title,depth) AS (
+    const ancestorQuery = db.prepare(`WITH RECURSIVE ancestors(id,parent_id,title,depth) AS (
         SELECT id,parent_id,title,0 FROM pages WHERE id=? AND workspace_id=? AND deleted_at IS NULL
         UNION ALL
         SELECT p.id,p.parent_id,p.title,a.depth+1 FROM pages p JOIN ancestors a ON p.id=a.parent_id
         WHERE p.workspace_id=? AND p.deleted_at IS NULL AND a.depth < 64
-      ) SELECT id,title FROM ancestors WHERE parent_id IS NULL ORDER BY depth DESC LIMIT 1`)
-      .get(page.id, input.workspaceId, input.workspaceId) as { id: string; title: string } | undefined);
-    const helperPageId = (db.prepare(`SELECT page_id FROM nodes WHERE id=? AND workspace_id=?`)
-      .get(input.nodeId, input.workspaceId) as { page_id: string | null } | undefined)?.page_id ?? null;
+      ) SELECT id,title FROM ancestors WHERE parent_id IS NULL ORDER BY depth DESC LIMIT 1`);
+    const spaces = rows.map((page) => ancestorQuery.get(page.id, input.workspaceId, input.workspaceId) as { id: string; title: string } | undefined);
+    const helperPageId = node.page_id;
     // Every chat gets this, untainted: a title a check-in made or last renamed is check-in material (§2.8 T1, D24).
     const held = heldCheckinPageTitles([...rows.map((page) => page.id), ...spaces.flatMap((space) => (space ? [space.id] : [])),
       ...(helperPageId ? [helperPageId] : [])], 'the Pages manifest');

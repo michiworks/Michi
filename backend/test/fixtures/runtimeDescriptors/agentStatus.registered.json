@@ -13,6 +13,7 @@
       "modelByRuntime",
       "reasoning",
       "reasoningByRuntime",
+      "defaultServiceTier",
       "nativeResumeByRuntime",
       "nativeForkByRuntime",
       "workflowsByRuntime",
@@ -42,7 +43,8 @@
       "nativeResumeSettings": [
         "model",
         "reasoning"
-      ]
+      ],
+      "workflowLane": false
     },
     "capabilityDescriptor": {
       "steer": {
@@ -145,6 +147,7 @@
       "model",
       "modelByRuntime",
       "reasoningByRuntime",
+      "defaultServiceTier",
       "nativeResumeByRuntime",
       "nativeForkByRuntime",
       "workflowsByRuntime",
@@ -174,7 +177,8 @@
       "nativeResumeSettings": [
         "model",
         "reasoning"
-      ]
+      ],
+      "workflowLane": false
     },
     "capabilityDescriptor": {
       "steer": {
@@ -279,6 +283,7 @@
       "modelByRuntime",
       "reasoning",
       "reasoningByRuntime",
+      "defaultServiceTier",
       "nativeResumeByRuntime",
       "nativeForkByRuntime",
       "workflowsByRuntime",
@@ -411,6 +416,7 @@
       "modelByRuntime",
       "reasoning",
       "reasoningByRuntime",
+      "defaultServiceTier",
       "nativeResumeByRuntime",
       "nativeForkByRuntime",
       "workflowsByRuntime",
@@ -547,6 +553,7 @@
       "modelByRuntime",
       "reasoning",
       "reasoningByRuntime",
+      "defaultServiceTier",
       "nativeResumeByRuntime",
       "nativeForkByRuntime",
       "workflowsByRuntime",

@@ -4,7 +4,9 @@
  * allowing user PreToolUse hook, or bypassPermissions) approve a call before
  * canUseTool is asked. A call the host requires approval for gets `ask` from
  * the session's PreToolUse hook, which the CLI answers by asking canUseTool.
- * Without the option, or when it answers false, the hook is unchanged.
+ * Without the option, or when it answers false, the hook is unchanged. The
+ * same hook denies Claude's own subagent tool when the host redirects it,
+ * and the roster leaves that call out.
  */
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,9 +19,13 @@ import {
 } from '../src/adapters/claude/claudeAdapterOptions';
 import { ClaudeSession } from '../src/adapters/claude/ClaudeSession';
 import type { ClaudeSdkTransportOptions } from '../src/adapters/claude/claudeSdkTransport';
-import { interactiveOwner } from '../src/contract/types';
+import type { TranslatorHandle } from '../src/adapters/claude/claudeEventTranslator';
+import { interactiveOwner, type RuntimeSessionOwner } from '../src/contract/types';
+import type { PermissionPolicyPort } from '../src/contract/host';
+import type { NormalizedEvent } from '../src/contract/events';
 
 const transportModule = require('../src/adapters/claude/claudeSdkTransport') as typeof import('../src/adapters/claude/claudeSdkTransport');
+const translatorModule = require('../src/adapters/claude/claudeEventTranslator') as typeof import('../src/adapters/claude/claudeEventTranslator');
 const claudeBinary = require('../src/adapters/claude/claudeBinary') as typeof import('../src/adapters/claude/claudeBinary');
 const processTree = require('../src/core/processTree') as typeof import('../src/core/processTree');
 
@@ -130,6 +136,63 @@ describe('a host that requires its own approval (ClaudeAdapterOptions.requireHos
     assert.equal(claudeAdapterOptions({ host, spawnEnv: () => ({}), requireHostApproval }).requireHostApproval, requireHostApproval);
     for (const built of [claudeAdapterOptions({ host, spawnEnv: () => ({}) }), claudeAdapterOptions({ host, spawnEnv: () => ({}), requireHostApproval: undefined })]) {
       assert.equal(Object.hasOwn(built, 'requireHostApproval'), false);
+    }
+  });
+});
+
+describe('a host that redirects Claude\'s own subagent tool (PermissionPolicyPort.nativeSubagentPolicy)', () => {
+  const withPolicy = (nativeSubagentPolicy: NonNullable<PermissionPolicyPort['nativeSubagentPolicy']>) =>
+    claudeAdapterOptions({ host: createDefaultHost({ logLevel: 'silent', ports: { permissions: { nativeSubagentPolicy } } }), spawnEnv: () => ({}) });
+
+  it('denies Agent and Task with the host\'s message, asking at each call, and leaves other tools alone', async (t) => {
+    const seen: Array<[RuntimeSessionOwner, string | null | undefined]> = [];
+    const s = session('n-chat-4', withPolicy((owner, ownerUserId) => {
+      seen.push([owner, ownerUserId]);
+      return { mode: 'redirect', message: 'Use spawn_agent with the codex-sol profile.' };
+    }));
+    try {
+      const sdk = await spawnOptions(t, s);
+      for (const tool of ['Agent', 'Task']) {
+        assert.deepEqual(await sdk.preToolUse(tool, { prompt: 'look around' }, `h-${tool}`, signal()),
+          { behavior: 'deny', message: 'Use spawn_agent with the codex-sol profile.' }, tool);
+      }
+      assert.equal(await sdk.preToolUse('Bash', { command: 'touch x' }, 'h-bash', signal()), undefined);
+      assert.deepEqual(seen, [[interactiveOwner('n-chat-4'), 'alice'], [interactiveOwner('n-chat-4'), 'alice']]);
+    } finally { await s.dispose(); }
+  });
+
+  it('gives a redirected call no subagent row, deciding once per call whether the hook or the envelope comes first', async (t) => {
+    let asked = 0;
+    const s = session('n-chat-6', withPolicy(() => { asked++; return { mode: 'redirect', message: 'Use spawn_agent.' }; }));
+    const events: NormalizedEvent[] = [];
+    let translator: TranslatorHandle | undefined;
+    const create = translatorModule.createTranslator;
+    t.mock.method(translatorModule, 'createTranslator', (emit: (ev: NormalizedEvent) => void, opts: Parameters<typeof create>[1]) =>
+      (translator = create((ev) => { events.push(ev); emit(ev); }, opts)));
+    const agentCall = (id: string) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { prompt: 'look around' } }] } });
+    const refused = (id: string) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: true, content: 'PreToolUse:Agent hook error: Use spawn_agent.' }] } });
+    try {
+      const sdk = await spawnOptions(t, s);
+      assert.ok(translator);
+      assert.equal((await sdk.preToolUse('Agent', {}, 'toolu-1', signal()))?.behavior, 'deny');
+      translator.feed(agentCall('toolu-1'));
+      translator.feed(refused('toolu-1'));
+      translator.feed(agentCall('toolu-2'));
+      assert.equal((await sdk.preToolUse('Agent', {}, 'toolu-2', signal()))?.behavior, 'deny');
+      translator.feed(refused('toolu-2'));
+      assert.equal(asked, 2);
+      assert.deepEqual(events.flatMap((ev) => (ev.kind === 'tool_call_update' && ev.status === 'failed' ? [ev.toolCallId] : [])), ['toolu-1', 'toolu-2']);
+      assert.equal(events.some((ev) => ev.kind === 'subagent_list_update'), false);
+    } finally { await s.dispose(); }
+  });
+
+  it('leaves Agent to the CLI\'s flow when the host allows it, has no policy or fails to answer', async (t) => {
+    for (const adapter of [withPolicy(() => ({ mode: 'allow' })), options(), withPolicy(() => { throw new Error('fixture: no settings'); })]) {
+      const s = session('n-chat-5', adapter);
+      try {
+        const sdk = await spawnOptions(t, s);
+        assert.equal(await sdk.preToolUse('Agent', { prompt: 'look around' }, 'h', signal()), undefined);
+      } finally { await s.dispose(); }
     }
   });
 });

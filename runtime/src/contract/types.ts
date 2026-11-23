@@ -42,8 +42,8 @@ export interface AgentTurnInput {
   pageContext?: string;
   /**
    * The host's standing instructions for the session (Michi: a workspace's
-   * Instructions) when they changed after the first-turn prefix carried
-   * them, or the session may have lost them. Rendered for the model only,
+   * Instructions, and the chat's delegation policy) when they changed after
+   * the session got them, or it may have lost them. Rendered for the model only,
    * ahead of memoryContext, and never kept in history. The host words the
    * block, including that it replaces earlier ones; adapters send it as given.
    */
@@ -240,6 +240,11 @@ export interface RuntimePermissionRequest {
   toolName: string;
   input: unknown;
   toolCallId?: string;
+  /**
+   * The runtime asks to run this call outside its own sandbox (a Codex
+   * escalation): approved, it runs with none of the sandbox's limits.
+   */
+  outsideSandbox?: true;
 }
 
 export type RuntimePermissionDecision = "allow_once" | "allow_always" | "deny" | "ask";
@@ -259,6 +264,18 @@ export interface RuntimeSessionBootstrapOptions {
   nativeResumeToken?: JsonValue | null;
   /** Hash of the immutable effective runtime profile/capabilities. */
   profileHash?: string | null;
+  /**
+   * How a headless owner's session may touch its cwd natively, beyond the
+   * host's own tools (Michi: an Agent Run's environment and policy).
+   * `read_only`: nothing the runtime runs writes a file or reaches the
+   * network unless the permission broker approves the call. `read_write`:
+   * a runtime with a sandbox of its own (Codex) writes only in the cwd,
+   * offline, unless the broker approves the call. Absent: the runtime's
+   * defaults. Interactive owners ignore it.
+   */
+  workspaceAccess?: 'read_only' | 'read_write';
+  /** False: a headless owner's session runs no native shell command or code at all. Absent: it may. */
+  nativeShell?: false;
 }
 
 /** One parent message included in an inherited branch transcript. */
@@ -632,6 +649,13 @@ export interface AgentRuntime {
    * human-readable reason. Optional: runtimes without it fall back to warm().
    */
   checkHealth?(cwd: string, opts?: { model?: string | null }): Promise<{ ok: boolean; detail?: string }>;
+  /**
+   * Replace the processes this runtime keeps warm for new chats, after a
+   * host setting that a process reads only when it starts (its spawn
+   * environment) changed. Running chats keep theirs. Runtimes that keep no
+   * warm processes leave it undefined.
+   */
+  refreshWarmSessions?(): void;
   /**
    * Sidecar thread-title generation on a cheap model owned by this runtime
    * (for example Luna for Kiro). Runs in parallel with the main turn so the

@@ -26,6 +26,13 @@ export const TREE_FIRST_PAGE_LIMIT = 15;
 export const TREE_FIRST_PAGE = { limit: TREE_FIRST_PAGE_LIMIT, maxBytes: 128 * 1024, leanToolCalls: true } as const;
 
 /**
+ * A thread read ahead of a click (the sidebar preload) reads fewer: the newest
+ * few messages per node, enough for what opening it shows first. Reading
+ * upward pages in the rest, as after any first page.
+ */
+export const TREE_PRELOAD_PAGE = { ...TREE_FIRST_PAGE, limit: 6 } as const;
+
+/**
  * A local tree holding more messages than this (its nodes' counts summed)
  * opens on its first page in a desktop window too. A smaller one is read
  * whole: one fast local read, and find, sends and export have its history
@@ -67,6 +74,8 @@ interface TreeRequest {
   holders: number;
   /** Handed over before its nodes were known: the first caller's waiting nodes are what it covers. */
   seeded?: boolean;
+  /** A preload: its caller installs it. Not a view, so it stays out of the remote snapshot cache. */
+  preload?: boolean;
   settle?: (error?: unknown, unclaimed?: boolean) => void;
   timeout?: ReturnType<typeof setTimeout>;
 }
@@ -133,7 +142,7 @@ export class TreeMessageRequests {
     entry.settle?.(new DOMException('Aborted', 'AbortError'));
   }
 
-  private request(project: Project, treeId: string, nodes: Record<string, ChatNodeState>, foreground: boolean) {
+  private request(project: Project, treeId: string, nodes: Record<string, ChatNodeState>, foreground: boolean, preload = false) {
     if (project.deletedAt || !project.trees.some((tree) => tree.id === treeId)) return null;
     const snapshot = unloadedNodes(project, treeId, nodes);
     if (snapshot.size === 0) return null;
@@ -158,6 +167,7 @@ export class TreeMessageRequests {
       // (installTreeMessagePage), never by dropping a read half done.
       if (covers(sameTreeMessageNode) || (existing.pending && covers(sameTreeMessageAnchor))) {
         existing.foreground ||= foreground;
+        existing.preload ||= preload;
         if (foreground) clearTimeout(existing.timeout);
         return { key, entry: existing };
       }
@@ -175,7 +185,7 @@ export class TreeMessageRequests {
     const controller = new AbortController();
     const entry: TreeRequest = {
       controller, nodes: snapshot, expiresAt: Date.now() + TREE_PREFETCH_TTL_MS,
-      pending: true, foreground, holders: 0, promise: Promise.resolve({ messages: [] }),
+      pending: true, foreground, preload, holders: 0, promise: Promise.resolve({ messages: [] }),
     };
     if (!foreground) entry.timeout = setTimeout(() => this.drop(key, entry), REQUEST_TIMEOUT_MS);
     this.entries.set(key, entry);
@@ -183,14 +193,17 @@ export class TreeMessageRequests {
     const connectionId = projectConnectionId(project);
     const remote = !isLocalConnectionId(connectionId);
     const firstPage = opensOnFirstPage(project, treeId, nodes, (this.options.phoneLayout ?? isPhoneLayout)());
+    const pageConnectionId = remote ? connectionId : project.backendConnectionId;
     entry.promise = (async () => {
       try {
-        const rows = firstPage
-          ? await fetchTreeFirstPage(project.id, treeId, remote ? connectionId : project.backendConnectionId, controller.signal)
-          : await fetchTreeMessageSnapshot(project.id, treeId, project.backendConnectionId, controller.signal);
+        const rows = preload
+          ? await fetchTreeMessagePage(project.id, treeId, pageConnectionId, controller.signal, { ...TREE_PRELOAD_PAGE })
+          : firstPage
+            ? await fetchTreeFirstPage(project.id, treeId, pageConnectionId, controller.signal)
+            : await fetchTreeMessageSnapshot(project.id, treeId, project.backendConnectionId, controller.signal);
         if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
-        entry.settle?.(undefined, !entry.foreground);
-        if (remote) {
+        entry.settle?.(undefined, !entry.foreground && !entry.preload);
+        if (remote && (entry.foreground || !entry.preload)) {
           try { this.options.onRemotePage?.(project, treeId, rows); } catch { /* the cache is best effort */ }
         }
         return rows;
@@ -210,6 +223,18 @@ export class TreeMessageRequests {
 
   prefetch(project: Project, treeId: string, nodes: Record<string, ChatNodeState>): void {
     this.request(project, treeId, nodes, false);
+  }
+
+  /**
+   * A speculative read of the tree's newest messages (TREE_PRELOAD_PAGE) that
+   * its caller installs: the sidebar preload. Like prefetch it never cancels a
+   * foreground read, waits its turn behind the speculative concurrency cap
+   * (null) and leaves a tree with a live turn to its activation. A foreground
+   * read that joins it marks it `foreground` and installs it itself.
+   */
+  preload(project: Project, treeId: string, nodes: Record<string, ChatNodeState>):
+    Pick<TreeRequest, 'promise' | 'nodes' | 'foreground'> | null {
+    return this.request(project, treeId, nodes, false, true)?.entry ?? null;
   }
 
   /**

@@ -18,6 +18,7 @@ import {
     McpSlotRegistry,
     buildMcpServerForSlot,
 } from '../src/services/mcpServer';
+import * as paneInspectionTools from '../src/agents/paneInspectionTools';
 import { runOwner } from './helpers/owners';
 
 // ---------------------------------------------------------------------------
@@ -190,4 +191,35 @@ test('ask_user rejects blank questions and options as a tool error without askin
         assert.equal(result.content[0].text, error);
     }
     assert.equal(asked, 0);
+});
+
+test('with workflow plans on, the pane tools keep workflowRunId, stepId and part through their schema to their handler', async (t) => {
+    const savedFlag = process.env.MICHI_WORKFLOW_PLANS;
+    process.env.MICHI_WORKFLOW_PLANS = '1';
+    const tools = paneInspectionTools as unknown as Record<string, unknown>;
+    const originals = { inspectPaneTool: tools.inspectPaneTool, readPaneOutputTool: tools.readPaneOutputTool, waitPaneTool: tools.waitPaneTool };
+    const seen: Record<string, Record<string, unknown>> = {};
+    for (const [fn, name] of [['inspectPaneTool', 'inspect_pane'], ['readPaneOutputTool', 'read_pane_output'], ['waitPaneTool', 'wait_pane']]) {
+        tools[fn] = (_binding: unknown, args: Record<string, unknown>) => {
+            seen[name] = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+            return { content: [{ type: 'text', text: 'ok' }] };
+        };
+    }
+    t.after(() => {
+        Object.assign(tools, originals);
+        if (savedFlag === undefined) delete process.env.MICHI_WORKFLOW_PLANS;
+        else process.env.MICHI_WORKFLOW_PLANS = savedFlag;
+    });
+    const registered = (buildMcpServerForSlot(new McpSlotRegistry().create('chat-workflow', '/tmp', null, makeCallbacks())) as any)._registeredTools;
+    // The SDK parses arguments with the registered schema first; a field it does not list is dropped there.
+    const call = (name: string, args: Record<string, unknown>) => registered[name].handler(registered[name].inputSchema.parse(args), {});
+
+    await call('inspect_pane', { workflowRunId: 'wfr_1', stepId: 'review' });
+    await call('read_pane_output', { workflowRunId: 'wfr_1', stepId: 'review', part: 'inputs', pageCursor: '3', limitBytes: 100 });
+    await call('wait_pane', { workflowRunId: 'wfr_1', stepId: 'review', until: 'step_settled', cursor: 'r41', timeoutMs: 500 });
+    assert.deepEqual(seen, {
+        inspect_pane: { workflowRunId: 'wfr_1', stepId: 'review' },
+        read_pane_output: { workflowRunId: 'wfr_1', stepId: 'review', part: 'inputs', pageCursor: '3', limitBytes: 100 },
+        wait_pane: { workflowRunId: 'wfr_1', stepId: 'review', until: 'step_settled', cursor: 'r41', timeoutMs: 500 },
+    });
 });

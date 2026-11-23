@@ -429,14 +429,16 @@
 /* The top bar's caption cell over an unfocused pane sinks by the pane's own
    amount, --caption-recede (set by Topbar.tsx: 0 while the pane is focused or
    none is), so the strip and the pane below stay one colour and fade in
-   lockstep. The cell isolates, so the layer stays inside it, and sits on the
-   same negative rung as the pane's: over the cell's background, under its
-   title, which keeps its colour. */
-[data-pane-caption-id] {
+   lockstep. The layer belongs to the cell's fill (data-pane-caption-fill),
+   which lies beneath the titles' layer, so the title keeps its colour. The
+   fill isolates, so the layer stays inside it, on the same negative rung as
+   the pane's. */
+[data-pane-caption-id],
+[data-pane-caption-fill] {
   position: relative;
   isolation: isolate;
 }
-[data-pane-caption-id]::after {
+[data-pane-caption-fill]::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -447,22 +449,36 @@
   transition: opacity var(--t-soft) var(--t-ease);
 }
 
-/* content-visibility clips painting to the frame's padding box. Agent lines
-   hang their icon 28px left of the prose and their hover 4px right of it
-   (AgentLineBlocks.css), so the frame reaches that far through padding that
-   its negative margin cancels: the content does not move. */
+/* The titles fade out before the top bar's right cluster, over CAPTION_FADE,
+   and are gone from its left edge on (useCaptionFade, captionFade.ts). The
+   layer does not scroll, so the mask stays put while the titles move beneath
+   it on the compositor. A mask, not a filter: on macOS a backdrop-filter or a
+   reference filter anywhere on the window puts all of it into one surface,
+   which flickers under window glass. The two lengths are not inherited, so
+   placing the mask restyles nothing inside. */
+@property --caption-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --caption-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+[data-caption-titles][data-caption-fade] {
+  -webkit-mask-image: linear-gradient(to right, #000 var(--caption-fade-start), transparent var(--caption-fade-end));
+  mask-image: linear-gradient(to right, #000 var(--caption-fade-start), transparent var(--caption-fade-end));
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* Keep mounted messages laid out: content-visibility can leave a blank frame
+   during fast scrolling. Progressive mounting bounds the initial work.
+   Agent lines hang their icon 28px left of the prose and their hover 4px right
+   of it; padding and negative margins keep that space without moving the text. */
 .terminal-message-frame {
   --message-frame-bleed-start: 28px;
   --message-frame-bleed-end: 4px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
+  contain: content;
   margin-inline: calc(-1 * var(--message-frame-bleed-start)) calc(-1 * var(--message-frame-bleed-end));
   padding-inline: var(--message-frame-bleed-start) var(--message-frame-bleed-end);
 }
 
 .terminal-message-frame[data-streaming-tail="true"] {
-  content-visibility: visible;
-  contain-intrinsic-size: auto;
+  contain: none;
 }
 
 /* Pane density, one scale for a chat pane: the transcript's padding and type,
@@ -476,9 +492,8 @@
    changes when an older page loads above it with the scroll anchored. Its
    hover actions float over the lead space above its answer (--answer-lead,
    where a speaker line once sat) instead of holding an empty row under the
-   bubble, so the frame skips content-visibility, which would clip them. A
-   user message followed by another keeps the row, so the actions never cover
-   that bubble. */
+   bubble. A user message followed by another keeps the row, so the actions
+   never cover that bubble. */
 .terminal-pane {
   --pane-pad-top: 12px; --pane-gutter: 24px; --pane-font-size: 12px; --pane-leading: 1.6;
   --msg-gap: 10px; --msg-label-size: 10px; --msg-label-gap: 3px; --msg-assistant-pad: 5px;
@@ -497,9 +512,11 @@
 .terminal-message-frame[data-next-role='user']:not([data-role='user']) { padding-bottom: var(--user-turn-gap, 14px); }
 .terminal-message-frame[data-role='user'][data-next-role='assistant'] { padding-bottom: var(--answer-lead, 18px); }
 .terminal-message-frame[data-role='user'] {
-  content-visibility: visible;
-  contain-intrinsic-size: auto;
+  contain: none;
 }
+/* A message steered into a running turn, inside its reply where it arrived
+   (steerPlacement): a turn's space above it, its answer lead below. */
+.terminal-steer-interjection { padding-top: var(--user-turn-gap, 14px); }
 .terminal-message-frame[data-role='user'] .t-user-msg-actions {
   position: absolute;
   top: 100%;
@@ -515,7 +532,9 @@
 
 /* A message's actions (MessageBlock's MessageActions) show while it is
    hovered, from CSS alone: a pointer over a message, even a streaming one,
-   commits no render (ST-27). The latest answer's meta line stays shown. */
+   commits no render (ST-27). The latest answer's meta line stays shown. A
+   message steered in shows inside its reply (steerPlacement), and its actions
+   wait until it is hovered itself, not just the reply around it. */
 .t-msg-actions {
   opacity: 0;
   pointer-events: none;
@@ -526,7 +545,7 @@
   pointer-events: auto;
 }
 @media (hover: hover) {
-  .terminal-message-frame:hover .t-msg-actions {
+  .terminal-message-frame:hover .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -537,7 +556,7 @@
    actions themselves keeps them shown. */
 @media (hover: none) {
   .terminal-message-frame:hover:not(:has(:is(a[href], button, input, select, textarea, summary, [role='button'], [data-mention], [data-tap-target]):not(.t-msg-actions *):hover))
-    .t-msg-actions {
+    .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -642,8 +661,7 @@
 }
 
 .michi-code-block {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 220px;
+  contain: content;
   overflow: hidden;
   border: 1px solid var(--term-line, var(--line));
   border-radius: var(--ui-radius);
@@ -790,7 +808,6 @@
    the pane's own colour anyway, and leaving it out keeps the table on the
    surface it sits on, an unfocused pane's receded one included. */
 .michi-table-feature {
-  position: relative;
   margin: var(--message-paragraph-spacing, 1em) 0;
   border: 1px solid var(--term-line, var(--line));
   border-radius: 0;
@@ -849,56 +866,50 @@
   word-break: normal;
 }
 
-/* Touch (no hover): the controls stay visible as a toolbar strip inside the
-   table box, since nothing could reveal them. */
+.michi-table-fallback { display: grid; justify-items: end; }
+.michi-table-fallback:empty { display: none; }
+.michi-table-trigger-slot {
+  display: inline-flex;
+  color: var(--term-mid);
+}
+.michi-table-feature { --table-action-target: 26px; }
+.michi-table-scroll :is(th, td):has(> .michi-table-trigger-slot) {
+  position: relative;
+  height: calc(var(--table-action-target) + 4px);
+  padding-inline-end: calc(var(--table-action-target) + 12px);
+}
+.michi-table-scroll :is(th, td) > .michi-table-trigger-slot {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.michi-table-trigger-slot .t-icon-btn {
+  min-width: var(--table-action-target);
+  min-height: var(--table-action-target);
+}
+.michi-table-trigger-slot .t-icon-btn[aria-expanded='true'] {
+  background: var(--term-hover-bg, var(--term-alt));
+}
+.michi-table-scroll tr[data-michi-table-ui] > td { padding: 0; }
 .michi-table-controls {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
-  padding: 6px;
-  border-bottom: 1px solid var(--term-line, var(--line));
+  gap: 2px;
+  padding: 2px 6px;
 }
 
-/* Pointer devices: the controls sit just outside the box, under its
-   bottom-right corner, and appear on hover or keyboard focus. They overlap the
-   space below the table instead of covering a row or reserving a strip. Below,
-   not above: a table follows its lead-in at the tight paragraph gap, where the
-   controls would cover that line's end; the gap after a table is the wider one. */
-@media (hover: hover) {
-  .michi-table-controls {
-    position: absolute;
-    /* Offsets resolve against the padding box; 1px clears the box border so
-       the right edges line up and the gap is measured from the border. */
-    top: calc(100% + 1px);
-    right: -1px;
-    z-index: 1;
-    /* The gap is padding, not an offset, so the pointer stays inside the
-       controls (and :hover on the table) while crossing it. */
-    padding: 2px 0 0;
-    border-bottom: 0;
-    opacity: 0;
-    /* Hidden controls must not catch clicks, selection or hover meant for
-       the content above the table. */
-    pointer-events: none;
-    transition: opacity var(--t-soft) var(--t-ease);
-  }
-  .michi-table-feature:hover .michi-table-controls,
-  .michi-table-controls:has(:focus-visible) {
-    opacity: 1;
-    pointer-events: auto;
-  }
+.michi-table-controls .t-text-btn {
+  font-size: var(--fs-md);
 }
 
-.michi-table-controls button {
-  min-height: 24px;
-  padding: 2px 7px;
-  border: 1px solid var(--term-line, var(--line));
-  border-radius: var(--ui-radius);
-  background: var(--term-surface, var(--surface));
-  color: var(--term-muted, var(--fg-muted));
-  cursor: pointer;
-  font-family: var(--ui-font);
-  font-size: var(--fs-sm);
+@media (pointer: coarse) {
+  .michi-table-feature { --table-action-target: 40px; }
+  .michi-table-controls .t-text-btn {
+    min-height: 40px;
+    min-width: 40px;
+  }
 }
 
 .michi-table-scroll {
@@ -907,6 +918,7 @@
 
 .prose .michi-table-feature table {
   margin: 0;
+  border: 0;
 }
 
 /* Phones read a settled table as one card per row, each value beside its
@@ -939,6 +951,20 @@
     font-size: 0.92em;
   }
   .prose table[data-cards] td:first-child { font-weight: 600; }
+  .michi-table-scroll table[data-cards] td:has(> .michi-table-trigger-slot) {
+    grid-template-columns: minmax(5em, 32%) minmax(0, 1fr) auto;
+    align-items: center;
+    height: auto;
+    padding-inline-end: 0;
+  }
+  .michi-table-scroll table[data-cards] td > .michi-table-trigger-slot {
+    position: static;
+    transform: none;
+  }
+  .michi-table-scroll table[data-cards] .michi-table-panel-slot {
+    grid-column: 1 / -1;
+    border-block: 1px solid var(--term-line);
+  }
 }
 
 /* ───────────────────────────────────────────────────────────────────────
@@ -1707,6 +1733,13 @@ html[data-vibrancy="on"],
   box-shadow: var(--term-composer-shadow) !important;
 }
 
+/* The caret row's padding (ComposerShell.tsx). It is a rule, not an inline
+   style, so that another rule can change one side of it: the queue's lines
+   close up to the prompt (.t-queue). */
+.terminal-composer__input {
+  padding: var(--composer-input-padding, 10px 12px 4px 12px);
+}
+
 /* Drag-hover outline — driven by ComposerShell's dragHover prop. */
 .terminal-composer.is-drag-hover {
   outline: 1px dashed var(--term-accent);
@@ -1834,10 +1867,12 @@ html[data-vibrancy="on"],
   .agent-glyph-run { animation: none; }
 }
 
-/* Verbatim mono text in agent blocks (commands, paths, payloads). Geist Mono's
+/* Verbatim mono text: commands, paths, payloads, prompts and tool titles, in
+   agent blocks and in workflow cards and their step drawer. Geist Mono's
    contextual alternates draw "rev-list --count" as "rev-list--count" and
    "dev...origin" as "dev.origin"; .terminal-message turns "liga" on for prose,
-   so both features are switched off here, on the element itself. */
+   so both features are switched off here, on the element itself. A `font:`
+   shorthand resets them, so a rule for a marked element sets the longhands. */
 .agent-verbatim {
   font-variant-ligatures: none;
   font-feature-settings: "calt" 0, "liga" 0;
@@ -1854,6 +1889,12 @@ html[data-vibrancy="on"],
   --term-scrollbar-thumb: var(--term-line, var(--line, #b5ac98));
   --term-scrollbar-thumb-hover: var(--term-muted, var(--fg-subtle, #70695d));
 }
+/* Every scroller gets the thin themed bar, so a new one cannot fall back to
+   the platform's thick grey bar. `*` has no specificity: any rule that hides
+   a bar or draws its own (.hide-sb, SidebarScroller, the transcript scrubber)
+   still wins. Chromium ignores ::-webkit-scrollbar once these are set, so
+   .term-scrollbar's pseudo-element rules below only reach Safari. */
+* { scrollbar-width: thin; scrollbar-color: var(--term-scrollbar-thumb) transparent; }
 .term-scrollbar { scrollbar-width: thin; scrollbar-color: var(--term-scrollbar-thumb) transparent; }
 .term-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
 .term-scrollbar::-webkit-scrollbar-track { background: transparent; }
@@ -2004,6 +2045,22 @@ html[data-vibrancy="on"],
    (ST-05). */
 .topbar-icon-btn {
   color: var(--term-faint);
+}
+.topbar-temporary-chat {
+  gap: 5px;
+}
+.topbar-temporary-chat__label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--term-muted);
+}
+@media (hover: hover) {
+  .topbar-temporary-chat:hover .topbar-temporary-chat__label {
+    color: inherit;
+  }
+}
+.topbar-temporary-chat.is-on .topbar-temporary-chat__label {
+  color: inherit;
 }
 
 /* The pane caption (PaneCaption.tsx): a .t-reveal-host whose ⤢ and × show
@@ -2180,6 +2237,41 @@ html[data-vibrancy="on"],
 .t-text-btn.is-active {
   background: var(--term-alt);
   color: var(--term-fg);
+}
+
+/* Underline tabs — the sidebar's By project / Recent look, shared by every
+   underline strip (sidebar views, Workspace manage lists, Companion, a page's
+   tabs block, a step's details). Muted words that step to --term-fg on hover;
+   the selected tab takes --term-fg words over a 1.5px --term-fg underline, at
+   the weight it rests at (ST-23). The words fade over --t-quick; the
+   underline moves in one frame (TR-41). Each strip's own class keeps its
+   size, padding and counts; a strip with a baseline pulls its tabs onto it
+   with margin-bottom: -1px. */
+.t-underline-tab {
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  cursor: pointer;
+  transition: color var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-underline-tab:hover {
+    color: var(--term-fg);
+  }
+}
+.t-underline-tab:active,
+.t-underline-tab[aria-selected='true'] {
+  color: var(--term-fg);
+}
+.t-underline-tab[aria-selected='true'] {
+  border-bottom-color: var(--term-fg);
+}
+.t-underline-tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .t-followups,
@@ -2581,19 +2673,16 @@ html[data-vibrancy="on"],
   color: var(--term-fg);
 }
 
-/* Composer pre-textarea blocks — a message that is waiting: the queue above
-   the editor, the merge notice, a runtime warning. Each one is a 2px
-   coloured left rail with no panel background, a caption that says what it
-   is and when it goes (`queued 1 · sends when stream ends`), the message on
-   one line, and a bordered × to take it back.
+/* Railed blocks — a notice in the flow: what a synthesis reads from, a
+   runtime warning. Each one is a 2px coloured left rail with no panel
+   background and a caption that says what it is.
 
    Rail tone is set per region via `.tone-*`:
-     select — a queued message of yours
      mauve  — what a synthesis reads from
-     danger — error / paused state
 
-   The passages a person pointed at (comments, quotes) are not waiting
-   messages and do not use this recipe; they are the context rows below. */
+   Your own waiting messages are the queue (.t-queue) below, and the passages
+   a person pointed at (comments, quotes) are the context rows after it;
+   neither uses this recipe. */
 
 /* Scrollable container for pre-blocks above the editor caret row.
    Default max-height shows ~5 items; override via --composer-pre-blocks-max-h. */
@@ -2610,14 +2699,8 @@ html[data-vibrancy="on"],
   margin: 8px 12px 0;
   border-left: 2px solid var(--tone);
 }
-/* Blocks mount settled (MO-01); only one created while its composer shows
-   fades in: a queued message, a pending comment, a quote picked later. */
-.t-pre-block[data-fresh] { animation: fadeIn var(--t-enter) ease-out; }
-.t-pre-block + .t-pre-block { margin-top: 4px; }
 .t-pre-block.tone-accent { --tone: var(--term-accent); }
-.t-pre-block.tone-select { --tone: var(--term-select); }
 .t-pre-block.tone-muted  { --tone: var(--term-line-s); }
-.t-pre-block.tone-danger { --tone: var(--term-danger); }
 .t-pre-block.tone-mauve  { --tone: var(--term-mauve); }
 
 .t-pre-block-col {
@@ -2637,15 +2720,6 @@ html[data-vibrancy="on"],
   color: var(--term-fg);
   font-weight: 600;
 }
-.t-pre-block-body {
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  color: var(--term-mid);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .t-pre-block-quoted {
   font-family: var(--ui-font);
   font-size: var(--fs-sm);
@@ -2654,73 +2728,147 @@ html[data-vibrancy="on"],
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.t-pre-block-x {
-  background: transparent;
-  border: 1px solid var(--term-line);
-  color: var(--term-muted);
-  font-family: var(--ui-font);
-  font-size: var(--fs-sm);
-  padding: 0;
-  width: 24px;
-  height: 20px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  border-radius: var(--ui-radius-sm);
-  transition: color var(--t-quick) var(--t-ease),
-              border-color var(--t-quick) var(--t-ease);
-}
-@media (hover: hover) {
-  .t-pre-block-x:not(:disabled):hover {
-    color: var(--term-danger);
-    border-color: var(--term-danger);
-  }
-}
-.t-pre-block-x:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 
-.t-pre-block-actions {
+/* The queue (.t-queue, PaneComposerPreBlocks.tsx) — what you sent while a
+   reply runs, as lines already entered at the prompt: the prompt's column,
+   glyph and type, with the glyph in the waiting hue. One caption says when
+   the queue goes and holds the one action that changes that (Steer now, or
+   Send now once it paused). A line is a button that takes its message back
+   into the composer, in front of what was typed since. */
+.t-queue {
+  /* One line of the composer's own type. */
+  --queue-line: calc(var(--composer-body-size, var(--message-body-size)) * var(--message-body-leading));
+  padding: var(--composer-att-row-padding, 10px 12px 0);
+  font-family: var(--ui-font);
+}
+.t-queue-cap {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  margin-top: 2px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-height: 24px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--term-muted);
 }
-
-.t-pre-block-steer {
-  height: 20px;
-  padding: 0 7px;
+.t-queue-lead { color: var(--term-mid); }
+.t-queue[data-tone='stopped'] .t-queue-lead { color: var(--term-waiting-text); }
+.t-queue[data-tone='failed'] .t-queue-lead { color: var(--term-danger-text); }
+.t-queue-lines {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.t-queue-line {
+  display: grid;
+  /* The glyph, the message, its files, the pencil. */
+  grid-template-columns: auto minmax(0, 1fr) fit-content(40%) auto;
+  column-gap: 8px;
+  align-items: start;
+  box-sizing: border-box;
+  /* The fill reaches 6px past the text on each side. */
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  /* A line of small type is still a 24px target (ST-21). */
+  padding: max(0px, calc((24px - var(--queue-line)) / 2)) 6px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--composer-body-size, var(--message-body-size));
+  line-height: var(--message-body-leading);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease),
+              color var(--t-quick) var(--t-ease);
+}
+/* The queue mounts settled (MO-01); only what was queued while its composer
+   shows fades in. */
+.t-queue-cap[data-fresh],
+.t-queue-line[data-fresh] { animation: fadeIn var(--t-enter) ease-out; }
+@media (hover: hover) {
+  .t-queue-line:not([aria-disabled='true']):hover {
+    background: var(--term-hover-bg, var(--term-alt));
+    color: var(--term-fg);
+  }
+}
+.t-queue-line:not([aria-disabled='true']):active {
+  background: var(--term-hover-bg, var(--term-alt));
+}
+.t-queue-line:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+/* A steer request is taking the queue: its lines wait with it (ST-13), and
+   offer no edit. */
+.t-queue-line[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: progress;
+}
+.t-queue-line[aria-disabled='true'] .t-queue-edit { visibility: hidden; }
+.t-queue-mark {
+  color: var(--term-waiting);
+  user-select: none;
+}
+.t-queue[data-tone='failed'] .t-queue-mark { color: var(--term-danger-text); }
+/* The prompt is "›_"; the second glyph only holds its width. */
+.t-queue-mark > span { visibility: hidden; }
+.t-queue-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* A message with no words of its own: what it carries stands in for them. */
+.t-queue-text[data-stand-in] { color: var(--term-muted); }
+.t-queue-att {
+  grid-column: 3;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border: 1px solid color-mix(in srgb, var(--term-fg) 38%, var(--term-line));
-  border-radius: var(--ui-radius-sm);
-  background: color-mix(in srgb, var(--term-fg) 4%, transparent);
-  color: var(--term-fg);
-  font-family: var(--ui-font);
-  font-size: var(--fs-xs);
-  line-height: 1;
+  gap: 4px;
+  min-width: 0;
+  height: var(--queue-line);
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+.t-queue-att > svg { flex-shrink: 0; }
+.t-queue-att > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
-  transition: color var(--t-quick) var(--t-ease),
-              border-color var(--t-quick) var(--t-ease),
-              background var(--t-quick) var(--t-ease);
 }
-
-.t-pre-block-steer:hover:not(:disabled) {
-  color: var(--term-accent-text);
-  border-color: var(--term-accent);
-  background: color-mix(in srgb, var(--term-accent) 8%, transparent);
+/* Shown with the line's hover or focus (.t-reveal), and always on touch. */
+.t-queue-edit {
+  grid-column: 4;
+  /* Centred on the first line (a 12px icon). */
+  margin-top: calc((var(--queue-line) - 12px) / 2);
+  transition: opacity var(--t-quick) var(--t-ease);
 }
-
-.t-pre-block-steer:disabled {
-  cursor: progress;
-  opacity: 0.5;
+/* The lines run straight into the prompt under them. As the queue folds away
+   the prompt takes its own padding back, so the composer does not step when
+   the queue unmounts. A phone composer at rest hides the queue (mobile.css),
+   and its one row keeps its own padding. */
+.terminal-composer:not([data-collapsed]) > .composer-pre-blocks-scroll:has(> .t-queue:last-child:not([aria-hidden='true'])) + .terminal-composer__input { padding-top: 2px; }
+.composer-pre-blocks-scroll:has(> .t-queue[aria-hidden='true']:last-child) + .terminal-composer__input {
+  transition: padding-top var(--t-collapse) var(--t-ease);
+}
+/* Reduced motion only fades the queue out, so there the padding comes back
+   with the unmount, in the same frame as the queue's height: the catch-all's
+   0.01ms transition would land it one frame later. */
+:root[data-reduce-motion='on'] .terminal-composer:not([data-collapsed]) > .composer-pre-blocks-scroll:has(> .t-queue:last-child) + .terminal-composer__input { padding-top: 2px; }
+:root[data-reduce-motion='on'] .terminal-composer__input { transition-property: none; }
+@media (prefers-reduced-motion: reduce) {
+  .terminal-composer:not([data-collapsed]) > .composer-pre-blocks-scroll:has(> .t-queue:last-child) + .terminal-composer__input { padding-top: 2px; }
+  .terminal-composer__input { transition-property: none; }
+}
+@media (hover: none) and (pointer: coarse) {
+  /* The words wrap beside a finger-sized action instead of pushing it under them. */
+  .t-queue-cap { min-height: 40px; flex-wrap: nowrap; }
+  .t-queue-cap > span { flex: 1; min-width: 0; }
+  .t-queue-cap .ui-btn { min-height: 40px; padding-inline: 14px; }
+  .t-queue-line { padding-block: max(0px, calc((44px - var(--queue-line)) / 2)); }
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
@@ -2877,39 +3025,29 @@ ol.t-ctx-list,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A pending comment's note is still editable: it opens a field in place. */
-button.t-ctx-note.is-editable {
-  all: unset;
-  grid-area: note;
-  display: block;
-  width: fit-content;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 1px 5px;
-  margin-left: -5px;
-  border-radius: var(--ui-radius-sm);
-  font-family: var(--ui-font);
-  font-size: var(--composer-body-size, var(--message-body-size));
-  line-height: 1.5;
-  color: var(--term-fg);
+/* The whole pending row opens the editor. The independent × sits above it
+   in the last grid column. */
+.t-ctx-row-edit {
+  grid-area: 1 / 1 / -1 / -1;
+  display: grid;
+  grid-template: inherit;
+  gap: inherit;
+  align-items: start;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
   text-align: left;
-  cursor: text;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  cursor: pointer;
   transition: background var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
-  button.t-ctx-note.is-editable:hover {
-    background: color-mix(in srgb, var(--term-fg) 7%, transparent);
-  }
+  .t-ctx-row-edit:hover { background: var(--term-hover-bg, var(--term-alt)); }
 }
-button.t-ctx-note.is-editable:active {
-  background: color-mix(in srgb, var(--term-fg) 7%, transparent);
-}
-button.t-ctx-note.is-editable:focus-visible {
+.t-ctx-row-edit:active { background: var(--term-hover-bg, var(--term-alt)); }
+.t-ctx-row-edit:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 .t-ctx-edit {
   grid-area: note;
@@ -3206,7 +3344,7 @@ button.t-ctx-note.is-editable:focus-visible {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.t-ctx-card button.t-ctx-note.is-editable {
+.t-ctx-card .t-ctx-row-edit .t-ctx-note {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3333,6 +3471,98 @@ button.t-ctx-note.is-editable:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
+/* A passage a comment or a quote replied to: the same line in the tone of its
+   chip (.t-ctx). Hovering it tints it and opens the card, which lists what
+   was written about it and lights its rows (data-lit); it opens nothing. */
+.t-reply-quote-mark {
+  --tone: var(--term-select);
+  text-decoration: underline dotted var(--tone) 1.5px;
+  text-underline-offset: 4px;
+  border-radius: var(--ui-radius-sm);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.t-reply-quote-mark.is-quote { --tone: var(--term-accent); }
+.t-reply-quote-mark[data-open] { background: color-mix(in srgb, var(--tone) 15%, transparent); }
+@media (hover: hover) {
+  .t-reply-quote-mark:hover { background: color-mix(in srgb, var(--tone) 15%, transparent); }
+}
+.t-ctx[data-reply-key] { transition: background var(--t-quick) var(--t-ease), box-shadow var(--t-quick) var(--t-ease); }
+/* The wash bleeds 4px past the row, so its text stays in line with the bubble's. */
+.t-ctx[data-lit] {
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.t-ctx-chip[data-lit] { border-color: color-mix(in srgb, var(--tone) 55%, var(--term-line)); }
+.t-reply-card-item {
+  --tone: var(--term-select);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+}
+.t-reply-card-item.is-quote { --tone: var(--term-accent); }
+.t-branch-card > * + .t-reply-card-item { border-top: 1px solid var(--term-line); }
+.t-reply-card-item .t-branch-card-glyph { display: inline-flex; color: var(--tone); }
+.t-reply-quote-mark[role='button'] { cursor: pointer; }
+.t-reply-quote-mark:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+/* A reply still in the composer: the whole row is its Edit button, a pencil
+   shows on hover (.t-reveal), and the row turns into its editor in place. */
+.t-reply-card-item.is-editable {
+  position: relative;
+  transition: background var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-reply-card-item.is-editable:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.t-reply-card-item.is-editable:active { background: var(--term-hover-bg, var(--term-alt)); }
+.t-reply-card-edit {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.t-reply-card-edit:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.t-reply-card-pencil {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--term-mid);
+  transition: opacity var(--t-quick) var(--t-ease);
+}
+.t-reply-card-editor { display: flex; flex-direction: column; gap: 8px; }
+.t-reply-card-field {
+  display: block;
+  width: 100%;
+  min-height: 60px;
+  padding: 0;
+  border: 0;
+  outline: 2px solid transparent;
+  resize: none;
+  background: transparent;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+  font-size: var(--fs-lg);
+  line-height: 1.55;
+}
+.t-reply-card-field::placeholder { color: var(--term-muted); }
+.t-reply-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--term-line);
+}
+/* The rule over the actions lights while the field has the keyboard, as the
+   selection composer's does: 2px, the extra pixel taken from above. */
+.t-reply-card-editor:has(.t-reply-card-field:focus-visible) .t-reply-card-actions {
+  border-top: 2px solid var(--term-accent);
+  margin-top: -1px;
+}
+.t-reply-card-delete { margin-right: auto; color: var(--term-mid); }
 .t-branch-card {
   position: fixed;
   z-index: var(--z-popover);
@@ -4011,8 +4241,10 @@ button.t-ctx-note.is-editable:focus-visible {
 
 /* Inline code: drop the typography plugin's literal backtick pseudo-elements
    and render a subtle chip instead. Tinted off currentColor so it works across
-   terminal palettes. `:not(pre code)` keeps fenced blocks alone. */
+   terminal palettes. `:not(pre code)` keeps fenced blocks alone. Code reads
+   verbatim: no ligatures, which turn " --" into "--" (.agent-verbatim). */
 .prose :not(pre) > code {
+  font-variant-ligatures: none;
   background: color-mix(in srgb, currentColor 12%, transparent);
   padding: 0.15em 0.45em;
   border-radius: var(--ui-radius);
@@ -4658,11 +4890,12 @@ button.t-ctx-note.is-editable:focus-visible {
   --scrim-modal: var(--term-scrim, color-mix(in srgb, var(--term-bg) 68%, transparent));
   --scrim-drawer: var(--scrim-modal);
 
-  /* Text/glyph color that sits ON a saturated fill — accent (primary buttons,
-     "always allow", checked boxes), danger, and digest buttons. Never '#fff':
-     that fails on the light accents of the dark palettes. --term-bg tracks the
-     palette's base, which clears 4.5:1 on accent and digest in every palette
-     (tokens.test.ts); on danger the dark palettes sit at ~4:1. */
+  /* Text/glyph color that sits ON a danger or digest fill. Never '#fff': that
+     fails on the light hues of the dark palettes. --term-bg tracks the
+     palette's base, which clears 4.5:1 on each palette's own accent and digest
+     (tokens.test.ts); on danger the dark palettes sit at ~4:1. An ACCENT fill
+     does not read this: the accent can be picked, and most picked hues miss
+     4.5:1 under it. It takes --term-accent-btn-fg on --term-accent-btn-bg. */
   --on-accent: var(--term-bg);
   /* Pale danger fill behind error text and error banners — the danger
      counterpart of --term-accent-f / --term-digest-f, derived so it tracks
@@ -4678,6 +4911,16 @@ button.t-ctx-note.is-editable:focus-visible {
   --term-danger-btn-bg: var(--term-danger);
   --term-danger-btn-fg: var(--on-accent);
   --term-danger-btn-hover: color-mix(in srgb, var(--term-danger) 88%, var(--term-fg));
+  /* An accent fill that carries ink: its fill, its ink and its hover fill. The
+     primary button and Send, and every other one: counts, the other primary
+     buttons, matched words, a switch's knob, a tick, Mantine's filled primary
+     (accentFills.css.test.js). cssVarsFor() sets them for the palette and the
+     accent in force (a picked hue that the surface's ink cannot read on takes
+     the foreground's ink, or a stepped fill); these are only the fallbacks
+     outside the shell. Marks that carry no ink keep --term-accent. */
+  --term-accent-btn-bg: var(--term-accent);
+  --term-accent-btn-fg: var(--term-surface);
+  --term-accent-btn-hover: color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-fg));
   --term-waiting-text: var(--term-waiting, var(--term-select));
   /* Accent WORDS; fills, borders and glyphs keep --term-accent. cssVarsFor()
      sets the per-palette, per-accent value (lifted toward fg where the accent
@@ -4739,11 +4982,14 @@ button.t-ctx-note.is-editable:focus-visible {
    Button and the composer's Send (.t-action-btn.is-primary). A coloured button
    is the same button wherever it sits — don't hand-roll another fill (fg,
    digest, …) at a call site; use <Button variant="primary">. */
+/* It reads the accent's button recipe (tokens.ts accentButtonFor): the accent
+   under the surface's ink with every palette's own accent, and a pair that
+   reads 4.5:1 with any picked hue. */
 /* background-color, not the shorthand: Send's plate sets background-clip. */
 .ui-btn--primary,
 .t-action-btn.is-primary {
-  background-color: var(--term-accent);
-  color: var(--term-surface);
+  background-color: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
 }
 .ui-btn--primary {
   /* The fill runs under the border, as it does on Send. */
@@ -4753,12 +4999,12 @@ button.t-ctx-note.is-editable:focus-visible {
 @media (hover: hover) {
   .ui-btn--primary:hover:not(:disabled, [aria-disabled='true']),
   .t-action-btn.is-primary:hover {
-    background-color: color-mix(in srgb, var(--term-accent) 88%, var(--term-fg));
+    background-color: var(--term-accent-btn-hover);
   }
 }
 .ui-btn--primary:not(:disabled, [aria-disabled='true']):active,
 .t-action-btn.is-primary:not(:disabled, [aria-disabled='true']):active {
-  background-color: color-mix(in srgb, var(--term-accent) 88%, var(--term-fg));
+  background-color: var(--term-accent-btn-hover);
 }
 /* ghost — no border, quiet */
 .ui-btn--ghost {
@@ -4848,38 +5094,48 @@ button.t-ctx-note.is-editable:focus-visible {
 }
 
 /* ── Switch primitive · .ui-switch ───────────────────────────────────────────
-   components/ui/controls Switch: a 28×16 square track with a 12px knob that
-   slides right when on. Settings draws its own size (Settings.css). */
+   components/ui/controls Switch: a 36×20 track with a 12px knob. Off is a
+   faint well with a faint knob; on is the accent fill with the knob 16px over
+   in the ink that sits on accent (TK-04), so it shows with any picked accent.
+   It says on or off itself, so no word sits beside it. A row that is itself
+   the role="switch" button (menu rows, DbSwitch) draws the same track as a
+   decorative <span class="ui-switch">, lit by the row's aria-checked. */
 .ui-switch {
   position: relative;
   display: inline-block;
   flex-shrink: 0;
-  width: 28px;
-  height: 16px;
+  box-sizing: border-box;
+  width: 36px;
+  height: 20px;
   padding: 0;
-  border: 1px solid var(--term-line-s);
-  border-radius: 0;
-  background: var(--term-surface);
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt2);
+  box-shadow: inset 0 0 0 1px var(--term-line);
   cursor: pointer;
-  transition: background var(--t-soft) var(--t-ease);
+  transition: background var(--t-soft) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
 }
-/* The track keeps its 28×16 look and its hit area grows to 28×24. An inset
-   counts from the padding edge, so -1px reaches over the 1px border. */
-.ui-switch::after { content: ''; position: absolute; inset: -5px -1px; }
-.ui-switch[aria-checked='true'] { background: var(--term-accent); }
-.ui-switch:disabled { cursor: not-allowed; opacity: 0.5; }
+/* The track keeps its 36×20 look and its hit area grows to 36×24. */
+button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
+.ui-switch[aria-checked='true'],
+[role='switch'][aria-checked='true'] > .ui-switch { background: var(--term-accent-btn-bg); box-shadow: none; }
+.ui-switch:disabled,
+[role='switch']:disabled > .ui-switch { cursor: not-allowed; opacity: 0.5; }
 /* Busy (Switch's busy prop): its save is in flight. */
 .ui-switch[aria-disabled='true'] { cursor: progress; opacity: 0.5; }
+.ui-switch:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .ui-switch__knob {
   position: absolute;
-  top: 1px;
-  left: 1px;
+  top: 4px;
+  left: 4px;
   width: 12px;
   height: 12px;
-  background: var(--term-line-s);
-  transition: transform var(--t-soft) var(--t-ease);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-faint);
+  transition: transform var(--t-soft) var(--t-ease), background var(--t-soft) var(--t-ease);
 }
-.ui-switch[aria-checked='true'] .ui-switch__knob { transform: translateX(12px); background: var(--term-surface); }
+.ui-switch[aria-checked='true'] .ui-switch__knob,
+[role='switch'][aria-checked='true'] > .ui-switch .ui-switch__knob { transform: translateX(16px); background: var(--term-accent-btn-fg); }
 
 /* Approval choices stay neutral until hover or keyboard focus. The tone
    paints the border and fill; its text form paints the words. */
@@ -4936,6 +5192,30 @@ button.t-ctx-note.is-editable:focus-visible {
 .ui-input::placeholder {
   color: var(--term-faint);
 }
+/* A select: one square look (28px, a 1px rule, medium weight) on no fill of its
+   own, with a faint chevron drawn from two gradients so it takes the palette's
+   colour. Its options open in a native list, drawn in the palette's colours. */
+select.ui-select {
+  --select-chevron: var(--term-faint);
+  height: 28px;
+  padding: 0 28px 0 10px;
+  background-color: transparent;
+  background-image:
+    linear-gradient(45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%),
+    linear-gradient(-45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%);
+  background-position: right 14px center, right 10px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  font-weight: 500;
+  line-height: 1.2;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  select.ui-select:not(:disabled):hover { background-color: color-mix(in srgb, var(--term-fg) 6%, transparent); }
+}
+select.ui-select option { background: var(--term-surface); color: var(--term-fg); font-weight: 400; }
 
 /* ── Page-level search field · .ui-search ────────────────────────────────────
    A <label> wrapping a leading icon, the input and an optional clear button:
@@ -5285,8 +5565,13 @@ html[data-page-hidden] .typing-dot {
 .map-card {
   transition: transform var(--t-soft) var(--t-ease), opacity var(--t-soft), border-color var(--t-soft);
 }
-.map-card:hover {
-  transform: translateY(-3px);
+.map-card--dim {
+  opacity: var(--map-card-dim);
+}
+@media (hover: hover) {
+  .map-card:hover {
+    transform: translateY(-3px);
+  }
 }
 /* A Timeline lane only holds its chips, so it has no hover; its border still
    eases as it starts and stops streaming. */

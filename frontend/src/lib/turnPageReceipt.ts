@@ -1,8 +1,8 @@
 import {
-  blockShowsTaskBoard, pageBlockName, pageRowName, parsePageBlockInput, TASK_COLUMN,
+  blockShowsTaskBoard, pageBlockName, pageRowName, parsePageBlockInput, savedPageIdFor, TASK_COLUMN,
   type MichiPageWriteReceipt, type PageWriteCommitStatus, type PageWriteTaskCounts,
 } from 'michi-shared';
-import { backendEntityId } from '../config/backendIdentity';
+import { backendEntityId, serverEntityId } from '../config/backendIdentity';
 import { notifyPageChanged } from '../state/pages/pageEvents';
 
 const PAGE_TOOLS = ['edit_page', 'edit_database', 'create_page', 'create_database', 'configure_database', 'configure_database_view'] as const;
@@ -433,4 +433,34 @@ function openedTaskDatabase(output: string | undefined, backendConnectionId: str
     ...(workspaceId ? { workspaceId: backendEntityId(backendConnectionId, workspaceId) } : {}),
     ...versions(opened),
   };
+}
+
+const ARTIFACT_WRITE_TOOLS = ['save_artifact', 'update_artifact'] as const;
+export type ArtifactWriteTool = typeof ARTIFACT_WRITE_TOOLS[number];
+
+/** The output's `pageId: <id>` line: at a line start, or after a JSON-escaped newline inside an MCP text envelope. */
+const SAVED_PAGE_LINE = new RegExp(String.raw`(?:^|\n|\\n)pageId: (` + savedPageIdFor('') + '[A-Za-z0-9_-]+)', 'm');
+
+/**
+ * A finished save_artifact or update_artifact call and the @name it wrote,
+ * read from its input. On a backend with unified pages that Artifact is a
+ * page; its ArtifactEntry (which carries pageId) says which. `pageId` is the
+ * output's own `pageId: <id>` line, in renderer identity, for when this
+ * window holds no such entry.
+ */
+export function parseTurnArtifactWrite(
+  tool: { title?: string; status?: string; inputJson?: string; output?: string },
+  backendConnectionId: string,
+): { tool: ArtifactWriteTool; name: string; pageId?: string } | null {
+  if (tool.status !== 'completed') return null;
+  const name = michiToolNamed(tool, ARTIFACT_WRITE_TOOLS);
+  const artifactName = name ? stringField(michiToolCall(tool)?.input?.name)?.trim() : undefined;
+  if (!name || !artifactName) return null;
+  const pageId = tool.output?.match(SAVED_PAGE_LINE)?.[1];
+  return { tool: name, name: artifactName, ...(pageId ? { pageId: backendEntityId(backendConnectionId, pageId) } : {}) };
+}
+
+/** Whether a page id names an Artifact's page (savedPageIdFor): what a receipt shows as that page's card. */
+export function isSavedPageId(pageId: string): boolean {
+  return serverEntityId(pageId).startsWith(savedPageIdFor(''));
 }

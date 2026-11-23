@@ -1,4 +1,8 @@
-import { MaintenanceCoordinator, maintenanceExecutionHasWork } from '../metaAgent/maintenanceCoordinator';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import { withPerformanceContext } from '../performanceDiagnostics';
+import { MaintenanceCoordinator, maintenanceExecutionHasWork, type MaintenanceDiscovery } from '../metaAgent/maintenanceCoordinator';
+import { onHomeSummaryChange } from '../metaAgent/homeSummaryChanges';
+import { structureEvents } from '../structureEvents';
 const authRenewedAt = (): number | null => null;
 import { isMemoryExtractionJob } from '../memory/extractionRepository';
 import { isCheckinIdentityJob } from '../companion/checkinIdentity';
@@ -105,6 +109,7 @@ export interface ScheduledRunRuntimeProfile {
   providerId: string | null;
   modelId: string | null;
   reasoning: string | null;
+  serviceTier?: string | null;
 }
 
 /** Runs one job's prompt. start() rejection must leave no live execution; a
@@ -156,6 +161,8 @@ export interface ScheduledJobSchedulerDeps {
   memoryDirect?: MemoryDirectAnswerer;
   /** When this computer's sign-in was last seen renewed (default: authStatus.ts); a sign-in stop older than that runs again at once. */
   signInRenewedAt?: () => number | null;
+  /** Pages upkeep discovery (default: on this thread); the server reads it in a worker thread (backgroundReader.ts). */
+  maintenanceDiscovery?: MaintenanceDiscovery;
   /**
    * The check-in lane (companion/checkinLane.ts: unification D11, P6), looked
    * at each tick after the jobs that are due and before the maintenance slot:
@@ -240,11 +247,18 @@ export class ScheduledJobScheduler {
   private readonly active = new Map<string, ActiveRun>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private ticking: Promise<void> | null = null;
+  private lastTickMs = 0;
+  private tickNumber = 0;
+  private lastHintAt = -Infinity;
+  private pendingWake: false | 'memory' | 'all' = false;
+  private willCheckMaintenance = false;
   private running = false;
   private lease: SchedulerLease | null = null;
   private stopped = false;
   private unregisterWorkspacePurge: (() => void) | null = null;
   private unsubscribeGuardRetry: (() => void) | null = null;
+  private unsubscribeHomeChanges: (() => void) | null = null;
+  private unsubscribeStructure: (() => void) | null = null;
   private lastScheduledOnlySweepAt = Number.NEGATIVE_INFINITY;
   /**
    * When the next tick should come at the latest (MIN_TIMER_DELAY_MS after an
@@ -263,7 +277,7 @@ export class ScheduledJobScheduler {
     this.leaseTtlMs = deps.leaseTtlMs ?? 90_000;
     this.maxConcurrentRuns = Math.max(1, Math.floor(deps.maxConcurrentRuns ?? 2));
     this.cancelGraceMs = deps.cancelGraceMs ?? 15_000;
-    this.maintenance = new MaintenanceCoordinator(deps.signInRenewedAt ?? authRenewedAt);
+    this.maintenance = new MaintenanceCoordinator(deps.signInRenewedAt ?? authRenewedAt, deps.maintenanceDiscovery, deps.clock);
   }
 
   private registerWorkspacePurge(): void {
@@ -286,6 +300,12 @@ export class ScheduledJobScheduler {
       if (toolsets.includes('maintenance')) this.retryHeldMaintenance(ownerKey);
     });
     this.running = true;
+    this.unsubscribeHomeChanges ??= onHomeSummaryChange(() => this.wakeJobs([]));
+    this.unsubscribeStructure ??= structureEvents.subscribe({
+      send: (event) => {
+        if (event.resync || event.changes.some((change) => change.entity === 'workspace')) this.wakeJobs([]);
+      },
+    });
     void this.tick();
   }
 
@@ -296,6 +316,10 @@ export class ScheduledJobScheduler {
     this.unregisterWorkspacePurge = null;
     this.unsubscribeGuardRetry?.();
     this.unsubscribeGuardRetry = null;
+    this.unsubscribeHomeChanges?.();
+    this.unsubscribeHomeChanges = null;
+    this.unsubscribeStructure?.();
+    this.unsubscribeStructure = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     await this.ticking?.catch(() => {});
@@ -311,7 +335,7 @@ export class ScheduledJobScheduler {
   }
 
   status(): ScheduledJobsSchedulerStatus {
-    return { blockedExecutions: this.repo.blockedExecutions(), active: !!this.lease && this.repo.ownsLease(this.lease, this.clock()), serviceMode: !!this.deps.serviceMode, timezone: systemTimeZone() };
+    return { blockedExecutions: this.repo.blockedExecutions(), active: !!this.lease && this.repo.ownsLease(this.lease), serviceMode: !!this.deps.serviceMode, timezone: systemTimeZone() };
   }
 
   // ── Job management ──────────────────────────────────────────────────────
@@ -628,9 +652,28 @@ export class ScheduledJobScheduler {
   }
 
   /** Wake the global coordinator. Durable cursors and plans retain the work. */
-  wakeJobs(_jobIds: readonly string[]): void {
-    this.maintenance.wake();
-    if (this.running) void (this.ticking ?? Promise.resolve()).then(() => this.tick(), () => this.tick());
+  wakeJobs(_jobIds: readonly string[], scope?: 'memory'): void {
+    this.maintenance.wake(scope);
+    if (!this.running || this.willCheckMaintenance) return;
+    if (this.pendingWake) {
+      if (scope !== 'memory') this.pendingWake = 'all';
+      return;
+    }
+    this.pendingWake = scope ?? 'all';
+    const wake = () => {
+      const memoryOnly = this.pendingWake === 'memory';
+      this.pendingWake = false;
+      if (!this.running || this.stopped) return;
+      const now = this.clock();
+      if (memoryOnly && now < this.lastHintAt + 10000) {
+        this.soonAt = Math.min(this.soonAt ?? Infinity, this.lastHintAt + 10000);
+        this.rearm();
+      } else {
+        this.lastHintAt = now;
+        void this.tick();
+      }
+    };
+    void (this.ticking ?? Promise.resolve()).then(wake, wake);
   }
 
 
@@ -682,7 +725,11 @@ export class ScheduledJobScheduler {
   /** Exposed for tests; production ticks come from the internal timer. */
   async tick(): Promise<void> {
     if (this.ticking) return this.ticking;
-    this.ticking = this.tickOnce().finally(() => {
+    const start = performance.now();
+    this.willCheckMaintenance = true;
+    this.ticking = withPerformanceContext(`job:scheduler#${++this.tickNumber}`, () => this.tickOnce()).finally(() => {
+      this.willCheckMaintenance = false;
+      this.lastTickMs = Math.round(performance.now() - start);
       this.ticking = null;
       this.rearm();
     });
@@ -696,7 +743,9 @@ export class ScheduledJobScheduler {
       const now = this.clock();
       for (const active of this.active.values()) if (active.executionEnded) this.releaseEndedExecution(active);
       if (!this.acquireOwnership(now) || !this.running) return;
-      sweepMetaAgentHome(this, now);
+      const stopped = () => this.stopped || !this.running;
+      await sweepMetaAgentHome(this, now, stopped);
+      if (stopped()) return;
       sweepMemoryExtraction(this, now);
       // Age-based retention needs no new run to apply (a paused job's runs still expire).
       if (now - this.lastScheduledOnlySweepAt >= SCHEDULED_ONLY_SWEEP_MS) {
@@ -729,6 +778,8 @@ export class ScheduledJobScheduler {
           this.repo.updateJob(job.id, { nextRunAt: this.nextAfterScheduledRun(job, now), updatedAt: now });
         }
       }
+      await yieldToRequests();
+      if (stopped()) return;
       if (this.deps.checkinLane) {
         try {
           this.deps.checkinLane.tick(this, now);
@@ -736,19 +787,29 @@ export class ScheduledJobScheduler {
           log.warn('scheduler', 'the check-in lane failed', { error: error instanceof Error ? error.message : String(error) });
         }
       }
-      this.maintenance.check(now, this.repo.listMaintenanceExecutions(), (record, manual) => {
-        if (this.activeCount() >= this.maxConcurrentRuns || this.heldByMetaAgentGuard(record)
-          || !maintenanceRuntimeAvailability(resolveBackgroundRuntime(record.ownerUserId ?? LOCAL_AGENT_OWNER_ID).runtimeId).available) return false;
+      if (this.deps.checkinLane) await yieldToRequests();
+      if (stopped()) return;
+      this.willCheckMaintenance = false;
+      await this.maintenance.check(this.clock(), this.repo.listMaintenanceExecutions(), (record, manual) => {
+        // Discovery is awaited: meanwhile the scheduler may have stopped, a run of this job ended (its
+        // failure count, backoff or auto-pause is the next check's to read) or someone changed the job,
+        // and the lease is renewed before a run starts on it.
+        if (this.stopped || !this.running || !this.lease) return false;
+        const current = this.repo.getJob(record.id)?.record;
+        const startAt = this.clock();
+        if (!current?.enabled || current.updatedAt !== record.updatedAt || !this.repo.renewLease(this.lease, startAt, this.leaseTtlMs)) return false;
+        if (this.activeCount() >= this.maxConcurrentRuns || this.heldByMetaAgentGuard(current)
+          || !maintenanceRuntimeAvailability(resolveBackgroundRuntime(current.ownerUserId ?? LOCAL_AGENT_OWNER_ID).runtimeId).available) return false;
         // A sign-in stop due for another try (maintenanceCoordinator.ts): the
         // run goes ahead unpaused, and its failure count, already past the
         // threshold, stops it again on one more failure.
-        const retried = record.autoPaused;
-        if (retried) this.repo.updateJob(record.id, { autoPaused: false });
+        const retried = current.autoPaused;
+        if (retried) this.repo.updateJob(current.id, { autoPaused: false });
         let started = false;
         try {
-          started = !!this.launch(retried ? { ...record, autoPaused: false } : record, manual ? 'manual' : 'scheduled', now).run;
+          started = !!this.launch(retried ? { ...current, autoPaused: false } : current, manual ? 'manual' : 'scheduled', startAt).run;
         } finally {
-          if (retried && !started) this.repo.updateJob(record.id, { autoPaused: true });
+          if (retried && !started) this.repo.updateJob(current.id, { autoPaused: true });
         }
         return started;
       });
@@ -760,7 +821,7 @@ export class ScheduledJobScheduler {
   private rearm(): void {
     if (this.stopped || (!this.running && this.active.size === 0)) return;
     if (this.timer) clearTimeout(this.timer);
-    let delay = Math.min(this.pollIntervalMs, 60_000, Math.max(1, Math.floor(this.leaseTtlMs / 3)));
+    let delay = Math.max(this.pollIntervalMs, 4 * this.lastTickMs);
     try {
       if (this.running && this.lease && this.activeCount() < this.maxConcurrentRuns) {
         const next = this.repo.listScheduledJobs()[0]?.nextRunAt ?? null;
@@ -770,8 +831,25 @@ export class ScheduledJobScheduler {
       // Keep the poll cadence if the database is busy.
     }
     if (this.soonAt !== null && this.running) delay = Math.min(delay, Math.max(1, this.soonAt - this.clock()));
-    this.timer = setTimeout(() => { void this.tick(); }, delay);
-    this.timer.unref?.();
+    const maintenanceAt = this.maintenance.nextWakeAt();
+    if (this.running && this.lease && maintenanceAt > this.clock()) {
+      delay = Math.min(delay, Math.max(MIN_TIMER_DELAY_MS, maintenanceAt - this.clock()));
+    }
+    const heartbeat = Math.max(1, Math.floor(this.leaseTtlMs / 3));
+    const dueAt = this.clock() + delay;
+    const schedule = () => {
+      const remaining = dueAt - this.clock();
+      this.timer = setTimeout(() => {
+        if (remaining > heartbeat && this.lease && !this.stopped) {
+          try {
+            if (this.repo.renewLease(this.lease, this.clock(), this.leaseTtlMs)) { schedule(); return; }
+          } catch { /* The normal tick handles a busy database or lost ownership. */ }
+        }
+        void this.tick();
+      }, Math.max(1, Math.min(remaining, heartbeat)));
+      this.timer.unref?.();
+    };
+    schedule();
   }
 
   private activeCount(): number {
@@ -1071,7 +1149,7 @@ export class ScheduledJobScheduler {
         onAttention: (kind) => this.onAttention(job, active, kind),
         signal: active.controller.signal,
         isCurrent: () => !active.finalized && !active.controller.signal.aborted
-          && this.repo.ownsRun(run.id, active.lease, this.clock()),
+          && this.repo.ownsRun(run.id, active.lease),
         conversationBatch: active.conversationBatch,
         ...(active.runtimeProfile ? { runtimeProfile: active.runtimeProfile } : {}),
         ...(boundRun && active.maintenanceConfigRevision !== undefined ? { maintenanceContext: {
@@ -1091,17 +1169,17 @@ export class ScheduledJobScheduler {
       const done = lifetime = handle.done.catch((error: unknown): ScheduledRunOutcome => ({
         status: 'failed', summary: null, error: error instanceof Error ? error.message : String(error),
       }));
-      if (!active.finalized && !this.repo.ownsRun(run.id, active.lease, this.clock())) this.loseOwnership(active, this.clock());
+      if (!active.finalized && !this.repo.ownsRun(run.id, active.lease)) this.loseOwnership(active, this.clock());
       if (active.finalized || active.controller.signal.aborted) {
         this.requestCancel(active);
       } else {
         const target = { nodeId: handle.nodeId, treeId: handle.treeId, turnId: handle.turnId };
-        const attached = this.repo.attachRunTarget(run.id, target, active.lease, this.clock(),
+        const attached = this.repo.attachRunTarget(run.id, target, active.lease,
           job.sessionMode === 'persistent' ? handle.nodeId : undefined);
         if (!attached) this.loseOwnership(active, this.clock());
         else {
           active.run = { ...run, ...target };
-          if (this.repo.ownsLease(active.lease, this.clock())) this.publish('started', job, active.run);
+          if (this.repo.ownsLease(active.lease)) this.publish('started', job, active.run);
           else this.loseOwnership(active, this.clock());
         }
       }
@@ -1164,7 +1242,7 @@ export class ScheduledJobScheduler {
       }
       const message = error instanceof Error ? error.message : String(error);
       this.recordMetaAgentCheck(job, active, error ?? message);
-      if (!active.finalized && !this.repo.ownsRun(run.id, active.lease, this.clock())) this.loseOwnership(active, this.clock());
+      if (!active.finalized && !this.repo.ownsRun(run.id, active.lease)) this.loseOwnership(active, this.clock());
       // A run stopped from outside (shutdown, lost ownership) is not the agent's failure: as after
       // setup, its home, watch or memory row is left for the next run's stale sweep. A timeout still counts.
       if (!active.finalized || active.stopCause === 'timed_out') {
@@ -1261,14 +1339,14 @@ export class ScheduledJobScheduler {
     if (active.finalized) return;
     active.attentionRequested = true;
     try {
-      if (!this.repo.markAttention(active.run.id, kind, active.lease, this.clock())) {
+      if (!this.repo.markAttention(active.run.id, kind, active.lease)) {
         this.loseOwnership(active, this.clock());
         return;
       }
     } catch {
       return;
     }
-    if (!this.repo.ownsLease(active.lease, this.clock())) { this.loseOwnership(active, this.clock()); return; }
+    if (!this.repo.ownsLease(active.lease)) { this.loseOwnership(active, this.clock()); return; }
     // The attention service turns it into a record, and wakes a quit app for it (services/attention).
     this.publish('attention', job, active.run, kind);
   }
@@ -1282,7 +1360,7 @@ export class ScheduledJobScheduler {
     consumed = false,
   ): void {
     if (active.finalized) return;
-    if (!this.repo.ownsRun(active.run.id, active.lease, now)) {
+    if (!this.repo.ownsRun(active.run.id, active.lease)) {
       this.loseOwnership(active, now);
       return;
     }
@@ -1329,7 +1407,7 @@ export class ScheduledJobScheduler {
       update.nextRunAt = null;
     }
     try {
-      if (!this.repo.updateFinishedJob(active.run.id, active.lease, now, update)) return;
+      if (!this.repo.updateFinishedJob(active.run.id, active.lease, update)) return;
       this.repo.pruneRuns(job.id);
       if (job.visibility === 'scheduled') {
         const jobId = job.id;
@@ -1339,7 +1417,7 @@ export class ScheduledJobScheduler {
       log.warn('scheduler', 'could not update job after run', { jobId: job.id, error: (dbError as Error).message });
     }
     const latestRun = this.repo.getRun(active.run.id) ?? { ...active.run, status, finishedAt: now, summary, error };
-    if (!this.repo.ownsLease(active.lease, this.clock())) return;
+    if (!this.repo.ownsLease(active.lease)) return;
     this.publish('finished', { ...job, notify: job.notify && !(consumed && active.conversationBatch?.totalTurns === 0) }, latestRun);
     this.rearm();
   }

@@ -103,8 +103,8 @@ turns must be confirmed. Prose, partial confirmation and a successful chat
 alone do not count. The token is discarded when the turn settles or is cancelled.
 
 Cursor advancement and terminal run state commit together, using compare-and-set
-against the original cursor, workspace, active run, scheduler owner and unexpired
-lease. Failed, cancelled, timed-out, interrupted or attention-requiring runs
+against the original cursor, workspace, active run, scheduler owner and current
+lease generation (one no other scheduler has taken over and that was not released). Failed, cancelled, timed-out, interrupted or attention-requiring runs
 retain progress. A retry can read the same inputs again. This is at-least-once
 reading, not exactly-once model execution.
 

@@ -34,11 +34,6 @@ test.afterEach(async ({ page }, testInfo) => {
   }
 });
 
-async function closeNewWorkspaceDialog(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'New workspace' });
-  if (await dialog.count()) await dialog.getByRole('button', { name: 'Close' }).click();
-}
-
 /**
  * Spaces always opens on its Home; Spaces live in the sidebar under their
  * workspace. Pages has no assistant window of its own (DESIGN-v2 §1.4) and
@@ -71,7 +66,6 @@ test('create a release Space, add a nested page, edit Risks and resolve its prot
   page.on('pageerror', (error) => errors.push(error.message));
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Pages E2E');
-  await closeNewWorkspaceDialog(page);
 
   await openSpaces(page);
   const create = await newSpace(page);
@@ -146,7 +140,6 @@ test('sidebar page menus create, rename, move and trash nested pages', async ({ 
   page.on('pageerror', error => errors.push(error.message));
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Page menus');
-  await closeNewWorkspaceDialog(page);
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Release');
@@ -206,7 +199,6 @@ test('a failed page read keeps the last saved document visible and offers Retry'
   const mock = createPagesMockController();
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Pages offline E2E');
-  await closeNewWorkspaceDialog(page);
 
   await openSpaces(page);
   const create = await newSpace(page);
@@ -235,7 +227,6 @@ test('a checklist row edit is shared by its Table and Board views', async ({ pag
   const mock = createPagesMockController();
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Pages database E2E');
-  await closeNewWorkspaceDialog(page);
 
   await openSpaces(page);
   const create = await newSpace(page);
@@ -268,7 +259,6 @@ test('a database revision conflict preserves the edit draft and commits it on re
   const mock = createPagesMockController();
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Pages shared database E2E');
-  await closeNewWorkspaceDialog(page);
 
   await openSpaces(page);
   const create = await newSpace(page);
@@ -335,7 +325,6 @@ test('remote Space creation stays on the selected backend and uses server IDs in
     return mock.handle(route);
   } });
   await page.goto('/');
-  await closeNewWorkspaceDialog(page);
   await openSpaces(page);
   const create = await newSpace(page);
   const backendSelect = create.getByLabel('Backend');
@@ -360,7 +349,6 @@ test('block handles persist pointer sorting, cancel drags, and expose native blo
   page.on('pageerror', error => errors.push(error.message));
   await installMockApi(page, { custom: mock.handle });
   await bootWithWorkspace(page, 'Block controls');
-  await closeNewWorkspaceDialog(page);
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Sortable notes');
@@ -433,7 +421,6 @@ test('on a touch screen a block’s hidden chrome takes no tap until a tap selec
     const mock = createPagesMockController();
     await installMockApi(page, { custom: mock.handle });
     await bootWithWorkspace(page, 'Touch blocks');
-    await closeNewWorkspaceDialog(page);
     await openSpaces(page);
     const create = await newSpace(page);
     await create.getByLabel('Name').fill('Touch notes');
@@ -514,7 +501,6 @@ test('database configuration suggestions show field changes and apply only after
     return mock.handle(route);
   } });
   await bootWithWorkspace(page, 'Database suggestions');
-  await closeNewWorkspaceDialog(page);
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Ticket dashboard');

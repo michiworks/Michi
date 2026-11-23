@@ -98,6 +98,7 @@ function subscribe(listener: () => void): () => void {
 const snapshot = () => state;
 
 export function useSourceNav(): State { return useSyncExternalStore(subscribe, snapshot, snapshot); }
+/** @testonly */
 export function getSourceNavState(): State { return state; }
 
 const referenceFor = (nodeId: string) => () => (state.reference?.nodeId === nodeId ? state.reference : null);

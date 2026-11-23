@@ -74,7 +74,7 @@ for (const accepted of [true, false]) {
     await button.click();
     await expect.poll(() => steers.length).toBe(1);
     await expect(page.getByRole('button', { name: 'Steering…', exact: true })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Dequeue message', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Edit queued message: Please focus on the native fork behavior', exact: true })).toBeDisabled();
     releaseSteer();
     expect(steers[0]).toContain('Please focus on the native fork behavior');
     if (accepted) await expect(button).toHaveCount(0);

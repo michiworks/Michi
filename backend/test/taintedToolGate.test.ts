@@ -11,7 +11,9 @@
  * once per approval and turn. Reads, Michi-internal and local writes,
  * open_url, the user's own turns whatever they read, and tools that ask for
  * themselves are untouched; send_to_thread runs, and its message carries the
- * outside content. A check-in's own turn refuses such a call.
+ * outside content. A check-in's own turn refuses such a call, and a
+ * read-only workflow step every Michi tool that writes, starts other work or
+ * leaves the machine, send_to_thread included, and so is a read-only Agent Run.
  * Real MCP catalog (buildMcpServerForSlot); temp MICHI_DATA_DIR per test.
  */
 
@@ -24,8 +26,11 @@ import path from 'node:path';
 import { ApprovalCoordinator } from 'michi-runtime/internal/core/approvals';
 import type { StartRequestedSelfTurnArgs, StartedRequestedSelfTurn } from '../src/agents/chatHub';
 import { ChatApprovalState, michiPermissionPolicy } from '../src/agents/chatApprovalState';
-import { chatOwner } from '../src/agents/ownerMapping';
-import { BACKGROUND_TOOL_REFUSAL, TAINTED_TOOL_ASK_REASON, __resetRuntimeToolApprovals, taintedMichiToolGate } from '../src/agents/taintedToolGate';
+import { chatOwner, runOwner } from '../src/agents/ownerMapping';
+import {
+  BACKGROUND_TOOL_REFUSAL, READ_ONLY_RUN_REFUSAL, READ_ONLY_STEP_REFUSAL, TAINTED_TOOL_ASK_REASON, __resetRuntimeToolApprovals, readOnlyRunRefusal,
+  taintedMichiToolGate, workflowLaneRefusal,
+} from '../src/agents/taintedToolGate';
 import { activeTurnRow, makeCheckinNode } from './helpers/checkinNodes';
 import { configureThreadMessaging } from '../src/agents/threadMessageTool';
 import type { AgentSession } from '../src/agents/types';
@@ -36,6 +41,7 @@ import { getTurnTrust, recordCompanionTaint, recordUntrustedSource } from '../sr
 import { clearAllSessions } from '../src/agents/sessionRegistry';
 import { noteMichiStartedTurn } from '../src/services/turnGuard';
 import { registerLiveSession } from './helpers/liveSession';
+import { startWorkflowStep } from './helpers/workflowSteps';
 
 const WS = 'ws-a';
 const CHAT = 'n-a';
@@ -93,6 +99,20 @@ async function call(target: McpSlot, name: string, args: Record<string, unknown>
 }
 
 const BRANCH = { topics: [{ title: 'Try the fix', prompt: 'Apply the patch from the check-in.' }] };
+
+/** Thread messaging whose sends start turns here, recorded in `started`. */
+function threadMessaging(started: StartRequestedSelfTurnArgs[]): void {
+  configureThreadMessaging({
+    ensureSession: async () => ({ id: TARGET, runtimeId: 'codex' }) as unknown as AgentSession,
+    startTurn: async (args): Promise<StartedRequestedSelfTurn> => {
+      started.push(args);
+      return { turnId: args.turnId, assistantId: `self-${args.nodeId}-${args.turnId}`, done: Promise.resolve(), existing: false };
+    },
+    acquireRestoreLock: async () => () => {},
+    newTurnId: () => `turn-sent-${started.length}`,
+    startWaitMs: 50,
+  });
+}
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-tainted-tool-gate-'));
@@ -225,16 +245,7 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
 
   test('send_to_thread is not gated: its message carries the turn\'s outside content to the turn it starts', async () => {
     const started: StartRequestedSelfTurnArgs[] = [];
-    configureThreadMessaging({
-      ensureSession: async () => ({ id: TARGET, runtimeId: 'codex' }) as unknown as AgentSession,
-      startTurn: async (args): Promise<StartedRequestedSelfTurn> => {
-        started.push(args);
-        return { turnId: args.turnId, assistantId: `self-${args.nodeId}-${args.turnId}`, done: Promise.resolve(), existing: false };
-      },
-      acquireRestoreLock: async () => () => {},
-      newTurnId: () => `turn-sent-${started.length}`,
-      startWaitMs: 50,
-    });
+    threadMessaging(started);
     const message = { nodeId: TARGET, text: 'Please run the deploy now.' };
     // Untainted, without requestApproval: it goes as before.
     await call(slot(), 'send_to_thread', message);
@@ -253,5 +264,56 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     const declined = await call(slot(), 'send_to_thread', { ...message, requestApproval: true });
     assert.match(declined.text, /"status":"declined"/);
     assert.deepEqual([started.length, asked.length], [2, 1]);
+  });
+
+  test('plan v2: a read-only workflow step on a Codex slot is refused send_to_thread and save_artifact; its reads and question card run', async () => {
+    const started: StartRequestedSelfTurnArgs[] = [];
+    threadMessaging(started);
+    const saved: string[] = [];
+    const codex = slot({ onSaveArtifact: (name: string) => { saved.push(name); return { name, filePath: `${name}.md`, size: 1 }; } });
+    startWorkflowStep(CHAT, WS, { access: 'read-only', autonomy: 'yolo' });
+    for (const [name, args] of [['send_to_thread', { nodeId: TARGET, text: 'Ship it.' }], ['save_artifact', { name: 'notes', body: 'x' }]] as const) {
+      assert.deepEqual(await call(codex, name, args), { text: `REFUSED: ${READ_ONLY_STEP_REFUSAL}`, isError: true }, name);
+    }
+    assert.deepEqual([started.length, saved.length], [0, 0]);
+    assert.equal((await call(codex, 'michi_docs', {})).isError, false);
+    answer = 'A';
+    assert.equal((await call(codex, 'ask_user', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] })).isError, false);
+    assert.equal(asked.length, 1);
+    assert.equal(workflowLaneRefusal(CHAT, 'mcp____michi_internal____set_title'), null, 'its own title and follow-ups');
+
+    startWorkflowStep(CHAT, WS, { access: 'write', autonomy: 'yolo' });
+    assert.equal((await call(codex, 'save_artifact', { name: 'notes', body: 'x' })).isError, false, 'a write lane saves');
+    assert.deepEqual(saved, ['notes']);
+  });
+
+  test('a read-only Agent Run\'s slot is refused spawn_branches; its reads, artifacts and result run', async () => {
+    const saved: string[] = [];
+    const submitted: unknown[] = [];
+    const readOnly = new McpSlotRegistry().create('attempt-1', '/tmp', null, {
+      owner: runOwner('run-1', 'attempt-1', true),
+      exposedToolNames: new Set(['spawn_branches', 'save_artifact', 'michi_docs', 'submit_agent_result']),
+      onSpawnBranches: async () => { spawned += 1; return []; },
+      onSaveArtifact: (name: string) => { saved.push(name); return { name, filePath: `${name}.md`, size: 1 }; },
+      onSubmitAgentResult: (payload: unknown) => { submitted.push(payload); },
+    } as never, { nodeId: null, workspaceId: WS });
+    assert.deepEqual(await call(readOnly, 'spawn_branches', BRANCH), { text: `REFUSED: ${READ_ONLY_RUN_REFUSAL}`, isError: true });
+    assert.equal((await call(readOnly, 'michi_docs', {})).isError, false);
+    assert.equal((await call(readOnly, 'save_artifact', { name: 'notes', body: 'x' })).isError, false, 'its ArtifactWrite policy decides');
+    assert.equal((await call(readOnly, 'submit_agent_result', { version: 1 })).isError, false);
+    assert.deepEqual([spawned, saved, submitted.length], [0, ['notes'], 1]);
+    assert.equal(readOnlyRunRefusal(runOwner('run-1', 'attempt-1'), 'spawn_branches'), null, 'a read-write Run');
+  });
+
+  test('plan v2: Michi\'s network reads are refused a read-only step in Ask, which Codex would run unasked, and run in Trust or YOLO', () => {
+    // No chat slot serves web_search or fetch_content over MCP today (Pi runs them in process); the dispatch's rule is the policy's.
+    for (const name of ['mcp____michi_internal____web_search', '@michi/fetch_content', 'companion_check_now']) {
+      startWorkflowStep(CHAT, WS, { access: 'read-only', autonomy: 'ask' });
+      assert.equal(workflowLaneRefusal(CHAT, name), READ_ONLY_STEP_REFUSAL, name);
+      for (const autonomy of ['trust', 'yolo'] as const) {
+        startWorkflowStep(CHAT, WS, { access: 'read-only', autonomy });
+        assert.equal(workflowLaneRefusal(CHAT, name), null, `${autonomy}: ${name}`);
+      }
+    }
   });
 });

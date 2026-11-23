@@ -209,6 +209,19 @@ describe('parseChatStreamEvent', () => {
     expect(onArtifactDeleted.mock.calls).toEqual([['notes', 'ctx-1'], ['other', undefined]]);
   });
 
+  it("hands on the Artifact's page that a backend with unified pages names", () => {
+    const onArtifactSaved = vi.fn();
+    const onArtifactUpdated = vi.fn();
+    dispatchChatStreamEvent(parseChatStreamEvent('artifact_saved', '{"contextId":"c1","name":"notes","filePath":".contexts/notes.md","pageId":"pg-ctx-c1"}')!, { onArtifactSaved });
+    dispatchChatStreamEvent(parseChatStreamEvent('artifact_updated', '{"contextId":"c1","name":"notes","filePath":".contexts/notes.md","size":3,"pageId":"pg-ctx-c1"}')!, { onArtifactUpdated });
+    dispatchChatStreamEvent(parseChatStreamEvent('artifact_saved', '{"contextId":"c2","name":"old","filePath":".contexts/old.md","pageId":""}')!, { onArtifactSaved });
+    expect(onArtifactSaved.mock.calls).toEqual([
+      ['notes', '.contexts/notes.md', undefined, 'c1', 'pg-ctx-c1'],
+      ['old', '.contexts/old.md', undefined, 'c2', undefined],
+    ]);
+    expect(onArtifactUpdated.mock.calls).toEqual([['notes', '.contexts/notes.md', 3, 'c1', 'pg-ctx-c1']]);
+  });
+
   it('dispatches typed events to matching handlers', () => {
     const onArtifactSaved = vi.fn();
     const onArtifactUpdated = vi.fn();
@@ -248,12 +261,14 @@ describe('parseChatStreamEvent', () => {
       '.artifacts/repo_notes.md',
       42,
       'ctx-durable',
+      undefined,
     );
     expect(onArtifactUpdated).toHaveBeenCalledWith(
       'repo_notes',
       '.artifacts/repo_notes.md',
       84,
       'ctx-durable',
+      undefined,
     );
     expect(onBranchOverview).toHaveBeenCalledWith(
       'The schema update is ready to ship.',

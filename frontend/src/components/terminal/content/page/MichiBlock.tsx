@@ -3,6 +3,7 @@ import { PAGE_CONTAINER_LIMITS, type MichiPageBlock } from 'michi-shared';
 import { PlusIcon } from '../../icons';
 import { MichiMenu, type MichiMenuEntry } from './MichiMenu';
 import { MenuPresence } from '../../../ContextMenu';
+import { tabStripKeyTarget } from '../../tabKeys';
 import type { BlockProps, BlockRenderer, MichiBlockCtx } from './blockTypes';
 import { blocksOf, clipWords, list, looseTitle, objects, str, typeLabel } from './michiPageModel';
 import {
@@ -162,14 +163,9 @@ function TabsBlock({ block, ctx }: BlockProps) {
   const current = Math.min(shown, Math.max(0, tabs.length - 1));
   useReveal(tabs.map((t) => t.blocks as PageBlockWithSources[]), setShown);
   if (!tabs.length) return null;
-  // Arrows, Home and End move between tabs; only the shown tab is a Tab stop.
+  // Arrows, Home and End move between tabs; only the shown tab is a Tab stop (ST-20).
   const onKeyDown = (event: React.KeyboardEvent) => {
-    const last = tabs.length - 1;
-    const next = event.key === 'ArrowRight' ? (current + 1) % tabs.length
-      : event.key === 'ArrowLeft' ? (current + last) % tabs.length
-      : event.key === 'Home' ? 0
-      : event.key === 'End' ? last
-      : null;
+    const next = tabStripKeyTarget(event, current, tabs.length);
     if (next === null) return;
     event.preventDefault();
     setShown(next);
@@ -188,7 +184,7 @@ function TabsBlock({ block, ctx }: BlockProps) {
             aria-selected={i === current}
             aria-controls={`${baseId}-panel`}
             tabIndex={i === current ? 0 : -1}
-            className="michi-doc-tabs__tab"
+            className="t-underline-tab michi-doc-tabs__tab"
             onClick={() => setShown(i)}
           >
             {t.label}

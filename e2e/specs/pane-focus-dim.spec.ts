@@ -110,12 +110,14 @@ function hit(target: Locator) {
   });
 }
 
-// The pane's caption cell in the top bar sinks with it (its ::after), at the
-// pane's own amount, never under a filter and never over its title.
+// The pane's caption cell in the top bar sinks with it (its fill's ::after),
+// at the pane's own amount, never under a filter and never over its title,
+// which lies in a layer above the fills.
 const caption = (page: Page, id: string) => page.locator(`[data-pane-caption-id="${id}"]`);
+const captionFill = (page: Page, id: string) => page.locator(`[data-pane-caption-fill="${id}"]`);
 
 function captionRecede(page: Page, id: string) {
-  return caption(page, id).evaluate((el) => {
+  return captionFill(page, id).evaluate((el) => {
     const after = getComputedStyle(el, '::after');
     return {
       opacity: Number(after.opacity),

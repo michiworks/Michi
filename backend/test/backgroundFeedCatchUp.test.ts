@@ -11,12 +11,18 @@ import { trackSessionState, untrackSessionState } from '../src/agents/sessionSta
 import type { AgentSession } from '../src/agents/types';
 import { setupMichiRoutes } from '../src/routes/michi';
 import type { ChatManager } from '../src/services/chatManager';
-import { closeDb, initDb } from '../src/services/db';
+import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
 
-async function listen(t: { after: (fn: () => Promise<void> | void) => void }): Promise<string> {
+async function listen(t: { after: (fn: () => Promise<void> | void) => void }, ownerUserId?: string): Promise<string> {
   const app = express();
   app.use(express.json());
+  if (ownerUserId) {
+    app.use((req, _res, next) => {
+      req.user = { id: ownerUserId, email: `${ownerUserId}@example.test` };
+      next();
+    });
+  }
   app.use('/api', setupMichiRoutes({} as ChatManager));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -136,12 +142,26 @@ describe('durable cursors over HTTP', () => {
     process.env.MICHI_DATA_DIR = dir;
     closeDb();
     initDb();
-    saveWorkspace({ id: 'ws', name: 'Workspace', created_at: 1, updated_at: 1 });
+    saveWorkspace({ id: 'ws', name: 'Workspace', owner_user_id: 'alice', created_at: 1, updated_at: 1 });
     saveTree({ id: 'tree', workspace_id: 'ws', root_node_id: 'n-ran', created_at: 1, last_active_at: 1 });
     saveNode({ id: 'n-ran', workspace_id: 'ws', tree_id: 'tree', parent_node_id: null, kind: 'chat', title: 'ran',
       status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 1, last_applied_turn_id: 'turn-9', last_applied_seq: 12 });
     saveNode({ id: 'n-new', workspace_id: 'ws', tree_id: 'tree', parent_node_id: 'n-ran', kind: 'chat', title: 'new',
       status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 2 });
+    const largeText = 'unused node content '.repeat(50_000);
+    saveNode({ id: 'n-heavy', workspace_id: 'ws', tree_id: 'tree', parent_node_id: 'n-ran', kind: 'chat', title: 'heavy',
+      status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 3, last_applied_turn_id: 'turn-heavy', last_applied_seq: 0,
+      acp_session_id: 'acp-heavy', external_session_id: 'native-heavy',
+      branch_overview: largeText, digest: largeText, composer_draft: largeText, follow_ups: largeText });
+    saveNode({ id: 'n-purged', workspace_id: 'ws', tree_id: 'tree', parent_node_id: 'n-ran', kind: 'chat', title: 'purged',
+      status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 4, last_applied_turn_id: 'turn-purged', last_applied_seq: 8,
+      acp_session_id: 'acp-purged' });
+    getDb().prepare('UPDATE nodes SET purged_at = ? WHERE id = ?').run(5, 'n-purged');
+    saveWorkspace({ id: 'ws-bob', name: 'Bob workspace', owner_user_id: 'bob', created_at: 1, updated_at: 1 });
+    saveTree({ id: 'tree-bob', workspace_id: 'ws-bob', root_node_id: 'n-bob', created_at: 1, last_active_at: 1 });
+    saveNode({ id: 'n-bob', workspace_id: 'ws-bob', tree_id: 'tree-bob', parent_node_id: null, kind: 'chat', title: 'private',
+      status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 1, last_applied_turn_id: 'turn-bob', last_applied_seq: 9,
+      acp_session_id: 'acp-bob', external_session_id: 'native-bob' });
   });
 
   after(() => {
@@ -174,6 +194,57 @@ describe('durable cursors over HTTP', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatIds: ['n-ran'] }),
     });
     assert.equal(response.status, 401);
+  });
+
+  test('cursors resolve runtime aliases without exposing large node content or purged chats', async (t) => {
+    const base = await listen(t);
+    const response = await fetch(`${base}/chats/background/cursors`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatIds: ['n-heavy', 'acp-heavy', 'native-heavy', 'n-purged', 'acp-purged'] }),
+    });
+    assert.equal(response.status, 200);
+    const cursor = { turnId: 'turn-heavy', seq: 0, nodeId: 'n-heavy' };
+    assert.deepEqual(await response.json(), { cursors: { 'n-heavy': cursor, 'acp-heavy': cursor, 'native-heavy': cursor } });
+  });
+
+  test('cloud cursor reads resolve aliases only within the authenticated owner', async (t) => {
+    process.env.MICHI_CLOUD = '1';
+    t.after(() => { delete process.env.MICHI_CLOUD; });
+    const base = await listen(t, 'alice');
+    const response = await fetch(`${base}/chats/background/cursors`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatIds: ['acp-heavy', 'n-new', 'n-bob', 'acp-bob', 'native-bob', 'n-purged'] }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { cursors: { 'acp-heavy': { turnId: 'turn-heavy', seq: 0, nodeId: 'n-heavy' } } });
+  });
+
+  test('cloud subscription recovery excludes other owners and purged chats before replay', async (t) => {
+    process.env.MICHI_CLOUD = '1';
+    t.after(() => { delete process.env.MICHI_CLOUD; });
+    const subscribeBackground = chatHub.subscribeBackground.bind(chatHub);
+    let recovery: Parameters<typeof chatHub.subscribeBackground>[1];
+    t.mock.method(chatHub, 'subscribeBackground', (...[subscriber, options]: Parameters<typeof chatHub.subscribeBackground>) => {
+      recovery = options;
+      return subscribeBackground(subscriber, options);
+    });
+    const base = await listen(t, 'alice');
+    const response = await fetch(`${base}/chats/background/subscribe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cursors: {
+        'native-heavy': NO_APPLIED_TURN_CURSOR, 'n-new': NO_APPLIED_TURN_CURSOR,
+        'n-bob': NO_APPLIED_TURN_CURSOR, 'acp-bob': NO_APPLIED_TURN_CURSOR, 'acp-purged': NO_APPLIED_TURN_CURSOR,
+      }, includeForeground: true }),
+    });
+    assert.equal(response.status, 200);
+    const isGap = (frame: string) => frame.startsWith('event: background_sync_required\n');
+    const { frames } = await readFrames(response, (read) => read.some(isGap));
+    assert.deepEqual(recovery, {
+      cursors: { 'native-heavy': NO_APPLIED_TURN_CURSOR, 'n-new': NO_APPLIED_TURN_CURSOR },
+      durableCursors: { 'native-heavy': { turnId: 'turn-heavy', seq: 0 } },
+    });
+    const gaps = frames.filter(isGap).map((frame) => JSON.parse(frame.split('\ndata: ')[1]));
+    assert.deepEqual(gaps, [{ chatId: 'native-heavy', nodeId: 'n-heavy', turnId: 'turn-heavy', seq: 0 }]);
   });
 
   test('a window that knows a chat without its turn gets a replay gap on subscribe', async (t) => {

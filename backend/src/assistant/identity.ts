@@ -35,6 +35,22 @@ export function assistantPurposeOf(nodeId: string | null | undefined): Assistant
   return row && CHECKIN_PURPOSE_RECORDS.has(row.value) ? 'checkin' : 'main';
 }
 
+/** Whether assistantPurposeOf is 'checkin' for any of these nodes, reading their records in one query per 500. */
+export function anyCheckinNode(nodeIds: Iterable<string>): boolean {
+  const keys: string[] = [];
+  for (const nodeId of nodeIds) {
+    if (!nodeId) continue;
+    if (isCheckinNodeId(nodeId)) return true;
+    keys.push(assistantPurposeKey(nodeId));
+  }
+  for (let start = 0; start < keys.length; start += 500) {
+    const chunk = keys.slice(start, start + 500);
+    const rows = getDb().prepare(`SELECT value FROM meta WHERE key IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Array<{ value: string }>;
+    if (rows.some((row) => CHECKIN_PURPOSE_RECORDS.has(row.value))) return true;
+  }
+  return false;
+}
+
 /**
  * True for the assistant's hidden workspace (any of them). Always false in
  * cloud mode: the assistant reads every workspace and maintains Pages on

@@ -95,7 +95,10 @@ let rememberedVisibleLimit = ACTIVITY_PREVIEW_LIMIT;
 /**
  * A node of the tree streams a turn, or runs work its turn left running
  * (`workRunning`: nodes with an open workflow run or a running background
- * subagent).
+ * subagent). A turn whose visible answer is complete runs until its `done`:
+ * the node reads idle meanwhile, but the completion that makes it unread
+ * lands only with `done`, so leaving Now earlier would drop the thread to
+ * the read buckets before Unread takes it.
  */
 function hasRunningNode(
   tree: Tree,
@@ -111,7 +114,7 @@ function hasRunningNode(
     seen.add(id);
     const n = nodes[id];
     if (n?.status === 'streaming') return true;
-    if (n && !n.deletedAt && workRunning.has(id)) return true;
+    if (n && !n.deletedAt && (workRunning.has(id) || n.backgroundTurnAssistantId !== undefined)) return true;
     for (const child of childrenOf.get(id) ?? []) stack.push(child);
   }
   return false;
@@ -371,11 +374,6 @@ export default function ActivityView({
               marginTop: geom.isCard ? 17 : 8,
             }}
           >
-            {bucket === 'now' && (
-              // Running colour, held still: the running rows below already pulse.
-              // Green stays for unread.
-              <span className="term-dot-i" style={{ width: 6, height: 6, background: 'var(--term-run)', opacity: 1 }} />
-            )}
             {BUCKET_LABELS[bucket]}
           </motion.div>,
           ...items.map((item) => (

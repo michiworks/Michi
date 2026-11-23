@@ -19,10 +19,16 @@ describe('Settings › Keyboard shortcuts', () => {
     render(<ShortcutsPane />);
     // Before a snapshot the agent has its default name.
     expect(keysOf('Open Michi')).toMatch(/^(⌘J|Ctrl\+J)$/);
-    expect(keysOf('Michi: Today')).toMatch(/^(⇧⌘J|Shift\+Ctrl\+J)$/);
+    expect(keysOf('Michi: Today')).toMatch(/^(⇧⌘J|Ctrl\+Shift\+J)$/);
     act(() => nameAgent('Robin'));
     expect(screen.getByText('Open Robin')).toBeTruthy();
     expect(screen.getByText('Robin: Today')).toBeTruthy();
     expect(screen.queryByText(/Companion/)).toBeNull();
+  });
+
+  it('keeps slash commands, which are typed rather than pressed, in a group of their own', () => {
+    render(<ShortcutsPane />);
+    expect(screen.getByText('Fan out into N sibling branches').closest('.settings-section')!.querySelector('.settings-section__title')!.textContent).toBe('Slash commands');
+    expect(keysOf('Close palette')).toBe('Esc');
   });
 });

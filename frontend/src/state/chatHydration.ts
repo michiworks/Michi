@@ -453,6 +453,7 @@ export function mapContextRow(row: Record<string, unknown>): ArtifactEntry | nul
     origin: originNodeId ? { nodeId: originNodeId, messageId: originMessageId ?? undefined } : undefined,
     size: asOptionalNumber(row.size),
     pinnedAt: asOptionalNumber(row.pinned_at),
+    ...(asString(row.page_id) ? { pageId: asString(row.page_id) } : {}),
     source: row.source === 'agent' ? 'agent' : 'user',
     createdAt: asNumber(row.created_at, Date.now()),
     updatedAt: asNumber(row.updated_at, Date.now()),

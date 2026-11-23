@@ -53,36 +53,3 @@
 @media (hover: none) and (pointer: coarse) {
   .mm-dlink { padding: 12px 6px; margin: -12px -6px; }
 }
-
-/* Replace model: WP4's picker (MultiModelModelPicker.css), inline under the
-   controls that opened it. Its glyph and Retry link as in the in-chat card. */
-.mm-dpick {
-  margin-top: 6px;
-}
-.mm-dpick button {
-  font: inherit;
-  color: inherit;
-}
-.mm-dpick .glyph {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--term-line-s);
-  background: var(--term-surface);
-  font: 600 10px/1 var(--font-mono);
-}
-.mm-dpick .linkbtn {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  color: var(--term-fg);
-  font-size: var(--fs-sm);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-@media (hover: none) and (pointer: coarse) {
-  .mm-dpick .linkbtn { padding: 12px 6px; margin: -12px -6px; }
-}

@@ -8,9 +8,10 @@ export type {
   WebSearchProviderInfo, AgentRuntimeOption, AgentStatus, AgentModelInfo,
   AgentOptionsPatch, AgentModelsResponse, RuntimeCatalogResponse,
 } from 'michi-shared';
-import { activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
+import { connectionRevision, getKnownBackendConnections, activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { backendConnectionGeneration } from '../../config/backendConnectionState';
 import { connectionIdFromApiUrl } from '../../config/backendIdentity';
+import { readCatalogFile, supportsCatalogFiles, writeCatalogFile } from '../runtimeCatalogFiles';
 import { createCatalogRequestCache } from '../catalogRequestCache';
 import { remoteFirstPainted, whenRemoteFirstPaint } from '../../state/remoteFirstPaint';
 
@@ -135,9 +136,10 @@ export async function listAgentModels(opts?: { provider?: string; runtime?: stri
   const url = new URL(`${base}/agent/models`, window.location.href);
   if (opts?.provider) url.searchParams.set('provider', opts.provider);
   if (opts?.runtime) url.searchParams.set('expectedRuntime', opts.runtime);
-  const load = async (): Promise<AgentModelsResponse> => {
+  const load = async (refresh: boolean): Promise<AgentModelsResponse> => {
+    if (refresh) url.searchParams.set('refresh', '1');
     // An explicit refresh is a click; the boot read waits for the remote's first paint.
-    const held = opts?.refresh ? undefined : afterRemoteFirstPaint(connectionIdFromApiUrl(base));
+    const held = refresh ? undefined : afterRemoteFirstPaint(connectionIdFromApiUrl(base));
     if (held) await held;
     const res = await backendFetch(url.toString());
     if (!res.ok) throw new Error(`listAgentModels failed: ${res.status}`);
@@ -146,7 +148,7 @@ export async function listAgentModels(opts?: { provider?: string; runtime?: stri
   // Unscoped callers cannot safely cache an endpoint whose runtime is implicit.
   return opts?.runtime
     ? agentModelsCache.load(JSON.stringify([base, generation, opts.runtime, opts.provider ?? '']), load, opts.refresh)
-    : load();
+    : load(opts?.refresh === true);
 }
 
 /**
@@ -156,19 +158,55 @@ export async function listAgentModels(opts?: { provider?: string; runtime?: stri
  */
 const runtimeCatalogCache = createCatalogRequestCache<RuntimeCatalogResponse>((value) => value.capabilities !== null);
 
-export async function fetchRuntimeCatalog(runtimeId: string, provider?: string, opts?: { refresh?: boolean; connectionId?: string }): Promise<RuntimeCatalogResponse> {
+export function runtimeCatalogFileScope(base: string, runtime: string, provider?: string, userId?: string) {
+  const connectionId = connectionIdFromApiUrl(base);
+  const connection = getKnownBackendConnections().find(({ id }) => id === connectionId);
+  if (!connection || !runtime) return undefined;
+  return JSON.stringify([userId ?? null, base, connectionRevision(connection), runtime, provider ?? '']);
+}
+
+function runtimeCatalogKey(base: string, runtime: string, provider?: string, userId?: string) {
+  return JSON.stringify([backendConnectionGeneration(connectionIdFromApiUrl(base)),
+    runtimeCatalogFileScope(base, runtime, provider, userId) ?? [userId, base, runtime, provider]]);
+}
+
+export function peekRuntimeCatalog(base: string, runtime: string, provider?: string, userId?: string) {
+  return runtimeCatalogCache.peek(runtimeCatalogKey(base, runtime, provider, userId));
+}
+
+const fileReads = new Map<string, Promise<void>>();
+export function restoreRuntimeCatalog(base: string, runtime: string, provider?: string, userId?: string): Promise<void> {
+  const scope = runtimeCatalogFileScope(base, runtime, provider, userId);
+  const key = runtimeCatalogKey(base, runtime, provider, userId);
+  if (!scope || !supportsCatalogFiles() || runtimeCatalogCache.peek(key)) return Promise.resolve();
+  const pending = fileReads.get(key);
+  if (pending) return pending;
+  const read = readCatalogFile(scope).then((snapshot) => {
+    if (snapshot) runtimeCatalogCache.restore(key, snapshot);
+  }).finally(() => fileReads.delete(key));
+  fileReads.set(key, read);
+  return read;
+}
+
+export async function fetchRuntimeCatalog(runtimeId: string, provider?: string, opts?: { refresh?: boolean; connectionId?: string; userId?: string }): Promise<RuntimeCatalogResponse> {
   const base = opts?.connectionId === undefined ? activeBackendApiBase() : backendApiBase(opts.connectionId);
-  const generation = backendConnectionGeneration(connectionIdFromApiUrl(base));
+  const fileScope = runtimeCatalogFileScope(base, runtimeId, provider, opts?.userId);
+  const key = runtimeCatalogKey(base, runtimeId, provider, opts?.userId);
   const url = new URL(`${base}/agent/runtime-catalog`, window.location.href);
   url.searchParams.set('runtime', runtimeId);
   if (provider) url.searchParams.set('provider', provider);
-  return runtimeCatalogCache.load(JSON.stringify([base, generation, runtimeId, provider ?? '']), async () => {
-    const held = opts?.refresh ? undefined : afterRemoteFirstPaint(connectionIdFromApiUrl(base));
+  return runtimeCatalogCache.load(key, async (refresh) => {
+    if (refresh) url.searchParams.set('refresh', '1');
+    const held = refresh ? undefined : afterRemoteFirstPaint(connectionIdFromApiUrl(base));
     if (held) await held;
     const res = await backendFetch(url.toString());
     if (!res.ok) throw new Error(`fetchRuntimeCatalog failed: ${res.status}`);
     return normalizeRuntimeCatalog(await res.json());
-  }, opts?.refresh);
+  }, opts?.refresh, (value) => {
+    if (fileScope && supportsCatalogFiles() && key === runtimeCatalogKey(base, runtimeId, provider, opts?.userId)) {
+      void writeCatalogFile(fileScope, value);
+    }
+  });
 }
 
 export async function saveProviderKey(

@@ -32,7 +32,7 @@ import {
 } from '../../contract/host';
 import { isHeadlessOwner, isInteractiveOwner } from './claudeOwner';
 import { resolveSubmitCallback } from '../../core/runMcpSlot';
-import type { ClaudeAdapterOptions } from './claudeAdapterOptions';
+import type { ClaudeAdapterOptions, ClaudePromptCacheTtl } from './claudeAdapterOptions';
 import { claudeSpawnPolicy, restrictedToolApproval } from './claudeRestrictedProfile';
 import {
   AGENT_RUN_TOOL_NAMES,
@@ -54,6 +54,7 @@ import { resolveShowImage } from '../../core/showImage';
 import { hostEventSink } from '../../core/hostEventSink';
 import { imageMimeType, prepareAttachments, type ResolvedAttachment } from '../../core/attachments';
 import { canonicalClaudeToolName } from './claudeToolNames';
+import { CLAUDE_SUBAGENT_TOOLS } from './claudeSubagentTracker';
 import type { AgentReasoning } from '../../contract/types';
 import { formatTokenCount, resolveReasoningOptions, subagentEndOf, SUBAGENT_SESSION_ENDED_ERROR, type SubagentInfo } from 'michi-shared';
 import { getClaudeReasoningCapabilities } from './claudeModelCatalog';
@@ -75,9 +76,10 @@ import {
 
 // claude --effort accepts low|medium|high|xhigh|max. Pi's "minimal" tier
 // has no claude equivalent, so it maps to the next-lowest claude level.
+type ClaudeEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 function reasoningToClaudeEffort(
   r: AgentReasoning | undefined,
-): 'low' | 'medium' | 'high' | 'xhigh' | 'max' | undefined {
+): ClaudeEffort | undefined {
   if (!r) return undefined;
   if (r === 'minimal') return 'low';
   return r;
@@ -114,6 +116,8 @@ function claudeSpawnEnvOverrides(input: { autoMemoryOff: boolean; forkBoundaryAt
 }
 // The PreToolUse hook's reason when the host requires its own approval (ClaudeAdapterOptions.requireHostApproval).
 const HOST_APPROVAL_REQUIRED = 'This tool call needs the user\'s approval in this turn';
+// Recent Agent/Task calls whose redirect decision is kept (ClaudeSession.subagentRedirects).
+const SUBAGENT_REDIRECTS_LIMIT = 64;
 
 // Session-state versions keep rising across sessions and backend restarts,
 // so a renderer never takes a newer session's state for an older one.
@@ -267,6 +271,8 @@ export class ClaudeSession implements AgentSession {
   private toolProfile: RuntimeToolProfile | undefined;
   private permissionBroker: RuntimePermissionBroker | undefined;
   private reasoning: AgentReasoning | null;
+  /** The --effort the live process started with; a running CLI keeps it (see servesEffortOf). */
+  private spawnedEffort: ClaudeEffort | undefined;
   private readonly systemPromptAppend: string | undefined;
   private readonly mcpRegistry: McpSlotProvider;
   private readonly bridge: AgentToolBridge;
@@ -330,6 +336,8 @@ export class ClaudeSession implements AgentSession {
   private readonly pendingSteers = new Set<string>();
   /** Every steer sent during the current turn, started or not. */
   private readonly turnSteers = new Set<string>();
+  /** The redirect decision (nativeSubagentRedirect) of recent Agent/Task calls, by tool_use id, oldest first. */
+  private readonly subagentRedirects = new Map<string, string | null>();
   /**
    * A result of this turn was held for a pending steer and no CLI turn has
    * started since: the CLI is between that result and the steer's turn.
@@ -407,9 +415,10 @@ export class ClaudeSession implements AgentSession {
     number,
     { resolve: (optionId: string | null) => void; timer: NodeJS.Timeout; toolName?: string; forced?: boolean }
   >();
+  /** Questions wait for the user with no time limit: answered, skipped, or ended with the turn or the call. */
   private readonly pendingUserInputs = new Map<
     number,
-    { resolve: (answers: UserInputAnswer[] | null) => void; timer: NodeJS.Timeout }
+    { resolve: (answers: UserInputAnswer[] | null) => void }
   >();
 
   // Disposed callback
@@ -863,6 +872,30 @@ export class ClaudeSession implements AgentSession {
     if (this.transport) this.syncNativeUltracode(this.transport);
   }
 
+  /**
+   * Whether the live process runs at the effort a fresh spawn for this chat
+   * would use. --effort is fixed at spawn and rebindIdentity cannot change
+   * it, so a warm process that started at another effort must not take the
+   * chat (ClaudeSessionManager cold-spawns instead).
+   */
+  servesEffortOf(reasoning: AgentReasoning | null, ownerUserId: string | null): boolean {
+    return this.spawnedEffort === this.effortFor(reasoning, ownerUserId);
+  }
+
+  private effortFor(reasoning: AgentReasoning | null, ownerUserId: string | null): ClaudeEffort | undefined {
+    return reasoningToClaudeEffort(resolveReasoningOptions(
+      { reasoning: true }, getClaudeReasoningCapabilities(this.model ?? 'sonnet'), undefined,
+      reasoning ?? this.host.config.defaultReasoning('claude', ownerUserId ?? undefined),
+    ).value);
+  }
+
+  /** ClaudeAdapterOptions.chatPromptCacheTtl, for a plain chat or a warm process (which serves only those). */
+  private chatPromptCacheTtl(): ClaudePromptCacheTtl | null {
+    const plainChat = ownerMode(this.owner) === 'interactive' && !this.ephemeral
+      && !this.toolProfile && !this.runtimeProfileHash && !this.permissionBroker;
+    return plainChat ? this.options.chatPromptCacheTtl?.() ?? null : null;
+  }
+
   matchesOwner(owner: RuntimeSessionOwner): boolean {
     return sameOwner(this.owner, owner);
   }
@@ -1187,10 +1220,10 @@ export class ClaudeSession implements AgentSession {
   }
 
   private clearInteractions(): void {
-    for (const entries of [this.pendingPermissions, this.pendingUserInputs]) {
-      for (const entry of entries.values()) { clearTimeout(entry.timer); entry.resolve(null); }
-      entries.clear();
-    }
+    for (const entry of this.pendingPermissions.values()) { clearTimeout(entry.timer); entry.resolve(null); }
+    this.pendingPermissions.clear();
+    for (const entry of this.pendingUserInputs.values()) entry.resolve(null);
+    this.pendingUserInputs.clear();
   }
 
   private signalProcess(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
@@ -1704,7 +1737,6 @@ export class ClaudeSession implements AgentSession {
   respondToUserInput(requestId: number, answers: UserInputAnswer[]): void {
     const entry = this.pendingUserInputs.get(requestId);
     if (!entry) return;
-    clearTimeout(entry.timer);
     this.pendingUserInputs.delete(requestId);
     entry.resolve(answers);
   }
@@ -1712,7 +1744,6 @@ export class ClaudeSession implements AgentSession {
   skipUserInput(requestId: number): void {
     const entry = this.pendingUserInputs.get(requestId);
     if (!entry) return;
-    clearTimeout(entry.timer);
     this.pendingUserInputs.delete(requestId);
     entry.resolve(null);
   }
@@ -1734,10 +1765,7 @@ export class ClaudeSession implements AgentSession {
     this.pendingPermissions.clear();
 
     // Reject pending user inputs
-    for (const [, entry] of this.pendingUserInputs) {
-      clearTimeout(entry.timer);
-      entry.resolve(null);
-    }
+    for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
     this.pendingUserInputs.clear();
 
     this.turnAbort?.abort();
@@ -2067,6 +2095,7 @@ export class ClaudeSession implements AgentSession {
     }, {
       // Background agents live in this process; retireProcess withdraws them.
       onBackgroundSubagents: (ids) => { if (isCurrent()) this.reportBackgroundSubagents(ids); },
+      redirectsSubagent: (id, name) => this.nativeSubagentRedirect(id, name) !== null,
       // A steer the CLI has not started when this result arrives runs as its
       // own CLI turn next; the host's turn goes on until that one ends.
       holdTurnEnd: () => {
@@ -2253,6 +2282,9 @@ export class ClaudeSession implements AgentSession {
       // A Stop or dispose while the library was read starts no process.
       this.turnAbort?.signal.throwIfAborted();
       if ((this.state as SessionState) === 'disposed') throw new Error('Claude session was disposed during startup');
+      const effort = this.effortFor(this.reasoning, this.ownerUserId);
+      this.spawnedEffort = effort;
+      const promptCacheTtl = this.chatPromptCacheTtl();
       const transport = await createClaudeSdkTransport({
         onMessage,
         onError: (error) => { if (!transportReady) startupError = error; else if (isCurrent()) this.failProcess(error); },
@@ -2262,6 +2294,7 @@ export class ClaudeSession implements AgentSession {
         log: (...args) => this.host.observability.log(...args),
         authorize: (name, input, id, signal) => this.authorizeSdkTool(name, input, id, signal),
         preToolUse: (name, input, id, signal) => this.enforceSdkPolicy(name, input, id, signal),
+        onAgentToolUse: (agentId, name, input) => this.workflowTap.observeAgentToolUse(agentId, name, input),
         cwd: this.cwd,
         tools: spawnPolicy.tools ? [...spawnPolicy.tools] : this.sdkBuiltinTools(),
         ...(spawnPolicy.disallowedTools ? { disallowedTools: [...spawnPolicy.disallowedTools] } : {}),
@@ -2294,10 +2327,8 @@ export class ClaudeSession implements AgentSession {
         // (see ClaudeCliFlags.bare); an Agent Run never needs them.
         bare,
         model: this.model,
-        effort: reasoningToClaudeEffort(resolveReasoningOptions(
-          { reasoning: true }, getClaudeReasoningCapabilities(this.model ?? 'sonnet'), undefined,
-          this.reasoning ?? this.host.config.defaultReasoning('claude', this.ownerUserId ?? undefined),
-        ).value),
+        effort,
+        ...(promptCacheTtl ? { promptCacheTtl } : {}),
         // Opt-in override for multi-profile setups (Michi: agent.claudeConfigDir
         // in ~/.michi/config.json). Undefined for everyone else — claude keeps
         // its ~/.claude default.
@@ -2538,6 +2569,32 @@ export class ClaudeSession implements AgentSession {
     }
   }
 
+  /**
+   * The host's reason when it redirects this call of Claude's own subagent
+   * tool (PermissionPolicyPort.nativeSubagentPolicy), else null. The
+   * PreToolUse hook and the roster share one decision per call, whichever
+   * sees it first, so a redirected call gets no roster entry to fail. A
+   * policy that throws redirects nothing: the call keeps the permission flow.
+   */
+  private nativeSubagentRedirect(toolUseId: string, toolName: string): string | null {
+    const permissions = this.host.permissions;
+    if (!permissions.nativeSubagentPolicy || !CLAUDE_SUBAGENT_TOOLS.has(toolName)) return null;
+    const decided = this.subagentRedirects.get(toolUseId);
+    if (decided !== undefined) return decided;
+    let message: string | null = null;
+    try {
+      const policy = permissions.nativeSubagentPolicy(this.owner, this.ownerUserId);
+      if (policy.mode === 'redirect') message = policy.message;
+    } catch (error) {
+      this.host.observability.log('warn', 'chat', 'claude native subagent policy failed; the call is not redirected', {
+        nodeId: this.nodeId, toolName, error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.subagentRedirects.set(toolUseId, message);
+    if (this.subagentRedirects.size > SUBAGENT_REDIRECTS_LIMIT) this.subagentRedirects.delete(this.subagentRedirects.keys().next().value as string);
+    return message;
+  }
+
   /** Apply mandatory Run restrictions before native auto-approval. Ordinary
    * chat policy still handles native permission requests through canUseTool;
    * a call the host requires approval for asks it even where the user's
@@ -2550,6 +2607,8 @@ export class ClaudeSession implements AgentSession {
     const toolName = name.replace(/^mcp____michi_internal____/, '');
     if (signal.aborted || this.turnAbort?.signal.aborted) return { behavior: 'deny', message: 'Turn cancelled' };
     if (!this.isToolAllowed(toolName)) return { behavior: 'deny', message: 'tool is not enabled for this Agent Run' };
+    const redirect = this.nativeSubagentRedirect(id, toolName);
+    if (redirect !== null) return { behavior: 'deny', message: redirect };
     if (toolName === 'ToolSearch' && this.toolProfile && !this.host.profile.isMaintenance?.(this.toolProfile)) return { behavior: 'allow', updatedInput: input };
     if (this.permissionBroker) return this.authorizeSdkTool(toolName, input, id, signal);
     if (this.hostRequiresApproval(name, input)) return { behavior: 'ask', message: HOST_APPROVAL_REQUIRED };
@@ -2884,11 +2943,7 @@ export class ClaudeSession implements AgentSession {
       const abort = () => this.skipUserInput(requestId);
       signal?.addEventListener('abort', abort, { once: true });
       const answers = await new Promise<UserInputAnswer[] | null>((resolve) => {
-        const timer = setTimeout(() => {
-          this.pendingUserInputs.delete(requestId);
-          resolve(null);
-        }, this.options.limits.approveTimeoutMs);
-        this.pendingUserInputs.set(requestId, { resolve, timer });
+        this.pendingUserInputs.set(requestId, { resolve });
         queue.push({ kind: 'user_input_request', requestId, questions });
       }).finally(() => signal?.removeEventListener('abort', abort));
 

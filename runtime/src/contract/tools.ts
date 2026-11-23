@@ -26,6 +26,8 @@ export const AGENT_RUN_TOOL_NAMES = [
   'cancel_agent',
   'watch_agent_runs',
   'update_agent_watch',
+  // A chat's: a Run is never offered it (no user confirms the card there).
+  'propose_delegation_policy',
 ] as const;
 export type AgentRunToolName = typeof AGENT_RUN_TOOL_NAMES[number];
 
@@ -93,6 +95,8 @@ export interface BridgeSaveContextArgs {
 export interface BridgeContextResult {
   /** Durable contexts row id. Present in the production bridge. */
   id?: string;
+  /** The Artifact's page, on a host that keeps Artifacts as pages (Michi's unified pages). */
+  pageId?: string;
   name: string;
   filePath: string;
   size: number;

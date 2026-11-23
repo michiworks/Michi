@@ -1,3 +1,4 @@
+import { MESSAGE_TEXT_SIZES } from 'michi-shared';
 import { useId, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRightIcon } from '../../icons';
@@ -12,10 +13,7 @@ import { DIM_STRENGTH_MIN, dimStrength, rememberDimStrength, toggleFocusDim } fr
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SETTINGS_PREVIEW_WIDTH, useSettingsAside, useSettingsAsideRoom, useSettingsLayout, useSettingsTarget } from './settingsPhone';
 import { getElectron } from '../../../../lib/electronBridge';
-import {
-  SIDEBAR_ROW_STYLES,
-  SIDEBAR_ROW_STYLE_LABELS,
-} from '../../sidebarRowStyle';
+import { SIDEBAR_ROW_STYLE_OPTIONS } from '../../sidebarRowStyle';
 
 /**
  * Live sample of what the Corner radius slider drives, built from the real
@@ -60,7 +58,7 @@ function CornerRadiusPreview() {
 const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
   'Interface font', 'Message font', 'Composer size', 'Code blocks', 'Code wrap', 'Corner radius',
   'Sidebar row style', 'Sidebar timestamps', 'Window glass', 'Sidebar glass',
-  'Glass defaults', 'Dim strength', 'Pane width mode',
+  'Dim strength', 'Pane width mode',
   'Default pane width', 'Single-pane reading width', 'Chrome rules',
 ]);
 
@@ -104,11 +102,8 @@ const CODE_BLOCK_STYLES: ReadonlyArray<RadioOption<CodeBlockStyle>> = [
   { value: 'header', label: 'Header' },
 ];
 
-/** What Glass defaults puts back. Window glass is a fix for flicker, so it stays as set. */
+/** What Sidebar glass's Reset puts back. Window glass is a fix for flicker, so it stays as set. */
 const GLASS_PREFS = ['sidebarTranslucency'] as const;
-
-/** Text size choices, in px of message text (messageFontSize). */
-const TEXT_SIZES = [14, 15, 16, 18] as const;
 
 /**
  * A phone's Text size: a preset of its own (prefs.phoneTextSize), unrelated
@@ -142,7 +137,7 @@ const sizeLabel = (size: number) => String(size);
  * shows as chosen.
  */
 function textSizeOptions(current: number): string[] {
-  const sizes: number[] = [...TEXT_SIZES];
+  const sizes: number[] = [...MESSAGE_TEXT_SIZES];
   if (!sizes.includes(current)) sizes.push(current);
   return sizes.sort((a, b) => a - b).map(sizeLabel);
 }
@@ -253,9 +248,11 @@ export function AppearancePane() {
         <SettingsRow label="Palette" description="Pick the current palette again to reset its accent.">
           <PalettePicker value={prefs.terminalPalette} onPick={pickPalette} />
         </SettingsRow>
-        <SettingsRow label="Accent" description="The highlight color of the current palette."
-          control={<AccentPicker value={currentAccent}
-            onPick={(color) => setPref('terminalAccentOverrides', { ...prefs.terminalAccentOverrides, [prefs.terminalPalette]: color })} />} />
+        {/* Under its name on one line, as Palette's choices are. */}
+        <SettingsRow label="Accent" description="The highlight color of the current palette.">
+          <AccentPicker value={currentAccent}
+            onPick={(color) => setPref('terminalAccentOverrides', { ...prefs.terminalAccentOverrides, [prefs.terminalPalette]: color })} />
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Reading">
@@ -283,17 +280,7 @@ export function AppearancePane() {
           control={<Switch on={prefs.reduceMotion} aria-label="Reduce motion" onChange={(value) => setPref('reduceMotion', value)} />} />
       </SettingsSection>
 
-      <SettingsSection title="Home">
-        <SettingsRow label="Pages recommendations"
-          description="Shows Pages recommendations, or your custom Home page, with the composer. Off shows only the composer."
-          control={<Switch on={prefs.homeRecommendations} aria-label="Pages recommendations on Home" onChange={(value) => setPref('homeRecommendations', value)} />} />
-      </SettingsSection>
-
-      <SettingsSection title="Features">
-        <SettingsRow label="Digest"
-          description="Synthesize selected chats into a source-tracked document. Off hides Digest everywhere; existing digests are kept."
-          control={<Switch on={prefs.digestEnabled} aria-label="Digest" onChange={(value) => setPref('digestEnabled', value)} />} />
-      </SettingsSection>
+      {/* Home's recommendations are in Settings › <name> › Pages, Digest in Experimental. */}
 
       {/* Sidebar threads per workspace is intentionally hidden: the
           sidebarThreadLimit pref still sets how many threads a workspace row
@@ -333,13 +320,10 @@ export function AppearancePane() {
               onChange={(value) => setPref('cornerRadius', value)} />}>
             <CornerRadiusPreview />
           </SettingsRow>
-          <SettingsRow label="Sidebar row style" description={<>
-            {SIDEBAR_ROW_STYLE_LABELS[prefs.sidebarRowStyle]}. The three card styles share one text spine (20 / 36 / 52) and
-            differ only in corner radius and fill width.
-          </>}>
+          <SettingsRow label="Sidebar row style" description="How thread rows in the sidebar are drawn.">
             <Radio
               label="Sidebar row style"
-              opts={SIDEBAR_ROW_STYLES}
+              opts={SIDEBAR_ROW_STYLE_OPTIONS}
               value={prefs.sidebarRowStyle}
               onChange={(value) => setPref('sidebarRowStyle', value)}
             />
@@ -348,11 +332,12 @@ export function AppearancePane() {
             control={<Switch on={prefs.showSidebarTimestamps} aria-label="Sidebar timestamps" onChange={(value) => setPref('showSidebarTimestamps', value)} />} />
           {glass && <SettingsRow label="Window glass" description="See the desktop through the sidebar. Turn off if drawers or ⌘K flicker."
             control={<Switch on={prefs.windowGlass} aria-label="Window glass" onChange={(value) => setPref('windowGlass', value)} />} />}
-          <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`} description="How much shows through the sidebar."
-            control={<Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"
-              onChange={(value) => setPref('sidebarTranslucency', value)} />} />
-          <SettingsRow label="Glass defaults" description="Puts Sidebar glass back to the tuned look."
-            control={<Button size="sm" disabled={glassIsDefault} onClick={resetGlass}>Reset</Button>} />
+          <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`} description="How much shows through the sidebar. Reset puts back the tuned look."
+            control={<>
+              <Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"
+                onChange={(value) => setPref('sidebarTranslucency', value)} />
+              <Button size="sm" disabled={glassIsDefault} aria-label="Reset Sidebar glass" onClick={resetGlass}>Reset</Button>
+            </>} />
           {!phone && <>
             <SettingsRow label="Dim strength" labelFor={`${id}-dim`} description="How much Dim unfocused panes lowers the other panes. Moving it turns dimming on."
               control={<Range id={`${id}-dim`} value={dimStrength(prefs.focusDim)} min={DIM_STRENGTH_MIN} max={100} step={5} unit="%"

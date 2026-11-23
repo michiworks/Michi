@@ -282,8 +282,9 @@ describe('MultiModelWorkCard', () => {
     expect(within(detail).queryByTestId('multi-model-excerpt')).toBeNull();
     await act(async () => { fireEvent.click(within(detail).getByRole('button', { name: 'Replace model' })); });
     expect(apiCalls.fetchReadyModels).toHaveBeenCalledWith('local', 'ws', expect.any(AbortSignal));
-    // WP4's picker, inline under the row's controls.
-    const picker = within(detail).getByRole('dialog', { name: 'Replace Kiro · Fable 5.1 · ready models only' });
+    // WP4's picker, a popover under the row's controls: outside the card, which clips.
+    const picker = screen.getByRole('dialog', { name: 'Replace Kiro · Fable 5.1 · ready models only' });
+    expect(detail.contains(picker)).toBe(false);
     expect(within(picker).getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Kiro', 'Codex', 'Antigravity']);
     const options = within(picker).getAllByRole('button');
     expect(options.map((option) => option.textContent)).toEqual([

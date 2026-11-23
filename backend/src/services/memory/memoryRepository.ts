@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import {
   isConversationMemoryMode,
   type ConversationMemoryMode,
+  type MemoryAudience,
   type MemoryImportSource,
   type MemoryKind,
   type MemoryMode,
@@ -24,6 +26,8 @@ import { IDLE_SINCE_SQL, NOT_EXPIRED_SQL } from './validity';
  */
 
 interface MemoryRow {
+  audience: MemoryAudience;
+  source_ref: string | null;
   row_id: number;
   id: string;
   owner_user_id: string;
@@ -57,7 +61,7 @@ interface MemoryRow {
 const COLUMNS = `m.row_id, m.id, m.owner_user_id, m.scope, m.workspace_id, m.kind, m.body, m.status, m.origin,
   m.source_node_id, m.source_message_id, m.source_turn_id, m.source_artifact_id, m.source_risk,
   m.supersedes_id, m.version, m.created_at, m.updated_at, m.keywords, m.event_at, m.observed_at, m.import_source, m.import_ref, m.topic,
-  m.valid_until`;
+  m.valid_until, m.audience, m.source_ref`;
 // A read by ids or links writes +owner_user_id: without statistics SQLite would take the owner's index for it and walk
 // every row of the owner's, not the id, supersedes or merged_into index.
 
@@ -81,6 +85,8 @@ function toRecord(row: MemoryRow): MemoryRecord {
   if (row.source_artifact_id !== null) source.artifactId = row.source_artifact_id;
   return {
     id: row.id,
+    audience: row.audience,
+    sourceRef: row.source_ref,
     ownerUserId: row.owner_user_id,
     scope: row.scope === 'workspace' && row.workspace_id !== null
       ? { kind: 'workspace', workspaceId: row.workspace_id }
@@ -121,6 +127,8 @@ export function workspaceAccessible(ownerUserId: string, workspaceId: string): b
 }
 
 export interface NewMemoryRow {
+  audience?: MemoryAudience;
+  sourceRef?: string | null;
   id: string;
   ownerUserId: string;
   workspaceId: string | null;
@@ -164,12 +172,12 @@ export function nextUnusedId(table: keyof typeof ID_SEQUENCES): number {
 export function insertMemoryRow(row: NewMemoryRow): MemoryRecord {
   getDb().prepare(`INSERT INTO memories (row_id, id, owner_user_id, scope, workspace_id, kind, body, status, origin,
       source_node_id, source_message_id, source_turn_id, source_artifact_id, source_risk, supersedes_id,
-      version, created_at, updated_at, keywords, event_at, observed_at, topic, valid_until)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`).run(
+      version, created_at, updated_at, keywords, event_at, observed_at, topic, valid_until, audience, source_ref)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     nextUnusedId('memories'), row.id, row.ownerUserId, row.workspaceId === null ? 'user' : 'workspace', row.workspaceId,
     row.kind, row.body, row.status, row.origin,
     row.source?.nodeId ?? null, row.source?.messageId ?? null, row.source?.turnId ?? null, row.source?.artifactId ?? null,
-    row.sourceRisk, row.supersedesId, row.now, row.now, encodeKeywords(row.keywords), row.eventAt, row.observedAt, row.topic, row.validUntil,
+    row.sourceRisk, row.supersedesId, row.now, row.now, encodeKeywords(row.keywords), row.eventAt, row.observedAt, row.topic, row.validUntil, row.audience ?? 'all', row.sourceRef ?? null,
   );
   const stored = findMemory(row.ownerUserId, row.id);
   if (!stored) throw new Error('memory insert was not readable');
@@ -178,7 +186,7 @@ export function insertMemoryRow(row: NewMemoryRow): MemoryRecord {
 
 /** The topics the owner's active memories in the user scope and this workspace use, most used first, then most recent. */
 export function topicsInUse(ownerUserId: string, workspaceId: string | null, limit: number): string[] {
-  return (getDb().prepare(`SELECT topic FROM memories
+  return (getDb().prepare(`SELECT topic FROM general_memories
       WHERE owner_user_id = ? AND topic IS NOT NULL AND status = 'active' AND (scope = 'user' OR workspace_id = ?)
       GROUP BY topic ORDER BY COUNT(*) DESC, MAX(updated_at) DESC LIMIT ?`).all(ownerUserId, workspaceId, limit) as Array<{ topic: string }>)
     .map((row) => row.topic);
@@ -197,7 +205,7 @@ export function setTopicIfUnset(ownerUserId: string, id: string, topic: string):
  * scripts match as written.)
  */
 export function spelledTopic(ownerUserId: string, topic: string): string {
-  const row = getDb().prepare(`SELECT topic FROM memories WHERE owner_user_id = ? AND topic IS NOT NULL AND lower(topic) = lower(?)
+  const row = getDb().prepare(`SELECT topic FROM general_memories WHERE owner_user_id = ? AND topic IS NOT NULL AND lower(topic) = lower(?)
     ORDER BY updated_at DESC LIMIT 1`).get(ownerUserId, topic) as { topic: string } | undefined;
   return row?.topic ?? topic;
 }
@@ -209,6 +217,7 @@ export function findMemory(ownerUserId: string, id: string): MemoryRecord | null
 }
 
 export interface MemoryRowChanges {
+  observedAt?: number;
   workspaceId?: string | null;
   kind?: MemoryKind;
   body?: string;
@@ -237,6 +246,7 @@ export function updateMemoryRow(
 ): MemoryRecord | null {
   const sets: string[] = [];
   const params: Array<string | number | null> = [];
+  if (changes.observedAt !== undefined) { sets.push('observed_at = ?'); params.push(changes.observedAt); }
   if (changes.workspaceId !== undefined) {
     sets.push('scope = ?', 'workspace_id = ?');
     params.push(changes.workspaceId === null ? 'user' : 'workspace', changes.workspaceId);
@@ -271,11 +281,11 @@ export function memoryVersionChain(ownerUserId: string, id: string): MemoryRecor
   if (!start) return [];
   const found = new Map<string, MemoryRecord>([[start.id, start]]);
   const linked = getDb().prepare(`SELECT ${COLUMNS} FROM memories m WHERE +m.owner_user_id = ?
-    AND (m.id IN (SELECT value FROM json_each(?)) OR m.supersedes_id IN (SELECT value FROM json_each(?)))`);
+    AND m.audience = ? AND (m.id IN (SELECT value FROM json_each(?)) OR m.supersedes_id IN (SELECT value FROM json_each(?)))`);
   let frontier = [start];
   while (frontier.length > 0 && found.size < MAX_CHAIN_VERSIONS) {
     const earlier = frontier.map((record) => record.supersedesId).filter((value): value is string => !!value);
-    const rows = linked.all(ownerUserId, JSON.stringify(earlier), JSON.stringify(frontier.map((record) => record.id))) as unknown as MemoryRow[];
+    const rows = linked.all(ownerUserId, start.audience ?? 'all', JSON.stringify(earlier), JSON.stringify(frontier.map((record) => record.id))) as unknown as MemoryRow[];
     frontier = [];
     for (const row of rows) {
       if (found.has(row.id)) continue;
@@ -297,7 +307,7 @@ export function memoryVersionChain(ownerUserId: string, id: string): MemoryRecor
 export function mergedPredecessors(ownerUserId: string, ids: readonly string[]): MemoryRecord[] {
   const given = new Set(ids);
   const found = new Map<string, MemoryRecord>();
-  const merged = getDb().prepare('SELECT id FROM memories WHERE +owner_user_id = ? AND merged_into_id IN (SELECT value FROM json_each(?)) ORDER BY row_id');
+  const merged = getDb().prepare('SELECT id FROM general_memories WHERE +owner_user_id = ? AND merged_into_id IN (SELECT value FROM json_each(?)) ORDER BY row_id');
   let frontier = [...given];
   while (frontier.length > 0 && found.size < MAX_CHAIN_VERSIONS) {
     const next: string[] = [];
@@ -317,7 +327,7 @@ export function mergedPredecessors(ownerUserId: string, ids: readonly string[]):
 /** The owner's memories consolidation merged directly into one of these ids, in row order. */
 export function mergedDirectlyInto(ownerUserId: string, ids: readonly string[]): MemoryRecord[] {
   if (ids.length === 0) return [];
-  return (getDb().prepare(`SELECT ${COLUMNS} FROM memories m WHERE +m.owner_user_id = ? AND m.merged_into_id IN (SELECT value FROM json_each(?))
+  return (getDb().prepare(`SELECT ${COLUMNS} FROM general_memories m WHERE +m.owner_user_id = ? AND m.merged_into_id IN (SELECT value FROM json_each(?))
     ORDER BY m.row_id`).all(ownerUserId, JSON.stringify(ids)) as unknown as MemoryRow[]).map(toRecord);
 }
 
@@ -396,6 +406,7 @@ function likePattern(term: string): string {
 const LIKE = `m.body LIKE ? ESCAPE '\\'`;
 
 export interface MemoryListFilter {
+  audience?: MemoryAudience;
   scope: MemoryScopeFilter;
   statuses: readonly MemoryStatus[];
   /** Every term must occur (a filter, not a ranking). */
@@ -407,8 +418,8 @@ export interface MemoryListFilter {
 
 /** Newest first; one extra row tells the caller whether another page exists. */
 export function listMemoryRows(ownerUserId: string, filter: MemoryListFilter): { records: MemoryRecord[]; lastRowId: number | null; more: boolean } {
-  const params: SqlParam[] = [ownerUserId];
-  const where = ['m.owner_user_id = ?'];
+  const params: SqlParam[] = [ownerUserId, filter.audience ?? 'all'];
+  const where = ['m.owner_user_id = ?', 'm.audience = ?'];
   const scope = scopeClause(filter.scope, params);
   if (!scope) return { records: [], lastRowId: null, more: false };
   where.push(scope, statusClause(filter.statuses, params));
@@ -450,9 +461,62 @@ type StoredMemoryRow = MemoryRow & { source_title: string | null };
  */
 const STORED_COLUMNS = `${COLUMNS},
     CASE WHEN n.purged_at IS NULL AND (n.deleted_at IS NULL OR n.deletion_group_id LIKE 'arch-%') AND n.memory_mode IS NULL THEN n.title END AS source_title`;
-const STORED_JOIN = 'FROM memories m LEFT JOIN nodes n ON n.id = m.source_node_id';
+const STORED_JOIN = 'FROM general_memories m LEFT JOIN nodes n ON n.id = m.source_node_id';
 const STORED_FROM = `SELECT ${STORED_COLUMNS}
   ${STORED_JOIN}`;
+
+/** Item-bound feedback applies while any of the objects it described is still pending. */
+const COMPANION_SOURCE_LIVE = `(
+  NOT EXISTS (SELECT 1 FROM memory_companion_items link WHERE link.memory_id = m.id)
+  OR EXISTS (SELECT 1 FROM memory_companion_items link JOIN companion_items item ON item.id = link.item_id
+    WHERE link.memory_id = m.id AND item.owner_user_id = m.owner_user_id AND item.status IN ('new','seen','snoozed')))`;
+
+/** Owner-scoped companion reads. Material from a card never crosses into a trusted memory pack or a tool result. */
+export function companionMemoryRows(ownerUserId: string, now: number, options: {
+  material: boolean; limit?: number; history?: boolean; query?: string; kind?: MemoryKind | null;
+  after?: number | null; before?: number | null; rowId?: number; id?: string; subject?: string;
+}): StoredMemory[] {
+  if (readMemoryMode(ownerUserId) === 'off') return [];
+  const where = ["m.owner_user_id = ?", "m.audience = 'companion'", options.material ? 'm.source_risk IS NOT NULL' : 'm.source_risk IS NULL'];
+  const params: SqlParam[] = [ownerUserId];
+  if (!options.history) { where.push("m.status = 'active'", NOT_EXPIRED_SQL, COMPANION_SOURCE_LIVE); params.push(now); }
+  for (const [column, value] of [['m.source_ref', options.subject], ['m.row_id', options.rowId], ['m.id', options.id], ['m.kind', options.kind]] as const) {
+    if (value != null) { where.push(`${column} = ?`); params.push(value); }
+  }
+  if (options.after != null) { where.push('m.observed_at >= ?'); params.push(options.after); }
+  if (options.before != null) { where.push('m.observed_at < ?'); params.push(options.before); }
+  for (const term of splitTerms(options.query ?? '').all) {
+    where.push("instr(lower(m.body || ' ' || m.keywords), lower(?)) > 0"); params.push(term);
+  }
+  const rows = getDb().prepare(`SELECT ${STORED_COLUMNS} FROM memories m LEFT JOIN nodes n ON n.id = m.source_node_id
+    WHERE ${where.join(' AND ')} ORDER BY COALESCE(m.last_confirmed_at,m.observed_at,m.created_at) DESC, m.row_id DESC LIMIT ?`)
+    .all(...params, options.limit ?? 15) as unknown as StoredMemoryRow[];
+  return storedRows(rows);
+}
+
+/** The user's dismissal or grouping choice. Renewal also works for an expired row. */
+export function upsertCompanionMemory(input: {
+  ownerUserId: string; sourceRef: string; body: string; sourceRisk: MemorySourceRisk | null;
+  validUntil: number | null; now: number; itemIds?: readonly string[];
+}): MemoryRecord | null {
+  const { ownerUserId, sourceRef, body, validUntil, now } = input;
+  if (readMemoryMode(ownerUserId) === 'off') return null;
+  return memoryTransaction(() => {
+    const previous = getDb().prepare(`SELECT ${COLUMNS} FROM memories m WHERE m.owner_user_id = ? AND m.audience = 'companion'
+      AND m.source_ref = ? AND m.status = 'active'`).get(ownerUserId, sourceRef) as MemoryRow | undefined;
+    const record = previous ? updateMemoryRow(ownerUserId, previous.id, previous.version, {
+      body, lastConfirmedAt: now, validUntil: validUntil === null || previous.valid_until === null ? null : Math.max(previous.valid_until, validUntil),
+    }, now) : insertMemoryRow({ id: `mem-${randomUUID()}`, ownerUserId, workspaceId: null, audience: 'companion', sourceRef,
+      body, kind: 'decision', status: 'active', origin: 'explicit', sourceRisk: input.sourceRisk, source: null,
+      supersedesId: null, keywords: [], topic: null, eventAt: null, observedAt: now, validUntil, now });
+    if (!record) throw new Error('Companion memory changed during renewal');
+    if (!previous) markMemoriesConfirmed(ownerUserId, [record.id], now);
+    getDb().prepare('DELETE FROM memory_companion_items WHERE memory_id = ?').run(record.id);
+    for (const itemId of new Set(input.itemIds)) getDb().prepare('INSERT INTO memory_companion_items VALUES (?, ?)').run(record.id, itemId);
+    bumpScopeVersion(ownerUserId, null, now);
+    return record;
+  });
+}
 
 /** Rows of STORED_FROM as StoredMemory. */
 function storedRows(rows: readonly StoredMemoryRow[]): StoredMemory[] {
@@ -500,7 +564,7 @@ export function profileMemoryRows(ownerUserId: string, limit: number, now = Date
 
 /** How many memories profileMemoryRows would read (at most `limit`). */
 export function profileMemoryCount(ownerUserId: string, limit: number): number {
-  return (getDb().prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM memories m
+  return (getDb().prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM general_memories m
       WHERE m.owner_user_id = ? AND m.status = 'active' AND m.scope = 'user' AND m.origin = 'extracted' LIMIT ?)`)
     .get(ownerUserId, limit) as { n: number }).n;
 }
@@ -513,7 +577,7 @@ export function profileMemoryCount(ownerUserId: string, limit: number): number {
  */
 export function userScopeChangesSince(ownerUserId: string, since: number, cap: number): number {
   const row = getDb().prepare(`SELECT
-      (SELECT COUNT(*) FROM (SELECT 1 FROM memories WHERE owner_user_id = ? AND scope = 'user' AND origin = 'extracted' AND updated_at > ? LIMIT ?))
+      (SELECT COUNT(*) FROM (SELECT 1 FROM general_memories WHERE owner_user_id = ? AND scope = 'user' AND origin = 'extracted' AND updated_at > ? LIMIT ?))
     + (SELECT COUNT(*) FROM (SELECT 1 FROM memory_extraction_tombstones WHERE owner_user_id = ? AND workspace_id IS NULL AND created_at > ?
         AND body_hash <> ? LIMIT ?)) AS n`)
     // A turn's own tombstone (recallIndex: the empty body's hash) removed no memory.
@@ -564,7 +628,7 @@ export function currentCorrection(ownerUserId: string, id: string): StoredMemory
   for (let step = 0; step < MAX_CORRECTION_STEPS && ids.length > 0; step += 1) {
     const list = JSON.stringify(ids);
     const rows = getDb().prepare(`${STORED_FROM} WHERE +m.owner_user_id = ? AND (m.supersedes_id IN (SELECT value FROM json_each(?))
-        OR m.id IN (SELECT o.merged_into_id FROM memories o WHERE +o.owner_user_id = ? AND o.merged_into_id IS NOT NULL
+        OR m.id IN (SELECT o.merged_into_id FROM general_memories o WHERE +o.owner_user_id = ? AND o.merged_into_id IS NOT NULL
           AND o.id IN (SELECT value FROM json_each(?))))
       ORDER BY m.row_id DESC`).all(ownerUserId, list, ownerUserId, list) as unknown as StoredMemoryRow[];
     const active = rows.find((row) => row.status === 'active');
@@ -598,7 +662,7 @@ function toConsolidationRow(row: ConsolidationRow): ConsolidationMemoryRow {
 /** The owner's memories with these ids, whatever their status (absent ones are missing from the result). */
 export function consolidationRows(ownerUserId: string, ids: readonly string[]): ConsolidationMemoryRow[] {
   if (ids.length === 0) return [];
-  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM memories m WHERE +m.owner_user_id = ? AND m.id IN (SELECT value FROM json_each(?))`)
+  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM general_memories m WHERE +m.owner_user_id = ? AND m.id IN (SELECT value FROM json_each(?))`)
     .all(ownerUserId, JSON.stringify(ids)) as unknown as ConsolidationRow[]).map(toConsolidationRow);
 }
 
@@ -606,14 +670,14 @@ const AFTER_CURSOR = '(m.updated_at > ? OR (m.updated_at = ? AND m.row_id > ?))'
 
 /** The owner's active, trusted memories written or changed after a consolidation cursor, oldest change first, at most `limit`. */
 export function consolidationRowsAfter(ownerUserId: string, cursor: { at: number; row: number }, limit: number): ConsolidationMemoryRow[] {
-  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM memories m WHERE m.owner_user_id = ? AND m.status = 'active'
+  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM general_memories m WHERE m.owner_user_id = ? AND m.status = 'active'
       AND m.source_risk IS NULL AND ${AFTER_CURSOR} ORDER BY m.updated_at, m.row_id LIMIT ?`)
     .all(ownerUserId, cursor.at, cursor.at, cursor.row, limit) as unknown as ConsolidationRow[]).map(toConsolidationRow);
 }
 
 /** How many of the owner's active, trusted memories wait after a consolidation cursor, and when the oldest of them changed. */
 export function consolidationWaiting(ownerUserId: string, cursor: { at: number; row: number }): { count: number; oldest: number | null } {
-  const row = getDb().prepare(`SELECT COUNT(*) AS n, MIN(m.updated_at) AS oldest FROM memories m WHERE m.owner_user_id = ?
+  const row = getDb().prepare(`SELECT COUNT(*) AS n, MIN(m.updated_at) AS oldest FROM general_memories m WHERE m.owner_user_id = ?
       AND m.status = 'active' AND m.source_risk IS NULL AND ${AFTER_CURSOR}`)
     .get(ownerUserId, cursor.at, cursor.at, cursor.row) as { n: number; oldest: number | null };
   return { count: row.n, oldest: row.oldest };
@@ -621,20 +685,20 @@ export function consolidationWaiting(ownerUserId: string, cursor: { at: number; 
 
 /** The owner's active, trusted memories in the user scope and these workspaces (any or all), for consolidation's same-body neighbours. */
 export function consolidationActiveRows(ownerUserId: string, workspaceIds: readonly string[]): ConsolidationMemoryRow[] {
-  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM memories m WHERE m.owner_user_id = ? AND m.status = 'active'
+  return (getDb().prepare(`SELECT ${CONSOLIDATION_COLUMNS} FROM general_memories m WHERE m.owner_user_id = ? AND m.status = 'active'
       AND m.source_risk IS NULL AND (m.scope = 'user' OR m.workspace_id IN (SELECT value FROM json_each(?))) ORDER BY m.row_id`)
     .all(ownerUserId, JSON.stringify(workspaceIds)) as unknown as ConsolidationRow[]).map(toConsolidationRow);
 }
 
 /** The workspaces the owner holds active workspace-scope memories in. */
 export function memoryWorkspaceIds(ownerUserId: string): string[] {
-  return (getDb().prepare(`SELECT DISTINCT workspace_id FROM memories WHERE owner_user_id = ? AND scope = 'workspace' AND status = 'active'
+  return (getDb().prepare(`SELECT DISTINCT workspace_id FROM general_memories WHERE owner_user_id = ? AND scope = 'workspace' AND status = 'active'
       ORDER BY workspace_id`).all(ownerUserId) as Array<{ workspace_id: string }>).map((row) => row.workspace_id);
 }
 
 /** How many active notes Michi wrote itself the owner has (extracted, not imported or edited by the user, trusted). */
 export function activeMichiNoteCount(ownerUserId: string): number {
-  return (getDb().prepare(`SELECT COUNT(*) AS n FROM memories WHERE owner_user_id = ? AND status = 'active' AND origin = 'extracted'
+  return (getDb().prepare(`SELECT COUNT(*) AS n FROM general_memories WHERE owner_user_id = ? AND status = 'active' AND origin = 'extracted'
       AND import_source IS NULL AND user_edited_at IS NULL AND source_risk IS NULL`).get(ownerUserId) as { n: number }).n;
 }
 
@@ -696,7 +760,7 @@ export function listOwnersWithStoredMode(mode: MemoryMode): string[] {
 
 /** Owners with at least one pending memory (left by an older version), in id order. */
 export function listOwnersWithPendingMemories(): string[] {
-  return (getDb().prepare("SELECT DISTINCT owner_user_id FROM memories WHERE status = 'pending' ORDER BY owner_user_id").all() as
+  return (getDb().prepare("SELECT DISTINCT owner_user_id FROM general_memories WHERE status = 'pending' ORDER BY owner_user_id").all() as
     Array<{ owner_user_id: string }>).map((row) => row.owner_user_id);
 }
 
@@ -707,7 +771,7 @@ export function listOwnersWithPendingMemories(): string[] {
 export function activeMemoryIdsWithBody(ownerUserId: string, workspaceId: string | null, body: string, now: number): string[] {
   const wanted = normalizeMemoryBody(body);
   const inWorkspace = workspaceId === null ? '' : ` OR (m.scope = 'workspace' AND m.workspace_id = ?)`;
-  return (getDb().prepare(`SELECT m.id, m.body FROM memories m WHERE m.owner_user_id = ? AND m.status = 'active' AND ${NOT_EXPIRED_SQL}
+  return (getDb().prepare(`SELECT m.id, m.body FROM general_memories m WHERE m.owner_user_id = ? AND m.status = 'active' AND ${NOT_EXPIRED_SQL}
       AND (m.scope = 'user'${inWorkspace}) ORDER BY m.row_id`)
     .all(...(workspaceId === null ? [ownerUserId, now] : [ownerUserId, now, workspaceId])) as Array<{ id: string; body: string }>)
     .filter((row) => normalizeMemoryBody(row.body) === wanted).map((row) => row.id);
@@ -723,7 +787,7 @@ export function activeMemoryIdsWithBody(ownerUserId: string, workspaceId: string
 export function activeMemoryWithBody(ownerUserId: string, workspaceId: string | null, body: string, now = Date.now()): StoredMemory | null {
   const wanted = normalizeMemoryBody(body);
   const inWorkspace = workspaceId === null ? '' : ` OR (m.scope = 'workspace' AND m.workspace_id = ?)`;
-  const rows = getDb().prepare(`SELECT m.id, m.body FROM memories m WHERE m.owner_user_id = ? AND m.status = 'active' AND ${NOT_EXPIRED_SQL}
+  const rows = getDb().prepare(`SELECT m.id, m.body FROM general_memories m WHERE m.owner_user_id = ? AND m.status = 'active' AND ${NOT_EXPIRED_SQL}
       AND (m.scope = 'user'${inWorkspace}) ORDER BY m.origin = 'explicit' DESC, m.row_id DESC`)
     .all(...(workspaceId === null ? [ownerUserId, now] : [ownerUserId, now, workspaceId])) as Array<{ id: string; body: string }>;
   const match = rows.find((row) => normalizeMemoryBody(row.body) === wanted);
@@ -783,16 +847,15 @@ export function deleteOwnerMemoryRows(ownerUserId: string): MemoryRecord[] {
   getDb().prepare('DELETE FROM memory_user_profiles WHERE owner_user_id = ?').run(ownerUserId);
   // Consolidation's log names only memory ids, all gone now; its cursor stays (what follows is new).
   getDb().prepare('DELETE FROM memory_consolidation_log WHERE owner_user_id = ?').run(ownerUserId);
-  getDb().prepare('DELETE FROM memory_turn_sources WHERE owner_user_id = ?').run(ownerUserId);
   // Guesses rest on the memories, all gone now.
   getDb().prepare('DELETE FROM memory_guesses WHERE owner_user_id = ?').run(ownerUserId);
   return rows.map(toRecord);
 }
 
 /** The owner's active memories from this turn, any origin (idx_memories_owner_source_turn). */
-export function activeMemoriesFromTurn(ownerUserId: string, turnId: string): Array<{ id: string; body: string; origin: MemoryOrigin }> {
-  return getDb().prepare("SELECT id, body, origin FROM memories WHERE owner_user_id = ? AND source_turn_id = ? AND status = 'active'")
-    .all(ownerUserId, turnId) as Array<{ id: string; body: string; origin: MemoryOrigin }>;
+export function activeMemoriesFromTurn(ownerUserId: string, turnId: string, audience: MemoryAudience = 'all'): Array<{ id: string; body: string; origin: MemoryOrigin }> {
+  return getDb().prepare("SELECT id, body, origin FROM memories WHERE owner_user_id = ? AND source_turn_id = ? AND status = 'active' AND audience = ?")
+    .all(ownerUserId, turnId, audience) as Array<{ id: string; body: string; origin: MemoryOrigin }>;
 }
 
 /** When a conversation's turn began (turns.started_at: the user sent it), or null when there is no such turn. */
@@ -822,7 +885,7 @@ export function michiNotesFromConversation(input: {
 
 /** Every owner's memories after a row id, in row order, any status (the recall index backfill pages through them). */
 export function memoriesAfterRow(afterRowId: number, limit: number): Array<{ rowId: number; record: MemoryRecord }> {
-  const rows = getDb().prepare(`SELECT ${COLUMNS} FROM memories m WHERE m.row_id > ? ORDER BY m.row_id LIMIT ?`)
+  const rows = getDb().prepare(`SELECT ${COLUMNS} FROM general_memories m WHERE m.row_id > ? ORDER BY m.row_id LIMIT ?`)
     .all(afterRowId, limit) as unknown as MemoryRow[];
   return rows.map((row) => ({ rowId: row.row_id, record: toRecord(row) }));
 }
@@ -835,7 +898,7 @@ export function activeMemoryBodies(ownerUserId: string, workspaceId: string | nu
   const inWorkspace = workspaceId === null ? '' : ` OR (m.scope = 'workspace' AND m.workspace_id = ?)`;
   const current = now === undefined ? '' : ` AND ${NOT_EXPIRED_SQL}`;
   const params: SqlParam[] = [ownerUserId, ...(now === undefined ? [] : [now]), ...(workspaceId === null ? [] : [workspaceId])];
-  return (getDb().prepare(`SELECT m.body FROM memories m WHERE m.owner_user_id = ? AND m.status = 'active'${current}
+  return (getDb().prepare(`SELECT m.body FROM general_memories m WHERE m.owner_user_id = ? AND m.status = 'active'${current}
       AND (m.scope = 'user'${inWorkspace})`).all(...params) as Array<{ body: string }>).map((row) => row.body);
 }
 
@@ -865,8 +928,13 @@ export function purgeOwnerMemories(ownerUserId: string): void {
   db.prepare('DELETE FROM memory_import_items WHERE owner_user_id = ?').run(ownerUserId);
   db.prepare('DELETE FROM memory_consolidation_log WHERE owner_user_id = ?').run(ownerUserId);
   db.prepare('DELETE FROM memory_consolidation_state WHERE owner_user_id = ?').run(ownerUserId);
-  db.prepare('DELETE FROM memory_turn_sources WHERE owner_user_id = ?').run(ownerUserId);
   db.prepare('DELETE FROM memory_guesses WHERE owner_user_id = ?').run(ownerUserId);
   db.prepare('DELETE FROM meta WHERE key IN (?, ?)').run(NOTICE_MOVED_KEY(ownerUserId), NOTICE_SEEN_KEY(ownerUserId));
   purgeOwnerExtraction(ownerUserId);
+}
+
+/** The Settings library also keeps expired notes available for renewal or deletion. */
+export function companionMemoryCount(ownerUserId: string): number {
+  return (getDb().prepare("SELECT COUNT(*) AS n FROM memories WHERE owner_user_id = ? AND audience = 'companion' AND status = 'active'")
+    .get(ownerUserId) as { n: number }).n;
 }

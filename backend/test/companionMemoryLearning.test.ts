@@ -14,20 +14,16 @@ import { enableSyntheticCompanionSources } from './helpers/companionSources';
  */
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import express from 'express';
 import { applyTurnEvent, createDurableTurn, type ChatStreamEvent, type CompanionPresenceInput, type CompanionTaintDetail } from 'michi-shared';
 import { memoryTool } from '../src/agents/memoryTools';
 import { registerRuntime } from '../src/agents/registry';
 import type { AgentRuntime } from '../src/agents/types';
 import { assistantPurposeKey, isAssistantWorkspace } from '../src/assistant/identity';
 import { activateAssistantConversation, currentAssistantNodeId, ensureAssistant, resetAssistant, type AssistantInfo } from '../src/assistant/store';
-import { setupMemoryRoutes } from '../src/routes/memories';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { COMPANION_BEACON_TTL_MS, CompanionPresence } from '../src/services/companion/presence';
 import { closeDb, getDb, initDb } from '../src/services/db';
@@ -49,7 +45,7 @@ import { memoryRef } from '../src/services/memory/memoryRefs';
 import { createMemory } from '../src/services/memory/memoryService';
 import { indexTurn, recallableWorkspaces, recallSearch, startRecallBackfill } from '../src/services/memory/recallIndex';
 import { recentConversations } from '../src/services/memory/recentConversations';
-import { attributeTurn, noteDelivered, replySourcesView, resetReplySources } from '../src/services/memory/replySources';
+import { attributeTurn, noteDelivered, resetReplySources } from '../src/services/memory/replySources';
 import { PageMaintenanceConfigService } from '../src/services/pages/maintenanceConfig';
 import { isSchedulableWorkspace } from '../src/services/scheduledJobs/chatExecutor';
 import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
@@ -423,7 +419,7 @@ describe('V in the recall index', () => {
 });
 
 describe('reply sources of V', () => {
-  test('a V reply is attributed to what V was given and its route reads it back; a check-in node id is refused', async () => {
+  test('a V reply is attributed to what V was given', () => {
     const dog = createMemory({ ownerUserId: ME }, { scope: { kind: 'user' }, kind: 'fact', body: 'The user\'s dog is called Biscuit.',
       keywords: ['dog', 'Biscuit'], status: 'active', origin: 'extracted' });
     const row = getDb().prepare('SELECT row_id, version FROM memories WHERE id = ?').get(dog.id) as { row_id: number; version: number };
@@ -435,26 +431,6 @@ describe('reply sources of V', () => {
     const attributed = attributeTurn({ ownerUserId: null, nodeId: v.nodeId, turnId: 'v-1', humanOrigin: true, userText: 'What is my dog called?',
       assistantText: 'Your dog is called Biscuit.', outcome: 'completed', status: 'ended', persisted: true });
     assert.deepEqual(attributed?.used.map((entry) => entry.id), [dog.id]);
-    const view = replySourcesView({ ownerUserId: ME }, v.nodeId, ['a-v-1']);
-    assert.deepEqual(view.messages.map((message) => message.sources.map((source) => source.memoryId)), [[dog.id]]);
-
-    const app = express();
-    app.use(express.json());
-    app.use('/api', setupMemoryRoutes());
-    const server = app.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    try {
-      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-      const checkin = makeCheckinNode(v.workspaceId, 'run-1');
-      const refused = await fetch(`${base}/nodes/${checkin}/memory-sources?messages=a-x`);
-      assert.equal(refused.status, 400);
-      assert.equal(((await refused.json()) as { code: string }).code, 'reserved_node_id');
-      const answered = await fetch(`${base}/nodes/${v.nodeId}/memory-sources?messages=a-v-1`);
-      assert.equal(answered.status, 200);
-      assert.deepEqual(await answered.json(), view);
-    } finally {
-      await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
-    }
   });
 });
 

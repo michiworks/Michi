@@ -5,7 +5,7 @@ import { isDenied, isFailedStatus, isRunningStatus, isStoppedStatus, toolErrorLi
 import { parseDetailObject, toolCommand, toolPath, toolRowDetail } from './toolInput';
 import { bareToolName } from './toolTitle';
 import { michiCopy, toolKind } from './toolKind';
-import { commandGist, commandHead, commandPhrase } from './commandPhrase';
+import { commandGist, commandHead, commandPhrase, isSimpleCommand } from './commandPhrase';
 import { BUCKET_BASE, intentText, objectOf } from './toolPhrase';
 
 /** A step's name: the agent's words as written, else Michi's fact in the base form ("Edit index.css"). */
@@ -32,6 +32,14 @@ const shortPath = (p: string) => {
   return parts.length > 3 ? `…/${parts.slice(-3).join('/')}` : p;
 };
 
+/** A file's path beside a name that already says the file ("Edit index.css"): its folder, else the whole path. */
+function pathBeside(name: string, path: string): string | undefined {
+  const parts = path.split(/[\\/]+/).filter(Boolean);
+  const base = parts.pop();
+  if (!base || !name.includes(base)) return shortPath(path);
+  return parts.length ? shortPath(`${/^[\\/]/.test(path) ? '/' : ''}${parts.join('/')}`) : undefined;
+}
+
 /**
  * What a step touched, muted beside its name: a command's gist, a path (an edit with its lines), where a search ran.
  * A step named in the agent's words has none: they say what it was for, and its payload has the command.
@@ -40,14 +48,20 @@ const shortPath = (p: string) => {
 export function stepDetail(tool: ToolCallState): string | undefined {
   const kind = toolKind(tool);
   if (kind !== 'edit' && kind !== 'write' && intentText(tool)) return undefined;
-  if (kind === 'bash') { const c = toolCommand(tool); return c ? commandGist(c) : undefined; }
+  if (kind === 'bash') {
+    const c = toolCommand(tool);
+    if (!c) return undefined;
+    // A simple search says where it looked; its name already has the pattern.
+    const p = isSimpleCommand(c) ? commandPhrase(c) : null;
+    return p?.verb === 'search' ? (p.where ? `in ${p.where}` : undefined) : commandGist(c);
+  }
   if (kind === 'edit' || kind === 'write') {
     const path = toolPath(tool);
     const { added: plus, removed: minus } = editLineDelta((parseDetailObject(tool.inputJson) ?? {}) as Record<string, unknown>) ?? { added: 0, removed: 0 };
     const delta = [plus ? `+${plus}` : '', minus ? `−${minus}` : ''].filter(Boolean).join(' ');
-    return [delta, path && shortPath(path)].filter(Boolean).join(' · ') || undefined;
+    return [delta, path && pathBeside(stepName(tool).text, path)].filter(Boolean).join(' · ') || undefined;
   }
-  if (kind === 'read') { const p = toolPath(tool); return p ? shortPath(p) : undefined; }
+  if (kind === 'read') { const p = toolPath(tool); return p ? pathBeside(stepName(tool).text, p) : undefined; }
   if (kind === 'grep' || kind === 'glob') { const p = toolPath(tool); return p ? `in ${shortPath(p)}` : undefined; }
   if (kind === 'subagent' || michiCopy(tool)) return undefined;
   return toolRowDetail(tool);

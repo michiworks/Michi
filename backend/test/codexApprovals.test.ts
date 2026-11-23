@@ -17,7 +17,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { CodexRuntime } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
-import { CODEX_SERVER_REQUESTS } from 'michi-runtime/internal/adapters/codex/codexProtocol';
+import { CODEX_HOST_MCP_SERVER, CODEX_SERVER_REQUESTS } from 'michi-runtime/internal/adapters/codex/codexProtocol';
 import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import { runOwner } from './helpers/owners';
@@ -46,6 +46,7 @@ function makeStubClient(threadId = 'thread-approval-test'): CodexAppServerClient
     request: async (method: string, params: Record<string, unknown>): Promise<unknown> => {
       if (method === 'thread/start') return { threadId: params.ephemeral ? titleThreadId : threadId };
       if (method === 'model/list') return { data: [] };
+      if (method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
       if (method === 'turn/start') {
         if (params.threadId === titleThreadId) {
           queueMicrotask(() => client._emit(titleThreadId, 'turn/completed', {
@@ -295,6 +296,37 @@ test('an unanswered approval times out as decline with permission_resolved; a la
   assert.equal(events.length, count, 'a late answer pushes nothing');
 });
 
+test('a question outlasts the approval timeout and is answered when the user answers', async (t) => {
+  const client = makeStubClient();
+  const runtime = new CodexRuntime(
+    { ...codexTestOptions({ approveTimeoutMs: 20 }), bridge: makeStubBridge(), mcpSlots: makeStubMcpRegistry() },
+    { client },
+  );
+  const session = await runtime.newSession({ sessionId: 'node-question-wait', cwd: '/tmp/test', model: 'test-model' }) as CodexSession;
+  const events: Array<{ kind: string; requestId?: number }> = [];
+  const turn = (async () => {
+    for await (const event of session.send('Ask me something')) events.push(event as { kind: string; requestId?: number });
+  })();
+  t.after(async () => {
+    client._emit(session.threadId, 'turn/completed', { threadId: session.threadId, turn: { id: 'turn-1', status: 'completed' } });
+    await runtime.shutdown();
+    await turn;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  let settled = false;
+  const response = client._fireServerRequest(
+    CODEX_SERVER_REQUESTS.requestUserInput,
+    { threadId: 'thread-approval-test', questions: [{ id: 'continue', question: 'Continue?', options: [] }] },
+  ).finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const request = events.find((event) => event.kind === 'user_input_request');
+  assert.ok(request, 'asked in the chat');
+  assert.equal(settled, false, 'still waiting after the approval timeout');
+  session.respondToUserInput(request.requestId!, [{ question: 'Continue?', answer: 'Yes' }]);
+  assert.deepEqual({ ...(await response as { answers: object }).answers }, { continue: { answers: ['Yes'] } });
+});
+
 test('approval with missing threadId in params → immediate decline', async () => {
   const client = makeStubClient();
   makeRuntime(client);
@@ -310,10 +342,10 @@ test('approval with missing threadId in params → immediate decline', async () 
 // ---- Agent Run approval routing tests (T06) ---------------------------------
 
 test('agent_run approval delegates to permissionBroker, not the chat policy', async (t) => {
-  const brokerRequests: Array<{ toolName: string }> = [];
+  const brokerRequests: Array<{ toolName: string; outsideSandbox?: true }> = [];
   const broker: any = {
     async requestPermission(req: any) {
-      brokerRequests.push({ toolName: req.toolName });
+      brokerRequests.push({ toolName: req.toolName, outsideSandbox: req.outsideSandbox });
       return 'allow_once';
     },
   };
@@ -339,7 +371,7 @@ test('agent_run approval delegates to permissionBroker, not the chat policy', as
   );
 
   assert.equal(brokerRequests.length, 1, 'broker should have been called');
-  assert.equal(brokerRequests[0].toolName, 'bash');
+  assert.deepEqual(brokerRequests[0], { toolName: 'bash', outsideSandbox: true }, 'Codex asks only to leave its sandbox');
   assert.deepEqual(result, { decision: 'accept' }, 'allow_once from broker → accept');
 
   await runtime.shutdown();

@@ -247,8 +247,9 @@ export interface ChatStreamPayloads {
   follow_ups_status: { status: "in_progress" | "completed" | "failed" };
   commands: { commands: AgentCommand[] };
   session_state: AgentSessionState;
-  artifact_saved: { contextId?: string; name: string; filePath: string; size?: number };
-  artifact_updated: { contextId?: string; name: string; filePath: string; size?: number };
+  /** pageId: the Artifact's page, from a backend with unified pages (docs/features/unified-pages.md). */
+  artifact_saved: { contextId?: string; name: string; filePath: string; size?: number; pageId?: string };
+  artifact_updated: { contextId?: string; name: string; filePath: string; size?: number; pageId?: string };
   /** An agent removed this artifact's registration (delete_artifact); its file stays on disk. */
   artifact_deleted: { contextId?: string; name: string };
   permission_resolved: { requestId: number };
@@ -509,12 +510,14 @@ const parsers = {
     name: stringOrEmpty(data.name),
     filePath: stringOrEmpty(data.filePath),
     size: optionalFiniteNumber(data.size),
+    ...(optionalString(data.pageId) ? { pageId: optionalString(data.pageId) } : {}),
   }),
   artifact_updated: (data) => ({
     contextId: optionalString(data.contextId),
     name: stringOrEmpty(data.name),
     filePath: stringOrEmpty(data.filePath),
     size: optionalFiniteNumber(data.size),
+    ...(optionalString(data.pageId) ? { pageId: optionalString(data.pageId) } : {}),
   }),
   artifact_deleted: (data) => ({
     contextId: optionalString(data.contextId),

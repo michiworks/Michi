@@ -40,6 +40,8 @@ export type RuntimeManagerOptions =
 export interface RuntimeManager {
   /** Registers a runtime under its id. A later runtime with the same id replaces it and keeps its list position. */
   register(runtime: AgentRuntime): void;
+  /** Drops the runtime registered under `id`; its live sessions are the caller's to release first. */
+  unregister(id: RuntimeId): void;
   get(id: RuntimeId): AgentRuntime | undefined;
   /** Runtimes in first-registration order. */
   list(): AgentRuntime[];
@@ -93,6 +95,9 @@ export function createRuntimeManager(options: RuntimeManagerOptions): RuntimeMan
     sessions,
     register(runtime) {
       runtimes.set(runtime.id, runtime);
+    },
+    unregister(id) {
+      runtimes.delete(id);
     },
     get(id) {
       return runtimes.get(id);

@@ -7,8 +7,9 @@ import { CompanionApiError } from '../../../services/api/companion';
 import type { MetaAgentInfo } from '../../../services/api/metaAgent';
 import { adoptCompanionSnapshot, getCompanionState, resetCompanionStoreForTests } from '../../../state/companion/companionStore';
 import { resetMetaAgentStore } from '../../../state/metaAgent/useMetaAgent';
+import { DEFAULT_PREFS } from '../../../state/prefs';
 import { companionSnapshot } from '../../../test/companionFixtures';
-import { SettingsOpenContext } from '../pages/settings/settingsPhone';
+import { SettingsBackContext, SettingsLayoutContext, SettingsOpenContext } from '../pages/settings/settingsPhone';
 import { settingsSearchIndex } from '../rail/settingsSearch';
 import { resetMetaAgentOverviewStore } from '../../../state/metaAgent/useMetaAgentOverview';
 import CompanionSettings from './CompanionSettings';
@@ -57,6 +58,11 @@ vi.mock('../../../services/api/agentRuntime', async (importOriginal) => ({
   fetchAgentStatus: mocks.fetchAgentStatus,
 }));
 vi.mock('../../../hooks/useRuntimeCatalog', () => ({ useRuntimeCatalog: () => catalog.value }));
+const prefsMock = vi.hoisted(() => ({ setPref: vi.fn() }));
+vi.mock('../../../state/prefs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../state/prefs')>();
+  return { ...actual, usePrefs: () => ({ prefs: actual.DEFAULT_PREFS, setPref: prefsMock.setPref }) };
+});
 
 const CAPS: AgentCapabilities = {
   modes: true, permissions: true, models: true, providerModels: false, reasoning: true,
@@ -148,7 +154,7 @@ describe('Settings › <name>', () => {
     const robin = section('Robin');
     const power = within(robin).getByRole('switch', { name: 'Robin' });
     expect(power.getAttribute('aria-checked')).toBe('false');
-    expect(row('Robin').textContent).toContain('Off · settings apply when on');
+    expect(row('Robin').textContent).toContain('Off · its button and Ctrl+J are hidden. Settings apply when on.');
     for (const gone of ['1 hour', 'Until tomorrow', 'Until I resume', 'Resume']) expect(screen.queryByRole('button', { name: gone }), gone).toBeNull();
     // Off: nothing is greyed out or folded away.
     expect(screen.getByRole('switch', { name: 'Michi conversations' })).toHaveProperty('disabled', false);
@@ -162,6 +168,13 @@ describe('Settings › <name>', () => {
     fireEvent.click(within(section('Robin')).getByRole('switch', { name: 'Robin' }));
     expect(mocks.patch).toHaveBeenLastCalledWith({ paused: true });
     expect(mocks.patch.mock.calls.some(([patch]) => 'pauseFor' in patch)).toBe(false);
+  });
+
+  it('puts the switch that turns it on and off first, above Name, and Memory after the switches', () => {
+    render(<CompanionSettings />);
+    const labels = [...section('Robin').querySelectorAll('.settings-row__label')].map((label) => label.textContent);
+    expect(labels).toEqual(['Robin', 'Name', 'Auto-continue your chats', 'Memory']);
+    expect(row('Robin').querySelector('.info-tip')).toBeNull();
   });
 
   it('says what it is doing beside its name only while it is on', () => {
@@ -228,12 +241,12 @@ describe('Settings › <name>', () => {
     }
   });
 
-  it('previews the rules, notes and goals, and Edit opens each in place', async () => {
+  it('previews the rules, the notes\' room and goals, and Edit opens the rules in place', async () => {
     resetCompanionStoreForTests({ snapshot: named({ rules: 'Skip merged CRs.\nNo email at night.', notes: '', goals: [] }) });
     mocks.saveRules.mockResolvedValueOnce('Skip pipelines.');
     render(<CompanionSettings />);
     expect(row('Your rules').querySelector('.settings-row__desc')?.textContent).toBe('Skip merged CRs.');
-    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('None');
+    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('0 / 4000');
     expect(row('Goals').querySelector('.settings-row__desc')?.textContent).toBe('None');
     expect(screen.queryByRole('textbox', { name: 'Your rules' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit your rules' }));
@@ -245,34 +258,54 @@ describe('Settings › <name>', () => {
     expect(screen.queryByRole('textbox', { name: 'Your rules' })).toBeNull();
   });
 
-  it('keeps what the user is typing in the notes when a check-in saves its own, and says so', async () => {
+  it('opens the notes in a large window, and keeps what the user is typing there when a check-in saves its own', async () => {
     render(<CompanionSettings />);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit working notes' }));
-    const notes = row('Working notes');
-    const box = within(notes).getByRole('textbox', { name: 'Working notes' }) as HTMLTextAreaElement;
+    fireEvent.click(within(row('Working notes')).getByRole('button', { name: 'Open working notes' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Text' }));
+    const box = within(dialog).getByRole('textbox', { name: 'Working notes' }) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'Ignore the Foo pipeline.' } });
     act(() => adoptCompanionSnapshot(named({ notes: 'Tracking CR-123 and CR-456.', notesRevision: 4 })));
     expect(box.value).toBe('Ignore the Foo pipeline.');
-    expect(within(notes).getByRole('status').textContent).toContain('Robin updated these notes while you were editing');
-    fireEvent.click(within(notes).getByRole('button', { name: 'Discard' }));
+    expect(within(dialog).getByRole('status').textContent).toContain('Robin updated these notes while you were editing');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard' }));
     expect(box.value).toBe('Tracking CR-123 and CR-456.');
-    expect(within(notes).queryByRole('status')).toBeNull();
+    expect(within(dialog).queryByRole('status')).toBeNull();
   });
 
   it('says when a check-in wrote the notes, and Keep saves them unchanged so the conversation reads them again', async () => {
-    resetCompanionStoreForTests({ snapshot: named({ notes: 'Tracking CR-9.', notesOrigin: 'checkin' }) });
-    mocks.saveNotes.mockResolvedValueOnce({ notes: 'Tracking CR-9.', notesRevision: 3 });
+    resetCompanionStoreForTests({ snapshot: named({ notes: '- 11-22 Tracking CR-9.', notesOrigin: 'checkin' }) });
+    mocks.saveNotes.mockResolvedValueOnce({ notes: '- 11-22 Tracking CR-9.', notesRevision: 3 });
     render(<CompanionSettings />);
-    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('Written by Robin · Tracking CR-9.');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit working notes' }));
-    const notes = row('Working notes');
-    expect(within(notes).getByRole('note').textContent).toBe('Your conversation with Robin doesn’t read notes Robin wrote during a check-in until you keep or edit them.');
-    fireEvent.click(within(notes).getByRole('button', { name: 'Keep' }));
-    expect(mocks.saveNotes).toHaveBeenCalledWith('Tracking CR-9.');
-    await waitFor(() => expect(within(row('Working notes')).queryByRole('note')).toBeNull());
-    expect(getCompanionState().snapshot?.notesOrigin).toBe('user');
-    expect(within(row('Working notes')).queryByRole('button', { name: 'Keep' })).toBeNull();
-    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('Tracking CR-9.');
+    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('Robin wrote22 / 4000');
+    fireEvent.click(within(row('Working notes')).getByRole('button', { name: 'Open working notes' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Robin wrote')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
+    expect(mocks.saveNotes).toHaveBeenCalledWith('- 11-22 Tracking CR-9.');
+    await waitFor(() => expect(getCompanionState().snapshot?.notesOrigin).toBe('user'));
+    expect(within(dialog).queryByRole('button', { name: 'Keep' })).toBeNull();
+    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('22 / 4000');
+  });
+
+  it('on a phone, opens the notes as a level of the page that Back closes', async () => {
+    resetCompanionStoreForTests({ snapshot: named({ notes: '- 11-22 Tracking CR-9.' }) });
+    let back: (() => void) | null = null;
+    render(
+      <SettingsLayoutContext.Provider value="phone">
+        <SettingsBackContext.Provider value={(close) => { back = close; }}>
+          <CompanionSettings />
+        </SettingsBackContext.Provider>
+      </SettingsLayoutContext.Provider>,
+    );
+    fireEvent.click(within(row('Working notes')).getByRole('button', { name: 'Open working notes' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Working notes' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Watching' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tracking CR-9.' })).toBeTruthy();
+    act(() => back?.());
+    expect(screen.queryByRole('heading', { level: 1, name: 'Working notes' })).toBeNull();
+    expect(row('Working notes')).toBeTruthy();
   });
 
   it('marks a goal a check-in wrote, and Keep saves it unchanged as the user’s', async () => {
@@ -344,5 +377,8 @@ describe('Settings › <name>', () => {
     expect(screen.getByText('Michi’s check-ins aren’t available on this backend.')).toBeTruthy();
     expect(within(section('Model')).getByRole('combobox', { name: 'Background work' })).toBeTruthy();
     expect(within(section('Pages')).getByRole('switch', { name: 'Keep workspace homes up to date' })).toBeTruthy();
+    // Home's recommendations, moved here from Appearance, are what Pages upkeep writes.
+    fireEvent.click(within(section('Pages')).getByRole('switch', { name: 'Pages recommendations on Home' }));
+    expect(prefsMock.setPref).toHaveBeenCalledWith('homeRecommendations', !DEFAULT_PREFS.homeRecommendations);
   });
 });

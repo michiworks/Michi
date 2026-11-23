@@ -87,8 +87,8 @@ test('shows the Claude catalog label before opening the picker in Home and a new
   await expect(page.getByRole('dialog', { name: 'Model settings' })).toBeVisible();
   await page.keyboard.press('Escape');
   // The store separately fetches /models once at startup to sanitize saved IDs.
-  // Home, the new pane and repeated picker opens share one runtime catalog request.
-  expect(catalogRequests.filter((endpoint) => endpoint === 'runtime-catalog')).toEqual(['runtime-catalog']);
+  // Home and the pane share the snapshot. Each open checks for changes.
+  await expect.poll(() => catalogRequests.filter((endpoint) => endpoint === 'runtime-catalog').length).toBe(3);
   await page.locator(COMPOSER_EDITOR).first().fill('Continue with the same model');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect.poll(() => ensures.length).toBe(2);
@@ -192,6 +192,135 @@ test('offers Ultracode for a Claude pane only, saves it for the chat and marks t
   await page.keyboard.press('Escape');
   await expect(trigger).not.toHaveAttribute('aria-label', /Ultracode/);
   await expect(trigger.locator('[data-ultracode]')).toHaveCount(0);
+});
+
+test('offers Ultrafast on Home and saves it before the new chat starts', async ({ page }, testInfo) => {
+  const { status, ensures, patches } = await installComposerModels(page);
+  const tierSaves: Array<{ nodeId: string; body: Record<string, unknown> }> = [];
+  const requestOrder: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && /\/chats\/[^/]+\/message$/.test(new URL(request.url()).pathname)) {
+      requestOrder.push('message');
+    }
+  });
+  await page.route('**/api/agent/runtime-catalog*', async (route) => {
+    await route.fulfill({ json: {
+      models: [{ id: status.model, label: 'GPT-5.4', serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }],
+      providers: [], capabilities: status.capabilities,
+    } });
+  });
+  await page.route('**/api/nodes/*/service-tier', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    const nodeId = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!);
+    tierSaves.push({ nodeId, body });
+    requestOrder.push('tier');
+    status.defaultServiceTier = body.serviceTier as string | null;
+    await route.fulfill({ json: { serviceTier: body.serviceTier } });
+  });
+  await bootWithWorkspace(page, 'Home speed');
+  const trigger = page.getByRole('button', { name: /^Model settings:/ });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  const ultrafast = picker.getByRole('switch', { name: 'Ultrafast' });
+  await expect(ultrafast).toHaveAttribute('aria-checked', 'false');
+  await ultrafast.click();
+  await expect(ultrafast).toHaveAttribute('aria-checked', 'true');
+  await expect(trigger).toHaveAttribute('aria-label', /Ultrafast on/);
+  expect(tierSaves).toHaveLength(0);
+  await picker.screenshot({ path: testInfo.outputPath('home-ultrafast.png') });
+  await page.keyboard.press('Escape');
+  await page.locator(COMPOSER_EDITOR).first().fill('Reply quickly');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(page.getByText('Hello from mock kiro.').first()).toBeVisible();
+  expect(requestOrder).toEqual(['tier', 'message']);
+  expect(tierSaves).toHaveLength(1);
+  expect(tierSaves[0].body).toMatchObject({
+    serviceTier: 'ultrafast', graphPrerequisite: { node: { id: tierSaves[0].nodeId } },
+  });
+  expect(ensures).toHaveLength(1);
+  expect(patches).toEqual([]);
+  await expect(trigger).toHaveAttribute('aria-label', /Ultrafast on/);
+  await page.getByRole('button', { name: 'Go home', exact: true }).click();
+  await expect(trigger).toHaveAttribute('aria-label', /Ultrafast on/);
+  await trigger.click();
+  await expect(ultrafast).toBeChecked();
+});
+
+test('discovers Ultrafast when reopening a pane picker after the catalog updates', async ({ page }, testInfo) => {
+  const { status } = await installComposerModels(page);
+  status.model = 'openai.gpt-6.1-sol';
+  const model = { id: status.model, label: 'GPT-6.1 Sol', supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh'], defaultReasoning: 'medium' };
+  let catalogUpdated = false;
+  let catalogRequests = 0;
+  for (const endpoint of ['models', 'runtime-catalog']) {
+    await page.route(`**/api/agent/${endpoint}*`, async (route) => {
+      if (endpoint === 'runtime-catalog') catalogRequests++;
+      const models = [catalogUpdated ? { ...model, serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] } : model];
+      await route.fulfill({ json: { models, providers: [], capabilities: status.capabilities, sanitizedModel: null } });
+    });
+  }
+  await bootWithWorkspace(page);
+  await page.locator(COMPOSER_EDITOR).first().fill('Start the speed tier check');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(page.getByText('Hello from mock kiro.').first()).toBeVisible();
+  const trigger = page.getByRole('button', { name: /^Model settings:/ });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  await expect(picker.getByRole('button', { name: 'Select model: GPT-6.1 Sol' })).toBeVisible();
+  await expect.poll(() => catalogRequests).toBe(1);
+  await expect(picker.getByRole('switch', { name: /Ultrafast/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  catalogUpdated = true;
+  await trigger.click();
+  await expect(picker.getByRole('switch', { name: /Ultrafast/ })).toBeVisible();
+  await expect(picker.getByRole('button', { name: 'Select model: GPT-6.1 Sol' })).toBeVisible();
+  expect(catalogRequests).toBe(2);
+  await picker.screenshot({ path: testInfo.outputPath('ultrafast-catalog-revalidated.png') });
+});
+
+test('remembers Ultrafast for new chats and reloads, including switching it off', async ({ page }) => {
+  const { status } = await installComposerModels(page);
+  for (const endpoint of ['models', 'runtime-catalog']) {
+    await page.route(`**/api/agent/${endpoint}*`, async (route) => {
+      await route.fulfill({ json: { models: [{
+        id: status.model, label: 'Sol', serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }],
+      }], providers: [], capabilities: status.capabilities, sanitizedModel: null } });
+    });
+  }
+  await page.route('**/api/nodes/*/service-tier', async (route) => {
+    const { serviceTier } = route.request().postDataJSON() as { serviceTier: string | null };
+    status.defaultServiceTier = serviceTier;
+    await route.fulfill({ json: { serviceTier } });
+  });
+  await bootWithWorkspace(page, 'Remember speed');
+  const start = async (text: string) => {
+    await page.locator(COMPOSER_EDITOR).first().fill(text);
+    await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+    await expect(page.getByText('Hello from mock kiro.').first()).toBeVisible();
+    await page.getByRole('button', { name: /^Model settings:/ }).click();
+  };
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  const speed = picker.getByRole('switch', { name: 'Ultrafast', exact: true });
+  await start('First chat');
+  await expect(speed).not.toBeChecked();
+  await speed.click();
+  await expect(speed).toBeChecked();
+  await expect.poll(() => status.defaultServiceTier).toBe('ultrafast');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await start('Second chat');
+  await expect(speed).toBeChecked();
+  await page.reload();
+  await bootWithWorkspace(page, 'After reload');
+  await start('Third chat');
+  await expect(speed).toBeChecked();
+  await speed.click();
+  await expect(speed).not.toBeChecked();
+  await expect.poll(() => status.defaultServiceTier).toBeNull();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await start('Standard chat');
+  await expect(speed).not.toBeChecked();
 });
 
 test('supports provider search, trigger toggle, and a failed-save retry', async ({ page }) => {

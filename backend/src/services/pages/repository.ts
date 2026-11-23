@@ -15,6 +15,8 @@ import {
   type PageDto, type PageSummaryDto, type SpaceSummaryDto, type ChangeSource,
 } from 'michi-shared';
 import { pinHumanDatabaseViews, pinHumanPageComponentBlocks, saveDatabaseComponentReferences, savePageComponentReferences } from './componentReferences';
+import { restoreSavedPageArtifacts, unifiedPagesFeature, type RestoredSavedArtifact } from './savedPages';
+import { deleteContext } from '../repository/contexts';
 
 type PageRow = {
   id: string; owner_user_id: string; workspace_id: string; parent_id: string | null; position: number;
@@ -22,6 +24,8 @@ type PageRow = {
   helper_node_id: string | null; updated_at: number; updated_by: 'user' | 'agent'; created_at: number;
   deleted_at: number | null; deletion_group_id: string | null;
   role: 'spaces-home' | 'workspace-home' | null; layout_rules: string; hidden_at: number | null;
+  /** 'saved': an Artifact's page (savedPages.ts), never a Space, a tree row or a parent. */
+  collection: 'saved' | null;
 };
 type DatabaseRow = {
   id: string; owner_user_id: string; workspace_id: string; title: string; columns_json: string; views_json: string;
@@ -86,7 +90,7 @@ function pageDto(row: PageRow): PageDto {
   return {
     id: row.id, workspaceId: row.workspace_id, parentId: row.parent_id, position: row.position,
     title: row.title, color: row.color, updatedAt: row.updated_at, updatedBy: row.updated_by,
-    pendingProposals: pendingCount(row.id), helperNodeId: row.helper_node_id,
+    pendingProposals: pendingCount(row.id), helperNodeId: row.helper_node_id, collection: row.collection ?? null,
     revision: row.revision, viewVersion: row.view_version, blocks: decodeBlocks(row.blocks),
   };
 }
@@ -95,15 +99,12 @@ function summary(row: PageRow): PageSummaryDto {
   return {
     id: row.id, workspaceId: row.workspace_id, parentId: row.parent_id, position: row.position,
     title: row.title, color: row.color, updatedAt: row.updated_at, updatedBy: row.updated_by,
-    pendingProposals: pendingCount(row.id), helperNodeId: row.helper_node_id,
+    pendingProposals: pendingCount(row.id), helperNodeId: row.helper_node_id, collection: row.collection ?? null,
   };
 }
 
 function pendingCount(pageId: string): number {
-  const result = db().prepare(`SELECT COUNT(DISTINCT c.id) AS count FROM page_changes c
-    WHERE c.proposal_state='pending' AND (c.page_id=? OR c.database_id IN
-      (SELECT database_id FROM page_database_refs WHERE page_id=?))`).get(pageId, pageId) as { count: number } | undefined;
-  return result?.count ?? 0;
+  return pendingProposalCount([pageId]);
 }
 
 function accessiblePage(pageId: string, ownerUserId: string, includeDeleted = false, write = false): PageRow {
@@ -126,20 +127,45 @@ export function getPage(pageId: string, ownerUserId: string, options: { includeD
   return pageDto(accessiblePage(pageId, ownerUserId, options.includeDeleted, options.write));
 }
 
-export function getMaintenancePageBlocks(pageId: string, ownerUserId: string, options: { offset?: number; limit?: number } = {}) {
+const MAINTENANCE_PAGE_READ_MAX_BYTES = 64 * 1024;
+
+/** One range of a page's blocks, as a maintenance read returns it. */
+export interface MaintenancePageRead { page: PageDto; blockCount: number; nextOffset: number | null }
+
+/**
+ * A page's blocks from `offset`: at most `limit` (default: the rest of the
+ * page), and only as many as fit the 64 KB maintenance read bound, so a page
+ * that fits is read in one call.
+ */
+export function getMaintenancePageBlocks(pageId: string, ownerUserId: string, options: { offset?: number; limit?: number } = {}): MaintenancePageRead {
   const page = getPage(pageId, ownerUserId);
   const offset = options.offset ?? 0;
-  const limit = options.limit ?? 20;
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 20) {
-    throw new PageWriteError(400, 'invalid', 'Maintenance page reads require a valid offset and a limit from 1 to 20');
+  const limit = options.limit ?? PAGE_LIMITS.blocks;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > PAGE_LIMITS.blocks) {
+    throw new PageWriteError(400, 'invalid', `Maintenance page reads require a valid offset and a limit from 1 to ${PAGE_LIMITS.blocks}`);
   }
   const blocks = page.blocks.slice(offset, offset + limit);
-  const result = { page: { ...page, blocks }, blockCount: page.blocks.length,
-    nextOffset: offset + blocks.length < page.blocks.length ? offset + blocks.length : null };
-  if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 64 * 1024) {
-    throw new PageWriteError(400, 'invalid', 'Requested page block range exceeds the 64 KB maintenance read limit; request a smaller block range');
+  return fitMaintenancePageRead({ page: { ...page, blocks }, blockCount: page.blocks.length,
+    nextOffset: offset + blocks.length < page.blocks.length ? offset + blocks.length : null }, {});
+}
+
+/**
+ * `read` with `extra` (context the read carries, such as layout rules), keeping
+ * as many of its leading blocks as fit the 64 KB bound; nextOffset then goes on
+ * after the last block kept. Trimming instead of failing spares the agent a
+ * retry with a guessed smaller range.
+ */
+export function fitMaintenancePageRead<T extends MaintenancePageRead, E extends object>(read: T, extra: E): T & E {
+  const offset = (read.nextOffset ?? read.blockCount) - read.page.blocks.length;
+  for (let kept = read.page.blocks.length; ; kept -= 1) {
+    const blocks = read.page.blocks.slice(0, kept);
+    const end = offset + kept;
+    const fitted = { ...read, page: { ...read.page, blocks }, nextOffset: end < read.blockCount ? end : null, ...extra };
+    if (Buffer.byteLength(JSON.stringify(fitted), 'utf8') <= MAINTENANCE_PAGE_READ_MAX_BYTES) return fitted as T & E;
+    if (kept <= 1) {
+      throw new PageWriteError(400, 'invalid', `The page block at offset ${offset} does not fit the 64 KB maintenance read limit on its own`);
+    }
   }
-  return result;
 }
 
 function decodeDatabase(row: DatabaseRow): PageDatabase {
@@ -254,7 +280,8 @@ export function listPages(workspaceId: string, ownerUserId: string, options: Pag
   const parentClause = options.parentId === undefined ? '' : ' AND parent_id IS ?';
   const cursorClause = cursor ? ' AND (position>? OR (position=? AND id>?))' : '';
   const params: Array<string | number | null> = [workspace.id, ...(options.parentId === undefined ? [] : [options.parentId]), ...(cursor ? [cursor.position, cursor.position, cursor.id] : []), limit + 1];
-  const rows = db().prepare(`SELECT * FROM pages WHERE workspace_id=? AND deleted_at IS NULL${parentClause}${cursorClause} ORDER BY position,id LIMIT ?`).all(...params) as unknown as PageRow[];
+  // Saved pages (Artifacts) are in no tree: the page directory lists them.
+  const rows = db().prepare(`SELECT * FROM pages WHERE workspace_id=? AND deleted_at IS NULL AND collection IS NULL${parentClause}${cursorClause} ORDER BY position,id LIMIT ?`).all(...params) as unknown as PageRow[];
   const hasMore = rows.length > limit;
   const items = rows.slice(0, limit).map(summary);
   const last = items.at(-1);
@@ -290,8 +317,11 @@ function contributors(pageIds: readonly string[], ownerUserId: string): string[]
 export function pendingProposalCount(pageIds: readonly string[]): number {
   if (!pageIds.length) return 0;
   const marks = pageIds.map(() => '?').join(',');
-  const row = db().prepare(`SELECT COUNT(DISTINCT c.id) AS count FROM page_changes c WHERE c.proposal_state='pending' AND
-    (c.page_id IN (${marks}) OR c.database_id IN (SELECT r.database_id FROM page_database_refs r WHERE r.page_id IN (${marks})))`).get(...pageIds, ...pageIds) as { count: number };
+  // Two lookups that only touch the pending-only indexes; an OR across both columns read every change row.
+  const row = db().prepare(`SELECT COUNT(*) AS count FROM (
+    SELECT seq FROM page_changes WHERE proposal_state='pending' AND page_id IN (${marks})
+    UNION SELECT seq FROM page_changes WHERE proposal_state='pending'
+      AND database_id IN (SELECT database_id FROM page_database_refs WHERE page_id IN (${marks})))`).get(...pageIds, ...pageIds) as { count: number };
   return row.count;
 }
 
@@ -325,7 +355,7 @@ export function listSpaces(ownerUserId: string, options: SpaceListOptions = {}):
   const workspaceClause = options.workspaceId ? ' AND p.workspace_id=?' : '';
   const cursorClause = cursor ? ' AND (p.position>? OR (p.position=? AND p.id>?))' : '';
   const params: Array<string | number> = [ownerUserId, ...(options.workspaceId ? [options.workspaceId] : []), ...(cursor ? [cursor.position, cursor.position, cursor.id] : []), limit + 1];
-  const rows = db().prepare(`SELECT p.*,w.owner_user_id AS workspace_owner_user_id,w.settings AS workspace_settings FROM pages p JOIN workspaces w ON w.id=p.workspace_id WHERE p.owner_user_id=? AND p.parent_id IS NULL AND p.role IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL${workspaceClause}${cursorClause} ORDER BY p.position,p.id`).all(...params.slice(0, -1)) as unknown as Array<PageRow & { workspace_owner_user_id: string | null; workspace_settings: string | null }>;
+  const rows = db().prepare(`SELECT p.*,w.owner_user_id AS workspace_owner_user_id,w.settings AS workspace_settings FROM pages p JOIN workspaces w ON w.id=p.workspace_id WHERE p.owner_user_id=? AND p.parent_id IS NULL AND p.role IS NULL AND p.collection IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL${workspaceClause}${cursorClause} ORDER BY p.position,p.id`).all(...params.slice(0, -1)) as unknown as Array<PageRow & { workspace_owner_user_id: string | null; workspace_settings: string | null }>;
   const visible = rows.filter((row) => workspaceOwnerMatches(row.workspace_owner_user_id, ownerUserId) && !isSystemWorkspaceSettings(row.workspace_settings));
   const hasMore = visible.length > limit;
   const items = visible.slice(0, limit).map((row) => spaceSummary(row, requirePagesWorkspace(row.workspace_id, ownerUserId)));
@@ -358,7 +388,7 @@ function assertTitle(title: string): void {
 }
 
 function nextPosition(workspaceId: string, parentId: string | null): number {
-  const row = db().prepare('SELECT COALESCE(MAX(position),-1)+1 AS value FROM pages WHERE workspace_id=? AND parent_id IS ? AND deleted_at IS NULL').get(workspaceId, parentId) as { value: number };
+  const row = db().prepare('SELECT COALESCE(MAX(position),-1)+1 AS value FROM pages WHERE workspace_id=? AND parent_id IS ? AND deleted_at IS NULL AND collection IS NULL').get(workspaceId, parentId) as { value: number };
   return row.value;
 }
 
@@ -490,11 +520,13 @@ export function createPage(input: PageCreateInput): PageDto {
   const workspace = requireContentWorkspace(input.workspaceId, input.ownerUserId);
   const source = input.source ?? { kind: 'user' as const };
   if (input.source) requireChatChangeSource(workspace.id, input.ownerUserId, input.source);
-  const currentCount = db().prepare('SELECT COUNT(*) AS count FROM pages WHERE workspace_id=?').get(workspace.id) as { count: number };
+  // The limit counts live native pages: an Artifact's page (savedPages.ts) and a trashed page leave room.
+  const currentCount = db().prepare('SELECT COUNT(*) AS count FROM pages WHERE workspace_id=? AND collection IS NULL AND deleted_at IS NULL').get(workspace.id) as { count: number };
   if (currentCount.count >= PAGE_LIMITS.pagesPerWorkspace) throw new PageWriteError(409, 'invalid', 'Workspace page limit reached');
   if (input.parentId !== undefined && input.parentId !== null) {
     const parent = accessiblePage(input.parentId, input.ownerUserId, false, true);
     if (parent.workspace_id !== workspace.id) throw new PageWriteError(404, 'not_found', 'Parent page not found');
+    if (parent.collection !== null) throw new PageWriteError(400, 'invalid', 'A saved page cannot hold pages');
   }
   return pagesTransaction(() => {
   const id = newPageId('pg');
@@ -583,11 +615,12 @@ function updatePageMetadataUnsafe(pageId: string, ownerUserId: string, patch: Pa
   const now = pageTimestamp(options.now);
   if (options.expectedRevision !== page.revision) throw new PageWriteError(409, 'stale_revision', 'Page revision changed');
   if (page.role !== null && patch.parentId !== undefined && patch.parentId !== page.parent_id) throw new PageWriteError(400, 'invalid', 'Home pages cannot move');
+  if (page.collection !== null && patch.parentId !== undefined && patch.parentId !== page.parent_id) throw new PageWriteError(400, 'invalid', 'Saved pages cannot move');
   if (patch.title !== undefined) assertTitle(patch.title);
   if (patch.position !== undefined && (!Number.isSafeInteger(patch.position) || patch.position < 0)) throw new PageWriteError(400, 'invalid', 'Invalid page position');
   if (patch.parentId !== undefined && patch.parentId !== null) {
     const parent = accessiblePage(patch.parentId, ownerUserId, false, true);
-    if (parent.workspace_id !== page.workspace_id || parent.id === pageId) throw new PageWriteError(400, 'invalid', 'Invalid parent page');
+    if (parent.workspace_id !== page.workspace_id || parent.id === pageId || parent.collection !== null) throw new PageWriteError(400, 'invalid', 'Invalid parent page');
     if (pageDescendants(pageId, page.workspace_id).some((candidate) => candidate.id === parent.id)) throw new PageWriteError(400, 'invalid', 'A page cannot move into its own subtree');
   }
   const parentId = patch.parentId === undefined ? page.parent_id : patch.parentId;
@@ -596,8 +629,9 @@ function updatePageMetadataUnsafe(pageId: string, ownerUserId: string, patch: Pa
   const changed = next.title !== page.title || next.color !== page.color || next.parent_id !== page.parent_id || next.position !== page.position;
   if (!changed) return pageDto(page);
   const oldParent = page.parent_id;
-  const siblings = db().prepare(`SELECT id FROM pages WHERE workspace_id=? AND parent_id IS ? AND deleted_at IS NULL AND id<>? ORDER BY position,id`).all(page.workspace_id, parentId, pageId) as unknown as Array<{ id: string }>;
-  const targetPosition = Math.min(position, siblings.length);
+  // Saved pages have no place among the root pages, nor do those among them.
+  const siblings = page.collection !== null ? [] : db().prepare(`SELECT id FROM pages WHERE workspace_id=? AND parent_id IS ? AND deleted_at IS NULL AND collection IS NULL AND id<>? ORDER BY position,id`).all(page.workspace_id, parentId, pageId) as unknown as Array<{ id: string }>;
+  const targetPosition = page.collection !== null ? page.position : Math.min(position, siblings.length);
   siblings.splice(targetPosition, 0, { id: pageId });
   db().prepare(`UPDATE pages SET title=?,color=?,parent_id=?,position=?,revision=revision+1,updated_at=?,updated_by='user' WHERE id=? AND owner_user_id=?`).run(next.title, next.color, next.parent_id, targetPosition, now, pageId, ownerUserId);
   const updatePosition = db().prepare('UPDATE pages SET position=?,view_version=view_version+1,updated_at=?,updated_by=\'user\' WHERE id=? AND position<>?');
@@ -793,7 +827,7 @@ export function setAsideUnshownDatabase(databaseId: string, ownerUserId: string,
 }
 
 /** Soft-delete the active page subtree as one reversible operation. */
-export function deletePage(pageId: string, ownerUserId: string, options: { now?: number } = {}): string {
+export function deletePage(pageId: string, ownerUserId: string, options: { now?: number; removedArtifactIds?: string[] } = {}): string {
   const root = accessiblePage(pageId, ownerUserId, false, true);
   if (root.role !== null) throw new PageWriteError(409, 'invalid', 'Home pages cannot be deleted; hide them instead');
   const now = pageTimestamp(options.now);
@@ -816,12 +850,19 @@ export function deletePage(pageId: string, ownerUserId: string, options: { now?:
         .run(now, groupId, ...dbIds);
     }
     if (root.parent_id) invalidatePages([root.parent_id], now, 'user');
+    // A saved page in the trash is a deleted Artifact (unified pages): its @name goes with it, and restoring the
+    // page brings both back (restorePageDeletionGroup). Otherwise the next sync would take the page out again.
+    if (unifiedPagesFeature.isEnabled()) {
+      const artifacts = db().prepare(`SELECT c.id FROM contexts c JOIN pages p ON p.id=c.page_id WHERE p.id IN (${placeholders}) AND p.collection='saved'`)
+        .all(...ids) as unknown as Array<{ id: string }>;
+      for (const { id } of artifacts) if (deleteContext(id, ownerUserId)) options.removedArtifactIds?.push(id);
+    }
   });
   return groupId;
 }
 
 /** Restore only records carrying this deletion group, preserving independently trashed descendants. */
-export function restorePageDeletionGroup(deletionGroupId: string, ownerUserId: string, options: { now?: number } = {}): number {
+export function restorePageDeletionGroup(deletionGroupId: string, ownerUserId: string, options: { now?: number; restoredArtifacts?: RestoredSavedArtifact[] } = {}): number {
   ownerRequired(ownerUserId);
   const now = pageTimestamp(options.now);
   return pagesTransaction(() => {
@@ -846,6 +887,9 @@ export function restorePageDeletionGroup(deletionGroupId: string, ownerUserId: s
       .run(now, ownerUserId, deletionGroupId);
     db().prepare(`UPDATE nodes SET deleted_at=NULL,deletion_group_id=NULL WHERE page_id IN (${ids.map(() => '?').join(',')}) AND deletion_group_id=? AND deleted_at IS NOT NULL`)
       .run(...ids, deletionGroupId);
+    // A restored saved page gets its Artifact back, @name included (savedPages.ts).
+    const artifacts = restoreSavedPageArtifacts(ids, ownerUserId, now);
+    options.restoredArtifacts?.push(...artifacts);
     invalidatePages(ids, now, 'user');
     return ids.length;
   });

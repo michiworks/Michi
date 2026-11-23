@@ -9,9 +9,13 @@ describe('thread message plan sources', () => {
       { fromNodeId: 'n-caller', fromTitle: 'Caches', hop: 1, plan: answer });
     const review = { runId: 'wfr_1', step: 'review', round: 2, rounds: 2, fromLabel: 'Claude Code' };
     assert.deepEqual(parseThreadMessageSource({ fromNodeId: 'n-caller', hop: 1, plan: review })?.plan, review);
-    const synthesis = { runId: 'wfr_1', step: 'synthesis', branches: 5 };
+    const synthesis = { runId: 'wfr_1', step: 'synthesis', branches: 12 };
     assert.deepEqual(parseThreadMessageSource({ fromNodeId: 'n-caller', hop: 2, plan: synthesis }),
       { fromNodeId: 'n-caller', hop: 2, plan: synthesis });
+    const step = { runId: 'wfr_1', step: 'step', stepId: 'review-c', laneKey: 'reviewer-c', laneLabel: 'Reviewer C', access: 'read-only', attempt: 2 };
+    assert.deepEqual(parseThreadMessageSource({ fromNodeId: 'n-caller', hop: 1, plan: step })?.plan, step);
+    const deliver = { runId: 'wfr_1', step: 'deliver', stepId: 'revise', attempt: 1 };
+    assert.deepEqual(parseThreadMessageSource({ fromNodeId: 'n-caller', hop: 2, plan: deliver })?.plan, deliver);
   });
 
   test('drop an invalid plan and keep the rest', () => {
@@ -30,7 +34,10 @@ describe('thread message plan sources', () => {
   test('drop out-of-range plan fields and clamp the label', () => {
     const parsed = parseThreadMessageSource({
       fromNodeId: 'n-caller',
-      plan: { runId: 'wfr_1', step: 'review', round: 3, rounds: 1.5, context: 'both', branches: 6, fromLabel: `  ${'L'.repeat(100)}  ` },
+      plan: {
+        runId: 'wfr_1', step: 'review', round: 3, rounds: 1.5, context: 'both', branches: 13, fromLabel: `  ${'L'.repeat(100)}  `,
+        stepId: 'Review_C', laneKey: 'l'.repeat(17), laneLabel: '   ', access: 'admin', attempt: 25,
+      },
     });
     assert.deepEqual(Object.keys(parsed!.plan!), ['runId', 'step', 'fromLabel']);
     assert.equal(parsed!.plan!.fromLabel!.length, 80);

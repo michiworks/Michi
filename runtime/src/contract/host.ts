@@ -81,9 +81,10 @@ export interface RuntimeConfigPort {
      */
     ultracode?(owner: RuntimeSessionOwner | undefined, ownerUserId?: string | null): boolean;
     /**
-     * The chat's speed tier (AgentModelInfo.serviceTiers): a tier id, or null
-     * for standard. Read at each turn; undefined for an owner that is not a
-     * chat, whose runtime config decides. Absent: undefined.
+     * The speed tier (AgentModelInfo.serviceTiers) of a chat, or of an Agent
+     * Run's profile: a tier id, or null for standard. Read at each turn;
+     * undefined for an owner that is neither, whose runtime config decides.
+     * Absent: undefined.
      */
     serviceTier?(owner: RuntimeSessionOwner | undefined, ownerUserId?: string | null): string | null | undefined;
     /**
@@ -223,6 +224,12 @@ export interface PromptPolicyPort {
     restricted?: boolean,
     profile?: RuntimeToolProfile,
   ): string;
+  /**
+   * Stable system prompt of a headless owner's session (Michi: an Agent Run
+   * worker), in place of stableSystemPrompt, whose reply metadata (a title,
+   * follow-ups, a branch overview) belongs to a chat. Absent: none.
+   */
+  headlessSystemPrompt?(): string;
   /**
    * Text a session that reports turn metadata through the host's tools or
    * inline appends to each user turn it sends (the ACP adapters: Kiro,
@@ -542,10 +549,18 @@ export interface ForcedPermissionAsk {
  * How the host guards the owner's running turn: `work`, a turn the host
  * drove (its own work conversation): local work runs, whatever leaves the
  * machine asks; `egress`, a turn that holds outside content: whatever
- * leaves the machine asks, the rest follows the mode; `none`, the mode
- * decides everything.
+ * leaves the machine asks, the rest follows the mode; `readonly`, a
+ * read-only workflow step: nothing may write or leave the machine;
+ * `none`, the mode decides everything.
  */
-export type HostTurnGuard = 'none' | 'egress' | 'work';
+export type HostTurnGuard = 'none' | 'egress' | 'work' | 'readonly';
+
+/**
+ * What a call of the runtime's own subagent tool does: `allow` leaves it to
+ * the mode and the runtime; `redirect` refuses it and gives the agent
+ * `message` as the reason, so it delegates the host's way instead.
+ */
+export type NativeSubagentPolicy = { mode: 'allow' } | { mode: 'redirect'; message: string };
 
 /** The host's chat permission policy: modes, always-allow grants and their revocation. */
 export interface PermissionPolicyPort {
@@ -579,10 +594,18 @@ export interface PermissionPolicyPort {
   /**
    * How the owner's running turn is guarded (HostTurnGuard), read when a
    * turn starts: Codex then runs it sandboxed with network off and asks on
-   * escalation, Kiro without the user's pre-approved tools. Absent: `none`.
+   * escalation (`readonly`: in a read-only sandbox), Kiro without the
+   * user's pre-approved tools. Absent: `none`.
    * Must not throw.
    */
   turnGuard?(owner: RuntimeSessionOwner | undefined, ownerUserId?: string | null): HostTurnGuard;
+  /**
+   * The owner's policy for the runtime's own subagent tool (Claude's
+   * Agent/Task), read at each call; only Claude reads it. A host that
+   * delegates its own way redirects the call (Michi: to spawn_agent, as
+   * the user's delegation setting says). Absent: allow. Must not throw.
+   */
+  nativeSubagentPolicy?(owner: RuntimeSessionOwner, ownerUserId?: string | null): NativeSubagentPolicy;
   /**
    * The key grant() stores a tool name's always-allow grant under. Adapters
    * compare tool names in this form when one answer may also cover another

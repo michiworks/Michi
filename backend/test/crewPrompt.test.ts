@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { test } from 'node:test';
 
+import { CHAT_BLOCK_LIMITS } from 'michi-shared';
 import { crewTurnFormat } from '../src/agents/hostText/kiro';
 import { buildFirstTurnPrefix, buildPreamble } from '../src/agents/preamble';
 import { CREW_FOLLOW_UP_SENTINELS, CREW_TITLE_SENTINEL } from '../src/agents/turnMetadataText';
@@ -33,6 +34,17 @@ test('the Crew App prompt points task organizing at the Tasks section through mi
     assert.match(prompt, /Pages and their task boards/);
     assert.match(prompt, /Tasks section of the pages-and-components document with michi_docs \(through michi_call_tool\)/);
     assert.match(prompt, /even a short answered question, is evidence for a Done task/);
+});
+
+test('the Crew App prompt collects several decisions in one form through its Michi transport', () => {
+    const { prompt } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../crew-app/agents/michi.json'), 'utf8'));
+    assert.match(prompt, /discover show_blocks with michi_list_tools, then use michi_call_tool to show one form/);
+    assert.match(prompt, /Use ask_user through michi_call_tool for a small clarification/);
+    assert.match(prompt, /end the turn and wait for the next user message/);
+    // michi.json is static, so it restates the limits checkChatBlocks enforces on a reply.
+    assert.ok(prompt.includes(`show one form when available (at most ${CHAT_BLOCK_LIMITS.formFields} fields; ask the rest after the user answers)`));
+    assert.match(prompt, /A reply shows at most one block to answer/);
+    assert.match(prompt, /or for a single decision whose options need explaining or a recommendation/);
 });
 
 test('the Crew App prompt states the metadata lines crewTurnFormat asks for', () => {

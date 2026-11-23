@@ -1,6 +1,6 @@
 import React from 'react';
 import { animate } from 'motion/react';
-import type { ChatNodeState } from '../../state/chatTypes';
+import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
 import type { Prefs } from '../../state/prefs';
 import { messageDensity } from '../../state/density';
 import { visibleMessageText } from '../../state/assistantBlocks';
@@ -8,17 +8,18 @@ import { FollowUpRow } from '../FollowUpRow';
 import { DARK_PALETTES } from './tokens';
 import { MessageBlock, NodeUserInputContext, type TurnUsageInfo } from './MessageBlock';
 import { mergeRunUsage, messageRunPositions } from './messageRuns';
+import { steerLayout, SteerSlotContext } from './steerPlacement';
 import { DiffReceipt } from './DiffReceipt';
 import { MessagesLoadingPlaceholder } from './MessagesLoadingPlaceholder';
 import { StreamActivityIndicator, deriveStreamActivity } from './StreamActivityIndicator';
 import type { ChildAnchor } from '../../state/branchAnchors';
+import { replyQuotesByMessage } from '../../state/replyQuotes';
 import { countRender } from '../../services/renderCounters';
 import { shouldShowFollowUps } from '../../state/followUpsVisibility';
 import { usageIsUnverifiable, type RuntimeWarning } from 'michi-shared';
 import { useOptionalAgentDomain } from '../../state/agentDomain';
 import { useOptionalChatActions, useOptionalStructuralSelector } from '../../state/chatStore';
-import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID, workspaceBackendApiBase } from '../../config/backendConnections';
-import { ReplySourcesContext, type ReplySourcesTarget } from '../../state/memory/replySources';
+import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
 import { AgentRunCardGroup } from './agentRuns/AgentRunCard';
 import { MessageSubagents } from './subagents/SubagentRoster';
 import { useWorkflowPlacementsForNode, workflowRunKey, type WorkflowPlacement } from '../../state/workflowDomain';
@@ -143,12 +144,6 @@ interface PaneMessageListProps {
    * only the turns it started, or the tail points to the plan.
    */
   planStep?: MultiModelBranchControls;
-  /**
-   * A chat that learns from and reads memory (TPane's memory setting rule: an ordinary chat, or the agent's current
-   * conversation V): its replies show what they were based on (ReplyMemorySources). Never a page's, a Meta agent run's,
-   * a check-in's or a Scheduled-only thread.
-   */
-  replySources?: boolean;
 }
 
 function PaneMessageListInner({
@@ -179,7 +174,6 @@ function PaneMessageListInner({
   onTestConnection,
   readOnly = false,
   planStep,
-  replySources = false,
 }: PaneMessageListProps) {
   const agentRunUi = useOptionalAgentRunUi();
   const sourceReference = useSourceReference(node.nodeId);
@@ -211,15 +205,14 @@ function PaneMessageListInner({
   const openRuns = React.useCallback((identities: AgentResourceIdentity[]) => {
     for (const identity of identities) openRun(identity);
   }, [openRun]);
-  // The reply whose turn still runs after its visible answer asks once the turn is done (the backend stores its sources then).
-  const runningMessageId = node.backgroundTurnAssistantId ?? null;
-  const replySourcesTarget = React.useMemo<ReplySourcesTarget | null>(() => (replySources ? {
-    apiBase: workspaceBackendApiBase(projectId), nodeId, backendConnectionId, workspaceId: projectId,
-    local: backendConnectionId === LOCAL_BACKEND_CONNECTION_ID, runningMessageId,
-  } : null), [replySources, projectId, nodeId, backendConnectionId, runningMessageId]);
   // Recomputes on every stream chunk (the reducer hands a fresh messages
   // array each chunk); the helper scans backward without copying.
   const tailAssistantId = React.useMemo(() => latestAssistantMessageId(node.messages), [node.messages]);
+  const { messages, pendingComments, composerDraft, pendingQueued } = node;
+  const replyQuotes = React.useMemo(
+    () => replyQuotesByMessage({ messages, pendingComments, composerDraft, pendingQueued }),
+    [messages, pendingComments, composerDraft, pendingQueued],
+  );
   const inlineSubagents = React.useMemo(() => inlineSubagentRoster(node), [node]);
   // Workflow runs this chat launched, attached to the message whose tool
   // call launched them. A run without a known launcher goes to the last
@@ -321,6 +314,7 @@ function PaneMessageListInner({
   const historyOffset = unloadedOlderMessageCount(node);
   const inheritedCount = Math.max(0, Math.min((node.inheritedMessageCount ?? 0) - historyOffset, node.messages.length));
 
+  const steers = React.useMemo(() => steerLayout(node.messages), [node.messages]);
   const runPositions = React.useMemo(
     () => messageRunPositions(node.messages, inheritedCount > 0 ? inheritedCount : undefined),
     [node.messages, inheritedCount],
@@ -347,12 +341,207 @@ function PaneMessageListInner({
   // The tail chrome below takes only the fields it shows, so chunk commits skip it.
   const activity = deriveStreamActivity(node, { showThoughts: prefs.showThoughts });
 
+  // A steered message that a reply shows inside renders there, through
+  // SteerSlotContext, and is left out of the list (steerPlacement).
+  const nextShownRole = (i: number) => {
+    for (let k = i + 1; k < node.messages.length; k++) {
+      if (!steers.inline.has(node.messages[k].id)) return node.messages[k].role;
+    }
+    return undefined;
+  };
+  const renderRow = (m: ChatMessage, i: number, nextRole = nextShownRole(i)) => {
+    const isUser = m.role === 'user';
+    let retryText: string | undefined;
+    if (isUser) {
+      retryText = m.text;
+    } else {
+      for (let j = i - 1; j >= 0; j--) {
+        if (node.messages[j].role === 'user') {
+          retryText = node.messages[j].text;
+          break;
+        }
+      }
+    }
+
+    // Replies with no user message between them read as one message:
+    // the meta line (actions and the run's usage) shows on its last
+    // part, and copy takes the whole run.
+    const run = runPositions[i];
+    const endsRun = run.continuesRun && !run.runContinues;
+    const runParts = endsRun ? node.messages.slice(run.start, i + 1) : null;
+    const isErrorTail =
+      !isUser &&
+      i === node.messages.length - 1 &&
+      node.status === 'error';
+    const isStreamingTail =
+      !isUser &&
+      i === node.messages.length - 1 &&
+      node.status === 'streaming';
+    // The latest answer, finished: its meta line stays shown. A failed one
+    // has the error row's own actions instead; a streaming one has none yet.
+    const isLatestAnswer = !isUser && i === node.messages.length - 1 && !isStreamingTail && !isErrorTail;
+
+    // Collect branch anchors for this message. They are passed into
+    // MessageBlock and rendered between the message body and the
+    // MessageActions row, so the marker sits closer to the message
+    // content than the action chrome; quoted passages are underlined in
+    // the body. The array comes from the anchor map, stable across chunks.
+    const anchorsForMsg = anchorsByMessage?.get(m.id) ?? [];
+
+    const editingIdx = editingMessageId
+      ? node.messages.findIndex((msg) => msg.id === editingMessageId)
+      : -1;
+    const isDownstream = editingIdx >= 0 && i > editingIdx;
+    const parentRuns = isUser ? NO_RUNS : runsByMessage.get(m.id) ?? NO_RUNS;
+    // The durable roster lives on the message that spawned the agents.
+    // Messages saved before rosters were persisted fall back to the live
+    // node roster, which only ever belongs to the tail turn.
+    const roster = messageSubagentRoster(node, m, tailAssistantId);
+    const rowKey = m.clientKey ?? m.id;
+    const fresh = isFreshMessage(m.arrivedAt ?? m.createdAt, listMountedAt);
+    const inFailedStep = failedStepFrom >= 0 && i >= failedStepFrom;
+
+    return (
+      // clientKey survives realign-assistant-id, so the rename does not
+      // remount the row (and replay its entrance or drop its state).
+      <React.Fragment key={rowKey}>
+        {i === inheritedCount && inheritedCount > 0 && (
+          <div
+            className="t-inherited-divider"
+            role="separator"
+            aria-label={`Inherited history: ${inheritedCount} messages`}
+            data-inherited-count={inheritedCount}
+            title={node.forkedFromNodeId
+              ? `Copied from ${node.forkedFromNodeId} when this thread was extracted.`
+              : 'Copied from the parent conversation when this thread was extracted.'}
+          >
+            <span>Inherited history · {inheritedCount} messages</span>
+          </div>
+        )}
+        <div
+          data-msg-id={m.id}
+          data-role={m.role}
+          // Spacing before the next turn and the user action row's
+          // placement depend on what follows (index.css).
+          data-next-role={nextRole}
+          data-streaming-tail={isStreamingTail ? 'true' : undefined}
+          data-source-referenced={sourceReference?.messageId === m.id ? 'true' : undefined}
+          data-run-part={run.runContinues ? 'true' : undefined}
+          data-run-end={endsRun ? 'true' : undefined}
+          data-deferred-tools={!isUser && m.toolCalls.some((tool) => tool.deferred) ? 'true' : undefined}
+          className="terminal-message-frame"
+          style={isDownstream ? DIMMED_FRAME_STYLE : FRAME_STYLE}
+        >
+          <DeferredToolCallsScope nodeId={node.nodeId} messageId={m.id}>
+          <MessageBlock
+            m={m}
+            fresh={fresh}
+            highlight={sourceReference?.messageId === m.id ? referenceMark : undefined}
+            workspaceId={node.projectId}
+            backendConnectionId={backendConnectionId}
+            index={i}
+            isDark={isDark}
+            editing={m.id === editingMessageId}
+            // The meta line, like the follow-ups, waits for the typewriter to drain.
+            hideActions={isStreamingTail || (m.id === tailAssistantId && tailAnswerSmoothing)}
+            pinned={isLatestAnswer}
+            continuesRun={run.continuesRun}
+            runContinues={run.runContinues}
+            actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
+            hidePendingIndicator={isStreamingTail && activity !== null}
+            onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
+            onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
+            copyText={() => (runParts
+              ? runParts.map(visibleMessageText).filter(Boolean).join('\n\n')
+              : visibleMessageText(m))}
+            onRetry={
+              readOnly || streaming || !retryText
+                ? undefined
+                : inFailedStep
+                ? planStep?.retry
+                : () => {
+                    const userIdx = isUser
+                      ? i
+                      : node.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
+                    if (userIdx < 0) return;
+                    onRetryTurn(userIdx);
+                  }
+            }
+            onEdit={
+              !readOnly && isUser && !streaming && !editingMessageId
+                ? () => onEditStart?.(m.id)
+                : undefined
+            }
+            onBranch={
+              !readOnly && !streaming && onBranchFromMessage
+                ? () => onBranchFromMessage(m.id)
+                : undefined
+            }
+            isErrorTail={isErrorTail}
+            errorMessage={isErrorTail ? node.error : undefined}
+            errorKind={isErrorTail ? node.errorKind : undefined}
+            errorRecovery={isErrorTail ? node.errorRecovery : undefined}
+            onRunAgain={!readOnly && isErrorTail && onRunAgain && !streaming && !inFailedStep ? () => {
+              const userIdx = node.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
+              if (userIdx >= 0) onRunAgain(userIdx);
+            } : undefined}
+            onContinue={!readOnly && isLatestAnswer && m.turnEnd && !inFailedStep ? onContinueTurn : undefined}
+            onTestConnection={isErrorTail ? onTestConnection : undefined}
+            planStep={isErrorTail && inFailedStep ? planStep : undefined}
+            freshContext={isUser && m.threadMessage?.plan ? node.freshContext : undefined}
+            showThoughts={prefs.showThoughts}
+            density={messageDensity(prefs.sidebarDensity)}
+            usageInfo={endsRun
+              ? mergeRunUsage(runParts!.map((_, k) => replyUsageInfo(node, run.start + k)))
+              : replyUsageInfo(node, i)}
+            subagents={roster}
+            runtimeId={node.runtimeId}
+            quoteAnchors={anchorsForMsg.some((a) => a.quotedText) ? anchorsForMsg : undefined}
+            replyQuotes={isUser ? undefined : replyQuotes.get(m.id)}
+            turnAnchors={anchorsForMsg.length > 0 ? anchorsForMsg : undefined}
+            workflowRuns={isUser ? undefined : workflowsByMessage.get(m.id)}
+            onOpenWorkflowRun={openWorkflowRun}
+            onOpenBranch={onOpenBranch}
+            contextNames={contextNames}
+            onMentionClick={onMentionClick}
+            steers={isUser ? undefined : steers.byReply.get(m.id)}
+            onVisibleSmoothingChange={
+              !isUser && m.id === tailAssistantId ? handleTailSmoothingChange : undefined
+            }
+            readOnly={readOnly}
+          />
+          </DeferredToolCallsScope>
+          {!isUser &&
+            node.status !== 'streaming' &&
+            !tailAnswerSmoothing &&
+            i === node.messages.length - 1 && (
+              <DiffReceipt message={m} workspaceId={node.projectId} enter={streamedHereRef.current.has(rowKey)} />
+            )}
+          {/* Agents no delegation chip claims (Crew runs, background
+              completions, legacy rosters): one roster, under the newest
+              message that lists one. */}
+          {inlineSubagents?.messageId === m.id && <MessageSubagents subagents={inlineSubagents.subagents} />}
+          {parentRuns.length > 0 && (
+            <div style={{ margin: '8px 0 2px' }}>
+              <AgentRunCardGroup runs={parentRuns} onOpen={openRun} onOpenAll={openRuns} />
+            </div>
+          )}
+        </div>
+      </React.Fragment>
+    );
+  };
+  const renderSteer = (id: string) => {
+    const i = steers.inline.get(id);
+    const m = i === undefined ? undefined : node.messages[i];
+    return m && i !== undefined && !hideMessage?.(m, i, node.messages) ? renderRow(m, i, 'assistant') : null;
+  };
+
   return (
     <NodeUserInputContext.Provider value={userInputCtx}>
     <BackgroundWorkNodeContext.Provider value={nodeId}>
-    <ReplySourcesContext.Provider value={replySourcesTarget}>
     {/* An agent on the thread's backend wrote its michi:// links in that backend's ids. */}
     <MichiLinkConnectionContext.Provider value={backendConnectionId}>
+    <SteerSlotContext.Provider value={renderSteer}>
     <div style={contentStyle} ref={listRef}>
       {node.historyBefore && onLoadOlder && mountFrom === 0 && (
         <button type="button" disabled={loadingOlder} onClick={onLoadOlder}
@@ -367,186 +556,9 @@ function PaneMessageListInner({
         <MessagesLoadingPlaceholder key={node.nodeId} nodeId={node.nodeId} connectionId={backendConnectionId}
           reduceMotion={prefs.reduceMotion} />
       )}
-      {node.messages.map((m, i) => {
-        if (i < mountFrom || hideMessage?.(m, i, node.messages)) return null;
-        const isUser = m.role === 'user';
-        let retryText: string | undefined;
-        if (isUser) {
-          retryText = m.text;
-        } else {
-          for (let j = i - 1; j >= 0; j--) {
-            if (node.messages[j].role === 'user') {
-              retryText = node.messages[j].text;
-              break;
-            }
-          }
-        }
-
-        // Replies with no user message between them read as one message:
-        // the meta line (actions and the run's usage) shows on its last
-        // part, and copy takes the whole run.
-        const run = runPositions[i];
-        const endsRun = run.continuesRun && !run.runContinues;
-        const runParts = endsRun ? node.messages.slice(run.start, i + 1) : null;
-        const isErrorTail =
-          !isUser &&
-          i === node.messages.length - 1 &&
-          node.status === 'error';
-        const isStreamingTail =
-          !isUser &&
-          i === node.messages.length - 1 &&
-          node.status === 'streaming';
-        // The latest answer, finished: its meta line stays shown. A failed one
-        // has the error row's own actions instead; a streaming one has none yet.
-        const isLatestAnswer = !isUser && i === node.messages.length - 1 && !isStreamingTail && !isErrorTail;
-
-        // Collect branch anchors for this message. They are passed into
-        // MessageBlock and rendered between the message body and the
-        // MessageActions row, so the marker sits closer to the message
-        // content than the action chrome; quoted passages are underlined in
-        // the body. The array comes from the anchor map, stable across chunks.
-        const anchorsForMsg = anchorsByMessage?.get(m.id) ?? [];
-
-        const editingIdx = editingMessageId
-          ? node.messages.findIndex((msg) => msg.id === editingMessageId)
-          : -1;
-        const isDownstream = editingIdx >= 0 && i > editingIdx;
-        const parentRuns = isUser ? NO_RUNS : runsByMessage.get(m.id) ?? NO_RUNS;
-        // The durable roster lives on the message that spawned the agents.
-        // Messages saved before rosters were persisted fall back to the live
-        // node roster, which only ever belongs to the tail turn.
-        const roster = messageSubagentRoster(node, m, tailAssistantId);
-        const rowKey = m.clientKey ?? m.id;
-        const fresh = isFreshMessage(m.arrivedAt ?? m.createdAt, listMountedAt);
-        const inFailedStep = failedStepFrom >= 0 && i >= failedStepFrom;
-
-        return (
-          // clientKey survives realign-assistant-id, so the rename does not
-          // remount the row (and replay its entrance or drop its state).
-          <React.Fragment key={rowKey}>
-            {i === inheritedCount && inheritedCount > 0 && (
-              <div
-                className="t-inherited-divider"
-                role="separator"
-                aria-label={`Inherited history: ${inheritedCount} messages`}
-                data-inherited-count={inheritedCount}
-                title={node.forkedFromNodeId
-                  ? `Copied from ${node.forkedFromNodeId} when this thread was extracted.`
-                  : 'Copied from the parent conversation when this thread was extracted.'}
-              >
-                <span>Inherited history · {inheritedCount} messages</span>
-              </div>
-            )}
-            <div
-              data-msg-id={m.id}
-              data-role={m.role}
-              // Spacing before the next turn and the user action row's
-              // placement depend on what follows (index.css).
-              data-next-role={node.messages[i + 1]?.role}
-              data-streaming-tail={isStreamingTail ? 'true' : undefined}
-              data-source-referenced={sourceReference?.messageId === m.id ? 'true' : undefined}
-              data-run-part={run.runContinues ? 'true' : undefined}
-              data-run-end={endsRun ? 'true' : undefined}
-              data-deferred-tools={!isUser && m.toolCalls.some((tool) => tool.deferred) ? 'true' : undefined}
-              className="terminal-message-frame"
-              style={isDownstream ? DIMMED_FRAME_STYLE : FRAME_STYLE}
-            >
-              <DeferredToolCallsScope nodeId={node.nodeId} messageId={m.id}>
-              <MessageBlock
-                m={m}
-                fresh={fresh}
-                highlight={sourceReference?.messageId === m.id ? referenceMark : undefined}
-                workspaceId={node.projectId}
-                backendConnectionId={backendConnectionId}
-                index={i}
-                isDark={isDark}
-                editing={m.id === editingMessageId}
-                // The meta line, like the follow-ups, waits for the typewriter to drain.
-                hideActions={isStreamingTail || (m.id === tailAssistantId && tailAnswerSmoothing)}
-                pinned={isLatestAnswer}
-                continuesRun={run.continuesRun}
-                runContinues={run.runContinues}
-                actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
-                hidePendingIndicator={isStreamingTail && activity !== null}
-                onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
-                onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
-                copyText={() => (runParts
-                  ? runParts.map(visibleMessageText).filter(Boolean).join('\n\n')
-                  : visibleMessageText(m))}
-                onRetry={
-                  readOnly || streaming || !retryText
-                    ? undefined
-                    : inFailedStep
-                    ? planStep?.retry
-                    : () => {
-                        const userIdx = isUser
-                          ? i
-                          : node.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
-                        if (userIdx < 0) return;
-                        onRetryTurn(userIdx);
-                      }
-                }
-                onEdit={
-                  !readOnly && isUser && !streaming && !editingMessageId
-                    ? () => onEditStart?.(m.id)
-                    : undefined
-                }
-                onBranch={
-                  !readOnly && !streaming && onBranchFromMessage
-                    ? () => onBranchFromMessage(m.id)
-                    : undefined
-                }
-                isErrorTail={isErrorTail}
-                errorMessage={isErrorTail ? node.error : undefined}
-                errorKind={isErrorTail ? node.errorKind : undefined}
-                errorRecovery={isErrorTail ? node.errorRecovery : undefined}
-                onRunAgain={!readOnly && isErrorTail && onRunAgain && !streaming && !inFailedStep ? () => {
-                  const userIdx = node.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
-                  if (userIdx >= 0) onRunAgain(userIdx);
-                } : undefined}
-                onContinue={!readOnly && isLatestAnswer && m.turnEnd && !inFailedStep ? onContinueTurn : undefined}
-                onTestConnection={isErrorTail ? onTestConnection : undefined}
-                planStep={isErrorTail && inFailedStep ? planStep : undefined}
-                freshContext={isUser && m.threadMessage?.plan ? node.freshContext : undefined}
-                showThoughts={prefs.showThoughts}
-                density={messageDensity(prefs.sidebarDensity)}
-                usageInfo={endsRun
-                  ? mergeRunUsage(runParts!.map((_, k) => replyUsageInfo(node, run.start + k)))
-                  : replyUsageInfo(node, i)}
-                subagents={roster}
-                runtimeId={node.runtimeId}
-                quoteAnchors={anchorsForMsg.some((a) => a.quotedText) ? anchorsForMsg : undefined}
-                turnAnchors={anchorsForMsg.length > 0 ? anchorsForMsg : undefined}
-                workflowRuns={isUser ? undefined : workflowsByMessage.get(m.id)}
-                onOpenWorkflowRun={openWorkflowRun}
-                onOpenBranch={onOpenBranch}
-                contextNames={contextNames}
-                onMentionClick={onMentionClick}
-                onVisibleSmoothingChange={
-                  !isUser && m.id === tailAssistantId ? handleTailSmoothingChange : undefined
-                }
-                readOnly={readOnly}
-              />
-              </DeferredToolCallsScope>
-              {!isUser &&
-                node.status !== 'streaming' &&
-                !tailAnswerSmoothing &&
-                i === node.messages.length - 1 && (
-                  <DiffReceipt message={m} workspaceId={node.projectId} enter={streamedHereRef.current.has(rowKey)} />
-                )}
-              {/* Agents no delegation chip claims (Crew runs, background
-                  completions, legacy rosters): one roster, under the newest
-                  message that lists one. */}
-              {inlineSubagents?.messageId === m.id && <MessageSubagents subagents={inlineSubagents.subagents} />}
-              {parentRuns.length > 0 && (
-                <div style={{ margin: '8px 0 2px' }}>
-                  <AgentRunCardGroup runs={parentRuns} onOpen={openRun} onOpenAll={openRuns} />
-                </div>
-              )}
-            </div>
-          </React.Fragment>
-        );
-      })}
+      {node.messages.map((m, i) => (
+        i < mountFrom || hideMessage?.(m, i, node.messages) || steers.inline.has(m.id) ? null : renderRow(m, i)
+      ))}
 
       {inheritedCount > 0 && inheritedCount === node.messages.length && (
         <div
@@ -592,8 +604,8 @@ function PaneMessageListInner({
         />
       )}
     </div>
+    </SteerSlotContext.Provider>
     </MichiLinkConnectionContext.Provider>
-    </ReplySourcesContext.Provider>
     </BackgroundWorkNodeContext.Provider>
     </NodeUserInputContext.Provider>
   );
@@ -623,8 +635,7 @@ export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   prev.onEditSave === next.onEditSave &&
   prev.onEditCancel === next.onEditCancel &&
   prev.onTestConnection === next.onTestConnection &&
-  prev.planStep === next.planStep &&
-  (prev.replySources ?? false) === (next.replySources ?? false),
+  prev.planStep === next.planStep,
 );
 
 PaneMessageList.displayName = 'PaneMessageList';

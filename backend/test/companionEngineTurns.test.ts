@@ -475,11 +475,11 @@ describe('Companion engine: model turns', () => {
     await at(T0 + 5 * MINUTE);
     await at(T0 + 5 * MINUTE + 30_000);
     assert.equal(runner.requests.length, 0, 'batching');
-    assert.equal(notices.length, 1, 'the item\'s own notice');
+    assert.equal(notices.length, 0, 'the interrupt waits for the wake to review it');
     await at(T0 + 6 * MINUTE);
     assert.deepEqual(runner.requests.map((request) => [request.kind, request.trigger]), [['wake', 'now-items']]);
     assert.deepEqual(runner.requests[0]!.material.changes.map((event) => event.itemId), [getItemByKey('cr:N:mine')!.id], 'interrupting items only');
-    assert.equal(notices.length, 1, 'the wake\'s reply is about what was just notified');
+    assert.equal(notices.length, 1, 'a wake without a judgement releases one title-only fallback');
     assert.equal(getCompanionMetaNumber('companion:last_wake_at'), T0 + 6 * MINUTE);
 
     cr.objects.set('cr:M:mine', { version: 'v1' });
@@ -643,7 +643,7 @@ describe('Companion engine: model turns', () => {
     assert.deepEqual([error.outcome, error.detail], ['error', 'Your rules could not be read; the Companion stays quiet until they can']);
   });
 
-  test('a wake\'s reply notifies through the gate, naming the items its run was about (D6)', async () => {
+  test('a wake about a digest item cannot bypass the item review by posting an alert', async () => {
     await at(T0);
     welcomed(T0);
     runner.respond = (request) => ({ outcome: 'spoke', messageText: `${request.kind} says hi` });
@@ -651,7 +651,7 @@ describe('Companion engine: model turns', () => {
     await at(T0 + 5 * MINUTE);
     await at(T0 + 6 * MINUTE);
     assert.deepEqual(kinds(runner), ['wake']);
-    assert.ok(notices.some((notice) => notice.body === `Michi: ${getItemByKey('cr:R:review')!.title}` && notice.target.kind === 'companion'));
+    assert.deepEqual(notices, [], 'digest items stay in Today unless explicitly reviewed for notification');
   });
 
   test('turning email and calendar off takes their items and events out of every turn\'s material, without resolving them (B15)', async () => {

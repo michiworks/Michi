@@ -30,6 +30,15 @@ describe('editLineDelta', () => {
       .toEqual({ added: 3, removed: 1 });
   });
 
+  it('reads Codex fileChange items: a unified diff for an update, the text for an add or a delete', () => {
+    const update = { path: '/r/a.py', kind: { type: 'update', move_path: null }, diff: '--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,4 @@\n a\n-b\n+B\n+c' };
+    expect(editLineDelta({ type: 'fileChange', changes: [update] })).toEqual({ added: 2, removed: 1 });
+    const add = { path: '/r/new.md', kind: { type: 'add' }, diff: '# Title\n\nbody\n' };
+    const del = { path: '/r/old.md', kind: { type: 'delete' }, diff: 'x\ny' };
+    expect(editLineDelta({ type: 'fileChange', changes: [update, add, del] })).toEqual({ added: 5, removed: 3 });
+    expect(editLineDelta({ type: 'fileChange', changes: [{ path: '/r/a.py', kind: { type: 'update' } }] })).toBeNull();
+  });
+
   it('is null when the input carries no text', () => {
     expect(editLineDelta({ path: 'x.ts' })).toBeNull();
     expect(editLineDelta({ edits: [] })).toBeNull();

@@ -10,7 +10,7 @@ type CSSVars = React.CSSProperties & Record<`--${string}`, string | number | und
 const CODE_THEMES: HighlightOptions['themes'] = ['github-light', 'github-dark'];
 const codeHighlighter = createCodePlugin({ themes: CODE_THEMES });
 
-function tokenStyle(token: HighlightToken): CSSVars | undefined {
+export function tokenStyle(token: HighlightToken): CSSVars | undefined {
   const htmlStyle = token.htmlStyle;
   if (!htmlStyle) return undefined;
 

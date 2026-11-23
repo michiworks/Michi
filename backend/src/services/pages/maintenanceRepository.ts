@@ -194,7 +194,7 @@ export function listEligibleMaintenanceManifest(workspaceId: string, ownerUserId
       ${excluded.length ? `UNION SELECT id FROM pages WHERE id IN (${excluded.map(()=>'?').join(',')})
         UNION ALL SELECT p.id FROM pages p JOIN hidden h ON p.parent_id=h.id WHERE p.deleted_at IS NULL` : ''}
     ) SELECT id,parent_id,title,revision,view_version FROM pages
-      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL AND id NOT IN (SELECT id FROM hidden)
+      WHERE workspace_id=? AND owner_user_id=? AND deleted_at IS NULL AND collection IS NULL AND id NOT IN (SELECT id FROM hidden)
         AND id IS NOT ?
       ORDER BY position,id LIMIT 2001`).all(...excluded,workspaceId,ownerUserId,savedChatHomePageId(ownerUserId)) as unknown as Array<{id:string;parent_id:string|null;title:string;revision:number;view_version:number}>;
   if (rows.length > 2000) throw new PageWriteError(409,'invalid','Maintenance manifest exceeds the native page limit');
@@ -255,7 +255,7 @@ export function createMaintenancePlan(input: CreateMaintenancePlanInput): Mainte
   return runInTransaction(()=>createMaintenancePlanInTransaction(input,now));
 }
 function createMaintenancePlanInTransaction(input:CreateMaintenancePlanInput,now:number):MaintenancePlan {
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const existing=db().prepare('SELECT id,after_seq,through_seq,scope_space_id,reconsider_of_plan_id FROM page_maintenance_plans WHERE job_id=? AND run_id=?').get(input.jobId,input.runId) as
       {id:string;after_seq:number;through_seq:number;scope_space_id:string|null;reconsider_of_plan_id:string|null}|undefined;
     if(existing){
@@ -296,7 +296,7 @@ export function maintenanceAuthority(context: AuthorityInput): AuthorityInput {
     runId: context.runId, claimedBy: context.claimedBy, configRevision: context.configRevision };
 }
 /** Call inside the caller's write transaction immediately before committing any maintenance mutation. */
-export function assertMaintenanceAuthority(input: AuthorityInput, now: number): void {
+export function assertMaintenanceAuthority(input: AuthorityInput): void {
   const row=db().prepare(`SELECT c.revision,c.enabled,c.paused,
       j.workspace_id AS job_workspace,j.owner_user_id AS job_owner,j.enabled AS job_enabled,j.auto_paused
       FROM page_maintenance_configs c JOIN scheduled_jobs j ON j.id=c.job_id
@@ -305,7 +305,7 @@ export function assertMaintenanceAuthority(input: AuthorityInput, now: number): 
     {revision:number;enabled:number;paused:number;job_workspace:string;job_owner:string|null;job_enabled:number;auto_paused:number}|undefined;
   const ownerOk=row?.job_owner===input.ownerUserId||(row?.job_owner===null&&input.ownerUserId==='local-user'&&process.env.MICHI_CLOUD!=='1');
   if(!row||row.job_workspace!==input.workspaceId||!ownerOk) throw new PageWriteError(404,'not_found','Maintenance authority not found');
-  if(row.revision!==input.configRevision||row.enabled!==1||row.paused===1||row.job_enabled!==1||row.auto_paused===1||!ownsUnattendedRun(input.runId,input.claimedBy,now))
+  if(row.revision!==input.configRevision||row.enabled!==1||row.paused===1||row.job_enabled!==1||row.auto_paused===1||!ownsUnattendedRun(input.runId,input.claimedBy))
     throw new PageMaintenanceConflictError('Maintenance run authority expired or changed');
 }
 
@@ -555,7 +555,7 @@ export function listMaintenanceCatchupSuggestions(workspaceId:string,ownerUserId
 export function claimQueuedMaintenanceCatchup(input:AuthorityInput & {requestId:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const request=db().prepare(`SELECT * FROM page_maintenance_catchup_requests WHERE id=? AND workspace_id=? AND owner_user_id=?`)
       .get(input.requestId,input.workspaceId,input.ownerUserId) as {after_seq:number;through_seq:number;space_id:string;config_revision:number;state:string;claimed_plan_id:string|null}|undefined;
     if(!request)throw new PageWriteError(404,'not_found','Queued catch-up not found');
@@ -577,7 +577,7 @@ export function claimQueuedMaintenanceCatchup(input:AuthorityInput & {requestId:
 }
 export function claimQueuedMaintenanceReconsider(input:AuthorityInput & {requestId:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
-  assertMaintenanceAuthority(input,now);
+  assertMaintenanceAuthority(input);
   const request=db().prepare(`SELECT * FROM page_maintenance_reconsider_requests WHERE id=? AND workspace_id=? AND owner_user_id=? AND state='queued'`)
     .get(input.requestId,input.workspaceId,input.ownerUserId) as {previous_plan_id:string;source_turn_ids_json:string;config_revision:number}|undefined;
   if(!request)throw new PageWriteError(404,'not_found','Queued reconsideration not found');
@@ -650,7 +650,7 @@ function removedSourceReason(plan:MaintenancePlan,source:MaintenanceSourcePlan):
 export function skipRemovedMaintenanceSources(input:AuthorityInput & {planId:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.workspaceId!==input.workspaceId||plan.jobId!==input.jobId)throw new PageWriteError(404,'not_found','Maintenance plan not found');
     let skipped=0;
@@ -682,7 +682,7 @@ export function findTerminalMaintenancePlan(input:{workspaceId:string;ownerUserI
 export function claimTerminalMaintenancePlan(input:AuthorityInput & {planId:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.workspaceId!==input.workspaceId||plan.jobId!==input.jobId||plan.state!=='terminal'||!maintenancePlanIsTerminal(plan.id,input.ownerUserId))
       throw new PageMaintenanceConflictError('Maintenance plan is not fully terminal');
@@ -699,7 +699,7 @@ export function claimTerminalMaintenancePlan(input:AuthorityInput & {planId:stri
 export function claimMaintenancePlan(input:AuthorityInput & {planId:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.workspaceId!==input.workspaceId||plan.jobId!==input.jobId||!['routing','processing','attention'].includes(plan.state))throw new PageMaintenanceConflictError('Maintenance plan cannot be resumed');
     const conflict=db().prepare('SELECT 1 FROM page_maintenance_plans WHERE job_id=? AND run_id=? AND id<>?').get(input.jobId,input.runId,input.planId);
@@ -740,7 +740,7 @@ export function requeueMaintenanceAttention(input:{workspaceId:string;ownerUserI
 export function recordMaintenanceRouting(input: AuthorityInput & {planId:string;sourceTurnId:string;manifest:MaintenanceResourceRef[];reason?:string;now:number}):MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.jobId!==input.jobId||plan.workspaceId!==input.workspaceId||plan.configRevision!==input.configRevision||!['routing','processing'].includes(plan.state))throw new PageMaintenanceConflictError('Maintenance plan changed');
     const source=plan.sources.find(x=>x.sourceTurnId===input.sourceTurnId);
@@ -788,7 +788,7 @@ export function recordMaintenanceRouting(input: AuthorityInput & {planId:string;
 export function refreshMaintenanceSourceManifest(input: AuthorityInput & {planId:string;sourceTurnId:string;now:number}): MaintenancePlan {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.jobId!==input.jobId||plan.workspaceId!==input.workspaceId||plan.configRevision!==input.configRevision||!['routing','processing'].includes(plan.state))
       throw new PageMaintenanceConflictError('Maintenance plan changed');
@@ -824,7 +824,7 @@ export type MaintenanceReobserveOutcome='unchanged'|'advanced'|'adopted'|'skippe
 export function reobserveRoutedMaintenanceResource(input: AuthorityInput & {planId:string;sourceTurnId:string;kind:MaintenanceResourceKind;resourceId:string;now:number}): {outcome:MaintenanceReobserveOutcome;reason?:string} {
   const now=nowValue(input.now);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=getMaintenancePlan(input.planId,input.ownerUserId);
     if(!plan||plan.jobId!==input.jobId||plan.workspaceId!==input.workspaceId||plan.configRevision!==input.configRevision||!['routing','processing'].includes(plan.state))
       throw new PageMaintenanceConflictError('Maintenance plan changed');
@@ -940,7 +940,7 @@ export function freezeMaintenanceResourcePayload(input: AuthorityInput & {planId
   if(Buffer.byteLength(json({payload:input.payload,assignedIds:input.assignedIds}))>1_048_576)throw new PageWriteError(400,'invalid','Maintenance resource payload exceeds 1 MB');
   const payloadHash=maintenancePayloadHash(input.payload,input.assignedIds);
   return runInTransaction(()=>{
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=db().prepare('SELECT generation,config_revision,state FROM page_maintenance_plans WHERE id=? AND job_id=? AND workspace_id=? AND owner_user_id=?')
       .get(input.planId,input.jobId,input.workspaceId,input.ownerUserId) as {generation:number;config_revision:number;state:string}|undefined;
     if(!plan||plan.config_revision!==input.configRevision||!['processing','routing'].includes(plan.state))throw new PageMaintenanceConflictError('Maintenance plan changed');
@@ -966,7 +966,7 @@ export type CommitMaintenanceReceiptInput = AuthorityInput & {planId:string;sour
 /** Persists the receipt inside the caller's page/content transaction. */
 export function persistMaintenanceReceiptInTransaction(input: CommitMaintenanceReceiptInput): MaintenanceReceipt {
   const now=nowValue(input.now);
-    assertMaintenanceAuthority(input,now);
+    assertMaintenanceAuthority(input);
     const plan=db().prepare('SELECT generation,config_revision FROM page_maintenance_plans WHERE id=? AND job_id=? AND workspace_id=? AND owner_user_id=?')
       .get(input.planId,input.jobId,input.workspaceId,input.ownerUserId) as {generation:number;config_revision:number}|undefined;
     if(!plan||plan.config_revision!==input.configRevision)throw new PageMaintenanceConflictError('Maintenance plan changed');

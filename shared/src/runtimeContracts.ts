@@ -37,6 +37,12 @@ export interface AgentCapabilities {
    * session reports whether it took effect (AgentSessionState.ultracode).
    */
   ultracode?: boolean;
+  /**
+   * The runtime can run a step of a workflow plan (plan v2): the host can
+   * hold its read-only lanes to reading. Absent means true; Crew,
+   * Antigravity and a Kiro without a guarded agent report false.
+   */
+  workflowLane?: boolean;
 }
 
 export interface AgentProviderInfo extends ModelReasoningCapabilities {
@@ -107,6 +113,8 @@ export interface AgentStatus {
   modelByRuntime?: Record<string, string>;
   reasoning?: RuntimeReasoning;
   reasoningByRuntime?: Record<string, RuntimeReasoning>;
+  /** Last speed choice, copied into new chats; null means standard. */
+  defaultServiceTier?: string | null;
   nativeResumeByRuntime?: Record<string, boolean>;
   nativeForkByRuntime?: Record<string, boolean>;
   /** Opt-in runtime workflows (Kiro CLI). */
@@ -175,6 +183,7 @@ export function normalizeAgentCapabilities(value: unknown): AgentCapabilities | 
     nativeResume: raw.nativeResume === true,
     ...(Array.isArray(raw.nativeResumeSettings) ? { nativeResumeSettings: [...new Set(raw.nativeResumeSettings.filter((setting): setting is 'model' | 'reasoning' => setting === 'model' || setting === 'reasoning'))] } : {}),
     ...(raw.ultracode === true ? { ultracode: true } : {}),
+    ...(raw.workflowLane === false ? { workflowLane: false } : {}),
   };
 }
 
@@ -268,6 +277,7 @@ export function normalizeAgentStatus(value: unknown): AgentStatus {
     ...(object(raw.providerByRuntime) ? { providerByRuntime: map(raw.providerByRuntime, string) } : {}),
     ...(object(raw.modelByRuntime) ? { modelByRuntime: map(raw.modelByRuntime, string) } : {}),
     ...(object(raw.reasoningByRuntime) ? { reasoningByRuntime: map(raw.reasoningByRuntime, isReasoningLevel) } : {}),
+    ...(raw.defaultServiceTier === null || isServiceTierId(raw.defaultServiceTier) ? { defaultServiceTier: raw.defaultServiceTier } : {}),
     ...(object(raw.nativeResumeByRuntime) ? { nativeResumeByRuntime: map(raw.nativeResumeByRuntime, boolean) } : {}),
     ...(object(raw.nativeForkByRuntime) ? { nativeForkByRuntime: map(raw.nativeForkByRuntime, boolean) } : {}),
     ...(object(raw.workflowsByRuntime) ? { workflowsByRuntime: map(raw.workflowsByRuntime, boolean) } : {}),

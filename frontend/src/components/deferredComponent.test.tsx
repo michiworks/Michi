@@ -46,3 +46,22 @@ it('sends import failures to the existing error boundary', async () => {
     expect(await screen.findByText('Module failed')).toBeTruthy();
   } finally { error.mockRestore(); }
 });
+
+it('renders a preloaded module on first mount, without its fallback', async () => {
+  const View = deferredComponent<object>(async () => ({ default: () => <p>Ready page</p> }), 'Waiting');
+  await View.preload();
+  render(<View />);
+  expect(screen.getByText('Ready page')).toBeTruthy();
+  expect(screen.queryByText('Waiting')).toBeNull();
+});
+
+it('retries on mount after a preload fails with no view waiting', async () => {
+  const importer = vi.fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ default: () => <p>Loaded on retry</p> });
+  const View = deferredComponent<object>(importer, 'Waiting');
+  await View.preload();
+  render(<View />);
+  expect(await screen.findByText('Loaded on retry')).toBeTruthy();
+  expect(importer).toHaveBeenCalledTimes(2);
+});

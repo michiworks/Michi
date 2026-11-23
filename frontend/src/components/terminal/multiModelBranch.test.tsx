@@ -6,7 +6,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
-import type { MultiModelRunView, MultiModelStepView, MultiModelThreadView, WorkflowRunDtoV1 } from 'michi-shared';
+import type {
+  MultiModelGraphLaneView,
+  MultiModelGraphStepView,
+  MultiModelRunView,
+  MultiModelStepView,
+  MultiModelThreadView,
+  WorkflowRunDtoV1,
+} from 'michi-shared';
 import { WorkflowDomainProvider, type WorkflowDomainApi } from '../../state/workflowDomain';
 import type { ChatMessage } from '../../state/chatTypes';
 import { OPEN_BACKGROUND_WORK_EVENT, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
@@ -81,6 +88,25 @@ describe('multi-model branch helpers', () => {
     expect(branchRow(value, 'none')).toBeUndefined();
   });
 
+  it('finds a workflow plan\'s lane by its branch, and on its current lane the latest step that ran', () => {
+    const lane = (key: string, childNodeId: string | null, previousChildNodeIds?: string[]): MultiModelGraphLaneView => ({
+      key, label: key, runtimeId: 'codex', providerId: null, modelId: null, effort: null, runtimeLabel: 'Codex', modelLabel: 'GPT-6.1',
+      context: 'fresh', access: 'read-only', childNodeId, ...(previousChildNodeIds ? { previousChildNodeIds } : {}),
+    });
+    const graphStep = (id: string, laneKey: string, status: MultiModelGraphStepView['status']): MultiModelGraphStepView => ({
+      id, lane: laneKey, status, wave: 1, access: 'read-only', context: 'fresh', inputs: [], minInputs: 0, promptPreview: '', segments: [],
+    });
+    const graph = {
+      lanes: [lane('author', 'b-author', ['b-old']), lane('ra', 'b-ra'), lane('rb', 'b-rb')],
+      steps: [graphStep('draft', 'author', 'completed'), graphStep('review', 'ra', 'running'), graphStep('revise', 'author', 'skipped'), graphStep('check', 'rb', 'pending')],
+    };
+    expect(branchRow(graph, 'b-author')).toEqual({ lane: graph.lanes[0], current: true, stepId: 'draft' });
+    expect(branchRow(graph, 'b-ra')).toEqual({ lane: graph.lanes[1], current: true, stepId: 'review' });
+    expect(branchRow(graph, 'b-rb')).toEqual({ lane: graph.lanes[2], current: true, stepId: 'check' });
+    expect(branchRow(graph, 'b-old')).toEqual({ lane: graph.lanes[0], current: false });
+    expect(branchRow(graph, 'none')).toBeUndefined();
+  });
+
   it('focuses the latest step that ran', () => {
     expect(rowFocusStep(thread('t', 'b', [step('completed'), step('failed', 1), step('pending', 2)]))).toBe(1);
     expect(rowFocusStep(thread('t', 'b', [step('failed'), step('skipped', 1)]))).toBe(0);
@@ -132,6 +158,29 @@ describe('useMultiModelBranch', () => {
     const details = opened();
     act(() => latest!.openPlan());
     expect(details).toEqual([{ nodeId: 'caller', focus: { kind: 'workflow', runKey: RUN_KEY, threadKey: 't2', step: 1 } }]);
+  });
+
+  it('says what a workflow plan\'s lane may do, and opens the caller\'s drawer on the step it ran last', async () => {
+    const lane = (key: string, childNodeId: string): MultiModelGraphLaneView => ({
+      key, label: key, runtimeId: 'codex', providerId: null, modelId: null, effort: null, runtimeLabel: 'Codex', modelLabel: 'GPT-6.1',
+      context: 'fresh', access: 'read-only', childNodeId,
+    });
+    const graphStep = (id: string, laneKey: string, status: MultiModelGraphStepView['status']): MultiModelGraphStepView => ({
+      id, lane: laneKey, status, wave: 1, access: 'read-only', context: 'fresh', inputs: [], minInputs: 0, promptPreview: '', segments: [],
+    });
+    const plan: WorkflowRunDtoV1 = {
+      ...run([]), multiModel: undefined, multiModelGraph: {
+        version: 2, phase: 'running', title: 'Review', taskPreview: '', planRevision: 1, callerNodeId: 'caller', callerMessageId: 'a1',
+        autonomyChoices: ['ask'], budget: { limitTokens: null, usedTokens: 0 }, startedAt: 1, finish: { kind: 'synthesize', status: 'pending' },
+        lanes: [lane('author', 'other'), lane('ra', 'branch')],
+        steps: [graphStep('draft', 'author', 'completed'), graphStep('review', 'ra', 'completed'), graphStep('recheck', 'ra', 'running')],
+      },
+    };
+    setup(async () => plan);
+    await waitFor(() => expect(latest?.laneAccess).toBe('read-only'));
+    const details = opened();
+    act(() => latest!.openPlan());
+    expect(details).toEqual([{ nodeId: 'caller', focus: { kind: 'workflow', runKey: RUN_KEY, stepId: 'recheck' } }]);
   });
 
   it('without the run, opens the parent\'s drawer on the run and offers no Retry', async () => {

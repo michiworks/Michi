@@ -1,13 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
 import type { PendingComment } from '../../state/chatTypes';
+import { DRAFT_SOURCE, replyQuoteKey } from '../../state/replyQuotes';
 import { isImeComposing } from '../../lib/ime';
 import { useBackLayer } from '../../lib/backStack';
 import { useFresh } from '../../motion/useFresh';
 import { PopoverSurface } from '../ui/Popover';
 import { useAnchoredPosition } from '../ui/useAnchoredPosition';
 import { CommentGlyph, CtxRemoveButton, oneLine, ReplyGlyph, sourceMeta } from './ContextItem';
-import { CloseIcon } from './icons';
+import { CloseIcon, EditIcon } from './icons';
 import { focusPaneComposer } from './paneFocus';
 
 /**
@@ -56,7 +57,8 @@ export function ContextTray({
 }: ContextTrayProps) {
   const [tray, setTray] = useState<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLOListElement>(null);
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [card, setCard] = useState<{ key: string; editing: boolean } | null>(null);
+  const openKey = card?.key;
   const cardId = useId();
   const keys = comments.map((c) => c.id);
   if (quotedText) keys.push(QUOTE);
@@ -65,7 +67,7 @@ export function ContextTray({
   useWheelScrollsRow(rowRef, count > 0);
 
   // Everything was sent or removed: the card goes with the tray.
-  useEffect(() => { if (count === 0) setOpenKey(null); }, [count]);
+  useEffect(() => { if (count === 0) setCard(null); }, [count]);
 
   // A chip removed from the row hands the keyboard to the chip that took its
   // place, in the commit that removes it (ST-10).
@@ -92,22 +94,23 @@ export function ContextTray({
       if (chip) chip.focus({ preventScroll: true });
       else focusPaneComposer(tray);
     }
-    setOpenKey(null);
+    setCard(null);
   };
 
   const removeInCard = (remove: () => void) => {
     if (count === 1) {
       focusPaneComposer(tray);
-      setOpenKey(null);
+      setCard(null);
     }
     remove();
   };
 
   if (count === 0) return null;
-  // The open chip closes its card; another chip moves the card to its item.
+  // Comments open straight into their editor. A quote opens its passage.
+  const openItem = (key: string) => setCard({ key, editing: key !== QUOTE });
   const toggle = (key: string) => {
     if (openKey === key) closeCard();
-    else setOpenKey(key);
+    else openItem(key);
   };
 
   return (
@@ -143,12 +146,15 @@ export function ContextTray({
         )}
       </ol>
       <AnimatePresence>
-        {openKey !== null && (
+        {card && (
           <ContextCard
             key="card"
             id={cardId}
             tray={tray}
-            target={openKey}
+            target={card.key}
+            editing={card.editing}
+            onStartEdit={openItem}
+            onFinishEdit={(id) => setCard((current) => current?.key === id ? { key: id, editing: false } : current)}
             comments={comments}
             quotedText={quotedText}
             quoteMeta={quoteMeta}
@@ -249,6 +255,7 @@ function TrayChip({ itemKey, kind, fresh, open, cardId, label, title, mark, head
     <li
       className={`t-ctx-chip is-${kind} t-reveal-host${open ? ' is-open' : ''}`}
       data-ctx-key={itemKey}
+      data-reply-key={replyQuoteKey(DRAFT_SOURCE, itemKey)}
       data-fresh={fresh || undefined}
       title={title}
     >
@@ -292,9 +299,12 @@ function CommentTrayChip({ comment, open, cardId, onOpen, onRemove }: {
       open={open}
       cardId={cardId}
       label={`Comment: ${named}`}
-      title={`"${comment.quotedText}"\n\n${comment.body}`}
+      title={`Edit comment\n"${comment.quotedText}"\n\n${comment.body}`}
       mark={<CommentGlyph />}
-      head={<span className="t-ctx-chip-excerpt">{oneLine(comment.quotedText)}</span>}
+      head={<>
+        <span className="t-ctx-chip-excerpt">{oneLine(comment.quotedText)}</span>
+        <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon size="sm" /></span>
+      </>}
       text={note}
       removeLabel={`Remove comment: ${named}`}
       onOpen={onOpen}
@@ -346,6 +356,9 @@ function ContextCard({
   id,
   tray,
   target,
+  editing,
+  onStartEdit,
+  onFinishEdit,
   comments,
   quotedText,
   quoteMeta,
@@ -358,6 +371,9 @@ function ContextCard({
   id: string;
   tray: HTMLDivElement | null;
   target: string;
+  editing: boolean;
+  onStartEdit: (id: string) => void;
+  onFinishEdit: (id: string) => void;
   comments: readonly PendingComment[];
   quotedText: string | null;
   quoteMeta: string | null;
@@ -404,14 +420,13 @@ function ContextCard({
   // Opens on the chip's item: in view, and its note ready to edit. It waits
   // for the placement above, because nothing inside a card still hidden
   // (below) can take the keyboard.
-  const placed = place !== null;
+  const placed = place !== null && present;
   useEffect(() => {
     if (!placed) return;
     const row = [...(surfaceRef.current?.querySelectorAll<HTMLElement>('[data-ctx-key]') ?? [])]
       .find((el) => el.getAttribute('data-ctx-key') === target);
     row?.scrollIntoView?.({ block: 'nearest' });
-    const note = row?.querySelector<HTMLButtonElement>('button.t-ctx-note');
-    (note ?? sinkRef.current)?.focus({ preventScroll: true });
+    if (target === QUOTE || !row) sinkRef.current?.focus({ preventScroll: true });
   }, [target, placed]);
 
   useEffect(() => {
@@ -462,6 +477,13 @@ function ContextCard({
       width={place?.width}
       maxHeight={place?.maxHeight}
       style={place ? undefined : { visibility: 'hidden' }}
+      onMouseDown={(event) => {
+        // Each button moves focus on click. An earlier blur would collapse the
+        // field and move the button away from the pointer before mouseup.
+        if (editing && event.button === 0 && event.target instanceof Element && event.target.closest('button')) {
+          event.preventDefault();
+        }
+      }}
     >
       {/* The composer's own click handling leaves this alone (ComposerShell):
           it is the composer's pre-blocks, floated out. */}
@@ -480,6 +502,9 @@ function ContextCard({
                 key={c.id}
                 comment={c}
                 target={c.id === target}
+                editing={placed && editing && c.id === target}
+                onStartEdit={() => onStartEdit(c.id)}
+                onFinishEdit={() => onFinishEdit(c.id)}
                 onEdit={(body) => onEditComment(c.id, body)}
                 onRemove={removing(() => onRemoveComment(c.id))}
               />
@@ -507,94 +532,98 @@ function ContextCard({
 }
 
 /**
- * One pending comment in the card: its mark, the passage, the person's note, which
- * opens a field in place to edit it, and its ×.
+ * A pending comment's whole row opens its field. The remove button is a sibling.
  */
-function PendingCommentRow({ comment, target, onEdit, onRemove }: {
+function PendingCommentRow({ comment, target, editing, onStartEdit, onFinishEdit, onEdit, onRemove }: {
   comment: PendingComment;
   target: boolean;
+  editing: boolean;
+  onStartEdit: () => void;
+  onFinishEdit: () => void;
   onEdit: (body: string) => void;
   onRemove: () => void;
 }) {
   const { quotedText, body, source } = comment;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(body);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // Closed from the keyboard (⌘↵ or Esc), the field hands focus to the note
   // it replaced, in the commit that removes it (ST-10). A blur commit leaves
   // focus where it went.
-  const rootRef = useRef<HTMLLIElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
   const keyClosedRef = useRef(false);
   useLayoutEffect(() => {
-    if (editing || !keyClosedRef.current) return;
-    keyClosedRef.current = false;
-    rootRef.current?.querySelector<HTMLButtonElement>('button.t-ctx-note')?.focus();
+    const field = textareaRef.current;
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(field.value.length, field.value.length);
+    } else if (keyClosedRef.current) {
+      keyClosedRef.current = false;
+      editRef.current?.focus({ preventScroll: true });
+    }
   }, [editing]);
   const meta = sourceMeta(source, false);
 
-  useEffect(() => {
-    if (editing && textareaRef.current) {
-      textareaRef.current.focus();
-      textareaRef.current.selectionStart = textareaRef.current.value.length;
-    }
-  }, [editing]);
-
-  const commit = () => {
-    const trimmed = draft.trim();
+  const save = (value: string) => {
+    const trimmed = value.trim();
     if (trimmed && trimmed !== body) onEdit(trimmed);
-    setEditing(false);
   };
 
-  const cancel = () => {
-    setDraft(body);
-    setEditing(false);
-  };
+  const passage = <>
+    <span className="t-ctx-mark" aria-hidden><CommentGlyph /></span>
+    <span className="t-ctx-line">
+      <span className="t-ctx-excerpt">{oneLine(quotedText)}</span>
+      {meta && <span className="t-ctx-meta">{meta}</span>}
+      {!editing && <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon /></span>}
+    </span>
+  </>;
 
   return (
     <li
-      ref={rootRef}
       className="t-ctx is-comment t-reveal-host"
       data-ctx-key={comment.id}
       data-target={target || undefined}
       title={`"${quotedText}"\n\n${body}`}
     >
-      <span className="t-ctx-mark" aria-hidden><CommentGlyph /></span>
-      <div className="t-ctx-line">
-        <span className="t-ctx-excerpt">{oneLine(quotedText)}</span>
-        {meta && <span className="t-ctx-meta">{meta}</span>}
-      </div>
-      <CtxRemoveButton label={`Remove comment: ${commentName(comment)}`} onClick={onRemove} />
       {editing ? (
-        <textarea
-          ref={textareaRef}
-          className="t-ctx-edit"
-          aria-label="Edit comment"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isImeComposing(e)) {
-              e.preventDefault();
+        <>
+          {passage}
+          <textarea
+            ref={textareaRef}
+            className="t-ctx-edit"
+            aria-label="Edit comment"
+            defaultValue={body}
+            onKeyDown={(event) => {
+              if (isImeComposing(event)) return;
+              const submit = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+              if (!submit && event.key !== 'Escape') return;
+              event.preventDefault();
               keyClosedRef.current = true;
-              commit();
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              keyClosedRef.current = true;
-              cancel();
-            }
-          }}
-          onBlur={commit}
-          rows={2}
-        />
+              if (submit) save(event.currentTarget.value);
+              onFinishEdit();
+            }}
+            onBlur={(event) => {
+              if (keyClosedRef.current) return;
+              save(event.currentTarget.value);
+              onFinishEdit();
+            }}
+            rows={2}
+          />
+        </>
       ) : (
         <button
+          ref={editRef}
           type="button"
-          className="t-ctx-note is-editable"
-          aria-label={`Edit comment: ${oneLine(body)}`}
-          onClick={() => { setDraft(body); setEditing(true); }}
+          className="t-ctx-row-edit"
+          aria-label={`Edit comment: ${commentName(comment)}`}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            onStartEdit();
+          }}
         >
-          {body.trim()}
+          {passage}
+          <span className="t-ctx-note">{body.trim()}</span>
         </button>
       )}
+      <CtxRemoveButton label={`Remove comment: ${commentName(comment)}`} onClick={onRemove} />
     </li>
   );
 }

@@ -63,6 +63,8 @@ describe('ModelPane Kiro sidecar title setting', () => {
     clearProviderKey.mockReset().mockResolvedValue({ ok: true });
     verifyProviderKey.mockReset().mockResolvedValue({ ok: true, model: 'gemini-4-argon', latencyMs: 142 });
     confirmDialog.mockReset().mockResolvedValue(true);
+    // A pane that lists Claude shows Claude subagent defaults, which loads Claude's catalog.
+    listAgentModels.mockReset().mockResolvedValue({ models: [], sanitizedModel: null });
     agentStatus = null;
     prefsOverride = {};
   });
@@ -324,6 +326,24 @@ describe('ModelPane Kiro sidecar title setting', () => {
 
     fireEvent.click(toggle);
     expect(setPref).toHaveBeenCalledExactlyOnceWith('enableKiroSidecarTitles', true);
+  });
+
+  it('offers the Claude prompt cache only while Claude is selected and saves the choice', () => {
+    agentStatus = { runtime: 'codex', label: 'Codex', capabilities: {}, hasRequiredKey: true,
+      availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }, { id: 'claude', label: 'Claude', available: true }] };
+    const view = render(<ModelPane activeProjectId={null} />);
+
+    expect(screen.queryByText('Prompt cache')).toBeNull();
+    agentStatus = { ...agentStatus, runtime: 'claude', label: 'Claude' };
+    view.rerender(<ModelPane activeProjectId={null} />);
+    const cache = screen.getByRole('radiogroup', { name: 'Claude prompt cache' });
+    expect(within(cache).getByRole('radio', { name: '1 hour' })).toHaveProperty('checked', true);
+    fireEvent.click(within(cache).getByRole('radio', { name: '5 minutes' }));
+    expect(setPref).toHaveBeenCalledExactlyOnceWith('claudePromptCacheTtl', '5m');
+
+    agentStatus = { ...agentStatus, runtime: 'codex', label: 'Codex' };
+    view.rerender(<ModelPane activeProjectId={null} />);
+    expect(screen.queryByRole('radiogroup', { name: 'Claude prompt cache' })).toBeNull();
   });
 
   // The backend decides availability (desktop backends and Railway report

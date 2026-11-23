@@ -364,6 +364,21 @@ describe('panePresence: DELETE performs no cancellation', () => {
 });
 
 describe('panePresence: conversations the user left (automatic memory reads them at once)', () => {
+  test('a measured stall extends a live lease only once', () => {
+    let now = 0;
+    const registry = new PanePresenceRegistry(fakeRuns({}), { now: () => now, ttlMs: 1000,
+      stalledTime: (start, end) => Math.max(0, Math.min(end, 1800) - Math.max(start, 500)) });
+    const paneId = encodePaneId({ kind: 'node', nodeId: 'node-1' });
+    const submitted = registry.submitPresence(caller(), { viewRevision: 1, windowId: 'w-a',
+      views: [{ paneId, windowId: 'w-a', uiPaneId: 'ui-1', treeId: null, visible: true, openedAtClient: null }] });
+    const lease = (submitted as { rendererLeaseId: string }).rendererLeaseId;
+    now = 1800;
+    assert.equal(registry.hasLiveLease(lease), true);
+    assert.equal(registry.hasLiveLease(lease), true);
+    now = 2301;
+    assert.equal(registry.hasLiveLease(lease), false);
+  });
+
   test('a conversation no live lease shows any more is reported once: switched away, removed, or its lease expired', () => {
     seedNode('node-2', WORKSPACE_ID);
     const registry = new PanePresenceRegistry(fakeRuns({}), { now: clock, ttlMs: 1_000, tombstoneRetentionMs: 1_000 });

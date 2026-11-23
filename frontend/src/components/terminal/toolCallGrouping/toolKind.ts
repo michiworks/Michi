@@ -85,5 +85,5 @@ function knownToolName(tool: ToolCallState): string | undefined {
 
 export function michiCopy(tool: ToolCallState) {
   const name = knownToolName(tool);
-  return name ? michiToolPhrase(name, parseDetailObject(tool.inputJson) ?? parseDetailObject(tool.detail)) : undefined;
+  return name ? michiToolPhrase(name, parseDetailObject(tool.inputJson) ?? parseDetailObject(tool.detail), tool.output) : undefined;
 }

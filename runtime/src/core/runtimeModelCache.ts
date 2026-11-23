@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomicSync } from './atomicFile';
 import type { AgentProviderInfo, ModelInfo, RuntimeId } from '../contract/types';
-import { isReasoningLevel, sanitizeReasoningLevels } from 'michi-shared';
+import { normalizeAgentModel } from 'michi-shared';
 
 const CACHE_VERSION = 2;
 
@@ -46,22 +46,10 @@ export interface RuntimeCatalogCache extends RuntimeModelCache {
 function sanitizeModels(value: unknown): ModelInfo[] | null {
   if (!Array.isArray(value)) return null;
 
-  const models = value
-    .map((item): ModelInfo | null => {
-      if (!item || typeof item !== 'object') return null;
-      const raw = item as Record<string, unknown>;
-      if (typeof raw.id !== 'string' || !raw.id) return null;
-      return {
-        id: raw.id,
-        label: typeof raw.label === 'string' ? raw.label : undefined,
-        description: typeof raw.description === 'string' ? raw.description : undefined,
-        isDefault: raw.isDefault === true ? true : undefined,
-        ...(typeof raw.supportsReasoning === 'boolean' ? { supportsReasoning: raw.supportsReasoning } : {}),
-        ...(Array.isArray(raw.supportedReasoningLevels) ? { supportedReasoningLevels: sanitizeReasoningLevels(raw.supportedReasoningLevels) } : {}),
-        ...(isReasoningLevel(raw.defaultReasoning) ? { defaultReasoning: raw.defaultReasoning } : {}),
-      };
-    })
-    .filter((model): model is ModelInfo => model !== null);
+  const models = value.flatMap((item) => {
+    const model = normalizeAgentModel(item);
+    return model ? [model] : [];
+  });
 
   return models.length > 0 ? models : null;
 }

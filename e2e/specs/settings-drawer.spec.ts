@@ -19,8 +19,6 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
     return false;
   } });
   await bootWithWorkspace(page, 'Settings drawer');
-  const newWorkspace = page.getByRole('dialog', { name: 'New workspace' });
-  if (await newWorkspace.isVisible()) await newWorkspace.getByRole('button', { name: 'Close', exact: true }).click();
   const originalPage = await page.locator('.terminal-topbar').getAttribute('data-page');
   const originalCrumb = await page.locator('.terminal-topbar-breadcrumb').allTextContents();
   const content = await page.locator('.terminal-content-col').elementHandle();
@@ -119,7 +117,7 @@ test('a stalled settings category does not block Appearance or category navigati
     await openSettings(page, 'Appearance');
     const drawer = page.getByRole('dialog', { name: 'Settings', exact: true });
     await expect(drawer.getByText('Palette', { exact: true })).toBeVisible();
-    expect(requested).toBe(false);
+    // The idle prefetch may request the chunk before this visit does; either waits on the stall.
     await selectSettingsSection(page, 'Notifications');
     await expect.poll(() => requested).toBe(true);
     await expect(drawer.getByRole('status')).toHaveText('Loading settings…');

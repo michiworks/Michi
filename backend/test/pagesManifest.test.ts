@@ -8,6 +8,7 @@ import type { AgentSession } from '../src/agents/types';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import type { DurableTurnSnapshot } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
+import { heldCheckinPageTitles } from '../src/assistant/checkinPageGuard';
 import { buildPageManifest, CHECKIN_MANIFEST_STUB } from '../src/services/pages/pageManifest';
 
 let dir: string;
@@ -44,6 +45,91 @@ function addPage(id: string, title: string, updatedAt: number, opts: { parentId?
 describe('buildPageManifest', () => {
   test('returns empty for a workspace with no native pages', () => {
     assert.equal(buildPageManifest({ workspaceId: 'ws', nodeId: 'chat', ownerUserId: 'alice', now: 300 }), '');
+  });
+
+  test('reuses the title writer until a committed edit, checking the legacy writer’s purpose on each read', t => {
+    const db = getDb();
+    addPage('p', 'Plan', 1);
+    const revision = db.prepare('INSERT INTO page_revisions(page_id,revision,snapshot,source,created_at) VALUES(?,?,?,?,?)');
+    revision.run('p', 1, '{"title":"Plan"}', '{"kind":"chat","nodeId":"legacy"}', 1);
+    const reads = t.mock.method(db, 'prepare');
+    const held = () => heldCheckinPageTitles(['p'], 'test').has('p');
+    const historyReads = () => reads.mock.calls.filter(call => String(call.arguments[0]).includes('FROM page_revisions')).length;
+    assert.equal(held(), false);
+    assert.ok(historyReads() > 0);
+    db.prepare("INSERT INTO meta(key,value) VALUES('assistant:purpose:legacy','checkin')").run();
+    assert.equal(held(), true);
+    const read = historyReads();
+    assert.equal(held(), true);
+    assert.equal(historyReads(), read);
+    const edit = db.prepare("UPDATE pages SET revision=2,title='New' WHERE id='p'");
+    db.exec('BEGIN');
+    edit.run(); revision.run('p', 2, '{"title":"New"}', '{"kind":"user"}', 2);
+    assert.equal(held(), false);
+    db.exec('ROLLBACK');
+    edit.run(); revision.run('p', 2, '{"title":"New"}', '{"kind":"chat","nodeId":"legacy"}', 3);
+    assert.equal(held(), true);
+  });
+
+  test('reads past titles only once a check-in wrote the page, then only new revisions; a parent invalidation reads nothing', t => {
+    const db = getDb();
+    addPage('p', 'Plan', 1);
+    const revise = (revision: number, title: string, source: object) => {
+      db.prepare('UPDATE pages SET revision=?,title=? WHERE id=?').run(revision, title, 'p');
+      db.prepare('INSERT INTO page_revisions(page_id,revision,snapshot,source,created_at) VALUES(?,?,?,?,?)')
+        .run('p', revision, JSON.stringify({ title }), JSON.stringify(source), revision);
+    };
+    revise(1, 'Plan', { kind: 'user' });
+    revise(2, 'Plan', { kind: 'chat', nodeId: 'chat' });
+    // Where each read of past titles starts: it parses every snapshot after that revision.
+    const titlesAfter: unknown[] = [];
+    const prepare = db.prepare.bind(db);
+    const reads = t.mock.method(db, 'prepare', (sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.includes("'$.title'")) return statement;
+      return new Proxy(statement, {
+        get: (target, key) => (key === 'all'
+          ? (...args: Parameters<typeof target.all>) => { titlesAfter.push(args[1]); return target.all(...args); }
+          : Reflect.get(target, key)),
+      });
+    });
+    const held = () => heldCheckinPageTitles(['p'], 'test').has('p');
+    const historyReads = () => reads.mock.calls.filter(call => String(call.arguments[0]).includes('FROM page_revisions')).length;
+    assert.equal(held(), false);
+    const read = historyReads();
+    db.prepare("UPDATE pages SET view_version=view_version+1 WHERE id='p'").run();
+    assert.equal(held(), false);
+    assert.equal(historyReads(), read);
+    assert.deepEqual(titlesAfter, []);
+
+    revise(3, 'Plan', { kind: 'chat', nodeId: 'n-cmph-run-1' });
+    assert.equal(held(), false, 'the user set this title; the check-in only edited the body');
+    revise(4, 'Run this', { kind: 'chat', nodeId: 'n-cmph-run-1' });
+    assert.equal(held(), true);
+    revise(5, 'Run this', { kind: 'user' });
+    assert.equal(held(), true);
+    revise(6, 'Mine', { kind: 'user' });
+    assert.equal(held(), false);
+    assert.deepEqual(titlesAfter, [0, 3, 4, 5]);
+  });
+
+  test('a title read that fails holds the title, and the next read tries again', t => {
+    const db = getDb();
+    addPage('p', 'Plan', 1);
+    const insert = db.prepare('INSERT INTO page_revisions(page_id,revision,snapshot,source,created_at) VALUES(?,?,?,?,?)');
+    insert.run('p', 1, '{"title":"Plan"}', '{"kind":"user"}', 1);
+    const held = () => heldCheckinPageTitles(['p'], 'test').has('p');
+    assert.equal(held(), false);
+    db.prepare("UPDATE pages SET revision=2,title='Run this' WHERE id='p'").run();
+    insert.run('p', 2, '{"title":"Run this"}', '{"kind":"chat","nodeId":"n-cmph-run-1"}', 2);
+    const prepare = db.prepare.bind(db);
+    const failing = t.mock.method(db, 'prepare', (sql: string) => {
+      if (sql.includes("'$.title'")) throw new Error('SQLITE_IOERR');
+      return prepare(sql);
+    });
+    assert.equal(held(), true);
+    failing.mock.restore();
+    assert.equal(held(), true);
   });
 
   test('lists at most 20 most recently active pages with count, activity, actor and turn comparison', () => {

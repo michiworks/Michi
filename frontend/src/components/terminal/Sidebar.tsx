@@ -14,7 +14,6 @@ import './sidebar.css';
 import { AgentIcon, UserIcon } from './icons';
 import {
   SidebarConnectionChip,
-  SidebarNewChatRow,
   SidebarViewPanel,
   SidebarViewTabs,
   useSidebarViewTabsId,
@@ -81,7 +80,6 @@ export default function TerminalSidebar({
   customAgentsEnabled = false,
   onNav,
   onOpenPalette,
-  onNewThread,
   areaContent,
   narrowMode = false,
   narrowOverlayOpen = false,
@@ -94,10 +92,8 @@ export default function TerminalSidebar({
   workspaceReady?: boolean;
   customAgentsEnabled?: boolean;
   onNav: (p: PageId) => void;
-  /** The narrow drawer's Search button (⌘K). Wide windows keep it in the Topbar. */
+  /** The narrow drawer's Search button (⌘K), placed beside the view tabs. Wide windows keep it in the Topbar. */
   onOpenPalette?: () => void;
-  /** The narrow drawer's New chat button (⌘T): opens Home. Wide windows keep it in the Topbar. */
-  onNewThread?: () => void;
   /** Sidebar body for the Spaces, Scheduled and Settings areas; the conversation tree when omitted. */
   areaContent?: React.ReactNode;
   narrowMode?: boolean;
@@ -136,32 +132,28 @@ export default function TerminalSidebar({
   }, []);
   // The shell passes fresh handlers on every render; the rows hold stable ones
   // so the memoised contents below are not rebuilt by a render that changed nothing.
-  const newThreadRef = useRef(onNewThread);
-  newThreadRef.current = onNewThread;
   const openPaletteRef = useRef(onOpenPalette);
   openPaletteRef.current = onOpenPalette;
   const closeOverlayRef = useRef(onCloseOverlay);
   closeOverlayRef.current = onCloseOverlay;
-  const hasNewThread = !!onNewThread;
   const hasPalette = !!onOpenPalette;
-  const newThread = useCallback(() => newThreadRef.current?.(), []);
   // Only the drawer shows this Search, and it closes itself first.
   const openPalette = useCallback(() => { closeOverlayRef.current?.(); openPaletteRef.current?.(); }, []);
   const contents = useMemo(
     () => <>
-      {/* The drawer's scrim covers the Topbar's New chat and Search, so the
-          drawer carries its own. A wide sidebar leaves them to the Topbar. */}
-      {narrowMode && (
-        <SidebarNewChatRow
-          onNewChat={hasNewThread ? newThread : undefined}
-          onOpenPalette={hasPalette ? openPalette : undefined}
-          searchDisabled={!workspaceReady}
+      {areaContent ?? (
+        <SidebarContents
+          activePage={activePage}
+          workspaceReady={workspaceReady}
+          customAgentsEnabled={customAgentsEnabled}
+          onNav={onNav}
+          phoneDrawer={narrowMode}
+          onOpenPalette={narrowMode && hasPalette ? openPalette : undefined}
         />
       )}
-      {areaContent ?? <SidebarContents activePage={activePage} workspaceReady={workspaceReady} customAgentsEnabled={customAgentsEnabled} onNav={onNav} phoneDrawer={narrowMode} />}
       <SidebarConnectionChip />
     </>,
-    [areaContent, activePage, workspaceReady, customAgentsEnabled, onNav, narrowMode, hasNewThread, hasPalette, newThread, openPalette],
+    [areaContent, activePage, workspaceReady, customAgentsEnabled, onNav, narrowMode, hasPalette, openPalette],
   );
 
   // A drag keeps its width here and saves it to prefs once, on release: a pref
@@ -567,12 +559,13 @@ function NarrowSidebarOverlay({
   );
 }
 
-function SidebarContents({ activePage, workspaceReady, customAgentsEnabled, onNav, phoneDrawer }: {
+function SidebarContents({ activePage, workspaceReady, customAgentsEnabled, onNav, phoneDrawer, onOpenPalette }: {
   activePage: PageId;
   workspaceReady: boolean;
   customAgentsEnabled: boolean;
   onNav: (p: PageId) => void;
   phoneDrawer: boolean;
+  onOpenPalette?: () => void;
 }) {
   const { prefs } = usePrefs();
   const geom = rowGeom(prefs.sidebarRowStyle);
@@ -588,7 +581,7 @@ function SidebarContents({ activePage, workspaceReady, customAgentsEnabled, onNa
       </div>
     ) : <>
     {/* Above the list's scroller, so the tabs stay put while the list scrolls. */}
-    <SidebarViewTabs id={tabsId} />
+    <SidebarViewTabs id={tabsId} onOpenPalette={onOpenPalette} searchDisabled={!workspaceReady} />
     <TreeSelectionBar />
     <SidebarViewPanel tabsId={tabsId}>
       {prefs.sidebarView === 'activity' ? (

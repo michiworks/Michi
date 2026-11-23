@@ -54,6 +54,20 @@ describe('memory change feed', () => {
   beforeEach(setupDb);
   afterEach(teardownDb);
 
+  test('only the private Settings subscription receives a Companion invalidation, without its body or source node', async () => {
+    const normal: MemoryChangedEvent[] = [], privateEvents: MemoryChangedEvent[] = [];
+    const off = subscribeMemoryChanges('alice', (event) => normal.push(event));
+    const offPrivate = subscribeMemoryChanges('alice', (event) => privateEvents.push(event), 'companion');
+    try {
+      createMemory({ ownerUserId: 'alice' }, { audience: 'companion', scope: { kind: 'user' }, kind: 'decision',
+        body: 'For Companion only', origin: 'explicit', status: 'active', source: { nodeId: 'private-node' } });
+      await until(() => privateEvents.length === 1, 'private Settings invalidation');
+      assert.deepEqual(normal, []);
+      assert.equal(privateEvents[0]?.body, '');
+      assert.equal(privateEvents[0]?.nodeId, undefined);
+    } finally { off(); offPrivate(); }
+  });
+
   test('delivers each change only to subscribers of the same owner', async () => {
     seedWorkspace('ws-alice', 'alice');
     const alice: MemoryChangedEvent[] = [];

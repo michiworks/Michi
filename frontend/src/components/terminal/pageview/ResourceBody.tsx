@@ -1,0 +1,143 @@
+/**
+ * A saved page's file or link, drawn wherever a page shows it
+ * (docs/features/unified-pages.md): the whole pane (`full`), a result card or
+ * picker preview (`thumb`), or inside another page (`embed`). HTML runs in the
+ * Artifacts preview's sandbox (artifactPreviewDocument.ts), Markdown reads
+ * through FilePane's own view (FileMarkdownView), an image shows whole, a
+ * link and any other file offer their one action.
+ *
+ * Shared by the viewer (lane B) and the picker and result cards (lane C): keep
+ * the props as they are; add, don't change.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { fileKindForPath, type PageKind } from 'michi-shared';
+import { ArtifactReadError, artifactImageUrl, downloadArtifactFile, fetchArtifactContent } from '../../../services/api/artifacts';
+import { openPreferredUrl } from '../../../services/openUrl';
+import { artifactPreviewSrcdoc } from '../artifacts/artifactPreviewDocument';
+import { filePreviewKind } from '../../../lib/filePreviewKind';
+import { FilePdfPreview } from '../FileDocumentPreview';
+import FileMarkdownView from '../FileMarkdownView';
+import { Button } from '../../ui/controls';
+import './pageview.css';
+
+export type ResourceSource = { kind: 'file'; path: string } | { kind: 'link'; url: string };
+export type ResourceMode = 'full' | 'thumb' | 'embed';
+
+type Text = { kind: 'loading' } | { kind: 'ready'; text: string } | { kind: 'missing' } | { kind: 'failed'; message: string };
+
+/** The file's text through the workspace read route; images and other files are not read here. */
+export function useResourceText(workspaceId: string, path: string, wanted: boolean, attempt = 0, pdf = false): Text {
+  const [text, setText] = useState<Text>({ kind: 'loading' });
+  useEffect(() => {
+    if (!wanted || !path) return;
+    const controller = new AbortController();
+    setText({ kind: 'loading' });
+    fetchArtifactContent(workspaceId, path, pdf ? 'contained' : false, controller.signal).then(
+      (file) => { if (!controller.signal.aborted) setText({ kind: 'ready', text: file.content }); },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setText(error instanceof ArtifactReadError && error.status === 404
+          ? { kind: 'missing' }
+          : { kind: 'failed', message: error instanceof Error ? error.message : String(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [workspaceId, path, wanted, attempt, pdf]);
+  return text;
+}
+
+export const resourceKind = (source: ResourceSource): PageKind => (source.kind === 'link' ? 'link' : fileKindForPath(source.path));
+
+/** An HTML page laid out at desktop width and shrunk to its box; it runs, but takes no input. */
+function ScaledFrame({ srcdoc, title }: { srcdoc: string; title: string }) {
+  const BASE = 1280;
+  const RATIO = 0.625;
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={box} className="pv-scaled" style={{ height: width * RATIO }} aria-hidden="true" inert>
+      {width > 0 && <iframe title={title} tabIndex={-1} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcdoc}
+        style={{ width: BASE, height: BASE * RATIO, transform: `scale(${width / BASE})` }} />}
+    </div>
+  );
+}
+
+export function ResourceBody({ workspaceId, source, mode, markdownSource = false, onMissing }: {
+  workspaceId: string;
+  source: ResourceSource;
+  mode: ResourceMode;
+  /** A Markdown file as written, not rendered (the viewer's Source switch). */
+  markdownSource?: boolean;
+  /** Called with whether the file is gone, as soon as that is known. */
+  onMissing?: (missing: boolean) => void;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [imageGone, setImageGone] = useState(false);
+  const kind = resourceKind(source);
+  const path = source.kind === 'file' ? source.path : '';
+  const name = path.split('/').pop() || path;
+  const preview = filePreviewKind(path);
+  const showFile = kind === 'file' && mode !== 'thumb' && (preview === 'pdf' || preview === 'text');
+  const text = useResourceText(workspaceId, path, kind === 'html' || kind === 'markdown' || showFile, attempt, preview === 'pdf');
+  const srcdoc = useMemo(() => (text.kind === 'ready' && kind === 'html' ? artifactPreviewSrcdoc(text.text) : null), [text, kind]);
+  const missing = text.kind === 'missing' || imageGone;
+  useEffect(() => { onMissing?.(missing); }, [missing, onMissing]);
+
+  if (source.kind === 'link') {
+    return (
+      <div className="pv-state" data-mode={mode}>
+        <strong>{source.url}</strong>
+        {mode !== 'thumb' && <div className="pv-state__actions"><Button size="sm" onClick={() => openPreferredUrl(source.url)}>Open link ↗</Button></div>}
+      </div>
+    );
+  }
+  if (missing) {
+    if (mode === 'thumb') return <div className="pv-thumb-state" data-state="missing">File missing</div>;
+    return (
+      <div className="pv-state" data-state="missing" role="status">
+        <strong>{name} is missing</strong>
+        <p><code>{path}</code> was moved or deleted. Notes on this page are kept.</p>
+        <div className="pv-state__actions"><Button size="sm" onClick={() => { setImageGone(false); setAttempt((n) => n + 1); }}>Retry</Button></div>
+      </div>
+    );
+  }
+  if (kind === 'image') {
+    return <div className="pv-image" data-mode={mode}><img src={artifactImageUrl(workspaceId, path)} alt={name} onError={() => setImageGone(true)} /></div>;
+  }
+  if (kind === 'file' && !showFile) {
+    if (mode === 'thumb') return <div className="pv-thumb-state">{name}</div>;
+    return (
+      <div className="pv-state" data-mode={mode}>
+        <strong>{name}</strong>
+        <p>This file has no preview here.</p>
+        <div className="pv-state__actions"><Button size="sm" onClick={() => void downloadArtifactFile(workspaceId, path)}>Download</Button></div>
+      </div>
+    );
+  }
+  if (text.kind === 'loading') return <div className={mode === 'thumb' ? 'pv-thumb-state' : 'pv-state'} role="status">Loading {name}…</div>;
+  if (text.kind === 'failed') {
+    return <div className="pv-state" role="alert"><strong>Couldn&apos;t show {name}</strong><p>{text.message}</p></div>;
+  }
+  if (srcdoc) {
+    if (mode === 'thumb') return <ScaledFrame srcdoc={srcdoc} title={name} />;
+    return <iframe className="pv-frame" data-mode={mode} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcdoc} />;
+  }
+  const body = text.kind === 'ready' ? text.text : '';
+  if (mode === 'thumb') {
+    return <div className="pv-thumb-doc" aria-hidden="true"><FileMarkdownView text={body.slice(0, 900)} /></div>;
+  }
+  if (showFile && preview === 'pdf') return <FilePdfPreview title={name} dataUrl={body} />;
+  if (markdownSource || showFile) return <pre className="pv-source term-scrollbar">{body}</pre>;
+  return (
+    <div className="pv-doc term-scrollbar" data-mode={mode}>
+      <FileMarkdownView text={body} />
+    </div>
+  );
+}

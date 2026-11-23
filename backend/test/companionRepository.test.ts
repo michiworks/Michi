@@ -199,7 +199,8 @@ describe('Companion repository', () => {
     const tables = (getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'companion_%' ORDER BY name").all() as Array<{ name: string }>)
       .map((row) => row.name);
     assert.deepEqual(tables, ['companion_cards', 'companion_checkin_jobs', 'companion_checkin_shadow', 'companion_delegations',
-      'companion_events', 'companion_goals', 'companion_items', 'companion_notices', 'companion_reminders', 'companion_run_changes', 'companion_runs', 'companion_snapshots']);
+      'companion_events', 'companion_goals', 'companion_item_work', 'companion_items', 'companion_notices', 'companion_reminders', 'companion_run_changes', 'companion_runs', 'companion_snapshots', 'companion_today_groups',
+      'companion_triage_feedback']);
     assert.ok(getDb().prepare("SELECT 1 FROM schema_migrations WHERE version = '0081_companion'").get());
     assert.ok(getDb().prepare("SELECT 1 FROM schema_migrations WHERE version = '0082_companion_v2'").get(), 'v2 is purely additive (DESIGN-v2 §7)');
     assert.equal(COMPANION_OWNER, 'local-user');
@@ -480,6 +481,16 @@ describe('Companion repository', () => {
         { kind: 'settings' });
       assert.equal(upsertItem(draft({ itemKey: 'cr:draft:mine', subtype: 'cr_unpublished', bucket: 'stalled', severity: 'digest' }), T0).item.subtype, 'cr_unpublished');
       assert.equal(upsertItem(draft({ itemKey: 'reminder:r-1', subtype: 'reminder_due' }), T0).item.subtype, 'reminder_due');
+    });
+
+    test('a legacy inbox target disappears until polling refreshes the same email with its message link', () => {
+      const mail = draft({ source: 'email', subtype: 'email_unread', itemKey: 'email:legacy',
+        target: { kind: 'url', url: 'https://outlook.office.com/mail/' } });
+      const { item } = upsertItem(mail, T0);
+      assert.equal(getItem(item.id)!.target, null);
+      const target = { kind: 'url' as const, url: 'https://outlook.office.com/owa/?ItemID=abc&exvsurl=1&viewmodel=ReadMessageItem' };
+      assert.equal(upsertItem({ ...mail, target }, T0 + MINUTE).change, 'refreshed');
+      assert.deepEqual(getItem(item.id)!.target, target);
     });
 
     test('an item key cannot move to another source', () => {

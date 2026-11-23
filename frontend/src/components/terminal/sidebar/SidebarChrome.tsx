@@ -5,39 +5,10 @@ import { usePrefs } from '../../../state/prefs';
 import { selectUnreadTotal } from '../../../state/sidebarSelectors';
 import { useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../../../state/remoteRecovery';
 import { kbd } from '../../../lib/platform';
-import { Button } from '../../ui/controls';
 import { HoverTip } from '../../ui/Popover';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
-import { PlusIcon, SearchIcon } from '../icons';
-
-/** The narrow drawer's first row: New chat (opens Home, ⌘T) and Search (the
- *  ⌘K palette). A wide window keeps both in the Topbar. */
-export function SidebarNewChatRow({ onNewChat, onOpenPalette, searchDisabled = false }: {
-  onNewChat?: () => void;
-  onOpenPalette?: () => void;
-  /** The palette needs workspaces; it waits for hydration. */
-  searchDisabled?: boolean;
-}) {
-  if (!onNewChat && !onOpenPalette) return null;
-  return (
-    <div className="sidebar-new-row">
-      {onNewChat && (
-        <Button className="sidebar-new-row__new" onClick={onNewChat}>
-          <PlusIcon />
-          <span className="sidebar-new-row__label">New chat</span>
-          <kbd className="sidebar-new-row__kbd" aria-hidden="true">{kbd('mod', 'T')}</kbd>
-        </Button>
-      )}
-      {onOpenPalette && (
-        <HoverTip label="Search" kbd={kbd('mod', 'K')} disabled={searchDisabled}>
-          <Button className="sidebar-new-row__search" aria-label="Search" disabled={searchDisabled} onClick={onOpenPalette}>
-            <SearchIcon />
-          </Button>
-        </HoverTip>
-      )}
-    </div>
-  );
-}
+import { SearchIcon } from '../icons';
+import { tabStripKeyTarget } from '../tabKeys';
 
 const VIEWS = [
   { view: 'structure', label: 'By project' },
@@ -58,8 +29,14 @@ export function SidebarViewPanel({ tabsId, children }: { tabsId: string; childre
  * By project / Recent: the sidebar's two views (the `sidebarView` pref, also
  * ⌥⌘U). Recent carries the unread count, so a finished reply is findable
  * from either view. It counts only what Recent lists (selectUnreadTotal).
+ * In the narrow drawer, Search sits at the row's right end so the drawer
+ * doesn't repeat the Topbar's New chat (+) button on a separate row.
  */
-export function SidebarViewTabs({ id }: { id: string }) {
+export function SidebarViewTabs({ id, onOpenPalette, searchDisabled = false }: {
+  id: string;
+  onOpenPalette?: () => void;
+  searchDisabled?: boolean;
+}) {
   const { prefs, setPref } = usePrefs();
   const { projects, focusedNodeId } = useChatProjects();
   const unreadSelector = useCallback(
@@ -72,35 +49,49 @@ export function SidebarViewTabs({ id }: { id: string }) {
     if (focus) document.getElementById(`${id}-${view}`)?.focus();
   };
   return (
-    <div className="sidebar-view-tabs" role="tablist" aria-label="Sidebar view">
-      {VIEWS.map(({ view, label }, index) => {
-        const selected = prefs.sidebarView === view;
-        const count = view === 'activity' && unread > 0 ? unread : 0;
-        return (
+    <div className="sidebar-view-bar">
+      <div className="sidebar-view-tabs" role="tablist" aria-label="Sidebar view">
+        {VIEWS.map(({ view, label }, index) => {
+          const selected = prefs.sidebarView === view;
+          const count = view === 'activity' && unread > 0 ? unread : 0;
+          return (
+            <button
+              key={view}
+              id={`${id}-${view}`}
+              type="button"
+              role="tab"
+              className="t-underline-tab sidebar-view-tabs__tab"
+              aria-label={count ? `${label}, ${count} unread` : undefined}
+              aria-selected={selected}
+              aria-controls={`${id}-panel`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => select(view)}
+              onKeyDown={(event) => {
+                const next = tabStripKeyTarget(event, index, VIEWS.length);
+                if (next === null) return;
+                event.preventDefault();
+                select(VIEWS[next].view, true);
+              }}
+            >
+              {label}
+              {count > 0 && <span className="sidebar-view-tabs__count" aria-hidden="true">{count > 9 ? '9+' : count}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {onOpenPalette && (
+        <HoverTip label="Search" kbd={kbd('mod', 'K')} disabled={searchDisabled}>
           <button
-            key={view}
-            id={`${id}-${view}`}
             type="button"
-            role="tab"
-            className="sidebar-view-tabs__tab"
-            aria-label={count ? `${label}, ${count} unread` : undefined}
-            aria-selected={selected}
-            aria-controls={`${id}-panel`}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => select(view)}
-            onKeyDown={(event) => {
-              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
-              event.preventDefault();
-              const next = event.key === 'Home' ? 0 : event.key === 'End' ? VIEWS.length - 1
-                : (index + (event.key === 'ArrowRight' ? 1 : VIEWS.length - 1)) % VIEWS.length;
-              select(VIEWS[next].view, true);
-            }}
+            className="t-icon-btn sidebar-view-search"
+            aria-label="Search"
+            disabled={searchDisabled}
+            onClick={onOpenPalette}
           >
-            {label}
-            {count > 0 && <span className="sidebar-view-tabs__count" aria-hidden="true">{count > 9 ? '9+' : count}</span>}
+            <SearchIcon />
           </button>
-        );
-      })}
+        </HoverTip>
+      )}
     </div>
   );
 }

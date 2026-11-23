@@ -72,6 +72,8 @@ import {
 } from '../src/services/companion/repository';
 import { getCompanionSettings, patchCompanionSettings } from '../src/services/companion/settings';
 import { createNoopCompanionService } from '../src/services/companion/service';
+import { setCompanionItemWorkDeps } from '../src/services/companion/itemWork';
+import { seedConversation } from './helpers/homeConversations';
 import type { CompanionService, ItemDraft } from '../src/services/companion/types';
 import { turnCompanionOn } from './helpers/backgroundWork';
 import { getExtractionState } from '../src/services/memory/extractionRepository';
@@ -334,6 +336,34 @@ describe('Companion routes', () => {
     assert.deepEqual((await raw('POST', '/companion/check')).body, { queued: true });
   });
 
+  test('Today’s ✦ starts the item’s intent and the snapshot shows its work; unknown fields and steps are refused', async () => {
+    getDb().prepare("INSERT INTO workspaces(id,name,owner_user_id,settings,created_at,updated_at) VALUES ('ws-work','Work',NULL,NULL,1,1)").run();
+    const started: Array<{ workspaceId: string; title: string; text: string }> = [];
+    setCompanionItemWorkDeps({
+      events: bus,
+      startConversation: async (input) => {
+        started.push(input);
+        seedConversation({ nodeId: 'n-work', workspaceId: input.workspaceId, turns: [{ status: 'active', startedAt: T0 }] });
+        return { workspaceId: input.workspaceId, nodeId: 'n-work', title: input.title };
+      },
+    });
+    try {
+      const item = upsertItem(draft({ facts: { pipeline: 'MyService', failing: true } }), T0).item;
+      const reply = await raw('POST', `/companion/items/${item.id}/work`, { intent: 'find_cause', text: 'Why is it red?', workspaceId: 'ws-work' });
+      assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      assert.deepEqual([reply.body.state, reply.body.nodeId, reply.body.label], ['running', 'n-work', 'Find the cause']);
+      assert.deepEqual(started, [{ workspaceId: 'ws-work', title: 'Find the cause · MyService', text: 'Why is it red?' }]);
+      const snapshot = (await raw('GET', '/companion')).body as CompanionSnapshotDto;
+      assert.equal(snapshot.items.find((entry) => entry.id === item.id)?.work?.nodeId, 'n-work');
+      assert.deepEqual(snapshot.workWorkspace, { id: 'ws-work', name: 'Work' });
+      await refused(raw('POST', `/companion/items/${item.id}/work`, { intent: 'find_cause', text: 'x', model: 'big' }), 400, 'invalid_request');
+      await refused(raw('POST', `/companion/items/${item.id}/work`, { intent: 'review', text: 'x' }), 400, 'invalid_request');
+      await refused(raw('POST', '/companion/items/cmi-missing/work', { intent: 'review', text: 'x' }), 404, 'not_found');
+    } finally {
+      setCompanionItemWorkDeps({});
+    }
+  });
+
   test('item actions and seen, each with exactly its own fields', async () => {
     const item = upsertItem(draft(), T0).item;
     const other = upsertItem(draft({ itemKey: 'pipeline:Other' }), T0).item;
@@ -541,7 +571,9 @@ describe('Companion routes', () => {
     assert.deepEqual([dismissed.status, dismissed.body.status], [200, 'dismissed']);
     assert.equal(getCompanionSettings().sources.email.enabled, true, 'dismissing changes nothing');
 
-    const late = proposeCompanionCard({ kind: 'source.update', payload: { source: 'email', enabled: false } }, T0);
+    assert.ok(dismissed.body.remembered.id);
+    assert.throws(() => proposeCompanionCard({ kind: 'source.update', payload: { source: 'email', enabled: false } }, T0), /turned this proposal down/);
+    const late = proposeCompanionCard({ kind: 'source.update', payload: { source: 'calendar', enabled: false } }, T0);
     now = T0 + COMPANION_CARD_TTL_MS;
     const expired = await refused(raw('POST', `/companion/cards/${late.id}/apply`), 409, 'card_expired');
     assert.equal(expired.body.card.status, 'expired');

@@ -805,12 +805,15 @@ export class AcpAgentSession implements AgentSession {
      * whose copy or fallback cannot be selected does not run: on the chat's
      * own agent, the tools it pre-approves would skip the host's rules. Going
      * back that fails leaves the copy or fallback, which only ask more.
-     * Restricted (Meta agent) and Agent Run sessions keep their agents.
+     * Every turn of an Agent Run (a session with a permission broker) is
+     * guarded: the broker decides each of its calls. Restricted (Meta agent)
+     * sessions keep their agents.
      */
     private async reconcileGuardedAgent(): Promise<void> {
         const guarded = this.runtime.guardedAgent;
-        if (!guarded || this.permissionBroker || this.runtime.host.profile.isRestricted(this.toolProfile)) return;
-        if (!isInteractiveOwner(this.owner ?? interactiveOwner(this.id))) return;
+        if (!guarded || this.runtime.host.profile.isRestricted(this.toolProfile)) return;
+        const run = this.permissionBroker !== undefined;
+        if (!run && !isInteractiveOwner(this.owner ?? interactiveOwner(this.id))) return;
         const sid = this.nativeSessionId;
         const current = this.runtime.getCurrentMode(sid) ?? null;
         const inCopy = current !== null && guarded.isGuarded(current);
@@ -818,7 +821,7 @@ export class AcpAgentSession implements AgentSession {
         // A guarded turn's fallback this chat is on (or was on before a restart): the mode it left.
         const left = this.runtime.guardedFallbacks.get(sid);
         const base = inCopy ? guarded.baseOf(current!) : left ? left.base : current;
-        if (this.turnGuarded) {
+        if (this.turnGuarded || run) {
             let target: string | null;
             try {
                 target = guarded.ensure(base, this.cwd, fallback);
@@ -1087,12 +1090,13 @@ export class AcpAgentSession implements AgentSession {
                     // The title is prose, so the policy needs the canonical
                     // name; an unnamed tool stays "unknown", never its title.
                     const toolName = kiroBrokerToolName(update.toolCall, update._meta, toolCallNames.get(update.toolCall?.toolCallId), resolveToolName);
+                    // The call's arguments, as a chat's below: on v3 they come on the tool_call update only.
                     const decision = await this.permissionBroker.requestPermission({
                         owner: this.owner,
                         ownerUserId: this.ownerUserId,
                         workspaceId: this.workspaceId,
                         toolName,
-                        input: update.toolCall,
+                        input: update.toolCall?.rawInput ?? toolCallNames.call(update.toolCall?.toolCallId).rawInput,
                         toolCallId: update.toolCall?.toolCallId,
                     });
                     const rawOptions: any[] = Array.isArray(update.options) ? update.options : [];
@@ -1139,8 +1143,17 @@ export class AcpAgentSession implements AgentSession {
                     const seen = toolCallNames.call(update.toolCall?.toolCallId);
                     const callKind = typeof update.toolCall?.kind === 'string' ? update.toolCall.kind : seen.kind;
                     const call = { input: update.toolCall?.rawInput ?? seen.rawInput, ...(callKind ? { kind: callKind } : {}) };
-                    if (allow && this.approvals.policy(owner, null, toolName ?? '', true, this.turnPermissionMode, undefined, call) === 'allow') {
+                    const policy = this.approvals.policy(owner, null, toolName ?? '', true, this.turnPermissionMode, undefined, call);
+                    if (allow && policy === 'allow') {
                         this.runtime.respondToPermission(this.nativeSessionId, update.requestId, allow.optionId);
+                        continue;
+                    }
+                    // Refused without a card, as Claude, Codex and Pi refuse it; an ACP answer carries no reason.
+                    if (policy === 'deny') {
+                        const reject = options.find((option: { kind?: string }) => option.kind === 'reject_once');
+                        if (reject) this.runtime.respondToPermission(this.nativeSessionId, update.requestId, reject.optionId);
+                        else this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
+                        this.settleDeclinedToolCall(update.toolCall?.toolCallId);
                         continue;
                     }
                     // A forced ask (the host's consequence rules) approves this one call only.

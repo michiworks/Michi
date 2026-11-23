@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PendingSessionAcquisitions, assertSessionReusable, sessionIdentity } from '../../core/sessionAcquisition';
 import { interactiveOwner, sameOwner } from '../../contract/types';
 import { assertReleaseOwnership } from '../../core/release';
+import { normalizeWorkspaceCwd } from '../../core/pathSandbox';
 import type {
   AgentReasoning,
   AgentSession,
@@ -171,11 +172,17 @@ export class ClaudeSessionManager {
     if (targetModel) {
       await this.pool.notifyModelChange(targetModel);
     }
-    await this.pool.registerWorkspace(cwd);
+    // Keyed by the canonical folder, as createFreshSession looks it up.
+    await this.pool.registerWorkspace(normalizeWorkspaceCwd(cwd));
   }
 
   async notifyModelChange(model: string): Promise<void> {
     await this.pool.notifyModelChange(model);
+  }
+
+  /** AgentRuntime.refreshWarmSessions: the pool's processes started with the old spawn settings. */
+  refreshWarmPool(): void {
+    this.pool.refresh();
   }
 
   async createSession(opts: CreateClaudeSessionOptions): Promise<ClaudeSession> {
@@ -205,13 +212,17 @@ export class ClaudeSessionManager {
     // dimensions.
     const poolable = ownerMode(owner) === 'interactive' && !opts.profileHash && !opts.forkFromNativeSessionId
       && !opts.toolProfile && !opts.permissionBroker && !opts.ephemeral;
-    let session = poolable ? this.pool.take(opts.cwd, model) : undefined;
+    // The pool's folders are canonical (warm), whichever path the caller spelled.
+    const poolCwd = poolable ? normalizeWorkspaceCwd(opts.cwd) : opts.cwd;
+    const servesChat = (warm: ClaudeSession) => warm.servesEffortOf(opts.reasoning ?? null, opts.ownerUserId ?? null);
+    let session = poolable ? this.pool.take(poolCwd, model, servesChat) : undefined;
+    let coldSpawned = false;
     let releaseReservation: (() => void) | undefined;
     let releasePending: (() => void) | undefined;
 
     try {
       if (!session && poolable && !this.deps.poolDisabled && this.deps.waitForWarm) {
-        session = await this.pool.waitForInflight(opts.cwd, model);
+        session = await this.pool.waitForInflight(poolCwd, model, servesChat);
       }
       if (session) {
         session.rebindIdentity(opts.id, opts.id, {
@@ -248,6 +259,7 @@ export class ClaudeSessionManager {
         });
         releasePending = this.trackPendingSession(session);
         await session.spawnFresh(opts.forkFromNativeSessionId);
+        coldSpawned = true;
       }
 
       if (opts.firstTurnPrefix) {
@@ -259,6 +271,8 @@ export class ClaudeSessionManager {
       if (!this.registerActiveSession(opts.id, session)) {
         throw new Error('Claude session exited during creation');
       }
+      // After the chat's own process, so the two starts do not compete.
+      if (coldSpawned && poolable) this.pool.replenish(poolCwd, model);
       return session;
     } catch (err) {
       await session?.dispose().catch(() => {});

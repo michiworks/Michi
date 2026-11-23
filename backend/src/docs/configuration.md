@@ -35,6 +35,10 @@ Custom installations and data directories may differ. Do not substitute a develo
 
 Restart the owning process after changing startup environment. A helper command does not necessarily load the desktop `.env`; Crew custom preparation requires its environment to be passed explicitly as described in `crew`.
 
+## Change settings in a conversation
+
+In an ordinary chat or your conversation with Michi, ask for the current setting or a change. `read_settings` searches live values on the backend serving that chat, including its defaults and the conversation’s saved runtime and model. Device-only settings show where they are managed. `update_settings` can change desktop/web message text size, notification level and the default runtime. An open window connected to that backend takes the new size and notification level. A runtime change affects new chats. On a multi-user hosted backend, the tools read the caller’s runtime settings and can change their default runtime. The installation’s shared UI preferences are unavailable there.
+
 ## Which settings affect an existing chat?
 
 | Setting | Scope and timing |
@@ -45,8 +49,9 @@ Restart the owning process after changing startup environment. A helper command 
 | Per-chat permissions | Used when global control is off; individual choices are preserved while global control is on |
 | Native Resume | Per runtime; changes future cold restoration, not already-live sessions |
 | Native Fork | Per runtime; changes future child creation, independently of Native Resume |
+| Claude subagent defaults (Model, Effort) | Claude CLI subagents and workflow agents that name no model or effort of their own; Claude processes started after the change (new chats), not live ones. Default: the chat's model and effort |
 | Crew Memory default | New Crew chats; existing chats keep their mode, forks inherit it |
-| Custom Agents (`MICHI_CUSTOM_AGENTS=1`) | Backend environment only, read at startup; no Settings switch; requires backend restart |
+| Custom Agents / Agent Runs | Settings › Experimental › Agent Runs (server pref `enableAgentRuns`); no restart |
 
 A disabled or absent control may mean the current runtime does not expose that capability. Changing a default does not migrate all existing sessions.
 
@@ -92,11 +97,11 @@ In the macOS app, **Settings → Appearance → Advanced → Window glass** turn
 
 In the installed macOS app, **Settings → Notifications → When Michi's windows are closed → Keep Michi running after you quit** (Settings → Scheduled jobs links to it, and the Scheduled page offers **Run in background** while it is off and jobs exist) runs the bundled backend as a per-user launchd LaunchAgent (`com.michi.backend`, `~/Library/LaunchAgents/com.michi.backend.plist`; state in `~/.michi/service.json`). It keeps running after you quit the app, starts when you log in, and the app attaches to it on the same loopback port. Other platforms, development runs and browsers do not offer it. If the service does not start, the app uses its own backend for that session; see `service.err.log` in the log directory (default `~/.michi/logs`).
 
-The service always binds to 127.0.0.1 with remote access off. It does not inherit the app's environment: it receives `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TMPDIR`, `MICHI_DATA_DIR`, `MICHI_CONFIG_DIR`, `MICHI_DEFAULT_RUNTIME`, `MICHI_ENABLED_RUNTIMES`, `MICHI_CUSTOM_AGENTS` and `KIRO_CLI_BIN` when set, and reads `~/.michi/.env` itself (existing values win). Put other variables, such as `CLAUDE_CLI_BIN`, `CODEX_CLI_BIN`, `CODEX_HOME`, `MICHI_ENABLE_ANTIGRAVITY` or provider API-key variables, in `~/.michi/.env`. Quitting and reopening the app leaves the service running; turn the setting off and on to apply a changed `~/.michi/.env`. A new app build restarts it at the next launch.
+The service always binds to 127.0.0.1 with remote access off. It does not inherit the app's environment: it receives `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TMPDIR`, `MICHI_DATA_DIR`, `MICHI_CONFIG_DIR`, `MICHI_DEFAULT_RUNTIME`, `MICHI_ENABLED_RUNTIMES` and `KIRO_CLI_BIN` when set, and reads `~/.michi/.env` itself (existing values win). Put other variables, such as `CLAUDE_CLI_BIN`, `CODEX_CLI_BIN`, `CODEX_HOME`, `MICHI_ENABLE_ANTIGRAVITY` or provider API-key variables, in `~/.michi/.env`. Quitting and reopening the app leaves the service running; turn the setting off and on to apply a changed `~/.michi/.env`. A new app build restarts it at the next launch.
 
 ## Directory and deployment overrides
 
-`MICHI_DATA_DIR`, `MICHI_CONFIG_DIR` and `MICHI_LOG_DIR` choose state/config/log locations in supporting modules. The skill library follows `MICHI_CONFIG_DIR`; the skill mounts Michi generates for runtimes follow `MICHI_DATA_DIR`. `MICHI_ENABLED_RUNTIMES` (comma-separated ids) limits registration to the listed runtimes. The opt-in Antigravity runtime (`agy acp`) is registered only when listed there or when `MICHI_ENABLE_ANTIGRAVITY=1`, which adds it even to a restricted list. `MICHI_CUSTOM_AGENTS=1` turns on Custom Agents. `MICHI_DISABLE_COMPANION=1` keeps your agent's watcher and check-ins from starting (you can still talk to it); it also does not start when scheduled jobs are off (`MICHI_SCHEDULED_JOBS=0`). Node.js 22.19+ is the source/remote baseline. The backend's default repository port and installed web launcher's port differ; use the actual printed address.
+`MICHI_DATA_DIR`, `MICHI_CONFIG_DIR` and `MICHI_LOG_DIR` choose state/config/log locations in supporting modules. The skill library follows `MICHI_CONFIG_DIR`; the skill mounts Michi generates for runtimes follow `MICHI_DATA_DIR`. `MICHI_ENABLED_RUNTIMES` (comma-separated ids) limits registration to the listed runtimes. Use `none` to start the web UI without the default runtimes. `MICHI_DISABLE_COMPANION=1` keeps your agent's watcher and check-ins from starting (you can still talk to it); it also does not start when scheduled jobs are off (`MICHI_SCHEDULED_JOBS=0`). Node.js 22.19+ is the source/remote baseline. The backend's default repository port and installed web launcher's port differ; use the actual printed address.
 
 Development launchers, updates and Electron packaging can stop processes or replace the app. They are not read-only diagnostic commands. For remote deployment use `remote-backend` rather than a local desktop launch recipe.
 

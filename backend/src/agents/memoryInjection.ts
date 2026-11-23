@@ -68,7 +68,7 @@ export interface MemoryTurnRequest {
   workspaceId: string | null;
   /** The chat node: its own conversation is never recalled into it. Of the assistant's workspace, only V's gets a pack. */
   nodeId?: string | null;
-  /** The turn the pack goes with: once delivered, what it showed is noted for the line under the reply (replySources.ts). */
+  /** The turn the pack goes with: once delivered, what it showed is noted as what the reply may use (replySources.ts). */
   turnId?: string | null;
   /**
    * What selects related notes: what the user typed, a scheduled job's

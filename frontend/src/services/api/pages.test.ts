@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { acknowledgePageActivity, changePageChange, createPage, fetchPageBatchState, fetchSpaces, listPageChanges, redoPageBatch, revertPageBatch } from './pages';
+import { acknowledgePageActivity, changePageChange, createPage, deletePage, fetchPageBatchState, fetchSpaces, listPageChanges, listPageDirectory, redoPageBatch, restorePage, revertPageBatch } from './pages';
+import { subscribeSavedArtifactChanges, type SavedArtifactChange } from '../../state/pages/savedArtifactChanges';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -91,5 +92,59 @@ describe('Pages API', () => {
     });
     const [, init] = fetchMock.mock.calls[0];
     expect(JSON.parse(init.body as string)).toEqual({ editedContent: { kind: 'block', block: { type: 'threads', title: 'Sessions', nodeIds: ['node-1'] } } });
+  });
+  it('reads the page directory with its search and cursor, in renderer identity for a remote backend', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({
+      items: [
+        { id: 'pg-ctx-c1', workspaceId: 'workspace-1', title: 'Report', kind: 'html', collection: 'saved', path: '.contexts/report.html',
+          aliases: ['report'], originNodeId: 'node-1', notesCount: 2, updatedAt: 5 },
+        { id: 'page-2', workspaceId: 'workspace-1', title: 'Plan', kind: 'page', collection: null, aliases: [], notesCount: 0, updatedAt: 4 },
+      ],
+      nextCursor: 'c2',
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await listPageDirectory('remote:host:workspace-1', { backendConnectionId: 'host', q: ' report ', cursor: 'c1' });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain('/workspaces/workspace-1/page-directory?');
+    expect(url).toContain('q=report');
+    expect(url).toContain('cursor=c1');
+    expect(result.nextCursor).toBe('c2');
+    expect(result.items.map(({ id, workspaceId, originNodeId }) => ({ id, workspaceId, originNodeId }))).toEqual([
+      { id: 'remote:host:pg-ctx-c1', workspaceId: 'remote:host:workspace-1', originNodeId: 'remote:host:node-1' },
+      { id: 'remote:host:page-2', workspaceId: 'remote:host:workspace-1', originNodeId: undefined },
+    ]);
+    // Names and paths are prose: never mapped.
+    expect(result.items[0]).toMatchObject({ aliases: ['report'], path: '.contexts/report.html', notesCount: 2 });
+  });
+
+  it('leaves a local directory as the backend wrote it and asks without empty parameters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ items: [{ id: 'page-1', workspaceId: 'workspace-1', title: 'A', kind: 'page', collection: null, aliases: [], notesCount: 0, updatedAt: 1 }], nextCursor: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await listPageDirectory('workspace-1', { backendConnectionId: 'local', q: '  ' });
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/workspaces\/workspace-1\/page-directory$/);
+    expect(result).toEqual({ items: [expect.objectContaining({ id: 'page-1', workspaceId: 'workspace-1' })], nextCursor: null });
+  });
+});
+
+describe('a saved page through the trash (unified pages)', () => {
+  it('reports the Artifact a trash deleted and the one a restore registered again; nothing when there is none', async () => {
+    const changes: SavedArtifactChange[] = [];
+    const stop = subscribeSavedArtifactChanges((change) => changes.push(change));
+    const row = { id: 'ctx-1', workspace_id: 'ws-1', name: 'release', file_path: '.contexts/release.md', page_id: 'pg-ctx-ctx-1' };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response({ deletionGroupId: 'del-1', removedArtifactIds: ['ctx-1'] }))
+      .mockResolvedValueOnce(response({ restored: 1, artifacts: [row], renamedArtifacts: [] }))
+      .mockResolvedValueOnce(response({ deletionGroupId: 'del-2' })));
+    try {
+      await deletePage('pg-ctx-ctx-1', { backendConnectionId: 'local', workspaceId: 'ws-1' });
+      await restorePage('pg-ctx-ctx-1', { backendConnectionId: 'local', workspaceId: 'ws-1' });
+      await deletePage('page-native', { backendConnectionId: 'local', workspaceId: 'ws-1' });
+    } finally { stop(); }
+    expect(changes).toEqual([
+      { backendConnectionId: 'local', rows: [], removedIds: ['ctx-1'] },
+      { backendConnectionId: 'local', rows: [row], removedIds: [] },
+    ]);
   });
 });

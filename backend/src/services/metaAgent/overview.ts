@@ -9,7 +9,6 @@ import {
   type MetaAgentRecentRun,
   type MetaAgentResolvedRuntime,
   type MetaAgentStop,
-  type PageWriteResult,
 } from 'michi-shared';
 import { maintenanceRuntimeAvailability } from '../../agents/maintenancePolicy';
 import { conversationCompletionCounter } from '../conversationUpdates';
@@ -20,6 +19,7 @@ import { scheduledJobsFeatureEnabled } from '../scheduledJobs/feature';
 import type { ScheduledJobScheduler } from '../scheduledJobs/scheduler';
 import { firstRunWindowDays } from './firstRunHistory';
 import { getMetaAgentGuardStatus } from './guardStatus';
+import { homeRunWrittenBlocksFromJson, parseHomeRunWrittenBlocks } from './homeRunDisplay';
 import { resolveBackgroundRuntime } from './settings';
 import { classifyMetaAgentRunError, errorFirstLine, runtimeLabel } from './stopReason';
 import {
@@ -153,27 +153,22 @@ function firstRunEntry(ownerUserId: string, workspaceIds: Set<string>): Entry | 
   };
 }
 
-interface SummaryRunRow { state: string; error: string | null; result_json: string | null; created_at: number; live: number }
+interface SummaryRunRow { id: string; state: string; error: string | null; rewrote_blocks_json: string | null; created_at: number; live: number }
 
-/** A block's name for the overview: its title, else a heading line; unlike Home activity (pageBlockName), never its first words. */
-function blockName(block: unknown): string | null {
-  if (!block || typeof block !== 'object') return null;
-  const { title, text, type } = block as { title?: unknown; text?: unknown; type?: unknown };
-  if (typeof title === 'string' && title.trim()) return title.trim();
-  if (typeof text !== 'string') return null;
-  const heading = /^#{1,6}\s+(.+)$/m.exec(text)?.[1] ?? (type === 'heading' ? text.split('\n')[0] : null);
-  return heading?.trim() || null;
-}
-
-function writtenBlocks(resultJson: string | null): string[] {
-  let result: Partial<PageWriteResult> | null = null;
-  try { result = resultJson ? JSON.parse(resultJson) as Partial<PageWriteResult> : null; } catch { return []; }
-  const names = [...(result?.applied ?? []), ...(result?.proposed ?? [])].map((change) => {
-    const snapshot = change.after?.kind === 'block' && change.after.exists ? change.after
-      : change.before?.kind === 'block' && change.before.exists ? change.before : null;
-    return snapshot ? blockName(snapshot.block) : null;
-  });
-  return [...new Set(names.filter((name): name is string => !!name))];
+function summaryWrittenBlocks(row: SummaryRunRow, ownerUserId: string): string[] {
+  const projected = parseHomeRunWrittenBlocks(row.rewrote_blocks_json);
+  if (projected) return projected;
+  // Compatibility is limited to the recent written rows being displayed. A successful
+  // read repairs its projection so subsequent polls never load the full receipt again.
+  const legacy = db().prepare(`SELECT result_json FROM meta_agent_home_runs
+    WHERE id=? AND owner_user_id=? AND kind='home-summary' AND state='written'`)
+    .get(row.id, ownerUserId) as { result_json: string | null } | undefined;
+  if (!legacy) return [];
+  const names = homeRunWrittenBlocksFromJson(legacy.result_json);
+  db().prepare(`UPDATE meta_agent_home_runs SET rewrote_blocks_json=?
+    WHERE id=? AND owner_user_id=? AND kind='home-summary' AND state='written' AND rewrote_blocks_json IS ?`)
+    .run(JSON.stringify(names), row.id, ownerUserId, row.rewrote_blocks_json);
+  return names;
 }
 
 /** Workspace homes an agent changed after `after` and up to `through`: what a summary in between had new to read. */
@@ -188,10 +183,12 @@ function changedHomes(ownerUserId: string, after: number, through: number): stri
 
 /** Each Spaces Home summary is its own row: it reads the workspace homes, not conversations. */
 function summaryEntries(ownerUserId: string): Entry[] {
-  const rows = db().prepare(`SELECT h.state,h.error,h.result_json,h.created_at,
+  const rows = db().prepare(`WITH recent AS MATERIALIZED (
+      SELECT rowid,created_at FROM meta_agent_home_runs WHERE kind='home-summary' AND owner_user_id=? AND state<>'superseded'
+      ORDER BY created_at DESC,rowid DESC LIMIT ?)
+    SELECT h.id,h.state,h.error,h.rewrote_blocks_json,h.created_at,
       EXISTS (SELECT 1 FROM scheduled_job_runs r WHERE r.id=h.run_id AND r.job_id=h.job_id AND r.status='running') AS live
-    FROM meta_agent_home_runs h WHERE h.kind='home-summary' AND h.owner_user_id=? AND h.state<>'superseded'
-    ORDER BY h.created_at DESC LIMIT ?`).all(ownerUserId, RECENT_ROWS) as unknown as SummaryRunRow[];
+    FROM recent JOIN meta_agent_home_runs h ON h.rowid=recent.rowid ORDER BY recent.created_at DESC,recent.rowid DESC`).all(ownerUserId, RECENT_ROWS) as unknown as SummaryRunRow[];
   const previous = db().prepare(`SELECT MAX(created_at) AS at FROM meta_agent_home_runs
     WHERE kind='home-summary' AND owner_user_id=? AND state IN ('written','no_change') AND created_at<?`);
   return rows.flatMap((row): Entry[] => {
@@ -200,7 +197,7 @@ function summaryEntries(ownerUserId: string): Entry[] {
     if (!settled && row.state !== 'failed' && !row.live) return [];
     const since = (previous.get(ownerUserId, row.created_at) as { at: number | null }).at ?? 0;
     const homes = changedHomes(ownerUserId, since, row.created_at);
-    const rewrote = row.state === 'written' ? writtenBlocks(row.result_json) : [];
+    const rewrote = row.state === 'written' ? summaryWrittenBlocks(row, ownerUserId) : [];
     return [{
       at: row.created_at, since: row.created_at, workspaceId: null, workspaceName: null, workspaceCount: homes.length,
       after: null, through: null, turns: 0, routedPages: 0, routedPageTitles: [], writes: rewrote.length, proposals: 0,

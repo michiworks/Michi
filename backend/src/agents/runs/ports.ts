@@ -1,5 +1,6 @@
 import type {
   AgentAttemptStatus,
+  AgentRunDelegationV1,
   AgentDefinitionDtoV1,
   AgentInteractionKind,
   AgentInteractionStatus,
@@ -11,6 +12,7 @@ import type {
   AgentRunEventV1,
   AgentRunInteractionDtoV1,
   AgentRunListQueryV1,
+  AgentRunServiceTierV1,
   AgentRunWatchDtoV1,
   EffectiveAgentDefinitionV1,
   EffectiveCapabilitySnapshotV1,
@@ -151,12 +153,16 @@ export interface AgentRunSpec {
   expectedResult: ExpectedResultContractV1 | null;
   executionEnvironment: AgentRunDtoV1['executionEnvironment'];
   recoveryEnvelope: RecoveryEnvelopeV1 | null;
+  /** The tokens the Run's earlier Attempts used, which its policy's maxTokens counts; absent: none. */
+  tokensUsed?: number;
 }
 
 export interface AgentRunExecutionEvent {
   type: AgentRunEventType;
   payload: JsonValue;
   nativeResumeToken?: JsonValue | null;
+  /** A service_tier event's tiers, which the Run shows as its own. */
+  serviceTier?: AgentRunServiceTierV1;
 }
 
 export type AgentRunExecutionOutcome =
@@ -258,6 +264,8 @@ export interface SpawnCoordinatedRunInput {
   environment: ExecutionEnvironmentRequestV1;
   expectedResult: ExpectedResultContractV1 | null;
   runTtlMs: number | null;
+  /** What a delegation policy resolved for this spawn (spawn_agent's taskClass or profile). */
+  delegation?: AgentRunDelegationV1 | null;
 }
 
 export type PreparedExecutionEnvironment = ExecutionEnvironmentLease;

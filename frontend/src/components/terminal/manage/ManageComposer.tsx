@@ -4,8 +4,11 @@ import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime } from '../../..
 import { chatPermissionChoiceParts } from 'michi-shared';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useChatStore } from '../../../state/chatStore';
+import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { appendComposerLine } from '../../../state/composerDraft';
 import { receiveHomeDraft } from '../../../state/homeDraft';
+import { useRuntimeLabel, useSkillCatalog } from '../../../state/skillCatalog';
+import { buildSlashEntries, keepsSlashPick, type SlashPick } from '../../../state/slashEntries';
 import { resetTemporaryChatDraft } from '../../../state/temporaryChatDraft';
 import type { MentionEditorHandle } from '../../MentionEditor';
 import LazyMentionEditor from '../../LazyMentionEditor';
@@ -32,7 +35,7 @@ import { ComposerShell } from '../ComposerShell';
 import './ManageComposer.css';
 import { PaneComposerToolbarLeft, type PaneMenuAnchor } from '../PaneComposerToolbarLeft';
 import { ComposerModelTrigger } from '../ComposerModelTrigger';
-import { resolveComposerReasoning } from '../composerReasoning';
+import { resolveComposerModel, resolveComposerReasoning } from '../composerReasoning';
 import { PaneAgentMenus } from '../PaneAgentMenus';
 import { PaneComposerActions } from '../PaneComposerActions';
 import {
@@ -54,7 +57,7 @@ import { useComposerAttachments } from '../useComposerAttachments';
 import { isFileDrag, useFileDropZone } from '../useFileDropZone';
 import { focusIsTaken } from '../escapeLayers';
 
-type ComposerDraft = { value: string; mentions: MentionRecord[] };
+type ComposerDraft = { value: string; mentions: MentionRecord[]; slash?: SlashPick & { workspaceId: string } };
 
 // In-memory draft survives unmount within a session, but successful sends
 // reset it. Cleared on full reload.
@@ -71,12 +74,14 @@ const manageStickyPrimaryAgent = new Map<string, PrimaryAgentDefinitionOption>()
 // The Home thread's Ultracode choice until it is sent; like the draft, it
 // survives unmount within a session and a send resets it.
 let homeDraftUltracode = false;
+const homeDraftServiceTiers = new Map<string, string | null>();
 
 /** @testonly */
 export function __resetManageComposerSessionStateForTests(options: { keepPersisted?: boolean } = {}) {
   composerDrafts.clear();
   draftPermissionModes.clear();
   homeDraftUltracode = false;
+  homeDraftServiceTiers.clear();
   manageStickyModePick = undefined;
   manageStickyPrimaryAgent.clear();
   if (!options.keepPersisted) clearComposerAgentSelections();
@@ -114,7 +119,7 @@ interface Props {
   toolbarLeftPrefix?: React.ReactNode;
   /**
    * Toolbar width (border box, px) below which the toolbar keeps one row and
-   * `toolbarLeftPrefix` and the permission chip move to a tray under the
+   * `toolbarLeftPrefix` and the model chip move to a tray under the
    * composer. Without it they always stay in the toolbar.
    */
   trayBelow?: number;
@@ -219,6 +224,7 @@ function ScopedManageComposer({
     createChildChat,
     sendMessage,
     setChatUltracode,
+    setChatServiceTier,
     agentStatus,
     refreshAgentStatus,
     availableModes,
@@ -240,17 +246,18 @@ function ScopedManageComposer({
     () => composerDrafts.get(draftKey) ?? { value: '', mentions: [] },
   );
   const draftRef = useRef<ComposerDraft>(draft);
-  const setDraft = useCallback(
-    (nextOrUpdater: ComposerDraft | ((prev: ComposerDraft) => ComposerDraft)) => {
-      const next = typeof nextOrUpdater === 'function'
-        ? (nextOrUpdater as (prev: ComposerDraft) => ComposerDraft)(draftRef.current)
-        : nextOrUpdater;
+  const storeDraft = useCallback(
+    (next: ComposerDraft) => {
       draftRef.current = next;
       composerDrafts.set(draftKey, next);
       setDraftState(next);
     },
     [draftKey],
   );
+  const setDraft = useCallback(({ value, mentions }: ComposerDraft) => {
+    const slash = draftRef.current.slash;
+    storeDraft({ value, mentions, ...(slash && keepsSlashPick(value, slash.entry.name) ? { slash } : {}) });
+  }, [storeDraft]);
   const inputRef = useRef<MentionEditorHandle>(null);
   const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
@@ -303,6 +310,18 @@ function ScopedManageComposer({
     setUltracodeDraftState(enabled);
   };
   const ultracode = !parentNodeId && !pendingPrimaryAgent ? { enabled: ultracodeDraft } : undefined;
+  // An absent draft follows the backend preference. An explicit null requests standard speed.
+  const speedBackend = backendConnectionIdForWorkspace(workspaceId);
+  const defaultServiceTier = usesActiveBackend ? agentStatus?.defaultServiceTier ?? null : null;
+  const serviceTierDraft = homeDraftServiceTiers.get(speedBackend);
+  const [, setSpeedRevision] = useState(0);
+  const setServiceTierDraft = (tier: string | null | undefined) => {
+    if (tier === undefined) homeDraftServiceTiers.delete(speedBackend);
+    else homeDraftServiceTiers.set(speedBackend, tier);
+    setSpeedRevision((revision) => revision + 1);
+  };
+  const homeSpeed = serviceTierDraft === undefined ? defaultServiceTier : serviceTierDraft;
+  const serviceTier = !parentNodeId && !pendingPrimaryAgent ? homeSpeed : undefined;
 
   useEffect(() => {
     setPendingPrimaryAgentState(workspaceId ? manageStickyPrimaryAgent.get(workspaceId) : undefined);
@@ -350,7 +369,8 @@ function ScopedManageComposer({
       .finally(() => { if (!controller.signal.aborted) setPrimaryAgentsLoading(false); });
     return () => controller.abort();
   }, [enableAgentSelect, workspaceId, usesActiveBackend, customAgentsEnabled]);
-  const shouldLoadModels = (!!modelMenu || agentStatus?.runtime === 'claude') && !!(
+  // The tray writes the model and its effort out, which takes the catalog's names and levels.
+  const shouldLoadModels = (!!modelMenu || !!serviceTier || agentStatus?.runtime === 'claude' || tray) && !!(
     agentStatus?.capabilities.providerModels || agentStatus?.capabilities.models === true
   );
   const {
@@ -360,14 +380,23 @@ function ScopedManageComposer({
     retry: retryModels,
   } = useRuntimeCatalog({
     enabled: shouldLoadModels,
+    pickerOpen: !!modelMenu,
     connectionId: backendConnectionIdForWorkspace(workspaceId),
     runtime: agentStatus?.runtime,
     provider: agentStatus?.provider,
+    revalidateKey: !!modelMenu,
   });
 
   // ManageComposer creates new threads — use global agentStatus as the binding
   // (no node exists yet). resolveNodeBinding(null, agentStatus) returns source: 'global'.
   const manageResolvedBinding = resolveNodeBinding(null, agentStatus);
+  const slashRuntimeId = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? agentStatus?.runtime;
+  const skillWorkspaceId = project && !isSystemWorkspace(project) ? workspaceId : undefined;
+  const { catalog, load: loadSlashCatalog } = useSkillCatalog(skillWorkspaceId, slashRuntimeId, draft.value.startsWith('/'));
+  const slashRuntimeLabel = useRuntimeLabel(skillWorkspaceId, slashRuntimeId);
+  // A new thread can run a skill on its first turn. Pane actions such as /branch need an existing thread.
+  const slashEntries = useMemo(() => buildSlashEntries({ catalog, runtimeId: slashRuntimeId, runtimeLabel: slashRuntimeLabel })
+    .filter((entry) => entry.source === 'skill'), [catalog, slashRuntimeId, slashRuntimeLabel]);
   // Provider, model and effort picks are the global defaults of the runtime
   // this picker shows. The backend refuses them if its active runtime has
   // changed since; reload status either way so the picker shows what is saved.
@@ -528,10 +557,16 @@ function ScopedManageComposer({
       modelId: manageResolvedBinding.model,
       reasoning: composerEffort.value ?? null,
     } : undefined;
+    const slash = submitDraft.slash;
+    const slashMeta = skillWorkspaceId && slashRuntimeId && raw.startsWith('/') ? {
+      slashRuntimeId,
+      ...(slash?.workspaceId === workspaceId && slash.runtimeId === slashRuntimeId ? { slash } : {}),
+    } : undefined;
     const meta =
-      attachmentsForSend.length > 0 || mentionsForMeta || bindingMeta
+      attachmentsForSend.length > 0 || mentionsForMeta || bindingMeta || slashMeta
         ? {
             ...bindingMeta,
+            ...slashMeta,
             ...(attachmentsForSend.length > 0 ? { attachments: attachmentsForSend.map((a) => ({ ...a })) } : {}),
             displayText: raw,
             mentions: mentionsForMeta,
@@ -567,6 +602,19 @@ function ScopedManageComposer({
             });
           }
         }
+        // A model/runtime switch can leave a draft tier it no longer offers.
+        const tier = resolveComposerModel(manageResolvedBinding, agentStatus, providerModels, agentStatus?.providers)
+          ?.serviceTiers?.find((entry) => entry.id === serviceTier);
+        if (serviceTierDraft !== undefined && serviceTier !== undefined && serviceTier !== defaultServiceTier
+          && (serviceTier === null || tier)) {
+          try {
+            await setChatServiceTier(nodeId, serviceTier);
+          } catch (error) {
+            toast.error(tier ? `Could not turn on ${tier.name}` : 'Could not switch to standard speed', {
+              description: `${(error as Error).message}. The chat keeps its saved speed. You can change it in the model picker.`,
+            });
+          }
+        }
         // Its first session is created as a temporary chat (ensure-session).
         sendMessage(nodeId, finalText, temporary ? { ...permissionMeta, temporary: true } : permissionMeta);
       }
@@ -575,6 +623,7 @@ function ScopedManageComposer({
       // The switch was for this chat only.
       if (temporary) resetTemporaryChatDraft();
       setUltracodeDraft(false);
+      if (serviceTier !== undefined && serviceTierDraft !== undefined) setServiceTierDraft(undefined);
       setPendingAttachments([]);
       onSubmitted();
     } catch (error) {
@@ -628,16 +677,31 @@ function ScopedManageComposer({
     sameTree: [], crossTree: project ? collectCrossTreeGroups(nodesMap, project, null) : [],
   }));
 
-  // The tray names the chip in full; the toolbar shortens it as it narrows.
+  // The toolbar shortens the chip as it narrows.
   const permissionControl = permissionPreferences.global ? null : (
     <ComposerPermissionControl apiBase={workspaceBackendApiBase(workspaceId)} mode={permissionMode}
-      runtimeIds={[permissionRuntime]} approveForMeRuntimeIds={approveRuntimeIds} compact={!tray && toolbarTier > 0}
+      runtimeIds={[permissionRuntime]} approveForMeRuntimeIds={approveRuntimeIds} compact={toolbarTier > 0}
       disabled={submitting || permissionPreferences.loading} onChange={setPermissionMode} />
   );
-  const showTray = tray && (!!toolbarLeftPrefix || !!permissionControl);
+  const modelTrigger = (
+    <ComposerModelTrigger
+      toolbarTier={toolbarTier}
+      agentStatus={agentStatus}
+      resolvedBinding={manageResolvedBinding}
+      catalogCapabilities={null}
+      providerModels={providerModels}
+      providers={agentStatus?.providers}
+      isStreaming={submitting}
+      modelMenuOpen={!!modelMenu}
+      onOpenModelMenu={openModelMenu}
+      ultracode={ultracode}
+      serviceTier={serviceTier}
+      inTray={tray}
+    />
+  );
 
   return (
-    <div style={{ marginBottom: parentNodeId ? 0 : 18, flexShrink: 0, minWidth: 0 }} data-composer-tray={showTray || undefined}
+    <div style={{ marginBottom: parentNodeId ? 0 : 18, flexShrink: 0, minWidth: 0 }} data-composer-tray={tray || undefined}
       data-temporary-chat={temporary || undefined}>
       <ComposerShell
         position="static"
@@ -667,13 +731,15 @@ function ScopedManageComposer({
             artifacts={artifacts}
             getMentionCandidates={getMentionCandidates}
             currentNodeId={parentNodeId ?? '__manage__'}
-            enableSlash={false}
+            slashEntries={slashEntries}
+            onSlashOpen={loadSlashCatalog}
+            onSlashPick={(entry) => storeDraft({ ...draftRef.current, slash: entry ? { entry, runtimeId: slashRuntimeId, workspaceId } : undefined })}
             onSubmit={() => submit()}
             onPaste={(e) => { void handlePaste(e as unknown as React.ClipboardEvent<HTMLTextAreaElement>); }}
           />
         }
         toolbarLeft={<div className="manage-composer-toolbar-left">
-          {!showTray && toolbarLeftPrefix}
+          {!tray && toolbarLeftPrefix}
           <PaneComposerToolbarLeft
             canAttach={canAttach}
             toolbarTier={toolbarTier}
@@ -690,19 +756,8 @@ function ScopedManageComposer({
         </div>}
         toolbarRight={
           <>
-          {!showTray && permissionControl}
-          <ComposerModelTrigger
-            toolbarTier={toolbarTier}
-            agentStatus={agentStatus}
-            resolvedBinding={manageResolvedBinding}
-            catalogCapabilities={null}
-            providerModels={providerModels}
-            providers={agentStatus?.providers}
-            isStreaming={submitting}
-            modelMenuOpen={!!modelMenu}
-            onOpenModelMenu={openModelMenu}
-            ultracode={ultracode}
-          />
+          {permissionControl}
+          {!tray && modelTrigger}
           <PaneComposerActions
             draftHasText={false}
             sendMode="send"
@@ -716,12 +771,12 @@ function ScopedManageComposer({
           </>
         }
       />
-      {showTray && (
-        // Where the new thread starts and what it may do, set once before
-        // sending; the toolbar above keeps what can change per message.
+      {tray && (
+        // Where the new thread starts and which model answers it, both named
+        // in full; the toolbar above keeps +, permissions and send.
         <div className="composer-tray">
           <div className="composer-tray__start">{toolbarLeftPrefix}</div>
-          {permissionControl && <div className="composer-tray__end">{permissionControl}</div>}
+          <div className="composer-tray__end">{modelTrigger}</div>
         </div>
       )}
 
@@ -782,6 +837,8 @@ function ScopedManageComposer({
         onSaveReasoning={(reasoning) => saveHomeDefault({ reasoning: reasoning as AgentReasoning })}
         ultracode={ultracode}
         onSaveUltracode={ultracode ? setUltracodeDraft : undefined}
+        serviceTier={serviceTier}
+        onSaveServiceTier={serviceTier !== undefined ? setServiceTierDraft : undefined}
         onRetryModels={retryModels}
         onCloseAgentMenu={() => setAgentMenu(null)}
         onCloseModelMenu={() => setModelMenu(null)}

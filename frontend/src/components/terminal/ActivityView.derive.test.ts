@@ -65,6 +65,25 @@ describe('deriveActivityData', () => {
       .toEqual([['t-run', 'now'], ['t-read', 'today'], ['t-old', 'earlier']]);
   });
 
+  it('keeps a thread in Now after its visible answer until done, then moves it to Unread', () => {
+    const noon = new Date().setHours(12, 0, 0, 0);
+    const project: Project = {
+      id: 'p1', name: 'One', createdAt: 0, activeTreeId: 't-read', chatIds: ['read', 'run'], edges: [],
+      trees: [
+        { id: 't-read', rootNodeId: 'read', createdAt: 0, lastActiveAt: noon },
+        { id: 't-run', rootNodeId: 'run', createdAt: 0, lastActiveAt: noon - 1_000 },
+      ],
+    };
+    const buckets = (run: ChatNodeState) => deriveActivityData([project], { read: node('read'), run })
+      .map((item) => [item.tree.id, item.bucket]);
+    // The visible answer is complete (idle), its turn's tail still streams.
+    expect(buckets(node('run', { visibleResponseComplete: true, backgroundTurnAssistantId: 'a1', completionSeq: 0, seenCompletionSeq: 0 })))
+      .toEqual([['t-run', 'now'], ['t-read', 'today']]);
+    // done counts the completion: straight to Unread, never through Today.
+    expect(buckets(node('run', { completionSeq: 1, seenCompletionSeq: 0 })))
+      .toEqual([['t-run', 'unread'], ['t-read', 'today']]);
+  });
+
   it('keeps a thread opened from Unread there until the user switches to another thread', () => {
     const noon = new Date().setHours(12, 0, 0, 0);
     const project: Project = {

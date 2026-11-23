@@ -12,6 +12,8 @@ export type MichiSessionOwner =
 /** What a Run owner carries for Michi alone (frozen, so no holder can change it). */
 interface RunOwnerRef {
   readonly runId: string;
+  /** The Attempt runs read-only (runtimeRunExecutor): Michi's MCP dispatch refuses its writes. */
+  readonly readOnly?: true;
 }
 
 /** A chat node's owner: interactive, keyed by the node id (the chat session's public id). */
@@ -24,8 +26,8 @@ export function chatOwner(nodeId: string): RuntimeSessionOwner {
  * session's public id). The Attempt id is a primary key and decides its Run,
  * so mode and key identify the owner; the Run id rides along for Michi.
  */
-export function runOwner(runId: string, attemptId: string): RuntimeSessionOwner {
-  const hostRef: RunOwnerRef = Object.freeze({ runId });
+export function runOwner(runId: string, attemptId: string, readOnly = false): RuntimeSessionOwner {
+  const hostRef: RunOwnerRef = Object.freeze(readOnly ? { runId, readOnly: true as const } : { runId });
   return { mode: 'headless', key: attemptId, hostRef };
 }
 
@@ -59,6 +61,11 @@ export function runIdOfOwner(owner: RuntimeSessionOwner | null | undefined): str
   if (!isRunOwner(owner)) return null;
   const host = hostOwner(owner!);
   return host.kind === 'agent_run' ? host.runId : null;
+}
+
+/** Whether the owner is an Agent Run Attempt runOwner marked read-only. */
+export function readOnlyRunOwner(owner: RuntimeSessionOwner | null | undefined): boolean {
+  return isRunOwner(owner) && (owner!.hostRef as Partial<RunOwnerRef> | undefined)?.readOnly === true;
 }
 
 /** Michi's equality: the same chat node, or the same Run and Attempt. A headless owner without a Run id equals none. */

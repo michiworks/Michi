@@ -73,7 +73,7 @@ function WatchForm({ initial, busy, submitLabel, onSubmit, onCancel }: {
           onChange={(event) => setInstructions(event.target.value)} />
       </label>
       <label style={{ display: 'block', marginTop: 8, fontSize: 'var(--fs-sm)' }}>How often
-        <select style={field} value={interval} onChange={(event) => setIntervalMinutes(Number(event.target.value))}>
+        <select className="ui-select" style={{ marginTop: 4 }} value={interval} onChange={(event) => setIntervalMinutes(Number(event.target.value))}>
           {options.map((option) => <option key={option.minutes} value={option.minutes}>{option.label}</option>)}
         </select>
       </label>

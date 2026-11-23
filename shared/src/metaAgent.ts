@@ -39,7 +39,7 @@ export const META_AGENT_DEFAULT_FIRST_RUN_DAYS: MetaAgentFirstRunDays = 30;
  * The one stored Meta agent settings record. A null runtime field follows the
  * global runtime settings at the start of each run; it is never snapshotted.
  * When `runtimeId` is null the other runtime fields are ignored and the whole
- * global profile is used.
+ * global profile is used. The speed tier remains a separate background choice.
  *
  * The reading and writing fields are independent of the runtime; null (or
  * absent, from an older backend) means the default.
@@ -49,6 +49,8 @@ export interface MetaAgentSettings {
   providerId: string | null;
   modelId: string | null;
   reasoning: RuntimeReasoning | null;
+  /** Background work's speed tier, independent of the runtime selection; absent/null means standard. */
+  serviceTier?: string | null;
   /** Background runs write workspace home pages; default on. The chat window can always edit them on request. */
   writeWorkspaceHomes?: boolean | null;
   /** Background runs keep the global part of the Spaces Home; default on. */
@@ -66,6 +68,8 @@ export interface MetaAgentResolvedRuntime {
   providerId: string | null;
   modelId: string | null;
   reasoning: RuntimeReasoning | null;
+  /** Requested speed tier; a model without it uses standard. */
+  serviceTier?: string | null;
   /** True when runtimeId came from the global settings. */
   followsGlobal: boolean;
 }

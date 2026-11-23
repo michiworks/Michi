@@ -25,6 +25,7 @@ function mapWorkflowRunIdentity(run: WorkflowRunDtoV1, connectionId: string): Wo
   if (connectionId === LOCAL_BACKEND_CONNECTION_ID) return run;
   const scope = (id: string) => backendEntityId(connectionId, id);
   const view = run.multiModel;
+  const graph = run.multiModelGraph;
   return {
     ...run,
     workspaceId: scope(run.workspaceId),
@@ -36,6 +37,15 @@ function mapWorkflowRunIdentity(run: WorkflowRunDtoV1, connectionId: string): Wo
         ...thread,
         childNodeId: thread.childNodeId === null ? null : scope(thread.childNodeId),
         ...(thread.previousChildNodeIds ? { previousChildNodeIds: thread.previousChildNodeIds.map(scope) } : {}),
+      })),
+    } } : {}),
+    ...(graph && !('unsupported' in graph) ? { multiModelGraph: {
+      ...graph,
+      callerNodeId: scope(graph.callerNodeId),
+      lanes: graph.lanes.map((lane) => ({
+        ...lane,
+        childNodeId: lane.childNodeId === null ? null : scope(lane.childNodeId),
+        ...(lane.previousChildNodeIds ? { previousChildNodeIds: lane.previousChildNodeIds.map(scope) } : {}),
       })),
     } } : {}),
   };

@@ -79,7 +79,7 @@ import * as api from '../services/api';
 import * as persistence from '../services/api/persistence';
 import { dismissAttention, presentAttention, type AttentionIntent } from '../services/attention/policy';
 import { setPanePresenceDashboardVisible } from './panePresenceVisibility';
-import { ChatProvider, useChatStore, useChatNode, useChatNodesSnapshot } from './chatStore';
+import { ChatProvider, useChatStore, useChatNode, useChatNodeReader, useChatNodesSnapshot } from './chatStore';
 import { useSendPreview } from './sendPreview';
 import { PrefsProvider } from './prefs';
 import type { ChatNodeState } from './chatTypes';
@@ -95,6 +95,7 @@ import { joinMessageParts } from '../lib/commentFormat';
 import { appendAttachmentsSentinel } from '../lib/composerAttachments';
 import { encodeNodeMentionToken } from '../lib/nodeMentionTokens';
 import { getSourceNavState, resetSourceNavForTests } from './sourceNav/sourceNav';
+import { getCompanionPanelState, openCompanionPanel, resetCompanionPanelForTests } from './companion/companionPanel';
 import type { SkillCatalogResponse } from 'michi-shared';
 
 /** What GET /skills/catalog lists for Claude: the commands its SDK bridge runs. */
@@ -280,11 +281,142 @@ describe('auto-branch behavior (real provider)', () => {
       handlers.onDone();
     });
     expect(mockStreamMessage).toHaveBeenCalledTimes(1);
-    await act(async () => { finish({ accepted, ...(accepted ? { message } : {}) }); await steering; });
+    await act(async () => {
+      finish({ accepted, ...(accepted ? { message } : {}) });
+      await steering;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     expect(result.current.nodes[nodeId].messages.filter((m) => m.steered)).toHaveLength(accepted ? 1 : 0);
-    expect(result.current.nodes[nodeId].pendingQueued?.length ?? 0).toBe(accepted ? 0 : 1);
-    expect(result.current.nodes[nodeId].pendingQueued?.[0]?.steering).not.toBe(true);
+    expect(result.current.nodes[nodeId].pendingQueued).toBeUndefined();
+    // Refused because the reply had ended, the message goes as that end would have sent it: once, as the next turn.
+    expect(mockStreamMessage).toHaveBeenCalledTimes(accepted ? 1 : 2);
+    if (!accepted) expect(mockStreamMessage.mock.calls[1][1]).toBe('Use cobalt');
+  });
+
+  it.each([true, false])('a steer of several queued messages owns them all until it settles (accepted: %s)', async (accepted) => {
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let nodeId = '';
+    await act(async () => { nodeId = result.current.store.createThread()!; });
+    await act(async () => { result.current.store.sendMessage(nodeId, 'hello'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    const assistantId = result.current.nodes[nodeId].messages.at(-1)!.id;
+    act(() => {
+      for (const [id, value] of [['q1', 'Use cobalt'], ['q2', 'and round the corners'], ['q3', 'later']]) {
+        result.current.store.queueMessage(nodeId, { id, value, mentions: [], attachments: [], queuedAt: 1 });
+      }
+    });
+    let finish!: (response: Awaited<ReturnType<typeof api.steerChat>>) => void;
+    vi.mocked(api.steerChat).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    let steering!: Promise<boolean>;
+    const text = 'Use cobalt\n\nand round the corners';
+    act(() => { steering = result.current.store.steerMessage(nodeId, text, { queueId: 'q2', displayText: text }, ['q1', 'q2']); });
+    expect(result.current.nodes[nodeId].pendingQueued?.map((entry) => !!entry.steering)).toEqual([true, true, false]);
+    const message = { messageId: 's1', text, assistantId, createdAt: 2, queueId: 'q2' };
+    const handlers = mockStreamMessage.mock.calls[0][2];
+    // The turn says it took the steer, which names the batch's last entry, and ends while the request is still out:
+    // only the entry the request does not own goes as the next turn.
+    await act(async () => {
+      if (accepted) dispatchChatStreamEvent({ event: 'steer_accepted', data: message }, handlers);
+      handlers.onDone();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    expect(mockStreamMessage.mock.calls[1][1]).toBe('later');
+    expect(result.current.nodes[nodeId].pendingQueued?.map((entry) => entry.id) ?? []).toEqual(accepted ? [] : ['q1', 'q2']);
+    await act(async () => { finish({ accepted, ...(accepted ? { message } : {}) }); await steering; });
+    // Accepted, both left with the one message; refused, both wait again, released.
+    expect(result.current.nodes[nodeId].pendingQueued?.map((entry) => [entry.id, !!entry.steering]) ?? [])
+      .toEqual(accepted ? [] : [['q1', false], ['q2', false]]);
+    expect(result.current.nodes[nodeId].messages.filter((m) => m.steered)).toHaveLength(accepted ? 1 : 0);
+    expect(mockStreamMessage).toHaveBeenCalledTimes(2);
+  });
+
+  /** A streaming node with two queued messages and one steer request for both, still out. */
+  async function steerTwoQueued() {
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let nodeId = '';
+    await act(async () => { nodeId = result.current.store.createThread()!; });
+    await act(async () => { result.current.store.sendMessage(nodeId, 'hello'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    const assistantId = result.current.nodes[nodeId].messages.at(-1)!.id;
+    act(() => {
+      for (const [id, value] of [['q1', 'Use cobalt'], ['q2', 'and round the corners']]) {
+        result.current.store.queueMessage(nodeId, { id, value, mentions: [], attachments: [], queuedAt: 1 });
+      }
+    });
+    let settle!: { resolve: (response: Awaited<ReturnType<typeof api.steerChat>>) => void; reject: (error: Error) => void };
+    vi.mocked(api.steerChat).mockImplementationOnce(() => new Promise((resolve, reject) => { settle = { resolve, reject }; }));
+    const text = 'Use cobalt\n\nand round the corners';
+    let steering!: Promise<boolean>;
+    act(() => { steering = result.current.store.steerMessage(nodeId, text, { queueId: 'q2', displayText: text }, ['q1', 'q2']); });
+    const receipt = { messageId: 's1', text, assistantId, createdAt: 2, queueId: 'q2' };
+    const queue = () => result.current.nodes[nodeId].pendingQueued?.map((entry) => entry.id) ?? [];
+    return { result, nodeId, text, receipt, queue, settle, steering, handlers: mockStreamMessage.mock.calls[0][2] as api.StreamHandlers };
+  }
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('a late receipt takes every message of a steer whose response was lost, so the turn end sends none again', async () => {
+    const { result, nodeId, receipt, queue, settle, steering, handlers } = await steerTwoQueued();
+    await act(async () => { settle.reject(new Error('Failed to fetch')); await steering.catch(() => undefined); });
+    // The request let go of both: for all the pane knows they wait again.
+    expect(result.current.nodes[nodeId].pendingQueued?.map((entry) => [entry.id, !!entry.steering])).toEqual([['q1', false], ['q2', false]]);
+    // The turn had taken the message, and says so once the stream is back.
+    act(() => { dispatchChatStreamEvent({ event: 'steer_accepted', data: receipt }, handlers); });
+    expect(queue()).toEqual([]);
+    expect(result.current.nodes[nodeId].messages.filter((m) => m.steered)).toHaveLength(1);
+    await act(async () => { handlers.onDone?.(); await nextTask(); });
     expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('a steer refused because the reply had ended sends its messages as the next one', async () => {
+    const { text, queue, settle, steering, handlers } = await steerTwoQueued();
+    // The reply ends first; its end leaves the entries the request holds.
+    await act(async () => { handlers.onDone?.(); await nextTask(); });
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+    expect(queue()).toEqual(['q1', 'q2']);
+    await act(async () => { settle.resolve({ accepted: false }); await steering; await nextTask(); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    expect(mockStreamMessage.mock.calls[1][1]).toBe(text);
+    expect(queue()).toEqual([]);
+  });
+
+  it('a steer whose request failed after the reply had ended sends its messages too', async () => {
+    const { text, queue, settle, steering, handlers } = await steerTwoQueued();
+    await act(async () => { handlers.onDone?.(); await nextTask(); });
+    expect(queue()).toEqual(['q1', 'q2']);
+    // No receipt came before the end, so the turn did not take them.
+    await act(async () => { settle.reject(new Error('Failed to fetch')); await steering.catch(() => undefined); await nextTask(); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    expect(mockStreamMessage.mock.calls[1][1]).toBe(text);
+    expect(queue()).toEqual([]);
+  });
+
+  it('a steer refused in the same task as the reply\'s end loses nothing: its messages go when the next reply ends', async () => {
+    const { result, nodeId, text, queue, settle, steering, handlers } = await steerTwoQueued();
+    act(() => { result.current.store.queueMessage(nodeId, { id: 'q3', value: 'later', mentions: [], attachments: [], queuedAt: 2 }); });
+    // The end schedules what the request does not hold; the refusal lands before that is sent.
+    await act(async () => { handlers.onDone?.(); settle.resolve({ accepted: false }); await steering; await nextTask(); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    expect(mockStreamMessage.mock.calls[1][1]).toBe('later');
+    expect(result.current.nodes[nodeId].pendingQueued?.map((entry) => [entry.id, !!entry.steering])).toEqual([['q1', false], ['q2', false]]);
+    await act(async () => { (mockStreamMessage.mock.calls[1][2] as api.StreamHandlers).onDone?.(); await nextTask(); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(3));
+    expect(mockStreamMessage.mock.calls[2][1]).toBe(text);
+    expect(queue()).toEqual([]);
+  });
+
+  it('a steer refused after Stop leaves its messages paused for the user', async () => {
+    const { result, nodeId, text, queue, settle, steering, handlers } = await steerTwoQueued();
+    await act(async () => { handlers.onAborted?.(); await nextTask(); });
+    await act(async () => { settle.resolve({ accepted: false }); await steering; await nextTask(); });
+    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
+    expect(queue()).toEqual(['q1', 'q2']);
+    expect(result.current.nodes[nodeId]).toMatchObject({ queueErrored: true, queueStopped: true });
+    await act(async () => { result.current.store.sendQueuedNow(nodeId); await nextTask(); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    expect(mockStreamMessage.mock.calls[1][1]).toBe(text);
   });
 
   it.each([
@@ -430,6 +562,30 @@ describe('auto-branch behavior (real provider)', () => {
     expect(result.current.store.openPanes).not.toContain('missing');
   });
 
+  it('closes the agent’s panel over the page in a narrow window when it reveals a conversation there; docked, it stays', async () => {
+    vi.spyOn(window, 'focus').mockImplementation(() => {});
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let root = '';
+    await act(async () => { root = result.current.store.createThread()!; });
+    resetCompanionPanelForTests();
+    act(() => openCompanionPanel({ tab: 'chat' }));
+    act(() => { result.current.store.revealNode(root); });
+    expect(getCompanionPanelState().open).toBe(true);
+
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      act(() => { result.current.store.revealNode('missing'); });
+      expect(getCompanionPanelState().open).toBe(true);
+      act(() => { result.current.store.revealNode(root); });
+      expect(getCompanionPanelState().open).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      resetCompanionPanelForTests();
+    }
+  });
+
   it('reveals a restored thread in its own slot, not in the thread shown after the delete', async () => {
     vi.spyOn(window, 'focus').mockImplementation(() => {});
     const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
@@ -454,6 +610,16 @@ describe('auto-branch behavior (real provider)', () => {
     expect(result.current.store.focusedPane).toBe(deletedRoot);
     act(() => { result.current.store.activateTree(shownTree); });
     expect(result.current.store.openPanes).toEqual([shownRoot]);
+  });
+
+  it('renders an HTML link and opens an HTML line reference as source', async () => {
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    for (const [path, mode] of [['report.HTM', 'rendered'], ['report.HTM:12', 'source']] as const) {
+      let id = '';
+      act(() => { id = result.current.store.openFilePane(path, { parseSourceLocation: true }); });
+      expect(result.current.store.paneItems[id]).toMatchObject({ filePath: 'report.HTM', viewMode: mode });
+    }
   });
 
   it('stops treating the chat as viewed when a link re-opens its already open file pane', async () => {
@@ -1745,6 +1911,43 @@ describe('auto-branch behavior (real provider)', () => {
       await waitFor(() => expect(result.current.lazy?.messagesLoaded).toBe(true));
       expect(mockStreamMessage).not.toHaveBeenCalled();
       expect(api.cancelChatAndObserve).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(persistence.fetchTreeMessagePage).mockImplementation(actual.fetchTreeMessagePage);
+    }
+  });
+
+  it('a card’s answer refused while another send waits goes back to its card, and the composer keeps what was typed', async () => {
+    vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
+      workspace: { id: 'cancel-ws', name: 'Cancellation', created_at: 1, active_tree_id: 'cancel-tree' },
+      trees: [
+        { id: 'cancel-tree', root_node_id: 'cancel-node', created_at: 1, last_active_at: 1 },
+        { id: 'lazy-tree', root_node_id: 'lazy-node', created_at: 2, last_active_at: 2 },
+      ],
+      nodes: [
+        { id: 'cancel-node', tree_id: 'cancel-tree', status: 'idle', acp_session_id: 'native-session', runtime_id: 'claude' },
+        { id: 'lazy-node', tree_id: 'lazy-tree', status: 'idle', runtime_id: 'claude', message_count: 2 },
+      ],
+      messages: [],
+    }]);
+    vi.mocked(api.fetchTreeMessagePage).mockReturnValue(new Promise(() => {}));
+    const actual = await vi.importActual<typeof import('../services/api/persistence')>('../services/api/persistence');
+    vi.mocked(persistence.fetchTreeMessagePage).mockImplementationOnce(() => new Promise(() => {}));
+    try {
+      const { result } = renderHook(() => ({ store: useChatStore(), read: useChatNodeReader(), lazy: useChatNode('lazy-node') }), { wrapper });
+      await waitFor(() => expect(result.current.lazy?.messagesLoaded).toBe(false));
+      act(() => { result.current.store.sendMessage('cancel-node', `compare with ${encodeNodeMentionToken('lazy-node')}`); });
+      await waitFor(() => expect(persistence.fetchTreeMessagePage).toHaveBeenCalled());
+      act(() => { result.current.store.setComposerDraft('cancel-node', { value: 'half typed', mentions: [] }); });
+      // What TPane's sendBlockAnswer passes for a card's answer.
+      const onRejected = vi.fn();
+      const answer = 'For “Day?” I pick: Mon';
+      act(() => {
+        result.current.store.sendMessage('cancel-node', answer, { blockAnswer: { messageId: 'old-a', blockId: 'poll', title: 'Day?' },
+          rejectedDraft: { value: '', mentions: [] }, onRejected, displayText: answer, keepDraft: true });
+      });
+      expect(onRejected).toHaveBeenCalledTimes(1);
+      expect(result.current.read('cancel-node')?.composerDraft?.value).toBe('half typed');
+      expect(mockStreamMessage).not.toHaveBeenCalled();
     } finally {
       vi.mocked(persistence.fetchTreeMessagePage).mockImplementation(actual.fetchTreeMessagePage);
     }

@@ -9,6 +9,7 @@
  *  thinly. See the bottom of this file for exactly what P1-8 must wire up. */
 
 import { randomUUID } from 'node:crypto';
+import { stalledTimeDuring } from './performanceDiagnostics';
 
 import { getNode, getWorkspace } from './dbRepository';
 import { AgentRunsRepository } from './agentRunsRepository';
@@ -139,6 +140,7 @@ export interface PanePresenceRegistryOptions {
   /** Injected clock — do not call Date.now() directly so TTL/expiry are testable with a fake
    *  clock instead of real sleeps. */
   now?: () => number;
+  stalledTime?: typeof stalledTimeDuring;
   createLeaseId?: () => string;
   keepaliveIntervalMs?: number;
   ttlMs?: number;
@@ -164,6 +166,8 @@ export class PanePresenceRegistry {
   private readonly createLeaseId: () => string;
   private readonly keepaliveIntervalMs: number;
   private readonly ttlMs: number;
+  private readonly stalledTime: typeof stalledTimeDuring;
+  private lastSweepAt: number;
   private readonly tombstoneRetentionMs: number;
   private readonly focusFreshMs: number;
 
@@ -198,6 +202,8 @@ export class PanePresenceRegistry {
 
   constructor(private readonly runs: AgentRunsRepository = new AgentRunsRepository(), opts: PanePresenceRegistryOptions = {}) {
     this.now = opts.now ?? Date.now;
+    this.lastSweepAt = this.now();
+    this.stalledTime = opts.stalledTime ?? stalledTimeDuring;
     this.createLeaseId = opts.createLeaseId ?? (() => `lease-${randomUUID()}`);
     this.keepaliveIntervalMs = opts.keepaliveIntervalMs ?? PANE_INSPECTION_LIMITS.presenceKeepaliveSeconds * 1_000;
     this.ttlMs = opts.ttlMs ?? PANE_INSPECTION_LIMITS.presenceTtlSeconds * 1_000;
@@ -691,8 +697,13 @@ export class PanePresenceRegistry {
 
   private sweepExpired(): void {
     const now = this.now();
+    const since = this.lastSweepAt;
+    this.lastSweepAt = now;
+    const stalledMs = this.stalledTime(since, now);
     let shownBefore: Set<string> | null = null;
     for (const [id, lease] of this.leases) {
+      // All keepalives and registrations sweep before updating the lease.
+      lease.lastKeepaliveAt += stalledMs;
       if (now - lease.lastKeepaliveAt > this.ttlMs) {
         shownBefore ??= this.shownNodeIds();
         this.leases.delete(id);

@@ -7,6 +7,7 @@ import path from "node:path";
 import { configureRuntimeDeps, __resetRuntimeDeps } from "../src/agents/runtimeDeps";
 import { buildPiTools, piToolResultErrorOverride } from "../src/agents/pi/piTools";
 import { SUBMIT_AGENT_RESULT_TOOL } from "../src/agents/runs/runWorkerTools";
+import * as paneInspectionTools from "../src/agents/paneInspectionTools";
 import { chatOwner, runOwner } from "./helpers/owners";
 
 const baseCfg = { getAgentConfig: () => ({ runtime: "pi", provider: "x", modelByRuntime: {}, reasoningByRuntime: {} }), resolveModel: () => "", resolveReasoning: () => undefined };
@@ -90,6 +91,10 @@ describe("Pi session-bound Agent tools", () => {
     const disabled = buildPiTools(opts() as any).map((tool: any) => tool.name);
     assert.ok(enabled.includes("spawn_agent"));
     assert.ok(!disabled.includes("spawn_agent"));
+    // No user confirms a delegation policy card in a Run.
+    const run = buildPiTools({ ...opts(), owner: runOwner("run-a", "attempt-a"), agentRunTools: invoker } as any).map((tool: any) => tool.name);
+    assert.ok(enabled.includes("propose_delegation_policy"));
+    assert.ok(run.includes("spawn_agent") && !run.includes("propose_delegation_policy"));
   });
 
   test("submit_agent_result is Run-only and forwards the exact Attempt owner", async () => {
@@ -177,4 +182,29 @@ test('Pi forwards arbitrary artifact paths to the bridge', async (t) => {
   await tool.execute('save-file', { name: 'shot', path: '.attachments/shot.png' });
   assert.equal(received.path, '.attachments/shot.png');
   assert.equal(received.body, undefined);
+});
+
+test('Pi passes workflowRunId, stepId and part on to the pane tools', async (t) => {
+  configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: '/tmp/agent-runtime-test' });
+  const tools = paneInspectionTools as unknown as Record<string, unknown>;
+  const originals = { inspectPaneTool: tools.inspectPaneTool, readPaneOutputTool: tools.readPaneOutputTool, waitPaneTool: tools.waitPaneTool };
+  const seen: Record<string, Record<string, unknown>> = {};
+  for (const [fn, name] of [['inspectPaneTool', 'inspect_pane'], ['readPaneOutputTool', 'read_pane_output'], ['waitPaneTool', 'wait_pane']]) {
+    tools[fn] = (_binding: unknown, args: Record<string, unknown>) => {
+      seen[name] = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+      return { content: [{ type: 'text', text: 'ok' }] };
+    };
+  }
+  t.after(() => { Object.assign(tools, originals); __resetRuntimeDeps(); });
+  const piTools = buildPiTools({ ...opts(), owner: chatOwner('n-a') } as any);
+  const run = (name: string, args: object) => piTools.find((tool: any) => tool.name === name).execute(`${name}-call`, args);
+
+  await run('inspect_pane', { workflowRunId: 'wfr_1', stepId: 'review' });
+  await run('read_pane_output', { workflowRunId: 'wfr_1', stepId: 'review', part: 'inputs', pageCursor: '3', limitBytes: 100 });
+  await run('wait_pane', { workflowRunId: 'wfr_1', stepId: 'review', until: 'step_settled', cursor: 'r41', timeoutMs: 500 });
+  assert.deepEqual(seen, {
+    inspect_pane: { workflowRunId: 'wfr_1', stepId: 'review' },
+    read_pane_output: { workflowRunId: 'wfr_1', stepId: 'review', part: 'inputs', pageCursor: '3', limitBytes: 100 },
+    wait_pane: { workflowRunId: 'wfr_1', stepId: 'review', until: 'step_settled', cursor: 'r41', timeoutMs: 500 },
+  });
 });

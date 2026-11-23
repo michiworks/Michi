@@ -62,7 +62,7 @@ interface UntaggedRow {
   created_at: number;
 }
 
-const UNTAGGED_SQL = `SELECT row_id, id, version, kind, workspace_id, body, import_source, observed_at, created_at FROM memories
+const UNTAGGED_SQL = `SELECT row_id, id, version, kind, workspace_id, body, import_source, observed_at, created_at FROM general_memories
   WHERE owner_user_id = ? AND status = 'active' AND topic IS NULL AND row_id > ? ORDER BY row_id LIMIT ?`;
 
 /** Whether an active memory past the cursor has no topic. */
@@ -71,7 +71,7 @@ export function topicPassPending(ownerUserId: string): boolean {
 }
 
 function topicsInUseEverywhere(ownerUserId: string, limit: number): string[] {
-  return (getDb().prepare(`SELECT topic FROM memories WHERE owner_user_id = ? AND topic IS NOT NULL AND status = 'active'
+  return (getDb().prepare(`SELECT topic FROM general_memories WHERE owner_user_id = ? AND topic IS NOT NULL AND status = 'active'
       GROUP BY topic ORDER BY COUNT(*) DESC, MAX(updated_at) DESC LIMIT ?`).all(ownerUserId, limit) as Array<{ topic: string }>)
     .map((row) => row.topic);
 }

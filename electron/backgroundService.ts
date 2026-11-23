@@ -11,6 +11,8 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
+import type { MichiBackendHealth } from 'michi-shared';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -71,7 +73,7 @@ export function desktopBackendEnv(input: {
 const PASSTHROUGH_ENV = [
   'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR',
   'MICHI_DATA_DIR', 'MICHI_CONFIG_DIR', 'MICHI_DEFAULT_RUNTIME', 'MICHI_ENABLED_RUNTIMES',
-  'MICHI_CUSTOM_AGENTS', 'KIRO_CLI_BIN',
+  'KIRO_CLI_BIN',
 ];
 
 export interface ServiceState {
@@ -261,6 +263,46 @@ function domain(uid: number): string {
 
 export async function isServiceLoaded(run: LaunchctlRunner, uid: number, label: string = SERVICE_LABEL): Promise<boolean> {
   return (await run(['print', `${domain(uid)}/${label}`])).code === 0;
+}
+
+/** Only a refused connection is evidence that no listener accepted it. launchd can already
+ * own a live service while its database migrates, before that listener opens. */
+export async function serviceHasPid(run: LaunchctlRunner, uid: number): Promise<boolean> {
+  const { code, stdout } = await run(['print', `${domain(uid)}/${SERVICE_LABEL}`]);
+  return code === 0 && /^\s*pid = [1-9]\d*\s*$/m.test(stdout);
+}
+
+type Health = Partial<MichiBackendHealth>;
+export type ServiceProbe = { state: 'answered'; health: Health } | { state: 'refused' | 'unverified' };
+
+export function probeService(port: number, timeoutMs = 1500): Promise<ServiceProbe> {
+  return new Promise(resolve => {
+    const request = http.get({ hostname: '127.0.0.1', port, path: '/api/health', agent: false }, res => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        body += chunk;
+        if (body.length > 64000) request.destroy(new Error('Health response too large'));
+      });
+      res.on('error', () => resolve({ state: 'unverified' }));
+      res.on('end', () => {
+        try {
+          const health = JSON.parse(body) as Health | null;
+          if (res.statusCode === 200 && health && typeof health === 'object') return resolve({ state: 'answered', health });
+        } catch { /* An incomplete reply does not identify the process. */ }
+        resolve({ state: 'unverified' });
+      });
+    });
+    const timer = setTimeout(() => request.destroy(new Error('Health deadline')), timeoutMs);
+    request.on('close', () => clearTimeout(timer));
+    request.on('error', (error: NodeJS.ErrnoException) => resolve({ state: error.code === 'ECONNREFUSED' ? 'refused' : 'unverified' }));
+  });
+}
+
+/** A port that refused or gave no identity holds our live service only while launchd runs it:
+ * without that PID, nothing of ours is serving it. */
+export async function unansweredServiceIsLive(probe: ServiceProbe, run: LaunchctlRunner, uid: number): Promise<boolean> {
+  return probe.state !== 'answered' && await serviceHasPid(run, uid);
 }
 
 /** Stop the service (waiting for it to exit) and optionally remove its plist. */

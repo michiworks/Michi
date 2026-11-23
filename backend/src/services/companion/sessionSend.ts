@@ -27,8 +27,10 @@
  * v2), passing send_to_thread's assistant checks (threadMessageTool.ts
  * checkAssistantThreadTarget: started, not deleted or archived, AI
  * navigation on, no system workspace), not taken over by the user, and idle:
- * one waiting on the user (an approval or a question) or still running is
- * refused, never steered or queued. Each delegation takes
+ * one waiting on the user (an approval or a question, or a form, poll,
+ * choice or buttons its reply shows that nobody answered: pages/
+ * chatBlockWait.ts) or still running is refused, never steered or queued.
+ * Each delegation takes
  * COMPANION_LIMITS.maxDailySendsPerDelegation follow-ups a local day.
  *
  * Each follow-up is a `send` run (outside the turn budget) whose turn in the
@@ -60,6 +62,7 @@ import { ensureAssistant } from '../../assistant/store';
 import { resolveChatApproveForMe, resolveChatPermissionMode } from '../chatPermissions';
 import { getWorkspace, type NodeRow } from '../dbRepository';
 import { log } from '../logger';
+import { chatBlockAsk } from '../pages/chatBlockWait';
 import { serverLiveWait, type HomeLiveWait } from '../pages/homeSections';
 import { companionRuntimeGateAuthoritative, recordCompanionTaint } from '../turnTrust';
 import { recordPassedOutsideContent } from '../turnGuard';
@@ -312,10 +315,16 @@ export function companionSendBody(text: unknown): string {
   return check.body;
 }
 
-/** Refuses a target that waits on the user or still runs (DESIGN-v2 §4: never steered, never queued, never answered for the user). */
-function requireTargetIdle(nodeId: string): void {
-  if (liveWait(nodeId)) {
-    refuse('TARGET_WAITING_ON_USER', 'It is waiting for the user to answer an approval or a question there. Tell the user to handle it in that conversation; never answer it for them.');
+/**
+ * Refuses a target that waits on the user or still runs (DESIGN-v2 §4: never
+ * steered, never queued, never answered for the user). It waits on them for
+ * an approval or a question of its running turn, or for a form, poll, choice
+ * or buttons its reply shows that nobody answered (chatBlockAsk, read for
+ * the conversation's owner, whose submissions answer it).
+ */
+function requireTargetIdle(nodeId: string, ownerUserId: string): void {
+  if (liveWait(nodeId) || chatBlockAsk(ownerUserId, nodeId)?.waiting) {
+    refuse('TARGET_WAITING_ON_USER', 'It is waiting for the user to answer an approval or a question there, or a form, poll, choice or buttons it showed. Tell the user to handle it in that conversation; never answer it for them.');
   }
   if ((sendDeps.busy ?? defaultBusy)(nodeId) || michiWorkerState(nodeId)?.turnStatus === 'active') {
     refuse('TARGET_BUSY', "It's still working; ask again when it finishes.");
@@ -388,7 +397,7 @@ export function checkCompanionSend(input: Omit<CompanionSendInput, 'cardId'>): {
   }
   if (input.via === 'checkin' && !gateAuthoritative(target.runtimeId)) refuse('GATE_NOT_HELD', GATE_NOT_HELD_MESSAGE);
   requireDailySendLeft(target.delegation, input.now);
-  requireTargetIdle(input.nodeId);
+  requireTargetIdle(input.nodeId, target.ownerUserId);
   return { target, body };
 }
 
@@ -458,7 +467,7 @@ export async function deliverCompanionMessage(input: CompanionSendInput): Promis
   try {
     try {
       // The session may have taken a while to open: the user may have started a turn there meanwhile.
-      requireTargetIdle(target.node.id);
+      requireTargetIdle(target.node.id, target.ownerUserId);
     } catch (error) {
       if (error instanceof CompanionSendRefusal) fail(error.code, error.message, 'skipped');
       throw error;

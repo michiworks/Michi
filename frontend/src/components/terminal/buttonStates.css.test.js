@@ -37,10 +37,27 @@ describe('button states', () => {
     }
   });
 
-  it('shows a disabled database primary (Creating…) as nothing to do yet, the way a disabled primary Button does', () => {
-    const db = css('content/db/db.css');
-    expect(rule(db, '.michi-db-btn:disabled')).toContain('cursor: not-allowed;');
-    expect(rule(db, '.michi-db-btn--primary:disabled')).toMatch(/background: var\(--term-alt2\);[\s\S]*color: var\(--term-muted\);/);
-    expect(db).not.toContain('.michi-db-btn--primary:hover {');
+  it('draws the database\'s and the page dialogs\' buttons with the shared Button, not copies of it', () => {
+    // A copy drifts: the database's had its own height and the Create page dialog faded its disabled primary.
+    expect(css('content/db/db.css')).not.toContain('.michi-db-btn');
+    expect(css('spaces/spaces.css')).not.toMatch(/\.spaces-(primary|secondary)\b/);
+    expect(css('spaces/pageChanges.css')).not.toContain('.page-change-card .page-change-primary');
+  });
+
+  it('paints the primary Button and Send from the accent button tokens, which read with any picked accent', () => {
+    // tokens.ts accentButtonFor derives them; the bare accent under the surface's ink misses 4.5:1 with most picked hues.
+    const index = css('../../index.css');
+    const primary = /\.ui-btn--primary,\n\.t-action-btn\.is-primary \{([^}]*)\}/.exec(index)?.[1] ?? '';
+    expect(primary).toContain('background-color: var(--term-accent-btn-bg);');
+    expect(primary).toContain('color: var(--term-accent-btn-fg);');
+    // The Button and Send share each rule: both selectors, so neither can drop out of one.
+    const able = ":not\\(:disabled, \\[aria-disabled='true'\\]\\)";
+    const hovered = new RegExp(`\\.ui-btn--primary:hover${able},\\n\\s*\\.t-action-btn\\.is-primary:hover \\{([^}]*)\\}`).exec(index)?.[1];
+    const pressed = new RegExp(`\\.ui-btn--primary${able}:active,\\n\\.t-action-btn\\.is-primary${able}:active \\{([^}]*)\\}`).exec(index)?.[1];
+    for (const fill of [hovered, pressed]) expect(fill?.trim()).toBe('background-color: var(--term-accent-btn-hover);');
+    // Settings' preview of Send wears the same recipe, so the preview shows the ink a picked accent gets.
+    expect(rule(css('pages/Settings.css'), '.appearance-preview__send')).toMatch(
+      /background: var\(--term-accent-btn-bg\); color: var\(--term-accent-btn-fg\);/,
+    );
   });
 });

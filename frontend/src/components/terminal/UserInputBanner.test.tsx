@@ -37,6 +37,7 @@ function multiReq(): UserInputRequest {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** jsdom lays nothing out; the hand-off needs the live card's height. */
@@ -558,6 +559,67 @@ describe('UserInputBanner', () => {
     render(<UserInputBanner userInput={req({ questions: [{ question: text, options: [{ label: 'Send' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
     expect(document.querySelector('.ask-card-qtext')?.textContent).toBe(text);
     expect(document.querySelector('.ask-card-details')).toBeNull();
+  });
+
+  it('renders a question snippet as code and copies its exact source', async () => {
+    const code = 'JSON.stringify({ height: 320, total: 640 })';
+    const text = `请在 \`Console\` 运行下面这段代码：\n\n\`\`\`js\n${code}\n\`\`\``;
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <UserInputBanner
+        userInput={req({ questions: [{ question: text, header: '页面尺寸', options: [{ label: 'Done' }], multiSelect: false }] })}
+        onSubmit={onSubmit}
+        onSkip={() => {}}
+      />,
+    );
+    const body = container.querySelector('.ask-card-qmarkdown');
+    expect(body?.querySelector('p code')?.textContent).toBe('Console');
+    expect(body?.querySelector('.michi-code-block')?.getAttribute('data-language')).toBe('js');
+    expect(body?.querySelector('pre code')?.textContent).toBe(code);
+    expect(body?.textContent).not.toContain('```');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy code' })); });
+    expect(writeText).toHaveBeenCalledWith(code);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole('radio', { name: 'Done' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it.each(['```', '~~~'])('keeps %s code with labelled-looking lines out of the approval layout', (fence) => {
+    const text = `Inspect these dimensions:\n${fence}json\nheight: 320\ntotal: 640\n${fence}`;
+    expect(questionLayout(text)).toBeNull();
+    const { container } = render(
+      <UserInputBanner userInput={req({ questions: [{ question: text, options: [], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />,
+    );
+    expect([...container.querySelectorAll('.michi-code-line')].map((line) => line.textContent)).toEqual(['height: 320', 'total: 640']);
+    expect(container.querySelector('.ask-card-details')).toBeNull();
+  });
+
+  it('keeps fenced code inside a quoted approval prompt as literal text', () => {
+    const prompt = 'Run this:\n```js\nconst value = 1;\n```';
+    const text = `Create scheduled job?\nPrompt: “${prompt}”`;
+    expect(questionLayout(text)?.details).toEqual([{ label: 'Prompt', value: prompt, quoted: true }]);
+    const { container } = render(
+      <UserInputBanner userInput={req({ questions: [{ question: text, options: [], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />,
+    );
+    expect(container.querySelector('.ask-card-detail-value')?.textContent).toBe(prompt);
+    expect(container.querySelector('.michi-code-block')).toBeNull();
+  });
+
+  it('makes code controls in an inactive question inert until that step opens', () => {
+    const text = 'Inspect:\n```text\nheight: 320\n```';
+    const { container } = render(
+      <UserInputBanner userInput={req({ questions: [
+        { question: 'First?', options: [{ label: 'Yes' }], multiSelect: false },
+        { question: text, options: [{ label: 'Done' }], multiSelect: false },
+      ] })} onSubmit={() => {}} onSkip={() => {}} />,
+    );
+    const second = container.querySelectorAll('.ask-question')[1];
+    expect(second?.hasAttribute('inert')).toBe(true);
+    expect(second?.querySelector('[aria-label="Copy code"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(second?.hasAttribute('inert')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy();
   });
 
   it('renders resolved answers read-only', () => {

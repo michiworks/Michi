@@ -32,9 +32,9 @@ describe('Settings pages', () => {
 
   it('groups pages by what they are about: the agent, the workspace, the app and its data', () => {
     expect(SETTINGS_GROUPS.map((group) => [group.title, group.pages])).toEqual([
-      ['Agent', ['runtime', 'companion', 'memory', 'skills']],
+      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation']],
       ['Workspace', ['machines', 'scheduled', 'links']],
-      ['App', ['appearance', 'notifications', 'shortcuts', 'update', 'account']],
+      ['App', ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental']],
       ['Data', ['trash', 'archived', 'backup']],
     ]);
   });
@@ -69,7 +69,7 @@ describe('Settings search', () => {
   });
 
   it('matches descriptions, keywords and preference keys, and says where each setting is', () => {
-    expect(search('yolo')[0]).toMatchObject({ page: 'runtime', label: 'Use global permissions', path: 'Agent › Runtime & model › Permissions' });
+    expect(search('yolo')[0]).toMatchObject({ page: 'runtime', label: 'Use global permissions', path: 'Agent › Runtime & model › Chats' });
     expect(search('theme.codeWrap')[0]).toMatchObject({ label: 'Code wrap', path: 'App › Appearance › Advanced' });
     expect(search('theme.messageFontSize')[0]).toMatchObject({ label: 'Text size', path: 'App › Appearance › Reading' });
     expect(search('accent hue')[0]).toMatchObject({ label: 'Accent', path: 'App › Appearance › Theme' });
@@ -97,9 +97,17 @@ describe('Settings search', () => {
   it('finds the code block style and glass settings under Advanced', () => {
     expect(search('theme.codeBlockStyle')[0]).toMatchObject({ label: 'Code blocks', path: 'App › Appearance › Advanced' });
     const glass = search('glass').map((result) => result.label);
-    expect(glass).toEqual(expect.arrayContaining(['Sidebar glass', 'Glass defaults']));
+    expect(glass).toEqual(expect.arrayContaining(['Sidebar glass']));
+    expect(glass).not.toContain('Glass defaults');
     expect(glass).not.toContain('Glass blur');
     expect(glass).not.toContain('Glass saturation');
+  });
+
+  it('finds Prompt cache only when Claude is selected', () => {
+    const cacheResults = (runtime?: string) => searchSettings('ttl', ALL_PAGES, groupOf, { runtime }).map((result) => result.label);
+    expect(cacheResults('claude')).toContain('Prompt cache');
+    expect(cacheResults('codex')).not.toContain('Prompt cache');
+    expect(cacheResults()).not.toContain('Prompt cache');
   });
 
   it('finds the settings that need window vibrancy only where the window has it', () => {

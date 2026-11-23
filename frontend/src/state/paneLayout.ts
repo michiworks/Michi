@@ -28,6 +28,7 @@ export function resolvePaneLayout({
       overflow: false,
       paddingRight: padding,
       gridTemplateColumns: `${available}px`,
+      edgeIndex: zoomedIndex,
     };
   }
   const half = Math.max(0, (available - gap) / 2);
@@ -46,10 +47,17 @@ export function resolvePaneLayout({
   const overflow = contentWidth > available + 0.5;
   // The same trailing room lets both strips center their last pane without drifting.
   const paddingRight = padding + (overflow ? Math.max(0, (available - (widths.at(-1) ?? 0)) / 2) : 0);
+  // The pane whose right side is the strip's right side: the last, when the
+  // panes fill the strip exactly (one pane, two halves), or when it is as wide
+  // as the strip and so has no centering room after it. Its edge does not resize.
+  const last = widths.length - 1;
+  const lastWidth = widths[last] ?? 0;
+  const atEdge = lastWidth > 0 && (overflow ? lastWidth : contentWidth) >= available - 0.5;
   return {
     widths,
     overflow,
     paddingRight,
     gridTemplateColumns: widths.length ? widths.map(width => `${width}px`).join(' ') : 'none',
+    edgeIndex: atEdge ? last : -1,
   };
 }

@@ -8,7 +8,8 @@ import { ensureAssistant } from '../../assistant/store';
 import { getDb } from '../db';
 import { ownerMatchParams, ownerMatchSql, workspaceOwnerMatches } from '../agentOwner';
 import { PageWriteError, invalidatePages, pagesTransaction, requirePagesWorkspace } from './core';
-import { getPage, insertHomePage, pageRecord, pendingProposalCount } from './repository';
+import { getPage, insertHomePage, pageRecord } from './repository';
+import { pendingProposalCounts } from './pendingProposals';
 import { presentPage } from './checkinSources';
 import { parseLayoutRules } from './layoutRules';
 import { getFirstRun, listFirstRuns } from './firstRun';
@@ -218,11 +219,11 @@ export function listWorkspaceHomes(ownerUserId: string): WorkspaceHomeSummaryDto
       home_id: string | null; home_blocks: string | null; hidden_at: number | null; home_deleted_at: number | null;
     }>;
   const runs = new Map(listFirstRuns(ownerUserId).map((run) => [run.workspaceId, run]));
-  return rows
-    .filter((row) => workspaceOwnerMatches(row.owner_user_id, ownerUserId) && !isSystemWorkspaceSettings(row.settings))
-    .map((row) => {
+  const visible = rows.filter((row) => workspaceOwnerMatches(row.owner_user_id, ownerUserId) && !isSystemWorkspaceSettings(row.settings));
+  const proposals = pendingProposalCounts(visible.flatMap((row) => row.home_id !== null && row.home_deleted_at === null ? [row.home_id] : []));
+  return visible.map((row) => {
       const home = row.home_id !== null && row.home_deleted_at === null;
       return { workspaceId: row.id, workspaceName: row.name, homePageId: home ? row.home_id : null,
-        hasContent: home && homeHasContent(row.home_blocks), hiddenAt: home ? row.hidden_at : null, firstRun: runs.get(row.id) ?? null, pendingProposals: home ? pendingProposalCount([row.home_id!]) : 0 };
+        hasContent: home && homeHasContent(row.home_blocks), hiddenAt: home ? row.hidden_at : null, firstRun: runs.get(row.id) ?? null, pendingProposals: home ? proposals.get(row.home_id!) ?? 0 : 0 };
     });
 }

@@ -11,6 +11,7 @@ import {
   type WorkflowApprovalDto,
   type WorkflowRunDtoV1,
 } from 'michi-shared';
+import { MenuPresence } from '../../ContextMenu';
 import { useOptionalChatActions, useStructuralSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import type { WorkflowPendingKind } from '../../../state/workflowDomain';
@@ -109,18 +110,20 @@ function Who({ thread }: { thread: MultiModelThreadView }) {
 
 /** Which picker is open: under a row (replace) or under "+ Add model". */
 type PickerTarget = { key: string } | 'add' | null;
+/** The open picker, given the row it hangs under. */
+type PickerFor = ((row: HTMLElement) => React.ReactNode) | null;
 
 // ─── plan ───────────────────────────────────────────────────────────────
 
-function PlanRow({ thread, controls, pending, pickerOpen, picker, onTogglePicker, onEdit }: {
+function PlanRow({ thread, controls, pending, picker, onTogglePicker, onEdit }: {
   thread: MultiModelThreadView;
   controls: boolean;
   pending: boolean;
-  pickerOpen: boolean;
-  picker: React.ReactNode;
+  picker: PickerFor;
   onTogglePicker: () => void;
   onEdit: (edit: MultiModelPlanEdit) => void;
 }) {
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
   const [explain, setExplain] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   // × and Undo swap for each other once the edit lands; focus follows to whichever shows.
@@ -143,7 +146,7 @@ function PlanRow({ thread, controls, pending, pickerOpen, picker, onTogglePicker
   }
   const togglePrompt = () => setPromptOpen((open) => !open);
   return (
-    <div className="prow2" data-testid="mm-plan-row" data-key={thread.key}>
+    <div ref={setRow} className="prow2" data-testid="mm-plan-row" data-key={thread.key}>
       <div className="r1">
         <ModelGlyph runtimeId={thread.runtimeId} label={thread.runtimeLabel} />
         <Who thread={thread} />
@@ -152,7 +155,7 @@ function PlanRow({ thread, controls, pending, pickerOpen, picker, onTogglePicker
         </button>
         {controls && (
           <span className="acts2">
-            <button type="button" className="ibtn" title="Replace model" aria-label={`Replace ${label}`} aria-expanded={pickerOpen} data-picker-toggle disabled={pending} onClick={onTogglePicker}>⇄</button>
+            <button type="button" className="ibtn" title="Replace model" aria-label={`Replace ${label}`} aria-expanded={!!picker} data-picker-toggle disabled={pending} onClick={onTogglePicker}>⇄</button>
             <button ref={toggleRef} type="button" className="ibtn" title="Remove" aria-label={`Remove ${label}`} disabled={pending} onClick={() => edit({ op: 'remove', key: thread.key })}><CloseIcon size="sm" /></button>
           </span>
         )}
@@ -171,7 +174,7 @@ function PlanRow({ thread, controls, pending, pickerOpen, picker, onTogglePicker
           {thread.promptPreview}
         </div>
       )}
-      {pickerOpen && picker}
+      <MenuPresence>{row && picker?.(row)}</MenuPresence>
     </div>
   );
 }
@@ -191,15 +194,18 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
   const ready = useReadyModels(identity.backendConnectionId, run.workspaceId);
   const [picker, setPicker] = useState<PickerTarget>(null);
   const closePicker = useCallback(() => setPicker(null), []);
+  const [addRow, setAddRow] = useState<HTMLDivElement | null>(null);
   const live = liveThreads(view);
   const busy = !!pending;
   const addDisabled = busy || live.length >= MULTI_MODEL_LIMITS.threads || view.threads.length >= MULTI_MODEL_LIMITS.rows;
   const caller = { runtimeId: view.callerRuntimeId, label: view.callerRuntimeLabel };
   const swapFocus = (pressed: HTMLElement) => focusAfter(() => (pressed.isConnected ? pressed : firstControlIn(cardRef.current)));
-  const pickerFor = (target: Exclude<PickerTarget, null>) => {
+  const pickerFor = (target: Exclude<PickerTarget, null>, row: HTMLElement) => {
     const replacing = target === 'add' ? undefined : view.threads.find((thread) => thread.key === target.key);
     return (
       <MultiModelModelPicker
+        key="picker"
+        anchor={row}
         title={replacing ? `Replace ${threadLabel(replacing)}` : 'Add a model'}
         ready={ready.state}
         onLoad={ready.load}
@@ -231,19 +237,18 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
                 thread={thread}
                 controls={!!controls}
                 pending={busy}
-                pickerOpen={picker !== null && picker !== 'add' && picker.key === thread.key}
-                picker={picker !== null && picker !== 'add' && picker.key === thread.key ? pickerFor(picker) : null}
+                picker={picker !== null && picker !== 'add' && picker.key === thread.key ? (row) => pickerFor(picker, row) : null}
                 onTogglePicker={() => setPicker((open) => (open !== null && open !== 'add' && open.key === thread.key ? null : { key: thread.key }))}
                 onEdit={(edit) => controls?.edit(edit)}
               />
             ))}
           </div>
           {controls && (
-            <div className="addwrap">
+            <div ref={setAddRow} className="addwrap">
               <button type="button" className="addlink" disabled={addDisabled} aria-expanded={picker === 'add'} data-picker-toggle onClick={() => setPicker((open) => (open === 'add' ? null : 'add'))}>
                 ＋ Add model
               </button>
-              {picker === 'add' && pickerFor('add')}
+              <MenuPresence>{picker === 'add' && addRow && pickerFor('add', addRow)}</MenuPresence>
             </div>
           )}
         </li>
@@ -293,7 +298,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch }: {
       <span className="ak">{approvalKindWord(approval)}</span>
       {detail && (
         <code
-          className={open ? 'open' : undefined}
+          className={open ? 'open agent-verbatim' : 'agent-verbatim'}
           role="button"
           tabIndex={0}
           aria-expanded={open}
@@ -330,7 +335,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch }: {
   );
 }
 
-function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer, pickerOpen, picker, onTogglePicker, onOpenDrawer, onOpenBranch }: {
+function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer, picker, onTogglePicker, onOpenDrawer, onOpenBranch }: {
   run: WorkflowRunDtoV1;
   view: MultiModelRunView;
   thread: MultiModelThreadView;
@@ -339,12 +344,12 @@ function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer
   pending?: WorkflowPendingKind;
   controls: MultiModelCommands | null;
   onAnswer?: MultiModelCommands['answer'];
-  pickerOpen: boolean;
-  picker: React.ReactNode;
+  picker: PickerFor;
   onTogglePicker: () => void;
   onOpenDrawer?: (focus?: DrawerFocus) => void;
   onOpenBranch?: (childNodeId: string) => void;
 }) {
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
   const state = thread.steps[step];
   const kind = step === 0 ? 'answer' : 'review';
   const icon = stepIcon(state.status);
@@ -379,7 +384,7 @@ function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer
         {replace && (
           <>
             {reason || retry ? ' · ' : ''}
-            <button type="button" className="linkbtn" disabled={replace.disabled} aria-expanded={pickerOpen} data-picker-toggle onClick={onTogglePicker}>Replace model</button>
+            <button type="button" className="linkbtn" disabled={replace.disabled} aria-expanded={!!picker} data-picker-toggle onClick={onTogglePicker}>Replace model</button>
           </>
         )}
       </div>
@@ -399,6 +404,7 @@ function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer
   // its controls stay outside it. A click elsewhere on the row opens the drawer too.
   return (
     <div
+      ref={setRow}
       className={open ? 'trow r2row opens' : 'trow r2row'}
       data-testid="mm-row"
       data-key={thread.key}
@@ -421,7 +427,7 @@ function ProgressRow({ run, view, thread, step, now, pending, controls, onAnswer
       ) : <div className="r1">{head}</div>}
       {line}
       {state.notice && <div className="line notice">{state.notice}</div>}
-      {pickerOpen && picker}
+      <MenuPresence>{row && picker?.(row)}</MenuPresence>
     </div>
   );
 }
@@ -490,8 +496,10 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
   );
   const caller = <ModelGlyph runtimeId={view.callerRuntimeId} label={view.callerRuntimeLabel} />;
 
-  const pickerFor = (thread: MultiModelThreadView) => (
+  const pickerFor = (thread: MultiModelThreadView, row: HTMLElement) => (
     <MultiModelModelPicker
+      key="picker"
+      anchor={row}
       title={`Replace ${threadLabel(thread)}`}
       ready={ready.state}
       onLoad={ready.load}
@@ -537,8 +545,7 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
                 pending={pending}
                 controls={controls}
                 onAnswer={onAnswer}
-                pickerOpen={picker?.key === thread.key && picker.step === step}
-                picker={picker?.key === thread.key && picker.step === step ? pickerFor(thread) : null}
+                picker={picker?.key === thread.key && picker.step === step ? (row) => pickerFor(thread, row) : null}
                 onTogglePicker={() => setPicker((open) => (open?.key === thread.key && open.step === step ? null : { key: thread.key, step }))}
                 onOpenDrawer={onOpenDrawer}
                 onOpenBranch={onOpenBranch}

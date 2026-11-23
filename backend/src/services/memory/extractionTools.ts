@@ -14,6 +14,7 @@ import { EXTRACTION_RUN_ID_PREFIX, MEMORY_EXTRACTION_LIMITS, PROFILE_RUN_ID_PREF
 import { TopicsPayloadError, validateTopicsPayload } from './memoryTopics';
 import { ownsUnattendedRun } from '../scheduledJobs/repository';
 import { activeMichiNoteCount } from './memoryRepository';
+import { isCompanionExtractionBatch } from './assistantConversation';
 import { EXTRACTION_PAYLOAD_SCHEMA, ExtractionPayloadError, validateExtractionPayload, type ExtractionPayload } from './extractionV2';
 import { getMemorySettings } from './memoryService';
 import { listedProfileSources, PROFILE_PAYLOAD_SCHEMA, ProfilePayloadError, validateProfilePayload } from './userProfile';
@@ -169,7 +170,7 @@ function listed(schema: Record<string, unknown>, describe: Record<string, Descri
 }
 
 /** The run the context is bound to, if it still owns its scheduler run. Not a counted error: the model cannot fix it. */
-function authorize(context: MaintenanceExecutionContext, now: number): ExtractionRunRecord {
+function authorize(context: MaintenanceExecutionContext): ExtractionRunRecord {
   if (![EXTRACTION_RUN_ID_PREFIX, PROFILE_RUN_ID_PREFIX, CONSOLIDATION_RUN_ID_PREFIX].some((prefix) => context.planId.startsWith(prefix))) {
     throw new Error('This session is not bound to an automatic memory run');
   }
@@ -180,7 +181,7 @@ function authorize(context: MaintenanceExecutionContext, now: number): Extractio
   const consumer = getDb().prepare(`SELECT 1 FROM scheduled_job_runs r
       JOIN memory_extraction_cursors c ON c.workspace_id = ? AND c.owner_user_id = ? AND c.job_id = r.job_id
       WHERE r.id = ? AND r.job_id = ?`).get(run.workspaceId, run.ownerUserId, run.runId, run.jobId);
-  if (!consumer || run.state !== 'active' || !ownsUnattendedRun(run.runId, context.claimedBy, now)) {
+  if (!consumer || run.state !== 'active' || !ownsUnattendedRun(run.runId, context.claimedBy)) {
     throw new Error('This automatic memory run was stopped or lost its scheduler ownership; stop calling tools');
   }
   if (getMemorySettings(run.ownerUserId).mode !== 'auto') throw new Error('Automatic memory was turned off; stop calling tools');
@@ -264,7 +265,7 @@ export function stageMemoryAnswer(run: ExtractionRunRecord, raw: unknown, now: n
     return { status: 'recorded', lines: payload.sections.reduce((sum, section) => sum + section.lines.length, 0), note: DONE_NOTE };
   }
   let payload: ExtractionPayload;
-  try { payload = validateExtractionPayload(raw); } catch (error) {
+  try { payload = validateExtractionPayload(raw, isCompanionExtractionBatch(listExtractionSources(run.id))); } catch (error) {
     if (error instanceof ExtractionPayloadError) throw new InvalidMemoryAnswer(error.message);
     throw error;
   }
@@ -307,11 +308,11 @@ const RUN_TASK: Record<ExtractionRunRecord['kind'], { does: string; tool: Memory
  */
 function serve(
   name: MemoryExtractionToolName, kind: ExtractionRunRecord['kind'],
-  context: MaintenanceExecutionContext | null, now: number, answer: (run: ExtractionRunRecord) => unknown,
+  context: MaintenanceExecutionContext | null, answer: (run: ExtractionRunRecord) => unknown,
 ): ExtractionToolResult {
   if (!context) return failure('No automatic memory run owns this tool call');
   let run: ExtractionRunRecord;
-  try { run = authorize(context, now); } catch (error) { return failure(error instanceof Error ? error.message : String(error)); }
+  try { run = authorize(context); } catch (error) { return failure(error instanceof Error ? error.message : String(error)); }
   if (run.kind !== kind) {
     const task = RUN_TASK[run.kind];
     return failure(`This run ${task.does}: ${task.tool ? `answer with ${task.tool}, not ${name}` : `no tool records it, not ${name}`}.`);
@@ -352,7 +353,7 @@ export function createMemoryExtractionTools(
     parameters: listed(definition.schema, describe),
     execute: (raw: unknown) => {
       const now = currentTime();
-      return serve(definition.name, kind, getContext(), now, (run) => {
+      return serve(definition.name, kind, getContext(), (run) => {
         const result = stageMemoryAnswer(run, raw, now);
         chargeExtractionCall(run.id, estimateTokens(text(raw)) + estimateTokens(text(result)));
         return result;

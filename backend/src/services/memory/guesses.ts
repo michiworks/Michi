@@ -4,7 +4,7 @@ import { getDb } from '../db';
 import { memoryBodyHash } from './extractionRepository';
 import { activeMemoryBodies, activeMemoryWithBody, memoryTransaction, storedMemories, type StoredMemory } from './memoryRepository';
 import { memoryRef } from './memoryRefs';
-import { createMemory, MemoryError, onMemoryRemoved, type MemoryCaller } from './memoryService';
+import { createMemory, forgetMemory, MemoryError, onMemoryRemoved, type MemoryCaller } from './memoryService';
 import { vouchedForRecall } from './typedText';
 import { sensitiveForProfile } from './userProfile';
 import { isExpired } from './validity';
@@ -13,7 +13,8 @@ import { isExpired } from './validity';
  * Guesses (migration 0092): a pattern a consolidation run noticed across two
  * or more of the owner's user-scope notes ("the user plans trips around food"
  * from notes on three trips). The user confirms one in Settings › Memory (it
- * becomes a note they saved) or rejects it; nothing asks or notifies them. A
+ * becomes a note they saved), rejects it, or dismisses it as not worth
+ * keeping with the notes Michi saved on its own; nothing asks or notifies them. A
  * guess is never put in a memory pack, never recalled and never used as a
  * fact: it lives in its own table, which only Settings reads.
  *
@@ -161,6 +162,14 @@ function owner(caller: MemoryCaller): string {
 
 const GUESS_COLUMNS = 'id, owner_user_id, body, refs, status, fingerprint, body_hash, memory_id, created_at';
 
+/** Michi saved the note on its own: extracted, not imported, never edited by the user (validity.ts's rule). */
+function byMichi(ownerUserId: string, note: StoredMemory): boolean {
+  if (note.record.origin !== 'extracted' || note.record.importSource) return false;
+  const row = getDb().prepare('SELECT user_edited_at FROM general_memories WHERE owner_user_id = ? AND row_id = ?')
+    .get(ownerUserId, note.rowId) as { user_edited_at: number | null } | undefined;
+  return !!row && row.user_edited_at === null;
+}
+
 /** A pending guess and the notes it rests on as they read now; null while any of them is not citable. */
 function shownGuess(ownerUserId: string, row: GuessRow, now: number): { guess: MemoryGuess; notes: StoredMemory[] } | null {
   const cites = parseRefs(row.refs);
@@ -171,7 +180,9 @@ function shownGuess(ownerUserId: string, row: GuessRow, now: number): { guess: M
   return {
     guess: {
       id: row.id, body: row.body, createdAt: row.created_at,
-      cites: shown.map((note) => ({ ref: memoryRef(note.rowId, note.record.version), id: note.record.id, body: note.record.body })),
+      cites: shown.map((note) => ({
+        ref: memoryRef(note.rowId, note.record.version), id: note.record.id, body: note.record.body, byMichi: byMichi(ownerUserId, note),
+      })),
     },
     notes: shown,
   };
@@ -243,6 +254,27 @@ export function rejectGuess(caller: MemoryCaller, id: string, now = Date.now()):
     const row = pendingGuess(ownerUserId, id);
     getDb().prepare(`UPDATE memory_guesses SET status = 'rejected', body = '', updated_at = ? WHERE id = ? AND owner_user_id = ?`)
       .run(now, row.id, ownerUserId);
+  });
+}
+
+/**
+ * POST /api/memory-guesses/:id/dismiss ("Not worth keeping"): rejected as
+ * rejectGuess does, and the notes it rests on that Michi saved on its own are
+ * forgotten (forgetMemory: a tombstone each, so extraction never saves them
+ * again from where they came from); the user's own stay. Answers how many
+ * went. invalid_state when those notes changed since (it is no longer listed).
+ */
+export function dismissGuess(caller: MemoryCaller, id: string, now = Date.now()): number {
+  const ownerUserId = owner(caller);
+  return memoryTransaction(() => {
+    const row = pendingGuess(ownerUserId, id);
+    const shown = shownGuess(ownerUserId, row, now);
+    if (!shown) throw new MemoryError('invalid_state', 'The notes this guess rests on changed; it no longer applies');
+    getDb().prepare(`UPDATE memory_guesses SET status = 'rejected', body = '', updated_at = ? WHERE id = ? AND owner_user_id = ?`)
+      .run(now, row.id, ownerUserId);
+    const mine = shown.notes.filter((note) => byMichi(ownerUserId, note));
+    for (const note of mine) forgetMemory(caller, note.record.id);
+    return mine.length;
   });
 }
 

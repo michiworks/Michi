@@ -3,6 +3,7 @@ import { Button } from '../../ui/controls';
 import { AgentDefinitionStatus, isAgentRunTerminal } from 'michi-shared';
 import type { AgentDefinitionDtoV1, AgentRunDtoV1 } from 'michi-shared';
 import type { AgentResourceIdentity, LocatedAgentResource } from '../../../state/agentIdentity';
+import { ScopeBadge } from './ScopeBadge';
 
 interface Props {
   definitions: Array<LocatedAgentResource<AgentDefinitionDtoV1>>;
@@ -75,7 +76,6 @@ function AgentRow({ resource, activeRuns, onEdit, onEnable, onDisable, onDuplica
 }
 
 function RowAction({ label, name, danger, onClick }: { label: string; name: string; danger?: boolean; onClick: () => void }) { return <Button size="sm" aria-label={`${label} ${name}`} onClick={onClick} danger={danger}>{label.toLowerCase()}</Button>; }
-function ScopeBadge({ scope }: { scope: 'global' | 'workspace' }) { return <span style={{ border: '1px solid var(--term-line)', padding: '1px 5px', color: 'var(--term-muted)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-2xs)', letterSpacing: 'var(--ls-caps)', textTransform: 'uppercase' }}>{scope}</span>; }
 function StatusBadge({ status }: { status: AgentDefinitionStatus }) { const color = status === AgentDefinitionStatus.Enabled ? 'var(--term-digest)' : status === AgentDefinitionStatus.Disabled ? 'var(--term-muted)' : 'var(--term-waiting-text)'; return <span style={{ color, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>{status}</span>; }
 const eyebrowStyle: React.CSSProperties = { color: 'var(--term-muted)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps-wide)', textTransform: 'uppercase' };
 const emptyStyle: React.CSSProperties = { border: '1px dashed var(--term-line)', padding: 18, color: 'var(--term-muted)', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-sm)' };

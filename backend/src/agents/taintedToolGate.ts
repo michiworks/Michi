@@ -18,12 +18,21 @@
  * turn) runs; any other asks through the slot's ask_user channel, or is
  * refused when there is none. Tools that ask the user for every effect
  * themselves (SELF_ASKING) are left to their own question.
+ *
+ * Before that, a read-only workflow step (plan v2, services/turnGuard.ts
+ * workflowStep) is refused every Michi tool that writes, starts other work
+ * or leaves the machine, send_to_thread included (workflowLaneRefusal), by
+ * the rule permissionPolicy.workflowLaneDecision applies where the runtime
+ * gate sees the call (readOnlyLaneMichiRule); so is a read-only Agent Run
+ * (readOnlyRunRefusal).
  */
 
 import type { FormFieldValue } from 'michi-shared';
+import type { RuntimeSessionOwner } from './types';
+import { readOnlyRunOwner } from './ownerMapping';
 import { activeTurnTrust } from '../services/turnTrust';
 import { isGuarded, turnGuard } from '../services/turnGuard';
-import { michiBareToolName, michiToolEffect } from '../assistant/toolEffects';
+import { michiBareToolName, michiToolEffect, type MichiToolEffect } from '../assistant/toolEffects';
 import { log } from '../services/logger';
 
 /**
@@ -115,6 +124,70 @@ function takeRuntimeToolApproval(nodeId: string, bare: string): boolean {
   if (count === 1) entry.counts.delete(bare);
   else entry.counts.set(bare, count - 1);
   return true;
+}
+
+/** What a read-only workflow step may not run: Michi's writes, other work it would start, its cards and what leaves the machine. */
+const LANE_REFUSED_EFFECTS: ReadonlySet<MichiToolEffect> = new Set(['michi_write', 'local_write', 'indirect', 'channel', 'egress']);
+/** Its question card, title and follow-ups, which touch only its own branch, and an Agent Run's Result Bundle. */
+const LANE_OWN_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'set_title', 'set_follow_ups', 'submit_agent_result']);
+
+/**
+ * A read-only Agent Run's artifact tools, which its ArtifactWrite policy
+ * decides instead (runtimeRunExecutor): they write Michi's artifact files
+ * (.contexts), not the task's files.
+ */
+export const RUN_ARTIFACT_TOOLS: ReadonlySet<string> = new Set(['save_artifact', 'update_artifact']);
+
+/** Why a read-only workflow step's call does not run. */
+export const READ_ONLY_STEP_REFUSAL = 'This workflow step is read-only, so Michi does not run this.';
+/** Why a read-only Agent Run's call does not run. */
+export const READ_ONLY_RUN_REFUSAL = 'This Agent Run is read-only, so Michi does not run this.';
+
+/**
+ * The rule of work that may only read (a read-only workflow step, a
+ * read-only Agent Run) for a Michi tool, under any runtime's name for it,
+ * the same at Michi's policy and at its MCP dispatch: `run` its own tools
+ * (LANE_OWN_TOOLS), and what reaches outside (outside_read: web_search,
+ * fetch_content) when `outsideReads`; `refuse` what writes, starts other
+ * work, speaks for the step or leaves the machine, and what reaches outside
+ * otherwise (a step in Ask, which Codex would run unasked); null for
+ * Michi's reads and every other tool, judged by what the call does.
+ */
+export function readOnlyLaneMichiRule(toolName: string, outsideReads: boolean): 'run' | 'refuse' | null {
+  const bare = typeof toolName === 'string' ? michiBareToolName(toolName) : null;
+  const effect = bare ? michiToolEffect(bare) : null;
+  if (!bare || !effect) return null;
+  if (LANE_OWN_TOOLS.has(bare)) return 'run';
+  if (effect === 'outside_read') return outsideReads ? 'run' : 'refuse';
+  return LANE_REFUSED_EFFECTS.has(effect) ? 'refuse' : null;
+}
+
+/** Whether some work that may only read may not run this Michi tool (without outside reads, which refuses the most). */
+export function laneRefusedMichiTool(toolName: string): boolean {
+  return readOnlyLaneMichiRule(toolName, false) === 'refuse';
+}
+
+/**
+ * Why this Michi tool call does not run, or null: the chat's running turn is
+ * a read-only workflow step whose rule refuses the tool
+ * (readOnlyLaneMichiRule), whatever gate the runtime has: Codex's MCP calls,
+ * and Kiro tools the user's agent pre-allows, reach no other.
+ */
+export function workflowLaneRefusal(nodeId: string | null | undefined, toolName: string): string | null {
+  if (!laneRefusedMichiTool(toolName) || typeof nodeId !== 'string' || !nodeId) return null;
+  const step = turnGuard(nodeId).workflowStep;
+  return step?.access === 'read-only' && readOnlyLaneMichiRule(toolName, step.autonomy !== 'ask') === 'refuse' ? READ_ONLY_STEP_REFUSAL : null;
+}
+
+/**
+ * Why this Michi tool call of an Agent Run does not run, or null: the Run is
+ * read-only (runtimeRunExecutor marks its owner) and the rule above refuses
+ * the tool; it may read outside (web_search, fetch_content) and keep its
+ * artifacts (RUN_ARTIFACT_TOOLS). Codex's MCP calls reach no other gate.
+ */
+export function readOnlyRunRefusal(owner: RuntimeSessionOwner | null | undefined, toolName: string): string | null {
+  if (!readOnlyRunOwner(owner) || RUN_ARTIFACT_TOOLS.has(michiBareToolName(toolName) ?? '')) return null;
+  return readOnlyLaneMichiRule(toolName, true) === 'refuse' ? READ_ONLY_RUN_REFUSAL : null;
 }
 
 export type TaintedToolGate = { kind: 'run' } | { kind: 'ask'; reason: string } | { kind: 'refuse'; reason: string };

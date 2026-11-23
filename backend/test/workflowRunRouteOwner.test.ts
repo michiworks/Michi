@@ -49,7 +49,9 @@ describe('workflow-run and multi-model routers resolve the same owner', () => {
     readyModelsFor: async () => ({ version: 1, runtimes: [] }),
     startRun: lookup,
     editPlan: unused, cancelProposal: unused, stopAll: unused, retryRun: unused,
-    stopThread: unused, retryThread: unused, replaceThread: unused,
+    stopThread: unused, retryThread: unused, replaceThread: unused, startRunV2: unused, skipStep: unused, continueBudget: unused,
+    confirmPresetDraft: unused, discardPresetDraft: unused,
+    inspection: { stepDetail: () => { throw new Error('not used'); }, pagePart: () => { throw new Error('not used'); } },
   };
 
   let server: Server;

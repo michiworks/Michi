@@ -268,11 +268,11 @@ describe('Scheduled page', () => {
     expect(screen.queryByText(/^Next /)).toBeNull();
   });
 
-  it('shows the empty state with a create action', async () => {
+  it('shows the empty state with a single primary create action', async () => {
     state.jobs = [];
     render(<TerminalScheduled />);
     expect(await screen.findByText('No scheduled jobs')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /New job/ })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /New job/ })).toHaveLength(1);
   });
 
   it('opens New job once for each request from the sidebar, made before or while it shows', async () => {

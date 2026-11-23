@@ -8,7 +8,8 @@
  * open queue) and settle the step from `outcome`; nothing awaits `outcome`
  * inline, so a child waiting on an approval never holds anyone else up.
  */
-import { BACKEND_RESTARTED_ERROR, MULTI_MODEL_LIMITS, type DurableMessageMetadata } from 'michi-shared';
+import type { RuntimeErrorCategory } from 'michi-runtime';
+import { BACKEND_RESTARTED_ERROR, MULTI_MODEL_LIMITS, TURN_ERROR_CODES, type DurableMessageMetadata } from 'michi-shared';
 import type { StartedRequestedSelfTurn, StartRequestedSelfTurnArgs } from '../../agents/chatHub';
 import { startUnderRestoreLock } from '../../agents/requestedTurnStart';
 import type { AgentSession } from '../../agents/types';
@@ -28,6 +29,8 @@ export interface PlanTurnDeps {
   requestedTurnStatus(turnId: string): 'active' | 'completed' | 'cancelled' | 'error' | null;
   /** threadTurnReceipt(turnId)?.error. */
   turnError(turnId: string): string | null;
+  /** chatHub.turnErrorCategory: the runtime's category of the failure the turn ended with, while the hub holds the turn. */
+  turnErrorCategory?(turnId: string): RuntimeErrorCategory | null;
   isShuttingDown(): boolean;
   /** The node runs a turn of its own (chatHub.holdsSession). */
   isBusy(nodeId: string): boolean;
@@ -38,7 +41,8 @@ export interface PlanTurnDeps {
 
 export type PlanTurnOutcome =
   | { kind: 'completed' }
-  | { kind: 'failed'; error: string }
+  /** `category`: the runtime_error's, when the runtime gave one. */
+  | { kind: 'failed'; error: string; category?: RuntimeErrorCategory }
   /** A stop this plan did not request: a runtime or user cancel. */
   | { kind: 'cancelled' }
   /** shouldStart said no (the caller maps it to interrupted while shutting down). */
@@ -60,6 +64,10 @@ export interface PlanTurnRequest {
   beforeStart?: (session: AgentSession) => void;
   /** Called synchronously right after the turn began (startRequestedSelfTurn resolved). */
   onBegan?: (assistantId: string) => void;
+  /** Around the wait for the node's own turn to end before the session opens (true, then false). */
+  onWaitingForParent?: (waiting: boolean) => void;
+  /** A start the chat refuses with a confirmed 409 turn_active (the turn never began) is retried with the same turn id. */
+  retryWhenBusy?: boolean;
 }
 
 export interface PlanTurnHandle {
@@ -98,8 +106,19 @@ async function openSession(deps: PlanTurnDeps, request: PlanTurnRequest): Promis
   // The node runs a turn of its own: wait for it outside the open queue, then try once more.
   const poll = deps.busyPollMs ?? BUSY_POLL_MS;
   const deadline = Date.now() + (deps.busyWaitMs ?? BUSY_WAIT_MS);
-  while (deps.isBusy(request.nodeId) && !deps.isShuttingDown() && Date.now() < deadline) await delay(poll);
+  request.onWaitingForParent?.(true);
+  try {
+    while (deps.isBusy(request.nodeId) && !deps.isShuttingDown() && Date.now() < deadline) await delay(poll);
+  } finally {
+    request.onWaitingForParent?.(false);
+  }
   return open();
+}
+
+/** The chat refused the start because another turn holds it: HTTP 409 turn_active, the turn never began. */
+function turnActive(error: unknown): boolean {
+  const refusal = error as { status?: unknown; code?: unknown } | null;
+  return refusal?.status === 409 && refusal.code === TURN_ERROR_CODES.active;
 }
 
 function outcomeOf(deps: PlanTurnDeps, turnId: string): PlanTurnOutcome {
@@ -109,7 +128,8 @@ function outcomeOf(deps: PlanTurnDeps, turnId: string): PlanTurnOutcome {
   if (status === 'error') {
     const error = deps.turnError(turnId);
     if (error === BACKEND_RESTARTED_ERROR) return { kind: 'interrupted' };
-    return { kind: 'failed', error: clampError(error || 'The turn failed') };
+    const category = deps.turnErrorCategory?.(turnId);
+    return { kind: 'failed', error: clampError(error || 'The turn failed'), ...(category ? { category } : {}) };
   }
   return { kind: 'failed', error: 'The answer could not be saved' };
 }
@@ -140,25 +160,39 @@ export function startPlanTurn(deps: PlanTurnDeps, request: PlanTurnRequest): Pla
         return { kind: 'failed', error: clampError(`Could not open the thread's session: ${errorText(error)}`) };
       }
     }
+    const startTurn = () => deps.startTurn({
+      chatId: session.id,
+      nodeId: request.nodeId,
+      ownerUserId: request.ownerUserId,
+      turnId: request.turnId,
+      text: request.text,
+      displayText: request.text,
+      userMetadata: request.userMetadata,
+      session,
+      shouldStart: request.shouldStart,
+    });
     const start = startUnderRestoreLock(release, session, deps.isLiveSession, () => {
       request.beforeStart?.(session);
-      return deps.startTurn({
-        chatId: session.id,
-        nodeId: request.nodeId,
-        ownerUserId: request.ownerUserId,
-        turnId: request.turnId,
-        text: request.text,
-        displayText: request.text,
-        userMetadata: request.userMetadata,
-        session,
-        shouldStart: request.shouldStart,
-      });
+      return startTurn();
     });
-    let started: StartedRequestedSelfTurn;
+    let started: StartedRequestedSelfTurn | null = null;
+    let refusal: unknown = null;
     try {
       started = await start;
     } catch (error) {
-      const message = errorText(error);
+      refusal = error;
+    }
+    const deadline = Date.now() + (deps.busyWaitMs ?? BUSY_WAIT_MS);
+    while (!started && request.retryWhenBusy && turnActive(refusal) && request.shouldStart() && !deps.isShuttingDown() && Date.now() < deadline) {
+      await delay(deps.busyPollMs ?? BUSY_POLL_MS);
+      try {
+        started = await startUnderRestoreLock(await deps.acquireRestoreLock(request.nodeId), session, deps.isLiveSession, startTurn);
+      } catch (error) {
+        refusal = error;
+      }
+    }
+    if (!started) {
+      const message = errorText(refusal);
       return message.includes(WITHDRAWN) ? { kind: 'withdrawn' } : { kind: 'failed', error: clampError(message) };
     }
     request.onBegan?.(started.assistantId);

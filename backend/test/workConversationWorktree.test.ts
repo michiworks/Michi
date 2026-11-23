@@ -119,7 +119,8 @@ let dataDir: string;
 
 describe('a work conversation\'s own worktree', () => {
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-work-worktree-'));
+    // Resolved: ensure-session opens a session in the cwd's real path, and macOS keeps tmpdir under the /var link.
+    tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'michi-work-worktree-')));
     dataDir = path.join(tmpDir, 'data');
     fs.mkdirSync(dataDir);
     process.env.MICHI_DATA_DIR = dataDir;

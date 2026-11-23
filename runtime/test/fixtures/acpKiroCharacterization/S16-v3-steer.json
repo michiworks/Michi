@@ -285,18 +285,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",
@@ -573,18 +573,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",
@@ -658,18 +658,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",
@@ -945,18 +945,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",
@@ -1199,18 +1199,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",
@@ -1341,18 +1341,18 @@
           "availableModels": [
             {
               "id": "m1",
-              "label": "Model one",
-              "supportsReasoning": false
+              "supportsReasoning": false,
+              "label": "Model one"
             },
             {
               "id": "m2",
-              "label": "Model two",
               "supportsReasoning": true,
               "supportedReasoningLevels": [
                 "low",
                 "high"
               ],
-              "defaultReasoning": "low"
+              "defaultReasoning": "low",
+              "label": "Model two"
             }
           ],
           "nativeEngine": "v3",

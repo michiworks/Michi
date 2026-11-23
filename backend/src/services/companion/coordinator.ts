@@ -1,3 +1,4 @@
+import { withPerformanceContext } from '../performanceDiagnostics';
 /**
  * The Companion's engine (DESIGN §6 as amended by R2.3, R2.5-R2.10, R2.14).
  * It ticks every 30 s, and does work only in the process that holds the
@@ -75,6 +76,7 @@
 import {
   COMPANION_CONFIGURABLE_SOURCES,
   COMPANION_LIMITS,
+  type CompanionItemDto,
   COMPANION_POLL_MINUTES,
   companionCheckinTurnId,
   type CompanionConfigurableSource,
@@ -95,8 +97,9 @@ import { runDailyCleanup, type CompanionCheckinCleanupResult } from './cleanup';
 import { systemCompanionClock } from './clock';
 import { companionEvents, type CompanionChangeReason, type CompanionEventBus } from './delivery';
 import { notOwner } from './errors';
-import { CompanionNotices } from './notices';
+import { needsCompanionReview, CompanionNotices } from './notices';
 import { CompanionPresence } from './presence';
+import { runCompanionPrework } from './itemWork';
 import { fireDueReminders } from './remindersEngine';
 import {
   COMPANION_FIRST_LOOK_WINDOW_MS,
@@ -123,6 +126,11 @@ import {
   listGoals,
   listOpenDelegations,
   listOpenItems,
+  lookFirstEnabled,
+  getCompanionMeta,
+  pendingTriageFeedback,
+  getItem,
+  recordTriageNotice,
   listReminders,
   listRunningRuns,
   listUnreportedCards,
@@ -199,6 +207,7 @@ function pollLaneOf(kind: CompanionConfigurableSource): string {
 // ── Dependencies and handle ─────────────────────────────────────────────────
 
 export interface CompanionCoordinatorDeps {
+  emailReview?: (items: CompanionItemDto[], runId: string, signal: AbortSignal) => Promise<CompanionTurnOutcome>;
   clock?: CompanionClock;
   /** The outside sources (sources/index.ts createExternalSources): cr, pipeline, email, calendar. */
   sources?: readonly CompanionSource[];
@@ -306,6 +315,7 @@ interface ActiveTurn {
   result?: { outcome: CompanionTurnOutcome['outcome']; detail: string | null };
   material: CompanionMaterial;
   promise: Promise<void>;
+  emailAbort?: AbortController;
   guard: NodeJS.Timeout | null;
   finished: boolean;
   preempting: boolean;
@@ -391,6 +401,8 @@ class Coordinator implements CompanionCoordinator {
       clock: this.clock,
       bus: this.events,
       isPanelFocused: (now) => this.presence.isPanelFocused(now),
+      onDecision: () => this.emit('items'),
+      waitForReview: () => !!this.runner && lookFirstEnabled(),
       isPaneVisible: deps.isPaneVisible,
       nodeViewedAt: deps.nodeViewedAt,
     });
@@ -405,7 +417,7 @@ class Coordinator implements CompanionCoordinator {
     };
     if (deps.autoTick !== false) {
       // On the scheduler's engine its tick runs this one's deterministic step (checkinLane.ts), not this timer.
-      const timed = () => { if (!this.laneDriven()) void this.tick(); };
+      const timed = () => { if (!this.laneDriven()) void withPerformanceContext('job:companion', () => this.tick()); };
       this.interval = setInterval(timed, deps.tickMs ?? COMPANION_TICK_MS);
       this.interval.unref?.();
       this.later(timed, FIRST_TICK_DELAY_MS);
@@ -450,13 +462,14 @@ class Coordinator implements CompanionCoordinator {
   async stop(): Promise<void> {
     this.stopped = true;
     this.stopSignal.abort();
+    this.activeTurn?.emailAbort?.abort();
     if (this.interval) clearInterval(this.interval);
     this.interval = null;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     if (this.activeTurn?.guard) clearTimeout(this.activeTurn.guard);
     // The tick and the polls still out (the welcome's too) settle before the caller closes the database.
-    const pending = [this.ticking, this.welcomeRetry, ...[...this.runtimes.values()].map((runtime) => runtime.inflight)]
+    const pending = [this.ticking, this.welcomeRetry, ...(this.activeTurn?.emailAbort ? [this.activeTurn.promise] : []), ...[...this.runtimes.values()].map((runtime) => runtime.inflight)]
       .filter((promise): promise is Promise<void> => promise !== null);
     await Promise.allSettled(pending);
   }
@@ -917,6 +930,19 @@ class Coordinator implements CompanionCoordinator {
     else if (baseline) log.info('scheduler', 'companion baseline poll', { source: kind, observations: observed });
     if (changed) this.emit('items');
     if (run || failed || changed || baseline) this.emit('activity');
+    // What a look found may be Michi's to start on (a review asked of the user, a failing pipeline: itemWork.ts).
+    if (!failed) this.prework();
+  }
+
+  private preworking = false;
+
+  /** Michi's own steps on Today's items (runCompanionPrework), one pass at a time, never in the way of a poll. */
+  private prework(): void {
+    if (this.preworking || this.stopped) return;
+    this.preworking = true;
+    void runCompanionPrework(this.clock.now())
+      .catch((error) => { log.warn('scheduler', 'companion prework failed', { err: errorText(error) }); })
+      .finally(() => { this.preworking = false; });
   }
 
   /** system_source_error after three failed polls in a row; resolved by the next good one. */
@@ -1272,11 +1298,17 @@ class Coordinator implements CompanionCoordinator {
 
   private material(plan: TurnPlan, rules: string, settings: CompanionSettings, now: number): CompanionMaterial {
     const notes = getCompanionNotesState();
+    const open = listOpenItems(now);
+    const changedIds = new Set(planItemIds(plan));
+    const reviewItems = lookFirstEnabled() ? open.filter(item => !item.triage && needsCompanionReview(item) &&
+      (plan.kind === 'wake' ? changedIds.has(item.id) : plan.kind === 'heartbeat' && (item.bucket === 'stalled' || item.bucket === 'needs_you' || item.subtype === 'cr_review_stale'))).slice(0, 10) : [];
     return {
+      reviewItems,
+      ...(lookFirstEnabled() && plan.kind === 'heartbeat' ? { triageFeedback: pendingTriageFeedback() } : {}),
       now,
       lastLookAt: latestRunWithOutcome(plan.kind, ['spoke', 'quiet'])?.startedAt ?? null,
       changes: 'changes' in plan ? plan.changes : [],
-      open: listOpenItems(now),
+      open,
       goals: listGoals(),
       notes: notes.notes,
       notesRevision: notes.notesRevision,
@@ -1310,6 +1342,7 @@ class Coordinator implements CompanionCoordinator {
   private failClosed(plan: TurnPlan, trigger: string, now: number): void {
     if (!this.mayTry(plan.kind, now)) return;
     this.planState.retryAfter.set(plan.kind, now + RULES_RETRY_MS);
+    if (plan.kind === 'wake') for (const event of plan.changes) recordTriageNotice(event.itemId, event.version, 'fallback');
     recordRun({ kind: plan.kind, trigger, startedAt: now, outcome: 'error', finishedAt: now, detail: 'Your rules could not be read; the Companion stays quiet until they can' });
     log.warn('scheduler', 'companion rules unreadable: no model turn', { kind: plan.kind });
     this.emit('activity');
@@ -1330,12 +1363,15 @@ class Coordinator implements CompanionCoordinator {
     setRunTurnId(run.id, companionCheckinTurnId(run.id));
     this.notifier.expectReply(run.id, planItemIds(plan));
     const turn: ActiveTurn = { runId: run.id, plan, material, promise: Promise.resolve(), guard: null, finished: false, preempting: false, ...(lane ? { lane } : {}) };
+    if (plan.kind === 'triage') turn.emailAbort = new AbortController();
     this.activeTurn = turn;
     turn.guard = this.later(() => this.onGuard(turn), this.deps.turnGuardMs ?? COMPANION_LIMITS.hiddenTurnTimeoutMs + MINUTE_MS);
     turn.promise = (async () => {
       let outcome: CompanionTurnOutcome;
       try {
-        outcome = await runner.run({ kind: plan.kind, trigger, material, runId: run.id });
+        outcome = plan.kind !== 'triage' ? await runner.run({ kind: plan.kind, trigger, material, runId: run.id })
+          : this.deps.emailReview ? await this.deps.emailReview(plan.items, run.id, turn.emailAbort!.signal)
+          : { outcome: 'error', detail: 'Email reviewer unavailable' };
       } catch (error) {
         log.warn('scheduler', 'companion turn failed to run', { kind: plan.kind, err: errorText(error) });
         outcome = { outcome: 'error', detail: 'The turn could not run' };
@@ -1355,6 +1391,7 @@ class Coordinator implements CompanionCoordinator {
   }
 
   private async preemptRunner(): Promise<void> {
+    if (this.activeTurn?.emailAbort) { this.activeTurn.emailAbort.abort(); return; }
     if (!this.runner) return;
     let timer: NodeJS.Timeout | null = null;
     try {
@@ -1408,6 +1445,16 @@ class Coordinator implements CompanionCoordinator {
    */
   private afterTurn(turn: ActiveTurn, outcome: CompanionTurnOutcome['outcome'], now: number): void {
     const { plan } = turn;
+    if (plan.kind === 'triage') { this.notifier.processItems(now); this.emit('items'); }
+    if (plan.kind === 'wake' && outcome !== 'preempted') {
+      for (const event of plan.changes) {
+        const item = getItem(event.itemId);
+        if (item?.version === event.version && needsCompanionReview(item) && !item.triage) recordTriageNotice(item.id, item.version, 'fallback');
+      }
+      this.notifier.processItems(now);
+      this.emit('items');
+    }
+    if (turn.material.confirmEmailAddress && outcome === 'spoke') setCompanionMetaNumber('companion:email_address_asked', now);
     const reported = () => markCardsReported(turn.material.cardResults.map((card) => card.id), now);
     if (plan.kind !== 'welcome') {
       const ran = settleCheckin({

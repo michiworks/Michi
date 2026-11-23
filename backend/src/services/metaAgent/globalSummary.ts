@@ -89,18 +89,29 @@ export function homeSummaryInput(ownerUserId: string): HomeSummaryInput {
  * wrap-up, a retried or new workspace, the batch of an Update.
  */
 export function homeSummaryDue(state: HomeState, input: HomeSummaryInput, now: number, manual = false): boolean {
-  if (!input.ready || state.haltedReason || input.fingerprint === state.summaryFingerprint) return false;
+  const at = homeSummaryNextCheckAt(state, input, now, manual);
+  return at !== null && at <= now;
+}
+
+/** The same policy supplies eligibility and its next timer, so the two cannot drift. */
+export function homeSummaryNextCheckAt(state: HomeState, input: HomeSummaryInput, now: number, manual = false): number | null {
+  if (!input.ready || state.haltedReason || input.fingerprint === state.summaryFingerprint) return null;
   if (state.summaryFailedFingerprint === input.fingerprint && state.summaryFailedAt !== null) {
     const wait = Math.min(SUMMARY_RETRY_MAX_MS, SUMMARY_RETRY_BASE_MS * 2 ** Math.max(0, state.summaryFailures - 1));
-    return now - state.summaryFailedAt >= wait;
+    return state.summaryFailedAt + wait;
   }
   // A failed attempt counts too, so input after it waits like any other instead of running at once.
   const attempted = Math.max(state.summarizedAt ?? -Infinity, state.summaryFailedAt ?? -Infinity);
   const since = (at: number | null) => at !== null && at > attempted;
-  if (manual || since(input.firstRunEndedAt) || since(input.manualRunAt)) return true;
-  if (now - attempted >= SUMMARY_SPACING_MS + CONSOLIDATION_LIMITS.oldestWaitingMs) return true;
-  return (state.summarizedAt === null || now - state.summarizedAt >= SUMMARY_SPACING_MS)
-    && (input.lastWriteAt === null || now - input.lastWriteAt >= SUMMARY_QUIET_MS);
+  if (manual || since(input.firstRunEndedAt) || since(input.manualRunAt)) return now;
+  const deadline = Math.min(
+    attempted + SUMMARY_SPACING_MS + CONSOLIDATION_LIMITS.oldestWaitingMs,
+    Math.max(
+      state.summarizedAt === null ? -Infinity : state.summarizedAt + SUMMARY_SPACING_MS,
+      input.lastWriteAt === null ? -Infinity : input.lastWriteAt + SUMMARY_QUIET_MS,
+    ),
+  );
+  return Math.max(now, deadline);
 }
 
 /** meta key: per-home fingerprints, by summary fingerprint, of the last successful summary and the newest one planned. */

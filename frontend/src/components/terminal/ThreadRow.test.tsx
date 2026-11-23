@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import ThreadRow from './ThreadRow';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
 import { reduceNodes } from '../../state/chatReducers';
 import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 
@@ -289,7 +290,7 @@ describe('ThreadRow', () => {
       mockStoreState.node = unreadRoot();
       renderThreadRow({ isActive: false });
       expect(rail()!.dataset.rail).toBe('unread');
-      expect(rail()!.style.background).toBe('var(--term-digest)');
+      expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(row().querySelector('.sb-unread-dot')).toBeNull();
       expect(row().style.fontWeight).toBe('520');
     });
@@ -320,7 +321,7 @@ describe('ThreadRow', () => {
       mockStoreState.node = unreadRoot();
       rerender({ isActive: false, openState: 'none' });
       expect(rail()).toBe(running);
-      expect(rail()!.style.background).toBe('var(--term-digest)');
+      expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(rail()!.style.transition).toBe('background-color var(--t-decay) var(--t-ease)');
       expect(screen.queryByTestId('rail-afterglow')).toBeNull();
     });
@@ -453,6 +454,49 @@ describe('ThreadRow', () => {
       expect(row().getAttribute('aria-label')).toBe('Root title, needs you');
     });
 
+    it('says a thread whose reply\'s card waits needs you, from the question its backend holds open, until that resolves', () => {
+      const target = { type: 'node', nodeId: 'n1', workspaceId: 'p1' };
+      const card = {
+        id: 'attn-1', key: 'node:n1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target, createdAt: 1, claimedByWindowId: null, claimedAt: null,
+      };
+      try {
+        // The turn ended: no request of a running turn says it.
+        renderThreadRow({ isActive: false });
+        expect(chip()).toBeNull();
+        act(() => receiveServerAttentionFrame('local', 'attention_notification', JSON.stringify(card)));
+        expect(chip()!.textContent).toBe('Needs you');
+        expect(rail()!.dataset.rail).toBe('waiting');
+        expect(row().getAttribute('aria-label')).toBe('Root title, needs you');
+        act(() => receiveServerAttentionFrame('local', 'attention_resolved', JSON.stringify({ id: 'attn-1', key: 'node:n1', target, reason: 'answered', resolvedAt: 2 })));
+        expect(chip()).toBeNull();
+        expect(rail()).toBeNull();
+      } finally {
+        resetServerAttentionStore();
+      }
+    });
+
+    it('says a remote backend\'s thread whose card waits needs you: its record names the node by that backend\'s id', () => {
+      const remoteId = 'remote:remote-a:n1';
+      mockStoreState.nodes = { [remoteId]: { ...makeNode(), nodeId: remoteId, projectId: 'remote:remote-a:p1' } };
+      const remoteRow = () => document.querySelector(`[data-sidebar-row="${remoteId}"]`) as HTMLElement;
+      const card = (id: string) => JSON.stringify({
+        id, key: 'node:n1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target: { type: 'node', nodeId: 'n1', workspaceId: 'p1' }, createdAt: 1, claimedByWindowId: null, claimedAt: null,
+      });
+      try {
+        renderThreadRow({ isActive: false, projectId: 'remote:remote-a:p1', tree: { id: 't1', rootNodeId: remoteId, createdAt: 0, lastActiveAt: Date.now() } });
+        // This machine's n1 is another thread.
+        act(() => receiveServerAttentionFrame('local', 'attention_notification', card('attn-local')));
+        expect(remoteRow().querySelector('.sb-attn')).toBeNull();
+        act(() => receiveServerAttentionFrame('remote-a', 'attention_notification', card('attn-remote')));
+        expect(remoteRow().querySelector('.sb-attn')!.textContent).toBe('Needs you');
+        expect((remoteRow().querySelector('[data-rail]') as HTMLElement).dataset.rail).toBe('waiting');
+      } finally {
+        resetServerAttentionStore();
+      }
+    });
+
     it('says a failed last turn, in danger words, and leaves the rail alone', () => {
       mockStoreState.node = failedRoot();
       renderThreadRow({ isActive: false });
@@ -460,6 +504,21 @@ describe('ThreadRow', () => {
       expect(chip()!.style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
       expect(rail()).toBeNull();
       expect(row().getAttribute('aria-label')).toBe('Root title, last turn failed');
+    });
+
+    it('says it on an Activity card\'s workspace line, and after a one-line title gives way to the ⋯', () => {
+      mockPrefs.sidebarRowStyle = 'square-full';
+      mockStoreState.node = waitingRoot();
+      const { rerender } = renderThreadRow({ isActive: false, subtitle: 'Michi' });
+      expect(chip()!.parentElement!.hasAttribute('data-row-workspace')).toBe(true);
+      expect(chip()!.previousElementSibling!.className).toBe('sb-attn-sep');
+      expect(chip()!.dataset.yields).toBeUndefined();
+      // One line: the ⋯ lands on it, so it yields; the current row keeps the ⋯ and its room.
+      rerender({ isActive: false, subtitle: undefined });
+      expect(chip()!.dataset.yields).toBe('true');
+      rerender({ isActive: true, subtitle: undefined });
+      expect(chip()!.dataset.yields).toBeUndefined();
+      expect(row().style.paddingRight).toBe('calc(32px)');
     });
 
     it('says nothing of a failure the user has already looked at, or an old one', () => {

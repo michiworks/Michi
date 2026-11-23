@@ -16,6 +16,7 @@ import type { AgentRunExecutionEvent, AgentRunSpec } from '../src/agents/runs/po
 import { FileRunContextSnapshotStore } from '../src/agents/runs/runContextSnapshotStore';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { runOwner, sameHostOwner } from './helpers/owners';
+import { readOnlyRunOwner } from '../src/agents/ownerMapping';
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
 
 /** Default four-adapter registry used by tests. */
@@ -70,6 +71,7 @@ test('runtime permission broker preserves allow, ask, and deny policy decisions'
   const decisionFor = async (policyDecision: AgentPolicyDecision, toolName = 'write') => {
     const runtime = new FakeRuntime();
     const run = spec();
+    run.executionEnvironment = { ...run.executionEnvironment, access: 'read_write' };
     run.effectiveDefinition = {
       ...run.effectiveDefinition,
       permissionPolicy: {
@@ -85,7 +87,7 @@ test('runtime permission broker preserves allow, ask, and deny policy decisions'
       ownerUserId: run.ownerUserId,
       workspaceId: run.workspaceId,
       toolName,
-      input: {},
+      input: { file_path: 'notes.md' },
     });
     await handle.completion;
     return decision;
@@ -96,6 +98,67 @@ test('runtime permission broker preserves allow, ask, and deny policy decisions'
   assert.equal(await decisionFor(AgentPolicyDecision.Deny), 'deny');
   assert.equal(await decisionFor(AgentPolicyDecision.Deny, 'submit_agent_result'), 'allow_once');
   assert.equal(await decisionFor(AgentPolicyDecision.Allow, 'Write'), 'deny', 'a runtime-native name is an external action');
+});
+
+/** The options a Run's runtime session opens with, for this environment and policy categories. */
+async function sessionOptions(environment: Partial<AgentRunSpec['executionEnvironment']>,
+  categories: AgentRunSpec['effectiveDefinition']['permissionPolicy']['categories']): Promise<NewAgentSessionOptions> {
+  const runtime = new FakeRuntime();
+  const run = spec();
+  run.executionEnvironment = { ...run.executionEnvironment, ...environment };
+  run.effectiveDefinition = { ...run.effectiveDefinition, permissionPolicy: { ...run.effectiveDefinition.permissionPolicy, categories } };
+  await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() }).start(run, async () => {})).completion;
+  return runtime.options!;
+}
+
+const WRITES = { [AgentPolicyCategory.FilesystemWrite]: AgentPolicyDecision.Allow, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Allow };
+
+test('a Run session gets the access its environment recorded, read-only too where its policy denies writes, and no shell where it denies one', async () => {
+  const access = async (environment: Partial<AgentRunSpec['executionEnvironment']>, categories = WRITES) => {
+    const options = await sessionOptions(environment, categories);
+    return [options.workspaceAccess, options.nativeShell ?? 'shell', readOnlyRunOwner(options.owner)];
+  };
+  assert.deepEqual(await access({ access: 'read_write' }), ['read_write', 'shell', false]);
+  assert.deepEqual(await access({ access: 'read_only' }), ['read_only', 'shell', true]);
+  // Recorded before environments kept their access: a shared workspace was read-only, a worktree read-write.
+  assert.deepEqual(await access({}), ['read_only', 'shell', true]);
+  assert.deepEqual(await access({ kind: 'git_worktree', baseCommit: 'abc' }), ['read_write', 'shell', false]);
+  assert.deepEqual(await access({ access: 'read_write' }, { ...WRITES, [AgentPolicyCategory.FilesystemWrite]: AgentPolicyDecision.Deny }), ['read_only', 'shell', true]);
+  assert.deepEqual(await access({ access: 'read_write' }, { ...WRITES, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Deny }), ['read_write', false, false]);
+});
+
+test('a read-only Run\'s broker runs commands that only read and refuses writes, the shell\'s network and what it cannot read', async () => {
+  const decide = async (access: 'read_only' | 'read_write', command: string | string[]) => (await sessionOptions({ access }, WRITES)).permissionBroker!
+    .requestPermission({ owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName: 'bash', input: { command } });
+  for (const command of ['git log -5', 'rg foo', 'cat a | head', ['git', 'log']]) assert.equal(await decide('read_only', command), 'allow_once', String(command));
+  for (const command of ['touch probe-written.txt', 'cat a > b', 'git push', 'gh pr view 12', 'curl https://x', 'cat a | sh', 'sh -c "$(curl x)"']) {
+    assert.equal(await decide('read_only', command), 'deny', command);
+  }
+  assert.equal(await decide('read_write', 'touch probe-written.txt'), 'allow_once');
+});
+
+test('a Run that may write asks before a call that would reach past its cwd, its sandbox or this machine', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'run-cwd-'));
+  const outside = await mkdtemp(path.join(os.tmpdir(), 'run-outside-'));
+  try {
+    await symlink(outside, path.join(cwd, 'linked'));
+    const broker = (await sessionOptions({ kind: 'git_worktree', cwd, baseCommit: 'abc' }, WRITES)).permissionBroker!;
+    const decide = (toolName: string, input: Record<string, unknown>, outsideSandbox?: true) => broker.requestPermission({
+      owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input, ...(outsideSandbox ? { outsideSandbox } : {}),
+    });
+    assert.equal(await decide('bash', { command: 'npm test' }), 'allow_once');
+    assert.equal(await decide('write', { file_path: path.join(cwd, 'src/new.ts') }), 'allow_once');
+    for (const command of ['git push origin main', 'curl https://example.com', 'cat ~/.aws/credentials']) {
+      assert.equal(await decide('bash', { command }), 'ask', command);
+    }
+    assert.equal(await decide('bash', { command: 'npm test' }, true), 'ask', 'a Codex escalation runs unsandboxed');
+    for (const file_path of [path.join(outside, 'x.ts'), 'linked/x.ts', '../x.ts']) {
+      assert.equal(await decide('write', { file_path }), 'ask', file_path);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
 });
 
 test('steering and cancellation stay scoped to the active Attempt', async () => {
@@ -131,7 +194,7 @@ test('runtime permission requests produce a waiting outcome and input targets th
   assert.deepEqual(response, [7, 'allow_once']);
   const continued = await handle.continueAfterInput?.();
   assert.equal(continued?.status, 'completed');
-  assert.deepEqual(runtime.releases, [['attempt-1', runOwner('run-1', 'attempt-1')]]);
+  assert.deepEqual(runtime.releases, [['attempt-1', runOwner('run-1', 'attempt-1', true)]]);
 });
 
 class RecordingPermissionSession extends FakeSession {
@@ -383,6 +446,99 @@ test('reported artifacts persist in their original Run payload form and reach th
     { id: 'ctx-1', name: 'notes', kind: 'runtime_artifact', uri: '.contexts/notes.md', sha256: null, size: 10 },
     { id: 'attempt-1:notes', name: 'notes', kind: 'runtime_artifact', uri: '.contexts/notes.md', sha256: null, size: null },
   ]);
+});
+
+test('the Run records the tier its profile asks for and the standard speed a model without it runs at', async () => {
+  const tierOf = async (serviceTier: string) => {
+    const runtime = Object.assign(new FakeRuntime(), {
+      listModels: async () => [{ id: 'model', supportedReasoningLevels: ['medium' as const], serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }],
+    });
+    const run = spec();
+    run.effectiveDefinition.runtimeProfile.serviceTier = serviceTier;
+    const events: AgentRunExecutionEvent[] = [];
+    await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+      .start(run, async (event) => { events.push(event); })).completion;
+    return events.find((event) => event.type === AgentRunEventType.ServiceTier);
+  };
+  assert.deepEqual(await tierOf('ultrafast'), { type: AgentRunEventType.ServiceTier,
+    payload: { version: 1, requested: 'ultrafast', actual: 'ultrafast' }, serviceTier: { requested: 'ultrafast', actual: 'ultrafast' } });
+  assert.deepEqual((await tierOf('flex'))?.serviceTier, { requested: 'flex', actual: null });
+});
+
+test('Run usage counts the whole turn where the runtime reports its last request apart', async () => {
+  class CodexUsageSession extends FakeSession {
+    override async *send(_text: string): AsyncGenerator<NormalizedEvent, void, unknown> {
+      yield { kind: 'usage_summary', source: 'native', inputTokens: 20_000, outputTokens: 800,
+        turnTokens: { totalTokens: 139_000, inputTokens: 136_000, cachedInputTokens: 90_000, outputTokens: 3_000 } };
+      yield { kind: 'turn_end', stopReason: 'end_turn' };
+    }
+  }
+  const runtime = new FakeRuntime();
+  runtime.session = new CodexUsageSession();
+  const events: AgentRunExecutionEvent[] = [];
+  const outcome = await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+    .start(spec(), async (event) => { events.push(event); })).completion;
+  assert.deepEqual(events.find((event) => event.type === AgentRunEventType.Usage)?.payload, { version: 1, kind: 'usage_summary', source: 'native',
+    totalTokens: 139_000, inputTokens: 136_000, cachedInputTokens: 90_000, outputTokens: 3_000 });
+  assert.deepEqual(outcome.status === 'completed' ? outcome.resultBundle.usage : null,
+    { inputTokens: 136_000, outputTokens: 3_000, cachedTokens: 90_000 });
+});
+
+test('a turn running past the Run\'s token budget is interrupted, and the Run ends with what it did', async () => {
+  class OverBudgetSession extends FakeSession {
+    private stop!: () => void;
+    private readonly stopped = new Promise<void>((resolve) => { this.stop = resolve; });
+    override async *send(_text: string): AsyncGenerator<NormalizedEvent, void, unknown> {
+      yield { kind: 'chunk', text: 'half done' };
+      yield { kind: 'context_usage', contextUsagePercentage: 1, turnTokens: { inputTokens: 550, outputTokens: 100 } };
+      await this.stopped;
+      yield { kind: 'usage_summary', source: 'native', inputTokens: 80, outputTokens: 10, turnTokens: { inputTokens: 600, outputTokens: 100 } };
+      yield { kind: 'turn_end', stopReason: 'cancelled' };
+    }
+    override async cancel() { this.cancelled += 1; this.stop(); }
+  }
+  const runtime = new FakeRuntime();
+  runtime.session = new OverBudgetSession();
+  const run = spec();
+  run.effectiveDefinition.permissionPolicy.maxTokens = 1_000;
+  run.tokensUsed = 400;
+  const outcome = await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+    .start(run, async () => {})).completion;
+  assert.equal(runtime.session.cancelled, 1);
+  const bundle = outcome.status === 'completed' ? outcome.resultBundle : null;
+  assert.equal(bundle?.status, 'partial');
+  assert.equal(bundle?.handoff.conclusion, 'half done');
+  assert.equal(bundle?.handoff.unresolvedIssues, 'Token budget exceeded: used 1100 of 1000 tokens; the Run stopped mid-turn.');
+});
+
+test('after a turn that ends past the token budget no input is taken, and the Run keeps that turn\'s result', async () => {
+  let ended!: () => void;
+  const turnEnded = new Promise<void>((resolve) => { ended = resolve; });
+  let counted!: () => void;
+  const usageCounted = new Promise<void>((resolve) => { counted = resolve; });
+  class OverBudgetSession extends FakeSession {
+    override async *send(_text: string): AsyncGenerator<NormalizedEvent, void, unknown> {
+      yield { kind: 'chunk', text: 'all done' };
+      yield { kind: 'usage_summary', source: 'native', inputTokens: 90, outputTokens: 20 };
+      await turnEnded;
+      yield { kind: 'turn_end', stopReason: 'end_turn' };
+    }
+  }
+  const runtime = new FakeRuntime();
+  runtime.session = new OverBudgetSession();
+  const run = spec();
+  run.effectiveDefinition.permissionPolicy.maxTokens = 100;
+  const handle = await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+    .start(run, async (event) => { if (event.type === AgentRunEventType.Usage) counted(); });
+  await usageCounted;
+  await assert.rejects(handle.input('one more thing', 'immediate'), /supplemental input rejected/);
+  ended();
+  const outcome = await handle.completion;
+  assert.equal(runtime.session.cancelled, 0);
+  const bundle = outcome.status === 'completed' ? outcome.resultBundle : null;
+  assert.equal(bundle?.status, 'completed');
+  assert.equal(bundle?.handoff.conclusion, 'all done');
+  assert.equal(bundle?.handoff.unresolvedIssues, 'Token budget exceeded: used 110 of 100 tokens.');
 });
 
 test('the retryable a runtime_error event carries reaches the Run error', async () => {

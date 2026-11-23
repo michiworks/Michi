@@ -126,6 +126,7 @@
   max-width: 100%;
   box-sizing: border-box;
   margin-block: -1px;
+  margin-inline: 3px;
   padding: 1px 6px;
   border: 0;
   border-radius: var(--ui-radius-sm);

@@ -24,6 +24,7 @@ import {
     acpPermissionToolName, canonicalKiroToolName, kiroBrokerToolName, KiroToolCallNames,
 } from '../src/adapters/kiro/kiroToolNames';
 import type { AcpLaunch } from '../src/adapters/kiro/kiroAcpProfile';
+import type { HostPermissionDecision } from '../src/contract/host';
 import type { RuntimePermissionBroker } from '../src/contract/types';
 import { headless, interactive } from './owners';
 
@@ -116,9 +117,9 @@ function fakeClient() {
 type FakeClient = ReturnType<typeof fakeClient>;
 
 /** The AcpAgentRuntime surface an AcpAgentSession reads, over one fake client. */
-function standIn(client: FakeClient, options: { standard?: boolean; flavor?: AcpAgentFlavor } = {}): AcpAgentRuntime {
+function standIn(client: FakeClient, options: { standard?: boolean; flavor?: AcpAgentFlavor; decide?: () => HostPermissionDecision } = {}): AcpAgentRuntime {
     return {
-        host: createDefaultHost({ logLevel: 'silent' }),
+        host: createDefaultHost({ logLevel: 'silent', ...(options.decide ? { ports: { permissions: { decide: options.decide } } } : {}) }),
         engine: 'v2',
         flavor: options.flavor ?? (options.standard === false ? KIRO_FLAVOR : STANDARD_FLAVOR),
         standardAcp: options.standard !== false,
@@ -537,6 +538,30 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
             assert.equal((updates.at(-1) as any).status, 'failed');
             assert.deepEqual(client.injected, [FAILED('call_1')]);
             assert.deepEqual(how === 'deny' ? client.responses : client.cancels, how === 'deny' ? [[1, 'deny']] : [1]);
+        });
+    }
+
+    for (const standard of [false, true]) {
+        it(`${standard ? 'a standard agent' : 'Kiro'}: a call the host's policy denies is rejected without a card; allow and ask as before`, async () => {
+            const answers: Record<string, { responses: unknown[]; cards: number }> = {};
+            for (const decision of ['deny', 'allow', 'ask'] as const) {
+                const client = fakeClient();
+                const session = new AcpAgentSession('node', 'sid', standIn(client, { standard, decide: () => decision }), '/w', { owner: interactive('node') });
+                const turn = startTurn(session);
+                client.push(WRITE_FILE);
+                client.push(permissionRequest(1));
+                if (decision === 'ask') await turn.until((event) => event.kind === 'permission_request');
+                else await delay(5);
+                client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
+                await turn.done;
+                answers[decision] = { responses: client.responses, cards: turn.events.filter((event) => event.kind === 'permission_request').length };
+                if (decision === 'deny') assert.deepEqual(client.injected, standard ? [FAILED('call_1')] : [], 'settled as a declined call');
+            }
+            assert.deepEqual(answers, {
+                deny: { responses: [[1, 'deny']], cards: 0 },
+                allow: { responses: [[1, 'allow']], cards: 0 },
+                ask: { responses: [], cards: 1 },
+            });
         });
     }
 

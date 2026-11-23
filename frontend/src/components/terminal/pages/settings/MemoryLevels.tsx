@@ -84,6 +84,8 @@ const rowKey = { topic: (key: string) => `topic:${key}`, memory: (id: string) =>
 export { rowKey as memoryRowKey };
 
 function savedText(record: MemoryRecord): string {
+  if (record.sourceRef?.startsWith('proposal:')) return 'Proposal you dismissed';
+  if (record.sourceRef?.startsWith('group-basis:')) return 'Your grouping choice';
   if (record.importSource) return `From ${IMPORT_LABEL[record.importSource]}`;
   return record.origin === 'explicit' ? 'By you' : 'Automatically';
 }
@@ -170,11 +172,12 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const addRef = useRef<HTMLButtonElement>(null);
-  const addAction = useAddAction(memoryOn && !adding && library.status === 'ready', () => setAdding(true), addRef);
+  const companion = filter === 'companion';
+  const addAction = useAddAction(!companion && memoryOn && !adding && library.status === 'ready', () => setAdding(true), addRef);
   // The form takes its own focus; once it closes, Add memory, else the title, has it.
   useFocusAfterChange(adding, (now) => now ? null : addRef.current);
   const all = useMemo(() => shelvesOf(library.records), [library.records]);
-  const shownFilter = filter === ALL_MEMORIES || all.some((shelf) => shelf.key === filter) ? filter : ALL_MEMORIES;
+  const shownFilter = companion || filter === ALL_MEMORIES || all.some((shelf) => shelf.key === filter) ? filter : ALL_MEMORIES;
   const shelves = all.filter((shelf) => shownFilter === ALL_MEMORIES || shelf.key === shownFilter);
   const searching = !!query.trim();
   const label = (shelf: MemoryShelf) => context.scopeLabel(shelf.scope);
@@ -186,6 +189,12 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
     body = <div className="settings-history__error" role="alert">
       <span>Couldn’t load memories: {library.error}.</span><Button size="sm" onClick={() => { void library.reload(); }}>Try again</Button>
     </div>;
+  } else if (companion) {
+    const rows = library.records.filter((record) => memoryMatches(record, query));
+    body = rows.length ? <HistoryGroup title="Michi only" count={rows.length}>
+      {rows.map((record) => <MemoryRow key={record.id} record={record} query={query} onOpen={() => onOpenMemory(record.id)}
+        onDelete={() => { void deleteOne(record, library); }} />)}
+    </HistoryGroup> : <HistoryEmpty icon={BrainIcon} title={query.trim() ? 'No matching memories' : 'No Companion memories yet'}>{null}</HistoryEmpty>;
   } else if (library.records.length === 0) {
     body = !adding && <HistoryEmpty icon={BrainIcon} title="Nothing remembered yet"
       action={memoryOn ? <Button onClick={() => setAdding(true)}><PlusIcon aria-hidden="true" />Add memory</Button> : undefined}>
@@ -223,15 +232,16 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
   // Escape goes back, as it does from a topic or a memory; a search or the Add form takes it first.
   return <div className="memory-manage" data-entrance={entrance || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
     <LevelHead backLabel="Memory" onBack={onBack} title="Your memories" action={addAction} />
-    <p className="settings-history__lede">Agents read these in every conversation. Open a topic to see each memory in it.</p>
-    {library.records.length > 0 && <HistoryToolbar>
+    {!companion && <p className="settings-history__lede">Agents read these in every conversation. Open a topic to see each memory in it.</p>}
+    <HistoryToolbar>
       <HistorySearch inputRef={search} value={query} onChange={onQuery} label="Search memories" placeholder="Search memories" />
       <select className="ui-select" aria-label="Show" value={shownFilter} onChange={(event) => onFilter(event.target.value)}>
-        <option value={ALL_MEMORIES}>All memories · {library.records.length}</option>
-        {all.map((shelf) => <option key={shelf.key} value={shelf.key}>{label(shelf)} · {shelf.count}</option>)}
+        <option value={ALL_MEMORIES}>All memories{companion ? '' : ` · ${library.records.length}`}</option>
+        <option value="companion">Michi only</option>
+        {!companion && all.map((shelf) => <option key={shelf.key} value={shelf.key}>{label(shelf)} · {shelf.count}</option>)}
       </select>
-    </HistoryToolbar>}
-    {adding && <AddMemory library={library} context={context} onDone={() => setAdding(false)} />}
+    </HistoryToolbar>
+    {!companion && adding && <AddMemory library={library} context={context} onDone={() => setAdding(false)} />}
     {body}
     {library.truncated && <p className="settings-history__note">The newest {LIBRARY_MAX.toLocaleString()} memories are listed here.</p>}
   </div>;
@@ -430,7 +440,7 @@ export function MemoryDetailLevel({ record, library, context, backLabel, onBack,
   } else if (record.source?.nodeId) {
     from = <span className="memory-from"><span>A conversation</span><small>Not open on this machine, or deleted.</small></span>;
   } else {
-    from = record.origin === 'explicit' ? 'Added by hand' : '—';
+    from = record.audience === 'companion' ? savedText(record) : record.origin === 'explicit' ? 'Added by hand' : '—';
   }
 
   const details = [
@@ -443,7 +453,7 @@ export function MemoryDetailLevel({ record, library, context, backLabel, onBack,
     },
     {
       label: 'Applies to',
-      value: <select className="ui-select memory-field" aria-label="Applies to" value={scopeKey(record.scope)} disabled={busy}
+      value: record.audience === 'companion' ? 'Michi only' : <select className="ui-select memory-field" aria-label="Applies to" value={scopeKey(record.scope)} disabled={busy}
         onChange={(event) => {
           const scope = scopes.find((choice) => scopeKey(choice) === event.target.value);
           if (scope && !sameScope(scope, record.scope)) void change('where it applies', { scope });
@@ -477,6 +487,12 @@ export function MemoryDetailLevel({ record, library, context, backLabel, onBack,
             if (event.key === 'Enter') { event.preventDefault(); const next = validUntilOf(untilDraft); if (next !== null) void saveUntil(next); }
             if (event.key === 'Escape' && untilDraft !== storedUntil) { event.preventDefault(); event.stopPropagation(); setUntilDraft(storedUntil); }
           }} />
+        {record.audience === 'companion' && record.validUntil != null && <Button size="sm" disabled={busy} onClick={() => {
+          const next = new Date(Math.max(Date.now(), record.validUntil!));
+          next.setHours(0, 0, 0, 0);
+          next.setDate(next.getDate() + 14);
+          void saveUntil(next.getTime());
+        }}>Extend 14 days</Button>}
         {typeof record.validUntil === 'number' && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void saveUntil(null); }}>No end date</Button>
         )}

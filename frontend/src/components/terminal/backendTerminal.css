@@ -52,7 +52,7 @@
 }
 .terminal-keybar__key--word { flex-grow: 1.3; font-family: var(--ui-font); font-size: var(--fs-md); font-weight: 500; }
 .terminal-keybar__key[data-down] { background: var(--term-line-s); }
-.terminal-keybar__key--armed { background: var(--term-accent); color: var(--term-pane-bg); }
+.terminal-keybar__key--armed { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
 .terminal-keybar__key:disabled { opacity: 0.5; cursor: not-allowed; }
 .terminal-keybar__key--hide { flex: 0 0 34px; background: transparent; color: var(--term-mid); }
 .terminal-keybar__gap { flex: 0 0 1px; height: 20px; background: var(--term-line); }

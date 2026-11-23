@@ -22,7 +22,7 @@ const KNOWN = {
   'components/terminal/settings/metaAgent/metaAgentSettings.css': 1,
   'components/terminal/pages/Trash.css': 1,
   // Remove (×) buttons under the pointer.
-  'index.css': 3,
+  'index.css': 2,
 };
 
 const root = dirname(fileURLToPath(import.meta.url));

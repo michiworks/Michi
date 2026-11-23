@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { isMichiBackendHealth } from 'michi-shared';
 import { getMichiConnectionConfigPath } from './configPaths';
@@ -201,6 +202,26 @@ export function normalizeBackendConnection(
   };
 }
 
+let proxyRecords: { path: string; stamp: string; records: BackendConnectionRecord[] } | undefined;
+
+/** Config also has writers outside this process. Its atomic replacement (or a permission change)
+ * invalidates the cached records; stat runs off the request thread. */
+export async function getProxyBackendConnection(id: string): Promise<BackendConnectionRecord | null> {
+  const path = CONFIG_PATH();
+  let stamp: string;
+  try {
+    const info = await stat(path, { bigint: true });
+    stamp = `${info.dev}/${info.ino}/${info.ctimeNs}/${info.size}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!proxyRecords || proxyRecords.path !== path || proxyRecords.stamp !== stamp) {
+    proxyRecords = { path, stamp, records: readRecords(readJsonConfig(path) ?? {}) };
+  }
+  return proxyRecords.records.find(record => record.id === id) ?? null;
+}
+
 export function listBackendConnections(): BackendConnectionSummary[] {
   return readRecords().map(summary);
 }
@@ -233,6 +254,7 @@ export function saveBackendConnection(input: BackendConnectionInput): BackendCon
     result = summary(record);
     return { ...config, backendConnections: nextRecords };
   });
+  proxyRecords = undefined;
   return result;
 }
 
@@ -244,6 +266,7 @@ export function deleteBackendConnection(id: string): boolean {
     removed = next.length !== records.length;
     return { ...config, backendConnections: next };
   });
+  proxyRecords = undefined;
   return removed;
 }
 

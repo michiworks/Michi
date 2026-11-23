@@ -40,6 +40,8 @@ import { chatHub, TurnGuardError, type BackgroundCursor, type HubSubscriber } fr
 import { encodeScheduledJobEvent, encodeScheduledJobsChangedEvent, scheduledJobEvents } from "../services/scheduledJobs/events";
 import { attentionFeed } from "../services/attention/attentionFeed";
 import { answerChatPermission, getSessionByIdentifier, resolvePublicNodeId } from "../services/chatPermissionAnswers";
+import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
+import { subscribeChatSettings } from '../services/chatSettingEvents';
 import { encodeWorkspaceStructureChangedEvent, structureEvents } from "../services/structureEvents";
 import { HEARTBEAT_INTERVAL_MS } from "../config/constants";
 import { CHAT_STREAM_EVENTS, encodeChatStreamEvent, isNoAppliedTurnCursor, TURN_ERROR_CODES } from "michi-shared";
@@ -68,6 +70,7 @@ import { crewMemoryModeFor } from "../services/crewMemory";
 import {
     getAiGlobalContext,
     getNode,
+    getNodeAppliedCursor,
     getNodeSessionBinding,
     getNodeWorkspaceId,
     getSavedTurn,
@@ -199,7 +202,7 @@ function readBackgroundCursors(raw: unknown): Record<string, BackgroundCursor> {
 function durableBackgroundCursor(chatId: string, ownerUserId: string | null): { nodeId: string; cursor?: BackgroundCursor } | null {
     const binding = getNodeSessionBinding(chatId, ownerUserId);
     if (!binding) return null;
-    const row = getNode(binding.nodeId);
+    const row = getNodeAppliedCursor(binding.nodeId);
     return row?.last_applied_turn_id && typeof row.last_applied_seq === 'number'
         ? { nodeId: binding.nodeId, cursor: { turnId: row.last_applied_turn_id, seq: row.last_applied_seq } }
         : { nodeId: binding.nodeId };
@@ -755,7 +758,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const cwdRaw: unknown = req.body?.cwd;
             const invalid = workspaceCwdError(cwdRaw);
             if (invalid) return res.status(400).json(invalid);
-            cwd = cwdRaw as string;
+            // The folder ensure-session opens the chat in, so its warm process matches.
+            cwd = normalizeWorkspaceCwd(cwdRaw as string);
         }
 
         const userIdForConfig: string | undefined = process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined;
@@ -1531,7 +1535,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 if (!runtime) throw new SkillInvocationError('skill_not_found', `Couldn’t run /${request.name}: this chat’s runtime isn’t registered.`);
                 const workspaceId = getNode(nodeId)?.workspace_id;
                 const cwd = workspaceId ? workspaceSkillCwd(workspaceId, req.user?.id ?? null) : null;
-                skill = await resolveSkillInvocation({ request, runtime, cwd, ownerUserId: req.user?.id ?? null });
+                skill = await resolveSkillInvocation({ request, runtime, cwd, ownerUserId: req.user?.id ?? null, workspaceId: workspaceId ?? null });
             } catch (err) {
                 if (!(err instanceof SkillInvocationError)) throw err;
                 const status = err.code === 'invalid_skill' ? 400 : err.code === 'runtime_unavailable' ? 503 : 404;
@@ -1883,6 +1887,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             }
             // Workspace/tree/thread structure changes (any window, tool or
             // scheduled run), owner-scoped. Opens with the current cursor.
+            observer.addCleanup(subscribeChatSettings(backgroundUserId, (key) => {
+                observer.write(`event: ${CHAT_SETTINGS_CHANGED_EVENT}\ndata: ${JSON.stringify({ key })}\n\n`);
+            }));
             observer.addCleanup(structureEvents.subscribe({
                 ownerUserId: backgroundUserId,
                 send: (event) => { observer.write(encodeWorkspaceStructureChangedEvent(event)); },

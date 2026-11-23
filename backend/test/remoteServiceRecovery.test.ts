@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { promisify } from 'node:util';
 import express from 'express';
 import { remoteCredentialCheckPython, remoteCredentialExpiredWarning, type RemoteCredentialProvider, type RemoteServiceRecoveryStatus } from 'michi-shared';
 import { RemoteDesktopSetup, RemoteDesktopError, buildRemoteRecoveryScript } from '../src/services/remoteDesktopSetup';
@@ -96,6 +99,31 @@ test('initial connect starts an existing stopped build without requesting a fres
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
+test('a health timeout from the saved machine preserves its running service and tunnel', async () => {
+  // Accepts the health request but never answers it, as a stalled backend does.
+  const server = http.createServer(() => {});
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  const connection = saveBackendConnection({ name: 'Test remote', transport: 'ssh', sshHost: 'test-host', remotePort: address.port, token: 'private-saved-token' });
+  for (const folder of ['.michi-remote', 'michi/backend/dist', 'michi/scripts']) fs.mkdirSync(path.join(directory, folder), { recursive: true });
+  for (const file of ['michi/backend/dist/server.js', 'michi/scripts/remote-control.mjs']) fs.writeFileSync(path.join(directory, file), '');
+  fs.writeFileSync(path.join(directory, '.michi-remote/remote.env'), `PORT="${address.port}"\nMICHI_REMOTE_TOKEN="private-saved-token"\n`);
+  let calls = 0;
+  // The system python3 (3.7 on Amazon Linux 2, 3.9 on macOS) raises socket.timeout for a stalled read.
+  const setup = new RemoteDesktopSetup({ runSsh: async (_target, script) => {
+    calls++;
+    const python = script.split("python3 - <<'MICHI_PYTHON'\n")[1].split('\nMICHI_PYTHON')[0];
+    return (await promisify(execFile)('/usr/bin/python3', ['-c', python], { env: { HOME: directory, PATH: '/nonexistent', NO_PROXY: '*' } })).stdout;
+  } });
+  try {
+    await assert.rejects(setup.recover(connection.id), (err: unknown) => err instanceof RemoteDesktopError && err.code === 'remote_busy');
+    assert.equal(calls, 1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('saved SSH recovery starts only a stopped installation, verifies health and preserves its identity', async () => {
   const connection = saved();
   const server = http.createServer((_req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ service: 'michi-backend', status: 'healthy' })); });
@@ -114,6 +142,42 @@ test('saved SSH recovery starts only a stopped installation, verifies health and
     assert.equal(getBackendConnection(connection.id)?.token, info.token);
     assert.equal(getBackendConnection(connection.id)?.remotePort, info.port);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+});
+
+test('recovery after a successful SSH inspection reconnects now instead of waiting out the supervisor backoff', async () => {
+  const connection = saved();
+  const server = http.createServer((_req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ service: 'michi-backend', status: 'healthy' })); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  type Child = EventEmitter & { stderr: PassThrough; exitCode: number | null; kill(): boolean };
+  const children: Child[] = [];
+  const spawnSsh = () => {
+    const child = Object.assign(new EventEmitter(), { stderr: new PassThrough(), exitCode: null as number | null,
+      kill() { child.exitCode = 0; child.emit('exit', null, 'SIGTERM'); return true; } });
+    children.push(child);
+    return child as unknown as ChildProcess;
+  };
+  // A backoff far longer than the test: before the fix, Retry failed until it fired.
+  const tunnels = new SshTunnelManager({ allocatePort: async () => (address as { port: number }).port, spawnSsh,
+    waitUntilReady: async () => {}, probeTransport: async () => true, recoveryDelayMs: 60_000 });
+  let inspections = 0;
+  const setup = new RemoteDesktopSetup({ tunnelManager: tunnels, runSsh: async () => {
+    inspections++;
+    return json({ home: '/home/u', repo: '/home/u/michi', dataDir: '/home/u/.michi-remote', port: 4444, token: 'private-saved-token', runtimes: [], healthy: true });
+  } });
+  try {
+    await tunnels.apiUrl(getBackendConnection(connection.id)!);
+    children[0].exitCode = 255; children[0].emit('exit', 255, null);
+    await assert.rejects(tunnels.apiUrl(getBackendConnection(connection.id)!), /SSH exited/);
+    assert.equal(tunnels.isSupervising(connection.id), true);
+    await setup.recover(connection.id);
+    assert.equal(inspections, 1);
+    assert.equal(children.length, 2);
+    assert.equal(tunnels.status(connection.id).phase, 'connected');
+  } finally {
+    tunnels.shutdown();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 test('changed remote credentials prevent startup instead of silently rebinding the saved machine', async () => {

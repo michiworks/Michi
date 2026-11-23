@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { plural, type MemoryMode, type MemoryRecord } from 'michi-shared';
 import type { PageId } from '../../../../state/commands';
-import { noteMemoryOn } from '../../../../state/memory/conversationMemory';
 import { API_BASE_URL } from '../../../../config/env';
 import { relativeTime } from '../../../../lib/relativeTime';
 import {
@@ -19,7 +18,7 @@ import { findRowButton } from './HistoryList';
 import { MemoryGuesses } from './MemoryGuesses';
 import { findTopic, shelvesOf, topicKey, topicOf } from './memoryLibrary';
 import { ALL_MEMORIES, MemoryDetailLevel, MemoryManageLevel, memoryRowKey, MemoryTopicLevel, topicTitle, type MemoryFilter, type MemoryLevel } from './MemoryLevels';
-import { onMemoryReveal, takeMemoryReveal, type MemoryRevealRequest } from './memoryReveal';
+import { useSettingsTarget } from './settingsPhone';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { errorText, useMemoryContext, useMemoryLibrary, useMemoryProfile } from './useMemoryLibrary';
 import './history.css';
@@ -52,36 +51,14 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   const [modeError, setModeError] = useState<string | null>(null);
   // Goes up once every memory was deleted: the memories and About the user are read again.
   const [resets, setResets] = useState(0);
-  const library = useMemoryLibrary(resets);
+  const initialCompanion = useSettingsTarget() === 'Michi only';
+  const [filter, setFilter] = useState<MemoryFilter>(initialCompanion ? 'companion' : ALL_MEMORIES);
+  const library = useMemoryLibrary(resets, filter === 'companion' ? 'companion' : 'all');
   const profile = useMemoryProfile(resets);
   const shelves = useMemo(() => shelvesOf(library.records), [library.records]);
-  const [level, setLevel] = useState<MemoryLevel | null>(null);
+  const [level, setLevel] = useState<MemoryLevel | null>(initialCompanion ? { kind: 'manage' } : null);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<MemoryFilter>(ALL_MEMORIES);
   const root = useRef<HTMLDivElement>(null);
-
-  // Edit under a reply (ReplyMemorySources): opens the memory it names, whether this opened for it or was open.
-  const [reveal, setReveal] = useState<MemoryRevealRequest | null>(null);
-  useEffect(() => {
-    const waiting = takeMemoryReveal();
-    if (waiting) setReveal(waiting);
-    return onMemoryReveal(() => {
-      const request = takeMemoryReveal();
-      if (request) setReveal(request);
-    });
-  }, []);
-  // Once the memories are read: one this machine doesn't list is searched for by its text.
-  useEffect(() => {
-    if (!reveal || library.status === 'loading') return;
-    setReveal(null);
-    if (library.records.some((record) => record.id === reveal.id)) {
-      setLevel({ kind: 'memory', id: reveal.id, from: null });
-    } else {
-      setQuery(reveal.body);
-      setFilter(ALL_MEMORIES);
-      setLevel({ kind: 'manage' });
-    }
-  }, [reveal, library.status, library.records]);
 
   // An opened level starts at its top; Back returns focus to the row it was opened from.
   const levelKey = level ? (level.kind === 'memory' ? memoryRowKey.memory(level.id) : level.kind === 'topic' ? memoryRowKey.topic(level.key) : MANAGE_KEY) : null;
@@ -129,8 +106,6 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     try {
       const saved = await saveMemorySettings(mode);
       setSettings((current) => ({ ...current, mode: saved.mode }));
-      // What this window shows of memory under replies follows.
-      noteMemoryOn(API_BASE_URL, saved.mode !== 'off');
     } catch (error) {
       setSettings((current) => ({ ...current, mode: previous }));
       setModeError(`Couldn’t turn memory ${on ? 'on' : 'off'}: ${errorText(error)}`);
@@ -179,7 +154,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   if (level) {
     return levelPage(<MemoryManageLevel library={library} profile={profile} context={context} memoryOn={on}
       entrance={level.kind === 'manage' && !level.back} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter}
-      onBack={() => { setLevel(null); setQuery(''); focusRow(MANAGE_KEY); }}
+      onBack={() => { setLevel(null); setFilter(ALL_MEMORIES); setQuery(''); focusRow(MANAGE_KEY); }}
       onOpenTopic={(key) => setLevel({ kind: 'topic', key })}
       onOpenMemory={(id) => setLevel({ kind: 'memory', id, from: null })} />);
   }
@@ -204,7 +179,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
           control={<Button data-history-open={MANAGE_KEY} onClick={() => setLevel({ kind: 'manage' })}>Manage</Button>} />
         <DeleteAllMemories onDeleted={() => { setResets((count) => count + 1); }} />
       </SettingsSection>
-      <MemoryGuesses memoryOn={on} reloadKey={resets} onConfirmed={() => { void library.reload(); }} />
+      <MemoryGuesses memoryOn={on} reloadKey={resets} onMemoriesChanged={() => { void library.reload(); }} />
     </div>
   );
 }

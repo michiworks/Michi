@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { HomeWorkspaceChip } from './HomeWorkspaceChip';
 import { setKnownBackendConnections } from '../../config/backendConnections';
+import { clearRemoteRecoveryIssue, markRemoteRecoveryRetrying, reportRemoteRecoveryFailure } from '../../state/remoteRecovery';
 
 // ContextMenu fires an item's `run` after a ~160ms macOS-style confirm blink
 // (see ContextMenu.tsx BLINK_MS), so clicks resolve on a timer, not
 // synchronously. Drive that timer with fake timers.
 afterEach(() => {
   vi.useRealTimers();
+  clearRemoteRecoveryIssue('remote-a');
   setKnownBackendConnections([]);
 });
 function flushBlink() {
@@ -19,6 +21,38 @@ function flushBlink() {
 const proj = (id: string, name: string, backendConnectionId?: string) => ({ id, name, backendConnectionId });
 
 describe('HomeWorkspaceChip', () => {
+
+  it('shows an outage on workspaces on the affected machine and clears it on recovery', () => {
+    const remote = { id: 'remote-a', name: 'c-', transport: 'ssh' as const, hasToken: true, createdAt: 0, updatedAt: 0 };
+    setKnownBackendConnections([remote, { ...remote, id: 'remote-b', name: 'c+' }]);
+    const selected = proj('a', 'Michi-Remote', remote.id);
+    const local = proj('local-workspace', 'Local notes');
+    const props = {
+      liveProjects: [selected, proj('b', 'Dashboard', remote.id), proj('c', 'Research', 'remote-b'), local],
+      onSelect: vi.fn(),
+      onNewWorkspace: vi.fn(),
+    };
+    const view = render(<HomeWorkspaceChip {...props} active={selected} />);
+    const chip = screen.getByRole('button', { name: 'Michi-Remote' });
+    expect(within(chip).getByRole('status').textContent).toBe('');
+
+    act(() => reportRemoteRecoveryFailure(remote, new Error('SSH connection failed')));
+    expect(within(chip).getByRole('status').textContent).toBe('Offline');
+    fireEvent.click(chip);
+    expect(screen.getAllByText('Remote · c- · Offline')).toHaveLength(2);
+    expect(screen.getByText('Remote · c+')).toBeTruthy();
+
+    act(() => markRemoteRecoveryRetrying(remote.id));
+    expect(within(chip).getByRole('status').textContent).toBe('Offline');
+    view.rerender(<HomeWorkspaceChip {...props} active={local} />);
+    expect(screen.queryByText('Offline')).toBeNull();
+    view.rerender(<HomeWorkspaceChip {...props} active={selected} />);
+    expect(screen.getByText('Offline')).toBeTruthy();
+
+    act(() => clearRemoteRecoveryIssue(remote.id));
+    expect(screen.queryByText('Offline')).toBeNull();
+    expect(screen.getAllByText('Remote · c-')).toHaveLength(2);
+  });
 
   it('notes the remote backend after remote workspaces only', () => {
     setKnownBackendConnections([{ id: 'devbox', name: 'Dev desktop', transport: 'ssh', sshHost: 'dev.example', hasToken: true, createdAt: 0, updatedAt: 0 }]);

@@ -96,6 +96,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
   rowRef: (id: string, button: HTMLButtonElement | null) => void;
 }) {
   const { prefs } = usePrefs();
+  const customAgents = useChatProjects().agentStatus?.customAgentsEnabled === true;
   const user = useAuthSession()?.user;
   const runtime = useRuntimeSummary();
   const machines = useMachinesSummary();
@@ -122,7 +123,8 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
         </PhoneRow>
       </div>}
       {SETTINGS_GROUPS.map((group) => {
-        const pages = group.pages.filter((item) => item !== 'account' && SETTINGS_PAGES[item].only !== 'window' && SETTINGS_PAGES[item].only !== 'app');
+        const pages = group.pages.filter((item) => item !== 'account' && SETTINGS_PAGES[item].only !== 'window' && SETTINGS_PAGES[item].only !== 'app'
+          && (!SETTINGS_PAGES[item].customAgents || customAgents));
         return <PhoneGroup key={group.title} title={group.title}>
           {pages.map((item) => <PhoneRow key={item} id={item} label={settingsPageLabel(item, name)} icon={SETTINGS_PAGES[item].icon}
             onClick={() => onOpen(item)} rowRef={rowRef} {...values[item]} />)}

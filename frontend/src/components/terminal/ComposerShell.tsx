@@ -52,6 +52,12 @@ export interface ComposerShellProps {
   holdOpen?: boolean;
   /** Muted placeholder for the empty field. On a phone it stands in for ›_. */
   collapsedHint?: string;
+  /**
+   * When the enclosing pane is unfocused and dimmed, pass its receded surface
+   * so the composer sinks with the pane instead of popping as a bright card
+   * over a dimmed ground.
+   */
+  recededSurface?: string;
 
   onDragEnter?: (e: DragEvent<HTMLDivElement>) => void;
   onDragOver?: (e: DragEvent<HTMLDivElement>) => void;
@@ -233,6 +239,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
       hasContent = false,
       holdOpen = false,
       collapsedHint,
+      recededSurface,
       onDragEnter,
       onDragOver,
       onDragLeave,
@@ -481,12 +488,16 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         onDrop={onDrop}
         style={{
           ...positionStyle,
-          background: 'var(--term-composer-bg, var(--term-bg))',
+          background: recededSurface && !isFocused
+            ? recededSurface
+            : 'var(--term-composer-bg, var(--term-bg))',
           border: 'var(--term-composer-border)',
           borderRadius: 'var(--term-composer-radius, 0px)',
           boxShadow: isFocused
             ? 'var(--term-composer-shadow)'
-            : 'var(--term-composer-shadow-muted)',
+            : recededSurface
+              ? 'none'
+              : 'var(--term-composer-shadow-muted)',
           transition: 'background var(--t-soft) ease-out, border-color var(--t-soft) ease-out, box-shadow var(--t-soft) ease-out',
           // Shell chrome inherits this font size. Defaults to --fs-md; Home
           // overrides via --composer-chrome-size to scale the whole shell up
@@ -516,7 +527,6 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         <div
           className="terminal-composer__input"
           style={{
-            padding: 'var(--composer-input-padding, 10px 12px 4px 12px)',
             display: 'flex',
             alignItems: 'flex-start',
             gap: 8,

@@ -37,6 +37,7 @@ export async function readWorkspaceFile({ workspaceId, local, path }: {
   }
   const result = await fetchArtifactContent(workspaceId, path, true);
   const file = { size: result.size, modifiedAt: result.modifiedAt, extension: result.extension.toLowerCase() };
+  if (result.pdf && result.content.startsWith('data:application/pdf;base64,')) return { kind: 'pdf', dataUrl: result.content, ...file };
   return result.imageMime
     ? { kind: 'image', dataUrl: result.content, ...file }
     : { kind: 'text', content: result.content, ...file };

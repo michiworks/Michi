@@ -2,32 +2,23 @@
 import './isolatedConfigDir';
 // Reply sources (services/memory/replySources.ts, spec round 10 §T): the
 // ledger of what a session was given, the "used" rule at turn end (recall's
-// own gate, then the reply adds what matched), the guards, the rows' triggers
-// and the API.
+// own gate, then the reply adds what matched) and the guards.
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import express from 'express';
 import type { MemoryRecord } from 'michi-shared';
 import { memoryTool } from '../src/agents/memoryTools';
-import { setupMemoryRoutes } from '../src/routes/memories';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import type { MemoryPack, MemoryPackItem } from '../src/services/memory/contextBuilder';
 import { installMemoryExtractionHooks } from '../src/services/memory/extractionService';
-import { purgeOwnerMemories } from '../src/services/memory/memoryRepository';
 import { conversationRef, memoryRef } from '../src/services/memory/memoryRefs';
-import {
-  createMemory, deleteMemory, forgetMemory, mergeMemoryInto, resetMemories, setConversationMemoryMode, setMemorySettings,
-  supersedeMemory, type CreateMemoryInput,
-} from '../src/services/memory/memoryService';
+import { createMemory, setConversationMemoryMode, setMemorySettings, type CreateMemoryInput } from '../src/services/memory/memoryService';
 import { hideConversationTurns, indexTurn, recallTurnMatch, recallTurnsMatching } from '../src/services/memory/recallIndex';
 import {
-  attributeTurn, noteDelivered, noteSearched, replySourceGateCalls, replySourcesView, resetReplySources, type AttributionTurn,
+  attributeTurn, attributeTurnInBackground, noteDelivered, noteSearched, replySourceGateCalls, resetReplySources, type AttributionTurn,
 } from '../src/services/memory/replySources';
 
 const ME = LOCAL_AGENT_OWNER_ID;
@@ -88,9 +79,8 @@ function finish(nodeId: string, turnId: string, user: string, reply: string, ext
     status: 'ended', persisted: true, ...extra });
 }
 
-function sources(turnId: string): Array<{ kind: string; id: string }> {
-  return (getDb().prepare('SELECT item_kind, item_id FROM memory_turn_sources WHERE turn_id = ? ORDER BY rank').all(turnId) as Array<{ item_kind: string; item_id: string }>)
-    .map((row) => ({ kind: row.item_kind, id: row.item_id }));
+function lastUsedAt(id: string): number | null {
+  return (getDb().prepare('SELECT last_used_at FROM memories WHERE id = ?').get(id) as { last_used_at: number | null }).last_used_at;
 }
 
 beforeEach(() => {
@@ -137,12 +127,29 @@ describe('recall\'s gate', () => {
   });
 });
 
+test('background attribution yields, preserves the next pack and rechecks visibility', async () => {
+  const flight = memory('The user flies to Osaka on JL123 from Narita at 09:40.', { keywords: ['flight', 'JL123'] });
+  const userText = 'Which flight again?', assistantText = 'Your flight is JL123 from Narita at 09:40.';
+  const turn = { ownerUserId: null, nodeId: 'n-chat', turnId: 'bg-1', humanOrigin: true, userText, assistantText, outcome: 'completed', persisted: true };
+  deliver('n-chat', turn.turnId, [memoryItem(flight, 'related')], { framed: true });
+  let indexed = false;
+  const work = attributeTurnInBackground(turn, () => { past('n-chat', userText, assistantText, turn.turnId); indexed = true; });
+  assert.equal(indexed, false);
+  deliver('n-chat', 'bg-2', [memoryItem(flight, 'related')], { framed: true });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(indexed, true);
+  hideConversationTurns(ME, 'n-chat');
+  await work;
+  assert.equal(getDb().prepare('SELECT last_used_at FROM memories WHERE id=?').get(flight.id)?.last_used_at, null);
+  const next = finish('n-chat', 'bg-2', userText, assistantText);
+  assert.ok(next?.candidates.some(source => source.id === flight.id));
+});
+
 describe('the ledger', () => {
   test('pinned sections are replaced when a pack carries them; a new session clears the carry; the carry is this turn and the two before', () => {
     const dog = memory('The user\'s dog is called Biscuit.', { keywords: ['dog', 'Biscuit'] });
     const cat = memory('The user\'s cat is called Mochi.', { keywords: ['cat', 'Mochi'] });
     deliver('n-chat', 't-1', [memoryItem(dog, 'preferences')], { framed: true });
-    assert.deepEqual(sources('t-1'), []);
     assert.deepEqual(finish('n-chat', 't-1', 'What is my dog called?', 'Your dog is Biscuit.')!.used.map((entry) => entry.id), [dog.id]);
     // The pinned sections changed: the dog is no longer pinned, the cat is.
     deliver('n-chat', 't-2', [memoryItem(cat, 'preferences')]);
@@ -240,7 +247,6 @@ describe('the "used" rule', () => {
     const busy = finish('n-chat', 't-2', 'status?', `All zephyrine valves are calibrated: ${many.map((_, i) => `valve ${i}`).join(', ')}.`)!;
     assert.ok(busy.evaluated <= 12, `${busy.evaluated} checks`);
     assert.equal(busy.used.length, 6);
-    assert.equal(sources('t-2').length, 6);
   });
 
   test('the reply\'s own turn does not make what it repeats look common (ported from round 10\'s attribution)', () => {
@@ -294,11 +300,11 @@ describe('guards', () => {
 
   test('cancelled, failed, unpersisted, not typed by a person: nothing is written', () => {
     for (const [index, extra] of ([{ outcome: 'cancelled' }, { status: 'error', outcome: 'error' }, { persisted: false }, { humanOrigin: false }] as Array<Partial<AttributionTurn>>).entries()) {
-      setup();
+      const dog = setup();
       const turnId = `t-guard-${index}`;
       deliver('n-chat', turnId, [], { pinned: false });
       assert.equal(finish('n-chat', turnId, 'What is my dog called?', 'Your dog is Biscuit.', extra), null);
-      assert.deepEqual(sources(turnId), []);
+      assert.equal(lastUsedAt(dog.id), null);
     }
   });
 
@@ -322,155 +328,12 @@ describe('guards', () => {
     delete process.env.MICHI_CLOUD;
   });
 
-  test('rows exist before the listener returns, and the listener never throws', () => {
+  test('the mark exists before the listener returns, and the listener never throws', () => {
     const dog = setup();
     finish('n-chat', 't', 'What is my dog called?', 'Your dog is Biscuit.');
-    assert.deepEqual(sources('t'), [{ kind: 'memory', id: dog.id }]);
+    assert.notEqual(lastUsedAt(dog.id), null);
     assert.doesNotThrow(() => attributeTurn(null as never));
     assert.doesNotThrow(() => attributeTurn({ nodeId: 'n-chat', turnId: 't', humanOrigin: true } as never));
-  });
-});
-
-describe('triggers', () => {
-  let call = 0;
-  /** A reply (its own turn) that used a memory with words of its own. */
-  function used(): { dog: MemoryRecord; turnId: string } {
-    call += 1;
-    const pet = `Biscuit${call}`;
-    const dog = memory(`The user's dog is called ${pet}.`, { keywords: ['dog', pet] });
-    const turnId = `t-used-${call}`;
-    deliver('n-chat', turnId, [memoryItem(dog, 'preferences')], { framed: true });
-    finish('n-chat', turnId, 'dog?', `${pet}.`);
-    assert.equal(sources(turnId).length, 1);
-    return { dog, turnId };
-  }
-
-  test('forget, delete, reset and owner purges take memory rows', () => {
-    const first = used();
-    forgetMemory({ ownerUserId: ME }, first.dog.id);
-    assert.deepEqual(sources(first.turnId), []);
-    const second = used();
-    deleteMemory({ ownerUserId: ME }, second.dog.id);
-    assert.deepEqual(sources(second.turnId), []);
-    const third = used();
-    resetMemories({ ownerUserId: ME });
-    assert.deepEqual(sources(third.turnId), []);
-    // An owner purge takes whatever rows are left.
-    const fourth = used();
-    purgeOwnerMemories(ME);
-    assert.deepEqual(sources(fourth.turnId), []);
-  });
-
-  test('purging or deleting the node takes its rows', () => {
-    used();
-    getDb().prepare("UPDATE nodes SET purged_at = 1 WHERE id = 'n-chat'").run();
-    assert.equal((getDb().prepare("SELECT COUNT(*) AS n FROM memory_turn_sources WHERE node_id = 'n-chat'").get() as { n: number }).n, 0, 'purged');
-    chat('n-chat2');
-    deliver('n-chat2', 't-del', [], { framed: true });
-    getDb().prepare(`INSERT INTO memory_turn_sources (turn_id, item_kind, item_id, owner_user_id, node_id, rank, created_at)
-      VALUES ('t-del', 'memory', 'mem-x', ?, 'n-chat2', 0, 1)`).run(ME);
-    getDb().prepare("DELETE FROM nodes WHERE id = 'n-chat2'").run();
-    assert.deepEqual(sources('t-del'), [], 'deleted');
-  });
-});
-
-describe('the view', () => {
-  test('a merged memory shows the note it went into; a corrected one and an older past-conversation row show nothing', () => {
-    const tA = past('n-a', 'My dog is Biscuit', 'Cute.');
-    const dog = memory('The user\'s dog is called Biscuit.', { keywords: ['dog', 'Biscuit'], source: { nodeId: 'n-a', turnId: tA } });
-    const pup = memory('用户的狗叫 Biscuit', { keywords: ['dog', 'Biscuit', '狗'] });
-    const cat = memory('The user\'s cat is called Mochi.', { keywords: ['cat', 'Mochi'] });
-    deliver('n-chat', 't-1', [memoryItem(dog, 'preferences'), memoryItem(pup, 'preferences'), memoryItem(cat, 'preferences')], { framed: true });
-    finish('n-chat', 't-1', 'pets?', 'Biscuit the dog, Mochi the cat.');
-    // A row an earlier version wrote for a past-conversation turn.
-    const tB = past('n-b', 'The Falcon launch is on March 3', 'Noted.');
-    getDb().prepare(`INSERT INTO memory_turn_sources (turn_id, item_kind, item_id, owner_user_id, node_id, rank, created_at)
-      VALUES ('t-1', 'conversation', ?, ?, 'n-chat', 9, 1)`).run(String(docOf(tB)), ME);
-    const view = () => replySourcesView({ ownerUserId: ME }, 'n-chat', ['a-t-1', 'a-unknown'])
-      .messages.flatMap((message) => message.sources.map((source) => source.memoryId));
-    assert.deepEqual(new Set(view()), new Set([dog.id, pup.id, cat.id]));
-    const first = replySourcesView({ ownerUserId: ME }, 'n-chat', ['a-t-1']).messages[0]!.sources.find((source) => source.memoryId === dog.id)!;
-    assert.deepEqual(first.from, { nodeId: 'n-a', messageId: `u-${tA}`, title: 'Chat n-a' });
-    // Merged: the head shows, once.
-    mergeMemoryInto(ME, pup, dog.id, now);
-    assert.deepEqual(view().filter((id) => id === dog.id || id === pup.id), [dog.id]);
-    // Corrected: gone from the view.
-    supersedeMemory({ ownerUserId: ME }, cat.id, { body: 'The user\'s cat is called Mochi II.', status: 'active', origin: 'extracted' });
-    assert.ok(!view().includes(cat.id));
-    // The source conversation's title follows a rename.
-    getDb().prepare("UPDATE nodes SET title = 'Biscuit vet visit' WHERE id = 'n-a'").run();
-    const after = replySourcesView({ ownerUserId: ME }, 'n-chat', ['a-t-1']).messages[0]?.sources.find((source) => source.memoryId === dog.id);
-    assert.equal(after?.from?.title, 'Biscuit vet visit');
-    // Off, or memory off: nothing.
-    setConversationMemoryMode({ ownerUserId: ME }, 'n-chat', 'off');
-    assert.deepEqual(replySourcesView({ ownerUserId: ME }, 'n-chat', ['a-t-1']), { messages: [] });
-    setConversationMemoryMode({ ownerUserId: ME }, 'n-chat', 'learn');
-    setMemorySettings(ME, { mode: 'off' });
-    assert.deepEqual(replySourcesView({ ownerUserId: ME }, 'n-chat', ['a-t-1']), { messages: [] });
-  });
-});
-
-describe('the API (cloud: two owners)', () => {
-  let server: ReturnType<typeof express.application.listen>;
-  let base: string;
-
-  async function call(method: string, route: string, owner: string | null, body?: unknown): Promise<{ status: number; json: any }> {
-    const response = await fetch(`${base}${route}`, {
-      method, headers: { 'content-type': 'application/json', ...(owner ? { 'x-user': owner } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
-    return { status: response.status, json: text ? JSON.parse(text) : null };
-  }
-
-  beforeEach(async () => {
-    process.env.MICHI_CLOUD = '1';
-    getDb().prepare("UPDATE workspaces SET owner_user_id = 'alice' WHERE id = 'ws'").run();
-    getDb().prepare("UPDATE workspaces SET owner_user_id = 'bob' WHERE id = 'ws2'").run();
-    const app = express();
-    app.use(express.json());
-    app.use((req, _res, next) => {
-      const owner = req.header('x-user');
-      if (owner) req.user = { id: owner, email: `${owner}@example.com` };
-      next();
-    });
-    app.use('/api', setupMemoryRoutes());
-    server = app.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-  });
-
-  afterEach(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    delete process.env.MICHI_CLOUD;
-  });
-
-  function aliceTurn(): { dog: MemoryRecord } {
-    const dog = createMemory({ ownerUserId: 'alice' }, { scope: { kind: 'user' }, kind: 'fact', body: 'The user\'s dog is called Biscuit.', status: 'active',
-      origin: 'explicit', keywords: ['dog', 'Biscuit'] });
-    noteDelivered({ ownerUserId: 'alice', nodeId: 'n-chat', turnId: 't-1', pack: { off: false, framed: true, signature: 's', items: [memoryItem(dog, 'saved')] } });
-    past('n-chat', 'dog?', 'Biscuit.', 't-1');
-    attributeTurn({ ownerUserId: 'alice', nodeId: 'n-chat', turnId: 't-1', humanOrigin: true, userText: 'dog?', assistantText: 'Biscuit.' });
-    return { dog };
-  }
-
-  test('the owner reads what a reply was based on; another owner gets 404; ids of another node are ignored; ids are validated', async () => {
-    const { dog } = aliceTurn();
-    const read = await call('GET', '/nodes/n-chat/memory-sources?messages=a-t-1,a-t-1,a-other', 'alice');
-    assert.equal(read.status, 200);
-    assert.deepEqual(read.json.messages.map((message: { messageId: string }) => message.messageId), ['a-t-1']);
-    const kinds = read.json.messages[0].sources.map((source: { kind: string }) => source.kind);
-    assert.deepEqual(kinds, ['memory']);
-    assert.equal(read.json.messages[0].sources[0].memoryId, dog.id);
-    assert.equal(read.json.messages[0].sources[0].savedBy, 'user');
-    assert.equal((await call('GET', '/nodes/n-chat/memory-sources?messages=a-t-1', 'bob')).status, 404, 'another owner\'s conversation');
-    chat('n-bob', 'ws2');
-    assert.deepEqual((await call('GET', '/nodes/n-bob/memory-sources?messages=a-t-1', 'bob')).json, { messages: [] }, 'another node\'s ids');
-    for (const query of ['', '?messages=', '?messages=a,,b', `?messages=${'x'.repeat(201)}`, `?messages=${Array.from({ length: 101 }, (_, i) => `m${i}`).join(',')}`,
-      '?messages=a&messages=b']) {
-      assert.equal((await call('GET', `/nodes/n-chat/memory-sources${query}`, 'alice')).status, 400, query);
-    }
-    assert.equal((await call('GET', '/nodes/n-chat/memory-sources?messages=a-t-1', null)).status, 401, 'no access');
   });
 });
 

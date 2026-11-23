@@ -20,10 +20,11 @@
   transition: background var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease);
 }
 
+/* Armed: the arrow is the ink on the accent button's fill (TK-04), so it shows with any picked accent. */
 .back-swipe-arrow[data-armed='true'] {
-  border-color: var(--term-accent);
-  background: var(--term-accent);
-  color: var(--term-surface);
+  border-color: var(--term-accent-btn-bg);
+  background: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
 }
 
 .back-swipe-arrow[data-state='done'] {

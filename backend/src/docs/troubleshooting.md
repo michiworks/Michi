@@ -76,7 +76,7 @@ Confirm effective global/per-chat permissions and that an actual tool request oc
 
 In Crew, missing sessionApproval is incomplete setup and blocks new turns. Follow `crew`, including enabled App, required consent and approved Stub / Routed command.
 
-A turn that holds your agent's check-in material (for example a follow-up a check-in sent into the chat) runs as Ask whatever the chat's mode, and grants do not apply; see **Check-in material** in `permissions`.
+A turn your agent sent (for example a follow-up it sent into the chat, or a conversation it started that you have not written in) is Michi's work: a dangerous call there, such as a push, a deploy, a code review comment or an email, asks on a card with only Deny and Allow Once whatever the chat's mode or grants, and everything else runs without asking. A turn you sent follows the chat's mode, whatever it read. See **What asks in Michi's work** in `permissions`.
 
 Trust does not install tools, supply credentials or override an upstream denial/sandbox. Consult `permissions` for grant lifetimes and revocation. An Ask User question is a separate interaction and still needs an answer.
 
@@ -122,7 +122,7 @@ A tunnel and the remote service have different lifetimes. For a saved SSH connec
 
 ## Agents missing or Run waiting/failed
 
-Custom Agents are off unless the backend starts with `MICHI_CUSTOM_AGENTS=1`. No Settings switch enables them. Existing definitions remain stored while disabled.
+Custom Agents are off until Settings › Experimental › Agent Runs is on, for the backend you are connected to. Existing definitions remain stored while disabled.
 
 For a Run, inspect its capability snapshot, effective permissions, environment, pending interactions and attempt error. Recovery/fallback is bounded and may wait after uncertain side effects. See `custom-agents`; do not bypass a worker's allowlist or repeat external actions blindly.
 

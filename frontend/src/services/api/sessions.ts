@@ -229,6 +229,15 @@ export function allocateNodeIdsLocal(count = 1): string[] {
 
 const TURN_ACTIVE_RETRY_START_MS = 150;
 const TURN_ACTIVE_RETRY_BUDGET_MS = 10_000;
+// The desktop gateway answers 502 with one of these codes while its SSH
+// tunnel to a remote machine reconnects or the remote service starts
+// (backendConnections proxy). ensure-session is idempotent: it reuses a live
+// or persisted session under a per-node lock. So unlike a message send, it
+// may be repeated after a gateway failure.
+const REMOTE_RECOVERING_CODES: ReadonlySet<string> = new Set(['tunnel_reconnecting', 'remote_starting']);
+const REMOTE_RECOVERY_RETRY_START_MS = 500;
+const REMOTE_RECOVERY_RETRY_MAX_MS = 4_000;
+const REMOTE_RECOVERY_RETRY_BUDGET_MS = 30_000;
 
 export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureSessionResult> {
   const startedAt = Date.now();
@@ -276,8 +285,11 @@ export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureS
   let payload: { code?: string; error?: string; runtimeId?: string } | null = null;
   // A just-finished turn can hold the session while its runtime cleans up.
   // That 409 turn_active is a normal handoff: repeat this same request,
-  // silently, until the session is free or the bound is spent.
-  for (let retryDelay = TURN_ACTIVE_RETRY_START_MS; ; retryDelay *= 2) {
+  // silently, until the session is free or the bound is spent. A remote
+  // machine whose tunnel is reconnecting is waited out the same way.
+  let busyDelay = TURN_ACTIVE_RETRY_START_MS;
+  let recoveryDelay = REMOTE_RECOVERY_RETRY_START_MS;
+  for (;;) {
     res = await backendFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -293,9 +305,18 @@ export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureS
     } catch {
       payload = null;
     }
-    if (res.status !== 409 || payload?.code !== 'turn_active'
-      || Date.now() - startedAt + retryDelay > TURN_ACTIVE_RETRY_BUDGET_MS) break;
-    await abortableDelay(retryDelay, opts.signal);
+    const elapsed = Date.now() - startedAt;
+    let delay: number;
+    if (res.status === 409 && payload?.code === 'turn_active') {
+      delay = busyDelay;
+      busyDelay *= 2;
+      if (elapsed + delay > TURN_ACTIVE_RETRY_BUDGET_MS) break;
+    } else if (res.status === 502 && typeof payload?.code === 'string' && REMOTE_RECOVERING_CODES.has(payload.code)) {
+      delay = recoveryDelay;
+      recoveryDelay = Math.min(REMOTE_RECOVERY_RETRY_MAX_MS, recoveryDelay * 2);
+      if (elapsed + delay > REMOTE_RECOVERY_RETRY_BUDGET_MS) break;
+    } else break;
+    await abortableDelay(delay, opts.signal);
   }
   if (!res.ok) {
     if (payload?.code === 'RUNTIME_SESSIONS_BUSY' || payload?.code === 'CLAUDE_SESSIONS_BUSY') {

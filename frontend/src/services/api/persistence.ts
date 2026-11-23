@@ -306,6 +306,18 @@ export interface PersistenceCapabilities {
   artifactTools?: unknown;
   /** Skipped artifact writes answered, not a failed batch ('v1'): see {@link supportsArtifactWriteAnswers}. */
   artifactWriteAnswers?: unknown;
+  /** Artifacts are pages ('v1', docs/features/unified-pages.md): see {@link supportsUnifiedPages}. */
+  unifiedPages?: unknown;
+}
+
+/**
+ * The backend keeps every Artifact as a page (page-directory route, saved
+ * pages, pageId on artifact events) and its Settings › Experimental switch is
+ * on. True ONLY for `'v1'`: an older backend, or one with the switch off,
+ * keeps today's Artifacts drawer and preview.
+ */
+export function supportsUnifiedPages(capabilities: Pick<PersistenceCapabilities, 'unifiedPages'> | null | undefined): boolean {
+  return capabilities?.unifiedPages === 'v1';
 }
 
 /**

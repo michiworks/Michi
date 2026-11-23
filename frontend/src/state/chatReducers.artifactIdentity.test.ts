@@ -59,4 +59,20 @@ describe('an artifact the backend reports is matched by its id, never another on
     });
     expect(rows(made)).toEqual([['ctx-c', 'notes', null], ['ctx-new', 'Notes-2', null]]);
   });
+
+  it("takes the page the backend names for an artifact, and keeps it through a report that names none", () => {
+    const p = project(artifact('ctx-c', 'notes'));
+    const withPage = reduceProject(p, {
+      type: 'upsert-context', projectId: 'p1',
+      context: { id: 'ctx-c', name: 'notes', filePath: '.contexts/notes.md', source: 'agent', pageId: 'pg-ctx-ctx-c' },
+    });
+    expect(withPage.artifacts?.[0]?.pageId).toBe('pg-ctx-ctx-c');
+    expect(updated(withPage, 'ctx-c', 'notes', 9).artifacts?.[0]).toMatchObject({ pageId: 'pg-ctx-ctx-c', size: 9 });
+    expect(saved(withPage, 'ctx-c', 'notes', 9).artifacts?.[0]?.pageId).toBe('pg-ctx-ctx-c');
+    const added = reduceProject(p, {
+      type: 'update-context-by-name', projectId: 'p1',
+      context: { id: 'ctx-n', name: 'plan', filePath: '.contexts/plan.md', source: 'agent', pageId: 'pg-ctx-ctx-n' },
+    });
+    expect(added.artifacts?.map((entry) => entry.pageId)).toEqual([undefined, 'pg-ctx-ctx-n']);
+  });
 });

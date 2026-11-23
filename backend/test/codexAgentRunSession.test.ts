@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { CodexRuntime, CodexSessionNotResumableError } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 
 import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
+import { CODEX_HOST_MCP_SERVER } from 'michi-runtime/internal/adapters/codex/codexProtocol';
 import type { McpSlot, McpSlotCallbacks } from '../src/services/mcpServer';
 import { fakeMcpRegistry, type FakeMcpRegistry } from './helpers/fakeMcpRegistry';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
@@ -51,6 +52,7 @@ function makeStubClient(overrides: Partial<Record<string, unknown>> = {}): Codex
       if (_method === 'thread/start') return { threadId: 'run-thread-001' };
       if (_method === 'thread/resume') return { threadId: typeof (_params as any)?.threadId === 'string' ? (_params as any).threadId : 'resumed-thread' };
       if (_method === 'model/list') return { data: [] };
+      if (_method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
       return {};
     },
     onNotification: (threadId: string, handler: (method: string, params: Record<string, unknown>) => void) => {
@@ -170,6 +172,7 @@ test('releaseSession with expectedOwner rejects mismatched owner', async () => {
     request: async (method: string): Promise<unknown> => {
       if (method === 'thread/start') return { threadId: 'run-thread-006' };
       if (method === 'model/list') return { data: [] };
+      if (method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
       return {};
     },
   });

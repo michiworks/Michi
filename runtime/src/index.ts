@@ -43,9 +43,16 @@ export {
   expandSkillPrompt, renderSkillBlock, scanSkillRoots, substituteSkillArguments, SKILL_FILE_MAX_BYTES, type SkillScanRoot,
 } from './core/skills';
 
+export type { TokenCounts } from './contract/events';
+
 // Types reachable through the session and workflow contracts.
-export { MULTI_MODEL_PHASES, MULTI_MODEL_STEP_STATUSES, MULTI_MODEL_SYNTHESIS_STATUSES } from 'michi-shared';
+export { GRAPH_BLOCKED_KINDS, GRAPH_ERROR_KINDS, GRAPH_PHASES, MULTI_MODEL_PHASES, MULTI_MODEL_STEP_STATUSES, MULTI_MODEL_SYNTHESIS_STATUSES } from 'michi-shared';
 export type {
+  BlockedBy, BlockedKind, ChatPermissionChoice, ErrorKind, GraphAccess, GraphInputReceipt,
+  GraphPhase, GraphPresetDraftAnswer, GraphPresetDraftStatus, GraphSegment,
+  GraphSegmentKind, GraphStepStatus, MultiModelGraphFinishView, MultiModelGraphLaneView,
+  MultiModelGraphPresetDraftView, MultiModelGraphStepView, MultiModelGraphStub,
+  MultiModelGraphView, PresetArg,
   ModelServiceTier, MultiModelContext, MultiModelPermissionMode, MultiModelPhase, MultiModelRunView,
   MultiModelStepKind, MultiModelStepStatus, MultiModelStepView, MultiModelSynthesisStatus,
   MultiModelSynthesisView, MultiModelThreadView, SessionUltracodeState,

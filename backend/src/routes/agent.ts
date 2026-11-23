@@ -1,11 +1,9 @@
-import { isReasoningLevel, REASONING_LEVELS } from 'michi-shared';
+import { applyAgentOptions } from '../services/agentOptions';
 import { Router, Request, Response, NextFunction } from "express";
 import { crewRoutes } from "./crew";
 import {
   getAgentConfig,
-  updateAgentConfig,
   updateAgentModelForRuntime,
-  updateAgentReasoningForRuntime,
   resolveModel,
   resolveReasoning,
   resolveProvider,
@@ -23,8 +21,7 @@ import { listRuntimes, getRuntime } from "../agents/registry";
 import { staticRuntimeDescriptor } from "../agents/runtimeStaticDescriptors";
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
 import { hasProviders } from "../agents/types";
-import { getModelReasoningOptions } from '../agents/modelReasoning';
-import { getProviderInfo, providerRequiresUserKey } from "../agents/pi/piProviders";
+import { providerRequiresUserKey } from "../agents/pi/piProviders";
 import { evaluateProviderReadiness } from "../services/providerReadiness";
 import {
   hasBedrockCredentials,
@@ -40,10 +37,11 @@ import {
   getWebSearchProviderStatuses,
   setWebSearchApiKey,
 } from "../services/webSearch";
-import type { AgentRuntime, AgentStatus, AgentRuntimeOption, AgentReasoning, RuntimeAvailability, ModelInfo } from "../agents/types";
+import type { AgentRuntime, AgentStatus, AgentRuntimeOption, RuntimeAvailability, ModelInfo } from "../agents/types";
 
 import type { RuntimeCatalogCache } from "../agents/runtimeModelCache";
 import type { CustomAgentsFeatureControl } from '../services/customAgentsFeatureGate';
+import { resolveDefaultChatServiceTier } from '../services/chatServiceTier';
 
 
 export interface AgentRouteOptions {
@@ -79,21 +77,13 @@ export function chooseSanitizedModel(
   return models.find((m) => m.isDefault)?.id ?? ids[0];
 }
 
-/**
- * Whether a runtime (and provider, for provider runtimes) lists a model id a
- * client asked to save, directly or through the runtime's alias
- * canonicalizer. A provider's own default model is accepted even when its
- * live catalog omits it. An empty catalog cannot be checked and accepts the
- * id, matching chooseSanitizedModel. Throws when the catalog cannot be read.
- */
-async function isModelListed(runtime: AgentRuntime, modelId: string, providerId: string | undefined): Promise<boolean> {
-  if (!runtime.listModels) return true;
-  const providers = providerId && hasProviders(runtime) ? await runtime.listProviders() : [];
-  if (providers.find((entry) => entry.id === providerId)?.defaultModel === modelId) return true;
-  const ids = (await runtime.listModels({ provider: providerId })).map((model) => model.id);
-  if (ids.length === 0 || ids.includes(modelId)) return true;
-  const canonical = runtime.canonicalModelId?.(modelId);
-  return !!canonical && ids.includes(canonical);
+/** Refresh dynamic runtimes before answering; provider catalogs still use their own scope. */
+async function listRuntimeModels(runtime: AgentRuntime, provider: string | undefined, refresh: boolean): Promise<ModelInfo[]> {
+  if (refresh && runtime.refreshModels) {
+    const models = await runtime.refreshModels();
+    if (!runtime.capabilities.providerModels) return models;
+  }
+  return runtime.listModels ? runtime.listModels({ provider }) : [];
 }
 
 /** Bedrock credentials are shared by every account: in cloud mode only an admin manages them. */
@@ -167,6 +157,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
         modelByRuntime: cfg.modelByRuntime,
         reasoning: resolveReasoning(cfg.runtime, userId),
         reasoningByRuntime: cfg.reasoningByRuntime,
+        defaultServiceTier: resolveDefaultChatServiceTier(userId),
         nativeResumeByRuntime: cfg.nativeResumeByRuntime ?? {},
         nativeForkByRuntime: cfg.nativeForkByRuntime ?? {},
         workflowsByRuntime: cfg.workflowsByRuntime ?? {},
@@ -228,6 +219,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       modelByRuntime: getAgentConfig(userId).modelByRuntime,
       reasoning: resolveReasoning(cfg.runtime, userId),
       reasoningByRuntime: cfg.reasoningByRuntime,
+      defaultServiceTier: resolveDefaultChatServiceTier(userId),
       nativeResumeByRuntime: cfg.nativeResumeByRuntime ?? {},
       nativeForkByRuntime: cfg.nativeForkByRuntime ?? {},
       workflowsByRuntime: cfg.workflowsByRuntime ?? {},
@@ -238,186 +230,8 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
   });
 
   router.post("/agent/options", async (req: Request, res: Response) => {
-    const userId = req.user?.id as string | undefined;
-    const cfg = getAgentConfig(userId);
-    const patch: Partial<typeof cfg> = {};
-    let modelToSet: string | undefined;
-
-    // Model, provider and effort ids belong to one runtime. A client that
-    // still shows an earlier runtime names it here, so its picks are not
-    // stored under the runtime that has since become active. Optional for
-    // clients that predate it; the catalog check below still applies.
-    if (req.body?.expectedRuntime !== undefined) {
-      if (typeof req.body.expectedRuntime !== "string" || !req.body.expectedRuntime.trim()) {
-        res.status(400).json({ ok: false, error: "Invalid expectedRuntime" });
-        return;
-      }
-      if (req.body.expectedRuntime !== cfg.runtime) {
-        const label = getRuntime(cfg.runtime)?.label ?? cfg.runtime;
-        res.status(409).json({
-          ok: false,
-          code: "runtime_mismatch",
-          error: `The active runtime is now ${label}. Check the selection and try again.`,
-        });
-        return;
-      }
-    }
-
-    if (req.body?.nativeResumeByRuntime !== undefined) {
-      const value = req.body.nativeResumeByRuntime;
-      if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.entries(value).some(([id, enabled]) => !getRuntime(id) || typeof enabled !== 'boolean')) {
-        res.status(400).json({ ok: false, error: 'nativeResumeByRuntime must map registered runtimes to booleans' });
-        return;
-      }
-      patch.nativeResumeByRuntime = { ...value };
-    }
-
-    if (req.body?.nativeForkByRuntime !== undefined) {
-      const value = req.body.nativeForkByRuntime;
-      if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.entries(value).some(([id, enabled]) => !getRuntime(id) || typeof enabled !== 'boolean')) {
-        res.status(400).json({ ok: false, error: 'nativeForkByRuntime must map registered runtimes to booleans' });
-        return;
-      }
-      patch.nativeForkByRuntime = { ...value };
-    }
-
-    if (req.body?.workflowsByRuntime !== undefined) {
-      const value = req.body.workflowsByRuntime;
-      if (!value || typeof value !== 'object' || Array.isArray(value)
-        || Object.entries(value).some(([id, enabled]) => !getRuntime(id) || typeof enabled !== 'boolean')) {
-        res.status(400).json({ ok: false, error: 'workflowsByRuntime must map registered runtimes to booleans' });
-        return;
-      }
-      patch.workflowsByRuntime = { ...value };
-    }
-
-    if (req.body?.runtime !== undefined) {
-      if (typeof req.body.runtime !== "string" || !req.body.runtime.trim()) {
-        res.status(400).json({ ok: false, error: "Invalid runtime" });
-        return;
-      }
-      if (!getRuntime(req.body.runtime)) {
-        res.status(400).json({ ok: false, error: `Unknown runtime: ${req.body.runtime}` });
-        return;
-      }
-      patch.runtime = req.body.runtime;
-    }
-    if (req.body?.provider !== undefined) {
-      if (typeof req.body.provider !== "string" || !req.body.provider.trim()) {
-        res.status(400).json({ ok: false, error: "Invalid provider" });
-        return;
-      }
-      patch.provider = req.body.provider.trim();
-    }
-    if (req.body?.webSearchProvider !== undefined) {
-      if (!isWebSearchFeatureEnabled()) {
-        res.status(404).json({ ok: false, error: "web_search_disabled" });
-        return;
-      }
-      const value = req.body.webSearchProvider;
-      if (value !== null && !isWebSearchProviderId(value)) {
-        res.status(400).json({ ok: false, error: "Unknown web search provider" });
-        return;
-      }
-      patch.webSearchProvider = value;
-    }
-    if (req.body?.model !== undefined) {
-      if (typeof req.body.model !== "string" || !req.body.model.trim()) {
-        res.status(400).json({ ok: false, error: "Invalid model" });
-        return;
-      }
-      modelToSet = req.body.model.trim();
-    }
-    let reasoningToSet: AgentReasoning | undefined;
-    if (req.body?.reasoning !== undefined) {
-      if (!isReasoningLevel(req.body.reasoning)) {
-        res.status(400).json({
-          ok: false,
-          error: `Invalid reasoning level. Expected one of: ${REASONING_LEVELS.join(", ")}`,
-        });
-        return;
-      }
-      reasoningToSet = req.body.reasoning;
-    }
-    const runtimeForModel = getRuntime(patch.runtime ?? cfg.runtime);
-    const effectiveRuntime = patch.runtime ?? cfg.runtime;
-
-    // When switching runtime and no explicit provider was sent, auto-resolve
-    // the best provider for that runtime (based on key availability).
-    if (patch.runtime && !patch.provider) {
-      const resolved = resolveProvider(patch.runtime, userId);
-      patch.provider = resolved;
-    }
-
-    // When the user explicitly selects a provider, record it per-runtime
-    // so switching back to this runtime later restores their choice. Only
-    // provider runtimes (Pi) have this concept; recording the resolved
-    // fallback for kiro/claude would just pollute the map.
-    if (patch.provider && runtimeForModel?.capabilities.providerModels) {
-      patch.providerByRuntime = { [effectiveRuntime]: patch.provider };
-    }
-
-    const providerForModel = patch.provider ?? resolveProvider(effectiveRuntime, userId);
-    const providerInfo = runtimeForModel?.capabilities.providerModels
-      ? getProviderInfo(providerForModel)
-      : undefined;
-    if (providerInfo?.modelLocked) {
-      if (modelToSet !== undefined && modelToSet !== providerInfo.defaultModel) {
-        res.status(400).json({
-          ok: false,
-          error: `Provider model is locked to ${providerInfo.defaultModel}`,
-        });
-        return;
-      }
-      if (patch.provider !== undefined && modelToSet === undefined) {
-        modelToSet = providerInfo.defaultModel;
-      }
-    }
-    if (providerInfo && patch.provider !== undefined && modelToSet === undefined
-      && patch.provider !== resolveProvider(effectiveRuntime, userId)) {
-      modelToSet = providerInfo.defaultModel;
-    }
-    // Check only the id the client sent; the defaults filled in above come
-    // from the provider. An id from another runtime's catalog would otherwise
-    // be passed to this runtime on every new conversation.
-    const requestedModel = req.body?.model !== undefined ? modelToSet : undefined;
-    if (requestedModel !== undefined && runtimeForModel?.capabilities.models) {
-      const scopedProvider = runtimeForModel.capabilities.providerModels ? providerForModel : undefined;
-      try {
-        if (!await isModelListed(runtimeForModel, requestedModel, scopedProvider)) {
-          res.status(400).json({ ok: false, error: `This model is not available for ${runtimeForModel.label}.` });
-          return;
-        }
-      } catch {
-        res.status(503).json({ ok: false, error: 'Unable to verify the model. Please retry.' });
-        return;
-      }
-    }
-    if (reasoningToSet !== undefined && runtimeForModel) {
-      try {
-        const options = await getModelReasoningOptions(runtimeForModel, modelToSet ?? resolveModel(effectiveRuntime, userId), providerForModel, reasoningToSet);
-        if (!options.levels.includes(reasoningToSet)) {
-          res.status(400).json({ ok: false, error: 'This model does not support the selected thinking effort' });
-          return;
-        }
-      } catch {
-        res.status(503).json({ ok: false, error: 'Unable to verify model capabilities. Please retry.' });
-        return;
-      }
-    }
-    updateAgentConfig(patch, userId);
-    // Store under the runtime that was validated above. Re-reading the active
-    // runtime here would pick up a switch made by another request while the
-    // catalog checks were awaited.
-    if (modelToSet !== undefined) {
-      updateAgentModelForRuntime(effectiveRuntime, modelToSet, userId);
-    }
-    if (reasoningToSet !== undefined) {
-      updateAgentReasoningForRuntime(effectiveRuntime, reasoningToSet, userId);
-    }
-    res.json({ ok: true });
+    const result = await applyAgentOptions(req.body ?? {}, req.user?.id);
+    res.status(result.status).json(result.body);
   });
 
   // Runtime-scoped catalog for the Agent editor and per-node composer pickers:
@@ -430,11 +244,13 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       res.json({ providers: [], models: [], capabilities: null });
       return;
     }
-    const provider = typeof req.query.provider === "string" ? req.query.provider
-      : runtime.capabilities.providerModels ? resolveProvider(runtimeId, req.user?.id) : undefined;
+    const provider = runtime.capabilities.providerModels
+      ? typeof req.query.provider === "string" ? req.query.provider : resolveProvider(runtimeId, req.user?.id)
+      : undefined;
+    const refresh = req.query.refresh === "1";
 
     // Cache-first: return cached catalog immediately when available.
-    const cached = catalogCache?.loadCatalog(runtimeId, provider);
+    const cached = refresh ? null : catalogCache?.loadCatalog(runtimeId, provider);
     if (cached) {
       res.json({
         providers: cached.providers,
@@ -445,7 +261,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       void (async () => {
         try {
           const freshProviders = hasProviders(runtime) ? await runtime.listProviders() : [];
-          const freshModels = runtime.listModels ? await runtime.listModels({ provider }) : [];
+          const freshModels = await listRuntimeModels(runtime, provider, true);
           catalogCache!.saveCatalog(runtimeId, { models: freshModels, providers: freshProviders }, provider);
         } catch { /* best effort */ }
       })();
@@ -454,7 +270,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
 
     // Cache miss: synchronous fetch, then cache.
     const providers = hasProviders(runtime) ? await runtime.listProviders() : [];
-    const models = runtime.listModels ? await runtime.listModels({ provider }) : [];
+    const models = await listRuntimeModels(runtime, provider, refresh);
     catalogCache?.saveCatalog(runtimeId, { models, providers }, provider);
     res.json({ providers, models, capabilities: runtime.capabilities });
   });
@@ -478,7 +294,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const provider = active.capabilities.providerModels && typeof req.query.provider === "string"
       ? req.query.provider
       : effectiveProvider;
-    const models = active.listModels ? await active.listModels({ provider }) : [];
+    const models = await listRuntimeModels(active, provider, req.query.refresh === "1");
 
     // Sanitize-and-persist: if the persisted model id is missing or not
     // present in the freshly-fetched list, fall back to the runtime's

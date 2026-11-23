@@ -152,6 +152,12 @@ export interface TranslatorOptions {
   /** See ClaudeSubagentTrackerOptions.onBackgroundChange. */
   onBackgroundSubagents?: (sessionIds: string[]) => void;
   /**
+   * Asked for each parent tool call. True: the host refuses this call of
+   * Claude's own subagent tool (a PreToolUse redirect), so no agent starts
+   * and the roster gets no entry for it.
+   */
+  redirectsSubagent?: (toolUseId: string, toolName: string) => boolean;
+  /**
    * Asked at each successful `result`. True: the CLI runs another turn for
    * input the host sent during this one (a steer that was not folded in), so
    * this result is not the end of the host's turn. Its tokens are carried
@@ -416,7 +422,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           // forwarded subagent frames — which arrive next — have somewhere to
           // land. The Task chip itself still renders inline (below) marking the
           // spawn point in the parent transcript.
-          subagents.onParentToolUse(id, name, input);
+          if (!(id && options.redirectsSubagent?.(id, name))) subagents.onParentToolUse(id, name, input);
           if (streamedToolUseIds.has(id)) {
             emit({
               kind: 'tool_call_update',

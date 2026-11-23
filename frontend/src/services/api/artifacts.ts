@@ -9,6 +9,7 @@ import { HttpResponseError } from './httpError';
 export interface ArtifactReadResult {
   content: string;
   imageMime?: string;
+  pdf?: boolean;
   path: string;
   basename: string;
   extension: string;
@@ -27,10 +28,10 @@ export class ArtifactReadError extends Error {
 export async function fetchArtifactContent(
   workspaceId: string,
   filePath: string,
-  preview = false,
+  preview: boolean | 'contained' = false,
   signal?: AbortSignal,
 ): Promise<ArtifactReadResult> {
-  const url = `${workspaceBackendApiBase(workspaceId)}/artifacts/${encodeURIComponent(serverEntityId(workspaceId))}/read?path=${encodeURIComponent(filePath)}${preview ? '&preview=1' : ''}`;
+  const url = `${workspaceBackendApiBase(workspaceId)}/artifacts/${encodeURIComponent(serverEntityId(workspaceId))}/read?path=${encodeURIComponent(filePath)}${preview ? `&preview=${preview === 'contained' ? 'contained' : '1'}` : ''}`;
   const res = signal ? await backendFetch(url, { signal }) : await backendFetch(url);
   if (!res.ok) {
     // Missing and out-of-workspace files are bodyless 404s.

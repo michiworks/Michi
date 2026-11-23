@@ -80,6 +80,7 @@ const CREW_CAPABILITIES = {
   spawnBranches: true,
   nativeResume: true,
   nativeResumeSettings: ['model', 'reasoning'],
+  workflowLane: false,
 };
 
 describe('createCrewRuntime', () => {

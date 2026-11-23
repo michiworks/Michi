@@ -1,5 +1,5 @@
 import { isAssistantWorkspaceSettings, isSystemWorkspaceSettings } from 'michi-shared';
-import { assistantPurposeOf } from '../../assistant/identity';
+import { assistantPurposeOf, isAssistantNode } from '../../assistant/identity';
 import { getWorkspace } from '../dbRepository';
 
 /**
@@ -34,4 +34,14 @@ export function learnsFromConversation(nodeId: string, workspaceSettings: string
 /** Whether a workspace is a memory scope of its own: a system one never is (V's memories are the user's). */
 export function holdsWorkspaceMemories(workspaceId: string): boolean {
   return !isSystemWorkspaceSettings(getWorkspace(workspaceId)?.settings);
+}
+
+/** Resolve the sender from a stored node, including archived main conversations. */
+export function isCompanionConversation(nodeId: string | null | undefined): boolean {
+  return !!nodeId && isAssistantNode(nodeId) && assistantPurposeOf(nodeId) === 'main';
+}
+
+export function isCompanionExtractionBatch(turns: ReadonlyArray<{ nodeId: string }>): boolean {
+  const nodeId = turns[0]?.nodeId;
+  return !!nodeId && turns.every((turn) => turn.nodeId === nodeId) && isCompanionConversation(nodeId);
 }

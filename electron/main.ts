@@ -39,6 +39,8 @@ import {
   michiDotenvPath,
   readDotenvFile,
   readServiceState,
+  probeService,
+  unansweredServiceIsLive,
   runLaunchctl,
   serviceBuildStamp,
   servicePaths,
@@ -200,7 +202,7 @@ function backendFailedHtml(): string {
   font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
   background:${VIBRANCY_ENABLED ? 'transparent' : '#F5F2EE'};color:#8B7E74;font-size:13px;line-height:1.5">
 <div style="max-width:440px;padding:24px">
-<p style="margin:0 0 6px;font-weight:600">Michi's backend did not start.</p>
+<p style="margin:0 0 6px;font-weight:600">${backendMode === 'service' ? 'Michi is waiting for the background service.' : "Michi's backend did not start."}</p>
 <p style="margin:0">If it starts later, Michi opens here. The logs are in ${escapeHtml(LOG_DIR)}.</p>
 </div>
 </body></html>`;
@@ -823,7 +825,8 @@ async function waitForBackend(port: number, timeoutMs = 15_000): Promise<void> {
 async function watchBackendBoot(port: number): Promise<void> {
   startupMark('backend_health_wait_start', { port });
   try {
-    await waitForBackend(port, BOOT_HEALTH_TIMEOUT_MS);
+    if (backendMode === 'service') await waitForVerifiedService(port, BOOT_HEALTH_TIMEOUT_MS);
+    else await waitForBackend(port, BOOT_HEALTH_TIMEOUT_MS);
     elog('INFO', 'boot', 'backend ready', { port });
     startupMark('backend_health_ready', { port });
     setBackendBoot('ready');
@@ -833,12 +836,16 @@ async function watchBackendBoot(port: number): Promise<void> {
     startupMark('backend_health_failed', { port, error: (err as Error).message });
     setBackendBoot('failed');
   }
+  let retryDelay = 1000;
+  const waitingSince = Date.now();
   while (!appQuitting && backendBoot === 'failed') {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, retryDelay));
+    retryDelay = Math.min(5000, retryDelay * 2);
     const current = resolvedBackendPort;
     if (appQuitting || current === null) return;
-    if (await probeHealth(current, 1_000)) {
-      elog('INFO', 'boot', 'backend ready after its deadline', { port: current });
+    const probe = await probeService(current, 1_000);
+    if (probe.state === 'answered' && (backendMode === 'service' ? await verifiedServiceBuild(current, probe.health) : probe.health.status === 'healthy' && probe.health.service === 'michi-backend')) {
+      elog('INFO', 'boot', 'backend ready after its deadline', { port: current, waitedMs: Date.now() - waitingSince });
       setBackendBoot('ready');
     }
   }
@@ -941,30 +948,32 @@ function serviceSupport(): { supported: boolean; reason?: string } {
 
 type BackendHealth = Partial<MichiBackendHealth>;
 
-function probeHealth(port: number, timeoutMs = 1500): Promise<BackendHealth | null> {
-  return new Promise((resolve) => {
-    const req = http.get({ hostname: '127.0.0.1', port, path: '/api/health', timeout: timeoutMs }, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (chunk: string) => {
-        body += chunk;
-        if (body.length > 64_000) req.destroy();
-      });
-      res.on('end', () => {
-        if (res.statusCode !== 200) return resolve(null);
-        try { resolve(JSON.parse(body) as BackendHealth); } catch { resolve(null); }
-      });
-    });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(null));
-  });
-}
-
 function isOurService(health: BackendHealth | null): boolean {
   return !!health
+    && health.status === 'healthy'
     && health.service === 'michi-backend'
     && health.serverId === expectedServerId({ ...readDotenvFile(michiDotenvPath()), ...process.env })
     && health.serviceMode === true;
+}
+
+async function verifiedServiceBuild(port: number, health: BackendHealth): Promise<boolean> {
+  if (!isOurService(health)) return false;
+  if (health.serviceBuild === serviceBuildStamp(app.getAppPath(), app.getVersion())) return true;
+  // A service that first answered after a stall may belong to the preceding app build.
+  await ensureServiceRunning(port);
+  return false;
+}
+
+async function waitForVerifiedService(port: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let delay = 200;
+  while (!appQuitting && Date.now() < deadline) {
+    const probe = await probeService(port, Math.min(1500, deadline - Date.now()));
+    if (probe.state === 'answered' && await verifiedServiceBuild(port, probe.health)) return;
+    await new Promise(resolve => setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now()))));
+    delay = Math.min(4000, delay * 2);
+  }
+  throw new Error('Waiting for the background service to identify itself');
 }
 
 async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean> {
@@ -978,11 +987,16 @@ async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean
 
 /**
  * Make sure our LaunchAgent serves `port` with the current app build,
- * installing or restarting it as needed. Resolves true once healthy.
+ * installing it if absent or updating an identified older build. The boot watcher verifies readiness.
  */
 async function ensureServiceRunning(port: number): Promise<boolean> {
   const build = serviceBuildStamp(app.getAppPath(), app.getVersion());
-  const health = await probeHealth(port);
+  const probe = await probeService(port);
+  const health = probe.state === 'answered' ? probe.health : null;
+  if (await unansweredServiceIsLive(probe, runLaunchctl, os.userInfo().uid)) {
+    elog('INFO', 'service', 'waiting for the background service', { port, probe: probe.state });
+    return true; // The boot watcher checks the service identity before opening its URL.
+  }
   if (isOurService(health) && health!.serviceBuild === build) return true;
   if (health && !isOurService(health)) {
     elog('WARN', 'service', 'port is held by a different backend', { port, serviceMode: health.serviceMode });
@@ -1003,12 +1017,15 @@ async function ensureServiceRunning(port: number): Promise<boolean> {
   try {
     elog('INFO', 'service', health ? 'restarting background service for this build' : 'starting background service', { port, build });
     await installAndStartService({ spec, run: runLaunchctl, uid: os.userInfo().uid, plistFile: SERVICE_PATHS.plistFile });
+    if (probe.state !== 'unverified') return true;
+    // Another process accepted the probe and may keep the port, so attach only once our service answers.
     await waitForBackend(port, 30_000);
+    const started = await probeService(port);
+    return started.state === 'answered' && isOurService(started.health);
   } catch (err) {
     elog('ERROR', 'service', 'background service did not start', { port, err: (err as Error).message });
     return false;
   }
-  return isOurService(await probeHealth(port));
 }
 
 /** Attach to the background service when enabled, else fork the app-owned backend. */
@@ -1064,6 +1081,7 @@ async function setBackgroundServiceEnabled(enabled: boolean): Promise<Background
       if (await ensureServiceRunning(port)) {
         backendMode = 'service';
         resolvedBackendPort = port;
+        await waitForVerifiedService(port, 30_000);
       } else {
         writeServiceState(SERVICE_PATHS.stateFile, { enabled: false, port });
         await stopService({ run: runLaunchctl, uid, plistFile: SERVICE_PATHS.plistFile, removePlist: true }).catch(() => {});
@@ -2035,6 +2053,10 @@ handleDesktopInvoke('app:readFilePreview', async (_ev, absPath: unknown) => {
     const extension = path.extname(absPath).slice(1).toLowerCase();
     const mime = IMAGE_MIME.get(extension);
     const data = await fs.promises.readFile(absPath);
+    if (extension === 'pdf') {
+      if (!data.subarray(0, 1024).includes('%PDF-')) return null;
+      return { kind: 'pdf', dataUrl: `data:application/pdf;base64,${data.toString('base64')}`, size: stat.size, modifiedAt: stat.mtimeMs, extension };
+    }
     if (mime) {
       return { kind: 'image', dataUrl: `data:${mime};base64,${data.toString('base64')}`, size: stat.size, modifiedAt: stat.mtimeMs, extension };
     }

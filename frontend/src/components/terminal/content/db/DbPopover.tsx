@@ -188,7 +188,7 @@ export function DbSwitch({ label, checked, onChange }: { label: string; checked:
   return (
     <button type="button" role="switch" aria-checked={checked} className="michi-db-switch" onClick={() => onChange(!checked)}>
       <span className="michi-db-switch__label">{label}</span>
-      <span className="michi-db-switch__track" aria-hidden="true" />
+      <span className="ui-switch" aria-hidden="true"><span className="ui-switch__knob" /></span>
     </button>
   );
 }

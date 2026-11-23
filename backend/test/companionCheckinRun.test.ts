@@ -73,6 +73,8 @@ import {
   upsertItem,
 } from '../src/services/companion/repository';
 import { getCompanionSettings } from '../src/services/companion/settings';
+import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
+import { resolveChatServiceTier } from '../src/services/chatServiceTier';
 import type { CompanionMaterial, CompanionTurnKind, CompanionTurnRequest } from '../src/services/companion/types';
 import { chatOwner } from './helpers/owners';
 
@@ -249,6 +251,24 @@ describe('a check-in on the real chatHub', () => {
     assert.deepEqual(fromRun.map((change) => [change.id, change.title ?? null]), fromMessage.map((change) => [change.id, change.title ?? null]));
     return Object.fromEntries(fromMessage.map((change) => [change.id, change.title ?? null]));
   }
+
+  test('a check-in keeps the background speed chosen at its start', async () => {
+    updateMetaAgentSettings({ serviceTier: 'ultrafast' });
+    const req = request();
+    const nodeId = checkinNodeId(req.runId);
+    manager.script = {
+      reply: 'All done.',
+      during: () => {
+        assert.equal(resolveChatServiceTier(nodeId), 'ultrafast');
+        updateMetaAgentSettings({ serviceTier: null });
+        assert.equal(resolveChatServiceTier(nodeId), 'ultrafast', 'a settings change applies to the next check-in');
+      },
+    };
+    await runner().run(req);
+    const next = request();
+    manager.script = { reply: 'Done.', during: () => assert.equal(resolveChatServiceTier(checkinNodeId(next.runId)), null) };
+    await runner().run(next);
+  });
 
   test('S lives for one run: made in the assistant workspace, private, posted into V for every window, discarded and purged with nothing left that names it', async () => {
     const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Plan', now: Date.now() - MINUTE });

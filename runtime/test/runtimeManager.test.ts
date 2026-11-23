@@ -61,6 +61,18 @@ test('re-registering an id replaces the runtime and keeps its list position', ()
   assert.deepEqual(m.list(), [second, codex]);
 });
 
+test('unregister drops the runtime; registering it again puts it last', () => {
+  const m = manager();
+  m.register(runtime('example'));
+  m.register(runtime('codex'));
+  m.unregister('example');
+  assert.equal(m.get('example'), undefined);
+  const again = runtime('example');
+  m.register(again);
+  assert.deepEqual(m.list().map((r) => r.id), ['codex', 'example']);
+  assert.equal(m.get('example'), again);
+});
+
 test('list returns a copy', () => {
   const m = manager();
   m.register(runtime('kiro'));

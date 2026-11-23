@@ -22,9 +22,15 @@ import {
 import { assertAgentOwnerWritable } from '../services/agentOwnerDeletionGate';
 import { AgentRunContractError, edgeRowId, isCheckinNodeId, isSystemWorkspaceSettings, type AgentRunBackupFragmentV2 } from 'michi-shared';
 import { requireWorkspaceOwner } from './middleware/ownership';
+import { restoreSavedPageNotesQuietly, savedPageNotesForBackup } from '../services/pages/savedPages';
 
+/**
+ * Version 3 is version 2 with the notes of Artifacts' pages (unified pages):
+ * an export says 3 only when it carries some, so a backup without notes
+ * still imports into a backend that knows only 2.
+ */
 export interface BackupPayload {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   exportedAt: number;
   app: string;
   workspaces: Array<{
@@ -34,8 +40,20 @@ export interface BackupPayload {
     edges: EdgeRow[];
     messages: MessageRow[];
     contexts: ContextRow[];
+    /** Version 3: by context id, the notes on that Artifact's page (the blocks after its file); only Artifacts with notes. */
+    savedPageNotes?: Record<string, unknown[]>;
   }>;
   agents?: AgentRunBackupFragmentV2;
+}
+
+/** The workspace with its Artifacts' notes (savedPageNotes), when it has any. */
+function withSavedPageNotes(data: BackupPayload['workspaces'][number]): BackupPayload['workspaces'][number] {
+  const notes = savedPageNotesForBackup(data.workspace.id, data.contexts.map((context) => context.id));
+  return Object.keys(notes).length ? { ...data, savedPageNotes: notes } : data;
+}
+
+function backupVersion(workspaces: BackupPayload['workspaces']): 2 | 3 {
+  return workspaces.some((workspace) => workspace.savedPageNotes) ? 3 : 2;
 }
 
 function agentOwnerId(req: express.Request): string {
@@ -277,6 +295,13 @@ function contextRowForSave(source: ContextRow, id: string, workspaceId: string,
   };
 }
 
+/** A version 3 workspace's notes by context id, dropping any entry that is not a list. */
+function savedPageNotesOf(workspace: BackupPayload['workspaces'][number]): Record<string, unknown[]> {
+  const raw = workspace.savedPageNotes;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([, notes]) => Array.isArray(notes))) as Record<string, unknown[]>;
+}
+
 function validateWorkspaceGraph(workspace: BackupPayload['workspaces'][number]): void {
   const workspaceId = workspace.workspace.id;
   const treeIds = new Set(workspace.trees.map((tree) => tree.id));
@@ -329,9 +354,9 @@ export function setupBackupRoutes(): express.Router {
       const userId: string | undefined = process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined;
       const ownerUserId = agentOwnerId(req);
       if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
-      const workspaces = loadAllWorkspaces(userId).filter(portable).map(withoutUnpromotedHelpers).map(sanitizeWorkspace);
+      const workspaces = loadAllWorkspaces(userId).filter(portable).map(withoutUnpromotedHelpers).map(sanitizeWorkspace).map(withSavedPageNotes);
       const payload: BackupPayload = {
-        version: 2,
+        version: backupVersion(workspaces),
         exportedAt: Date.now(),
         app: 'michi',
         workspaces,
@@ -356,11 +381,12 @@ export function setupBackupRoutes(): express.Router {
       if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
       const data = loadFullWorkspace(req.params.workspaceId, userId);
       if (!data || !portable(data)) return res.status(404).json({ error: 'Workspace not found' });
+      const workspaces = [withSavedPageNotes(sanitizeWorkspace(withoutUnpromotedHelpers(data)))];
       const payload: BackupPayload = {
-        version: 2,
+        version: backupVersion(workspaces),
         exportedAt: Date.now(),
         app: 'michi',
-        workspaces: [sanitizeWorkspace(withoutUnpromotedHelpers(data))],
+        workspaces,
         agents: exportAgentRunBackup(ownerUserId, req.params.workspaceId),
       };
       res.json(payload);
@@ -378,7 +404,7 @@ export function setupBackupRoutes(): express.Router {
       if (!body || body.app !== 'michi') {
         return res.status(400).json({ error: 'Invalid backup file: missing or wrong app field' });
       }
-      if (body.version !== 1 && body.version !== 2) {
+      if (body.version !== 1 && body.version !== 2 && body.version !== 3) {
         return res.status(400).json({ error: 'Unsupported backup version' });
       }
       if (!Array.isArray(body.workspaces)) {
@@ -392,8 +418,8 @@ export function setupBackupRoutes(): express.Router {
       const userId: string | undefined = process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined;
       const ownerUserId = agentOwnerId(req);
       if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
-      if (body.version === 2 && !body.agents) {
-        return res.status(400).json({ error: 'Invalid backup: version 2 requires an agents fragment' });
+      if (body.version !== 1 && !body.agents) {
+        return res.status(400).json({ error: `Invalid backup: version ${body.version} requires an agents fragment` });
       }
       let workspaceCount = 0;
       let importedDefinitions = 0;
@@ -502,11 +528,18 @@ export function setupBackupRoutes(): express.Router {
             saveContext(contextRowForSave(c, requiredMapped(contextIdMap, c.id, 'Context'), workspaceId,
               mapped(nodeIdMap, c.origin_node_id), mapped(messageIdMap, c.origin_message_id)), userId);
           }
+          // Version 3: each Artifact's notes go onto its page, by its new id.
+          if (body.version === 3) {
+            for (const [contextId, notes] of Object.entries(savedPageNotesOf(ws))) {
+              const restoredId = contextIdMap.get(contextId);
+              if (restoredId) restoreSavedPageNotesQuietly(restoredId, notes);
+            }
+          }
           const activeTreeId = mapped(treeIdMap, ws.workspace.active_tree_id);
           getDb().prepare('UPDATE workspaces SET active_tree_id = ? WHERE id = ?')
             .run(activeTreeId, workspaceId);
         }
-        if (body.version === 2 && body.agents) {
+        if (body.version !== 1 && body.agents) {
           const imported = importAgentRunBackup({
             ownerUserId,
             fragment: body.agents,

@@ -477,7 +477,7 @@ function settleConsolidationRun(run: ExtractionRunRecord, current: ExtractionRun
     const error = `The model gave ${current.invalidCalls} invalid answers (at most ${MEMORY_EXTRACTION_LIMITS.maxRepairs} repairs); its notes were left as they were`;
     try {
       runInTransaction(() => {
-        if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) throw new Error('The scheduler no longer owns this run');
+        if (!ownsUnattendedRun(run.runId, input.claimedBy)) throw new Error('The scheduler no longer owns this run');
         settleUnreadableConsolidation({ ownerUserId, runId: run.id, batch, through, now: input.now });
         end('failed', error, { proposed: 0, dropped: 0, noChange: batch.notes.size });
       });
@@ -503,7 +503,7 @@ function settleConsolidationRun(run: ExtractionRunRecord, current: ExtractionRun
   let committed: ReturnType<typeof commitConsolidation> | { error: string };
   try {
     committed = runInTransaction(() => {
-      if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) return { error: 'The scheduler no longer owns this run; nothing was changed' };
+      if (!ownsUnattendedRun(run.runId, input.claimedBy)) return { error: 'The scheduler no longer owns this run; nothing was changed' };
       const fresh = getExtractionRun(run.id, ownerUserId);
       if (!fresh || fresh.state !== 'active') return { error: 'The consolidation run already settled' };
       const result = commitConsolidation(payload, {
@@ -673,7 +673,7 @@ function settleTopicsRun(run: ExtractionRunRecord, current: ExtractionRunRecord,
     return notFiled('The staged answer could not be read');
   }
   const outcome: { summary: string } | { error: string } = runInTransaction((): { summary: string } | { error: string } => {
-    if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
+    if (!ownsUnattendedRun(run.runId, input.claimedBy)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
     const fresh = getExtractionRun(run.id, ownerUserId);
     if (!fresh || fresh.state !== 'active') return { error: 'Automatic memory run already settled' };
     const labeled = commitTopicsPayload(payload, { ownerUserId, listed: fresh.related.map(({ ref, memoryId }) => ({ ref, memoryId })) });
@@ -1199,7 +1199,7 @@ export function settleMemoryExtractionRun(input: SettleExtractionInput): { statu
   let outcome: { counts: CommitCounts; excluded: number; forgotten: number } | { error: string } | { removed: true } | { cameBack: true };
   try {
     outcome = runInTransaction(() => {
-      if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
+      if (!ownsUnattendedRun(run.runId, input.claimedBy)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
       const fresh = getExtractionRun(run.id, run.ownerUserId);
       if (!fresh || fresh.state !== 'active') return { error: 'Automatic memory run already settled' };
       // The user removed or kept out of memory something these turns say while the model read them (forget what was
@@ -1263,7 +1263,7 @@ function settleUnreadable(
   let outcome: { error: string } | null;
   try {
     outcome = runInTransaction(() => {
-      if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
+      if (!ownsUnattendedRun(run.runId, input.claimedBy)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
       const fresh = getExtractionRun(run.id, run.ownerUserId);
       if (!fresh || fresh.state !== 'active') return { error: 'Automatic memory run already settled' };
       if (!advanceRunConversation(run, sources, input.now)) return { error: 'The conversation\'s automatic memory position moved; nothing was saved' };
@@ -1332,7 +1332,7 @@ function settleProfileRun(run: ExtractionRunRecord, current: ExtractionRunRecord
   let outcome: { summary: string } | { error: string };
   try {
     outcome = runInTransaction(() => {
-      if (!ownsUnattendedRun(run.runId, input.claimedBy, input.now)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
+      if (!ownsUnattendedRun(run.runId, input.claimedBy)) return { error: 'The scheduler no longer owns this run; nothing was saved' };
       const fresh = getExtractionRun(run.id, ownerUserId);
       if (!fresh || fresh.state !== 'active') return { error: 'Automatic memory run already settled' };
       const committed = commitProfilePayload(payload, {

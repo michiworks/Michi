@@ -1,6 +1,6 @@
 # 在 Michi 中使用 KiroCrew
 
-更新于 2026-10-13，适用于 Michi Crew App **0.6.0** 和官方 Crew **0.9.0-insider.6**。
+更新于 2026-11-18，适用于 Michi Crew App **0.6.1**。文末的真实验收记录基于官方 Crew **0.9.0-insider.6**。
 
 Crew 提供后端；一次接入后，聊天、审批、模型、Memory、恢复和分叉都在 **Michi** 操作。**Michi MCP 和 sessionApproval 必选，App 已默认包含。** 保持 Crew 运行。
 
@@ -8,7 +8,7 @@ Crew 提供后端；一次接入后，聊天、审批、模型、Memory、恢复
 
 公开安装器默认把代码放在 `~/Michi`；请按第 8 节从该目录运行兼容 helper，生成带明确安装路径的 Crew App，并将生成文件保存到专用持久目录，再完成第 3 节授权。不要把公开安装目录与 `~/.michi` 数据目录混淆。
 
-下方直接安装 `~/.michi/crew-app` 的流程仅适用于确实把源码和构建安装在 `~/.michi` 的用户。macOS 桌面 App 位于 `~/Applications/michi.app`。先更新到包含 Crew App 0.6.0 的版本：
+下方直接安装 `~/.michi/crew-app` 的流程仅适用于确实把源码和构建安装在 `~/.michi` 的用户。macOS 桌面 App 位于 `~/Applications/michi.app`。先更新到包含 Crew App 0.6.1 的版本：
 
 ```sh
 michi update
@@ -89,7 +89,7 @@ App 创建；**Michi Crew** 可以拖进你自己的文件夹。文件夹按名�
 
 ## 5. 审批在哪里选，四个按钮有什么用
 
-在 **Michi Settings → Model → Permissions** 设置审批模式。
+在 **Michi Settings → Runtime & model → Permissions** 设置审批模式。
 
 - **Use global permissions 开启**：所有对话统一使用全局模式，composer 隐藏审批开关。
 - **关闭**：各对话在 composer 中选择 **Ask / Trust**。

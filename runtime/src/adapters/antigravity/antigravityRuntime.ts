@@ -30,6 +30,8 @@ const ANTIGRAVITY_CAPABILITIES: Partial<AgentCapabilities> = {
     // A session's system prompt is its chat's own.
     warmSessions: false,
     nativeResume: true,
+    // No guarded agent holds a read-only workflow step to reading.
+    workflowLane: false,
     // Kept: nativeResumeSettings (agy forgets model and reasoning on
     // session/load, so both are applied again), saveContext and
     // spawnBranches (Michi's MCP tools).

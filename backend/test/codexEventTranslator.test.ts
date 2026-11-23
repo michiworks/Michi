@@ -257,7 +257,28 @@ describe('codexEventTranslator', () => {
       },
     });
 
-    assert.deepEqual(emitted, [{ kind: 'context_usage', contextUsagePercentage: 100 }]);
+    assert.deepEqual(emitted, [{ kind: 'context_usage', contextUsagePercentage: 100, turnTokens: { totalTokens: 250_000 } }]);
+  });
+
+  test('usage keeps the last request\'s counts and adds the turn\'s own from the thread total, as the turn runs and at its end', () => {
+    const { emitted, feed, startTurn } = makeTranslator();
+    startTurn();
+    // A resumed thread had spent 1,000 tokens before this turn's two requests.
+    feed('thread/tokenUsage/updated', { tokenUsage: { modelContextWindow: 200_000,
+      total: { totalTokens: 1_500, inputTokens: 1_350, outputTokens: 150 },
+      last: { totalTokens: 500, inputTokens: 450, outputTokens: 50 } } });
+    feed('thread/tokenUsage/updated', { tokenUsage: { modelContextWindow: 200_000,
+      total: { totalTokens: 2_200, inputTokens: 1_980, outputTokens: 220 },
+      last: { totalTokens: 700, inputTokens: 630, outputTokens: 70 } } });
+    feed('turn/completed', { turn: { status: 'completed' } });
+
+    assert.deepEqual(emitted.filter((event) => event.kind === 'context_usage').map((event) => (event as AnyEv)['turnTokens']), [
+      { totalTokens: 500, inputTokens: 450, outputTokens: 50 },
+      { totalTokens: 1_200, inputTokens: 1_080, outputTokens: 120 },
+    ]);
+    const usage = emitted.find((event) => event.kind === 'usage_summary') as AnyEv;
+    assert.equal(usage['inputTokens'], 630);
+    assert.deepEqual(usage['turnTokens'], { totalTokens: 1_200, inputTokens: 1_080, outputTokens: 120 });
   });
 
   test('thread/tokenUsage/updated without modelContextWindow emits nothing', () => {

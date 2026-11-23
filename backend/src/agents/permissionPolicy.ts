@@ -13,6 +13,8 @@
  * - in a check-in's own turn, whatever is not a read or a local change is
  *   refused (backgroundRefusal);
  * - a turn the user sent follows the chat's mode, whatever it read.
+ * Before all of these, a step of a workflow plan (plan v2) follows its lane
+ * and the run's autonomy snapshot (workflowLaneDecision).
  */
 
 import { getRuntimeDeps } from "./runtimeDeps";
@@ -23,7 +25,7 @@ import { chatNodeOf } from './ownerMapping';
 import { isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
 import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
-import { noteRuntimeToolApproval } from './taintedToolGate';
+import { noteRuntimeToolApproval, readOnlyLaneMichiRule } from './taintedToolGate';
 
 /**
  * The chat node whose modes, grants and reset token apply to an owner;
@@ -133,7 +135,7 @@ const MEMORY_SELF_SCOPED_TOOLS = michiToolNames(['memory_search', 'memory_save',
 // tool scopes itself whatever the model passes. They change nothing.
 // michi_list_tools is Kiro Crew's relay listing Michi's tools.
 const MICHI_READ_ONLY_TOOLS = michiToolNames([
-    'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'michi_list_tools',
@@ -188,10 +190,14 @@ const ARTIFACT_READ_TOOLS: ReadonlySet<string> = new Set<string>(ARTIFACT_READ_T
 // grant must not stand in for the card, so the runtime lets them through and
 // the tool decides. Michi's own only (isMichiTool): another server's tool of
 // the same name asks as any tool does.
-const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation']);
+const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings']);
 
 // The plan card is the consent: proposing runs nothing, and the list is read-only.
 const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models']
+    .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
+
+// The policy card is the consent: proposing writes no policy (services/delegationPolicies.ts).
+const DELEGATION_PROPOSAL_TOOLS = new Set(['propose_delegation_policy']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
 
 // Michi's reply metadata (mcpServer.ts): the host asks for it every turn, and it only
@@ -204,7 +210,7 @@ const HOST_METADATA_TOOLS = new Set(['set_branch_overview', 'set_follow_ups', 's
 // where it needs one (companion_session_send asks for the exact text), so
 // no runtime prompt is added on top, as for scoped thread messaging above.
 const COMPANION_SELF_GATED_TOOLS = new Set(['companion_items', 'companion_item', 'companion_check_now',
-    'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose',
+    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose',
     'companion_set_name', 'companion_set_notifications', 'companion_read', 'companion_pipeline_detail',
     'companion_session_send', 'companion_headline', 'nothing_to_do']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
@@ -223,11 +229,76 @@ function selfGated(owner: RuntimeSessionOwner, toolName: string, nativeRequest: 
     return COMPANION_SELF_GATED_TOOLS.has(toolName) || CHAT_SELF_SCOPED_TOOLS.has(toolName)
         || isMichiTool(ARTIFACT_READ_TOOLS, toolName, nativeRequest, hostTool)
         || isMichiTool(OWN_APPROVAL_TOOLS, toolName, nativeRequest, hostTool)
-        || MULTI_MODEL_TOOLS.has(toolName) || HOST_METADATA_TOOLS.has(toolName);
+        || MULTI_MODEL_TOOLS.has(toolName) || DELEGATION_PROPOSAL_TOOLS.has(toolName) || HOST_METADATA_TOOLS.has(toolName);
 }
 
 /** Why a forced ask asks, in the card the user sees. */
 export interface ForcedAsk { decision: 'ask'; reason: string; verdict: CallVerdict }
+
+/** A workflow step's lane rule for a call, and why (the card's line for an ask, the refusal's for a deny). */
+export interface LaneDecision { decision: PermissionDecision; reason: string; verdict: CallVerdict }
+
+const laneDecision = (decision: PermissionDecision, what: string, verdict: CallVerdict): LaneDecision => ({
+    decision, verdict,
+    reason: decision === 'deny' ? `A read-only workflow step does not do this (${what}).`
+        : decision === 'ask' ? `Michi asks before a workflow step does this (${what}).` : '',
+});
+
+/**
+ * The rule of a workflow step's lane for this call (plan v2, §6), ahead of
+ * every other rule: Michi's self-gated tools, the background refusal, the
+ * forced asks and a work conversation's allow. The step comes from
+ * services/turnGuard.ts (a turn the run registered); its autonomy snapshot
+ * stands in for the chat's mode. Null when the turn is no step, or for a
+ * write lane's self-gated tools, whose own rules hold.
+ * - read-only lane: readOnlyCallDecision, where a network read that only
+ *   reads (`gh pr view`, WebFetch) asks under Ask and runs otherwise. Codex
+ *   asks only to leave its read-only sandbox, and runs what is allowed
+ *   outside it: these rules are its only gate;
+ * - write lane: under Ask every call but a read asks; under Trust an egress
+ *   asks; under YOLO a dangerous egress asks.
+ */
+export function workflowLaneDecision(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail = {}, nativeRequest = false,
+    hostTool = false): LaneDecision | null {
+    const step = chatTurnGuard(owner)?.workflowStep;
+    if (!step) return null;
+    if (step.access === 'write' && selfGated(owner, toolName, nativeRequest, hostTool)) return null;
+    const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
+    const what = verdict.why ?? toolName;
+    if (step.access === 'write') {
+        const asks = step.autonomy === 'ask' ? verdict.consequence !== 'read'
+            : verdict.consequence === 'egress' && (step.autonomy === 'trust' || !!verdict.danger);
+        return laneDecision(asks ? 'ask' : 'allow', what, verdict);
+    }
+    return laneDecision(readOnlyCallDecision(toolName, verdict, step.autonomy === 'ask' ? 'ask' : 'allow'), what, verdict);
+}
+
+/**
+ * The rule of work that may only read (a read-only workflow step, a
+ * read-only Agent Run's broker: runtimeRunExecutor) for a call and its
+ * verdict. Michi's own tools follow readOnlyLaneMichiRule, as at its MCP
+ * dispatch, and run what reaches outside only when `networkRead` allows. A
+ * read, and a local command that only reads (CallVerdict.readsOnly: `git
+ * log`, `rg`, `cat a | head`), runs; a network read that only reads
+ * (`gh pr view`, WebFetch) gets `networkRead`, and any other network read
+ * (`npm install`, `wget`) asks unless `networkRead` refuses it; a
+ * credential read and what Michi cannot read (`unclear`, which holds writes
+ * it cannot rule out: `dd`, `crontab -e`, another agent, an unknown tool)
+ * ask; any other local change (a git download into the repository
+ * included) or an egress is refused.
+ */
+export function readOnlyCallDecision(toolName: string, verdict: CallVerdict, networkRead: PermissionDecision): PermissionDecision {
+    const michi = readOnlyLaneMichiRule(toolName, networkRead === 'allow');
+    if (michi) return michi === 'run' ? 'allow' : 'deny';
+    if (verdict.writesHere) return 'deny';
+    switch (verdict.consequence) {
+        case 'read': return 'allow';
+        case 'local': return verdict.readsOnly ? 'allow' : 'deny';
+        case 'network_read': return verdict.readsOnly || networkRead === 'deny' ? networkRead : 'ask';
+        case 'credential_read': case 'unclear': return 'ask';
+        default: return 'deny';
+    }
+}
 
 const WHY_DRIVEN = 'Michi is doing this work for you';
 const WHY_SOURCED = 'this work started from content someone else wrote';
@@ -237,10 +308,15 @@ const WHY_SOURCED = 'this work started from content someone else wrote';
  * Q26; narrowed 2026-11-13): in a turn Michi drove (services/turnGuard.ts),
  * a dangerous egress (callConsequence `danger`) asks. Null otherwise: the
  * work conversation runs it, or the mode decides. Michi's self-gated tools
- * are never forced (their own rules hold).
+ * are never forced (their own rules hold), unless a workflow step's lane
+ * asks first (workflowLaneDecision).
  */
 export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail = {}, nativeRequest = false,
     hostTool = false): ForcedAsk | null {
+    // A workflow step's ask is single-use too: no grant or trust for the session may answer its lane's next call.
+    // Its deny is never forced: an adapter that reads the forced ask first would show a card for it.
+    const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
+    if (lane) return lane.decision === 'ask' ? { decision: 'ask', reason: lane.reason, verdict: lane.verdict } : null;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return null;
     const guard = chatTurnGuard(owner);
     // A check-in's own turn has nobody to ask: backgroundRefusal refuses instead.
@@ -261,6 +337,8 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
  */
 export function backgroundRefusal(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail = {}, nativeRequest = false,
     hostTool = false): string | null {
+    const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
+    if (lane) return lane.decision === 'deny' ? lane.reason : null;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return null;
     if (!chatTurnGuard(owner)?.background) return null;
     const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
@@ -274,10 +352,13 @@ export function backgroundRefusal(owner: RuntimeSessionOwner, toolName: string, 
  * metadata, native requests ask in Ask mode; Pi also gates unknown/MCP tools
  * before execution. In a Michi-driven turn (D19, Q26), forcedChatDecision
  * asks first, and what it lets through runs without asking (a work
- * conversation). `hostTool`: PermissionDecisionRequest.hostTool. */
+ * conversation). A workflow step's lane decides before all of them
+ * (workflowLaneDecision). `hostTool`: PermissionDecisionRequest.hostTool. */
 export function resolveChatPolicy(owner: RuntimeSessionOwner, ownerUserId: string | null, toolName: string, nativeRequest = false,
     mode = chatPermissionMode(owner, ownerUserId), hostTool = false, detail: ChatCallDetail = {}): PermissionDecision {
     const nodeId = permissionNodeId(owner);
+    const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
+    if (lane) return lane.decision;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return 'allow';
     if (backgroundRefusal(owner, toolName, detail, nativeRequest, hostTool)) return 'deny';
     if (forcedChatDecision(owner, toolName, detail, nativeRequest, hostTool)) return 'ask';

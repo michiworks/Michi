@@ -39,8 +39,8 @@ vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { bypassPermissi
 vi.mock('../../state/useNodeSearch', () => ({
   useNodeSearch: (query: string) => ({
     nodes: query ? [
-      { nodeId: 'n1', workspaceId: 'w1', workspaceName: 'Workspace A', nodeTitle: 'Plan the launch', treeId: null, lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Workspace A'], snippets: [{ messageId: 'm1', role: 'user', snippet: 'plan A' }] },
-      { nodeId: 'n-sys', workspaceId: 'sys', workspaceName: 'Assistant', nodeTitle: 'Plan with the assistant', treeId: null, lastMessageAt: 2, totalMatches: 1, breadcrumb: ['Assistant'], snippets: [{ messageId: 'm2', role: 'user', snippet: 'plan secret' }] },
+      { nodeId: 'n1', workspaceId: 'w1', workspaceName: 'Workspace A', nodeTitle: 'Plan the launch', treeId: null, lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Plan the launch'], snippets: [{ messageId: 'm1', role: 'user', snippet: 'plan A' }] },
+      { nodeId: 'n-sys', workspaceId: 'sys', workspaceName: 'Assistant', nodeTitle: 'Plan with the assistant', treeId: null, lastMessageAt: 2, totalMatches: 1, breadcrumb: ['Plan with the assistant'], snippets: [{ messageId: 'm2', role: 'user', snippet: 'plan secret' }] },
     ] : [],
     totalNodes: query ? 2 : 0,
     status: query ? 'ready' : 'idle',
@@ -88,7 +88,7 @@ describe('CommandPalette and the assistant', () => {
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
     search('plan');
     // Message search runs on the debounced query.
-    await screen.findByText(/Messages · 1 node$/);
+    await screen.findByText(/Messages · 1 chat$/);
     expect(document.body.textContent).toContain('Plan the launch');
     expect(document.body.textContent).not.toContain('Plan with the assistant');
     expect(document.body.textContent).not.toContain('plan secret');
@@ -104,7 +104,7 @@ describe('CommandPalette and the assistant', () => {
     try {
       render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
       search('plan');
-      await screen.findByText(/Messages · 1 node$/);
+      await screen.findByText(/Messages · 1 chat$/);
       expect(document.body.textContent).not.toContain('plan secret');
     } finally {
       projects.splice(1, 0, sys);

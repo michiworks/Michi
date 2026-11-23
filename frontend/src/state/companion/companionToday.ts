@@ -2,6 +2,8 @@ import {
   COMPANION_CHECKIN_KINDS,
   companionAgo,
   companionItemRaise,
+  companionGroupMatches,
+  type CompanionTodayGroup,
   type CompanionCheckinKind,
   type CompanionConfigurableSource,
   type CompanionItemDto,
@@ -49,12 +51,20 @@ type CompanionTodayAction =
   | { kind: 'open'; label: string; item: CompanionItemDto }
   | { kind: 'done'; label: string };
 
+/**
+ * A fact a row shows as a tag ahead of its summary, not as words in it
+ * (owner, 2026-11-22): `due` a deadline the item states, `wait` what a
+ * conversation waits for or how long a CR has, `fail` a turn that failed,
+ * `plain` anything else (a CR's revision).
+ */
+export interface CompanionTodayTag { tone: 'due' | 'wait' | 'fail' | 'plain'; text: string }
+
 /** One row: a single item, or several of one kind that read as one line. */
 export interface CompanionTodayEntry {
   /** Stable across renders and snapshots: the fold and group state is kept by it. */
   key: string;
   kind: string;
-  /** Oldest change first, so "Start with the oldest" is the first member. */
+  /** Oldest change first: a group opens with its oldest member on top. */
   items: CompanionItemDto[];
   title: string;
   summary: string | null;
@@ -65,9 +75,16 @@ export interface CompanionTodayEntry {
   now: boolean;
   /** Several items of one kind: the rows behind the summary line. */
   members: CompanionTodayEntry[] | null;
+  /** Facts shown as tags before the summary. */
+  tags?: CompanionTodayTag[];
+  /** Who it is from (a CR's author): the row shows their initials. */
+  people?: string[];
+  /** Why Michi put it here (its judgement of a mail, or a check-in's raise): folded away until the user asks (owner, 2026-11-22). */
+  reason?: string | null;
 }
 
 export interface CompanionTodayFold {
+  group?: CompanionTodayGroup;
   key: string;
   summary: string;
   meta: string;
@@ -205,6 +222,7 @@ const RAISED_RANK = 5;
  */
 export function companionTodayPlace(item: CompanionItemDto, now: number): Placement | null {
   const placement = PLACE[item.subtype]?.(item) ?? null;
+  if (item.source === 'email' && (item.triage?.choice === 'notify' || item.triage?.choice === 'keep')) return { place: WAITING, rank: RAISED_RANK, kind: 'raised' };
   if (!placement || placement.place === HEALTH || !companionItemRaise(item, now)) return placement;
   // Ranks are only comparable inside a place: one from elsewhere takes the raise's own.
   if (placement.place === WAITING) return { ...placement, rank: Math.min(placement.rank, RAISED_RANK) };
@@ -218,6 +236,9 @@ interface Row {
   summary: string | null;
   action: CompanionTodayAction | null;
   meta?: string;
+  tags?: CompanionTodayTag[];
+  people?: string[];
+  reason?: string | null;
 }
 
 interface RowSpec {
@@ -233,6 +254,47 @@ const first = (label: string, items: readonly CompanionItemDto[]): CompanionToda
   return target ? { kind: 'open', label, item: target } : null;
 };
 const threadsOf = (item: CompanionItemDto): number => factNumber(item, 'threadsAwaitingYou') ?? 1;
+
+/** A review CR's own title (cr.ts keeps it in the facts), else the summary's last clause. */
+const crTitle = (item: CompanionItemDto): string | null => factText(item, 'title') ?? lastClause(item);
+
+/**
+ * What a conversation waits for, as a tag, and the rest of its summary
+ * (sources/michi.ts writes "Waiting for your approval: …", "Asked: …",
+ * "Failed: …"): the tag carries the kind, the words keep only the subject.
+ */
+const WAIT_TAGS: Readonly<Record<string, CompanionTodayTag>> = {
+  approval: { tone: 'wait', text: 'Your approval' },
+  question: { tone: 'wait', text: 'Your answer' },
+  asked: { tone: 'wait', text: 'Your answer' },
+  block: { tone: 'wait', text: 'Your answer' },
+  failed: { tone: 'fail', text: 'Failed' },
+  interrupted: { tone: 'fail', text: 'Interrupted' },
+};
+const WAIT_PREFIX = /^(?:Waiting for your (?:approval|answer)|Asked(?: you a question)?|Failed|Interrupted)(?::\s*|$)/;
+function waitWords(item: CompanionItemDto): Pick<Row, 'summary' | 'tags'> {
+  const tag = typeof item.facts.wait === 'string' ? WAIT_TAGS[item.facts.wait] : undefined;
+  if (!tag) return { summary: item.summary };
+  const rest = (item.summary ?? '').replace(WAIT_PREFIX, '').trim();
+  return { summary: rest || null, tags: [tag] };
+}
+
+/** A CR waiting on the user's review: its title, who asked, and its revision and wait as tags. */
+function reviewRow(item: CompanionItemDto): Row {
+  const author = factText(item, 'author');
+  const revision = factNumber(item, 'revision');
+  const days = factNumber(item, 'idleWorkdays');
+  const tags: CompanionTodayTag[] = [];
+  if (revision !== null && revision > 1) tags.push({ tone: 'plain', text: `rev ${revision}` });
+  if (days !== null && days >= 1) tags.push({ tone: 'wait', text: plural(Math.floor(days), 'day') });
+  return {
+    title: crTitle(item) ?? `${crOf(item)} is waiting for your review`,
+    summary: [author, crOf(item)].filter((part): part is string => !!part).join(' · '),
+    people: author ? [author] : [],
+    tags,
+    action: open('Review it', item),
+  };
+}
 
 /** What each row of "Waiting on you" says, and the one step it offers. */
 const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
@@ -265,7 +327,7 @@ const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
     }),
   },
   'michi-waiting': {
-    one: (item) => ({ title: item.title, summary: item.summary, action: open(item.facts.wait === 'approval' ? 'Go approve' : 'Go answer', item) }),
+    one: (item) => ({ title: item.title, ...waitWords(item), action: open(item.facts.wait === 'approval' ? 'Go approve' : 'Go answer', item) }),
     many: (items) => ({
       title: `${items.length} conversations are waiting on you`,
       summary: list(items.map((item) => `${item.title} (${item.facts.wait === 'approval' ? 'approval' : 'answer'})`)),
@@ -305,13 +367,17 @@ const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
     }),
   },
   'cr-review': {
-    one: (item) => ({ title: `${crOf(item)} is waiting for your review`, summary: item.summary, action: open('Review it', item) }),
-    many: (items) => ({
-      title: `${items.length} of other people’s CRs wait for your review`,
-      summary: list(items.map(crOf)),
-      meta: spanText(items.map((item) => factNumber(item, 'idleWorkdays')), 'workday'),
-      action: first('Start with the oldest', items),
-    }),
+    one: reviewRow,
+    many: (items) => {
+      const people = [...new Set(items.map((item) => factText(item, 'author')).filter((author): author is string => author !== null))];
+      return {
+        title: `${items.length} CRs to review`,
+        summary: people.length ? list(people) : list(items.map(crOf)),
+        people,
+        meta: spanText(items.map((item) => factNumber(item, 'idleWorkdays')), 'day'),
+        action: first('Start with the oldest', items),
+      };
+    },
   },
 };
 
@@ -327,10 +393,20 @@ function raisedLine(item: CompanionItemDto, now: number): Row {
   return { title: item.title, summary: item.summary, action: open('Open it', item) };
 }
 
-/** An item's row with the reason the check-in raised it today in place of its summary, when one holds. */
+/** A deadline a mail states, as the tag in front of its row's summary. */
+const dueTags = (item: CompanionItemDto): CompanionTodayTag[] => (item.triage?.due ? [{ tone: 'due', text: `Due ${item.triage.due}` }] : []);
+
+/**
+ * An item's row with why Michi put it here: its judgement of a mail, or the
+ * reason a check-in raised it today. The row keeps its own summary; the
+ * reason waits behind "Why" (owner, 2026-11-22), and a deadline the mail
+ * states goes in front as a tag.
+ */
 function withRaise(row: Row, item: CompanionItemDto, now: number, name: string): Row {
+  const tags = [...dueTags(item), ...(row.tags ?? [])];
+  if (item.triage) return { ...row, tags, reason: item.triage.reason };
   const raise = companionItemRaise(item, now);
-  return raise ? { ...row, summary: `${name} raised this — ${raise.reason}` } : row;
+  return { ...row, tags, reason: raise ? `${name} raised this — ${raise.reason}` : row.reason ?? null };
 }
 
 /** One item of "On your plate" or "Everything else", compact: what it is, and its one step. */
@@ -346,7 +422,7 @@ const COMPACT: Readonly<Record<string, (item: CompanionItemDto, now: number) => 
   'cr-idle': (item) => ({
     title: crOf(item),
     summary: lastClause(item),
-    meta: spanText([factNumber(item, 'idleWorkdays')], 'workday'),
+    meta: spanText([factNumber(item, 'idleWorkdays')], 'day'),
     action: open('Open the CR', item),
   }),
   mail: (item, now) => ({ title: mailTopic(item), summary: mailSender(item), meta: companionAgo(item.changedAt, now), action: open('Open the mail', item) }),
@@ -356,23 +432,23 @@ const COMPACT: Readonly<Record<string, (item: CompanionItemDto, now: number) => 
   'meeting-soon': (item, now) => ({ title: item.title, summary: item.summary, meta: companionItemTime(item, now), action: open('Open the calendar', item) }),
 };
 
-/** The folded line each kind of "On your plate" gets. */
+/** The folded line each kind of "On your plate" gets: what it is; the fold shows how many beside it. */
 const MINE_FOLDS: Readonly<Record<string, (items: readonly CompanionItemDto[], now: number) => { summary: string; meta: string }>> = {
   'cr-approved': (items, now) => ({
-    summary: `${items.length} of your CRs ${items.length === 1 ? 'is' : 'are'} approved and not merged`,
+    summary: 'Approved, not merged',
     meta: companionAgo(Math.min(...items.map((item) => item.changedAt)), now),
   }),
-  'cr-draft': (items) => ({
-    summary: `${plural(items.length, 'draft')} of your own ${items.length === 1 ? 'is' : 'are'} not published`,
+  'cr-draft': () => ({
+    summary: 'Unpublished drafts',
     meta: '',
   }),
   'michi-stalled': (items) => ({
-    summary: `${plural(items.length, 'conversation')} you haven’t answered`,
+    summary: 'Unanswered conversations',
     meta: spanText(items.map((item) => factNumber(item, 'waitingDays')), 'day'),
   }),
   'cr-idle': (items) => ({
-    summary: `${items.length} of your CRs ${items.length === 1 ? 'has' : 'have'} had no activity`,
-    meta: spanText(items.map((item) => factNumber(item, 'idleWorkdays')), 'workday'),
+    summary: 'Your CRs with no activity',
+    meta: spanText(items.map((item) => factNumber(item, 'idleWorkdays')), 'day'),
   }),
 };
 
@@ -494,7 +570,10 @@ function group(items: readonly CompanionItemDto[], now: number): Map<CompanionTo
 
 function compactEntry(kind: string, item: CompanionItemDto, now: number): CompanionTodayEntry {
   const spec = COMPACT[kind](item, now);
-  return { key: `${kind}:${item.id}`, kind, items: [item], title: spec.title, summary: spec.summary, meta: spec.meta, action: spec.action, now: item.severity === 'now', members: null };
+  return {
+    key: `${kind}:${item.id}`, kind, items: [item], title: spec.title, summary: spec.summary, meta: spec.meta, action: spec.action,
+    now: item.severity === 'now', members: null, tags: dueTags(item), reason: item.triage?.reason ?? null,
+  };
 }
 
 function waitingEntry(kind: string, items: readonly CompanionItemDto[], now: number, name: string): CompanionTodayEntry | null {
@@ -513,9 +592,15 @@ function waitingEntry(kind: string, items: readonly CompanionItemDto[], now: num
     meta: row.meta ?? (single ? companionItemTime(items[0], now) : companionAgo(Math.max(...items.map((item) => item.changedAt)), now)),
     action: row.action,
     now: items.some((item) => item.severity === 'now'),
+    tags: row.tags,
+    people: row.people,
+    reason: row.reason ?? null,
     members: single ? null : items.map((item) => {
       const member = one(item);
-      return { key: `${kind}:${item.id}`, kind, items: [item], title: member.title, summary: member.summary, meta: companionItemTime(item, now), action: member.action, now: item.severity === 'now', members: null };
+      return {
+        key: `${kind}:${item.id}`, kind, items: [item], title: member.title, summary: member.summary, meta: companionItemTime(item, now), action: member.action,
+        now: item.severity === 'now', members: null, tags: member.tags, people: member.people, reason: member.reason ?? null,
+      };
     }),
   };
 }
@@ -566,6 +651,7 @@ function mailEntries(items: readonly CompanionItemDto[], now: number): Companion
 }
 
 export interface CompanionTodayInput {
+  groups?: readonly CompanionTodayGroup[];
   items: readonly CompanionItemDto[];
   settings: CompanionSettings;
   activity: readonly CompanionRunDto[];
@@ -587,10 +673,19 @@ export function companionTodayView(input: CompanionTodayInput, now: number): Com
   const mineKinds = [...(places.get(MINE)?.entries() ?? [])]
     .map(([kind, value]) => ({ kind, ...value }))
     .sort((a, b) => a.rank - b.rank);
-  const folds = mineKinds.map((kind): CompanionTodayFold => {
-    const line = MINE_FOLDS[kind.kind](kind.items, now);
-    return { key: `mine:${kind.kind}`, summary: line.summary, meta: line.meta, count: kind.items.length, entries: kind.items.map((item) => compactEntry(kind.kind, item, now)) };
-  });
+  const folds: CompanionTodayFold[] = [];
+  const placed = new Set<string>();
+  for (const group of input.groups ?? []) {
+    const entries = mineKinds.flatMap(({ kind, items }) => items.filter((item) => !placed.has(item.id) && companionGroupMatches(group, item, now))
+      .map((item) => { placed.add(item.id); return compactEntry(kind, item, now); }));
+    if (entries.length) folds.push({ key: group.id, group, summary: group.name, meta: `${entries.length} left`, count: entries.length, entries });
+  }
+  for (const kind of mineKinds) {
+    const items = kind.items.filter((item) => !placed.has(item.id));
+    if (!items.length) continue;
+    const line = MINE_FOLDS[kind.kind](items, now);
+    folds.push({ key: `mine:${kind.kind}`, summary: line.summary, meta: line.meta, count: items.length, entries: items.map((item) => compactEntry(kind.kind, item, now)) });
+  }
 
   const asideKinds = [...(places.get(ASIDE)?.entries() ?? [])]
     .map(([kind, value]) => ({ kind, ...value }))
@@ -631,5 +726,5 @@ export function companionTodayView(input: CompanionTodayInput, now: number): Com
 /** The header over the rows: what waits, counted from the rows themselves. */
 export function companionTodayHeadline(waiting: number): string {
   if (waiting === 0) return 'Nothing is waiting on you';
-  return `${waiting} ${waiting === 1 ? 'thing' : 'things'} waiting on you`;
+  return `${waiting} waiting on you`;
 }

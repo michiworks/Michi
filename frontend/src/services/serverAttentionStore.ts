@@ -9,6 +9,7 @@ import {
   type AttentionResolvedV1,
 } from 'michi-shared';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
+import { backendEntityId } from '../config/backendIdentity';
 
 /**
  * The attention records each backend connection delivered on its background
@@ -25,6 +26,10 @@ export type ServerAttentionFrame =
   | { type: 'resolved'; connectionId: string; resolved: AttentionResolvedV1 };
 
 const recordsByConnection = new Map<string, Map<string, AttentionNotificationV1>>();
+const NO_NODES: ReadonlySet<string> = new Set();
+/** What serverQuestionNodeIds last answered, and whether a frame has changed the records since. */
+let questionNodes: ReadonlySet<string> = NO_NODES;
+let questionNodesStale = false;
 /** Connections whose feed delivered a snapshot: their backend decides attention. */
 const deciding = new Set<string>();
 /** Connections whose capability probe advertised server attention. */
@@ -72,6 +77,7 @@ function parseFrame(connectionId: string, event: string, value: unknown): Server
 }
 
 function apply(frame: ServerAttentionFrame): void {
+  questionNodesStale = true;
   if (frame.type === 'snapshot') {
     deciding.add(frame.connectionId);
     recordsByConnection.set(frame.connectionId, new Map(frame.notifications.map((record) => [record.id, record])));
@@ -126,6 +132,37 @@ export function activeServerAttentionRecord(connectionId: string, id: string): A
 }
 
 /**
+ * Chat nodes a backend holds a question open for, on any connection: an
+ * active needs_input record with reason `question` that targets the node.
+ * That is an ask_user question while its turn runs, and a reply whose form,
+ * poll, choice or buttons wait on an answer (the backend's
+ * services/pages/chatBlockWait.ts), which outlives its turn, a reload and a
+ * restart. The sidebar marks them Needs you. Ids are this window's
+ * (backendEntityId): a record names its backend's node, which a remote
+ * connection's rows know as `remote:<connection>:<id>`. The same Set until a
+ * question comes or goes, so useSyncExternalStore can read it.
+ */
+export function serverQuestionNodeIds(): ReadonlySet<string> {
+  if (!questionNodesStale) return questionNodes;
+  questionNodesStale = false;
+  const next = new Set<string>();
+  for (const [connectionId, records] of recordsByConnection) {
+    for (const record of records.values()) {
+      if (record.kind !== 'needs_input' || record.reason !== 'question' || record.target.type !== 'node') continue;
+      try {
+        next.add(backendEntityId(connectionId, record.target.nodeId));
+      } catch {
+        // An id that names another connection's node marks no row of this one.
+      }
+    }
+  }
+  if (next.size !== questionNodes.size || [...next].some((id) => !questionNodes.has(id))) {
+    questionNodes = next.size === 0 ? NO_NODES : next;
+  }
+  return questionNodes;
+}
+
+/**
  * The connection's active records, oldest first.
  * @testonly
  */
@@ -139,6 +176,8 @@ export function activeServerAttentionRecords(connectionId: string): AttentionNot
  */
 export function resetServerAttentionStore(): void {
   recordsByConnection.clear();
+  questionNodes = NO_NODES;
+  questionNodesStale = false;
   deciding.clear();
   capable.clear();
   listeners.clear();

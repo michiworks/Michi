@@ -58,7 +58,7 @@ function createBackend() {
     requests.push(`${req.method} ${req.url}`);
     if (req.method === 'GET' && req.url === '/api/health') {
       res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ service: 'michi-backend' }));
+      res.end(JSON.stringify({ status: 'healthy', service: 'michi-backend' }));
     } else if (req.method === 'GET' && req.url === '/api/attention/desktop/stream') {
       // Electron main's one subscription (attentionNotifications.ts).
       res.writeHead(200, { 'content-type': 'text/event-stream' });

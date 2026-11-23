@@ -8,7 +8,11 @@ export interface MichiBlockCtx {
   depth: number;
   /** Hands explicit block interaction to the native Spaces Assistant. False means unavailable/busy. */
   requestAssistant?: (block: MichiPageBlock, prompt: string, title: string, send: boolean) => boolean;
-  /** The host sends every request at once (a chat reply's blocks), never as a draft to review. */
+  /**
+   * The host sends every request at once, never as a draft to review. No
+   * host sets it now: a chat reply draws its blocks to answer as cards of its
+   * own (ChatBlocksView.tsx, chatBlocks/).
+   */
   sendsAlways?: boolean;
   /**
    * What was submitted through a form, poll or choice for its current content

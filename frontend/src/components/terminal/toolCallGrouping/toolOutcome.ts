@@ -15,8 +15,9 @@ import { stepName } from './toolStep';
 
 /* ══ Outcome-first copy (the 'line' agent-block chrome) ═════════════════════
    A run reads as one sentence: the LEAD says what came of it, the REST is the
-   remaining record. Lead priority: an unrecovered failure › the last
-   state-changing call › the first phrase. A step row names its call: the
+   remaining record. Lead priority: the last state-changing call › the first
+   phrase; a failure the run ended on is said apart, beside the sentence, and
+   leads only when the run did nothing else. A step row names its call: the
    agent's words as written (Claude's Bash `description`, `__tool_use_purpose`),
    else Michi's fact in the base form ("Edit index.css"); how it ended is its
    icon and a fragment ("exit 1", "denied"), not grammar. A run's sentence says
@@ -53,6 +54,8 @@ export interface ToolOutcome {
   denied: number;
   /** The run ended on a declined call: `lead` names it. */
   endedDenied?: boolean;
+  /** The run ended failing after other work: what failed ("typecheck failed", "2 failed"); `lead` says the rest. */
+  endedFailed?: string;
   /** Settled runs without an unrecovered failure: `lead` is this sentence,
    *  `phrases` what it keeps (≤ SUMMARY_MAX_PHRASES), `dropped` how many it
    *  counts as "+N", `full` every phrase (for the accessible name). */
@@ -330,10 +333,12 @@ function runPhrases(visible: readonly ToolCallState[], loud: ReadonlySet<string>
 /**
  * A settled run of calls as one sentence: what it looked at, then changed;
  * how its checks went (runPhrases). A run that ended on an unrecovered
- * failure leads with it instead, its first error line as the rest. An earlier
- * one leaves the sentence to what the run did, and the line counts it
- * ("1 failed"). Hidden plumbing tools are skipped. `recovered` holds failed
- * call ids a later call recovered (findRecoveries over the whole turn).
+ * failure still says what else it did, and names what failed apart
+ * (`endedFailed`: "typecheck failed"); one that did nothing else leads with
+ * the failure and its first error line. An earlier failure leaves the
+ * sentence to what the run did, and the line counts it ("1 failed"). Hidden
+ * plumbing tools are skipped. `recovered` holds failed call ids a later call
+ * recovered (findRecoveries over the whole turn).
  */
 export function summarizeOutcome(
   tools: readonly ToolCallState[],
@@ -344,30 +349,44 @@ export function summarizeOutcome(
   const deniedTools = visible.filter((t) => isDenied(t) && !recovered.has(t.id));
   const failedTools = visible.filter((t) => isFailedStatus(t.status) && !deniedTools.includes(t));
   const loud = failedTools.filter((t) => !recovered.has(t.id));
+  const loudIds = new Set(loud.map((t) => t.id));
   const counts = { failed: failedTools.length, unrecovered: loud.length, denied: deniedTools.length };
   if (visible.length === 0) return { lead: '', rest: '', restKind: 'record', icon: 'terminal', ...counts };
   const last = visible[visible.length - 1];
+  // A call that failed for good or was declined did nothing to say, except a failed
+  // check ("Typecheck failed"); nor did one stopped before its input arrived.
+  const silent = new Set([...loud, ...deniedTools].map((t) => t.id));
   if (loud.includes(last)) {
-    return { lead: stepName(last).text, rest: toolErrorLine(last), restKind: 'error', icon: 'fail', leadTool: last, ...counts };
+    const others = visible.filter((t) => !silent.has(t.id) && !saysNothing(t));
+    if (others.length === 0) {
+      return { lead: stepName(last).text, rest: toolErrorLine(last), restKind: 'error', icon: 'fail', leadTool: last, ...counts };
+    }
+    const loudChecks = loud.flatMap((t) => [checkOf(t)].filter((c): c is Check => !!c));
+    const endedFailed = loudChecks.length === loud.length
+      ? lowerFirst(checksText(loudChecks, loudIds))
+      : loud.length > 1 ? count(loud.length, 'failed', 'failed') : 'failed';
+    return { ...describeRun(others, loudIds), icon: 'fail', endedFailed, ...counts };
   }
   // A declined last call names what was asked: it did not run, and nothing failed.
   if (deniedTools.includes(last)) {
     return { lead: stepName(last).text, rest: '', restKind: 'record', icon: toolOutcomeIcon(last), leadTool: last, endedDenied: true, ...counts };
   }
-  // A call that failed for good or was declined did nothing to say, except a failed
-  // check ("Typecheck failed"); nor did one stopped before its input arrived.
-  const silent = new Set([...loud, ...deniedTools].map((t) => t.id));
   const said = visible.filter((t) => (!silent.has(t.id) || (checkOf(t) && !deniedTools.includes(t))) && !saysNothing(t));
   if (said.length === 0) return { lead: stepName(last).text, rest: '', restKind: 'record', icon: toolOutcomeIcon(last), leadTool: last, ...counts };
+  return { ...describeRun(said, loudIds), ...counts };
+}
+
+/** The sentence for the calls a run says: one call's phrase, else runPhrases capped to fit. */
+function describeRun(said: readonly ToolCallState[], loud: ReadonlySet<string>): Omit<ToolOutcome, 'failed' | 'unrecovered' | 'denied'> {
   if (said.length === 1) {
     const only = said[0];
     const p = toolPhrase(only);
     return {
       lead: p.text, rest: '', restKind: 'record', icon: toolOutcomeIcon(only), leadTool: only,
-      sentence: { phrases: [{ text: p.text, rank: 2, ...(p.said ? { said: true as const } : {}) }], dropped: 0, full: p.text }, ...counts,
+      sentence: { phrases: [{ text: p.text, rank: 2, ...(p.said ? { said: true as const } : {}) }], dropped: 0, full: p.text },
     };
   }
-  const phrases = runPhrases(said, new Set(loud.map((t) => t.id)));
+  const phrases = runPhrases(said, loud);
   const { kept, dropped } = capPhrases(phrases, SUMMARY_MAX_PHRASES);
   // The icon names the most significant call: the last state change, else the first call.
   const iconTool = [...said].reverse().find(changesState) ?? said[0];
@@ -378,6 +397,5 @@ export function summarizeOutcome(
     icon: toolOutcomeIcon(iconTool),
     leadTool: iconTool,
     sentence: { phrases: kept, dropped, full: sentenceOf(phrases) },
-    ...counts,
   };
 }

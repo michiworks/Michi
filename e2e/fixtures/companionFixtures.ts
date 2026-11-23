@@ -14,6 +14,7 @@ import {
   type CompanionSettings,
   type CompanionSnapshotDto,
   type CompanionStatusDto,
+  type CompanionTodayGroup,
 } from '../../shared/src/companion';
 
 /**
@@ -93,6 +94,7 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
     settings: { ...DEFAULT_COMPANION_SETTINGS, enabled: true, paused: false, ...options.settings } as CompanionSettings,
     items: [...(options.items ?? [])],
     cards: [...(options.cards ?? [])],
+    groups: [] as CompanionTodayGroup[],
     goals: [] as CompanionGoalDto[],
     reminders: [] as CompanionReminderDto[],
     notes: '',
@@ -128,6 +130,7 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
       conversation: options.conversation ?? null,
       items: open,
       cards: state.cards,
+      groups: state.groups,
       goals: state.goals,
       notes: state.notes,
       notesRevision: state.notesRevision,
@@ -259,9 +262,22 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
       const card = state.cards.find((entry) => entry.id === decodeURIComponent(cardMatch[1]));
       if (!card) { await json(route, { error: 'Card not found', code: 'not_found' }, 404); return true; }
       card.status = cardMatch[2] === 'apply' ? 'applied' : 'dismissed';
+      if (card.status === 'applied' && card.kind === 'group.add') {
+        const { name, basis, match } = card.payload;
+        if (typeof name === 'string' && typeof match === 'string' && (basis === 'workspace' || basis === 'topic')) {
+          state.groups.push({ id: card.id, name, basis, match });
+        }
+      }
       card.decidedAt = Date.now();
       changed();
       await json(route, card);
+      return true;
+    }
+    const disband = /^\/companion\/groups\/([^/]+)\/disband$/.exec(path);
+    if (method === 'POST' && disband) {
+      state.groups = state.groups.filter((group) => group.id !== disband[1]);
+      changed();
+      await json(route, { remembered: { id: 'mem-choice', version: 1, until: body().stopGrouping ? null : Date.now() + 14 * 86_400_000 } });
       return true;
     }
     if (method === 'PUT' && path === '/companion/notes') {

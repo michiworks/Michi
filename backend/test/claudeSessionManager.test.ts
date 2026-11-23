@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import * as sessionRegistry from '../src/agents/sessionRegistry';
 import { chatOwner, runOwner } from './helpers/owners';
@@ -257,6 +260,70 @@ describe('ClaudeSessionManager Agent Run ownership', () => {
       const warm = (manager as any).host.prompt.stableSystemPrompt((manager as any).metadataOutputMode, true, true);
       assert.equal((cold as any).systemPromptAppend, warm);
       assert.equal((restored as any).systemPromptAppend, warm);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  // A model with effort levels, so --effort is part of what a warm process started with.
+  const MODEL = 'claude-opus-5-5';
+
+  /** A manager with a one-process pool whose warm-ups `warmInit` answers (the mock child sends no init). */
+  function createPoolManager(warmInit: () => Promise<void> = async () => {}) {
+    const { ClaudeSession } = require('michi-runtime/internal/adapters/claude/ClaudeSession');
+    ClaudeSession.prototype.warmInit = warmInit;
+    return new Manager({
+      options: claudeTestOptions(),
+      bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null } as any,
+      mcpRegistry: makeMcpRegistry() as any,
+      concurrencyCap: 8,
+      currentModel: MODEL,
+      poolDisabled: false,
+      sessionsPerSlot: 1,
+      waitForWarm: false,
+    });
+  }
+
+  test('a new chat takes its workspace\'s warm process however the warm request spelled the folder', async () => {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-warm-')));
+    const alias = `${folder}-alias`;
+    fs.symlinkSync(folder, alias);
+    const manager = createPoolManager();
+    try {
+      await manager.warm(`${alias}/`, MODEL);
+      assert.equal(children.length, 1);
+      const chat = await manager.createSession({ id: 'warm-chat', cwd: folder, model: MODEL });
+      assert.equal((chat as any).child, children[0], 'the chat runs in the warm process');
+    } finally {
+      await manager.shutdown();
+      fs.rmSync(alias);
+      fs.rmSync(folder, { recursive: true });
+    }
+  });
+
+  test('a new chat at another effort starts its own process and leaves the warm one for the next chat', async () => {
+    const manager = createPoolManager();
+    try {
+      await manager.warm(process.cwd(), MODEL);
+      const other = (manager as any).host.config.defaultReasoning('claude') === 'low' ? 'high' : 'low';
+      const chat = await manager.createSession({ id: 'effort-chat', cwd: process.cwd(), model: MODEL, reasoning: other });
+      assert.notEqual((chat as any).child, children[0], '--effort is fixed when a process starts');
+      const next = await manager.createSession({ id: 'default-chat', cwd: process.cwd(), model: MODEL });
+      assert.equal((next as any).child, children[0]);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  test('a new chat that cold-spawned refills its workspace\'s warm slot', async () => {
+    let warmUps = 0;
+    const manager = createPoolManager(async () => { if (++warmUps === 1) throw new Error('warm-up failed'); });
+    try {
+      await manager.warm(process.cwd(), MODEL);
+      assert.equal(manager.stats().warm, 0);
+      await manager.createSession({ id: 'cold-chat', cwd: process.cwd(), model: MODEL });
+      for (let i = 0; i < 200 && manager.stats().warm === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+      assert.equal(manager.stats().warm, 1, 'the next chat there starts warm');
     } finally {
       await manager.shutdown();
     }

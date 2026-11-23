@@ -8,6 +8,7 @@ import { columnName, optionName } from './dbLabels';
 import { setColumnOps } from './dbOps';
 import type { DbEdit } from './views/viewTypes';
 import '../threads/threads.css';
+import { Button } from '../../../ui/controls';
 
 /** All threads' rows get one value at a time only for these; a title is each thread's own. */
 const THREADS_BATCH_COLUMNS = new Set(['state', 'next']);
@@ -173,7 +174,7 @@ function SetValueForm({
           <span>Column</span>
           <select
             data-autofocus
-            className="michi-db-select"
+            className="ui-select michi-db-select"
             value={column.id}
             onChange={(event) => {
               const next = columns.find((c) => c.id === event.currentTarget.value);
@@ -189,14 +190,14 @@ function SetValueForm({
       <label className="michi-db-form__row">
         <span>Set to</span>
         {picks(column) ? (
-          <select className="michi-db-select" value={raw} onChange={(event) => setRaw(event.currentTarget.value)}>
+          <select className="ui-select michi-db-select" value={raw} onChange={(event) => setRaw(event.currentTarget.value)}>
             {!allowed && <option value="">Empty</option>}
             {(column.options ?? []).filter((o) => !allowed || allowed.has(o.value)).map((o) => (
               <option key={o.value} value={o.value}>{optionName(db, column, o.value)}</option>
             ))}
           </select>
         ) : column.type === 'checkbox' ? (
-          <select className="michi-db-select" value={raw} onChange={(event) => setRaw(event.currentTarget.value)}>
+          <select className="ui-select michi-db-select" value={raw} onChange={(event) => setRaw(event.currentTarget.value)}>
             <option value="true">Checked</option>
             <option value="false">Not checked</option>
           </select>
@@ -212,9 +213,9 @@ function SetValueForm({
         )}
       </label>
       <div className="michi-db-form__actions">
-        <button type="submit" className="michi-db-btn michi-db-btn--primary">
+        <Button type="submit" variant="primary" size="sm">
           Set on {rows.length} {unit}{rows.length === 1 ? '' : 's'}
-        </button>
+        </Button>
       </div>
     </form>
   );

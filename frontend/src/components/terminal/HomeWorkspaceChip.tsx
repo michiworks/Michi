@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import ContextMenu, { menuOpenKey, type MenuSection } from '../ContextMenu';
 import { workspaceRemoteNote } from '../WorkspaceLocation';
+import { useRemoteRecoveryIssues } from '../../state/remoteRecovery';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { CheckIcon, FolderIcon, ICON_PX, strokeFor } from './icons';
 import { composerMenuBelowEdge, composerMenusOpenBelow } from './PaneComposerToolbarLeft';
@@ -50,6 +51,9 @@ export function HomeWorkspaceChip({
   const [menu, setMenu] = useState<{ x: number; y: number; anchorBottom: number; preferBelow: boolean; trigger: HTMLElement } | null>(null);
   const canClear = !!active && !!onClear;
   const connections = useBackendConnections();
+  const recoveryIssues = useRemoteRecoveryIssues();
+  const isOffline = (connectionId?: string) => recoveryIssues.some(issue => issue.connectionId === connectionId);
+  const activeOffline = isOffline(active?.backendConnectionId);
 
   const sections: MenuSection[] = [
     {
@@ -57,14 +61,16 @@ export function HomeWorkspaceChip({
       items:
         liveProjects.length === 0
           ? [{ id: 'empty', label: '— no workspaces —', disabled: true, run: () => {} }]
-          : liveProjects.map((p) => ({
-              id: `ws-${p.id}`,
-              label: p.name,
-              // Remote workspaces say which backend they live on; local ones need no note.
-              sublabel: workspaceRemoteNote(p.backendConnectionId, connections),
-              glyph: active?.id === p.id ? <CheckIcon size="sm" /> : undefined,
-              run: () => onSelect(p.id),
-            })),
+          : liveProjects.map((p) => {
+              const location = workspaceRemoteNote(p.backendConnectionId, connections);
+              return {
+                id: `ws-${p.id}`,
+                label: p.name,
+                sublabel: location && isOffline(p.backendConnectionId) ? `${location} · Offline` : location,
+                glyph: active?.id === p.id ? <CheckIcon size="sm" /> : undefined,
+                run: () => onSelect(p.id),
+              };
+            }),
     },
     {
       // Trailing slot reserved for action-style row; leading glyph keeps the
@@ -99,7 +105,7 @@ export function HomeWorkspaceChip({
       <button
         type="button"
         className="t-toolbar-chip"
-        title="Switch workspace"
+        title={activeOffline ? 'Switch workspace · Remote connection unavailable' : 'Switch workspace'}
         aria-haspopup="menu"
         aria-expanded={!!menu}
         data-empty={active ? undefined : ''}
@@ -114,7 +120,12 @@ export function HomeWorkspaceChip({
         <span className="home-workspace-chip__folder" style={{ display: 'inline-flex', color: 'var(--term-faint)', flexShrink: 0 }}>
           <FolderIcon />
         </span>
-        <span className="t-chip-label">{active?.name ?? 'no workspace'}</span>
+        <span className="t-chip-label home-workspace-chip__label">
+          <span>{active?.name ?? 'no workspace'}</span>
+          <span className="home-workspace-chip__status" role="status">
+            {activeOffline ? 'Offline' : ''}
+          </span>
+        </span>
       </button>
       {canClear && (
         // A sibling over the folder icon, not a child: a button cannot hold

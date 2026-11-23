@@ -101,9 +101,9 @@ it('uses model reasoning capabilities and clears runtime dependencies for the ac
     capabilitiesFor: { pi: { nativeResume: false, models: true, modes: false, permissions: false, providerModels: true, reasoning: true, supportedReasoningLevels: ['low', 'high'], apiKeys: true, warmSessions: false, saveContext: false, spawnBranches: false } },
     request: vi.fn(),
   };
-  render(<AgentRuntimeProfileFields catalog={catalog} onChange={onChange} value={{ runtimeId: 'pi', providerId: '', modelId: 'model', reasoning: 'high', modeId: 'plan' }} />);
+  render(<AgentRuntimeProfileFields catalog={catalog} onChange={onChange} value={{ runtimeId: 'pi', providerId: '', modelId: 'model', reasoning: 'high', serviceTier: '', modeId: 'plan' }} />);
   const reasoning = screen.getByLabelText('runtime reasoning') as HTMLSelectElement;
   expect([...reasoning.options].map((option) => option.value)).toEqual(['', 'high']);
   fireEvent.change(screen.getByLabelText('runtime runtime'), { target: { value: 'codex' } });
-  expect(onChange).toHaveBeenLastCalledWith({ runtimeId: 'codex', providerId: '', modelId: '', reasoning: '', modeId: '' });
+  expect(onChange).toHaveBeenLastCalledWith({ runtimeId: 'codex', providerId: '', modelId: '', reasoning: '', serviceTier: '', modeId: '' });
 });

@@ -225,7 +225,7 @@ function FilterPanel({ db, config, save }: { db: MichiDatabase; config: MichiDbV
         return (
           <div key={i} className="michi-db-rule">
             <select
-              className="michi-db-select"
+              className="ui-select michi-db-select"
               aria-label={`Filter ${i + 1} column`}
               value={f.column}
               onChange={(event) => {
@@ -238,7 +238,7 @@ function FilterPanel({ db, config, save }: { db: MichiDatabase; config: MichiDbV
             </select>
             {c && (
               <select
-                className="michi-db-select"
+                className="ui-select michi-db-select"
                 aria-label={`Filter ${i + 1} condition`}
                 value={f.op}
                 onChange={(event) => {
@@ -277,7 +277,7 @@ function ValueInput({ db, column: c, filter: f, label, onChange }: { db: MichiDa
   if (c.type === 'select' || c.type === 'multi' || (c.type === 'app' && c.options?.length)) {
     const value = typeof f.value === 'string' ? f.value : Array.isArray(f.value) ? f.value[0] ?? '' : '';
     return (
-      <select className="michi-db-select michi-db-rule__value" aria-label={label} value={value} onChange={(event) => onChange(event.currentTarget.value || undefined)}>
+      <select className="ui-select michi-db-select michi-db-rule__value" aria-label={label} value={value} onChange={(event) => onChange(event.currentTarget.value || undefined)}>
         <option value="">Pick one</option>
         {(c.options ?? []).map((o) => <option key={o.value} value={o.value}>{optionName(db, c, o.value)}</option>)}
       </select>
@@ -408,7 +408,7 @@ function SortPanel({ db, config, save }: { db: MichiDatabase; config: MichiDbVie
               <GripIcon aria-hidden="true" />
             </span>
             <select
-              className="michi-db-select michi-db-rule__grow"
+              className="ui-select michi-db-select michi-db-rule__grow"
               aria-label={`Sort ${i + 1} column`}
               value={s.column}
               onChange={(event) => put(sorts.map((x, j) => (j === i ? { ...x, column: event.currentTarget.value } : x)))}
@@ -417,7 +417,7 @@ function SortPanel({ db, config, save }: { db: MichiDatabase; config: MichiDbVie
             </select>
             {c && (
               <select
-                className="michi-db-select"
+                className="ui-select michi-db-select"
                 aria-label={`Sort ${i + 1} direction`}
                 value={s.dir}
                 onChange={(event) => put(sorts.map((x, j) => (j === i ? { ...x, dir: event.currentTarget.value === 'desc' ? 'desc' : 'asc' } : x)))}
@@ -462,7 +462,7 @@ function GroupPanel({
     <div className="michi-db-panel">
       <span className="michi-db-panel__cap">Group</span>
       <select
-        className="michi-db-select"
+        className="ui-select michi-db-select"
         aria-label="Group by"
         value={value}
         onChange={(event) => {

@@ -29,17 +29,18 @@ export function MetricsBlock({ block }: BlockProps) {
   );
 }
 
-const ARROWS = { up: '↑', down: '↓', flat: '→' } as const;
+export const ARROWS = { up: '↑', down: '↓', flat: '→' } as const;
 type Direction = keyof typeof ARROWS;
 
-function directionOf(delta: string, tone: unknown): Direction {
+/** Which way a stat's change points: its deltaTone, else the sign it is written with. */
+export function directionOf(delta: string, tone: unknown): Direction {
   if (tone === 'up' || tone === 'down' || tone === 'flat') return tone;
   if (/^\s*\+/.test(delta)) return 'up';
   if (/^\s*[-−–]/.test(delta)) return 'down';
   return 'flat';
 }
 
-function Spark({ values }: { values: number[] }) {
+export function Spark({ values }: { values: number[] }) {
   const lo = Math.min(...values);
   const hi = Math.max(...values);
   const span = hi - lo || 1;

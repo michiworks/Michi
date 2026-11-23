@@ -9,6 +9,7 @@ import type { ChatNodeState, ProjectEdge, Tree } from '../../state/chatTypes';
 import type { MoveTargetWorkspace } from '../../state/moveTargets';
 import type { OpenState } from '../../state/sidebarSelectors';
 import { treeHasUnread, isNodeUnread, nodeAttention, subtreeAttention, type RowAttention } from '../../state/sidebarSelectors';
+import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
 import { buildBranchChildrenOf } from '../../state/tree';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
 import { rowGeom, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
@@ -138,10 +139,11 @@ export default function ThreadRow({
   // What this thread needs from the user (R2): its root's own state while it is
   // expanded (each branch then speaks for itself), the strongest in its subtree
   // while it is collapsed — the rule its unread dot follows.
+  const questions = useServerQuestionNodeIds();
   const attentionSelector = useCallback(
     (nodes: Record<string, ChatNodeState>): RowAttention => {
       const now = Date.now();
-      const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now);
+      const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
       return expanded
         ? perNode(rootNodeId)
         : subtreeAttention(
@@ -152,7 +154,7 @@ export default function ThreadRow({
             branchChildrenOf,
           );
     },
-    [rootNodeId, projectEdges, focusedNodeId, branchChildrenOf, expanded],
+    [rootNodeId, projectEdges, focusedNodeId, branchChildrenOf, expanded, questions],
   );
   const attention = useStructuralSelector(attentionSelector);
   const treeName = tree.name;
@@ -183,10 +185,13 @@ export default function ThreadRow({
   const [renaming, setRenaming] = useState(false);
   const renameRef = useRef<HTMLInputElement>(null);
   const geom = rowGeom(prefs.sidebarRowStyle);
-  // The current row keeps its ⋯ showing; its right padding keeps its title and
-  // workspace lines from running under it. (A caret, when there is one,
-  // already keeps that room.)
-  const paddingClearsKebab = geom.isCard && isActive && !!subtitle && !hasBranches;
+  // The current or menu-open row keeps its ⋯ showing; its right padding keeps
+  // the title, workspace line and state chip from running under it. (A caret,
+  // when there is one, already keeps that room.)
+  const paddingClearsKebab = geom.isCard && (isActive || !!menu) && !hasBranches;
+  // A card with a workspace line says its state there, after the name; a
+  // one-line row says it after its title.
+  const twoLine = geom.isCard && geom.subtitleInRow && !!subtitle;
   const newPanePulse = useNewPanePulse(tree.rootNodeId);
   // Same rule in every mode: the rail is a SUMMARY for a collapsed subtree, so
   // it's suppressed once the row is expanded and each branch speaks for itself.
@@ -372,6 +377,8 @@ export default function ThreadRow({
         ) : (<>
           {temporary && <TemporaryChatGlyph />}
           <span
+            className="sb-row-title"
+            data-kebab-cleared={paddingClearsKebab || hasBranches || undefined}
             data-provisional={provisional || undefined}
             style={{
               flex: 1,
@@ -387,7 +394,9 @@ export default function ThreadRow({
             {label}
           </span>
         </>)}
-        <RowAttentionChip attention={attention} />
+        {!twoLine && (
+          <RowAttentionChip attention={attention} yields={!(geom.isCard && hasBranches) && !paddingClearsKebab} />
+        )}
         {!geom.isCard && !!tree.pinnedAt && <PinMark />}
         {prefs.showSidebarTimestamps && (
           <span style={{ color: 'var(--term-muted)', fontSize: 'var(--sb-ts-fs, var(--fs-sm))', marginRight: 2 }}>
@@ -398,7 +407,7 @@ export default function ThreadRow({
           <CheckIcon size="sm" style={{ color: 'var(--term-select)', flexShrink: 0 }} />
         )}
         </div>
-        {geom.isCard && geom.subtitleInRow && subtitle && (
+        {twoLine && (
           <div
             data-row-workspace=""
             style={{
@@ -406,6 +415,11 @@ export default function ThreadRow({
               alignItems: 'center',
               gap: 6,
               marginTop: 2,
+              // A state at the line's end keeps clear of the hover ⋯; the name
+              // shrinks first. The current row's padding, or a caret, already does.
+              ...(attention !== 'none' && !hasBranches && !paddingClearsKebab
+                ? { marginRight: caretKebabClearance(geom) }
+                : {}),
               fontSize: 'var(--sb-ts-fs, var(--fs-md))',
               color: 'var(--term-muted)',
               overflow: 'hidden',
@@ -414,16 +428,21 @@ export default function ThreadRow({
           >
             <SubtitleFolder />
             <span
-              style={{
-                flex: 1,
-                minWidth: 0,
-                overflow: 'hidden',
-                maskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
-                WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
-              }}
+              style={attention === 'none'
+                ? {
+                    flex: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    maskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
+                    WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
+                  }
+                // Followed by the state: as wide as the name, so the state
+                // sits right after it. A fade would dim a name that fits.
+                : { flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
             >
               {subtitle}
             </span>
+            <RowAttentionChip attention={attention} sep />
           </div>
         )}
         </div>
@@ -510,8 +529,9 @@ export function CardCaret({ expanded, geom, onToggle }: { expanded: boolean; geo
         height: 'var(--sb-caret-w, 24px)',
         // Into the row's vertical padding, so the column leaves the row's height alone.
         marginBlock: 'calc(-1 * var(--sb-row-py, 4px))',
-        // Keeps clear of the hover-revealed ⋯ — see caretKebabClearance.
-        marginRight: caretKebabClearance(geom),
+        // Keeps clear of the hover-revealed ⋯ — see caretKebabClearance. Without
+        // hover there is no ⋯ to clear (sidebar.css).
+        marginRight: `var(--sb-caret-mr, ${caretKebabClearance(geom)}px)`,
         // The phone drawer draws a larger, brighter › (mobile.css).
         fontSize: 'var(--sb-caret-fs, var(--fs-xs))',
         color: 'var(--sb-caret-color, var(--term-muted))',

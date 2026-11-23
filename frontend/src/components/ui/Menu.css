@@ -157,16 +157,30 @@
 .palette-empty[role='alert'] { color: var(--term-danger-text); }
 /* The typed words inside a row's name. */
 .palette-match { background: none; color: var(--term-accent-text); font-weight: 500; }
+/* Message results, one group per conversation. Space parts the groups; inside
+   one, the conversation's row leads and its snippets read as quieter lines
+   under its name. Parent titles of a branch stay muted before its own. */
+.michi-menu-scope[data-menu='palette'] .palette-result ~ .palette-result { margin-top: 8px; }
+.palette-crumb { color: var(--term-muted); }
+.palette-time { font-variant-numeric: tabular-nums; }
 /* A message snippet under its result is a row of its own, so ↑/↓ reach it;
    a compact one under a mouse. */
 .michi-menu-scope[data-menu='palette'] .palette-snippet {
-  gap: 4px;
+  padding-left: calc(var(--m-rowX) + var(--m-iconSize) + var(--m-gap));
   color: var(--term-mid);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  font-weight: 400;
   line-height: 1.55;
 }
 @media (pointer: fine) {
+  .michi-menu-scope[data-menu='palette'] .palette-result { --m-minHeight: 30px; }
   .michi-menu-scope[data-menu='palette'] .palette-snippet { --m-minHeight: 24px; --m-rowY: 2px; }
+}
+.palette-more {
+  padding: 0 var(--m-rowX) 2px calc(var(--m-rowX) + var(--m-iconSize) + var(--m-gap));
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
 }
 .michi-menu-divider { height: 1px; margin: 4px var(--m-separatorInset); background: var(--term-line); list-style: none; }
 .michi-menu-section { padding: 6px var(--m-rowX) 4px; color: var(--term-muted); font-size: var(--m-captionSize); list-style: none; }
@@ -175,7 +189,7 @@
 .michi-menu-sublabel { margin-left: 6px; }
 .michi-menu-glyph { flex: 0 0 var(--m-iconSize); width: var(--m-iconSize); font-size: var(--m-iconSize); text-align: center; color: var(--term-mid); }
 .michi-menu-glyph > svg { display: block; margin: 0 auto; }
-.michi-menu-keys { flex-shrink: 0; min-width: 12px; text-align: right; color: var(--term-muted); font-size: var(--m-captionSize); }
+.michi-menu-keys { flex-shrink: 0; min-width: 12px; text-align: right; color: var(--term-muted); font-family: var(--font-mono); font-variant-numeric: slashed-zero; font-size: var(--m-captionSize); }
 /* Where a row leads, at its end: the palette's Recent rows name their workspace. */
 .michi-menu-where { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .michi-menu-pinned { flex-shrink: 0; border-top: 1px solid var(--term-line); margin-top: 4px; padding-top: 4px; }

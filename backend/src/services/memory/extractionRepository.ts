@@ -506,13 +506,13 @@ export function insertCommittedProposal(input: {
 
 /** Pending extracted memories (an older version's) whose proposal suggested making them global. */
 export function pendingMaybeGlobalMemoryIds(ownerUserId: string): string[] {
-  return (db().prepare(`SELECT p.memory_id FROM memory_extraction_proposals p JOIN memories m ON m.id = p.memory_id
+  return (db().prepare(`SELECT p.memory_id FROM memory_extraction_proposals p JOIN general_memories m ON m.id = p.memory_id
       WHERE p.owner_user_id = ? AND m.owner_user_id = ? AND m.status = 'pending' AND p.scope_hint = 'maybe_global'
       ORDER BY p.created_at, p.memory_id`).all(ownerUserId, ownerUserId) as Array<{ memory_id: string }>).map((row) => row.memory_id);
 }
 
 export function pendingExtractedMemoryCount(ownerUserId: string): number {
-  return (db().prepare("SELECT COUNT(*) AS n FROM memories WHERE owner_user_id = ? AND status = 'pending' AND origin = 'extracted'")
+  return (db().prepare("SELECT COUNT(*) AS n FROM general_memories WHERE owner_user_id = ? AND status = 'pending' AND origin = 'extracted'")
     .get(ownerUserId) as { n: number }).n;
 }
 

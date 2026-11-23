@@ -74,6 +74,8 @@ import { checkinWritesOf, forgetCheckinWrites } from './checkinWrites';
 import { systemCompanionClock } from './clock';
 import type { CompanionEventBus } from './delivery';
 import { CompanionCheckinWithdrawn, checkinRunChanges, mergeCheckinChanges, postCompanionMessage } from './posts';
+import { companionMemoryRows } from '../memory/memoryRepository';
+import { memoryDay } from '../memory/memoryRefs';
 import { composeCompanionTurn, type CompanionItemFeedback } from './prompts';
 import {
   COMPANION_NATIVE_KEPT_NOTE,
@@ -467,6 +469,8 @@ export function createCompanionTurnRunner(deps: CompanionTurnRunnerDeps): Compan
       kind: request.kind,
       material: { ...request.material, cardResults },
       otherItems: otherItemsOf(request),
+      turnedDown: companionMemoryRows(COMPANION_OWNER, request.material.now, { material: true }).map(({ record }) =>
+        `${memoryDay(record.updatedAt)} ${record.body}${record.validUntil ? ` · until ${memoryDay(record.validUntil)}` : ''}`),
       // §3.6: what the user and the agent said in V lately (their words and its replies only); conv-3: what Michi does not watch.
       recentConversation: recentConversationExcerpt(conversation.nodeId),
       offSources: companionSourcesOff(settings),
@@ -483,7 +487,7 @@ export function createCompanionTurnRunner(deps: CompanionTurnRunnerDeps): Compan
     }
     if (turn.stop) return stoppedResult(turn);
     turn.chatId = session.id;
-    beginCompanionHiddenTurn(turn.turnId, { kind: request.kind, runId: request.runId });
+    beginCompanionHiddenTurn(turn.turnId, { kind: request.kind, runId: request.runId, feedbackIds: request.material.triageFeedback?.map(entry => entry.id), reviewItems: new Map(request.material.reviewItems?.map(item => [item.id, item.version])) });
     const starting = deps.chatHub.startRequestedSelfTurn({
       chatId: session.id,
       nodeId: node.nodeId,

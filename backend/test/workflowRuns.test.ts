@@ -69,6 +69,50 @@ function lines(name: string): Array<Record<string, any>> {
 }
 
 describe('Claude Code workflows', () => {
+  it('joins native tool purposes to their workflow agents across batched snapshots and clears them on completion', () => {
+    const hub = new WorkflowRunHub(memoryStore());
+    const tap = createClaudeWorkflowTap({ hub: workflowSink(hub), context: () => PORT_CONTEXT, stopTask: async () => {} });
+    const start = (taskId: string) => tap.observe({ type: 'system', subtype: 'task_started', task_type: 'local_workflow', task_id: taskId });
+    const snapshot = (taskId: string, agentId: string, state = 'running') => tap.observe({
+      type: 'system', subtype: 'task_progress', task_id: taskId,
+      workflow_progress: [
+        { type: 'workflow_phase', index: 1, title: 'Review' },
+        { type: 'workflow_agent', index: 1, agentId, phaseIndex: 1, label: 'lease', state, startedAt: 1,
+          lastToolName: 'Bash', lastToolSummary: 'cd /repo && npm test', promptPreview: 'Review lease expiration.' },
+      ],
+    });
+    const leaf = (taskId: string) => hub.list('owner-a', 'ws-a').find((run) => run.nativeId === taskId)!.nodes[1];
+    start('first');
+    start('second');
+    // A native tool hook can beat the CLI's first batched progress frame.
+    tap.observeAgentToolUse('native-first', 'Bash', { command: 'cd /repo && npm test', description: 'Checking lease expiration' });
+    snapshot('first', 'native-first');
+    snapshot('second', 'native-second');
+    assert.equal(leaf('first').statusMessage, 'Checking lease expiration');
+    assert.equal(leaf('second').statusMessage, undefined);
+    snapshot('first', 'native-first');
+    assert.equal(leaf('first').statusMessage, 'Checking lease expiration', 'full snapshots retain the purpose');
+    tap.observeAgentToolUse('native-first', 'Read', { file_path: 'lease.ts', __tool_use_purpose: 'Inspect lease guards' });
+    assert.equal(leaf('first').statusMessage, 'Inspect lease guards');
+    assert.equal(leaf('first').currentTool, 'Read lease.ts');
+    tap.observeAgentToolUse('native-first', 'Read', { file_path: 'reader.ts' });
+    assert.equal(leaf('first').statusMessage, undefined, 'a call without purpose cannot reuse the previous call\'s purpose');
+    tap.observeAgentToolUse('native-first', 'Bash', { description: 'Checking lease expiration' });
+    // A retry at the same workflow node gets a different native agent identity.
+    snapshot('first', 'native-retry');
+    assert.equal(leaf('first').statusMessage, undefined);
+    tap.observeAgentToolUse('native-retry', 'Bash', { description: 'Verifying the retry' });
+    for (let index = 0; index < WORKFLOW_LIMITS.nodes; index += 1) {
+      tap.observeAgentToolUse(`ordinary-${index}`, 'Read', { file_path: 'other.ts' });
+    }
+    tap.observe({ type: 'system', subtype: 'task_updated', task_id: 'first', patch: { status: 'completed', end_time: 20 } });
+    assert.equal(leaf('first').statusMessage, undefined, 'completion must not report the last tool purpose as a result');
+    assert.equal(leaf('first').currentTool, undefined);
+    tap.observeAgentToolUse('native-retry', 'Bash', { description: 'Late callback' });
+    assert.equal(leaf('first').statusMessage, undefined, 'late hooks cannot change a finished run');
+    tap.release('Fixture ended');
+  });
+
   it('folds task frames into one run with phases, agents, usage and the final report', async () => {
     const hub = new WorkflowRunHub(memoryStore());
     const stops: string[] = [];
@@ -791,6 +835,53 @@ describe('WorkflowRunHub persistence', () => {
   });
 });
 
+describe("Michi's own runs on restart", () => {
+  const michi = (nativeId: string, patch: Partial<WorkflowRunDtoV1> = {}): WorkflowRunDtoV1 => ({
+    version: 1, id: workflowRunId('owner-a', 'michi', nativeId), runtime: 'michi', nativeId, workspaceId: 'ws-a', nodeId: 'node-1',
+    parentToolCallId: null, name: nativeId, status: 'running', nodes: [], log: [], actions: [], startedAt: 1, updatedAt: 1, revision: 1,
+    ...patch,
+  });
+  // A workflow plan paused on its budget: open, with the controls it offered.
+  const paused = michi('mm_paused', { status: 'paused', actions: ['resume', 'stop'] });
+  const running = michi('mm_running');
+  const kiro: WorkflowRunDtoV1 = { ...running, id: workflowRunId('owner-a', 'kiro', 'wf_1'), runtime: 'kiro', nativeId: 'wf_1' };
+  const seed = (...runs: WorkflowRunDtoV1[]) => memoryStore(runs.map((run) => ({ ownerUserId: 'owner-a', run })));
+
+  it('stay open through reads before settleDeferred; other runs close', () => {
+    const store = seed(paused, kiro);
+    const hub = new WorkflowRunHub(store, () => 50);
+    hub.list('owner-a', 'ws-a');
+    hub.get('owner-a', paused.id);
+    assert.equal(store.rows.get(kiro.id)?.run.status, 'cancelled');
+    assert.deepEqual(store.rows.get(paused.id)?.run, paused);
+  });
+
+  it('settleDeferred closes those not kept, and leaves kept and re-attached runs', () => {
+    const reattached = michi('mm_reattached');
+    const store = seed(paused, running, reattached);
+    const hub = new WorkflowRunHub(store, () => 50);
+    hub.recover();
+    const detail = 'Interrupted: Michi restarted while this ran. Retry continues it.';
+    hub.update(CONTEXT, 'michi', 'mm_reattached', (run) => ({ ...run, status: 'cancelled', statusDetail: detail }));
+    hub.settleDeferred(new Set([paused.id]));
+    assert.deepEqual(store.rows.get(paused.id)?.run, paused);
+    const closed = store.rows.get(running.id)!.run;
+    assert.deepEqual([closed.status, closed.interrupted, closed.statusDetail],
+      ['cancelled', true, 'Interrupted: Michi restarted while this workflow was running']);
+    const own = store.rows.get(reattached.id)!.run;
+    assert.deepEqual([own.statusDetail, own.interrupted], [detail, undefined]);
+    hub.settleDeferred(new Set());
+    assert.deepEqual(store.rows.get(paused.id)?.run, paused, 'the first call decides');
+  });
+
+  it('with nothing kept (the kill switch), settleDeferred closes every one', () => {
+    const store = seed(paused, running);
+    new WorkflowRunHub(store, () => 50).settleDeferred(new Set());
+    assert.deepEqual([store.rows.get(paused.id)?.run.status, store.rows.get(running.id)?.run.status], ['cancelled', 'cancelled']);
+    assert.deepEqual(store.rows.get(paused.id)?.run.actions, []);
+  });
+});
+
 describe('boundWorkflowRun', () => {
   const big = (patch: Partial<WorkflowRunDtoV1> = {}): WorkflowRunDtoV1 => ({
     version: 1, id: 'wfr_big', runtime: 'kiro', nativeId: 'wf_big', workspaceId: 'ws-a', nodeId: null, parentToolCallId: null,
@@ -834,6 +925,15 @@ describe('boundWorkflowRun', () => {
     const kept = JSON.parse(bounded.result!) as { docs: unknown[] };
     assert.equal((kept.docs[0] as { file: string }).file, 'doc-0.md');
     assert.equal(kept.docs.length - 1 + (omittedItemsCount(kept.docs[kept.docs.length - 1]) ?? 0), 6);
+  });
+
+  it("keeps the run's own result whole while node text can still go, and previews its report", () => {
+    const result = JSON.stringify({ report: `# Findings\n\n${'Finding. '.repeat(8_000)}`, verdict: ['n'.repeat(3_000)] });
+    const bounded = boundWorkflowRun(big({ result }));
+    assert.ok(JSON.stringify(bounded).length <= WORKFLOW_LIMITS.snapshotBytes);
+    assert.equal(bounded.result, result);
+    const [summary] = snapshotRuns([big({ status: 'completed', actions: [], approvals: undefined, result })]);
+    assert.deepEqual(Object.keys(JSON.parse(summary.result!) as object), ['report'], 'a summary previews the report alone');
   });
 
   const bytes = (runs: WorkflowRunDtoV1[]) => runs.reduce((sum, run) => sum + Buffer.byteLength(JSON.stringify(run), 'utf8'), 0);
@@ -889,7 +989,7 @@ describe('boundWorkflowRun', () => {
     assert.ok(bytes(sent) <= 2_000_000);
   });
 
-  it('sends a large finished run as its summary, and open, small and multi-model runs whole', () => {
+  it('sends a large finished run as its summary, and open, small, multi-model and workflow plan runs whole', () => {
     const result = JSON.stringify({ docs: Array.from({ length: 4 }, (_, i) => ({ file: `doc-${i}.md`, rules: i, notes: ['n'.repeat(2_000)] })) }, null, 2);
     const finished = big({
       id: 'wfr_done', status: 'completed', actions: [], approvals: undefined, result, definition: 'phase("write")',
@@ -901,8 +1001,9 @@ describe('boundWorkflowRun', () => {
     const open = big({ id: 'wfr_open', nodes: [], log: [] });
     const small = big({ id: 'wfr_small', status: 'completed', actions: [], approvals: undefined, nodes: [], log: [] });
     const multiModel = { ...finished, id: 'wfr_mm', multiModel: {} as NonNullable<WorkflowRunDtoV1['multiModel']> };
-    const [summary, ...rest] = snapshotRuns([finished, open, small, multiModel]);
-    assert.deepEqual(rest, [open, small, multiModel]);
+    const plan = { ...finished, id: 'wfr_plan', multiModelGraph: {} as NonNullable<WorkflowRunDtoV1['multiModelGraph']> };
+    const [summary, ...rest] = snapshotRuns([finished, open, small, multiModel, plan]);
+    assert.deepEqual(rest, [open, small, multiModel, plan]);
     assert.equal(summary.partial, true);
     assert.equal(parseWorkflowRunDto(summary)?.partial, true, 'the client reads it as partial');
     assert.deepEqual(summary.nodes, [

@@ -5,9 +5,11 @@ import { getElectron } from '../lib/electronBridge';
 import { appendFolders, FOLDER_OVERLAP_MESSAGE, folderConflict, MAX_WORKSPACE_FOLDERS, pathBasename } from '../lib/workspaceFolders';
 import type { FolderEntry } from '../state/chatTypes';
 import { ModalShell } from './ui/ModalShell';
-import { CloseIcon, FolderIcon, strokeFor } from './terminal/icons';
+import { CheckIcon, ChevronDownIcon, CloseIcon, PlusIcon, strokeFor } from './terminal/icons';
 import { Button } from './ui/controls';
-import { RemoteRuntimeSummary } from './RemoteRuntimeSummary';
+import { remoteRuntimeNames, RemoteRuntimeSummary } from './RemoteRuntimeSummary';
+import { ActionMenu, type ActionMenuEntry } from './ui/ActionMenu';
+import { MenuPresence } from './ContextMenu';
 import { RemoteDesktopConnect } from './RemoteDesktopConnect';
 import { RemoteFolderPicker } from './RemoteFolderPicker';
 import { RemoteUpdateNotice } from './RemoteUpdateNotice';
@@ -25,52 +27,17 @@ interface NewWorkspaceDialogProps {
   open: boolean;
   onClose: () => void;
   onCreate: (workspaceName: string | undefined, cwd: string | undefined, folders?: FolderEntry[], backendConnectionId?: string) => void;
-  /** Called when the user picks Skip — opens the singleton Chats workspace. */
-  onSkip: () => void;
 }
 
 // showDirectoryPicker is not in the default TS lib; narrow type.
 type DirectoryPicker = (opts?: { mode?: 'read' | 'readwrite' }) => Promise<{ name: string }>;
 
-// Shared styles
-const PROMPT_FRAME = 't-field-frame t-field-frame--row';
+const ROW = 'new-workspace-row';
+// The frame draws the focus ring for the row's own field (.t-field-frame).
+const FRAME = 't-field-frame t-field-frame--row';
+const ADD_REMOTE = '__add_remote__';
 
-const PROMPT_ROW: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '10px 14px',
-  borderBottom: '1px solid var(--term-line)',
-  background: 'var(--term-surface)',
-};
-
-const PROMPT_GLYPH: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-lg)',
-  color: 'var(--term-accent)',
-  flexShrink: 0,
-};
-
-const PROMPT_LABEL: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-sm)',
-  color: 'var(--term-mid)',
-  flexShrink: 0,
-  width: 56,
-};
-
-const PROMPT_INPUT: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  border: 'none',
-  background: 'transparent',
-  fontFamily: 'var(--ui-font)',
-  fontSize: 'var(--fs-xl)',
-  color: 'var(--term-fg)',
-  padding: 0,
-};
-
-export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: NewWorkspaceDialogProps) {
+export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorkspaceDialogProps) {
   const [name, setName] = useState<string>('');
   const [folders, setFolders] = useState<FolderEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +55,14 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
   const folderListRef = useRef<HTMLDivElement>(null);
   const addFoldersRef = useRef<HTMLButtonElement>(null);
   const errorId = useId();
+  const nameId = useId();
+  const fromFolderId = useId();
+  const machineLabelId = useId();
+  const machineValueId = useId();
+  const remoteCwdId = useId();
+  const foldersLabelId = useId();
+  const foldersHintId = useId();
+  const [machineMenu, setMachineMenu] = useState<HTMLButtonElement | null>(null);
   // Connect, Use this folder and a folder's × unmount while focused. The next
   // render hands focus on: to the remote folder field, or to the neighbouring
   // folder's × (the add button once none is left).
@@ -117,6 +92,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
       setAddingRemote(false);
       setBrowsingRemote(false);
       setRemoteWarnings([]); setRemoteRuntimes(null); setRemoteDiagnostic(undefined);
+      setMachineMenu(null);
     } else {
       void listBackendConnections().then((remote) => {
         setKnownBackendConnections(remote);
@@ -266,60 +242,82 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
     else onCreate(finalName, cwd, finalFolders);
   };
 
+  const machineName = (connection: BackendConnectionSummary) =>
+    connection.id === LOCAL_BACKEND_CONNECTION_ID ? 'This computer' : connection.name;
+  const current = connections.find((c) => c.id === connectionId);
+  const currentMachine = addingRemote ? 'Connect SSH…' : current ? machineName(current) : 'This computer';
+  const pickMachine = (value: string) => {
+    if (value === ADD_REMOTE) { setAddingRemote(true); setBrowsingRemote(false); return; }
+    setAddingRemote(false);
+    setConnectionId(value);
+    setRemoteCwd('');
+    setBrowsingRemote(false);
+    setRemoteWarnings([]); setRemoteRuntimes(null); setRemoteDiagnostic(undefined);
+    setError(null);
+    setFolderNotice(null);
+  };
+  const machineItems: ActionMenuEntry[] = [
+    ...connections.map((connection) => ({
+      id: connection.id,
+      label: machineName(connection),
+      checked: !addingRemote && connection.id === connectionId,
+      // The desktop menu draws no mark for a checked radio; the slot keeps labels aligned.
+      icon: !addingRemote && connection.id === connectionId
+        ? <CheckIcon aria-hidden className="new-workspace-menu-mark" />
+        : <span aria-hidden className="new-workspace-menu-mark" />,
+      onSelect: () => pickMachine(connection.id),
+    })),
+    { id: ADD_REMOTE, label: 'Connect SSH…', icon: <PlusIcon aria-hidden className="new-workspace-menu-mark" />, dividerBefore: true, onSelect: () => pickMachine(ADD_REMOTE) },
+  ];
+  // Detected runtimes read as the machine's status on its row; none found
+  // stays a sentence below, since it asks for setup.
+  const runtimeNames = !addingRemote && remoteRuntimes?.length ? remoteRuntimeNames(remoteRuntimes).join(', ') : null;
+  const createOnEnter = (e: React.KeyboardEvent) => {
+    if (isImeComposing(e) || e.key !== 'Enter') return;
+    e.preventDefault();
+    handleCreate();
+  };
+
+  // A window, so its machine menu opens over it.
   return (
-    <ModalShell open={open} onClose={onClose} title="New workspace" titleGlyph="▸" width={480}>
-      {/* Name row */}
-      <div className={PROMPT_FRAME} style={PROMPT_ROW}>
-        <span style={PROMPT_GLYPH} aria-hidden>›_</span>
-        <span style={PROMPT_LABEL}>name</span>
+    <ModalShell open={open} onClose={onClose} title="New workspace" titleGlyph="▸" width={480} layer="window">
+      <div className={`${ROW} ${FRAME}`}>
+        <span className="new-workspace-glyph" aria-hidden>›_</span>
+        <label className="new-workspace-label" htmlFor={nameId}>name</label>
         <input
+          id={nameId}
           type="text"
+          className="new-workspace-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={primaryFolder ? pathBasename(primaryFolder.path) : 'untitled workspace'}
+          aria-describedby={!trimmedName && primaryFolder ? fromFolderId : undefined}
           autoFocus
-          style={PROMPT_INPUT}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleCreate();
-            }
-          }}
+          onKeyDown={createOnEnter}
         />
+        {!trimmedName && primaryFolder && <span id={fromFolderId} className="new-workspace-tag">from folder</span>}
       </div>
 
-      <div className={PROMPT_FRAME} style={PROMPT_ROW}>
-        <span style={PROMPT_GLYPH} aria-hidden>›_</span>
-        <span style={PROMPT_LABEL}>machine</span>
-        <select
-          aria-label="Backend connection"
-          value={addingRemote ? '__add_remote__' : connectionId}
-          onChange={(e) => {
-            if (e.target.value === '__add_remote__') { setAddingRemote(true); setBrowsingRemote(false); return; }
-            setAddingRemote(false);
-            setConnectionId(e.target.value);
-            setRemoteCwd('');
-            setBrowsingRemote(false);
-            setRemoteWarnings([]); setRemoteRuntimes(null); setRemoteDiagnostic(undefined);
-            setError(null);
-            setFolderNotice(null);
-          }}
-          style={{
-            ...PROMPT_INPUT,
-            cursor: 'pointer',
-          }}
+      <div className={ROW}>
+        <span className="new-workspace-glyph" aria-hidden>›_</span>
+        <span className="new-workspace-label" id={machineLabelId}>machine</span>
+        <button
+          type="button"
+          className="new-workspace-machine"
+          aria-haspopup="menu"
+          aria-expanded={!!machineMenu}
+          aria-labelledby={`${machineLabelId} ${machineValueId}`}
+          onClick={(e) => { const anchor = e.currentTarget; setMachineMenu((open) => (open ? null : anchor)); }}
         >
-          {connections.map((connection) => (
-            <option key={connection.id} value={connection.id}>
-              {connection.id === LOCAL_BACKEND_CONNECTION_ID
-                ? 'This computer'
-                : connection.name}
-            </option>
-          ))}
-          <option value="__add_remote__">Connect remote SSH…</option>
-        </select>
+          <span className="new-workspace-machine__name" id={machineValueId}>{currentMachine}</span>
+          {runtimeNames && <span className="new-workspace-tag" role="status" title={runtimeNames}>
+            <span className="new-workspace-dot" aria-hidden />{runtimeNames}
+          </span>}
+          <ChevronDownIcon aria-hidden />
+        </button>
       </div>
+      <MenuPresence>{machineMenu && <ActionMenu key="machine" anchor={machineMenu} label="Machine"
+        width={Math.round(machineMenu.getBoundingClientRect().width)} items={machineItems} onClose={() => setMachineMenu(null)} />}</MenuPresence>
 
       {addingRemote && <RemoteDesktopConnect onConnected={(connection, _home, warnings, runtimes, diagnostic) => {
         // Closed while connecting: dropped, as when closing unmounted the form
@@ -333,7 +331,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
         setRefocus({ to: 'remote-folder' });
         window.dispatchEvent(new CustomEvent('michi:backend-connections-changed'));
       }} />}
-      {!addingRemote && remoteRuntimes && <div style={{ padding: '0 14px' }}><RemoteRuntimeSummary runtimes={remoteRuntimes} /></div>}
+      {!addingRemote && remoteRuntimes?.length === 0 && <div style={{ padding: '0 14px' }}><RemoteRuntimeSummary runtimes={remoteRuntimes} /></div>}
       {!addingRemote && remoteWarnings.map(warning => <p key={warning} role="status"
         style={{ padding: '0 14px', color: 'var(--term-muted)', fontSize: 'var(--fs-md)', lineHeight: 1.5 }}>{warning}</p>)}
 
@@ -343,107 +341,69 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
         name={connections.find(connection => connection.id === connectionId)?.name ?? connectionId} />}
 
       {/* Folders section */}
-      {!addingRemote && (isRemote ? (
-        <div style={{ borderBottom: '1px solid var(--term-line)', background: 'var(--term-surface)' }}>
-          <div className={PROMPT_FRAME} style={PROMPT_ROW}>
-            <span style={PROMPT_GLYPH} aria-hidden>›_</span>
-            <span style={PROMPT_LABEL}>folder</span>
-            <input
-              ref={remoteCwdRef}
-              type="text"
-              value={remoteCwd}
-              onChange={(e) => { setRemoteCwd(e.target.value); setError(null); }}
-              placeholder="/home/you/project"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
-              style={{ ...PROMPT_INPUT, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-lg)' }}
-            />
-            {connections.find(c => c.id === connectionId)?.transport === 'ssh' && <Button variant="ghost"
-              onClick={() => setBrowsingRemote(value => !value)}>Browse</Button>}
-          </div>
-          {browsingRemote && <RemoteFolderPicker key={connectionId} connectionId={connectionId}
-            onSelect={path => { if (!stillOpen()) return; setRemoteCwd(path); setBrowsingRemote(false); setError(null); setRefocus({ to: 'remote-folder' }); }} />}
+      {!addingRemote && (isRemote ? (<>
+        <div className={`${ROW} ${FRAME}`}>
+          <span className="new-workspace-glyph" aria-hidden>›_</span>
+          <label className="new-workspace-label" htmlFor={remoteCwdId}>folder</label>
+          <input
+            id={remoteCwdId}
+            ref={remoteCwdRef}
+            type="text"
+            className="new-workspace-input new-workspace-input--mono"
+            value={remoteCwd}
+            onChange={(e) => { setRemoteCwd(e.target.value); setError(null); }}
+            onKeyDown={createOnEnter}
+            placeholder="/home/you/project"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+          />
+          {connections.find(c => c.id === connectionId)?.transport === 'ssh' && <Button variant="ghost" size="sm"
+            aria-expanded={browsingRemote} onClick={() => setBrowsingRemote(value => !value)}>browse</Button>}
         </div>
-      ) : <div style={{ borderBottom: '1px solid var(--term-line)', background: 'var(--term-surface)' }}>
-        <div style={{ padding: '10px 14px 6px', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={PROMPT_GLYPH} aria-hidden>›_</span>
-          <span style={{ ...PROMPT_LABEL, width: 'auto' }}>source folders</span>
+        {browsingRemote && <div className="new-workspace-picker">
+          <RemoteFolderPicker key={connectionId} connectionId={connectionId}
+            onSelect={path => { if (!stillOpen()) return; setRemoteCwd(path); setBrowsingRemote(false); setError(null); setRefocus({ to: 'remote-folder' }); }} />
+        </div>}
+      </>) : <div className={`${ROW} new-workspace-row--top`}>
+        <span className="new-workspace-glyph" aria-hidden>›_</span>
+        <span className="new-workspace-label" id={foldersLabelId}>folders</span>
+        <div className="new-workspace-value">
+          {!hasFolders ? (<>
+            <button
+              ref={addFoldersRef}
+              type="button"
+              onClick={() => { void addFolder(); }}
+              className="new-workspace-add-folders"
+              aria-describedby={foldersHintId}
+            >
+              <FolderPlusIcon />
+              Add folders the agent can read and edit
+            </button>
+            <p className="new-workspace-hint" id={foldersHintId}>Optional. Without folders the agent has no project files.</p>
+          </>) : (
+            <div ref={folderListRef} className="new-workspace-folders" role="list" aria-labelledby={foldersLabelId}>
+              {folders.map((f, idx) => (
+                <FolderRow
+                  key={f.id}
+                  folder={f}
+                  isPrimary={idx === 0}
+                  onRemove={() => removeFolder(f.id)}
+                  onMakePrimary={() => makePrimary(f.id)}
+                />
+              ))}
+              {folders.length < MAX_WORKSPACE_FOLDERS && (
+                <Button variant="ghost" size="sm" className="new-workspace-more" onClick={() => { void addFolder(); }}>
+                  <PlusIcon aria-hidden /> add folder
+                </Button>
+              )}
+            </div>
+          )}
         </div>
-
-        {!hasFolders ? (
-          /* Empty state — big clickable area */
-          <button
-            ref={addFoldersRef}
-            type="button"
-            onClick={() => { void addFolder(); }}
-            className="new-workspace-add-folders"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              width: 'calc(100% - 28px)',
-              margin: '0 14px 12px',
-              padding: '18px 14px',
-              borderRadius: 'var(--ui-radius)',
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-lg)',
-              cursor: 'pointer',
-            }}
-          >
-            <FolderPlusIcon />
-            Add folders the agent can read and edit
-          </button>
-        ) : (
-          /* Folder list */
-          <div ref={folderListRef} style={{ padding: '0 14px 8px' }}>
-            {folders.map((f, idx) => (
-              <FolderRow
-                key={f.id}
-                folder={f}
-                isPrimary={idx === 0}
-                onRemove={() => removeFolder(f.id)}
-                onMakePrimary={() => makePrimary(f.id)}
-              />
-            ))}
-            {folders.length < MAX_WORKSPACE_FOLDERS && (
-              <Button variant="ghost" onClick={() => { void addFolder(); }} style={{ marginTop: 6 }}>
-                <span style={{ fontSize: 'var(--fs-lg)' }}>+</span> Add folder
-              </Button>
-            )}
-          </div>
-        )}
       </div>)}
 
-      {error && (
-        <div
-          id={errorId}
-          role="alert"
-          style={{
-            padding: '8px 14px 0',
-            fontSize: 'var(--fs-md)',
-            color: 'var(--term-danger-text)',
-            fontFamily: 'var(--ui-font)',
-          }}
-        >
-          {error}
-        </div>
-      )}
+      {error && <div id={errorId} role="alert" className="new-workspace-message new-workspace-message--error">{error}</div>}
 
-      {folderNotice && (
-        <div
-          role="status"
-          style={{
-            padding: '9px 14px 0',
-            fontSize: 'var(--fs-md)',
-            lineHeight: 1.45,
-            color: 'var(--term-mid)',
-            fontFamily: 'var(--ui-font)',
-          }}
-        >
-          {folderNotice}
-        </div>
-      )}
+      {folderNotice && <div role="status" className="new-workspace-message">{folderNotice}</div>}
 
       <input
         ref={fallbackInputRef}
@@ -456,9 +416,9 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate, onSkip }: 
         onChange={onFallbackChange}
       />
 
-      <div style={{ padding: '14px 14px 16px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div className="new-workspace-footer">
+        <span className="new-workspace-keys" aria-hidden>⏎ create · esc cancel</span>
         <Button variant="ghost" onClick={onClose}>cancel</Button>
-        {!isRemote && <Button variant="secondary" onClick={onSkip}>open quick chat</Button>}
         <Button variant="primary" disabled={addingRemote} onClick={handleCreate}>create</Button>
       </div>
     </ModalShell>
@@ -474,107 +434,19 @@ interface FolderRowProps {
   onMakePrimary: () => void;
 }
 
+/** One line: name, path, the cwd mark (or set cwd), ×. set cwd is a hover
+ *  reveal, shown on the row's hover or focus too, so the keyboard reaches it. */
 function FolderRow({ folder, isPrimary, onRemove, onMakePrimary }: FolderRowProps) {
-  // Its buttons are hover reveals: shown on the row's hover or focus too, so
-  // the keyboard reaches them.
   return (
-    <div
-      className="t-reveal-host new-workspace-folder"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: '6px 8px',
-        borderRadius: 'var(--ui-radius)',
-      }}
-    >
-      <FolderIcon style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: 'var(--fs-lg)',
-            fontWeight: 500,
-            color: 'var(--term-fg)',
-            fontFamily: 'var(--ui-font)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {folder.label || pathBasename(folder.path)}
-        </div>
-        <div
-          style={{
-            fontSize: 'var(--fs-sm)',
-            color: 'var(--term-muted)',
-            fontFamily: 'var(--font-mono)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-          title={folder.path}
-        >
-          {folder.path}
-        </div>
-      </div>
-
-      {isPrimary && (
-        <span
-          style={{
-            fontSize: 'var(--fs-xs)',
-            fontFamily: 'var(--ui-font)',
-            fontWeight: 600,
-            color: 'var(--term-accent-text)',
-            background: 'color-mix(in srgb, var(--term-accent) 12%, transparent)',
-            padding: '2px 6px',
-            borderRadius: 'var(--ui-radius-sm)',
-            flexShrink: 0,
-          }}
-        >
-          Primary
-        </span>
-      )}
-
-      {!isPrimary && (
-        <button
-          type="button"
-          className="t-reveal"
-          onClick={onMakePrimary}
-          title="Make this the working directory"
-          style={{
-            fontSize: 'var(--fs-xs)',
-            fontFamily: 'var(--ui-font)',
-            color: 'var(--term-mid)',
-            background: 'transparent',
-            border: '1px solid var(--term-line)',
-            padding: '2px 6px',
-            borderRadius: 'var(--ui-radius-sm)',
-            cursor: 'pointer',
-            flexShrink: 0,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Make primary
-        </button>
-      )}
-
-      <button
-        type="button"
-        className="t-reveal"
-        onClick={onRemove}
-        title="Remove folder"
-        aria-label="Remove folder"
-        style={{
-          background: 'transparent',
-          border: 'none',
-          color: 'var(--term-fg)',
-          cursor: 'pointer',
-          display: 'inline-flex',
-          padding: '2px 4px',
-          flexShrink: 0,
-          transition: 'opacity var(--t-soft)',
-        }}
-      >
+    <div className="t-reveal-host new-workspace-folder" role="listitem">
+      <span className="new-workspace-folder__name">{folder.label || pathBasename(folder.path)}</span>
+      <span className="new-workspace-folder__path" title={folder.path}>{folder.path}</span>
+      {isPrimary
+        ? <span className="new-workspace-cwd" title="The agent starts here">cwd</span>
+        : <button type="button" className="t-reveal new-workspace-set-cwd" onClick={onMakePrimary}
+          title="Make this the working directory">set cwd</button>}
+      <button type="button" className="t-icon-btn new-workspace-remove" onClick={onRemove}
+        title="Remove folder" aria-label="Remove folder">
         <CloseIcon aria-hidden="true" />
       </button>
     </div>

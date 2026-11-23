@@ -1,5 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { fetchRuntimeCatalog, type RuntimeCatalogResponse } from '../services/api';
+import { subscribeBackendConnections } from '../config/backendConnections';
+import { useAuthSession } from '../services/auth';
+import { supportsCatalogFiles } from '../services/runtimeCatalogFiles';
+import { peekRuntimeCatalog, restoreRuntimeCatalog, runtimeCatalogFileScope } from '../services/api/agentRuntime';
 import { useBackendScope } from './useBackendScope';
 import { useCatalogRequest } from './useCatalogRequest';
 
@@ -8,23 +12,45 @@ const EMPTY: RuntimeCatalogResponse = { models: [], providers: [], capabilities:
 const complete = (catalog: RuntimeCatalogResponse) => catalog.capabilities !== null;
 interface UseRuntimeCatalogOptions {
   enabled: boolean;
+  pickerOpen?: boolean;
   connectionId?: string;
   runtime?: string | null;
   provider?: string | null;
+  /** Check freshness when a picker opens even if its labels already keep the catalog enabled. */
+  revalidateKey?: unknown;
 }
 
 /** Arbitrary runtime catalogs are read-only; null capabilities remain retryable. */
-export function useRuntimeCatalog({ enabled, connectionId, runtime, provider }: UseRuntimeCatalogOptions) {
+export function useRuntimeCatalog({ enabled, pickerOpen, connectionId, runtime, provider, revalidateKey }: UseRuntimeCatalogOptions) {
   const scope = useBackendScope(connectionId);
-  const load = useCallback((refresh: boolean) => fetchRuntimeCatalog(runtime ?? '', provider ?? undefined, { refresh, connectionId: scope.connectionId }), [runtime, provider, scope.connectionId]);
+  const userId = useAuthSession()?.user.id;
+  const fileScope = useSyncExternalStore(subscribeBackendConnections,
+    () => runtimeCatalogFileScope(scope.base, runtime ?? '', provider ?? undefined, userId));
+  const requestKey = JSON.stringify([scope.key, fileScope, runtime, provider, userId]);
+  const [restoredKey, setRestoredKey] = useState<string>();
+  const readCached = useCallback(() => peekRuntimeCatalog(scope.base, runtime ?? '', provider ?? undefined, userId), [scope.base, runtime, provider, userId]);
+  const restoring = !!fileScope && supportsCatalogFiles() && !readCached() && restoredKey !== requestKey;
+  // Start the local read when the composer learns its binding, before the menu opens.
+  useEffect(() => {
+    if (!restoring) return;
+    let active = true;
+    void restoreRuntimeCatalog(scope.base, runtime ?? '', provider ?? undefined, userId).then(() => {
+      if (active) setRestoredKey(requestKey);
+    });
+    return () => { active = false; };
+  }, [restoring, requestKey, scope.base, runtime, provider, userId]);
+  const load = useCallback((refresh: boolean) => fetchRuntimeCatalog(runtime ?? '', provider ?? undefined, { refresh, connectionId: scope.connectionId, ...(userId && { userId }) }), [runtime, provider, scope.connectionId, userId]);
   const { value, ...state } = useCatalogRequest({
-    enabled: enabled && !!runtime,
-    requestKey: JSON.stringify([scope.key, runtime ?? '', provider ?? '']),
+    enabled: enabled && !!runtime && !restoring,
+    requestKey,
     empty: EMPTY,
     load,
     complete,
     errorMessage: 'Unable to load runtime catalog',
     waitHintMs: RUNTIME_CATALOG_WAIT_HINT_MS,
+    revalidateKey,
+    readCached,
+    revalidateOnEnable: pickerOpen ?? true,
   });
-  return { ...state, ...value };
+  return { ...state, loading: state.loading || (enabled && restoring), ...value };
 }

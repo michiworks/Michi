@@ -33,7 +33,7 @@ import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
 import { PageWriteError } from '../services/pages/core';
 import { getDatabase, getPage } from '../services/pages/repository';
 import { CHECKIN_PAGE_WRITE_TOOLS, checkinWriteProblem } from '../services/pages/remoteMedia';
-import { assistantPurposeOf, isAssistantWorkspace } from './identity';
+import { anyCheckinNode, assistantPurposeOf, isAssistantWorkspace } from './identity';
 import { noteCheckinWrite } from '../services/companion/checkinWrites';
 import { log } from '../services/logger';
 
@@ -186,43 +186,80 @@ function checkinNode(nodeId: unknown): boolean {
 }
 
 /**
- * Whether the page's current title is a check-in's (§2.8 T1): the revision
- * that last set it (the page's first, or the last that changed the title)
- * came from a check-in's node. A title nothing recorded is not.
+ * What a page's revisions say about its title, read up to `revision`.
+ * Revisions only get added, each with a higher number (repository.ts
+ * savePageContent, updatePageMetadataUnsafe), so a later read takes only the
+ * new ones. Writers are kept rather than a verdict, so a change to a legacy
+ * node's recorded purpose takes effect on the next read.
  */
-function checkinWrotePageTitle(pageId: string): boolean {
-  const row = getDb().prepare(`SELECT source FROM (
-      SELECT revision, source, json_extract(snapshot, '$.title') AS title,
-        LAG(json_extract(snapshot, '$.title')) OVER (ORDER BY revision) AS previous,
-        ROW_NUMBER() OVER (ORDER BY revision) AS position
-      FROM page_revisions WHERE page_id = ?)
-    WHERE position = 1 OR previous IS NOT title ORDER BY revision DESC LIMIT 1`).get(pageId) as { source: string } | undefined;
-  if (!row) return false;
-  try { return checkinNode((JSON.parse(row.source) as { nodeId?: unknown } | null)?.nodeId); }
-  catch { return true; }
+interface TitleHistory {
+  revision: number;
+  /** Every node that saved a revision. */
+  writers: Set<string>;
+  /** The revision that set the current title; followed only once a writer is a check-in, since that parses every snapshot. */
+  setter?: { title: unknown; nodeId: string | null };
 }
 
-/**
- * Of these pages, the ones whose current title is a check-in's
- * (checkinWrotePageTitle), for text that names pages by title outside a
- * read that taints (the Spaces context, services/metaAgent/chatTurnContext.ts).
- * One query finds the pages any check-in ever revised; only those are
- * looked at closer.
- */
+const titleHistories = new WeakMap<ReturnType<typeof getDb>, Map<string, TitleHistory>>();
+const MAX_CACHED_TITLE_HISTORIES = 2048;
+
+const nodeIdOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+/** Adds the revisions after `after` to the history: their writers, and with `titles` the setter. */
+function readRevisions(pageId: string, after: number, history: TitleHistory, titles: boolean): void {
+  const db = getDb();
+  if (!titles) {
+    const rows = db.prepare(`SELECT json_extract(source, '$.nodeId') AS nodeId, MAX(revision) AS revision FROM page_revisions
+      WHERE page_id = ? AND revision > ? GROUP BY 1`).all(pageId, after) as Array<{ nodeId: unknown; revision: number }>;
+    for (const row of rows) {
+      const nodeId = nodeIdOf(row.nodeId);
+      if (nodeId) history.writers.add(nodeId);
+      history.revision = Math.max(history.revision, row.revision);
+    }
+    return;
+  }
+  const rows = db.prepare(`SELECT revision, json_extract(snapshot, '$.title') AS title, json_extract(source, '$.nodeId') AS nodeId
+    FROM page_revisions WHERE page_id = ? AND revision > ? ORDER BY revision`)
+    .all(pageId, after) as Array<{ revision: number; title: unknown; nodeId: unknown }>;
+  for (const row of rows) {
+    const nodeId = nodeIdOf(row.nodeId);
+    if (nodeId) history.writers.add(nodeId);
+    // The first revision set the title; after it, one that changed it.
+    if (!history.setter || row.title !== history.setter.title) history.setter = { title: row.title, nodeId };
+    history.revision = Math.max(history.revision, row.revision);
+  }
+}
+
+function titleSetter(page: { id: string; revision: number }, cache: Map<string, TitleHistory>): string | null {
+  const cached = cache.get(page.id);
+  // Reads go into a copy, kept only once they all succeeded and outside a transaction (a rolled-back write can reuse a revision number).
+  let history = cached ?? { revision: 0, writers: new Set<string>() };
+  const own = (): TitleHistory => (history === cached ? (history = { ...cached, writers: new Set(cached.writers) }) : history);
+  if (history.revision < page.revision) {
+    const next = own();
+    readRevisions(page.id, next.revision, next, next.setter !== undefined);
+  }
+  if (!history.setter && anyCheckinNode(history.writers)) readRevisions(page.id, 0, own(), true);
+  if (!getDb().isTransaction) {
+    cache.delete(page.id);
+    cache.set(page.id, history);
+    if (cache.size > MAX_CACHED_TITLE_HISTORIES) cache.delete(cache.keys().next().value!);
+  }
+  return history.setter?.nodeId ?? null;
+}
+
 export function checkinTitledPages(pageIds: readonly string[]): Set<string> {
-  const ids = [...new Set(pageIds)].filter((id) => typeof id === 'string' && id.length > 0);
+  const ids = [...new Set(pageIds)].filter(id => typeof id === 'string' && id.length > 0);
+  if (ids.length === 0) return new Set();
+  const db = getDb();
+  let cache = titleHistories.get(db);
+  if (!cache) { cache = new Map(); titleHistories.set(db, cache); }
   const titled = new Set<string>();
-  const looked = new Set<string>();
   for (let start = 0; start < ids.length; start += 500) {
     const chunk = ids.slice(start, start + 500);
-    const writers = getDb().prepare(`SELECT DISTINCT page_id, json_extract(source, '$.nodeId') AS nodeId FROM page_revisions
-      WHERE page_id IN (${chunk.map(() => '?').join(',')}) AND json_extract(source, '$.nodeId') IS NOT NULL`)
-      .all(...chunk) as Array<{ page_id: string; nodeId: unknown }>;
-    for (const { page_id: pageId, nodeId } of writers) {
-      if (looked.has(pageId) || !checkinNode(nodeId)) continue;
-      looked.add(pageId);
-      if (checkinWrotePageTitle(pageId)) titled.add(pageId);
-    }
+    const pages = db.prepare(`SELECT id, revision FROM pages WHERE id IN (${chunk.map(() => '?').join(',')})`)
+      .all(...chunk) as Array<{ id: string; revision: number }>;
+    for (const page of pages) if (checkinNode(titleSetter(page, cache))) titled.add(page.id);
   }
   return titled;
 }
@@ -268,7 +305,7 @@ function checkinWroteDatabaseTitle(databaseId: string): boolean {
 function notedTitle(kind: 'page' | 'database', id: string, title: unknown, budget: TurnBudget): string | null {
   if (typeof title !== 'string' || !title || budget.made.has(`${kind}:${id}`)) return null;
   try {
-    return (kind === 'page' ? checkinWrotePageTitle(id) : checkinWroteDatabaseTitle(id)) ? null : title;
+    return (kind === 'page' ? checkinTitledPages([id]).has(id) : checkinWroteDatabaseTitle(id)) ? null : title;
   } catch {
     return null;
   }

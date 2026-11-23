@@ -26,7 +26,7 @@ export function AgentRunInteractions({ interactions, busy = false, onRespond }: 
           <div key={interaction.id} data-interaction="" tabIndex={-1} className="t-row-focus" style={{ border: `1px solid ${pending ? 'var(--term-select)' : 'var(--term-line)'}`, background: pending ? 'var(--term-select-f)' : 'var(--term-surface)', padding: '10px 12px' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
               <strong style={{ color: 'var(--term-fg)', fontSize: 'var(--fs-sm)' }}>{interaction.kind.replace('_', ' ')}</strong>
-              <span style={{ color: pending ? 'var(--term-waiting-text)' : 'var(--term-muted)', fontSize: 'var(--fs-xs)', marginLeft: 'auto', textTransform: 'uppercase' }}>{interaction.status}</span>
+              <span style={{ color: pending ? 'var(--term-waiting-text)' : 'var(--term-muted)', fontSize: 'var(--fs-xs)', marginLeft: 'auto', textTransform: 'uppercase' }}>{parentAnswer(interaction) ?? interaction.status}</span>
             </div>
             <pre style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap', color: 'var(--term-mid)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>
               {typeof interaction.request === 'string' ? interaction.request : JSON.stringify(interaction.request, null, 2)}
@@ -42,4 +42,13 @@ export function AgentRunInteractions({ interactions, busy = false, onRespond }: 
       })}
     </section>
   );
+}
+
+/** A permission the Run's parent agent answered, as the status says it ("allowed by the parent agent"); null for the user's answers. */
+function parentAnswer(interaction: AgentRunInteractionDtoV1): string | null {
+  const response = interaction.response;
+  if (interaction.status !== 'resolved' || !response || typeof response !== 'object' || Array.isArray(response)) return null;
+  const by = response.answeredBy;
+  if (!by || typeof by !== 'object' || Array.isArray(by) || by.kind !== 'parent_agent') return null;
+  return `${response.decision === 'allow' ? 'allowed' : 'denied'} by the parent agent`;
 }

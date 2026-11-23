@@ -154,6 +154,18 @@ describe('AgentRunsRepository', () => {
     assert.equal((getDb().prepare("SELECT COUNT(*) AS count FROM command_receipts WHERE operation_id = 'agent-run:wrong-ws'").get() as { count: number }).count, 0);
   });
 
+  test('a Run keeps what its delegation policy resolved at spawn, for its owner only', () => {
+    const runs = repo();
+    const delegation = {
+      version: 1 as const, scope: 'workspace' as const, scopeId: 'ws-a', revision: 3, taskClass: 'simple_research',
+      profileName: 'codex-quick', profile: { runtimeId: 'codex', serviceTier: 'ultrafast' }, access: 'read_only' as const,
+    };
+    const created = runs.createRun({ ...createInput(), delegation });
+    assert.deepEqual(runs.getRunDelegation('owner-a', created.id), delegation);
+    assert.equal(runs.getRunDelegation('owner-b', created.id), null);
+    assert.equal(runs.getRunDelegation('owner-a', runs.createRun(createInput('spawn-2')).id), null);
+  });
+
   test('two claims race and exactly one lease plus transition event wins', () => {
     const runs = repo();
     const created = runs.createRun(createInput());
@@ -203,6 +215,18 @@ describe('AgentRunsRepository', () => {
     assert.equal(done.status, AgentRunStatus.Completed);
     assert.equal(done.latestEventSeq, 3);
     assert.equal(done.resultBundle?.handoff.conclusion, 'Done');
+  });
+
+  test('the tiers a service_tier event records show on the Run', () => {
+    const runs = repo();
+    const created = runs.createRun(createInput());
+    runs.claimRun('owner-a', created.id, 'worker-a', 'lease-a', 5000, 0);
+    const attempt = runs.createAttempt({ operationId: 'attempt-op', ownerUserId: 'owner-a', runId: created.id, profileIndex: 0,
+      runtimeProfile: { ...effectiveDefinition.runtimeProfile, serviceTier: 'ultrafast' }, recoveryEnvelope: null });
+    const serviceTier = { requested: 'ultrafast', actual: null };
+    runs.appendEventAndProject('owner-a', created.id, 1, { type: AgentRunEventType.ServiceTier, attemptId: attempt.id,
+      payload: { version: 1, ...serviceTier } }, { serviceTier });
+    assert.deepEqual(runs.getRun('owner-a', created.id)?.serviceTier, serviceTier);
   });
 
   test('a status write the transition table forbids, or a waiting reason that disagrees with the status, writes nothing', () => {
@@ -277,7 +301,9 @@ describe('AgentRunsRepository', () => {
 
   test('real coordinator, repository and executor share one public Attempt identity for runtime effects and release', async () => {
     const runs = repo();
-    const run = runs.createRun(createInput());
+    const input = createInput();
+    // Started from its persisted record alone, as after a restart: the access it recorded reaches the runtime.
+    const run = runs.createRun({ ...input, executionEnvironment: { ...input.executionEnvironment, access: 'read_write' } });
     const effectPath = path.join(tmpDir, 'attempt-effect.txt');
     const releases: Array<[string, RuntimeSessionOwner | undefined]> = [];
     const options: NewAgentSessionOptions[] = [];
@@ -345,6 +371,7 @@ describe('AgentRunsRepository', () => {
       .get(attempt.id) as { public_session_id: string }).public_session_id, attempt.id);
     assert.equal(options.length, 1);
     assert.equal(options[0].sessionId, attempt.publicSessionId);
+    assert.equal(options[0].workspaceAccess, 'read_write');
     assert.deepEqual(options[0].owner, owner);
     assert.deepEqual(releases, [[attempt.publicSessionId, owner]]);
     assert.equal(fs.readFileSync(effectPath, 'utf8'), attempt.publicSessionId);

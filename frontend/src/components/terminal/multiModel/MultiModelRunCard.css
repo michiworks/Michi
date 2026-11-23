@@ -272,7 +272,6 @@
 /* plan rows */
 .mm-card .list2 { margin-top: 6px; }
 .mm-card .prow2 {
-  position: relative;
   padding: 8px 0;
   border-top: 1px solid var(--term-line);
 }
@@ -328,6 +327,8 @@
   .mm-card .acts2 .ibtn { opacity: 0.35; }
   .mm-card .prow2:is(:hover, :has(:focus-visible)) .acts2 .ibtn { opacity: 1; }
 }
+/* Its picker floats outside the row (a portal): the toggle stays lit while it is open. */
+.mm-card .acts2 .ibtn[aria-expanded='true'] { opacity: 1; }
 .mm-card .pp2 {
   margin: 3px 0 0 26px;
   font-size: var(--fs-sm);
@@ -350,7 +351,6 @@
   opacity: 0.45;
   text-decoration: line-through;
 }
-.mm-card .addwrap { position: relative; }
 .mm-card .addlink {
   margin: 2px 0 0 26px;
   border: 0;
@@ -383,7 +383,6 @@
 
 /* progress rows */
 .mm-card .trow.r2row {
-  position: relative;
   display: block;
   border-top: 1px solid var(--term-line);
   padding: 8px 0;
@@ -476,7 +475,9 @@
   padding: 0;
   background: transparent;
   text-align: left;
-  font: var(--fs-xs) var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  font-family: var(--font-mono);
   color: var(--term-fg);
   overflow: hidden;
   text-overflow: ellipsis;

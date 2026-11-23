@@ -135,7 +135,7 @@ describe('TPane / menu picks', () => {
     mockNode.status = 'idle';
     mockNode.pendingQueued = [{ ...queueMessageFn.mock.calls[0][1], id: 'q1' }];
     view.rerender(<TPane nodeId="n1" contentMaxWidth={800} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dequeue message' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Edit queued message: /context why' })); });
     await act(async () => { fireEvent.click(screen.getByTestId('editor-submit')); });
     expect(sendMessageFn).toHaveBeenLastCalledWith('n1', '/context why', expect.objectContaining({ slash: skillPick('context') }));
 

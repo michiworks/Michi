@@ -28,6 +28,20 @@ it('rejects invalid reasoning values and ignores late state from a different run
   expect(reduceNodes(nodes, { type: 'session-state', nodeId: 'n', state: { runtimeId: 'kiro', modelId: 'new' } })).toBe(nodes);
 });
 
+it('keeps speed tiers in streamed session model lists', () => {
+  let nodes: Record<string, ChatNodeState> = { n: { nodeId: 'n', kind: 'chat', chatId: 'n', projectId: 'p', runtimeId: 'codex',
+    messages: [], followUps: [], status: 'idle' } };
+  const models = [{ id: 'sol', label: 'Sol', serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }];
+  const handlers = createBackgroundTurnBinding({ chatId: 'n', nodeId: 'n',
+    lastTurnRef: { current: 'turn-old' }, lastSeqRef: { current: 0 },
+    dispatch: (action) => { nodes = reduceNodes(nodes, action); },
+  }).createHandlers();
+  const event = parseChatStreamEvent('session_state', JSON.stringify({ runtimeId: 'codex', availableModels: models }));
+  expect(event).not.toBeNull();
+  dispatchChatStreamEvent(event!, handlers);
+  expect(nodes.n.sessionState?.availableModels).toEqual(models);
+});
+
 it('an older turn replay cannot roll back newer session settings', () => {
   const nodes: Record<string, ChatNodeState> = { n: { nodeId: 'n', kind: 'chat', chatId: 'n', projectId: 'p', runtimeId: 'kiro', messages: [], followUps: [], status: 'idle',
     modelId: 'latest', sessionState: { runtimeId: 'kiro', version: 20, modelId: 'latest' } } };

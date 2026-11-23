@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent, type MotionStyle } from 'motion/react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
@@ -7,7 +7,7 @@ import { prefersReducedMotion } from '../hooks/useReducedMotion';
 import { DUR, EASE } from '../motion/tokens';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
 import { isImeComposing } from '../lib/ime';
-import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, QuoteIcon } from './terminal/icons';
+import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, PlusIcon, QuoteIcon } from './terminal/icons';
 import { focusPaneComposer } from './terminal/paneFocus';
 
 interface ViewRect {
@@ -41,12 +41,37 @@ interface Anchor {
  * Look Up / Translate, Android's floating toolbar), which the bar must avoid.
  */
 let lastPointerType = '';
+/**
+ * Whether a button is held anywhere on the page. While it is, a drag may be
+ * extending the selection, so the bridge (SelectionBridge) lets the pointer
+ * through to the text under it.
+ */
+let pointerHeld = false;
+const pointerHeldListeners = new Set<() => void>();
+function setPointerHeld(held: boolean) {
+  if (pointerHeld === held) return;
+  pointerHeld = held;
+  for (const listener of pointerHeldListeners) listener();
+}
 if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', (event) => {
     lastPointerType = (event as PointerEvent).pointerType ?? '';
+    setPointerHeld(true);
+  }, { capture: true, passive: true });
+  const release = () => setPointerHeld(false);
+  document.addEventListener('pointerup', release, { capture: true, passive: true });
+  document.addEventListener('pointercancel', release, { capture: true, passive: true });
+  // A release outside the window can go unreported; the next move says so.
+  document.addEventListener('pointermove', (event) => {
+    if (pointerHeld && event.buttons === 0) release();
   }, { capture: true, passive: true });
 }
 const touchSelection = () => lastPointerType === 'touch';
+const subscribePointerHeld = (listener: () => void) => {
+  pointerHeldListeners.add(listener);
+  return () => { pointerHeldListeners.delete(listener); };
+};
+const readPointerHeld = () => pointerHeld;
 
 /** The selected text must hold still this long before the bar appears. */
 const SELECTION_SETTLE_MS = 80;
@@ -76,6 +101,12 @@ export interface SelectionActionsProps {
   /** Branch: create a child thread seeded with the quote + a prompt. False retains the draft. */
   onBranch: (quoted: string, prompt: string, anchorMessageId?: string, range?: Range, context?: unknown) => void | boolean;
   /**
+   * What the Branch action is to the user. 'new-chat' where the conversation
+   * cannot branch (the Michi agent's): the same composer and `onBranch`,
+   * worded as asking in a new chat. Defaults to 'branch'.
+   */
+  branchAs?: SelectionBranchAs;
+  /**
    * Comment: queue a reply-to-selection on the current node. Unlike
    * Quote / Branch this does not send or branch anything - the comment
    * sits in the node's pendingComments until the next outgoing prompt
@@ -90,6 +121,14 @@ export interface SelectionActionsProps {
   /** Label for the captured source, shown with the quote only while composing. */
   getSelectionSourceLabel?: (context: unknown) => string | undefined;
 }
+
+type SelectionBranchAs = 'branch' | 'new-chat';
+
+/** The Branch action's words: the bar button, the composer header, its submit, a resumable draft. */
+const BRANCH_WORDS: Record<SelectionBranchAs, { button: string; header: string; submit: string; draft: string }> = {
+  branch: { button: 'Branch', header: 'Branch from selection', submit: 'Branch', draft: 'branch' },
+  'new-chat': { button: 'Ask in new chat', header: 'Ask in new chat', submit: 'Start chat', draft: 'new chat' },
+};
 
 type ComposerMode = 'closed' | 'branch' | 'comment';
 interface SelectionDraft {
@@ -185,6 +224,8 @@ const POSITION_DEADZONE = 8;
  *      bar appears beside the selection. For a touch selection it leaves the
  *      platform edit menu's slot free on both sides (`placeTouchPopup`); on a
  *      phone it covers the pane's composer instead (`placeDock`).
+ *      Where the conversation cannot branch, Branch reads "Ask in new chat"
+ *      (`branchAs`); it is the same action.
  *   2. Branch / Comment → a composer replaces the bar at the same anchor:
  *      a compact quote preview and input. The textarea steals native selection
  *      focus, so we keep painting a lightweight highlight over the saved
@@ -199,11 +240,14 @@ export default function SelectionActions({
   selectionDraftKey,
   onQuote,
   onBranch,
+  branchAs = 'branch',
   onComment,
   captureSelectionContext,
   renderSelectionContext,
   getSelectionSourceLabel,
 }: SelectionActionsProps) {
+  const branchWords = BRANCH_WORDS[branchAs];
+  const BranchActionIcon = branchAs === 'new-chat' ? PlusIcon : BranchIcon;
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>('closed');
   const [prompt, setPrompt] = useState('');
@@ -279,8 +323,8 @@ export default function SelectionActions({
         setAnchor(null);
         return;
       }
-      const range = sel.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
+      const range = rangeInside(sel.getRangeAt(0), container);
+      if (!range) {
         if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
         lastSelTextRef.current = '';
         setAnchor(null);
@@ -323,8 +367,8 @@ export default function SelectionActions({
             if (!freshSel || freshSel.isCollapsed) return;
             const freshText = freshSel.toString().trim();
             if (!freshText || freshText.length < 2) return;
-            const freshRange = freshSel.getRangeAt(0);
-            if (!container.contains(freshRange.commonAncestorContainer)) return;
+            const freshRange = rangeInside(freshSel.getRangeAt(0), container);
+            if (!freshRange) return;
             const freshMeasured = measureRange(freshRange, container);
             if (!freshMeasured) return;
             setAnchor({
@@ -643,7 +687,7 @@ export default function SelectionActions({
         setPrompt(hiddenDraft.prompt);
         hiddenDraftRef.current = false;
         setHiddenDraft(null);
-      }}>Resume selection {hiddenDraft.mode}</button>
+      }}>Resume selection {hiddenDraft.mode === 'branch' ? branchWords.draft : hiddenDraft.mode}</button>
       <button type="button" onClick={close}>Discard draft</button>
     </div>
   ) : null, null, null);
@@ -689,7 +733,7 @@ export default function SelectionActions({
   const placement = stickyPlacement(rawPlacement, sticky?.mode === composerMode ? sticky : null);
   stickyPlacementRef.current = { mode: composerMode, ...placement };
 
-  const composerHeaderLabel = composerMode === 'branch' ? 'Branch from selection' : 'Comment';
+  const composerHeaderLabel = composerMode === 'branch' ? branchWords.header : 'Comment';
   const sourceLabel = getSelectionSourceLabel?.(anchor.context);
   const composerPlaceholder =
     composerMode === 'branch'
@@ -719,6 +763,17 @@ export default function SelectionActions({
     </div>
   );
 
+  // A floating popup beside a mouse selection gets a bridge to it. Touch has
+  // no hover to guard against, and a bridge would swallow its taps.
+  const bridgePoints = !anchor.touch && !dock && !sheet
+    ? selectionBridge(
+      { left: placement.left, top: placement.top, right: placement.left + popupWidth, bottom: placement.top + popupHeight },
+      anchor.highlightRects,
+      placement.above,
+    )
+    : null;
+  const bridge = bridgePoints && <SelectionBridge points={bridgePoints} scrollerRef={containerRef} />;
+
   const preview = (
     <blockquote className="sel-actions-term-preview" aria-label="Selected passage">
       <div className="sel-actions-term-preview-text">{anchor.text}</div>
@@ -743,7 +798,7 @@ export default function SelectionActions({
     />
   );
 
-  return layer(null, highlight, (
+  return layer(null, <>{highlight}{bridge}</>, (
       <SelectionPopup
         key="selection-popup"
         ref={popupRef}
@@ -770,7 +825,7 @@ export default function SelectionActions({
           // Phone: a reply strip over a one-line composer, sent like a message.
           <>
             <div className={styles.composerHeader}>
-              {composerMode === 'branch' ? <BranchIcon /> : <ChatIcon />}
+              {composerMode === 'branch' ? <BranchActionIcon /> : <ChatIcon />}
               <span>{composerHeaderLabel}</span>
               <button
                 type="button"
@@ -790,7 +845,7 @@ export default function SelectionActions({
                 onClick={submitComposer}
                 disabled={submitDisabled}
                 className="t-action-btn is-primary"
-                aria-label={composerMode === 'branch' ? 'Branch' : 'Save comment'}
+                aria-label={composerMode === 'branch' ? branchWords.submit : 'Save comment'}
               >
                 <ArrowUpIcon size="lg" />
               </button>
@@ -833,7 +888,7 @@ export default function SelectionActions({
                 disabled={submitDisabled}
                 className={`${styles.footerBtn} sel-actions-term-submit`}
               >
-                {composerMode === 'branch' ? 'Branch' : 'Save comment'}
+                {composerMode === 'branch' ? branchWords.submit : 'Save comment'}
                 <span className={styles.footerKbd}>↵</span>
               </button>
             </div>
@@ -846,10 +901,10 @@ export default function SelectionActions({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => openComposer('branch')}
                 className={styles.barBtn}
-                aria-label="Branch"
+                aria-label={branchWords.button}
               >
-                <BranchIcon size="sm" />
-                Branch
+                <BranchActionIcon size="sm" />
+                {branchWords.button}
               </button>
               <button
                 type="button"
@@ -902,7 +957,7 @@ const CONTENT_FADE_IN = { duration: DUR.brief, delay: 0.04, ease: 'linear' } as 
  * entrance; leaving, it fades out as a ghost that is no longer a layer: no Esc
  * routing, no focus, no hits.
  */
-function SelectionPopup({ ref, contentKey, morph, originY, settled, className, style, children }: {
+export function SelectionPopup({ ref, contentKey, morph, originY, settled, className, style, children }: {
   ref: React.Ref<HTMLDivElement>;
   /** What the surface shows; a change morphs it to the new content's box. */
   contentKey: string;
@@ -1011,6 +1066,58 @@ export function findMessageIdForRange(range: Range): string | undefined {
   return undefined;
 }
 
+function isSelectableText(node: Node): node is Text {
+  if (node.nodeType !== Node.TEXT_NODE || !(node as Text).data.trim() || !node.parentElement) return false;
+  const style = getComputedStyle(node.parentElement);
+  return (style.userSelect || style.getPropertyValue('-webkit-user-select')) !== 'none';
+}
+
+/** The first (or last) text node in `range` that a selection can include. */
+function edgeSelectableText(range: Range, fromEnd: boolean): Text | null {
+  const root = range.commonAncestorContainer;
+  if (root.nodeType === Node.TEXT_NODE) return isSelectableText(root) ? root : null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => !range.intersectsNode(node) ? NodeFilter.FILTER_REJECT
+      : node.nodeType === Node.TEXT_NODE ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  });
+  for (let node = fromEnd ? walker.lastChild() : walker.nextNode(); node; node = fromEnd ? walker.previousNode() : walker.nextNode()) {
+    if (isSelectableText(node)) return node;
+  }
+  return null;
+}
+
+/**
+ * The part of a native selection range inside `container`, or null when it
+ * also selects text outside. Rows a selection skips (`user-select: none`,
+ * like a running turn's tool lines after its last paragraph) let a triple
+ * click or a drag past the end land the range's far edge outside the
+ * transcript, though nothing out there is selected.
+ */
+function rangeInside(range: Range, container: Node): Range | null {
+  const startIn = container.contains(range.startContainer);
+  const endIn = container.contains(range.endContainer);
+  if (startIn && endIn) return range;
+  if (!startIn && !endIn) return null;
+  const outside = document.createRange();
+  const inside = document.createRange();
+  inside.selectNodeContents(container);
+  if (startIn) {
+    outside.setStart(container, container.childNodes.length);
+    outside.setEnd(range.endContainer, range.endOffset);
+    inside.setStart(range.startContainer, range.startOffset);
+  } else {
+    outside.setStart(range.startContainer, range.startOffset);
+    outside.setEnd(container, 0);
+    inside.setEnd(range.endContainer, range.endOffset);
+  }
+  if (edgeSelectableText(outside, false)) return null;
+  const edge = edgeSelectableText(inside, startIn);
+  if (!edge) return null;
+  if (startIn) inside.setEnd(edge, edge.length);
+  else inside.setStart(edge, 0);
+  return inside;
+}
+
 function measureRange(
   range: Range,
   clipElement?: HTMLElement | null,
@@ -1110,6 +1217,87 @@ export function placePopup(
   top = Math.max(VIEWPORT_MARGIN, Math.min(top, vh - height - VIEWPORT_MARGIN));
 
   return { left, top, above: !useBelow };
+}
+
+interface Point { x: number; y: number }
+
+/**
+ * The ground the pointer crosses from the selection to its popup: the convex
+ * hull of the popup and the selection's edge that faces it, as wide as the
+ * selection. Null when the two meet, with nothing between them to cross.
+ */
+export function selectionBridge(
+  popup: Pick<ViewRect, 'left' | 'top' | 'right' | 'bottom'>,
+  highlightRects: ViewRect[],
+  above: boolean,
+): Point[] | null {
+  if (highlightRects.length === 0) return null;
+  const y = above
+    ? Math.min(...highlightRects.map(r => r.top))
+    : Math.max(...highlightRects.map(r => r.bottom));
+  if (above ? y <= popup.bottom : y >= popup.top) return null;
+  const left = Math.min(...highlightRects.map(r => r.left));
+  const right = Math.max(...highlightRects.map(r => r.right));
+  return convexHull([
+    { x: popup.left, y: popup.top }, { x: popup.right, y: popup.top },
+    { x: popup.right, y: popup.bottom }, { x: popup.left, y: popup.bottom },
+    { x: left, y }, { x: right, y },
+  ]);
+}
+
+/** Andrew's monotone chain; the hull's corners in order, collinear ones dropped. */
+function convexHull(points: Point[]): Point[] {
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+  const turn = (o: Point, a: Point, b: Point) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const chain = (list: Point[]) => {
+    const out: Point[] = [];
+    for (const p of list) {
+      while (out.length >= 2 && turn(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+      out.push(p);
+    }
+    out.pop();
+    return out;
+  };
+  return [...chain(sorted), ...chain(sorted.reverse())];
+}
+
+/**
+ * Clear to the eye, solid to the pointer. Lying over the lines between the
+ * selection and its popup, it keeps the pointer on its way to the popup from
+ * hovering them, so a comment or branch passage there doesn't open its card.
+ * A press on it is a press outside the popup, a drag extending the selection
+ * passes through it, and the wheel over it scrolls the text under it.
+ */
+function SelectionBridge({ points, scrollerRef }: {
+  points: Point[];
+  scrollerRef: React.RefObject<HTMLElement | null>;
+}) {
+  const held = useSyncExternalStore(subscribePointerHeld, readPointerHeld, readPointerHeld);
+  const xs = points.map(p => p.x);
+  const ys = points.map(p => p.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  const polygon = points.map(p => `${p.x - left}px ${p.y - top}px`).join(', ');
+  return (
+    <div
+      className="sel-actions-term-bridge"
+      aria-hidden="true"
+      style={{
+        left,
+        top,
+        width: Math.max(...xs) - left,
+        height: Math.max(...ys) - top,
+        clipPath: `polygon(${polygon})`,
+        pointerEvents: held ? 'none' : undefined,
+      }}
+      onWheel={(event) => {
+        const scroller = scrollerRef.current;
+        if (!scroller) return;
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+        scroller.scrollBy?.({ left: event.deltaX * unit, top: event.deltaY * unit });
+      }}
+    />
+  );
 }
 
 function viewportRect(): ViewRect {
@@ -1298,6 +1486,11 @@ const TERMINAL_CSS = `
   inset: 0;
   z-index: calc(var(--z-selection) - 1);
   pointer-events: none;
+}
+/* Under the popup, which comes after it. */
+.sel-actions-term-bridge {
+  position: fixed;
+  z-index: var(--z-selection);
 }
 .sel-actions-term-highlight-mark {
   position: absolute;

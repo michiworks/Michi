@@ -203,7 +203,9 @@ describe('DrawerShell close control', () => {
     render(<DrawerShell open closeControl="back" onClose={close} title="Settings">Content</DrawerShell>);
     const header = document.querySelector('.ui-overlay-header')!;
     const back = screen.getByRole('button', { name: 'Back' });
-    expect(header.firstElementChild).toBe(back);
+    // Back and the title share the header's leading target, so a tap on the title goes back (DrawerShell.css).
+    expect(header.firstElementChild).toBe(back.parentElement);
+    expect(back.parentElement!.textContent).toBe('Settings');
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     expect(header.textContent).not.toContain('▸');
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();

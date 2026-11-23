@@ -13,7 +13,7 @@ import {
 } from 'michi-shared';
 import type { WorkflowApprovalResolver, WorkflowControls } from 'michi-runtime';
 import { log } from './logger';
-import { SqliteWorkflowRunStore, type WorkflowRunStore } from './workflowRunsRepository';
+import { SqliteWorkflowRunStore, type WorkflowRunRecord, type WorkflowRunStore } from './workflowRunsRepository';
 
 /**
  * Live workflow runs. Runtime adapters fold their native events through
@@ -72,6 +72,8 @@ export class WorkflowRunHub {
   private readonly listeners = new Set<WorkflowRunListener>();
   private readonly untracked = new Set<string>();
   private recovered = false;
+  /** Michi's own runs recover() left open for settleDeferred, by id. */
+  private readonly deferredMichi = new Map<string, WorkflowRunRecord>();
 
   constructor(
     private readonly store: WorkflowRunStore = new SqliteWorkflowRunStore(),
@@ -115,6 +117,8 @@ export class WorkflowRunHub {
         },
       };
       this.live.set(id, entry);
+      // Its driver re-attached it: settleDeferred must not close it from the stale copy.
+      this.deferredMichi.delete(id);
     }
     const next = mutate(entry.run);
     if (next === entry.run && entry.run.revision > 0) {
@@ -257,31 +261,53 @@ export class WorkflowRunHub {
    * rewritten without them. The new revision outranks any copy a renderer
    * kept across the restart. Idempotent; call at startup, and every read
    * path calls it too.
+   *
+   * Michi's own (multi-model) runs are left for settleDeferred: the
+   * orchestrator re-attaches some of them (a proposed plan, a paused
+   * workflow plan), and a read that comes first must not close them.
    */
   recover(): void {
     if (this.recovered) return;
     this.recovered = true;
-    for (const { ownerUserId, run } of this.safe(() => this.store.listOpen(), [])) {
-      if (this.live.has(run.id)) continue;
-      const at = this.now();
-      const settled: WorkflowRunDtoV1 = isWorkflowRunTerminal(run.status)
-        ? { ...run, actions: [], approvals: undefined, updatedAt: at, revision: this.nextRevision(run.revision, at) }
-        : {
-            ...run,
-            status: 'cancelled',
-            statusDetail: run.runtime === 'kiro'
-              ? 'Interrupted: Michi restarted while this workflow was running. Kiro may resume it in a new session.'
-              : 'Interrupted: Michi restarted while this workflow was running',
-            interrupted: true,
-            endedAt: run.endedAt ?? at,
-            actions: [],
-            approvals: undefined,
-            nodes: settleWorkflowNodes(run.nodes, 'cancelled', at),
-            updatedAt: at,
-            revision: this.nextRevision(run.revision, at),
-          };
-      this.safe(() => this.store.upsert(ownerUserId, settled), undefined);
+    for (const record of this.safe(() => this.store.listOpen(), [])) {
+      if (this.live.has(record.run.id)) continue;
+      if (record.run.runtime === 'michi') this.deferredMichi.set(record.run.id, record);
+      else this.settleStored(record);
     }
+  }
+
+  /**
+   * Settles the Michi runs recover() left open, as it settles the others,
+   * except those in `keep` (the runs the multi-model orchestrator re-attaches)
+   * and those already re-attached. The first call decides; later ones do nothing.
+   */
+  settleDeferred(keep: ReadonlySet<string>): void {
+    this.recover();
+    for (const [id, record] of this.deferredMichi) {
+      if (!keep.has(id)) this.settleStored(record);
+    }
+    this.deferredMichi.clear();
+  }
+
+  private settleStored({ ownerUserId, run }: WorkflowRunRecord): void {
+    const at = this.now();
+    const settled: WorkflowRunDtoV1 = isWorkflowRunTerminal(run.status)
+      ? { ...run, actions: [], approvals: undefined, updatedAt: at, revision: this.nextRevision(run.revision, at) }
+      : {
+          ...run,
+          status: 'cancelled',
+          statusDetail: run.runtime === 'kiro'
+            ? 'Interrupted: Michi restarted while this workflow was running. Kiro may resume it in a new session.'
+            : 'Interrupted: Michi restarted while this workflow was running',
+          interrupted: true,
+          endedAt: run.endedAt ?? at,
+          actions: [],
+          approvals: undefined,
+          nodes: settleWorkflowNodes(run.nodes, 'cancelled', at),
+          updatedAt: at,
+          revision: this.nextRevision(run.revision, at),
+        };
+    this.safe(() => this.store.upsert(ownerUserId, settled), undefined);
   }
 
   private nextRevision(previous: number, at: number): number {

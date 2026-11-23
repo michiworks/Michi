@@ -314,8 +314,8 @@ test('first run writes each workspace home newest first, then the Spaces Home bu
     assert.equal(state('ws-a')?.total, 2);
     assert.equal(state('ws-a')?.startSeq, 2);
 
-    await until(() => model.started.length === 2 && idle(sched), 'both first runs', sched);
-    assert.deepEqual(model.started.map((run) => run.job.workspaceId), ['ws-a', 'ws-b']);
+    await until(() => getFirstRun('ws-a', OWNER)?.state === 'done' && getFirstRun('ws-b', OWNER)?.state === 'done' && idle(sched), 'both first runs', sched);
+    assert.deepEqual(model.started.filter((run) => /First-time/.test(run.job.prompt)).map((run) => run.job.workspaceId), ['ws-a', 'ws-b']);
     assert.deepEqual(progress, ['reading:0/2', 'reading:2/2', 'writing:2/2', 'done:2/2']);
     assert.equal(getFirstRun('ws-b', OWNER)?.state, 'done');
     assert.equal(getMaintenanceConfig('ws-a', OWNER)?.completionCursor, 2);
@@ -329,7 +329,7 @@ test('first run writes each workspace home newest first, then the Spaces Home bu
 
     now += 61_000;
     await sched.tick();
-    await until(() => model.started.length === 3 && idle(sched), 'summary run', sched);
+    await until(() => spacesFirstRunStatus(OWNER, now).summary.state === 'done' && idle(sched), 'summary run', sched);
     assert.match(model.started[2]!.job.prompt, /Spaces Home summary/);
     // One heading for the focus block: the checklist's own title.
     assert.match(model.started[2]!.job.prompt, /a checklist titled "This week's focus".*add no separate heading block/);
@@ -356,7 +356,7 @@ test('first run writes each workspace home newest first, then the Spaces Home bu
     getDb().prepare('UPDATE pages SET blocks=? WHERE id=?').run(JSON.stringify([...blocks, { id: 'block-agent', type: 'markdown', text: 'B shipped', rev: 9,
       sources: [{ nodeId: 'n', turnId: 't', assistantId: 'a' }] }]), homeB);
     now += 61_000; await sched.tick();
-    await until(() => model.started.length === 4 && idle(sched), 'second summary', sched);
+    await until(() => spacesFirstRunStatus(OWNER, now).summary.state === 'done' && idle(sched), 'second summary', sched);
     const second = model.started[3]!.job.prompt;
     assert.match(second, /Spaces Home summary/);
     // Only the home that changed since the last summary is read again.
@@ -412,7 +412,9 @@ test('each first-run block cites the messages it came from, only ones the run re
     .all(pageId) as Array<{ source: string; after_json: string }>).map((row) => [JSON.parse(row.after_json).block.text, JSON.parse(row.source)]));
   try {
     startSpacesFirstRun(sched, OWNER, now);
-    await until(() => model.started.length === 1 && idle(sched), 'first run', sched);
+    // Completion wakes the owner summary immediately; the model may already
+    // have started its second session before this observer sees the first.
+    await until(() => getFirstRun('ws-a', OWNER)?.state === 'done' && idle(sched), 'first run', sched);
     const cited = sources(homeOf('ws-a'));
     const read = { kind: 'conversations', count: 2 };
     assert.deepEqual(cited.shipped.evidence, [{ nodeId: release, turnId: 'turn-1', assistantId: 'assistant-1' }]);
@@ -429,9 +431,43 @@ test('each first-run block cites the messages it came from, only ones the run re
 
     now += 61_000;
     await sched.tick();
-    await until(() => model.started.length === 2 && idle(sched), 'summary run', sched);
+    await until(() => spacesFirstRunStatus(OWNER, now).summary.state === 'done' && idle(sched), 'summary run', sched);
+    assert.equal(model.started.length, 2, 'one first run and one summary');
     const summary = Object.values(sources(ensureSpacesHomePageId(OWNER)))[0];
     assert.deepEqual([summary.evidence, summary.read], [[], { kind: 'workspace-homes', count: 1 }]);
+  } finally {
+    await sched.stop();
+  }
+});
+
+test('first-time generation retries credential failures automatically without moving its history boundary', async () => {
+  workspace('ws-a', 'Workspace A');
+  conversation('ws-a', 'Original', now - 3_600_000);
+  updateMetaAgentSettings({ maintainSpacesHome: false });
+  const model = new FakeModel();
+  const sched = scheduler(model);
+  const error = 'stream disconnected before completion: failed to load AWS credentials: AWS credential export command exited with exit status: 1';
+  model.script = () => () => ({ outcome: { status: 'failed', summary: null, error } });
+  try {
+    startSpacesFirstRun(sched, OWNER, now);
+    await until(() => model.started.length === 1 && idle(sched), 'the first read failed', sched);
+    const failed = getFirstRun('ws-a', OWNER)!;
+    assert.equal(failed.state, 'failed');
+    model.script = () => current => { writesHome(current, 'Recovered'); };
+    now += 30_000;
+    conversation('ws-a', 'Later', now);
+    await sched.tick();
+    assert.equal(model.started.length, 1, 'wait for the retry backoff');
+    now += 61_000;
+    await sched.tick();
+    await until(() => getFirstRun('ws-a', OWNER)?.state === 'done' && idle(sched), 'automatic retry succeeded', sched);
+    const recovered = getFirstRun('ws-a', OWNER)!;
+    assert.equal(model.started.length, 2);
+    assert.equal(recovered.startedAt, failed.startedAt);
+    assert.equal(recovered.startSeq, failed.startSeq);
+    assert.equal(recovered.total, failed.total);
+    assert.equal(recovered.error, null);
+    assert.equal(getPage(homeOf('ws-a'), OWNER).blocks.length, 1);
   } finally {
     await sched.stop();
   }
@@ -453,12 +489,12 @@ test('a failing workspace does not stop the others, and the summary names what i
   };
   try {
     startSpacesFirstRun(sched, OWNER, now);
-    await until(() => model.started.length === 2 && idle(sched), 'both first runs', sched);
+    await until(() => getFirstRun('ws-a', OWNER)?.state === 'failed' && getFirstRun('ws-b', OWNER)?.state === 'done' && idle(sched), 'both first runs', sched);
     assert.equal(getFirstRun('ws-a', OWNER)?.state, 'failed');
     assert.equal(getFirstRun('ws-a', OWNER)?.error, 'Provider quota exhausted');
     assert.equal(getFirstRun('ws-b', OWNER)?.state, 'done');
     now += 61_000; await sched.tick();
-    await until(() => model.started.length === 3 && idle(sched), 'summary despite the failure', sched);
+    await until(() => spacesFirstRunStatus(OWNER, now).summary.state === 'done' && idle(sched), 'summary despite the failure', sched);
     assert.equal(spacesFirstRunStatus(OWNER, now).summary.state, 'done');
 
     const homeA = homeOf('ws-a');
@@ -475,7 +511,9 @@ test('a failing workspace does not stop the others, and the summary names what i
     };
     const retried = retrySpacesFirstRun(sched, OWNER, 'ws-a', now);
     assert.equal(retried.workspaces.find((home) => home.workspaceId === 'ws-a')!.firstRun?.state, 'queued');
-    await until(() => model.started.length === 4 && idle(sched), 'retried first run', sched);
+    await until(() => getFirstRun('ws-a', OWNER)?.state === 'done' && idle(sched), 'retried first run', sched);
+    assert.deepEqual(model.started.filter((run) => /First-time/.test(run.job.prompt)).map((run) => run.job.workspaceId),
+      ['ws-a', 'ws-b', 'ws-a'], 'only the failed workspace is read again');
     assert.equal(getFirstRun('ws-a', OWNER)?.state, 'done');
     assert.equal(getFirstRun('ws-b', OWNER)?.state, 'done');
     assert.equal(rewrite?.applied.length, 1);
@@ -488,6 +526,9 @@ test('a failing workspace does not stop the others, and the summary names what i
 });
 
 test('a restart resumes an unfinished first run without rewriting a finished home', async () => {
+  // Isolate first-run recovery: reactive completion may immediately start the
+  // separate owner summary, whose workspace execution identity can be ws-a.
+  updateMetaAgentSettings({ maintainSpacesHome: false });
   workspace('ws-a', 'Workspace A'); workspace('ws-b', 'Workspace B');
   conversation('ws-a', 'One', now - 3_600_000); conversation('ws-a', 'Two', now - 2 * 3_600_000);
   conversation('ws-b', 'Older', now - DAY);
@@ -526,7 +567,8 @@ test('a restart resumes an unfinished first run without rewriting a finished hom
     startSpacesFirstRun(first, OWNER, now);
     await postsLanded();
     assert.deepEqual(windowNarration().map((entry) => [entry.kind, entry.workspaceId]),
-      [['start', undefined], ['workspace', 'ws-a'], ['workspace', 'ws-b']], 'the restart posted only what was still to come');
+      [['start', undefined], ['workspace', 'ws-a'], ['workspace', 'ws-b'], ['end', undefined]],
+      'the restart posted only the remaining home and one closing message');
     assert.equal(getFirstRun('ws-b', OWNER)?.readCount, 1);
     assert.equal(getPage(homeOf('ws-a'), OWNER).revision, homeA);
     assert.equal(model.started.filter((run) => run.job.workspaceId === 'ws-a').length, 1);
@@ -611,10 +653,26 @@ test('a workspace created after Spaces opened is generated once its first conver
     conversation('ws-new', 'First chat', now);
     now += 1_000;
     await sched.tick();
-    assert.equal(getFirstRun('ws-new', OWNER)?.state, 'queued');
-    now += 61_000; await sched.tick();
+    assert.ok(getFirstRun('ws-new', OWNER), 'the completed conversation queues its first read');
+    // The commit wake runs it immediately; there is no extra minute to advance.
     await until(() => getFirstRun('ws-new', OWNER)?.state === 'done' && idle(sched), 'new workspace home', sched);
     assert.equal(model.started.at(-1)?.job.workspaceId, 'ws-new');
+  } finally {
+    await sched.stop();
+  }
+});
+
+test('with the Spaces Home off, a workspace created after Spaces opened is still queued', async () => {
+  updateMetaAgentSettings({ maintainSpacesHome: false });
+  const sched = scheduler(new FakeModel());
+  try {
+    startSpacesFirstRun(sched, OWNER, now);
+    await sched.tick();
+    workspace('ws-new', 'New workspace', now);
+    conversation('ws-new', 'First chat', now);
+    now += 1_000; await sched.tick();
+    // Enrolled: the new workspace wakes discovery, so its first read may already have started.
+    assert.match(getFirstRun('ws-new', OWNER)?.state ?? '', /^(queued|reading)$/);
   } finally {
     await sched.stop();
   }
@@ -777,7 +835,8 @@ test('the window conversation hears the first run: what it reads, each home, the
     assert.doesNotMatch(start!.text, /list_threads|read_node|read_conversation_updates/);
 
     await until(() => getFirstRun('ws-b', OWNER)?.state === 'done' && idle(sched), 'both homes', sched);
-    assert.deepEqual(windowNarration().slice(1).map((line) => line.text), [
+    // The last home wakes the summary at once, so its closing message may already follow them.
+    assert.deepEqual(windowNarration().slice(1, 3).map((line) => line.text), [
       `[Workspace A](michi://page/${homeOf('ws-a')}) home is written: A ships Friday: 2 conversations`,
       `[Workspace B](michi://page/${homeOf('ws-b')}) home is written: B waits for review: 1 conversations`,
     ]);

@@ -76,6 +76,7 @@ describe('MarkdownFeatureTable copy', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
     try {
       const { getByRole } = render(<MarkdownFeatureTable><tbody><tr><td>a</td></tr></tbody></MarkdownFeatureTable>);
+      fireEvent.click(getByRole('button', { name: 'Table actions' }));
       await act(async () => { fireEvent.click(getByRole('button', { name: 'Copy table' })); });
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(unhandled).not.toHaveBeenCalled();
@@ -84,4 +85,22 @@ describe('MarkdownFeatureTable copy', () => {
       Reflect.deleteProperty(navigator, 'clipboard');
     }
   });
+});
+
+it('keeps the disclosure with its own header when its cells change', () => {
+  const table = (labels: string[]) => (
+    <MarkdownFeatureTable>
+      <thead><tr>{labels.map((label, i) => <th key={i}>{label}</th>)}</tr></thead>
+      <tbody><tr><td>One</td></tr></tbody>
+    </MarkdownFeatureTable>
+  );
+  const { getByRole, rerender, container } = render(table(['First']));
+  fireEvent.click(getByRole('button', { name: 'Table actions' }));
+  const toggle = getByRole('button', { name: 'Table actions' });
+  rerender(table(['First', 'New header']));
+  expect(toggle.closest('th')?.textContent).toBe('New header');
+  expect(container.querySelector('tr[data-michi-table-ui] td')?.getAttribute('colspan')).toBe('2');
+  rerender(table(['First', 'Updated header']));
+  expect(toggle.closest('th')?.textContent).toBe('Updated header');
+  expect(getByRole('button', { name: 'Copy table' })).toBeTruthy();
 });

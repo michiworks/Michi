@@ -7,7 +7,7 @@ type Node = {
 };
 
 /** Keep paths distinct from web URLs, anchors, commands and protocol-relative URLs. */
-export function fileLinkPath(value: string): string | null {
+export function fileLinkPath(value: string, explicitLink = false): string | null {
   let path = value;
   if (/^file:\/\//i.test(path)) {
     try {
@@ -19,6 +19,7 @@ export function fileLinkPath(value: string): string | null {
     try { path = decodeURIComponent(path); } catch { return null; }
   }
   if (!path || /[\r\n\0]/.test(path) || path.startsWith('//') || /^[a-z][a-z\d+.-]*:/i.test(path)) return null;
+  if (explicitLink && /^[\p{L}\p{N}\p{M}_@. ()/-]+$/u.test(path)) return path;
   return /^(?:\/|\.\.?\/)/.test(path) || /^[\w@.-]+(?:\/[\w .@()-]+)*\.[a-z\d]{1,12}(?::\d+(?::\d+)?)?(?:#L\d+)?$/i.test(path) ? path : null;
 }
 

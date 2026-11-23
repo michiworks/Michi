@@ -79,7 +79,11 @@ export class BuiltinAgentCapabilitySource implements AgentCapabilityCatalogSourc
   }
 }
 
-const AGENT_RUN_TOOL_DESCRIPTIONS: Record<AgentRunToolName, string> = {
+/** The Agent Run tools a Definition may grant: a Run never proposes a delegation policy, which only a chat's user confirms. */
+type RunGrantableToolName = Exclude<AgentRunToolName, 'propose_delegation_policy'>;
+const RUN_GRANTABLE_TOOL_NAMES = AGENT_RUN_TOOL_NAMES.filter((name): name is RunGrantableToolName => name !== 'propose_delegation_policy');
+
+const AGENT_RUN_TOOL_DESCRIPTIONS: Record<RunGrantableToolName, string> = {
   list_agents: 'List enabled Agents available to this Workspace.',
   spawn_agent: 'Start one durable Agent Run without creating a conversation branch.',
   check_agent: 'Read the latest durable status and compact handoff for one Agent Run.',
@@ -90,16 +94,16 @@ const AGENT_RUN_TOOL_DESCRIPTIONS: Record<AgentRunToolName, string> = {
   update_agent_watch: 'Add Runs or update the condition of an active Agent Watch.',
 };
 
-function agentRunToolSchema(name: AgentRunToolName): JsonValue {
+function agentRunToolSchema(name: RunGrantableToolName): JsonValue {
   const string = { type: 'string' };
   const object = { type: 'object', additionalProperties: true };
-  const definitions: Record<AgentRunToolName, Record<string, JsonValue>> = {
+  const definitions: Record<RunGrantableToolName, Record<string, JsonValue>> = {
     list_agents: {},
     spawn_agent: { agentId: string, ephemeralDefinition: object, task: string, contextManifest: object,
       permissionRestriction: object, environment: object, expectedResult: object, completionMode: string, runTtlMs: { type: 'number' } },
     check_agent: { runId: string },
-    wait_agent: { runId: string, watchId: string, timeoutMs: { type: 'number' } },
-    send_agent_input: { runId: string, text: string, mode: string, expectedAttemptId: string },
+    wait_agent: { runId: string, watchId: string, timeoutMs: { type: 'number' }, untilTerminal: { type: 'boolean' } },
+    send_agent_input: { runId: string, text: string, mode: string, expectedAttemptId: string, interactionId: string },
     cancel_agent: { runId: string, reason: string, expectedAttemptId: string },
     watch_agent_runs: { runIds: { type: 'array', items: string }, condition: object, completionMode: string },
     update_agent_watch: { watchId: string, addRunIds: { type: 'array', items: string }, condition: object },
@@ -113,7 +117,7 @@ function agentRunToolSchema(name: AgentRunToolName): JsonValue {
 export class AgentRunToolCapabilitySource implements AgentCapabilityCatalogSource {
   list(query: AgentCapabilityCatalogQuery): readonly AgentCapabilityCatalogEntryV1[] {
     requireOwner(query.ownerUserId);
-    return AGENT_RUN_TOOL_NAMES.map((name) => {
+    return RUN_GRANTABLE_TOOL_NAMES.map((name) => {
       const publicSchema = agentRunToolSchema(name);
       const publicConfig = { description: AGENT_RUN_TOOL_DESCRIPTIONS[name] };
       return {

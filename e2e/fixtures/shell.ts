@@ -128,3 +128,16 @@ export async function openThreadFromSidebar(page: Page, name: string): Promise<v
   await row.click();
   if (wideCollapsed) await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
 }
+
+/**
+ * Every element drawn with a backdrop filter. A backdrop filter reads the
+ * page already drawn behind it, in the middle of the window's own frame, so
+ * the desktop Dashboard and its overlays carry none (docs/design/motion.md
+ * MO-16). An element without a box (display: none) draws nothing and does not
+ * count; a surface that is still fading out does.
+ */
+export function liveBackdropFilters(page: Page): Promise<string[]> {
+  return page.evaluate(() => Array.from(document.querySelectorAll('*'))
+    .filter(element => getComputedStyle(element).backdropFilter !== 'none' && element.checkVisibility())
+    .map(element => `${element.tagName.toLowerCase()}.${element.getAttribute('class') ?? ''} ${getComputedStyle(element).backdropFilter}`));
+}

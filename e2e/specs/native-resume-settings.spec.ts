@@ -55,7 +55,6 @@ test('Model settings retain Native Resume and Native Fork independently for each
   await expect(codex).toHaveAttribute('aria-checked', 'false');
   await expect(codexFork).toHaveAttribute('aria-checked', 'false');
   await page.reload();
-  await page.getByRole('dialog', { name: 'New workspace' }).getByRole('button', { name: 'cancel', exact: true }).click();
   await openSettings(page, 'Runtime (global)');
   await expect(codex).toHaveAttribute('aria-checked', 'false');
   await expect(codexFork).toHaveAttribute('aria-checked', 'false');

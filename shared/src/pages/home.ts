@@ -140,7 +140,7 @@ export interface WorkspaceHomeSummaryDto {
 }
 
 /** The Spaces Home summary run: waits for every workspace's first read, then is due, runs and is done. */
-export type SpacesHomeSummaryState = 'waiting' | 'due' | 'running' | 'done';
+export type SpacesHomeSummaryState = 'waiting' | 'held' | 'due' | 'running' | 'done';
 
 /**
  * Answer of the first-time generation routes: each workspace's first read and the Spaces Home summary.

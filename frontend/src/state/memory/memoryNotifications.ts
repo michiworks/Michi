@@ -168,17 +168,28 @@ export function onMemoryChanged(listener: (event: MemoryChangedEvent) => void): 
 
 // ── the feed ───────────────────────────────────────────────────────────────
 
-function startMemoryFeed(): void {
-  if (feed || feedUnavailable) return;
-  feed = createReconnectingFeed({
+function memoryFeed(onEvent: (event: MemoryChangedEvent) => void, audience: 'all' | 'companion', onFatal?: () => void) {
+  return createReconnectingFeed({
     baseMs: RECONNECT_MIN_MS,
     maxMs: RECONNECT_MAX_MS,
     healthyMs: STABLE_MS,
     isFatal: (error) => error instanceof SseHttpError && [401, 403, 404].includes(error.status),
-    onFatal: () => { feedUnavailable = true; },
-    open: ({ onOpen, onDisconnect }) => subscribeMemoryChanges({ onOpen, onEvent: receive, onDisconnect }),
+    onFatal,
+    open: ({ onOpen, onDisconnect }) => subscribeMemoryChanges({ onOpen, onEvent, onDisconnect, audience }),
   });
+}
+
+function startMemoryFeed(): void {
+  if (feed || feedUnavailable) return;
+  feed = memoryFeed(receive, 'all', () => { feedUnavailable = true; });
   feed.start();
+}
+
+/** Subscribed only by Settings surfaces that display Companion memories or their count. */
+export function onCompanionMemoryChanged(listener: () => void): () => void {
+  const subscription = memoryFeed((event) => { if (event.audience === 'companion') listener(); }, 'companion');
+  subscription.start();
+  return () => subscription.stop();
 }
 
 function startFeed(): () => void {

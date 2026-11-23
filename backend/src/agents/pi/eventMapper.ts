@@ -138,6 +138,7 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                             name: d.name,
                             filePath: d.filePath,
                             size: d.size,
+                            ...(typeof d.pageId === "string" && d.pageId ? { pageId: d.pageId } : {}),
                         },
                     };
                 }
@@ -152,6 +153,7 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                             name: d.name,
                             filePath: d.filePath,
                             size: d.size,
+                            ...(typeof d.pageId === "string" && d.pageId ? { pageId: d.pageId } : {}),
                         },
                     };
                 }

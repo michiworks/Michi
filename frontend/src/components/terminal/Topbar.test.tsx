@@ -71,4 +71,20 @@ describe('TerminalTopbar', () => {
     expect(navigation.onBack).toHaveBeenCalledTimes(1);
     expect(navigation.onForward).not.toHaveBeenCalled();
   });
+
+  it('names its Artifacts toggle Pages where the backend keeps Artifacts as pages; both open what the shell picks', () => {
+    const toggles = vi.fn();
+    window.addEventListener('michi:toggle-artifacts', toggles);
+    try {
+      const { rerender } = render(<Wrap><TerminalTopbar {...baseProps} workspaceReady /></Wrap>);
+      expect(screen.queryByRole('button', { name: 'Pages' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Artifacts' }));
+      rerender(<Wrap><TerminalTopbar {...baseProps} workspaceReady artifactsAsPages /></Wrap>);
+      expect(screen.queryByRole('button', { name: 'Artifacts' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Pages' }));
+      expect(toggles).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener('michi:toggle-artifacts', toggles);
+    }
+  });
 });

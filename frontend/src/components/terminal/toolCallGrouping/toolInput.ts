@@ -1,5 +1,6 @@
 import { extractToolUsePurpose } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
+import { unwrapShell } from './commandPhrase';
 
 export function compactWhitespace(value: string | undefined): string | undefined {
   const compact = value?.replace(/\s+/g, ' ').trim();
@@ -142,15 +143,16 @@ export function inputField(tool: ToolCallState, keys: string[]): string | undefi
   return undefined;
 }
 
-/** The command as typed: newlines kept, since they separate commands and end heredocs. */
+/** The command as typed, out of a `zsh -lc '…'` wrapper: newlines kept, since they separate commands and end heredocs. */
 export function toolCommand(tool: ToolCallState): string | undefined {
   for (const raw of [tool.inputJson, tool.detail]) {
     if (!raw?.trim().startsWith('{')) continue;
     const obj = parseDetailObject(raw);
     const value = obj?.command ?? obj?.cmd;
-    if (typeof value === 'string' && value.trim()) return value;
+    if (typeof value === 'string' && value.trim()) return unwrapShell(value);
   }
-  return inputField(tool, ['command', 'cmd']);
+  const value = inputField(tool, ['command', 'cmd']);
+  return value && unwrapShell(value);
 }
 
 export function toolPath(tool: ToolCallState): string | undefined {

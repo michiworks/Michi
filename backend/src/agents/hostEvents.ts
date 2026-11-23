@@ -62,8 +62,12 @@ function spawnTopic(topic: SpawnBranchTopic): SpawnBranchTopic {
 
 function artifact(p: Fields): ChatStreamPayloads["artifact_saved"] | null {
     if (typeof p.name !== "string" || typeof p.filePath !== "string") return null;
-    if (!isOptional(p.contextId, "string") || !isOptional(p.size, "number")) return null;
-    return { contextId: p.contextId as string | undefined, name: p.name, filePath: p.filePath, size: p.size as number | undefined };
+    if (!isOptional(p.contextId, "string") || !isOptional(p.size, "number") || !isOptional(p.pageId, "string")) return null;
+    return {
+        contextId: p.contextId as string | undefined, name: p.name, filePath: p.filePath, size: p.size as number | undefined,
+        // The Artifact's page (unified pages): only from a backend with them on, so older payloads keep their fields.
+        ...(typeof p.pageId === "string" && p.pageId ? { pageId: p.pageId } : {}),
+    };
 }
 
 function deletedArtifact(p: Fields): ChatStreamPayloads["artifact_deleted"] | null {

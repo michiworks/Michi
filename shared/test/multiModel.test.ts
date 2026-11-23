@@ -273,6 +273,15 @@ describe('parseMultiModelProposalResult', () => {
     assert.equal(parseMultiModelProposalResult({ ...result, nativeId: '123' }), null);
     assert.equal(parseMultiModelProposalResult('{"status":"proposed"}'), null);
   });
+
+  test('accepts a workflow plan\'s result with its revision, and keeps none of the plan', () => {
+    const graph = {
+      status: 'proposed', runId: 'wfr_abc', nativeId: 'mm_123', shape: 'graph', revision: 2,
+      lanes: [{ key: 'author', label: 'Author', runtime: 'claude' }], steps: [{ id: 'draft', lane: 'author' }], finish: { kind: 'deliver', step: 'draft' },
+    };
+    assert.deepEqual(parseMultiModelProposalResult(graph), { status: 'proposed', shape: 'graph', runId: 'wfr_abc', nativeId: 'mm_123', revision: 2 });
+    for (const revision of [undefined, 0, 1.5, '2']) assert.equal(parseMultiModelProposalResult({ ...graph, revision }), null);
+  });
 });
 
 describe('multi-model row commands by step status', () => {

@@ -1,3 +1,4 @@
+import { rememberChoiceUndo } from '../../../state/companion/companionChoiceUndo';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { toast } from 'sonner';
@@ -218,7 +219,7 @@ function ProposalCard({ card, context, speaker, busy, onDecide }: {
 }
 
 /** The changes the Companion proposed, each with Apply and Dismiss (only the user's click changes anything). */
-function CardStrip({ cards, snapshot }: { cards: readonly CompanionCardDto[]; snapshot: CompanionSnapshot }) {
+export function CardStrip({ cards, snapshot }: { cards: readonly CompanionCardDto[]; snapshot: CompanionSnapshot }) {
   const [busy, setBusy] = useState<string | null>(null);
   const projects = useOptionalChatProjects()?.projects;
   const { goals, items, rules, settings } = snapshot;
@@ -231,6 +232,7 @@ function CardStrip({ cards, snapshot }: { cards: readonly CompanionCardDto[]; sn
     try {
       const next = await (decision === 'apply' ? applyCompanionCard(card.id) : dismissCompanionCard(card.id));
       updateCompanionSnapshot((snapshot) => ({ ...snapshot, cards: upsertCard(snapshot.cards, next) }));
+      if (next.remembered) rememberChoiceUndo(next.remembered);
       if (next.status === 'failed') toast.error(`Couldn’t apply it: ${next.error ?? 'the change no longer fits'}`);
     } catch (error) {
       if (error instanceof CompanionApiError && error.code === 'companion_busy') {
@@ -349,6 +351,7 @@ function useNarrationOpenOptions(info: AssistantInfo | null, busy: boolean): Rea
 const POST_LABELS: Partial<Record<CompanionPostMetadata['kind'], string>> = {
   heartbeat: 'check-in',
   wake: 'check-in',
+  triage: 'email review',
   catch_up: 'check-in',
   brief: 'morning brief',
   worker_report: 'worker update',
@@ -465,7 +468,10 @@ function samePageView(a: AssistantPageView | null, b: AssistantPageView | null):
     && (a?.nodeId ?? null) === (b?.nodeId ?? null) && (a?.title ?? null) === (b?.title ?? null);
 }
 
-/** What the user is looking at outside Pages, named for the "On screen: …" chip (the ⌘J card's behaviour). */
+/**
+ * What the user is looking at outside Pages, named for the "On screen: …" chip (the ⌘J card's behaviour).
+ * Home is not named: the agent gains nothing from it, and its chip only took a row (owner, 2026-11-19).
+ */
 function useLivePage(page: PageId | undefined, assistantNodeId: string | null): AssistantPageView {
   const { focusedPane, openPanes } = useChatPanes();
   const { projects, activeProjectId } = useChatProjects();
@@ -477,10 +483,8 @@ function useLivePage(page: PageId | undefined, assistantNodeId: string | null): 
     return node ? node.title || chatLabel(node) : null;
   }, [focusedPane]));
   const view: AssistantPageView = (() => {
-    if (page === 'home') return { kind: 'home' };
     if (page === 'threads') return { kind: 'threads' };
-    if (!onGrid) return { kind: 'other' };
-    if (gridShowsHome) return { kind: 'home' };
+    if (!onGrid || gridShowsHome) return { kind: 'other' };
     if (!focusedPane || paneTitle === null || focusedPane === assistantNodeId) return { kind: 'other' };
     return { kind: 'pane', nodeId: focusedPane, title: paneTitle };
   })();
@@ -523,7 +527,7 @@ function UpgradeNote({ name, onDismiss }: { name: string; onDismiss(): void }) {
         ⌘J now opens {name}: the same conversation, now with check-ins on your work. Scheduled-job chats are under History.
         Replies use Settings › {name} › Reasoning (High or lower by default).
       </span>
-      <button type="button" className="companion-icon-btn" aria-label="Dismiss" onClick={onDismiss}><CloseIcon size="sm" /></button>
+      <button type="button" className="t-icon-btn t-rest-ink" aria-label="Dismiss" onClick={onDismiss}><CloseIcon size="sm" /></button>
     </p>
   );
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HomeSectionItem, PageBlock, PageChangeDto, SpaceActivityItem } from 'michi-shared';
-import { blockAuthor, homeChangesShown, homeDateLabel, latestAgentWrite, splitHomeBlocks } from './homeFormat';
+import { homeChangesShown, homeDateLabel, latestAgentWrite, splitHomeBlocks } from './homeFormat';
 import { useZhCnDefaultLocale } from '../../../../test/zhCnLocale';
 
 const block = (id: string, extra: Partial<PageBlock> = {}) => ({ id, rev: 1, type: 'markdown', text: id, ...extra }) as PageBlock;
@@ -36,13 +36,6 @@ describe('home layout helpers', () => {
     const segments = splitHomeBlocks(blocks);
     expect(segments.middle.map((b) => b.id)).toEqual(['focus', 'ws-title', 'ws-table']);
     expect(segments.beforeThreads.map((b) => b.id)).toEqual(['dec-title', 'dec-list']);
-  });
-
-  it('tells a person’s block from an agent’s', () => {
-    expect(blockAuthor(block('a', { edit: { at: 1 } }))).toBe('human');
-    expect(blockAuthor(block('a', { sources: [{ nodeId: 'n', turnId: 't', assistantId: 'a' }] }))).toBe('agent');
-    expect(blockAuthor(block('a', { edit: { at: 1 }, sources: [{ nodeId: 'n', turnId: 't', assistantId: 'a' }] }))).toBe('human');
-    expect(blockAuthor(block('a'))).toBeNull();
   });
 
   it('marks only what changed since the last visit, plus suggestions still waiting', () => {

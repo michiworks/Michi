@@ -22,6 +22,8 @@ import { exportPanelEvent } from '../../../state/appEvents';
 import { isFileDrag, useFileDropZone } from '../useFileDropZone';
 import { FileDropOverlay } from '../PaneDragOverlays';
 import { isLocalProject } from '../../../config/backendConnections';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
+import { useUnifiedPages } from '../../../state/unifiedPages';
 import { useDigestEnabled } from '../../../state/prefs';
 
 interface Props {
@@ -39,6 +41,8 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
     ? store.projects.find((p) => p.id === workspaceId && !p.deletedAt) ?? null
     : null;
 
+  // On a backend that keeps Artifacts as pages, one with a page opens as it (artifactOpen.ts).
+  const unifiedPages = useUnifiedPages(project ? project.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID : null);
   const [lightbox, setLightbox] = React.useState<{ src: string; name: string } | null>(null);
   const [selectedTab, setTab] = React.useState<Tab>('chats');
   // Settings › Digest off hides the Digests tab; one left open falls back to Chats.
@@ -326,6 +330,8 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
               onDelete={(id) => store.deleteContext?.(id)}
               onOpen={(artifact) => void openArtifact(artifact, {
                 project,
+                unifiedPages,
+                openPagePane: store.openPagePane,
                 openArtifactPane: store.openArtifactPane,
                 onLightbox: (src) => setLightbox({ src, name: artifact.name }),
                 onPreview: () => showArtifactInDrawer(artifact.id),

@@ -19,13 +19,14 @@ export function codexTurnInput(
 }
 
 /**
- * The `serviceTier` a turn asks for: the chat's tier when its model lists it,
- * else standard (`default`), so a tier in the user's Codex config cannot apply
- * unseen. Undefined, which leaves Codex's config in charge, for an owner with
- * no choice (not a chat) and for a model that lists no tiers.
+ * The `serviceTier` a turn asks for: its owner's tier (a chat's, an Agent
+ * Run's) when its model lists it, else standard (`default`), so a tier in the
+ * user's Codex config cannot apply unseen. An unavailable requested tier
+ * explicitly falls back to standard. Without a choice, or on a model with no
+ * tiers and no requested upgrade, leave Codex's config in charge.
  */
 export function codexTurnServiceTier(chosen: string | null | undefined, offered: readonly string[]): string | undefined {
-  if (chosen === undefined || offered.length === 0) return undefined;
+  if (chosen === undefined || (chosen === null && offered.length === 0)) return undefined;
   return chosen !== null && offered.includes(chosen) ? chosen : 'default';
 }
 

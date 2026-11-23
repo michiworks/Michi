@@ -6,10 +6,8 @@ import type { MemoryChangeSubscription, MemoryExtractionStatus, MemoryListQuery,
 import { MemoryApiError } from '../../../../services/api/memories';
 import { API_BASE_URL } from '../../../../config/env';
 import { resetMemoryNotifications, useMemoryNotifications } from '../../../../state/memory/memoryNotifications';
-import { noteMemoryOn } from '../../../../state/memory/conversationMemory';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { MemoryPane } from './MemoryPane';
-import { requestMemoryReveal } from './memoryReveal';
 
 /** A small stand-in for the backend's memory store and routes. */
 const backend = vi.hoisted(() => ({
@@ -31,7 +29,6 @@ const nav = vi.hoisted(() => ({
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }) }));
 vi.mock('../../../ui/ConfirmDialog', () => ({ confirmDialog: vi.fn(async () => backend.confirm) }));
-vi.mock('../../../../state/memory/conversationMemory', () => ({ noteMemoryOn: vi.fn() }));
 vi.mock('../../../../state/chatStore', () => ({
   useChatProjects: () => ({
     projects: nav.projects,
@@ -49,7 +46,7 @@ vi.mock('../../../../services/api/memories', async (importOriginal) => {
   };
   const matches = (record: MemoryRecord, query: MemoryListQuery) => {
     const statuses: readonly MemoryStatus[] = query.status ?? ['active', 'pending'];
-    return statuses.includes(record.status);
+    return statuses.includes(record.status) && (record.audience ?? 'all') === (query.audience ?? 'all');
   };
   let next = 100;
   return {
@@ -157,6 +154,21 @@ afterEach(() => {
 });
 
 describe('Settings › Memory › Your memories', () => {
+  it('isolates the Michi only library and renews an expired dismissal from its detail', async () => {
+    const record = memory('private', 'Turned down the Marmot proposal', { audience: 'companion', sourceRef: 'proposal:goal.add:abc',
+      sourceRisk: 'untrusted', validUntil: new Date(2020, 0, 1).getTime() });
+    backend.records.push(record);
+    render(<MemoryPane />);
+    await openManage();
+    expect(screen.queryByText(record.body)).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Show' }), { target: { value: 'companion' } });
+    fireEvent.click(await screen.findByText(record.body));
+    await heading(record.body);
+    fireEvent.click(screen.getByRole('button', { name: 'Extend 14 days' }));
+    await waitFor(() => expect(backend.records.find((item) => item.id === record.id)!.validUntil!).toBeGreaterThan(Date.now()));
+    expect(screen.getByText('Michi only')).toBeTruthy();
+  });
+
   it('counts memories and topics on Settings, then lists topics where they apply, a topic named in any case once', async () => {
     render(<MemoryPane />);
     expect(await screen.findByText('4 memories · 2 topics')).toBeTruthy();
@@ -346,16 +358,6 @@ describe('Settings › Memory › Your memories', () => {
     expect(screen.queryByRole('button', { name: 'Add memory' })).toBeNull();
   });
 
-  it('opens the memory a reply’s Edit names; one this machine doesn’t list is searched for by its text', async () => {
-    requestMemoryReveal({ id: 'mem-other', body: 'Beta deploys on Fridays' });
-    render(<MemoryPane />);
-    await heading('Beta deploys on Fridays');
-    act(() => requestMemoryReveal({ id: 'mem-elsewhere', body: 'Kept on another machine' }));
-    await heading('Your memories');
-    expect((screen.getByRole('searchbox', { name: 'Search memories' }) as HTMLInputElement).value).toBe('Kept on another machine');
-    expect(screen.getByText('No matching memories')).toBeTruthy();
-  });
-
   it('reads every page of memories, and reads them again when one changes elsewhere, without moving focus', async () => {
     function Feed() {
       useMemoryNotifications(() => {});
@@ -411,12 +413,9 @@ describe('Settings › Memory', () => {
     expect(api.saveMemorySettings).toHaveBeenCalledWith('off');
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('4 memories · 2 topics')).toBeTruthy();
-    // What this window shows of memory under replies follows.
-    expect(noteMemoryOn).toHaveBeenLastCalledWith(API_BASE_URL, false);
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
     expect(api.saveMemorySettings).toHaveBeenLastCalledWith('auto');
-    expect(noteMemoryOn).toHaveBeenLastCalledWith(API_BASE_URL, true);
   });
 
   it('puts the switch back when saving it fails', async () => {

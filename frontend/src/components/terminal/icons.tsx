@@ -2,12 +2,12 @@ import React from 'react';
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
-  AtSign, Bell, BellRing, Bookmark, Brain, Calendar, ChartColumn, ChartGantt, Circle, CircleChevronDown, CircleHelp,
-  CircleAlert, Code, Columns2, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FilePlus, Flag, FolderInput, Gauge, Ghost,
+  AtSign, Bell, BellOff, BellRing, Brain, Calendar, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
+  CircleAlert, CircleStop, Code, Columns2, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FilePlus, Flag, FolderInput, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LoaderCircle, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
   Minus, Monitor, MoveRight, Palette, Pause, Pin, PinOff, Play, Quote, Rows3, Ruler, Scissors, Server, ServerOff,
-  Settings, SlidersHorizontal, Split, SquareCheck, SquareTerminal, SquareX, Star, StarOff, Table2, Tag, Tags,
+  Settings, SlidersHorizontal, Split, SquareCheck, SquareTerminal, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
   TriangleAlert, Type, Undo2, Workflow,
 } from 'lucide-react';
 
@@ -544,12 +544,16 @@ export const ArrowUpRightIcon = fromLucide(ArrowUpRight, 'ArrowUpRightIcon');
 export const AtSignIcon = fromLucide(AtSign, 'AtSignIcon');
 export const BellIcon = fromLucide(Bell, 'BellIcon');
 export const BellRingIcon = fromLucide(BellRing, 'BellRingIcon');
-export const BookmarkIcon = fromLucide(Bookmark, 'BookmarkIcon');
+export const BellOffIcon = fromLucide(BellOff, 'BellOffIcon');
 export const BrainIcon = fromLucide(Brain, 'BrainIcon');
 export const CalendarIcon = fromLucide(Calendar, 'CalendarIcon');
 export const ChartIcon = fromLucide(ChartColumn, 'ChartIcon');
+/** Close every fold of a list; ExpandAllIcon opens them. */
+export const CollapseAllIcon = fromLucide(ChevronsDownUp, 'CollapseAllIcon');
+export const ExpandAllIcon = fromLucide(ChevronsUpDown, 'ExpandAllIcon');
 export const CircleIcon = fromLucide(Circle, 'CircleIcon');
 export const CircleChevronDownIcon = fromLucide(CircleChevronDown, 'CircleChevronDownIcon');
+export const CircleStopIcon = fromLucide(CircleStop, 'CircleStopIcon');
 export const CodeIcon = fromLucide(Code, 'CodeIcon');
 /** Side by side. */
 export const ColumnsIcon = fromLucide(Columns2, 'ColumnsIcon');
@@ -589,6 +593,7 @@ export const MinusIcon = fromLucide(Minus, 'MinusIcon');
 export const MonitorIcon = fromLucide(Monitor, 'MonitorIcon');
 export const MoreIcon = fromLucide(Ellipsis, 'MoreIcon');
 export const MoveRightIcon = fromLucide(MoveRight, 'MoveRightIcon');
+export const NoteIcon = fromLucide(StickyNote, 'NoteIcon');
 export const PaletteIcon = fromLucide(Palette, 'PaletteIcon');
 export const PauseIcon = fromLucide(Pause, 'PauseIcon');
 export const PinIcon = fromLucide(Pin, 'PinIcon');

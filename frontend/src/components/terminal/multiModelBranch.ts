@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { MultiModelRunView, MultiModelThreadView, ThreadMessagePlanSource } from 'michi-shared';
+import type {
+  GraphAccess,
+  MultiModelGraphLaneView,
+  MultiModelGraphView,
+  MultiModelRunView,
+  MultiModelThreadView,
+  ThreadMessagePlanSource,
+} from 'michi-shared';
 import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
 import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
@@ -11,6 +18,7 @@ import {
 } from '../../state/workflowDomain';
 import { retryMultiModelThread } from '../../services/api/multiModelRuns';
 import { threadActions } from './multiModel/multiModelPresentation';
+import { graphViewOf } from './multiModel/graph/graphPresentation';
 import { openWorkflowRunDrawer } from './backgroundWork/backgroundWorkEvents';
 
 /**
@@ -21,10 +29,24 @@ import { openWorkflowRunDrawer } from './backgroundWork/backgroundWorkEvents';
  */
 
 /** This branch's row: the one it answers in, else one it answered in before Replace model (`current` false). */
-export function branchRow(
-  view: Pick<MultiModelRunView, 'threads'>,
-  nodeId: string,
-): { thread: MultiModelThreadView; current: boolean } | undefined {
+export function branchRow(view: Pick<MultiModelRunView, 'threads'>, nodeId: string): { thread: MultiModelThreadView; current: boolean } | undefined;
+/**
+ * A workflow plan's branch: the lane it runs, else the lane it ran before
+ * a Retry gave the lane a new branch (`current` false); on its current
+ * lane, the step to focus, the latest that ran (else the lane's first).
+ */
+export function branchRow(view: Pick<MultiModelGraphView, 'lanes' | 'steps'>, nodeId: string): { lane: MultiModelGraphLaneView; current: boolean; stepId?: string } | undefined;
+export function branchRow(view: Pick<MultiModelRunView, 'threads'> | Pick<MultiModelGraphView, 'lanes' | 'steps'>, nodeId: string) {
+  if ('lanes' in view) {
+    const lane = view.lanes.find((candidate) => candidate.childNodeId === nodeId);
+    if (!lane) {
+      const earlier = view.lanes.find((candidate) => candidate.previousChildNodeIds?.includes(nodeId));
+      return earlier ? { lane: earlier, current: false } : undefined;
+    }
+    const steps = view.steps.filter((step) => step.lane === lane.key);
+    const focus = steps.findLast((step) => step.status !== 'pending' && step.status !== 'skipped') ?? steps[0];
+    return { lane, current: true, ...(focus ? { stepId: focus.id } : {}) };
+  }
   const current = view.threads.find((thread) => thread.childNodeId === nodeId);
   if (current) return { thread: current, current: true };
   const earlier = view.threads.find((thread) => thread.previousChildNodeIds?.includes(nodeId));
@@ -50,6 +72,8 @@ export function failedPlanStep(node: Pick<ChatNodeState, 'status'> & { messages:
 export interface MultiModelBranchControls {
   /** Open the caller's Background work drawer on this branch's row. */
   openPlan: () => void;
+  /** A workflow plan's lane: whether it only reads, or writes in the caller's checkout. */
+  laneAccess?: GraphAccess;
   /** Retry the row through its run; absent while the run is unknown or the row cannot retry. */
   retry?: () => void;
   /** The row runs again: a retry is on its way. */
@@ -64,6 +88,7 @@ interface Summary {
   /** The store has the run. */
   known: boolean;
   ownerNodeId?: string;
+  laneAccess?: GraphAccess;
   retryable: boolean;
   retrying: boolean;
   busy: boolean;
@@ -79,9 +104,11 @@ function summarize(state: WorkflowDomainState, runKey: string, nodeId: string): 
   const thread = row?.current ? row.thread : undefined;
   // The same rules as the run's cards (Retry waits while the run's turns settle).
   const actions = thread && run.multiModel ? threadActions(run.multiModel, thread) : {};
+  const graph = graphViewOf(run);
   return {
     known: true,
     ownerNodeId: run.nodeId ?? undefined,
+    laneAccess: graph ? branchRow(graph, nodeId)?.lane.access : undefined,
     retryable: !!actions.retry && !actions.retry.disabled,
     retrying: !!actions.stop,
     busy: state.pending[runKey] !== undefined,
@@ -90,8 +117,8 @@ function summarize(state: WorkflowDomainState, runKey: string, nodeId: string): 
 }
 
 function sameSummary(a: Summary, b: Summary): boolean {
-  return a.known === b.known && a.ownerNodeId === b.ownerNodeId && a.retryable === b.retryable && a.retrying === b.retrying
-    && a.busy === b.busy && a.error === b.error;
+  return a.known === b.known && a.ownerNodeId === b.ownerNodeId && a.laneAccess === b.laneAccess && a.retryable === b.retryable
+    && a.retrying === b.retrying && a.busy === b.busy && a.error === b.error;
 }
 
 /** One fetch per run at a time, however many of its branches mount at once. */
@@ -145,9 +172,12 @@ export function useMultiModelBranch({ nodeId, workspaceId, runId, parentNodeId }
     const owner = run?.nodeId ?? parentNodeId;
     if (!owner || !runKey) return;
     const row = run?.multiModel ? branchRow(run.multiModel, nodeId) : undefined;
+    const graph = run && graphViewOf(run);
+    // A workflow plan's lane opens on its step to focus; a lane it ran before a Retry, on the run.
+    const stepId = graph ? branchRow(graph, nodeId)?.stepId : undefined;
     openWorkflowRunDrawer(owner, runKey, row
       ? { threadKey: row.thread.key, ...(row.current ? { step: rowFocusStep(row.thread) } : {}) }
-      : undefined);
+      : stepId ? { stepId } : undefined);
   }, [store, runKey, parentNodeId, nodeId]);
 
   const [retriedHere, setRetriedHere] = useState(false);
@@ -164,16 +194,17 @@ export function useMultiModelBranch({ nodeId, workspaceId, runId, parentNodeId }
   }, [domain, identity, runKey, nodeId]);
 
   const hasOwner = !!(summary.ownerNodeId ?? parentNodeId);
-  const { retryable, retrying, busy } = summary;
+  const { laneAccess, retryable, retrying, busy } = summary;
   const error = retriedHere && retryable ? summary.error : undefined;
   return useMemo(() => {
     if (!runKey || !hasOwner) return null;
     return {
       openPlan,
+      ...(laneAccess ? { laneAccess } : {}),
       ...(retryable ? { retry } : {}),
       retrying,
       busy,
       ...(error ? { error } : {}),
     };
-  }, [runKey, hasOwner, openPlan, retry, retryable, retrying, busy, error]);
+  }, [runKey, hasOwner, openPlan, laneAccess, retry, retryable, retrying, busy, error]);
 }

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb } from '../db';
+import { homeRunWrittenBlocks } from './homeRunDisplay';
+import { notifyHomeSummaryChange } from './homeSummaryChanges';
 
 export const HOME_RUN_ID_PREFIX = 'mhr-';
 
@@ -62,7 +64,9 @@ export function listHomeStateOwners(): string[] {
 }
 
 export function ensureHomeState(ownerUserId: string, now: number): HomeState {
-  db().prepare('INSERT OR IGNORE INTO meta_agent_home_state(owner_user_id,requested_at,updated_at) VALUES(?,?,?)').run(ownerUserId, now, now);
+  const inserted = db().prepare('INSERT OR IGNORE INTO meta_agent_home_state(owner_user_id,requested_at,updated_at) VALUES(?,?,?)')
+    .run(ownerUserId, now, now);
+  if (Number(inserted.changes)) notifyHomeSummaryChange();
   return getHomeState(ownerUserId)!;
 }
 
@@ -74,6 +78,7 @@ export function updateHomeState(ownerUserId: string, patch: StatePatch, now: num
   if (!keys.length) return;
   db().prepare(`UPDATE meta_agent_home_state SET ${keys.map((key) => `${key}=?`).join(',')},updated_at=? WHERE owner_user_id=?`)
     .run(...keys.map((key) => patch[key] ?? null), now, ownerUserId);
+  if (keys.some((key) => key.startsWith('summary_') || key === 'summarized_at' || key === 'halted_reason')) notifyHomeSummaryChange();
 }
 
 /** A run still counts as active only while its scheduler run is running. */
@@ -124,8 +129,9 @@ export function finishedSummaryRun(ownerUserId: string, fingerprint: string): bo
 
 /** Records a run's final decision; only an active run moves, so a receipt is written once. */
 export function finishHomeRun(id: string, outcome: { state: Exclude<HomeRunState, 'active'>; payloadHash?: string; result?: unknown; error?: string }, now: number): boolean {
-  const changed = db().prepare(`UPDATE meta_agent_home_runs SET state=?,payload_hash=?,result_json=?,error=?,updated_at=? WHERE id=? AND state='active'`)
+  const changed = db().prepare(`UPDATE meta_agent_home_runs SET state=?,payload_hash=?,result_json=?,rewrote_blocks_json=?,error=?,updated_at=? WHERE id=? AND state='active'`)
     .run(outcome.state, outcome.payloadHash ?? null, outcome.result === undefined ? null : JSON.stringify(outcome.result),
+      JSON.stringify(outcome.state === 'written' ? homeRunWrittenBlocks(outcome.result) : []),
       outcome.error ? outcome.error.slice(0, ERROR_MAX) : null, now, id);
   return Number(changed.changes) === 1;
 }

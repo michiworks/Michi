@@ -73,6 +73,8 @@ export interface ClaudeSdkTransportOptions extends SpawnClaudeArgs {
    * allow rule, the permission mode or another hook's allow would approve it.
    */
   preToolUse(toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal): Promise<ClaudePreToolUseVerdict | undefined>;
+  /** Native child identity and input for workflow activity, independent of permission decisions. */
+  onAgentToolUse?(agentId: string, toolName: string, input: Record<string, unknown>): void;
   tools?: string[];
   /** Tools denied outright, in every permission mode (the CLI's --disallowedTools). */
   disallowedTools?: string[];
@@ -178,6 +180,7 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
   // The flag layer outranks user and project settings files, so an explicit
   // value keeps a settings file from turning Ultracode on unseen.
   if (args.ultracode === true || (args.ultracode === false && !isolated)) settings.ultracode = args.ultracode;
+  if (args.promptCacheTtl) settings.promptCacheTtl = args.promptCacheTtl;
   // Provider credentials belong in the child environment, not in the inline
   // --settings argv visible to process inspectors.
   const settingsEnv: NodeJS.ProcessEnv = settings.env && typeof settings.env === 'object'
@@ -218,6 +221,13 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
     hooks: { PreToolUse: [{ hooks: [async (hook, id, context) => {
       if (hook.hook_event_name !== 'PreToolUse') return {};
       const result = await args.preToolUse(hook.tool_name, hook.tool_input as Record<string, unknown>, id ?? hook.tool_use_id, context.signal);
+      if (!closed && hook.agent_id && result?.behavior !== 'deny') {
+        try {
+          args.onAgentToolUse?.(hook.agent_id, hook.tool_name, hook.tool_input as Record<string, unknown>);
+        } catch {
+          args.log('warn', 'chat', 'Could not update workflow tool activity');
+        }
+      }
       if (!result) return {};
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: result.behavior,
         ...(result.behavior === 'allow' ? { updatedInput: result.updatedInput } : { permissionDecisionReason: result.message }) } };

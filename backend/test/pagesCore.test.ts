@@ -31,22 +31,29 @@ test('native migration upgrades the previous schema and preserves existing data'
   const db = getDb();
   // Reconstruct the pre-Pages fixture. Remove the complete feature schema so
   // adding another dependent maintenance/component table cannot leave a dangling
-  // foreign key in this artificial downgrade. Production migrations still run
-  // below with foreign-key enforcement enabled.
-  const featureTables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (name GLOB 'page_*' OR name='pages')")
+  // foreign key in this artificial downgrade. Discovery triggers also live on
+  // non-Pages tables and must go before the page tables they reference.
+  // Production migrations still run below with foreign-key enforcement enabled.
+  const featureTables = db.prepare(`SELECT name FROM sqlite_master WHERE type='table'
+    AND (name GLOB 'page_*' OR name IN ('pages','home_summary_discovery'))`)
+    .all() as Array<{ name: string }>;
+  const discoveryTriggers = db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB 'home_summary_*'")
     .all() as Array<{ name: string }>;
   db.exec('PRAGMA foreign_keys=OFF');
   try {
+    for (const { name } of discoveryTriggers) db.exec(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
     for (const { name } of featureTables) db.exec(`DROP TABLE "${name.replaceAll('"', '""')}"`);
   } finally {
     db.exec('PRAGMA foreign_keys=ON');
   }
   db.exec(`DROP INDEX idx_nodes_active_page_helper; ALTER TABLE nodes DROP COLUMN page_id;
     ALTER TABLE nodes DROP COLUMN maintenance_job_id;
-    DELETE FROM schema_migrations WHERE version IN ('0034_pages','0035_page_maintenance','0036_page_components','0037_node_maintenance_identity','0039_spaces_home');`);
+    DELETE FROM schema_migrations WHERE version IN ('0034_pages','0035_page_maintenance','0036_page_components','0037_node_maintenance_identity','0039_spaces_home','0101_home_summary_discovery');`);
   closeDb(); initDb();
   assert.equal((getDb().prepare("SELECT name FROM workspaces WHERE id='ws'").get() as {name:string}).name, 'Workspace');
   assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='page_target_heads'").get());
+  assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='home_summary_discovery'").get());
+  assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='home_summary_manual_insert'").get());
   assert.deepEqual(getDb().prepare('PRAGMA foreign_key_check').all(), []);
   closeDb(); initDb();
   assert.ok(requirePagesWorkspace('ws','alice'));

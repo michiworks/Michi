@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    "tsBuildInfoFile": "./.typecheck.unused.tsbuildinfo",
     "noUnusedLocals": true,
     "noFallthroughCasesInSwitch": true,
     "noEmit": true

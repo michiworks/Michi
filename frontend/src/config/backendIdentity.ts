@@ -89,7 +89,7 @@ export function mapBackendPayload<T>(value: T, connectionId: string, direction: 
       if (key === 'paneId') return [mappedKey, mapPaneId(item)];
       if (entityFields.has(key) || (key === 'id' && (entityRow || direction === 'server'))
         || (key === 'parentId' && (context === 'trim_snapshot' || context === 'trimSnapshot'))
-        || (key === 'refId' && row.kind === 'node')) return [mappedKey, mapId(item)];
+        || (key === 'refId' && (row.kind === 'node' || row.kind === 'page'))) return [mappedKey, mapId(item)];
       if (encodedFields.has(key) || context === '__michiWindowDrafts') {
         let parsed: unknown;
         try { parsed = JSON.parse(item); } catch { return [mappedKey, item]; }

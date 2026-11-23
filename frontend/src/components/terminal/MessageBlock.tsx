@@ -11,12 +11,13 @@ import { isSubagentActive } from '../../state/backgroundWork';
 import { isRunningStatus, isHiddenInternalTool, toolSpanMs } from './toolCallGrouping';
 import { AgentTurnContext, LineRun, LineWorkFold, useAgentTurnInfo, type LineRunItem } from './AgentLineBlocks';
 import { splitFinishedTurn } from './workFold';
+import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
 import { visibleGroupTools } from './subagents/subagentPresentation';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
-import { useHoldHeightWhileLive } from './useHoldHeightWhileLive';
 import { TurnReceipts } from './TurnReceipts';
 import { MultiModelReceipt } from './multiModel/MultiModelReceipt';
+import { DelegationPolicyReceipt } from './delegation/DelegationPolicyReceipt';
 import { MessageWorkflowRuns } from './workflows/MessageWorkflowRuns';
 import type { WorkflowPlacement } from '../../state/workflowDomain';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
@@ -41,11 +42,14 @@ import {
 } from '../../state/streamingProjection';
 import { hasAssistantBlocks } from '../../state/assistantBlocks';
 import type { ChildAnchor } from '../../state/branchAnchors';
+import { replyQuoteKey, replyQuotesEqual, type ReplyQuote } from '../../state/replyQuotes';
 import { ANCHOR_GROW_FROM, ANCHOR_GROW_STYLE, ANCHOR_GROW_TO, BranchAnchorRow } from './BranchAnchorRow';
 import { isFresh } from '../../motion/useFresh';
 import { BranchQuoteMarks } from './BranchQuoteMarks';
 import { ImageBlockView } from './ImageBlockView';
-import { ChatBlocksView } from './ChatBlocksView';
+import { ChatBlocksView, heldBlockSets, type DrawnBlockSets } from './ChatBlocksView';
+import { CHAT_BLOCK_STRINGS } from './chatBlocks/chatBlockLocale';
+import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer } from './paneFocus';
@@ -61,7 +65,6 @@ import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { isImeComposing } from '../../lib/ime';
 import { kbd } from '../../lib/platform';
 import type { MultiModelBranchControls } from './multiModelBranch';
-import { ReplyMemorySources } from './ReplyMemorySources';
 import { TurnEndNote } from './TurnEndNote';
 import { MarkdownLinkRendererContext } from '../markdownLinkRenderer';
 
@@ -299,40 +302,43 @@ function useBlockEntrance(live: boolean | undefined): boolean {
   return enters;
 }
 
-/** Step-list renderer for Codex reasoning summaries (split by \n). */
-/** Strip lightweight Markdown formatting (bold, italic, code) so step text renders as plain text. */
-function stripInlineMarkdown(s: string): string {
-  return s
-    .replace(/\*\*(.+?)\*\*/g, '$1')
-    .replace(/__(.+?)__/g, '$1')
-    .replace(/\*(.+?)\*/g, '$1')
-    .replace(/_(.+?)_/g, '$1')
-    .replace(/`(.+?)`/g, '$1');
+/** Codex reasoning summaries are headings ("**Checking the diff**"), one per line: as plain text, a repeat dropped. */
+function codexHeadings(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    const heading = line
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/__(.+?)__/g, '$1')
+      .replace(/\*(.+?)\*/g, '$1')
+      .replace(/_(.+?)_/g, '$1')
+      .replace(/`(.+?)`/g, '$1')
+      .trim();
+    if (heading && heading !== out[out.length - 1]) out.push(heading);
+  }
+  return out;
 }
 
+/**
+ * Codex's reasoning headings. Between an opened run's steps they make one
+ * subheading over the calls they led to ("Checking X · Choosing Y"); in a
+ * thought-only body, a line each (AgentLineBlocks.css). Not a checklist: they
+ * say what Codex was thinking about, not tasks it finished.
+ */
 function CodexStepList({ text, streaming }: { text: string; streaming?: boolean }) {
-  const parts = text.split('\n').filter((s) => s.trim().length > 0);
+  const parts = codexHeadings(text);
   if (parts.length === 0) return null;
   return (
-    <div style={{ paddingLeft: 4, lineHeight: 1.7 }}>
-      {parts.map((part, i) => {
-        const isLast = i === parts.length - 1;
-        const done = !isLast || !streaming;
-        return (
-          <div key={i} style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-            <span style={{ opacity: done ? 0.5 : 1, fontSize: 'var(--fs-xs)' }}>
-              {done ? <CheckIcon size="sm" style={{ verticalAlign: 'text-bottom' }} /> : '●'}
-            </span>
-            <span style={{ opacity: done ? 0.7 : 1 }}>
-              {stripInlineMarkdown(part)}
-              {!done && (
-                <span className="typing-dot" style={{ marginLeft: 2, animationDelay: '0s' }} />
-              )}
-            </span>
-          </div>
-        );
-      })}
-    </div>
+    <p className="codex-steps">
+      {parts.map((part, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <><span className="codex-steps__sep" aria-hidden>·</span><span className="sr-only">; </span></>}
+          <span className="codex-steps__item">
+            {part}
+            {streaming && i === parts.length - 1 && <span className="typing-dot codex-steps__dot" aria-hidden />}
+          </span>
+        </React.Fragment>
+      ))}
+    </p>
   );
 }
 
@@ -430,6 +436,7 @@ export function TermThoughtBlock({
       durationMs={dur}
       subagents={subagents}
       renderProse={thoughtProse}
+      thoughtStyle={runtimeId === 'codex' ? 'headings' : undefined}
       enter={enters}
       kind="thought"
     />
@@ -562,17 +569,33 @@ function CompanionSendSourceLine({ source }: { source?: ThreadMessageSource }) {
  * (longest first) so names with spaces resolve correctly.
  *
  * When `nodeMentions` are provided, also wraps `@title` tokens for node mentions
- * with an additional `data-node-id` attribute for click navigation.
+ * with an additional `data-node-id` attribute for click navigation; `pageMentions`
+ * (unified pages) do the same with `data-page-id`. remarkLiteralHtml keeps these chips.
  */
 export function highlightMentions(
   text: string,
   contextNames: ReadonlySet<string>,
   nodeMentions?: ReadonlyArray<{ label: string; nodeId: string }>,
+  pageMentions?: ReadonlyArray<{ label: string; pageId: string }>,
 ): string {
-  if (contextNames.size === 0 && (!nodeMentions || nodeMentions.length === 0)) return text;
+  if (contextNames.size === 0 && (!nodeMentions || nodeMentions.length === 0) && (!pageMentions || pageMentions.length === 0)) return text;
   let result = text;
 
-  // Handle node mentions first (they carry unique nodeId for navigation)
+  // Pages a message mentioned (unified pages): a chip that opens the page, as a chat's does.
+  if (pageMentions && pageMentions.length > 0) {
+    const sorted = [...pageMentions].sort((a, b) => b.label.length - a.label.length);
+    for (const { label, pageId } of sorted) {
+      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|(?<=\\s))@(${escaped})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+      result = result.replace(re, (_full, matched: string) => {
+        const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const pageIdEsc = pageId.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="page" data-page-id="${pageIdEsc}">@${htmlEsc}</span>`;
+      });
+    }
+  }
+
+  // Node mentions next (they carry unique nodeId for navigation)
   if (nodeMentions && nodeMentions.length > 0) {
     const sorted = [...nodeMentions].sort((a, b) => b.label.length - a.label.length);
     for (const { label, nodeId } of sorted) {
@@ -649,8 +672,14 @@ const thoughtProseVars: React.CSSProperties = {
   '--tw-prose-links': 'var(--term-accent-text)',
 } as React.CSSProperties;
 
+/** A user message shows its text as written, `<tags>` included. */
+const USER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
+  literalHtml: true,
+};
+
 /** A user message whose @mentions open on click: its chips are buttons. */
 const USER_MENTION_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
+  ...USER_FEATURES,
   mentionButtons: true,
 };
 
@@ -1004,26 +1033,96 @@ interface BlockAssistantRunsProps {
   runtimeId?: string | null;
   onSmoothingChange?: (isSmoothing: boolean) => void;
   hidePendingIndicator?: boolean;
+  /** The block sets this reply has drawn (BlockAssistantBody's): only one that arrives on screen enters. */
+  drawnBlockSets?: DrawnBlockSets;
 }
 
 /**
- * The assistant body. A finished turn folds its work into
- * one LineWorkFold row above the final answer (workFold.splitFinishedTurn):
- * once the turn is over, not just its visible answer (`turnActive`), the answer
- * has finished revealing and no background agent it started still runs.
+ * The assistant body, cut into stretches where messages were steered in. A
+ * finished turn folds each stretch's work (BlockAssistantStretch): once the
+ * turn is over, not just its visible answer (`turnActive`), the answer has
+ * finished revealing and no background agent it started still runs.
  */
-function BlockAssistantBody({ turnActive, turnDurationMs, ...props }: BlockAssistantRunsProps & {
+function BlockAssistantBody({ turnActive, turnDurationMs, steers: replySteers, m: message, ...rest }: BlockAssistantRunsProps & {
   turnActive: boolean;
   /** The turn's duration from its usage summary, when known. */
   turnDurationMs?: number;
+  /** Messages steered into the turn, shown where they arrived (steerPlacement). */
+  steers?: readonly SteerInterjection[];
 }) {
-  const { m, showThoughts, subagents, onSmoothingChange } = props;
+  // A finished show_blocks call whose blocks the reply draws has no row: its cards say what it did.
+  const shownBlocks = useMemo(() => withoutDrawnBlocksCalls(message.blocks, message.toolCalls), [message.blocks, message.toolCalls]);
+  const m = useMemo(() => (shownBlocks === message.blocks ? message : { ...message, blocks: shownBlocks }), [message, shownBlocks]);
+  // A steered message counts the reply's own blocks above it, a hidden row too: it stays under the same ones.
+  const steers = useMemo(() => steersAmong(replySteers, message.blocks, shownBlocks), [replySteers, message.blocks, shownBlocks]);
+  // The body is drawn with the reply's first block, before a block set can come: the sets it holds now were here
+  // already (a reload, a thread opened while its turn runs, a remount), and only a set added from here on enters.
+  // The turn's fold and its stretches between steered messages draw the sets again under new parents; this record
+  // stays and keeps them settled (MO-01).
+  const [drawnBlockSets] = useState(() => heldBlockSets(message.blocks));
+  const props = { ...rest, m, drawnBlockSets };
+  const { subagents, onSmoothingChange } = props;
   const [smoothing, setSmoothing] = useState(false);
   const reportSmoothing = useCallback((isSmoothing: boolean) => {
     setSmoothing(isSmoothing);
     onSmoothingChange?.(isSmoothing);
   }, [onSmoothingChange]);
   const settled = !turnActive && !smoothing && !subagents?.some(isSubagentActive);
+  const previousSegments = useRef<ReplySegment[] | undefined>(undefined);
+  const segments = useMemo(() => {
+    const next = steers?.length ? splitReplyAtSteers(m.blocks ?? [], steers, previousSegments.current) : undefined;
+    previousSegments.current = next;
+    return next;
+  }, [m.blocks, steers]);
+  // Only the last stretch is live; each one before a steered message is done.
+  const stretches = useMemo(() => segments?.map((segment, k) => (k === segments.length - 1
+    ? { ...m, blocks: segment.blocks }
+    : { ...m, blocks: segment.blocks, streaming: false })), [m, segments]);
+  if (!segments || !stretches) {
+    // Keyed like the first stretch, so the body stays mounted when a message is steered in.
+    return <BlockAssistantStretch key="head" {...props} settled={settled} turnDurationMs={turnDurationMs} onSmoothingChange={reportSmoothing} />;
+  }
+  const last = segments.length - 1;
+  return (
+    <>
+      {segments.flatMap((segment, k) => {
+        const shown = segment.blocks.length > 0 || (k === last && !!m.streaming);
+        // Each stretch after the first is keyed by the steered message above it, which never moves.
+        const key = k === 0 ? 'head' : `after:${segments[k - 1].steerId}`;
+        return [
+          shown && (
+            <BlockAssistantStretch
+              key={key}
+              {...props}
+              m={stretches[k]}
+              settled={settled}
+              onSmoothingChange={k === last ? reportSmoothing : undefined}
+              hidePendingIndicator={k === last ? props.hidePendingIndicator : true}
+            />
+          ),
+          segment.steerId && <SteerSlot key={`steer:${segment.steerId}`} id={segment.steerId} />,
+        ];
+      })}
+    </>
+  );
+}
+
+/** A steered message inside its reply, rendered by the list that placed it. */
+function SteerSlot({ id }: { id: string }) {
+  const content = useContext(SteerSlotContext)?.(id);
+  return content ? <div className="terminal-steer-interjection">{content}</div> : null;
+}
+
+/**
+ * One stretch of the assistant body (all of it without steered messages). A
+ * finished stretch folds its work into one LineWorkFold row above its final
+ * answer (workFold.splitFinishedTurn).
+ */
+function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssistantRunsProps & {
+  settled: boolean;
+  turnDurationMs?: number;
+}) {
+  const { m, showThoughts, subagents, onSmoothingChange } = props;
   const split = useMemo(
     () => (settled ? splitFinishedTurn(m.blocks, m.toolCalls, showThoughts) : null),
     [settled, m.blocks, m.toolCalls, showThoughts],
@@ -1038,14 +1137,14 @@ function BlockAssistantBody({ turnActive, turnDurationMs, ...props }: BlockAssis
     const span = activityWindow(m.blocks ?? [], toolMap(m.toolCalls));
     return activityWindowMs(span.startedAt, span.endedAt);
   }, [split, turnDurationMs, m.blocks, m.toolCalls]);
-  if (!split || !parts) return <BlockAssistantRuns {...props} onSmoothingChange={reportSmoothing} />;
+  if (!split || !parts) return <BlockAssistantRuns {...props} />;
   return (
     <>
       <LineWorkFold tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents}>
         <BlockAssistantRuns {...props} m={parts.work} onSmoothingChange={undefined} />
       </LineWorkFold>
       {split.lifted.length > 0 && <BlockAssistantRuns {...props} m={parts.lifted} onSmoothingChange={undefined} />}
-      <BlockAssistantRuns {...props} m={parts.final} onSmoothingChange={reportSmoothing} />
+      <BlockAssistantRuns {...props} m={parts.final} onSmoothingChange={onSmoothingChange} />
     </>
   );
 }
@@ -1058,6 +1157,7 @@ function BlockAssistantRuns({
   runtimeId,
   onSmoothingChange,
   hidePendingIndicator,
+  drawnBlockSets,
 }: BlockAssistantRunsProps) {
   const runs = useMemo(() => splitAssistantRuns(m.blocks), [m.blocks]);
   const byId = useMemo(() => toolMap(m.toolCalls), [m.toolCalls]);
@@ -1159,7 +1259,7 @@ function BlockAssistantRuns({
           return <ImageBlockView key={run.id} blocks={run.blocks} />;
         }
         if (run.kind === 'blocks') {
-          return <ChatBlocksView key={run.id} blocks={run.blocks} messageId={m.id} />;
+          return <ChatBlocksView key={run.id} blocks={run.blocks} messageId={m.id} live={!!m.streaming} drawn={drawnBlockSets} />;
         }
         return (
           <AnswerRunView
@@ -1669,6 +1769,8 @@ interface MessageBlockProps {
    * or picked up UI text cannot be found again. Others are ignored.
    */
   quoteAnchors?: ChildAnchor[];
+  /** Passages of this reply that later comments and quotes replied to: underlined too. */
+  replyQuotes?: readonly ReplyQuote[];
   /**
    * Turn-marker anchors for child branches forked from this message.
    * Rendered as <BranchAnchorRow> rows below the message body and above
@@ -1692,6 +1794,8 @@ interface MessageBlockProps {
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void;
   /** Reports whether the visible typewriter is still catching up to raw text. */
   onVisibleSmoothingChange?: (isSmoothing: boolean) => void;
+  /** Messages steered into this reply's turn, shown where they arrived (steerPlacement). */
+  steers?: readonly SteerInterjection[];
   /** Hide the MessageActions row (copy/retry/edit/branch/time) for the
    *  streaming-tail message. Used by PaneMessageList to suppress completion
    *  UI when the node is still streaming after hydration (m.streaming is
@@ -1731,8 +1835,12 @@ function isEmptyReply(m: ChatMessage): boolean {
   return !m.text.trim() && !m.thought && !m.plan?.length && m.toolCalls.length === 0 && !m.blocks?.length;
 }
 
-/** "Results from 3 branches" (the synthesis wake), "Late result from 1 branch" (an addendum). */
+/**
+ * "Results from 3 branches" (the synthesis wake), "Late result from 1 branch" (an addendum), "Answer from
+ * revise" (a workflow plan's finish delivering that step's answer).
+ */
 function planResultCaption(plan: ThreadMessagePlanSource): string {
+  if (plan.step === 'deliver') return `Answer from ${plan.stepId ?? 'a workflow step'}`;
   const count = plan.branches ?? 0;
   const branches = `${count} ${count === 1 ? 'branch' : 'branches'}`;
   return plan.step === 'synthesis' ? `Results from ${branches}` : `Late result${count === 1 ? '' : 's'} from ${branches}`;
@@ -1742,9 +1850,15 @@ function planResultCaption(plan: ThreadMessagePlanSource): string {
  * " · Plan step 1 · Fork", " · Plan step 3 · Review 2/2": what a branch's
  * relayed prompt is, numbered as the card numbers its steps (the answer is
  * step 1, review round r is step r + 1). A fork branch that got no history
- * (`freshContext`) says Fresh.
+ * (`freshContext`) says Fresh. A workflow plan's step is named with its
+ * lane: " · Workflow step review-a · Reviewer A", or " · Lane ra" from a
+ * message that carries only the lane's key.
  */
 function planStepCaption(plan: ThreadMessagePlanSource, freshContext?: boolean): string {
+  if (plan.step === 'step') {
+    const lane = plan.laneLabel ? ` · ${plan.laneLabel}` : plan.laneKey ? ` · Lane ${plan.laneKey}` : '';
+    return ` · Workflow step${plan.stepId ? ` ${plan.stepId}` : ''}${lane}`;
+  }
   if (plan.step === 'answer') {
     const context = freshContext ? 'fresh' : plan.context;
     return ` · Plan step 1${context ? ` · ${context === 'fresh' ? 'Fresh' : 'Fork'}` : ''}`;
@@ -1885,6 +1999,7 @@ function MessageBlockInner({
   subagents,
   runtimeId,
   quoteAnchors,
+  replyQuotes,
   turnAnchors,
   workflowRuns,
   onOpenWorkflowRun,
@@ -1904,13 +2019,13 @@ function MessageBlockInner({
   highlight,
   fresh,
   readOnly,
+  steers,
 }: MessageBlockProps) {
   // A synthesis or addendum wake shows its caption until opened.
   const [planBodyOpen, setPlanBodyOpen] = useState(false);
   const [answerOpen, setAnswerOpen] = useState(false);
   const [editText, setEditText] = useState(m.text);
   const editAreaRef = useRef<HTMLTextAreaElement>(null);
-  const assistantRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   // Esc and Cancel hand the keyboard back to this message's Edit button, in
@@ -1929,8 +2044,6 @@ function MessageBlockInner({
   }, [editing]);
   const isUser = m.role === 'user';
   const decorations = useMetaChatDecorations();
-  const reduceMotion = useReducedMotionConfig() ?? false;
-  useHoldHeightWhileLive(assistantRef, !isUser && !!m.streaming, reduceMotion);
   // Line-chrome tool rows read recoveries across the whole turn and its clock.
   const agentTurn = useAgentTurnInfo(m.toolCalls, m.id);
   // Decided once: hydrated, lazily loaded and remounted messages render
@@ -1953,17 +2066,19 @@ function MessageBlockInner({
       });
     }
   }, [editing, m.text]);
-  const mentionFeatures = onMentionClick ? USER_MENTION_FEATURES : undefined;
+  const userFeatures = onMentionClick ? USER_MENTION_FEATURES : USER_FEATURES;
   const userMarkdown = (text: string) => userTextToMarkdown(
     highlightMentions(
       text,
       contextNames ?? new Set(),
       m.mentions?.filter(x => x.kind === 'node').map(x => ({ label: x.label, nodeId: x.refId })),
+      m.mentions?.filter(x => x.kind === 'page').map(x => ({ label: x.label, pageId: x.refId })),
     ),
   );
+  const blockAnswerWords = isUser && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;
   const plan = isUser ? m.threadMessage?.plan : undefined;
-  // A synthesis or addendum wake reads as one line in the caller, not a bubble.
-  const planResult = plan?.step === 'synthesis' || plan?.step === 'addendum' ? plan : undefined;
+  // A synthesis, addendum or deliver wake reads as one line in the caller, not a bubble.
+  const planResult = plan?.step === 'synthesis' || plan?.step === 'addendum' || plan?.step === 'deliver' ? plan : undefined;
   // A review prompt opens with its instruction paragraph; the peers' answers follow behind Show all.
   const reviewParagraphs = plan?.step === 'review' ? m.text.trim().split(/\n\s*\n/) : [];
   const reviewHead = reviewParagraphs.length > 1 ? reviewParagraphs[0] : undefined;
@@ -1972,7 +2087,7 @@ function MessageBlockInner({
   const emptyFailedReply = !isUser && !!isErrorTail && !m.streaming && isEmptyReply(m) && !subagents?.length;
   const contents = (
     <>
-      <BranchQuoteMarks anchors={quoteAnchors} onOpenBranch={onOpenBranch}>
+      <BranchQuoteMarks anchors={quoteAnchors} replyQuotes={replyQuotes} onOpenBranch={onOpenBranch}>
       <MessageHighlight mark={highlight}>
       {/* A pane's answers carry no speaker line: every answer in a thread is
           its agent's, and the meta line under it says the rest. Its space
@@ -2031,13 +2146,14 @@ function MessageBlockInner({
               </div>
             </div>
           </div>
-        ) : m.blockAnswer ? (
+        ) : blockAnswerWords && m.blockAnswer ? (
           // An answer to a block a reply showed (show_blocks): the block itself
           // shows what was picked, so the message is one line, its text a click away.
+          // Its words follow the card's: Chinese for a Chinese title.
           <div className="t-block-answer">
             <div className="t-block-answer__line">
               <span className="t-block-answer__mark" aria-hidden>↳</span>
-              <span>{m.blockAnswer.title ? `Answered “${m.blockAnswer.title}”` : 'Answered a block'}</span>
+              <span>{m.blockAnswer.title ? blockAnswerWords.answered(m.blockAnswer.title) : blockAnswerWords.answeredUntitled}</span>
               <button
                 type="button"
                 className="t-hover-fg t-user-text-toggle"
@@ -2045,7 +2161,7 @@ function MessageBlockInner({
                 onClick={() => setAnswerOpen((open) => !open)}
                 style={{ ...USER_TEXT_TOGGLE_STYLE, marginTop: 0 }}
               >
-                {answerOpen ? 'Hide' : 'Show'}
+                {answerOpen ? blockAnswerWords.hide : blockAnswerWords.show}
               </button>
             </div>
             {answerOpen && (
@@ -2054,7 +2170,7 @@ function MessageBlockInner({
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} />
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} features={USER_FEATURES} />
               </div>
             )}
           </div>
@@ -2079,7 +2195,7 @@ function MessageBlockInner({
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} />
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} features={USER_FEATURES} />
               </div>
             </Reveal>
           </div>
@@ -2094,8 +2210,9 @@ function MessageBlockInner({
                 const el = chip as HTMLElement;
                 const name = el.dataset.mention!;
                 const kind = el.dataset.mentionKind ?? 'context';
-                const nodeId = el.dataset.nodeId;
-                onMentionClick(name, kind, nodeId);
+                // A chat's node id, or a page's id (kind 'page').
+                const refId = el.dataset.nodeId ?? el.dataset.pageId;
+                onMentionClick(name, kind, refId);
               }
             } : undefined}
             style={{
@@ -2109,8 +2226,8 @@ function MessageBlockInner({
             {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
             {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
             {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
-            {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} />}
-            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} />}
+            {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
+            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} />}
             {m.attachments && m.attachments.length > 0 && (
               <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
             )}
@@ -2120,7 +2237,7 @@ function MessageBlockInner({
                 size="sm"
                 className={isDark ? 'prose-invert' : ''}
                 style={proseVars}
-                features={mentionFeatures}
+                features={userFeatures}
               />
             ) : reviewHead !== undefined ? (
               <ReviewPromptText
@@ -2132,7 +2249,7 @@ function MessageBlockInner({
                     size="sm"
                     className={isDark ? 'prose-invert' : ''}
                     style={proseVars}
-                    features={mentionFeatures}
+                    features={userFeatures}
                   />
                 )}
               />
@@ -2143,7 +2260,7 @@ function MessageBlockInner({
                   size="sm"
                   className={isDark ? 'prose-invert' : ''}
                   style={proseVars}
-                  features={mentionFeatures}
+                  features={userFeatures}
                 />
               </CollapsibleUserText>
             )}
@@ -2152,7 +2269,6 @@ function MessageBlockInner({
         )
       ) : emptyFailedReply ? null : (
         <div
-          ref={assistantRef}
           className="terminal-message terminal-message-assistant"
           data-density={density}
           style={{
@@ -2192,6 +2308,7 @@ function MessageBlockInner({
               onSmoothingChange={onVisibleSmoothingChange}
               hidePendingIndicator={hidePendingIndicator}
               turnActive={!!m.streaming || !!hideActions}
+              steers={steers}
               turnDurationMs={usageInfo?.durationMs}
             />
           ) : (
@@ -2210,8 +2327,8 @@ function MessageBlockInner({
       {!isUser && <SteeringReports reports={m.steeringReports} />}
       {!isUser && <TurnReceipts tools={m.toolCalls} workspaceId={workspaceId} backendConnectionId={backendConnectionId} enter={lateEnter} />}
       {!isUser && <MultiModelReceipt tools={m.toolCalls} backendConnectionId={backendConnectionId} readOnly={readOnly} />}
+      {!isUser && <DelegationPolicyReceipt tools={m.toolCalls} backendConnectionId={backendConnectionId} readOnly={readOnly} />}
       {/* What the reply was based on: it reads its own store (only where PaneMessageList offers it), so this block's props stay as they are. */}
-      {!isUser && !(m.streaming || hideActions) && <ReplyMemorySources messageId={m.id} settled enter={lateEnter} />}
       {!isUser && workflowRuns && workflowRuns.length > 0 && (
         <MessageWorkflowRuns runs={workflowRuns} onOpen={onOpenWorkflowRun} enter={lateEnter} />
       )}
@@ -2373,6 +2490,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.subagents === next.subagents &&
   prev.runtimeId === next.runtimeId &&
   childAnchorsEqual(prev.quoteAnchors, next.quoteAnchors) &&
+  replyQuotesEqual(prev.replyQuotes, next.replyQuotes) &&
   childAnchorsEqual(prev.turnAnchors, next.turnAnchors) &&
   sameItems(prev.workflowRuns, next.workflowRuns) &&
   prev.onOpenWorkflowRun === next.onOpenWorkflowRun &&
@@ -2380,6 +2498,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.contextNames === next.contextNames &&
   prev.onMentionClick === next.onMentionClick &&
   prev.onVisibleSmoothingChange === next.onVisibleSmoothingChange &&
+  sameSteers(prev.steers, next.steers) &&
   !!prev.hidePendingIndicator === !!next.hidePendingIndicator &&
   !!prev.hideActions === !!next.hideActions &&
   !!prev.pinned === !!next.pinned &&

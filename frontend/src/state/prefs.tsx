@@ -9,6 +9,9 @@ import {
   isChatNotificationLevel,
   isChatPermissionMode,
   SERVER_PREF_KEYS,
+  CHAT_SETTINGS_CHANGED_EVENT,
+  SERVER_PREF_DEFAULTS,
+  isMessageTextSize,
   type ChatNotificationLevel,
   type ChatPermissionSettings,
   type ChatPermissionMode,
@@ -168,6 +171,21 @@ export interface Prefs {
   enableKiroSidecarTitles: boolean;
   /** When true, ask kiro to end every reply by calling set_follow_ups. Disable to skip the 2-5s tail latency when you don't use follow-up suggestions. */
   enableFollowUps: boolean;
+  /** Settings › Experimental: chats may hand work to Agent Runs. */
+  enableAgentRuns: boolean;
+  /** Settings › Experimental: Artifacts become pages (docs/features/unified-pages.md). */
+  enableUnifiedPages: boolean;
+  /** Settings › Runtime & model › Your instructions: how agents should work with
+   *  the user, given to new chats on every runtime. Empty: none. */
+  userInstructions: string;
+  /** Settings › Runtime & model › Prompt cache: how long a Claude chat stays
+   *  cached between replies, asked for when its Claude process starts. */
+  claudePromptCacheTtl: '1h' | '5m';
+  /** Settings › Runtime & model › Claude subagent defaults: the model and effort of
+   *  Claude's own subagents and workflow agents when nothing else names one.
+   *  Empty: the CLI's default (the chat's model and effort). */
+  claudeSubagentModel: string;
+  claudeSubagentEffort: string;
   /** When true, suppress all UI motion (drawer slide-ins, pane animations,
    *  scroll-to-view). Acts as an app-level override on top of the OS-level
    *  `prefers-reduced-motion` media query. Default false. */
@@ -204,41 +222,16 @@ export interface Prefs {
 }
 
 export const DEFAULT_PREFS: Prefs = {
-  homeRecommendations: true,
-  linkOpenTarget: 'internal',
+  ...SERVER_PREF_DEFAULTS,
   showThoughts: true,
-  terminalPalette: 'slate',
-  terminalAccentOverrides: {},
-  uiFont: 'Geist',
-  messageFont: 'Geist',
-  messageFontSize: 16,
-  composerFontSize: 14.5,
-  phoneTextSize: 's',
-  codeBlockStyle: 'hairline',
-  codeWrap: false,
-  paneRules: true,
   terminalSidebarWidth: 252,
   panelWidths: {},
-  sidebarDensity: 'comfortable',
-  sidebarRowStyle: 'square-full',
-  showSidebarTimestamps: false,
   sidebarTranslucency: 60,
-  cornerRadius: 4,
   windowGlass: true,
   sidebarCollapsed: false,
   sidebarView: 'structure',
-  trashTTLDays: 30,
-  focusDim: 20,
-  notifications: 'all',
-  notificationSounds: true,
-  defaultPaneWidth: 600,
-  paneWidthMode: 'half',
-  singlePaneContentWidth: 676,
   singlePageMode: false,
-  digestEnabled: false,
   quoteMaxLines: 2,
-  enableKiroSidecarTitles: false,
-  enableFollowUps: true,
   reduceMotion: false,
   globalPermissions: false,
   permissionMode: 'ask',
@@ -297,6 +290,12 @@ export const PREF_STORAGE = {
   quoteMaxLines: 'local',
   enableKiroSidecarTitles: 'server',
   enableFollowUps: 'server',
+  enableAgentRuns: 'server',
+  enableUnifiedPages: 'server',
+  userInstructions: 'server',
+  claudePromptCacheTtl: 'server',
+  claudeSubagentModel: 'server',
+  claudeSubagentEffort: 'server',
   // Per device, like the OS reduced-motion setting it adds to.
   reduceMotion: 'local',
   globalPermissions: 'permissions',
@@ -435,7 +434,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (!UI_FONT_OPTS.includes(merged.uiFont as UiFont)) merged.uiFont = DEFAULT_PREFS.uiFont;
   if (!MESSAGE_FONT_OPTS.includes(merged.messageFont)) merged.messageFont = DEFAULT_PREFS.messageFont;
   if (!NOTIFICATION_LEVELS.includes(merged.notifications)) merged.notifications = DEFAULT_PREFS.notifications;
-  if (typeof merged.messageFontSize !== 'number' || merged.messageFontSize < 11 || merged.messageFontSize > 28) {
+  if (!isMessageTextSize(merged.messageFontSize)) {
     merged.messageFontSize = DEFAULT_PREFS.messageFontSize;
   }
   if (typeof merged.composerFontSize !== 'number' || merged.composerFontSize < 11 || merged.composerFontSize > 28) {
@@ -484,6 +483,14 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
     merged.singlePageMode = DEFAULT_PREFS.singlePageMode;
   }
   if (typeof merged.digestEnabled !== 'boolean') merged.digestEnabled = DEFAULT_PREFS.digestEnabled;
+  if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
+  if (typeof merged.enableUnifiedPages !== 'boolean') merged.enableUnifiedPages = DEFAULT_PREFS.enableUnifiedPages;
+  if (typeof merged.userInstructions !== 'string') merged.userInstructions = DEFAULT_PREFS.userInstructions;
+  if (merged.claudePromptCacheTtl !== '1h' && merged.claudePromptCacheTtl !== '5m') {
+    merged.claudePromptCacheTtl = DEFAULT_PREFS.claudePromptCacheTtl;
+  }
+  if (typeof merged.claudeSubagentModel !== 'string') merged.claudeSubagentModel = DEFAULT_PREFS.claudeSubagentModel;
+  if (typeof merged.claudeSubagentEffort !== 'string') merged.claudeSubagentEffort = DEFAULT_PREFS.claudeSubagentEffort;
   if (
     merged.singlePaneContentWidth !== null &&
     merged.singlePaneContentWidth !== undefined &&
@@ -624,6 +631,8 @@ interface PrefsContextValue {
   prefs: Prefs;
   setPref<K extends keyof Prefs>(key: K, value: Prefs[K]): void;
   setPermissionSettings(settings: ChatPermissionSettings): Promise<void>;
+  /** Saves a server pref now and shows it once the backend took it (ST-33); false when it did not. */
+  saveServerPref<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<boolean>;
   reset(): void;
   /** Reset only the terminal appearance fields to defaults. */
   resetTerminal(): void;
@@ -642,6 +651,8 @@ function usePrefsContext(): PrefsContextValue | null {
 export function PrefsProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(readInitial);
   const hydratedFromBackend = useRef(false);
+  const initialReadSettled = useRef(false);
+  const refreshAfterInitialRead = useRef(false);
   const permissionWriteRevision = useRef(0);
   // Whether prefs.notifications is the user's level and may go to the backend (W3-F3-review #3):
   // this device had its own prefs, or the backend's were taken in, or the user picked one. Until
@@ -677,6 +688,11 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     const permissionRevision = permissionWriteRevision.current;
     fetchPrefs().then((remote) => {
       if (!mountedRef.current) return;
+      initialReadSettled.current = true;
+      if (refreshAfterInitialRead.current) {
+        refreshAfterInitialRead.current = false;
+        queueMicrotask(() => { if (mountedRef.current) window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+      }
       // Once /prefs settled: this device's own level stands (DESIGN-v2 §5.2: the renderer's pref).
       if (hadLocal) setLevelKnown(true);
       // Unread (or overtaken by a permission change): send only what changes here.
@@ -714,11 +730,23 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       savedRef.current = { ...savedRef.current, notifications: level };
       setPrefs((prev) => (prev.notifications === known ? { ...prev, notifications: level } : prev));
     };
+    let refreshSequence = 0;
     const refresh = () => {
+      if (!initialReadSettled.current) {
+        refreshAfterInitialRead.current = true;
+        return;
+      }
+      const sequence = ++refreshSequence;
       const revision = permissionWriteRevision.current;
       void fetchPrefs().then((remote) => {
-        if (disposed || !remote) return;
+        if (disposed || sequence !== refreshSequence || !remote) return;
         adoptLevel(remote);
+        const size = remote.messageFontSize;
+        const known = savedRef.current.messageFontSize;
+        if (isMessageTextSize(size) && known !== undefined && known !== size) {
+          savedRef.current = { ...savedRef.current, messageFontSize: size };
+          setPrefs(prev => prev.messageFontSize === known ? { ...prev, messageFontSize: size } : prev);
+        }
         if (revision !== permissionWriteRevision.current) return;
         // An incomplete answer is not the backend's setting.
         if (typeof remote.globalPermissions !== 'boolean' || !isChatPermissionMode(remote.permissionMode)) return;
@@ -729,11 +757,13 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     };
     const onStorage = (event: StorageEvent) => { if (event.key === PREFS_KEY) refresh(); };
     window.addEventListener('focus', refresh);
+    window.addEventListener(CHAT_SETTINGS_CHANGED_EVENT, refresh);
     window.addEventListener('storage', onStorage);
     notificationLevelReaders.add(refresh);
     return () => {
       disposed = true;
       window.removeEventListener('focus', refresh);
+      window.removeEventListener(CHAT_SETTINGS_CHANGED_EVENT, refresh);
       window.removeEventListener('storage', onStorage);
       notificationLevelReaders.delete(refresh);
     };
@@ -909,6 +939,13 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     setPrefs((prev) => ({ ...prev, globalPermissions: saved.global, permissionMode: saved.mode, permissionApproveForMe: saved.mode === 'ask' && saved.approveForMe === true }));
   }, []);
 
+  const saveServerPref = useCallback(async <K extends ServerPrefKey>(key: K, value: Prefs[K]) => {
+    if (!await savePrefs({ [key]: value })) return false;
+    savedRef.current = { ...savedRef.current, [key]: value };
+    setPrefs((prev) => ({ ...prev, [key]: value }));
+    return true;
+  }, []);
+
   const reset = useCallback(() => {
     setPrefs((prev) => ({ ...DEFAULT_PREFS, globalPermissions: prev.globalPermissions, permissionMode: prev.permissionMode, permissionApproveForMe: prev.permissionApproveForMe }));
     // The user reset everything: the default level is now theirs.
@@ -940,8 +977,8 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ prefs, setPref, setPermissionSettings, reset, resetTerminal }),
-    [prefs, setPref, setPermissionSettings, reset, resetTerminal],
+    () => ({ prefs, setPref, setPermissionSettings, saveServerPref, reset, resetTerminal }),
+    [prefs, setPref, setPermissionSettings, saveServerPref, reset, resetTerminal],
   );
 
   return (

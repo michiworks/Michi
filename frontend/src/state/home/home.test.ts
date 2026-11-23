@@ -3,6 +3,7 @@ import type { ChatNodeState, Project } from '../chatTypes';
 import { homeGreetingText, timeOfDayGreeting } from './homeGreeting';
 import { homeRecentStatus, homeWhen, selectHomeRecent } from './homeRecent';
 import { homeWorkCounts } from './homeWork';
+import { workspacesByRecentUse } from './homeWorkspaceOrder';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const NOW = at(2026, 11, 12, 14, 20);
@@ -104,5 +105,31 @@ describe('the work strip (Q44)', () => {
       ],
     }, NOW);
     expect(counts).toEqual({ working: 2, waiting: 2, doneToday: 1 });
+  });
+});
+
+describe('the workspace chip order', () => {
+  const project = (id: string, extra: Partial<Project> = {}) =>
+    ({ id, name: id, createdAt: 0, activeTreeId: null, chatIds: [], edges: [], trees: [], ...extra }) as unknown as Project;
+  const tree = (id: string, rootNodeId: string, lastActiveAt: number, extra: object = {}) => ({ id, rootNodeId, createdAt: 0, lastActiveAt, ...extra });
+
+  it('puts the active workspace first, then the most recently used; background runs and archived threads do not count', () => {
+    const projects = [
+      project('chatted', { chatIds: ['c'], trees: [tree('t-c', 'c', 30)] }),
+      project('maintained', { chatIds: ['m', 's'], trees: [tree('t-m', 'm', 90), tree('t-s', 's', 80)] }),
+      project('archived', { chatIds: ['o'], trees: [tree('t-o', 'o', 70, { archivedAt: 71 })] }),
+      project('viewed', { chatIds: ['v'], trees: [tree('t-v', 'v', 10)] }),
+      project('new', { createdAt: 40 }),
+      project('active', { createdAt: 1 }),
+    ];
+    const nodes = {
+      c: node('c'),
+      m: node('m', { maintenanceJobId: 'job' }),
+      s: node('s', { scheduledOnlyJobId: 'job', viewedAt: 0 }),
+      o: node('o'),
+      v: node('v', { viewedAt: 50 }),
+    };
+    expect(workspacesByRecentUse(projects, nodes, 'active').map((p) => p.id))
+      .toEqual(['active', 'viewed', 'new', 'chatted', 'maintained', 'archived']);
   });
 });

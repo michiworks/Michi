@@ -63,3 +63,24 @@ describe('ComposerModelTrigger — speed tier', () => {
     }
   });
 });
+
+describe('ComposerModelTrigger — tray', () => {
+  // A phone-width window, where the toolbar's chip is an icon.
+  beforeEach(() => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('names the model and its effort in the tray, where the toolbar shows an icon', () => {
+    const tray = trigger({ inTray: true, toolbarTier: 2 });
+    const chip = screen.getByRole('button', { name: /Model settings/ });
+    expect(chip.className).not.toMatch(/is-icon/);
+    expect(chip.hasAttribute('data-compact')).toBe(false);
+    expect(chip.querySelector('.t-chip-label')?.textContent).toBe('Opus');
+    expect(chip.querySelector('.composer-model-trigger-effort')?.textContent).toBe('High');
+    tray.unmount();
+    trigger({ toolbarTier: 2 });
+    expect(screen.getByRole('button', { name: /Model settings/ }).className).toMatch(/is-icon/);
+  });
+});

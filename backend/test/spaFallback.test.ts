@@ -10,13 +10,13 @@ import express from 'express';
 import { setupSpaFallback } from '../src/routes/spaFallback';
 
 /** Raw GET: fetch would normalise the path. */
-function get(base: string, p: string): Promise<{ status: number; type: string; body: string }> {
+function get(base: string, p: string): Promise<{ status: number; type: string; body: string; cache?: string }> {
   return new Promise((resolve, reject) => {
     const url = new URL(base);
     http.get({ host: url.hostname, port: url.port, path: p }, (res) => {
       let body = '';
       res.on('data', (c) => { body += c; });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), body }));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), cache: res.headers['cache-control'], body }));
     }).on('error', reject);
   });
 }
@@ -34,6 +34,7 @@ describe('SPA fallback', () => {
     fs.mkdirSync(path.join(build, 'assets'), { recursive: true });
     fs.writeFileSync(path.join(build, 'index.html'), '<!doctype html><title>Michi</title>');
     fs.writeFileSync(path.join(build, 'assets', 'app.js'), 'console.log(1)');
+    fs.writeFileSync(path.join(build, 'assets', 'settings-B8a_d123.js'), 'export {}');
     fs.writeFileSync(path.join(build, '.env'), 'BUILD_SECRET=1');
     fs.writeFileSync(path.join(dir, 'outside.txt'), 'OUTSIDE_SECRET');
     const app = express();
@@ -63,6 +64,12 @@ describe('SPA fallback', () => {
     assert.match(asset.type, /javascript/);
     assert.equal(asset.body, 'console.log(1)');
     assert.deepEqual(errors, []);
+  });
+
+  it('keeps versioned assets reusable across stalls and revalidates every HTML entry point', async () => {
+    assert.equal((await get(base, '/assets/settings-B8a_d123.js')).cache, 'public, max-age=31536000, immutable');
+    assert.equal((await get(base, '/assets/app.js')).cache, 'no-store');
+    for (const url of ['/', '/index.html', '/settings']) assert.equal((await get(base, url)).cache, 'no-cache');
   });
 
   it('never serves a dotfile from the build, nor anything outside it', async () => {

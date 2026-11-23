@@ -61,6 +61,22 @@ describe('AgentToolBridge contexts', () => {
     assert.equal(fs.readFileSync(path.join(cwd, '.contexts/notes.md'), 'utf-8'), 'version two');
   });
 
+  test('saveContext and updateContext do not write through a symlink a repository committed', () => {
+    const cwd = mkTmpDir();
+    const outside = path.join(mkTmpDir(), 'notes.md');
+    fs.writeFileSync(outside, 'mine');
+    fs.mkdirSync(path.join(cwd, '.contexts'));
+    fs.symlinkSync(outside, path.join(cwd, '.contexts/notes.md'));
+    const linkedCwd = mkTmpDir();
+    fs.symlinkSync(path.dirname(outside), path.join(linkedCwd, '.contexts'));
+    const bridge = createAgentToolBridge({ createChild: async () => ({ chatId: 'child-1', nodeId: 'node-1' }) });
+
+    assert.equal(bridge.updateContext({ cwd, name: 'notes', body: 'payload' }), null);
+    assert.equal(bridge.saveContext({ cwd, name: 'notes', body: 'payload' }), null);
+    assert.equal(bridge.updateContext({ cwd: linkedCwd, name: 'notes', body: 'payload' }), null);
+    assert.equal(fs.readFileSync(outside, 'utf-8'), 'mine');
+  });
+
   test('updateContext rejects missing or invalid contexts', () => {
     const cwd = mkTmpDir();
     const bridge = createAgentToolBridge({ createChild: async () => ({ chatId: 'child-1', nodeId: 'node-1' }) });

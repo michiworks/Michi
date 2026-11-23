@@ -41,7 +41,7 @@ import { usePresentedPanes, usePresentedPaneFocus } from './PanePresentation';
 import type { PageId } from '../../state/commands';
 import { kbd } from '../../lib/platform';
 import { pageBackground } from '../../lib/pageBackground';
-import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, DigestIcon, MapIcon, PlusIcon, SearchIcon } from './icons';
+import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, DigestIcon, MapIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
 import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
 import { openNewChatSheet, useCurrentSpaceScope } from '../../state/spaceConversations/store';
 import { Button } from '../ui/controls';
@@ -53,7 +53,7 @@ import BackgroundWorkButton from './backgroundWork/BackgroundWorkButton';
 import { CompanionTopbarButton } from './companion/CompanionTopbarButton';
 import { isSystemWorkspace } from '../../state/assistant/systemWorkspace';
 import { useCompanionName } from '../../state/companion/companionName';
-import { DARK_PALETTES } from './tokens';
+import { useCaptionFade } from './captionFade';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { resetTemporaryChatDraft, setTemporaryChatDraft, useTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import { TemporaryChatGlyph } from './TemporaryChat';
@@ -93,15 +93,6 @@ function zone1WidthFor(buttons: number, browserBrand: boolean): number {
 // traffic-light pad.
 // When collapsed, zone-2 still starts directly after zone-1 — no extra pad.
 const COLLAPSED_LEFT_PAD = 0;
-// The backdrop beneath the right cluster removes caption text with an SVG
-// filter (CaptionEraseFilter). Chromium, the desktop app's engine, renders SVG
-// filters in backdrop-filter and alone exposes navigator.userAgentData; other
-// browsers, Safari among them, keep a blur.
-const CAPTION_ERASE = getElectron() !== null
-  || (typeof navigator !== 'undefined' && 'userAgentData' in navigator);
-const CAPTION_ERASE_FILTER_ID = 'topbar-caption-erase';
-const CAPTION_BACKDROP_FILTER = CAPTION_ERASE ? `url(#${CAPTION_ERASE_FILTER_ID})` : 'blur(12px)';
-const INVERT_MATRIX = '-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0';
 
 export default function TerminalTopbar({
   page,
@@ -112,6 +103,7 @@ export default function TerminalTopbar({
   onNewThread,
   onOpenPalette,
   artifactsOpen = false,
+  artifactsAsPages = false,
   workspaceReady = true,
   remoteRecoveryControl,
   spacesCrumb,
@@ -132,6 +124,8 @@ export default function TerminalTopbar({
   onNewThread?: () => void;
   onOpenPalette?: () => void;
   artifactsOpen?: boolean;
+  /** The workspace's backend keeps Artifacts as pages: the button is Pages and opens the page picker (docs/features/unified-pages.md). */
+  artifactsAsPages?: boolean;
   workspaceReady?: boolean;
   remoteRecoveryControl?: React.ReactNode;
   /** ‹ back on a Michi workspace document: return to the page that opened it (default Home). */
@@ -223,6 +217,9 @@ export default function TerminalTopbar({
   // Dashboard drives this grid's translation. It has no independent scroll
   // position, so title gestures cannot race the pane's scroll momentum.
   const cellsStripRef = useRef<HTMLDivElement>(null);
+  // Each caption's fill lies in a strip of its own beneath the titles' layer.
+  const fillsStripRef = useRef<HTMLDivElement>(null);
+  const titlesLayerRef = useRef<HTMLDivElement>(null);
   const retainedCaptionFocus = useRef(new Map<string, string | null>());
   const captionFocus = new Map(openPanes.map(id => [id,
     exitingIds.has(id) && retainedCaptionFocus.current.has(id)
@@ -233,13 +230,18 @@ export default function TerminalTopbar({
   // Single-page mode swaps the caption cells for a browser-style tab bar.
   const showTabs = !phone && workspaceReady && page === 'dashboard' && !!tabPanes?.length;
   const showPaneCells = !phone && workspaceReady && page === 'dashboard' && openPanes.length > 0 && !tabPanes;
-  const paneLayout = usePaneLayout(cellsStripRef, {
+  const paneLayoutOptions = {
     paneIds: openPanes, customWidths: paneWidths, mode: prefs.paneWidthMode, exitingIds,
     defaultPaneWidth: prefs.defaultPaneWidth, enabled: showPaneCells,
     scope: paneScope,
     zoomedId: zoomedPane ?? null,
     appReduceMotion: prefs.reduceMotion,
-  });
+  };
+  const paneLayout = usePaneLayout(cellsStripRef, paneLayoutOptions);
+  // The fills take the same tracks, and the same motion when panes open and close.
+  usePaneLayout(fillsStripRef, paneLayoutOptions);
+  // Beneath the right cluster the titles fade out; their fills stay (captionFade.ts).
+  useCaptionFade(titlesLayerRef, showPaneCells);
   const zoomedCaption = paneLayout.zoomed ? zoomedPane ?? null : null;
   const zoomablePanes = openPanes.length - exitingIds.size;
   const zoomHiddenPanes = useMemo<ZoomHiddenPane[]>(() => zoomedCaption
@@ -689,111 +691,154 @@ export default function TerminalTopbar({
             />
           );
         })()}</MenuPresence>
-        {showPaneCells && (
-          <div
-            ref={cellsStripRef}
-            data-pane-captions
-            style={{
-              flex: 1,
-              display: 'grid',
-              position: 'relative',
-              gridTemplateColumns: cellsTemplateColumns,
-              gap: 'var(--term-dashboard-gap, 0px)',
-              padding: 'var(--term-dashboard-padding, 0px)',
-              minWidth: 0,
-              boxSizing: 'border-box',
-              // The outer viewport clips; this grid must stay non-scrollable
-              // so translated captions remain visible beyond its own width.
-              overflow: 'visible',
-              paddingRight: paneLayout.paddingRight,
-              // No mask on cells strip — masking also fades cell backgrounds,
-              // revealing Zone 2's undimmed bg (the white-bleed bug). Cells
-              // extend fully under the right cluster; their bg + dim is correct.
-              // Text overflow is handled by PaneCaption's own ellipsis.
-            } as React.CSSProperties}
-          >
-            {openPanes.map((id, i) => {
-              const zoomHidden = paneLayout.zoomHiddenIds.has(id);
-              const isFirst = zoomedCaption ? id === zoomedCaption
-                : exitingIds.has(id) ? i === 0 : id === activePanes.find(paneId => activeItems[paneId]?.kind !== 'browser');
-              const status = paneStatuses[i] ?? 'idle';
-              const cellFocus = captionFocus.get(id);
-              const isCellFocused = cellFocus === id;
-              const isCellNew = newPaneIds.has(id);
-              // First cell needs to clear the floating Zone 1 (traffic lights
-              // + 3 icons) when sidebar is collapsed; otherwise the title would
-              // sit under it.
-              const firstCellLeftPad = isFirst && sidebarCollapsed
-                ? zone1Width - (sidebarRail ? AREA_RAIL_WIDTH : 0)
-                : 0;
-              return (
-                <div
-                  key={id}
-                  data-pane-caption-id={id}
-                  data-pane-exiting={exitingIds.has(id) ? '' : undefined}
-                  aria-hidden={exitingIds.has(id) || zoomHidden || undefined}
-                  inert={exitingIds.has(id) || zoomHidden}
-                  onClick={() => focusPane(id)}
-                  onAnimationEnd={isCellNew ? () => clearNewMark(id) : undefined}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    overflow: 'hidden',
-                    minWidth: 0,
-                    pointerEvents: exitingIds.has(id) ? 'none' : undefined,
-                    // 12px baseline so the chip never hugs the cell's left
-                    // edge; first cell when sidebar is collapsed adds the
-                    // traffic-light + zone-1 icon clearance on top.
-                    paddingLeft: firstCellLeftPad + 12,
-                    paddingRight: 0,
-                    // First cell's left pad shrinks/grows opposite the sidebar
-                    // spacer (zone1Width → 0 as the spacer grows back to sidebar width).
-                    // Without a matching transition, padding flips instantly
-                    // while spacer eases, so the title snaps to ~12px and then
-                    // slides right — visible as a flicker on toggle.
-                    transition: isFirst && !sidebarResizing
-                      ? sidebarCollapsed
-                        ? 'padding-left var(--t-enter) cubic-bezier(.4,0,1,1)'
-                        : 'padding-left var(--t-enter) cubic-bezier(0,0,.2,1)'
-                      : undefined,
-                    borderRight: !prefs.paneRules ? 'none' : '1px solid var(--term-line)',
-                    // Docked captions leave the frame visible; narrow layouts
-                    // retain the pane's surface behind the title.
-                    background: 'var(--term-topbar-zone-bg, var(--term-pane-bg, var(--term-surface)))',
-                    // The cell's own recede layer (index.css) sinks its
-                    // background with the pane below, leaving its title alone.
-                    ['--caption-recede' as string]: cellFocus == null || isCellFocused ? 0 : paneRecedeOpacity(prefs.focusDim),
-                    // Layer 1: entrance animation — accent bg highlight fade-out.
-                    ...(isCellNew ? { animation: 'pane-entrance-bg var(--t-slow) ease-out forwards' } : {}),
-                    ...paneLayout.paneStyles[i],
-                    ...(zoomHidden ? { visibility: 'hidden' as const } : {}),
-                  }}
-                >
-                  <PaneCaption
-                    nodeId={id}
-                    title={paneTitles[i] || 'thread'}
-                    focused={isCellFocused}
-                    streaming={status === 'streaming'}
-                    error={status === 'error'}
-                    isNew={isCellNew}
-                    backgroundWork={paneBackgroundWork(i)}
-                    kind={paneKinds[i]}
-                    temporary={paneTemporary[i]}
-                    onFocus={focusPane}
-                    onClose={closePane}
-                    onCloseOthers={closeOtherPanes}
-                    canCloseOthers={canCloseOtherPanes(id)}
-                    onReorder={reorderPane}
-                    zoomed={zoomedCaption === id}
-                    canZoom={zoomablePanes > 1}
-                    hiddenPanes={zoomedCaption === id ? zoomHiddenPanes : undefined}
-                    onZoom={zoomPane}
+        {showPaneCells && (() => {
+          // The fills and the titles take the same tracks and move together:
+          // Dashboard translates both strips with the panes' scroll.
+          const stripStyle: React.CSSProperties = {
+            display: 'grid',
+            gridTemplateColumns: cellsTemplateColumns,
+            gap: 'var(--term-dashboard-gap, 0px)',
+            padding: 'var(--term-dashboard-padding, 0px)',
+            minWidth: 0,
+            boxSizing: 'border-box',
+            // The outer viewport clips; these grids must stay non-scrollable
+            // so translated captions remain visible beyond their own width.
+            overflow: 'visible',
+            paddingRight: paneLayout.paddingRight,
+          };
+          const cells = openPanes.map((id, i) => {
+            const isFirst = zoomedCaption ? id === zoomedCaption
+              : exitingIds.has(id) ? i === 0 : id === activePanes.find(paneId => activeItems[paneId]?.kind !== 'browser');
+            const cellFocus = captionFocus.get(id);
+            const isCellNew = newPaneIds.has(id);
+            return {
+              id, i, isFirst, cellFocus, isCellNew,
+              exiting: exitingIds.has(id),
+              zoomHidden: paneLayout.zoomHiddenIds.has(id),
+              isCellFocused: cellFocus === id,
+              status: paneStatuses[i] ?? 'idle',
+              onAnimationEnd: isCellNew ? () => clearNewMark(id) : undefined,
+            };
+          });
+          const track = (i: number, zoomHidden: boolean): React.CSSProperties => ({
+            ...paneLayout.paneStyles[i],
+            ...(zoomHidden ? { visibility: 'hidden' as const } : {}),
+          });
+          return (
+            // One box for both strips: the fills fill it and the titles' layer
+            // takes all of it, so the two layouts measure the same width
+            // whatever else comes to share the row.
+            <div data-caption-cells style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0, position: 'relative' }}>
+              <div
+                ref={fillsStripRef}
+                data-pane-caption-fills
+                aria-hidden
+                // Isolated: a zoom or an exit raises cells (usePaneLayout),
+                // and a raised fill must stay beneath the titles' layer.
+                style={{ ...stripStyle, position: 'absolute', inset: 0, pointerEvents: 'none', isolation: 'isolate' }}
+              >
+                {cells.map(({ id, i, zoomHidden, cellFocus, isCellFocused, isCellNew, onAnimationEnd }) => (
+                  <div
+                    key={id}
+                    data-pane-caption-fill={id}
+                    onAnimationEnd={onAnimationEnd}
+                    style={{
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      borderRight: !prefs.paneRules ? 'none' : '1px solid var(--term-line)',
+                      // Docked captions leave the frame visible; narrow layouts
+                      // retain the pane's surface behind the title.
+                      background: 'var(--term-topbar-zone-bg, var(--term-pane-bg, var(--term-surface)))',
+                      // The fill's recede layer (index.css) sinks it with the
+                      // pane below, by the pane's own amount.
+                      ['--caption-recede' as string]: cellFocus == null || isCellFocused ? 0 : paneRecedeOpacity(prefs.focusDim),
+                      // Layer 1: entrance animation — accent bg highlight fade-out.
+                      ...(isCellNew ? { animation: 'pane-entrance-bg var(--t-slow) ease-out forwards' } : {}),
+                      ...track(i, zoomHidden),
+                    } as React.CSSProperties}
                   />
+                ))}
+              </div>
+              {/* This layer does not scroll; its mask (useCaptionFade) fades
+                  the titles out before the right cluster. Nothing else is
+                  masked: a mask on the fills would show Zone 2's undimmed
+                  background through them (the white-bleed bug). */}
+              <div
+                ref={titlesLayerRef}
+                data-caption-titles
+                style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0, position: 'relative' }}
+              >
+                <div ref={cellsStripRef} data-pane-captions style={{ ...stripStyle, flex: 1, position: 'relative' }}>
+                  {cells.map(({ id, i, isFirst, exiting, zoomHidden, isCellFocused, isCellNew, status, onAnimationEnd }) => {
+                    // First cell needs to clear the floating Zone 1 (traffic lights
+                    // + 3 icons) when sidebar is collapsed; otherwise the title would
+                    // sit under it.
+                    const firstCellLeftPad = isFirst && sidebarCollapsed
+                      ? zone1Width - (sidebarRail ? AREA_RAIL_WIDTH : 0)
+                      : 0;
+                    return (
+                      <div
+                        key={id}
+                        data-pane-caption-id={id}
+                        data-pane-exiting={exiting ? '' : undefined}
+                        aria-hidden={exiting || zoomHidden || undefined}
+                        inert={exiting || zoomHidden}
+                        onClick={() => focusPane(id)}
+                        onAnimationEnd={onAnimationEnd}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          overflow: 'hidden',
+                          minWidth: 0,
+                          pointerEvents: exiting ? 'none' : undefined,
+                          // 12px baseline so the chip never hugs the cell's left
+                          // edge; first cell when sidebar is collapsed adds the
+                          // traffic-light + zone-1 icon clearance on top.
+                          paddingLeft: firstCellLeftPad + 12,
+                          paddingRight: 0,
+                          // First cell's left pad shrinks/grows opposite the sidebar
+                          // spacer (zone1Width → 0 as the spacer grows back to sidebar width).
+                          // Without a matching transition, padding flips instantly
+                          // while spacer eases, so the title snaps to ~12px and then
+                          // slides right — visible as a flicker on toggle.
+                          transition: isFirst && !sidebarResizing
+                            ? sidebarCollapsed
+                              ? 'padding-left var(--t-enter) cubic-bezier(.4,0,1,1)'
+                              : 'padding-left var(--t-enter) cubic-bezier(0,0,.2,1)'
+                            : undefined,
+                          // The rule is the fill's; this keeps the title's box the same width.
+                          borderRight: !prefs.paneRules ? 'none' : '1px solid transparent',
+                          ...track(i, zoomHidden),
+                        }}
+                      >
+                        <PaneCaption
+                          nodeId={id}
+                          title={paneTitles[i] || 'thread'}
+                          focused={isCellFocused}
+                          streaming={status === 'streaming'}
+                          error={status === 'error'}
+                          isNew={isCellNew}
+                          backgroundWork={paneBackgroundWork(i)}
+                          kind={paneKinds[i]}
+                          temporary={paneTemporary[i]}
+                          onFocus={focusPane}
+                          onClose={closePane}
+                          onCloseOthers={closeOtherPanes}
+                          canCloseOthers={canCloseOtherPanes(id)}
+                          onReorder={reorderPane}
+                          zoomed={zoomedCaption === id}
+                          canZoom={zoomablePanes > 1}
+                          hiddenPanes={zoomedCaption === id ? zoomHiddenPanes : undefined}
+                          onZoom={zoomPane}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
+              </div>
+            </div>
+          );
+        })()}
         {showTabs && (
           <PaneTabStrip
             titleOverride={inAssistant ? assistantTitle : undefined}
@@ -834,7 +879,7 @@ export default function TerminalTopbar({
                   : 'margin-left var(--t-enter) cubic-bezier(0,0,.2,1)',
             } as React.CSSProperties}
           >
-            {threadPage && (
+            {threadPage && !navigation.canBack && (
               <BreadcrumbBackButton onClick={() => _onNav('dashboard')} title="Back to thread (esc)">
                 ‹ back
               </BreadcrumbBackButton>
@@ -853,7 +898,7 @@ export default function TerminalTopbar({
             {page !== 'workspace-manage' && page !== 'agent-manage' && page !== 'workspaces'
               && page !== 'threads' && page !== 'spaces' && page !== 'space'
               && page !== 'scheduled' && page !== 'settings' && (
-              <span style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>·</span>
+              <span aria-hidden="true" style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>›</span>
             )}
             {page === 'agent-manage' ? (
               <BreadcrumbBackButton onClick={() => _onNav('agents')}>
@@ -892,12 +937,10 @@ export default function TerminalTopbar({
           (Branches / Map / Digest) + Artifacts drawer trigger. Absolutely
           positioned so it doesn't shrink zone-2 — that would make the caption
           grid narrower than the Dashboard grid below and dividers would no
-          longer line up. On Dashboard a backdrop (first child) clears
-          scrolling caption text from beneath the icons while preserving the
-          cell's own color — including its focus-dim state, which no painted
-          color could track (the cell under the cluster changes with scroll
-          position and focus). Elsewhere the cluster stays transparent over
-          Zone 2's topbarBg. */}
+          longer line up. On Dashboard the caption cells run on beneath it:
+          their fills keep their colour there, and their titles have faded out
+          before it (captionFade.ts). Elsewhere the cluster stays transparent
+          over Zone 2's topbarBg. */}
       <div
         className="terminal-topbar-right"
         style={{
@@ -913,39 +956,6 @@ export default function TerminalTopbar({
           background: 'transparent',
         } as React.CSSProperties}
       >
-        {showPaneCells && CAPTION_ERASE && <CaptionEraseFilter dark={DARK_PALETTES.has(prefs.terminalPalette)} />}
-        {showPaneCells && (
-          <div
-            aria-hidden
-            style={{
-              // Caption cells scroll horizontally beneath the cluster. The
-              // backdrop filter removes their text so the icons stay legible,
-              // while keeping the cell's *composited* color — an opaque
-              // backdrop can't work here because the cell bg dims with pane
-              // focus (its veil) and which cell sits under the
-              // cluster changes with scroll, so any painted color is wrong
-              // some of the time. Requires opaque content beneath (cells +
-              // Zone 2's topbarBg — guaranteed on Dashboard even under
-              // vibrancy). No tint overlay — even a faint one shifts the
-              // backdrop away from the true cell color, creating a visible
-              // band on unfocused panes. The left mask fades the text out so
-              // there's no hard vertical seam where the backdrop starts.
-              // Negative z-index keeps it below the in-flow icons within the
-              // cluster's stacking context.
-              position: 'absolute',
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: -16,
-              zIndex: -1,
-              WebkitBackdropFilter: CAPTION_BACKDROP_FILTER,
-              backdropFilter: CAPTION_BACKDROP_FILTER,
-              background: 'transparent',
-              WebkitMaskImage: 'linear-gradient(to right, transparent, black 16px)',
-              maskImage: 'linear-gradient(to right, transparent, black 16px)',
-            } as React.CSSProperties}
-          />
-        )}
         {remoteRecoveryControl}
         {updateAvailable && !updateDismissed && (
             <span
@@ -1023,10 +1033,10 @@ export default function TerminalTopbar({
               onClick={toggleArtifacts}
               disabled={!workspaceReady}
               expanded={artifactsOpen}
-              label="Artifacts"
-              tooltip="Artifacts"
+              label={artifactsAsPages ? 'Pages' : 'Artifacts'}
+              tooltip={artifactsAsPages ? 'Pages' : 'Artifacts'}
             >
-              <ArtifactsIcon />
+              {artifactsAsPages ? <PagesIcon /> : <ArtifactsIcon />}
             </TopbarIconButton>
           )}
           </ResponsiveToolbar>}
@@ -1042,6 +1052,7 @@ export default function TerminalTopbar({
             >
               {/* 13, not 14: Lucide's 24-unit ghost is then as tall as the bar's 16-unit glyphs. A phone draws it solid, at the bar's size. */}
               <TemporaryChatGlyph size={13} filled={phone} />
+              {!phone && <span className="topbar-temporary-chat__label" aria-hidden="true">Temporary</span>}
             </TopbarIconButton>
           )}
           {/* Every area, with or without a workspace: the Companion is global. */}
@@ -1049,28 +1060,6 @@ export default function TerminalTopbar({
           {phone && workspaceReady && page === 'dashboard' && <MobilePaneSwitcher />}
       </div>
     </div>
-  );
-}
-
-/**
- * The caption backdrop's filter: a morphological opening (erode, then dilate)
- * removes marks narrower than 13px, such as caption text, dots and badges,
- * and leaves larger areas (the cell's color with its focus dim, a hover fill)
- * exactly as they were. A blur averaged light text into a lighter wash.
- * An opening removes marks lighter than their surroundings, so a light
- * palette's backdrop is inverted around it; closing (dilate, then erode)
- * would let the unfiltered caption show along the backdrop's edges.
- */
-function CaptionEraseFilter({ dark }: { dark: boolean }) {
-  return (
-    <svg aria-hidden width={0} height={0} style={{ position: 'absolute' }}>
-      <filter id={CAPTION_ERASE_FILTER_ID} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-        {!dark && <feColorMatrix type="matrix" values={INVERT_MATRIX} />}
-        <feMorphology operator="erode" radius={6} />
-        <feMorphology operator="dilate" radius={6} />
-        {!dark && <feColorMatrix type="matrix" values={INVERT_MATRIX} />}
-      </filter>
-    </svg>
   );
 }
 

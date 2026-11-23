@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, chooseMachine, installMockApi, openNewWorkspaceDialog } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR, leaveSettings, openSettings } from '../fixtures/shell';
 
 test('Connect shows an older remote build and updates it without reloading or changing drafts', async ({ page }, testInfo) => {
@@ -112,11 +112,11 @@ test('a newly connected older machine shows its update action in the workspace C
     return false;
   } });
   await page.goto('/');
-  const dialog = page.getByRole('dialog', { name: /New workspace/i });
-  await dialog.getByLabel('Backend connection').selectOption('__add_remote__');
+  const dialog = await openNewWorkspaceDialog(page);
+  await chooseMachine(page, dialog, 'Connect SSH…');
   await dialog.getByLabel(/\S+ SSH host$/).fill('build+');
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Update remote Michi' })).toBeVisible();
-  await expect(dialog.getByLabel('Backend connection')).toHaveValue(connection.id);
+  await expect(dialog.getByRole('button', { name: `machine ${connection.name}` })).toBeVisible();
   await expect(dialog.getByText('Remote aaaaaaa · This app bbbbbbb')).toBeVisible();
 });

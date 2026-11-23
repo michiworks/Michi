@@ -32,6 +32,12 @@ describe('MessageBlock: an answer to a reply\'s block', () => {
     expect(container.querySelector('.terminal-message-user')).toBeNull();
   });
 
+  it('stays English for a title the agent wrote in Chinese', () => {
+    renderMessage({ text: '这是我下周出差的参数\n\n{"city":"上海"}', blockAnswer: { messageId: 'a-1', blockId: 'cb-form', title: '出差信息' } });
+    expect(screen.getByText('Answered “出差信息”')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show' })).toBeTruthy();
+  });
+
   it('says it answered a block when the block had no title', () => {
     renderMessage({ blockAnswer: { messageId: 'a-1', blockId: 'cb-actions', title: '' } });
     expect(screen.getByText('Answered a block')).toBeTruthy();

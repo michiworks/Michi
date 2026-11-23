@@ -704,6 +704,29 @@ for (const oldSource of ['native', 'mcp'] as const) {
   });
 }
 
+test('an ask_user question outlasts the approval timeout and ends with its answer or its call', async t => {
+  const h = harness(t);
+  const options = claudeTestOptions();
+  const session = h.session({ options: { ...options, limits: { ...options.limits, approveTimeoutMs: 20 } } });
+  const questions = [{ question: 'Color?', options: [{ label: 'Blue' }, { label: 'Red' }], multiSelect: false }];
+  await session.spawnFresh();
+  const ask = (signal?: AbortSignal) => h.slots.get('slot-1').onAskUser(questions, signal);
+  const pending = () => [...(session as any).pendingUserInputs.keys()] as number[];
+
+  const answered = ask();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(pending().length, 1, 'still waiting after the approval timeout');
+  session.respondToUserInput(pending()[0], [{ question: 'Color?', answer: 'Blue' }]);
+  assert.deepEqual(await answered, { 'Color?': 'Blue' });
+
+  const call = new AbortController();
+  const dropped = ask(call.signal);
+  assert.equal(pending().length, 1);
+  call.abort();
+  assert.equal(await dropped, null);
+  assert.equal(pending().length, 0);
+});
+
 for (const kind of ['chat', 'run'] as const) {
   test(`replacing the same node ignores an old ${kind} approval reply`, async t => {
     const h = harness(t);

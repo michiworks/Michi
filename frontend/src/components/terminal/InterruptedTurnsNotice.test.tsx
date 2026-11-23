@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import InterruptedTurnsNotice from './InterruptedTurnsNotice';
 import type { ChatNodeState } from '../../state/chatTypes';
@@ -43,6 +43,24 @@ describe('InterruptedTurnsNotice', () => {
     vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
     vi.mocked(chatStore.useStructuralSelector).mockImplementation(((selector: (n: unknown) => unknown) => selector(nodes)) as never);
     vi.mocked(api.dismissInterruptedTurn).mockResolvedValue();
+  });
+
+  it('refreshes when a turn enters or leaves error and skips ordinary completions', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.fetchInterruptedTurns).mockResolvedValue([]);
+      const { rerender } = render(bar());
+      const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await settle();
+      const initial = vi.mocked(api.fetchInterruptedTurns).mock.calls.length;
+      expect(initial).toBeGreaterThan(0);
+      nodes = { n1: { status: 'streaming' } }; rerender(bar()); await settle();
+      nodes = { n1: { status: 'idle' } }; rerender(bar()); await settle();
+      expect(api.fetchInterruptedTurns).toHaveBeenCalledTimes(initial);
+      nodes = { n1: { status: 'error', errorTurnId: 't-1' } }; rerender(bar()); await settle();
+      nodes = { n1: { status: 'idle' } }; rerender(bar()); await settle();
+      expect(api.fetchInterruptedTurns).toHaveBeenCalledTimes(initial + 2);
+    } finally { vi.useRealTimers(); }
   });
 
   it('lists every interrupted task with when it stopped', async () => {

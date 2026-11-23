@@ -12,12 +12,15 @@ async function alignment(page: Page) {
     return {
       left: strip.scrollLeft,
       captionScroll: captions.scrollLeft,
-      error: Math.max(...panes.map(pane => {
-        const caption = captions.querySelector<HTMLElement>(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!;
+      // The title and, beneath it, the fill of each caption.
+      error: Math.max(...panes.flatMap(pane => [
+        captions.querySelector<HTMLElement>(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!,
+        document.querySelector<HTMLElement>(`[data-pane-caption-fill="${pane.dataset.nodeId}"]`)!,
+      ].map(caption => {
         const bodyRect = pane.getBoundingClientRect();
         const captionRect = caption.getBoundingClientRect();
         return Math.max(Math.abs(bodyRect.left - captionRect.left), Math.abs(bodyRect.width - captionRect.width));
-      })),
+      }))),
     };
   });
 }
@@ -63,8 +66,10 @@ for (const native of [true, false]) {
     }
     await settlePanes(page);
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);
-    expect(await page.locator('[data-pane-captions]').evaluate(el => el.getAnimations().some(animation =>
-      animation.timeline !== document.timeline))).toBe(native);
+    for (const captions of ['[data-pane-captions]', '[data-pane-caption-fills]']) {
+      expect(await page.locator(captions).evaluate(el => el.getAnimations().some(animation =>
+        animation.timeline !== document.timeline)), captions).toBe(native);
+    }
     const strip = page.locator('.terminal-dashboard');
     await strip.evaluate(el => el.scrollTo({ left: 400, behavior: 'instant' }));
     await expect.poll(async () => (await alignment(page)).left).toBe(400);
@@ -89,11 +94,14 @@ for (const native of [true, false]) {
     const frames = await strip.evaluate(async el => {
       const body = el.firstElementChild!;
       const caption = document.querySelector('[data-pane-captions]')!.firstElementChild!;
+      const fill = document.querySelector('[data-pane-caption-fills]')!.firstElementChild!;
       el.scrollTo({ left: 0, behavior: 'smooth' });
       const samples: Array<{ scroll: number; error: number }> = [];
       for (let i = 0; i < 50; i++) {
         await new Promise(requestAnimationFrame);
-        samples.push({ scroll: el.scrollLeft, error: Math.abs(body.getBoundingClientRect().left - caption.getBoundingClientRect().left) });
+        const left = body.getBoundingClientRect().left;
+        samples.push({ scroll: el.scrollLeft, error: Math.max(
+          Math.abs(left - caption.getBoundingClientRect().left), Math.abs(left - fill.getBoundingClientRect().left)) });
       }
       return samples;
     });

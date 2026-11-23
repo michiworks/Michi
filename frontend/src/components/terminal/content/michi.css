@@ -104,8 +104,8 @@
   justify-content: center;
   border: 0;
   margin: 0;
-  background: var(--term-accent);
-  color: var(--term-surface);
+  background: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
   font-family: var(--ui-font);
   font-weight: 600;
   cursor: pointer;
@@ -116,12 +116,12 @@
   white-space: nowrap;
 }
 .michi-continue__caret {
-  border-left: 1px solid color-mix(in srgb, var(--term-surface) 35%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--term-accent-btn-fg) 35%, transparent);
 }
 .michi-continue__main:hover,
 .michi-continue__caret:hover,
 .michi-continue__caret[aria-expanded='true'] {
-  background: color-mix(in srgb, var(--term-accent) 86%, var(--term-fg));
+  background: var(--term-accent-btn-hover);
 }
 .michi-continue__main:focus-visible,
 .michi-continue__caret:focus-visible {

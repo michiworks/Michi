@@ -7,9 +7,10 @@ import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 import { usePrefs } from '../../state/prefs';
 import { Row, RowKebab } from './primitives';
 import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PIN_MARK_LEAD, PinMark, sameRowFields } from './ThreadRow';
-import { rowGeom, rowPadding } from './sidebarRowStyle';
+import { rowGeom, rowPadding, caretKebabClearance } from './sidebarRowStyle';
 import type { TreeNode } from '../../state/tree';
 import { branchSubtreeHasUnread, hiddenBranchAttention, isNodeUnread, maxAttention, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
+import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
 import { BRANCH_TITLE_CHARS } from '../../state/branchAnchors';
 import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
@@ -164,13 +165,14 @@ export default function BranchRow({
   const unreadMark: UnreadMark = unread ? 'self' : hiddenUnread ? 'within' : 'none';
   // What this branch needs from the user (R2), plus — while it is collapsed —
   // what its own sub-branches need, as its unread ring does.
+  const questions = useServerQuestionNodeIds();
   const attentionSelector = useCallback((nodes: Record<string, ChatNodeState>): RowAttention => {
     const now = Date.now();
-    const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now);
+    const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
     const own = perNode(nodeId);
     if (expanded || !hasChildren) return own;
     return maxAttention(own, hiddenBranchAttention(node.children, perNode));
-  }, [nodeId, focusedNodeId, expanded, hasChildren, node.children]);
+  }, [nodeId, focusedNodeId, expanded, hasChildren, node.children, questions]);
   const attention = useStructuralSelector(attentionSelector);
   // Decided once, on mount: a row a branch, fan-out or spawn just added grows
   // in under its parent. Hydrated rows, and rows shown by expanding a thread
@@ -184,6 +186,10 @@ export default function BranchRow({
   const [washed, setWashed] = useState(false);
   const geom = rowGeom(prefs.sidebarRowStyle);
   const cardPaddingLeft = rowPadding(geom, baseIndent + depth * geom.indentStep).paddingLeft;
+  // The current or menu-open row keeps its ⋯ showing, so its right padding
+  // keeps the title and state chip from running under it. (A caret, when there
+  // is one, already keeps that room.)
+  const paddingClearsKebab = geom.isCard && (focused || menuOpen) && !hasChildren;
 
   const renaming = renamingNodeId === node.nodeId;
   const renameRef = useRef<HTMLInputElement>(null);
@@ -272,7 +278,9 @@ export default function BranchRow({
           // selected branch therefore fills the full row width instead of
           // showing an inset notch.
           paddingRight: geom.isCard
-            ? rowPadding(geom).paddingRight
+            ? paddingClearsKebab
+              ? `calc(${rowPadding(geom).paddingRight} + ${caretKebabClearance(geom)}px)`
+              : rowPadding(geom).paddingRight
             : 'calc(10px + var(--sb-inset, 0px))',
           paddingBottom: 'var(--sb-row-py, 4px)',
           paddingLeft: geom.isCard
@@ -359,6 +367,8 @@ export default function BranchRow({
           />
         ) : (
           <span
+            className="sb-row-title"
+            data-kebab-cleared={paddingClearsKebab || hasChildren || undefined}
             style={{
               flex: 1,
               // Card modes only: lets the title shrink past its content so the
@@ -376,7 +386,7 @@ export default function BranchRow({
             {title}
           </span>
         )}
-        <RowAttentionChip attention={attention} />
+        <RowAttentionChip attention={attention} yields={!(geom.isCard && hasChildren) && !paddingClearsKebab} />
         {/* After the title, so it can't push the title off its indent; see PinMark. */}
         {!geom.isCard && !!pinnedAt && <PinMark />}
         {geom.isCard && hasChildren && (

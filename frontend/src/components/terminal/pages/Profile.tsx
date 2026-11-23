@@ -827,13 +827,14 @@ function ProfilePageStyles() {
       }
       .phero__avatar--initials {
         display: inline-flex; align-items: center; justify-content: center;
-        background: var(--term-accent); color: var(--on-accent);
+        /* The accent button's fill and ink (TK-04), which read with any picked accent. */
+        background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg);
         font-family: var(--ui-font); font-weight: 600; font-size: var(--fs-4xl);
         letter-spacing: var(--ls-wide);
       }
       .phero__avatar--initials::after {
         content: ''; position: absolute; inset: 3px;
-        border: 1px solid color-mix(in srgb, var(--term-bg) 30%, transparent);
+        border: 1px solid color-mix(in srgb, var(--term-accent-btn-fg) 30%, transparent);
         pointer-events: none;
       }
       .phero__info { min-width: 0; }

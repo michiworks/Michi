@@ -35,6 +35,10 @@ import {
   isCompanionWelcomeDone,
   isSubtypeDemoted,
   latestEventSeq,
+  pendingEmailReviews,
+  pendingWorkReviews,
+  lookFirstEnabled,
+  markItemsNotified,
   listEventsAfter,
   listOpenDelegations,
   markDelegationReported,
@@ -69,6 +73,7 @@ const NO_WAKE: ReadonlySet<CompanionItemSubtype> = new Set<CompanionItemSubtype>
 export type CheckinPlan =
   | { kind: 'worker_report'; reports: CompanionWorkerReport[] }
   | { kind: 'wake'; changes: CompanionEventRecord[]; cursor: number }
+  | { kind: 'triage'; items: CompanionItemDto[] }
   | { kind: 'heartbeat' };
 
 export interface CheckinCandidate {
@@ -154,8 +159,12 @@ function currentEvents(events: readonly CompanionEventRecord[], now: number, kee
  */
 function wakeMaterial(now: number, cursors: CheckinCursors): { changes: CompanionEventRecord[]; cursor: number } {
   const { events, cursor } = checkinEventsAfter('companion:wake_cursor', cursors);
-  const changes = currentEvents(events, now, (event, item) => !NO_WAKE.has(item.subtype) && !isSubtypeDemoted(item.subtype)
+  const changes = currentEvents(events, now, (event, item) => !item.triage && !NO_WAKE.has(item.subtype) && !isSubtypeDemoted(item.subtype)
     && ((event.severity === 'now' && item.severity === 'now') || item.bucket === 'needs_you'));
+  if (lookFirstEnabled()) {
+    const ids = new Set(changes.map(event => event.itemId));
+    for (const event of pendingWorkReviews(now)) if (!ids.has(event.itemId)) changes.push(event);
+  }
   return { changes, cursor };
 }
 
@@ -244,6 +253,14 @@ export function lookForCheckin(input: {
   const wake = wakeMaterial(now, cursors);
   let wakeCursorWhileAway: number | null = null;
   if (gates.away) {
+    if (input.act && lookFirstEnabled()) {
+      for (const event of wake.changes) {
+        const item = getItem(event.itemId);
+        if (item && item.version === event.version && item.severity === 'now' && !item.triage) {
+          markItemsNotified([{ id: item.id, version: item.version }]);
+        }
+      }
+    }
     wakeCursorWhileAway = wake.cursor;
     state.wakePendingSince = null;
   } else if (wake.changes.length === 0) {
@@ -265,6 +282,10 @@ export function lookForCheckin(input: {
     }
   }
 
+  if (settings.sources.email.enabled && state.mayTry('triage', now) && now - (cursors.meta('companion:last_triage_at') ?? -Infinity) >= COMPANION_WAKE_SPACING_MS) {
+    const items = pendingEmailReviews(now);
+    if (items.length) candidates.push({ plan: { kind: 'triage', items }, trigger: 'schedule' });
+  }
   const lastHeartbeat = cursors.meta('companion:last_heartbeat_at') ?? companionWelcomeDoneAt();
   if (lastHeartbeat !== null && now - lastHeartbeat >= COMPANION_HEARTBEAT_MS && state.mayTry('heartbeat', now)) {
     candidates.push({ plan: { kind: 'heartbeat' }, trigger: 'schedule' });
@@ -328,6 +349,9 @@ export function settleCheckin(input: {
         effects.setMeta('companion:last_wake_at', Math.floor(now));
         state.wakePendingSince = null;
       }
+      break;
+    case 'triage':
+      effects.setMeta('companion:last_triage_at', Math.floor(now));
       break;
     case 'heartbeat':
       // The next one an hour from this one's end; one that did not run waits out its kind's retry.

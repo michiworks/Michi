@@ -8,6 +8,8 @@ interface Props {
   text: string;
   /** Where the quote came from (ChatMessage.quoteSource). */
   source?: AnyQuoteSource;
+  /** Names the row for the passage it marks (replyQuoteKey). */
+  replyKey?: string;
 }
 
 /**
@@ -17,7 +19,7 @@ interface Props {
  * cuts text. A quote of attached context only (the ⌘J assistant's page and
  * chips, no selection) is marked as that, not as a reply to a selection.
  */
-export function QuoteChip({ text, source }: Props) {
+export function QuoteChip({ text, source, replyKey }: Props) {
   const [expanded, setExpanded] = useState(false);
   const textId = useId();
   const excerptRef = useRef<HTMLSpanElement>(null);
@@ -35,6 +37,7 @@ export function QuoteChip({ text, source }: Props) {
         contextOnly ? 'is-context' : '',
         expanded ? 'is-expanded' : '',
       ].filter(Boolean).join(' ')}
+      data-reply-key={replyKey}
     >
       <span className="t-ctx-mark">
         {contextOnly ? <ContextGlyph /> : <ReplyGlyph />}

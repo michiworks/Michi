@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { SUBAGENT_UNTRACKED_ERROR, type MultiModelRunView, type WorkflowRunDtoV1 } from 'michi-shared';
+import {
+  SUBAGENT_UNTRACKED_ERROR,
+  type MultiModelGraphLaneView,
+  type MultiModelGraphStepView,
+  type MultiModelGraphView,
+  type MultiModelRunView,
+  type WorkflowRunDtoV1,
+} from 'michi-shared';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from '../../../state/chatTypes';
 import { WorkflowDomainProvider, type WorkflowDomainApi } from '../../../state/workflowDomain';
@@ -161,8 +168,12 @@ function chooseScope(name: 'This conversation' | 'Whole thread') {
   fireEvent.click(scopeButton());
   fireEvent.click(screen.getByRole('menuitemradio', { name }));
 }
-/** A workflow card's agents (Claude) or steps (Kiro) line, which opens them. */
-const agentsToggle = (card: HTMLElement) => within(card).getByRole('button', { name: /^(Steps|Agents)\b/ });
+/** A workflow card's stages, as [name, state]: Claude's phases, or a Kiro run's top-level nodes. */
+const stageList = (card: HTMLElement) => within(card).getAllByTestId('workflow-stage').map((stage) => [stage.getAttribute('title'), stage.getAttribute('data-stage-state')]);
+const stageButton = (card: HTMLElement, name: string) => within(card).getAllByTestId('workflow-stage').find((stage) => stage.getAttribute('title') === name)!;
+/** The stage a card is on: pressed while the card is open on it; clicking it closes the card. */
+const currentStage = (card: HTMLElement) => within(card).getAllByTestId('workflow-stage').find((stage) => stage.hasAttribute('data-current'))!;
+const nodeIds = (card: HTMLElement) => within(card).queryAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'));
 
 describe('BackgroundWorkDrawer', () => {
   it('lists this conversation\'s work: a card per workflow, a line per subagent, running first', () => {
@@ -192,10 +203,10 @@ describe('BackgroundWorkDrawer', () => {
     expect(workflow.getAttribute('aria-label')).toBe('Workflow probe, running');
     expect(within(workflow).getByTestId('background-workflow-title').textContent).toBe('Probe');
     expect(within(workflow).getByTestId('background-workflow-status').textContent).toContain('Running');
-    expect(workflow.textContent).toContain('1/2 steps');
-    // Its steps stay folded until asked for; the one at work still says what it does.
-    expect(agentsToggle(workflow).getAttribute('aria-expanded')).toBe('false');
-    expect(agentsToggle(workflow).textContent).toContain('beta: Read beta.txt');
+    // Its stages, a mark and a name each, the one at work current; its rows stay closed until asked for.
+    expect(stageList(workflow)).toEqual([['alpha', 'done'], ['beta', 'running']]);
+    expect(currentStage(workflow).getAttribute('title')).toBe('beta');
+    expect(currentStage(workflow).getAttribute('aria-pressed')).toBe('false');
     expect(within(workflow).queryAllByTestId('workflow-node')).toHaveLength(0);
   });
 
@@ -247,11 +258,12 @@ describe('BackgroundWorkDrawer', () => {
     expect(row.getAttribute('aria-label')).toBe('Workflow probe, needs approval');
     expect(within(row).getByTestId('background-workflow-status').textContent).toContain('Needs you');
     expect(screen.getByTestId('background-work-waiting').textContent).toBe('1 needs you');
-    // The focus opens its steps; the step the approval names waits on you.
-    expect(agentsToggle(row).getAttribute('aria-expanded')).toBe('true');
+    // The focus opens the card on the stage that waits on you: the step the approval names.
+    expect(stageList(row)).toEqual([['alpha', 'done'], ['beta', 'waiting']]);
+    expect(currentStage(row).getAttribute('aria-pressed')).toBe('true');
     const agents = within(row).getByTestId('background-workflow-agents');
     expect(within(agents).getAllByTestId('workflow-node').map((node) => [node.getAttribute('data-node-id'), node.getAttribute('data-node-status')]))
-      .toEqual([['alpha', 'completed'], ['beta', 'waiting']]);
+      .toEqual([['beta', 'waiting']]);
     // The full run is fetched for the expanded view.
     expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
 
@@ -267,7 +279,7 @@ describe('BackgroundWorkDrawer', () => {
     expect(within(row).queryByRole('button', { name: 'Stop workflow probe' })).toBeNull();
   });
 
-  it('counts a run\'s steps, not its watches, in its count, its strip and its summary', () => {
+  it('opens a finished run on the stage that failed, and lists a watch with its loop', () => {
     const watched = run({
       status: 'failed', actions: [],
       nodes: [
@@ -281,19 +293,41 @@ describe('BackgroundWorkDrawer', () => {
     });
     setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }, [watched]);
     const card = screen.getByTestId('background-workflow-row');
-    expect(card.textContent).toContain('2/3 steps');
-    const segments = [...card.querySelectorAll('span[title]')].filter((segment) => segment.getAttribute('title')!.includes(' · '));
-    expect(segments.map((segment) => segment.getAttribute('title'))).toEqual(['react · done', 'count-lines · done', 'missing-file · failed']);
-    expect(agentsToggle(card).textContent).toContain('3 finished · 1 failed');
-    // The watch is still listed with its loop, behind the finished loop's fold.
-    fireEvent.click(within(card).getByRole('button', { name: /^wait-loop/ }));
-    expect(within(card).getAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'))).toEqual(['ticker', 'react', 'missing-file']);
+    expect(stageList(card)).toEqual([['wait-loop', 'done'], ['survey', 'failed']]);
+    expect(currentStage(card).getAttribute('aria-label')).toBe('survey, failed, 1 failed');
+    // A failure first, then what finished.
+    expect(nodeIds(card)).toEqual(['missing-file', 'count-lines']);
+    // The watch is listed with its loop.
+    fireEvent.click(stageButton(card, 'wait-loop'));
+    expect(nodeIds(card)).toEqual(['ticker', 'react']);
+  });
+
+  it('tells a Kiro loop round by its rows: the inner loop\'s attempt and why the last failed, the step at work a column in', () => {
+    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }, [run({
+      nodes: [
+        { id: 'items', kind: 'loop', title: 'items', status: 'running', loop: { maxIterations: 12, until: 'all done' } },
+        { id: 'pick', kind: 'step', title: 'pick', parentId: 'items', status: 'completed', iteration: 2, result: 'Item 3/12' },
+        { id: 'fix', kind: 'loop', title: 'fix', parentId: 'items', status: 'running', loop: { maxIterations: 3, until: 'tests pass' } },
+        { id: 'code', kind: 'step', title: 'code', parentId: 'fix', status: 'completed', iteration: 1 },
+        { id: 'e2e', kind: 'step', title: 'e2e', parentId: 'fix', status: 'running', iteration: 1, statusMessage: 'Run the e2e specs', rounds: [{ iteration: 0, status: 'failed', error: '2 tests failed' }] },
+        { id: 'record', kind: 'step', title: 'record', parentId: 'items', status: 'completed', iteration: 1, result: 'Item 2/12 done' },
+      ],
+    })]);
+    const card = screen.getByTestId('background-workflow-row');
+    expect(currentStage(card).getAttribute('aria-label')).toBe('items, running, 3/12');
+    const loop = within(card).getByTestId('workflow-loop');
+    expect(within(loop).getByRole('button').getAttribute('aria-label')).toBe('fix, running, attempt 2/3: attempt 1: 2 tests failed');
+    // record finished last round; this round it is still to come.
+    expect(within(card).getAllByTestId('workflow-node').map((node) => [node.getAttribute('data-node-id'), node.getAttribute('data-node-status')]))
+      .toEqual([['pick', 'completed'], ['e2e', 'running'], ['record', 'queued']]);
+    fireEvent.click(within(loop).getByRole('button'));
+    expect(nodeIds(card)).toEqual(['pick', 'code', 'e2e', 'record']);
   });
 
   it('updates live while open', () => {
     const { store, handlers, reopen } = setup({ nodeId: 'root' });
     act(() => handlers[0].onRun(run({ revision: 2, nodes: [{ id: 'gamma', kind: 'step', title: 'gamma', status: 'running', currentTool: 'Write out.txt' }] })));
-    expect(agentsToggle(screen.getByTestId('background-workflow-row')).textContent).toContain('gamma: Write out.txt');
+    expect(stageList(screen.getByTestId('background-workflow-row'))).toEqual([['gamma', 'running']]);
     const next = nodes();
     next.root = chat('root', 'Root chat', [
       ...next.root.messages,
@@ -332,8 +366,8 @@ describe('BackgroundWorkDrawer', () => {
     expect(within(agent).getByTestId('subagent-result').textContent).toContain('Scan finished.');
 
     // The earlier turn's workflow run finishes while expanded.
-    const workflowToggle = () => agentsToggle(screen.getByTestId('background-workflow-row'));
-    fireEvent.click(workflowToggle());
+    const shown = () => currentStage(screen.getByTestId('background-workflow-row'));
+    fireEvent.click(shown());
     await act(async () => {});
     act(() => handlers[0].onRun(run({ status: 'completed', actions: [], result: 'All read.', revision: 2, nodes: [{ id: 'alpha', kind: 'step', title: 'alpha', status: 'completed', result: 'ALPHA' }] })));
     const workflow = screen.getByTestId('background-workflow-row');
@@ -342,7 +376,7 @@ describe('BackgroundWorkDrawer', () => {
     // The chat card's word for it: Done, with a check.
     expect(within(workflow).getByTestId('background-workflow-status').textContent).toMatch(/^Done/);
     expect(workflow.getAttribute('aria-label')).toMatch(/, done$/);
-    expect(workflowToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(shown().getAttribute('aria-pressed')).toBe('true');
     expect(within(workflow).getByTestId('background-workflow-agents')).toBeTruthy();
     // The finished agent stays too, though no longer expanded.
     expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
@@ -495,11 +529,14 @@ describe('BackgroundWorkDrawer', () => {
       const at = new Date(2026, 10, 9, 15, 4, 7).getTime();
       const { unmount } = setup({ nodeId: 'root' }, [run({ startedAt: at, log: [{ at, text: 'Read beta.txt.', nodeId: 'beta' }] })]);
       const card = screen.getByTestId('background-workflow-row');
+      // An open card's last line says when it started.
+      fireEvent.click(currentStage(card));
       expect(card.textContent).toContain('started 15:04');
       fireEvent.click(within(card).getByRole('button', { name: 'Log 1' }));
       expect(within(card).getByRole('list', { name: 'Workflow messages' }).textContent).toBe('15:04:07betaRead beta.txt.');
       unmount();
       setup({ nodeId: 'root' }, [run({ startedAt: new Date(2026, 10, 7, 15, 4).getTime() })]);
+      fireEvent.click(currentStage(screen.getByTestId('background-workflow-row')));
       expect(screen.getByTestId('background-workflow-row').textContent).toContain('started 11/7 15:04');
     } finally {
       vi.restoreAllMocks();
@@ -658,19 +695,19 @@ describe('BackgroundWorkDrawer', () => {
       const fold = screen.getByTestId('background-work-fold');
       expect(fold.getAttribute('aria-expanded')).toBe('true');
       const focused = () => screen.getAllByTestId('background-workflow-row').find((card) => card.getAttribute('data-run-key') === key('wf_b'))!;
-      expect(agentsToggle(focused()).getAttribute('aria-expanded')).toBe('true');
+      expect(currentStage(focused()).getAttribute('aria-pressed')).toBe('true');
 
       // Collapsing the run leaves the fold open.
-      fireEvent.click(agentsToggle(focused()));
-      expect(agentsToggle(focused()).getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(currentStage(focused()));
+      expect(currentStage(focused()).getAttribute('aria-pressed')).toBe('false');
       expect(cardNames()).toEqual([key('wf_run'), key('wf_a'), key('wf_b')]);
 
       // Closing the fold collapses the run it hides.
-      fireEvent.click(agentsToggle(focused()));
+      fireEvent.click(currentStage(focused()));
       fireEvent.click(fold);
       expect(cardNames()).toEqual([key('wf_run')]);
       fireEvent.click(fold);
-      expect(agentsToggle(focused()).getAttribute('aria-expanded')).toBe('false');
+      expect(currentStage(focused()).getAttribute('aria-pressed')).toBe('false');
     });
   });
 
@@ -780,6 +817,59 @@ describe('BackgroundWorkDrawer', () => {
     });
   });
 
+  describe('a workflow plan\'s run', () => {
+    const lane = (key: string, label: string): MultiModelGraphLaneView => ({
+      key, label, runtimeId: 'codex', providerId: null, modelId: null, effort: null, runtimeLabel: 'Codex', modelLabel: 'GPT-6.1',
+      context: 'fresh', access: 'read-only', childNodeId: `child-${key}`,
+    });
+    const step = (id: string, laneKey: string, patch: Partial<MultiModelGraphStepView> = {}): MultiModelGraphStepView => ({
+      id, lane: laneKey, status: 'running', wave: 1, access: 'read-only', context: 'fresh', inputs: [], minInputs: 0, promptPreview: '', segments: [], ...patch,
+    });
+    function graphRun(id: string, patch: Partial<MultiModelGraphView> = {}): WorkflowRunDtoV1 {
+      return run({
+        id, runtime: 'michi', parentToolCallId: null, name: `Review ${id}`, nodes: [], actions: ['stop'],
+        multiModelGraph: {
+          version: 2, phase: 'running', title: `Review ${id}`, taskPreview: '', planRevision: 1, callerNodeId: 'root', callerMessageId: 'a1',
+          autonomyChoices: ['ask'], autonomy: 'ask', budget: { limitTokens: null, usedTokens: 0 }, startedAt: 50,
+          lanes: [lane('ra', 'Reviewer A'), lane('rb', 'Reviewer B')], steps: [step('review-a', 'ra'), step('review-b', 'rb')],
+          finish: { kind: 'synthesize', from: ['review-a', 'review-b'], status: 'pending' }, ...patch,
+        },
+      });
+    }
+
+    beforeEach(() => {
+      // The step drawer's pages never answer here.
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('is its progress card, and counts a stall the backend ranks as needing you and a budget pause, also one that holds only the finish', () => {
+      const stalled = graphRun('wfr_1', { steps: [step('review-a', 'ra', { needsYouRank: 1 }), step('review-b', 'rb')] });
+      const paused = graphRun('wfr_2', {
+        phase: 'paused', pauseReason: 'budget', budget: { limitTokens: 100_000, usedTokens: 104_000 },
+        steps: [step('review-a', 'ra', { status: 'completed' }), step('review-b', 'rb', { status: 'completed' })],
+      });
+      setup({ nodeId: 'root' }, [stalled, paused, graphRun('wfr_3')]);
+      const cards = screen.getAllByTestId('background-workflow-row');
+      expect(cards.map((card) => within(card).getByTestId('graph-progress-card').getAttribute('aria-label')))
+        .toEqual(['Workflow Review wfr_1, running', 'Workflow Review wfr_2, paused', 'Workflow Review wfr_3, running']);
+      expect(screen.getByTestId('background-work-waiting').textContent).toBe('2 needs you');
+    });
+
+    it('opens on the step a lane\'s Open plan names, whose drawer Escape closes before the Background work drawer', () => {
+      const runKey = JSON.stringify(['local', 'wfr_1']);
+      const { onClose } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, stepId: 'review-b' } }, [graphRun('wfr_1')]);
+      expect(screen.getByRole('dialog', { name: 'Reviewer B' })).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: 'Reviewer B' })).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('a workflow card', () => {
     const MODEL = 'global.anthropic.claude-opus-5-5';
     const runKey = JSON.stringify(['local', 'wfr_1']);
@@ -802,6 +892,22 @@ describe('BackgroundWorkDrawer', () => {
     const card = () => screen.getByTestId('background-workflow-row');
     const leaf = (id: string) => within(card()).getAllByTestId('workflow-node').find((node) => node.getAttribute('data-node-id') === id)!;
 
+    it('shows the live purpose without command chrome, and keeps the command in the expanded detail', () => {
+      const value = claudeRun();
+      value.nodes[1] = { ...value.nodes[1], statusMessage: 'Checking session isolation' };
+      const { handlers } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [value]);
+      const row = () => within(leaf('agent:0')).getByRole('button');
+      expect(row().textContent).toContain('Checking session isolation');
+      expect(row().textContent).not.toContain('Bash');
+      expect(row().textContent).not.toContain('cd /tmp');
+      fireEvent.click(row());
+      expect(within(leaf('agent:0')).getByTestId('workflow-node-detail').textContent).toContain('Bash cd /tmp && ls');
+      act(() => handlers[0].onRun({ ...value, revision: 2, nodes: value.nodes.map((node) => node.id === 'agent:0'
+        ? { ...node, statusMessage: undefined, currentTool: 'Read probe.log' } : node) }));
+      expect(row().textContent).toContain('Task: Map the SDK.');
+      expect(row().textContent).not.toContain('Checking session isolation');
+    });
+
     it('says what the run is, where it is and who works on it, the shared model once', () => {
       vi.useFakeTimers();
       vi.setSystemTime(601_000);
@@ -809,31 +915,32 @@ describe('BackgroundWorkDrawer', () => {
       expect(within(card()).getByTestId('background-workflow-title').textContent).toBe('Claude runtime ultracode feasibility');
       expect(within(card()).getByTestId('background-workflow-title').getAttribute('title')).toBe('claude-runtime-ultracode-feasibility');
       expect(card().textContent).toContain('Investigate session-level Ultracode, then verify each slice');
-      expect(within(card()).getAllByTestId('background-workflow-phase').map((phase) => [phase.textContent, phase.getAttribute('data-phase-state')]))
-        .toEqual([['1Investigate1/3 · 10m 1s›', 'running'], ['2Verifyqueued', 'queued']]);
-      // A failure while the run goes on is said on the card, not only on its line.
-      expect(card().textContent).toContain('× 1 agent failed');
-      expect(card().textContent).toContain('risks · 429 rate_limit_error');
+      expect(stageList(card())).toEqual([['Investigate', 'running'], ['Verify', 'queued']]);
+      expect(currentStage(card()).getAttribute('aria-label')).toBe('Investigate, running, 1/3, 1 failed');
       expect(within(card()).getByRole('button', { name: 'Stop workflow claude-runtime-ultracode-feasibility' })).toBeTruthy();
-      // Agents by phase, named without the phase they sit under.
+      // The phase's agents, named without the phase: the failure first, then what runs, then what finished.
       expect(within(card()).getAllByTestId('workflow-node').map((node) => node.querySelector('button')!.getAttribute('aria-label'))).toEqual([
-        'sdk-cli, running: Bash cd /tmp && ls',
         'risks, failed: 429 rate_limit_error',
+        'sdk-cli, running: Task: Map the SDK.',
         'adapter, done: One injection point.',
       ]);
+      // The failed row is in sight, so the card does not say it again; another stage shown, it does.
+      expect(card().textContent).not.toContain('× 1 agent failed');
       // Every row's figure is its time, live while it runs; its tokens are in its detail.
       expect(leaf('agent:0').textContent).toContain('10m 1s');
       expect(leaf('agent:0').textContent).not.toContain('107k');
-      // A failed agent opens on its error; the phase to come, with no agents yet, is its header alone.
+      // A failure longer than its line opens on its error.
       expect(within(leaf('agent:1')).getByTestId('workflow-node-detail').textContent).toContain('exit code 1');
-      expect(within(card()).queryByRole('button', { name: /^Verify\b/ })).toBeNull();
-      // Every agent runs one model: the footer says it, once.
+      // Every agent runs one model: the card says it, once.
       expect(card().textContent!.split('Opus 5.5')).toHaveLength(2);
       expect(card().textContent).not.toContain(MODEL);
       expect(card().textContent).toContain('796k tokens · 254 tools');
+      fireEvent.click(stageButton(card(), 'Verify'));
+      expect(card().textContent).toContain('× 1 agent failed');
+      expect(card().textContent).toContain('risks · 429 rate_limit_error');
     });
 
-    it('opens an agent in place, and folds a finished phase to its band, failures included', () => {
+    it('opens an agent in place, and shows one phase at a time, its failure first', () => {
       const finished = claudeRun();
       finished.nodes = [
         { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'failed' },
@@ -843,11 +950,12 @@ describe('BackgroundWorkDrawer', () => {
         agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', prompt: 'Verify the SDK claim.', startedAt: 4_050 }),
       ];
       setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [finished]);
-      const fold = within(card()).getByRole('button', { name: 'Investigate, 1 failed · 4.0s' });
-      expect(fold.getAttribute('aria-expanded')).toBe('false');
-      expect(within(card()).getAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'))).toEqual(['agent:3']);
-      fireEvent.click(fold);
-      expect(within(card()).getAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'))).toEqual(['agent:0', 'agent:1', 'agent:3']);
+      expect(stageList(card())).toEqual([['Investigate', 'failed'], ['Verify', 'running']]);
+      expect(nodeIds(card())).toEqual(['agent:3']);
+      fireEvent.click(stageButton(card(), 'Investigate'));
+      expect(stageButton(card(), 'Investigate').getAttribute('aria-label')).toBe('Investigate, failed, 1 failed');
+      expect(nodeIds(card())).toEqual(['agent:1', 'agent:0']);
+      fireEvent.click(stageButton(card(), 'Verify'));
 
       const verifier = within(leaf('agent:3')).getByRole('button');
       expect(verifier.getAttribute('aria-expanded')).toBe('false');
@@ -861,12 +969,22 @@ describe('BackgroundWorkDrawer', () => {
       setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({ status: 'completed', actions: [], result: '{"docs": [{"file": "/tmp/out/tokens.md", "rules": 34}, {"file": "/tmp/out/mot…' })]);
       const result = within(card()).getByTestId('workflow-result');
       expect(within(result).getAllByRole('row').map((row) => row.textContent)).toEqual(['FileRules', '/tmp/out/tokens.md34', '/tmp/out/mot…—']);
-      expect(within(result).getByTestId('result-cut').textContent).toContain('The run keeps the first 32,000 characters of its result.');
+      expect(within(result).getByTestId('result-cut').textContent).toContain('The run keeps the first 128,000 characters of its result.');
       const toggle = within(card()).getByRole('button', { name: 'JSON' });
       fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-pressed')).toBe('true');
       expect(within(result).queryByTestId('result-value')).toBeNull();
       expect(result.textContent).toContain('"rules": 34');
+    });
+
+    it('shows a result with a report as the report alone, the rest behind JSON', () => {
+      const result = JSON.stringify({ report: '# Findings\n\nAll read.', verdict: { confirmed: [{ claim: 'Checked twice.' }] } }, null, 2);
+      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({ status: 'completed', actions: [], result })]);
+      const shown = within(card()).getByTestId('workflow-result');
+      expect(within(shown).getByRole('heading', { name: 'Findings' })).toBeTruthy();
+      expect(shown.textContent).not.toContain('Checked twice.');
+      fireEvent.click(within(card()).getByRole('button', { name: 'JSON' }));
+      expect(shown.textContent).toContain('Checked twice.');
     });
 
     it('keeps a JSON result off its row and lays it out in the detail, cut short as Claude previews it', () => {
@@ -894,12 +1012,12 @@ describe('BackgroundWorkDrawer', () => {
           agent('agent:0', 'synthesize', 'phase:0', { status: 'running', currentTool: 'Bash sed -n 1p a.md' }),
         ],
       })]);
-      expect(within(leaf('agent:0')).getByRole('button').getAttribute('aria-label')).toBe('synthesize, running: Bash sed -n 1p a.md');
+      expect(within(leaf('agent:0')).getByRole('button').getAttribute('aria-label')).toBe('synthesize, running: Working…');
       // The band says its name and time.
-      expect(leaf('agent:0').textContent).toBe('Bash sed -n 1p a.md');
+      expect(leaf('agent:0').textContent).toBe('Working…');
     });
 
-    it('opens a closed card on the phase whose header was clicked, and closes it with its last open phase', () => {
+    it('opens a closed card on the phase clicked, shows another when picked, and closes on the one it shows', () => {
       setup({ nodeId: 'root' }, [claudeRun({
         nodes: [
           { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'completed' },
@@ -908,19 +1026,20 @@ describe('BackgroundWorkDrawer', () => {
           agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', startedAt: 4_050 }),
         ],
       })]);
-      const investigate = () => within(card()).getByRole('button', { name: 'Investigate, done · 4.0s' });
-      const verify = () => within(card()).getByRole('button', { name: /^Verify, 0\/1/ });
-      expect([investigate(), verify()].map((phase) => phase.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
-      expect(within(card()).queryAllByTestId('workflow-node')).toHaveLength(0);
+      const investigate = () => within(card()).getByRole('button', { name: 'Investigate, done' });
+      const verify = () => within(card()).getByRole('button', { name: 'Verify, running, 0/1' });
+      const pressed = () => [investigate(), verify()].map((phase) => phase.getAttribute('aria-pressed'));
+      expect(pressed()).toEqual(['false', 'false']);
+      expect(nodeIds(card())).toEqual([]);
       fireEvent.click(investigate());
-      expect([investigate(), verify()].map((phase) => phase.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
-      expect(within(card()).getAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'))).toEqual(['agent:0']);
+      expect(pressed()).toEqual(['true', 'false']);
+      expect(nodeIds(card())).toEqual(['agent:0']);
       fireEvent.click(verify());
-      expect(within(card()).getAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'))).toEqual(['agent:0', 'agent:3']);
-      fireEvent.click(investigate());
+      expect(pressed()).toEqual(['false', 'true']);
+      expect(nodeIds(card())).toEqual(['agent:3']);
       fireEvent.click(verify());
-      expect([investigate(), verify()].map((phase) => phase.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
-      expect(within(card()).queryAllByTestId('workflow-node')).toHaveLength(0);
+      expect(pressed()).toEqual(['false', 'false']);
+      expect(nodeIds(card())).toEqual([]);
     });
 
     it('opens the phase an agent failed in from the failure line', () => {
@@ -933,10 +1052,13 @@ describe('BackgroundWorkDrawer', () => {
         agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', startedAt: 4_050 }),
       ];
       setup({ nodeId: 'root' }, [failing]);
-      expect(within(card()).queryAllByTestId('workflow-node')).toHaveLength(0);
+      expect(nodeIds(card())).toEqual([]);
       fireEvent.click(within(card()).getByRole('button', { name: 'View' }));
-      expect(within(card()).getByRole('button', { name: 'Investigate, 1 failed · 4.0s' }).getAttribute('aria-expanded')).toBe('true');
+      expect(currentStage(card()).getAttribute('title')).toBe('Investigate');
+      expect(currentStage(card()).getAttribute('aria-pressed')).toBe('true');
       expect(within(leaf('agent:1')).getByTestId('workflow-node-detail').textContent).toContain('Boom.');
+      // Its row in sight, the failure line steps back.
+      expect(within(card()).queryByRole('button', { name: 'View' })).toBeNull();
     });
 
     it('leads a finished run with its result and keeps its inputs and log behind the footer', () => {
@@ -953,12 +1075,13 @@ describe('BackgroundWorkDrawer', () => {
       expect(within(card()).getByTestId('workflow-result').textContent).toContain('All read.');
       // Inline code takes the palette's foreground, not the typography plugin's near-black.
       expect(within(card()).getByTestId('workflow-result').querySelector<HTMLElement>('.prose')?.style.getPropertyValue('--tw-prose-code')).toBe('var(--term-fg)');
-      expect(agentsToggle(card()).textContent).toContain('1 finished');
+      expect(stageList(card())).toEqual([['alpha', 'done']]);
       expect(api.get).not.toHaveBeenCalled();
+      // Open, the card's last line holds its inputs and log; the bulk snapshot may trim them, so the full run is fetched.
+      fireEvent.click(currentStage(card()));
+      expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
       fireEvent.click(within(card()).getByRole('button', { name: 'Inputs' }));
       expect(within(card()).getByTestId('workflow-definition').textContent).toBe('{"files":["alpha","beta"]}');
-      // The bulk snapshot may trim them: the full run is fetched.
-      expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
       fireEvent.click(within(card()).getByRole('button', { name: 'Log 1' }));
       expect(within(card()).queryByTestId('workflow-definition')).toBeNull();
       expect(within(card()).getByRole('list', { name: 'Workflow messages' }).textContent).toContain('alpha done');
@@ -994,7 +1117,7 @@ describe('BackgroundWorkDrawer', () => {
       // A workflow is the same card, full width.
       const workflow = screen.getByTestId('background-workflow-row');
       expect(within(workflow).getByTestId('background-workflow-title').textContent).toBe('Probe');
-      expect(workflow.textContent).toContain('1/2 steps');
+      expect(stageList(workflow)).toEqual([['alpha', 'done'], ['beta', 'running']]);
 
       // Still one button per item, expanding in place.
       fireEvent.click(within(running).getByRole('button', { expanded: false }));

@@ -382,15 +382,19 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
 
   it('shows what the next message tells about the screen as a chip, and leaves it out once removed (§1.3)', () => {
     resetCompanionStoreForTests({ assistant: { status: 'ready', info: assistantInfo() as never, error: null } });
-    render(<CompanionChatTab snapshot={null} page="home" />);
-    const chip = screen.getByText((_, element) => element?.getAttribute('data-on-screen') === '' && element.textContent === 'On screen: Home');
-    expect(pendingAssistantContext('companion-node')).toBe('On screen: Home');
+    const view = render(<CompanionChatTab snapshot={null} page="threads" />);
+    const chip = screen.getByText((_, element) => element?.getAttribute('data-on-screen') === '' && element.textContent === 'On screen: All threads');
+    expect(pendingAssistantContext('companion-node')).toBe('On screen: All threads');
     fireEvent.click(within(chip).getByRole('button', { name: 'Don’t send what’s on screen' }));
-    expect(screen.queryByText('On screen: Home')).toBeNull();
+    expect(screen.queryByText('On screen: All threads')).toBeNull();
     expect(pendingAssistantContext('companion-node')).toBeNull();
     // Another page on screen is told again.
     act(() => setAssistantPage('companion-node', { kind: 'pane', nodeId: 'n-7', title: 'Release notes' }));
     expect(screen.getByText('On screen: Release notes')).toBeTruthy();
+    // Home is never named: no chip, nothing sent about it.
+    view.rerender(<CompanionChatTab snapshot={null} page="home" />);
+    expect(document.querySelector('[data-on-screen]')).toBeNull();
+    expect(pendingAssistantContext('companion-node')).toBeNull();
   });
 
   it('marks a drafted brief action as a reply to its post (D9)', () => {
@@ -491,6 +495,23 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     expect(pane()).toContain('Targeting: Launch plan');
     fireEvent.click(screen.getByRole('button', { name: 'Clear target' }));
     expect(getCompanionPanelState().target).toBeNull();
+  });
+
+  it('dismissal offers to undo only the remembered version', async () => {
+    const card: CompanionCardDto = { id: 'proposal', kind: 'goal.add', payload: { text: 'Marmot' }, summary: 'Add Marmot',
+      reason: null, status: 'pending', error: null, createdAt: 1, decidedAt: null, expiresAt: Date.now() + 60_000 };
+    mocks.dismiss.mockResolvedValueOnce({ ...card, status: 'dismissed', remembered: { id: 'mem-choice', version: 2, until: Date.now() + 86_400_000 } });
+    const remove = vi.spyOn(await import('../../../services/api/memories'), 'deleteMemory').mockResolvedValue();
+    try {
+      show({ cards: [card] });
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Remembered until'),
+        expect.objectContaining({ action: expect.objectContaining({ label: 'Undo' }) })));
+      const [, options] = mocks.toast.mock.calls.at(-1)!;
+      act(() => options.action.onClick());
+      await waitFor(() => expect(remove).toHaveBeenCalledWith('mem-choice', 2));
+      expect(screen.queryByText(card.summary)).toBeNull();
+    } finally { remove.mockRestore(); }
   });
 
   it('lists the Companion’s proposals with Apply and Dismiss', async () => {

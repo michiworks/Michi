@@ -125,6 +125,8 @@ export function MobileAccessPanel({ connections }: { connections: BackendConnect
         </select>
         <Button disabled={busy || !status || (!running && (!status.available || !ready))} variant={running ? 'secondary' : 'primary'} onClick={() => void act(running ? 'stop' : 'start')}>{running ? 'Turn off' : 'Enable phone access'}</Button>
       </>}>
+      {/* The address it serves, under the switch that turns it on. */}
+      {status?.url && <a className="mobile-access__url" href={activeLink?.url ?? status.url} target="_blank" rel="noreferrer">{status.url}</a>}
       {(error || status?.error) && <p role="alert" className="settings-row__note">{error || status?.error}</p>}
     </SettingsRow>
     {tailscale && <div className="mobile-access__setup">
@@ -140,25 +142,26 @@ export function MobileAccessPanel({ connections }: { connections: BackendConnect
       {setup?.actionUrl && <Button onClick={() => openExternalUrl(setup.actionUrl!)}>{setup.state === 'needs-login' ? 'Continue Tailscale sign-in' : 'Allow Tailscale HTTPS'}</Button>}
       {setup?.state === 'not-running' && !setup.canOpenApp && <p>Start the Tailscale app or service on this computer, then connect it to your account.</p>}
     </div>}
-    {status?.state === 'connected' && !activeLink?.reusable && <div className="mobile-access__actions">
-      <Button disabled={busy} onClick={() => void act('link')}>{activeLink ? 'New sign-in link' : 'Connect phone'}</Button>
-    </div>}
+    {/* Signing a phone in is a row of its own: its button on the right, the code under it. */}
+    {status?.state === 'connected' && <SettingsRow label={tailscale ? 'Pair your phone' : 'Sign in on a phone'}
+      description={tailscale ? 'Scan the code with your phone’s camera while Tailscale is connected on it.' : 'Shows a code to scan and a sign-in link, for a phone that isn’t signed in yet.'}
+      control={!activeLink?.reusable && <Button disabled={busy} onClick={() => void act('link')}>{activeLink ? 'New sign-in link' : 'Connect phone'}</Button>}>
+      {activeLink && qr && <div className="mobile-access__link">
+        <svg role="img" aria-label="Scan to connect to Michi" viewBox={`-4 -4 ${qr.getModuleCount() + 8} ${qr.getModuleCount() + 8}`} width="192" height="192" shapeRendering="crispEdges">
+          <rect x="-4" y="-4" width={qr.getModuleCount() + 8} height={qr.getModuleCount() + 8} fill="white" />
+          <path fill="black" d={Array.from({ length: qr.getModuleCount() }, (_, r) => Array.from({ length: qr.getModuleCount() }, (_, c) => qr.isDark(r, c) ? `M${c} ${r}h1v1h-1z` : '').join('')).join('')} />
+        </svg>
+        <div><p>{paired ? 'Keep Tailscale connected on your phone, then scan with your camera.' : 'Keep Tailscale connected on your phone, then scan inside Michi or with your camera.'}</p><p>{activeLink.reusable ? (paired ? 'This link pairs your phone for this run. Scan again after restarting Michi or re-enabling phone access.' : 'Reuse or bookmark this link while phone access is enabled.') : <>One use · expires in {Math.max(1, Math.ceil((activeLink.expiresAt - now) / 60_000))} min</>}</p>
+          <Button onClick={() => { const revision = generation.current; void copyText(activeLink.url).then((ok) => { if (revision !== generation.current) return; if (ok) setCopied(true); else setError('Could not copy. Scan the code to connect.'); }); }}>{copied ? 'Copied' : activeLink.reusable ? 'Copy phone link' : 'Copy sign-in link'}</Button>
+        </div>
+      </div>}
+      {link && !activeLink && <p className="settings-row__note">The sign-in link expired. Create a new one to connect.</p>}
+    </SettingsRow>}
     {status && typeof status.terminal === 'boolean' && <SettingsRow label="Terminal"
       description={status.terminal
         ? 'On. Your phone can open terminals on this machine and use the ones open here. Turning this off disconnects the phone; the terminals keep running here.'
         : 'Open terminals from your phone. They run on this machine, with your account.'}
       control={<Switch on={status.terminal} disabled={busy} aria-label="Terminal on phone" onChange={next => void toggleTerminal(next)} />} />}
-    {activeLink && qr && <div className="mobile-access__link">
-      <svg role="img" aria-label="Scan to connect to Michi" viewBox={`-4 -4 ${qr.getModuleCount() + 8} ${qr.getModuleCount() + 8}`} width="192" height="192" shapeRendering="crispEdges">
-        <rect x="-4" y="-4" width={qr.getModuleCount() + 8} height={qr.getModuleCount() + 8} fill="white" />
-        <path fill="black" d={Array.from({ length: qr.getModuleCount() }, (_, r) => Array.from({ length: qr.getModuleCount() }, (_, c) => qr.isDark(r, c) ? `M${c} ${r}h1v1h-1z` : '').join('')).join('')} />
-      </svg>
-      <div><p>{paired ? 'Keep Tailscale connected on your phone, then scan with your camera.' : 'Keep Tailscale connected on your phone, then scan inside Michi or with your camera.'}</p><p>{activeLink.reusable ? (paired ? 'This link pairs your phone for this run. Scan again after restarting Michi or re-enabling phone access.' : 'Reuse or bookmark this link while phone access is enabled.') : <>One use · expires in {Math.max(1, Math.ceil((activeLink.expiresAt - now) / 60_000))} min</>}</p>
-        <Button onClick={() => { const revision = generation.current; void copyText(activeLink.url).then((ok) => { if (revision !== generation.current) return; if (ok) setCopied(true); else setError('Could not copy. Scan the code to connect.'); }); }}>{copied ? 'Copied' : activeLink.reusable ? 'Copy phone link' : 'Copy sign-in link'}</Button>
-      </div>
-    </div>}
-    {link && !activeLink && <p>The sign-in link expired. Create a new one to connect.</p>}
-    {status?.url && <a className="mobile-access__url" href={activeLink?.url ?? status.url} target="_blank" rel="noreferrer">{status.url}</a>}
     {tailscale && status?.state === 'connected' && <p>On iPhone, enable VPN On Demand in Tailscale to reconnect automatically. Another VPN may interrupt the connection. This machine must stay awake with Michi running.</p>}
   </SettingsSection>;
 }

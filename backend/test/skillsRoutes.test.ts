@@ -21,6 +21,7 @@ import { ChatManager } from '../src/services/chatManager';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { setupMichiRoutes } from '../src/routes/michi';
 import { setupSkillRoutes } from '../src/routes/skills';
+import { savePreset } from '../src/services/multiModel/graph/presetStore';
 import { setSkillListingTimingForTests } from '../src/services/skills/catalog';
 import { setBuiltinSkillsForTests } from '../src/services/skills/builtin';
 import { COMPARE_SKILL } from '../src/services/skills/builtin/compare';
@@ -583,6 +584,46 @@ describe('POST /chats/:chatId/message with a skill', () => {
     const off = await run('turn-builtin-off');
     assert.deepEqual([off.status, JSON.parse(off.text)], [404, {
       error: 'Couldn’t run /compare: it’s turned off in Settings › Skills.', code: 'skill_not_found',
+    }]);
+    assert.equal(sent.length, 1);
+  });
+
+  test('a workflow preset is in the / menu as Preset while workflow plans are on, and runs by having the agent propose it', async (t) => {
+    process.env.MICHI_WORKFLOW_PLANS = 'on';
+    t.after(() => { delete process.env.MICHI_WORKFLOW_PLANS; });
+    savePreset({ ownerUserId: 'local-user', workspaceId: 'ws-a' }, {
+      name: 'review-loop', title: 'Review loop', whenToUse: 'A change needs a review by another model',
+      args: [{ name: 'task', hint: '<change>', required: true }], slots: [],
+      plan: {
+        title: '', lanes: [{ key: 'author', label: 'Author', runtime: 'claude', context: 'fork', access: 'write' }],
+        steps: [{ id: 'draft', lane: 'author', prompt: 'Draft {task}', inputs: [], minInputs: 0, quorumWaitMin: 0, timeoutMin: 20 }],
+        finish: { kind: 'deliver', step: 'draft' }, limits: {},
+      },
+    }, 1);
+    fakeRuntime('claude');
+    registerSession(liveSession('n-a'), null);
+    const menu = await api('GET', '/skills/catalog?runtimeId=claude&workspaceId=ws-a');
+    assert.deepEqual(menu.body.skills, [{
+      id: 'preset:review-loop', name: 'review-loop', description: 'A change needs a review by another model', origin: 'builtin',
+      sourceLabel: 'Preset', argumentHint: '<change>', userInvocable: true, modelInvocable: false, enabled: true,
+    }]);
+    assert.deepEqual((await api('GET', '/skills?workspaceId=ws-a')).body.skills, [], 'Settings › Skills lists no preset');
+
+    const run = (turnId: string) => post('n-a', {
+      text: 'the retry design', displayText: '/review-loop the retry design', turnId,
+      skill: { id: 'preset:review-loop', name: 'review-loop', args: 'the retry design' },
+    });
+    assert.equal((await run('turn-preset')).status, 200);
+    const skill = sent[0].skill as { body: string };
+    assert.deepEqual({ ...skill, body: undefined }, { id: 'preset:review-loop', name: 'review-loop', origin: 'builtin', body: undefined, args: 'the retry design' });
+    assert.match(skill.body, /^The user ran the workflow preset \/review-loop\. Call propose_multi_model_plan with preset "review-loop" and args\.task set to their request, exactly as written:\n\n\$ARGUMENTS\n/);
+    assert.deepEqual(storedSkills('n-a'), [{ id: 'preset:review-loop', name: 'review-loop', origin: 'builtin', args: 'the retry design' }]);
+
+    process.env.MICHI_WORKFLOW_PLANS = 'off';
+    assert.deepEqual((await api('GET', '/skills/catalog?runtimeId=claude&workspaceId=ws-a')).body.skills, []);
+    const off = await run('turn-preset-off');
+    assert.deepEqual([off.status, JSON.parse(off.text)], [404, {
+      error: 'Couldn’t run /review-loop: it’s no longer one of your workflow presets.', code: 'skill_not_found',
     }]);
     assert.equal(sent.length, 1);
   });

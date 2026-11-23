@@ -3,6 +3,7 @@ import { TASK_VIEW } from 'michi-shared';
 import NativeDatabase from './NativeDatabase';
 import { useTaskDatabase } from './useTaskDatabase';
 import './nativeDatabase.css';
+import { Button } from '../../ui/controls';
 
 export interface NativeTaskViewProps {
   workspaceId: string;
@@ -49,13 +50,13 @@ export function NativeTaskView({ workspaceId, connectionId, viewId, title, compa
         <div className="native-task-view__empty">
           {tasks.error && <p className="michi-doc-unknown" role="alert">{tasks.error}</p>}
           {tasks.error && tasks.databaseId === undefined && (
-            <button type="button" className="michi-db-btn" onClick={tasks.retry}>Retry</button>
+            <Button size="sm" onClick={tasks.retry}>Retry</Button>
           )}
           {tasks.databaseId === null && !tasks.refused && <p className="michi-doc-unknown">This workspace has no task database yet.</p>}
           {tasks.databaseId === null && !readOnly && !tasks.refused && (
-            <button type="button" className="michi-db-btn michi-db-btn--primary" disabled={tasks.creating} onClick={() => { void tasks.create(); }}>
-              {tasks.creating ? 'Creating…' : 'Create one'}
-            </button>
+            <Button variant="primary" size="sm" busy={tasks.creating} busyLabel="Creating…" onClick={() => { void tasks.create(); }}>
+              Create one
+            </Button>
           )}
         </div>
       )}

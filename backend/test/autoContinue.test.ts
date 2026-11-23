@@ -18,6 +18,7 @@ import type { AgentSession } from '../src/agents/types';
 import { AUTO_CONTINUE_LIMITS, AutoContinue, autoContinueReasonOf, autoContinueTurnId, type AutoContinueDeps } from '../src/services/autoContinue';
 import { michiWorkerState } from '../src/services/companion/sources/michi';
 import { closeDb, getDb, initDb } from '../src/services/db';
+import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
 import { isGuarded, turnGuard, type TurnGuard } from '../src/services/turnGuard';
 import { chatOwner } from './helpers/owners';
 
@@ -304,6 +305,23 @@ describe('work conversations', () => {
     assert.deepEqual(continuations('w1'), []);
     assert.equal(auto.pending().length, 1);
     pendingPermission = false;
+    await advance(1_000);
+    assert.equal(continuations('w1').length, 1);
+  });
+
+  test('a card its reply shows holds it until the user answers it; a skip lets it go on', async () => {
+    const from = await userTurn('w1', { stop: 'max_turn_requests' });
+    const { assistant_message_id: reply } = getDb().prepare('SELECT assistant_message_id FROM turns WHERE turn_id = ?').get(from) as { assistant_message_id: string };
+    const form = { id: 'cb-form', type: 'form', title: 'Trip', fields: [{ key: 'city', label: 'City', type: 'text' }] };
+    getDb().prepare('UPDATE messages SET blocks = ? WHERE id = ?').run(JSON.stringify([{ id: 'b1', kind: 'blocks', blocks: [form] }]), reply);
+    await advance(WORK_WAIT_MS);
+    assert.deepEqual(continuations('w1'), [], 'the turn would go on without the answer');
+    assert.equal(auto.pending().length, 1);
+    // Skipped on its card: a skip sends nothing and stores what answers the card.
+    recordBlockSubmission({
+      workspaceId: 'ws', ownerUserId: 'local-user', host: { kind: 'chat', nodeId: 'w1', messageId: reply },
+      blockId: 'cb-form', signature: 'sig', value: null, text: '',
+    });
     await advance(1_000);
     assert.equal(continuations('w1').length, 1);
   });

@@ -17,7 +17,7 @@ import path from 'node:path';
 import type { CompanionItemSubtype, CompanionPresenceInput, CompanionSourceKind } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { checkinEngine } from '../src/services/companion/checkinEngine';
-import { createCheckinLane, laneOutcome } from '../src/services/companion/checkinLane';
+import { createCheckinLane, laneOutcome, type CheckinLaneScheduler } from '../src/services/companion/checkinLane';
 import { CHECKIN_IDENTITY, checkinIdentityJobId, isCheckinIdentityJob, sweepCheckinIdentity } from '../src/services/companion/checkinIdentity';
 import { reconcileCheckinShadow, recordCheckinShadowStart } from '../src/services/companion/checkinShadow';
 import { startCompanion, type CompanionCoordinator, type CompanionCoordinatorDeps } from '../src/services/companion/coordinator';
@@ -346,7 +346,8 @@ describe('the shadow beside the coordinator (P6a)', () => {
     michi.workers.set('n-gone', { ...michi.workers.get('n-worker')!, nodeId: 'n-gone', title: 'Draft the doc' });
     const betweenTicks: Array<[number, () => void]> = [[localAt(5, 9, 30), () => michi.workers.set('n-gone', { ...michi.workers.get('n-gone')!, exists: false })]];
 
-    const lane: Array<[string, number]> = [];
+    // With no assistant workspace the lane's tick makes no identity: on the coordinator's engine it only looks.
+    const checkinLane = createCheckinLane(coordinator, { workspaceId: () => null });
     const awayFrom = localAt(5, 9, 40);
     const backAt = localAt(5, 11, 50);
     const events: Array<[number, () => void]> = [
@@ -368,9 +369,8 @@ describe('the shadow beside the coordinator (P6a)', () => {
         if (withShadow) {
           now = at + 15 * SECOND;
           const before = sharedState();
-          const kind = coordinator.lookAsLane(now);
+          checkinLane.tick({} as CheckinLaneScheduler, now);
           assert.equal(sharedState(), before, `the shadow's look at ${new Date(now).toTimeString().slice(0, 8)} changed nothing shared`);
-          if (kind) lane.push([kind, now]);
         }
       }
     } finally {
@@ -384,6 +384,8 @@ describe('the shadow beside the coordinator (P6a)', () => {
       delegations: (getDb().prepare('SELECT node_id AS nodeId, state, closed_reason AS closedReason FROM companion_delegations ORDER BY node_id').all() as Array<Record<string, unknown>>)
         .map((row) => ({ ...row })),
     };
+    const lane = (getDb().prepare('SELECT kind, planned_at AS at FROM companion_checkin_shadow ORDER BY planned_at').all() as Array<{ kind: string; at: number }>)
+      .map((row): [string, number] => [row.kind, row.at]);
     return { decisions, coordinator, lane };
   }
 
@@ -401,7 +403,7 @@ describe('the shadow beside the coordinator (P6a)', () => {
     assert.deepEqual([shadow.shadowOnly, shadow.coordinatorOnly], [[], []], JSON.stringify({ lane, turns: without.turns }));
     assert.equal(shadow.matched, without.turns.length);
     assert.deepEqual(shadow.days.map((day) => [day.date, day.counts]), [['2026-11-05', {
-      worker_report: { shadow: 1, coordinator: 1 }, wake: { shadow: 4, coordinator: 4 },
+      triage: { shadow: 0, coordinator: 0 }, worker_report: { shadow: 1, coordinator: 1 }, wake: { shadow: 4, coordinator: 4 },
       heartbeat: { shadow: 4, coordinator: 4 },
     }]]);
     for (const [kind, at] of lane) {

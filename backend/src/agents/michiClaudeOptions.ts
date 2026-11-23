@@ -4,9 +4,11 @@ import type { RuntimeHost } from 'michi-runtime';
 import {
   DEFAULT_CLAUDE_CLI_FLAGS, DEFAULT_CLAUDE_LIMITS, claudeAdapterOptions,
   type ClaudeAdapterOptions, type ClaudeCliFlags, type ClaudeHostApprovalRequest, type ClaudeLimits, type ClaudeModelCatalogOptions,
+  type ClaudePromptCacheTtl,
 } from 'michi-runtime/internal/adapters/claude/claudeAdapterOptions';
 import { claudeConfigRoot } from 'michi-runtime/internal/adapters/claude/claudeBinary';
 import * as agentConfig from '../services/agentConfig';
+import { readPrefs } from '../services/prefsConfig';
 import * as assistantPolicy from '../assistant/policy';
 import * as skillMounts from '../services/skills/mounts';
 import * as skillEvents from '../services/skills/events';
@@ -14,6 +16,7 @@ import * as skillPaths from '../services/skills/paths';
 import { claudeStderrWarning } from './hostText/claude';
 import { agentSpawnEnv } from './agentSpawnEnv';
 import { approveTimeoutMs } from './approveTimeout';
+import { claudeSubagentEnv } from './claudeSubagentDefaults';
 import * as permissionPolicy from './permissionPolicy';
 
 /**
@@ -34,7 +37,8 @@ export function michiClaudeAdapterOptions(host: RuntimeHost, modelCatalog?: Clau
     host,
     modelCatalog,
     // The live environment less the backend's own: credentials stay in the child's env.
-    spawnEnv: () => agentSpawnEnv(),
+    // Plus Settings › Claude subagent defaults, which the CLI reads only at start.
+    spawnEnv: () => ({ ...agentSpawnEnv(), ...claudeSubagentEnv() }),
     binaryPath: () => process.env.CLAUDE_CLI_BIN,
     limits: michiClaudeLimits(),
     cli: () => michiClaudeCliFlags(),
@@ -44,6 +48,7 @@ export function michiClaudeAdapterOptions(host: RuntimeHost, modelCatalog?: Clau
     restrictedToolApproval: (hostToolName, profile) => assistantPolicy.claudeAssistantApproval(hostToolName, profile),
     // In a guarded turn, what leaves the machine asks Michi, whatever the user's Claude settings allow (D19, D4).
     requireHostApproval: (request) => claudeCallNeedsMichiApproval(request),
+    chatPromptCacheTtl: () => claudeChatPromptCacheTtl(),
     // The library as the additional folder `michi`, at one path for every process; none in cloud mode.
     skillLibraryDir: () => skillMounts.skillMountRoot('claude', 'claude-add-dir', { leaveOut: claudePersonalCommandNames }),
     subscribeSkillLibraryChanges: (listener) => skillEvents.onSkillLibraryChanged(listener),
@@ -75,7 +80,8 @@ function claudePersonalCommandNames(): string[] {
  * §2.8, D4): in a guarded turn (services/turnGuard.ts: Michi drove it, or it
  * is a check-in's own), a call Michi's consequence rules force to ask
  * (permissionPolicy.forcedChatDecision: a dangerous egress) or refuse
- * (backgroundRefusal) goes through Michi's approval. A Claude chat loads
+ * (backgroundRefusal) goes through Michi's approval, and so does every call
+ * a workflow step's lane decides (workflowLaneDecision). A Claude chat loads
  * the user's own Claude settings, whose allow rules and PreToolUse hooks
  * would otherwise approve Bash, WebFetch or Write before canUseTool, Michi's
  * policy, is asked (YOLO's bypassPermissions skips it too). Every other call
@@ -87,7 +93,8 @@ export function claudeCallNeedsMichiApproval(request: ClaudeHostApprovalRequest)
   const toolName = request.hostToolName ?? request.toolName;
   const detail = { input: request.input };
   // A check-in's refusal goes through canUseTool too, where the policy denies it.
-  return permissionPolicy.forcedChatDecision(request.owner, toolName, detail, true, hostTool) !== null
+  return permissionPolicy.workflowLaneDecision(request.owner, toolName, detail, true, hostTool) !== null
+    || permissionPolicy.forcedChatDecision(request.owner, toolName, detail, true, hostTool) !== null
     || permissionPolicy.backgroundRefusal(request.owner, toolName, detail, true, hostTool) !== null;
 }
 
@@ -132,6 +139,17 @@ function claudeSessionIdleTtlMs(fallback: number): number {
   const raw = process.env.MICHI_CLAUDE_SESSION_IDLE_TTL_MS;
   const n = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
+/**
+ * Settings › Runtime & model › Prompt cache: how long a Claude chat's main
+ * conversation stays cached, read as each of its processes starts. Unset or
+ * invalid: 1 hour, which the chat's idle CLI lifetime (sessionIdleTtlMs)
+ * matches, so a reply after a break of up to an hour reads the cache
+ * instead of writing the whole prefix again.
+ */
+function claudeChatPromptCacheTtl(): ClaudePromptCacheTtl {
+  return readPrefs()?.claudePromptCacheTtl === '5m' ? '5m' : '1h';
 }
 
 /** MICHI_CLAUDE_* CLI switches, read at each spawn; unset, the package's defaults. */

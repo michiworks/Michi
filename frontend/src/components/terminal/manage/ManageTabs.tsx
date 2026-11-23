@@ -1,5 +1,6 @@
 import type { KeyboardEvent, Ref } from 'react';
 import { SearchIcon } from '../icons';
+import { tabStripKeyTarget } from '../tabKeys';
 import './manage.css';
 
 type Tab = 'chats' | 'artifacts' | 'digests';
@@ -29,12 +30,11 @@ const TABS: Tab[] = ['chats', 'artifacts', 'digests'];
 
 export default function ManageTabs({ activeTab, onChange, counts, filter, onFilterChange, searchRef, compact = false, showDigests = true }: Props) {
   const tabs = showDigests ? TABS : TABS.filter((t) => t !== 'digests');
-  // ←/→ move and select, Home/End go to the ends; focus moves with the selection.
+  // ←/→ move and select, Home/End go to the ends; focus moves with the selection (ST-20).
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+    const next = tabStripKeyTarget(event, index, tabs.length);
+    if (next === null) return;
     event.preventDefault();
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-      : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
     if (tabs[next] !== activeTab) onChange(tabs[next]);
     event.currentTarget.parentElement?.querySelector<HTMLElement>(`[data-tab="${tabs[next]}"]`)?.focus();
   };
@@ -58,7 +58,7 @@ export default function ManageTabs({ activeTab, onChange, counts, filter, onFilt
               key={t}
               type="button"
               role="tab"
-              className="manage-tab"
+              className="t-underline-tab manage-tab"
               data-tab={t}
               aria-selected={selected}
               tabIndex={selected ? 0 : -1}

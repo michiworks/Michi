@@ -11,6 +11,7 @@ import { chatHubAwaitingUser } from '../chatAwaitingUser';
 import { ownerMatchParams, ownerMatchSql } from '../agentOwner';
 import { getDb } from '../db';
 import { archiveGroupSql, liveConversationSql } from '../nodeLifecycleSql';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql } from './chatBlockWait';
 import { homeHiddenJoin, pageShownOnHome } from './homeVisibility';
 import { spacesHomeSectionLimits, type EffectiveSectionLimit } from './layoutRules';
 
@@ -93,6 +94,8 @@ type ConversationRow = {
   turn_status: string | null; stop_reason: string | null; error: string | null;
   started_at: number | null; updated_at: number | null; completed_at: number | null;
   reply_id: string | null; reply: string | null; replied: number; last_message_at: number | null; viewed_at: number | null;
+  /** The reply shows a card, a form, poll, choice or buttons (show_blocks): chatBlockAsk says whether one waits on the user. */
+  shows_card: number;
 };
 
 const TRAILING_QUESTION_SQL = "substr(rtrim(COALESCE(a.content,''),' '||char(9)||char(10)||char(13)),-1) IN ('?','？')";
@@ -112,7 +115,7 @@ const CONVERSATION_COLUMNS = `t.turn_id,n.id AS node_id,n.workspace_id,n.title,n
         AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user,
       w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,t.error,t.started_at,t.updated_at,t.completed_at,
-      a.id AS reply_id,a.content AS reply,
+      a.id AS reply_id,a.content AS reply,${replyShowsCardSql('a')} AS shows_card,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
         AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.node_id=n.id) AS last_message_at`;
@@ -135,16 +138,18 @@ const ownerParams = (ownerUserId: string): string[] => [ownerUserId, ...ownerMat
 
 /**
  * With `candidatesSince`, only conversations that can be in a section: a
- * running turn, a failed one, a reply ending in a question, or one that
- * completed after that time.
+ * running turn, a failed one, a reply ending in a question or showing a card
+ * younger than CHAT_BLOCK_WAIT_MAX_AGE_MS, or one that completed after that
+ * time.
  */
-function conversationRows(ownerUserId: string, candidatesSince: number | null): ConversationRow[] {
+function conversationRows(ownerUserId: string, candidatesSince: number | null, now: number): ConversationRow[] {
   const candidates = candidatesSince === null ? '' : `AND (t.status IN ('active','error')
-      OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>?)))`;
+      OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>?
+        OR (${replyShowsCardSql('a')} AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?))))`;
   const sql = `SELECT ${CONVERSATION_COLUMNS}
     ${CONVERSATIONS_FROM} ${candidates}`;
   const params: Array<string | number> = ownerParams(ownerUserId);
-  if (candidatesSince !== null) params.push(candidatesSince);
+  if (candidatesSince !== null) params.push(candidatesSince, now - CHAT_BLOCK_WAIT_MAX_AGE_MS);
   return (getDb().prepare(sql).all(...params) as unknown as ConversationRow[])
     .filter((row) => !isSystemWorkspaceSettings(row.workspace_settings));
 }
@@ -179,7 +184,7 @@ function stoppedNote(row: ConversationRow): string | undefined {
 }
 
 /** Why a conversation waits on you, and since when; null when it does not. */
-function waitingFor(row: ConversationRow, live: HomeLiveWaitReader): { summary: string; at: number } | null {
+function waitingFor(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: string, now: number): { summary: string; at: number } | null {
   if (row.turn_status === 'active') {
     const wait = live(row.node_id);
     if (!wait) return null;
@@ -195,6 +200,15 @@ function waitingFor(row: ConversationRow, live: HomeLiveWaitReader): { summary: 
     return { summary: ending?.note ? `Failed: ${oneLine(ending.note)}` : 'Failed', at };
   }
   if (row.turn_status !== 'completed') return null;
+  // A reply with a form, poll, choice or buttons asks through them: it waits
+  // while one of them does, until the card is abandoned, as Today lets it go.
+  // Its stored text ends with their plain text, so a question mark there
+  // says nothing (a skipped card ends the wait).
+  if (row.shows_card) {
+    if (now - at > CHAT_BLOCK_WAIT_MAX_AGE_MS) return null;
+    const ask = chatBlockAsk(ownerUserId, row.node_id);
+    if (ask) return ask.waiting ? { summary: chatBlockWaitSummary(ask.waiting), at } : null;
+  }
   const reply = row.reply ?? '';
   if (/[?？]$/.test(reply.trimEnd())) return { summary: `Asked: ${lastQuestion(reply)}`, at };
   return null;
@@ -223,8 +237,8 @@ export function failureSettled(row: { turn_status: string | null; viewed_at: num
 }
 
 /** Which section a conversation is in, if any, and the row it shows there. */
-function classify(row: ConversationRow, live: HomeLiveWaitReader, since: number, now: number): { state: HomeSectionKey | null; item: HomeSectionItem } {
-  const wait = waitingFor(row, live);
+function classify(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: string, since: number, now: number): { state: HomeSectionKey | null; item: HomeSectionItem } {
+  const wait = waitingFor(row, live, ownerUserId, now);
   if (wait && !failureSettled(row, wait.at, now)) return { state: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', item: conversationItem(row, wait.at, wait.summary) };
   // A message written after it completed, or having it on screen since, means the user was there since.
   if (row.turn_status === 'completed' && !row.replied && row.completed_at !== null && row.completed_at > since
@@ -376,10 +390,10 @@ function classified(input: HomeSectionsInput, every: boolean, includeHidden = fa
   const now = input.now ?? Date.now();
   const since = input.since ?? getSpacesHomeLook(input.ownerUserId).lookedAt ?? now - FIRST_LOOK_WINDOW_MS;
   const live = input.live ?? noLiveWait;
-  const rows = conversationRows(input.ownerUserId, every ? null : since);
+  const rows = conversationRows(input.ownerUserId, every ? null : since, now);
   const hidden = reminderFilter(input.ownerUserId, now);
   return { now, since, list: rows.map((row) => {
-    const entry = classify(row, live, since, now);
+    const entry = classify(row, live, input.ownerUserId, since, now);
     return !includeHidden && hidden(entry.item) ? { ...entry, state: null } : entry;
   }) };
 }
@@ -393,13 +407,14 @@ export function conversationCount(ownerUserId: string): number {
 
 /**
  * Waiting / Stalled / Just done, computed by the program from Michi's own
- * conversations: their latest turn, its reply and, for a running turn, what
- * it waits for in ChatHub. Waiting adds page proposals that wait for
- * confirmation. The Spaces Home's structured layout rules narrow what each
- * one lists. Just done leaves out a conversation the user had on screen
- * after it completed (`nodes.viewed_at`), and Waiting and Stalled a failed one
- * the same way, or once it is a week old (failureSettled); the client also
- * drops the ones this window opened since its last read.
+ * conversations: their latest turn, its reply (with the chat blocks it waits
+ * on, chatBlockWait.ts) and, for a running turn, what it waits for in
+ * ChatHub. Waiting adds page proposals that wait for confirmation. The
+ * Spaces Home's structured layout rules narrow what each one lists. Just
+ * done leaves out a conversation the user had on screen after it completed
+ * (`nodes.viewed_at`), and Waiting and Stalled a failed one the same way, or
+ * once it is a week old (failureSettled); the client also drops the ones
+ * this window opened since its last read.
  */
 export function homeSections(input: HomeSectionsInput): SpacesHomeSectionsDto {
   const { now, since, list } = classified(input, false);
@@ -499,7 +514,7 @@ function conversationCards(nodeIds: readonly string[], ownerUserId: string, work
   return rows.map((row): ThreadCardItem => {
     const card = { nodeId: row.node_id, workspaceId: row.workspace_id, title: conversationTitle(row), messageId: row.reply_id, ...(row.archived ? { archived: true as const } : {}) };
     // It opens read-only, so it cannot be waiting on the person.
-    const wait = row.archived ? null : waitingFor(row, live);
+    const wait = row.archived ? null : waitingFor(row, live, ownerUserId, now);
     if (wait) return { ...card, state: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', summary: wait.summary, at: wait.at };
     const at = Math.max(row.completed_at ?? 0, row.updated_at ?? 0, row.last_message_at ?? 0) || row.node_created_at;
     if (!row.turn_status) return { ...card, state: 'idle', summary: '', at };

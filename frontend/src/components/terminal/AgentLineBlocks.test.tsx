@@ -190,9 +190,18 @@ describe('line chrome · what a call touched', () => {
 });
 
 describe('line chrome · failure and recovery', () => {
-  it('leads with an unrecovered failure: × in the gutter, the error line in danger text', () => {
+  it('says what a run that ended failing did, × in the gutter and what failed in danger text', () => {
     const { container } = render(<ToolCallGroup tools={verify()} />);
-    // The failed step's name leads, its exit code beside it.
+    // The sentence is the rest of the run; the failure stands apart, not as the run's name.
+    expect(shownLead(container)).toBe('Typecheck and a.test.ts passed');
+    const frag = container.querySelector('.agent-line__frag')!;
+    expect(frag.className).toContain('is-danger');
+    expect(frag.textContent).toBe('send-scroll E2E failed');
+    expect(container.querySelector('.agent-line__ico .is-fail')).not.toBeNull();
+  });
+
+  it('leads with the failure when it was all the run did: its name, exit code and error line', () => {
+    const { container } = render(<ToolCallGroup tools={[verify()[2]]} />);
     expect(shownLead(container)).toBe('Run send-scroll E2E');
     expect(container.querySelector('.agent-line__frag')?.textContent).toBe(`exit${NB}1`);
     expect(shownRest(container)).toBe('http://localhost:4173 is already used');
@@ -419,9 +428,57 @@ describe('line chrome · thinking', () => {
     expect(thoughts.map((li) => li.querySelector('svg'))).toEqual([null, null]);
     // A row shows what it touched beside its name; one named in the agent's words shows no command.
     const calls = items.filter((li) => !thoughts.includes(li));
-    expect(calls.map((li) => shownRest(li as HTMLElement))).toEqual(['src/TPane.tsx', '']);
+    // Beside a name that says the file, its folder.
+    expect(calls.map((li) => shownRest(li as HTMLElement))).toEqual(['src', '']);
     // The path describes a row; it is not its name.
     expect(calls[0].querySelector('button.agent-line--step')?.getAttribute('aria-describedby')).toBe(calls[0].querySelector('.agent-line__rest')?.id);
+  });
+});
+
+describe('line chrome · Codex reasoning headings', () => {
+  const edit: ToolCallState = {
+    id: 'e1', title: 'Edit resolve_import.py', kind: 'edit', status: 'completed', startedAt: T0, endedAt: T0 + 100,
+    inputJson: JSON.stringify({ type: 'fileChange', changes: [{ path: '/tmp/s/resolve_import.py', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }] }),
+  };
+  const search = bash('s1', `/bin/zsh -lc "rg -n -A 7 '^>>>>>>> theirs' backend/src"`, undefined, { title: 'Shell', startedAt: T0 + 200, endedAt: T0 + 2_400 });
+
+  it('makes each run of headings one subheading over the calls it led to, not a checklist', () => {
+    const { container } = render(
+      <TermThoughtBlock
+        runtimeId="codex"
+        durationMs={3_000}
+        segments={[
+          { key: 'x1', kind: 'tools', tools: [edit] },
+          { key: 'x2', kind: 'text', text: '\n**Checking conflict-block endings**\n**Selecting conflict-block deletion**\n**Selecting conflict-block deletion**' },
+          { key: 'x3', kind: 'tools', tools: [search] },
+          { key: 'x4', kind: 'text', text: '\n' },
+          { key: 'x5', kind: 'text', text: '**Grouping scan hits by file**' },
+        ]}
+      />,
+    );
+    fireEvent.click(header(container));
+    const items = [...bodyOf(header(container)).querySelectorAll('.agent-line-steps > li')];
+    // A bare part boundary renders nothing; a repeated heading is said once.
+    expect(items.map((li) => (li.classList.contains('agent-line-steps__thought') ? `~${visibleText(li)}` : shownLead(li as HTMLElement))))
+      .toEqual(['Edit resolve_import.py', '~Checking conflict-block endings·Selecting conflict-block deletion', 'Search for >>>>>>> theirs', '~Grouping scan hits by file']);
+    const headings = items.filter((li) => li.classList.contains('agent-line-steps__thought'));
+    expect(headings.every((li) => li.classList.contains('agent-line-steps__thought--headings'))).toBe(true);
+    expect(headings.map((li) => li.querySelector('svg'))).toEqual([null, null]);
+    // Read aloud, the headings are separated; the dot between them is not read.
+    expect(headings[0].querySelector('.codex-steps__sep')?.getAttribute('aria-hidden')).toBe('true');
+    expect(headings[0].textContent).toBe('Checking conflict-block endings·; Selecting conflict-block deletion');
+    // The calls read what they did: the file once beside its lines, where the search looked, no time under a second.
+    const calls = items.filter((li) => !headings.includes(li));
+    expect(calls.map((li) => shownRest(li as HTMLElement))).toEqual(['+1 −1 · /tmp/s', 'in backend/src']);
+    expect(calls.map((li) => visibleText(li.querySelector('.agent-line__meta') ?? undefined))).toEqual(['', '2.2s']);
+  });
+
+  it('shows a thought-only block\'s headings a line each, without checkmarks', () => {
+    const { container } = render(<TermThoughtBlock runtimeId="codex" text={'**Checking the diff**\n**Reviewing the commit scope**'} durationMs={2_000} />);
+    fireEvent.click(header(container));
+    const body = bodyOf(header(container));
+    expect([...body.querySelectorAll('.codex-steps__item')].map((el) => el.textContent)).toEqual(['Checking the diff', 'Reviewing the commit scope']);
+    expect(body.querySelector('svg')).toBeNull();
   });
 });
 

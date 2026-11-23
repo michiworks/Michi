@@ -1,0 +1,54 @@
+/* File source view: the file's text beside a line-number gutter. The numbers
+   are generated content, so they are never selected, copied or counted in a
+   selection's offsets, and one element holds them all. */
+.file-source {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-width: max-content;
+  font-family: var(--message-code-font);
+  font-variant-ligatures: none;
+}
+
+.file-source-gutter {
+  order: -1;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  box-sizing: content-box;
+  min-width: calc(var(--file-source-digits) * 1ch);
+  padding: 0 16px 0 22px;
+  background: var(--file-source-surface);
+  color: var(--term-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.file-source-gutter::before {
+  content: attr(data-lines);
+  white-space: pre;
+}
+
+.file-source-code {
+  margin: 0;
+  padding-right: 22px;
+  white-space: pre;
+  tab-size: 2;
+  color: var(--term-fg);
+  font: inherit;
+}
+
+/* The line a link opened at: one band across the gutter and the text, under both. */
+.file-source-target,
+.file-source-gutter[data-target]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--file-source-target) * 1lh);
+  height: 1lh;
+  z-index: -1;
+  background: var(--term-accent-f);
+  pointer-events: none;
+}

@@ -10,6 +10,14 @@ import * as fs from 'fs';
  * open (Electron 41, OpenGL backend, 54 fps capture): about 2 such frames per
  * second with vibrancy, none seen with an opaque window.
  *
+ * Chromium presents a macOS window as separate CoreAnimation layers only
+ * while nothing on it has a backdrop-filter or a reference (SVG `url()`)
+ * filter (viz `ca_layer_overlay.cc`); one such element puts the whole window
+ * into a single surface. Under vibrancy that surface flickered while a pane
+ * streamed and painted late while scrolling (2026-11-18: the top bar's
+ * caption filter, now a CSS mask). Whether the frames above are the same
+ * fallback was not measured.
+ *
  * Main keeps its own copy of the choice so the next launch opens the window in
  * that mode before the renderer's prefs load.
  */

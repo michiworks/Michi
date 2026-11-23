@@ -61,11 +61,27 @@ function refusalMessage(text: string): string {
  * the reason it could not start.
  */
 export async function startCompanionDelegation(input: { workspaceId: string; title: string; text: string }): Promise<CompanionStartedConversation> {
+  return startAsMichi(input, true);
+}
+
+/**
+ * Starts the conversation of a Today item's work (itemWork.ts) the same way,
+ * except that the agent does not follow it: the item's row shows how it
+ * stands, so nothing reports back into V.
+ */
+export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string }): Promise<CompanionStartedConversation> {
+  return startAsMichi(input, false);
+}
+
+async function startAsMichi(input: { workspaceId: string; title: string; text: string }, follow: boolean): Promise<CompanionStartedConversation> {
   const agent = ensureAssistant();
   const result = await startConversationTool(
     { ownerUserId: null, workspaceId: agent.workspaceId, nodeId: agent.nodeId },
     { workspaceId: input.workspaceId, title: input.title, text: input.text },
     async () => ({ approved: true }),
+    undefined,
+    undefined,
+    { follow },
   );
   const text = result.content.map((part) => part.text).join('\n');
   if (result.isError) throw new Error(refusalMessage(text));

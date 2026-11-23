@@ -72,6 +72,12 @@ dist-electron/
 /.kiro/
 /skills-lock.json
 .claude/
+# Share the testing rule while keeping personal Claude settings and skills local.
+!/.claude/
+/.claude/*
+!/.claude/rules/
+/.claude/rules/*
+!/.claude/rules/testing.md
 .playwright-mcp/
 .sisyphus/
 .worktrees/

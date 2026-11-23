@@ -24,10 +24,54 @@ export const CODEX_RESTRICTED_TURN_POLICY: CodexTurnPolicy = Object.freeze({
   sandboxPolicy: Object.freeze({ type: 'readOnly', networkAccess: false }),
 }) as CodexTurnPolicy;
 
-/** thread/start and thread/resume `sandbox` of a session, from the host's restricted verdict. */
-export function codexThreadSandbox(restricted: boolean): 'read-only' | 'workspace-write' {
-  return restricted ? 'read-only' : 'workspace-write';
+/** thread/start and thread/resume `sandbox` of a session: read-only for a restricted session and a read-only Agent Run (CodexSession.readOnlySandbox). */
+export function codexThreadSandbox(readOnly: boolean): 'read-only' | 'workspace-write' {
+  return readOnly ? 'read-only' : 'workspace-write';
 }
+
+/**
+ * The features that run commands or code: the shell and exec tools, the
+ * JavaScript REPL, code mode and the shell snapshot. A session whose host
+ * denies it the shell (nativeShell false) runs its threads with them off.
+ */
+export const CODEX_SHELL_FEATURES_OFF: Readonly<Record<string, false>> = Object.freeze({
+  shell_tool: false,
+  unified_exec: false,
+  js_repl: false,
+  js_repl_tools_only: false,
+  code_mode: false,
+  code_mode_only: false,
+  code_mode_host: false,
+  shell_snapshot: false,
+  shell_snapshot_v2: false,
+});
+
+/**
+ * Plugins and apps, which bring MCP servers of their own that Michi cannot
+ * disable by name and whose calls no host gate sees.
+ */
+export const CODEX_PLUGIN_FEATURES_OFF: Readonly<Record<string, false>> = Object.freeze({ plugins: false, apps: false });
+
+/**
+ * What an Agent Run's threads run with off: plugins and apps, and the tools
+ * that act outside the sandbox with no approval reaching the host (keys as
+ * codex 0.169 lists them, on by default): the browser and computer tools,
+ * which can drive the user's own browser, the in-app browser and local
+ * automation, image generation, installing a skill's MCP dependencies, and
+ * copying files between environments.
+ */
+export const CODEX_RUN_FEATURES_OFF: Readonly<Record<string, false>> = Object.freeze({
+  ...CODEX_PLUGIN_FEATURES_OFF,
+  browser_use: false,
+  browser_use_external: false,
+  browser_use_full_cdp_access: false,
+  computer_use: false,
+  in_app_browser: false,
+  in_app_local_automation: false,
+  image_generation: false,
+  skill_mcp_dependency_install: false,
+  multi_env_copy_file: false,
+});
 
 /**
  * Codex feature flags an assistant thread runs with off (keys as codex
@@ -64,16 +108,9 @@ export function codexThreadSandbox(restricted: boolean): 'read-only' | 'workspac
 export const CODEX_RESTRICTED_MULTI_AGENT_V2 = Object.freeze({ enabled: false, max_concurrent_threads_per_session: 1 });
 
 export const CODEX_RESTRICTED_FEATURES_OFF: Readonly<Record<string, false | Readonly<Record<string, unknown>>>> = Object.freeze({
-  shell_tool: false,
-  unified_exec: false,
-  js_repl: false,
-  js_repl_tools_only: false,
-  code_mode: false,
-  code_mode_only: false,
-  code_mode_host: false,
+  ...CODEX_SHELL_FEATURES_OFF,
+  ...CODEX_PLUGIN_FEATURES_OFF,
   apply_patch_freeform: false,
-  plugins: false,
-  apps: false,
   browser_use: false,
   browser_use_external: false,
   computer_use: false,
@@ -94,8 +131,6 @@ export const CODEX_RESTRICTED_FEATURES_OFF: Readonly<Record<string, false | Read
   sleep_tool: false,
   multi_env_copy_file: false,
   executor_capability_discovery_v2: false,
-  shell_snapshot: false,
-  shell_snapshot_v2: false,
 });
 
 /**

@@ -20,10 +20,10 @@ import { commitConsolidation, nextConsolidationBatch, validateConsolidationPaylo
 import { CONSOLIDATION_INSTRUCTIONS } from '../src/services/memory/consolidationPolicy';
 import { buildMemoryPack } from '../src/services/memory/contextBuilder';
 import { installMemoryExtractionHooks } from '../src/services/memory/extractionService';
-import { commitGuesses, confirmGuess, GUESS_LIMITS, listGuesses, rejectGuess, type GuessProposal } from '../src/services/memory/guesses';
+import { commitGuesses, confirmGuess, dismissGuess, GUESS_LIMITS, listGuesses, rejectGuess, type GuessProposal } from '../src/services/memory/guesses';
 import { activeMichiNoteCount } from '../src/services/memory/memoryRepository';
 import { memoryRef } from '../src/services/memory/memoryRefs';
-import { createMemory, forgetMemory, getMemory, resetMemories, type CreateMemoryInput } from '../src/services/memory/memoryService';
+import { createMemory, forgetMemory, getMemory, resetMemories, updateMemory, type CreateMemoryInput } from '../src/services/memory/memoryService';
 import { recallSearch } from '../src/services/memory/recallIndex';
 
 const ME = LOCAL_AGENT_OWNER_ID;
@@ -228,6 +228,24 @@ describe('confirm and reject', () => {
     assert.deepEqual(listGuesses({ ownerUserId: ME }, NOW), []);
   });
 
+  test('Not worth keeping rejects it and forgets the notes Michi saved on its own; the user\'s own and edited ones stay', () => {
+    const [a, b, c] = foodNotes();
+    const mine = note('The user keeps a jar of pickled chilies.', { origin: 'explicit' });
+    updateMemory({ ownerUserId: ME }, c!.id, { body: 'The user keeps chili oil and chili crisp at work.' }, undefined, { byUser: true });
+    const [id, other] = commitGuesses(ME, [
+      { text: SPICY, cites: cite(a!, b!, c!, mine) }, { text: 'The user likes heat at work.', cites: cite(b!, c!) },
+    ], { runId: null, now: NOW }).saved;
+    assert.deepEqual(listGuesses({ ownerUserId: ME }, NOW).find((guess) => guess.id === id)?.cites.map((entry) => entry.byMichi), [true, true, false, false]);
+    assert.equal(dismissGuess({ ownerUserId: ME }, id!, NOW), 2);
+    assert.throws(() => getMemory({ ownerUserId: ME }, a!.id), /not found/iu);
+    assert.throws(() => getMemory({ ownerUserId: ME }, b!.id), /not found/iu);
+    assert.equal(getMemory({ ownerUserId: ME }, c!.id).status, 'active');
+    assert.equal(getMemory({ ownerUserId: ME }, mine.id).status, 'active');
+    assert.deepEqual(guessRows().map((row) => [row.id, row.status, row.body]), [[id, 'rejected', '']]);
+    assert.ok(!guessRows().some((row) => row.id === other));
+    assert.throws(() => dismissGuess({ ownerUserId: ME }, id!, NOW), /already rejected/u);
+  });
+
   test('forgetting a note takes the pending guesses citing it; a reset takes every guess', () => {
     const [a, b, c] = foodNotes();
     commitGuesses(ME, [{ text: SPICY, cites: cite(a!, b!) }, { text: 'The user likes heat at work.', cites: cite(b!, c!) }], { runId: null, now: NOW });
@@ -278,12 +296,16 @@ describe('routes', () => {
     assert.equal((await call('POST', `/memory-guesses/${second}/reject`, {})).status, 204);
     assert.equal((await call('POST', '/memory-guesses/mg-missing/reject', {})).status, 404);
     assert.deepEqual((await call('GET', '/memory-guesses')).json.guesses, []);
+    const [third] = commitGuesses(ME, [{ text: 'The user likes heat.', cites: cite(a!, c!) }], { runId: null, now: Date.now() }).saved;
+    assert.equal((await call('POST', `/memory-guesses/${third}/dismiss`, { extra: true })).status, 400);
+    assert.deepEqual(await call('POST', `/memory-guesses/${third}/dismiss`, {}), { status: 200, json: { removed: 2 } });
+    assert.equal((await call('POST', `/memory-guesses/${third}/dismiss`, {})).status, 409);
   });
 
   test('cloud mode needs an authenticated owner', async () => {
     process.env.MICHI_CLOUD = '1';
     try {
-      for (const [method, route] of [['GET', '/memory-guesses'], ['POST', '/memory-guesses/mg-1/confirm'], ['POST', '/memory-guesses/mg-1/reject']] as const) {
+      for (const [method, route] of [['GET', '/memory-guesses'], ['POST', '/memory-guesses/mg-1/confirm'], ['POST', '/memory-guesses/mg-1/reject'], ['POST', '/memory-guesses/mg-1/dismiss']] as const) {
         assert.equal((await call(method, route, method === 'POST' ? {} : undefined)).status, 401, route);
       }
     } finally {

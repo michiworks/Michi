@@ -4,7 +4,7 @@
  * the branch. One mirror per thread: a new request supersedes the earlier
  * one, and an answer anywhere withdraws it.
  */
-import { multiModelLeafId, type ChatStreamEnvelope, type ChatStreamPayloads, type WorkflowApprovalOption } from 'michi-shared';
+import type { ChatStreamEnvelope, ChatStreamPayloads, WorkflowApprovalOption } from 'michi-shared';
 import type { PermissionAnswer, PermissionAnswerResult } from '../chatPermissionAnswers';
 import type { WorkflowRunHub } from '../workflowRunHub';
 
@@ -18,8 +18,8 @@ export interface ApprovalMirrorTarget {
   ownerUserId: string;
   nativeId: string;
   threadKey: string;
-  /** The step's index: the approval attaches to the `<threadKey>@<step>` leaf. */
-  step: number;
+  /** The step's workflow leaf (v1: multiModelLeafId, `<threadKey>@<step>`): the approval attaches to it. */
+  leafId: string;
   childNodeId: string;
   turnId: string;
 }
@@ -56,7 +56,7 @@ export class MultiModelApprovalMirror {
     const requestId = pending.requestId;
     const hosted = this.deps.hub.requestApproval(target.ownerUserId, 'michi', target.nativeId, {
       id: approvalId,
-      nodeId: multiModelLeafId(target.threadKey, target.step),
+      nodeId: target.leafId,
       title: pending.title,
       ...(pending.detail ? { detail: pending.detail } : {}),
       options,

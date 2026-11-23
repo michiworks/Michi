@@ -16,10 +16,11 @@ import { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRu
 import { michiTestHost } from './helpers/michiTestHost';
 import { fakeMcpRegistry } from './helpers/fakeMcpRegistry';
 import { agentSpawnEnv } from '../src/agents/agentSpawnEnv';
+import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 
 const ENV = [
   'MICHI_KIRO_MAX_PROCESSES', 'MICHI_KIRO_IDLE_TTL_MS', 'MICHI_KIRO_WARM_POOL_SIZE', 'ACP_TIMEOUT_MS',
-  'MICHI_KIRO_MAX_CONCURRENT', 'MICHI_APPROVE_TIMEOUT_MS', 'MICHI_CUSTOM_AGENTS', 'KIRO_CLI_BIN', 'LOCALAPPDATA',
+  'MICHI_KIRO_MAX_CONCURRENT', 'MICHI_APPROVE_TIMEOUT_MS', 'KIRO_CLI_BIN', 'LOCALAPPDATA',
   'MICHI_KIRO_ENGINE', 'MICHI_KIRO_PRELOAD_TOOLS', 'MICHI_KIRO_SESSION_IDLE_TTL_MS',
 ] as const;
 type EnvName = (typeof ENV)[number];
@@ -28,6 +29,7 @@ const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: ()
 
 const savedEnv = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
 afterEach(() => {
+  customAgentsFeature.apply(null);
   for (const key of ENV) {
     if (savedEnv[key] === undefined) delete process.env[key]; else process.env[key] = savedEnv[key];
   }
@@ -46,11 +48,11 @@ function loadFactories(env: Partial<Record<EnvName, string>>): typeof Factories 
 
 /** The options' values, with each function called now. */
 function settings(options: ReturnType<typeof KiroOptions.kiroEnvOptions>) {
-  const { approveTimeoutMs, customAgents, kiroCli, spawnEnv, preloadTools, advertiseSkills, ...values } = options;
+  const { customAgents, kiroCli, spawnEnv, preloadTools, advertiseSkills, ...values } = options;
   // Compared by name: a failure must not print the environment's values.
   assert.deepEqual(Object.keys(spawnEnv?.() ?? {}).sort(), Object.keys(agentSpawnEnv()).sort(),
     'kiro-cli gets the environment of the moment it starts, less the backend\'s own');
-  return { ...values, approveTimeoutMs: approveTimeoutMs?.(), customAgents: customAgents?.(), kiroCli: kiroCli?.(),
+  return { ...values, customAgents: customAgents?.(), kiroCli: kiroCli?.(),
     preloadTools: preloadTools?.(), advertiseSkills: advertiseSkills?.() };
 }
 
@@ -59,7 +61,7 @@ test('unset: the defaults AcpAgentRuntime and AcpClient used', (t) => {
   assert.deepEqual(settings(kiroEnvOptions()), {
     processCap: 20, idleTtlMs: 300_000, warmPoolSize: 3, acpIdleTimeoutMs: 180_000, concurrencyCap: 100,
     sessionIdleTtlMs: 900_000,
-    approveTimeoutMs: 300_000, customAgents: false, kiroCli: { kiroCliBin: undefined, localAppData: undefined },
+    customAgents: false, kiroCli: { kiroCliBin: undefined, localAppData: undefined },
     preloadTools: true, advertiseSkills: true,
   });
 });
@@ -77,13 +79,13 @@ test('MICHI_KIRO_SESSION_IDLE_TTL_MS: milliseconds, 0 keeps every session, anyth
 test('set: parsed as before, malformed values included', (t) => {
   const { kiroEnvOptions } = loadFactories({
     MICHI_KIRO_MAX_PROCESSES: '7', MICHI_KIRO_IDLE_TTL_MS: '0', MICHI_KIRO_WARM_POOL_SIZE: '0', ACP_TIMEOUT_MS: '0',
-    MICHI_KIRO_MAX_CONCURRENT: 'many', MICHI_APPROVE_TIMEOUT_MS: '1500', MICHI_CUSTOM_AGENTS: 'true',
+    MICHI_KIRO_MAX_CONCURRENT: 'many',
     KIRO_CLI_BIN: '/opt/kiro-cli', LOCALAPPDATA: 'C:\\Local', MICHI_KIRO_PRELOAD_TOOLS: 'false',
   });
   assert.deepEqual(settings(kiroEnvOptions()), {
     processCap: 7, idleTtlMs: 0, warmPoolSize: 0, acpIdleTimeoutMs: 0, concurrencyCap: NaN,
     sessionIdleTtlMs: 900_000,
-    approveTimeoutMs: 1500, customAgents: false, kiroCli: { kiroCliBin: '/opt/kiro-cli', localAppData: 'C:\\Local' },
+    customAgents: false, kiroCli: { kiroCliBin: '/opt/kiro-cli', localAppData: 'C:\\Local' },
     preloadTools: false, advertiseSkills: true,
   });
   // Only the exact string turns preloading off, as kiroEnv read it.
@@ -93,25 +95,23 @@ test('set: parsed as before, malformed values included', (t) => {
   for (const raw of ['-1', 'soon', 'Infinity']) {
     assert.equal(loadFactories({ ACP_TIMEOUT_MS: raw }).kiroEnvOptions().acpIdleTimeoutMs, 180_000, raw);
   }
-  // An approval wait that is not a positive number keeps the default, for every runtime.
-  for (const raw of ['0', '-1', 'soon']) {
-    assert.equal(loadFactories({ MICHI_APPROVE_TIMEOUT_MS: raw }).kiroEnvOptions().approveTimeoutMs?.(), 300_000, raw);
-  }
-  assert.equal(loadFactories({ MICHI_CUSTOM_AGENTS: '1' }).kiroEnvOptions().customAgents?.(), true);
+  // Settings › Experimental › Agent Runs, read per catalog.
+  customAgentsFeature.apply({ enableAgentRuns: true });
+  assert.equal(loadFactories({}).kiroEnvOptions().customAgents?.(), true);
 });
 
 test('each setting is read when it was before: module load, runtime creation, or use', (t) => {
   const { kiroEnvOptions } = loadFactories({});
   const set = (value: string) => Object.assign(process.env, Object.fromEntries(
     ['MICHI_KIRO_MAX_PROCESSES', 'MICHI_KIRO_IDLE_TTL_MS', 'MICHI_KIRO_WARM_POOL_SIZE', 'ACP_TIMEOUT_MS',
-      'MICHI_KIRO_MAX_CONCURRENT', 'MICHI_APPROVE_TIMEOUT_MS', 'KIRO_CLI_BIN'].map((key) => [key, value])));
+      'MICHI_KIRO_MAX_CONCURRENT', 'KIRO_CLI_BIN'].map((key) => [key, value])));
   set('1');
   const options = kiroEnvOptions();
   set('2');
   assert.deepEqual([options.processCap, options.idleTtlMs, options.warmPoolSize, options.acpIdleTimeoutMs], [20, 300_000, 3, 180_000]);
   assert.equal(options.concurrencyCap, 1);
-  assert.deepEqual([options.approveTimeoutMs?.(), options.kiroCli?.().kiroCliBin], [2, '2']);
-  process.env.MICHI_CUSTOM_AGENTS = '1';
+  assert.equal(options.kiroCli?.().kiroCliBin, '2');
+  customAgentsFeature.apply({ enableAgentRuns: true });
   assert.equal(options.customAgents?.(), true);
   process.env.MICHI_KIRO_PRELOAD_TOOLS = 'false';
   assert.equal(options.preloadTools?.(), false, 'read at spawn, as kiroEnv read the spawn environment');

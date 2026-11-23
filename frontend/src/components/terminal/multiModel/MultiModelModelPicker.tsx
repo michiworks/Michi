@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useIsPresent } from 'motion/react';
 import type { MultiModelModelPick, ReadyModelOption, ReadyModelsDto, ReadyRuntimeOption } from 'michi-shared';
 import { fetchReadyModels } from '../../../services/api/multiModelRuns';
 import { useBackLayer } from '../../../lib/backStack';
+import { PopoverSurface } from '../../ui/Popover';
+import { pickMenuSide, useAnchoredPosition } from '../../ui/useAnchoredPosition';
+import { useMenuEscape } from '../../ui/useMenuEscape';
 import { runtimeGlyph } from './multiModelPresentation';
-import { isImeComposing } from '../../../lib/ime';
 import './MultiModelModelPicker.css';
 
 /**
- * The plan card's inline model picker: the runtimes and models ready right
+ * The multi-model cards' model picker, a popover under the row it replaces
+ * a model of (or under "+ Add model"): the runtimes and models ready right
  * now (GET /multi-model/ready-models, the list the agent's list_ready_models
  * reads), grouped by runtime with providers as sub-groups. Each option says
  * whether it is this row's model, another row's (not pickable), or ready.
@@ -100,29 +104,42 @@ function groupsOf(dto: ReadyModelsDto): PickerGroup[] {
   });
 }
 
-const OPTION_SELECTOR = 'button.opt:not(:disabled)';
+const OPTION_SELECTOR = 'button.mm-picker__opt:not(:disabled)';
 const FOCUSABLE = 'button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const GAP = 4;
+const PAD = 8;
+/** Its list scrolls past this height. */
+const MAX_HEIGHT = 300;
+/** However little room its side has, this much of the list shows. */
+const MIN_HEIGHT = 80;
+/** As wide as its row, within the widths Michi's menus take. */
+const MIN_WIDTH = 240;
+const MAX_WIDTH = 480;
 
-/** Where Escape belongs to the picker: the modal it sits in (the drawer), else its card. */
-function pickerScope(root: HTMLElement): HTMLElement {
-  return root.closest<HTMLElement>('[aria-modal="true"]') ?? root.closest<HTMLElement>('article') ?? root;
+/** The toggle that opened the picker: its row's expanded one, else the control that had the focus. */
+function openerIn(anchor: HTMLElement): HTMLElement | null {
+  const toggle = anchor.querySelector<HTMLElement>('[data-picker-toggle][aria-expanded="true"]');
+  if (toggle) return toggle;
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
 }
 
-/** The control that opened the picker: the focused one, or (a click that focused nothing, as in Safari) its expanded toggle. */
-function openerOf(root: HTMLElement): HTMLElement | null {
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) return active;
-  return pickerScope(root).querySelector<HTMLElement>('[data-picker-toggle][aria-expanded="true"]');
+/** The row and what holds it, up to its card or the modal it sits in (the drawer). */
+function ancestorsOf(anchor: HTMLElement): HTMLElement[] {
+  const scope = anchor.closest<HTMLElement>('[aria-modal="true"]') ?? anchor.closest<HTMLElement>('article') ?? anchor;
+  const ancestors: HTMLElement[] = [];
+  for (let at: HTMLElement | null = anchor; at; at = at.parentElement) {
+    ancestors.push(at);
+    if (at === scope) break;
+  }
+  return ancestors;
 }
 
 /**
- * Give the focus back once the picker is gone, unless it went somewhere on
- * purpose: to the opener, or (disabled while the pick is sent, or gone with
- * the row it fixed) to the first control left around where the picker was.
+ * Back to the opener, or (disabled while the pick is sent, or gone with the
+ * row it fixed) to the first control left around where the picker hung.
  */
-function returnFocus(opener: HTMLElement | null, ancestors: readonly HTMLElement[]) {
-  const active = document.activeElement;
-  if (active && active !== document.body) return;
+function focusBack(opener: HTMLElement | null, ancestors: readonly HTMLElement[]) {
   if (opener?.isConnected && !(opener as HTMLButtonElement).disabled) {
     opener.focus({ preventScroll: true });
     return;
@@ -137,7 +154,19 @@ function returnFocus(opener: HTMLElement | null, ancestors: readonly HTMLElement
   }
 }
 
-export function MultiModelModelPicker({ title, ready, onLoad, current, taken, onPick, onClose }: {
+interface Place { left: number; top: number; width: number; maxHeight: number }
+
+/**
+ * Hung under `anchor`, the row whose toggle (`data-picker-toggle`,
+ * `aria-expanded`) opened it, as wide as the row, above it when the room
+ * below runs out, and following it as the chat or drawer scrolls. Esc, a
+ * press outside it, Tab and the phone's Back close it, like every popover;
+ * focus goes to the current or first option once the list is there, and
+ * back to the toggle when it closes. Callers render it inside
+ * <AnimatePresence> (MenuPresence) so that it fades out.
+ */
+export function MultiModelModelPicker({ anchor, title, ready, onLoad, current, taken, onPick, onClose }: {
+  anchor: HTMLElement;
   /** "Replace Codex · GPT-6.1 Sol" or "Add a model". */
   title: string;
   ready: ReadyModelsState | null;
@@ -150,59 +179,92 @@ export function MultiModelModelPicker({ title, ready, onLoad, current, taken, on
   onPick: (pick: MultiModelModelPick) => void;
   onClose: () => void;
 }) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { onLoad(); }, [onLoad]);
-  // The phone's Back closes it before the drawer or page it sits in. It is no
-  // Esc layer: its Esc belongs to its own card, not to every pane.
-  useBackLayer(true, { back: onClose });
-  // Escape and clicks outside close it; the toggle that opened it closes it
-  // itself. Escape is the picker's while the focus is in its card (it stays on
-  // the toggle while the list loads) or its modal, not in another pane.
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target || rootRef.current?.contains(target) || target.closest('[data-picker-toggle]')) return;
-      onClose();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event)) return;
-      const root = rootRef.current;
-      const target = event.target;
-      if (root && target instanceof Node && target !== document.body && !pickerScope(root).contains(target)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [onClose]);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    if (typeof root.scrollIntoView === 'function') root.scrollIntoView({ block: 'nearest' });
-    // Before the list takes the focus (the effect below).
-    const opener = openerOf(root);
-    const ancestors: HTMLElement[] = [];
-    for (let at = root.parentElement, scope = pickerScope(root); at; at = at.parentElement) {
-      ancestors.push(at);
-      if (at === scope) break;
-    }
-    // Still connected: React only rehearsing an unmount (StrictMode).
-    return () => { if (!root.isConnected) returnFocus(opener, ancestors); };
-  }, []);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // Inside the caller's <AnimatePresence> a closed picker fades out for a
+  // moment (PopoverSurface); meanwhile it takes no keys, presses or Back.
+  const present = useIsPresent();
+  const presentRef = useRef(present);
+  presentRef.current = present;
+  const back = useRef<{ opener: HTMLElement | null; ancestors: HTMLElement[] }>({ opener: null, ancestors: [] });
+  const returnFocus = useCallback(() => focusBack(back.current.opener, back.current.ancestors), []);
   const status = ready?.status;
+
+  useEffect(() => { onLoad(); }, [onLoad]);
+  useBackLayer(present, { back: () => closeRef.current() });
+  useMenuEscape(present, () => {
+    returnFocus();
+    closeRef.current();
+  });
+
+  useAnchoredPosition({ anchor, surfaceRef, dependencies: [status], measure: () => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const row = anchor.getBoundingClientRect();
+    const width = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, row.width), innerWidth - 2 * PAD);
+    // Layout sizes, which the growth's scale leaves alone: the whole list and its border.
+    const wanted = Math.min(MAX_HEIGHT, surface.scrollHeight + surface.offsetHeight - surface.clientHeight);
+    const belowSpace = innerHeight - row.bottom - GAP - PAD;
+    const aboveSpace = row.top - GAP - PAD;
+    const below = pickMenuSide({ aboveSpace, belowSpace, wanted, preferBelow: true }) === 'below';
+    const maxHeight = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, below ? belowSpace : aboveSpace));
+    const next: Place = {
+      left: Math.max(PAD, Math.min(innerWidth - width - PAD, row.left)),
+      top: below ? row.bottom + GAP : row.top - GAP - Math.min(wanted, maxHeight),
+      width,
+      maxHeight,
+    };
+    setPlace((prev) => (prev && prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.maxHeight === next.maxHeight ? prev : next));
+  } });
+
+  // Before the list takes the focus (the effect below): what to give it back to.
   useEffect(() => {
-    if (status === 'ready') rootRef.current?.querySelector<HTMLButtonElement>(OPTION_SELECTOR)?.focus();
-  }, [status]);
+    if (!present) return;
+    const surface = surfaceRef.current;
+    back.current = { opener: openerIn(anchor), ancestors: ancestorsOf(anchor) };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      // The toggle closes it itself.
+      if (!target || surface?.contains(target) || back.current.opener?.contains(target)) return;
+      closeRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      // Closed (fading out, or gone), not React rehearsing an unmount
+      // (StrictMode): the focus goes back unless it went somewhere on purpose.
+      if (presentRef.current && surface?.isConnected) return;
+      const active = document.activeElement;
+      if (!active || active === document.body || surface?.contains(active)) returnFocus();
+    };
+    // Armed once per opening: an open picker's row does not change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [present]);
+
+  // The current or first option once the list is there (Retry if it failed);
+  // while it loads, the focus stays on the toggle. Not once it moved elsewhere.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!present || !surface) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== back.current.opener && !surface.contains(active)) return;
+    (surface.querySelector<HTMLElement>(`${OPTION_SELECTOR}.is-current`) ?? surface.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+  }, [present, status]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab') {
+      // Out of the list, it goes on from its toggle, as if the list sat right after it.
+      returnFocus();
+      onClose();
+      return;
+    }
+    // Keys typed here are the picker's: the page's shortcuts never see them.
+    event.stopPropagation();
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const options = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>(OPTION_SELECTOR) ?? [])];
+    const options = [...(surfaceRef.current?.querySelectorAll<HTMLButtonElement>(OPTION_SELECTOR) ?? [])];
     if (options.length === 0) return;
     const at = options.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === 'ArrowDown' ? (at + 1) % options.length : (at <= 0 ? options.length - 1 : at - 1);
@@ -210,35 +272,55 @@ export function MultiModelModelPicker({ title, ready, onLoad, current, taken, on
   };
 
   return (
-    <div ref={rootRef} className="picker" role="dialog" aria-label={`${title} · ready models only`} data-card-click="ignore" onKeyDown={onKeyDown}>
-      <div className="ph2">{title} · ready models only</div>
-      {(!ready || ready.status === 'loading') && <div className="pstate">Loading ready models…</div>}
-      {ready?.status === 'error' && (
-        <div className="pstate">Couldn&apos;t load the ready models · <button type="button" className="linkbtn" onClick={onLoad}>Retry</button></div>
-      )}
-      {ready?.status === 'ready' && groupsOf(ready.dto).map((group) => (
-        <div key={group.key} role="group" aria-label={group.provider ? `${group.runtime.label} · ${group.provider}` : group.runtime.label}>
-          {group.first && <div className="g">{group.runtime.label}</div>}
-          {group.provider && <div className="g sub">{group.provider}</div>}
-          {group.options.map((option) => {
-            const isCurrent = !!current && samePick(option.pick, current, ready.dto);
-            const inPlan = !isCurrent && taken.some((pick) => samePick(option.pick, pick, ready.dto));
-            return (
-              <button
-                key={`${option.pick.providerId ?? ''}/${option.pick.modelId ?? ''}`}
-                type="button"
-                className={isCurrent ? 'opt cur' : 'opt'}
-                disabled={inPlan}
-                onClick={() => (isCurrent ? onClose() : onPick(option.pick))}
-              >
-                <ModelGlyph runtimeId={option.pick.runtimeId} label={group.runtime.label} />
-                <span className="ol">{option.label}</span>
-                <span className="rd">{isCurrent ? 'Current' : inPlan ? 'In the plan' : 'Ready'}</span>
-              </button>
-            );
-          })}
-        </div>
-      ))}
-    </div>
+    <PopoverSurface
+      ref={surfaceRef}
+      menuKind="context"
+      role="dialog"
+      aria-label={`${title} · ready models only`}
+      escapeLayer="over"
+      className="mm-picker"
+      left={place?.left ?? 0}
+      top={place?.top ?? 0}
+      width={place?.width ?? MIN_WIDTH}
+      maxHeight={place?.maxHeight ?? MAX_HEIGHT}
+      // A portal's events still bubble through the card: its clicks are no card's.
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div onKeyDown={onKeyDown}>
+        <div className="michi-menu-section">{title} · ready models only</div>
+        <div className="michi-menu-divider" />
+        {(!ready || ready.status === 'loading') && <div className="mm-picker__state" role="status">Loading ready models…</div>}
+        {ready?.status === 'error' && (
+          <div className="mm-picker__state" role="alert">
+            Couldn&apos;t load the ready models
+            <button type="button" className="t-text-btn" onClick={onLoad}>Retry</button>
+          </div>
+        )}
+        {ready?.status === 'ready' && groupsOf(ready.dto).map((group) => (
+          <div key={group.key} role="group" aria-label={group.provider ? `${group.runtime.label} · ${group.provider}` : group.runtime.label}>
+            {group.first && <div className="michi-menu-section mm-picker__runtime">{group.runtime.label}</div>}
+            {group.provider && <div className="michi-menu-section mm-picker__provider">{group.provider}</div>}
+            {group.options.map((option) => {
+              const isCurrent = !!current && samePick(option.pick, current, ready.dto);
+              const inPlan = !isCurrent && taken.some((pick) => samePick(option.pick, pick, ready.dto));
+              return (
+                <button
+                  key={`${option.pick.providerId ?? ''}/${option.pick.modelId ?? ''}`}
+                  type="button"
+                  className={isCurrent ? 'ui-menu-item mm-picker__opt is-current' : 'ui-menu-item mm-picker__opt'}
+                  disabled={inPlan}
+                  onClick={() => (isCurrent ? onClose() : onPick(option.pick))}
+                >
+                  <ModelGlyph runtimeId={option.pick.runtimeId} label={group.runtime.label} />
+                  <span className="michi-menu-label">{option.label}</span>
+                  <span className="mm-picker__status">{isCurrent ? 'Current' : inPlan ? 'In the plan' : 'Ready'}</span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </PopoverSurface>
   );
 }

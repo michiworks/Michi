@@ -2,6 +2,9 @@ import type { RuntimeWarning } from 'michi-shared';
 import type { RuntimeHost } from '../../contract/host';
 import type { ModelInfo, RuntimeSessionOwner, RuntimeToolProfile } from '../../contract/types';
 import type { RuntimeModelCache } from '../../core/runtimeModelCache';
+import type { ClaudePromptCacheTtl } from './claudeBinary';
+
+export type { ClaudePromptCacheTtl };
 
 /** A tool call of an unrestricted session, as ClaudeAdapterOptions.requireHostApproval sees it. */
 export interface ClaudeHostApprovalRequest {
@@ -47,7 +50,7 @@ export interface ClaudeLimits {
   };
   /** Deadline for system/init after a native restore, in ms: a positive integer up to 2^31 - 1 (Michi: 60000). */
   initTimeoutMs: number;
-  /** How long a permission request or question waits for its answer, in ms (Michi: 300000). */
+  /** How long a permission request waits for its answer, in ms (Michi: 300000). Questions wait with no limit. */
   approveTimeoutMs: number;
   /** Wait for the process to exit after SIGINT before SIGKILL, and for its MCP slot cleanup, in ms (Michi: 2000). */
   disposeTermTimeoutMs: number;
@@ -56,7 +59,8 @@ export interface ClaudeLimits {
   /**
    * How long a chat session stays live after its last use before idleRelease
    * lets the host release it, in ms; the next message resumes it natively.
-   * 0 keeps every session until the cap reclaims one (Michi: 900000).
+   * 0 keeps every session until the cap reclaims one (Michi: 3600000, the
+   * chats' 1-hour prompt cache: a resumed process does not reuse it).
    */
   sessionIdleTtlMs: number;
 }
@@ -146,6 +150,15 @@ export interface ClaudeAdapterOptions {
    * built-ins and the Michi tools such a turn may run.
    */
   requireHostApproval?: (request: ClaudeHostApprovalRequest) => boolean;
+  /**
+   * The prompt-cache TTL a chat's main conversation asks for, read at each
+   * spawn of an interactive, non-ephemeral session with no tool profile,
+   * profile hash or permission broker: plain chats, and the warm processes
+   * that only serve them. Agent Runs, check-ins, maintenance and restricted
+   * sessions keep the CLI's choice. Null, or absent: the CLI's choice
+   * (5 minutes on Bedrock, Vertex or an API key).
+   */
+  chatPromptCacheTtl?: () => ClaudePromptCacheTtl | null;
   hostText?: ClaudeHostText;
   /**
    * The host's skill library as a folder with `.claude/skills/<name>`, an
@@ -185,7 +198,7 @@ export const DEFAULT_CLAUDE_LIMITS: Readonly<Omit<ClaudeLimits, 'pool'>> & { rea
   approveTimeoutMs: 300_000,
   disposeTermTimeoutMs: 2000,
   disposeKillTimeoutMs: 1000,
-  sessionIdleTtlMs: 15 * 60_000,
+  sessionIdleTtlMs: 60 * 60_000,
 });
 
 /**
@@ -227,6 +240,7 @@ export function claudeAdapterOptions(input: ClaudeAdapterOptionsInput): ClaudeAd
     ...(input.configDir !== undefined ? { configDir: input.configDir } : {}),
     ...(input.restrictedToolApproval !== undefined ? { restrictedToolApproval: input.restrictedToolApproval } : {}),
     ...(input.requireHostApproval !== undefined ? { requireHostApproval: input.requireHostApproval } : {}),
+    ...(input.chatPromptCacheTtl !== undefined ? { chatPromptCacheTtl: input.chatPromptCacheTtl } : {}),
     ...(input.hostText !== undefined ? { hostText: input.hostText } : {}),
     ...(input.skillLibraryDir !== undefined ? { skillLibraryDir: input.skillLibraryDir } : {}),
     ...(input.subscribeSkillLibraryChanges !== undefined ? { subscribeSkillLibraryChanges: input.subscribeSkillLibraryChanges } : {}),

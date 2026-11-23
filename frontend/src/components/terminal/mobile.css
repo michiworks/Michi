@@ -32,7 +32,7 @@
 .mobile-pane-status[data-status='error'] { background: var(--term-danger); animation: none; }
 @media (prefers-reduced-motion: reduce) { .mobile-pane-status, .mobile-pane-trigger__live { animation: none !important; transition: none !important; } }
 /* Placed and moved by branchMotion.ts; invisible until its animation starts. */
-.mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent); color: var(--term-surface); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
+.mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
 
 @keyframes mobile-arrive {
   from { opacity: 0; transform: translateY(9px); }
@@ -81,12 +81,14 @@
      glyph to glyph was twice glyph to title. Moving the + left by half the toggle's side margin (its
      frame spans 13 of its 16 units) makes both gaps equal; the boxes and the title stay where they are. */
   .terminal-topbar .topbar-new-chat svg { translate: calc((40px - var(--pt-icon) * 13 / 16) / -4) 0; }
+  /* Balance the chevron's visible gaps when it sits between the sidebar and the shifted +. */
+  .terminal-topbar-controls:has(.t-sidebar-toggle):has(.topbar-new-chat) [aria-label='Go back'] svg { translate: -2.5px 0; }
   .terminal-topbar .workspace-toolbar__trigger { color: var(--term-mid); }
   .mobile-pane-trigger { color: var(--term-mid); }
   .mobile-pane-trigger svg { width: var(--pt-switch); height: var(--pt-switch); }
   [data-testid='topbar-background-work'] { --bgw-height: 44px; --bgw-min-width: 40px; --bgw-count-size: var(--fs-md); }
 /* The composer, the workflow cards (chat and drawer, multi-model ones
-   included) and the chat's fold of finished runs, the drawer's subagent card,
+   included), the drawer's subagent card,
    the shell notice and its tab, the branch anchors list, the interrupted-task
    list and the user bubble share one corner radius: square on desktop,
    rounded on the phone. The bubble rounds only its left corners, so its
@@ -94,7 +96,6 @@
 .terminal-composer,
 .workflow-run-card,
 .mm-card,
-.workflow-fold,
 .background-workflow-card,
 .background-subagent-card,
 .shell-notice,
@@ -263,10 +264,13 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
    sat between + and the hint, and moved when the composer opened. */
 .terminal-composer[data-collapsed] .composer-context-ring { display: none !important; }
 /* The hint covers the caret row's content box, so it sits where typed text
-   starts: centred in the one-row field, on the first line once open. */
+   starts: centred in the one-row field, on the first line once open. Its top
+   is the row's own padding, which the queue's lines change (.t-queue). */
 .terminal-composer__hint {
   position: absolute;
   inset: var(--composer-input-padding, 10px 12px 4px 12px);
+  top: 0;
+  padding-top: inherit;
   display: flex;
   align-items: flex-start;
   overflow: hidden;

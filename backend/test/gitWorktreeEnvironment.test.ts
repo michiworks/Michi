@@ -133,8 +133,10 @@ describe('GitWorktreeEnvironment', () => {
     const readLease = await provider.prepare({ ...input('read-run', { version: 1, kind: 'auto' }), permissionPolicy: readPolicy });
     assert.equal(readLease.snapshot.kind, 'shared_workspace');
     assert.equal(readLease.access, 'read_only');
+    assert.equal(readLease.snapshot.access, 'read_only', 'the snapshot keeps it for recovery');
     const writeLease = await provider.prepare(input('write-run', { version: 1, kind: 'auto' }));
     assert.equal(writeLease.snapshot.kind, 'git_worktree');
+    assert.equal(writeLease.snapshot.access, 'read_write');
     await writeLease.cleanup('write-run');
 
     const nonGit = path.join(root, 'plain');
@@ -144,6 +146,7 @@ describe('GitWorktreeEnvironment', () => {
     const explicit = await provider.prepare(input('explicit', { version: 1, kind: 'shared_workspace', access: 'read_write' }));
     assert.equal(explicit.snapshot.kind, 'shared_workspace');
     assert.equal(explicit.access, 'read_write');
+    assert.equal(explicit.snapshot.access, 'read_write');
   });
 
   test('rejects unresolved merges, path IDs, and symlink escapes', async () => {

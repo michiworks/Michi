@@ -98,6 +98,7 @@ import {
   type CompanionCardKind,
   type CompanionConfigurableSource,
   type CompanionItemAction,
+  COMPANION_TRIAGE_CHOICES,
   type CompanionItemDto,
   type CompanionPostChangeAction,
   type CompanionSourceStatus,
@@ -142,6 +143,12 @@ import {
   getCompanionNotesState,
   getGoal,
   getItem,
+  saveCompanionTriage,
+  setCompanionMeta,
+  getCompanionMeta,
+  recordRun,
+  settleTriageFeedback,
+  lookFirstEnabled,
   isCompanionItemHidden,
   latestEventSeq,
   listEventsAfter,
@@ -232,6 +239,8 @@ export function setCompanionToolDeps(deps: CompanionToolDeps): void {
 // ── Hidden turns ────────────────────────────────────────────────────────────
 
 interface HiddenTurn {
+  feedbackIds?: readonly number[];
+  reviewItems?: ReadonlyMap<string, string>;
   kind: CompanionTurnKind;
   runId: string;
   quietNote: string | null;
@@ -264,8 +273,8 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
 }
 
 /** conversation.ts: a hidden turn of this kind is about to start under this chat turn id. */
-export function beginCompanionHiddenTurn(turnId: string, info: { kind: CompanionTurnKind; runId: string }): void {
-  remember(hiddenTurns, turnId, { kind: info.kind, runId: info.runId, quietNote: null, quietEnd: false, headline: null });
+export function beginCompanionHiddenTurn(turnId: string, info: { kind: CompanionTurnKind; runId: string; reviewItems?: ReadonlyMap<string, string>; feedbackIds?: readonly number[] }): void {
+  remember(hiddenTurns, turnId, { ...info, quietNote: null, quietEnd: false, headline: null });
 }
 
 /**
@@ -956,6 +965,23 @@ const RAISE_ACTIONS: readonly string[] = ['raise', 'lower'];
 const itemState = (item: Pick<CompanionItemDto, 'status' | 'snoozedUntil' | 'raised'>, at: number) =>
   ({ status: item.status, snoozedUntil: item.snoozedUntil, raised: companionItemRaise(item, at)?.reason ?? null });
 
+const triageItemTool = companionTool({
+  name: 'companion_triage_item', label: 'Review Today item',
+  description: 'Record the decision for one item assigned to this check-in. Explain who needs what, and suggest an editable Ask prompt in the user’s voice.',
+  parameters: { object: { itemId: f('string'), choice: f('string', { enum: COMPANION_TRIAGE_CHOICES }), reason: f('string'), ask: f('string') } },
+  sequential: true, acts: true,
+  run: (call) => {
+    const own = checkinTurnOf(call);
+    const input = parse(arg.object({ itemId: ID_ARG, choice: arg.oneOf(COMPANION_TRIAGE_CHOICES),
+      reason: arg.string({ trim: true, min: 1, max: 300 }), ask: arg.string({ trim: true, min: 1, max: 300 }) }), call.args);
+    const version = own && hiddenTurns.get(own.turnId)?.reviewItems?.get(input.itemId);
+    if (!own || !version) return refuse('This item was not assigned to this check-in.');
+    if (!saveCompanionTriage(input.itemId, version, { choice: input.choice, reason: input.reason, ask: input.ask, by: 'model' }, own.runId, call.now)) return 'Item already handled or changed.';
+    emit('items');
+    return 'Decision recorded.';
+  },
+});
+
 const updateItemTool = companionTool({
   name: 'companion_update_item',
   label: () => `Update ${agentName()}'s Today item`,
@@ -1146,7 +1172,7 @@ const setNotificationsTool = companionTool({
 const saveNotesTool = companionTool({
   name: 'companion_save_notes',
   label: () => `Save ${agentName()}'s notes`,
-  description: fill('tool.companion_save_notes', { maxChars: COMPANION_LIMITS.maxNotesChars }),
+  description: fill('tool.companion_save_notes', { maxChars: COMPANION_LIMITS.maxNotesChars, softChars: COMPANION_LIMITS.notesSoftChars }),
   parameters: { object: {
     notes: f('string', { description: 'The whole new notes; empty clears them.' }),
     expectedRevision: f('integer', { description: 'The revision of the notes you read.' }),
@@ -1157,9 +1183,17 @@ const saveNotesTool = companionTool({
     const input = parse(arg.object({ notes: arg.string(), expectedRevision: arg.int({ min: 0 }) }), call.args);
     try {
       // Who wrote them (§2.8 T1): only an untainted user turn's notes go back into [COMPANION CONTEXT].
-      const saved = setNotesByCompanion(input.notes, input.expectedRevision, writeOrigin(call));
+      const saved = companionTransaction(() => {
+        const result = setNotesByCompanion(input.notes, input.expectedRevision, writeOrigin(call));
+        const own = checkinTurnOf(call);
+        if (own && input.notes.trim()) settleTriageFeedback(hiddenTurns.get(own.turnId)?.feedbackIds ?? []);
+        return result;
+      });
       emit('notes');
-      return fill('result.notesSaved', { revision: saved.notesRevision });
+      const softChars = COMPANION_LIMITS.notesSoftChars;
+      return saved.notes.length > softChars
+        ? fill('result.notesSavedLong', { revision: saved.notesRevision, chars: saved.notes.length, softChars })
+        : fill('result.notesSaved', { revision: saved.notesRevision });
     } catch (error) {
       if (!(error instanceof CompanionError) || error.code !== 'notes_conflict') throw error;
       const current = getCompanionNotesState();
@@ -1418,6 +1452,7 @@ export const COMPANION_OWN_TOOLS: readonly AssistantTool[] = Object.freeze([
   itemsTool,
   itemTool,
   checkNowTool,
+  triageItemTool,
   updateItemTool,
   saveNotesTool,
   goalProgressTool,

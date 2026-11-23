@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, type CaptureMode } from '../fixtures/overlayDesktop';
 import { bootWithWorkspace, installMockApi, sseBody } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR, openSettings } from '../fixtures/shell';
+import { COMPOSER_EDITOR, liveBackdropFilters, openSettings } from '../fixtures/shell';
 
 // Four overlays, real chunk consumption and entrance/exit motion in one turn.
 test.setTimeout(60_000);
@@ -74,6 +74,8 @@ async function expectStable(page: Page, surface: Locator, label: string) {
   await expect(surface).toHaveCSS('backdrop-filter', 'none');
   await expect(surface).toHaveCSS('opacity', '1');
   await expect.poll(() => surface.evaluate(element => element.getAnimations().filter(animation => animation.playState === 'running').length)).toBe(0);
+  // Nor does anything beneath or beside the overlay read the page behind it.
+  expect(await liveBackdropFilters(page), label).toEqual([]);
   const node = await surface.elementHandle();
   const bounds = await surface.boundingBox();
   for (let i = 0; i < 5; i += 1) {

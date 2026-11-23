@@ -617,6 +617,28 @@ describe('views of a database a person made', () => {
     expect(screen.getByRole('tab', { name: 'Everything' })).toBeTruthy();
   });
 
+  it('moves along the views with the arrows, wrapping round, and to the ends with Home and End', () => {
+    const db = userDatabase();
+    const { config } = db.views[0];
+    setup({ ...db, views: [
+      { id: 'all', name: 'Everything', type: 'table', position: 0, config },
+      { id: 'board', name: 'By priority', type: 'board', position: 1, config },
+      { id: 'list', name: 'Short list', type: 'list', position: 2, config },
+    ] });
+    const tabs = screen.getAllByRole('tab');
+    const shown = () => screen.getByRole('tab', { selected: true }).textContent;
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    fireEvent.keyDown(tabs[0], { key: 'End' });
+    expect([shown(), document.activeElement]).toEqual(['Short list', tabs[2]]);
+    fireEvent.keyDown(tabs[2], { key: 'ArrowRight' });
+    expect([shown(), document.activeElement]).toEqual(['Everything', tabs[0]]);
+    fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
+    expect([shown(), document.activeElement]).toEqual(['Short list', tabs[2]]);
+    fireEvent.keyDown(tabs[2], { key: 'Home' });
+    expect([shown(), document.activeElement]).toEqual(['Everything', tabs[0]]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+  });
+
   it('offers each board card to the keyboard and keeps Enter for opening it', () => {
     setup(withView({ type: 'board' }));
     const card = within(screen.getByRole('region', { name: 'High' })).getByText('Book the hotel').closest('[data-thread-id]') as HTMLElement;

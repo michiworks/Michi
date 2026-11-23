@@ -39,7 +39,7 @@ export interface MemoryExtractionScheduler {
   deleteJob(id: string): void;
   updateJob(id: string, raw: unknown): unknown;
   cancelActiveRun(jobId: string): boolean;
-  wakeJobs(jobIds: readonly string[]): void;
+  wakeJobs(jobIds: readonly string[], scope?: 'memory'): void;
 }
 
 const UNSUPPORTED_REASON = 'Automatic memory runs only on a local Michi backend with background jobs; explicit memory still works.';
@@ -61,7 +61,7 @@ export function attachMemoryExtractionScheduler(scheduler: MemoryExtractionSched
 
 /** Wakes the attached scheduler's coordinator (a rebuild the user asked for); nothing without one. */
 export function wakeMemoryExtraction(): void {
-  attachedScheduler?.wakeJobs([]);
+  attachedScheduler?.wakeJobs([], 'memory');
 }
 
 // ── enrollment ───────────────────────────────────────────────────────────────
@@ -154,7 +154,7 @@ function onSettingsChanged(event: MemorySettingsChangedEvent): void {
     const now = Date.now();
     if (event.previousMode !== 'auto') restartAtCurrentPosition(event.ownerUserId, now);
     enrollMemoryExtraction(event.ownerUserId, now);
-    attachedScheduler?.wakeJobs([]);
+    attachedScheduler?.wakeJobs([], 'memory');
   } else if (event.previousMode === 'auto' && attachedScheduler) {
     cancelMemoryExtraction(event.ownerUserId, attachedScheduler);
   }
@@ -221,7 +221,7 @@ export function setMemoryExtractionPaused(input: {
     try { input.scheduler.updateJob(state.jobId, { enabled: true }); }
     catch (error) { log.warn('scheduler', 'could not restart automatic memory', { jobId: state.jobId, error: String(error) }); }
   }
-  input.scheduler.wakeJobs([]);
+  input.scheduler.wakeJobs([], 'memory');
 }
 
 /** Cancels the owner's running extraction (one workspace's, with workspaceId); it records as cancelled and saves nothing. */

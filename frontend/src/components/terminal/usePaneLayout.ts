@@ -1,12 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { resolvePaneLayout, type PaneWidthMode } from '../../state/paneLayout';
-import { PANE_ENTER_MS, PANE_EXIT_MS, PANE_EASE, SINGLE_PANE_EXIT } from './paneMotion';
+import { PANE_DOCK_RELEASE_EVENT, PANE_ENTER_MS, PANE_EXIT_MS, PANE_EASE, SINGLE_PANE_EXIT } from './paneMotion';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 
 const NO_EXITS: ReadonlySet<string> = new Set();
 type Clip = { left: number; right: number };
 const unclipped: Clip = { left: 0, right: 0 };
 const inset = (clip: Clip) => `inset(0px ${clip.right}px 0px ${clip.left}px)`;
+/** A pane's wrapper, or its caption's title or fill cell in the top bar. */
+const trackId = (element: HTMLElement) => element.dataset.nodeId ?? element.dataset.paneCaptionId ?? element.dataset.paneCaptionFill;
 
 interface Options {
   paneIds: readonly string[];
@@ -27,7 +29,8 @@ interface Options {
 /** Final text widths are committed once; only the pane surfaces move. */
 export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Options) {
   const { paneIds, customWidths, mode = 'adaptive', defaultPaneWidth, enabled, scope, exitingIds = NO_EXITS, zoomedId = null, appReduceMotion, onExitStart, onExitComplete } = options;
-  const [geometry, setGeometry] = useState({ width: 0, gap: 0, padding: 0 });
+  // dock: measured as the Michi panel left the strip its room (PANE_DOCK_RELEASE_EVENT).
+  const [geometry, setGeometry] = useState({ width: 0, gap: 0, padding: 0, dock: false });
   const [settledVersion, setSettledVersion] = useState(0);
   const animationRef = useRef<Animation | null>(null);
   const animations = useRef(new Map<string, { animation: Animation; from: Clip; to: Clip }>());
@@ -39,19 +42,26 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !enabled) return;
-    const measure = () => {
+    const measure = (dock = false) => {
       const style = getComputedStyle(element);
       const next = {
         width: element.clientWidth,
         gap: parseFloat(style.getPropertyValue('--term-dashboard-gap')) || 0,
         padding: parseFloat(style.getPropertyValue('--term-dashboard-padding')) || 0,
+        dock,
       };
       setGeometry(current => current.width === next.width && current.gap === next.gap && current.padding === next.padding ? current : next);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(element);
-    return () => observer.disconnect();
+    // In the panel's commit, so the panes start moving in the frame it starts to leave.
+    const onDockRelease = () => measure(true);
+    window.addEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
+    };
   }, [enabled, ref]);
 
   const layout = useMemo(() => {
@@ -105,7 +115,9 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
       + Math.max(0, trackWidths.length - 1) * geometry.gap;
     const finalExtent = geometry.padding + contentWidth + active.paddingRight;
     const scrollExtent = exitingIds.size ? Math.max(finalExtent, prev?.scrollExtent ?? 0) : finalExtent;
-    return { ...active, widths, positions, paneStyles, activeIds, contentWidth, scrollExtent, waitingForExit, zoomed, zoomHiddenIds };
+    // While an exit holds both tracks, the layout above counts the exiting pane too.
+    const edgePaneId = (waitingForExit ? paneIds : activeIds)[active.edgeIndex] ?? null;
+    return { ...active, widths, positions, paneStyles, activeIds, contentWidth, scrollExtent, waitingForExit, zoomed, zoomHiddenIds, edgePaneId };
   }, [geometry, paneIds, customWidths, exitingIds, mode, defaultPaneWidth, scope, zoomedId]);
 
   useLayoutEffect(() => {
@@ -144,11 +156,11 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
       return;
     }
     const children = Array.from(element.children).filter((child): child is HTMLElement =>
-      child instanceof HTMLElement && (child.hasAttribute('data-node-id') || child.hasAttribute('data-pane-caption-id')));
+      child instanceof HTMLElement && trackId(child) !== undefined);
     // React has already committed the new tracks. Reconstruct the old visual
     // coordinates from the last layout and sample transforms before any writes.
     const sampled = new Map(children.map(child => {
-      const id = child.dataset.nodeId ?? child.dataset.paneCaptionId!;
+      const id = trackId(child)!;
       const running = animations.current.get(id);
       const transform = running ? getComputedStyle(child).transform : 'none';
       const progress = running?.animation.effect?.getComputedTiming().progress ?? 0;
@@ -164,8 +176,12 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
     previous.current = next;
     const changedPanes = prev && (prev.ids.length !== paneIds.length || prev.ids.some((id, i) => id !== paneIds[i]));
     const changedExits = prev && (prev.exits.length !== exitingIds.size || prev.exits.some(id => !exitingIds.has(id)));
-    const canAnimate = prev && prev.scope === scope && prev.geometry === geometry && geometry.width > 0
-      && prev.defaultPaneWidth === defaultPaneWidth && (changedPanes || prev.mode !== mode || changedExits)
+    // The docked Michi panel left its room: the panes move into it as they do when a pane closes,
+    // the one left as after a close down to one (TR-25).
+    const intoDock = !!prev && prev.geometry !== geometry && geometry.dock
+      && prev.geometry.gap === geometry.gap && prev.geometry.padding === geometry.padding;
+    const canAnimate = prev && prev.scope === scope && (prev.geometry === geometry || intoDock) && geometry.width > 0
+      && prev.defaultPaneWidth === defaultPaneWidth && (changedPanes || prev.mode !== mode || changedExits || intoDock)
       && children.length > 0 && typeof children[0].animate === 'function'
       && !prefersReducedMotion(appReduceMotion);
     if (!canAnimate) {
@@ -181,7 +197,7 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
     const expandingSingle = prev.waitingForExit && !layout.waitingForExit && layout.activeIds.length === 1;
     const closing = prev.activeIds.some(id => !layout.activeIds.includes(id));
     for (const [i, child] of children.entries()) {
-      const id = child.dataset.nodeId ?? child.dataset.paneCaptionId!;
+      const id = trackId(child)!;
       const finalLeft = layout.positions[i];
       const width = layout.widths[i];
       const exiting = exitingIds.has(id);
@@ -209,7 +225,7 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
         if (!after) to.right = Math.max(to.right, width - to.left);
       } else {
         const oldIndex = prev.ids.indexOf(id);
-        if ((exitingIds.size || expandingSingle) && oldIndex >= 0) {
+        if ((exitingIds.size || expandingSingle || intoDock) && oldIndex >= 0) {
           from = { left: from.left, right: Math.max(from.right, width - prev.widths[oldIndex]) };
         }
         previousRight = start + width - from.right + geometry.gap;
@@ -223,7 +239,8 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
           { transform: layout.waitingForExit ? `translateX(${delta}px)` : 'translateX(0px)',
             ...(clipping ? { clipPath: inset(to) } : {}), ...(fading ? { opacity: layout.waitingForExit ? '0' : '1' } : {}) }],
         { duration: layout.waitingForExit ? SINGLE_PANE_EXIT.exit : expandingSingle ? SINGLE_PANE_EXIT.exitLayout
-          : closing ? PANE_EXIT_MS : PANE_ENTER_MS, easing: PANE_EASE, fill: 'both' },
+          : intoDock && layout.activeIds.length === 1 ? SINGLE_PANE_EXIT.exitLayout
+          : closing || intoDock ? PANE_EXIT_MS : PANE_ENTER_MS, easing: PANE_EASE, fill: 'both' },
       );
       animations.current.set(id, { animation, from, to });
       // Even a stationary pane supplies the reveal clock when all tracks grow.

@@ -1,3 +1,4 @@
+import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS, PREFS_KEY, PrefsProvider, usePrefs, type Prefs } from './prefs';
@@ -166,4 +167,33 @@ describe('saving to the backend', () => {
     await debounce();
     expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }], [{ trashTTLDays: 90, cornerRadius: 8 }]]);
   });
+});
+
+it('applies an agent text-size change in an open window and keeps a pending manual edit', async () => {
+  vi.useFakeTimers();
+  api.fetchPrefs.mockResolvedValue({ messageFontSize: 16, ...PERMISSIONS });
+  await act(async () => { mount(); });
+  api.fetchPrefs.mockResolvedValue({ messageFontSize: 18, ...PERMISSIONS });
+  await act(async () => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+  expect(current?.messageFontSize).toBe(18);
+  expect(document.documentElement.style.getPropertyValue('--message-body-size-base')).toBe('18px');
+  await debounce();
+  expect(api.savePrefs).not.toHaveBeenCalled();
+  act(() => setPref('messageFontSize', 14));
+  api.fetchPrefs.mockResolvedValue({ messageFontSize: 15, ...PERMISSIONS });
+  await act(async () => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+  expect(current?.messageFontSize).toBe(14);
+  await debounce();
+  expect(api.savePrefs).toHaveBeenCalledWith({ messageFontSize: 14 });
+});
+
+it('re-reads an agent change delivered while initial preference hydration was pending', async () => {
+  let firstAnswer!: (prefs: Record<string, unknown>) => void;
+  api.fetchPrefs.mockReturnValueOnce(new Promise(resolve => { firstAnswer = resolve; }));
+  api.fetchPrefs.mockResolvedValue({ messageFontSize: 18, ...PERMISSIONS });
+  mount();
+  act(() => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+  await act(async () => { firstAnswer({ messageFontSize: 16, ...PERMISSIONS }); });
+  expect(current?.messageFontSize).toBe(18);
+  expect(api.savePrefs).not.toHaveBeenCalled();
 });

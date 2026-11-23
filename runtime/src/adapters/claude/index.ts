@@ -8,3 +8,5 @@ export type {
   ClaudeAdapterOptions, ClaudeAdapterOptionsInput, ClaudeCliFlags, ClaudeHostApprovalRequest, ClaudeHostText, ClaudeLimits,
   ClaudeModelCatalogOptions, ClaudeModelProbe,
 } from './claudeAdapterOptions';
+
+export type { ClaudePromptCacheTtl } from './claudeBinary';

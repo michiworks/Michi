@@ -67,7 +67,7 @@ afterEach(() => hasFocus.mockRestore());
 describe('the Today tab', () => {
   it('counts what waits on the user and is those rows: the header can never disagree with them', () => {
     today();
-    expect(screen.getByRole('heading', { name: '2 things waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '2 waiting on you' })).toBeTruthy();
     const waiting = screen.getByRole('region', { name: 'Waiting on you' });
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
@@ -87,8 +87,9 @@ describe('the Today tab', () => {
       items: [...items, companionItem('e', { subtype: 'cr_approved', bucket: 'update', title: 'CR-7 is approved', summary: 'approved by Yuka · Add the retry', facts: { cr: 'CR-7' } })],
     });
     const mine = screen.getByRole('region', { name: 'On your plate' });
-    const fold = within(mine).getByRole('button', { name: /approved and not merged/ });
-    expect(fold.textContent).toContain('1 of your CRs is approved and not merged');
+    const fold = within(mine).getByRole('button', { name: /Approved, not merged/ });
+    // What it is, and how many beside it.
+    expect(fold.querySelector('.companion-fold__count')?.textContent).toBe('1');
     expect(within(mine).queryByRole('button', { name: /^Merge it/ })).toBeNull();
     fireEvent.click(fold);
     fireEvent.click(within(mine).getByRole('button', { name: 'Merge it: CR-7' }));
@@ -112,7 +113,7 @@ describe('the Today tab', () => {
       ],
     });
     const waiting = screen.getByRole('region', { name: 'Waiting on you' });
-    expect(screen.getByRole('heading', { name: '4 things waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '4 waiting on you' })).toBeTruthy();
     expect(within(waiting).queryByText('CR-9 is waiting for your review')).toBeNull();
     const spill = within(waiting).getByRole('button', { name: /more waiting on you/ });
     expect(spill.textContent).toContain('1 more waiting on you');
@@ -121,6 +122,23 @@ describe('the Today tab', () => {
     // The folded row is the same row, with the same step.
     expect(within(waiting).getByText('CR-9 is waiting for your review')).toBeTruthy();
     expect(within(waiting).getByRole('button', { name: 'Review it: CR-9 is waiting for your review' })).toBeTruthy();
+  });
+
+  it('opens every fold and the groups inside them at once, and closes them all again', () => {
+    today({
+      items: [
+        ...items,
+        companionItem('e', { subtype: 'cr_approved', bucket: 'update', title: 'CR-7 is approved', facts: { cr: 'CR-7' } }),
+        companionItem('f', { title: 'Email from Yuka', summary: 'Offsite — 1 unread', source: 'email', subtype: 'email_unread', bucket: 'update', severity: 'digest' }),
+      ],
+    });
+    const toggles = () => Array.from(document.querySelectorAll('.companion-fold__summary:not(.companion-reminder-add), .companion-hit[aria-expanded]'), (el) => el.getAttribute('aria-expanded'));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    // On your plate, Tucked away, and Yuka's two mails inside it; a reminder's form is not a fold.
+    expect(toggles()).toEqual(['true', 'true', 'true']);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(toggles()).toEqual(['false', 'false']);
+    expect(screen.getByRole('button', { name: 'Expand all' })).toBeTruthy();
   });
 
   it('marks seen the new items it has on screen, not the ones still folded away', () => {
@@ -253,6 +271,12 @@ describe('what Michi can’t do, above everything else', () => {
   });
 });
 
+/** "Moved by <name>" is one row of Everything else; its lines open under it. */
+function openMoved(name = 'Michi'): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Moved by ${name}`) }));
+  return screen.getByRole('region', { name: 'Everything else' });
+}
+
 describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
   const change = (overrides: Partial<CompanionCheckinChangeDto>): CompanionCheckinChangeDto => ({
     id: 'crc-1', runId: 'cmr-1', targetKind: 'item', targetId: 'gone', action: 'dismiss', reason: 'merged yesterday',
@@ -265,10 +289,14 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
   it('lists what it took off Today, by the agent’s name with its reason, and Undo puts it back', async () => {
     mocks.act.mockResolvedValueOnce(companionItem('gone', { title: 'CR-9 needs attention', status: 'seen' }));
     today({ checkinChanges: [change({}), snooze({})] });
-    const moved = screen.getByRole('region', { name: 'Moved by Michi' });
+    const summary = screen.getByRole('button', { name: /^Moved by Michi/ });
+    expect(summary.querySelector('.companion-fold__count')?.textContent).toBe('2');
+    const moved = openMoved();
     const dismissed = moved.querySelector<HTMLElement>('[data-moved-item-id="gone"]')!;
     expect(dismissed.textContent).toContain('CR-9 needs attention');
-    expect(dismissed.textContent).toContain('Dismissed by Michi — merged yesterday · Undo');
+    expect(dismissed.querySelector('.companion-moved__by')!.textContent).toBe('Dismissed by Michi — merged yesterday');
+    // Undo and the feedback are two steps, apart.
+    expect([...dismissed.querySelectorAll('.companion-moved__acts button')].map((button) => button.textContent)).toEqual(['Undo', 'Should have told me']);
     expect(moved.querySelector('[data-moved-item-id="later"]')!.textContent).toContain('Snoozed by Michi — after the meeting');
     fireEvent.click(within(dismissed).getByRole('button', { name: 'Undo: CR-9 needs attention' }));
     await waitFor(() => expect(mocks.act).toHaveBeenCalledWith('gone', { action: 'restore' }));
@@ -278,6 +306,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
   it('says so when Undo fails', async () => {
     mocks.act.mockRejectedValueOnce(new Error('Item not found'));
     today({ checkinChanges: [change({})] });
+    openMoved();
     fireEvent.click(screen.getByRole('button', { name: 'Undo: CR-9 needs attention' }));
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Couldn’t put it back: Item not found'));
   });
@@ -294,7 +323,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
         change({ id: 'crc-goal', targetKind: 'goal', targetId: 'g1', action: 'remove' }),
       ],
     });
-    expect(screen.queryByRole('region', { name: 'Moved by Michi' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Moved by Michi/ })).toBeNull();
   });
 
   it('says which item on Today it brought back, and why', () => {
@@ -313,7 +342,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
           change({ id: 'crc-resolved', targetId: 'resolved', standing: false }),
         ],
       });
-      expect(screen.queryByRole('region', { name: 'Moved by Michi' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Moved by Michi/ })).toBeNull();
     });
 
     it('says nothing on an item that is back because the user’s own snooze ran out', () => {
@@ -329,7 +358,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
           snooze({ id: 'crc-over', targetId: 'over', title: 'Old alarm', at: longAgo, snoozedUntil: Date.now() - 60_000 }),
         ],
       });
-      const moved = screen.getByRole('region', { name: 'Moved by Michi' });
+      const moved = openMoved();
       expect(moved.querySelector('[data-moved-item-id="week"]')!.textContent).toContain('Snoozed by Michi — after the meeting');
       expect(moved.querySelector('[data-moved-item-id="over"]')).toBeNull();
     });
@@ -337,6 +366,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
     it('does not say an Undo worked when the item could not come back: it resolved meanwhile', async () => {
       mocks.act.mockResolvedValueOnce(companionItem('gone', { title: 'CR-9 needs attention', status: 'resolved', resolvedAt: Date.now() }));
       today({ checkinChanges: [change({})] });
+      openMoved();
       fireEvent.click(screen.getByRole('button', { name: 'Undo: CR-9 needs attention' }));
       await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('“CR-9 needs attention” is no longer open, so it can’t go back on Today'));
       expect(mocks.toast).not.toHaveBeenCalledWith('Put “CR-9 needs attention” back on Today');
@@ -346,6 +376,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
       mocks.act.mockResolvedValueOnce(companionItem('gone', { title: 'CR-9 needs attention', status: 'seen' }));
       const base = companionSnapshot().settings;
       today({ checkinChanges: [change({})], settings: { ...base, sources: { ...base.sources, cr: { ...base.sources.cr, enabled: false } } } });
+      openMoved();
       fireEvent.click(screen.getByRole('button', { name: 'Undo: CR-9 needs attention' }));
       await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Put “CR-9 needs attention” back, but its source is off in Settings, so Today doesn’t show it'));
       expect(mocks.toast).not.toHaveBeenCalledWith('Put “CR-9 needs attention” back on Today');
@@ -356,7 +387,7 @@ describe('what a check-in did on Today (DESIGN-v2 §2.7)', () => {
     resetCompanionStoreForTests({ snapshot: companionSnapshot({ settings: { ...companionSnapshot().settings, displayName: 'Robin' } }) });
     try {
       today({ checkinChanges: [change({})] });
-      const moved = screen.getByRole('region', { name: 'Moved by Robin' });
+      const moved = openMoved('Robin');
       expect(moved.textContent).toContain('Dismissed by Robin — merged yesterday');
     } finally {
       resetCompanionStoreForTests();
@@ -378,11 +409,16 @@ describe('reminders on Today', () => {
     expect(within(section).getByText('Workdays at 16:00')).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: 'Pause: Send the status mail' }));
     await waitFor(() => expect(mocks.setReminder).toHaveBeenCalledWith('rem-1', 'paused'));
+    // Adding waits behind its row; the form opens in place (a sheet on a phone).
+    expect(within(section).queryByRole('textbox', { name: 'Reminder' })).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: 'Remind me…', expanded: false }));
     fireEvent.change(within(section).getByRole('textbox', { name: 'Reminder' }), { target: { value: 'Ping Alex' } });
+    expect(within(section).getByRole('radio', { name: 'Tomorrow 9:00' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(section).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(mocks.addReminder).toHaveBeenCalled());
     const [input] = mocks.addReminder.mock.calls[0];
     expect(input.text).toBe('Ping Alex');
     expect(new Date(input.at).getHours()).toBe(9);
+    await waitFor(() => expect(within(section).queryByRole('textbox', { name: 'Reminder' })).toBeNull());
   });
 });

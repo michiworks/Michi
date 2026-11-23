@@ -1,7 +1,9 @@
 import { CHAT_STREAM_EVENTS, type ChatStreamEvent } from 'michi-shared';
 import { currentAssistantNodeId } from '../../assistant/store';
+import { subscribeChatBlockSubmitted } from '../attentionSignals';
 import { log } from '../logger';
 import { companionEvents, type CompanionEventBus } from './delivery';
+import { isItemWorkNode } from './itemWorkStore';
 import { resolveMichiWaitingItem } from './sources/michi';
 
 /** The part of chatHub this reads: its window-scoped feed, foreground turns included (chatHub.subscribeBackground). */
@@ -20,6 +22,8 @@ export interface ConversationWaitingDeps {
   bus?: CompanionEventBus;
   /** Clears a stored Today wait only when the current conversation no longer waits. */
   resolveWaitingItem?: (nodeId: string) => boolean;
+  /** A conversation Michi started for a Today item (itemWorkStore.ts): its turns move that item's row. */
+  isItemWorkNode?: (nodeId: string) => boolean;
 }
 
 /** V's turns watched at once; the oldest goes first past it (a turn whose end this never saw). */
@@ -30,13 +34,24 @@ const MAX_TURNS = 100;
  * chatHub): V asking for an approval or an answer, or no longer, is a
  * `companion_changed` (`conversation`), after which the tray fetches its menu
  * again. Every conversation's answered request or turn transition also
- * clears its stale Today item, without waiting for two source polls.
+ * clears its stale Today item, without waiting for two source polls, and so
+ * does a chat block's stored answer or skip: a skip starts no turn.
+ * The turns of a conversation Michi started for a Today item move that
+ * item's row the same way (itemWorkStore.ts reads them at snapshot time).
  * Notifying the request is the attention service's. Returns the unsubscribe.
  */
 export function watchConversationWaiting(deps: ConversationWaitingDeps): () => void {
   const bus = deps.bus ?? companionEvents;
   const conversationNodeId = deps.conversationNodeId ?? currentAssistantNodeId;
   const resolveWaitingItem = deps.resolveWaitingItem ?? resolveMichiWaitingItem;
+  const isItemWork = deps.isItemWorkNode ?? isItemWorkNode;
+  const stopBlocks = subscribeChatBlockSubmitted(({ nodeId }) => {
+    try {
+      if (resolveWaitingItem(nodeId)) bus.emitChanged('items');
+    } catch (error) {
+      log.warn('chat', 'conversation waiting signal failed', { err: error instanceof Error ? error.message : String(error) });
+    }
+  });
   /** V's turns that waited on the user, by turn (or node, for frames that name none). */
   const waited = new Set<string>();
   const isV = (nodeId: string): boolean => {
@@ -47,7 +62,7 @@ export function watchConversationWaiting(deps: ConversationWaitingDeps): () => v
     }
   };
   const changed = () => bus.emitChanged('conversation');
-  return deps.hub.subscribeBackground({
+  const stopFeed = deps.hub.subscribeBackground({
     includeForeground: true,
     send: (chatId, event) => {
       try {
@@ -60,6 +75,17 @@ export function watchConversationWaiting(deps: ConversationWaitingDeps): () => v
           case CHAT_STREAM_EVENTS.done:
           case CHAT_STREAM_EVENTS.error:
             if (resolveWaitingItem(nodeId)) bus.emitChanged('items');
+        }
+        // An item's work started, waits, was answered or ended: its row reads it again.
+        switch (event.event) {
+          case CHAT_STREAM_EVENTS.turnStart:
+          case CHAT_STREAM_EVENTS.permissionRequest:
+          case CHAT_STREAM_EVENTS.userInputRequest:
+          case CHAT_STREAM_EVENTS.permissionResolved:
+          case CHAT_STREAM_EVENTS.userInputResolved:
+          case CHAT_STREAM_EVENTS.done:
+          case CHAT_STREAM_EVENTS.error:
+            if (isItemWork(nodeId)) bus.emitChanged('items');
         }
         switch (event.event) {
           case CHAT_STREAM_EVENTS.permissionRequest:
@@ -87,4 +113,8 @@ export function watchConversationWaiting(deps: ConversationWaitingDeps): () => v
     },
     close: () => {},
   });
+  return () => {
+    stopBlocks();
+    stopFeed();
+  };
 }

@@ -4,7 +4,7 @@ const api = vi.hoisted(() => ({ fetchTreeMessageSnapshot: vi.fn(), fetchTreeMess
 vi.mock('../services/api', () => api);
 import {
   LOCAL_FIRST_PAGE_MIN_MESSAGES, TREE_FIRST_PAGE, TREE_FIRST_PAGE_LIMIT, TREE_PREFETCH_CONCURRENCY, TREE_PREFETCH_LIMIT,
-  TREE_PREFETCH_TTL_MS, TreeMessageRequests, sameTreeMessageAnchor,
+  TREE_PREFETCH_TTL_MS, TREE_PRELOAD_PAGE, TreeMessageRequests, sameTreeMessageAnchor,
 } from './treeMessageRequests';
 
 const projects: Project[] = Array.from({ length: 8 }, (_, i) => ({
@@ -173,6 +173,31 @@ describe('provider-scoped tree reads', () => {
     expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(2);
     expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledExactlyOnceWith('ws-2', 't2', undefined, expect.any(AbortSignal));
     desktop.clear();
+  });
+
+  it('preloads a first page that stays out of the remote cache until a foreground read joins it', async () => {
+    const page = { messages: [] };
+    api.fetchTreeMessagePage.mockReset().mockResolvedValue(page);
+    const onRemotePage = vi.fn();
+    const pool = new TreeMessageRequests({ onRemotePage, phoneLayout: () => false });
+    // A short local tree, which opening reads whole, preloads its newest few messages only.
+    const local = pool.preload(projects[0], 't0', nodes)!;
+    await expect(local.promise).resolves.toBe(page);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledExactlyOnceWith('ws-0', 't0', undefined, expect.any(AbortSignal), TREE_PRELOAD_PAGE);
+    expect(TREE_PRELOAD_PAGE.limit).toBe(6);
+    expect(api.fetchTreeMessageSnapshot).not.toHaveBeenCalled();
+    expect(local.foreground).toBe(false);
+
+    await pool.preload({ ...projects[1], backendConnectionId: 'remote-a' }, 't1', nodes)!.promise;
+    expect(onRemotePage).not.toHaveBeenCalled();
+
+    const remote = { ...projects[2], backendConnectionId: 'remote-a' };
+    const joined = pool.preload(remote, 't2', nodes)!;
+    expect(pool.acquire(remote, 't2', nodes, signal())).toBe(joined);
+    await joined.promise;
+    expect(joined.foreground).toBe(true);
+    expect(onRemotePage).toHaveBeenCalledExactlyOnceWith(remote, 't2', page);
+    pool.clear();
   });
 
   it('hands a read started before its nodes existed to the first caller for that tree', async () => {

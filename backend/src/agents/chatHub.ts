@@ -1,3 +1,4 @@
+import { timedSync } from '../services/performanceDiagnostics';
 import { randomUUID } from "node:crypto";
 import {
   applyTurnEvent,
@@ -46,6 +47,7 @@ import { assistantPurposeOf, isAssistantNode } from '../assistant/identity';
 import { assistantCwd } from '../assistant/store';
 import { prepareAssistantAttachments } from '../assistant/attachments';
 import { ReportedRuntimeError } from 'michi-runtime/internal/contract/errors';
+import type { RuntimeErrorCategory } from 'michi-runtime';
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
 import { discardBackgroundTurn } from "michi-runtime/internal/core/backgroundTurns";
 import { chatNodeOf, isRunOwner } from './ownerMapping';
@@ -55,6 +57,7 @@ import { coreBeginAndFinalizeTurn } from '../services/turnPersistence.core';
 import { mainThreadDb } from '../services/turnPersistence.mainAdapter';
 import { memoryInjector as defaultMemoryInjector, type MemoryInjector, type PreparedMemoryContext } from './memoryInjection';
 import { instructionsInjector as defaultInstructionsInjector, type InstructionsInjector, type PreparedInstructionsContext } from './instructionsInjection';
+import { delegationInjector as defaultDelegationInjector, type DelegationInjector, type PreparedDelegationContext } from './delegationInjection';
 import { MAINTENANCE_CHECKPOINT_PACING, TURN_CHECKPOINT_PACING, TurnCheckpointScheduler } from './turnCheckpoints';
 
 export interface HubSubscriber {
@@ -139,6 +142,8 @@ interface TurnLog {
    * a restart as proof the commit succeeded.
    */
   lastPersistenceError?: { message: string; recoverable: boolean; occurredAt: number };
+  /** The category of the runtime_error the turn ended with, when the runtime gave one (turnErrorCategory). */
+  errorCategory?: RuntimeErrorCategory;
   /**
    * DESIGN-v2 §3.2: no subscriber of any kind sees this turn, live or in a
    * replay, and getSnapshot does not report it: a Companion check-in in its
@@ -598,11 +603,16 @@ function titleSourceOf(args: StartTurnArgs): { text: string; context?: string } 
   return context ? { text, context } : { text };
 }
 
-/** A host block a turn carries (Michi Memory, workspace instructions): the session holds it once the turn completes. */
-type InjectedTurnContext = Pick<PreparedMemoryContext | PreparedInstructionsContext, 'delivered'>;
+/** A host block a turn carries (Michi Memory, workspace instructions, the delegation policy): the session holds it once the turn completes. */
+type InjectedTurnContext = Pick<PreparedMemoryContext | PreparedInstructionsContext | PreparedDelegationContext, 'delivered'>;
 
 function injectedContexts(...contexts: Array<InjectedTurnContext | null>): InjectedTurnContext[] {
   return contexts.filter((context): context is InjectedTurnContext => context !== null);
+}
+
+/** The workspace instructions and the delegation policy a turn carries, as one instructionsContext. */
+function instructionsContext(instructions: PreparedInstructionsContext | null, delegation: PreparedDelegationContext | null): string | undefined {
+  return [instructions?.text, delegation?.text].filter(Boolean).join('\n\n') || undefined;
 }
 
 /** What a turn stops with on a runtime_error event; ReportedRuntimeError keeps its code. */
@@ -653,6 +663,7 @@ export class ChatHub {
   private readonly pageManifestBuilder: typeof buildPageManifest;
   private readonly memoryInjector: Pick<MemoryInjector, 'prepare' | 'forget'> | null;
   private readonly instructionsInjector: Pick<InstructionsInjector, 'prepare' | 'forget'> | null;
+  private readonly delegationInjector: Pick<DelegationInjector, 'prepare' | 'forget'> | null;
   private readonly turnFinalizedListeners = new Set<(turn: TurnFinalizedEvent) => void>();
   private readonly isAssistantNode: (nodeId: string) => boolean;
   private readonly assistantPurposeOf: (nodeId: string) => string;
@@ -676,6 +687,8 @@ export class ChatHub {
     memoryInjector?: Pick<MemoryInjector, 'prepare' | 'forget'> | null;
     /** Workspace instructions after a session's first turn (agents/instructionsInjection); defaults as memoryInjector does. */
     instructionsInjector?: Pick<InstructionsInjector, 'prepare' | 'forget'> | null;
+    /** The chat's delegation policy (agents/delegationInjection); defaults as memoryInjector does. */
+    delegationInjector?: Pick<DelegationInjector, 'prepare' | 'forget'> | null;
     /** Whether a node is an assistant conversation (assistant/identity); injectable for harness tests. */
     isAssistantNode?: (nodeId: string) => boolean;
     /** An assistant conversation's recorded purpose (assistant/identity); injectable for harness tests. */
@@ -697,6 +710,9 @@ export class ChatHub {
     this.instructionsInjector = opts.instructionsInjector === undefined
       ? (opts.persistence ? null : defaultInstructionsInjector)
       : opts.instructionsInjector;
+    this.delegationInjector = opts.delegationInjector === undefined
+      ? (opts.persistence ? null : defaultDelegationInjector)
+      : opts.delegationInjector;
     // A hub built with injected persistence is a test harness; it must not
     // reach into the runtime registry unless the test asks for it.
     this.titleGenerator = opts.titleGenerator === undefined
@@ -793,7 +809,7 @@ export class ChatHub {
     };
     for (const listener of this.turnFinalizedListeners) {
       try {
-        listener(event);
+        timedSync('turn-finalized listener', () => listener(event));
       } catch (err) {
         appLog.warn('chat', 'turn finalized listener failed', { chatId, turnId: log.turnId, error: err instanceof Error ? err.message : String(err) });
       }
@@ -848,6 +864,15 @@ export class ChatHub {
 
   requestedTurnStatus(turnId: string): DurableTurnIdentity['status'] | null {
     return this.lookupDurableTurn(turnId)?.status ?? null;
+  }
+
+  /**
+   * The runtime's category of the failure a turn ended with (its
+   * runtime_error event's), while this process holds the turn's log; the
+   * wire error code is another vocabulary. Null when it gave none.
+   */
+  turnErrorCategory(turnId: string): RuntimeErrorCategory | null {
+    return this.findLogByTurnId(turnId)?.errorCategory ?? null;
   }
 
   resolveActiveInvocationAnchor(input: {
@@ -1455,13 +1480,14 @@ export class ChatHub {
   }
 
   /**
-   * The session may no longer hold the Michi Memory block or the workspace
-   * instructions it was sent (a runtime command such as /clear or /compact
-   * ran on it): its next turn carries them again.
+   * The session may no longer hold the Michi Memory block, the workspace
+   * instructions or the delegation policy it was sent (a runtime command
+   * such as /clear or /compact ran on it): its next turn carries them again.
    */
   forgetInjectedMemory(session: AgentSession): void {
     this.memoryInjector?.forget(session);
     this.instructionsInjector?.forget(session);
+    this.delegationInjector?.forget(session);
   }
 
   /**
@@ -1510,6 +1536,16 @@ export class ChatHub {
     return this.instructionsInjector.prepare({
       session, workspaceId: log.snapshot.workspaceId, nodeId: log.nodeId, turnId: log.turnId,
     });
+  }
+
+  /** What a turn about to be sent carries of the chat's delegation policy (agents/delegationInjection), or null. */
+  private prepareDelegation(session: AgentSession, log: TurnLog): PreparedDelegationContext | null {
+    if (!this.delegationInjector) return null;
+    if (this.leadsWithRuntimeCommand(log)) {
+      this.delegationInjector.forget(session);
+      return null;
+    }
+    return this.delegationInjector.prepare({ session, ownerUserId: log.ownerUserId, nodeId: log.nodeId });
   }
 
   /** Follows a runtime event for the host blocks: a compaction drops them, a completed turn delivers them. */
@@ -1871,6 +1907,8 @@ export class ChatHub {
     const memory = args.maintenanceContext || args.memoryContext !== undefined ? null : this.prepareMemory(args.session, log);
     const memoryContext = args.maintenanceContext ? null : args.memoryContext ?? memory?.text ?? null;
     const instructions = args.maintenanceContext ? null : this.prepareInstructions(args.session, log);
+    const delegation = args.maintenanceContext ? null : this.prepareDelegation(args.session, log);
+    const instructionsText = instructionsContext(instructions, delegation);
     const events = (async function* (): AsyncIterableIterator<NormalizedEvent> {
       // Stop can reserve this id while begin() commits, or arrive from
       // a synchronous turn_start subscriber. Never dispatch that work.
@@ -1881,14 +1919,14 @@ export class ChatHub {
       yield* args.session.send(args.text, {
         assistantMessageId: assistantId,
         ...(log.snapshot.userMessage?.id ? { userMessageId: log.snapshot.userMessage.id } : {}),
-        ...(instructions?.text ? { instructionsContext: instructions.text } : {}),
+        ...(instructionsText ? { instructionsContext: instructionsText } : {}),
         ...(memoryContext ? { memoryContext } : {}),
         ...(pageContext ? { pageContext } : {}),
         ...(args.maintenanceContext ? { maintenanceContext: args.maintenanceContext } : {}),
         turnId: log.turnId,
       });
     })();
-    const done = this.runSelfTurn(args.chatId, log, events, args.session, injectedContexts(memory, instructions));
+    const done = this.runSelfTurn(args.chatId, log, events, args.session, injectedContexts(memory, instructions, delegation));
     this.requestedSelfTurnCompletions.set(args.turnId, done);
     void done.then(
       () => this.requestedSelfTurnCompletions.delete(args.turnId),
@@ -2370,6 +2408,7 @@ export class ChatHub {
       ? err.code
       : undefined;
     const code = interruptedByShutdown ? BACKEND_RESTARTED_ERROR : chatStreamErrorCode(err) ?? acpErrorKind ?? reportedKind;
+    if (err instanceof ReportedRuntimeError && err.category !== undefined) log.errorCategory = err.category;
     if (interruptedByShutdown) {
       message = BACKEND_RESTARTED_MESSAGE;
     }
@@ -2554,6 +2593,8 @@ export class ChatHub {
       });
       const memory = this.prepareMemory(session, log);
       const instructions = this.prepareInstructions(session, log);
+      const delegation = this.prepareDelegation(session, log);
+      const instructionsText = instructionsContext(instructions, delegation);
       const uploaded = log.snapshot.userMessage?.metadata?.attachments;
       const input = uploaded?.length && isAssistantNode(log.nodeId)
         ? prepareAssistantAttachments(log.wireText, uploaded, assistantCwd())
@@ -2562,14 +2603,14 @@ export class ChatHub {
         attachments: input.attachments,
         assistantMessageId: log.assistantId,
         userMessageId: log.snapshot.userMessage?.id,
-        ...(instructions?.text ? { instructionsContext: instructions.text } : {}),
+        ...(instructionsText ? { instructionsContext: instructionsText } : {}),
         ...(memory ? { memoryContext: memory.text } : {}),
         ...(pageContext ? { pageContext } : {}),
         turnId: log.turnId,
         ...(log.humanOrigin ? { humanOrigin: true } : {}),
         ...(log.skill ? { skill: log.skill } : {}),
         ...(log.titleSource ? { titleSource: log.titleSource } : {}),
-      }), session, injectedContexts(memory, instructions));
+      }), session, injectedContexts(memory, instructions, delegation));
     } catch (err) {
       await this.failTurn(chatId, log, err);
     } finally {

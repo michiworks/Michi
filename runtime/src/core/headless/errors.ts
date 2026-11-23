@@ -21,9 +21,9 @@ function isCategory(value: unknown): value is RuntimeErrorCategory {
 }
 
 function inferredCategory(text: string): RuntimeErrorCategory {
-  if (/api.?key|credential|unauthori[sz]ed|forbidden|auth/.test(text)) return 'auth';
+  if (/api.?key|credential|unauthori[sz]ed|forbidden|\b403\b|auth/.test(text)) return 'auth';
   if (/unsupported|not supported|unknown model|invalid model|incompatible/.test(text)) return 'incompatible';
-  if (/capacity|concurren|rate.?limit|too many/.test(text)) return 'capacity';
+  if (/capacity|concurren|rate.?limit|too many|\b429\b/.test(text)) return 'capacity';
   if (/timeout|timed out|econn|socket|process exited|temporar/.test(text)) return 'transient';
   return 'terminal';
 }

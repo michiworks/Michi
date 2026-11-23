@@ -41,14 +41,46 @@
   pointer-events: none;
 }
 
-/* Back control for a drawer that fills a phone screen: a finger-sized target,
-   with negative margins so the header keeps its height and the chevron sits
-   near the content's left edge. */
-.ui-overlay-close.drawer-shell-back {
-  width: 36px;
+/* Back control for a drawer that fills a phone screen: the chevron and the
+   title are one finger-sized target. The Back button stretches over the
+   title (ST-20) and the target draws its fill and focus ring. Negative
+   margins keep the header's height, the chevron near the content's left
+   edge and the title where it was. */
+.drawer-shell-back-target {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
   height: 36px;
-  margin: -7px 0 -7px -10px;
+  margin: -7px -8px -7px -10px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--ui-radius-sm);
+  transition: background var(--t-soft) var(--t-ease);
 }
+.drawer-shell-back-target > .ui-overlay-close.drawer-shell-back {
+  width: 16px;
+  height: 16px;
+  background: transparent;
+  outline: 2px solid transparent;
+}
+.drawer-shell-back::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.drawer-shell-back-target > .ui-overlay-title { transition: color var(--t-soft) var(--t-ease); }
+@media (hover: hover) {
+  .drawer-shell-back-target:has(> .drawer-shell-back:hover) { background: var(--term-hover-bg, var(--term-alt)); }
+  .drawer-shell-back-target:has(> .drawer-shell-back:hover) > .ui-overlay-title { color: var(--term-fg); }
+}
+/* A ghost control: it presses a step darker than its hover (ST-06). */
+.drawer-shell-back-target:has(> .drawer-shell-back:active) {
+  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
+}
+.drawer-shell-back-target:has(> .drawer-shell-back:active) > .ui-overlay-title { color: var(--term-fg); }
+.drawer-shell-back-target:has(> .drawer-shell-back:focus-visible) { outline: var(--focus-ring); }
 
 .drawer-shell-panel[data-motion='instant'] {
   transition: none;

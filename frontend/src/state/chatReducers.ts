@@ -172,6 +172,7 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
                   size: a.context.size ?? c.size,
                   origin: a.context.origin ?? c.origin,
                   kind: a.context.kind ?? c.kind,
+                  ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
                   updatedAt: now,
                 }
               : c,
@@ -199,6 +200,7 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
         origin: a.context.origin,
         source: a.context.source ?? 'user',
         kind: a.context.kind,
+        ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -227,6 +229,7 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
                   size: a.context.size ?? c.size,
                   origin: a.context.origin ?? c.origin,
                   kind: a.context.kind ?? c.kind,
+                  ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
                   updatedAt: now,
                 }
               : c,
@@ -243,6 +246,7 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
         origin: a.context.origin,
         source: a.context.source ?? 'agent',
         kind: a.context.kind,
+        ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -348,6 +352,7 @@ export function reduceNodes(
           // Carried as currentModeId so startStream can request it at ensure-session
           // time; bind-chat overwrites it with the runtime's actual mode once bound.
           currentModeId: action.modeId,
+          serviceTier: action.serviceTier,
           viewedAt: Date.now(),
           ...initialCompletionFacts(action.projectId),
         },
@@ -418,7 +423,10 @@ export function reduceNodes(
       const durable = steeredUserMessage(action.data);
       if (assistantIndex < 0 || !durable) return nodes;
       const exists = n.messages.some((m) => m.id === durable.id);
-      const pendingQueued = n.pendingQueued?.filter((q) => q.id !== action.data.queueId);
+      // A steer of several queued entries names one of them, and each remembers it (steerOf): they leave together.
+      // The request may have let go by now: its response can be lost while its turn takes the message.
+      const named = action.data.queueId;
+      const pendingQueued = named ? n.pendingQueued?.filter((q) => q.id !== named && q.steerOf !== named) : n.pendingQueued;
       if (exists && pendingQueued?.length === n.pendingQueued?.length) return nodes;
       const message = {
         ...mapMessageRow({
@@ -427,13 +435,16 @@ export function reduceNodes(
         }),
         arrivedAt: Date.now(),
       };
-      return { ...nodes, [action.nodeId]: {
+      const updated = {
         ...n,
-        pendingQueued: pendingQueued?.length ? pendingQueued : undefined,
         messages: exists ? n.messages : [
           ...n.messages.slice(0, assistantIndex), message, ...n.messages.slice(assistantIndex),
         ],
-      } };
+      };
+      // The pause ends with the queue it paused.
+      if (!pendingQueued?.length) { delete updated.pendingQueued; delete updated.queueErrored; delete updated.queueStopped; }
+      else updated.pendingQueued = pendingQueued;
+      return { ...nodes, [action.nodeId]: updated };
     }
     case 'observer-turn-start': {
       const n = nodes[action.nodeId];
@@ -1475,9 +1486,13 @@ export function reduceNodes(
     case 'queue-steering': {
       const n = nodes[action.nodeId];
       if (!n?.pendingQueued?.some((q) => q.id === action.queueId)) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, pendingQueued: n.pendingQueued.map((q) =>
-        q.id === action.queueId ? { ...q, steering: action.steering } : q,
-      ) } };
+      return { ...nodes, [action.nodeId]: { ...n, pendingQueued: n.pendingQueued.map((q) => {
+        if (q.id !== action.queueId) return q;
+        const next = { ...q, steering: action.steering };
+        if (action.steerOf === null) delete next.steerOf;
+        else if (action.steerOf) next.steerOf = action.steerOf;
+        return next;
+      }) } };
     }
     case 'dequeue-message': {
       const n = nodes[action.nodeId];

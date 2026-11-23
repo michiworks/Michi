@@ -4,7 +4,7 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 
 const COMPOSER = '.terminal-dashboard .terminal-composer';
 
-async function bootPhone(browser: Browser, baseURL: string | undefined, reduceMotion: boolean) {
+async function bootPhone(browser: Browser, baseURL: string | undefined, reduceMotion: boolean, holdReply = false) {
   const context = await browser.newContext({ baseURL, viewport: { width: 440, height: 900 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   await installMockApi(page, { streamEvents: [
@@ -34,6 +34,19 @@ async function bootPhone(browser: Browser, baseURL: string | undefined, reduceMo
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'phone::tree': ['root'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'phone::tree': 'root' }));
   }, reduceMotion);
+  // A reply that never ends, so what is sent next queues.
+  if (holdReply) await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!/\/chats\/[^/]+\/message$/.test(url)) return original(input, init);
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(encoder.encode('event: turn_start\ndata: {"turnId":"held-turn","assistantId":"held-assistant","userText":"Start a turn","seq":0}\n\n'));
+        controller.enqueue(encoder.encode('event: chunk\ndata: {"text":"Still working on it."}\n\n'));
+      } }), { headers: { 'content-type': 'text/event-stream' } });
+    };
+  });
   await page.goto('/');
   await openThreadFromSidebar(page, 'Root note');
   await expect(page.locator(COMPOSER)).toHaveAttribute('data-collapsed', 'true');
@@ -52,6 +65,19 @@ const layout = (page: Page) => page.locator(COMPOSER).evaluate((root) => {
 });
 
 const field = (page: Page) => page.locator(`${COMPOSER} [contenteditable="true"]`);
+/** The on-screen keyboard, `inset` px tall, as the visual viewport reports it. */
+const keyboard = (page: Page, inset: number) => page.evaluate((inset) => {
+  const viewport = window.visualViewport!;
+  Object.defineProperty(viewport, 'height', { configurable: true, get: () => window.innerHeight - inset });
+  viewport.dispatchEvent(new Event('resize'));
+}, inset);
+/** Where an element's first line of text starts below the caret row's top edge. */
+const firstLineTop = (page: Page, selector: string) => page.locator(`${COMPOSER} .terminal-composer__input`).evaluate((row, selector) => {
+  const text = document.createTreeWalker(row.querySelector(selector)!, NodeFilter.SHOW_TEXT).nextNode()!;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  return range.getBoundingClientRect().top - row.getBoundingClientRect().top;
+}, selector);
 const fieldFocused = (page: Page) => page.locator(COMPOSER).evaluate((root) => root.contains(document.activeElement));
 
 test('opening keeps + and send where they were and rests again after a send', async ({ browser, baseURL }, info) => {
@@ -127,5 +153,44 @@ test('opening and closing animate the frame unless motion is reduced', async ({ 
     await field(page).tap();
     await expect(composer).not.toHaveAttribute('data-collapsed', 'true');
     expect(await composer.getAttribute('data-morphing')).toBeNull();
+  } finally { await context.close(); }
+});
+
+test('a queued message leaves the resting row and the hint where they were', async ({ browser, baseURL }, info) => {
+  const { context, page } = await bootPhone(browser, baseURL, true, true);
+  try {
+    const composer = page.locator(COMPOSER);
+    const rest = await layout(page);
+    await field(page).tap();
+    await page.keyboard.type('Start a turn');
+    await page.getByRole('button', { name: 'Send (Enter)', exact: true }).tap();
+    await expect(page.getByText('Still working on it.').first()).toBeVisible();
+    await field(page).tap();
+    await page.keyboard.type('Also check the rollback path');
+    await page.getByRole('button', { name: /^Send next/ }).tap();
+    const queued = page.getByRole('button', { name: 'Edit queued message: Also check the rollback path', exact: true });
+    await expect(queued).toBeAttached();
+
+    // The keyboard going down rests it even with a queue, which is hidden
+    // there: the row keeps its own padding.
+    await field(page).tap();
+    await keyboard(page, 300);
+    await keyboard(page, 0);
+    await expect(composer).toHaveAttribute('data-collapsed', 'true');
+    await expect(queued).toBeHidden();
+    const restQueued = await layout(page);
+    await page.screenshot({ path: info.outputPath('rest-queued.png') });
+    expect(restQueued.field.top).toBeCloseTo(rest.field.top, 0);
+    expect(restQueued.field.bottom).toBeCloseTo(rest.field.bottom, 0);
+
+    // Open, the lines close up to the caret row, and the hint is on the line
+    // that typing starts on.
+    await field(page).tap();
+    await expect(composer).not.toHaveAttribute('data-collapsed', 'true');
+    await expect(queued).toBeVisible();
+    await page.screenshot({ path: info.outputPath('open-queued.png') });
+    const hintTop = await firstLineTop(page, '.terminal-composer__hint');
+    await page.keyboard.type('Then the tests');
+    expect(await firstLineTop(page, '[contenteditable="true"]')).toBeCloseTo(hintTop, 0);
   } finally { await context.close(); }
 });

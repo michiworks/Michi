@@ -158,7 +158,7 @@ export function usePageActions(options: {
     dialog: <AnimatePresence>{action && <ModalShell key="page-action" open onClose={close} title={TITLES[action.kind]} width={420} dismissible={!busy} captureEscape>
       <form className="page-action-form" onSubmit={event => void submit(event)}>
         {action.kind === 'move'
-          ? <label>Move under<select className="ui-input" value={value} disabled={busy || options.readOnly} onChange={event => setValue(event.target.value)}>
+          ? <label>Move under<select className="ui-select" value={value} disabled={busy || options.readOnly} onChange={event => setValue(event.target.value)}>
             <option value="">Top level (new page)</option>
             {destinations.map(page => <option key={page.id} value={page.id}>{page.title || 'Untitled page'}</option>)}
           </select></label>

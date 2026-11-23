@@ -352,6 +352,66 @@ describe('TPane composer draft freshness', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
     expect(steerMessageFn.mock.calls[0][2].userMetadata).toMatchObject({quotedText:'selected',quoteSource,comments:[comment]});
     expect(steerMessageFn.mock.calls[0][1]).toContain('already-read version');
+    expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
+  });
+
+  it('steers the whole queue as the one message it would be sent as', async () => {
+    const shot = { name: 'shot.png', absPath: '/tmp/p1/.attachments/shot.png', relPath: '.attachments/shot.png' };
+    mockNode.status = 'streaming'; mockCanSteer = true;
+    mockNode.pendingQueued = [
+      {id:'q1',value:'use cobalt',mentions:[],attachments:[],quotedText:'first passage',queuedAt:1},
+      {id:'q2',value:'ask @Thread',mentions:[{start:4,end:11,kind:'node',refId:'n2',label:'Thread'}],attachments:[shot],quotedText:'second passage',queuedAt:2},
+    ];
+    render(<TPane nodeId="n1" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    expect(steerMessageFn).toHaveBeenCalledTimes(1);
+    const [nodeId, text, options, queueIds] = steerMessageFn.mock.calls[0];
+    expect(nodeId).toBe('n1');
+    // The wire names the batch's last entry; the request owns both.
+    expect(options.queueId).toBe('q2');
+    expect(queueIds).toEqual(['q1','q2']);
+    expect(text).toContain('use cobalt\n\nask @node:n2');
+    expect(text).toContain('first passage');
+    expect(text).toContain('second passage');
+    expect(text).toContain('shot.png');
+    // Two quotes have no single source: they stay framed in what the transcript shows.
+    expect(options.userMetadata.quotedText).toBeUndefined();
+    expect(options.displayText).toContain('first passage');
+    expect(options.displayText).toContain('use cobalt\n\nask @node:n2');
+    expect(options.userMetadata.attachments).toEqual([shot]);
+  });
+
+  it('says the messages stay queued when the runtime does not take the steer', async () => {
+    const { toast } = await import('sonner');
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '' as any);
+    steerMessageFn.mockResolvedValue(false);
+    mockNode.status = 'streaming'; mockCanSteer = true;
+    mockNode.pendingQueued = [
+      {id:'q1',value:'one',mentions:[],attachments:[],queuedAt:1},
+      {id:'q2',value:'two',mentions:[],attachments:[],queuedAt:2},
+    ];
+    render(<TPane nodeId="n1" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    expect(errorSpy).toHaveBeenCalledWith('Steer was not accepted. The messages remain queued.');
+    expect(screen.getByRole('button',{name:'Steer now'}).getAttribute('aria-busy')).not.toBe('true');
+    errorSpy.mockRestore();
+  });
+
+  it('does not say a message stays queued when the reply ended before the steer reached it', async () => {
+    const { toast } = await import('sonner');
+    const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '' as any);
+    let settle!: (accepted: boolean) => void;
+    steerMessageFn.mockImplementation(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    mockNode.status = 'streaming'; mockCanSteer = true;
+    mockNode.pendingQueued = [{id:'q1',value:'one',mentions:[],attachments:[],queuedAt:1}];
+    const view = render(<TPane nodeId="n1" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    // The reply ends while the request is out; refused, the store sends the message as the next one.
+    mockNode.status = 'idle';
+    view.rerender(<TPane nodeId="n1" />);
+    await act(async () => { settle(false); });
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   it('clears the file source when a new assistant selection replaces the quote', async () => {
@@ -371,7 +431,7 @@ describe('TPane composer draft freshness', () => {
     const comment = {id:'c1',quotedText:'selected',body:'fix',createdAt:1,source};
     mockNode.pendingQueued = [{id:'q1',value:'@Thread',mentions:[{start:0,end:7,kind:'node',refId:'n2',label:'Thread'}],attachments:[],commentBlock:'legacy file context',...(structured ? {comments:[comment]} : {}),queuedAt:1}];
     render(<TPane nodeId="n1" />);
-    await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Dequeue message'}));});
+    await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Edit queued message: @Thread'}));});
     const draft = setComposerDraftFn.mock.calls.at(-1)![1];
     if (structured) {
       expect(addPendingCommentFn).toHaveBeenCalledWith('n1','selected','fix',source);
@@ -387,7 +447,7 @@ describe('TPane composer draft freshness', () => {
     const shot = { name: 'shot.png', absPath: '/tmp/p1/.attachments/shot.png', relPath: '.attachments/shot.png' };
     mockNode.pendingQueued = [{ id: 'q1', value: 'look', mentions: [], attachments: [shot], queuedAt: 1 }];
     render(<TPane nodeId="n1" />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dequeue message' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Edit queued message: look' })); });
     delete mockNode.pendingQueued;
     await act(async () => { fireEvent.click(screen.getByTestId('editor-submit')); });
     expect(sendMessageFn.mock.calls[0][2].attachments).toEqual([shot]);
@@ -410,7 +470,7 @@ describe('TPane composer draft freshness', () => {
     expect([...container.querySelectorAll('.t-att-pending-file')].map((el) => el.getAttribute('title')))
       .toEqual(['/tmp/p1/.attachments/b.txt']);
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dequeue message' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Edit queued message: A @Thread' })); });
 
     const draft = setComposerDraftFn.mock.calls.at(-1)![1];
     expect(draft.value).toBe('A @Thread\n\nB @Doc');

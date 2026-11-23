@@ -112,6 +112,7 @@ function summaryText(firstRun: SpacesFirstRunStatus, homes: number, reading: boo
     case 'done': return `Written · read ${plural(homes, 'workspace home')}, not conversations`;
     case 'running': return `Reading ${plural(homes, 'workspace home')}`;
     case 'due': return 'Starts on the next round';
+    case 'held': return 'Waiting for Pages upkeep to resume';
     case 'waiting': return reading || homes === 0 ? 'Waits for every workspace home' : 'Updates within the hour';
   }
 }
@@ -285,7 +286,8 @@ export function MetaAgentStatusLine({
     const progress = firstRunProgress(firstRun);
     const doing = progress.current
       ? <>writing <b>{progress.current.workspaceName}</b>’s home</>
-      : firstRun?.summary.state === 'running' ? 'writing the Pages Home' : 'waiting for its turn';
+      : firstRun?.summary.state === 'running' ? 'writing the Pages Home'
+      : firstRun?.summary.state === 'held' ? 'waiting for Pages upkeep to resume' : 'waiting for its turn';
     const fraction = progress.total > 0 ? progress.read / progress.total : 0;
     return <div className="spaces-home-status" data-mode="first-run">
       <Line mark={<Spinner />}>

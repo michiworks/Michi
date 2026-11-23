@@ -65,6 +65,11 @@ vi.mock('./NativePageDocument', async () => ({
     <button type="button" onClick={() => onOpenSource?.({ nodeId: mocks.sourceNodeId, turnId: 'turn-old', assistantId: 'answer-old' })}>Open helper source</button>
   </div>,
 }));
+vi.mock('../pageview/PageView', () => ({
+  default: ({ item: viewed, page, readOnlyReason }: { item: PagePaneItem; page: PageDto; readOnlyReason: string | null }) => (
+    <div data-testid="saved-page-view" data-page-id={page.id} data-pane-id={viewed.id} data-read-only-reason={readOnlyReason ?? ''} />
+  ),
+}));
 vi.mock('./NativeDatabase', () => ({ default: ({ onAskDraft }: { onAskDraft?: (text: string) => void }) => <button type="button" onClick={() => onAskDraft?.('Help with this database view')}>Ask database helper</button> }));
 vi.mock('./components/CustomBlock', () => ({ CustomBlock: ({ onAskDraft }: { onAskDraft?: (text: string) => void }) => <button type="button" onClick={() => onAskDraft?.('Help with this component')}>Ask component helper</button> }));
 
@@ -119,6 +124,29 @@ describe('PagePane', () => {
       render(<PagePane item={item} />);
       expect(screen.queryByRole('button', { name: 'Ask about next' })).toBeNull();
     });
+  });
+
+  // docs/features/unified-pages.md: an Artifact's page opens as its file; every other page keeps this document (plan D8).
+  it('opens a saved page in the saved-page viewer, with the read-only reason a page here would have', () => {
+    mocks.page = { ...mocks.page!, collection: 'saved', blocks: [{ id: 'saved-source', rev: 1, type: 'file', path: 'docs/plan.md', title: 'Plan' } as PageBlock] };
+    mocks.ownerOverrides = { archivedAt: 2 };
+    render(<PagePane item={item} />);
+    const view = screen.getByTestId('saved-page-view');
+    expect(view.dataset).toMatchObject({ pageId: 'page-1', paneId: item.id, readOnlyReason: 'This workspace is archived or deleted. The page is read-only.' });
+    expect(screen.queryByTestId('native-document')).toBeNull();
+    expect(mocks.usePageIdentity).toEqual({ backendConnectionId: 'backend-a', workspaceId: 'owner-ws', pageId: 'page-1' });
+  });
+
+  it('keeps the native document for a page outside the saved collection, and while a page loads', () => {
+    mocks.page = { ...mocks.page!, collection: null, blocks: [{ id: 'saved-source', rev: 1, type: 'file', path: 'docs/plan.md', title: 'Plan' } as PageBlock] };
+    const view = render(<PagePane item={item} />);
+    expect(screen.getByTestId('native-document')).toBeTruthy();
+    expect(screen.queryByTestId('saved-page-view')).toBeNull();
+    view.unmount();
+    mocks.page = null;
+    render(<PagePane item={item} />);
+    expect(screen.getByRole('status').textContent).toBe('Loading page…');
+    expect(screen.queryByTestId('saved-page-view')).toBeNull();
   });
 
   it('loads using the owner identity, identifies a cross-workspace page, and opens standalone', () => {

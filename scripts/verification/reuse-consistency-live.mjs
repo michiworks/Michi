@@ -402,7 +402,7 @@ const cases = {
     return { nodeId: chat.nodeId, interactions: cards.map(c => c.interaction) };
   },
   async bootstrap(runtimeId) {
-    assert(agentStatus.customAgentsEnabled, 'Start backend with MICHI_CUSTOM_AGENTS=1');
+    assert(agentStatus.customAgentsEnabled, 'Turn on Settings › Experimental › Agent Runs');
     const chat = await newChat(runtimeId, 'bootstrap', { graphOnly: true });
     assert(chat.profile.modelId, `Bootstrap definition needs explicit --profiles modelId for ${runtimeId}`);
     const token = `BOOTSTRAP_${randomUUID().replaceAll('-', '')}`;
@@ -522,7 +522,7 @@ const cases = {
   },
 };
 async function runSteering(runtimeId, mode) {
-  assert(agentStatus.customAgentsEnabled, 'Start backend with MICHI_CUSTOM_AGENTS=1');
+  assert(agentStatus.customAgentsEnabled, 'Turn on Settings › Experimental › Agent Runs');
   const chat = await newChat(runtimeId, `run-${mode}`, { graphOnly: true });
   const token = `STEER_${mode.toUpperCase()}_${randomUUID().slice(0, 8)}`;
   const initialLate = `run-${mode}-initial.txt`;

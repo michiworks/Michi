@@ -260,9 +260,11 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
                   <CompanionGlyph />{CREATE_WITH_AGENT_LABEL}
                 </Button>
               )}
-              <Button variant="primary" size="sm" disabled={unavailable || localProjects.length === 0 || openingEditor} onClick={() => void createJob()}>
-                <PlusIcon aria-hidden="true" />New job
-              </Button>
+              {(total > 0 || loading || !hydrated || unavailable) && (
+                <Button variant="primary" size="sm" disabled={unavailable || localProjects.length === 0 || openingEditor} onClick={() => void createJob()}>
+                  <PlusIcon aria-hidden="true" />New job
+                </Button>
+              )}
             </div>
           </header>
 
@@ -308,7 +310,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
               <h2>No scheduled jobs</h2>
               <p>Run a prompt on a schedule. Results appear in the job’s conversation, and Michi lets you know when it finishes.</p>
               {localProjects.length > 0
-                ? <Button size="sm" disabled={openingEditor} onClick={() => void createJob()}><PlusIcon aria-hidden="true" />New job</Button>
+                ? <Button variant="primary" size="sm" disabled={openingEditor} onClick={() => void createJob()}><PlusIcon aria-hidden="true" />New job</Button>
                 : <Button size="sm" variant="ghost" onClick={() => onNav?.('workspaces')}>Create a workspace first</Button>}
             </div>
           ) : filtered.length === 0 ? (

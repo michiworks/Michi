@@ -1,30 +1,28 @@
 import { useState, useRef, useEffect } from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, type TargetAndTransition } from 'motion/react';
 import type { ChatNodeState, PendingComment, PendingQueuedMessage } from '../../state/chatTypes';
+import { nextQueuedBatch } from '../../state/chatCommands';
 import { buildSlashEntries, resolveSlashRun, type SlashEntry } from '../../state/slashEntries';
 import { artifactHasImagePreview } from 'michi-shared';
 import { attachmentImageUrl } from '../../services/api/artifacts';
 import { DUR, EASE } from '../../motion/tokens';
 import { useFresh } from '../../motion/useFresh';
+import { Button } from '../ui/controls';
 import { AssistantAttachmentsPreBlock } from './assistant/AssistantAttachments';
-import { CloseIcon, FileIcon } from './icons';
-import { sourceMeta } from './ContextItem';
+import { CloseIcon, EditIcon, FileIcon } from './icons';
+import { oneLine, sourceMeta } from './ContextItem';
 import { ContextTray } from './ContextTray';
 
 const QUEUED_FADE_OUT = { duration: DUR.dismiss, ease: 'linear' } as const;
+const QUEUED_FOLD = { duration: 0.2, ease: EASE.drawer, opacity: QUEUED_FADE_OUT } as const;
 
-/** A queued block leaving folds away; its bubble fades in in the transcript. */
-const QUEUED_EXIT: TargetAndTransition = {
-  opacity: 0,
-  height: 0,
-  marginTop: 0,
-  paddingTop: 0,
-  paddingBottom: 0,
-  overflow: 'hidden',
-  transition: { duration: 0.2, ease: EASE.drawer, opacity: QUEUED_FADE_OUT },
-};
+/** A queued line leaving folds away, and the lines under it close up; its bubble fades in in the transcript. */
+const QUEUED_LINE_EXIT: TargetAndTransition = { opacity: 0, height: 0, overflow: 'hidden', transition: QUEUED_FOLD };
 
-/** Reduced motion snaps the height but would still fold the margin and padding, so the block only fades. */
+/** The queue leaves with its last line. */
+const QUEUE_EXIT: TargetAndTransition = { ...QUEUED_LINE_EXIT, paddingTop: 0 };
+
+/** Reduced motion snaps the height, which would cut the fade short, so a line and the queue only fade. */
 const QUEUED_EXIT_REDUCED: TargetAndTransition = { opacity: 0, transition: QUEUED_FADE_OUT };
 
 const NO_QUEUE: readonly PendingQueuedMessage[] = [];
@@ -53,8 +51,11 @@ interface PaneComposerPreBlocksProps {
   canSteerQueued: boolean;
   /** The chat's / entries: a queued message that runs a skill is a turn of its own, never steered. */
   slashEntries?: readonly SlashEntry[];
-  steeringQueueId: string | null;
-  onSteerQueued: (queueId: string) => void;
+  /** A steer request is on its way. */
+  steeringQueued: boolean;
+  /** Steer these entries into the running turn as one message. */
+  onSteerQueued: (queueIds: string[]) => void;
+  /** Take an entry back into the composer. */
   onRestoreQueued: (queueId: string) => void;
   /** Send a paused queue now. */
   onSendQueuedNow: () => void;
@@ -72,7 +73,7 @@ export function PaneComposerPreBlocks({
   workspaceId,
   canSteerQueued,
   slashEntries,
-  steeringQueueId,
+  steeringQueued,
   onSteerQueued,
   onRestoreQueued,
   onSendQueuedNow,
@@ -82,7 +83,6 @@ export function PaneComposerPreBlocks({
   onRemovePendingAttachment,
 }: PaneComposerPreBlocksProps) {
   const queued = node.pendingQueued ?? NO_QUEUE;
-  const runOf = (entry: PendingQueuedMessage) => resolveSlashRun(entry.value, slashEntries ?? LOCAL_SLASH_ENTRIES, entry.slash?.entry)?.kind;
   // A quote has no timestamp: it is new when it appears after the composer mounted.
   const mountedRef = useRef(false);
   useEffect(() => { mountedRef.current = true; }, []);
@@ -93,24 +93,20 @@ export function PaneComposerPreBlocks({
       <AssistantAttachmentsPreBlock nodeId={node.nodeId} />
 
       <AnimatePresence initial={false}>
-        {queued.map((q, i) => {
-          const isErrored = !!node.queueErrored;
-          return (
-            <QueuedBlock
-              key={q.id}
-              entry={q}
-              index={i}
-              errored={isErrored}
-              stopped={!!node.queueStopped}
-              onSendNow={isErrored && i === 0 && node.status !== 'streaming' ? onSendQueuedNow : undefined}
-              steerable={canSteerQueued && !isErrored && runOf(q) !== 'skill'}
-              steerDisabled={steeringQueueId !== null || queued.some((entry) => entry.steering)}
-              steering={steeringQueueId === q.id || !!q.steering}
-              onSteer={onSteerQueued}
-              onRestore={onRestoreQueued}
-            />
-          );
-        })}
+        {queued.length > 0 && (
+          <QueueBlock
+            key="queue"
+            queued={queued}
+            slashEntries={slashEntries ?? LOCAL_SLASH_ENTRIES}
+            paused={!!node.queueErrored}
+            stopped={!!node.queueStopped}
+            canSteer={canSteerQueued}
+            steering={steeringQueued}
+            onSteer={onSteerQueued}
+            onSendNow={node.status !== 'streaming' ? onSendQueuedNow : undefined}
+            onRestore={onRestoreQueued}
+          />
+        )}
       </AnimatePresence>
 
       <ContextTray
@@ -184,69 +180,115 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
   );
 }
 
-/** One queued message. While it leaves it is out of the a11y tree and inert. */
-function QueuedBlock({ entry, index, errored, stopped, onSendNow, steerable, steerDisabled, steering, onSteer, onRestore }: {
-  entry: PendingQueuedMessage;
-  index: number;
-  /** The queue is paused: its turn errored, or was stopped (stopped). */
-  errored: boolean;
+/** What the queue's caption says: its first words carry the state, the rest when it goes. */
+function queueStatus(count: number, paused: boolean, stopped: boolean, together: boolean, steering: boolean): [lead: string, rest: string] {
+  if (paused) return [stopped ? 'Paused after Stop' : 'Paused · the reply failed', count > 1 ? ` · ${count} queued` : ''];
+  const lead = count === 1 ? 'Queued' : `${count} queued`;
+  // A steer request is taking part of the queue now: when what is left goes is said again once it settles.
+  if (steering) return [lead, ''];
+  if (count === 1) return [lead, ' · sends when the reply ends'];
+  // A command, a skill and a block's answer each go alone (nextQueuedBatch), so such a queue takes several turns.
+  return [lead, together ? ' · sent as one message when the reply ends' : ' · sent in order as replies end'];
+}
+
+/**
+ * The queue above the prompt (.t-queue in index.css): each message is a line
+ * already entered there, which a click takes back to edit. One caption says
+ * when the queue goes and holds the one action that changes that. While the
+ * queue leaves it is out of the a11y tree and inert.
+ */
+function QueueBlock({ queued, slashEntries, paused, stopped, canSteer, steering, onSteer, onSendNow, onRestore }: {
+  queued: readonly PendingQueuedMessage[];
+  slashEntries: readonly SlashEntry[];
+  /** The queue waits for the user: its turn errored, or was stopped (stopped). */
+  paused: boolean;
   stopped: boolean;
-  onSendNow?: () => void;
-  steerable: boolean;
-  steerDisabled: boolean;
+  canSteer: boolean;
   steering: boolean;
-  onSteer: (queueId: string) => void;
+  onSteer: (queueIds: string[]) => void;
+  /** Absent while a turn runs. */
+  onSendNow?: () => void;
+  onRestore: (queueId: string) => void;
+}) {
+  const present = useIsPresent();
+  const fresh = useFresh(queued[0].queuedAt);
+  const reduced = useReducedMotionConfig() === true;
+  // What goes next as one message; a steer request's own entries are already on their way.
+  const next = nextQueuedBatch(queued.filter((entry) => !entry.steering), slashEntries);
+  const busy = steering || queued.some((entry) => entry.steering);
+  const steerable = canSteer && !paused && (busy || (next.length > 0
+    && resolveSlashRun(next[0].value, slashEntries, next[0].slash?.entry)?.kind !== 'skill'));
+  const [lead, rest] = queueStatus(queued.length, paused, stopped, nextQueuedBatch(queued, slashEntries).length === queued.length, busy);
+  return (
+    <motion.div
+      exit={reduced ? QUEUED_EXIT_REDUCED : QUEUE_EXIT}
+      className="t-queue"
+      data-tone={paused ? (stopped ? 'stopped' : 'failed') : undefined}
+      aria-hidden={present ? undefined : true}
+      inert={!present}
+    >
+      <div className="t-queue-cap" data-fresh={fresh || undefined}>
+        <span><span className="t-queue-lead">{lead}</span>{rest}</span>
+        {paused && onSendNow && <Button size="sm" onClick={onSendNow}>Send now</Button>}
+        {steerable && (
+          <Button size="sm" busy={busy} busyLabel="Steering…" onClick={() => onSteer(next.map((entry) => entry.id))}>
+            Steer now
+          </Button>
+        )}
+      </div>
+      <ol className="t-queue-lines" aria-label="Queued messages">
+        <AnimatePresence initial={false}>
+          {queued.map((entry) => (
+            <QueuedLine key={entry.id} entry={entry} reduced={reduced} disabled={busy} onRestore={onRestore} />
+          ))}
+        </AnimatePresence>
+      </ol>
+    </motion.div>
+  );
+}
+
+/** One queued message. While it leaves it is out of the a11y tree and inert. */
+function QueuedLine({ entry, reduced, disabled, onRestore }: {
+  entry: PendingQueuedMessage;
+  reduced: boolean;
+  /** A steer request is taking the queue. */
+  disabled: boolean;
   onRestore: (queueId: string) => void;
 }) {
   const present = useIsPresent();
   const fresh = useFresh(entry.queuedAt);
-  const reduced = useReducedMotionConfig() === true;
-  const queueId = entry.id;
-  const captionSuffix = index === 0
-    ? (errored ? (stopped ? ' · paused after Stop' : ' · paused after an error') : ' · sends when stream ends')
-    : '';
+  const text = oneLine(entry.value);
+  const files = entry.attachments;
+  const filesLabel = files.length === 1 ? files[0].name : `${files.length} files`;
+  // A message can be comments alone, or files alone: its line still says what it carries.
+  const comments = entry.comments?.length ?? 0;
+  const standIn = !text && comments > 0 ? `${comments} comment${comments === 1 ? '' : 's'}` : '';
+  const name = text || [standIn, files.length > 0 ? filesLabel : ''].filter(Boolean).join(', ');
   return (
-    <motion.div
-      exit={reduced ? QUEUED_EXIT_REDUCED : QUEUED_EXIT}
-      className={`t-pre-block ${errored && !stopped ? 'tone-danger' : 'tone-select'}`}
-      data-fresh={fresh || undefined}
+    <motion.li
+      exit={reduced ? QUEUED_EXIT_REDUCED : QUEUED_LINE_EXIT}
       aria-hidden={present ? undefined : true}
       inert={!present}
     >
-      <div className="t-pre-block-col">
-        <div className="t-pre-block-cap">
-          queued <b>{index + 1}</b>{captionSuffix}
-        </div>
-        <div className="t-pre-block-body">
-          {entry.value.replace(/\s+/g, ' ').trim()}
-        </div>
-      </div>
-      <div className="t-pre-block-actions">
-        {onSendNow && (
-          <button type="button" className="t-pre-block-steer" onClick={onSendNow}>
-            Send now
-          </button>
+      <button
+        type="button"
+        className="t-queue-line t-reveal-host"
+        data-fresh={fresh || undefined}
+        aria-label={name ? `Edit queued message: ${name}` : 'Edit queued message'}
+        aria-disabled={disabled || undefined}
+        onClick={disabled ? undefined : () => onRestore(entry.id)}
+      >
+        {/* The prompt under it is "›_": the same two glyphs keep the text in its column at any size. */}
+        <span className="t-queue-mark" aria-hidden="true">›<span>_</span></span>
+        <span className="t-queue-text" data-stand-in={standIn ? true : undefined}>{text || standIn}</span>
+        {files.length > 0 && (
+          <span className="t-queue-att" title={files.map((file) => file.name).join('\n')}>
+            <FileIcon size="sm" />
+            <span>{filesLabel}</span>
+          </span>
         )}
-        {steerable && (
-          <button
-            type="button"
-            className="t-pre-block-steer"
-            disabled={steerDisabled}
-            onClick={() => onSteer(queueId)}
-          >
-            {steering ? 'Steering…' : 'Steer now'}
-          </button>
-        )}
-        <button
-          type="button"
-          aria-label="Dequeue message"
-          disabled={steering}
-          className="t-pre-block-x"
-          onClick={() => onRestore(queueId)}
-        >
-          <CloseIcon size="sm" />
-        </button>
-      </div>
-    </motion.div>
+        <EditIcon size="sm" className="t-queue-edit t-reveal" />
+      </button>
+    </motion.li>
   );
 }

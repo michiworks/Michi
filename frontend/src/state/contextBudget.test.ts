@@ -1,4 +1,4 @@
-import { resolveAtMentions, resolveAtNodeMentions, buildNodeTranscriptBlock, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
+import { resolveAtMentions, resolveAtNodeMentions, buildNodeTranscriptBlock, buildPageReferenceBlock, PAGE_NOTES_INLINE_CHARS, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
 import type { ChatNodeState, ArtifactEntry } from './chatTypes';
 import { backendEntityId } from '../config/backendIdentity';
 import { expandMentions, type MentionRecord } from '../lib/mentions';
@@ -159,4 +159,33 @@ it('limits manual references to the sending workspace and uses remote server IDs
     expect(block).not.toContain(nodeId);
     expect(buildNodeTranscriptBlock(node)).toContain('a'.repeat(3000));
     expect(buildNodeTranscriptBlock(otherBackend, scope)).not.toContain('read_node');
+});
+
+describe('buildPageReferenceBlock', () => {
+  it('names the page, where it lives and its notes, and sends the agent to read_page for the rest', () => {
+    const block = buildPageReferenceBlock({
+      pageId: 'remote:host:pg-ctx-c1', title: 'Launch review', kind: 'html', path: 'reports/q4.html', aliases: ['launch_v2'],
+      notes: ['Ship on Friday', 'Check the\nnumbers'],
+    }, 'host');
+    expect(block).toBe([
+      '=== Referenced page: Launch review (pageId "pg-ctx-c1") ===',
+      'Kind: HTML page · Path: reports/q4.html',
+      'Also known as: @launch_v2',
+      'Notes (2):',
+      '- Ship on Friday\n- Check the numbers',
+      'Its content is not included here: call read_page with pageId "pg-ctx-c1" when you need it.',
+    ].join('\n'));
+  });
+
+  it('cuts the notes at the budget', () => {
+    const block = buildPageReferenceBlock({ pageId: 'pg-1', title: 'Long', kind: 'markdown', notes: ['x'.repeat(PAGE_NOTES_INLINE_CHARS * 2)] }, 'local');
+    expect(block.length).toBeLessThan(PAGE_NOTES_INLINE_CHARS + 400);
+    expect(block).toContain('The notes go on; read_page has all of them.');
+  });
+
+  it('says how many notes there are when they could not be read, and nothing for a native page', () => {
+    expect(buildPageReferenceBlock({ pageId: 'pg-1', title: 'A', kind: 'link', url: 'https://x.dev', notes: null, notesCount: 3 }, 'local'))
+      .toContain('Kind: Link · Link: https://x.dev\nIt has 3 notes; read_page shows them.');
+    expect(buildPageReferenceBlock({ pageId: 'page-9', title: 'Plan', kind: 'page', notes: [] }, 'local')).not.toContain('Notes');
+  });
 });

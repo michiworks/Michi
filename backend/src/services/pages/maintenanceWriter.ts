@@ -31,7 +31,7 @@ const now = () => Date.now();
 const invalid = (message: string) => new PageWriteError(400, 'invalid', message);
 
 function contextPlan(context: MaintenanceExecutionContext, allowTerminal = false): MaintenancePlan {
-  assertMaintenanceAuthority(context, now());
+  assertMaintenanceAuthority(context);
   const plan = getMaintenancePlan(context.planId, context.ownerUserId);
   if (!plan || plan.workspaceId !== context.workspaceId || plan.jobId !== context.jobId ||
       plan.runId !== context.runId || plan.configRevision !== context.configRevision ||
@@ -86,7 +86,7 @@ function replayResult(operationKey: string, context: MaintenanceExecutionContext
   payload: unknown, assignedIds: unknown): PageWriteResult | null {
   const plan = contextPlan(context, true);
   return runInTransaction(() => {
-    assertMaintenanceAuthority(context, now());
+    assertMaintenanceAuthority(context);
     const receipt = getMaintenanceReceipt(operationKey);
     if (!receipt) return null;
     const selected = context.sources.find((source) => source.sourceTurnId === sourceTurnId);

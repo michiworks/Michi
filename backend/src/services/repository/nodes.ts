@@ -4,6 +4,7 @@ import { mainThreadDb } from '../turnPersistence.mainAdapter';
 import { appendBranchOverviewJournal as coreAppendBranchOverviewJournal } from '../turnPersistence.core';
 import { isNodeTombstoned, isWorkspaceTombstoned } from './tombstones';
 import { inheritedMemoryMode } from '../memory/temporaryChat';
+import { readDefaultChatServiceTier } from '../chatServiceTierPreferences';
 
 export interface NodeRow {
   /** Server-owned native Page helper binding; saveNode never accepts changes to it. */
@@ -113,6 +114,15 @@ export function getNode(id: string): NodeRow | null {
   );
 }
 
+/** Read the replay watermark without loading the node's potentially large UI fields. */
+export function getNodeAppliedCursor(id: string): Pick<NodeRow, 'last_applied_turn_id' | 'last_applied_seq'> | null {
+  return (
+    getDb().prepare(
+      'SELECT last_applied_turn_id, last_applied_seq FROM nodes WHERE id = ? AND purged_at IS NULL',
+    ).get(id) as Pick<NodeRow, 'last_applied_turn_id' | 'last_applied_seq'> | undefined
+  ) ?? null;
+}
+
 export function saveNode(node: NodeRow, userId?: string): void {
   const { permission_mode: _permissionMode, permission_approve_for_me: _approveForMe, crew_memory_mode: _crewMemoryMode, maintenance_job_id: _maintenanceJobId,
     scheduled_only_job_id: _scheduledOnlyJobId, viewed_at: _viewedAt, ultracode: _ultracode, service_tier: _serviceTier, completion_seq: _completionSeq, last_completed_at: _lastCompletedAt,
@@ -153,14 +163,14 @@ export function saveNode(node: NodeRow, userId?: string): void {
       acp_session_id, runtime_id,
       provider_id, model_id, reasoning, resume_fingerprint, composer_draft, external_session_id,
       trim_snapshot, last_applied_turn_id, last_applied_seq, pinned_at, created_at, rev, maintenance_job_id,
-      scheduled_only_job_id, memory_mode)
+      scheduled_only_job_id, memory_mode, service_tier)
     VALUES (@id, @workspace_id, @tree_id, @parent_node_id, @kind, @title, @branch_overview, @status,
       @position_x, @position_y, @minimized, @deleted_at, @deletion_group_id,
       @spawned_by_agent, @current_mode_id, @pane_width, @digest, @follow_ups, @follow_ups_source_message_id,
       @acp_session_id, @runtime_id,
       @provider_id, @model_id, @reasoning, @resume_fingerprint, @composer_draft, @external_session_id,
       @trim_snapshot, @last_applied_turn_id, @last_applied_seq, @pinned_at, @created_at, @rev, @maintenance_job_id,
-      @scheduled_only_job_id, @memory_mode)
+      @scheduled_only_job_id, @memory_mode, @service_tier)
     ON CONFLICT(id) DO UPDATE SET
       tree_id=excluded.tree_id, parent_node_id=excluded.parent_node_id,
       kind=excluded.kind, title=excluded.title,
@@ -238,6 +248,10 @@ export function saveNode(node: NodeRow, userId?: string): void {
     scheduled_only_job_id: parentMarkers?.scheduled_only_job_id ?? null,
     memory_mode: inheritedMemoryMode(parentMarkers?.memory_mode),
     ...graphNode,
+    service_tier: !existing && node.kind === 'chat' && !inheritedMaintenanceJobId
+      ? readDefaultChatServiceTier(getDb(), userId ?? (getDb().prepare('SELECT owner_user_id FROM workspaces WHERE id = ?')
+        .get(node.workspace_id) as { owner_user_id: string | null } | undefined)?.owner_user_id)
+      : null,
     // A left-out field inserts NULL; an existing row keeps its value (above).
     branch_overview: graphNode.branch_overview ?? null,
     follow_ups: graphNode.follow_ups ?? null,

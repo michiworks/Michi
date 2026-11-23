@@ -206,6 +206,7 @@ function runWait(
     let settled = false;
     let timeoutHandle: unknown;
     let detach: (() => void) | undefined;
+    let subscriptionGeneration = 0;
     let latestDescriptor = descriptor;
 
     const cleanup = (): void => {
@@ -233,7 +234,8 @@ function runWait(
      *  reflects T1's own status — no second, separately-scoped inspect() call is needed here.
      */
     const arm = (sinceContent: unknown): void => {
-      detach = feed.oncePerObject(
+      const generation = ++subscriptionGeneration;
+      const unsubscribe = feed.oncePerObject(
         caller,
         paneId,
         sinceContent,
@@ -252,6 +254,9 @@ function runWait(
         () => finish(result('unavailable', null, '')),
         input.until === 'terminal' ? input.executionRef : undefined,
       );
+      // Replay may settle or re-arm the wait before subscription returns.
+      if (settled || generation !== subscriptionGeneration) unsubscribe();
+      else detach = unsubscribe;
     };
 
     try { arm(baselineContent); } catch (err) { cleanup(); reject(err); return; }

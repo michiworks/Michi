@@ -9,6 +9,7 @@ import {
   type WorkflowRunStatus,
 } from 'michi-shared';
 import { formatDuration } from '../../../lib/duration';
+import { firstPlainLine } from '../subagents/subagentPresentation';
 
 /** Run status colors follow AgentRunCard (completed reads as digest): the status dot. */
 export const WORKFLOW_STATUS_COLOR: Record<WorkflowRunStatus, string> = {
@@ -156,18 +157,21 @@ export function workflowNodeRows(nodes: readonly WorkflowNodeDto[]): Array<{ nod
   return rows;
 }
 
-/**
- * What the run is doing right now: the one running step, when there is
- * one, and what it does (its tool, status message or the run's latest word).
- */
+/** Reported activity first; an assigned task is labeled as a task, never as live progress. */
+export function workflowNodeActivity(node: WorkflowNodeDto): string {
+  const purpose = firstPlainLine(node.statusMessage);
+  const task = firstPlainLine(node.prompt);
+  return purpose ?? (task ? `Task: ${task}` : node.status === 'paused' ? 'Paused' : 'Working…');
+}
+
+/** The one running step and its activity, or the run's latest progress line. */
 export function workflowNow(run: WorkflowRunDtoV1): { step?: string; detail: string } | undefined {
   if (run.status !== 'running' && run.status !== 'paused') return undefined;
   if (run.status === 'paused') return run.statusDetail ? { detail: run.statusDetail } : undefined;
   const active = run.nodes.filter((node) => node.status === 'running' && isWorkflowWorkNode(node));
   if (active.length === 1) {
     const [node] = active;
-    const detail = node.currentTool ?? node.statusMessage;
-    return detail ? { step: node.title, detail } : { detail: node.title };
+    return { step: node.title, detail: workflowNodeActivity(node) };
   }
   if (active.length > 1) return { detail: `${active.length} agents: ${active.map((node) => node.title).join(', ')}` };
   const latest = run.log.at(-1)?.text ?? run.statusDetail;

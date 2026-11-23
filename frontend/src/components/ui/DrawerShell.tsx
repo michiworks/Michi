@@ -197,18 +197,24 @@ export function DrawerShell({
         }}
       >
         <div className="ui-overlay-header">
-          {closeControl === 'back' && (
-            <button
-              type="button"
-              className="ui-overlay-close drawer-shell-back"
-              onClick={onClose}
-              title="Back (esc)"
-              aria-label="Back"
-            >
-              <ChevronLeftIcon size="lg" aria-hidden="true" />
-            </button>
+          {closeControl === 'back' ? (
+            // Back stretches over the title beside it (ST-20): the whole
+            // top-left corner goes back, and the title stays a title.
+            <span className="drawer-shell-back-target">
+              <button
+                type="button"
+                className="ui-overlay-close drawer-shell-back"
+                onClick={onClose}
+                title="Back (esc)"
+                aria-label="Back"
+              >
+                <ChevronLeftIcon size="lg" aria-hidden="true" />
+              </button>
+              <span className="ui-overlay-title">{title}</span>
+            </span>
+          ) : (
+            <span className="ui-overlay-title">▸ {title}</span>
           )}
-          <span className="ui-overlay-title">{closeControl === 'back' ? title : <>▸ {title}</>}</span>
           {titleBadge}
           <span style={{ flex: 1 }} />
           {headerActions}

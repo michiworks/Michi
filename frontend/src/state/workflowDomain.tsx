@@ -37,8 +37,12 @@ import { agentResourceKey, type AgentResourceIdentity, type LocatedAgentResource
 
 export type LocatedWorkflowRun = LocatedAgentResource<WorkflowRunDtoV1>;
 
-/** What a run has in flight: a control, an approval answer, or a multi-model command (plan edit, Start, Cancel, a thread's). */
-export type WorkflowPendingKind = WorkflowAction | 'answer' | 'edit' | 'start' | 'cancel' | 'thread';
+/**
+ * What a run has in flight: a control, an approval answer, or a multi-model
+ * command (plan edit, Start, Cancel, a thread's; a workflow plan's step Skip,
+ * budget Continue, or its preset draft's Save or Discard).
+ */
+export type WorkflowPendingKind = WorkflowAction | 'answer' | 'edit' | 'start' | 'cancel' | 'thread' | 'step' | 'budget' | 'save' | 'discard';
 
 /** One feed's live background subagents. */
 export interface LiveBackgroundSubagentFeed {

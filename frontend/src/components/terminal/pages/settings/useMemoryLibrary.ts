@@ -4,7 +4,7 @@ import type { PageId } from '../../../../state/commands';
 import type { Project } from '../../../../state/chatTypes';
 import { useChatActions, useChatProjects } from '../../../../state/chatStore';
 import { isSystemWorkspace } from '../../../../state/assistant/systemWorkspace';
-import { onMemoryChanged } from '../../../../state/memory/memoryNotifications';
+import { onCompanionMemoryChanged, onMemoryChanged } from '../../../../state/memory/memoryNotifications';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
 import {
   fetchMemoryProfile,
@@ -33,17 +33,18 @@ export function errorText(error: unknown, fallback = 'unknown error'): string {
 }
 
 /** Runs `listener` once a burst of memory changes settles. */
-function useMemoryChanges(listener: () => void): void {
+function useMemoryChanges(listener: () => void, audience: 'all' | 'companion' = 'all'): void {
   const ref = useRef(listener);
   ref.current = listener;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const stop = onMemoryChanged(() => {
+    const subscribe = audience === 'companion' ? onCompanionMemoryChanged : onMemoryChanged;
+    const stop = subscribe(() => {
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; ref.current(); }, RELOAD_DEBOUNCE_MS);
     });
     return () => { stop(); if (timer !== null) clearTimeout(timer); };
-  }, []);
+  }, [audience]);
 }
 
 export interface MemoryLibrary {
@@ -60,7 +61,7 @@ export interface MemoryLibrary {
 }
 
 /** `reloadKey` changes when every memory was deleted. */
-export function useMemoryLibrary(reloadKey: number): MemoryLibrary {
+export function useMemoryLibrary(reloadKey: number, audience: 'all' | 'companion' = 'all'): MemoryLibrary {
   const [state, setState] = useState<{ status: MemoryLibrary['status']; records: MemoryRecord[]; truncated: boolean; error: string | null }>(
     { status: 'loading', records: [], truncated: false, error: null });
   const generation = useRef(0);
@@ -71,7 +72,7 @@ export function useMemoryLibrary(reloadKey: number): MemoryLibrary {
       const records: MemoryRecord[] = [];
       let cursor: string | null = null;
       do {
-        const page = await listMemories({ status: ['active'], limit: LIBRARY_PAGE, cursor });
+        const page = await listMemories({ ...(audience === 'companion' ? { audience } : {}), status: ['active'], limit: LIBRARY_PAGE, cursor });
         if (mine !== generation.current) return;
         records.push(...page.items);
         cursor = page.nextCursor;
@@ -82,22 +83,22 @@ export function useMemoryLibrary(reloadKey: number): MemoryLibrary {
       if (mine !== generation.current) return;
       setState((current) => ({ ...current, status: current.status === 'ready' ? 'ready' : 'error', error: errorText(error) }));
     }
-  }, []);
+  }, [audience]);
 
   useEffect(() => { void reload(); }, [reload, reloadKey]);
-  useMemoryChanges(() => { void reload(); });
+  useMemoryChanges(() => { void reload(); }, audience);
 
   const edit = useCallback((change: (records: MemoryRecord[]) => MemoryRecord[]) => {
     generation.current += 1;
     setState((current) => ({ ...current, records: change(current.records) }));
   }, []);
   return useMemo(() => ({
-    ...state,
+    ...state, records: state.records.filter((record) => (record.audience ?? 'all') === audience),
     reload,
     replace: (record) => edit((records) => records.map((item) => item.id === record.id ? record : item)),
     remove: (id) => edit((records) => records.filter((item) => item.id !== id)),
     add: (record) => edit((records) => [record, ...records.filter((item) => item.id !== record.id)]),
-  }), [state, reload, edit]);
+  }), [state, reload, edit, audience]);
 }
 
 export interface MemoryProfile {

@@ -158,6 +158,17 @@ vi.mock('./ArtifactsDrawer', () => ({
   },
 }));
 
+// The page picker stands in for the drawer where the workspace's backend has unified pages.
+const unifiedPagesState = vi.hoisted(() => ({ supported: false, asked: [] as Array<string | null | undefined> }));
+vi.mock('../../state/unifiedPages', () => ({
+  useUnifiedPages: (connectionId: string | null | undefined) => { unifiedPagesState.asked.push(connectionId); return unifiedPagesState.supported; },
+}));
+vi.mock('./pageview/PagePicker', () => ({
+  default: ({ onClose, closeAtOnce }: { onClose: () => void; closeAtOnce: () => void }) => (
+    <div role="dialog" aria-label="Pages"><button onClick={onClose}>close pages</button><button onClick={closeAtOnce}>open a page</button></div>
+  ),
+}));
+
 vi.mock('./useTerminalColors', () => ({
   useTerminalColors: () => ({}),
 }));
@@ -277,6 +288,42 @@ describe('TerminalShell artifacts drawer', () => {
     expect(await screen.findByRole('dialog', { name: 'Artifacts' })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(artifactRequests).toEqual(['a1', 'a1']);
+  });
+});
+
+describe('TerminalShell page picker', () => {
+  afterEach(() => { unifiedPagesState.supported = false; });
+
+  it('opens the page picker for the Artifacts toggle where the backend keeps Artifacts as pages', async () => {
+    unifiedPagesState.supported = true;
+    renderShell();
+    expect(unifiedPagesState.asked).toContain('local');
+    fireEvent.keyDown(window, { key: 'A', metaKey: true, shiftKey: true });
+    expect(await screen.findByRole('dialog', { name: 'Pages' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Artifacts' })).toBeNull();
+    // The same toggle closes it; so does a pick, at once.
+    fireEvent.keyDown(window, { key: ';', metaKey: true });
+    expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent('michi:toggle-artifacts')); });
+    fireEvent.click(await screen.findByText('open a page'));
+    expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull();
+  });
+
+  it('still opens the drawer on one artifact another surface asks for', async () => {
+    unifiedPagesState.supported = true;
+    artifactRequests.length = 0;
+    renderShell();
+    act(() => { window.dispatchEvent(new CustomEvent('michi:toggle-artifacts', { detail: { artifactId: 'a7' } })); });
+    expect(await screen.findByRole('dialog', { name: 'Artifacts' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull();
+    await waitFor(() => expect(artifactRequests).toEqual(['a7']));
+  });
+
+  it('keeps the drawer for a backend without unified pages', async () => {
+    renderShell();
+    fireEvent.keyDown(window, { key: 'A', metaKey: true, shiftKey: true });
+    expect(await screen.findByRole('dialog', { name: 'Artifacts' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull();
   });
 });
 

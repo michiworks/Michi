@@ -1,6 +1,44 @@
 import { expect, test } from '@playwright/test';
-import { installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { installComposerModels } from '../fixtures/composerModels';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
+
+test('reopening an expired model catalog discovers a new Codex model without reloading', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const { status, patches } = await installComposerModels(page);
+  const requests: URL[] = [];
+  let newModelAvailable = false;
+  await page.route('**/api/agent/runtime-catalog*', async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    await route.fulfill({ json: {
+      capabilities: status.capabilities, providers: [], models: [
+        { id: status.model, label: 'Existing model' },
+        ...(newModelAvailable && url.searchParams.get('refresh') === '1'
+          ? [{ id: 'openai.gpt-6.2-sol', label: 'GPT-6.2 Sol' }] : []),
+      ],
+    } });
+  });
+  await bootWithWorkspace(page, 'Codex catalog refresh');
+  const trigger = page.getByRole('button', { name: /^Model settings:/ });
+  await trigger.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  await picker.getByRole('button', { name: /Select model:/ }).click();
+  await expect(picker.getByRole('menuitemradio', { name: 'Existing model', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  newModelAvailable = true;
+  const initialRequests = requests.length;
+  await page.clock.fastForward(60_001);
+  expect(requests).toHaveLength(initialRequests);
+  await trigger.click();
+  await picker.getByRole('button', { name: /Select model:/ }).click();
+  await expect(picker.getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true })).toBeVisible();
+  expect(requests.at(-1)?.searchParams.get('refresh')).toBe('1');
+  await picker.getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true }).click();
+  await expect.poll(() => patches).toContainEqual({ model: 'openai.gpt-6.2-sol', expectedRuntime: 'codex' });
+});
 
 test('agent discovery recovers through the picker without refreshing the page', async ({ page }) => {
   await page.clock.install();

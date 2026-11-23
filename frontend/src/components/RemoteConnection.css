@@ -254,7 +254,7 @@ button.remote-machine__more:focus-visible { outline: var(--focus-ring); outline-
 .remote-connection-form__field { display: grid; gap: 6px; font-size: var(--fs-sm); font-weight: 500; }
 .remote-connection-form__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .remote-connection-form .ui-input,
-.remote-connection-form .ui-select { min-width: 0; font-weight: 400; }
+.remote-connection-form .ui-select { min-width: 0; }
 .remote-connection-form__hint { margin: 0; }
 .remote-connection-form__actions { margin-top: 4px; }
 .remote-connection-form__actions .ui-btn:last-child { margin-left: auto; }

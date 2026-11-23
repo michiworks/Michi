@@ -39,13 +39,13 @@ export const SIDEBAR_ROW_STYLES: readonly SidebarRowStyle[] = [
   'square-full',
 ];
 
-/** Human-facing one-liners for the Settings radio. */
-export const SIDEBAR_ROW_STYLE_LABELS: Record<SidebarRowStyle, string> = {
-  'classic': 'classic — full-bleed rows, left accent bar (current)',
-  'rounded-inset': 'rounded inset — 8px inset, rounded like cards (follows corner radius)',
-  'square-inset': 'square inset — 8px inset, no radius',
-  'square-full': 'square full-bleed — no inset, no radius',
-};
+/** The Settings radio's choices, in the words a person reads. */
+export const SIDEBAR_ROW_STYLE_OPTIONS: ReadonlyArray<{ value: SidebarRowStyle; label: string; description: string }> = [
+  { value: 'classic', label: 'Classic', description: 'Full-width rows with an accent bar on the left.' },
+  { value: 'rounded-inset', label: 'Rounded cards', description: 'Inset cards, rounded by Corner radius.' },
+  { value: 'square-inset', label: 'Square cards', description: 'Inset cards with square corners.' },
+  { value: 'square-full', label: 'Full width', description: 'Full-width rows with square corners, no inset.' },
+];
 
 export interface RowGeom {
   style: SidebarRowStyle;

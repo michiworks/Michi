@@ -5,7 +5,7 @@ import {
 } from '../chatStreamEvents';
 import type { CancelRecoveryStatus, StreamHandlers } from '../chatStreamEvents';
 import { startupMark } from '../startupTrace';
-import { backendApiBase, LOCAL_BACKEND_CONNECTION_ID, nodeBackendApiBase } from '../../config/backendConnections';
+import { activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID, nodeBackendApiBase } from '../../config/backendConnections';
 import { isServerAttentionEvent, receiveServerAttentionFrame } from '../serverAttentionStore';
 import { backendFetch } from './backendRequest';
 import { SseHttpError, readSseStream } from './sseParser';
@@ -24,6 +24,7 @@ import type {
   WorkspaceStructureChangedEvent,
 } from 'michi-shared';
 import {
+  CHAT_SETTINGS_CHANGED_EVENT,
   isScheduledJobRunEvent,
   isScheduledJobsChangedEvent,
   isWorkspaceStructureChangedEvent,
@@ -853,6 +854,17 @@ export function subscribeBackground(
         // Server-decided notifications (serverAttentionStore.ts); never awaited.
         if (isServerAttentionEvent(evt)) {
           receiveServerAttentionFrame(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, evt, data);
+          return;
+        }
+        if (evt === CHAT_SETTINGS_CHANGED_EVENT) {
+          try {
+            const { key } = JSON.parse(data);
+            if (key === 'runtime' && backendApiBase(connectionId) === activeBackendApiBase()) {
+              window.dispatchEvent(new Event('michi:reload-agent-status'));
+            } else if ((key === 'notifications' || key === 'messageFontSize') && (!connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID)) {
+              window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT));
+            }
+          } catch { /* Ignore malformed control frames. */ }
           return;
         }
         if (evt === SCHEDULED_JOB_RUN_EVENT) {

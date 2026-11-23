@@ -237,6 +237,6 @@
      actions share the row; without this the wide three columns return and the
      actions land on top of the title. */
   @container (max-width: 640px) { .terminal-scheduled .sched-row { grid-template-columns: minmax(0, 1fr) auto; } }
-  /* The 28×16 switch keeps its look; its tap area grows to the row's height. */
-  .sched-switch .ui-switch::after { content: ''; position: absolute; inset: -14px -5px; }
+  /* The 36×20 switch keeps its look; its tap area grows to the row's 44px. */
+  .sched-switch .ui-switch::after { content: ''; position: absolute; inset: -12px -4px; }
 }

@@ -24,8 +24,10 @@ package.json): the backend uses built-in SQLite, and the Pi packages need 22.19.
   checking and esbuild. Workspace build scripts build shared code first.
 - `npm start`: runs the bundled backend with --experimental-sqlite. It also
   serves frontend/build when present.
-- `npm run typecheck -w frontend`: checks frontend TypeScript including tests;
-  Vite build does not perform this check. `npm run lint -w frontend` runs ESLint.
+- `npm run typecheck -w frontend`: builds shared code and checks frontend
+  TypeScript including tests. It reuses the same worktree-local cache as
+  `tsc --noEmit` in `frontend/`. Vite build does not perform this check.
+  `npm run lint -w frontend` runs ESLint.
 - `npm test -w frontend`: runs the full isolated Vitest suite (Node logic tests
   plus jsdom component/browser tests). Shared imports resolve to source, so
   frontend test/watch commands do not need `shared:build`; builds, typechecks,
@@ -35,9 +37,11 @@ package.json): the backend uses built-in SQLite, and the Pi packages need 22.19.
   node --test through transpile-only ts-node on backend/test/*.test.ts, with a
   per-test timeout.
 - `npm run test:file -w backend -- test/<name>.test.ts`: runs explicit backend
-  test files the same way, four at a time; run `npm run shared:build` first.
-  It does not type-check; `npm run typecheck:tests -w backend` (incremental)
-  checks backend src and tests, the only check that covers test files.
+  test files up to four at a time through transpile-only ts-node. It needs
+  current shared build output. `npm run typecheck:tests -w backend` builds
+  shared and runs the incremental type check covering both backend src and
+  test files. For a standalone `test:file` run, use `npm run shared:build`
+  first if that output is missing or stale.
 - `npm test -w michi-runtime`: builds shared code and runs node --test
   through ts-node on runtime/test/*.test.ts: the tests that need only the
   package, adapter tests included. Tests that use Michi's host, backend code
@@ -121,7 +125,9 @@ Choose validation by the behavior and dependencies affected:
   the remote install. Finish validation before merging, not after.
 
 During edits, use explicit test files, `test:related` with this task's source files,
-or a focused watch loop. In a shared dirty checkout, prefer these over
+or a focused watch loop. When several independent test files are already selected,
+pass them together in one invocation per workspace so the runner can schedule them
+concurrently. In a shared dirty checkout, prefer these over
 `test:changed`, which can include unrelated work. Include affected dependencies
 and consumers when selecting tests; file ownership alone does not define impact.
 `test:related` and `test:changed` print the selected files and fail when there are
@@ -136,8 +142,8 @@ The commands below are alternatives chosen by scope, not a checklist to run in
 sequence.
 
 ```bash
-# During edits: choose a focused file, related tests, or a warm watch loop.
-npm test -w frontend -- src/state/chatStreamRunner.test.ts
+# During edits: choose explicit files, related tests, or a warm watch loop.
+npm test -w frontend -- src/components/terminal/MessageBlock.test.tsx src/components/terminal/AgentLineBlocks.test.tsx
 npm run test:related -w frontend -- src/components/ui/DrawerShell.tsx
 npm run test:watch -w frontend -- src/state/chatStreamRunner.test.ts
 
@@ -151,11 +157,10 @@ npm run test:dom -w frontend
 # Typecheck the affected workspace once after the final relevant TypeScript edits.
 npm run typecheck -w frontend
 
-# Backend typecheck/tests consume built shared code; select explicit test files.
+# Backend typecheck builds shared before checking src and tests.
 # test:file's isolateUserDirs preload keeps tests out of ~/.michi (data.db, config, logs).
-npm run shared:build
 npm run typecheck:tests -w backend
-npm run test:file -w backend -- test/kiroCancelResume.integration.test.ts
+npm run test:file -w backend -- test/pagesRepository.test.ts test/pageDatabaseWrites.test.ts
 
 # Full suites when the scope above warrants them.
 npm test -w frontend

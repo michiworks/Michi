@@ -92,9 +92,10 @@ export default function InterruptedTurnsNotice() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => { timer.current = null; void refresh(); }, REFRESH_DEBOUNCE_MS);
   }, [refresh]);
-  useEffect(() => {
-    scheduleRefresh();
-  }, [scheduleRefresh, outcomes]);
+  const errorOutcomes = useMemo(() => JSON.stringify(Object.entries(outcomes)
+    .filter(([, outcome]) => outcome.status === 'error')
+    .map(([id, outcome]) => [id, outcome.errorTurnId, outcome.errorKind]).sort(([a], [b]) => String(a).localeCompare(String(b)))), [outcomes]);
+  useEffect(() => { scheduleRefresh(); }, [scheduleRefresh, errorOutcomes]);
   useEffect(() => {
     const onVisible = () => { if (document.visibilityState === 'visible') scheduleRefresh(); };
     window.addEventListener('focus', scheduleRefresh);

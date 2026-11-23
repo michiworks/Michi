@@ -4,6 +4,7 @@ import {
 } from 'michi-shared';
 import { getDb } from '../db';
 import { workspaceOwnerMatches } from '../agentOwner';
+import { publishChatBlockSubmitted } from '../attentionSignals';
 import { PageWriteError, pageTimestamp, requirePagesWorkspace } from './core';
 
 /**
@@ -120,5 +121,7 @@ export function recordBlockSubmission(input: BlockSubmissionInput): BlockSubmiss
     WHERE owner_user_id=? AND workspace_id=? AND host_key=? AND block_id=? AND signature=?`)
     .get(ownerUserId, workspaceId, hostKey, blockId, signature) as unknown as SubmissionRow;
   if (Number(inserted.changes) === 0) throw new BlockSubmissionExistsError(toSubmission(stored));
+  // A chat block's answer or skip ends what its reply waits on (pages/chatBlockWait.ts); the attention service hears it.
+  if (host.kind === 'chat') publishChatBlockSubmitted({ workspaceId, nodeId: host.nodeId, messageId: host.messageId, blockId });
   return toSubmission(stored);
 }

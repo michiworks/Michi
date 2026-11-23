@@ -1,11 +1,12 @@
 import type { AgentRuntime, StructuredCompletion } from '../../agents/types';
+import { isCompanionExtractionBatch } from './assistantConversation';
 import { log } from '../logger';
 import { CONSOLIDATION_PAYLOAD_SCHEMA } from './consolidationPolicy';
-import { getExtractionRun, recordExtractionInvalidCall, type ExtractionRunKind } from './extractionRepository';
+import { getExtractionRun, listExtractionSources, recordExtractionInvalidCall, type ExtractionRunKind } from './extractionRepository';
 import { estimateTokens } from 'michi-shared';
 import { answersMemoryDirectly, MEMORY_EXTRACTION_LIMITS } from './extractionRun';
 import { InvalidMemoryAnswer, stageMemoryAnswer } from './extractionTools';
-import { EXTRACTION_PAYLOAD_SCHEMA } from './extractionV2';
+import { COMPANION_EXTRACTION_SCHEMA, EXTRACTION_PAYLOAD_SCHEMA } from './extractionV2';
 import { TOPICS_PAYLOAD_SCHEMA } from './memoryTopics';
 import { PROFILE_PAYLOAD_SCHEMA } from './userProfile';
 
@@ -103,8 +104,10 @@ export function createMemoryDirectAnswerer(deps: {
           input.signal.throwIfAborted();
           const run = getExtractionRun(input.runId, input.ownerUserId);
           if (!run || run.state !== 'active') return { status: 'failed', error: 'Automatic memory run record is missing', tokens: spent() };
+          const schema = run.kind === 'extract' && isCompanionExtractionBatch(listExtractionSources(run.id))
+            ? COMPANION_EXTRACTION_SCHEMA : SCHEMAS[run.kind];
           const completion = await runtime.completeStructured({
-            system: input.system, prompt, schema: SCHEMAS[run.kind] as Record<string, unknown>,
+            system: input.system, prompt, schema,
             model, provider, reasoning: 'low', ownerUserId: input.ownerUserId, timeoutMs: CALL_TIMEOUT_MS, signal: input.signal,
           });
           calls += 1;

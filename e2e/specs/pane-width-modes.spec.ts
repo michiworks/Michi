@@ -183,10 +183,6 @@ test.describe('pane width modes', () => {
       await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('michi:v1:prefs') ?? '{}').paneWidthMode)).toBe(mode);
       await page.reload();
       await expect(page.locator('.terminal-shell')).toBeVisible();
-      // This fixture intentionally returns no backend workspaces after reload.
-      const workspaceDialog = page.getByRole('dialog', { name: 'New workspace' });
-      await expect(workspaceDialog).toBeVisible();
-      await workspaceDialog.getByRole('button', { name: 'Close', exact: true }).click();
       await openSettings(page);
       await expect(page.getByRole('combobox', { name: 'Pane width mode' })).toHaveValue(mode);
       expect(errors).toEqual([]);

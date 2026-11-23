@@ -41,6 +41,8 @@ import { assertPublicCompanionCard } from './publicAvailability';
 import {
   COMPANION_CONFIGURABLE_SOURCES,
   COMPANION_LIMITS,
+  companionGroupMatches,
+  type CompanionTodayGroup,
   THREAD_MESSAGE_MAX_CHARS,
   isSystemWorkspaceSettings,
   parseCompanionSessionSendCardPayload,
@@ -51,12 +53,14 @@ import {
 } from 'michi-shared';
 import { getDb } from '../db';
 import { getWorkspace } from '../dbRepository';
+import { checkProposalMemory, rememberProposal } from './dismissMemory';
 import { parseCompanionTime } from './clock';
 import { CompanionError, invalidRequest, limitReached, notFound } from './errors';
 import {
   COMPANION_OWNER,
   COMPANION_WATCH_UNTIL,
   addGoal,
+  addTodayGroup,
   cardDto,
   companionTransaction,
   countOpenReminders,
@@ -69,6 +73,8 @@ import {
   getItem,
   insertCard,
   listGoals,
+  listOpenItems,
+  listTodayGroups,
   parseCompanionRules,
   parseGoalText,
   parseReminderInput,
@@ -89,7 +95,7 @@ import {
 } from './sessionSend';
 
 export const COMPANION_CARD_KINDS: readonly CompanionCardKind[] = Object.freeze([
-  'goal.add', 'goal.update', 'goal.remove', 'source.update', 'pipeline.watch',
+  'group.add', 'goal.add', 'goal.update', 'goal.remove', 'source.update', 'pipeline.watch',
   'conversation.start', 'reminder.add', 'watch.add', 'rules.update', 'session.send',
 ]);
 
@@ -221,6 +227,20 @@ function delegationText(value: unknown): string {
 /** A payload checked for its kind, in the form stored and applied. Throws CompanionError. */
 function validatePayload(kind: CompanionCardKind, raw: unknown, now: number): Payload {
   switch (kind) {
+    case 'group.add': {
+      const p = fields(raw, ['name', 'basis', 'match']);
+      if (p.basis !== 'workspace' && p.basis !== 'topic') throw invalidRequest('A group matches a workspace or a topic');
+      const name = delegationTitle(p.name);
+      if (typeof p.match !== 'string' || p.match.trim().length < 2 || p.match.length > 160) throw invalidRequest('Give a workspace id or a topic of 2–160 characters');
+      const match = p.basis === 'topic' ? p.match.trim().normalize('NFKC').toLowerCase() : p.match.trim();
+      const group = { name, basis: p.basis, match } as const;
+      const existing = listTodayGroups();
+      if (existing.some((g) => g.basis === group.basis && g.match === group.match)) throw invalidRequest('That group already exists');
+      const members = listOpenItems(now).filter((item) => companionGroupMatches(group, item, now)
+        && !existing.some((g) => companionGroupMatches(g, item, now)));
+      if (members.length < 2) throw invalidRequest('A new group needs at least two ungrouped items on your plate');
+      return group;
+    }
     case 'goal.add': {
       const payload = fields(raw, ['text']);
       return { text: parseGoalText(payload.text) };
@@ -365,6 +385,7 @@ function localTime(at: number): string {
 /** What the card does, in Michi's words (never the Companion's). */
 function summarize(kind: CompanionCardKind, payload: Payload): string {
   switch (kind) {
+    case 'group.add': return `Group items on your plate as ${quoted(payload.name as string)}`;
     case 'goal.add':
       return `Add a goal: ${quoted(payload.text as string)}`;
     case 'goal.update':
@@ -451,10 +472,13 @@ export function proposeCompanionCard(proposal: CompanionCardProposal, now: numbe
   if (countPendingCards(now) >= COMPANION_MAX_PENDING_CARDS) {
     throw limitReached(`${COMPANION_MAX_PENDING_CARDS} cards already wait on the user; wait for their answers`);
   }
-  return cardDto(insertCard({
-    kind, payload, summary: summarize(kind, payload), reason, now,
-    ...(kind === 'session.send' ? { ttlMs: COMPANION_LIMITS.sessionSendCardTtlMs } : {}),
-  }));
+  return companionTransaction(() => {
+    checkProposalMemory(kind, payload, now);
+    return cardDto(insertCard({
+      kind, payload, summary: summarize(kind, payload), reason, now,
+      ...(kind === 'session.send' ? { ttlMs: COMPANION_LIMITS.sessionSendCardTtlMs } : {}),
+    }));
+  });
 }
 
 // ── Deciding (the user's REST only) ─────────────────────────────────────────
@@ -469,6 +493,10 @@ export interface CompanionCardDecision {
 /** The change of every kind but conversation.start, made inside the Apply's transaction. */
 function applyEffect(kind: CompanionCardKind, payload: Payload, now: number): CompanionCardChange[] {
   switch (kind) {
+    case 'group.add':
+      checkProposalMemory(kind, payload, now);
+      addTodayGroup(payload as unknown as Omit<CompanionTodayGroup, 'id'>, now);
+      return ['settings'];
     case 'goal.add':
       addGoal(payload.text, now);
       return ['goals'];
@@ -704,8 +732,15 @@ export async function applyPublicCompanionCard(id: string, now: number): Promise
 
 /** The user's Dismiss. */
 export function dismissCompanionCard(id: string, now: number): CompanionCardDecision {
-  const pending = pendingCard(id, now);
-  if ('outcome' in pending) return pending;
-  const dismissed = decideCard(id, 'dismissed', now) ?? getCard(id)!;
-  return { outcome: 'dismissed', card: cardDto(dismissed), changed: [] };
+  return companionTransaction(() => {
+    const pending = pendingCard(id, now);
+    if ('outcome' in pending) return pending;
+    const dismissed = decideCard(id, 'dismissed', now);
+    if (!dismissed) return { outcome: 'not_pending', card: cardDto(getCard(id)!), changed: [] };
+    const members = pending.kind === 'group.add'
+      ? listOpenItems(now).filter((item) => companionGroupMatches(pending.payload as unknown as CompanionTodayGroup, item, now)).map((item) => item.id)
+      : undefined;
+    const remembered = rememberProposal(pending.kind, pending.payload, dismissed.summary, now, members);
+    return { outcome: 'dismissed', card: { ...cardDto(dismissed), ...(remembered ? { remembered } : {}) }, changed: [] };
+  });
 }

@@ -1,6 +1,16 @@
 import { AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, type AgentInteractionKind, type JsonValue } from 'michi-shared';
 import type { AgentRunRepositoryPort } from './ports';
+import type { RuntimePermissionDecision } from '../types';
 import { AgentRunEventBus } from './agentRunEventBus';
+
+/** The decision an answer to a pending permission names; null for any other text. */
+export function permissionAnswer(text: string): Exclude<RuntimePermissionDecision, 'ask'> | null {
+  const normalized = text.trim().toLowerCase();
+  if (normalized === 'allow_always') return 'allow_always';
+  if (['allow', 'approve', 'allow_once', 'yes'].includes(normalized)) return 'allow_once';
+  if (['deny', 'reject', 'no'].includes(normalized)) return 'deny';
+  return null;
+}
 
 function waitingReason(kind: AgentInteractionKind): AgentRunWaitingReason {
   switch (kind) {

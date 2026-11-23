@@ -36,6 +36,8 @@ export interface PaneShell {
   recede: ReactElement | null;
   /** The pane's surface as the recede leaves it, for a band that paints over the pane's own content. */
   surface: string;
+  /** True while this pane is unfocused and dimmed (recedeOpacity > 0). */
+  receded: boolean;
 }
 
 /**
@@ -104,7 +106,8 @@ export function usePaneShellStyle(nodeId: string, { dim = true }: { dim?: boolea
     [dim, recedeOpacity],
   );
   const surface = useMemo(() => paneSurface(recedeOpacity), [recedeOpacity]);
-  const shell = useMemo<PaneShell>(() => ({ style, recede, surface }), [style, recede, surface]);
+  const receded = recedeOpacity > 0;
+  const shell = useMemo<PaneShell>(() => ({ style, recede, surface, receded }), [style, recede, surface, receded]);
   const retained = useRef(shell);
   if (!exiting) retained.current = shell;
   return retained.current;

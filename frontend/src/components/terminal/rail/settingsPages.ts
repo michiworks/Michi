@@ -2,8 +2,8 @@ import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { SETTINGS_AREA_SECTIONS, type SettingsAreaSection } from '../../../state/shellArea';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import {
-  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, KeyboardIcon, PaletteIcon, RetryIcon, ServerIcon,
-  SkillIcon, TrashIcon, UserIcon, type IconComponent,
+  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, KeyboardIcon, PaletteIcon, RetryIcon, ServerIcon,
+  SkillIcon, SubagentIcon, TrashIcon, UserIcon, type IconComponent,
 } from '../icons';
 
 /**
@@ -12,8 +12,8 @@ import {
  * tests still name (General holds several pages).
  */
 export type SettingsPage =
-  | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'machines' | 'appearance'
-  | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'shortcuts' | 'update';
+  | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'delegation' | 'machines' | 'appearance'
+  | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'shortcuts' | 'update' | 'experimental';
 
 export interface SettingsPageInfo {
   label: string;
@@ -25,6 +25,8 @@ export interface SettingsPageInfo {
    * phone or a browser tab does not have ('app').
    */
   only?: 'window' | 'phone' | 'app';
+  /** Only while this backend runs Agent Runs (agentStatus.customAgentsEnabled). */
+  customAgents?: true;
 }
 
 export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = {
@@ -39,6 +41,8 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   memory: { label: 'Memory', icon: BrainIcon, section: 'general' },
   /** The Michi skill library, and the skills each runtime finds on its own. */
   skills: { label: 'Skills', icon: SkillIcon, section: 'general' },
+  /** Which subagent each kind of task goes to: your defaults, a workspace's, a chat's. */
+  delegation: { label: 'Delegation', icon: SubagentIcon, section: 'general', customAgents: true },
   /** Connected machines, and phone access, which opens one of them on a phone. */
   machines: { label: 'Machines', icon: ServerIcon, section: 'general' },
   appearance: { label: 'Appearance', icon: PaletteIcon, section: 'appearance' },
@@ -51,10 +55,12 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   backup: { label: 'Backup & restore', icon: BackupIcon, section: 'data' },
   scheduled: { label: 'Scheduled jobs', icon: ClockIcon, section: 'general' },
   shortcuts: { label: 'Keyboard shortcuts', icon: KeyboardIcon, section: 'general', only: 'window' },
-  /** The machine serving the phone updates itself to the latest main branch (UpdatePane). */
+  /** The machine serving the phone updates itself to the latest dev (UpdatePane). */
   update: { label: 'Update', icon: RetryIcon, section: 'general', only: 'phone' },
   /** Who is signed in; the window lists it only for a signed-in user. */
   account: { label: 'Account', icon: UserIcon, section: 'general' },
+  /** Switches for what this backend runs before it is ready for everyone. */
+  experimental: { label: 'Experimental', icon: FlagIcon, section: 'general' },
 };
 
 /** A page's label as the navigation and its heading show it: Settings › <name> is called by the agent's name. */
@@ -64,13 +70,13 @@ export function settingsPageLabel(page: SettingsPage, name: string): string {
 
 /**
  * The groups both layouts list, in order. App ends with the pages only one
- * layout shows: Update on a phone, Account in the window (a phone lists the
- * account above the groups instead).
+ * layout shows, Update on a phone and Account in the window (a phone lists
+ * the account above the groups instead), then Experimental.
  */
 export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; pages: readonly SettingsPage[] }> = [
-  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills'] },
+  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation'] },
   { title: 'Workspace', pages: ['machines', 'scheduled', 'links'] },
-  { title: 'App', pages: ['appearance', 'notifications', 'shortcuts', 'update', 'account'] },
+  { title: 'App', pages: ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental'] },
   { title: 'Data', pages: ['trash', 'archived', 'backup'] },
 ];
 

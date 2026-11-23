@@ -1,4 +1,4 @@
-import type { MemoryChangedEvent } from 'michi-shared';
+import type { MemoryAudience, MemoryChangedEvent } from 'michi-shared';
 import { log } from '../logger';
 import { memoryEvents } from './memoryService';
 
@@ -41,7 +41,7 @@ function forward(event: MemoryChangedEvent): void {
  * nobody else's. Returns the unsubscribe function; memoryEvents carries no
  * listener of this module while nobody is subscribed.
  */
-export function subscribeMemoryChanges(ownerUserId: string, listener: MemoryChangeListener): () => void {
+export function subscribeMemoryChanges(ownerUserId: string, listener: MemoryChangeListener, audience: MemoryAudience = 'all'): () => void {
   const owner = typeof ownerUserId === 'string' ? ownerUserId.trim() : '';
   if (!owner) throw new Error('ownerUserId is required');
   if (listenersByOwner.size === 0) memoryEvents.on('changed', forward);
@@ -51,7 +51,9 @@ export function subscribeMemoryChanges(ownerUserId: string, listener: MemoryChan
     listenersByOwner.set(owner, listeners);
   }
   // A wrapper per subscription, so the same function subscribed twice is two subscriptions.
-  const entry: MemoryChangeListener = (event) => listener(event);
+  const entry: MemoryChangeListener = (event) => {
+    if ((event.audience ?? 'all') === audience) listener(event);
+  };
   listeners.add(entry);
   let active = true;
   return () => {

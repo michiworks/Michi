@@ -138,6 +138,29 @@
 /* ── Mantine's own states, on Michi's terms ──────────────────────
    Its sheets sit in @layer mantine, so these unlayered rules win. */
 
+/* Ink on the primary fill. MichiMantine.tsx points the filled primary colour at the accent button's fill,
+   and its ink (--mantine-primary-color-contrast) at the accent button's ink, which is the surface or the
+   foreground, whichever reads on the accent in force (TK-04). Mantine writes its white (the surface) on
+   that fill instead in these places: a ticked box and a picked radio, the chosen option of a list, and
+   the date sheet's time controls (the picker's focused field and chosen entries; its time grid and native
+   time input, which no block draws yet). A filled Button takes it in MichiMantine.tsx.
+   accentFills.css.test.js counts the rules in Mantine's sheets that these answer. */
+.michi-mantine .mantine-Checkbox-root[data-variant='filled'] { --checkbox-icon-color: var(--mantine-primary-color-contrast); }
+/* A radio names no variant unless it is given one, and then it is the filled one. */
+.michi-mantine .mantine-Radio-root:not([data-variant]),
+.michi-mantine .mantine-Radio-root[data-variant='filled'] { --radio-icon-color: var(--mantine-primary-color-contrast); }
+.michi-mantine [data-combobox-option][data-combobox-selected],
+.michi-mantine :is(.mantine-TimePicker-control, .mantine-TimePicker-presetControl, .mantine-TimeGrid-control)[data-active],
+.michi-mantine .mantine-TimePicker-field:focus,
+.michi-mantine .mantine-TimePicker-field:focus::placeholder { color: var(--mantine-primary-color-contrast); }
+/* On their own: a browser that does not know these parts drops the whole rule they are listed in. */
+.michi-mantine .mantine-TimeInput-input::-webkit-datetime-edit-hour-field:focus,
+.michi-mantine .mantine-TimeInput-input::-webkit-datetime-edit-minute-field:focus,
+.michi-mantine .mantine-TimeInput-input::-webkit-datetime-edit-second-field:focus,
+.michi-mantine .mantine-TimeInput-input::-webkit-datetime-edit-ampm-field:focus { color: var(--mantine-primary-color-contrast); }
+/* A slider carries no ink: its bar and its thumb's ring stay the accent itself, as every bar does. */
+.michi-mantine .mantine-Slider-root { --slider-color: var(--term-accent); }
+
 /* A field's state change takes --t-soft on --t-ease, as .ui-input does (MO-02). */
 .michi-mantine :is(.mantine-Input-input, .mantine-Checkbox-input, .mantine-Radio-radio) {
   transition-duration: var(--t-soft);

@@ -25,6 +25,8 @@ import { isAssistantWorkspace } from './assistant/identity';
 import { currentAssistantNodeId, findAssistantWorkspace, migrateAssistantV2 } from './assistant/store';
 import { createCompanionRouter } from './routes/companion';
 import { bootCompanion, type RunningCompanion } from './services/companion/boot';
+import { createMichiSource } from './services/companion/sources/michi';
+import { BackgroundReader } from './services/backgroundReader';
 import { settleNewUserSourceDefaults, spacesVisitMayStartFirstRun } from './services/companion/getStarted';
 import { stopConversationTurn } from './services/companion/turnedOff';
 import { clearSummaryHomeCards } from './services/homeCards/repository';
@@ -35,7 +37,8 @@ import { watchConversationWaiting } from './services/companion/conversationWaiti
 import { companionEvents, encodeCompanionChangedEvent } from './services/companion/delivery';
 import { setCompanionAttention } from './services/companion/notices';
 import { CompanionPresence } from './services/companion/presence';
-import { createNoopCompanionService, startCompanionDelegation } from './services/companion/service';
+import { createNoopCompanionService, startCompanionDelegation, startCompanionItemConversation } from './services/companion/service';
+import { setCompanionItemWorkDeps } from './services/companion/itemWork';
 import { getCompanionSettings, migrateCompanionPause } from './services/companion/settings';
 import type { CompanionService } from './services/companion/types';
 import { setupMetaAgentRoutes } from './routes/metaAgent';
@@ -47,6 +50,8 @@ import { observeAccess } from './services/accessLog';
 import { setupMichiRoutes } from './routes/michi';
 import { setupDigestRoutes } from './routes/digests';
 import { setupPersistenceRoutes } from './routes/persistence';
+import { readPrefs } from './services/prefsConfig';
+import { claudeSubagentDefaultsTracker } from './agents/claudeSubagentDefaults';
 import { setupPaneInspectionRoutes } from './routes/paneInspection';
 import { setupConversationUpdatesRoutes } from './routes/conversationUpdates';
 import { setupPagesRoutes } from './routes/pages';
@@ -68,12 +73,15 @@ import { setupVersionRoutes } from './routes/version';
 import { setupAdminRoutes } from './routes/admin';
 import { setupAgentRoutes } from './routes/agent';
 import { setupCustomAgentRoutes } from './routes/customAgents';
+import { setupDelegationPolicyRoutes } from './routes/delegationPolicies';
 import { setupAgentRunRoutes } from './routes/agentRuns';
 import { setupWorkflowRunRoutes } from './routes/workflowRuns';
 import { setupMultiModelRunRoutes } from './routes/multiModelRuns';
 import { configureMultiModelTools } from './agents/multiModelTool';
+import { multiModelToolsEnabled } from './agents/builtinTools';
 import { answerChatPermission } from './services/chatPermissionAnswers';
 import { createChildThread } from './services/multiModel/childThreads';
+import { graphRunReads } from './services/multiModel/graph/graphObservation';
 import { MultiModelOrchestrator } from './services/multiModel/orchestrator';
 import { ReadyModelsService } from './services/multiModel/readyModels';
 import { isMultiModelStepTurn, SqliteMultiModelStore } from './services/multiModel/store';
@@ -120,7 +128,7 @@ import { printEnvInfo } from './envDetect';
 import { startupMark } from './services/startupTrace';
 import { configureRuntimeDeps } from './agents/runtimeDeps';
 import { resolveChatPermissionMode, resolveChatApproveForMe, hasChatToolGrant, grantChatTool, chatPermissionResetToken } from './services/chatPermissions';
-import { getNode, getNodeSessionBinding, listMessages, getWorkspace, getWorkspaceInstructions, recoverInterruptedTurns, upsertAgentContextMetadata } from './services/dbRepository';
+import { contextPageId, getNode, getNodeSessionBinding, listMessages, getWorkspace, getWorkspaceInstructions, recoverInterruptedTurns, upsertAgentContextMetadata } from './services/dbRepository';
 import { sessionPlanSnapshot } from './services/planSnapshot';
 import { getMichiDataDir } from './services/dataDir';
 import {
@@ -158,7 +166,7 @@ import { watchConversationSwitches } from './services/memory/typedText';
 import { activateLegacyPendingMemories } from './services/memory/activateLegacyPending';
 import { turnBackgroundWorkOffOnce } from './services/backgroundWorkOff';
 import { indexTurn, startRecallBackfill } from './services/memory/recallIndex';
-import { attributeTurn } from './services/memory/replySources';
+import { attributeTurnInBackground } from './services/memory/replySources';
 import { startNativeMemoryImport } from './services/memory/nativeMemoryImport';
 import { createMemoryDirectAnswerer } from './services/memory/extractionDirect';
 import { markExtractionBoot, watchConversationPresence } from './services/memory/extractionRun';
@@ -172,12 +180,13 @@ import { createDesktopAppLauncher } from './services/scheduledJobs/appLauncher';
 import { scheduledJobsFeatureEnabled } from './services/scheduledJobs/feature';
 import { configureScheduledJobTools } from './agents/scheduledJobTools';
 import { scheduledJobCreateNeedsApproval } from './services/scheduledJobs/settings';
-import { CustomAgentsFeatureGate } from './services/customAgentsFeatureGate';
+import { customAgentsFeature } from './services/customAgentsFeatureGate';
+import { reconcileSavedPagesQuietly, unifiedPagesFeature } from './services/pages/savedPages';
 import { AttentionService } from './services/attention/attentionService';
 import { getNotificationLevel } from './services/attention/notificationLevel';
 import { setupAttentionRoutes } from './routes/attention';
 import { setupInterruptedTurnRoutes } from './routes/interruptedTurns';
-import { subscribeNodeCompletionSeen, subscribePermissionAnswered } from './services/attentionSignals';
+import { subscribeChatBlockSubmitted, subscribeNodeCompletionSeen, subscribePermissionAnswered } from './services/attentionSignals';
 import { panePresenceRegistry } from './services/panePresence';
 import { AgentRunsRepository } from './services/agentRunsRepository';
 
@@ -257,9 +266,13 @@ if (process.env.MICHI_CLOUD !== '1') startMetaAgentMetrics();
 void initDbWorker(getDbPath()).catch((err) => {
   log.warn('boot', 'dbWorker failed to initialize; falling back to sync writes', { error: (err as Error).message });
 });
-// Custom Agents / Agent Runs: on only when MICHI_CUSTOM_AGENTS=1 is in the
-// environment at startup. Nothing in the app can change it afterwards.
-const customAgentsFeature = new CustomAgentsFeatureGate();
+// Custom Agents / Agent Runs: Settings › Experimental turns them on and off
+// without a restart (onPrefsWritten below).
+customAgentsFeature.apply(readPrefs());
+// Unified pages (services/pages/savedPages.ts): while Settings › Experimental
+// has them on, every Artifact is a page. Starting with them on repairs what
+// changed while they were off, before any route or agent writes one.
+if (unifiedPagesFeature.apply(readPrefs())) reconcileSavedPagesQuietly('boot');
 const pendingAgentDeliveryTurnIds = new Set((getDb().prepare(`SELECT requested_turn_id FROM agent_run_watches
     WHERE delivery_status = 'pending' AND requested_turn_id IS NOT NULL`).all() as Array<{ requested_turn_id: string }>)
   .map((row) => row.requested_turn_id));
@@ -295,6 +308,8 @@ chatHub.subscribeBackground({
 panePresenceRegistry.subscribeAttentionSignals((ownerUserId, shown) => attentionService.presenceChanged(ownerUserId, shown));
 subscribeNodeCompletionSeen((event) => attentionService.nodeCompletionSeen(event));
 subscribePermissionAnswered((event) => attentionService.permissionAnswered(event));
+// A chat block's answer or skip ends the question its reply's record asks (a skip starts no turn).
+subscribeChatBlockSubmitted((event) => attentionService.chatBlockSubmitted(event));
 // Approvals that wait only on a workflow run: a Claude workflow agent asking between turns, a Kiro step.
 workflowRunHub.subscribe((_ownerUserId, run) => attentionService.observeWorkflowRun(run));
 // Trash, archive, moves and purges reach the records of their targets.
@@ -379,7 +394,7 @@ for (const factory of getEnabledFactories()) {
                 log.warn('bridge', 'context metadata skipped (chat has no durable binding)', { chatId, name });
                 return false;
             }
-            return upsertAgentContextMetadata({
+            const id = upsertAgentContextMetadata({
                 workspaceId: binding.workspaceId,
                 nodeId: binding.nodeId,
                 name,
@@ -387,6 +402,9 @@ for (const factory of getEnabledFactories()) {
                 size,
                 userId,
             });
+            // The Artifact's page (unified pages) goes into the tool result and artifact_saved/updated.
+            const pageId = id && unifiedPagesFeature.isEnabled() ? contextPageId(id) : null;
+            return id && pageId ? { id, pageId } : id;
         },
         agentRunToolsForSession: (binding) => {
             // Null while Custom Agents is off, so ordinary chats are not handed
@@ -493,8 +511,14 @@ const multiModel = new MultiModelOrchestrator({
   subscribePermissionAnswered,
   turnError: (turnId) => threadTurnReceipt(turnId)?.error ?? null,
   readyModels: new ReadyModelsService({ catalogCache: runtimeModelCache }),
+  defaultCwd,
 });
-configureMultiModelTools(multiModel);
+configureMultiModelTools({
+  propose: (caller, args, opts) => multiModel.propose(caller, args, opts),
+  listReadyModels: (caller) => multiModel.listReadyModels(caller),
+  // The pane tools' reads of a workflow plan's run: what the step drawer reads, and the hub's changes to wait on.
+  ...graphRunReads({ inspection: multiModel.inspection, hub: workflowRunHub }),
+});
 // A branch deleted, restored or archived after its run ended updates the run's rows (branchGone).
 structureEvents.subscribe({ send: (frame) => multiModel.structureChanged(frame) });
 agentRunAssembly = createAgentRunAssembly({
@@ -587,6 +611,9 @@ const scheduledJobExecutor = SCHEDULED_JOBS_ENABLED
       isLiveSession: isRegisteredLiveSession,
     })
   : null;
+// Background discovery reads in worker threads, one per consumer, so one slow read cannot hold up or fail the other.
+const maintenanceReads = new BackgroundReader(getDbPath());
+const companionReads = new BackgroundReader(getDbPath());
 const scheduledJobScheduler = scheduledJobExecutor
   ? new ScheduledJobScheduler({
       repository: new ScheduledJobsRepository(),
@@ -600,6 +627,7 @@ const scheduledJobScheduler = scheduledJobExecutor
       workspaceArchived: (id) => getWorkspace(id)?.archived_at != null,
       runtimeExists: (id) => !!getRuntime(id),
       serviceMode: SERVICE_MODE,
+      maintenanceDiscovery: (records, now, activity) => maintenanceReads.maintenanceWork(records, now, activity),
       // Automatic memory answers with one direct structured call where the Meta agent's runtime has one.
       memoryDirect: createMemoryDirectAnswerer({ runtime: (id) => getRuntime(id) }),
       // The check-in lane (companion/checkinLane.ts): the Companion's, once it started (startCompanionEngine).
@@ -633,10 +661,14 @@ try {
 } catch (error) {
   log.warn('boot', 'turning background work off failed', { error: (error as Error).message });
 }
-// Each completed human turn becomes searchable for recall in other conversations.
-chatHub.onTurnFinalized(indexTurn);
-// Then what its reply repeated of the memories and past chats it was given is stored for the line under it.
-chatHub.onTurnFinalized((turn) => { attributeTurn(turn); });
+// Register the memory sources before the next prompt can replace them. Foreground listeners
+// (including automatic continuation) keep their existing ordering.
+const pendingTurnMemory = new Set<Promise<void>>();
+const stopTurnMemory = chatHub.onTurnFinalized(turn => {
+  const work = attributeTurnInBackground(turn, () => indexTurn(turn));
+  pendingTurnMemory.add(work);
+  void work.then(() => pendingTurnMemory.delete(work), () => pendingTurnMemory.delete(work));
+});
 // Automatic extraction reads a conversation once it is quiet, or once the user left it (no window shows it, or
 // they typed in another one); what waited when the last process stopped is read now.
 markExtractionBoot(Date.now());
@@ -671,7 +703,10 @@ function startCompanionEngine(): void {
   const scheduler = scheduledJobScheduler;
   if (process.env.MICHI_CLOUD === '1' || process.env.MICHI_DISABLE_COMPANION === '1' || !scheduler || shuttingDown || companion) return;
   try {
-    companion = bootCompanion({ chatHub, chatManager, isLeaseHolder: () => scheduler.status().active });
+    companion = bootCompanion({
+      chatHub, chatManager, isLeaseHolder: () => scheduler.status().active,
+      coordinator: { michiSource: createMichiSource({ readConversations: (owner, now) => companionReads.companionConversations(owner, now) }) },
+    });
     log.info('boot', 'companion started');
   } catch (error) {
     log.warn('boot', 'companion did not start', { err: error instanceof Error ? error.message : String(error) });
@@ -969,11 +1004,17 @@ app.use('/api', setupAgentRunRoutes({
   sse: agentRunAssembly.sse,
   isEnabled: customAgentsControl.isEnabled,
 }));
+app.use('/api', setupDelegationPolicyRoutes({ isEnabled: customAgentsControl.isEnabled }));
 // Workflow runs are independent of custom agents: any Claude/Kiro chat can
 // launch one.
-// Runs a previous process left open lost their runtime with it.
+// Runs a previous process left open lost their runtime with it. Michi's own
+// stay open until settleDeferred, which multiModel.start() calls with the
+// runs it re-attaches.
 workflowRunHub.recover();
-// Multi-model runs re-attach (proposed) or settle (running) over what recover() wrote.
+// The kill switch keeps none: they close as before, and start() still
+// re-attaches a proposed plan over its row.
+if (!multiModelToolsEnabled()) workflowRunHub.settleDeferred(new Set());
+// Multi-model runs re-attach (proposed) or settle (running).
 multiModel.start();
 app.use('/api', setupWorkflowRunRoutes({ hub: workflowRunHub, backgroundSubagents: backgroundSubagentRegistry }));
 app.use('/api', setupMultiModelRunRoutes({ orchestrator: multiModel, hub: workflowRunHub }));
@@ -1052,7 +1093,18 @@ app.use('/api', setupArtifactRoutes());
 app.use('/api', setupDiffRoutes());
 app.use('/api', setupMichiRoutes(chatManager));
 app.use('/api', setupDigestRoutes(chatManager));
-app.use('/api', setupPersistenceRoutes());
+const claudeSubagentDefaults = claudeSubagentDefaultsTracker();
+app.use('/api', setupPersistenceRoutes({
+  onPrefsWritten: async () => {
+    const prefs = readPrefs();
+    if (customAgentsFeature.apply(prefs)) await agentRunAssembly!.featureSwitched();
+    // Turned on: every Artifact saved, changed or deleted while it was off gets its page in line.
+    if (unifiedPagesFeature.apply(prefs)) reconcileSavedPagesQuietly('switched on');
+    reconcileRuntimeWithRegistered(listRuntimes().map((r) => r.id));
+    // A process reads Settings › Claude subagent defaults when it starts: new chats must not take a warm one started before.
+    if (claudeSubagentDefaults.changed(prefs)) for (const runtime of listRuntimes()) runtime.refreshWarmSessions?.();
+  },
+}));
 app.use('/api', setupAttentionRoutes(attentionService, {
   // The tray refreshes on the desktop feed (DESIGN-v2 §5.1): Electron main subscribes to nothing else.
   desktopFrames: (write) => companionEvents.subscribe({ changed: (event) => write(encodeCompanionChangedEvent(event)) }),
@@ -1094,6 +1146,7 @@ if (process.env.MICHI_CLOUD !== '1') {
   });
   // An applied conversation.start card starts its conversation as the Meta agent's start_conversation does.
   setCompanionCardDeps({ startConversation: startCompanionDelegation });
+  setCompanionItemWorkDeps({ startConversation: startCompanionItemConversation });
   app.use('/api', createCompanionRouter({
     service: (): CompanionService => {
       const service = companion?.service ?? idleCompanionService;
@@ -1119,6 +1172,7 @@ if (process.env.MICHI_CLOUD !== '1') {
     propose: (proposal) => {
       const workspaceId = findAssistantWorkspace()?.id;
       if (workspaceId) attentionService.proposeAgent(proposal, workspaceId, LOCAL_AGENT_OWNER_ID);
+      else proposal.onDecision?.(false);
     },
     active: (prefix) => attentionService.activeAgentRecords(prefix),
     resolve: (key) => attentionService.resolveAgent(key),
@@ -1228,8 +1282,12 @@ const gracefulShutdown = async (): Promise<void> => {
   clearInterval(idleSessionTimer);
   await agentRunCleanupPass;
   await idleSessionPass;
-  // Record in-flight scheduled runs as interrupted while the DB is open.
-  await scheduledJobScheduler?.stop().catch(() => {});
+  // Record in-flight scheduled runs as interrupted while the DB is open. stop() marks the
+  // scheduler stopped before it waits for its tick; closing the readers then ends a tick
+  // waiting on a background read, and the scheduler starts nothing more.
+  const schedulerStopped = scheduledJobScheduler?.stop().catch(() => {});
+  await Promise.all([maintenanceReads.close(), companionReads.close()]);
+  await schedulerStopped;
   scheduledJobExecutor?.dispose();
   await agentRunAssembly?.shutdown();
   sessionRegistry.clearAllSessions();
@@ -1247,6 +1305,8 @@ const gracefulShutdown = async (): Promise<void> => {
   await stopMetaAgentMetrics();
   stopSearchReader();
   await companionStopped;
+  stopTurnMemory();
+  await Promise.allSettled(pendingTurnMemory);
   closeDb();
   closeAuditDb();
   await shutdownDbWorker();

@@ -2,7 +2,7 @@ import { sessionModeCatalog } from '../../state/sessionModeCatalog';
 import { turnErrorAction } from '../../state/turnErrorRecovery';
 import { ChatCommandResult } from './ChatCommandResult';
 import { effectiveChatPermissionChoice, usePermissionPreferences } from '../../hooks/usePermissionPreferences';
-import { backendConnectionIdForWorkspace, workspaceBackendApiBase } from '../../config/backendConnections';
+import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId, workspaceBackendApiBase } from '../../config/backendConnections';
 import { ComposerPermissionControl } from './ComposerPermissionControl';
 import { TemporaryChatNote } from './TemporaryChat';
 import { approveForMeRuntimeIds } from '../../lib/chatPermissionModes';
@@ -10,7 +10,7 @@ import { mergeContextQuote } from '../../state/assistant/assistantContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { DUR, EASE, KEYBOARD_MOVE } from '../../motion/tokens';
-import { useChatActions, useChatNode, useChatPanes, useChatProjects, useStructuralSelector, shallowArrayEqual, chatLabel } from '../../state/chatStore';
+import { useChatActions, useChatNode, useChatPanes, useChatProjects, useOptionalChatNodeReader, useStructuralSelector, shallowArrayEqual, chatLabel } from '../../state/chatStore';
 import type { ChatNodeState, ArtifactEntry, ProjectEdge } from '../../state/chatStore';
 import { useSendPreview, withSendPreview } from '../../state/sendPreview';
 import { usePrefs } from '../../state/prefs';
@@ -26,14 +26,18 @@ import type { MentionRecord } from '../mentions';
 import { expandMentions } from '../mentions';
 import { findTreeIdForNode } from '../../state/tree';
 import { paneMentionCandidates, useMentionCandidates } from '../mentionCandidates';
-import { ATTACHED_QUOTE_SOURCE, formatQuotedMessage, type AnyQuoteSource } from '../../lib/quoteFormat';
+import { ATTACHED_QUOTE_SOURCE, formatNewChatQuotedMessage, formatQuotedMessage, type AnyQuoteSource } from '../../lib/quoteFormat';
 import { buildAnchorMap, type ChildAnchor } from '../../state/branchAnchors';
 import { formatCommentsBlock, joinMessageParts } from '../../lib/commentFormat';
+import { filePreviewKind } from '../../lib/filePreviewKind';
+import { openUnpreviewableFile } from '../../services/openWorkspaceFile';
+import { parseSourceLocation } from '../../state/paneItems';
 import { getElectron } from '../../lib/electronBridge';
 import { useComposerAttachments } from './useComposerAttachments';
 import { registerPaneFileDropTarget } from './paneFileDropTargets';
 import { isFileDrag, useFileDropZone } from './useFileDropZone';
 import { openArtifact, showArtifactInDrawer } from './artifacts/artifactOpen';
+import { backendHasUnifiedPages } from '../../state/unifiedPages';
 import { toast } from 'sonner';
 import { fetchAssistant, updateAssistantSettings, type AssistantSettingsPatch } from '../../services/api/assistant';
 import { adoptCompanionAssistant, getCompanionAssistant } from '../../state/companion/companionStore';
@@ -47,6 +51,7 @@ import { buildSlashEntries, keepsSlashPick, liveSlashCommands, pickedSlashEntry,
 import type { ChatMessage, CreateChildChatOptions, PendingComment, SendBindingMeta, UserSendMeta } from '../../state/chatTypes';
 import { isCountedReply } from '../../state/completionFacts';
 import { appendComposerLine, mergeComposerDraft, prependToDraft } from '../../state/composerDraft';
+import { composeQueuedBatch } from '../../state/queueFlush';
 import UploadProgressBar from '../UploadProgressBar';
 import PermissionBanner from './PermissionBanner';
 import MergeBanner from './MergeBanner';
@@ -54,11 +59,16 @@ import PaneFind from './PaneFind';
 import { useProgressiveMount } from './progressiveMount';
 import { flashMatchOverlay } from './paneFindMatches';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
-import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { isPhoneLayout, usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { closeCompanionPanel } from '../../state/companion/companionPanel';
+import { navPageEvent } from '../../state/appEvents';
 import { useHoldScrollOnKeyboard } from '../../hooks/useHoldScrollOnKeyboard';
 import { blurWithin, useDismissKeyboardOnDrag } from '../../hooks/useDismissKeyboardOnDrag';
 import { PaneMessageList } from './PaneMessageList';
+import { ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { ChatBlocksHostContext, type ChatBlocksHost } from './ChatBlocksView';
+import { chatBlockFollowUps, sameChatBlockFollowUps } from './chatBlocks/chatBlockFollowUps';
+import type { ChatBlockSend } from './chatBlocks/useChatBlockAnswer';
 import { failedPlanStep, useMultiModelBranch } from './multiModelBranch';
 import { TranscriptScrubber } from './TranscriptScrubber';
 import { PaneComposerPreBlocks, type PanePendingAttachment } from './PaneComposerPreBlocks';
@@ -69,6 +79,7 @@ import { resolveComposerReasoning } from './composerReasoning';
 import { PaneAgentMenus } from './PaneAgentMenus';
 import { FileDropOverlay, PaneDropIndicator } from './PaneDragOverlays';
 import { nextFollowScrollTop } from './scrollPinning';
+import { readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
 import { glideToTail } from './sendScroll';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { claimSourceJump, requestMessageJump, useSourceJump } from '../../state/sourceNav/sourceNav';
@@ -138,10 +149,9 @@ function sentMessageKey(message: { id: string; clientKey?: string }): string {
 // Mount-time scroll restore: the target is re-derived from the anchor's live
 // rect and re-applied every time the content's size changes — the container
 // sets overflow-anchor:none, so nothing else compensates when
-// content-visibility inflation (72px estimates → real heights), composer
-// measurement or image loads shift the content under the viewport. The
-// restore holds the anchor until the layout has been quiet for QUIET_MS
-// (hard cap MAX_MS), or the user scrolls.
+// progressive batches, composer measurement or image loads shift the content
+// under the viewport. The restore holds the anchor until the layout has been
+// quiet for QUIET_MS (hard cap MAX_MS), or the user scrolls.
 const RESTORE_QUIET_MS = 350;
 const RESTORE_MAX_MS = 3000;
 
@@ -149,12 +159,9 @@ const RESTORE_MAX_MS = 3000;
 // refresh. Backed by localStorage with an LRU cap so it doesn't grow
 // unbounded.
 //
-// Entries are message anchors, NOT pixel scrollTops: message frames render
-// with content-visibility:auto (72px intrinsic-size estimates until they come
-// near the viewport), so scrollHeight right after mount bears no relation to
-// the layout a pixel offset was measured under — restoring one lands on an
-// arbitrary message, usually clamped toward the top. An anchor id survives
-// the estimate → real-height inflation.
+// Entries are message anchors, not pixel scrollTops: progressive mounting,
+// media loads and a changed pane width can all shift a pixel offset to another
+// message. An anchor id keeps the same reading position through those changes.
 const SCROLL_CACHE_LS_KEY = 'michi:paneScrollAnchors';
 const SCROLL_CACHE_MAX_ENTRIES = 200;
 
@@ -454,6 +461,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const {
     focusPane,
     closePane,
+    createThread,
     sendMessage,
     retryLastTurn,
     rerunLastTurn,
@@ -480,6 +488,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     setComposerDraft,
     reorderPane,
     openArtifactPane,
+    openPagePane,
     revealNode,
     loadOlderMessages,
     loadOlderUntil,
@@ -505,7 +514,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const { focusedPane } = useChatPanes();
   const { prefs } = usePrefs();
   // Never dimmed as an unfocused pane when embedded: it isn't one of the grid's panes.
-  const { style: paneShellStyle, recede, surface: paneSurface } = usePaneShellStyle(nodeId, { dim: !embedded });
+  const { style: paneShellStyle, recede, surface: paneSurface, receded: paneReceded } = usePaneShellStyle(nodeId, { dim: !embedded });
   const n = useChatNode(nodeId);
   const sendPreview = useSendPreview(nodeId);
   // What the transcript shows: a send still on its way included (sendPreview.ts).
@@ -516,7 +525,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const claudeWorkflowRunning = useRunningClaudeWorkflow(nodeId);
   // The ⌘J assistant's conversation (in the panel, or as a pane of its hidden
   // workspace) never branches: a branch would land where no list shows it.
-  // Branch and fan-out sends go to the conversation itself.
+  // Branch and fan-out sends go to the conversation itself; a selection's
+  // Branch asks in a new chat in the user's workspace (askInNewChat).
   const nodeProjectId = n?.projectId;
   const isAssistantConversation = useMemo(
     () => embedded || isSystemWorkspace(projects?.find((p) => p.id === nodeProjectId)),
@@ -535,6 +545,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // unmount-time scroll save reads messages through this.
   const nLatestRef = useRef(n);
   nLatestRef.current = n;
+  // The node as the store holds it when a send outlives its render (sendBesideComposer).
+  const readNode = useOptionalChatNodeReader();
   const hasCommittedRef = useRef(false);
   useEffect(() => {
     if (!perf.enabled()) return;
@@ -571,7 +583,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // immediately between disabled / Send / Send next / Stop. Updating this
   // boolean only on empty↔non-empty transitions avoids per-keystroke renders.
   const [draftHasText, setDraftHasText] = useState(() => draft.value.trim().length > 0);
-  const [steeringQueueId, setSteeringQueueId] = useState<string | null>(null);
+  const [steeringQueued, setSteeringQueued] = useState(false);
   useLayoutEffect(() => {
     // Sync only when the committed store draft changes. An unrelated render
     // can happen before the RAF-coalesced draft commit; copying render-time
@@ -624,6 +636,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     (next: string | null) => persistComposerDraft(latestDraftRef.current, next, null),
     [persistComposerDraft],
   );
+  // The cards over quoted passages change the comments and the quote still in
+  // the composer (BranchQuoteUnderline); a quote given words becomes a comment.
+  const replyQuoteEdit = useMemo((): ReplyQuoteEdit | null => (readOnly ? null : {
+    saveComment: (commentId, body) => editPendingComment(nodeId, commentId, body),
+    removeComment: (commentId) => removePendingComment(nodeId, commentId),
+    saveQuote: (body) => {
+      const quoted = latestQuotedTextRef.current;
+      if (quoted && addPendingComment(nodeId, quoted, body)) setQuotedText(null);
+    },
+    removeQuote: () => setQuotedText(null),
+  }), [readOnly, nodeId, editPendingComment, removePendingComment, addPendingComment, setQuotedText]);
   const clearComposerDraft = useCallback(() => {
     latestDraftRef.current = EMPTY_COMPOSER_DRAFT;
     latestQuotedTextRef.current = null;
@@ -680,9 +703,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const requestedBinding = assistantBinding ?? resolveNodeBinding(n, agentStatus, pendingBindingOverride);
 
   // Load catalog for the *resolved* runtime (which may differ from the global active runtime).
-  // Claude's provider-qualified IDs need CLI labels even before the picker opens.
+  // Claude's labels and a chosen speed tier's mark need the catalog before the picker opens.
   const shouldLoadModels = !!requestedBinding.runtime
-    && (!!modelMenu || requestedBinding.runtime === 'claude');
+    && (!!modelMenu || !!n?.serviceTier || requestedBinding.runtime === 'claude');
   const {
     models: catalogModels,
     providers: catalogProviders,
@@ -693,9 +716,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     retry: retryModels,
   } = useRuntimeCatalog({
     enabled: shouldLoadModels,
+    pickerOpen: !!modelMenu,
     connectionId: n ? backendConnectionIdForWorkspace(n.projectId) : undefined,
     runtime: requestedBinding.runtime,
     provider: requestedBinding.provider,
+    revalidateKey: modelMenuOpen,
   });
   const resolvedBinding = assistantBinding ?? resolveNodeBinding(n, agentStatus, pendingBindingOverride,
     catalogProviders.length > 0 ? catalogProviders : undefined);
@@ -712,13 +737,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const serviceTier = n && !isAssistantConversation && !n.maintenanceJobId ? n.serviceTier ?? null : undefined;
   // Memory learns from the user's own chats and from the agent's current
   // conversation V (in its panel or as a pane), never from a page's, a Meta
-  // agent run's, a Scheduled-only run's, a check-in's or an earlier V's, so
-  // those (and an embedded helper) show no "Based on". V always learns and
-  // uses memory, so only the user's own chats offer the memory setting. A
-  // temporary chat uses no memory, so it shows none either.
+  // agent run's, a Scheduled-only run's, a check-in's or an earlier V's. V
+  // always learns and uses memory, so only the user's own chats offer the
+  // memory setting. A temporary chat uses no memory, so it offers none.
   const memorySetting = !!n && n.kind === 'chat' && !n.pageId && !n.maintenanceJobId && !n.scheduledOnlyJobId && !embedded && !isAssistantConversation
     && !n.temporary;
-  const replySources = memorySetting || (!!n && n.kind === 'chat' && currentAssistant);
   const composerEffort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, catalogProviders);
   // Snapshot the composer's runtime/model/effort for a send or retry, and
   // clear the pending chip override that this call consumes.
@@ -820,7 +843,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const olderAnchorRef = useRef<{ id: string; top: number } | null>(null);
+  // The first message's offset from the top of the content when Load older
+  // started: the page prepended above it moves the view by its height alone.
+  const olderAnchorRef = useRef<{ id: string; at: number } | null>(null);
   // Scroll events arrive faster than the loading state re-renders.
   const loadingOlderRef = useRef(false);
   const loadOlder = useCallback(async () => {
@@ -830,7 +855,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     followRef.current = false;
     const el = scrollRef.current;
     const anchor = el?.querySelector<HTMLElement>('[data-msg-id]');
-    if (anchor?.dataset.msgId) olderAnchorRef.current = { id: anchor.dataset.msgId, top: anchor.getBoundingClientRect().top };
+    if (el && anchor?.dataset.msgId) {
+      olderAnchorRef.current = { id: anchor.dataset.msgId, at: anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop };
+    }
     setLoadingOlder(true);
     try { await loadOlderMessages(nodeId); }
     catch (error) { olderAnchorRef.current = null; toast.error((error as Error).message); }
@@ -842,10 +869,12 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (!anchor || !el || loadingOlder) return;
     const target = [...el.querySelectorAll<HTMLElement>('[data-msg-id]')].find(item => item.dataset.msgId === anchor.id);
     if (!target) { olderAnchorRef.current = null; return; }
-    // Prepending brings content-visibility frames into view. Their estimated
-    // heights settle over several paints, so one scrollTop write would drift.
+    // A prepended page and its media can settle over several paints, so one
+    // scrollTop write would drift. Only what lands above the anchor is made
+    // up for: the reading upward that started the load keeps going.
     let frame = 0;
     let done = false;
+    let at = anchor.at;
     const started = performance.now();
     let lastMove = started;
     const finish = () => {
@@ -856,11 +885,12 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const apply = () => {
       if (done) return;
       const now = performance.now();
-      const delta = target.getBoundingClientRect().top - anchor.top;
-      if (Math.abs(delta) > 1) {
+      const current = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      if (Math.abs(current - at) > 1) {
         programmaticScrollUntilRef.current = now + PROGRAMMATIC_SCROLL_WINDOW_MS;
-        el.scrollTop += delta;
+        el.scrollTop += current - at;
         prevScrollTopRef.current = el.scrollTop;
+        at = current;
         lastMove = now;
       }
       if (now - started >= RESTORE_MAX_MS || now - lastMove >= RESTORE_QUIET_MS) finish();
@@ -976,6 +1006,29 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     following: () => followRef.current,
     adjustScroll: adjustMountScroll,
   });
+  // What the reader sees, taken as the view moves, so a change of the
+  // transcript's width (a branch opening beside the pane) leaves it in place
+  // (readingPosition.ts). A pass that owns the scroll keeps it instead.
+  const readingPositionRef = useRef<ReadingPosition | null>(null);
+  const releaseMountHold = mount.release;
+  const keepReadingPosition = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const position = readingPositionRef.current;
+    if (position && readingPositionStale(el, position)
+      && !restoreInFlightRef.current && !loadingOlderRef.current && olderAnchorRef.current === null) {
+      const shift = readingPositionShift(el, position);
+      if (Math.abs(shift) >= 0.5) {
+        // A batch's hold would move the view again by the rewrap above it.
+        releaseMountHold();
+        programmaticScrollUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_WINDOW_MS;
+        el.scrollTop += shift;
+        prevScrollTopRef.current = el.scrollTop;
+      }
+      if (position.atEnd) followRef.current = true;
+    }
+    readingPositionRef.current = readReadingPosition(el) ?? position;
+  }, [releaseMountHold]);
   // Capture where the user is in this pane as a message anchor plus the
   // newest message timestamp (see PaneScrollEntry). Runs on unmount,
   // debounced while scrolling, and on beforeunload so a refresh keeps it
@@ -1017,11 +1070,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }, [savePaneScroll]);
 
   // Put an idle pane's viewport on the target resolvePaneRestore() picked,
-  // and hold it there. A single scrollTop assignment cannot work: message
-  // frames use content-visibility:auto, so heights inflate from 72px
-  // estimates to real values progressively after mount — and each write
-  // moves the viewport, which makes the browser render more frames near it,
-  // which shifts the anchor again. With overflow-anchor:none on the
+  // and hold it there. Progressive batches, media and composer measurements
+  // can shift the anchor after mount. With overflow-anchor:none on the
   // container, nothing compensates for that drift, so the restore keeps
   // re-deriving the target from the anchor's live rect (ResizeObserver on
   // the content) until the layout goes quiet, the hard cap elapses, or the
@@ -1119,7 +1169,6 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // restore (a jump, a scrub, Load older, another landing).
   const unreadReadRef = useRef<AbortController | null>(null);
   const ensureMountedFor = mount.ensure;
-  const releaseMountHold = mount.release;
   const landPane = useCallback((el: HTMLDivElement, restore: PaneRestoreTarget, unread: number) => {
     const node = nLatestRef.current;
     const pastPage = (current: ChatNodeState) => !!firstUnreadTurn(current.messages, unread, !!current.historyBefore)?.pastPage;
@@ -1191,7 +1240,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       // Live pane (streaming / follow-ups generating) or no messages yet:
       // there is no restore pass, but StrictMode's dev double-mount still
       // fires this effect's cleanup synchronously, before any frame — where
-      // the layout is the unsettled content-visibility estimate. Guard that
+      // the mount layout is still unsettled. Guard that
       // window too so the cleanup save can't poison the entry; the flag
       // clears one frame after mount, once geometry is real.
       restoreInFlightRef.current = true;
@@ -1366,20 +1415,25 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     });
   }, [attachFiles, attachmentRestricted, embedded, focusPane, nodeId]);
 
-  // Intercept internal-link clicks from MarkdownContent anchors and open them
-  // as artifact panes (prevents white-screen navigation for relative URLs).
+  // Keep source references in the workspace, even for an unfamiliar extension.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onInternalLink = (e: Event) => {
-      const href = (e as CustomEvent).detail?.href;
-      if (typeof href === 'string' && href.trim()) {
-        void openArtifactPane(href, { parseSourceLocation: true });
+      const { href, filePath } = (e as CustomEvent).detail ?? {};
+      if (typeof href !== 'string' || !href.trim()) return;
+      if (activeProject && activeProject.id === nodeProjectId && typeof filePath === 'string') {
+        const { line } = parseSourceLocation(filePath);
+        if (line === undefined && !filePreviewKind(filePath)) {
+          void openUnpreviewableFile(filePath, activeProject).catch(error => toast.error(error.message));
+          return;
+        }
       }
+      void openArtifactPane(href, { parseSourceLocation: true });
     };
     el.addEventListener('michi:internal-link', onInternalLink);
     return () => el.removeEventListener('michi:internal-link', onInternalLink);
-  }, [openArtifactPane]);
+  }, [openArtifactPane, activeProject, nodeProjectId]);
 
   // Auto-grow now lives inside MentionEditor (its contenteditable owns the
   // min/max-height sizing).
@@ -1472,6 +1526,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
 
   const activeProjectEdges = activeProject?.edges ?? EMPTY_EDGES;
   const mentionContexts = activeProject?.artifacts ?? EMPTY_CONTEXTS;
+  // Where the backend keeps Artifacts as pages, the @ menu lists this workspace's pages (MentionEditor).
+  const mentionWorkspaceId = activeProject?.id;
+  const mentionConnectionId = activeProject ? projectConnectionId(activeProject) : undefined;
+  const mentionPageScope = useMemo(() => (mentionWorkspaceId && mentionConnectionId
+    ? { backendConnectionId: mentionConnectionId, workspaceId: mentionWorkspaceId } : null), [mentionConnectionId, mentionWorkspaceId]);
 
   const contextNamesSet = useMemo(() => {
     if (mentionContexts.length === 0) return EMPTY_CONTEXT_NAMES;
@@ -1484,7 +1543,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       return parentId ? nodesMap[parentId]?.title : undefined;
     }, [nodeId]),
   );
-  // A multi-model branch: the banner opens its plan, a failed step retries through the run.
+  // A multi-model branch or workflow lane: the banner opens its plan, a failed step retries through the run.
   const multiModelBranch = useMultiModelBranch({
     nodeId, workspaceId: n?.projectId, runId: n?.multiModelRunId, parentNodeId: n?.parentNodeId,
   });
@@ -1723,6 +1782,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const pin = () => {
       // Synchronous pin — ResizeObserver already fires after layout/before paint,
       // so this scrollTop write takes effect within the same frame.
+      keepReadingPosition();
       pinFnRef.current?.();
     };
     // Fallback rAF pin for animation-end callbacks (non-critical path)
@@ -1730,6 +1790,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       if (frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;
+        keepReadingPosition();
         pinFnRef.current?.();
       });
     };
@@ -1745,7 +1806,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       ro.disconnect();
       animationEndCallbacks.delete(pinDeferred);
     };
-  }, []);
+  }, [keepReadingPosition]);
 
   // Auto-focus the composer textarea when the user's intent is clearly to
   // type into this pane: the pane just became the focused pane, the agent
@@ -1770,18 +1831,24 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }, [streaming]);
 
   // A send that isn't the composer's — a prompt a caller asked the ⌘J
-  // assistant to send, a follow-up, or a reply to a selection where branches
-  // are off — goes out like one: the pending assistant context as its quote (framed as
+  // assistant to send, a follow-up, a reply to a selection where branches
+  // are off, or a card's answer — goes out like one: the pending assistant context as its quote (framed as
   // attached context), the pane's runtime binding, queued while the node
-  // answers. The user's draft and quote stay as they are.
-  const sendBesideComposer = (prompt: string, selectionQuote: string | null, queue = false, blockAnswer?: BlockAnswerSource): void => {
+  // answers. The user's draft and quote stay as they are. A card's answer the
+  // thread refuses before it lands goes back to its card (`onRejected`), never
+  // into the composer.
+  const sendBesideComposer = (prompt: string, selectionQuote: string | null, queue = false, blockAnswer?: BlockAnswerSource,
+    onRejected?: () => void): void => {
     const text = prompt.trim();
     if (!text) return;
     const context = pendingAssistantContext(nodeId);
     const quote = mergeContextQuote(context, selectionQuote?.trim() || null);
     const quoteSource = context ? ATTACHED_QUOTE_SOURCE : undefined;
     noteAssistantContextSent(nodeId);
-    if (queue || nLatestRef.current?.status === 'streaming') {
+    // The node as the store holds it now, not as this pane last drew it: a card's answer goes once it is
+    // stored, by when the pane may have closed (useChatBlockAnswer) and the turn started or ended.
+    const node = readNode?.(nodeId) ?? nLatestRef.current;
+    if (queue || node?.status === 'streaming') {
       queueMessage(nodeId, {
         id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         value: text,
@@ -1797,7 +1864,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     sendMessage(nodeId, joinMessageParts(null, quote, text, quoteSource), {
       ...(quote ? { quotedText: quote } : {}),
       ...(quote && quoteSource ? { quoteSource } : {}),
-      ...(blockAnswer ? { blockAnswer } : {}),
+      ...(blockAnswer ? { blockAnswer, rejectedDraft: EMPTY_COMPOSER_DRAFT, ...(onRejected ? { onRejected } : {}) } : {}),
       displayText: text,
       // Not the composer's send: its draft stays as the user left it.
       keepDraft: true,
@@ -1808,7 +1875,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   sendBesideComposerRef.current = sendBesideComposer;
   // A reply's blocks (show_blocks) answer in this thread, as the user's next
   // message, through the same send as a follow-up. A thread that cannot take
-  // one (read-only, archived, its composer disabled) draws them disabled.
+  // one (read-only, archived, its composer disabled) draws them as previews.
   const nodeProject = useMemo(() => projects?.find((project) => project.id === nodeProjectId), [projects, nodeProjectId]);
   const nodeArchived = useMemo(() => {
     if (!nodeProject) return false;
@@ -1817,16 +1884,27 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     return !!treeId && !!nodeProject.trees?.find((tree) => tree.id === treeId)?.archivedAt;
   }, [nodeProject, nodeId]);
   const blocksCanAnswer = !readOnly && !composerDisabled && !nodeArchived;
-  const sendBlockAnswer = useCallback((text: string, answer?: BlockAnswerSource): boolean => {
-    if (!text.trim()) return false;
-    sendBesideComposerRef.current(text, null, false, answer);
+  // The pane's, so it outlives the card: an answer stored as the card closed still goes, through the pane's last
+  // send, which is this thread's. Never another's: a pane shown for another node since refuses it.
+  const paneNodeRef = useRef(nodeId);
+  paneNodeRef.current = nodeId;
+  const sendBlockAnswer = useCallback<ChatBlockSend>((text, answer, onRejected) => {
+    if (!text.trim() || paneNodeRef.current !== nodeId) return false;
+    sendBesideComposerRef.current(text, null, false, answer, onRejected);
     return true;
-  }, []);
+  }, [nodeId]);
+  // What followed each reply that showed blocks: a card whose reply the person wrote after was answered in the chat. Streamed
+  // chunks leave message roles, who sent each one, answers and the queue as they are, so this stays off the per-chunk path.
+  const blockFollowUps = useStructuralSelector(
+    useCallback((nodesMap) => chatBlockFollowUps(nodesMap[nodeId]), [nodeId]),
+    sameChatBlockFollowUps,
+  );
   const chatBlocksHost = useMemo<ChatBlocksHost>(() => ({
     nodeId,
     ...(nodeProjectId ? { workspaceId: nodeProjectId, connectionId: backendConnectionIdForWorkspace(nodeProjectId) } : {}),
     ...(blocksCanAnswer ? { send: sendBlockAnswer } : {}),
-  }), [blocksCanAnswer, nodeId, nodeProjectId, sendBlockAnswer]);
+    followUps: blockFollowUps,
+  }), [blockFollowUps, blocksCanAnswer, nodeId, nodeProjectId, sendBlockAnswer]);
   // A branch that isn't the composer's (a follow-up's, a selection's) runs
   // on the composer's runtime binding, as its Branch button's does, and
   // leaves the user on this pane.
@@ -1836,6 +1914,23 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   };
   const branchBesideComposerRef = useRef(branchBesideComposer);
   branchBesideComposerRef.current = branchBesideComposer;
+  // Where this conversation can't branch (the Michi agent's), a selection's
+  // Branch asks in a new chat: a thread of its own in the user's workspace
+  // (createThread leaves the assistant's hidden one), on the global settings
+  // like any new chat, shown on the Dashboard. False keeps the selection's
+  // draft when no workspace can hold the chat.
+  const askInNewChat = (quoted: string, prompt: string): boolean => {
+    const threadId = createThread();
+    if (!threadId) {
+      toast.error('Couldn’t start a new chat', { description: 'Open a workspace first.' });
+      return false;
+    }
+    sendMessage(threadId, formatNewChatQuotedMessage(quoted, prompt), { quotedText: quoted, displayText: prompt });
+    // A narrow window's panel would cover the new chat, as revealNode closes it.
+    if (isPhoneLayout()) closeCompanionPanel();
+    navPageEvent.dispatch({ page: 'dashboard' });
+    return true;
+  };
 
   // Sends requested through the assistant's composer store (openMichiAssistant
   // with send): taken once, the first sent and any further ones queued behind it.
@@ -2107,21 +2202,36 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (kind === 'node' && mentionNodeId) {
       // Open the referenced conversation node as a pane
       openNodePane(mentionNodeId);
+    } else if (kind === 'page' && mentionNodeId) {
+      // A page the message mentioned (unified pages): beside the chat, as a picked page opens.
+      if (!mentionPageScope) return;
+      try {
+        openPagePane({ pageId: mentionNodeId, workspaceId: mentionPageScope.workspaceId, backendConnectionId: mentionPageScope.backendConnectionId, title: name });
+      } catch (error) {
+        toast.error(`Could not open ${name}: ${(error as Error).message}`);
+      }
     } else {
       // Context/artifact mention — find the artifact by name and open it as the drawer would.
       const artifact = mentionContexts.find(
         a => a.name.toLowerCase() === name.toLowerCase(),
       );
       if (!artifact) return;
-      void openArtifact(artifact, {
-        project: activeProject,
-        openArtifactPane,
-        onLightbox: () => showArtifactInDrawer(artifact.id),
-        onPreview: () => showArtifactInDrawer(artifact.id),
-        onError: (message) => toast.error(`Could not open ${artifact.name}: ${message}`),
-      });
+      void (async () => {
+        // Asked only for an Artifact with a page, so a pane never probes on mount (artifactOpen.ts).
+        const unifiedPages = !!artifact.pageId && !!activeProject
+          && await backendHasUnifiedPages(activeProject.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID);
+        await openArtifact(artifact, {
+          project: activeProject,
+          unifiedPages,
+          openPagePane,
+          openArtifactPane,
+          onLightbox: () => showArtifactInDrawer(artifact.id),
+          onPreview: () => showArtifactInDrawer(artifact.id),
+          onError: (message) => toast.error(`Could not open ${artifact.name}: ${message}`),
+        });
+      })();
     }
-  }, [openNodePane, mentionContexts, activeProject, openArtifactPane]);
+  }, [openNodePane, mentionContexts, activeProject, openArtifactPane, openPagePane, mentionPageScope]);
 
   const handleRetryTurn = useCallback((userIdx: number) => {
     retryLastTurn(nodeId, userIdx, consumeBindingMetaRef.current());
@@ -2283,35 +2393,36 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     ? availableModes.find((m) => m.id === n.currentModeId)
     : undefined;
 
-  const steerQueuedEntry = async (queueId: string) => {
-    const entry = (nLatestRef.current?.pendingQueued ?? []).find((queued) => queued.id === queueId);
-    if (!entry || entry.steering || steeringQueueId !== null) return;
-    setSteeringQueueId(queueId);
-    const expandedValue = expandMentions(entry.value, entry.mentions);
-    const finalText = appendAttachmentsSentinel(
-      joinMessageParts(entry.commentBlock ?? null, entry.quotedText ?? null, expandedValue, entry.quoteSource),
-      entry.attachments,
-    );
+  /** Steers queued messages into the running turn as the one message they would be sent as. */
+  const steerQueued = async (queueIds: readonly string[]) => {
+    const ids = new Set(queueIds);
+    const batch = (nLatestRef.current?.pendingQueued ?? []).filter((queued) => ids.has(queued.id));
+    const message = composeQueuedBatch(batch);
+    if (!message || batch.length !== ids.size || batch.some((queued) => queued.steering) || steeringQueued) return;
+    setSteeringQueued(true);
+    const { quotes, comments, payload } = message;
+    // While the reply still runs, what was not taken waits for its end. Once it has ended the store sends it as
+    // the next message, or the paused queue says why it waits.
+    const stillRunning = () => nLatestRef.current?.status === 'streaming';
+    const remain = ` The ${batch.length > 1 ? 'messages remain' : 'message remains'} queued.`;
     try {
-      const accepted = await steerMessage(nodeId, finalText, {
-        queueId,
-        displayText: joinMessageParts(entry.comments?.length ? null : entry.commentBlock ?? null, null, expandedValue),
+      const accepted = await steerMessage(nodeId, message.text, {
+        // The wire names the last entry: a later request can name the same one only for a part of this batch,
+        // so a late receipt never takes an entry that no request carried.
+        queueId: batch[batch.length - 1].id,
+        displayText: message.displayText,
         userMetadata: {
-          quotedText: entry.quotedText,
-          ...(entry.quoteSource ? { quoteSource: entry.quoteSource } : {}),
-          ...(entry.comments?.length ? { comments: entry.comments as unknown as Array<Record<string, unknown>> } : {}),
-          attachments: entry.attachments.length ? entry.attachments.map((attachment) => ({ ...attachment })) : undefined,
+          // One quote has one structured source; several stay framed in the text.
+          ...(quotes.length === 1 ? { quotedText: quotes[0].text, ...(quotes[0].source ? { quoteSource: quotes[0].source } : {}) } : {}),
+          ...(comments.length ? { comments: comments as unknown as Array<Record<string, unknown>> } : {}),
+          attachments: payload.attachments.length ? payload.attachments.map((attachment) => ({ ...attachment })) : undefined,
         },
-      });
-      if (accepted) {
-        dequeueMessage(nodeId, queueId);
-      } else {
-        toast.error('Steer was not accepted. The message remains queued.');
-      }
+      }, batch.map((queued) => queued.id));
+      if (!accepted && stillRunning()) toast.error(`Steer was not accepted.${remain}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Steer failed. The message remains queued.');
+      toast.error(error instanceof Error ? error.message : `Steer failed.${stillRunning() ? remain : ''}`);
     } finally {
-      setSteeringQueueId(null);
+      setSteeringQueued(false);
     }
   };
 
@@ -2565,7 +2676,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           <BranchIcon size="sm" style={{ flexShrink: 0 }} />
           <span style={{ letterSpacing: 'var(--ls-wide)', flex: 1, minWidth: 0 }}>
             {n.multiModelRunId
-              ? n.freshContext ? 'multi-model branch · fresh context, prompt only' : `multi-model branch${parentTitle ? ` · inherits ${parentTitle}` : ''}`
+              ? multiModelBranch?.laneAccess
+                ? `workflow lane · ${multiModelBranch.laneAccess === 'write' ? 'shares this checkout with the workflow' : 'read-only review'}`
+                : n.freshContext ? 'multi-model branch · fresh context, prompt only' : `multi-model branch${parentTitle ? ` · inherits ${parentTitle}` : ''}`
               : `spawned by agent${parentTitle ? ` · inherits ${parentTitle}` : ''}`}
           </span>
           {n.multiModelRunId && multiModelBranch && (
@@ -2602,14 +2715,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             notePostSelection(range);
             setQuotedText(q);
           }}
-          onBranch={(q, p, anchorMessageId, range) => {
-            if (branchesOff) {
-              // A reply here, quoting the selection, instead of a branch
-              // (queued while the assistant is still answering).
-              notePostSelection(range, anchorMessageId);
-              sendBesideComposer(p, q);
-              return;
-            }
+          branchAs={branchesOff ? 'new-chat' : 'branch'}
+          onBranch={(q, p, anchorMessageId) => {
+            if (branchesOff) return askInNewChat(q, p);
             branchBesideComposer(formatQuotedMessage(q, p), { quotedText: q, displayText: p }, { anchorMessageId });
           }}
           onComment={(q, body, range) => {
@@ -2664,6 +2772,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // unmount) still restores to the latest position.
           schedulePaneScrollSave();
           const el = e.currentTarget;
+          // The width changed under the reader: the layout moved the view
+          // (a clamp, a rewrap), not the reader, and the resize observer
+          // puts it back (keepReadingPosition).
+          if (readingPositionStale(el, readingPositionRef.current)) {
+            prevScrollTopRef.current = el.scrollTop;
+            return;
+          }
+          readingPositionRef.current = readReadingPosition(el) ?? readingPositionRef.current;
           const prev = prevScrollTopRef.current;
           const cur = el.scrollTop;
           const distFromBottom = el.scrollHeight - cur - el.clientHeight;
@@ -2718,6 +2834,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         }}
       >
         <ChatBlocksHostContext.Provider value={chatBlocksHost}>
+        <ReplyQuoteEditContext.Provider value={replyQuoteEdit}>
         <PaneMessageList
           node={shownNode ?? n}
           mountFrom={mount.from}
@@ -2746,8 +2863,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           onTestConnection={handleTestConnection}
           readOnly={readOnly}
           planStep={planStep}
-          replySources={replySources}
         />
+        </ReplyQuoteEditContext.Provider>
         </ChatBlocksHostContext.Provider>
       </div>
       {phone && (
@@ -2803,6 +2920,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         hasContent={draftHasText}
         holdOpen={!!agentMenu || !!modelMenu}
         collapsedHint="Reply…"
+        recededSurface={paneReceded ? paneSurface : undefined}
         onDragEnter={(e) => {
           // Always preventDefault so the browser doesn't navigate to a
           // dropped file in pure-browser dev mode.
@@ -2843,8 +2961,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               workspaceId={activeProject?.id}
               canSteerQueued={n.status === 'streaming' && shouldSteerInsteadOfQueue(agentStatus?.capabilityDescriptor)}
               slashEntries={slashEntries}
-              steeringQueueId={steeringQueueId}
-              onSteerQueued={(queueId) => { void steerQueuedEntry(queueId); }}
+              steeringQueued={steeringQueued}
+              onSteerQueued={(queueIds) => { void steerQueued(queueIds); }}
               onSendQueuedNow={() => sendQueuedNow(nodeId)}
               onRestoreQueued={(queueId) => {
                 // Restore the entry to the composer so the user can edit or
@@ -2888,6 +3006,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               onChange={setDraft}
               className="hide-sb"
               artifacts={mentionContexts}
+              pageScope={mentionPageScope}
               getMentionCandidates={getMentionCandidates}
               currentNodeId={nodeId}
               slashEntries={slashEntries}

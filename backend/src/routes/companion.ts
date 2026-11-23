@@ -1,3 +1,4 @@
+import { disbandTodayGroup } from '../services/companion/dismissMemory';
 import { assertPublicCompanionSettingsPatch, assertPublicCompanionCheckSources, assertPublicCompanionWatch } from '../services/companion/publicAvailability';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../services/companion/delivery';
 import { CompanionError, invalidRequest, notFound } from '../services/companion/errors';
 import { companionGetStarted, parseGetStartedInput, postponeCompanionGetStarted, startCompanionGetStarted } from '../services/companion/getStarted';
+import { companionWorkWorkspace, startItemWork } from '../services/companion/itemWork';
 import { undoCompanionRun } from '../services/companion/posts';
 import {
   addGoal,
@@ -74,7 +76,7 @@ const KEEPALIVE_MS = 15_000;
 const MAX_SEEN_IDS = 100;
 /** Ids Michi makes (`cmi-<uuid>`, …); anything else cannot name a Companion record. */
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
-const FEEDBACK_REASONS: readonly CompanionFeedbackReason[] = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy'];
+const FEEDBACK_REASONS: readonly CompanionFeedbackReason[] = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy', 'should_have_told_me'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -90,6 +92,15 @@ function body(req: Request, allowed: readonly string[]): Record<string, unknown>
   const unknown = Object.keys(raw).find((key) => !allowed.includes(key));
   if (unknown !== undefined) throw invalidRequest(`Unknown field: ${unknown}`);
   return raw;
+}
+
+/** Where an item's work goes by default; none when the workspaces cannot be read. */
+function workWorkspace(): { id: string; name: string } | null {
+  try {
+    return companionWorkWorkspace();
+  } catch {
+    return null;
+  }
 }
 
 function idParam(req: Request): string {
@@ -211,6 +222,7 @@ export interface CompanionRouterDeps {
  *   POST   /companion/check                     {sources?} → 202 {queued: true}; 409 not_owner in a process without the scheduler lease
  *   POST   /companion/items/seen                {ids ≤ 100} → 204
  *   POST   /companion/items/:id                 CompanionItemAction → CompanionItemDto
+ *   POST   /companion/items/:id/work            CompanionItemWorkInput → 201 CompanionItemWorkDto (Michi starts the item's intent); 409 start_failed
  *   POST   /companion/presence                  CompanionPresenceInput (a window's), or {systemIdleSeconds} (Electron main's) → 204
  *   POST   /companion/view                      {} → 204 (the panel opened: its messages are read)
  *   POST   /companion/welcome                   → {started: false}: there is no welcome turn any more (D17); kept for older windows
@@ -266,7 +278,7 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
       // user's own reply in its conversation is not "Working…": nothing would tell this snapshot when it ends.
       working: false,
     });
-    return { ...dto, getStarted: companionGetStarted(current?.nodeId ?? null), offNoticeAt: companionOffNoticeAt() };
+    return { ...dto, getStarted: companionGetStarted(current?.nodeId ?? null), offNoticeAt: companionOffNoticeAt(), workWorkspace: workWorkspace() };
   };
 
   router.get('/companion', handle((_req, res) => {
@@ -354,6 +366,22 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
     res.json(item);
   }));
 
+  // Today's ✦ (owner, 2026-11-23): the item's intent, as a conversation Michi starts with the user's message.
+  router.post('/companion/items/:id/work', handle(async (req, res) => {
+    const id = idParam(req);
+    const input = body(req, ['intent', 'text', 'workspaceId']);
+    if (typeof input.intent !== 'string' || !input.intent || input.intent.length > 60) throw invalidRequest('intent must be an intent id');
+    if (typeof input.text !== 'string') throw invalidRequest('text must be a string');
+    if (input.workspaceId !== undefined && (typeof input.workspaceId !== 'string' || !input.workspaceId || input.workspaceId.length > 160)) {
+      throw invalidRequest('workspaceId must be a workspace id');
+    }
+    const work = await startItemWork({
+      itemId: id, intent: input.intent, text: input.text, origin: 'user', now: clock.now(),
+      ...(typeof input.workspaceId === 'string' ? { workspaceId: input.workspaceId } : {}),
+    });
+    res.status(201).json(work);
+  }));
+
   router.post('/companion/presence', handle(async (req, res) => {
     // Electron main's system beacon: only how long the computer has been idle (DESIGN §3.2).
     if (isRecord(req.body) && 'systemIdleSeconds' in req.body) {
@@ -439,6 +467,13 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
   });
   router.post('/companion/cards/:id/apply', decide(applyCompanionCard));
   router.post('/companion/cards/:id/dismiss', decide(dismissCompanionCard));
+
+  router.post('/companion/groups/:id/disband', handle((req, res) => {
+    const input = body(req, ['stopGrouping']);
+    const remembered = disbandTodayGroup(idParam(req), bool(input.stopGrouping, 'stopGrouping'), clock.now());
+    events.emitChanged('settings');
+    res.json({ remembered: remembered ?? null });
+  }));
 
   router.put('/companion/notes', handle((req, res) => {
     const input = body(req, ['notes']);

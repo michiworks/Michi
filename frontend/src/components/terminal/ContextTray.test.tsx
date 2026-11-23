@@ -138,7 +138,7 @@ describe('ContextTray row', () => {
 });
 
 describe('ContextTray card', () => {
-  it('a chip opens the full list on its item, with the note ready to edit', () => {
+  it('one click on a comment chip opens the full list with the caret in its own note', () => {
     mount({ quotedText: 'a warm cache' });
     const chip = screen.getByRole('button', { name: 'Comment: and this' });
     fireEvent.click(chip);
@@ -149,7 +149,10 @@ describe('ContextTray card', () => {
     expect(dialog.querySelectorAll('.t-ctx.is-comment')).toHaveLength(2);
     expect(dialog.querySelector('.t-ctx.is-quote')).toBeTruthy();
     expect([...dialog.querySelectorAll('[data-target]')].map((el) => el.getAttribute('data-ctx-key'))).toEqual(['c2']);
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Edit comment: and this' }));
+    const field = within(dialog).getByRole('textbox', { name: 'Edit comment' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe('and this');
+    expect([field.selectionStart, field.selectionEnd]).toEqual([field.value.length, field.value.length]);
   });
 
   it('another chip moves the card to its item; the open chip closes it', async () => {
@@ -166,7 +169,6 @@ describe('ContextTray card', () => {
   it('edits a note in the card and hands the keyboard back to it (ST-10)', () => {
     const { props } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Comment: tighten this' }));
-    fireEvent.click(within(card()).getByRole('button', { name: 'Edit comment: tighten this' }));
     const field = within(card()).getByRole('textbox', { name: 'Edit comment' });
     fireEvent.change(field, { target: { value: 'tighten this a lot' } });
     fireEvent.keyDown(field, { key: 'Enter', metaKey: true });
@@ -174,13 +176,29 @@ describe('ContextTray card', () => {
     expect(document.activeElement).toBe(within(card()).getByRole('button', { name: 'Edit comment: tighten this' }));
   });
 
+  it('opens a quote for reading and lets the quoted passage of any comment enter its editor', () => {
+    const { props } = mount({ quotedText: 'a warm cache' });
+    fireEvent.click(screen.getByRole('button', { name: 'Quote: a warm cache' }));
+    expect(within(card()).queryByRole('textbox')).toBeNull();
+    fireEvent.click(within(card()).getByText('the first passage'));
+    const first = within(card()).getByRole('textbox', { name: 'Edit comment' });
+    fireEvent.change(first, { target: { value: 'first revised' } });
+    fireEvent.click(within(card()).getByText('the second passage'));
+    expect(props.onEditComment).toHaveBeenCalledExactlyOnceWith('c1', 'first revised');
+    const second = within(card()).getByRole('textbox', { name: 'Edit comment' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(second);
+    expect(second.value).toBe('and this');
+  });
+
   it('Esc in a note cancels the edit and keeps the card; the next Esc closes it on the chip', async () => {
     const { props } = mount();
     const chip = screen.getByRole('button', { name: 'Comment: tighten this' });
     fireEvent.click(chip);
-    fireEvent.click(within(card()).getByRole('button', { name: 'Edit comment: tighten this' }));
     const field = within(card()).getByRole('textbox', { name: 'Edit comment' });
     fireEvent.change(field, { target: { value: 'discard me' } });
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true, keyCode: 229 });
+    expect(document.activeElement).toBe(field);
     fireEvent.keyDown(field, { key: 'Escape' });
     expect(props.onEditComment).not.toHaveBeenCalled();
     expect(card()).toBeTruthy();
@@ -192,9 +210,8 @@ describe('ContextTray card', () => {
   it('a press outside closes it, saving a note being edited', async () => {
     const { props } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Comment: tighten this' }));
-    fireEvent.click(within(card()).getByRole('button', { name: 'Edit comment: tighten this' }));
     const field = within(card()).getByRole('textbox', { name: 'Edit comment' });
-    field.focus();
+    expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: 'kept on the way out' } });
     fireEvent.pointerDown(document.body);
     expect(props.onEditComment).toHaveBeenCalledWith('c1', 'kept on the way out');

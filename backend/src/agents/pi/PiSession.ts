@@ -283,10 +283,9 @@ export class PiSession implements AgentSession {
             forced?: boolean;
         }
     >();
-    /** Outstanding ask_user questions keyed by requestId; answered, skipped, timed out or cancelled. */
+    /** Outstanding ask_user questions keyed by requestId; answered, skipped or cancelled, with no time limit. */
     private readonly pendingUserInputs = new Map<number, {
         resolve: (answers: UserInputAnswer[] | null) => void;
-        timer: NodeJS.Timeout;
     }>();
     /** ChatHub tracks one pending question per turn, so a later question waits for the current one. */
     private userInputGate: Promise<void> = Promise.resolve();
@@ -973,7 +972,7 @@ export class PiSession implements AgentSession {
 
     /**
      * ask_user's channel: push user_input_request onto the active turn and wait
-     * for respondToUserInput / skipUserInput, the timeout, or the turn stopping.
+     * for respondToUserInput / skipUserInput or the turn stopping, with no time limit.
      * ChatHub keeps the request pending for replay, so a refreshed renderer can
      * still answer it while this session waits. `dismiss` (a Pi extension's
      * own signal or timeout) withdraws the question like a skip while the turn
@@ -998,17 +997,13 @@ export class PiSession implements AgentSession {
                     stopped.removeEventListener('abort', stop);
                     resolve(value);
                 };
-                const timer = setTimeout(() => {
-                    this.pendingUserInputs.delete(requestId);
-                    finish(null);
-                }, approveTimeoutMs());
-                this.pendingUserInputs.set(requestId, { resolve: finish, timer });
+                this.pendingUserInputs.set(requestId, { resolve: finish });
                 stopped.addEventListener('abort', stop, { once: true });
                 push({ kind: 'user_input_request', requestId, questions });
             });
             // A cancelled turn ends without resuming the model; ChatHub closes the card.
             if (turn.aborted || signal?.aborted) return null;
-            // Timeouts have no route receipt; record the outcome for every path.
+            // A dismissal or a dropped call has no route receipt; record the outcome for every path.
             if (this.activePush === push) {
                 push({ kind: 'user_input_resolved', requestId, answers: answers ?? [], outcome: answers ? 'answered' : 'skipped' });
             }
@@ -1021,7 +1016,6 @@ export class PiSession implements AgentSession {
     respondToUserInput(requestId: number, answers: UserInputAnswer[]): void {
         const entry = this.pendingUserInputs.get(requestId);
         if (!entry) return;
-        clearTimeout(entry.timer);
         this.pendingUserInputs.delete(requestId);
         entry.resolve(answers);
     }
@@ -1029,7 +1023,6 @@ export class PiSession implements AgentSession {
     skipUserInput(requestId: number): void {
         const entry = this.pendingUserInputs.get(requestId);
         if (!entry) return;
-        clearTimeout(entry.timer);
         this.pendingUserInputs.delete(requestId);
         entry.resolve(null);
     }
@@ -1168,10 +1161,7 @@ export class PiSession implements AgentSession {
             entry.resolve(null);
         }
         this.pendingPermissions.clear();
-        for (const [, entry] of this.pendingUserInputs) {
-            clearTimeout(entry.timer);
-            entry.resolve(null);
-        }
+        for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
         this.pendingUserInputs.clear();
         try {
             await withDeadline(Promise.all([

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { RestoredSavedArtifact } from '../services/pages/savedPages';
 import type { Request } from 'express';
 import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
 import { getDb } from '../services/db';
@@ -9,6 +10,7 @@ import {
   updatePageMetadata,
 } from '../services/pages/repository';
 import { applyUserPageEdits } from '../services/pages/pageWrites';
+import { listPageDirectory, PAGE_DIRECTORY_QUERY_MAX } from '../services/pages/pageDirectory';
 import {
   acknowledgePageActivity, getChange, getPageActivitySeen, listChangeBatch, listRelevantChanges,
 } from '../services/pages/historyRepository';
@@ -80,6 +82,14 @@ export function setupPagesRoutes(): Router {
     const template = data.template === undefined ? undefined : id(data.template, 'template');
     if (template !== undefined && !Object.hasOwn(PAGE_TEMPLATES, template)) throw new PageWriteError(400, 'invalid', 'Invalid template');
     res.status(201).json(createPage({ workspaceId: id(req.params.workspaceId, 'workspaceId'), ownerUserId: owner(req), parentId, title: data.title, template: template as keyof typeof PAGE_TEMPLATES | undefined }));
+  }));
+
+  // Every live page of the workspace, Artifacts' pages included (unified pages): the page picker and @page.
+  router.get('/workspaces/:workspaceId/page-directory', route((req, res) => {
+    query(req, ['q', 'cursor']);
+    const q = optionalString(req.query.q, 'q', PAGE_DIRECTORY_QUERY_MAX);
+    const cursor = optionalString(req.query.cursor, 'cursor', 500);
+    res.json(listPageDirectory(id(req.params.workspaceId, 'workspaceId'), owner(req), { q, cursor }));
   }));
 
   // More specific workspace routes precede /pages/:pageId to keep trash paths unambiguous.
@@ -186,7 +196,10 @@ export function setupPagesRoutes(): Router {
   router.delete('/pages/:pageId', route((req, res) => {
     query(req, []);
     body(req, []);
-    res.json({ deletionGroupId: deletePage(id(req.params.pageId, 'pageId'), owner(req)) });
+    const removedArtifactIds: string[] = [];
+    const deletionGroupId = deletePage(id(req.params.pageId, 'pageId'), owner(req), { removedArtifactIds });
+    // A saved page's Artifact went with it (unified pages): windows drop it from their Artifacts.
+    res.json({ deletionGroupId, ...(removedArtifactIds.length ? { removedArtifactIds } : {}) });
   }));
   router.post('/pages/:pageId/restore', route((req, res) => {
     query(req, []);
@@ -194,7 +207,13 @@ export function setupPagesRoutes(): Router {
     const page = pageRecord(id(req.params.pageId, 'pageId'), owner(req), { includeDeleted: true });
     if (!page.deletion_group_id) throw new PageWriteError(404, 'not_found', 'Deleted page not found');
     requirePagesWorkspace(page.workspace_id, owner(req), true);
-    res.json({ restored: restorePageDeletionGroup(page.deletion_group_id, owner(req)) });
+    const restoredArtifacts: RestoredSavedArtifact[] = [];
+    const restored = restorePageDeletionGroup(page.deletion_group_id, owner(req), { restoredArtifacts });
+    // A restored saved page's Artifact is back (unified pages): windows add the row; `renamed` says its old @name was taken.
+    res.json({ restored, ...(restoredArtifacts.length ? {
+      artifacts: restoredArtifacts.map((artifact) => artifact.row),
+      renamedArtifacts: restoredArtifacts.filter((artifact) => artifact.renamed).map((artifact) => ({ id: artifact.row.id, previousName: artifact.previousName, name: artifact.row.name })),
+    } : {}) });
   }));
   router.delete('/pages/:pageId/permanent', route((req, res) => {
     query(req, []);

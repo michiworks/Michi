@@ -288,33 +288,11 @@
 .settings-segmented__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
 @media (hover: hover) and (pointer: fine) { .settings-segmented__option:not(:has(:disabled)):hover { color: var(--term-fg); } }
 
-/* Switch: a 36×20 square track; off is a faint well with a faint knob, on is
-   the accent with the knob 16px over in the colour that sits on accent. It
-   says on or off itself, so no word sits beside it. */
-.terminal-settings .ui-switch {
-  width: 36px;
-  height: 20px;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-alt2);
-  box-shadow: inset 0 0 0 1px var(--term-line);
-  transition: background var(--t-soft) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
-}
-.terminal-settings .ui-switch[aria-checked='true'] { background: var(--term-accent); box-shadow: none; }
-.terminal-settings .ui-switch .ui-switch__knob {
-  top: 4px;
-  left: 4px;
-  background: var(--term-faint);
-  transition: transform var(--t-soft) var(--t-ease), background var(--t-soft) var(--t-ease);
-}
-.terminal-settings .ui-switch[aria-checked='true'] .ui-switch__knob { left: 4px; transform: translateX(16px); background: var(--on-accent); }
-.terminal-settings .ui-switch:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+/* Switches are the shared Switch (index.css .ui-switch), drawn here as everywhere. */
 
-/* Selects: one square look (28px, a 1px rule, medium weight) with a faint
-   chevron drawn from two gradients, so it takes the palette's colour. The
-   Model picker (ModelCombobox) is a button drawn the same; a model shown by
-   its ID is set in the code face. */
-.terminal-settings select.ui-select,
+/* Selects are the shared select (index.css select.ui-select). The Model picker
+   (ModelCombobox) is a button drawn the same; a model shown by its ID is set in
+   the code face. */
 .terminal-settings .settings-model-combo__trigger.ui-select {
   --select-chevron: var(--term-faint);
   height: 28px;
@@ -330,18 +308,12 @@
   color: var(--term-fg);
   font-weight: 500;
   line-height: 1.2;
-  -webkit-appearance: none;
-  appearance: none;
   cursor: pointer;
 }
-.terminal-settings select.ui-select:disabled,
 .terminal-settings .settings-model-combo__trigger.ui-select:disabled { opacity: 0.5; cursor: not-allowed; }
 @media (hover: hover) and (pointer: fine) {
-  .terminal-settings select.ui-select:not(:disabled):hover,
   .terminal-settings .settings-model-combo__trigger.ui-select:not(:disabled):hover { background-color: color-mix(in srgb, var(--term-fg) 6%, transparent); }
 }
-/* Options open in a native list, drawn in the palette's colours. */
-.terminal-settings select.ui-select option { background: var(--term-surface); color: var(--term-fg); font-weight: 400; }
 .terminal-settings .settings-row__select.ui-select { min-width: min(132px, 100%); }
 .terminal-settings .settings-model-combo__trigger[data-mono] { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
@@ -396,7 +368,7 @@
 /* Accent: square hues named by their aria-label and title, right of the
    row's text and wrapping; the current one is ringed in its own hue, with
    the page showing between. */
-.settings-hues { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 230px; }
+.settings-hues { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
 .settings-hue {
   flex: none;
   width: 22px;
@@ -752,12 +724,14 @@
 .terminal-settings--drawer[data-stacked] select.ui-select,
 .terminal-settings--drawer[data-stacked] .settings-model-combo__trigger.ui-select { height: auto; min-height: 40px; }
 .terminal-settings--drawer[data-stacked] .settings-section__aside { font-size: var(--fs-sm); }
-/* A select with a description takes the full width under the text. */
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__text > .settings-row__desc):has(> .settings-row__control > select) {
+/* A select, or a value with its link, takes the full width under the text:
+   beside the name, on a phone, it squeezes the name to a few letters a line. */
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control > :is(select, .settings-row__state)) {
   grid-template-columns: minmax(0, 1fr);
 }
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__text > .settings-row__desc) > .settings-row__control:has(> select) { justify-content: stretch; }
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__text > .settings-row__desc) > .settings-row__control > .settings-row__select.ui-select {
+.terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control:has(> select) { justify-content: stretch; }
+.terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control:has(> .settings-row__state) { flex-wrap: wrap; justify-content: flex-start; }
+.terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control > .settings-row__select.ui-select {
   width: 100%;
   max-width: 100%;
 }
@@ -771,9 +745,7 @@
 .terminal-settings--drawer[data-stacked] .ui-switch { zoom: 1.4; }
 .terminal-settings--drawer[data-stacked] .ui-switch::after { content: ''; position: absolute; inset: -10px -6px; }
 /* Accent hues wrap under the row's name, from its left edge. */
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control > .settings-hues) { grid-template-columns: minmax(0, 1fr); }
-.terminal-settings--drawer[data-stacked] .settings-row__control:has(> .settings-hues) { justify-content: flex-start; }
-.terminal-settings--drawer[data-stacked] .settings-hues { justify-content: flex-start; max-width: none; gap: 10px; }
+.terminal-settings--drawer[data-stacked] .settings-hues { gap: 10px; }
 .terminal-settings--drawer[data-stacked] .settings-hue { width: 32px; height: 32px; }
 /* Choices and sliders take the full width under the row's name, at finger size. */
 .terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control > :is(.settings-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
@@ -1037,6 +1009,8 @@
 }
 .appearance-preview__frame {
   display: flex;
+  /* On the text column, like the title above it and the rows of the page. */
+  margin-inline: 4px;
   flex-direction: column;
   gap: 10px;
   padding: 12px;
@@ -1080,7 +1054,8 @@
   color: var(--term-faint);
   font-size: var(--composer-body-size);
 }
-.appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-accent); color: var(--term-bg); }
+/* The preview's Send wears the real one's recipe (index.css .ui-btn--primary), so a picked accent shows the ink it gets. */
+.appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
 .appearance-preview__note { margin: 8px 4px 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 
 /* Focus lands on the section's heading when it opens; it is not a control. */

@@ -267,3 +267,46 @@ test('streaming proxy aborts upstream even before response headers arrive', asyn
     clearTimeout(timer);
   }
 });
+
+test('queued tunnel startup times out without forwarding or retrying a write', async (t) => {
+  let release!: (url: string) => void;
+  const tunnel = new SshTunnelManager();
+  let attempts = 0;
+  tunnel.apiUrl = () => { attempts++; return new Promise(resolve => { release = resolve; }); };
+  const saved = saveBackendConnection({ name: 'Queued', apiUrl: 'http://127.0.0.1:31333' });
+  const app = express();
+  app.use('/api', setupBackendConnectionRoutes({ tunnelManager: tunnel, proxyHeaderTimeoutMs: 50 }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/backend-connections/${saved.id}/proxy/message`, { method: 'POST' });
+  assert.equal(response.status, 504);
+  assert.equal(response.headers.get('x-michi-overload'), 'proxy-timeout');
+  assert.equal(attempts, 1);
+  release(saved.apiUrl!);
+});
+
+test('ordinary reads have capacity while eight remote event feeds remain open', async (t) => {
+  const remote = express();
+  remote.get('/api/events', (_req, res) => { res.type('text/event-stream'); res.write('data: hello\n\n'); });
+  remote.get('/api/health', (_req, res) => { res.json({ status: 'healthy' }); });
+  const remoteServer = remote.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => remoteServer.once('listening', resolve));
+  const address = remoteServer.address();
+  assert.ok(address && typeof address !== 'string');
+  const saved = saveBackendConnection({ name: 'Feeds', apiUrl: `http://127.0.0.1:${address.port}` });
+  const app = express();
+  app.use('/api', setupBackendConnectionRoutes());
+  const gateway = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => gateway.once('listening', resolve));
+  const gatewayAddress = gateway.address();
+  assert.ok(gatewayAddress && typeof gatewayAddress !== 'string');
+  const controller = new AbortController();
+  t.after(() => { controller.abort(); for (const server of [gateway, remoteServer]) { server.closeAllConnections(); server.close(); } });
+  const proxy = `http://127.0.0.1:${gatewayAddress.port}/api/backend-connections/${saved.id}/proxy`;
+  await Promise.all(Array.from({ length: 8 }, () => fetch(`${proxy}/events`, { signal: controller.signal })));
+  const health = await fetch(`${proxy}/health`, { signal: AbortSignal.timeout(2000) });
+  assert.equal(health.status, 200);
+});

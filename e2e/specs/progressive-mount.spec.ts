@@ -95,6 +95,37 @@ test.describe('progressive mount', () => {
     expect(Math.abs((await place(page, 'u-nA-10')).top! - opened.top!)).toBeLessThan(3);
   });
 
+  test('a drag already under way when a batch mounts above an unread chat keeps moving the view', async ({ page }) => {
+    // Messages after turn 45 are new since the pane was last left: it opens
+    // on them, not at the bottom, so the batches above hold the view.
+    const lastSeen = BASE_T + 45 * 1_000 + 500;
+    await seed(page, [['nA', { anchorId: null, offset: 0, atBottom: true, lastSeen }]]);
+    await page.goto('/');
+    await page.getByText('Chat A', { exact: true }).first().click();
+    await expect(page.locator('[data-node-id="nA"] [data-msg-id="u-nA-46"]')).toBeAttached();
+    const mountedAtOpen = await frames(page).count();
+    expect(mountedAtOpen).toBeLessThan(TURNS * 2);
+    // One touch starts the drag; the finger then moves the transcript a
+    // little every frame, as a touch scroll does, with no further touchstart.
+    const drag = await page.evaluate(() => new Promise<{ moved: number; mounted: number }>((resolve) => {
+      const el = document.querySelector('[data-node-id="nA"] .term-scrollbar') as HTMLElement;
+      const ref = () => (el.querySelector('[data-msg-id="u-nA-46"]') as HTMLElement).getBoundingClientRect().top;
+      el.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      const start = ref();
+      let frame = 0;
+      const step = () => {
+        el.scrollTop -= 10;
+        if (++frame < 90) requestAnimationFrame(step);
+        else resolve({ moved: ref() - start, mounted: el.querySelectorAll('[data-msg-id]').length });
+      };
+      requestAnimationFrame(step);
+    }));
+    // A batch went above the view during the drag, and the drag still
+    // carried the transcript down by most of the 900px the finger moved it.
+    expect(drag.mounted).toBeGreaterThan(mountedAtOpen);
+    expect(drag.moved).toBeGreaterThan(600);
+  });
+
   test('find reaches the oldest message', async ({ page }) => {
     await seed(page);
     await page.goto('/');

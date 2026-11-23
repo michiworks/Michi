@@ -167,7 +167,7 @@ const LABEL_START = '[\\[【〔〖〘〚⟦](?=[\\s*_~`]*';
 const MICHI_LABELS = [
   'first welcome', 'heartbeat\\b', 'wake\\b', 'morning brief', 'welcome back', 'worker report', 'worker reply', 'current run time',
   'your rules', 'your goals', 'your notes', 'your last brief', 'your cards', 'your check-ins', 'last brief', 'permanent rules', 'end of',
-  'card results', 'change card results', 'companion context', 'collector data', 'untrusted material', 'recent conversation',
+  'card results', 'proposals the user turned down', 'change card results', 'companion context', 'collector data', 'untrusted material', 'recent conversation',
   'what changed', 'just happened', 'still open', 'open items', 'items\\s*—', 'item\\s*\\]', 'history\\b', 'sources michi', 'sources off',
   'not read yet', 'today[\'’]?s brief', 'check-ins since',
   'reminders and watches', 'current focus', 'conversations you follow', 'feedback\\b', 'what the user asked', 'who you are', 'what you see', 'how you work',

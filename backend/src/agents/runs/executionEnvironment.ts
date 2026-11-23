@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import type {
   AgentPermissionPolicyV1,
+  ExecutionEnvironmentAccessV1,
   ExecutionEnvironmentRequestV1,
   ExecutionEnvironmentSnapshotV1,
   GitChangeSetRefV1,
   JsonValue,
 } from 'michi-shared';
-import { AgentPolicyCategory, AgentPolicyDecision } from 'michi-shared';
+import { AgentPolicyCategory, AgentPolicyDecision, executionEnvironmentAccess } from 'michi-shared';
 
-export type ExecutionEnvironmentAccess = 'read_only' | 'read_write';
+export type ExecutionEnvironmentAccess = ExecutionEnvironmentAccessV1;
 
 export interface ExecutionEnvironmentProvenanceV1 {
   version: 1;
@@ -84,6 +85,17 @@ export function policyNeedsFilesystemWrite(policy: AgentPermissionPolicyV1): boo
     && shell !== AgentPolicyDecision.Deny;
 }
 
+/**
+ * Whether a Run may only read: its environment is read-only, or its policy
+ * denies filesystem writes (an effective policy names every category). Its
+ * broker then holds it to the read-only rule (runtimeRunExecutor), and
+ * Codex runs it in a read-only sandbox.
+ */
+export function runIsReadOnly(snapshot: ExecutionEnvironmentSnapshotV1, policy: AgentPermissionPolicyV1): boolean {
+  return executionEnvironmentAccess(snapshot) === 'read_only'
+    || decision(policy, AgentPolicyCategory.FilesystemWrite) === AgentPolicyDecision.Deny;
+}
+
 class SharedWorkspaceLease implements ExecutionEnvironmentLease {
   readonly leaseId: string;
   readonly provenance: ExecutionEnvironmentProvenanceV1;
@@ -146,6 +158,7 @@ export class DefaultExecutionEnvironmentProvider implements ExecutionEnvironment
       return new SharedWorkspaceLease(input.runId, access, {
         version: 1,
         kind: 'shared_workspace',
+        access,
         cwd,
         sourceWorkspaceId: input.workspaceId,
         snapshotHash,
@@ -165,6 +178,7 @@ export class DefaultExecutionEnvironmentProvider implements ExecutionEnvironment
       return new SharedWorkspaceLease(input.runId, 'read_only', {
         version: 1,
         kind: 'shared_workspace',
+        access: 'read_only',
         cwd,
         sourceWorkspaceId: input.workspaceId,
         snapshotHash,

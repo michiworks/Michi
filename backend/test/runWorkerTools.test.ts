@@ -44,7 +44,8 @@ test('fallback inference includes recorded receipts, artifacts, change set, and 
   collector.recordResourceMutation({ id: 'm1', kind: 'file_write', summary: 'updated file', idempotencyKey: null, details: null });
   collector.recordExternalAction({ id: 'e1', kind: 'issue', summary: 'opened issue', idempotencyKey: 'k1', details: null, provider: 'tracker', externalId: '42' });
   collector.recordChangeSet({ baseCommit: 'abc', snapshotHash: 'a'.repeat(64), worktreeId: 'wt1', changedFiles: ['a.ts'], summary: 'one file changed', diffArtifactId: null });
-  collector.recordUsage({ inputTokens: 10, outputTokens: 4 });
+  collector.addUsage({ inputTokens: 10, outputTokens: 4 });
+  collector.addUsage({ inputTokens: 30, outputTokens: 6, cachedTokens: 20 });
   const result = collector.finalize('Final assistant answer');
   assert.equal(result.source, 'inferred');
   assert.equal(result.handoff.conclusion, 'Final assistant answer');
@@ -52,5 +53,35 @@ test('fallback inference includes recorded receipts, artifacts, change set, and 
   assert.equal(result.resourceMutations.length, 1);
   assert.equal(result.externalActions.length, 1);
   assert.equal(result.changeSet?.worktreeId, 'wt1');
-  assert.deepEqual(result.usage, { inputTokens: 10, outputTokens: 4 });
+  assert.deepEqual(result.usage, { inputTokens: 40, outputTokens: 10, cachedTokens: 20 });
+});
+
+test('a submitted bundle carries the measured usage, not the one the worker wrote', () => {
+  const submitted = () => {
+    const collector = createRunResultCollector(owner);
+    collector.submit(owner, { ...bundle('structured'), usage: { inputTokens: 1, outputTokens: 1 } });
+    return collector;
+  };
+  const measured = submitted();
+  measured.addUsage({ inputTokens: 120, outputTokens: 30 });
+  const result = measured.finalize('fallback text');
+  assert.equal(result.handoff.conclusion, 'structured');
+  assert.deepEqual(result.usage, { inputTokens: 120, outputTokens: 30 });
+  assert.equal(submitted().finalize('fallback text').usage, undefined, 'nothing measured: no usage');
+});
+
+test('submission fills what models leave out and still names a field it cannot fill', () => {
+  const collector = createRunResultCollector(owner);
+  const submitted = collector.submit(owner, {
+    status: 'completed',
+    handoff: { conclusion: 'Found it' },
+    artifacts: [{ name: 'notes.md', uri: 'file:///tmp/notes.md' }],
+    resourceMutations: [{ summary: 'edited a.ts' }],
+  });
+  assert.deepEqual(submitted.handoff, { conclusion: 'Found it', artifactsOrChanges: '', unresolvedIssues: '' });
+  assert.deepEqual(submitted.artifacts, [{ id: 'artifact-1', name: 'notes.md', kind: 'unspecified', uri: 'file:///tmp/notes.md', sha256: null, size: null }]);
+  assert.deepEqual(submitted.resourceMutations, [{ id: 'mutation-1', kind: 'unspecified', summary: 'edited a.ts', idempotencyKey: null, details: null }]);
+  assert.deepEqual(submitted.externalActions, []);
+  assert.throws(() => createRunResultCollector(owner).submit(owner, { status: 'completed', handoff: { conclusion: 'x' }, artifacts: [{ uri: 'a' }] }),
+    /artifacts\[0\]\.name: must be a string/);
 });

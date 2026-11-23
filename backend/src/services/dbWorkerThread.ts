@@ -2,6 +2,7 @@ import { DomainError, serializeDomainError } from './domainErrors';
 import { assertActiveTree, assertEdgePlacement, assertNodePlacement, assertTreeRoot, type NodePlacementLookup } from './nodePlacement';
 import { assertGraphNodeInput, requiredGraphId as requiredId } from './graphCommandValidation';
 import type { TreeRowChange } from './graphCommandTypes';
+import { readDefaultChatServiceTier } from './chatServiceTierPreferences';
 /**
  * Database Worker Thread
  *
@@ -218,7 +219,7 @@ function saveTree(tree: Record<string, SQLInputValue>, _userId?: string): TreeRo
  * ensureDurableGraphNode calls this only for a node getNode does not find, so
  * the conflict clause does not run.
  */
-function saveNode(node: Record<string, SQLInputValue>, _userId?: string): void {
+function saveNode(node: Record<string, SQLInputValue>, userId?: string | null): void {
   const wsId = node.workspace_id as string;
   if (isWorkspaceTombstoned(wsId)) return;
   if (isNodeTombstoned(node.id as string)) return;
@@ -228,10 +229,10 @@ function saveNode(node: Record<string, SQLInputValue>, _userId?: string): void {
   runNamed(`
     INSERT INTO nodes (
       id, workspace_id, tree_id, parent_node_id, kind, title, status, minimized,
-      spawned_by_agent, current_mode_id, composer_draft, created_at, maintenance_job_id, scheduled_only_job_id, memory_mode
+      spawned_by_agent, current_mode_id, composer_draft, created_at, maintenance_job_id, scheduled_only_job_id, memory_mode, service_tier
     ) VALUES (
       @id, @workspace_id, @tree_id, @parent_node_id, @kind, @title, @status, @minimized,
-      @spawned_by_agent, @current_mode_id, @composer_draft, @created_at, @maintenance_job_id, @scheduled_only_job_id, @memory_mode
+      @spawned_by_agent, @current_mode_id, @composer_draft, @created_at, @maintenance_job_id, @scheduled_only_job_id, @memory_mode, @service_tier
     )
     ON CONFLICT(id) DO NOTHING
   `, {
@@ -239,6 +240,8 @@ function saveNode(node: Record<string, SQLInputValue>, _userId?: string): void {
     maintenance_job_id: parentMarkers?.maintenance_job_id ?? null,
     scheduled_only_job_id: parentMarkers?.scheduled_only_job_id ?? null,
     memory_mode: parentMarkers?.memory_mode === 'off' ? 'off' : null,
+    service_tier: node.kind === 'chat' && !parentMarkers?.maintenance_job_id
+      ? readDefaultChatServiceTier(db, userId) : null,
   });
 }
 
@@ -369,7 +372,7 @@ function ensureDurableGraphNode(input: Record<string, unknown>): Record<string, 
         current_mode_id: asValue((node.currentModeId as string) ?? null),
         composer_draft: asValue((node.composerDraft as string) ?? null),
         created_at: node.createdAt as number,
-      });
+      }, ownerUserId);
     }
 
     if (tree) {

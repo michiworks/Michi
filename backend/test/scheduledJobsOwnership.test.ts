@@ -139,8 +139,8 @@ describe('scheduled execution admission and ownership', () => {
     await a.tick(); await flush();
     assert.equal(executor.started[0].cancels, 1);
     assert.equal(executor.started[0].hooks.signal?.aborted, true);
-    assert.equal(repo.markAttention(oldRun.id, 'input', oldFence, now), false);
-    assert.equal(repo.attachRunTarget(oldRun.id, { nodeId: 'foreign', treeId: null, turnId: null }, oldFence, now), false);
+    assert.equal(repo.markAttention(oldRun.id, 'input', oldFence), false);
+    assert.equal(repo.attachRunTarget(oldRun.id, { nodeId: 'foreign', treeId: null, turnId: null }, oldFence), false);
     assert.equal(repo.finishRun(oldRun.id, oldFence, { status: 'succeeded', finishedAt: now, summary: 'stale', error: null, notify: true }), false);
     assert.throws(() => b.confirmExecutionStopped(oldRun.id, { executionStopped: true }), /previous Michi process/);
     assert.equal(published.length, eventsBefore, 'lost owner cannot publish attention or result');
@@ -152,17 +152,14 @@ describe('scheduled execution admission and ownership', () => {
     assert.equal(executor.openHandles, 1); assert.equal(claims(), 1);
   });
 
-  test('lease expiry fences an old generation even if the same holder reacquires', async () => {
+  test('a lease that expires while its holder is busy stays its own', async () => {
     const a = scheduler('same'); const job = a.createJob(fields);
     const first = await a.runNow(job.id); await flush(); const old = lease();
     now += 90_001; await a.tick(); await flush();
-    assert.ok(lease().generation > old.generation);
-    assert.equal(executor.started[0].cancels, 1);
-    assert.equal(a.getRun(first.id).status, 'interrupted');
+    assert.equal(lease().generation, old.generation);
+    assert.equal(executor.started[0].cancels, 0);
     executor.started[0].finish(); await flush();
-    const second = await a.runNow(job.id); await flush();
-    repo.releaseExecution(second.id, old);
-    assert.equal(claims(), 1, 'old holder/generation cannot release a new claim');
+    assert.equal(a.getRun(first.id).status, 'succeeded');
   });
 
   for (const action of ['stop', 'delete', 'cancel', 'takeover'] as const) {
@@ -246,7 +243,8 @@ describe('scheduled execution admission and ownership', () => {
       // A real child writes a live claim and exits without stop()/done. This
       // never uses the user's data directory or contacts an agent/provider.
       closeDb();
-      const child = execFileSync(process.execPath, ['--require', 'ts-node/register/transpile-only', '-e', `
+      const receipt = path.join(dir, 'orphan-claim.json');
+      execFileSync(process.execPath, ['--require', 'ts-node/register/transpile-only', '-e', `
         const { initDb } = require('./src/services/db'); initDb();
         const { ScheduledJobsRepository } = require('./src/services/scheduledJobs/repository');
         const { ScheduledJobScheduler } = require('./src/services/scheduledJobs/scheduler');
@@ -256,9 +254,9 @@ describe('scheduled execution admission and ownership', () => {
           events: new ScheduledJobEventBus(), workspaceExists: () => true, runtimeExists: () => true,
           clock: () => ${now}, instanceId: 'child', createId: () => 'child-job' });
         const job = scheduler.createJob(${JSON.stringify({ ...fields, enabled: false })});
-        scheduler.runNow(job.id).then(run => { process.stdout.write(JSON.stringify({ id: run.id, pid: process.pid })); process.exit(0); });
-      `], { cwd: path.resolve(__dirname, '..'), env: { ...process.env, MICHI_DATA_DIR: dir }, encoding: 'utf8', timeout: 25_000 });
-      const orphan = JSON.parse(child) as { id: string; pid: number };
+        scheduler.runNow(job.id).then(run => { require('node:fs').writeFileSync(process.argv[1], JSON.stringify({ id: run.id, pid: process.pid })); process.exit(0); });
+      `, receipt], { cwd: path.resolve(__dirname, '..'), env: { ...process.env, MICHI_DATA_DIR: dir }, encoding: 'utf8', timeout: 25_000 });
+      const orphan = JSON.parse(fs.readFileSync(receipt, 'utf8')) as { id: string; pid: number };
       initDb(); now += 90_001;
       const a = scheduler('replacement'); a.start(); await a.tick(); await flush();
       assert.equal(a.getRun(orphan.id).status, 'interrupted');

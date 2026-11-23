@@ -8,7 +8,7 @@ import { Button } from '../../ui/controls';
 import { AgentRunPane } from './AgentRunPane';
 
 type Detail = Awaited<ReturnType<typeof getAgentRunDetail>>;
-type LoadState = { identity: object; status: 'loading' | 'error' | 'ready'; error: string | null; attempts: Detail['value']['attempts'] };
+type LoadState = { identity: object; status: 'loading' | 'error' | 'ready'; error: string | null; attempts: Detail['value']['attempts']; delegation?: Detail['value']['delegation'] };
 const STATUS_BUTTON: React.CSSProperties = { marginTop: 10, marginRight: 8 };
 
 export default function AgentRunPaneSurface({ item }: { item: AgentRunPaneItem }) {
@@ -31,7 +31,7 @@ export default function AgentRunPaneSurface({ item }: { item: AgentRunPaneItem }
       const detail = await getAgentRunDetail(identity);
       if (!isCurrent() || sequence !== requestSequence.current) return;
       dispatch({ type: 'replace-run-feed', resource: { backendConnectionId: detail.backendConnectionId, value: detail.value.run }, events: detail.value.events, interactions: detail.value.interactions });
-      setLoad({ identity, status: 'ready', error: null, attempts: detail.value.attempts });
+      setLoad({ identity, status: 'ready', error: null, attempts: detail.value.attempts, delegation: detail.value.delegation });
       setAction((previous) => previous?.identity === identity && previous.status === 'uncertain' ? null : previous);
       return true;
     } catch (error) {
@@ -85,6 +85,7 @@ export default function AgentRunPaneSurface({ item }: { item: AgentRunPaneItem }
       {resource && target && <div style={{ flex: 1, minHeight: 0 }}><AgentRunPane
         run={resource}
         attempts={currentLoad?.attempts ?? []}
+        delegation={currentLoad?.delegation}
         events={state.eventsByRun[agentResourceKey(identity)] ?? []}
         interactions={state.interactionsByRun[agentResourceKey(identity)] ?? []}
         onClose={() => closePane(item.id)}

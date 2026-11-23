@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import http from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
 
@@ -236,4 +237,20 @@ test("stop boots out a loaded service and removes the plist when asked", async (
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test("a slow, accepting service and a refused port have distinct supervision outcomes", async () => {
+  const server = http.createServer(() => {});
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  let slow;
+  try { slow = await service.probeService(port, 60); assert.deepEqual(slow, { state: 'unverified' }); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+  assert.deepEqual(await service.probeService(port), { state: 'refused' });
+  const launchctl = async () => ({ code: 0, stdout: 'state = running\n  pid = 324\n', stderr: '' });
+  assert.equal(await service.serviceHasPid(launchctl, 501), true);
+  // A process launchd does not run for us can also accept and stall.
+  assert.equal(await service.unansweredServiceIsLive(slow, launchctl, 501), true);
+  assert.equal(await service.unansweredServiceIsLive(slow, async () => ({ code: 113, stdout: '', stderr: '' }), 501), false);
 });

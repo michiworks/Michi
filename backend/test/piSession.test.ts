@@ -5,6 +5,8 @@ import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeD
 import { chatOwner, runOwner } from './helpers/owners';
 import { askUserThreadMessageApprover } from '../src/agents/threadMessageTool';
 import { piAskUserChannel } from '../src/agents/pi/piAskUser';
+import { closeDb, getDb, initDb } from '../src/services/db';
+import { startWorkflowStep } from './helpers/workflowSteps';
 
 type Restore = () => void;
 
@@ -282,13 +284,15 @@ test('PiSession sends thread messages directly and asks a requested approval thr
   chat.respondToUserInput(second.requestId, [{ question: second.questions[0].question, answer: 'not yet' }]);
   assert.deepEqual(await next, { approved: false, reason: 'declined', note: 'not yet' });
 
-  // Unanswered for five minutes: no answer, and the card is withdrawn.
+  // The question stays open after five minutes. Only an explicit skip withdraws it.
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const unanswered = approve(request);
     await new Promise((resolve) => setImmediate(resolve));
     const third = lastQuestion();
     mock.timers.tick(5 * 60 * 1000);
+    assert.equal((chat as any).pendingUserInputs.has(third.requestId), true);
+    chat.skipUserInput(third.requestId);
     assert.deepEqual(await unanswered, { approved: false, reason: 'no_answer' });
     assert.deepEqual(events.at(-1), { kind: 'user_input_resolved', requestId: third.requestId, answers: [], outcome: 'skipped' });
   } finally {
@@ -308,6 +312,59 @@ test('PiSession sends thread messages directly and asks a requested approval thr
   const fifth = lastQuestion();
   chat.respondToUserInput(fifth.requestId, [{ question: fifth.questions[0].question, answer: 'Send' }]);
   assert.deepEqual(await once, { approved: true }, 'Send alone does not stop asking');
+});
+
+test('PiSession refuses a write tool in a read-only workflow step, whatever the chat\'s mode', async (t) => {
+  delete process.env.MICHI_CLOUD;
+  // isolateUserDirs points MICHI_DATA_DIR at this file's temporary directory.
+  closeDb();
+  initDb();
+  t.after(() => closeDb());
+  getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES ('ws-lane', 'W', 1, 1)").run();
+  getDb().prepare("INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('n-lane', 'ws-lane', 'chat', 'idle', 1)").run();
+  let beforeToolCall: ((context: { toolCall: { name: string }; args: unknown }) => Promise<{ block: boolean; reason?: string } | undefined>) | undefined;
+  configureRuntimeDeps({
+    historyStore: { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null },
+    providerKeys: { getProviderApiKey: () => 'test-key' },
+    agentConfig: {
+      getAgentConfig: () => ({ runtime: 'pi', provider: 'deepseek', modelByRuntime: {}, reasoningByRuntime: {} }),
+      resolveModel: () => 'pi-model',
+      resolveReasoning: () => undefined,
+    },
+    chatPermissions: { getMode: () => 'yolo', hasGrant: () => true, grant: () => {} },
+    dataDir: '/tmp/agent-runtime-test',
+  });
+  patchModule(require.resolve('../src/agents/pi/piTools'), 'buildPiTools', () => []);
+  patchModule(require.resolve('../src/services/piMcpConfig'), 'readPiMcpServers', () => []);
+  const piAiPath = require.resolve('../src/agents/pi/piAi');
+  patchModule(piAiPath, 'loadPiAi', async () => ({
+    Type: {},
+    clampThinkingLevel: (_model: unknown, level: string) => level,
+    getModel: () => ({ contextWindow: 1000 }),
+    streamSimple: () => { throw new Error('not used'); },
+  }));
+  patchModule(piAiPath, 'loadPiAgentCore', async () => ({
+    Agent: class {
+      state = { messages: [] };
+      private subscriber: ((event: any) => void) | undefined;
+      constructor(opts: any) { beforeToolCall = opts.beforeToolCall; }
+      subscribe(fn: (event: any) => void) { this.subscriber = fn; return () => { this.subscriber = undefined; }; }
+      async prompt() { this.subscriber?.({ type: 'agent_end' }); }
+    },
+  }));
+
+  const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
+  const lane = new PiSession('pi-lane', {
+    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'ws-lane', ownerUserId: null,
+    owner: chatOwner('n-lane'),
+  });
+  startWorkflowStep('n-lane', 'ws-lane', { access: 'read-only', autonomy: 'yolo' });
+  for await (const event of lane.send('review it')) { if (event.kind === 'turn_end') break; }
+  const denied = { block: true, reason: 'denied by policy' };
+  assert.deepEqual(await beforeToolCall!({ toolCall: { name: 'write' }, args: { path: 'notes.md', content: 'x' } }), denied);
+  assert.deepEqual(await beforeToolCall!({ toolCall: { name: 'send_to_thread' }, args: { nodeId: 'n-b', text: 'x' } }), denied);
+  assert.equal(await beforeToolCall!({ toolCall: { name: 'read' }, args: { path: 'notes.md' } }), undefined, 'a read runs');
 });
 
 function stubPiForMetaAgent(builtTools: string[]): { agentTools: () => string[] | undefined; buildCalls: () => number; prompts: string[] } {

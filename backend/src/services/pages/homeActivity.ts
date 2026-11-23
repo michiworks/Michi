@@ -16,7 +16,7 @@ type ChangeRow = {
   workspace_name: string; workspace_owner: string | null; workspace_settings: string | null;
   workspace_deleted_at: number | null; workspace_archived_at: number | null; workspace_purged_at: number | null; home_hidden_at: number | null;
   page_id: string | null; page_title: string | null; page_role: string | null; page_deleted_at: number | null; page_owner: string | null;
-  database_id: string | null; database_columns: string | null;
+  page_collection: string | null; database_id: string | null; database_columns: string | null;
 };
 
 /** Recent change rows read per request; groups are made from these. */
@@ -32,7 +32,7 @@ function recentChanges(ownerUserId: string): ChangeRow[] {
       w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
       w.deleted_at AS workspace_deleted_at,w.archived_at AS workspace_archived_at,w.purged_at AS workspace_purged_at,hp.hidden_at AS home_hidden_at,
       p.id AS page_id,p.title AS page_title,p.role AS page_role,p.deleted_at AS page_deleted_at,p.owner_user_id AS page_owner,
-      c.database_id,d.columns_json AS database_columns
+      p.collection AS page_collection,c.database_id,d.columns_json AS database_columns
     FROM page_changes c JOIN workspaces w ON w.id=c.workspace_id ${homeHiddenJoin('w')}
     LEFT JOIN page_databases d ON d.id=c.database_id AND d.owner_user_id=c.owner_user_id
     LEFT JOIN pages p ON p.id=COALESCE(c.page_id,(SELECT r.page_id FROM page_database_refs r JOIN pages rp ON rp.id=r.page_id
@@ -42,7 +42,8 @@ function recentChanges(ownerUserId: string): ChangeRow[] {
 }
 
 function shown(row: ChangeRow, ownerUserId: string): boolean {
-  return row.page_id !== null && row.page_owner !== null && pageShownOnHome(
+  // Notes on an Artifact's page (savedPages.ts) are not page activity.
+  return row.page_id !== null && row.page_owner !== null && row.page_collection === null && pageShownOnHome(
     { role: row.page_role, deleted_at: row.page_deleted_at, owner_user_id: row.page_owner },
     { owner_user_id: row.workspace_owner, settings: row.workspace_settings, deleted_at: row.workspace_deleted_at,
       archived_at: row.workspace_archived_at, purged_at: row.workspace_purged_at, home_hidden_at: row.home_hidden_at },

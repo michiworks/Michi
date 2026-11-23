@@ -147,6 +147,7 @@ export function untrackedSubagent(info: SubagentInfo): SubagentInfo {
  * Why a background agent was recorded as stopped when the agent session
  * that ran it ended (Stop, model switch, crash, session release) before it
  * reported back. Same words as the live presentation (SUBAGENT_UNTRACKED_ERROR).
+ * @alias
  */
 export const SUBAGENT_SESSION_ENDED_ERROR = SUBAGENT_UNTRACKED_ERROR;
 

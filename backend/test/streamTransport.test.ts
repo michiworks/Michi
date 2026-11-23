@@ -19,6 +19,7 @@ async function fixture(t: TestContext) {
   const active = new Set<string>();
   app.all('/api/*path', (req, res) => {
     requests.push({ path: req.originalUrl, body: req.body, cookie: req.headers.cookie });
+    if (req.path.endsWith('/busy/stream')) return res.set('x-michi-overload', 'proxy-timeout').status(504).end();
     if (req.path.endsWith('/forbidden/stream')) return res.status(403).json({ error: 'wrong workspace owner' });
     if (req.path === '/api/control') return res.json({ ok: true });
     // panes/presence/keepalive is an ordinary one-shot JSON route (design §9), not a stream —
@@ -99,6 +100,16 @@ test('forwards replay cursors and remote proxy paths without skipping route auth
   assert.deepEqual(frames[0], { type: 'headers', id: 'one', status: 403 });
   assert.equal(f.requests[0].path, path);
   assert.match(frames.filter((frame) => frame.type === 'data').map((frame) => frame.text).join(''), /wrong workspace owner/);
+});
+
+test('carries a proxy timeout to the renderer without repeating the upstream request', async (t) => {
+  const f = await fixture(t);
+  const { socket, frames } = await f.connect();
+  const path = '/api/backend-connections/remote-1/proxy/chats/busy/stream';
+  socket.send(JSON.stringify({ type: 'open', id: 'busy', path, method: 'GET' }));
+  await until(() => frames.some(frame => frame.type === 'end'));
+  assert.deepEqual(frames[0], { type: 'headers', id: 'busy', status: 504, overloaded: true });
+  assert.deepEqual(f.requests.map(request => request.path), [path]);
 });
 
 test('keeps UTF-8 bytes intact across split upstream chunks', async (t) => {

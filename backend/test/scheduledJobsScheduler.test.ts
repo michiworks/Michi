@@ -449,7 +449,8 @@ describe('ScheduledJobScheduler', () => {
     assert.equal(scheduler.getJob(job.id).consecutiveFailures, 0, 'a user cancel is not a failure');
   });
 
-  test('a cancel stays the outcome when the time limit passes before the run stops', async () => {
+  test('a cancel stays the outcome when the time limit passes before the run stops', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const scheduler = makeScheduler();
     executor.settleOnCancel = false;
     const job = scheduler.createJob(baseJob);
@@ -457,7 +458,8 @@ describe('ScheduledJobScheduler', () => {
     await scheduler.runNow(job.id);
     await settle();
     assert.equal(scheduler.cancelActiveRun(job.id), true);
-    await new Promise(resolve => setTimeout(resolve, 40));
+    t.mock.timers.tick(40);
+    await settle();
     executor.started[0].resolve({ status: 'cancelled', summary: null, error: null });
     await settle();
     const [run] = scheduler.listRuns(job.id);

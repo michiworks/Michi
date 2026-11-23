@@ -102,3 +102,14 @@ export function runtimeProfileLabel(run: AgentRunDtoV1): string {
   const profile = run.effectiveDefinition.runtimeProfile;
   return [profile.runtimeId, profile.providerId, profile.modelId].filter(Boolean).join(' · ');
 }
+
+/**
+ * The Run's speed tier: the one it asked for, or the standard speed it runs at
+ * when its model does not offer that tier. Null for a Run at standard speed.
+ */
+export function serviceTierLabel(run: AgentRunDtoV1): string | null {
+  const requested = run.serviceTier?.requested ?? run.effectiveDefinition.runtimeProfile.serviceTier;
+  if (!requested) return null;
+  const name = requested.charAt(0).toUpperCase() + requested.slice(1);
+  return run.serviceTier?.actual === null ? `standard (${name} unavailable)` : name;
+}

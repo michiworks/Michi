@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, chooseMachine, installMockApi, openNewWorkspaceDialog } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR, openSettings } from '../fixtures/shell';
 
 for (const runtimes of [['codex', 'claude'], []]) {
@@ -52,16 +52,16 @@ for (const runtimes of [['codex', 'claude'], []]) {
       return false;
     } });
     await page.goto('/');
-    const dialog = page.getByRole('dialog', { name: /New workspace/i });
-    await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Backend connection').selectOption('__add_remote__');
+    const dialog = await openNewWorkspaceDialog(page);
+    await chooseMachine(page, dialog, 'Connect SSH…');
     await dialog.getByLabel(/\S+ SSH host$/).fill('build+');
     await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Install and connect' })).toBeVisible();
     expect(calls).toEqual([{ host: 'build+', install: false }]);
     await dialog.getByRole('button', { name: 'Install and connect' }).click();
-    await expect(dialog.getByText(runtimes.length ? /Detected 2 runtimes: Codex, Claude Code/ : /No agent runtimes detected. Your machine is connected/)).toBeVisible();
-    await expect(dialog.getByRole('combobox')).toHaveCount(1); // Machine only; runtime selection stays in the composer.
+    // Detected runtimes are the machine row's status; none found is a sentence asking for setup.
+    await expect(runtimes.length ? dialog.getByRole('status').filter({ hasText: 'Codex, Claude Code' }) : dialog.getByText(/No agent runtimes detected. Your machine is connected/)).toBeVisible();
+    await expect(dialog.getByRole('combobox')).toHaveCount(0); // Runtime selection stays in the composer.
     await dialog.getByRole('button', { name: 'project /' }).click();
     await expect(dialog.getByLabel('Browse remote folder')).toHaveValue('/home/u/project');
     await dialog.getByRole('button', { name: 'Use this folder' }).click();

@@ -4,7 +4,7 @@ import type { MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
 import { MessageWorkflowRuns } from './MessageWorkflowRuns';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { WorkflowRunDetail, WorkflowRunPane } from './WorkflowRunPane';
-import { RUN_NOUN, runNounTitle, workflowNodeRows, workflowNow } from './workflowPresentation';
+import { RUN_NOUN, runNounTitle, workflowNodeActivity, workflowNodeRows, workflowNow } from './workflowPresentation';
 import {
   WorkflowDomainProvider,
   initialWorkflowDomainState,
@@ -42,7 +42,7 @@ function run(patch: Partial<WorkflowRunDtoV1> = {}): WorkflowRunDtoV1 {
     status: 'running',
     nodes: [
       { id: 'read-both', kind: 'parallel', title: 'read-both', status: 'running' },
-      { id: 'read-alpha', parentId: 'read-both', kind: 'step', title: 'read-alpha', status: 'running', agentName: 'wf-planner', currentTool: 'Read File', toolCount: 1 },
+      { id: 'read-alpha', parentId: 'read-both', kind: 'step', title: 'read-alpha', status: 'running', agentName: 'wf-planner', currentTool: 'Read File', prompt: 'Read alpha.txt', toolCount: 1 },
       { id: 'read-beta', parentId: 'read-both', kind: 'step', title: 'read-beta', status: 'completed', result: '**BETA_MARKER**=B', prompt: 'Read beta.txt' },
       { id: 'combine', kind: 'step', title: 'combine', status: 'queued' },
     ],
@@ -60,9 +60,10 @@ describe('workflow presentation', () => {
     expect(workflowNodeRows(run().nodes).map(({ node, depth }) => [node.id, depth])).toEqual([
       ['read-both', 0], ['read-alpha', 1], ['read-beta', 1], ['combine', 0],
     ]);
-    expect(workflowNow(run())).toEqual({ step: 'read-alpha', detail: 'Read File' });
+    expect(workflowNow(run())).toEqual({ step: 'read-alpha', detail: 'Task: Read alpha.txt' });
     expect(workflowNow(run({ status: 'paused', statusDetail: 'Waiting for approval' }))).toEqual({ detail: 'Waiting for approval' });
     expect(workflowNow(run({ status: 'completed' }))).toBeUndefined();
+    expect(workflowNodeActivity({ ...run().nodes[1], status: 'paused', prompt: undefined })).toBe('Paused');
   });
 });
 
@@ -75,7 +76,7 @@ describe('WorkflowRunCard', () => {
     expect(card.textContent).toContain('Running');
     expect(card.textContent).toContain('Kiro CLI');
     expect(card.textContent).toContain('1/3 steps');
-    expect(getByTestId('workflow-now').textContent).toBe('❯read-alphaRead File');
+    expect(getByTestId('workflow-now').textContent).toBe('❯read-alphaTask: Read alpha.txt');
     expect(queryByRole('button', { name: /^(Stop|Pause) workflow/ })).toBeNull();
     fireEvent.click(getByRole('button', { name: 'Open workflow readonly-observability-probe' }));
     expect(onOpen).toHaveBeenCalledTimes(1);
@@ -168,17 +169,22 @@ describe('MessageWorkflowRuns', () => {
     expect(getByRole('button', { name: 'Workflows: 1 failed' })).toBeTruthy();
   });
 
-  it('lists the folded runs one line each, and a line opens its run', () => {
+  it('lists stopped and failed runs before completed ones, keeping launch order within each group', () => {
     const { feed, getByRole, onOpen } = renderMessage();
     feed({ id: 'wfr_a', name: 'alpha', startedAt: 1_000, ...ended('completed') });
     feed({ id: 'wfr_b', name: 'beta', startedAt: 2_000, ...ended('cancelled') });
-    const fold = getByRole('button', { name: 'Workflows: 1 done, 1 stopped' });
+    feed({ id: 'wfr_c', name: 'gamma', startedAt: 3_000, ...ended('completed') });
+    feed({ id: 'wfr_d', name: 'delta', startedAt: 4_000, ...ended('failed') });
+    const fold = getByRole('button', { name: 'Workflows: 2 done, 1 failed, 1 stopped' });
     fireEvent.click(fold);
     expect(fold.getAttribute('aria-expanded')).toBe('true');
     const lines = within(getByRole('list')).getAllByRole('button');
-    expect(lines.map((line) => line.getAttribute('aria-label'))).toEqual(['Open workflow alpha, completed', 'Open workflow beta, stopped']);
-    expect(lines[0].textContent).toBe('alphaDone1m›');
-    fireEvent.click(lines[1]);
+    expect(lines.map((line) => line.getAttribute('aria-label'))).toEqual([
+      'Open workflow beta, stopped', 'Open workflow delta, failed',
+      'Open workflow alpha, completed', 'Open workflow gamma, completed',
+    ]);
+    expect(within(lines[2]).getByText('1m')).toBeTruthy();
+    fireEvent.click(lines[0]);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'wfr_b' }), 'beta');
   });
 });

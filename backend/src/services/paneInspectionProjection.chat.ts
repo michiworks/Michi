@@ -95,7 +95,7 @@ export function chatNodeToDescriptor(input: ChatNodeToDescriptorInput): PaneDesc
       freshness: observation ? 'live' : 'persisted',
       cursor: observationCursor(observation, durableTurn),
     },
-    capabilities: { readOutput: true, subscribe: true, waitForTerminal: true },
+    capabilities: { readOutput: true, waitForTerminal: true },
     activity,
     execution,
     timeline: {

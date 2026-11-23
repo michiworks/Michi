@@ -2,6 +2,8 @@ import type {
   PageChangeDto,
   PageDatabase,
   PageDatabaseEditOp,
+  PageDirectoryEntry,
+  PageDirectoryResult,
   PageDto,
   PageEditOp,
   PageActivitySeenRequest,
@@ -9,6 +11,7 @@ import type {
   PageWriteResult,
   SpaceSummaryDto,
 } from 'michi-shared';
+import { notifySavedArtifactChanges } from '../../state/pages/savedArtifactChanges';
 import { parsePageBlockInput, readApiError } from 'michi-shared';
 import { spaceCreatorFrom } from './legacyActor';
 import { backendApiBase } from '../../config/backendConnections';
@@ -179,6 +182,38 @@ export async function listPages(
   };
 }
 
+/** A directory row with its page, workspace and origin chat in renderer identity, as mapPageSummaryIdentity maps a page. */
+function mapDirectoryEntry(entry: PageDirectoryEntry, connectionId: string): PageDirectoryEntry {
+  return {
+    ...entry,
+    id: backendEntityId(connectionId, entry.id),
+    workspaceId: backendEntityId(connectionId, entry.workspaceId),
+    aliases: Array.isArray(entry.aliases) ? entry.aliases.filter((alias): alias is string => typeof alias === 'string') : [],
+    ...(entry.originNodeId ? { originNodeId: backendEntityId(connectionId, entry.originNodeId) } : {}),
+  };
+}
+
+/**
+ * One page of GET /workspaces/:workspaceId/page-directory (docs/features/unified-pages.md):
+ * every page of the workspace, saved or native, newest first. `q` matches
+ * titles, old @names and paths on the server; `cursor` is the last answer's nextCursor.
+ */
+export async function listPageDirectory(
+  workspaceId: string,
+  options: { backendConnectionId: string; q?: string; cursor?: string; signal?: AbortSignal },
+): Promise<PageDirectoryResult> {
+  const { backendConnectionId: connectionId, signal } = options;
+  const q = options.q?.trim() || undefined;
+  const answer = await json<{ items?: PageDirectoryEntry[]; nextCursor?: string | null }>(
+    `${base(connectionId)}/workspaces/${pathId(workspaceId, connectionId)}/page-directory${query({ q, cursor: options.cursor })}`,
+    { signal },
+  );
+  return {
+    items: (answer.items ?? []).map((entry) => mapDirectoryEntry(entry, connectionId)),
+    nextCursor: answer.nextCursor ?? null,
+  };
+}
+
 export async function createPage(body: {
   workspaceId: string;
   title: string;
@@ -231,12 +266,22 @@ export async function patchPage(pageId: string, body: {
   return mapPageSummaryIdentity(page, connectionId, 'renderer');
 }
 
+const records = (value: unknown): Array<Record<string, unknown>> =>
+  (Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object') : []);
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+
+/** Trashing a saved page also deletes its Artifact (unified pages); the windows drop it. */
 export async function deletePage(pageId: string, options: PageApiOptions): Promise<unknown> {
-  return json(`${base(options.backendConnectionId)}/pages/${pathId(pageId, options.backendConnectionId)}`, { method: 'DELETE', signal: options.signal });
+  const answer = await json<{ removedArtifactIds?: unknown }>(`${base(options.backendConnectionId)}/pages/${pathId(pageId, options.backendConnectionId)}`, { method: 'DELETE', signal: options.signal });
+  notifySavedArtifactChanges({ backendConnectionId: options.backendConnectionId, rows: [], removedIds: strings(answer?.removedArtifactIds) });
+  return answer;
 }
 
+/** Restoring a saved page registers its Artifact again (unified pages); the windows add it back. */
 export async function restorePage(pageId: string, options: PageApiOptions): Promise<unknown> {
-  return json(`${base(options.backendConnectionId)}/pages/${pathId(pageId, options.backendConnectionId)}/restore`, { method: 'POST', body: {}, signal: options.signal });
+  const answer = await json<{ artifacts?: unknown }>(`${base(options.backendConnectionId)}/pages/${pathId(pageId, options.backendConnectionId)}/restore`, { method: 'POST', body: {}, signal: options.signal });
+  notifySavedArtifactChanges({ backendConnectionId: options.backendConnectionId, rows: records(answer?.artifacts), removedIds: [] });
+  return answer;
 }
 
 export async function purgePage(pageId: string, options: PageApiOptions): Promise<unknown> {

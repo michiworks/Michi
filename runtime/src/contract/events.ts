@@ -12,6 +12,8 @@ export type {
 /** Coarse category of a runtime failure. Hosts map it onto their own error vocabulary. */
 export type RuntimeErrorCategory = 'auth' | 'incompatible' | 'capacity' | 'transient' | 'terminal';
 
+export type TokenCounts = { totalTokens?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningOutputTokens?: number };
+
 export type NormalizedEvent =
     | { kind: "chunk"; text: string }
     | { kind: "thought"; text: string }
@@ -53,7 +55,8 @@ export type NormalizedEvent =
     /** Patch semantics: entries merge onto the roster by sessionId. */
     | { kind: "subagent_list_update"; subagents: SubagentPatch[] }
     | ({ kind: "subagent_tool_activity" } & SubagentActivityPayload)
-    | { kind: "context_usage"; contextUsagePercentage: number }
+    /** `turnTokens`: the running turn's tokens so far, where the runtime reports them as it runs (Codex). */
+    | { kind: "context_usage"; contextUsagePercentage: number; turnTokens?: TokenCounts }
     | {
           kind: "usage_summary";
           contextUsagePercentage?: number;
@@ -66,6 +69,12 @@ export type NormalizedEvent =
           cachedInputTokens?: number;
           outputTokens?: number;
           reasoningOutputTokens?: number;
+          /**
+           * The whole turn's counts, where the ones above are only its last
+           * request's (Codex: they size the active context). Absent: the
+           * counts above are the turn's.
+           */
+          turnTokens?: TokenCounts;
       }
     | { kind: "cancel_phase"; phase: "requested" | "acknowledged" | "settled" }
     | { kind: "queue_update"; steering: string[]; followUp: string[] }

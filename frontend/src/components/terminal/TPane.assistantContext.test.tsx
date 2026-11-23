@@ -26,17 +26,20 @@ vi.mock('../../services/api', async (importOriginal) => ({
   streamMessage: vi.fn(() => () => {}),
 }));
 const selection = vi.hoisted(() => ({
-  onBranch: null as null | ((quote: string, prompt: string, anchor?: string) => void),
+  branchAs: undefined as undefined | 'branch' | 'new-chat',
+  onBranch: null as null | ((quote: string, prompt: string, anchor?: string) => void | boolean),
   onQuote: null as null | ((quote: string, range?: Range) => void),
   onComment: null as null | ((quote: string, body: string, range?: Range) => void),
 }));
 vi.mock('../SelectionActions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../SelectionActions')>()),
   default: (props: {
-    onBranch: (quote: string, prompt: string, anchor?: string) => void;
+    branchAs?: 'branch' | 'new-chat';
+    onBranch: (quote: string, prompt: string, anchor?: string) => void | boolean;
     onQuote: (quote: string, range?: Range) => void;
     onComment: (quote: string, body: string, range?: Range) => void;
   }) => {
+    selection.branchAs = props.branchAs;
     selection.onBranch = props.onBranch;
     selection.onQuote = props.onQuote;
     selection.onComment = props.onComment;
@@ -211,15 +214,48 @@ describe('TPane — the assistant context', () => {
     expect(nodes[nodeId].composerDraft?.value).toBe('my own draft');
     expect(getAssistantComposer(nodeId).sends).toEqual([]);
 
-    // Mid-answer: a request and a reply to a selection both queue.
+    // Mid-answer: a request queues.
     await waitFor(() => expect(nodes[nodeId].status).toBe('streaming'));
     act(() => { requestAssistantSend(nodeId, 'and then?'); });
     await waitFor(() => expect(nodes[nodeId].pendingQueued?.map((q) => q.value)).toEqual(['and then?']));
-    act(() => { selection.onBranch?.('the third one', 'why this?'); });
-    await waitFor(() => expect(nodes[nodeId].pendingQueued?.map((q) => q.value)).toEqual(['and then?', 'why this?']));
-    expect(nodes[nodeId].pendingQueued?.[1].quotedText).toBe('the third one');
     expect(stream).toHaveBeenCalledTimes(1);
     vi.mocked(api.ensureSession).mockReset().mockImplementation(() => Promise.reject(new Error('offline in tests')));
+    embeddedNodeId = null;
+  });
+
+  it('a selection in an embedded pane asks in a new chat of the user’s workspace', async () => {
+    embeddedNodeId = null;
+    const nodeId = await mount();
+    // A worker's own pane branches as usual.
+    expect(selection.branchAs).toBe('branch');
+    act(() => { store.closePane(nodeId); });
+    await waitFor(() => expect(panes.openPanes).not.toContain(nodeId));
+    embeddedNodeId = nodeId;
+    act(() => store.setComposerDraft(nodeId, { value: 'x', mentions: [] }));
+    await screen.findByTestId('composer');
+    expect(selection.branchAs).toBe('new-chat');
+
+    const pages: unknown[] = [];
+    const onNav = (event: Event) => { pages.push((event as CustomEvent<{ page: string }>).detail.page); };
+    window.addEventListener('michi:nav-page', onNav);
+    const before = new Set(Object.keys(nodes));
+    let result: void | boolean | undefined;
+    act(() => { result = selection.onBranch?.('the third one', 'why this?'); });
+    window.removeEventListener('michi:nav-page', onNav);
+    expect(result).toBe(true);
+    expect(pages).toEqual(['dashboard']);
+
+    await waitFor(() => expect(Object.keys(nodes).filter((id) => !before.has(id))).toHaveLength(1));
+    const threadId = Object.keys(nodes).find((id) => !before.has(id))!;
+    expect(nodes[threadId].projectId).toBe(nodes[nodeId].projectId);
+    expect(panes.focusedPane).toBe(threadId);
+    await waitFor(() => expect(nodes[threadId].messages.some((m) => m.role === 'user')).toBe(true));
+    const sent = nodes[threadId].messages.find((m) => m.role === 'user')!;
+    expect(sent.text).toBe('why this?');
+    expect(sent.quotedText).toBe('the third one');
+    // Nothing went to the conversation the passage was selected in.
+    expect(nodes[nodeId].messages.some((m) => m.role === 'user')).toBe(false);
+    expect(nodes[nodeId].pendingQueued ?? []).toEqual([]);
     embeddedNodeId = null;
   });
 

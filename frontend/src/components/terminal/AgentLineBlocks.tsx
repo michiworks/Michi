@@ -552,7 +552,8 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
     rest: label && step.restKind !== 'error' ? undefined : step.rest,
     restKind: step.restKind,
     frag: step.frag,
-    meta: running ? (age >= 1000 ? liveDuration(age) : null) : durMs != null ? settledDuration(durMs) : null,
+    // Under a second a step's time is noise beside the ones that took long.
+    meta: running ? (age >= 1000 ? liveDuration(age) : null) : durMs != null && durMs >= 1000 ? settledDuration(durMs) : null,
   };
   return (
     <div className="agent-line-run agent-line-run--step">
@@ -634,6 +635,9 @@ interface LineRunProps {
   subagents?: readonly SubagentInfo[];
   /** Renders a thought chunk (Markdown / Codex steps), from TermThoughtBlock. */
   renderProse?: (text: string, streaming: boolean, key: string) => React.ReactNode;
+  /** `headings`: the thought is short headings (Codex's reasoning summaries), each
+   *  run of them a subheading over the steps it led to, not prose between them. */
+  thoughtStyle?: 'headings';
   /** A thought block that started streaming on screen fades in. */
   enter?: boolean;
   kind: 'group' | 'thought';
@@ -647,7 +651,7 @@ interface LineRunProps {
  * with the thought's conclusion. One call opens its payload directly.
  */
 export function LineRun({
-  items, live, phase, startedAt, durationMs, subagents, renderProse, enter = false, kind,
+  items, live, phase, startedAt, durationMs, subagents, renderProse, thoughtStyle, enter = false, kind,
 }: LineRunProps) {
   const turn = useContext(AgentTurnContext);
   const clockKey = turn?.clockKey;
@@ -752,7 +756,7 @@ export function LineRun({
   } else if (single) {
     body = <LinePayload tool={tools[0]} recovered={recovered.has(tools[0].id)} />;
   } else {
-    body = <StepList items={items} live={live} recovered={recovered} subagents={subagents} clockKey={clockKey} renderProse={renderProse} streamingText={streamingText} />;
+    body = <StepList items={items} live={live} recovered={recovered} subagents={subagents} clockKey={clockKey} renderProse={renderProse} thoughtStyle={thoughtStyle} streamingText={streamingText} />;
   }
 
   const row = (
@@ -857,13 +861,14 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
   return { more, onScroll };
 }
 
-function StepList({ items, live, recovered, subagents, clockKey, renderProse, streamingText }: {
+function StepList({ items, live, recovered, subagents, clockKey, renderProse, thoughtStyle, streamingText }: {
   items: readonly LineRunItem[];
   live: boolean;
   recovered: ReadonlyMap<string, string>;
   subagents?: readonly SubagentInfo[];
   clockKey?: string;
   renderProse?: LineRunProps['renderProse'];
+  thoughtStyle?: LineRunProps['thoughtStyle'];
   streamingText: (key: string) => boolean;
 }) {
   const [atMount] = useState(() => new Set(items.map((i) => i.key)));
@@ -886,10 +891,13 @@ function StepList({ items, live, recovered, subagents, clockKey, renderProse, st
           {items.map((item) => {
             const cls = atMount.has(item.key) ? undefined : 'is-new';
             if (item.kind === 'text') {
+              // A part boundary alone ("\n" before a call) says nothing.
+              if (!item.text.trim()) return null;
               // No glyph: between step rows, only calls carry an icon. The prose
               // starts at the rows' icon edge.
+              const thoughtCls = ['agent-line-steps__thought', thoughtStyle && `agent-line-steps__thought--${thoughtStyle}`, cls].filter(Boolean).join(' ');
               return (
-                <li key={item.key} className={`agent-line-steps__thought${cls ? ` ${cls}` : ''}`}>
+                <li key={item.key} className={thoughtCls}>
                   <div className="agent-line-thought">
                     {renderProse ? renderProse(item.text, streamingText(item.key), item.key) : <p>{item.text}</p>}
                   </div>
@@ -941,14 +949,16 @@ export function LineToolGroup({ tools, subagents, live = false }: {
 
 /**
  * How a settled run ended, beside its sentence. A run that ended on a failure
- * leads with the failed step and shows its exit code, counting failures only
- * when there are more; a bare "failed" beside the red error line that already
- * says so is left to screen readers. One that went on after a failure keeps its sentence and
+ * after other work names what failed ("typecheck failed"), in danger. One
+ * whose only work failed leads with the failed step and shows its exit code,
+ * counting failures only when there are more; a bare "failed" beside the red
+ * error line that already says so is left to screen readers. One that went on after a failure keeps its sentence and
  * counts what stayed failed, calmly: the work moved past it, and danger is kept
  * for a run that ended failing. Declined calls are no failure: said calmly.
  */
 function runFrag(outcome: ReturnType<typeof summarizeOutcome>, single: boolean): LineView['frag'] {
   const NB = '\u00A0';
+  if (outcome.endedFailed) return { tone: 'danger', text: outcome.endedFailed };
   if (outcome.restKind === 'error') {
     const code = outcome.leadTool ? toolExitCode(outcome.leadTool) : undefined;
     const count = outcome.failed > 1 ? `${outcome.failed}${NB}failed` : 'failed';

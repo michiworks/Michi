@@ -42,7 +42,8 @@
 .memory-add { margin-top: 14px; padding: 12px; border: 1px solid var(--term-line); background: var(--settings-card); }
 .memory-editor__text.ui-input { resize: vertical; min-height: 64px; font-size: var(--fs-lg); line-height: 1.5; }
 .memory-editor__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.memory-field.ui-select, .memory-field.ui-input { width: auto; min-width: 0; max-width: 240px; height: 30px; }
+.memory-field.ui-select, .memory-field.ui-input { width: auto; min-width: 0; max-width: 240px; }
+.memory-field.ui-input { height: 30px; }
 input.memory-field.ui-input { width: 200px; }
 .memory-notice { margin: 0 0 14px; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 .memory-notice.is-error { color: var(--term-danger-text); }

@@ -38,7 +38,7 @@ export function createAgentDefinitionFormValue(definition?: AgentDefinitionDtoV1
     includeWorkspaceInstructions: true, allowMessageContext: true, allowFileContext: true, allowArtifactContext: true,
     maxContextChars: '100000', permissionPolicy: defaultPermissionPolicyDraft(), retention: 'indefinite', defaultRunTtlMs: '',
   };
-  const profile = (value: AgentDefinitionDtoV1['runtimeProfile']): RuntimeProfileDraft => ({ runtimeId: value.runtimeId, providerId: value.providerId ?? '', modelId: value.modelId ?? '', reasoning: value.reasoning ?? '', modeId: value.modeId ?? '' });
+  const profile = (value: AgentDefinitionDtoV1['runtimeProfile']): RuntimeProfileDraft => ({ runtimeId: value.runtimeId, providerId: value.providerId ?? '', modelId: value.modelId ?? '', reasoning: value.reasoning ?? '', serviceTier: value.serviceTier ?? '', modeId: value.modeId ?? '' });
   const policy = definition.permissionPolicy;
   return {
     scope: definition.scope, workspaceId: definition.workspaceId, name: definition.name, description: definition.description,

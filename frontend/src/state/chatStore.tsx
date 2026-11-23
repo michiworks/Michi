@@ -1,3 +1,5 @@
+import { filePreviewKind } from '../lib/filePreviewKind';
+import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
 import { approvalAttentionCopy, artifactNameKey, artifactTypeForPath, completionAttentionCopy, deriveConversationTitle, parseSlashInvocation, questionAttentionCopy } from 'michi-shared';
 import { formatQuotedSelectionContext } from '../lib/quoteFormat';
 import { isFileFeedbackTargetValid, type FileFeedbackTarget } from './fileFeedback';
@@ -30,11 +32,16 @@ import { visibleMessageText } from './assistantBlocks';
 import * as perf from '../services/perf';
 import { startupMarkOnce } from '../services/startupTrace';
 import { TreePrefetchContext } from './treePrefetch';
-import { buildFlushPayload } from './queueFlush';
-import { expandMentions } from '../components/mentions';
+import { useSidebarPreload } from './useSidebarPreload';
+import { composeQueuedBatch } from './queueFlush';
 import { appendAttachmentsSentinel } from '../lib/composerAttachments';
-import { formatCommentsBlock, joinMessageParts, joinMessageQuotes } from '../lib/commentFormat';
+import { formatCommentsBlock, joinMessageParts } from '../lib/commentFormat';
 import { restoreNodeMentionTokens } from '../lib/nodeMentionTokens';
+import { mentionedPageIds, restorePageMentionTokens, rewritePageMentionsForDisplay } from '../lib/pageMentionTokens';
+import { notifyPageChanged } from './pages/pageEvents';
+import { readPageDirectory } from './pages/pageDirectory';
+import { resolvePageReferences, withPageReferences } from './pageMentionContext';
+import type { PageReference } from './contextBudget';
 import { useDigestOrchestration } from './digestOrchestration';
 import { visibleDigestMarkdown } from './digest';
 import { buildSubtreeContextBlocks } from './mergePreamble';
@@ -55,6 +62,7 @@ import { navigateToNode } from './navigateToNode';
 import { useAgentModeCatalog } from '../hooks/useAgentModeCatalog';
 import { useWorkspacePrewarm } from '../hooks/useWorkspacePrewarm';
 import { useArtifactWatch } from '../hooks/useArtifactWatch';
+import { isPhoneLayout } from '../hooks/usePhoneLayout';
 import { NODE_ACTIVITY_ACTIONS, reduceNodes, reduceProject, sentMessages } from './chatReducers';
 import { clearSendPreview, showSendPreview } from './sendPreview';
 import { prependToDraft } from './composerDraft';
@@ -83,7 +91,7 @@ import { isNodeShownInWindow, isPaneShownInWindow } from './attention/targetVisi
 import { isServerAttentionActive, subscribeServerAttention, type AttentionIntent as ServerAttentionIntent } from '../services/serverAttention';
 import { activeServerAttentionRecord } from '../services/serverAttentionStore';
 import { getCompanionAssistant, isCompanionNodeId, noteCompanionTurnEnded } from './companion/companionStore';
-import { getCompanionPanelState, openCompanionPanel, useCompanionPanelShownNodeIds } from './companion/companionPanel';
+import { closeCompanionPanel, getCompanionPanelState, openCompanionPanel, useCompanionPanelShownNodeIds } from './companion/companionPanel';
 import { requestOpenCompanionTarget, requestOpenScheduledRun } from './attentionOpenRequests';
 import { isAwaitingUserInput } from './askUserSelectors';
 import { companionNameNow } from './companion/companionName';
@@ -121,7 +129,9 @@ import {
 import { SCHEDULED_JOB_RUN_WINDOW_EVENT, SCHEDULED_JOBS_CHANGED_WINDOW_EVENT, latestTurnIsScheduled } from './scheduledRunNotice';
 import type { StreamHandlers } from '../services/chatStreamEvents';
 import type { CreateChildChatOptions } from './chatTypes';
-import { backendEntityId, remoteEntityIdentity } from '../config/backendIdentity';
+import { backendEntityId, mapBackendPayload, remoteEntityIdentity } from '../config/backendIdentity';
+import { subscribeSavedArtifactChanges } from './pages/savedArtifactChanges';
+import { mapContextRow } from './chatHydration';
 import { navPageEvent } from './appEvents';
 import { requestMessageJump } from './sourceNav/sourceNav';
 
@@ -374,6 +384,31 @@ function buildDigestContextBlock(source: ChatNodeState | undefined): string | nu
 }
 
 /** Return the nodeIds of every peer connected to `nodeId` via a 'link' edge. */
+/**
+ * An agent saved, updated or removed an Artifact that is a page (unified
+ * pages): open viewers of that page read it again, and so does the
+ * workspace's page directory (picker, @ list, result cards).
+ */
+function notifyArtifactPage(workspaceId: string, pageId: string | undefined): void {
+  if (!pageId) return;
+  notifyPageChanged({ backendConnectionId: backendConnectionIdForWorkspace(workspaceId), workspaceId, pageId });
+}
+
+type SentMentions = UserSendMeta['mentions'];
+
+/** What a page a message mentions is called: its chip's label, else the directory's title, else its Artifact's @name. */
+function pageTitleOf(projectId: string, projects: readonly Project[], mentions: SentMentions): (pageId: string) => string | undefined {
+  return (pageId) => mentions?.find((mention) => mention.kind === 'page' && mention.refId === pageId)?.label
+    ?? readPageDirectory(backendConnectionIdForWorkspace(projectId), projectId)?.find((entry) => entry.id === pageId)?.title
+    ?? projects.find((project) => project.id === projectId)?.artifacts?.find((artifact) => artifact.pageId === pageId)?.name;
+}
+
+/** A sent message as its bubble shows it: mentioned chats and pages as @<title>. */
+function mentionDisplayText(text: string, nodes: Record<string, ChatNodeState>, projectId: string, projects: readonly Project[], mentions: SentMentions): string {
+  const withNodes = rewriteNodeMentionsForDisplay(text, nodes);
+  return mentionedPageIds(withNodes).length ? rewritePageMentionsForDisplay(withNodes, pageTitleOf(projectId, projects, mentions)) : withNodes;
+}
+
 function linkedPeersOf(
   nodeId: string,
   edges: ReadonlyArray<ProjectEdge>,
@@ -407,6 +442,27 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     indexBackendProjects(next);
     setProjectsState(next);
   }, []);
+  // A page trash or restore changed Artifacts on a backend (unified pages): apply it here as artifact events are applied.
+  useEffect(() => subscribeSavedArtifactChanges((change) => {
+    const removed = new Set(change.removedIds);
+    setProjects((prev) => prev.map((project) => {
+      if (projectConnectionId(project) !== change.backendConnectionId) return project;
+      let next = removed.size ? { ...project, artifacts: (project.artifacts ?? []).filter((artifact) => !removed.has(artifact.id)) } : project;
+      for (const raw of change.rows) {
+        const row = mapBackendPayload(raw, change.backendConnectionId, 'renderer');
+        const entry = row.workspace_id === project.id ? mapContextRow(row) : null;
+        if (!entry) continue;
+        next = reduceProject(next, {
+          type: 'upsert-context',
+          projectId: project.id,
+          context: { id: entry.id, name: entry.name, filePath: entry.filePath, url: entry.url, type: entry.type, size: entry.size, source: entry.source,
+            origin: entry.origin, kind: entry.kind, ...(entry.pageId ? { pageId: entry.pageId } : {}) },
+        });
+        if (entry.pinnedAt) next = reduceProject(next, { type: 'pin-context', projectId: project.id, contextId: entry.id, now: entry.pinnedAt });
+      }
+      return next;
+    }));
+  }), [setProjects]);
   const activeProjectBaseKey = userId ? buildStateKey(userId) : LEGACY_STATE_KEY;
   // Seed from localStorage so the most-recently-active workspace is restored on
   // boot. Backend hydration runs async; without this seed, `initialActiveProjectIdRef`
@@ -469,6 +525,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // retains workspace catalogs and exposes a bounded loading state with retry.
   const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
   const agentStatusRef = useRef(agentStatus);
+  const agentStatusConnectionRef = useRef(activeBackendConnectionId);
   agentStatusRef.current = agentStatus;
   const activeWarmProject = projects.find((project) => project.id === activeProjectId);
   const { availableModes, defaultModeId, agentModesLoading, agentModesError, retryAgentModes } =
@@ -539,6 +596,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         statusLoaded = true;
         statusLoads += 1;
         rememberRuntimeLabels(activeBackendConnectionId, status.availableRuntimes);
+        agentStatusConnectionRef.current = connectionId;
         setAgentStatus(status);
         setAgentStatusUnreachableFor(null);
         refreshSanitizedModel(status, seq);
@@ -1031,7 +1089,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // and batched event handlers. This caused startStream(newId, …) to read
     // the old ref and bail out when called right after a 'create' dispatch.
     const previous = nodesRef.current;
-    const next = reduceNodes(previous, a);
+    const next = reduceNodes(previous, a.type === 'create'
+      && backendConnectionIdForWorkspace(a.projectId) === agentStatusConnectionRef.current
+      ? { ...a, serviceTier: agentStatusRef.current?.defaultServiceTier ?? undefined } : a);
     nodesRef.current = next;
     if ('nodeId' in a && previous[a.nodeId]?.composerDraft !== next[a.nodeId]?.composerDraft) {
       dirtyDraftNodeIdsRef.current.add(a.nodeId);
@@ -1076,6 +1136,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // placeholder (hydration only eager-loads the initially-active tree).
   // Mounted after `dispatch` is defined so it can dispatch `messages-loaded`.
   const { prefetchNode: prefetchTreeForNode, ensureNodeMessages } = useLazyTreeMessages({ hydrated, activeProjectId, projects, nodesRef, dispatch, reconnectStreamingRef: reconnectStreamingNodeRef, requests: treeMessageRequestsRef.current });
+  // Then the threads the sidebar and Home show: their newest messages, read at idle.
+  useSidebarPreload({ hydrated, projects, activeProjectId, prefs, nodesRef, dispatch, requests: treeMessageRequestsRef.current, noteRemotePage: noteRemoteTreePage });
   const { loadOlderMessages, loadOlderUntil, ensureCompleteHistory } = useMessageHistory(nodesRef, projectsRef, dispatch, reconnectStreamingNodeRef);
   const deferredToolCallsRef = useRef<DeferredToolCalls | null>(null);
   if (!deferredToolCallsRef.current) {
@@ -1262,7 +1324,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         onWorkspaceStructureChanged: (event) => structureFeedHandlerRef.current(connectionId, event),
         // Back after a disconnect, the backend may be another build: what it
         // advertised is read again before it is relied on (workspacePersistence).
-        onReconnect: () => noteConnectionRecovered(connectionId),
+        onReconnect: () => {
+          noteConnectionRecovered(connectionId);
+          if (connectionId === LOCAL_BACKEND_CONNECTION_ID) window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT));
+          if (connectionId === agentStatusConnectionRef.current) window.dispatchEvent(new Event('michi:reload-agent-status'));
+        },
         handlersForChat: (chatId, envelopeNodeId) => {
           const byEnvelope = envelopeNodeId ? nodesRef.current[envelopeNodeId] : undefined;
           const node = byEnvelope && (byEnvelope.chatId === chatId || byEnvelope.nodeId === chatId) && belongsToConnection(byEnvelope)
@@ -1662,7 +1728,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   /** Feature side effects shared by foreground and runtime self-turn streams. */
   const createSharedStreamHandlers = useCallback((nodeId: string): Omit<Partial<StreamHandlers>, 'onEnvelope' | 'onTurnStart' | 'onDone' | 'onError' | 'onErrorPayload'> => ({
-    onArtifactSaved: (name, filePath, size, contextId) => {
+    onArtifactSaved: (name, filePath, size, contextId, pageId) => {
       const projectId = nodesRef.current[nodeId]?.projectId;
       if (!projectId) return;
       setProjects((prev) => prev.map((project) => {
@@ -1671,20 +1737,22 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         return reduceProject(project, {
           type: 'upsert-context',
           projectId,
-          context: { id: contextId ?? existing?.id, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent' },
+          context: { id: contextId ?? existing?.id, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent', ...(pageId ? { pageId } : {}) },
         });
       }));
+      notifyArtifactPage(projectId, pageId);
     },
-    onArtifactUpdated: (name, filePath, size, contextId) => {
+    onArtifactUpdated: (name, filePath, size, contextId, pageId) => {
       const projectId = nodesRef.current[nodeId]?.projectId;
       if (!projectId) return;
       setProjects((prev) => prev.map((project) => project.id === projectId
         ? reduceProject(project, {
             type: 'update-context-by-name',
             projectId,
-            context: { id: contextId, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent' },
+            context: { id: contextId, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent', ...(pageId ? { pageId } : {}) },
           })
         : project));
+      notifyArtifactPage(projectId, pageId);
     },
     // The backend already removed the row; dropping it here keeps this
     // window's persistence from writing it back. A replay of an artifact
@@ -1692,6 +1760,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     onArtifactDeleted: (name, contextId) => {
       const projectId = nodesRef.current[nodeId]?.projectId;
       if (!projectId) return;
+      const held = projectsRef.current.find((project) => project.id === projectId)?.artifacts;
+      const goneId = deletedArtifactId(held, { name, contextId });
+      notifyArtifactPage(projectId, held?.find((artifact) => artifact.id === goneId)?.pageId);
       setProjects((prev) => prev.map((project) => {
         if (project.id !== projectId) return project;
         const id = deletedArtifactId(project.artifacts, { name, contextId });
@@ -1802,24 +1873,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   /** Send a batch of a node's queue as one message: at its turn's end, or a paused queue's Send now. */
   const sendQueuedBatch = useCallback((endedNodeId: string, queue: ReturnType<typeof nextQueuedBatch>) => {
-    const payload = buildFlushPayload(queue);
-    if (!payload) return;
-    const commentBlocks = queue
-      .map((entry) => entry.commentBlock)
-      .filter((block): block is string => !!block);
-    const combinedComments = commentBlocks.length > 0 ? commentBlocks.join('\n\n') : null;
-    const legacyComments = queue.filter(entry => !entry.comments?.length).map(entry => entry.commentBlock).filter(Boolean).join('\n\n') || null;
-    // Every queued quote goes along, each framed by where it came from.
-    const quotes = queue.flatMap((entry) => (entry.quotedText?.trim()
-      ? [{ text: entry.quotedText, source: entry.quoteSource }]
-      : []));
-    const combinedQuote = quotes.length > 0 ? quotes.map((quote) => quote.text).join('\n\n') : null;
-    const expandedValue = expandMentions(payload.value, payload.mentions);
-    const expandedText = appendAttachmentsSentinel(
-      joinMessageQuotes(combinedComments, quotes, expandedValue),
-      payload.attachments,
-    );
-    const restoredBlocks = [combinedComments, ...(quotes.length > 1 ? quotes.map(quote => formatQuotedSelectionContext(quote.text, quote.source)) : [])].filter(Boolean);
+    const message = composeQueuedBatch(queue);
+    if (!message) return;
+    const { payload, quotes } = message;
+    const restoredBlocks = [message.commentBlock, ...(quotes.length > 1 ? quotes.map(quote => formatQuotedSelectionContext(quote.text, quote.source)) : [])].filter(Boolean);
     const restoredQuotePrefix = restoredBlocks.length ? restoredBlocks.join('\n\n') + '\n\n' : '';
     const meta: UserSendMeta = {
       rejectedDraft: {
@@ -1829,15 +1886,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // A single quote has one structured source. Multiple independently
       // sourced quotes are saved with their framing in the message body so
       // reload/retry cannot mislabel the aggregate as an assistant selection.
-      quotedText: quotes.length === 1 ? combinedQuote ?? undefined : undefined,
-      comments: queue.flatMap(entry => entry.comments ?? []),
+      quotedText: quotes.length === 1 ? quotes[0].text : undefined,
+      comments: message.comments,
       ...(quotes.length === 1 && quotes[0].source ? { quoteSource: quotes[0].source } : {}),
       attachments: payload.attachments.length > 0
         ? payload.attachments.map((attachment) => ({ ...attachment }))
         : undefined,
-      displayText: quotes.length > 1
-        ? joinMessageQuotes(legacyComments, quotes, expandedValue)
-        : joinMessageParts(legacyComments, null, expandedValue),
+      displayText: message.displayText,
       // A queued send left the composer when it was queued; what the user
       // has typed since stays.
       keepDraft: true,
@@ -1856,7 +1911,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const queued = new Set((node?.pendingQueued ?? []).map((entry) => entry.id));
       if (!node || node.status === 'streaming' || !queue.every((entry) => queued.has(entry.id))) return;
       for (const entry of queue) dispatch({ type: 'dequeue-message', nodeId: endedNodeId, messageId: entry.id });
-      sendMessageRef.current(endedNodeId, expandedText, meta);
+      sendMessageRef.current(endedNodeId, message.text, meta);
     }, 0);
   }, [dispatch]);
 
@@ -1875,17 +1930,19 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       noteCompanionTurnEnded(endedNodeId);
       void refreshMetaAgent();
     }
-    const queue = queuedBatchOf(ended);
-    if (queue.length === 0) return;
     // A queue waits for the user after an error, and after a Stop, here or in
     // another window: once its answer is cut short, what was queued may no
-    // longer be what the user wants sent.
+    // longer be what the user wants sent. Entries a steer request still owns
+    // count: refused, they come back to a paused queue.
     if (reason === 'error' || reason === 'cancel') {
-      dispatch({ type: 'mark-queue-errored', nodeId: endedNodeId, ...(reason === 'cancel' ? { stopped: true } : {}) });
+      if (ended.pendingQueued?.length) {
+        dispatch({ type: 'mark-queue-errored', nodeId: endedNodeId, ...(reason === 'cancel' ? { stopped: true } : {}) });
+      }
       return;
     }
+    const queue = queuedBatchOf(ended);
     // A paused queue waits for the user (Send now), whatever turn ends next.
-    if (ended.queueErrored) return;
+    if (queue.length === 0 || ended.queueErrored) return;
     sendQueuedBatch(endedNodeId, queue);
   }, [dispatch, queuedBatchOf, sendQueuedBatch]);
   turnEndHandlerRef.current = handleTurnEnd;
@@ -1956,7 +2013,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       };
       const previewSend = () => {
         if (shownStop || meta?.skill || parseSlashInvocation((meta?.displayText ?? text).trim())) return;
-        showSendPreview(nodeId, sentMessages(userSend(rewriteNodeMentionsForDisplay(meta?.displayText ?? text, nodesRef.current))));
+        showSendPreview(nodeId, sentMessages(userSend(mentionDisplayText(meta?.displayText ?? text, nodesRef.current, n.projectId, projectsRef.current, meta?.mentions))));
         cancelFns.current[nodeId] = shownStop = stopWait;
       };
       if (commandsInFlightRef.current.has(nodeId) || preparingSends.current.has(nodeId)) {
@@ -2195,11 +2252,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // typed survives in the transcript. Raw tokens are resolved later and
       // injected as context into the outgoing prompt.
       const baseDisplay = meta?.displayText ?? text;
-      const displayText = rewriteNodeMentionsForDisplay(baseDisplay, nodesRef.current);
+      const displayText = mentionDisplayText(baseDisplay, nodesRef.current, n.projectId, projectsRef.current, meta?.mentions);
       // The arguments as the wire text carries them, where the runtime finds
       // them (SkillInvocationRequest.args): chat mentions leave the text and
       // come along as context instead.
-      const skillArgs = skillSend ? stripNodeMentionTokens(skillSend.args).trim() : '';
+      const skillArgs = skillSend
+        ? mentionDisplayText(stripNodeMentionTokens(skillSend.args), nodesRef.current, n.projectId, projectsRef.current, meta?.mentions).trim()
+        : '';
       dispatch(userSend(displayText, skillSend ? {
         id: skillSend.skill.id, name: skillSend.skill.name, origin: skillSend.skill.origin,
         ...(skillSend.skill.runtimeId ? { runtimeId: skillSend.skill.runtimeId } : {}), args: skillArgs,
@@ -2224,6 +2283,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         handleTurnEnd('cancel', nodeId);
       };
       cancelFns.current[nodeId] = cancelSetup;
+      // @page mentions (unified pages): their pages are read while the session is made ready.
+      const pageScope = { workspaceId: n.projectId, backendConnectionId: backendConnectionIdForWorkspace(n.projectId) };
+      const pageReading = mentionedPageIds(wireText).length > 0
+        ? resolvePageReferences(wireText, pageScope, new Map((meta?.mentions ?? []).flatMap((mention) => (mention.kind === 'page' ? [[mention.refId, mention.label] as const] : []))))
+        : null;
+      let pageReferences: PageReference[] = [];
       try {
         if (!owningProject) throw new Error('workspace not found for node');
         if (meta?.permissionMode && !n.permissionMode) dispatch({ type: 'set-permission-mode', nodeId, mode: meta.permissionMode, approveForMe: meta.approveForMe });
@@ -2252,6 +2317,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         // other panes switching to that runtime land on it instead of a
         // stale value from the last status load.
         if (ensured.lastUsedUpdated) refreshAgentStatus();
+        if (pageReading) {
+          pageReferences = await pageReading;
+          if (setupCancelled) return;
+        }
 
         if ((ensured.resumeStrategy === 'live' || ensured.resumeStrategy === 'exact') && peerBlocks.length > 0) {
           // Existing hidden context stays intact, so newly linked peer context
@@ -2313,6 +2382,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       } else {
         outgoingText = cleanNodeMentionText;
       }
+      // Resolve @page:xxx mentions — what each page is and where, never its file (pageMentionContext.ts).
+      outgoingText = withPageReferences(outgoingText, pageReferences, pageScope.backendConnectionId);
 
       const cancel = runChatStream({
         prompt: outgoingText,
@@ -2648,7 +2719,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // attached context is recognised by how that block opens.
     const quoteSource = source.quoteSource
       ?? (isSystemWorkspace(projectsRef.current.find((p) => p.id === n.projectId)) ? quoteSourceOf(quote) : undefined);
-    const text = restoreNodeMentionTokens(prose, source.mentions);
+    const text = restorePageMentionTokens(restoreNodeMentionTokens(prose, source.mentions), source.mentions);
     const mentions = source.mentions?.filter((mention) => prose.includes(`@${mention.label}`));
     return {
       wire: appendAttachmentsSentinel(joinMessageParts(formatCommentsBlock(source.comments ?? []), quote ?? null, text, quoteSource), attachments),
@@ -2877,6 +2948,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       throw new Error(typeof failure?.error === 'string' && res.status < 500 ? failure.error : 'Failed to save the speed');
     }
     dispatch({ type: 'set-service-tier', nodeId, serviceTier });
+    if (projectConnectionId(project) === agentStatusConnectionRef.current) {
+      const status = agentStatusRef.current;
+      if (status) {
+        agentStatusRef.current = { ...status, defaultServiceTier: serviceTier };
+        setAgentStatus(agentStatusRef.current);
+      }
+    }
   }, [dispatch]);
 
   const resolvePermission = useCallback((nodeId: string, optionId: string) => {
@@ -2986,20 +3064,36 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [dispatch],
   );
 
-  const steerMessage = useCallback(async (nodeId: string, text: string, options?: SteerMessageOptions): Promise<boolean> => {
+  const steerMessage = useCallback(async (nodeId: string, text: string, options?: SteerMessageOptions, queueIds?: readonly string[]): Promise<boolean> => {
     const node = nodesRef.current[nodeId];
     if (!node?.chatId) return false;
-    if (options?.queueId) dispatch({ type: 'queue-steering', nodeId, queueId: options.queueId, steering: true });
-    // A queued message to the agent carries what it was sent with into the running turn (§2.8 T4).
-    const queued = options?.queueId ? node.pendingQueued?.find((entry) => entry.id === options.queueId) : undefined;
+    // The request owns every queued entry its text combines, and each remembers the one the wire names (steerOf).
+    const owned = new Set(queueIds ?? (options?.queueId ? [options.queueId] : []));
+    for (const queueId of owned) dispatch({ type: 'queue-steering', nodeId, queueId, steering: true, steerOf: options?.queueId });
+    // Queued messages to the agent carry what they were sent with into the running turn (§2.8 T4).
+    const queued = owned.size > 0 ? (node.pendingQueued ?? []).filter((entry) => owned.has(entry.id)) : [];
+    // Refused, the turn did not take the message. A request that failed may still have reached it.
+    let outcome: 'accepted' | 'refused' | 'unknown' = 'unknown';
     try {
-      const result = await steerChat(node.chatId, text, options, queued?.metaAgentContext);
+      const result = await steerChat(node.chatId, text, options, mergeMetaAgentTurnContexts(queued.map((entry) => entry.metaAgentContext)));
+      outcome = result.accepted ? 'accepted' : 'refused';
       if (result.accepted && result.message) dispatch({ type: 'steer-accepted', nodeId, data: result.message });
+      // What the running turn took leaves the queue before the entries are released, so a turn's end cannot send it again.
+      if (result.accepted) for (const queueId of owned) dispatch({ type: 'dequeue-message', nodeId, messageId: queueId });
       return result.accepted;
     } finally {
-      if (options?.queueId) dispatch({ type: 'queue-steering', nodeId, queueId: options.queueId, steering: false });
+      for (const queueId of owned) {
+        dispatch({ type: 'queue-steering', nodeId, queueId, steering: false, ...(outcome === 'refused' ? { steerOf: null } : {}) });
+      }
+      // The turn may have ended while the request held its entries, which that end then left alone. They go now,
+      // as it would have sent them: a turn's receipt comes before its end, so what still waits here it did not take.
+      const settled = nodesRef.current[nodeId];
+      if (owned.size > 0 && outcome !== 'accepted' && settled && settled.status !== 'streaming' && !settled.queueErrored) {
+        const queue = queuedBatchOf(settled);
+        if (queue.length > 0) sendQueuedBatch(nodeId, queue);
+      }
     }
-  }, [dispatch]);
+  }, [dispatch, queuedBatchOf, sendQueuedBatch]);
 
   const queueMessage = useCallback(
     (nodeId: string, message: PendingQueuedMessage) => {
@@ -3245,7 +3339,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       : { filePath: raw, line: undefined, column: undefined };
     const sourceLocation = line != null ? (column != null ? { line, column } : { line }) : undefined;
     const sourceReferencePath = sourceLocation ? raw : undefined;
-    const isMarkdown = /\.(?:md|mdx|markdown)$/i.test(cleanPath);
+    const kind = filePreviewKind(cleanPath);
+    const hasRenderedView = kind === 'markdown' || kind === 'html';
     const activeTreeId = projectsRef.current.find((project) => project.id === activeProjectId)?.activeTreeId ?? 'none';
     const paneTreeId = activeTreeId === 'none' ? null : activeTreeId;
     const originTarget = paneTreeId && focusedNodeId ? {
@@ -3267,7 +3362,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         title: existing.title === previousBasename ? cleanTitle : existing.title,
         sourceLocation,
         sourceReferencePath,
-        ...(sourceLocation && isMarkdown ? { viewMode: 'source' as const } : {}),
+        ...(sourceLocation && hasRenderedView ? { viewMode: 'source' as const } : {}),
       });
       return revealPane(existing.id);
     }
@@ -3281,7 +3376,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       title,
       createdAt: Date.now(),
       filePath: cleanPath,
-      viewMode: sourceLocation ? 'source' : isMarkdown ? 'rendered' : 'source',
+      viewMode: sourceLocation ? 'source' : hasRenderedView ? 'rendered' : 'source',
       sourceLocation,
       sourceReferencePath,
     });
@@ -3541,6 +3636,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       ? projectsRef.current.find((p) => p.id === opts.workspaceId && p.chatIds.includes(nodeId))
       : undefined) ?? projectsRef.current.find((p) => p.chatIds.includes(nodeId));
     if (!owner) return false;
+    // Over the page in a narrow window the panel would hide the conversation: it
+    // closes, as for a page opened from it (F1a-review #6). Docked beside the page it stays.
+    if (isPhoneLayout()) closeCompanionPanel();
     navigateToNode(
       {
         projects: projectsRef.current,
@@ -4633,6 +4731,11 @@ export function useChatNodeReader(): (nodeId: string) => ChatNodeState | undefin
   const store = useContext(ChatNodeStoreContext);
   if (!store) throw new Error('useChatNodeReader must be used within ChatProvider');
   return store.getNode;
+}
+
+/** {@link useChatNodeReader} for components that also render without ChatProvider (isolated tests): undefined there. */
+export function useOptionalChatNodeReader(): ((nodeId: string) => ChatNodeState | undefined) | undefined {
+  return useContext(ChatNodeStoreContext)?.getNode;
 }
 
 export function useChatNodesSnapshot(): Record<string, ChatNodeState> {

@@ -46,6 +46,18 @@ export function getKnownBackendConnections(): BackendConnectionSummary[] {
   return knownConnections;
 }
 
+/**
+ * A saved connection's target and credential revision. Status updates do not
+ * change it; an edit does (updatedAt covers token-only edits). Cached remote
+ * copies are stamped with it.
+ */
+export function connectionRevision(connection: BackendConnectionSummary): string {
+  return JSON.stringify([
+    connection.transport, connection.apiUrl, connection.sshHost, connection.sshUser,
+    connection.sshPort, connection.remotePort, connection.hasToken, connection.createdAt, connection.updatedAt,
+  ]);
+}
+
 export function subscribeBackendConnections(listener: () => void): () => void {
   connectionListeners.add(listener);
   return () => { connectionListeners.delete(listener); };

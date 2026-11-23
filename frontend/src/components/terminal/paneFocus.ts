@@ -1,4 +1,6 @@
-const COMPOSER_EDITOR = '.terminal-composer [role="textbox"][contenteditable="true"]';
+import { onScreenKeyboardUp } from '../../hooks/useKeyboardInset';
+
+const COMPOSER_EDITOR ='.terminal-composer [role="textbox"][contenteditable="true"]';
 
 /**
  * Where the keyboard goes when a control that edits the conversation closes
@@ -10,6 +12,9 @@ const COMPOSER_EDITOR = '.terminal-composer [role="textbox"][contenteditable="tr
 export function focusPaneComposer(within: Element | null | undefined): boolean {
   const editor = within?.closest('.terminal-pane')?.querySelector<HTMLElement>(COMPOSER_EDITOR);
   if (!editor) return false;
-  editor.focus({ preventScroll: true });
+  // With the on-screen keyboard up, let the browser reveal the composer: iOS
+  // keeps the pan it made for the field that had the keyboard (a comment
+  // sheet), which left the composer floating short of the keyboard.
+  editor.focus({ preventScroll: !onScreenKeyboardUp() });
   return document.activeElement === editor;
 }

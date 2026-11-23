@@ -14,7 +14,7 @@ import { MenuItem } from '../ui/Popover';
 import { kbd } from '../../lib/platform';
 import { TreePrefetchContext, TREE_PREFETCH_INTENT_MS } from '../../state/treePrefetch';
 import { CommandIconGlyph } from './commandIcons';
-import { RetryIcon, SearchIcon } from './icons';
+import { RetryIcon } from './icons';
 import { isSystemWorkspace, systemWorkspaceIds, withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
 import { adoptCompanionSnapshot, useCompanion, useCompanionAssistant } from '../../state/companion/companionStore';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
@@ -30,12 +30,15 @@ import { exportPanelEvent } from '../../state/appEvents';
 import { setTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import { isImeComposing } from '../../lib/ime';
 
+/** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
+const MATCH_INK = { background: 'var(--term-accent-btn-bg)', color: 'var(--term-accent-btn-fg)' } as const;
+
 function renderSnippetWithMark(text: string, range: [number, number]) {
   const [s, e] = range;
   return (
     <>
       {text.slice(0, s)}
-      <mark style={{ background: 'var(--term-accent)', color: 'var(--on-accent)', padding: '0 2px' }}>
+      <mark style={{ ...MATCH_INK, padding: '0 2px' }}>
         {text.slice(s, e)}
       </mark>
       {text.slice(e)}
@@ -127,7 +130,28 @@ const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
   ['fallback', 'Use it anyway'],
 ];
 
-// ── Node-grouped search result styles ────────────────────────────────────
+// At most this many characters stand before a snippet's first match, so the
+// match shows on the line instead of past its ellipsis.
+const SNIPPET_LEAD = 28;
+
+/** A backend snippet as one line to read: markdown's marks and table rules
+ *  dropped, and the words before the first match cut short. */
+function snippetLine(html: string): string {
+  const line = html
+    .replace(/\*\*|__|`/g, '')
+    .replace(/(?:\|\s*:?-{3,}:?\s*)+\|?/g, ' ')
+    .replace(/\s*(?:\|\s*)+/g, ' · ')
+    .replace(/(^|\s)(?:#{1,6}|[-*])\s+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const first = line.indexOf('<mark>');
+  if (first <= SNIPPET_LEAD) return line;
+  // A cut inside a word moves on to the word's end.
+  let start = first - SNIPPET_LEAD;
+  const space = line.indexOf(' ', start);
+  if (space >= 0 && space < first && space - start <= 12) start = space + 1;
+  return `…${line.slice(start)}`;
+}
 
 /** Render a snippet containing `<mark>…</mark>` tags from the backend. */
 function renderHtmlSnippet(html: string): React.ReactNode {
@@ -149,7 +173,7 @@ function renderHtmlSnippet(html: string): React.ReactNode {
       break;
     }
     parts.push(
-      <mark key={key++} style={{ background: 'var(--term-accent)', color: 'var(--on-accent)', padding: '0 2px', borderRadius: 'var(--ui-radius-sm)' }}>
+      <mark key={key++} className="palette-match">
         {afterOpen.slice(0, closeIdx)}
       </mark>
     );
@@ -157,43 +181,6 @@ function renderHtmlSnippet(html: string): React.ReactNode {
   }
   return parts;
 }
-
-// A message result's own row: its breadcrumb and time. Its snippets follow
-// as rows of their own (.palette-snippet).
-const NODE_ROW_STYLE: React.CSSProperties = {
-  fontWeight: 400,
-};
-
-const BREADCRUMB_STYLE: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  fontSize: 'var(--fs-md)',
-  lineHeight: 1.4,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-};
-
-const NODE_TIME_STYLE: React.CSSProperties = {
-  flexShrink: 0,
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-sm)',
-  color: 'var(--term-muted)',
-  fontVariantNumeric: 'tabular-nums',
-  whiteSpace: 'nowrap',
-};
-
-const SNIPPET_ROLE_STYLE: React.CSSProperties = {
-  color: 'var(--term-muted)',
-  flexShrink: 0,
-};
-
-const OVERFLOW_HINT_STYLE: React.CSSProperties = {
-  fontSize: 'var(--fs-xs)',
-  color: 'var(--term-muted)',
-  padding: '2px var(--m-rowX) 4px',
-  fontStyle: 'italic',
-};
 
 /** A row of the message results: a result itself, or one of its snippets. */
 type MessageRow = { result: NodeGroupedResult; snippet?: NodeGroupedSnippet };
@@ -686,48 +673,37 @@ export default function CommandPalette({
               </ul>
             );
           })}
-          {/* Node-grouped search results — deduped by node, time-sorted, with breadcrumbs */}
+          {/* One group per conversation, newest first: a row shaped like a
+              Chats row (its name, then where it lives and when), and under
+              it the messages that matched, indented to its name. */}
           {!showRecents && nodeResults.length > 0 && (
             <ul className="michi-menu-list" aria-label="Messages">
               <li aria-hidden="true" className="michi-menu-section">
-                Messages · {nodeResults.length} node{nodeResults.length !== 1 ? 's' : ''}
+                Messages · {nodeResults.length} chat{nodeResults.length !== 1 ? 's' : ''}
               </li>
               {nodeResults.map((nr, ni) => {
                 const rowIdx = visible.length + resultRowStart[ni];
                 const overflow = nr.totalMatches - nr.snippets.length;
+                const crumbs = nr.breadcrumb.length > 0 ? nr.breadcrumb : [nr.nodeTitle ?? 'Untitled'];
+                const title = crumbs[crumbs.length - 1];
+                const hit = matchRange(title, query);
                 return (
                   <React.Fragment key={nr.nodeId}>
                     <MenuItem
+                      className="palette-result"
                       active={rowIdx === active}
                       onMouseMove={(e) => pointerSetActive(rowIdx, e)}
                       onClick={() => navigateToNodeResult(nr)}
-                      style={NODE_ROW_STYLE}
                     >
-                      {/* Breadcrumb + timestamp row */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 20, flex: 1, minWidth: 0 }}>
-                        <div style={BREADCRUMB_STYLE}>
-                          <span style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', letterSpacing: 'var(--ls-wide)' }}>
-                            {nr.workspaceName}
-                          </span>
-                          {nr.breadcrumb.length > 0 && (
-                            <span style={{ color: 'var(--term-line-s)', margin: '0 5px', fontSize: 'var(--fs-xs)' }}>›</span>
-                          )}
-                          {nr.breadcrumb.map((seg, si) => {
-                            const isLast = si === nr.breadcrumb.length - 1;
-                            return (
-                              <React.Fragment key={si}>
-                                {si > 0 && (
-                                  <span style={{ color: 'var(--term-faint)', margin: '0 3px', fontSize: 'var(--fs-xs)' }}>/</span>
-                                )}
-                                <span style={isLast ? { color: 'var(--term-fg)', fontWeight: 500 } : { color: 'var(--term-muted)' }}>
-                                  {seg}
-                                </span>
-                              </React.Fragment>
-                            );
-                          })}
-                        </div>
-                        <span style={NODE_TIME_STYLE}>{relativeTime(nr.lastMessageAt)}</span>
-                      </div>
+                      <span className="michi-menu-glyph" aria-hidden="true"><CommandIconGlyph name="chat" /></span>
+                      <span className="michi-menu-label">
+                        {crumbs.slice(0, -1).map((seg, si) => (
+                          <span key={si} className="palette-crumb">{seg} / </span>
+                        ))}
+                        {hit ? <>{title.slice(0, hit[0])}<mark className="palette-match">{title.slice(hit[0], hit[1])}</mark>{title.slice(hit[1])}</> : title}
+                      </span>
+                      <span className="michi-menu-caption michi-menu-where">{nr.workspaceName}</span>
+                      <span className="michi-menu-keys palette-time">{relativeTime(nr.lastMessageAt)}</span>
                     </MenuItem>
                     {nr.snippets.map((s, si) => {
                       const snippetIdx = rowIdx + 1 + si;
@@ -739,13 +715,12 @@ export default function CommandPalette({
                           onMouseMove={(e) => pointerSetActive(snippetIdx, e)}
                           onClick={() => navigateToNodeResult(nr, s.messageId)}
                         >
-                          <SearchIcon size="sm" style={SNIPPET_ROLE_STYLE} />
-                          <span className="michi-menu-label">{renderHtmlSnippet(s.snippet)}</span>
+                          <span className="michi-menu-label">{renderHtmlSnippet(snippetLine(s.snippet))}</span>
                         </MenuItem>
                       );
                     })}
                     {overflow > 0 && (
-                      <li style={OVERFLOW_HINT_STYLE}>+ {overflow} more match{overflow !== 1 ? 'es' : ''}</li>
+                      <li className="palette-more">+{overflow} more match{overflow !== 1 ? 'es' : ''}</li>
                     )}
                   </React.Fragment>
                 );

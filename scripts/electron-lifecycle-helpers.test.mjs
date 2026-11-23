@@ -324,7 +324,7 @@ test('the service environment is the fixed loopback settings plus an allowlist o
     baseEnv: {
       PATH: '/opt/bin:/usr/bin', HOME: '/Users/t', USER: 't', LOGNAME: 't', SHELL: '/bin/zsh', LANG: 'en_US.UTF-8',
       LC_ALL: 'C', LC_CTYPE: 'UTF-8', TMPDIR: '', MICHI_DATA_DIR: '/data', MICHI_CONFIG_DIR: '/cfg',
-      MICHI_ENABLED_RUNTIMES: 'kiro,claude', MICHI_CUSTOM_AGENTS: 'a', KIRO_CLI_BIN: '/opt/kiro',
+      MICHI_ENABLED_RUNTIMES: 'kiro,claude', KIRO_CLI_BIN: '/opt/kiro',
       // Never forwarded: the service's own settings win, and secrets stay out of the plist.
       PORT: '1', MICHI_BIND_HOST: '0.0.0.0', MICHI_REMOTE_ACCESS: '1', MICHI_SERVICE_MODE: '0',
       ELECTRON_RUN_AS_NODE: '0', NODE_OPTIONS: '--inspect', MICHI_REMOTE_TOKEN: 'secret',
@@ -339,7 +339,7 @@ test('the service environment is the fixed loopback settings plus an allowlist o
       MICHI_REMOTE_ACCESS: '0', MICHI_SERVICE_MODE: '1', MICHI_SERVICE_BUILD: '1.0.0-1',
       PATH: '/opt/bin:/usr/bin', HOME: '/Users/t', USER: 't', LOGNAME: 't', SHELL: '/bin/zsh', LANG: 'en_US.UTF-8',
       LC_ALL: 'C', LC_CTYPE: 'UTF-8', MICHI_DATA_DIR: '/data', MICHI_CONFIG_DIR: '/cfg',
-      MICHI_ENABLED_RUNTIMES: 'kiro,claude', MICHI_CUSTOM_AGENTS: 'a', KIRO_CLI_BIN: '/opt/kiro',
+      MICHI_ENABLED_RUNTIMES: 'kiro,claude', KIRO_CLI_BIN: '/opt/kiro',
       MICHI_APP_BUNDLE: '/Applications/michi.app',
     },
     workingDirectory: '/',

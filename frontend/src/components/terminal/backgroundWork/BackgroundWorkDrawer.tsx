@@ -26,6 +26,8 @@ import {
 } from '../../../state/workflowDomain';
 import type { BackgroundWorkFocus, OpenBackgroundWorkDetail } from './backgroundWorkEvents';
 import { MultiModelWorkCard } from './MultiModelWorkCard';
+import { GraphWorkCard } from '../multiModel/graph/GraphWorkCard';
+import { graphViewOf, isPausing } from '../multiModel/graph/graphPresentation';
 import { SubagentCard } from './SubagentCard';
 import { WorkflowWorkCard } from './WorkflowWorkCard';
 import { GLYPH_BOX, useFinishedFold, WORK_CARD } from './workCardParts';
@@ -260,8 +262,12 @@ function WorkSection<T extends { active: boolean }>({ noun, items, keyOf, isFail
   );
 }
 
-/** The row of a multi-model run the open request names (a click on a row of its in-chat card), with the request's requestSeq. */
-type RowFocus = { key: string; threadKey: string; step?: number; seq: number };
+/**
+ * What the open request names inside a run, with the request's requestSeq:
+ * a multi-model run's row (a click on a row of its in-chat card), or a
+ * workflow plan's step (a lane's Open plan).
+ */
+type RowFocus = { key: string; seq: number } & ({ threadKey: string; step?: number } | { stepId: string });
 
 function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetFold, rowFocus, onClose, onMenuOpenChange, focusKey, aboveFocus }: {
   group: WorkGroupValue;
@@ -307,9 +313,12 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
           items={work.workflows}
           keyOf={(item) => itemKey(node.nodeId, { kind: 'workflow', runKey: item.runKey })}
           isFailed={(item) => item.run.value.status === 'failed'}
-          renderItem={(item, key, eager) => (item.run.value.runtime === 'michi'
+          renderItem={(item, key, eager) => (graphViewOf(item.run.value)
+            ? <GraphWorkCard key={key} runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
+              focus={rowFocus?.key === key && !('threadKey' in rowFocus) ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
+            : item.run.value.runtime === 'michi'
             ? <MultiModelWorkCard key={key} runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
-              focus={rowFocus?.key === key ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
+              focus={rowFocus?.key === key && 'threadKey' in rowFocus ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
             : (
               <LazyCard key={key} eager={eager || expandedKey === key} run={item.run.value}>
                 <WorkflowWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key} onToggle={onToggle} />
@@ -480,11 +489,11 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
 
   const requestFocus = request.focus;
   const requestSubagentIds = request.subagentIds;
-  const rowFocus = useMemo<RowFocus | null>(() => (
-    focusKey && requestFocus?.kind === 'workflow' && requestFocus.threadKey !== undefined
-      ? { key: focusKey, threadKey: requestFocus.threadKey, step: requestFocus.step, seq: requestSeq }
-      : null
-  ), [focusKey, requestFocus, requestSeq]);
+  const rowFocus = useMemo<RowFocus | null>(() => {
+    if (!focusKey || requestFocus?.kind !== 'workflow') return null;
+    if (requestFocus.threadKey !== undefined) return { key: focusKey, threadKey: requestFocus.threadKey, step: requestFocus.step, seq: requestSeq };
+    return requestFocus.stepId !== undefined ? { key: focusKey, stepId: requestFocus.stepId, seq: requestSeq } : null;
+  }, [focusKey, requestFocus, requestSeq]);
   const groups = useMemo<WorkGroupValue[]>(() => {
     const listed = sticky.current.token === stickyToken ? sticky.current : undefined;
     const kept: ListedItem[] = listed ? [...listed.items.values()] : [];
@@ -525,8 +534,13 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
   const focusNodeId = focusKey ? parseItemKey(focusKey)?.nodeId : undefined;
   const focusGroup = focusNodeId ? shown.findIndex((group) => group.node.nodeId === focusNodeId) : -1;
   const running = groups.reduce((sum, group) => sum + runningCount(group.work), 0);
-  // Runs that wait on an approval: the header says these first.
-  const waiting = groups.reduce((sum, group) => sum + group.work.workflows.filter((item) => (item.run.value.approvals?.length ?? 0) > 0).length, 0);
+  // Runs that wait on the user: the header says these first. An approval; a workflow plan's pause, which holds the
+  // run also where it holds no step but the finish; or a plan's step the backend ranks among what needs the user
+  // (an approval or question, a pause, a failure Retry continues, a stall).
+  const waiting = groups.reduce((sum, group) => sum + group.work.workflows.filter(({ run: { value } }) => {
+    const view = graphViewOf(value);
+    return (value.approvals?.length ?? 0) > 0 || (!!view && isPausing(view)) || !!view?.steps.some((step) => step.needsYouRank !== undefined);
+  }).length, 0);
   const nothing = shown.every((group) => !group.loading && group.work.subagents.length === 0 && group.work.workflows.length === 0);
 
   const onToggle = useCallback((key: string) => setExpandedKey((current) => (current === key ? null : key)), []);

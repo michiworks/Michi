@@ -1,9 +1,8 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  isWorkflowContainerNode,
   isWorkflowRunTerminal,
-  isWorkflowWorkNode,
-  omittedLeafCounts,
-  workflowProgress,
+  workflowReportKey,
   type WorkflowAction,
   type WorkflowApprovalDto,
   type WorkflowNodeDto,
@@ -25,46 +24,42 @@ import { firstPlainLine } from '../subagents/subagentPresentation';
 import { formatDurationMs } from '../toolCallGrouping';
 import { useNow } from '../../../hooks/useNow';
 import { formatClockTime, formatMessageTime } from '../../../lib/messageTime';
-import { ACTION_LABEL, RUNTIME_LABEL, RUN_NOUN, WORKFLOW_CHIP, WORKFLOW_NEEDS_YOU_CHIP, formatWorkflowTokens, nodeDurationMs, runNounTitle, workflowApprovalSource, workflowElapsedLabel } from '../workflows/workflowPresentation';
+import { ACTION_LABEL, RUNTIME_LABEL, RUN_NOUN, WORKFLOW_CHIP, WORKFLOW_NEEDS_YOU_CHIP, formatWorkflowTokens, nodeDurationMs, runNounTitle, workflowApprovalSource, workflowElapsedLabel, workflowNodeActivity } from '../workflows/workflowPresentation';
 import {
-  cardLeafState,
-  hasPhaseSteps,
   leafLabel,
-  sectionDurationMs,
   sharedModel,
   splitToolLine,
   waitingNodeIds,
   workflowCardLeaves,
-  workflowCardSections,
   workflowDisplayName,
   type CardLeafState,
-  type CardSection,
 } from './workflowCardModel';
-import { INNER_RADIUS, SegmentStrip, StateGlyph, WORK_CARD, WORK_CARD_CLASS } from './workCardParts';
-import { CheckIcon, CloseIcon, WorkflowIcon } from '../icons';
+import { cardStages, defaultStage, leafStateIn, nodeTree, stageCount, stageRows, stageSubline, type CardRow, type CardStage, type NodeTree, type StageState } from './workflowStages';
+import { INNER_RADIUS, SEGMENT_COLOR, StateGlyph, WORK_CARD, WORK_CARD_CLASS } from './workCardParts';
+import { CheckIcon, CloseIcon } from '../icons';
 import { DisclosureChevron } from '../primitives';
 import { readResultValue } from './resultValue';
 import { ResultValueView } from './ResultValueView';
 
 /**
- * A workflow run in the Background work drawer, as one card: what it is
- * (name, goal) and what you can do (its controls, an approval it waits on),
- * then who is working. A Claude run lists its agents under its phases, one
- * disclosure each; other runs show one strip and a line of steps, opened by
- * the drawer's expanded state. The run's status is said once, on the chip,
- * the card's one running light: a running agent carries no glyph, so the
- * glyph column only marks what differs (done, failed, waiting, queued).
- * What the agents share (model, run id, start) is said once, in the footer,
- * with the script and the log behind it.
+ * A workflow run in the Background work drawer, as one card: its name and
+ * status chip, then what it runs on and what you can do, then one row of
+ * stages (a Claude phase, or a Kiro run's top-level step, loop or
+ * parallel), each a mark and its name. Open, the card shows the selected
+ * stage's rows; closed, it is those two lines and the stages.
+ *
+ * Every text starts on one edge: the title's. A row is its name, what it
+ * does, then its state at the end, in one column under the chip: done,
+ * failed, waiting or queued as a mark, a running row as its live time. The
+ * chip stays the card's one running light. A step inside a loop sits one
+ * column in. On a phone a row's value goes under its name.
  */
 
 const MONO = 'var(--font-mono)';
 
 /**
- * Rows under a band share its columns: the glyph under the band's number,
- * the text after the band's 12px gap, and figures ending where the band's
- * count ends (the band's caret column, 10px and its gap, stays empty).
- * Rows sit in a list padded 8px, with 8px of their own on the left.
+ * The subagent card's rows (SubagentCard.tsx) keep the drawer's earlier
+ * columns: the glyph, the text after a 12px gap, figures ending 30px in.
  */
 export const BAND_ROW = { gap: 12, textIndent: 22, padRight: 30, detailInset: 30 } as const;
 const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
@@ -91,15 +86,6 @@ function domId(runId: string, nodeId: string): string {
   return `bw-node-${`${runId}-${nodeId}`.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
-/** A section's key: its container's id, or its place among the loose leaves. */
-function sectionKey(section: CardSection, index: number): string {
-  return section.node?.id ?? `loose:${index}`;
-}
-
-function sectionDomId(runId: string, key: string): string {
-  return domId(runId, `section-${key}`);
-}
-
 /** The run's full copy, while something the bulk snapshot may trim is shown. */
 export function FullRun({ identity }: { identity: AgentResourceIdentity }) {
   useWorkflowRunDetail(identity);
@@ -124,130 +110,6 @@ function StatusChip({ run, now }: { run: WorkflowRunDtoV1; now: number }) {
       {chip.label}
       <span className="run-chip__time">{workflowElapsedLabel(run, now)}</span>
     </span>
-  );
-}
-
-/** One segment per agent. `fixed` keeps each segment one width, so the bar's length is the phase's size. */
-function Segments({ leaves, waiting, fixed = false }: { leaves: readonly WorkflowNodeDto[]; waiting: ReadonlySet<string>; fixed?: boolean }) {
-  const segments = leaves.map((leaf) => {
-    const state = cardLeafState(leaf, waiting);
-    return { key: leaf.id, state, title: `${leaf.title} · ${STATE_WORD[state]}` };
-  });
-  return <SegmentStrip segments={segments} fixed={fixed} />;
-}
-
-/**
- * How far a phase is: queued, done/total and its time, or once over its
- * failures and its time. A phase that ended clean says done in its number
- * column (a ✓), so its text is only the time; its label still says done.
- */
-function phaseProgress(run: WorkflowRunDtoV1, section: CardSection, now: number): { text: string; label: string; color: string; clean: boolean; total: number } {
-  // Agents the run left out of its node list still count.
-  const omitted = section.node ? omittedLeafCounts(run, section.node.id) : {};
-  const total = section.leaves.length + Object.values(omitted).reduce((sum, count) => sum + count, 0);
-  const done = section.leaves.filter((leaf) => leaf.status === 'completed').length + (omitted.completed ?? 0);
-  const failed = section.leaves.filter((leaf) => leaf.status === 'failed').length + (omitted.failed ?? 0);
-  const duration = sectionDurationMs(section.leaves, now);
-  const elapsed = duration !== undefined ? formatDurationMs(duration) : undefined;
-  if (section.state === 'queued') return { text: 'queued', label: 'queued', color: 'var(--term-muted)', clean: false, total };
-  if (section.state === 'done') {
-    const text = failed ? `${failed} failed · ${elapsed ?? 'done'}` : elapsed ?? 'done';
-    return { text, label: failed || !elapsed ? text : `done · ${elapsed}`, color: failed ? 'var(--term-danger-text)' : 'var(--term-digest)', clean: !failed, total };
-  }
-  const text = `${done}/${total}${elapsed ? ` · ${elapsed}` : ''}`;
-  return { text, label: text, color: failed ? 'var(--term-danger-text)' : 'var(--term-mid)', clean: false, total };
-}
-
-/** Agent names share one column width: the longest, within bounds. */
-function agentNameWidth(sections: readonly CardSection[]): string {
-  const longest = Math.max(4, ...sections.flatMap((section) => section.leaves.map((leaf) => leafLabel(leaf, section.node).length)));
-  return `min(${Math.min(longest, 24) + 1}ch, 38%)`;
-}
-
-/**
- * Claude phases as bands over their agents, one disclosure each: number,
- * name, one segment per agent, how far. The band takes the code block
- * header's recipe (a faint foreground tint, a hairline under it when open),
- * not --term-alt, which marks hover and selection. An open phase lists its
- * agents under its band; a closed one is its band alone, failures included.
- * The number column lines up with the agents' glyph column.
- */
-function PhaseGroups({ id, run, sections, waiting, isOpen, onTogglePhase, openNodes, onToggleNode, model, now, stacked }: {
-  id: string;
-  run: WorkflowRunDtoV1;
-  sections: readonly CardSection[];
-  waiting: ReadonlySet<string>;
-  isOpen: (section: CardSection, key: string) => boolean;
-  onTogglePhase: (section: CardSection, index: number) => void;
-  openNodes: ReadonlySet<string>;
-  onToggleNode: (nodeId: string) => void;
-  model?: string;
-  now: number;
-  stacked: boolean;
-}) {
-  const nameWidth = agentNameWidth(sections);
-  return (
-    <div id={id} data-testid="background-workflow-agents">
-      {sections.map((section, index) => {
-        const key = sectionKey(section, index);
-        const open = isOpen(section, key);
-        const title = section.node?.title ?? `Phase ${index + 1}`;
-        const progress = phaseProgress(run, section, now);
-        const listId = `${sectionDomId(run.id, key)}-agents`;
-        const hasAgents = section.leaves.length > 0;
-        // A phase's one agent named as the phase ("Judge", "judge"): its band already says who and how long.
-        const nameless = progress.total === 1 && section.leaves.length === 1 && leafLabel(section.leaves[0], section.node).toLowerCase() === title.trim().toLowerCase();
-        const head = (
-          <>
-            <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: progress.clean ? 'var(--term-digest)' : 'var(--term-faint)', display: 'flex', justifyContent: 'center' }}>{progress.clean ? <CheckIcon size="sm" /> : index + 1}</span>
-            <span style={{ ...ellipsis, fontSize: 'var(--fs-md)', fontWeight: section.state === 'queued' ? 500 : 600, color: section.state === 'running' ? 'var(--term-fg)' : section.state === 'done' ? 'var(--term-mid)' : 'var(--term-muted)' }}>{title}</span>
-            {hasAgents && section.state !== 'queued' ? <Segments leaves={section.leaves} waiting={waiting} fixed /> : <span />}
-            <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: progress.color, whiteSpace: 'nowrap', textAlign: 'right' }}>{progress.text}</span>
-          </>
-        );
-        const band: React.CSSProperties = {
-          display: 'grid', gridTemplateColumns: '10px fit-content(42%) minmax(24px, 1fr) auto 10px', alignItems: 'center', columnGap: 12,
-          width: '100%', minWidth: 0, minHeight: stacked ? 44 : 36, padding: '0 16px', border: 0, borderBottom: open ? '1px solid var(--term-line)' : 0,
-          borderRadius: 0, color: 'inherit', font: 'inherit', textAlign: 'left',
-        };
-        return (
-          <section key={key} id={sectionDomId(run.id, key)} data-testid="background-workflow-section" style={{ borderTop: '1px solid var(--term-line)' }}>
-            {hasAgents ? (
-              <button type="button" data-testid="background-workflow-phase" data-phase-state={section.state} aria-expanded={open} aria-controls={open ? listId : undefined}
-                aria-label={`${title}, ${progress.label}`} onClick={() => onTogglePhase(section, index)} className="workflow-phase-band" style={band}>
-                {head}
-                <DisclosureChevron open={open} style={{ justifySelf: 'end', fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }} />
-              </button>
-            ) : (
-              <div data-testid="background-workflow-phase" data-phase-state={section.state} className="workflow-phase-band" style={band}>{head}</div>
-            )}
-            {open && (
-              <ul id={listId} style={{ listStyle: 'none', margin: 0, padding: '4px 8px 6px' }}>
-                {section.leaves.map((leaf) => (
-                  <LeafRow key={leaf.id} runId={run.id} runtime={run.runtime} node={leaf} section={section.node} state={cardLeafState(leaf, waiting)} open={openNodes.has(leaf.id)}
-                    onToggle={onToggleNode} model={model} now={now} nameWidth={nameWidth} stacked={stacked} nameless={nameless} />
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Runs without phases (Kiro steps): one strip and a count. */
-function ProgressStrip({ run, leaves, waiting }: { run: WorkflowRunDtoV1; leaves: readonly WorkflowNodeDto[]; waiting: ReadonlySet<string> }) {
-  const progress = workflowProgress(run);
-  if (progress.total === 0) return null;
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginBottom: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
-        <span>{progress.done}/{progress.total} {RUN_NOUN[run.runtime]}</span>
-        {progress.failed > 0 && <span style={{ color: 'var(--term-danger-text)' }}>· {progress.failed} failed</span>}
-      </div>
-      <Segments leaves={leaves} waiting={waiting} />
-    </div>
   );
 }
 
@@ -347,26 +209,26 @@ function jsonResult(text: string | undefined): string | undefined {
   }
 }
 
-function leafSummary(node: WorkflowNodeDto, state: CardLeafState): { text: string; color: string } | { tool: string } | undefined {
-  if (state === 'waiting') return { text: 'Waiting for your approval', color: 'var(--term-waiting-text)' };
-  if (state === 'running' || state === 'paused') {
-    if (node.currentTool) return { tool: node.currentTool };
-    return node.statusMessage ? { text: node.statusMessage, color: 'var(--term-mid)' } : undefined;
-  }
+type SummaryTone = 'mid' | 'muted' | 'danger' | 'waiting';
+
+function leafSummary(node: WorkflowNodeDto, state: CardLeafState): { text: string; tone: SummaryTone } | undefined {
+  if (state === 'waiting') return { text: node.needsInput ? 'Waiting for your answer' : 'Waiting for your approval', tone: 'waiting' };
+  if (state === 'running' || state === 'paused') return { text: workflowNodeActivity(node), tone: 'mid' };
   if (state === 'failed') {
     const error = firstPlainLine(node.error) ?? node.statusMessage;
-    return error ? { text: error, color: 'var(--term-danger-text)' } : undefined;
+    return error ? { text: error, tone: 'danger' } : undefined;
   }
   if (state === 'completed') {
     // A JSON result's first line is braces and keys: it shows in the detail only.
     const result = (jsonResult(node.result) === undefined ? firstPlainLine(node.result) : undefined) ?? node.statusMessage;
-    return result ? { text: result, color: 'var(--term-mid)' } : undefined;
+    return result ? { text: result, tone: 'mid' } : undefined;
   }
-  if (state === 'cancelled') return { text: 'Stopped', color: 'var(--term-muted)' };
-  return { text: state === 'skipped' ? 'Skipped' : 'Queued', color: 'var(--term-faint)' };
+  if (state === 'cancelled') return { text: 'Stopped', tone: 'muted' };
+  if (state === 'skipped') return { text: 'Skipped', tone: 'muted' };
+  return undefined;
 }
 
-function LeafDetail({ id, node, runtime, model, now }: { id: string; node: WorkflowNodeDto; runtime: WorkflowRuntime; model?: string; now: number }) {
+function LeafDetail({ id, node, runtime, model, now, indent = 0 }: { id: string; node: WorkflowNodeDto; runtime: WorkflowRuntime; model?: string; now: number; indent?: number }) {
   const duration = nodeDurationMs(node, now);
   const json = jsonResult(node.result);
   const value = useMemo(() => readResultValue(node.result), [node.result]);
@@ -393,7 +255,7 @@ function LeafDetail({ id, node, runtime, model, now }: { id: string; node: Workf
   };
   const running = node.status === 'running' || node.status === 'paused';
   return (
-    <dl id={id} data-testid="workflow-node-detail" style={{ margin: `0 ${BAND_ROW.detailInset}px 10px`, padding: 0 }}>
+    <dl id={id} data-testid="workflow-node-detail" style={{ margin: `0 16px 10px ${16 + indent * 20}px`, padding: 0 }}>
       {node.prompt && row('Task', <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{node.prompt}</span>)}
       {running && node.currentTool && row('Now', <code style={{ display: 'block', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-fg)', background: 'var(--term-alt)', padding: '5px 8px', borderRadius: 'var(--ui-radius)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{node.currentTool}</code>)}
       {node.statusMessage && !(running && !node.currentTool) && row('Status', node.statusMessage)}
@@ -408,179 +270,208 @@ function LeafDetail({ id, node, runtime, model, now }: { id: string; node: Workf
   );
 }
 
-function LeafRow({ runId, runtime, node, section, state, open, onToggle, model, now, nameWidth, stacked, nameless = false }: {
-  runId: string;
-  runtime: WorkflowRuntime;
-  node: WorkflowNodeDto;
-  section?: WorkflowNodeDto;
-  state: CardLeafState;
-  open: boolean;
-  onToggle: (nodeId: string) => void;
-  model?: string;
-  now: number;
-  nameWidth: string;
-  stacked: boolean;
-  /** The band says this agent's name and time: the row is its line alone. */
-  nameless?: boolean;
-}) {
-  const label = leafLabel(node, section);
-  const summary = leafSummary(node, state);
-  const id = domId(runId, node.id);
-  // Every row's figure is its time, live while it runs; tokens are in the detail.
-  const duration = state === 'queued' || state === 'skipped' ? undefined : nodeDurationMs(node, now);
-  const tail = duration !== undefined ? formatDurationMs(duration) : undefined;
-  // With no line to show, the row keeps its name.
-  const bare = nameless && summary !== undefined;
-  const summaryText = summary && ('tool' in summary ? summary.tool : summary.text);
-  const summaryNode = summary === undefined ? <span style={{ flex: 1 }} />
-    : 'tool' in summary ? <ToolLine line={summary.tool} />
-      : <span style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-sm)', color: summary.color }}>{summary.text}</span>;
-  const name = (
-    <span style={{ ...ellipsis, ...(stacked ? { flex: 1 } : { width: nameWidth, flexShrink: 0 }), fontSize: 'var(--fs-md)', fontWeight: 500, color: state === 'failed' ? 'var(--term-danger-text)' : state === 'completed' ? 'var(--term-mid)' : state === 'queued' || state === 'skipped' || state === 'cancelled' ? 'var(--term-muted)' : 'var(--term-fg)' }}>{label}</span>
-  );
-  const tailNode = <span style={{ flexShrink: 0, minWidth: 34, textAlign: 'right', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }}>{tail}</span>;
+/** A stage's mark in the stage row: done, failed, at work, waiting on you, to come, stopped. */
+function StageMark({ state }: { state: StageState }) {
   return (
-    <li data-testid="workflow-node" data-node-id={node.id} data-node-status={state} style={{ listStyle: 'none', minWidth: 0 }}>
-      <button type="button" aria-expanded={open} aria-controls={open ? id : undefined}
-        aria-label={`${label}, ${STATE_WORD[state]}${summaryText ? `: ${summaryText}` : ''}`}
-        onClick={() => onToggle(node.id)} className="t-hover-bg-alt background-work-row"
-        style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', alignItems: stacked ? 'stretch' : 'center', gap: stacked ? 3 : BAND_ROW.gap, width: '100%', minWidth: 0, padding: stacked ? `8px ${BAND_ROW.padRight}px 8px 8px` : `6px ${BAND_ROW.padRight}px 6px 8px` }}>
-        {bare ? (
-          <span style={{ display: 'flex', alignItems: 'center', gap: BAND_ROW.gap, minWidth: 0, flex: 1 }}><StateGlyph state={state} />{summaryNode}</span>
-        ) : stacked ? (
-          <>
-            <span style={{ display: 'flex', alignItems: 'center', gap: BAND_ROW.gap, minWidth: 0 }}><StateGlyph state={state} />{name}{tailNode}</span>
-            <span style={{ display: 'flex', minWidth: 0, paddingLeft: BAND_ROW.textIndent }}>{summaryNode}</span>
-          </>
-        ) : (
-          <><StateGlyph state={state} />{name}{summaryNode}{tailNode}</>
-        )}
-      </button>
-      {open && <LeafDetail id={id} node={node} runtime={runtime} model={model} now={now} />}
-    </li>
+    <svg aria-hidden className="wf-stage-mark" data-state={state} viewBox="0 0 16 16" width="14" height="14">
+      <circle cx="8" cy="8" r="6.4" />
+      {state === 'done' && <path d="M5.3 8.3l1.8 1.8 3.7-4" />}
+      {state === 'failed' && <path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4" />}
+      {(state === 'running' || state === 'waiting') && <circle className="wf-stage-mark-core" cx="8" cy="8" r="2.5" />}
+      {state === 'stopped' && <rect className="wf-stage-mark-core" x="6" y="6" width="4" height="4" />}
+    </svg>
   );
 }
 
-const subheadStyle: React.CSSProperties = { display: 'flex', alignItems: 'baseline', gap: 6, padding: '4px 8px 2px', fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' };
+const ONE_NOUN: Record<WorkflowRuntime, string> = { claude: 'agent', kiro: 'step', michi: 'branch' };
+
+const STAGE_WORD: Record<StageState, string> = { done: 'done', failed: 'failed', running: 'running', waiting: 'waiting for you', queued: 'queued', stopped: 'stopped' };
 
 /**
- * A run without phases (Kiro steps), one line per step, by section: the
- * running one listed, finished ones folded (their failures stay out),
- * future ones one line.
+ * The stages, one mark and name each. On a desk every stage is named; when
+ * the row would wrap, finished stages give up their names first, oldest
+ * first. On a phone only the current stage is named.
  */
-function AgentsZone({ run, sections, waiting, openNodes, onToggleNode, openSections, onToggleSection, model, now, stacked }: {
+function StageRow({ run, tree, stages, current, expanded, waiting, stacked, controls, onSelect }: {
   run: WorkflowRunDtoV1;
-  sections: readonly CardSection[];
+  tree: NodeTree;
+  stages: readonly CardStage[];
+  current: CardStage | undefined;
+  expanded: boolean;
   waiting: ReadonlySet<string>;
+  stacked: boolean;
+  controls: string;
+  onSelect: (stage: CardStage) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const shape = `${width}|${stages.map((stage) => `${stage.key}:${stage.state}`).join(',')}|${current?.key ?? ''}`;
+  const [fit, setFit] = useState({ shape, hidden: 0 });
+  const hidden = fit.shape === shape ? fit.hidden : 0;
+  const quiet = stages.filter((stage) => stage.state === 'done' && stage !== current).map((stage) => stage.key);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const items = ref.current?.querySelectorAll<HTMLElement>('.wf-stage');
+    if (stacked || !items || items.length < 2) return;
+    const wraps = items[items.length - 1].offsetTop > items[0].offsetTop + 2;
+    if (wraps && hidden < quiet.length) setFit({ shape, hidden: hidden + 1 });
+  }, [stacked, hidden, quiet.length, shape]);
+  const unnamed = new Set(quiet.slice(0, hidden));
+  return (
+    <div ref={ref} className="wf-stages" role="group" aria-label="Stages" data-testid="workflow-stages">
+      {stages.map((stage, index) => {
+        const { text, failed } = stageCount(run, tree, stage, waiting);
+        const isCurrent = stage === current;
+        const named = stacked ? isCurrent : !unnamed.has(stage.key);
+        const label = [stage.title, STAGE_WORD[stage.state], text, failed > 0 ? `${failed} failed` : undefined].filter(Boolean).join(', ');
+        return (
+          <React.Fragment key={stage.key}>
+            {index > 0 && <span aria-hidden className="wf-stage-link" />}
+            <button type="button" className="wf-stage" data-testid="workflow-stage" data-stage-state={stage.state} data-current={isCurrent || undefined}
+              aria-pressed={isCurrent && expanded} aria-controls={isCurrent && expanded ? controls : undefined} aria-label={label} title={stage.title} onClick={() => onSelect(stage)}>
+              <StageMark state={stage.state} />
+              <span className="wf-stage-name" data-hidden={named ? undefined : ''}>{stage.title}</span>
+              {text && named && <span className="wf-stage-count">{text}</span>}
+              {failed > 0 && <span className="wf-stage-failed">· {failed} failed</span>}
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One segment per state, as wide as its share: how far a stage of many agents is. */
+function ShareBar({ states }: { states: readonly CardLeafState[] }) {
+  const order: CardLeafState[] = ['completed', 'failed', 'waiting', 'paused', 'running', 'queued', 'skipped', 'cancelled'];
+  const counts = order.map((state) => [state, states.filter((value) => value === state).length] as const).filter(([, count]) => count > 0);
+  return (
+    <div aria-hidden className="wf-share">
+      {counts.map(([state, count]) => <span key={state} style={{ flexGrow: count, background: SEGMENT_COLOR[state] }} />)}
+    </div>
+  );
+}
+
+/** A stage of this many agents or more draws its share bar. */
+const SHARE_FROM = 5;
+
+interface RowsProps {
+  run: WorkflowRunDtoV1;
+  stage: CardStage;
+  rows: readonly CardRow[];
   openNodes: ReadonlySet<string>;
   onToggleNode: (nodeId: string) => void;
-  openSections: ReadonlySet<string>;
-  onToggleSection: (key: string) => void;
+  onToggleGroup: (key: string) => void;
   model?: string;
   now: number;
   stacked: boolean;
-}) {
-  const nameWidth = agentNameWidth(sections);
-  const rows = (section: CardSection, leaves: readonly WorkflowNodeDto[]) => (
-    <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-      {leaves.map((leaf) => (
-        <LeafRow key={leaf.id} runId={run.id} runtime={run.runtime} node={leaf} section={section.node} state={cardLeafState(leaf, waiting)} open={openNodes.has(leaf.id)}
-          onToggle={onToggleNode} model={model} now={now} nameWidth={nameWidth} stacked={stacked} />
-      ))}
-    </ul>
-  );
-  if (sections.length === 0) {
-    return <div style={{ padding: '6px 8px', fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>{isWorkflowRunTerminal(run.status) ? 'The runtime reported no steps for this workflow.' : 'Waiting for the first step…'}</div>;
-  }
+}
+
+/** A row's end: its time or count, then its state mark; a running row ends with its time, in the mark's place. */
+function RowEnd({ state, tail }: { state: CardLeafState; tail?: string }) {
   return (
     <>
-      {sections.map((section, index) => {
-        const key = sectionKey(section, index);
-        const id = sectionDomId(run.id, key);
-        if (!section.node) return <React.Fragment key={key}>{rows(section, section.leaves)}</React.Fragment>;
-        if (section.leaves.length === 0) {
-          return (
-            <div key={key} id={id} data-testid="background-workflow-section" style={{ ...subheadStyle, alignItems: 'center', gap: BAND_ROW.gap, padding: '7px 8px 5px' }}>
-              <StateGlyph state={section.state === 'done' ? 'completed' : section.state === 'running' ? 'running' : 'queued'} />
-              <span><span style={{ fontWeight: 600, color: 'var(--term-mid)' }}>{section.node.title}</span> · {section.state === 'queued' ? 'starts when the previous phase finishes' : section.state}</span>
-            </div>
-          );
-        }
-        if (section.state === 'done') {
-          const failed = section.leaves.filter((leaf) => leaf.status === 'failed');
-          const rest = section.leaves.filter((leaf) => leaf.status !== 'failed');
-          const open = openSections.has(key);
-          const duration = sectionDurationMs(section.leaves, now);
-          return (
-            <div key={key} id={id} data-testid="background-workflow-section">
-              {rest.length > 0 && (
-                <button type="button" aria-expanded={open} onClick={() => onToggleSection(key)} className="t-hover-bg-alt background-work-row" data-quiet=""
-                  style={{ display: 'flex', alignItems: 'center', gap: BAND_ROW.gap, width: '100%', padding: '6px 8px', fontSize: 'var(--fs-sm)' }}>
-                  <StateGlyph state="completed" />
-                  <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--term-mid)' }}>{section.node.title}</span>
-                  <span>{rest.length} done{duration !== undefined ? ` · ${formatDurationMs(duration)}` : ''}</span>
-                  <DisclosureChevron open={open} style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }} />
-                </button>
-              )}
-              {open && rows(section, rest)}
-              {failed.length > 0 && rows(section, failed)}
-            </div>
-          );
-        }
-        return (
-          <div key={key} id={id} data-testid="background-workflow-section">
-            <div style={subheadStyle}><span style={{ fontWeight: 600, color: 'var(--term-mid)' }}>{section.node.title}</span></div>
-            {rows(section, section.leaves)}
-          </div>
-        );
-      })}
+      <span className="wf-row-tail">{tail}</span>
+      {state !== 'running' && <span className="wf-row-mark"><StateGlyph state={state} /></span>}
     </>
   );
 }
 
-/** The agents line's summary: counts by state; with one agent at work, what it does. */
-function zoneSummary(run: WorkflowRunDtoV1, sections: readonly CardSection[], waiting: ReadonlySet<string>): React.ReactNode {
-  const leaves = sections.flatMap((section) => section.leaves).filter(isWorkflowWorkNode);
-  const states = leaves.map((leaf) => cardLeafState(leaf, waiting));
-  const count = (state: CardLeafState) => states.filter((value) => value === state).length;
-  if (isWorkflowRunTerminal(run.status)) {
-    const omitted = omittedLeafCounts(run);
-    const total = leaves.length + Object.values(omitted).reduce((sum, value) => sum + value, 0);
-    const failed = count('failed') + (omitted.failed ?? 0);
-    return <>{total} finished{failed > 0 && <span style={{ color: 'var(--term-danger-text)' }}> · {failed} failed</span>}</>;
-  }
-  const running = leaves.filter((leaf, index) => states[index] === 'running');
-  const parts: React.ReactNode[] = [];
-  if (running.length > 0) parts.push(<span key="r">{running.length} working</span>);
-  if (count('waiting') > 0) parts.push(<span key="w" style={{ color: 'var(--term-waiting-text)' }}>{count('waiting')} waiting</span>);
-  if (count('failed') > 0) parts.push(<span key="f" style={{ color: 'var(--term-danger-text)' }}>{count('failed')} failed</span>);
-  if (parts.length === 0) parts.push(<span key="q">{count('queued') > 0 ? `${count('queued')} queued` : 'none yet'}</span>);
-  const [only] = running;
-  if (running.length === 1 && only.currentTool) {
-    const section = sections.find((entry) => entry.leaves.includes(only))?.node;
-    parts.push(<span key="n" style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)' }}>{leafLabel(only, section)}: {only.currentTool}</span>);
-  }
-  return parts.flatMap((part, index) => (index === 0 ? [part] : [<span key={`s${index}`} aria-hidden> · </span>, part]));
+function StageRows({ run, stage, rows, openNodes, onToggleNode, onToggleGroup, model, now, stacked }: RowsProps) {
+  const phaseTitle = stage.node?.kind === 'phase' ? stage.node.title.trim().toLowerCase() : undefined;
+  const labelOf = (node: WorkflowNodeDto) => leafLabel(node, stage.node?.kind === 'phase' ? stage.node : undefined);
+  // A phase's one agent named as the phase: the stage already says who it is.
+  const only = rows.length === 1 && rows[0].kind === 'leaf' && phaseTitle !== undefined && labelOf(rows[0].node).toLowerCase() === phaseTitle;
+  return (
+    <ul className="wf-rows">
+      {rows.map((row) => {
+        const indent = { '--indent': row.indent } as React.CSSProperties;
+        if (row.kind === 'fold' || row.kind === 'more') {
+          const label = row.kind === 'fold' ? `${row.count} done` : `${row.count} more`;
+          return (
+            <li key={row.key}>
+              <button type="button" className="t-hover-bg-alt background-work-row wf-row wf-row-group" data-stacked={stacked || undefined} style={indent}
+                data-testid={row.kind === 'fold' ? 'workflow-done-fold' : 'workflow-more-rows'} aria-expanded={row.kind === 'fold' ? row.open : undefined} onClick={() => onToggleGroup(row.key)}>
+                <span className="wf-row-name">{label}{row.kind === 'fold' && <DisclosureChevron open={row.open} style={{ marginLeft: 6 }} />}</span>
+                {row.kind === 'fold' && <span className="wf-row-mark"><StateGlyph state="completed" /></span>}
+              </button>
+            </li>
+          );
+        }
+        if (row.kind === 'loop') {
+          const label = [row.node.title, STATE_WORD[row.state], row.tail].filter(Boolean).join(', ') + (row.text ? `: ${row.text}` : '');
+          const name = <span className="wf-row-name">{row.node.title}<DisclosureChevron open={row.open} style={{ marginLeft: 6 }} /></span>;
+          const value = row.text ? <span className="wf-row-value" data-tone={row.state === 'failed' ? 'danger' : 'mid'}>{row.text}</span> : null;
+          return (
+            <li key={row.key} data-testid="workflow-loop" data-node-id={row.node.id} data-node-status={row.state}>
+              <button type="button" className="t-hover-bg-alt background-work-row wf-row" data-state={row.state} data-stacked={stacked || undefined} style={indent}
+                aria-expanded={row.open} aria-label={label} onClick={() => onToggleGroup(row.key)}>
+                {stacked
+                  ? <><span className="wf-row-line">{name}<RowEnd state={row.state} tail={row.tail} /></span>{value}</>
+                  : <>{name}{value ?? <span />}<RowEnd state={row.state} tail={row.tail} /></>}
+              </button>
+            </li>
+          );
+        }
+        const { node, state } = row;
+        const label = labelOf(node);
+        const summary = leafSummary(node, state);
+        const id = domId(run.id, node.id);
+        const open = openNodes.has(node.id);
+        // Every row's figure is its time, live while it runs; tokens are in the detail.
+        const duration = state === 'queued' || state === 'skipped' ? undefined : nodeDurationMs(node, now);
+        const tail = only ? undefined : duration !== undefined ? formatDurationMs(duration) : undefined;
+        const value = summary ? <span className="wf-row-value" data-tone={summary.tone}>{summary.text}</span> : null;
+        const name = <span className="wf-row-name">{only ? '' : label}</span>;
+        return (
+          <li key={row.key} data-testid="workflow-node" data-node-id={node.id} data-node-status={state}>
+            <button type="button" className="t-hover-bg-alt background-work-row wf-row" data-state={state} data-stacked={stacked || undefined} data-only={only || undefined} style={indent}
+              aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${label}, ${STATE_WORD[state]}${summary ? `: ${summary.text}` : ''}`} onClick={() => onToggleNode(node.id)}>
+              {stacked && !only
+                ? <><span className="wf-row-line">{name}<RowEnd state={state} tail={tail} /></span>{value}</>
+                : <>{name}{value ?? <span />}<RowEnd state={state} tail={tail} /></>}
+            </button>
+            {open && <LeafDetail id={id} node={node} runtime={run.runtime} model={model} now={now} indent={row.indent} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
+
+/** The rows' name column: the longest name with its indent, within bounds. */
+function nameColumn(rows: readonly CardRow[], labelOf: (node: WorkflowNodeDto) => string): string {
+  const longest = Math.max(4, ...rows.map((row) => (row.kind === 'leaf' ? labelOf(row.node).length : row.kind === 'loop' ? row.node.title.length + 2 : 0) + row.indent * 3));
+  return `min(${Math.min(longest, 26) + 1}ch, 38%)`;
+}
+
 
 export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, rowKey, expanded, onToggle }: {
   runKey: string;
   rowKey: string;
-  /** The agent lines are open (the drawer's one expanded item). */
+  /** The card is open on a stage (the drawer's one expanded item). */
   expanded: boolean;
   onToggle: (key: string) => void;
 }) {
   const { resource, pending, error } = useWorkflowRun(runKey);
   const domain = useOptionalWorkflowDomain();
   const stacked = usePhoneLayout();
-  const zoneId = useId();
+  const bodyId = useId();
   const run = resource?.value;
   const live = !!run && !isWorkflowRunTerminal(run.status);
   const now = useNow(1_000, live);
-  const [openNodes, setOpenNodes] = useState<ReadonlySet<string>>(() => new Set((run?.nodes ?? []).filter((node) => node.status === 'failed' && node.error).map((node) => node.id)));
-  const [openSections, setOpenSections] = useState<ReadonlySet<string>>(() => new Set());
-  /** Phases the user opened (true) or closed (false); the others follow their state. */
-  const [phaseChoices, setPhaseChoices] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // A failure longer than its row's one line opens on its error.
+  const [openNodes, setOpenNodes] = useState<ReadonlySet<string>>(() => new Set((run?.nodes ?? []).filter((node) => node.status === 'failed' && node.error && firstPlainLine(node.error) !== node.error.trim()).map((node) => node.id)));
+  /** Loops, folds and "N more" lists opened. */
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
+  /** The stage the user picked; until then the card follows the run. */
+  const [picked, setPicked] = useState<string | null>(null);
   const [panel, setPanel] = useState<'script' | 'log' | null>(null);
   const [fullResult, setFullResult] = useState(false);
   const [resultAsJson, setResultAsJson] = useState(false);
@@ -592,8 +483,14 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
   const result = run?.result;
   const resultValue = useMemo(() => readResultValue(result), [result]);
   const resultJson = useMemo(() => jsonResult(result), [result]);
+  // A result with a report shows the report alone; the work behind it is under JSON.
+  const report = useMemo(() => {
+    const value = resultValue?.value;
+    const key = workflowReportKey(value);
+    return key === undefined ? undefined : String((value as Record<string, unknown>)[key]);
+  }, [resultValue]);
   const nodes = run?.nodes;
-  const sections = useMemo(() => workflowCardSections(nodes ?? []), [nodes]);
+  const tree = useMemo(() => nodeTree(nodes ?? []), [nodes]);
   const leaves = useMemo(() => workflowCardLeaves(nodes ?? []), [nodes]);
   if (!resource || !run) return null;
 
@@ -601,55 +498,60 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
   const onAction = domain ? (action: WorkflowAction) => { void domain.act(identity, action); } : undefined;
   const onAnswer = domain ? (approvalId: string, optionId: string) => { void domain.answer(identity, approvalId, optionId); } : undefined;
   const waiting = waitingNodeIds(run);
-  const phased = hasPhaseSteps(sections);
+  const stages = cardStages(run, tree, waiting, runNounTitle(run.runtime));
+  const current = stages.find((stage) => stage.key === picked) ?? defaultStage(stages);
   const model = sharedModel(leaves);
-  const failed = live ? leaves.filter((leaf) => leaf.status === 'failed') : [];
+  const failed = live ? leaves.filter((leaf) => leafStateIn(tree, leaf, waiting) === 'failed') : [];
   const approvals = run.approvals ?? [];
-  const tokens = formatWorkflowTokens(run.usage?.totalTokens);
   const displayName = workflowDisplayName(run.name);
+  const credits = run.usage?.credits;
+  const meta = [
+    RUNTIME_LABEL[run.runtime],
+    model ? modelDisplayLabel(run.runtime, model, []) : undefined,
+    formatWorkflowTokens(run.usage?.totalTokens),
+    run.usage?.toolUses ? `${run.usage.toolUses} tools` : undefined,
+    credits !== undefined ? `${Number(credits.toFixed(2))} credits` : undefined,
+  ].filter(Boolean).join(' · ');
   const toggleSet = (set: ReadonlySet<string>, key: string) => {
     const next = new Set(set);
     if (next.has(key)) next.delete(key);
     else next.add(key);
     return next;
   };
-  const onToggleNode = (nodeId: string) => setOpenNodes((current) => toggleSet(current, nodeId));
-  /** The failure line's View: open the card and the phase the agent failed in, the agent's detail open. */
+  const onToggleNode = (nodeId: string) => setOpenNodes((value) => toggleSet(value, nodeId));
+  const onToggleGroup = (key: string) => setOpenGroups((value) => toggleSet(value, key));
+  /** A closed card opens on the stage clicked; on an open one the current stage closes it, another is picked. */
+  const selectStage = (stage: CardStage) => {
+    if (!expanded) {
+      setPicked(stage.key);
+      onToggle(rowKey);
+      return;
+    }
+    if (stage === current) {
+      setPicked(null);
+      onToggle(rowKey);
+      return;
+    }
+    setPicked(stage.key);
+  };
+  const stageOf = (node: WorkflowNodeDto) => stages.find((stage) => stage.leaves.includes(node));
+  /** The failure line's View: the card open on the stage the step failed in, its detail open. */
   const showFailure = (node: WorkflowNodeDto) => {
+    const stage = stageOf(node);
+    if (stage) setPicked(stage.key);
     if (!expanded) onToggle(rowKey);
-    const at = sections.findIndex((section) => section.leaves.includes(node));
-    if (phased && at >= 0) setPhaseChoices((current) => new Map(expanded ? current : []).set(sectionKey(sections[at], at), true));
-    setOpenNodes((current) => new Set(current).add(node.id));
+    setOpenNodes((value) => new Set(value).add(node.id));
     requestAnimationFrame(() => document.getElementById(domId(run.id, node.id))?.closest('li')?.scrollIntoView?.({ block: 'nearest' }));
   };
-  /** A phase with agents is open while the card is: the running one unless closed, any other once opened. */
-  const phaseOpenIn = (choices: ReadonlyMap<string, boolean>, section: CardSection, key: string) =>
-    section.leaves.length > 0 && (choices.get(key) ?? section.state === 'running');
-  const isPhaseOpen = (section: CardSection, key: string) => expanded && phaseOpenIn(phaseChoices, section, key);
-  /**
-   * A phase's header: on a closed card, open the card on that phase alone;
-   * on an open one, toggle the phase, and close the card with its last open phase.
-   */
-  const togglePhase = (section: CardSection, index: number) => {
-    const key = sectionKey(section, index);
-    if (!expanded) {
-      onToggle(rowKey);
-      setPhaseChoices(new Map(sections.map((entry, at) => [sectionKey(entry, at), at === index])));
-      requestAnimationFrame(() => document.getElementById(sectionDomId(run.id, key))?.scrollIntoView?.({ block: 'nearest' }));
-      return;
-    }
-    const next = new Map(phaseChoices).set(key, !isPhaseOpen(section, key));
-    if (sections.some((entry, at) => phaseOpenIn(next, entry, sectionKey(entry, at)))) {
-      setPhaseChoices(next);
-      return;
-    }
-    onToggle(rowKey);
-    setPhaseChoices(new Map());
-  };
-  const longResult = (run.result?.length ?? 0) > 700;
+  // The failure line stands in for a failed row out of sight: a closed card, or another stage shown.
+  const failureHidden = failed.length > 0 && (!expanded || !current || stageOf(failed[0]) !== current);
+  const rows = expanded && current ? stageRows(tree, current, { waiting, open: openGroups }) : [];
+  const labelOf = (node: WorkflowNodeDto) => leafLabel(node, current?.node?.kind === 'phase' ? current.node : undefined);
+  const subline = current ? stageSubline(tree, current) : undefined;
+  const shareStates = current && current.node?.kind !== 'loop' && (!current.node || isWorkflowContainerNode(current.node)) && current.leaves.length >= SHARE_FROM ? current.leaves.map((leaf) => leafStateIn(tree, leaf, waiting)) : undefined;
+  const longResult = ((report !== undefined && !resultAsJson ? report : run.result)?.length ?? 0) > 700;
   const footerLink = (target: 'script' | 'log', label: string) => (
-    <button type="button" aria-expanded={panel === target} onClick={() => setPanel((current) => (current === target ? null : target))} className="t-hover-fg workflow-card-link"
-      style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', textDecoration: 'underline', textDecorationColor: 'var(--term-line-s)', textUnderlineOffset: 2 }}>
+    <button type="button" aria-expanded={panel === target} onClick={() => setPanel((value) => (value === target ? null : target))} className="t-hover-fg workflow-card-link wf-foot-link">
       {label}
     </button>
   );
@@ -669,32 +571,35 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
       {expanded || panel !== null
         ? <FullRun identity={identity} />
         : seen && run.partial && <ReadWhole backendConnectionId={resource.backendConnectionId} id={run.id} resource={resource} />}
-      <div style={{ padding: '14px 16px 14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', minWidth: 0 }}>
-            <WorkflowIcon size="sm" style={{ color: 'var(--term-mauve)', flexShrink: 0 }} />
-            <span style={ellipsis}>Workflow · {RUNTIME_LABEL[run.runtime]}</span>
-          </span>
+      <div className="wf-head">
+        <div className="wf-head-top">
+          <h3 data-testid="background-workflow-title" title={run.name} className="wf-title">{displayName}</h3>
           <StatusChip run={run} now={now} />
         </div>
-        <h3 data-testid="background-workflow-title" title={run.name} style={{ margin: '7px 0 0', fontSize: 'calc(var(--fs-xl) + 1px)', fontWeight: 600, lineHeight: 1.3, color: 'var(--term-fg)', overflowWrap: 'anywhere' }}>{displayName}</h3>
-        {run.description && run.description !== run.name && (
-          <p style={{ margin: '4px 0 0', fontSize: 'var(--fs-md)', lineHeight: 1.55, color: 'var(--term-mid)' }}>{run.description}</p>
-        )}
+        {run.description && run.description !== run.name && <p className="wf-description">{run.description}</p>}
+        <div ref={actionsRef} className="wf-head-meta">
+          <span className="wf-meta" title={meta}>{meta}</span>
+          {onAction && run.actions.map((action, index) => (
+            <button key={action} type="button" disabled={!!pending} aria-busy={pending === action || undefined} className="workflow-card-btn"
+              onClick={() => { focusAfter(() => buttonAt(actionsRef.current, index) ?? cardRef.current); onAction(action); }} aria-label={`${ACTION_LABEL[action]} workflow ${run.name}`}>
+              {pending === action ? `${ACTION_LABEL[action]}…` : ACTION_LABEL[action]}
+            </button>
+          ))}
+        </div>
         {run.statusDetail && run.status !== 'running' && (
-          <p style={{ margin: '8px 0 0', fontSize: 'var(--fs-sm)', color: run.status === 'failed' ? 'var(--term-danger-text)' : run.status === 'paused' ? 'var(--term-waiting-text)' : 'var(--term-muted)' }}>{run.statusDetail}</p>
+          <p className="wf-status-detail" data-tone={run.status === 'failed' ? 'danger' : run.status === 'paused' ? 'waiting' : undefined}>{run.statusDetail}</p>
         )}
-        {error && <p role="alert" style={{ margin: '8px 0 0', fontSize: 'var(--fs-sm)', color: 'var(--term-danger-text)' }}>{error}</p>}
+        {error && <p role="alert" className="wf-status-detail" data-tone="danger">{error}</p>}
         {approvals.length > 0 && (
           <div data-testid="workflow-approvals" style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10, padding: '10px 12px', borderRadius: INNER_RADIUS, border: '1px solid color-mix(in srgb, var(--term-select) 45%, transparent)', background: 'color-mix(in srgb, var(--term-select-f) 70%, transparent)' }}>
             <div style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--term-waiting-text)' }}>Needs your approval</div>
             {approvals.map((approval) => <CardApproval key={approval.id} run={run} approval={approval} busy={pending === 'answer'} onAnswer={onAnswer} />)}
           </div>
         )}
-        {failed.length > 0 && (
-          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: INNER_RADIUS, background: 'color-mix(in srgb, var(--term-danger) 11%, transparent)', fontSize: 'var(--fs-sm)', minWidth: 0 }}>
-            <span style={{ flexShrink: 0, fontWeight: 600, color: 'var(--term-danger-text)' }}>× {failed.length} {failed.length === 1 ? 'agent' : 'agents'} failed</span>
-            <span style={{ ...ellipsis, color: 'var(--term-mid)' }}>{leafLabel(failed[0], sections.find((section) => section.leaves.includes(failed[0]))?.node)}{firstPlainLine(failed[0].error) ? ` · ${firstPlainLine(failed[0].error)}` : ''}</span>
+        {failureHidden && (
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: INNER_RADIUS, background: 'color-mix(in srgb, var(--term-danger) 11%, transparent)', fontSize: 'var(--fs-sm)', minWidth: 0 }}>
+            <span style={{ flexShrink: 0, fontWeight: 600, color: 'var(--term-danger-text)' }}>× {failed.length} {failed.length === 1 ? ONE_NOUN[run.runtime] : RUN_NOUN[run.runtime]} failed</span>
+            <span style={{ ...ellipsis, color: 'var(--term-mid)' }}>{leafLabel(failed[0], stageOf(failed[0])?.node)}{firstPlainLine(failed[0].error) ? ` · ${firstPlainLine(failed[0].error)}` : ''}</span>
             <button type="button" onClick={() => showFailure(failed[0])} className="t-hover-fg workflow-card-link" style={{ marginLeft: 'auto', flexShrink: 0, fontSize: 'var(--fs-sm)', textDecoration: 'underline', textUnderlineOffset: 2 }}>View</button>
           </div>
         )}
@@ -702,7 +607,9 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
           <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: INNER_RADIUS, border: '1px solid color-mix(in srgb, var(--term-digest) 30%, var(--term-line))', background: 'var(--term-surface)' }}>
             <div data-testid="workflow-result" style={longResult && !fullResult ? { maxHeight: 220, overflow: 'hidden', maskImage: 'linear-gradient(to bottom, #000 75%, transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 75%, transparent)' } : undefined}>
               {resultValue && !resultAsJson
-                ? <ResultValueView result={resultValue} cutNote={CUT_NOTE.run} preview={run.partial} />
+                ? report !== undefined
+                  ? <MarkdownContent text={report} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
+                  : <ResultValueView result={resultValue} cutNote={CUT_NOTE.run} preview={run.partial} />
                 : resultJson !== undefined
                   // The card's clamp and "Show full result" bound it, not a scroll box.
                   ? <pre className="term-scrollbar" style={{ ...codePanel, maxHeight: 'none' }}>{resultJson}</pre>
@@ -725,62 +632,41 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
             )}
           </div>
         )}
-        {!phased && <ProgressStrip run={run} leaves={leaves} waiting={waiting} />}
-        {(onAction && run.actions.length > 0) || tokens || run.usage?.toolUses ? (
-          <div ref={actionsRef} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, minWidth: 0 }}>
-            {onAction && run.actions.map((action, index) => (
-              <button key={action} type="button" disabled={!!pending} aria-busy={pending === action || undefined} className="workflow-card-btn"
-                onClick={() => { focusAfter(() => buttonAt(actionsRef.current, index) ?? cardRef.current); onAction(action); }} aria-label={`${ACTION_LABEL[action]} workflow ${run.name}`}>
-                {pending === action ? `${ACTION_LABEL[action]}…` : ACTION_LABEL[action]}
-              </button>
-            ))}
-            <span style={{ marginLeft: 'auto', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', whiteSpace: 'nowrap' }}>
-              {[tokens, run.usage?.toolUses ? `${run.usage.toolUses} tools` : undefined].filter(Boolean).join(' · ')}
-            </span>
-          </div>
-        ) : null}
       </div>
 
-      {phased ? (
-        <PhaseGroups id={zoneId} run={run} sections={sections} waiting={waiting} isOpen={isPhaseOpen} onTogglePhase={togglePhase}
-          openNodes={openNodes} onToggleNode={onToggleNode} model={model} now={now} stacked={stacked} />
+      {stages.length > 0 ? (
+        <StageRow run={run} tree={tree} stages={stages} current={current} expanded={expanded} waiting={waiting} stacked={stacked} controls={bodyId} onSelect={selectStage} />
       ) : (
-        <div style={{ borderTop: '1px solid var(--term-line)' }}>
-          <button type="button" aria-expanded={expanded} aria-controls={expanded ? zoneId : undefined} onClick={() => onToggle(rowKey)} className="t-hover-bg-alt background-work-row" data-band=""
-            style={{ display: 'flex', alignItems: 'baseline', gap: 8, width: '100%', minWidth: 0, padding: '9px 16px' }}>
-            <span style={{ fontSize: 'var(--fs-md)', fontWeight: 600, color: 'var(--term-fg)' }}>{runNounTitle(run.runtime)}</span>
-            <span style={{ ...ellipsis, fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>{zoneSummary(run, sections, waiting)}</span>
-            <DisclosureChevron open={expanded} style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }} />
-          </button>
-          {expanded && (
-            <div id={zoneId} data-testid="background-workflow-agents" style={{ padding: '0 8px 8px' }}>
-              <AgentsZone run={run} sections={sections} waiting={waiting} openNodes={openNodes} onToggleNode={onToggleNode}
-                openSections={openSections} onToggleSection={(key) => setOpenSections((current) => toggleSet(current, key))} model={model} now={now} stacked={stacked} />
-            </div>
-          )}
+        <p className="wf-empty">{isWorkflowRunTerminal(run.status) ? 'The runtime reported no steps for this workflow.' : 'Waiting for the first step…'}</p>
+      )}
+      {expanded && current && (
+        <div id={bodyId} data-testid="background-workflow-agents" className="wf-body" data-stacked={stacked || undefined} style={{ '--wf-name': nameColumn(rows, labelOf) } as React.CSSProperties}>
+          {subline && <p className="wf-sub">{subline.text}{subline.note && <span className="wf-sub-note"> · {subline.note}</span>}</p>}
+          {shareStates && <ShareBar states={shareStates} />}
+          <StageRows run={run} stage={current} rows={rows} openNodes={openNodes} onToggleNode={onToggleNode} onToggleGroup={onToggleGroup} model={model} now={now} stacked={stacked} />
         </div>
       )}
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px', padding: '9px 16px', borderTop: '1px solid var(--term-line)', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', minWidth: 0 }}>
-        {model && (<><span>{modelDisplayLabel(run.runtime, model, [])}</span><span aria-hidden style={{ color: 'var(--term-faint)' }}>·</span></>)}
-        <span>{run.nativeId}</span>
-        <span aria-hidden style={{ color: 'var(--term-faint)' }}>·</span>
-        <span>started {formatMessageTime(run.startedAt, new Date(now))}</span>
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 10 }}>
-          {run.definition && footerLink('script', run.runtime === 'claude' ? 'Script' : 'Inputs')}
-          {run.log.length > 0 && footerLink('log', `Log ${run.log.length}`)}
-        </span>
-      </div>
-      {panel === 'script' && run.definition && (
+      {expanded && (
+        <div className="wf-foot">
+          <span>{run.nativeId}</span>
+          <span aria-hidden className="wf-foot-sep">·</span>
+          <span>started {formatMessageTime(run.startedAt, new Date(now))}</span>
+          <span className="wf-foot-links">
+            {run.definition && footerLink('script', run.runtime === 'claude' ? 'Script' : 'Inputs')}
+            {run.log.length > 0 && footerLink('log', `Log ${run.log.length}`)}
+          </span>
+        </div>
+      )}
+      {expanded && panel === 'script' && run.definition && (
         <pre data-testid="workflow-definition" className="term-scrollbar" style={{ ...codePanel, margin: '0 16px 14px' }}>
           {run.definition}
         </pre>
       )}
-      {panel === 'log' && run.log.length > 0 && (
+      {expanded && panel === 'log' && run.log.length > 0 && (
         <ol aria-label="Workflow messages" style={{ margin: '0 16px 14px', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {run.log.map((entry, index) => (
             <li key={`${entry.at}-${index}`} style={{ listStyle: 'none', display: 'flex', gap: 8, fontSize: 'var(--fs-sm)', lineHeight: 1.45, minWidth: 0 }}>
-              <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-faint)', flexShrink: 0 }}>
+              <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', flexShrink: 0 }}>
                 {formatClockTime(entry.at)}
               </span>
               {entry.nodeId && <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', flexShrink: 0 }}>{entry.nodeId}</span>}

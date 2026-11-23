@@ -158,6 +158,34 @@ for (const sidebarView of ['activity', 'structure'] as const) {
 }
 
 
+test('a sidebar thread is read ahead without a hover and opens on what was read', async ({ page }) => {
+  const reads: Array<{ tree: string; limit: string | null }> = [];
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await installMockApi(page, { workspaces: [workspace], custom: async (route) => {
+    const url = new URL(route.request().url());
+    const match = url.pathname.match(/\/trees\/tree-([ab])\/messages$/);
+    if (!match) return false;
+    reads.push({ tree: match[1]!, limit: url.searchParams.get('limit') });
+    await route.fulfill({ json: { messages: messages(match[1]!) } });
+    return true;
+  } });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({
+    onboardingCompletedAt: 1, sidebarCollapsed: false, sidebarView: 'structure',
+    sidebarExpanded: { workspaces: { 'boot-ws': true }, threads: {}, branches: {} },
+  })));
+  await page.goto('/');
+  const rowB = page.locator('.terminal-sidebar [data-sidebar-row="b"]');
+  await expect(rowB).toBeVisible();
+  // Only its newest few messages.
+  await expect.poll(() => reads.filter((read) => read.tree === 'b')).toEqual([{ tree: 'b', limit: '6' }]);
+  await rowB.click();
+  const pane = page.locator('.terminal-dashboard > [data-node-id="b"]');
+  await expect(pane.getByText('Conversation B is ready', { exact: true })).toBeVisible();
+  expect(reads.filter((read) => read.tree === 'b')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test('local conversations open while connection discovery is stalled', async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });

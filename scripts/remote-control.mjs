@@ -440,21 +440,24 @@ function readHealth(config) {
       path: '/api/health',
       method: 'GET',
       headers: { Authorization: `Bearer ${config.token}` },
-      timeout: 1_000,
+
     }, (response) => {
       let body = '';
       response.setEncoding('utf8');
-      response.on('data', (chunk) => { body += chunk; });
+      response.on('error', () => resolve(null));
+      response.on('data', (chunk) => { body += chunk; if (body.length > 64_000) request.destroy(new Error('Health response too large')); });
       response.on('end', () => {
         if (response.statusCode !== 200) return resolve(null);
         try {
-          resolve(JSON.parse(body));
+          const health = JSON.parse(body);
+          resolve(health?.service === 'michi-backend' && health.status === 'healthy' ? health : null);
         } catch {
-          resolve({});
+          resolve(null);
         }
       });
     });
-    request.on('timeout', () => request.destroy());
+    const deadline = setTimeout(() => request.destroy(new Error('Health deadline')), 1_000);
+    request.on('close', () => clearTimeout(deadline));
     request.on('error', () => resolve(null));
     request.end();
   });
@@ -466,9 +469,11 @@ async function probeHealth(config) {
 
 async function waitForHealth(config, timeoutMs = HEALTH_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
+  let retryMs = 250;
   while (Date.now() < deadline) {
     if (await probeHealth(config)) return;
-    await delay(250);
+    await delay(Math.min(retryMs, Math.max(0, deadline - Date.now())));
+    retryMs = Math.min(4000, retryMs * 2);
   }
   throw new Error(`Michi did not become healthy on ${healthHostForBind(config.bindHost)}:${config.port} within ${timeoutMs}ms`);
 }
@@ -508,7 +513,9 @@ function configFingerprint(config) {
 async function startDetached(config) {
   const existing = activeBackgroundRecord(config);
   if (existing) {
-    if (existing.configFingerprint === configFingerprint(config) && await probeHealth(config)) {
+    if (existing.configFingerprint === configFingerprint(config)) {
+      // A newly launched PID may be migrating before it opens its port. Keep that owner.
+      await waitForHealth(config).catch(error => { throw new Error(`Remote Michi is busy or starting (pid ${existing.pid}). ${error.message}`); });
       return existing;
     }
     await stopDetached(config);
@@ -540,8 +547,7 @@ async function startDetached(config) {
   try {
     await waitForHealth(config);
   } catch (error) {
-    try { process.kill(-child.pid, 'SIGTERM'); } catch { /* already exited */ }
-    rmSync(config.pidFile, { force: true });
+    if (!processIsAlive(child.pid) && readPidRecord(config.pidFile)?.pid === child.pid) rmSync(config.pidFile, { force: true });
     throw new Error(`${error.message}. See ${config.logFile}`);
   }
   return record;
@@ -566,14 +572,18 @@ async function stopDetached(config) {
 
 async function installAndStartService(config) {
   await stopDetached(config);
-  writeSecureFile(config.envFile, renderEnvironmentFile(config));
   const unitPath = serviceUnitPath();
+  const env = renderEnvironmentFile(config);
+  const unit = renderSystemdUnit(config);
+  const same = existsSync(unitPath) && readFileSync(unitPath, 'utf8') === unit
+    && existsSync(config.envFile) && readFileSync(config.envFile, 'utf8') === env;
+  writeSecureFile(config.envFile, env);
   mkdirSync(path.dirname(unitPath), { recursive: true, mode: 0o700 });
-  writeFileSync(unitPath, renderSystemdUnit(config), { encoding: 'utf8', mode: 0o644 });
+  writeFileSync(unitPath, unit, { encoding: 'utf8', mode: 0o644 });
   chmodSync(unitPath, 0o644);
   runChecked('systemctl', ['--user', 'daemon-reload'], { stdio: 'inherit' });
   runChecked('systemctl', ['--user', 'enable', REMOTE_SERVICE_NAME], { stdio: 'inherit' });
-  runChecked('systemctl', ['--user', 'restart', REMOTE_SERVICE_NAME], { stdio: 'inherit' });
+  runChecked('systemctl', ['--user', same || !isServiceActive() ? 'start' : 'restart', REMOTE_SERVICE_NAME], { stdio: 'inherit' });
   await waitForHealth(config);
   return { linger: tryEnableLinger() };
 }
@@ -741,7 +751,6 @@ async function launch(options) {
   const config = resolveRemoteConfig(options);
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   chmodSync(config.dataDir, 0o700);
-  writeSecureFile(config.envFile, renderEnvironmentFile(config));
   const useService = options.service || hasSystemdUnit();
   if (useService) ensureSystemdUserAvailable();
   if (options.setup) runSetup();
@@ -752,6 +761,7 @@ async function launch(options) {
     return;
   }
 
+  writeSecureFile(config.envFile, renderEnvironmentFile(config));
   if (isServiceActive()) {
     printConnection(config, 'systemd user service', { linger: undefined });
     return;

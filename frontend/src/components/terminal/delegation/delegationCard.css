@@ -1,0 +1,35 @@
+/* A proposed delegation policy (DelegationPolicyCard): the preset save
+   card's shell and rows (MultiModelRunCard.css, graph.css); this adds the
+   rule lines, which wrap, and the list of what the policy changes. */
+.mm-card .dp-line {
+  margin: 0;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.mm-card .dp-when {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--term-muted);
+}
+.mm-card .dp-guidance { white-space: pre-wrap; }
+.mm-card .dp-changes {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mm-card .dp-changes li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.mm-card .dp-was { color: var(--term-muted); }

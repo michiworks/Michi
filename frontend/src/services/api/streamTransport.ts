@@ -3,12 +3,12 @@ import {
   STREAM_MAX_BODY_BYTES,
   STREAM_MAX_FRAME_BYTES,
   type StreamTransportRequest,
-  type StreamTransportResponse,
+  MICHI_OVERLOAD_HEADER, type StreamTransportResponse,
 } from 'michi-shared';
 import { backendRequestUrl, connectionIdFromApiUrl } from '../../config/backendIdentity';
 import { backendFetch, backendRequestOptions, backendStreamResponse } from './backendRequest';
 import { backendConnectionGeneration, backendConnectionUnavailable } from '../../config/backendConnectionState';
-import { confirmBackendConnectionUnavailable } from './backendReachability';
+import { backendOverloaded, confirmBackendConnectionUnavailable, LOCAL_BUSY_MESSAGE } from './backendReachability';
 
 const HEADER_TIMEOUT_MS = 30_000;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -122,7 +122,7 @@ export class StreamTransport {
               },
             }, { highWaterMark: MAX_BUFFER_BYTES, size: (chunk) => chunk.byteLength });
             channel.resolve(new Response([204, 205, 304].includes(frame.status) ? null : stream, {
-              status: frame.status, headers: { 'Content-Type': 'text/event-stream' },
+              status: frame.status, headers: { 'Content-Type': 'text/event-stream', ...(frame.overloaded === true ? { [MICHI_OVERLOAD_HEADER]: 'upstream' } : {}) },
             }));
           } else if (frame.type === 'data') {
             if (!channel.controller || typeof frame.text !== 'string') {
@@ -237,10 +237,13 @@ export async function fetchStream(url: string, options: RequestInit = {}, { mapP
     let response: Response;
     try { response = await current.transport.fetch(url, options); }
     catch (error) {
-      await confirmBackendConnectionUnavailable(connectionId, options.signal, generation);
+      if (await confirmBackendConnectionUnavailable(connectionId, options.signal, generation) === 'local-busy') throw new Error(LOCAL_BUSY_MESSAGE);
       throw error;
     }
-    if ([502, 503, 504].includes(response.status)) await confirmBackendConnectionUnavailable(connectionId, options.signal, generation);
+    // The guarded route may already have returned an actionable SSH or authorization diagnostic.
+    if ([502, 503, 504].includes(response.status) && !backendOverloaded(response)) {
+      await confirmBackendConnectionUnavailable(connectionId, options.signal, generation);
+    }
     return backendStreamResponse(response, connectionId, generation, options.signal, mapPayload);
   }
   // Older gateways and isolated SSE mocks retain the original HTTP transport,

@@ -206,6 +206,10 @@ export class ClaudeRuntime implements AgentRuntime {
     }
   }
 
+  refreshWarmSessions(): void {
+    this.manager.refreshWarmPool();
+  }
+
   async newSession(opts: NewAgentSessionOptions): Promise<AgentSession> {
     return this.createSession(opts);
   }

@@ -60,6 +60,28 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
     expect(twice.container.querySelector('.terminal-message-thread-source')?.textContent).toBe('From Claude Code · Plan step 3 · Review 2/2');
   });
 
+  const STEP = { runId: 'wfr_1', step: 'step', stepId: 'review-c', laneKey: 'rc', access: 'read-only', attempt: 1, context: 'fresh' } as const;
+
+  it('captions a workflow plan\'s step prompt with the step and its lane\'s label, or its key on an older message', () => {
+    const { container } = renderMessage({ text: 'Review the draft.', threadMessage: from({ ...STEP, laneLabel: 'Reviewer C' }) });
+    expect(container.querySelector('.terminal-message-thread-source')?.textContent).toBe('From Memory timing · Workflow step review-c · Reviewer C');
+    const older = renderMessage({ text: 'Review the draft.', threadMessage: from(STEP) });
+    expect(older.container.querySelector('.terminal-message-thread-source')?.textContent).toBe('From Memory timing · Workflow step review-c · Lane rc');
+  });
+
+  it('shows a workflow step prompt\'s input blocks as written', () => {
+    const open = '<<michi-input step="draft" from="Claude Code · Opus" nonce="3f9a1c07be52">>';
+    const close = '<</michi-input nonce="3f9a1c07be52">>';
+    const { container } = renderMessage({
+      text: `Review the draft.\n\n${open}\nWritten by another model (step draft).\n\\# Retry design\n${close}`,
+      threadMessage: from(STEP),
+    });
+    expect([...container.querySelectorAll('.terminal-message-user p')].map((p) => p.textContent)).toEqual([
+      'Review the draft.',
+      `${open}\nWritten by another model (step draft).\n# Retry design\n${close}`,
+    ]);
+  });
+
   it('says Fresh for a fork branch that got no history', () => {
     const { container } = renderMessage(
       { text: 'Assess it.', threadMessage: from({ runId: 'wfr_1', step: 'answer', context: 'fork', fromLabel: 'Claude Code' }) },
@@ -89,6 +111,7 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
     [{ runId: 'wfr_1', step: 'synthesis', branches: 3 } as const, 'Results from 3 branches'],
     [{ runId: 'wfr_1', step: 'addendum', branches: 1 } as const, 'Late result from 1 branch'],
     [{ runId: 'wfr_1', step: 'addendum', branches: 2 } as const, 'Late results from 2 branches'],
+    [{ runId: 'wfr_1', step: 'deliver', stepId: 'revise', branches: 1 } as const, 'Answer from revise'],
   ])('shows a %s wake as one line that opens its body', async (plan, caption) => {
     const { container, getByRole } = renderMessage({ text: '### Codex · GPT-6.1 Sol (Fork)\nEnqueue each turn.', threadMessage: from(plan, { hop: 2 }) });
     const row = container.querySelector('.mm-plan-result')!;

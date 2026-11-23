@@ -1,3 +1,5 @@
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import { michiPause } from '../michiPause';
 import { META_AGENT_FIRST_RUN_DAYS, PAGE_LIMITS, type FirstRunProgressDto, type SpacesFirstRunStatus, type WorkspaceHomeSummaryDto } from 'michi-shared';
 import type { ScheduledJobScheduler } from '../scheduledJobs/scheduler';
 import { getAiGlobalContext } from '../dbRepository';
@@ -15,16 +17,19 @@ import {
   liveHomeRun, updateHomeState, type HomeRunKind, type HomeState,
 } from './firstRunStore';
 import {
-  FIRST_RUN_MAX_CONVERSATIONS, firstRunWindowDays, hasCompletedConversation, listHistoryConversations, setFirstRunWindowDays,
+  FIRST_RUN_MAX_CONVERSATIONS, firstRunWindowDays, firstRunWorkspaceIds, listHistoryConversations, setFirstRunWindowDays,
 } from './firstRunHistory';
-import { changedSummaryHomes, homeSummaryDue, homeSummaryInput, homeSummaryPrompt } from './globalSummary';
+import { changedSummaryHomes, homeSummaryDue, homeSummaryInput, homeSummaryPrompt, type HomeSummaryInput } from './globalSummary';
 import { HOME_WRITE_ORDER_NOTE } from './firstRunWriter';
-import { resolveMetaAgentBehaviour } from './settings';
+import { resolveMetaAgentBehaviour, type MetaAgentBehaviour } from './settings';
 import { narrateFirstRunStart } from './firstRunNarration';
 import { firstRunClosed, firstRunOver, noteFirstRunProgress, noteFirstRunSummary, sweepFirstRunWindow } from './firstRunHold';
 import { getDb } from '../db';
+import { HomeSummaryDiscovery } from './homeSummaryDiscovery';
+import { isSignInFailure } from './stopReason';
 
 const IN_PROGRESS = new Set(['queued', 'reading', 'writing']);
+const retryableFirstRun = (progress: FirstRunProgressDto) => progress.state === 'failed' && isSignInFailure(progress.error);
 /** Only orders workspaces, so it looks as far back as any first run can. */
 const ORDER_DAYS = Math.max(...META_AGENT_FIRST_RUN_DAYS);
 
@@ -34,8 +39,13 @@ export function spacesFirstRunStatus(ownerUserId: string, now = Date.now()): Spa
   if (!state) return { requestedAt: null, workspaces, summary: { state: 'waiting', summarizedAt: null }, haltedReason: null, closed: false };
   const input = homeSummaryInput(ownerUserId);
   const summaryDue = resolveMetaAgentBehaviour(ownerUserId).maintainSpacesHome && homeSummaryDue(state, input, now);
+  const runnable = () => !michiPause(ownerUserId, now).paused && !!getDb().prepare(`SELECT 1
+    FROM page_maintenance_configs c JOIN scheduled_jobs j ON j.id=c.job_id
+    WHERE c.owner_user_id=? AND c.enabled=1 AND c.paused=0 AND j.enabled=1 AND j.auto_paused=0
+    AND c.workspace_id IN (SELECT value FROM json_each(?)) LIMIT 1`)
+    .get(ownerUserId, JSON.stringify(workspaces.map(home => home.workspaceId)));
   const summaryState = liveHomeRun('home-summary', ownerUserId) ? 'running'
-    : summaryDue ? 'due' : input.ready && input.fingerprint === state.summaryFingerprint ? 'done' : 'waiting';
+    : summaryDue ? (runnable() ? 'due' : 'held') : input.ready && input.fingerprint === state.summaryFingerprint ? 'done' : 'waiting';
   return { requestedAt: state.requestedAt, workspaces, summary: { state: summaryState, summarizedAt: state.summarizedAt }, haltedReason: state.haltedReason,
     closed: firstRunOver(ownerUserId) };
 }
@@ -99,15 +109,15 @@ function wakePending(scheduler: ScheduledJobScheduler, ownerUserId: string, now:
   if (jobs.length) scheduler.wakeJobs(jobs);
 }
 
-function enrollMissing(scheduler: ScheduledJobScheduler, ownerUserId: string, now: number, onlyWithConversations: boolean): void {
-  const missing = listWorkspaceHomes(ownerUserId)
-    .filter((home) => !home.firstRun && (!onlyWithConversations || hasCompletedConversation(home.workspaceId)))
-    .map((home) => ({ workspaceId: home.workspaceId, newest: newestActivity(home.workspaceId, now) }))
-    .sort((a, b) => b.newest - a.newest || a.workspaceId.localeCompare(b.workspaceId));
-  for (const entry of missing) {
-    try { enrollWorkspace(scheduler, entry.workspaceId, ownerUserId, now); }
-    catch (error) { log.warn('scheduler', 'first-run enrollment failed', { workspaceId: entry.workspaceId, error: String(error) }); }
-  }
+function missingInOrder(ownerUserId: string, now: number, completedOnly: boolean): string[] {
+  return firstRunWorkspaceIds(ownerUserId, completedOnly)
+    .map(workspaceId => ({ workspaceId, newest: newestActivity(workspaceId, now) }))
+    .sort((a, b) => b.newest - a.newest || a.workspaceId.localeCompare(b.workspaceId)).map(entry => entry.workspaceId);
+}
+
+function enrollMissingWorkspace(scheduler: ScheduledJobScheduler, ownerUserId: string, workspaceId: string, now: number): void {
+  try { enrollWorkspace(scheduler, workspaceId, ownerUserId, now); }
+  catch (error) { log.warn('scheduler', 'first-run enrollment failed', { workspaceId, error: String(error) }); }
 }
 
 /**
@@ -120,7 +130,7 @@ function enrollMissing(scheduler: ScheduledJobScheduler, ownerUserId: string, no
 export function startSpacesFirstRun(scheduler: ScheduledJobScheduler, ownerUserId: string, now = Date.now()): SpacesFirstRunStatus {
   ensureSpacesHomePageId(ownerUserId, now);
   ensureHomeState(ownerUserId, now);
-  enrollMissing(scheduler, ownerUserId, now, false);
+  for (const id of missingInOrder(ownerUserId, now, false)) enrollMissingWorkspace(scheduler, ownerUserId, id, now);
   try { narrateFirstRunStart(ownerUserId, now); }
   catch (error) { log.warn('scheduler', 'first-run start message failed', { error: String(error) }); }
   noteFirstRunProgress(ownerUserId, now);
@@ -158,11 +168,20 @@ export function retrySpacesFirstRun(scheduler: ScheduledJobScheduler, ownerUserI
  * Periodic and model-free: queues a workspace created after Spaces was opened
  * once it has a conversation.
  */
-export function sweepMetaAgentHome(scheduler: ScheduledJobScheduler, now = Date.now()): void {
+export async function sweepMetaAgentHome(scheduler: ScheduledJobScheduler, now = Date.now(), stopped = () => false): Promise<void> {
   try {
     for (const ownerUserId of listHomeStateOwners()) {
       try {
-        enrollMissing(scheduler, ownerUserId, now, true);
+        if (stopped()) return;
+        // Not the Spaces Home summary setting: it covers neither workspace homes nor the first-run window.
+        const held = () => michiPause(ownerUserId, now).paused;
+        if (held()) continue;
+        for (const id of missingInOrder(ownerUserId, now, true)) {
+          await yieldToRequests();
+          if (stopped()) return;
+          if (held()) break;
+          if (!getFirstRun(id, ownerUserId)) enrollMissingWorkspace(scheduler, ownerUserId, id, now);
+        }
         sweepFirstRunWindow(ownerUserId, now);
       } catch (error) {
         log.warn('scheduler', 'home sweep failed', { error: String(error) });
@@ -222,15 +241,41 @@ export interface PlanHomeRunInput {
   manual?: boolean;
 }
 
-/** Read-only eligibility check before reserving an AI execution; `manual` as for planHomeRun. */
-export function homeMaintenancePending(workspaceId: string, ownerUserId: string, now: number, manual = false): boolean {
-  const state = getHomeState(ownerUserId);
+/** What homeMaintenancePending reads for the whole owner, each part once and only when needed: a discovery pass shares it across the owner's workspaces. */
+export interface HomeOwnerReads {
+  state(): HomeState | null;
+  behaviour(): MetaAgentBehaviour;
+  /** The Spaces Home summary is due and none runs: a manual start by homeSummaryDue, the automatic check by `discovery`'s durable input. */
+  summaryDue(manual: boolean): boolean;
+}
+
+export function homeOwnerReads(ownerUserId: string, now: number, discovery = new HomeSummaryDiscovery()): HomeOwnerReads {
+  let state: HomeState | null | undefined;
+  let behaviour: MetaAgentBehaviour | undefined;
+  let summaryLive: boolean | undefined;
+  let input: HomeSummaryInput | undefined;
+  const reads: HomeOwnerReads = {
+    state: () => state === undefined ? (state = getHomeState(ownerUserId)) : state,
+    behaviour: () => behaviour ??= resolveMetaAgentBehaviour(ownerUserId),
+    summaryDue: (manual) => {
+      const current = reads.state();
+      if (!current || !reads.behaviour().maintainSpacesHome) return false;
+      summaryLive ??= !!liveHomeRun('home-summary', ownerUserId);
+      if (summaryLive) return false;
+      return manual ? homeSummaryDue(current, input ??= homeSummaryInput(ownerUserId), now, true) : discovery.due(current, now);
+    },
+  };
+  return reads;
+}
+
+/** Model-free discovery before reserving an AI execution; `manual` as for planHomeRun. */
+export function homeMaintenancePending(workspaceId: string, ownerUserId: string, now: number, manual = false,
+  owner: HomeOwnerReads = homeOwnerReads(ownerUserId, now)): boolean {
+  const state = owner.state();
   if (!state || state.haltedReason) return false;
-  const behaviour = resolveMetaAgentBehaviour(ownerUserId);
   const progress = getFirstRun(workspaceId, ownerUserId);
-  if (behaviour.writeWorkspaceHomes && progress && IN_PROGRESS.has(progress.state)) return true;
-  return behaviour.maintainSpacesHome && !liveHomeRun('home-summary', ownerUserId)
-    && homeSummaryDue(state, homeSummaryInput(ownerUserId), now, manual);
+  if (owner.behaviour().writeWorkspaceHomes && progress && (IN_PROGRESS.has(progress.state) || retryableFirstRun(progress))) return true;
+  return owner.summaryDue(manual);
 }
 
 /**
@@ -243,12 +288,18 @@ export function planHomeRun(input: PlanHomeRunInput): HomeRunPlan | null {
   const state = getHomeState(input.ownerUserId);
   if (!state) return null;
   const behaviour = resolveMetaAgentBehaviour(input.ownerUserId);
-  const progress = getFirstRun(input.workspaceId, input.ownerUserId);
-  if (behaviour.writeWorkspaceHomes && progress && IN_PROGRESS.has(progress.state)) {
+  let progress = getFirstRun(input.workspaceId, input.ownerUserId);
+  if (behaviour.writeWorkspaceHomes && progress && (IN_PROGRESS.has(progress.state) || retryableFirstRun(progress))) {
     if (state.haltedReason) {
       const error = `Pages upkeep stopped: ${state.haltedReason}`;
       failNow(input.workspaceId, input.ownerUserId, error, input.now);
       return { kind: 'refuse', error };
+    }
+    if (retryableFirstRun(progress)) {
+      clearFirstRunReads(input.workspaceId, input.ownerUserId);
+      // Keep the original history boundary; later conversations belong to incremental maintenance.
+      progress = queueFirstRun({ workspaceId: input.workspaceId, ownerUserId: input.ownerUserId,
+        startSeq: progress.startSeq, total: progress.total, now: progress.startedAt });
     }
     const home = listWorkspaceHomes(input.ownerUserId).find((entry) => entry.workspaceId === input.workspaceId);
     const homePageId = ensureWorkspaceHomePageId(input.workspaceId, input.ownerUserId, input.now);

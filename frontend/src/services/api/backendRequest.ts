@@ -4,7 +4,7 @@ import {
   backendConnectionGeneration, backendConnectionProvisional, backendConnectionUnavailable, whenBackendConnectionConfirmed,
 } from '../../config/backendConnectionState';
 import { ORIGIN_WINDOW_ID } from '../../config/windowIdentity';
-import { confirmBackendConnectionUnavailable } from './backendReachability';
+import { backendOverloaded, confirmBackendConnectionUnavailable, LOCAL_BUSY_MESSAGE } from './backendReachability';
 import { parseSseBlock } from './sseParser';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 
@@ -71,10 +71,14 @@ export async function backendFetch(url: string, options?: RequestInit,
   const mapPayload = request.mapPayload !== false;
   try { response = await globalThis.fetch(backendRequestUrl(url), mapPayload ? backendRequestOptions(url, init) : init); }
   catch (error) {
-    if (error instanceof TypeError) await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation);
+    if (error instanceof TypeError && await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation) === 'local-busy') throw new Error(LOCAL_BUSY_MESSAGE);
     throw error;
   }
-  if ([502, 503, 504].includes(response.status)) await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation);
+  if ([502, 503, 504].includes(response.status) && !backendOverloaded(response)
+    && await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation) === 'local-busy'
+    && !response.body) {
+    throw new Error(LOCAL_BUSY_MESSAGE);
+  }
   if (connectionId === LOCAL_BACKEND_CONNECTION_ID) return response;
   const json = response.json.bind(response);
   Object.defineProperty(response, 'json', {
@@ -82,7 +86,7 @@ export async function backendFetch(url: string, options?: RequestInit,
       let body: unknown;
       try { body = await json(); }
       catch (error) {
-        if (error instanceof TypeError) await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation);
+        if (error instanceof TypeError && !backendOverloaded(response)) await confirmBackendConnectionUnavailable(connectionId, options?.signal, generation);
         throw error;
       }
       if (response.ok && generation !== backendConnectionGeneration(connectionId)) {

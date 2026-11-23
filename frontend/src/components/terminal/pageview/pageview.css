@@ -1,0 +1,75 @@
+/* Saved pages (docs/features/unified-pages.md). Tokens only (DESIGN.md TK-02, TK-10, TK-17): the file fills its
+   box with no card around it; states are one --term-muted sentence and one action (ST-15). */
+.pv-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; background: var(--term-bg); }
+.pv-frame[data-mode='embed'] { flex: none; height: 380px; }
+.pv-doc { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px 28px; color: var(--term-fg); background: var(--term-surface); }
+.pv-doc[data-mode='embed'] { flex: none; max-height: 320px; overflow: hidden; mask-image: linear-gradient(to bottom, black 70%, transparent); }
+.pv-source { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 18px 22px; font: var(--fs-md) / 1.6 var(--font-mono); color: var(--term-fg); background: var(--term-surface); white-space: pre-wrap; }
+.pv-image { flex: 1; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 16px; }
+.pv-image img { max-width: 100%; height: auto; border: 1px solid var(--term-line); }
+.pv-image[data-mode='thumb'] { padding: 0; overflow: hidden; }
+.pv-image[data-mode='thumb'] img { width: 100%; border: 0; }
+.pv-scaled { position: relative; overflow: hidden; pointer-events: none; }
+.pv-scaled iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; background: var(--term-bg); }
+.pv-thumb-doc { height: 100%; overflow: hidden; padding: 6px 8px; zoom: 0.5; mask-image: linear-gradient(to bottom, black 60%, transparent); background: var(--term-surface); }
+.pv-thumb-state { display: grid; place-items: center; height: 100%; padding: 4px; overflow: hidden; font-size: var(--fs-xs); color: var(--term-muted); text-align: center; overflow-wrap: anywhere; }
+.pv-state { display: flex; flex-direction: column; gap: 6px; margin: auto; padding: 24px 20px; max-width: 420px; font-family: var(--ui-font); font-size: var(--fs-md); color: var(--term-muted); overflow-wrap: anywhere; }
+.pv-state strong { font-size: var(--fs-lg); font-weight: 500; color: var(--term-fg); }
+.pv-state p { margin: 0; line-height: 1.6; }
+.pv-state code { font-family: var(--font-mono); font-size: var(--fs-xs); word-break: break-all; }
+.pv-state__actions { display: flex; gap: 6px; margin-top: 8px; }
+
+/* ── The viewer (PageView.tsx) ──────────────────────────────────────────────
+   A saved page as its file: a slim bar over the file, which fills the rest. */
+.pv-view { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; color: var(--term-fg); background: var(--term-pane-bg); font-family: var(--ui-font); }
+/* Full screen: the same viewer over the window, opaque (MO-17), on the window layer (TK-26) so its tooltips,
+   menus, dialogs and toasts draw above it. -webkit-app-region: no-drag keeps the top bar's drag region under it
+   from taking its clicks in the desktop app. */
+.pv-view[data-fullscreen] { position: fixed; inset: 0; z-index: var(--z-window); -webkit-app-region: no-drag; }
+.pv-bar { display: flex; align-items: center; gap: 8px; flex: none; height: 34px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--term-line); font-size: var(--fs-sm); color: var(--term-muted); }
+/* In the desktop app the window's own buttons sit at the top left: in full screen the bar takes the top bar's
+   height and clears them as Topbar does (TOPBAR_HEIGHT 44, TRAFFIC_LIGHT_PAD 96), and drags the window like it. */
+.pv-view[data-window-inset] .pv-bar { height: 44px; padding-left: 96px; -webkit-app-region: drag; }
+.pv-view[data-window-inset] .pv-bar button { -webkit-app-region: no-drag; }
+/* What the page is, from its content; the native page pane's tag recipe (.page-pane-tag). */
+.pv-kind { flex: none; padding: 2px 5px; border-radius: var(--ui-radius-sm); background: var(--term-alt); color: var(--term-muted); font: 500 var(--fs-2xs) / 1 var(--font-mono); letter-spacing: var(--ls-caps); text-transform: uppercase; }
+.pv-bar__title { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: 500; color: var(--term-fg); }
+/* A link's address, as PanePath shows a file's path. */
+.pv-bar__where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-bar__count { color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.pv-notice { flex: none; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--term-line); font-size: var(--fs-xs); color: var(--term-muted); }
+.pv-notice[role='alert'] { color: var(--term-danger-text); }
+/* The notes dock beside the file in a wide pane, under it in a narrow one. */
+.pv-main { display: flex; flex: 1; min-height: 0; container-type: inline-size; }
+.pv-split { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.pv-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+
+/* ── Notes (PageNotes.tsx) ─────────────────────────────────────────────────── */
+.pv-notes { display: flex; flex-direction: column; flex: none; max-height: 48%; min-height: 0; border-top: 1px solid var(--term-line); background: var(--term-surface); }
+@container (min-width: 760px) {
+  .pv-split { flex-direction: row; }
+  .pv-notes { width: 320px; max-height: none; border-top: 0; border-left: 1px solid var(--term-line); }
+}
+.pv-notes__head { display: flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--term-line); }
+.pv-notes__title { margin: 0; font-size: var(--fs-lg); font-weight: 500; color: var(--term-fg); }
+.pv-notes__count { font-size: var(--fs-xs); color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.pv-notes__close { margin-left: auto; color: var(--term-muted); }
+.pv-notes__list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.pv-note { padding: 10px 12px; border-bottom: 1px solid var(--term-line); }
+.pv-note__meta { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: var(--fs-xs); color: var(--term-muted); }
+.pv-note__author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Loaded with no notes: ST-15's empty state, sized for a side panel. */
+.pv-notes__empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 24px 16px; text-align: center; }
+.pv-notes__empty > svg { flex: none; color: var(--term-faint); stroke-width: 1.3; }
+.pv-notes__empty p { margin: 0; max-width: 260px; font-size: var(--fs-md); line-height: 1.6; color: var(--term-muted); }
+.pv-notes__add { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 8px; border-top: 1px solid var(--term-line); }
+.pv-notes__field { resize: none; }
+.pv-notes__failure { margin: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--term-danger-text); }
+.pv-notes__actions { display: flex; justify-content: flex-end; }
+
+/* Touch: bars and their buttons at ST-21's sizes. */
+@media (pointer: coarse) {
+  .pv-bar, .pv-notes__head { height: 44px; }
+  .pv-bar .t-text-btn, .pv-bar .t-icon-btn, .pv-notes__close { min-width: 40px; min-height: 40px; }
+  .pv-notes__actions .ui-btn { min-height: 40px; }
+}

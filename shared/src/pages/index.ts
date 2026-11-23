@@ -5,6 +5,7 @@ export * from './changeNames';
 export * from './pageEdit';
 export * from './database';
 export * from './types';
+export * from './directory';
 export * from './templates';
 export * from './maintenance';
 export * from './components';

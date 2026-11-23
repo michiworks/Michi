@@ -201,7 +201,7 @@ test('cancellation clears queued inputs and releases session exactly once', asyn
 
   // Session released exactly once despite cancel + turn completion
   assert.equal(runtime.releases.length, 1, 'session released exactly once');
-  assert.deepEqual(runtime.releases[0], ['attempt-1', runOwner('run-1', 'attempt-1')]);
+  assert.deepEqual(runtime.releases[0], ['attempt-1', runOwner('run-1', 'attempt-1', true)]);
 
   // The queued input was never delivered (only one turn was sent)
   assert.equal(sentTexts.length, 1, 'queued input was cleared, not delivered');

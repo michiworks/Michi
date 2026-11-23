@@ -1190,13 +1190,12 @@ describe('Kiro recovery with a workflow running', () => {
 });
 
 describe('Kiro ask_user while its question cannot be shown', () => {
-  it('answers "no answer" at once instead of waiting for the timeout', async () => {
+  it('answers "no answer" at once instead of waiting for an answer nobody can give', async () => {
     const { AcpAgentRuntime } = await import('michi-runtime/internal/adapters/kiro/AcpAgentRuntime');
     const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null } as any;
     const registry = { get: () => ({ parentChatId: 'parent', cwd: '/tmp/cwd' }) } as any;
-    // A regression fails fast instead of waiting 300 s.
     const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: os.tmpdir(),
-      host: michiTestHost(), engine: 'v3', approveTimeoutMs: () => 1500 }) as any;
+      host: michiTestHost(), engine: 'v3' }) as any;
     const { client, dispatch } = harness();
     runtime.pool.set('/tmp/cwd', client);
     client.setAgentTurnHandler(() => () => {});
@@ -1209,6 +1208,36 @@ describe('Kiro ask_user while its question cannot be shown', () => {
     ]);
     assert.equal(answer, null);
     assert.equal(runtime.pendingUserInputs.size, 0, 'nothing waits for an answer nobody can give');
+  });
+
+  it('waits for the answer with no time limit, until the user, a cancelled turn or the dropped call ends it', async (t) => {
+    const { AcpAgentRuntime } = await import('michi-runtime/internal/adapters/kiro/AcpAgentRuntime');
+    const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null } as any;
+    const registry = { get: () => ({ parentChatId: 'parent', cwd: '/tmp/cwd' }) } as any;
+    const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: os.tmpdir(),
+      host: michiTestHost(), engine: 'v3' }) as any;
+    const updates: Array<{ sessionUpdate: string; requestId: number }> = [];
+    runtime.pool.set('/tmp/cwd', { injectUpdate: (_sid: string, update: any) => { updates.push(update); return true; } });
+    const questions = [{ question: 'Proceed?', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }];
+    const asked = () => updates.filter((u) => u.sessionUpdate === 'user_input_request').at(-1)!.requestId;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+
+    const answered = runtime.handleAskUser('slot-1', questions);
+    t.mock.timers.tick(24 * 60 * 60_000);
+    assert.equal(runtime.pendingUserInputs.size, 1, 'a day later the question still waits');
+    runtime.respondToUserInput(asked(), [{ question: 'Proceed?', answer: 'Yes' }]);
+    assert.deepEqual(await answered, { 'Proceed?': 'Yes' });
+
+    const cancelled = runtime.handleAskUser('slot-1', questions);
+    runtime.endMcpSessionTurn('parent');
+    assert.equal(await cancelled, null);
+
+    const call = new AbortController();
+    const dropped = runtime.handleAskUser('slot-1', questions, call.signal);
+    call.abort();
+    assert.equal(await dropped, null);
+    assert.equal(runtime.pendingUserInputs.size, 0);
+    assert.equal(updates.filter((u) => u.sessionUpdate === 'user_input_resolved').length, 3, 'each card is closed');
   });
 });
 

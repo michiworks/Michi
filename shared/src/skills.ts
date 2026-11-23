@@ -1,3 +1,4 @@
+import { isPresetName } from './multiModelPreset';
 import type { AgentCommand } from './sessionState';
 
 /**
@@ -46,6 +47,8 @@ export interface SkillSummary {
   enabled: boolean;
   /** Library only: the real folder, when the library entry is a link to a folder kept elsewhere. */
   linkTarget?: string;
+  /** Who provides it, when its origin does not say: 'Preset' for a workflow preset, which runs as a built-in skill. */
+  sourceLabel?: string;
 }
 
 export interface SkillDetail extends SkillSummary {
@@ -157,6 +160,11 @@ export function builtinSkillId(name: string): string {
   return `builtin:${name}`;
 }
 
+/** A workflow preset (shared/src/multiModelPreset.ts), run like a built-in skill. */
+export function presetSkillId(name: string): string {
+  return `preset:${name}`;
+}
+
 /** A skill a runtime reported through AgentRuntime.listSkills. */
 export function runtimeSkillId(runtimeId: string, scope: string | undefined, nativeName: string): string {
   return `runtime:${runtimeId}:${scope ?? ''}:${nativeName}`;
@@ -170,6 +178,7 @@ export function liveSkillId(runtimeId: string, nativeName: string): string {
 export type ParsedSkillId =
   | { kind: 'library'; name: string }
   | { kind: 'builtin'; name: string }
+  | { kind: 'preset'; name: string }
   | { kind: 'runtime'; runtimeId: string; scope: string; nativeName: string }
   | { kind: 'live'; runtimeId: string; nativeName: string };
 
@@ -182,6 +191,10 @@ export function parseSkillId(id: string): ParsedSkillId | null {
   if (id.startsWith('builtin:')) {
     const name = id.slice('builtin:'.length);
     return isValidSkillName(name) ? { kind: 'builtin', name } : null;
+  }
+  if (id.startsWith('preset:')) {
+    const name = id.slice('preset:'.length);
+    return isPresetName(name) ? { kind: 'preset', name } : null;
   }
   if (id.startsWith('runtime:')) {
     const rest = id.slice('runtime:'.length);

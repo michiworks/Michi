@@ -50,6 +50,7 @@ import {
   TEMPORARY_CHAT_MESSAGE, listThreads, paneArgumentNodeIds, readNode, readNodeOverview, temporaryChatRefuses,
 } from '../services/globalContext';
 import { workspaceIdKindHint } from '../services/idKindHint';
+import { chatSettingsTool } from '../services/chatSettings';
 import { michiDocsTool } from '../services/michiDocs';
 import { michiSkillsTool } from '../services/skills/michiSkillsTool';
 import { skillsAvailable } from '../services/skills/paths';
@@ -167,6 +168,13 @@ function temporaryChat(ctx: AssistantToolContext, targets?: readonly string[]): 
 }
 
 const nodeIdArg = (args: unknown): string[] => [String(isObject(args) ? args.nodeId ?? '' : '')];
+
+/** Not yet: a workflow run names no workspace for the assistant's per-target scope. Its lanes are branches, read by nodeId. */
+function refusesWorkflowRun(args: unknown): AssistantToolResult | null {
+  return isObject(args) && args.workflowRunId !== undefined
+    ? text('UNSUPPORTED: workflowRunId: the Michi assistant does not read workflow runs; inspect a step\'s branch by its nodeId instead.', true)
+    : null;
+}
 
 const workspaceIdField = z.string().trim().min(1).max(160);
 
@@ -385,6 +393,10 @@ const LAYOUT_RULES: AssistantTool = {
 };
 
 export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
+  ...(['read_settings', 'update_settings'] as const).map((name): AssistantTool => ({
+    ...builtin(name), name, label: name === 'read_settings' ? 'Read settings' : 'Update settings',
+    sequential: name === 'update_settings', execute: (ctx, args) => chatSettingsTool(name, ctx, args),
+  })),
   {
     name: 'michi_docs',
     label: 'Michi docs',
@@ -572,7 +584,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     description: `${inspectSpec.description} Works in every workspace.`,
     parameters: inspectSpec.parameters,
     execute: async (ctx, args) => {
-      const refused = temporaryChat(ctx, paneArgumentNodeIds(args));
+      const refused = temporaryChat(ctx, paneArgumentNodeIds(args)) ?? refusesWorkflowRun(args);
       if (refused) return refused;
       const raw = isObject(args) ? args : {};
       return inspectPaneTool(paneBinding(ctx), {
@@ -589,7 +601,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     description: `${readOutputSpec.description} Works in every workspace.`,
     parameters: readOutputSpec.parameters,
     execute: async (ctx, args) => {
-      const refused = temporaryChat(ctx, paneArgumentNodeIds(args));
+      const refused = temporaryChat(ctx, paneArgumentNodeIds(args)) ?? refusesWorkflowRun(args);
       if (refused) return refused;
       const raw = isObject(args) ? args : {};
       return readPaneOutputTool(paneBinding(ctx), {
@@ -610,7 +622,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     description: `${waitSpec.description} Works in every workspace.`,
     parameters: waitSpec.parameters,
     execute: async (ctx, args) => {
-      const refused = temporaryChat(ctx, paneArgumentNodeIds(args));
+      const refused = temporaryChat(ctx, paneArgumentNodeIds(args)) ?? refusesWorkflowRun(args);
       if (refused) return refused;
       const raw = isObject(args) ? args : {};
       return waitPaneTool(paneBinding(ctx), {

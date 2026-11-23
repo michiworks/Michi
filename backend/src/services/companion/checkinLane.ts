@@ -62,6 +62,7 @@ export function createCheckinLane(coordinator: Pick<CompanionCoordinator, 'tick'
       if (deps.stopped?.()) return;
       sweepCheckinIdentity(scheduler, now, deps.workspaceId());
       if (checkinEngine() !== 'scheduler') {
+        // Every tick: reconcileCheckinShadow pairs starts only within two ticks (CHECKIN_SHADOW_TOLERANCE_MS).
         coordinator.lookAsLane(now);
         return;
       }

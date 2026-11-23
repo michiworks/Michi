@@ -33,11 +33,11 @@ export function setNotificationLevel(level: ChatNotificationLevel): boolean {
  * unchanged, and the copy above. Open windows read it again on
  * `companion_changed` `notifications`. Returns the level it replaced.
  */
-export function changeUserNotificationLevel(level: ChatNotificationLevel): ChatNotificationLevel {
+export function changeUserNotificationLevel(level: ChatNotificationLevel, verify?: (prefs: Record<string, unknown>) => void): ChatNotificationLevel {
   if (!isChatNotificationLevel(level)) throw new Error('not a notification level');
   const pref = readPrefs()?.notifications;
   const previous = isChatNotificationLevel(pref) ? pref : getNotificationLevel();
-  writePrefs({ notifications: level });
+  writePrefs({ notifications: level }, verify);
   setNotificationLevel(level);
   return previous;
 }

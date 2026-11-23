@@ -12,6 +12,7 @@ import { VIEW_TYPE_LABEL, viewName } from './dbLabels';
 import { addViewOp, duplicateViewOp, renameViewOp } from './dbOps';
 import type { DbEdit } from './views/viewTypes';
 import { isImeComposing } from '../../../../lib/ime';
+import { tabStripKeyTarget } from '../../tabKeys';
 
 export const VIEW_ICON: Record<MichiDbViewType, IconComponent> = {
   table: TableIcon,
@@ -30,9 +31,9 @@ type MenuState = { kind: 'view'; view: MichiDbView; anchor: HTMLElement | { x: n
 
 /**
  * The database's saved views as tabs, each with its type's icon. ←/→ move
- * between them; right-click or ⋯ renames, duplicates or deletes one; `+`
- * makes a new one of the chosen type and opens it, or (where someone can
- * build one) asks for a custom view.
+ * between them and Home/End go to the ends; right-click or ⋯ renames,
+ * duplicates or deletes one; `+` makes a new one of the chosen type and
+ * opens it, or (where someone can build one) asks for a custom view.
  */
 export function ViewTabs({
   db,
@@ -86,10 +87,10 @@ export function ViewTabs({
       onSelect(current.id);
       return;
     }
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const at = tabStripKeyTarget(event, views.findIndex((v) => v.id === current.id), views.length);
+    if (at === null) return;
     event.preventDefault();
-    const index = views.findIndex((v) => v.id === current.id);
-    const next = views[(index + (event.key === 'ArrowRight' ? 1 : -1) + views.length) % views.length];
+    const next = views[at];
     onSelect(next.id);
     tabOf(next)?.focus();
   };

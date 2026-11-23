@@ -976,6 +976,16 @@ describe("Michi's own records (proposeAgent)", () => {
     assert.equal(window.of('attention_notification').length, 2, 'while the panel has focus a post asks nobody');
   });
 
+  test('the agent learns whether its item was announced or left quiet', () => {
+    const { service, clock } = setup({ level: () => 'off' });
+    const decisions: boolean[] = [];
+    service.proposeAgent({ ...needsYou, onDecision: sent => decisions.push(sent) }, 'ws-michi', LOCAL);
+    clock.advance(1_000);
+    service.proposeAgent({ ...needsYou, fact: 'item:v2', isCurrent: () => false, onDecision: sent => decisions.push(sent) }, 'ws-michi', LOCAL);
+    clock.advance(1_000);
+    assert.deepEqual(decisions, [false, false]);
+  });
+
   test('its records survive a restart with their targets, and go with Michi\'s workspace', () => {
     const { clock, service } = setup();
     service.proposeAgent(update, 'ws-michi', LOCAL);

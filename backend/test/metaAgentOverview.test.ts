@@ -18,6 +18,7 @@ import { ScheduledJobScheduler, type ScheduledJobExecutor } from '../src/service
 import { metaAgentOverview, setMetaAgentPaused, startOfLocalDay } from '../src/services/metaAgent/overview';
 import { metaAgentUsageToday } from '../src/services/metaAgent/todayUsage';
 import { setFirstRunWindowDays } from '../src/services/metaAgent/firstRunHistory';
+import { createHomeRun, finishHomeRun } from '../src/services/metaAgent/firstRunStore';
 import { setupMetaAgentOverviewRoutes } from '../src/routes/metaAgentOverview';
 import { recordMetaAgentGuardCheck } from '../src/services/metaAgent/guardStatus';
 import { resolveBackgroundRuntime } from '../src/services/metaAgent/settings';
@@ -107,6 +108,17 @@ function session(jobId: string, workspaceId: string, startedAt: number): void {
 function page(id: string, workspaceId: string, title: string, owner = LOCAL): void {
   getDb().prepare(`INSERT INTO pages(id,owner_user_id,workspace_id,title,blocks,updated_at,created_at) VALUES(?,?,?,?,'[]',1,1)`)
     .run(id, owner, workspaceId, title);
+}
+
+function summaryReceipt(input: {
+  id: string; owner?: string; workspaceId?: string; at: number; state?: string; resultJson?: string | null; projectionJson?: string | null;
+}): void {
+  getDb().prepare(`INSERT INTO meta_agent_home_runs
+    (id,kind,owner_user_id,workspace_id,job_id,run_id,target_page_id,state,result_json,rewrote_blocks_json,created_at,updated_at)
+    VALUES(?,'home-summary',?,?,?,?,?,?,?,?,?,?)`).run(
+    input.id, input.owner ?? LOCAL, input.workspaceId ?? 'ws-summary', `job-${input.id}`, `run-${input.id}`, 'summary-page',
+    input.state ?? 'written', input.resultJson ?? null, input.projectionJson ?? null, input.at, input.at + 100,
+  );
 }
 
 function plan(input: {
@@ -301,6 +313,74 @@ describe('Meta agent overview', () => {
       { time: at(10, 12), state: 'done', workspaceId: null, workspaceCount: 2, changedHomes: ['agent-desk', 'rabbitholes'], rewroteBlocks: ['本周重点', '各 workspace'], error: undefined, noModelCall: false },
       { time: at(9, 40), state: 'done', workspaceId: null, workspaceCount: 3, changedHomes: ['agent-desk', 'rabbitholes', 'sample-dashboard'], rewroteBlocks: [], error: undefined, noModelCall: false },
     ], 'a person\'s edit and the Spaces Home\'s own changes are not home changes; a record whose run ended undecided is no row');
+  });
+
+  test('new summary receipts preserve a small display projection and overview does not reread their full results', () => {
+    workspace('ws-summary', 'Summary');
+    const created = createHomeRun({ kind: 'home-summary', ownerUserId: LOCAL, workspaceId: 'ws-summary',
+      jobId: 'job-summary', runId: 'run-summary', targetPageId: 'summary-page', fingerprint: 'f', now: at(9) })!;
+    const names = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven'];
+    const result = { applied: names.map((title) => ({ after: { kind: 'block', exists: true,
+      block: { title, text: title === 'One' ? 'x'.repeat(1_000_000) : 'body' } } })), proposed: [] };
+    assert.equal(finishHomeRun(created.id, { state: 'written', result }, at(9, 1)), true);
+    const receipt = getDb().prepare('SELECT result_json,rewrote_blocks_json FROM meta_agent_home_runs WHERE id=?')
+      .get(created.id) as { result_json: string; rewrote_blocks_json: string };
+    assert.deepEqual(JSON.parse(receipt.rewrote_blocks_json), names);
+    assert.ok(receipt.result_json.length > 1_000_000);
+    assert.ok(receipt.rewrote_blocks_json.length < 100);
+    assert.equal(finishHomeRun(created.id, { state: 'written', result: { applied: [], proposed: [] } }, at(9, 2)), false,
+      'a repeated finish cannot change the receipt or its projection');
+    getDb().prepare("UPDATE meta_agent_home_runs SET result_json='{unreadable' WHERE id=?").run(created.id);
+    const overview = metaAgentOverview({ ownerUserId: LOCAL, now, dayStart: DAY });
+    const row = overview.recentRuns.find((row) => row.kind === 'summary')!;
+    assert.equal(row.writes, 7, 'count includes every distinct name, even those beyond the display limit');
+    assert.deepEqual(row.rewroteBlocks, names.slice(0, 5));
+  });
+
+  test('legacy display backfill is bounded to recent owner receipts and is reused across polls', () => {
+    workspace('ws-summary', 'Summary');
+    workspace('ws-foreign-summary', 'Other summary', 'other');
+    for (let i = 0; i < 21; i++) {
+      summaryReceipt({ id: `legacy-${i}`, at: at(9) + i,
+        resultJson: JSON.stringify({ applied: [{ before: { kind: 'block', exists: true, block: { title: `Block ${i}` } } }] }) });
+    }
+    summaryReceipt({ id: 'foreign-summary', owner: 'other', workspaceId: 'ws-foreign-summary', at: at(10),
+      resultJson: JSON.stringify({ applied: [{ after: { kind: 'block', exists: true, block: { title: 'Private' } } }] }) });
+    const first = metaAgentOverview({ ownerUserId: LOCAL, now, dayStart: DAY }).recentRuns;
+    assert.equal(first.length, 20);
+    assert.deepEqual(first.map((row) => row.rewroteBlocks), Array.from({ length: 20 }, (_, i) => [`Block ${20 - i}`]));
+    const rows = getDb().prepare('SELECT id,rewrote_blocks_json,updated_at FROM meta_agent_home_runs ORDER BY id')
+      .all() as Array<{ id: string; rewrote_blocks_json: string | null; updated_at: number }>;
+    assert.equal(rows.filter((row) => row.rewrote_blocks_json !== null).length, 20);
+    assert.equal(rows.find((row) => row.id === 'legacy-0')!.rewrote_blocks_json, null, 'older history stays untouched');
+    assert.equal(rows.find((row) => row.id === 'foreign-summary')!.rewrote_blocks_json, null, 'other owners stay untouched');
+    assert.equal(rows.find((row) => row.id === 'legacy-20')!.updated_at, at(9) + 120, 'display backfill preserves receipt time');
+    getDb().prepare("UPDATE meta_agent_home_runs SET result_json='{unreadable' WHERE rewrote_blocks_json IS NOT NULL").run();
+    assert.deepEqual(metaAgentOverview({ ownerUserId: LOCAL, now, dayStart: DAY }).recentRuns, first,
+      'projected history no longer depends on its full result');
+  });
+
+  test('missing or corrupt legacy results and projections recover without reading unsettled results', () => {
+    workspace('ws-summary', 'Summary');
+    summaryReceipt({ id: 'missing', at: at(9), resultJson: null });
+    summaryReceipt({ id: 'corrupt-result', at: at(9, 1), resultJson: '{broken' });
+    summaryReceipt({ id: 'invalid-shape', at: at(9, 2), resultJson: '{"applied":[null],"proposed":42}' });
+    summaryReceipt({ id: 'corrupt-projection', at: at(9, 3), projectionJson: '{broken',
+      resultJson: '{"proposed":[{"after":{"kind":"block","exists":true,"block":{"title":"Recovered"}}}]}' });
+    summaryReceipt({ id: 'failed', at: at(9, 4), state: 'failed', resultJson: '{broken' });
+    summaryReceipt({ id: 'no-change', at: at(9, 5), state: 'no_change', resultJson: '{broken' });
+    summaryReceipt({ id: 'active', at: at(9, 6), state: 'active', resultJson: '{broken' });
+    const rows = metaAgentOverview({ ownerUserId: LOCAL, now, dayStart: DAY }).recentRuns;
+    assert.deepEqual(rows.map((row) => row.rewroteBlocks), [[], [], ['Recovered'], [], [], []]);
+    const receipts = getDb().prepare('SELECT id,rewrote_blocks_json FROM meta_agent_home_runs').all() as
+      Array<{ id: string; rewrote_blocks_json: string | null }>;
+    for (const id of ['missing', 'corrupt-result', 'invalid-shape']) {
+      assert.equal(receipts.find((row) => row.id === id)!.rewrote_blocks_json, '[]');
+    }
+    assert.equal(receipts.find((row) => row.id === 'corrupt-projection')!.rewrote_blocks_json, '["Recovered"]');
+    for (const id of ['failed', 'no-change', 'active']) {
+      assert.equal(receipts.find((row) => row.id === id)!.rewrote_blocks_json, null);
+    }
   });
 
   test('cursors, today and recent runs come from the configs, plans, receipts and runs', () => {

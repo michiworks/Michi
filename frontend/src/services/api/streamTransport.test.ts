@@ -248,7 +248,7 @@ describe('multiplexed stream transport', () => {
     await expect((await second).text()).resolves.toBe('');
   });
 
-  for (const failure of ['response', 'socket', 'body']) {
+  for (const failure of ['response', 'socket', 'body', 'overload']) {
     it(`keeps a reachable remote loaded after a multiplexed ${failure} failure without replaying the message`, async () => {
       const connectionId = `reachable-${failure}`;
       markBackendConnectionReady(connectionId);
@@ -259,7 +259,13 @@ describe('multiplexed stream transport', () => {
         method: 'POST', body: '{"turnId":"original"}',
       });
       const socket = await openSocket();
-      if (failure === 'response') {
+      if (failure === 'overload') {
+        socket.receive({ type: 'headers', id: '1', status: 504, overloaded: true });
+        socket.receive({ type: 'end', id: '1' });
+        const response = await pending;
+        expect(response.status).toBe(504);
+        expect(response.headers.has('x-michi-overload')).toBe(true);
+      } else if (failure === 'response') {
         socket.receive({ type: 'headers', id: '1', status: 502 });
         socket.receive({ type: 'data', id: '1', text: '{"error":"failed"}' });
         socket.receive({ type: 'end', id: '1' });
@@ -277,7 +283,7 @@ describe('multiplexed stream transport', () => {
       }
       expect(backendConnectionUnavailable(connectionId)).toBe(false);
       expect(socket.sent).toHaveLength(1);
-      expect(fetchMock.mock.calls.map(([url]) => String(url).split('/').at(-1))).toEqual(['stream-transport', 'health']);
+      expect(fetchMock.mock.calls.map(([url]) => String(url).split('/').at(-1))).toEqual(failure === 'overload' ? ['stream-transport'] : ['stream-transport', 'health']);
     });
   }
 });

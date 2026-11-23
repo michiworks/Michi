@@ -45,7 +45,8 @@ export function setupArtifactRoutes(deps: ArtifactRouteDeps = {}): express.Route
       || typeof req.query.path !== 'string') return res.status(404).end();
     try {
       const root = resolveWorkspaceRoot(req, workspaceId);
-      const { realPath } = resolveWorkspaceRegularFile(req.query.path, root);
+      const relative = path.isAbsolute(req.query.path) ? path.relative(root, req.query.path) : req.query.path;
+      const { realPath } = resolveWorkspaceRegularFile(relative, root);
       res.setHeader('Content-Type', 'application/octet-stream');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
@@ -117,11 +118,14 @@ export function setupArtifactRoutes(deps: ArtifactRouteDeps = {}): express.Route
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const imageMime = preview ? imageMimeType(real) : undefined;
-    if (imageMime) {
+    const pdf = (preview || req.query.preview === 'contained') && path.extname(real).toLowerCase() === '.pdf';
+    if (imageMime || pdf) {
       try {
-        return res.json({ content: `data:${imageMime};base64,${fs.readFileSync(real).toString('base64')}`, imageMime,
+        const bytes = fs.readFileSync(real);
+        if (pdf && !bytes.subarray(0, 1024).includes('%PDF-')) return res.status(415).json({ error: 'Invalid PDF file' });
+        return res.json({ content: `data:${imageMime ?? 'application/pdf'};base64,${bytes.toString('base64')}`, imageMime, pdf: pdf || undefined,
           path: resolvedPath, basename: path.basename(real), extension: path.extname(real).slice(1), size: stat.size, modifiedAt: stat.mtimeMs });
-      } catch { return res.status(500).json({ error: 'Failed to read image' }); }
+      } catch { return res.status(500).json({ error: 'Failed to read preview' }); }
     }
 
     // 5. Read as UTF-8 text

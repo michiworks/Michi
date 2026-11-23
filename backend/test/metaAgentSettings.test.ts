@@ -108,6 +108,22 @@ describe('Meta agent settings', () => {
     assert.deepEqual(resolveBackgroundRuntime(), expected);
   });
 
+  test('background speed is persisted independently of following or overriding the global runtime', () => {
+    updateMetaAgentSettings({ serviceTier: 'ultrafast' });
+    assert.equal(getMetaAgentSettings().serviceTier, 'ultrafast');
+    assert.equal(resolveBackgroundRuntime().serviceTier, 'ultrafast');
+    assert.equal(resolveBackgroundRuntime().followsGlobal, true);
+    updateMetaAgentSettings({ runtimeId: 'codex' });
+    assert.equal(resolveBackgroundRuntime().serviceTier, 'ultrafast');
+    updateMetaAgentSettings({ runtimeId: null });
+    assert.equal(resolveBackgroundRuntime().serviceTier, 'ultrafast');
+    assert.throws(() => updateMetaAgentSettings({ serviceTier: 'Ultra Fast!' }), MetaAgentSettingsError);
+    assert.equal(resolveBackgroundRuntime().serviceTier, 'ultrafast');
+    updateMetaAgentSettings({ serviceTier: null });
+    assert.equal(resolveBackgroundRuntime().serviceTier, undefined);
+    assert.equal(getMetaAgentSettings().serviceTier, undefined);
+  });
+
   test('null fields of an explicit choice follow the global values for that runtime', () => {
     updateMetaAgentSettings({ runtimeId: 'kiro' });
     assert.deepEqual(resolveBackgroundRuntime(), { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: 'high', followsGlobal: false });
@@ -271,6 +287,7 @@ describe('Meta agent settings', () => {
       assert.equal((await call('PUT', '/api/meta-agent/settings', [1])).status, 400);
       assert.equal((await call('PUT', '/api/meta-agent/settings', { firstRunDays: 60 })).status, 400);
       assert.equal((await call('PUT', '/api/meta-agent/settings', { writeWorkspaceHomes: 'false' })).status, 400);
+      assert.equal((await call('PUT', '/api/meta-agent/settings', { serviceTier: 'Ultra Fast!' })).status, 400);
       const writes = await call('PUT', '/api/meta-agent/settings', { writeWorkspaceHomes: false, maintainSpacesHome: true, firstRunDays: 90 });
       assert.equal(writes.status, 200, JSON.stringify(writes.body));
       assert.deepEqual(writes.body.settings, { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: 'low',
@@ -278,6 +295,10 @@ describe('Meta agent settings', () => {
       const back = await call('PUT', '/api/meta-agent/settings', { runtimeId: null });
       assert.equal(back.body.resolved.followsGlobal, true);
       assert.equal(back.body.resolved.runtimeId, 'claude');
+      const fast = await call('PUT', '/api/meta-agent/settings', { serviceTier: 'ultrafast' });
+      assert.equal(fast.status, 200);
+      assert.equal(fast.body.settings.serviceTier, 'ultrafast');
+      assert.equal(fast.body.resolved.serviceTier, 'ultrafast');
     });
 
     test('authenticated remote owners can read settings and overview and update settings', async () => {

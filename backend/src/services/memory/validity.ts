@@ -66,3 +66,11 @@ export function endOfDay(day: string): number | null {
 export function lastValidDay(validUntil: number): string {
   return memoryDay(validUntil - 1);
 }
+
+/** Local midnight after this many calendar days, including across DST. */
+export function localMidnightInDays(at: number, days: number): number {
+  const day = new Date(at);
+  day.setHours(0, 0, 0, 0);
+  day.setDate(day.getDate() + days);
+  return day.getTime();
+}

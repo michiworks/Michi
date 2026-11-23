@@ -174,6 +174,9 @@ export interface CompanionWorkerReport {
 
 /** Everything a hidden turn's note may draw on; the turn's kind decides which parts it uses. */
 export interface CompanionMaterial {
+  reviewItems?: CompanionItemDto[];
+  confirmEmailAddress?: string;
+  triageFeedback?: Array<{ id: number; title: string; reason: string }>;
   now: number;
   /** When the Companion last looked (its previous turn of this kind), if ever. */
   lastLookAt: number | null;
@@ -255,6 +258,7 @@ export interface CompanionTurnRunner {
 export interface CompanionDeepReads {
   crDetail(cr: string): Promise<{ ok: boolean; text: string }>;
   pipelineDetail(pipelineName: string): Promise<{ ok: boolean; text: string }>;
+  emailRead?(itemId: string): Promise<{ ok: boolean; text: string }>;
   emailSearch(query: string, limit: number): Promise<{ ok: boolean; text: string }>;
 }
 

@@ -10,9 +10,27 @@
   display: flex;
   flex-direction: column;
   background: var(--term-surface);
-  border-left: 1px solid var(--term-line);
   color: var(--term-fg);
   font-family: var(--ui-font);
+  /* The frame clips what rises in it, as a pane's wrapper does: only vertically, so the resize edge over its left side still shows. */
+  overflow-y: clip;
+}
+/* Share the preceding pane's edge instead of adding a second pixel beside it. */
+.companion-panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  border-left: 1px solid var(--term-line);
+  pointer-events: none;
+}
+/* What the frame holds: it rises as a docked panel opens (paneEntrance) while the frame stays put. */
+.companion-panel__surface {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 /* A narrow window has no room beside the page: the panel covers it, and the
    phone drawer (its scrim and sidebar) opens over it. */
@@ -22,7 +40,9 @@
   width: auto;
   max-width: none;
   z-index: calc(var(--z-sidebar-scrim) - 1);
-  border-left: 0;
+}
+.companion-panel[data-layout='overlay']::before {
+  display: none;
 }
 .companion-panel__resize {
   position: absolute;
@@ -90,26 +110,6 @@
   text-overflow: ellipsis;
 }
 .companion-head__status[data-tone='warn'] { color: var(--term-danger-text, var(--term-danger)); }
-.companion-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--term-muted);
-  font: inherit;
-  font-size: var(--fs-md);
-  line-height: 1;
-  cursor: pointer;
-}
-.companion-icon-btn:hover { background: var(--term-alt); color: var(--term-fg); }
-.companion-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.companion-icon-btn[aria-pressed='true'] { color: var(--term-accent); }
 .companion-head__bar {
   display: flex;
   align-items: center;
@@ -128,34 +128,21 @@
 .companion-head[data-compact] .companion-tabs { margin-left: 4px; }
 .companion-head[data-compact] .companion-needs-pill { margin-left: auto; align-self: center; }
 .companion-head[data-compact] .companion-head__status { margin-left: 4px; text-align: right; }
+/* .t-underline-tab (index.css) draws the states; the underline sits on the header's line. */
 .companion-tab {
-  position: relative;
+  margin-bottom: -1px;
   padding: 6px 8px 7px;
-  border: 0;
-  background: transparent;
-  color: var(--term-muted);
   font: inherit;
   font-size: var(--fs-md);
-  cursor: pointer;
 }
-.companion-tab:hover { color: var(--term-fg); }
-.companion-tab[aria-selected='true'] { color: var(--term-fg); }
-.companion-tab[aria-selected='true']::after {
-  content: '';
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-accent);
-}
+/* A count on the accent takes the accent button's fill and ink (TK-04), which
+   read with any picked accent. */
 .companion-tab__count {
   margin-left: 5px;
   padding: 0 5px;
   border-radius: var(--ui-radius-pill);
-  background: var(--term-accent);
-  color: var(--term-bg);
+  background: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   line-height: 14px;
@@ -186,6 +173,8 @@
   text-underline-offset: 3px;
 }
 .companion-link-btn:hover { color: var(--term-fg); }
+/* The footer's links stand alone, so they take a 25px hit area; the negative margin keeps the line. */
+.companion-activity .companion-link-btn { margin: -5px -4px; padding: 5px 4px; border-radius: var(--ui-radius-sm); }
 .companion-stale {
   margin: 0;
   padding: 4px 14px;
@@ -289,42 +278,40 @@
 .companion-conversation .terminal-composer { left: 10px !important; right: 10px !important; }
 .companion-conversation .term-scrollbar { padding-left: 14px !important; padding-right: 14px !important; }
 .companion-conversation [data-testid='turn-usage'] { display: none; }
-/* The Companion's choices, up to three short replies: buttons on one line, no "Explore further"
-   heading, no Branch (it answers here). A line too long for the panel scrolls sideways; the end
-   padding is as wide as the fade, so a line that fits never fades and the last one ends clear. */
+/* The Companion's choices, up to three short replies: small 28px buttons right under the message's
+   actions, with no separator, no "Explore further" heading and no Branch (it answers here). A line
+   too long for the panel wraps; a choice too long for a line ends in an ellipsis. */
+/* The message above ends in a 10px margin: -4px leaves 6px under its actions. */
+.companion-conversation .t-followups { margin-top: -4px; padding-top: 0; border-top: 0; }
 .companion-conversation .t-followups-heading,
 .companion-conversation .t-followup-branch { display: none; }
 .companion-conversation .t-followups > div:has(> .t-followup-row) {
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  padding: 2px 24px 2px 0;
-  scrollbar-width: thin;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-}
-@media (hover: none) {
-  .companion-conversation .t-followups > div:has(> .t-followup-row) { scrollbar-width: none; }
-  .companion-conversation .t-followups > div::-webkit-scrollbar { display: none; }
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .companion-conversation .t-followup-row {
   display: flex;
   flex: none;
-  max-width: 85%;
+  max-width: 100%;
   min-height: 0;
-  border: 1px solid var(--term-line-s);
+  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
+  font-size: var(--fs-lg);
 }
-.companion-conversation .t-followup-row + .t-followup-row { border-top: 1px solid var(--term-line-s); }
+.companion-conversation .t-followup-row + .t-followup-row { border-top: 1px solid var(--term-line); }
 .companion-conversation .t-followup-row::before { display: none; }
 .companion-conversation .t-followup-text {
   flex: 1 1 auto;
-  min-height: 38px;
-  padding: 7px 14px;
+  min-height: 26px;
+  padding: 0 10px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Touch: the button stays small to look at and takes taps across 40px (ST-21). */
+@media (pointer: coarse) {
+  .companion-conversation .t-followup-text::after { content: ''; position: absolute; inset: -6px -3px; }
 }
 @media (hover: hover) {
   .companion-conversation .t-followup-row:not([data-disabled='true']):hover { background: var(--term-alt); border-color: var(--term-mid); }
@@ -350,17 +337,14 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 0 18px;
+  padding: 12px 12px 18px;
 }
-.companion-section {
-  padding: 8px 14px 10px;
-}
-.companion-section + .companion-section { border-top: 1px solid var(--term-line); }
+.companion-section + .companion-section { margin-top: 12px; }
 .companion-section__head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin: 8px 6px 6px;
 }
 .companion-section__head .michi-section-label { flex: 1; min-width: 0; }
 .companion-empty { margin: 2px 0 0; font-size: var(--fs-md); color: var(--term-muted); }
@@ -369,7 +353,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 0 14px 10px;
+  margin: 0 0 10px;
 }
 .companion-health__line {
   display: grid;
@@ -385,226 +369,394 @@
 .companion-health__line > svg { margin-top: 2px; color: var(--term-danger-text); }
 .companion-health__line > .ui-btn { align-self: center; }
 
-/* How many things wait: counted from the rows below it, never written ahead of them. */
+/* How many things wait: counted from the rows below it, never written ahead of them. Expand all sits on its right. */
+.companion-today__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 4px 10px;
+}
 .companion-today__head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 0;
-  padding: 2px 14px 4px;
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.35;
+  font-size: var(--fs-2xl);
+  font-weight: 500;
+  line-height: 1.3;
   letter-spacing: var(--ls-tight);
 }
+.companion-today__count { font-size: var(--fs-4xl); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.companion-fold-all { flex-shrink: 0; }
+@media (hover: none) and (pointer: coarse) {
+  .companion-fold-all { min-height: 40px; margin-block: -8px; }
+}
 
-/* A fold: what is inside, how much, and its rows in one frame (TR-18 one-frame disclosure). */
+/* One card per section (iOS inset grouped, M3 segmented lists): its rows
+   are split by a hairline that starts at their words. */
+.companion-group {
+  border: 1px solid color-mix(in srgb, var(--term-line) 70%, transparent);
+  border-radius: var(--ui-radius);
+  background: var(--term-surface);
+  overflow: clip;
+}
+.companion-group > :is(.companion-row, .companion-fold, .companion-reminder),
+.companion-fold__body > :is(.companion-line, .companion-moved),
+.companion-members > .companion-line { position: relative; }
+.companion-group > :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add) + :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add)::after,
+.companion-fold__body > :is(.companion-line, .companion-moved, .companion-row)::after,
+.companion-members > .companion-line::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 54px;
+  right: 0;
+  height: 1px;
+  z-index: 2;
+  background: color-mix(in srgb, var(--term-line) 70%, transparent);
+  pointer-events: none;
+}
+
+/* A fold: one row of its card; its rows open under it in one frame (TR-18 one-frame disclosure). */
+.companion-fold { position: relative; }
 .companion-fold__summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
-  min-height: 26px;
-  padding: 4px 2px;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 12px;
   border: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--term-fg);
   font: inherit;
   font-size: var(--fs-lg);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--t-quick) var(--t-ease);
 }
-.companion-fold__summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companion-fold__summary > svg { flex-shrink: 0; color: var(--term-muted); transition: transform var(--t-soft) var(--t-ease); }
-.companion-fold__summary[aria-expanded='true'] > svg { transform: rotate(90deg); }
 @media (hover: hover) {
   .companion-fold__summary:hover { background: var(--term-hover-bg, var(--term-alt)); }
 }
-.companion-fold__meta {
-  margin-left: auto;
+.companion-fold__summary:active { background: var(--term-hover-bg, var(--term-alt)); }
+.companion-fold__summary:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.companion-fold__icon {
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  color: var(--term-faint);
-}
-.companion-fold__body { padding: 0 0 4px 20px; }
-/* The rows folded under "Waiting on you" are the same rows as the ones above them: no indent. */
-.companion-fold--spill > .companion-fold__body { padding-left: 0; }
-.companion-fold--spill > .companion-fold__body > .companion-row:first-child {
-  border-top: 1px solid color-mix(in srgb, var(--term-line) 60%, transparent);
-}
-
-/* ── Item rows ──────────────────────────────────────────────── */
-.companion-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: 8px;
-  padding: 7px 4px 7px 2px;
+  display: inline-grid;
+  place-items: center;
   border-radius: var(--ui-radius-sm);
-  /* The highlight of a row a notice brought into view fades out (CompanionToday). */
-  transition: background-color var(--t-slow) ease-out;
+  background: var(--term-alt);
+  color: var(--term-mid);
 }
-.companion-row + .companion-row { border-top: 1px solid color-mix(in srgb, var(--term-line) 60%, transparent); }
-.companion-row[data-focused],
-.companion-line[data-focused] { background: var(--term-select-f, var(--term-alt)); transition: none; }
-@media (prefers-reduced-motion: reduce) {
-  .companion-row,
-  .companion-line { transition: none; }
+.companion-fold__words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.companion-fold__label,
+.companion-fold__sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companion-fold__sub { font-size: var(--fs-md); color: var(--term-mid); }
+.companion-fold__meta { flex-shrink: 0; font-size: var(--fs-sm); color: var(--term-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.companion-fold__count {
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-alt);
+  color: var(--term-fg);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.companion-row__icon { display: inline-flex; padding-top: 2px; color: var(--term-muted); }
-.companion-row__main { min-width: 0; }
-.companion-row__line {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--fs-lg);
-  line-height: 1.35;
+.companion-fold__chev { flex-shrink: 0; color: var(--term-muted); transition: transform var(--t-soft) var(--t-ease); }
+.companion-fold__summary[aria-expanded='true'] > .companion-fold__chev { transform: rotate(90deg); }
+.companion-fold__body { padding-bottom: 4px; }
+.companion-fold__body > .companion-card__actions { padding: 4px 12px 8px 54px; }
+/* The rows folded under "Waiting on you" are the same rows as the ones above them. */
+.companion-fold--spill > .companion-fold__summary { padding-left: 54px; }
+.companion-fold--spill > .companion-fold__body { padding-bottom: 0; }
+
+/* ── Item rows and lines ────────────────────────────────────── */
+/* The row is the button (owner, 2026-11-22): .companion-hit stretches over
+   it (ST-20), its ⋯ and a reminder's Done sit above; no buttons under the
+   words. */
+.companion-row__host { position: relative; --swipe-x: 0px; --swipe-settle: 0s; }
+.companion-row__host[data-swipe] { overflow: clip; }
+:is(.companion-row__head, .companion-line__head) {
+  position: relative;
+  /* The fill (::before) sits under the words, above the row's own background. */
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  column-gap: 10px;
+  background: var(--term-surface);
+  transform: translateX(var(--swipe-x));
+  transition: transform var(--swipe-settle), background-color var(--t-slow) ease-out;
 }
-.companion-row__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.companion-row__age { flex-shrink: 0; font-size: var(--fs-sm); color: var(--term-faint); font-family: var(--font-mono); }
+.companion-row__head { grid-template-columns: 32px minmax(0, 1fr) auto; min-height: 56px; padding: 10px 12px; }
+.companion-line__head { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; padding: 8px 12px 8px 54px; }
+:is(.companion-row__head, .companion-line__head)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--term-hover-bg, var(--term-alt));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  :is(.companion-row__head, .companion-line__head)[data-opens]:has(> .companion-hit:hover)::before { opacity: 1; }
+}
+:is(.companion-row__head, .companion-line__head)[data-opens]:has(> .companion-hit:active)::before { opacity: 1; }
+/* The item a notice brought into view, highlighted; it fades out (CompanionToday). */
+.companion-row[data-focused] .companion-row__head,
+.companion-line[data-focused] > .companion-row__host > .companion-line__head { background: var(--term-select-f, var(--term-alt)); transition: none; }
+.companion-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.companion-hit:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.companion-hit:disabled { cursor: progress; }
+
+.companion-row__icon {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+}
+.companion-row__icon > svg { width: 16px; height: 16px; }
+.companion-row__icon[data-source='michi'] { background: var(--term-accent-f); color: var(--term-accent); }
+.companion-row__icon[data-source='cr'] { background: var(--term-mauve-f); color: var(--term-mauve); }
+/* An item that interrupts (severity now): its icon says so, nothing else changes. */
+.companion-row[data-now] .companion-row__icon { background: var(--term-danger-f); color: var(--term-danger-text); }
+.companion-row__main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.companion-row__line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-lg); line-height: 1.35; }
+:is(.companion-row__title, .companion-line__title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companion-row__title { font-weight: 500; }
 .companion-row__new {
   flex-shrink: 0;
   width: 6px;
   height: 6px;
-  align-self: center;
   border-radius: var(--ui-radius-pill);
   background: var(--term-accent);
 }
-.companion-row__summary { margin: 2px 0 0; font-size: var(--fs-md); color: var(--term-mid); line-height: 1.45; }
-.companion-row__actions {
-  display: flex;
-  flex-wrap: wrap;
+.companion-row__sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-md); line-height: 1.4; color: var(--term-mid); }
+.companion-line__sub { color: var(--term-muted); }
+.companion-row__summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companion-row__notice { display: inline-flex; flex-shrink: 0; color: var(--term-muted); }
+:is(.companion-row__why, .companion-row__by) { margin: 4px 0 0; font-size: var(--fs-md); line-height: 1.45; color: var(--term-muted); }
+.companion-row__side { display: flex; align-items: center; gap: 4px; }
+:is(.companion-row__age, .companion-line__meta) { flex-shrink: 0; font-size: var(--fs-sm); color: var(--term-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.companion-row__chev { flex-shrink: 0; color: var(--term-muted); transition: transform var(--t-soft) var(--t-ease); }
+:is(.companion-row__head, .companion-line__head):has(> .companion-hit[aria-expanded='true']) .companion-row__chev { transform: rotate(90deg); }
+.companion-tools { display: inline-flex; align-items: center; }
+/* Above the stretched click target. */
+.companion-tool { position: relative; z-index: 1; }
+.companion-today .companion-tool.ui-btn--sm { width: 26px; min-height: 26px; padding: 0; }
+
+/* What a fact looks like ahead of the words: a deadline, what a conversation waits for, a revision. */
+.companion-tag {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 5px;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
 }
-.companion-row__actions .ui-btn--ghost { color: var(--term-muted); }
-.companion-row__actions .ui-btn--ghost:hover { color: var(--term-fg); }
+.companion-tag[data-tone='due'] { background: var(--term-waiting-f); color: var(--term-waiting-text); }
+.companion-tag[data-tone='wait'] { background: var(--term-accent-f); color: var(--term-accent-text); }
+.companion-tag[data-tone='fail'] { background: var(--term-danger-f); color: var(--term-danger-text); }
+/* Who it is from: initials on the colour their name hashes to, white ink as on a workspace badge (the palette's exception). */
+.companion-people { display: inline-flex; flex-shrink: 0; }
+.companion-person {
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ui-radius-pill);
+  outline: 2px solid var(--term-surface);
+  color: #fff;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.companion-person + .companion-person { margin-left: -4px; }
 
-/* A swipe (useRowSwipe): the content follows the finger, and the action
-   comes in behind it, in the space it uncovers; armed (a release would act)
-   it takes its status colour. */
-.companion-row { --swipe-x: 0px; --swipe-settle: 0s; }
-.companion-row[data-swipe] { overflow: clip; }
-.companion-row[data-swipe] > .companion-row__icon,
-.companion-row[data-swipe] > .companion-row__main {
-  transform: translateX(var(--swipe-x));
-  transition: transform var(--swipe-settle);
-}
+/* A swipe (useRowSwipe): the row follows the finger over what it uncovers.
+   Right: Done, taking its colour once a release would act. Left: Ask and
+   Tomorrow, which a short swipe leaves open; a long one grows Tomorrow over
+   the tray. */
 .companion-row__reveal {
   position: absolute;
   inset: 0;
   display: none;
   align-items: center;
   gap: 6px;
-  padding: 0 16px;
+  padding: 0 18px;
   font-size: var(--fs-md);
+  font-weight: 500;
   background: var(--term-alt);
   color: var(--term-muted);
-  transition: transform var(--swipe-settle), background-color var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
+  transition: background-color var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
 }
-.companion-row[data-swipe='right'] > .companion-row__reveal--done {
-  display: flex;
-  justify-content: flex-end;
-  transform: translateX(calc(-100% + var(--swipe-x)));
+.companion-row__host[data-swipe='right'] > .companion-row__reveal--done { display: flex; }
+.companion-row__host[data-swipe='right'][data-swipe-armed] > .companion-row__reveal--done { background: var(--term-digest-f); color: var(--term-digest); }
+.companion-row__tray {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: none;
+  width: max(144px, calc(var(--swipe-x) * -1));
 }
-.companion-row[data-swipe='left'] > .companion-row__reveal--snooze {
-  display: flex;
-  transform: translateX(calc(100% + var(--swipe-x)));
-}
-.companion-row[data-swipe-armed] > .companion-row__reveal--done { background: var(--term-digest-f); color: var(--term-digest); }
-.companion-row[data-swipe-armed] > .companion-row__reveal--snooze { background: var(--term-waiting-f); color: var(--term-waiting-text); }
-
-/* An item that interrupts (severity now): its icon says so, nothing else changes. */
-.companion-row[data-now] .companion-row__icon { color: var(--term-danger-text); }
-
-/* A line of "On your plate" or "Everything else": what it is, when it moved, its one step. */
-.companion-line {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 8px;
-  align-items: center;
-  padding: 4px 0;
-  font-size: var(--fs-md);
-  line-height: 1.4;
-  /* A line a notice opened its fold for fades the same way a row does. */
-  transition: background-color var(--t-slow) ease-out;
-}
-.companion-line + .companion-line { border-top: 1px solid color-mix(in srgb, var(--term-line) 50%, transparent); }
-.companion-line__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companion-line__meta {
-  justify-self: end;
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  color: var(--term-faint);
-}
-.companion-line__sub {
+.companion-row__host[data-swipe='left'] > .companion-row__tray { display: flex; }
+.companion-row__tray > button {
+  flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-sm);
-  color: var(--term-muted);
-}
-.companion-line__acts { justify-self: end; display: flex; align-items: center; gap: 2px; }
-
-/* Several items of one kind: their summary line opens the members in place. */
-.companion-members-toggle {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
-  background: none;
-  color: var(--term-muted);
   font: inherit;
   font-size: var(--fs-sm);
-  text-align: left;
+  font-weight: 500;
   cursor: pointer;
 }
-.companion-members-toggle.companion-row__summary { margin-top: 2px; font-size: var(--fs-md); color: var(--term-mid); }
-.companion-members-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.companion-members-toggle > svg { flex-shrink: 0; color: var(--term-muted); transition: transform var(--t-soft) var(--t-ease); }
-.companion-members-toggle[aria-expanded='true'] > svg { transform: rotate(90deg); }
-@media (hover: hover) {
-  .companion-members-toggle:hover { color: var(--term-fg); }
+.companion-row__tray > button > svg { width: 18px; height: 18px; }
+.companion-row__tray-ask { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+.companion-row__tray-later { background: var(--term-waiting-f); color: var(--term-waiting-text); }
+/* Pressed: the fill goes 10% toward the ink, as a ghost control's does. */
+.companion-row__tray > button:active { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
+.companion-row__host[data-swipe-armed] > .companion-row__tray > .companion-row__tray-ask { display: none; }
+
+/* Several items of one kind: their rows open under the group's row, one hairline apart. */
+.companion-members { position: relative; }
+.companion-members::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 54px;
+  right: 0;
+  height: 1px;
+  z-index: 2;
+  background: color-mix(in srgb, var(--term-line) 70%, transparent);
 }
-.companion-members {
-  grid-column: 1 / -1;
-  margin: 3px 0 2px;
-  padding-left: 10px;
-  border-left: 1px solid var(--term-line);
+.companion-members > .companion-line:first-child::after { content: none; }
+.companion-members .companion-members .companion-line__head { padding-left: 66px; }
+
+/* Touch: rows tall enough to hit, ⋯ gone (a long press opens the same menu, a swipe the same steps), a reminder's Done 40px. */
+@media (hover: none) {
+  .companion-tools { display: none; }
 }
-.companion-row .companion-members { margin-top: 4px; }
+@media (hover: none) and (pointer: coarse) {
+  .companion-row__head { min-height: 60px; }
+  .companion-line__head,
+  .companion-fold__summary,
+  .companion-reminder { min-height: 48px; }
+  .companion-today .companion-finish.ui-btn--sm { width: 40px; min-height: 40px; margin: -8px -8px -8px 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .companion-fold__summary > svg,
-  .companion-members-toggle > svg { transition: none; }
+  :is(.companion-row__head, .companion-line__head),
+  :is(.companion-row__head, .companion-line__head)::before,
+  .companion-fold__summary,
+  .companion-fold__chev,
+  .companion-row__chev { transition: none; }
 }
+
+/* Today's buttons are 26px with 12px words, not the 19px sm default, which
+   was too flat to hit (owner, 2026-11-17). */
+.companion-today .ui-btn--sm { min-height: 26px; padding: 0 10px; font-size: var(--fs-md); }
+@media (hover: none) and (pointer: coarse) {
+  .companion-today .ui-btn--sm { min-height: 40px; }
+}
+
+/* What a check-in took off Today: a line of its fold, the reason on at most two lines, Undo and the feedback apart. */
+.companion-moved { padding: 8px 12px 10px 54px; }
+.companion-moved__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); }
+.companion-moved__by {
+  margin: 2px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--term-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.companion-moved__acts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: var(--fs-md); }
+.companion-moved__acts .companion-link-btn { margin: -4px; padding: 4px; border-radius: var(--ui-radius-sm); }
 
 /* ── Reminders ──────────────────────────────────────────────── */
 .companion-reminder {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  font-size: var(--fs-md);
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 8px 6px 12px;
+  font-size: var(--fs-lg);
 }
 .companion-reminder__text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .companion-reminder__when { flex-shrink: 0; font-size: var(--fs-sm); color: var(--term-muted); }
 .companion-reminder[data-status='paused'] .companion-reminder__text { color: var(--term-muted); }
-.companion-reminder-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.companion-reminder-form .ui-input { flex: 1 1 140px; min-width: 0; }
-.companion-select {
-  height: 26px;
-  padding: 0 6px;
+.companion-reminder-add { position: relative; }
+.companion-reminder-add > .companion-fold__icon { background: var(--term-accent-f); color: var(--term-accent); }
+.companion-reminder-add[aria-expanded='true'] > .companion-fold__chev { transform: rotate(45deg); }
+.companion-reminder-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 12px 12px 54px; }
+.ui-sheet__section .companion-reminder-form { padding: 0; }
+.companion-reminder-form .ui-input { min-width: 0; height: 32px; }
+.companion-reminder-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.companion-reminder-when__pick {
+  min-height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius-sm);
-  background: var(--term-bg);
-  color: var(--term-fg);
+  background: transparent;
+  color: var(--term-mid);
   font: inherit;
   font-size: var(--fs-md);
+  cursor: pointer;
+  transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .companion-reminder-when__pick:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+}
+.companion-reminder-when__pick:active { background: var(--term-hover-bg, var(--term-alt)); }
+.companion-reminder-when__pick:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.companion-reminder-when__pick[aria-checked='true'] { border-color: var(--term-accent); background: var(--term-accent-f); color: var(--term-fg); }
+.companion-reminder-when__time { width: 96px; }
+.companion-reminder-form__buttons { display: flex; justify-content: flex-end; gap: 6px; }
+@media (hover: none) and (pointer: coarse) {
+  .companion-reminder-form .ui-input { height: 44px; font-size: var(--fs-2xl); }
+  .companion-reminder-when__pick { min-height: 40px; }
+  /* The sheet is outside .companion-today, so its buttons take their touch height here. */
+  .companion-reminder-form__buttons .ui-btn { min-height: 40px; padding: 0 16px; }
 }
 
 /* ── Activity line ──────────────────────────────────────────── */
@@ -613,13 +765,15 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: 10px 14px 0;
+  padding: 12px 4px 0;
   font-size: var(--fs-sm);
   color: var(--term-muted);
 }
 
 /* ── Topbar button ──────────────────────────────────────────── */
 .companion-topbar-btn { position: relative; }
+/* Resting faint ink at zero specificity so .t-icon-btn:hover and mobile.css win (ST-05). */
+:where(.companion-topbar-btn:not(.is-on)) { color: var(--term-faint); }
 .companion-topbar-btn__badge {
   position: absolute;
   top: 0;
@@ -628,8 +782,8 @@
   height: 14px;
   padding: 0 3px;
   border-radius: var(--ui-radius-pill);
-  background: var(--term-accent);
-  color: var(--term-bg);
+  background: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   line-height: 14px;
@@ -744,3 +898,161 @@
 .companion-get-started__hint { color: var(--term-muted); }
 .companion-get-started__progress { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-sm); color: var(--term-muted); }
 .companion-get-started__progress[data-tone='done'] { color: var(--term-mid); }
+
+/* ── Handing an item to Michi (owner, 2026-11-23) ───────────────────────── */
+/* The conversation Michi started for an item, under the row's words: its
+   result with Michi's glyph, a spinner while it runs, a hand while it waits
+   on the user. Above the row's stretched click target: a press opens it. */
+.companion-work {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: 4px 0 0;
+  padding: 1px 7px 1px 5px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-accent-f);
+  color: var(--term-accent-text);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.companion-work > svg { flex-shrink: 0; }
+.companion-work__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.companion-work[data-state='waiting'] { background: var(--term-waiting-f); color: var(--term-waiting-text); }
+.companion-work[data-state='failed'] { background: var(--term-danger-f); color: var(--term-danger-text); }
+.companion-work[data-state='running'] { background: transparent; color: var(--term-mid); padding-left: 0; }
+.companion-work[data-stale] { opacity: 0.75; }
+.companion-work__stale {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+@media (hover: hover) {
+  .companion-work:hover { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
+}
+.companion-work:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* The bar a mouse brings up on a row's top edge (Q1): the ✦, Done, ⋯. */
+.companion-bar {
+  position: fixed;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--term-surface);
+  box-shadow: var(--ui-popover-shadow);
+  animation: companion-bar-in var(--t-quick) var(--t-ease);
+}
+@keyframes companion-bar-in { from { opacity: 0; transform: translateY(3px); } }
+.companion-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+.companion-bar__btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.companion-bar__btn:disabled { cursor: progress; opacity: 0.6; }
+.companion-bar__btn--michi { padding: 0 9px 0 7px; background: var(--term-accent-f); color: var(--term-accent-text); }
+@media (hover: hover) {
+  .companion-bar__btn:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+  .companion-bar__btn--michi:hover { background: color-mix(in srgb, var(--term-accent) 22%, var(--term-surface)); color: var(--term-accent-text); }
+}
+/* The pointer's bar has its own ⋯; the row's shows only for the keyboard. */
+@media (hover: hover) {
+  .companion-today .t-reveal-host:hover:not(:has(:focus-visible)) .companion-more { opacity: 0; pointer-events: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-bar { animation: none; }
+}
+
+/* An intent's message before it goes (Q4): under its row on a desktop, in the sheet on a phone. */
+.companion-intent-pop {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: min(380px, calc(100vw - 16px));
+  padding: 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--term-surface);
+  box-shadow: var(--ui-popover-shadow);
+}
+.companion-intent { display: grid; gap: 8px; }
+.companion-intent__head { display: flex; align-items: center; gap: 6px; color: var(--term-accent-text); }
+.companion-intent__title { flex: 1; min-width: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--term-fg); }
+.companion-intent__where { width: auto; max-width: 55%; min-height: 28px; height: auto; padding: 2px 6px; font-size: var(--fs-md); }
+.companion-intent__text { width: 100%; min-height: 96px; resize: vertical; font-size: var(--fs-md); line-height: 1.5; }
+.companion-intent__foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.companion-intent__yours { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; font-size: var(--fs-sm); color: var(--term-muted); }
+
+/* A phone's sheet for one item (Q2): what Michi found, then Open, the ✦ and Ask, then the rest. */
+.companion-sheet__head { padding-bottom: 8px; }
+.companion-sheet__work {
+  display: grid;
+  gap: 4px;
+  margin: 0 16px 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: var(--term-accent-f);
+  color: var(--term-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.companion-sheet__work[data-state='waiting'] { background: var(--term-waiting-f); }
+.companion-sheet__work[data-state='failed'] { background: var(--term-danger-f); }
+.companion-sheet__work-head { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-md); font-weight: 600; color: var(--term-accent-text); }
+.companion-sheet__work-text { font-size: var(--fs-xl); line-height: 1.45; }
+.companion-sheet__steps { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; padding: 2px 16px 12px; }
+.companion-sheet__step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 64px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: var(--term-alt);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.companion-sheet__step > svg { width: 19px; height: 19px; }
+.companion-sheet__step:disabled { color: var(--term-faint); cursor: not-allowed; }
+.companion-sheet__step[data-michi=''] { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+.companion-sheet__step[data-michi='soft'] { background: var(--term-accent-f); color: var(--term-accent-text); }
+.companion-sheet__step:active { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
+.companion-sheet__chev { margin-left: auto; color: var(--term-muted); }
+.companion-sheet__action[aria-expanded='true'] .companion-sheet__chev { transform: rotate(180deg); }
+.companion-sheet__why { display: flex; gap: 8px; padding: 6px 18px; font-size: var(--fs-lg); }
+.companion-sheet__reason { padding-left: 50px; font-size: var(--fs-xl); }
+.companion-sheet__yours { display: flex; align-items: center; gap: 6px; margin: 10px 18px 0; font-size: var(--fs-md); color: var(--term-muted); }

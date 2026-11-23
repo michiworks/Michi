@@ -254,14 +254,15 @@ export function closeCompanionPanel(): void {
 
 /**
  * ⌘J (`chat`) and ⇧⌘J (`today`), DESIGN-v2 §1.2. ⌘J: closed → open on Chat
- * with the composer focused; open with focus elsewhere → focus the composer
- * (switching to Chat); focus already in the panel → close. ⇧⌘J: open on
- * Today; already on Today with focus in the panel → close.
+ * with the composer focused; open on Today, or on Chat with focus in the
+ * panel → close; on Chat with focus elsewhere → focus the composer. ⇧⌘J:
+ * open on Today; already on Today with focus in the panel → close.
  */
 export function toggleCompanionPanel(tab: CompanionTab): void {
   const inPanel = state.open && focusIsInPanel();
   if (tab === 'chat') {
-    if (inPanel) closeCompanionPanel();
+    // On Today ⌘J closes wherever focus is: a click on Today's content or a link out leaves focus outside the panel.
+    if (inPanel || (state.open && state.tab === 'today')) closeCompanionPanel();
     else openCompanionPanel({ tab: 'chat' });
     return;
   }

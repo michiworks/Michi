@@ -1,4 +1,5 @@
-import { buildAtMentionItems } from './mentionItems';
+import { buildAtMentionItems, PAGE_MENTION_CAP } from './mentionItems';
+import type { PageDirectoryEntry } from 'michi-shared';
 import type { CrossTreeGroup } from './mentionItems';
 import type { ArtifactEntry, ChatNodeState } from '../state/chatTypes';
 import { backendEntityId } from '../config/backendIdentity';
@@ -124,5 +125,43 @@ describe('buildAtMentionItems — cross-tree nodes', () => {
     expect(sameTree.map(i => [i.id, i.description])).toEqual([['node-p1', 'node · 4 msgs']]);
     const cross = buildAtMentionItems('Unopened', [], [], 'other', [{ treeTitle: 'Elsewhere', nodes: [placeholder, blank] }]);
     expect(cross.map(i => [i.id, i.description])).toEqual([['node-p1', 'Elsewhere · 4 msgs']]);
+  });
+});
+
+describe('buildAtMentionItems with pages (unified pages)', () => {
+  const page = (over: Partial<PageDirectoryEntry>): PageDirectoryEntry => ({
+    id: 'page-1', workspaceId: 'p1', title: 'Page', kind: 'page', collection: null, aliases: [], notesCount: 0, updatedAt: 1, ...over,
+  });
+  const report = page({ id: 'pg-ctx-c1', title: 'Launch review', kind: 'html', collection: 'saved', path: 'reports/q4.html', aliases: ['launch_v2'] });
+  const plan = page({ id: 'page-2', title: 'Roadmap' });
+  const saved = { ...mkCtx('c1', 'launch_v2'), pageId: 'pg-ctx-c1' };
+  const plain = mkCtx('c2', 'conventions');
+
+  it('lists pages by title with what they are, in place of the Artifacts that are pages', () => {
+    const items = buildAtMentionItems('', [saved, plain], [], 'other', undefined, [report, plan]);
+    expect(items.map(({ kind, label, description, token }) => ({ kind, label, description, token }))).toEqual([
+      { kind: 'page', label: 'Launch review', description: 'HTML · @launch_v2', token: 'page:pg-ctx-c1' },
+      { kind: 'page', label: 'Roadmap', description: 'Page', token: 'page:page-2' },
+      { kind: 'context', label: 'conventions', description: 'doc', token: 'conventions' },
+    ]);
+  });
+
+  it('still finds a page by its old @name or file name', () => {
+    expect(buildAtMentionItems('launch_v2', [saved], [], 'other', undefined, [report, plan]).map((item) => item.label)).toEqual(['Launch review']);
+    expect(buildAtMentionItems('q4.html', [saved], [], 'other', undefined, [report, plan]).map((item) => item.label)).toEqual(['Launch review']);
+  });
+
+  it("lists an Artifact's page the directory does not have yet by its @name", () => {
+    const items = buildAtMentionItems('', [saved], [], 'other', undefined, [plan]);
+    expect(items.map(({ label, token, pageKind }) => ({ label, token, pageKind }))).toEqual([
+      { label: 'Roadmap', token: 'page:page-2', pageKind: 'page' },
+      { label: 'launch_v2', token: 'page:pg-ctx-c1', pageKind: 'markdown' },
+    ]);
+  });
+
+  it('keeps today\'s list without the directory, and caps the pages', () => {
+    expect(buildAtMentionItems('', [saved, plain], [], 'other').map((item) => item.kind)).toEqual(['context', 'context']);
+    const many = Array.from({ length: PAGE_MENTION_CAP + 10 }, (_, index) => page({ id: `p${index}`, title: `Page ${index}` }));
+    expect(buildAtMentionItems('', [], [], 'other', undefined, many)).toHaveLength(PAGE_MENTION_CAP);
   });
 });

@@ -52,7 +52,12 @@ can initialize or restore a cold chat without sending a model prompt. Agent Run
 restrictions continue to apply before tool execution, including when native
 settings would automatically approve a tool.
 
-An idle Claude chat gives back its CLI after 15 minutes
+A Claude chat asks for a 1-hour prompt cache, so a reply after a break of up
+to an hour does not process the whole conversation again; Settings › Runtime
+& model › Prompt cache switches it to 5 minutes, the CLI's own on Bedrock,
+from the next time a chat's Claude process starts. Agent Runs, check-ins and
+Pages upkeep keep the CLI's TTL. An idle Claude chat
+gives back its CLI after 60 minutes, matching that cache
 (`MICHI_CLAUDE_SESSION_IDLE_TTL_MS`; `0` keeps them all), and the next message
 resumes it natively. It keeps the CLI while a turn, question, approval or
 queued steer is open, while a background agent, workflow, shell or Monitor

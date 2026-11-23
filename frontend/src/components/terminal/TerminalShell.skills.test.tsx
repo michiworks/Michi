@@ -11,7 +11,6 @@ vi.mock('./CommandPalette', () => ({
 }));
 vi.mock('./pages/Home', () => ({ default: () => <div>Conversation home</div> }));
 vi.mock('../NewWorkspaceDialog', () => ({ default: () => null }));
-vi.mock('./NewWorkspaceAutoOpen', () => ({ NewWorkspaceAutoOpen: () => null }));
 vi.mock('./pages/Dashboard', () => ({ default: () => <div>Conversation dashboard</div> }));
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('../../state/chatStore', async () => {

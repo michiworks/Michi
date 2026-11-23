@@ -9,6 +9,7 @@ import { getAgentConfig, resolveRuntimeProfile } from '../agentConfig';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import { writeNodePermissionMode } from '../chatPermissions';
+import { writeNodeServiceTier } from '../chatServiceTier';
 import { chatNodeUnavailable } from '../chatTarget';
 import { acquireSessionRestoreLock } from '../nativeResume';
 import { getDb, runInTransaction } from '../db';
@@ -235,6 +236,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     }
     assertCurrent();
     if (hooks.maintenanceContext) markNodeMaintenanceJob(nodeId, job.id);
+    if (resolved) writeNodeServiceTier(nodeId, resolved.serviceTier ?? null, job.ownerUserId ?? LOCAL_AGENT_OWNER_ID);
     writeNodePermissionMode(nodeId, job.permissionMode);
 
     let session: AgentSession | null;

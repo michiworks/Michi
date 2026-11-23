@@ -24,6 +24,12 @@ test('owner previews absolute image/text paths; cloud retains realpath containme
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
   const read = (file: string, preview = true) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/artifacts/owned/read?path=${encodeURIComponent(file)}${preview ? '&preview=1' : ''}`);
+  const pdf = Buffer.from('%PDF-1.7\n\x00test');
+  fs.writeFileSync(path.join(root, 'report.PDF'), pdf);
+  const document = await read('report.PDF');
+  assert.equal((await document.json() as { content: string }).content, `data:application/pdf;base64,${pdf.toString('base64')}`);
+  fs.writeFileSync(path.join(root, 'invalid.pdf'), '<html>');
+  assert.equal((await read('invalid.pdf')).status, 415);
   const image = await read(path.join(dir, 'shot.png'));
   assert.equal(image.status, 200);
   assert.equal((await image.json() as { imageMime: string }).imageMime, 'image/png');

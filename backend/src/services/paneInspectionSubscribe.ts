@@ -116,18 +116,18 @@ export class PaneFeed {
     let chatHubUnsub: (() => void) | undefined;
     let runUnsub: (() => void) | undefined;
     let pollTimer: unknown;
+    let inspectTimer: unknown;
 
     const stop = (): void => {
       if (chatHubUnsub) { chatHubUnsub(); chatHubUnsub = undefined; }
       if (runUnsub) { runUnsub(); runUnsub = undefined; }
+      if (inspectTimer !== undefined) { this.clock.clearTimeout(inspectTimer); inspectTimer = undefined; }
       if (pollTimer !== undefined) { this.clock.clearInterval(pollTimer); pollTimer = undefined; }
     };
 
     /** Re-inspects once and reports a change relative to `baselineContent` (the check the caller
      *  already performed before arming this listener — this method never re-derives its own
-     *  baseline, so it agrees exactly with whatever the caller compared against). Never
-     *  coalesces: `wait_pane` has no output-only throttling window (design §7.4 only speaks of
-     *  changed/terminal/timed_out/unavailable, none of which are a coalescing target). Its inspect()
+     *  baseline, so it agrees exactly with whatever the caller compared against). Stream output coalesces before this check. Its inspect()
      *  does publish to the ring, as it must: wait_pane returns the descriptor's cursor, which has
      *  to be a ring token. When
      *  `executionRef` is supplied, the re-inspect is scoped to it (design §7.4's `until:
@@ -160,13 +160,21 @@ export class PaneFeed {
     } else if (target.kind === 'node') {
       const observation = this.chatHub.getSnapshot(target.nodeId);
       const chatId = observation?.chatId ?? target.nodeId;
-      chatHubUnsub = this.chatHub.subscribe(chatId, { send: () => checkOnce(), close: () => {} });
+      chatHubUnsub = this.chatHub.subscribe(chatId, {
+        send: ev => {
+          if (ev.event === 'turn_start' || ev.event === 'done' || ev.event === 'error') { checkOnce(); return; }
+          if (!executionRef && !done && inspectTimer === undefined) {
+            inspectTimer = this.clock.setTimeout(() => { inspectTimer = undefined; checkOnce(); }, 250);
+          }
+        }, close: () => {},
+      }, observation ? { fromTurnId: observation.cursor.turnId, fromSeq: observation.cursor.seq + 1 } : undefined);
     }
     // Coarse poll fallback for every kind (surface/agent_run-without-bus/node): a change whose
     // only cause is outside the live-event source (presence, metadata, or — for `surface` — the
     // only content it ever has) must still eventually be observed rather than silently missed
     // for the whole timeout window.
-    pollTimer = this.clock.setInterval(() => checkOnce(), this.pollIntervalMs);
+    if (done) stop();
+    else pollTimer = this.clock.setInterval(() => checkOnce(), this.pollIntervalMs);
 
     return () => { done = true; stop(); };
   }

@@ -5,12 +5,15 @@ import {
   type CompanionChangedEvent,
   type CompanionItemAction,
   type CompanionItemDto,
+  type CompanionItemWorkDto,
+  type CompanionItemWorkInput,
   type CompanionSettings,
 } from 'michi-shared';
 import {
   fetchCompanion,
   isCompanionUnavailable,
   postCompanionItemAction,
+  postCompanionItemWork,
   postCompanionItemsSeen,
   postCompanionView,
   type CompanionSnapshot,
@@ -299,7 +302,8 @@ function settle(id: string, seq: number, answer: CompanionItemDto | null): void 
   if (answer && confirmed) {
     const known = confirmed.items.some((item) => item.id === id);
     // An item the snapshot no longer lists (restored after the panel left it) comes back on the next read.
-    confirmed = { ...confirmed, items: known ? confirmed.items.map((item) => (item.id === id ? answer : item)) : confirmed.items };
+    // An action's answer carries no work (only the snapshot reads it): the row keeps the one it had.
+    confirmed = { ...confirmed, items: known ? confirmed.items.map((item) => (item.id === id ? { ...answer, work: answer.work ?? item.work } : item)) : confirmed.items };
   }
   actionEpoch += 1;
   publish();
@@ -353,6 +357,21 @@ export async function actOnCompanionItem(id: string, action: CompanionItemAction
     settle(id, seq, null);
     throw error;
   }
+}
+
+/**
+ * Today's ✦: Michi starts the item's intent with the user's message. The row
+ * shows the work at once (running) and the next snapshot keeps it current.
+ */
+export async function startCompanionItemWork(id: string, input: CompanionItemWorkInput): Promise<CompanionItemWorkDto> {
+  const work = await postCompanionItemWork(id, input);
+  if (confirmed) {
+    confirmed = { ...confirmed, items: confirmed.items.map((item) => (item.id === id ? { ...item, work } : item)) };
+    actionEpoch += 1;
+    publish();
+  }
+  scheduleCompanionRefresh();
+  return work;
 }
 
 /** The confirmed snapshot shows these items seen (until a read says otherwise). */

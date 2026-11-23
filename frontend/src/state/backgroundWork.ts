@@ -288,7 +288,9 @@ function trackedSubagentIds(live: LiveBackgroundSubagents, nodeId: string, subag
   return seenAt < live.staleSince ? live.ids : undefined;
 }
 
-/** Tests: forget when agents were first seen pending. */
+/** Clear first-seen times between tests of background agent liveness.
+ * @testonly
+ */
 export function resetPendingSightingsForTest(): void {
   firstSeenPending.clear();
 }
@@ -464,13 +466,14 @@ function activeFirst<T extends { active: boolean }>(items: T[]): T[] {
  *   is running or paused), whichever turn started it;
  * - everything the conversation's latest assistant turn started, finished
  *   or not; a multi-model run also belongs to the turn that wrote its
- *   synthesis or latest addendum (`lastMessageId`);
+ *   synthesis or latest addendum, a workflow plan's to the turn of its
+ *   finish (`lastMessageId`);
  * - items in `keep` (the item the drawer was opened on, and what it has
  *   shown since, so nothing leaves the list while it stays open).
  *
- * A multi-model plan that was never started (waiting for Start, or a
- * cancelled or replaced proposal) is not background work: it is left out
- * unless kept. Finished work from earlier turns is hidden: the transcript
+ * A multi-model or workflow plan that was never started (waiting for
+ * Start, or a cancelled or replaced proposal) is not background work: it is
+ * left out unless kept. Finished work from earlier turns is hidden: the transcript
  * still shows it where it happened. Running items come first, then
  * chronological order.
  * `runs` may hold any runs; only this node's are considered. With `live`
@@ -501,7 +504,10 @@ export function selectBackgroundWork(
   for (const run of own) {
     const runKey = agentResourceKey({ backendConnectionId: run.backendConnectionId, id: run.value.id });
     const kept = keep.runKeys?.has(runKey) ?? false;
-    const plan = run.value.runtime === 'michi' ? run.value.multiModel : undefined;
+    const graph = run.value.runtime === 'michi' ? run.value.multiModelGraph : undefined;
+    // A plan of a newer version has no card here: the drawer would show it as a broken multi-model run.
+    if (graph && 'unsupported' in graph) continue;
+    const plan = run.value.runtime === 'michi' ? run.value.multiModel ?? graph : undefined;
     if (run.value.runtime === 'michi' && !kept && (isWorkflowRunAwaitingStart(run.value) || plan?.startedAt === undefined)) continue;
     const messageId = plan?.callerMessageId ?? resolve(run.value);
     const active = isWorkflowRunActive(run.value);

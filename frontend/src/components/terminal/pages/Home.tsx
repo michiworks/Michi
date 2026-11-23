@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HomeCard } from 'michi-shared';
-import { CHATS_WORKSPACE_ID, useChatStore, useStructuralSelector } from '../../../state/chatStore';
+import { CHATS_WORKSPACE_ID, shallowArrayEqual, useChatStore, useStructuralSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import ManageComposer, { type ManageComposerHandle } from '../manage/ManageComposer';
 import { HomeWorkspaceChip } from '../HomeWorkspaceChip';
@@ -25,9 +25,11 @@ import { openCompanionPanel } from '../../../state/companion/companionPanel';
 import { homeGreetingText } from '../../../state/home/homeGreeting';
 import { selectHomeRecent, type HomeRecentThread } from '../../../state/home/homeRecent';
 import { homeWorkCounts } from '../../../state/home/homeWork';
+import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { useTemporaryChatDraft } from '../../../state/temporaryChatDraft';
+import { loadChatHomeDocument, loadedChatHomeDocument } from '../home/useHomePreload';
 
-const ChatHomeDocument = lazy(() => import('../home/ChatHomeDocument'));
+const ChatHomeDocument = lazy(loadChatHomeDocument);
 
 interface HomeProps {
   onSubmitted: () => void;
@@ -71,8 +73,13 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
   useReturnFromSystemWorkspace(true, activeProject, projects, selectProject);
   // The chip presents the folder-less Chats workspace as "no workspace", the
   // state its × leads to, rather than as one more workspace to pick.
-  const chipProjects = useMemo(() => liveProjects.filter((p) => p.id !== CHATS_WORKSPACE_ID), [liveProjects]);
   const chipActive = homeProject?.id === CHATS_WORKSPACE_ID ? null : homeProject;
+  const chipProjectsSelector = useCallback(
+    (nodesMap: Record<string, ChatNodeState>) =>
+      workspacesByRecentUse(liveProjects.filter((p) => p.id !== CHATS_WORKSPACE_ID), nodesMap, chipActive?.id ?? null),
+    [liveProjects, chipActive?.id],
+  );
+  const chipProjects = useStructuralSelector(chipProjectsSelector, shallowArrayEqual);
 
   const hasConversationSelector = useCallback(
     (nodesMap: Record<string, ChatNodeState>) => liveProjects.some((p) => p.trees.some((t) => isListedThread(t, nodesMap[t.rootNodeId]))),
@@ -171,6 +178,8 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
     return () => window.clearTimeout(timer);
   }, [pending]);
   const contentMode = recommendations ? homeCards.contentMode ?? 'default' : 'default';
+  // A chunk the shell loaded ahead renders at once; decided per mount, so it never remounts.
+  const [PreloadedDocument] = useState(() => loadedChatHomeDocument()?.default ?? null);
   // Only the cards the user chose (edit_home): what Pages upkeep wrote before the unification stays unread (D13).
   const sets = homeCards.cardsCustomized ? homeCards.sets : [];
   const shownSet = sets.length > 0 ? sets[setIndex % sets.length]! : null;
@@ -262,9 +271,10 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
         <div className="home-below">
           {!temporary && (pending || arriving) && <HomeCardGridSkeleton count={3} leaving={!pending} />}
           {temporary || pending ? null : contentMode === 'default' ? (recommendations ? grid : null) : contentMode === 'page' ? (
-            homeCards.contentPage ? <Suspense fallback={<p role="status">Loading Home content…</p>}>
-              <ChatHomeDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
-            </Suspense> : <p role="status">Your Home page is unavailable. Ask the agent to choose another page or restore the default Home.</p>
+            homeCards.contentPage ? PreloadedDocument ? <PreloadedDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
+              : <Suspense fallback={<p role="status">Loading Home content…</p>}>
+                <ChatHomeDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
+              </Suspense> : <p role="status">Your Home page is unavailable. Ask the agent to choose another page or restore the default Home.</p>
           ) : null}
         </div>
       </div>

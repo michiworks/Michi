@@ -374,9 +374,10 @@ describe('step rows', () => {
     const heredoc = bash('2', "cat > /tmp/q.mjs <<'EOF'\nimport { DatabaseSync } from 'node:sqlite';\nEOF\nnode /tmp/q.mjs");
     expect(stepDetail(heredoc)).toBe("cat > /tmp/q.mjs <<'EOF' ⏎ node /tmp/q.mjs");
     const edit: ToolCallState = { id: '3', title: 'Edit', kind: 'edit', status: 'completed', inputJson: JSON.stringify({ file_path: '/r/frontend/src/a/b.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nc\nd' }) };
-    expect(stepDetail(edit)).toBe('+2 −1 · …/src/a/b.ts');
-    // Kiro's edits say oldStr / newStr.
-    expect(stepDetail({ ...edit, inputJson: JSON.stringify({ path: 'x.ts', oldStr: 'a', newStr: 'a\nb' }) })).toBe('+1 · x.ts');
+    // Beside a name that already says the file, its folder.
+    expect(stepDetail(edit)).toBe('+2 −1 · …/frontend/src/a');
+    // Kiro's edits say oldStr / newStr. A file with no folder is all in the name.
+    expect(stepDetail({ ...edit, inputJson: JSON.stringify({ path: 'x.ts', oldStr: 'a', newStr: 'a\nb' }) })).toBe('+1');
     // The agent's words say what a step was for: no command beside them; an edit keeps its lines.
     expect(stepDetail(bash('4', 'git status', 'Check the merge result'))).toBeUndefined();
     expect(stepDetail({ ...edit, inputJson: JSON.stringify({ file_path: 'x.ts', old_string: 'a', new_string: 'a\nb', __tool_use_purpose: 'Add b' }) })).toBe('+1 · x.ts');
@@ -403,6 +404,46 @@ describe('step rows', () => {
     // An error that opens JSON goes on to say what was wrong.
     expect(toolErrorLine(bash('6', 'x', undefined, 'failed', 'Invalid arguments for tool write_page: [\n  {\n    "path": ["ops", 0]\n  }\n]')))
       .toBe('Invalid arguments for tool write_page: [ { "path": ["ops", 0] } ]');
+  });
+});
+
+describe("Codex's shell calls", () => {
+  /** A commandExecution item as Codex sends it: every command inside `/bin/zsh -lc '…'`. */
+  const codex = (id: string, command: string, status = 'completed', output?: string): ToolCallState => ({
+    id, title: 'Shell', kind: 'bash', status, detail: command,
+    inputJson: JSON.stringify({ type: 'commandExecution', id, command, cwd: '/repo', commandActions: [{ type: 'unknown', command }] }),
+    ...(output ? { output } : {}),
+  });
+
+  it('are named by the command inside the shell wrapper, not by the shell', () => {
+    expect(stepName(codex('1', "/bin/zsh -lc 'npm run typecheck -w runtime'")).text).toBe('Typecheck runtime');
+    expect(stepName(codex('2', `/bin/zsh -lc "python3 /tmp/sync/resolve_import.py --apply"`)).text).toBe('Run resolve_import.py');
+    // Quotes inside the wrapper's word are the shell's: "'"'"'" is one quote.
+    const search = codex('3', `/bin/zsh -lc "rg -n -A 7 -B 2 '^>>>>>>> theirs' backend/src/services"`);
+    expect(stepName(search).text).toBe('Search for >>>>>>> theirs');
+    expect(stepDetail(search)).toBe('in backend/src/services');
+    expect(toolOutcomeIcon(search)).toBe('search');
+    expect(stepName(codex('4', `/bin/zsh -lc 'git commit -m '"'"'fix: x'"'"''`)).text).toBe('Commit changes');
+    expect(stepDetail(codex('5', `/bin/bash -c 'cd frontend && git status --short'`))).toBe('git status --short');
+    // A wrapper with more than one word after -c is left as it is.
+    expect(stepName(codex('6', `/bin/zsh -lc 'echo' extra`)).text).toBe('Run /bin/zsh');
+  });
+
+  it('say a failed script by its error, after the package manager echoes the script', () => {
+    const tc = codex('7', "/bin/zsh -lc 'npm run typecheck -w runtime'", 'failed',
+      "\n> michi-runtime@1.2.1 typecheck\n> tsc -p tsconfig.json --noEmit\n\nsrc/a.ts(212,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'.\n");
+    expect(toolErrorLine(tc)).toBe("src/a.ts(212,7): error TS2322: Type 'string | undefined' is not assignable to type 'string'.");
+    // Only the echo: it is what there is.
+    expect(toolErrorLine(codex('8', 'x', 'failed', '> pkg@1.0.0 build'))).toBe('> pkg@1.0.0 build');
+  });
+
+  it('count the lines of a fileChange, and name its file once', () => {
+    const edit: ToolCallState = {
+      id: 'e', title: 'Edit resolve_import.py', kind: 'edit', status: 'completed',
+      inputJson: JSON.stringify({ type: 'fileChange', changes: [{ path: '/tmp/michi-sync/resolve_import.py', kind: { type: 'update' }, diff: '@@ -4,2 +4,3 @@\n a\n+b\n-c\n+d' }] }),
+    };
+    expect(stepName(edit).text).toBe('Edit resolve_import.py');
+    expect(stepDetail(edit)).toBe('+2 −1 · /tmp/michi-sync');
   });
 });
 
@@ -477,6 +518,9 @@ describe('commandPhrase', () => {
       ['ls -la frontend/src', 'list src'],
       ['sed -n 1,40p frontend/src/index.css', 'read index.css'],
       ['rg -n "send-motion|data" frontend/src', 'search for send-motion'],
+      // An option's value is not the pattern; -e names it.
+      ["rg -n -A 7 -B 2 --glob '*.ts' 'theirs' backend/src", 'search for theirs'],
+      ['grep -rn -e needle -m 3 src', 'search for needle'],
       ['curl -s https://registry.npmjs.org/gsap/latest', 'fetch registry.npmjs.org'],
       ['./scripts/deploy.sh', null],
       // A pipe's later stages filter output; they do not say what the line did.
@@ -556,6 +600,24 @@ describe("Michi's own tools", () => {
 
   it('name preview_page in their own words', () => {
     expect(toolPhrase(michi('p', 'mcp____michi_internal____preview_page', { pageId: 'pg-1' })).text).toBe('Opened a page preview');
+  });
+
+  it('say which plan propose_multi_model_plan proposed', () => {
+    const propose = (input: Record<string, unknown>) => toolPhrase(michi('p', 'mcp____michi_internal____propose_multi_model_plan', input)).text;
+    expect(propose({ threads: [] })).toBe('Created a multi-model plan');
+    expect(propose({ plan: { lanes: [] } })).toBe('Created a workflow plan');
+    expect(propose({ preset: 'review-loop', args: {} })).toBe('Created a workflow plan');
+    expect(propose({ presetDraft: { fromRunId: 'wfr_1' } })).toBe('Created a workflow preset draft');
+  });
+
+  it('say which plan propose_multi_model_plan proposed from its result when its input was cut past 16 KB', () => {
+    const cut = `{"plan":{"lanes":[{"prompt":"${'x'.repeat(16_000)}`;
+    const propose = (result: Record<string, unknown>) => toolPhrase(michi('p', 'mcp____michi_internal____propose_multi_model_plan', {}, {
+      inputJson: cut, output: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ runId: 'wfr_1', ...result }) }] }),
+    })).text;
+    expect(propose({ status: 'proposed', nativeId: 'mm_1', shape: 'graph', revision: 2 })).toBe('Created a workflow plan');
+    expect(propose({ status: 'preset_proposed', draftRevision: 1 })).toBe('Created a workflow preset draft');
+    expect(propose({ status: 'proposed', nativeId: 'mm_1', threads: [] })).toBe('Created a multi-model plan');
   });
 
   it('say what they do in their own words, never an id', () => {
@@ -660,9 +722,15 @@ describe('summarizeOutcome', () => {
     });
   });
 
-  it('leads with a failure the run ended on and its first error line, then returns to the outcome once recovered', () => {
-    // The step's name leads; AgentLineBlocks shows its exit code beside it.
+  it('says what a run that ended failing did and names the failure apart, then returns to the outcome once recovered', () => {
     expect(summarizeOutcome(verify)).toMatchObject({
+      lead: 'Typecheck and a.test.ts passed', rest: '', restKind: 'record', icon: 'fail', endedFailed: 'send-scroll E2E failed', failed: 1, unrecovered: 1,
+    });
+    // A failed call that is not a check is counted.
+    const missing = file('r9', 'read', 'docs/x.md', 'failed', 'Error: ENOENT');
+    expect(summarizeOutcome([verify[0], missing])).toMatchObject({ lead: 'Typechecked frontend', icon: 'fail', endedFailed: 'failed' });
+    // When the failure was all the run did, it leads: the step's name and its first error line.
+    expect(summarizeOutcome([verify[2]])).toMatchObject({
       lead: 'Run send-scroll E2E', rest: 'port in use', restKind: 'error', icon: 'fail', failed: 1, unrecovered: 1,
     });
     expect(summarizeOutcome(verify, new Set(['t10']))).toMatchObject({

@@ -28,11 +28,13 @@ async function brokerCategory(toolName: string): Promise<string> {
   };
   const matches: string[] = [];
   for (const category of Object.values(AgentPolicyCategory)) {
-    const spec = { effectiveDefinition: { permissionPolicy: { categories: { [category]: AgentPolicyDecision.Allow } } } } as unknown as AgentRunSpec;
+    const spec = { effectiveDefinition: { permissionPolicy: { categories: { [category]: AgentPolicyDecision.Allow } } },
+      executionEnvironment: { version: 1, kind: 'shared_workspace', access: 'read_write' } } as unknown as AgentRunSpec;
     const decision = await executor.createPermissionBroker({ spec }).requestPermission({
       owner: runOwner('r', 'a'), ownerUserId: null, workspaceId: null, toolName, input: {},
     });
-    if (decision === 'allow_once') matches.push(category);
+    // A Run that may write asks before what leaves its cwd (an empty bash command reads as unclear): any non-deny files it here.
+    if (decision !== 'deny') matches.push(category);
   }
   return matches.length === Object.values(AgentPolicyCategory).length ? '(always allowed)' : matches.join('+');
 }

@@ -76,13 +76,13 @@ test.describe('chat stream', () => {
       await expect(composer).toBeEmpty();
       await expect(page.getByText(/Waiting for|Still finishing|previous turn is still|已收到|撤回|start a branch/i)).toHaveCount(0);
       await expect(page.getByText('failed', { exact: true })).toHaveCount(0);
-      await expect(page.locator('.t-pre-block')).toHaveCount(0);
+      await expect(page.locator('.t-queue-line')).toHaveCount(0);
       if (boundary === 'visible-answer') {
         // A further message belongs to the new foreground turn. The old
         // hidden tail's late terminal event must leave this queue intact.
         await composer.fill('Then summarize the result');
         await page.getByRole('button', { name: 'Send next (Enter). Sends after the current response', exact: true }).click();
-        await expect(page.locator('.t-pre-block')).toHaveCount(1);
+        await expect(page.locator('.t-queue-line')).toHaveCount(1);
         await expect.poll(() => page.evaluate(() => !!window.hiddenTailStream)).toBe(true);
         await page.evaluate(async (body) => {
           window.hiddenTailStream!.enqueue(new TextEncoder().encode(body));
@@ -90,7 +90,7 @@ test.describe('chat stream', () => {
           await new Promise(requestAnimationFrame);
           await new Promise(requestAnimationFrame);
         }, sseBody([{ event: 'done', data: { stopReason: 'end_turn', persisted: true } }]));
-        await expect(page.locator('.t-pre-block')).toHaveCount(1);
+        await expect(page.locator('.t-queue-line')).toHaveCount(1);
       }
       ready = true;
       await expect(page.getByText('Continued in this conversation.', { exact: true })).toBeVisible();

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { vi, describe, it, expect, afterEach } from 'vitest';
+import { vi, describe, it, expect, afterEach, beforeAll } from 'vitest';
 import UserInputBanner, { ResolvedUserInput } from './UserInputBanner';
 import type { UserInputRequest } from '../../state/chatTypes';
 
@@ -9,6 +9,10 @@ vi.mock('../../state/prefs', () => ({
 }));
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+// Load the real control before timing behavior queries; Vite's cold Mantine
+// transform can otherwise exhaust Testing Library's one-second query wait.
+beforeAll(async () => { await import('./AskFieldControl'); });
 
 const request = (questions: UserInputRequest['questions']): UserInputRequest => ({ requestId: 1, questions, answers: [] });
 

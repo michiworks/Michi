@@ -1,6 +1,6 @@
 import type { Route } from '@playwright/test';
 import type {
-  MemoryChangedEvent, MemoryGuess, MemoryMode, MemoryProfileResponse, MemoryRecord, MemoryScope, ReplyMemorySource,
+  MemoryChangedEvent, MemoryGuess, MemoryMode, MemoryProfileResponse, MemoryRecord, MemoryScope,
 } from '../../shared/src/memory';
 
 /**
@@ -9,14 +9,12 @@ import type {
  * the guesses,
  * answered from in-memory state. installMockApi uses an empty instance by
  * default; a spec that needs data seeds its own and passes `handle` as
- * `custom`. No backend or SQLite. With `sources`, what each reply was based
- * on (GET /nodes/:id/memory-sources) answers too.
+ * `custom`. No backend or SQLite.
  *
  * Temporary chats (nodes.memory_mode 'off'): the controller notes every
  * ensure-session and its `temporary`, leaving the answer to installMockApi,
  * and a chat that asked for one is temporary from then on, as are the ids in
- * `temporaryChats` (a seeded row with memory_mode 'off'). Their replies were
- * based on nothing.
+ * `temporaryChats` (a seeded row with memory_mode 'off').
  *
  * The change feed answers each request at once with the changes queued by
  * `announce` and then ends, so the app reconnects (after its backoff) for the
@@ -34,13 +32,6 @@ export interface MemoryMockOptions {
   profile?: { lines: Array<{ topic: string; text: string; refs: string[] }>; builtAt: number; version: number };
   /** Node ids of seeded temporary chats (rows with memory_mode 'off'). */
   temporaryChats?: string[];
-  /**
-   * What each reply was based on, by assistant message id: GET /api/nodes/:id/memory-sources answers these (a
-   * temporary chat answers none, a forgotten memory leaves them). Omitted, the route answers as a backend without it.
-   */
-  sources?: Record<string, ReplyMemorySource[]>;
-  /** How long GET memory-sources waits before it answers (ms). */
-  sourcesDelayMs?: number;
   /** Pending guesses, each citing seeded records by id (GET /memory-guesses; confirm and reject answer too). None by default. */
   guesses?: Array<{ id: string; body: string; refs: string[] }>;
 }
@@ -59,8 +50,6 @@ export interface MemoryMockController {
   readonly ensureSessions: Array<{ nodeId: string; temporary: boolean }>;
   /** The temporary chats' node ids: seeded, or asked for by an ensure-session. */
   readonly temporaryChats: ReadonlySet<string>;
-  /** The message ids each GET memory-sources asked about, in order. */
-  readonly sourceRequests: string[][];
   /** Queues changes for the next change feed request. */
   announce(...events: MemoryChangedEvent[]): void;
   /** How many times the change feed was opened. */
@@ -101,7 +90,6 @@ export function createMemoryMock(options: MemoryMockOptions = {}): MemoryMockCon
   const writes: string[] = [];
   const writeBodies: unknown[] = [];
   const ensureSessions: Array<{ nodeId: string; temporary: boolean }> = [];
-  const sourceRequests: string[][] = [];
   let queued: MemoryChangedEvent[] = [];
   let feeds = 0;
   let next = 1;
@@ -134,9 +122,7 @@ export function createMemoryMock(options: MemoryMockOptions = {}): MemoryMockCon
       if (temporary) state.temporaryChats.add(nodeId);
       return false;
     }
-    const replySources = /^\/nodes\/([^/]+)\/memory-sources$/.exec(path);
-    if (replySources && !options.sources) return false;
-    if (!replySources && path !== '/memory-settings' && path !== '/memories'
+    if (path !== '/memory-settings' && path !== '/memories'
       && !path.startsWith('/memories/') && !path.startsWith('/memory-extraction/') && !path.startsWith('/memory-profile')
       && !path.startsWith('/memory-guesses')) return false;
     if (method !== 'GET') {
@@ -158,20 +144,6 @@ export function createMemoryMock(options: MemoryMockOptions = {}): MemoryMockCon
         if (body.noticeSeen && state.notice) state.notice.noticeSeen = true;
       }
       await json(route, settings());
-      return true;
-    }
-    if (replySources && method === 'GET') {
-      const nodeId = decodeURIComponent(replySources[1]);
-      const ids = (url.searchParams.get('messages') ?? '').split(',').filter(Boolean);
-      sourceRequests.push(ids);
-      if (options.sourcesDelayMs) await new Promise((resolve) => setTimeout(resolve, options.sourcesDelayMs));
-      const off = state.temporaryChats.has(nodeId) || state.mode === 'off';
-      const live = (source: ReplyMemorySource) => !!find(source.memoryId);
-      const messages = off ? [] : ids.flatMap((messageId) => {
-        const listed = (options.sources?.[messageId] ?? []).filter(live);
-        return listed.length ? [{ messageId, sources: listed }] : [];
-      });
-      await json(route, { messages });
       return true;
     }
     if (path.startsWith('/memory-profile')) {
@@ -286,7 +258,6 @@ export function createMemoryMock(options: MemoryMockOptions = {}): MemoryMockCon
     writeBodies,
     ensureSessions,
     get temporaryChats() { return state.temporaryChats; },
-    sourceRequests,
     announce(...events) { queued.push(...events); },
     feedRequests: () => feeds,
   };

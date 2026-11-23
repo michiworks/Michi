@@ -204,8 +204,18 @@ for (const palette of ['bone', 'monokai']) {
   });
 }
 
-test('a phone Home keeps one toolbar row and moves workspace and permissions to a tray', async ({ browser, baseURL }, info) => {
+test('a phone Home keeps one toolbar row and moves workspace and model to a tray', async ({ browser, baseURL }, info) => {
   const greeting = { text: '几个示例项目正在推进', detail: 'Atlas 笔记还有两段待整理，Orchid 示例还有几项待检查。' };
+  // A model with effort levels, so the tray has both to name.
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const status = {
+    runtime: 'codex', label: 'Codex', hasRequiredKey: true, model: 'sample-model', reasoning: 'xhigh',
+    capabilities: { modes: false, permissions: true, models: true, providerModels: false, reasoning: true, supportedReasoningLevels: levels,
+      apiKeys: false, warmSessions: false, saveContext: true, spawnBranches: true },
+    availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }],
+  };
+  const catalog = { models: [{ id: 'sample-model', label: 'Sample Model', supportsReasoning: true, supportedReasoningLevels: levels, defaultReasoning: 'medium' }],
+    providers: [], capabilities: null };
   for (const [width, globalPermissions] of [[390, false], [390, true], [320, false]] as const) {
     const context = await browser.newContext({ baseURL, viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
@@ -222,6 +232,8 @@ test('a phone Home keeps one toolbar row and moves workspace and permissions to 
             await route.fulfill({ json: { prefs: { onboardingCompletedAt: 1, globalPermissions, permissionMode: 'ask' } } });
             return true;
           }
+          if (path === '/agent/status') { await route.fulfill({ json: status }); return true; }
+          if (path === '/agent/runtime-catalog') { await route.fulfill({ json: catalog }); return true; }
           return false;
         },
       });
@@ -241,14 +253,19 @@ test('a phone Home keeps one toolbar row and moves workspace and permissions to 
       const attach = await box(toolbar.locator('.composer-attach'));
       // Typing @ still mentions; the phone has no @ chip.
       await expect(toolbar.getByRole('button', { name: 'Mention context or node', exact: true })).toBeHidden();
-      const model = await box(toolbar.locator('.composer-model-trigger'));
       const send = await box(toolbar.getByRole('button', { name: 'Send (Enter)', exact: true }));
-      // One toolbar row: +, model and send.
-      expect(Math.abs(model.y - attach.y)).toBeLessThan(1);
+      // One toolbar row: +, permissions and send.
       expect(Math.abs(send.y - attach.y)).toBeLessThan(1);
       expect(send.x + send.width).toBeLessThanOrEqual(composer.x + composer.width);
       await expect(toolbar.getByTitle('Switch workspace')).toHaveCount(0);
-      await expect(toolbar.getByRole('button', { name: /^Permissions:/ })).toHaveCount(0);
+      await expect(toolbar.locator('.composer-model-trigger')).toHaveCount(0);
+      const permissions = toolbar.getByRole('button', { name: /^Permissions:/ });
+      if (globalPermissions) await expect(permissions).toHaveCount(0);
+      else {
+        const permission = await box(permissions);
+        expect(Math.abs(permission.y - attach.y)).toBeLessThan(1);
+        expect(permission.x + permission.width).toBeLessThanOrEqual(send.x);
+      }
 
       // The tray hangs from the composer, inset on both sides.
       const tray = page.locator('.home-compose .composer-tray');
@@ -257,24 +274,26 @@ test('a phone Home keeps one toolbar row and moves workspace and permissions to 
       expect(trayBox.x).toBeGreaterThan(composer.x);
       expect(trayBox.x + trayBox.width).toBeLessThan(composer.x + composer.width);
       await expect(tray.getByTitle('Switch workspace')).toContainText('Cedar Studio');
-      const permissions = tray.getByRole('button', { name: /^Permissions:/ });
-      if (globalPermissions) await expect(permissions).toHaveCount(0);
-      else {
-        // Named in full on the right, level with the workspace. One layout
-        // snapshot, so nothing loading in between can shift one of them.
-        await expect(permissions).toContainText('Ask');
-        const { workspace, permission, end } = await tray.evaluate((el) => {
-          const rect = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; };
-          return {
-            workspace: rect(el.querySelector('[title="Switch workspace"]')!),
-            permission: rect(el.querySelector('[aria-label^="Permissions:"]')!),
-            end: el.getBoundingClientRect().right,
-          };
-        });
-        expect(Math.abs(permission.y - workspace.y)).toBeLessThan(1);
-        expect(permission.x).toBeGreaterThan(workspace.x + workspace.width);
-        expect(permission.x + permission.width).toBeLessThanOrEqual(end);
-      }
+      // The model and its effort named on the right, level with the workspace;
+      // the effort is never cut short. One layout snapshot, so nothing loading
+      // in between can shift one of them.
+      const model = tray.locator('.composer-model-trigger');
+      await expect(model.locator('.t-chip-label')).toHaveText('Sample Model');
+      await expect(model.locator('.composer-model-trigger-effort')).toHaveText('Extra high');
+      const { workspace, chip, end, effortCut } = await tray.evaluate((el) => {
+        const rect = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; };
+        const effort = el.querySelector('.composer-model-trigger-effort')!;
+        return {
+          workspace: rect(el.querySelector('[title="Switch workspace"]')!),
+          chip: rect(el.querySelector('.composer-model-trigger')!),
+          end: el.getBoundingClientRect().right,
+          effortCut: effort.scrollWidth > effort.clientWidth,
+        };
+      });
+      expect(Math.abs(chip.y - workspace.y)).toBeLessThan(1);
+      expect(chip.x).toBeGreaterThan(workspace.x + workspace.width);
+      expect(chip.x + chip.width).toBeLessThanOrEqual(end);
+      expect(effortCut).toBe(false);
       for (const control of await tray.locator('.t-toolbar-chip').all()) {
         expect((await box(control)).height).toBeGreaterThanOrEqual(40);
       }
@@ -292,13 +311,18 @@ test('a phone Home keeps one toolbar row and moves workspace and permissions to 
       const trayBottom = trayBox.y + trayBox.height;
       await expect.poll(async () => (await workspaces.boundingBox())!.y).toBeGreaterThan(trayBottom);
       await page.screenshot({ animations: 'disabled', path: info.outputPath(`home-greeting-${width}-${globalPermissions}-workspaces.png`) });
+      await tray.getByTitle('Switch workspace').tap();
+      await expect(workspaces).toBeHidden();
+      await model.tap();
+      const picker = page.getByRole('dialog', { name: 'Model settings' });
+      await expect(picker).toBeVisible();
+      await expect.poll(async () => (await picker.boundingBox())!.y).toBeGreaterThan(trayBottom);
+      await page.screenshot({ animations: 'disabled', path: info.outputPath(`home-greeting-${width}-${globalPermissions}-model.png`) });
       if (!globalPermissions) {
-        await tray.getByTitle('Switch workspace').tap();
-        await expect(workspaces).toBeHidden();
+        await page.keyboard.press('Escape');
+        await expect(picker).toBeHidden();
         await permissions.tap();
-        const menu = page.getByRole('menu');
-        await expect(menu).toBeVisible();
-        await expect.poll(async () => (await menu.boundingBox())!.y).toBeGreaterThan(trayBottom);
+        await expect(page.getByRole('menu')).toBeVisible();
         await page.screenshot({ animations: 'disabled', path: info.outputPath(`home-greeting-${width}-permissions.png`) });
       }
     } finally { await context.close(); }

@@ -1,8 +1,9 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { SqliteMultiModelStore, isMultiModelStepTurn, type MultiModelRunRecord } from '../src/services/multiModel/store';
-import type { MultiModelPlan, MultiModelRunState } from '../src/services/multiModel/types';
+import type { PlanV2 } from 'michi-shared';
+import { SqliteMultiModelStore, isMultiModelStepTurn, type GraphRunRecord, type MultiModelRunRecord } from '../src/services/multiModel/store';
+import type { MultiModelPlan, MultiModelRunState, RunStateV2 } from '../src/services/multiModel/types';
 
 // isolateUserDirs (the test preload) points MICHI_DATA_DIR at a temporary directory for this file.
 
@@ -41,6 +42,61 @@ function run(id: string, overrides: Partial<MultiModelRunRecord> = {}): Omit<Mul
     id, nativeId: `mm_${id}`, ownerUserId: 'local-user', workspaceId: 'ws-a', callerNodeId: 'n-caller', callerTurnId: 'turn-ask',
     callerMessageId: 'm-assistant', askMessageId: 'm-ask', status: 'proposed', plan: plan(), state: state(),
     createdAt: 100, startedAt: null, endedAt: null, ...overrides,
+  };
+}
+
+function graphPlan(): PlanV2 {
+  return {
+    version: 2, title: 'Review loop', task: 'Draft it, review it', planRevision: 2, limits: { budgetTokens: 500_000 },
+    presetRef: { name: 'review-loop', revision: 1 },
+    lanes: [
+      { key: 'author', label: 'Author', runtime: 'claude', model: 'opus', context: 'fork', access: 'write' },
+      { key: 'reviewer', label: 'Reviewer', runtime: 'codex', context: 'fresh', access: 'read-only' },
+    ],
+    steps: [
+      { id: 'draft', lane: 'author', prompt: 'Draft it.', inputs: [], minInputs: 0, quorumWaitMin: 0, timeoutMin: 20 },
+      { id: 'review', lane: 'reviewer', label: 'Review', prompt: 'Review it.', inputs: [{ step: 'draft', select: 'final' }], minInputs: 1, quorumWaitMin: 0, timeoutMin: 20 },
+    ],
+    finish: { kind: 'deliver', step: 'review' },
+  };
+}
+
+/** A budget-paused run with every state field set. */
+function graphState(): RunStateV2 {
+  const { version: _version, task: _task, planRevision: _planRevision, presetRef: _presetRef, ...presetPlan } = graphPlan();
+  return {
+    version: 2, phase: 'paused', pauseReason: 'budget',
+    autonomy: { mode: 'ask', approveForMe: true, confirmedAt: 5, restore: [
+      { nodeId: 'n-child', prior: { mode: null, approveForMe: false }, seeded: { mode: 'ask', approveForMe: true }, created: true },
+    ] },
+    budget: { limitTokens: 500_000, usedTokens: 512_000, extensions: 0, unknownSteps: ['review'] },
+    lanes: { author: { childNodeId: 'n-child', generation: 1, previousChildNodeIds: ['n-old'] } },
+    steps: {
+      draft: {
+        status: 'completed', turnId: 'mm-g-w-author-g1-draft-a1', attempt: 1,
+        attempts: [{ attempt: 1, turnId: 'mm-g-w-author-g1-draft-a1', outcome: 'completed', startedAt: 10, endedAt: 20, tokens: { total: 512_000, input: 500_000, output: 12_000 } }],
+        queuedAt: 9, startedAt: 10, endedAt: 20, activeMs: 8, waitingMs: 2, nonce: 'a1b2c3d4e5f6', excerpt: 'The draft.',
+        tokens: { total: 512_000, input: 500_000, output: 12_000 },
+        segments: [{ k: 'queued', from: 9, to: 10 }, { k: 'active', from: 10, to: 20 }],
+      },
+      review: {
+        status: 'skipped', turnId: 'mm-g-w-reviewer-g0-review-a1', attempt: 1, attempts: [], activeMs: 0, waitingMs: 60_000,
+        waitingReason: { kind: 'approval', title: 'gh pr view 1', approvalId: 'review:t:1' }, quorumReachedAt: 20,
+        inputsReceived: [{ stepId: 'draft', chars: 10, truncated: false, status: 'used' }],
+        error: 'Skipped by you', errorKind: 'skipped', notice: 'Denied unanswered', skippedByUser: true, segments: [],
+      },
+    },
+    finish: { status: 'pending', attempt: 0 },
+    presetDraft: {
+      revision: 2, status: 'proposed', overwrites: { workspaceId: null, revision: 1 },
+      slotLabels: { reviewers: { runtimeLabel: 'Codex', modelLabel: 'GPT' } },
+      answered: [{ revision: 1, status: 'saved', name: 'review-loop', title: 'Review loop', presetRevision: 1 }],
+      preset: {
+        name: 'review-loop', title: 'Review loop', whenToUse: 'A design needs a review', args: [{ name: 'task', hint: 'the design', required: true }],
+        slots: [{ key: 'reviewers', label: 'Reviewers', default: { runtime: 'codex', model: 'gpt' } }],
+        plan: { ...presetPlan, lanes: [presetPlan.lanes[0], { key: 'reviewer', label: 'Reviewer', runtime: 'slot:reviewers', context: 'fresh', access: 'read-only' }] },
+      },
+    },
   };
 }
 
@@ -99,6 +155,40 @@ describe('SqliteMultiModelStore (real migrations)', () => {
     assert.deepEqual(store.listRunsForCaller('n-caller', ['running']).map((r) => r.id), ['wfr_1']);
     assert.deepEqual(store.listRunsForCaller('n-caller', []), []);
     assert.equal(store.getRunById('wfr_bad'), null);
+  });
+
+  test('reads a workflow plan\'s run back as written; a paused one is open; mixed versions are unreadable', () => {
+    store.insertRun({ ...run('wfr_graph', { status: 'running', startedAt: 200 }), plan: graphPlan(), state: graphState() } as GraphRunRecord, 250);
+    const read = store.getAnyRunById('wfr_graph') as GraphRunRecord;
+    assert.deepEqual(read, { ...run('wfr_graph', { status: 'running', startedAt: 200 }), plan: graphPlan(), state: graphState(), revision: 0, updatedAt: 250 });
+    assert.deepEqual(store.getRun('local-user', 'wfr_graph'), read);
+    assert.equal(store.getRunById('wfr_graph'), null, 'getRunById reads multi-model runs only');
+    assert.ok(store.listOpenRuns().some((r) => r.id === 'wfr_graph'), 'paused is status running');
+    const insert = getDb().prepare(`INSERT INTO multi_model_runs (id, native_id, owner_user_id, workspace_id, caller_node_id, status, plan_json, state_json, created_at, updated_at)
+      VALUES (?, ?, 'local-user', 'ws-a', 'n-caller', 'proposed', ?, ?, 1, 1)`);
+    insert.run('wfr_mixed', 'mm_mixed', JSON.stringify(graphPlan()), JSON.stringify(state()));
+    insert.run('wfr_dangling', 'mm_dangling', JSON.stringify({ ...graphPlan(), steps: [{ ...graphPlan().steps[0], inputs: [{ step: 'nope', select: 'final' }] }] }), JSON.stringify(graphState()));
+    assert.equal(store.getAnyRunById('wfr_mixed'), null);
+    assert.equal(store.getAnyRunById('wfr_dangling'), null, 'an input naming no step');
+    getDb().prepare("DELETE FROM multi_model_runs WHERE id IN ('wfr_graph', 'wfr_mixed', 'wfr_dangling')").run();
+  });
+
+  test('counts a run\'s turns, lists a workflow step\'s, and resolves a step turn to its step and lane', () => {
+    store.insertRun({ ...run('wfr_steps', { status: 'running' }), plan: graphPlan(), state: graphState() } as GraphRunRecord, 1);
+    const turn = (turnId: string, threadKey: string | null, role: 'answer' | 'synthesis', createdAt: number) =>
+      store.recordTurn({ turnId, runId: 'wfr_steps', nodeId: 'n-child', threadKey, role, round: 0, attempt: 1, createdAt });
+    turn('mm-s-w-reviewer-g0-review-a2', 'review', 'answer', 3);
+    turn('mm-s-w-author-g0-draft-a1', 'draft', 'answer', 1);
+    turn('mm-s-w-reviewer-g0-review-a1', 'review', 'answer', 2);
+    turn('mm-s-fin-a1', null, 'synthesis', 4);
+    assert.equal(store.countTurns('wfr_steps'), 4);
+    assert.equal(store.countTurns('wfr_none'), 0);
+    assert.deepEqual(store.turnsOfStep('wfr_steps', 'review').map((t) => t.turnId), ['mm-s-w-reviewer-g0-review-a1', 'mm-s-w-reviewer-g0-review-a2']);
+    assert.deepEqual(store.stepTurn('mm-s-w-reviewer-g0-review-a1'), { runId: 'wfr_steps', stepId: 'review', laneKey: 'reviewer' });
+    assert.equal(store.stepTurn('mm-s-fin-a1'), null, 'the finish is no step');
+    assert.equal(store.stepTurn('mm-1-t1-g0-s0-a1'), null, 'a multi-model answer is no workflow step');
+    assert.equal(isMultiModelStepTurn('mm-s-w-author-g0-draft-a1'), true);
+    assert.equal(isMultiModelStepTurn('mm-s-fin-a1'), false);
   });
 
   test('records turns once, settles them once and lists the open ones', () => {
@@ -168,6 +258,11 @@ describe('SqliteMultiModelStore (real migrations)', () => {
     assert.equal(store.readAnswer('n-child', 'mm-1-t1-g0-s2-a1'), null);
     assert.deepEqual(store.readAnswer('n-child', 'mm-1-t1-g0-s3-a1'), { messageId: 'reply-s3', content: 'Redis again.', totalTokens: 321 }, 'input plus output without a total');
     assert.equal(store.readAnswer('n-other', 'mm-1-t1-g0-s0-a1'), null);
+    insert.run('reply-s4', 'n-child', 'assistant', 'Kiro says Redis.', JSON.stringify({ usageSummary: { inputTokens: 300, outputTokens: 21, totalCredits: 0.4 } }), 5, 14);
+    turn.run('mm-1-t1-g0-s4-a1', 'reply-s4');
+    assert.deepEqual(store.readStepAnswer('n-child', 'mm-1-t1-g0-s4-a1'),
+      { messageId: 'reply-s4', content: 'Kiro says Redis.', usageSummary: { inputTokens: 300, outputTokens: 21, totalCredits: 0.4 } });
+    assert.deepEqual(store.readStepAnswer('n-child', 'mm-1-t1-g0-s1-a1'), { messageId: 'reply-s1', content: 'Still Redis.' });
   });
 
   test('finds the ask message: the caller turn\'s user message, else the latest user message before that turn began', () => {

@@ -15,11 +15,13 @@ before the copy became Michi's.
 - Desk's block code: the display catalog (`shared/desk-catalog`), the block
   renderers (`src/desk/blocks/catalog/…`) and the helpers they use.
 - Small modules that stand in for Desk modules the renderers import:
-  - `shared/i18n.ts`: `L()` takes the English side; Michi has no Chinese UI.
+  - `shared/i18n.ts`: `L()` takes the English side: Pages' blocks speak English.
+    A chat reply's cards choose their words per card instead
+    (`frontend/src/components/terminal/chatBlocks/chatBlockLocale.ts`).
   - `shared/desk.ts`: the few types and limits the renderers read.
   - `src/desk/blocks/types.ts`: Desk's `BlockProps`, with Michi's block
     context (`../blockTypes.ts`) as `ctx`.
-  - `src/desk/blocks/catalog/interactive/useBlockSend.ts`: delegates to the current native page context. Actions and forms prefill the visible Spaces Assistant; polls and choices send only their visible question and selected answer. A host whose context sets `sendsAlways` (a chat reply's blocks, ChatBlocksView.tsx) sends every one at once. Where the host keeps block submissions (`recordSubmission` in `../blockTypes.ts`), forms, polls and choices store what they send first and afterwards show it read-only. There is no Desk service or Desk assistant bridge.
+  - `src/desk/blocks/catalog/interactive/useBlockSend.ts`: delegates to the current native page context. Actions and forms prefill the visible Spaces Assistant; polls and choices send only their visible question and selected answer. A host whose context sets `sendsAlways` sends every one at once; none does now, since a chat reply draws its forms, polls, choices and buttons as cards of its own (`frontend/src/components/terminal/chatBlocks/`). Where the host keeps block submissions (`recordSubmission` in `../blockTypes.ts`), forms, polls and choices store what they send first and afterwards show it read-only. There is no Desk service or Desk assistant bridge.
   - `src/desk/blocks/catalog/interactive/SubmittedNote.tsx`: the line a submitted form, poll or choice shows.
   - `src/desk/peek/use-peek.ts`: the contents block finds and lights blocks by
     Michi's page markers.

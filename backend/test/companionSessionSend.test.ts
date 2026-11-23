@@ -46,6 +46,7 @@ import { ensureAssistant } from '../src/assistant/store';
 import type { AssistantToolContext } from '../src/assistant/tools';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveWorkspace } from '../src/services/dbRepository';
+import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
 import { companionTaintOf, recordCompanionTaint, recordUntrustedSource } from '../src/services/turnTrust';
 import { applyCompanionCard, proposeCompanionCard, setCompanionCardDeps } from '../src/services/companion/cards';
 import { checkinWritesOf } from '../src/services/companion/checkinWrites';
@@ -545,6 +546,21 @@ describe('a check-in\'s follow-up (session.send through companion_propose)', () 
     assert.match((await propose(ctx(checkin()), 'n-mine')).text, /^NOT_FOLLOWED/);
     assert.equal(started.length, 0);
     assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM companion_cards WHERE kind = 'session.send'").get()!.n, 0);
+  });
+
+  test('a check-in sends nothing into a conversation whose reply\'s form waits on the user (no card either); once it is skipped, it can', async () => {
+    const form = { id: 'cb-form', type: 'form', title: 'Scope', fields: [{ key: 'area', label: 'Area', type: 'text' }] };
+    delegated('n-ask', { mode: 'ask', turns: [{ status: 'completed', reply: 'Before I go on:', replyBlocks: [{ id: 'b1', kind: 'blocks', blocks: [form] }], startedAt: T0 - HOUR }] });
+    assert.match((await propose(ctx(checkin()), 'n-ask')).text, /^TARGET_WAITING_ON_USER: .*never answer it for them/);
+    assert.equal(started.length, 0);
+    assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM companion_cards WHERE kind = 'session.send'").get()!.n, 0);
+    // Skipped on its card: a skip stores what answers the form and sends nothing.
+    recordBlockSubmission({
+      workspaceId: WS, ownerUserId: LOCAL_AGENT_OWNER_ID, host: { kind: 'chat', nodeId: 'n-ask', messageId: 'n-ask-t0-a' },
+      blockId: 'cb-form', signature: 'sig', value: null, text: '',
+    });
+    assert.match((await propose(ctx(checkin()), 'n-ask')).text, /^Sent to "Worker n-ask"/);
+    assert.equal(started.length, 1);
   });
 
   test('the permission is read right before the delivery: one widened since the check gets nothing, and the card instead', async () => {

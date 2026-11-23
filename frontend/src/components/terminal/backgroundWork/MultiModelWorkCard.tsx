@@ -13,6 +13,7 @@ import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { findTreeIdForNode } from '../../../state/tree';
 import { useWorkflowRun } from '../../../state/workflowDomain';
 import MarkdownContent from '../../MarkdownContent';
+import { MenuPresence } from '../../ContextMenu';
 import { useNow } from '../../../hooks/useNow';
 import { resultProseVars } from '../resultProseVars';
 import { formatWorkflowTokens } from '../workflows/workflowPresentation';
@@ -120,7 +121,7 @@ const NO_SUBSCRIPTION = () => () => {};
  * read-only until it is moved): the in-chat card has no controls there, so
  * neither has its drawer card.
  */
-function isCallerReadOnly(nodeId: string, place: CallerPlace, projects: readonly Project[] | undefined): boolean {
+export function isCallerReadOnly(nodeId: string, place: CallerPlace, projects: readonly Project[] | undefined): boolean {
   if (place === null) return false;
   if (place === SCHEDULED_ONLY) return true;
   const project = projects?.find((entry) => entry.id === place);
@@ -131,7 +132,7 @@ function isCallerReadOnly(nodeId: string, place: CallerPlace, projects: readonly
 }
 
 /** Where the caller lives, as a value that does not change while it streams (so its chunks do not re-render the card). */
-function useCallerPlace(nodeId: string | undefined): CallerPlace {
+export function useCallerPlace(nodeId: string | undefined): CallerPlace {
   const store = useContext(ChatNodeStoreContext);
   const subscribe = useCallback((listener: () => void) => (store && nodeId ? store.subscribeNode(nodeId, listener) : NO_SUBSCRIPTION()), [store, nodeId]);
   const getPlace = useCallback((): CallerPlace => {
@@ -154,8 +155,8 @@ interface CardActions {
   replace: (thread: MultiModelThreadView, place: string) => void;
   /** The place whose picker is open. */
   replacingAt?: string;
-  /** The open picker, rendered under the controls that opened it. */
-  picker?: React.ReactNode;
+  /** The open picker, given what it hangs under: the row's controls, or the failure line. */
+  picker?: (anchor: HTMLElement) => React.ReactNode;
   answer?: (approvalId: string, optionId: string) => void;
   /** A command is in flight: the run's buttons wait. */
   busy: boolean;
@@ -306,6 +307,7 @@ function ThreadRow({ run, thread, index, first, open, onToggle, now, actions }: 
   now: number;
   actions: CardActions;
 }) {
+  const [detail, setDetail] = useState<HTMLDivElement | null>(null);
   const step = thread.steps[index];
   const child = thread.childNodeId;
   const icon = stepIcon(step.status);
@@ -351,7 +353,7 @@ function ThreadRow({ run, thread, index, first, open, onToggle, now, actions }: 
         )}
       </button>
       {open && (
-        <div id={`${id}-detail`} data-testid="multi-model-row-detail" style={{ margin: '0 4px 10px 30px' }}>
+        <div ref={setDetail} id={`${id}-detail`} data-testid="multi-model-row-detail" style={{ margin: '0 4px 10px 30px' }}>
           {earlier && (
             <div data-testid="multi-model-excerpt-from" style={{ margin: '0 0 3px', fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
               {earlier.step === 0 ? 'Its answer from step 1' : `Its revision from step ${earlier.step + 1}`}
@@ -367,7 +369,7 @@ function ThreadRow({ run, thread, index, first, open, onToggle, now, actions }: 
             )}
             {fixesAtStep(thread, index) && <FixButtons thread={thread} actions={actions} place={rowId(index, thread.key)} />}
           </div>
-          {actions.replacingAt === rowId(index, thread.key) && actions.picker}
+          <MenuPresence>{actions.replacingAt === rowId(index, thread.key) && detail && actions.picker?.(detail)}</MenuPresence>
         </div>
       )}
     </div>
@@ -472,6 +474,7 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
   const [replacing, setReplacing] = useState<{ key: string; place: string } | null>(null);
   const ready = useReadyModels(resource?.backendConnectionId ?? '', run?.workspaceId ?? '');
   const closePicker = useCallback(() => setReplacing(null), []);
+  const [failedLine, setFailedLine] = useState<HTMLDivElement | null>(null);
   const runId = run?.id;
   const connection = resource?.backendConnectionId;
   const chatProjects = useOptionalChatProjects();
@@ -525,23 +528,22 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
     }
     : undefined;
   const replacingThread = replacing ? threads.find((thread) => thread.key === replacing.key) : undefined;
-  const picker = replacingThread && commands && (
-    // Inline, in the card's flow: the card clips, and the drawer scrolls.
-    <div className="mm-dpick">
-      <MultiModelModelPicker
-        title={`Replace ${replacingThread.runtimeLabel} · ${replacingThread.modelLabel}`}
-        ready={ready.state}
-        onLoad={ready.load}
-        current={replacingThread}
-        taken={threads.filter((thread) => thread.key !== replacingThread.key)}
-        onClose={closePicker}
-        onPick={(pick) => {
-          setReplacing(null);
-          commands.replaceThread(replacingThread.key, pick);
-        }}
-      />
-    </div>
-  );
+  const picker = replacingThread && commands ? (anchor: HTMLElement) => (
+    <MultiModelModelPicker
+      key="picker"
+      anchor={anchor}
+      title={`Replace ${replacingThread.runtimeLabel} · ${replacingThread.modelLabel}`}
+      ready={ready.state}
+      onLoad={ready.load}
+      current={replacingThread}
+      taken={threads.filter((thread) => thread.key !== replacingThread.key)}
+      onClose={closePicker}
+      onPick={(pick) => {
+        setReplacing(null);
+        commands.replaceThread(replacingThread.key, pick);
+      }}
+    />
+  ) : undefined;
   const actions: CardActions = {
     openNode,
     rowActions: (thread) => threadActions(view, thread, options),
@@ -638,7 +640,7 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
         )}
 
         {firstFailed && (
-          <div data-testid="multi-model-failed" style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: INNER_RADIUS, background: 'color-mix(in srgb, var(--term-danger) 11%, transparent)', fontSize: 'var(--fs-sm)', minWidth: 0 }}>
+          <div ref={setFailedLine} data-testid="multi-model-failed" style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: INNER_RADIUS, background: 'color-mix(in srgb, var(--term-danger) 11%, transparent)', fontSize: 'var(--fs-sm)', minWidth: 0 }}>
             <b style={{ fontWeight: 600, color: 'var(--term-danger-text)' }}>× {branches(failed.length)} failed</b>
             <span style={{ ...ellipsis, flex: 1, color: 'var(--term-mid)' }}>
               {failed.length === 1 ? `${firstFailed.runtimeLabel} · ${firstFailed.modelLabel}${firstError ? ` · ${firstError}` : ''}` : failed.map((thread) => thread.runtimeLabel).join(', ')}
@@ -648,7 +650,7 @@ export const MultiModelWorkCard = React.memo(function MultiModelWorkCard({ runKe
             {failed.length === 1 && <FixButtons thread={firstFailed} actions={actions} place="failed" link replaceOnly={retryInFailureLine} />}
           </div>
         )}
-        {firstFailed && actions.replacingAt === 'failed' && picker}
+        {firstFailed && <MenuPresence>{actions.replacingAt === 'failed' && failedLine && picker?.(failedLine)}</MenuPresence>}
 
         {/* Once written, the synthesis stays in view through late work and its addendum. */}
         {synthesis.status === 'completed' && (

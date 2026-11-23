@@ -9,9 +9,9 @@ const PROGRESSIVE_SLACK = 8;
 /** Messages kept mounted above a message the pane goes to, so it has room above it. */
 const ABOVE_TARGET = 3;
 /**
- * How long a batch's anchor is held at most. The frames it mounts settle from
- * content-visibility estimates over a few paints; the hold ends sooner once
- * the anchor stops moving, or when the reader scrolls.
+ * How long a batch's anchor is held at most. New content and its media can
+ * settle over a few paints; the hold ends sooner once the anchor stops moving,
+ * or when the reader scrolls.
  */
 const HOLD_MAX_MS = 1000;
 const HOLD_STABLE_FRAMES = 3;
@@ -103,19 +103,22 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
   messagesRef.current = messages;
   const latest = useRef({ paused, following, adjustScroll, nodeId });
   latest.current = { paused, following, adjustScroll, nodeId };
-  // The first mounted message's place in the viewport before a batch went above it.
-  const anchorRef = useRef<{ id: string; top: number } | null>(null);
+  // Where the first mounted message sat in the transcript (its offset from
+  // the content's top) before a batch went above it.
+  const anchorRef = useRef<{ id: string; at: number } | null>(null);
   const holdingRef = useRef(false);
   const finishHoldRef = useRef<(() => void) | null>(null);
   const pendingTargetRef = useRef<string | null>(null);
 
   const frameOf = useCallback((id: string) => scrollRef.current
     ?.querySelector<HTMLElement>(`[data-msg-id="${id.replace(/["\\]/g, '\\$&')}"]`) ?? null, [scrollRef]);
-  const viewTop = useCallback((id: string): number | null => {
+  // A message's offset from the top of the content: scrolling leaves it
+  // where it is; only what mounts or grows above the message moves it.
+  const contentTop = useCallback((id: string): number | null => {
     const el = scrollRef.current;
     const frame = frameOf(id);
     if (!el || !frame) return null;
-    return frame.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    return frame.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
   }, [scrollRef, frameOf]);
 
   const grow = useCallback((next: (win: MountWindow, messages: readonly MountMessage[]) => MountWindow, urgent: boolean) => {
@@ -124,13 +127,13 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
       const list = messagesRef.current;
       const nextWin = next(current, list);
       if (windowStart(nextWin, list) >= windowStart(current, list)) return current;
-      const top = viewTop(current.id);
-      anchorRef.current = top === null ? null : { id: current.id, top };
+      const at = contentTop(current.id);
+      anchorRef.current = at === null ? null : { id: current.id, at };
       return nextWin;
     });
     if (urgent) apply();
     else startTransition(apply);
-  }, [viewTop]);
+  }, [contentTop]);
 
   const mountMore = useCallback(() => {
     grow((current, list) => windowFrom(current.nodeId, list, windowStart(current, list) - PROGRESSIVE_BATCH), true);
@@ -150,8 +153,10 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
   }, [messages, ensure]);
 
   // Keep the reader's view through the batch that just went above it: the
-  // anchor goes back where it was, and is held there while the new frames
-  // settle (HOLD_MAX_MS).
+  // view moves by what the new frames add above the anchor, and keeps doing
+  // so while they settle (HOLD_MAX_MS). The reader's own scrolling is not
+  // undone: a drag or a fling already under way when the batch lands keeps
+  // going.
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     anchorRef.current = null;
@@ -160,6 +165,7 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
     let frame = 0;
     let stable = 0;
     let done = false;
+    let at = anchor.at;
     const started = performance.now();
     const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
     const finish = () => {
@@ -172,10 +178,11 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
     };
     const hold = () => {
       if (done) return;
-      const top = viewTop(anchor.id);
-      if (top === null) { finish(); return; }
-      if (Math.abs(top - anchor.top) > 0.5) {
-        latest.current.adjustScroll(top - anchor.top);
+      const now = contentTop(anchor.id);
+      if (now === null) { finish(); return; }
+      if (Math.abs(now - at) > 0.5) {
+        latest.current.adjustScroll(now - at);
+        at = now;
         stable = 0;
       } else {
         stable += 1;
@@ -189,7 +196,7 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
     for (const event of events) el.addEventListener(event, finish, { passive: true });
     hold();
     return finish;
-  }, [from, scrollRef, viewTop]);
+  }, [from, scrollRef, contentTop]);
 
   // The rest, a batch at a time while the page is idle.
   const done = !win || win.all || from === 0;

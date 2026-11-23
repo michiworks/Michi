@@ -41,7 +41,7 @@ describe('tool contracts', () => {
   it('names the Agent Run tools and the result tool', () => {
     assert.deepEqual([...tools.AGENT_RUN_TOOL_NAMES], [
       'list_agents', 'spawn_agent', 'check_agent', 'wait_agent',
-      'send_agent_input', 'cancel_agent', 'watch_agent_runs', 'update_agent_watch',
+      'send_agent_input', 'cancel_agent', 'watch_agent_runs', 'update_agent_watch', 'propose_delegation_policy',
     ]);
     assert.equal(tools.SUBMIT_AGENT_RESULT_TOOL, 'submit_agent_result');
   });

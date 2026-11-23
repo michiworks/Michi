@@ -1,12 +1,17 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence } from 'motion/react';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { relativeTime } from '../../lib/relativeTime';
 import { isFresh } from '../../motion/useFresh';
 import { EASE } from '../../motion/tokens';
 import type { ChatNodeState } from '../../state/chatTypes';
+import type { ReplyQuote } from '../../state/replyQuotes';
 import { BranchStatusLabel } from './BranchAnchorRow';
-import { ArrowUpRightIcon, BranchIcon } from './icons';
+import { CommentGlyph, ReplyGlyph } from './ContextItem';
+import { ArrowUpRightIcon, BranchIcon, EditIcon } from './icons';
+import { ReplyCardEditor, ReplyEditSheet, ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { isImeComposing } from '../../lib/ime';
 
 export interface BranchQuoteAnchor {
@@ -86,17 +91,78 @@ function BranchCardItem({ anchor, compact, onOpen }: {
   );
 }
 
+/**
+ * A comment or a quote on the passage, after its branches: what the user
+ * wrote about it. Its row in the message or the composer lights up while the
+ * card is open. One still in the composer can be changed: the whole row is
+ * its Edit button (a pencil shows on hover), and opens its editor in place.
+ */
+function ReplyCardItem({ reply, edit, editing, onEdit, onDone }: {
+  reply: ReplyQuote;
+  /** The pane's edits; without them every row only reads. */
+  edit: ReplyQuoteEdit | null;
+  editing: boolean;
+  onEdit: () => void;
+  onDone: () => void;
+}) {
+  const quote = reply.kind === 'quote';
+  const time = reply.pending ? 'Not sent' : reply.at === undefined ? null : relativeTime(reply.at);
+  const editable = !!edit && !!reply.draft && !editing;
+  const editRef = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    // Back from the editor, the keyboard stays on the row.
+    if (wasEditing.current && !editing) editRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  return (
+    <div className={`t-reply-card-item${quote ? ' is-quote' : ''}${editable ? ' is-editable t-reveal-host' : ''}`}>
+      {editable && (
+        <button
+          ref={editRef}
+          type="button"
+          className="t-reply-card-edit"
+          aria-label={quote ? 'Edit quote' : 'Edit comment'}
+          onClick={onEdit}
+        />
+      )}
+      <span className="t-branch-card-head">
+        <span className="t-branch-card-glyph" aria-hidden>{quote ? <ReplyGlyph /> : <CommentGlyph />}</span>
+        <span className="t-branch-card-title">{quote ? 'Quote' : 'Comment'}</span>
+        {time && <span className="t-branch-card-state"><span className="t-branch-card-time">{time}</span></span>}
+        {editable && <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon /></span>}
+      </span>
+      {editing && edit ? <ReplyCardEditor reply={reply} edit={edit} onDone={onDone} /> : reply.note && (
+        <span className="t-branch-card-exchange">
+          <span className="t-branch-card-who">you</span>
+          <span className="t-branch-card-question">{reply.note}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 interface BranchQuoteUnderlineProps {
   /** All branch children whose quotedText matches the wrapped text. Render an entry per anchor in the hover card. */
   anchors: BranchQuoteAnchor[];
+  /** Comments and quotes on the wrapped text, listed after the branches. */
+  replies?: readonly ReplyQuote[];
   children: ReactNode;
 }
+
+const NO_REPLIES: readonly ReplyQuote[] = [];
 
 const CARD_WIDTH = 364; // = the width of .t-branch-card in index.css
 const CARD_GAP = 6;
 const VIEWPORT_MARGIN = 8;
 const ESTIMATED_CARD_HEIGHT = 120; // until the open card has been measured
 const CLOSE_DELAY_MS = 100;
+
+function cardLabel(branches: number, replies: number): string {
+  if (replies === 0) return branches === 1 ? 'Branch from this passage' : `${branches} branches from this passage`;
+  if (branches === 0) return replies === 1 ? 'Reply to this passage' : `${replies} replies to this passage`;
+  return `${branches + replies} items on this passage`;
+}
 
 /** Hides the card that is open, so moving between passages never shows two. */
 let hideOpenCard: (() => void) | null = null;
@@ -148,8 +214,14 @@ function drawUnderline(span: HTMLElement): () => void {
  * focusing it or tapping it opens a card listing those branches; the card
  * stays while the pointer or focus is on it. Enter or Space moves the focus
  * into the card, Esc closes it.
+ *
+ * A passage only comments and quotes are on takes their tone. Hovering or
+ * tapping it shows the card; it is a control only when one of them is still
+ * in the composer, which the card edits in place (on a phone, in the sheet
+ * comments are written in). Sent ones only read: their rows in the messages
+ * say the same to the keyboard and screen readers.
  */
-export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderlineProps): JSX.Element {
+export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, children }: BranchQuoteUnderlineProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [cardHeight, setCardHeight] = useState(ESTIMATED_CARD_HEIGHT);
@@ -159,6 +231,13 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
   const focusCardRef = useRef(false);
   const refocusRef = useRef(false);
   const cardId = useId();
+  const edit = useContext(ReplyQuoteEditContext);
+  const phone = usePhoneLayout();
+  // The reply whose editor is open in the card; on a phone, the one in the sheet.
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [sheetReply, setSheetReply] = useState<ReplyQuote | null>(null);
+  const editingRef = useRef(false);
+  editingRef.current = editingKey !== null;
   // Decided once, per branch: only a branch made just now draws its underline,
   // and only the first time. Hydrated passages, and passages re-parsed because
   // another branch quoted the same message, show theirs settled.
@@ -184,6 +263,7 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
   const hide = useCallback(() => {
     cancelClose();
     setOpen(false);
+    setEditingKey(null);
   }, [cancelClose]);
 
   const show = useCallback(() => {
@@ -197,6 +277,8 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
   }, [cancelClose, hide]);
 
   const scheduleHide = useCallback(() => {
+    // An open editor keeps the card while the pointer or the focus wanders.
+    if (editingRef.current) return;
     cancelClose();
     closeTimerRef.current = window.setTimeout(hide, CLOSE_DELAY_MS);
   }, [cancelClose, hide]);
@@ -274,7 +356,34 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
       focusCardRef.current = false;
       card.querySelector<HTMLButtonElement>('button')?.focus();
     }
-  }, [open, anchors]);
+  }, [open, anchors, editingKey]);
+
+  const editReply = (reply: ReplyQuote) => {
+    if (!phone) {
+      setEditingKey(reply.key);
+      return;
+    }
+    hide();
+    setSheetReply(reply);
+  };
+  const closeSheet = useCallback(() => setSheetReply(null), []);
+
+  // The rows of the comments and quotes on it light up while the card or the sheet is open.
+  const replyKeys = replies.map((r) => r.key).join('\n');
+  const lit = open || sheetReply !== null;
+  useEffect(() => {
+    if (!lit || !replyKeys) return undefined;
+    const scope = spanRef.current?.closest('.terminal-pane') ?? document;
+    const keys = new Set(replyKeys.split('\n'));
+    const rows = [...scope.querySelectorAll('[data-reply-key]')].filter((row) => keys.has(row.getAttribute('data-reply-key') ?? ''));
+    for (const row of rows) row.setAttribute('data-lit', '');
+    return () => { for (const row of rows) row.removeAttribute('data-lit'); };
+  }, [lit, replyKeys]);
+
+  const branches = anchors.length > 0;
+  // A passage is a control when its card has something to open or to edit.
+  const interactive = branches || (!!edit && replies.some((r) => r.draft));
+  const replyTone = replies.some((r) => r.kind === 'comment') ? '' : ' is-quote';
 
   const leavesCard = (next: EventTarget | null) => {
     const node = next instanceof Node ? next : null;
@@ -285,19 +394,20 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
     <>
       <span
         ref={spanRef}
-        className="t-branch-anchor-underline"
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        aria-controls={open ? cardId : undefined}
+        className={branches ? 't-branch-anchor-underline' : `t-reply-quote-mark${replyTone}`}
+        role={interactive ? 'button' : undefined}
+        tabIndex={interactive ? 0 : undefined}
+        aria-expanded={interactive ? open : undefined}
+        aria-controls={interactive && open ? cardId : undefined}
+        data-open={!branches && lit ? '' : undefined}
         // Touch has no hover: a tap opens the card (onClick) and a tap
         // elsewhere closes it.
         onPointerEnter={(event) => { if (event.pointerType !== 'touch') show(); }}
         onPointerLeave={(event) => { if (event.pointerType !== 'touch') scheduleHide(); }}
         onClick={show}
-        onFocus={() => { if (!refocusRef.current) show(); }}
-        onBlur={(event) => { if (leavesCard(event.relatedTarget)) scheduleHide(); }}
-        onKeyDown={(event) => {
+        onFocus={interactive ? () => { if (!refocusRef.current) show(); } : undefined}
+        onBlur={interactive ? (event) => { if (leavesCard(event.relatedTarget)) scheduleHide(); } : undefined}
+        onKeyDown={!interactive ? undefined : (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           const firstItem = cardRef.current?.querySelector<HTMLButtonElement>('button');
@@ -316,7 +426,7 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
           ref={cardRef}
           id={cardId}
           role="group"
-          aria-label={anchors.length === 1 ? 'Branch from this passage' : `${anchors.length} branches from this passage`}
+          aria-label={cardLabel(anchors.length, replies.length)}
           data-escape-layer="over"
           className="t-branch-card"
           style={{
@@ -345,9 +455,22 @@ export function BranchQuoteUnderline({ anchors, children }: BranchQuoteUnderline
               }}
             />
           ))}
+          {replies.map((r) => (
+            <ReplyCardItem
+              key={r.key}
+              reply={r}
+              edit={edit}
+              editing={editingKey === r.key}
+              onEdit={() => editReply(r)}
+              onDone={() => setEditingKey(null)}
+            />
+          ))}
         </div>,
         document.body,
       )}
+      <AnimatePresence>
+        {sheetReply && edit && <ReplyEditSheet key={sheetReply.key} reply={sheetReply} edit={edit} onClose={closeSheet} />}
+      </AnimatePresence>
     </>
   );
 }

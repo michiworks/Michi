@@ -61,6 +61,15 @@ describe('AgentRunCard', () => {
     expect(screen.queryByText(AgentRunStatus.Running)).toBeNull();
   });
 
+  it('shows the speed tier the Run asked for, and the standard speed it runs at without it', () => {
+    const asked = run(AgentRunStatus.Queued);
+    asked.value.effectiveDefinition.runtimeProfile.serviceTier = 'ultrafast';
+    const { rerender } = render(<AgentRunCard run={asked} now={3000} onOpen={() => {}} />);
+    expect(screen.getByText('Ultrafast')).not.toBeNull();
+    rerender(<AgentRunCard run={{ ...asked, value: { ...asked.value, serviceTier: { requested: 'ultrafast', actual: null } } }} now={3000} onOpen={() => {}} />);
+    expect(screen.getByText('standard (Ultrafast unavailable)')).not.toBeNull();
+  });
+
   it('shows recovery subtly and opens with a composite identity', () => {
     const onOpen = vi.fn();
     const attempts: AgentRunAttemptDtoV1[] = [0, 1].map((attemptIndex) => ({

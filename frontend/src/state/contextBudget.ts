@@ -108,6 +108,56 @@ export function buildNodeTranscriptBlock(node: ChatNodeState, scope?: NodeMentio
 }
 
 /**
+ * How much of a mentioned saved page's notes rides along with the message
+ * (docs/features/unified-pages.md), the same budget as a short conversation's
+ * transcript. The page's file never does: the agent reads it with read_page.
+ */
+export const PAGE_NOTES_INLINE_CHARS = INLINE_TRANSCRIPT_THRESHOLD;
+
+/** What a message that mentions a page says about it: its identity, where it lives, and its notes within the budget. */
+export interface PageReference {
+    /** Renderer identity; the block names the backend's own id. */
+    pageId: string;
+    title: string;
+    /** pageKindOf: html, markdown, image, file, link or page. */
+    kind: string;
+    path?: string;
+    url?: string;
+    aliases?: readonly string[];
+    /** A saved page's notes, as text, in order; null when they could not be read (or a native page, which has none). */
+    notes: readonly string[] | null;
+    /** How many notes the page has, when known without reading them. */
+    notesCount?: number;
+}
+
+const PAGE_KIND_WORD: Record<string, string> = {
+    html: 'HTML page', markdown: 'Markdown document', image: 'Image', file: 'File', link: 'Link', page: 'Page',
+};
+
+/**
+ * The injection block for one mentioned page: never the file itself, only
+ * what finds it (pageId, path or url) and the notes people added, cut at
+ * PAGE_NOTES_INLINE_CHARS, with read_page named for the rest.
+ */
+export function buildPageReferenceBlock(page: PageReference, backendConnectionId: string): string {
+    const pageId = serverEntityId(page.pageId, backendConnectionId);
+    const lines = [`=== Referenced page: ${page.title} (pageId ${JSON.stringify(pageId)}) ===`];
+    const where = page.path ? `Path: ${page.path}` : page.url ? `Link: ${page.url}` : null;
+    lines.push([`Kind: ${PAGE_KIND_WORD[page.kind] ?? page.kind}`, where].filter(Boolean).join(' · '));
+    if (page.aliases?.length) lines.push(`Also known as: ${page.aliases.map((alias) => `@${alias}`).join(', ')}`);
+    if (page.notes && page.notes.length > 0) {
+        const all = page.notes.map((note) => `- ${note.replace(/\n+/g, ' ').trim()}`).join('\n');
+        const cut = all.length > PAGE_NOTES_INLINE_CHARS;
+        lines.push(`Notes (${page.notes.length}):`, cut ? `${all.slice(0, PAGE_NOTES_INLINE_CHARS).trimEnd()}…` : all);
+        if (cut) lines.push('The notes go on; read_page has all of them.');
+    } else if (page.notes === null && page.notesCount) {
+        lines.push(`It has ${page.notesCount} note${page.notesCount === 1 ? '' : 's'}; read_page shows them.`);
+    }
+    lines.push(`Its content is not included here: call read_page with pageId ${JSON.stringify(pageId)} when you need it.`);
+    return lines.join('\n');
+}
+
+/**
  * Strip @node:xxx tokens from user text so the raw tokens don't appear
  * in the displayed message or get sent verbatim to kiro.
  */

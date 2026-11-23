@@ -23,8 +23,6 @@ test('exports a backup and restores only after preview confirmation', async ({ p
     return false;
   } });
   await bootWithWorkspace(page, 'Backup test');
-  const workspaceDialog = page.getByRole('dialog', { name: 'New workspace' });
-  if (await workspaceDialog.isVisible()) await workspaceDialog.getByRole('button', { name: 'Close', exact: true }).click();
   const settings = await openSettings(page, 'Data & backup');
   const download = page.waitForEvent('download');
   await settings.getByRole('button', { name: 'Export backup' }).click();

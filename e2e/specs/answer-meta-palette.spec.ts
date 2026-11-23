@@ -86,7 +86,7 @@ test.describe('answer meta line', () => {
     await expect.poll(() => opacity(earlier)).toBe(1);
     await page.mouse.move(5, 890);
     await expect.poll(() => opacity(earlier)).toBe(0);
-    // A keyboard landing on its buttons shows them (keyboard focus only: a tap must not, see memory-sources).
+    // A keyboard landing on its buttons shows them (keyboard focus only: a tap must not).
     const copy = page.locator('[data-msg-id="a1"] button[aria-label="copy message"]');
     await copy.focus();
     await page.keyboard.press('Tab');

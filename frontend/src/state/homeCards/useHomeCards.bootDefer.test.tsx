@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { markRemoteFirstPaint, resetRemoteFirstPaint } from '../remoteFirstPaint';
-import { __resetHomeCardsCacheForTests, useHomeCards } from './useHomeCards';
+import { __resetHomeCardsCacheForTests, preloadHomeCards, useHomeCards } from './useHomeCards';
 
 const mocks = vi.hoisted(() => ({
   scope: { base: '/x', connectionId: 'local', key: 'k' },
@@ -39,5 +39,24 @@ describe('home cards boot read', () => {
     unmount();
     await act(async () => { markRemoteFirstPaint('remote-cards'); });
     expect(mocks.fetchHomeCards).not.toHaveBeenCalled();
+  });
+});
+
+describe('home cards read ahead', () => {
+  it('opens Home on the cards read before it, and reads them once', async () => {
+    const cards = { greeting: null, sets: [], generatedAt: 1, inputFingerprint: 'f' };
+    mocks.fetchHomeCards.mockResolvedValue(cards);
+    await expect(preloadHomeCards('/x', 'local', 'k')).resolves.toBe(cards);
+    await expect(preloadHomeCards('/x', 'local', 'k')).resolves.toBe(cards);
+    expect(mocks.fetchHomeCards).toHaveBeenCalledTimes(1);
+    const { result } = renderHook(() => useHomeCards());
+    expect(result.current).toMatchObject({ loaded: true, cards });
+  });
+
+  it('answers nothing when the read fails, and Home reads for itself', async () => {
+    mocks.fetchHomeCards.mockRejectedValueOnce(new Error('down'));
+    await expect(preloadHomeCards('/x', 'local', 'k')).resolves.toBeNull();
+    const { result } = renderHook(() => useHomeCards());
+    expect(result.current.loaded).toBe(false);
   });
 });

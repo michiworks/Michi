@@ -1,7 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  AGENT_RUN_LIMITS,
   AgentPolicyCategory,
   AgentPolicyDecision,
   AgentRunEventType,
+  availableServiceTier,
+  type AgentRunServiceTierV1,
   type JsonValue,
   type ResultBundleV1,
   type RuntimeProfileV1,
@@ -37,7 +42,13 @@ import type {
 import type { RuntimeRunAdapter } from './runtimeRunAdapter';
 import { RuntimeRunAdapterRegistry } from './runtimeRunAdapterRegistry';
 import { createRunResultCollector } from './runWorkerTools';
+import { permissionAnswer } from './agentRunInteractions';
 import { isRunOwner, runOwner, sameHostOwner } from '../ownerMapping';
+import { runIsReadOnly } from './executionEnvironment';
+import { callConsequence, pathsOf } from '../callConsequence';
+import { readOnlyCallDecision } from '../permissionPolicy';
+import { RUN_ARTIFACT_TOOLS } from '../taintedToolGate';
+import { isWithinRoot, resolveToCwd } from '../tools/pathSandbox';
 
 export interface RuntimeRunExecutorDeps {
   resolveRuntime?: (runtimeId: string) => AgentRuntime | undefined;
@@ -74,6 +85,7 @@ const RUN_DRIVER_MESSAGES: HeadlessDriverMessages = {
   turnFailed: 'Runtime turn ended with an error',
 };
 
+/** The profile an Attempt runs; michiRuntimeHost's runServiceTier reads the tier of the same one. */
 function profileFor(spec: AgentRunSpec): RuntimeProfileV1 {
   return spec.effectiveDefinition.runtimeProfile;
 }
@@ -123,12 +135,66 @@ function eventFor(event: NormalizedEvent): AgentRunExecutionEvent | null {
     case 'plan': return { type: AgentRunEventType.Plan, payload: { version: 1, entries: json(event.entries) } };
     case 'tool_call': return { type: AgentRunEventType.ToolCall, payload: { version: 1, ...json(event) as object } as JsonValue };
     case 'tool_call_update': return { type: AgentRunEventType.ToolCallUpdate, payload: { version: 1, ...json(event) as object } as JsonValue };
-    case 'usage_summary': return { type: AgentRunEventType.Usage, payload: { version: 1, ...json(event) as object } as JsonValue };
+    case 'usage_summary': return { type: AgentRunEventType.Usage, payload: { version: 1, ...json(turnUsage(event)) as object } as JsonValue };
     case 'permission_request': return { type: AgentRunEventType.InteractionRequested, payload: { version: 1, kind: 'permission', request: json(event) } };
     case 'user_input_request': return { type: AgentRunEventType.InteractionRequested, payload: { version: 1, kind: 'user_input', request: json(event) } };
     case 'runtime_error': return { type: AgentRunEventType.ToolCallUpdate, payload: { version: 1, runtimeError: event.error } };
     default: return null;
   }
+}
+
+/** A turn's usage_summary counting the whole turn, where its top-level counts are the last request's (Codex). */
+function turnUsage(event: Extract<NormalizedEvent, { kind: 'usage_summary' }>) {
+  const { turnTokens, ...summary } = event;
+  return turnTokens ? { ...summary, ...turnTokens } : summary;
+}
+
+/**
+ * The Run's policy maxTokens, counted over all its Attempts (`tokensUsed`
+ * holds the earlier ones'). Past it, a turn still running is interrupted
+ * (Codex counts a turn as it runs) and no turn follows, so the Attempt ends
+ * with what it did, and its Result Bundle says the budget ran out.
+ */
+function tokenBudget(spec: AgentRunSpec) {
+  const max = spec.effectiveDefinition.permissionPolicy.maxTokens ?? null;
+  const count = (usage: { inputTokens?: number; outputTokens?: number }) => (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+  let ended = spec.tokensUsed ?? 0;
+  let running = 0;
+  let stop: 'interrupt' | 'finish' | null = null;
+  return {
+    /** The stop this event calls for, once: interrupt the running turn, or finish after the one that ended. */
+    meter(event: NormalizedEvent): 'interrupt' | 'finish' | null {
+      if (event.kind === 'context_usage' && event.turnTokens) running = count(event.turnTokens);
+      else if (event.kind === 'usage_summary') { ended += count(turnUsage(event)); running = 0; }
+      else return null;
+      if (max === null || stop || ended + running <= max) return null;
+      stop = event.kind === 'usage_summary' ? 'finish' : 'interrupt';
+      return stop;
+    },
+    /** An inferred bundle of an interrupted turn is partial; any bundle names the overrun first among its open issues. */
+    mark(bundle: ResultBundleV1): ResultBundleV1 {
+      if (!stop) return bundle;
+      const issue = `Token budget exceeded: used ${ended + running} of ${max} tokens${stop === 'interrupt' ? '; the Run stopped mid-turn' : ''}.`;
+      return {
+        ...bundle,
+        status: stop === 'interrupt' && bundle.source === 'inferred' ? 'partial' : bundle.status,
+        handoff: { ...bundle.handoff, unresolvedIssues: [issue, bundle.handoff.unresolvedIssues].filter(Boolean).join('\n')
+          .slice(0, AGENT_RUN_LIMITS.receiptText) },
+      };
+    },
+  };
+}
+
+/**
+ * The tier the profile asks for and the one its model serves: the runtime
+ * sends standard for a tier the model does not list, so the Run says so. Null
+ * without a requested tier.
+ */
+async function serviceTierFor(runtime: AgentRuntime, profile: RuntimeProfileV1): Promise<AgentRunServiceTierV1 | null> {
+  if (!profile.serviceTier) return null;
+  const models = await runtime.listModels?.({ provider: profile.providerId ?? undefined }).catch(() => []) ?? [];
+  const model = profile.modelId ? models.find((entry) => entry.id === profile.modelId) : models.find((entry) => entry.isDefault);
+  return { requested: profile.serviceTier, actual: availableServiceTier(profile.serviceTier, model) };
 }
 
 type ArtifactEvent = Extract<MichiHostEvent, { type: 'artifact_saved' | 'artifact_updated' }>;
@@ -145,13 +211,6 @@ function artifactEventFor(artifact: ArtifactEvent): AgentRunExecutionEvent {
   return { type: AgentRunEventType.ResultBundleUpdated, payload: { version: 1, artifact: json({ kind: artifact.type, ...artifact.payload }) } };
 }
 
-function permissionDecision(text: string): Exclude<RuntimePermissionDecision, 'ask'> {
-  const normalized = text.trim().toLowerCase();
-  if (normalized === 'allow_always') return 'allow_always';
-  if (['allow', 'approve', 'allow_once', 'yes'].includes(normalized)) return 'allow_once';
-  return 'deny';
-}
-
 // Moved to the runtime contract; re-exported for existing callers.
 export { decisionToOptionId };
 
@@ -165,7 +224,7 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
     this.registry = deps.registry
       ?? new RuntimeRunAdapterRegistry(deps.adapters);
     this.createPermissionBroker = deps.createPermissionBroker ?? (({ spec }) => ({
-      requestPermission: async ({ toolName }) => permissionDecisionForTool(spec, toolName),
+      requestPermission: async ({ toolName, input, outsideSandbox }) => permissionDecisionForTool(spec, toolName, input, outsideSandbox === true),
     }));
   }
 
@@ -205,9 +264,11 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       return this.failedHandle({ version: 1, code: 'model_capabilities_unavailable', category: 'transient',
         message: `Unable to verify Agent Run model capabilities: ${(error as Error).message}`, retryable: true }, spec.recoveryEnvelope);
     }
-    const owner: RuntimeSessionOwner = runOwner(spec.runId, spec.attemptId);
+    const readOnly = runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy);
+    const owner: RuntimeSessionOwner = runOwner(spec.runId, spec.attemptId, readOnly);
     const instructions = bootstrap(spec);
     const collector = createRunResultCollector(owner);
+    const budget = tokenBudget(spec);
     const toolProfile = collector.createToolProfile(allowedTools(spec), json(spec.effectiveDefinition.capabilitySnapshot));
     const permissionBroker = this.createPermissionBroker({ spec, owner, emit });
     const profileHash = sha256Canonical({ profile, cwd: spec.executionEnvironment.cwd,
@@ -227,6 +288,9 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       provider: profile.providerId ?? null,
       reasoning: (profile.reasoning ?? null) as AgentReasoning | null,
       enableFollowUps: false,
+      // A runtime with a sandbox of its own (Codex) holds a read-only Run and a denied shell there too.
+      workspaceAccess: readOnly ? 'read_only' as const : 'read_write' as const,
+      ...(decisionFor(spec, AgentPolicyCategory.ShellExec) === AgentPolicyDecision.Deny ? { nativeShell: false as const } : {}),
     };
     let session: AgentSession;
     try {
@@ -250,6 +314,8 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
     } catch (error) {
       return this.failedHandle(classifyError(error), spec.recoveryEnvelope);
     }
+    const serviceTier = await serviceTierFor(runtime, profile);
+    if (serviceTier) await emit({ type: AgentRunEventType.ServiceTier, payload: { version: 1, ...serviceTier }, serviceTier });
 
     // The package driver owns the turn loop, durable interactions,
     // supplemental input, cancellation, release and checkpoints; the
@@ -262,11 +328,16 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       immediateSteering: adapter.immediateSteering,
       supplementalPrefix: SUPPLEMENTAL_INPUT_PREFIX,
       onEvent: (event) => {
-        if (event.kind === 'usage_summary') collector.recordUsage({
-          inputTokens: event.inputTokens ?? 0,
-          outputTokens: event.outputTokens ?? 0,
-          ...(event.cachedInputTokens === undefined ? {} : { cachedTokens: event.cachedInputTokens }),
-        });
+        if (event.kind === 'usage_summary') {
+          const turn = turnUsage(event);
+          collector.addUsage({
+            inputTokens: turn.inputTokens ?? 0,
+            outputTokens: turn.outputTokens ?? 0,
+            ...(turn.cachedInputTokens === undefined ? {} : { cachedTokens: turn.cachedInputTokens }),
+          });
+        }
+        const stop = budget.meter(event);
+        if (stop) void run.finish(stop === 'interrupt').catch(() => undefined);
         const artifact = reportedArtifact(event);
         if (artifact) {
           const { contextId, name, filePath, size } = artifact.payload;
@@ -283,11 +354,12 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
         : { type: AgentRunEventType.SteeringQueued,
           payload: interrupted ? { version: 1, text, mode, interrupted } : { version: 1, text, mode } }),
       finalize: (assistantText) => {
-        const resultBundle = collector.finalize(assistantText);
+        const resultBundle = budget.mark(collector.finalize(assistantText));
         return emit({ type: AgentRunEventType.ResultBundleUpdated, payload: json(resultBundle) }).then(() => resultBundle);
       },
       release: () => runtime.releaseSession(spec.attemptId, owner),
-      answerPermission: (text) => decisionToOptionId(permissionDecision(text)),
+      // The coordinator passes only explicit answers (permissionAnswer).
+      answerPermission: (text) => decisionToOptionId(permissionAnswer(text) ?? 'deny'),
       messages: RUN_DRIVER_MESSAGES,
     });
 
@@ -320,8 +392,20 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
 
 export { classifyError as classifyRuntimeRunError };
 
-/** Adapters send canonical tool names (bash, edit, write, read, ...). */
-function permissionDecisionForTool(spec: AgentRunSpec, canonical: string): RuntimePermissionDecision {
+function decisionFor(spec: AgentRunSpec, category: AgentPolicyCategory): AgentPolicyDecision {
+  return spec.effectiveDefinition.permissionPolicy.categories[category] ?? AgentPolicyDecision.Deny;
+}
+
+/**
+ * Adapters send canonical tool names (bash, edit, write, read, ...). A
+ * read-only Run (runIsReadOnly) also runs only what the rule of work that
+ * may only read allows (readOnlyCallDecision), with its shell kept offline;
+ * what that rule would ask is refused, as a Codex escalation that is
+ * approved runs outside the sandbox and a parent agent may approve it. Its
+ * artifacts (RUN_ARTIFACT_TOOLS) are ArtifactWrite's alone. A Run that may
+ * write asks before a call that does not keep to its cwd (keepsToCwd).
+ */
+function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input: unknown, outsideSandbox: boolean): RuntimePermissionDecision {
   if (canonical === 'submit_agent_result') return 'allow_once';
   const category = (() => {
     if (canonical === 'spawn_agent') return AgentPolicyCategory.SpawnAgent;
@@ -339,8 +423,58 @@ function permissionDecisionForTool(spec: AgentRunSpec, canonical: string): Runti
     // not be ArtifactWrite, which Runs allow by default).
     return AgentPolicyCategory.ExternalAction;
   })();
-  const decision = spec.effectiveDefinition.permissionPolicy.categories[category] ?? AgentPolicyDecision.Deny;
-  if (decision === AgentPolicyDecision.Allow) return 'allow_once';
-  if (decision === AgentPolicyDecision.Ask) return 'ask';
-  return 'deny';
+  const decision = decisionFor(spec, category);
+  if (decision === AgentPolicyDecision.Deny) return 'deny';
+  if (runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy)) {
+    if (!RUN_ARTIFACT_TOOLS.has(canonical) && readOnlyCallDecision(canonical, callConsequence({ toolName: canonical, input }),
+      category === AgentPolicyCategory.ShellExec ? 'deny' : 'allow') !== 'allow') return 'deny';
+  } else if (!keepsToCwd(spec.executionEnvironment.cwd, canonical, category, input, outsideSandbox)) return 'ask';
+  return decision === AgentPolicyDecision.Allow ? 'allow_once' : 'ask';
+}
+
+/**
+ * A Run that may write keeps to its cwd (its worktree, or the workspace) and
+ * offline, whatever its policy allows: a call that would reach past them
+ * asks. That is a call its runtime would run outside its sandbox (a Codex
+ * escalation, which runs unsandboxed once approved), a write to a file
+ * that is outside the cwd once its symlinks resolve, and a call that reads
+ * a credential, reaches the network or is what Michi cannot read
+ * (callConsequence). Its Browse tools keep their policy. Claude, Kiro and Pi
+ * have no sandbox: their commands are judged by the command line alone.
+ */
+function keepsToCwd(cwd: string, canonical: string, category: AgentPolicyCategory, input: unknown, outsideSandbox: boolean): boolean {
+  if (outsideSandbox) return false;
+  if (category === AgentPolicyCategory.Browse) return true;
+  const { consequence } = callConsequence({ toolName: canonical, input });
+  if (consequence !== 'read' && consequence !== 'local') return false;
+  if (category !== AgentPolicyCategory.FilesystemWrite) return true;
+  const targets = pathsOf(input);
+  return targets.length > 0 && targets.every((target) => resolvesInside(target, cwd));
+}
+
+/**
+ * `target` (relative to `cwd`) is in `cwd` once the symlinks of its longest existing prefix resolve; a dangling link is not.
+ * The cwd resolves the same way, so a cwd not made yet under a linked folder (macOS /tmp, /var) still contains its own files.
+ */
+function resolvesInside(target: string, cwd: string): boolean {
+  const root = resolveExistingPrefix(path.resolve(cwd));
+  const candidate = resolveExistingPrefix(resolveToCwd(target, cwd));
+  return root !== null && candidate !== null && isWithinRoot(candidate, root);
+}
+
+/** `absolute` with the symlinks of its longest existing prefix resolved; null at a dangling link. */
+function resolveExistingPrefix(absolute: string): string | null {
+  let cursor = absolute;
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(cursor), ...missing.reverse());
+    } catch {
+      if (fs.lstatSync(cursor, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return null;
+      missing.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
 }

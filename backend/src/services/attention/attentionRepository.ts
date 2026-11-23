@@ -16,11 +16,13 @@ import {
 } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
+import { chatBlockAsk, type ChatBlockAsk } from '../pages/chatBlockWait';
 
 /**
  * The attention service's queries (attentionService.ts): the
  * attention_notifications records and the node and turn facts they are
- * decided from (migrations 0064, 0087); the wake records it reads are in
+ * decided from (migrations 0064, 0087), including the chat blocks a reply
+ * waits on (pages/chatBlockWait.ts); the wake records it reads are in
  * attentionWakeFacts.ts. Record queries are owner-scoped, except the upkeep
  * that follows a target (moved or purged), whatever owner holds its records.
  */
@@ -278,11 +280,21 @@ export class AttentionRepository {
     };
   }
 
-  /** Expires active records created before `cutoff`; returns them, now expired. */
-  expireCreatedBefore(cutoff: number, at: number): StoredAttention[] {
+  /**
+   * Expires active records created before `cutoff`, except that those whose
+   * fact starts with `later.factPrefix` expire only once created before
+   * `later.cutoff` (the service's chat block questions); returns them, now
+   * expired.
+   */
+  expireCreatedBefore(cutoff: number, at: number, later?: { factPrefix: string; cutoff: number }): StoredAttention[] {
     return runInTransaction(() => {
-      const ids = (getDb().prepare(`SELECT id FROM attention_notifications
-        WHERE status = 'active' AND created_at < ?`).all(cutoff) as Array<{ id: string }>).map((row) => row.id);
+      const rows = later
+        ? getDb().prepare(`SELECT id FROM attention_notifications
+          WHERE status = 'active' AND created_at < CASE WHEN substr(fact, 1, ?) = ? THEN ? ELSE ? END`)
+          .all(later.factPrefix.length, later.factPrefix, later.cutoff, cutoff)
+        : getDb().prepare(`SELECT id FROM attention_notifications
+          WHERE status = 'active' AND created_at < ?`).all(cutoff);
+      const ids = (rows as Array<{ id: string }>).map((row) => row.id);
       const expire = getDb().prepare(`UPDATE attention_notifications SET status = 'expired', resolve_reason = 'expired', resolved_at = ?
         WHERE id = ? AND status = 'active'`);
       for (const id of ids) expire.run(at, id);
@@ -364,6 +376,11 @@ export class AttentionRepository {
       seenCompletionSeq: row.seen_completion_seq,
       lastCompletedTurnId: row.last_completed_turn_id,
     };
+  }
+
+  /** What the node's latest reply asks through chat blocks, for its owner (pages/chatBlockWait.ts); null when it shows none. */
+  chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk | null {
+    return chatBlockAsk(ownerUserId, nodeId);
   }
 
   /** The turn was sent by a Scheduled Job, which reports its own runs. */

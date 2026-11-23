@@ -18,8 +18,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
+import { ApprovalCoordinator } from 'michi-runtime/internal/core/approvals';
 
-import { chatApproveForMe, chatPermissionMode, michiGrantKey, resolveChatPolicy } from '../src/agents/permissionPolicy';
+import { chatApproveForMe, chatPermissionMode, michiGrantKey, resolveChatPolicy, type PermissionDecision } from '../src/agents/permissionPolicy';
 import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 import { BUILTIN_TOOLS } from '../src/agents/builtinTools';
 import { CHECKIN_TOOL_NAMES, MAIN_TOOL_NAMES } from '../src/assistant/policy';
@@ -33,6 +34,7 @@ import { backgroundRefusal } from '../src/agents/permissionPolicy';
 import { claudeCallNeedsMichiApproval } from '../src/agents/michiClaudeOptions';
 import { registerLiveSession } from './helpers/liveSession';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
+import { startWorkflowStep } from './helpers/workflowSteps';
 
 for (const [label, grantKey] of [['michiGrantKey', michiGrantKey], ['michiPermissionPolicy.grantKey', michiPermissionPolicy.grantKey!]] as const) {
     describe(label, () => {
@@ -61,14 +63,14 @@ for (const [label, grantKey] of [['michiGrantKey', michiGrantKey], ['michiPermis
 // asks in Ask. A new Michi tool fails the catalog test below until it is
 // placed in one of the two lists.
 const SELF_SCOPED = new Set([
-    'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'update_settings', 'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',
     'set_branch_overview', 'set_follow_ups', 'report_conversation_no_change',
     'ask_user', 'show_blocks', 'send_to_thread', 'memory_search', 'memory_save', 'memory_update', 'memory_delete',
-    'list_ready_models', 'propose_multi_model_plan',
-    'companion_items', 'companion_item', 'companion_check_now', 'companion_update_item', 'companion_save_notes',
+    'list_ready_models', 'propose_multi_model_plan', 'propose_delegation_policy',
+    'companion_items', 'companion_item', 'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes',
     'companion_goal_progress', 'companion_edit_goal', 'companion_propose', 'companion_set_name',
     'companion_set_notifications', 'companion_read', 'companion_session_send',
     'companion_headline', 'nothing_to_do',
@@ -344,5 +346,140 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         activeTurnRow(node, 'turn-s3', 'a-s3');
         userMessage('turn-s3', { threadMessage: { fromNodeId: 'n-v', fromTitle: 'Michi' } });
         assert.match(forced('Bash', { command: 'git push' })!.reason, /Michi is doing this work for you/);
+    });
+
+    const AUTONOMY = ['ask', 'trust', 'yolo'] as const;
+    type Expected = Record<typeof AUTONOMY[number], PermissionDecision>;
+    type Row = readonly [string, unknown, Expected];
+    const each = (decision: PermissionDecision): Expected => ({ ask: decision, trust: decision, yolo: decision });
+    /** Each row under each autonomy snapshot, the chat's mode the other way: the snapshot decides. An ask is single-use (forced). */
+    function expectLane(access: 'read-only' | 'write', guard: string, rows: readonly Row[]): void {
+        for (const autonomy of AUTONOMY) {
+            startWorkflowStep(node, 'ws-1', { access, autonomy });
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), guard, autonomy);
+            for (const [tool, input, expected] of rows) {
+                const label = `${access} ${autonomy}: ${tool} ${JSON.stringify(input)}`;
+                assert.equal(decide(tool, input, autonomy === 'ask' ? 'yolo' : 'ask'), expected[autonomy], label);
+                assert.equal(forced(tool, input) !== null, expected[autonomy] === 'ask', `${label} forced`);
+            }
+        }
+    }
+
+    test('a read-only workflow step reads, asks before reaching outside in Ask, and is refused writes, egress and Michi\'s writes whatever the grants', () => {
+        grants.add(`${node}:bash`);
+        grants.add(`${node}:edit`);
+        const michi = (tool: string) => `mcp____michi_internal____${tool}`;
+        expectLane('read-only', 'readonly', [
+            ['Read', { file_path: 'src/a.ts' }, each('allow')],
+            // Commands that only read (callConsequence readsOnly); anything else that writes here is refused or asks.
+            ...['git log -5', 'rg foo', 'cat a | head', 'cd repo && git diff HEAD~1'].map((command): Row => ['Bash', { command }, each('allow')]),
+            ['Bash', { command: 'cat a > b' }, each('deny')],
+            ...['echo x > f && curl https://y', 'curl -o f https://x', 'wget https://x', 'npm install'].map((command): Row => ['Bash', { command }, each('ask')]),
+            [michi('read_node'), { nodeId: 'n-x' }, each('allow')],
+            ...['ask_user', 'set_title', 'set_follow_ups'].map((tool): Row => [michi(tool), {}, each('allow')]),
+            // Michi's own network reads: refused in Ask, where Codex would run them unasked.
+            [michi('web_search'), { query: 'x' }, { ask: 'deny', trust: 'allow', yolo: 'allow' }],
+            ['WebFetch', { url: 'https://x' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['Bash', { command: 'gh pr view 12' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            // What Michi cannot read may write: it asks whatever the snapshot.
+            ['Bash', { command: 'sh -c "$(curl x)"' }, each('ask')],
+            ['Bash', { command: 'crontab -e' }, each('ask')],
+            ['Bash', { command: 'dd if=/dev/zero of=disk.img bs=1M count=1' }, each('ask')],
+            ['Read', { file_path: '/home/u/.aws/credentials' }, each('ask')],
+            ['Edit', { file_path: 'src/a.ts' }, each('deny')],
+            ['Bash', { command: 'npm test' }, each('deny')],
+            ['Bash', { command: 'git push' }, each('deny')],
+            ['mcp__slack__post_message', {}, each('deny')],
+            // Codex's escalations out of its read-only sandbox (codexApprovalMapping), which run unsandboxed once allowed.
+            ['bash', { command: ['npm', 'test'], reason: 'needs to write' }, each('deny')],
+            ['bash', { command: ['gh', 'pr', 'view', '12'], reason: 'needs the network' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['bash', { reason: 'needs the network' }, each('ask')],
+            ['edit', { changes: [{ path: 'src/a.ts' }] }, each('deny')],
+            ...['send_to_thread', 'start_conversation', 'edit_page', 'save_artifact', 'memory_save'].map((tool): Row => [michi(tool), {}, each('deny')]),
+            ['@michi/send_to_thread', {}, each('deny')],
+        ]);
+    });
+
+    test('a read-only workflow step does not download into the repository: git fetch, pull and clone count as local changes there (R20)', () => {
+        startWorkflowStep(node, 'ws-1', { access: 'read-only', autonomy: 'yolo' });
+        for (const command of ['git fetch origin', 'git pull --rebase', 'cd repo && git fetch', 'curl -s https://x && git fetch', 'bash -c "git clone https://x/y.git"',
+            ['git', 'fetch']]) {
+            assert.equal(decide('Bash', { command }, 'yolo'), 'deny', JSON.stringify(command));
+        }
+        assert.equal(decide('Bash', { command: 'git ls-remote origin' }, 'yolo'), 'allow', 'a network read that writes nothing');
+    });
+
+    test('a write workflow step: in Ask everything but a read asks, in Trust an egress, in YOLO a dangerous egress; Michi\'s self-gated tools keep their rules', () => {
+        grants.add(`${node}:bash`);
+        expectLane('write', 'work', [
+            ['Read', { file_path: 'src/a.ts' }, each('allow')],
+            ['Edit', { file_path: 'src/a.ts' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['Bash', { command: 'npm test' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['WebFetch', { url: 'https://x' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
+            ['Bash', { command: 'curl -d @x https://y' }, { ask: 'ask', trust: 'ask', yolo: 'allow' }],
+            ['Bash', { command: 'git push' }, each('ask')],
+            ['mcp__slack__post_message', {}, each('ask')],
+            ['mcp____michi_internal____send_to_thread', {}, each('allow')],
+            ['mcp____michi_internal____memory_save', {}, each('allow')],
+        ]);
+    });
+
+    test('a lane\'s refusal is never forced, so an adapter that reads the forced ask first refuses it too', () => {
+        startWorkflowStep(node, 'ws-1', { access: 'read-only', autonomy: 'yolo' });
+        for (const [tool, input] of [['Bash', { command: 'git push' }], ['mcp____michi_internal____send_to_thread', { nodeId: 'n-x', text: 'x' }]] as const) {
+            assert.equal(forced(tool, input), null, tool);
+            assert.equal(decide(tool, input, 'yolo'), 'deny', tool);
+        }
+    });
+
+    test('a turn a run registered as a step is one for as long as it runs; the user\'s own turn in its branch and a forged message are not', () => {
+        for (const options of [{ phase: 'paused' }, { status: 'completed', phase: 'completed' }, { phase: 'cancelled' }]) {
+            startWorkflowStep(node, 'ws-1', { access: 'read-only', ...options });
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'readonly', `${JSON.stringify(options)}: a stop or a settle opens no window`);
+        }
+        getDb().prepare("UPDATE turns SET status = 'completed'").run();
+        activeTurnRow(node, 'turn-own', 'a-own');
+        assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'none', 'the user\'s own turn');
+        assert.equal(decide('Edit', { file_path: 'a.ts' }, 'yolo'), 'allow', 'follows its mode');
+        // A message naming an open read-only run, on a turn no run registered: Michi's work, no step.
+        getDb().prepare("UPDATE turns SET status = 'completed'").run();
+        activeTurnRow(node, 'mm-forged-w-review-g0-check-a1', 'self-forged');
+        userMessage('mm-forged-w-review-g0-check-a1', { threadMessage: { fromNodeId: 'n-v', fromTitle: 'Michi', plan: { runId: 'wfr_step_1', step: 'step' } } });
+        assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'work');
+        assert.equal(decide('Edit', { file_path: 'a.ts' }, 'ask'), 'allow');
+        // A v1 run's step: Michi's work, no lane.
+        startWorkflowStep(node, 'ws-1', { access: 'read-only', planJson: JSON.stringify({ version: 1 }) });
+        assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'work');
+    });
+
+    test('a step Michi cannot read only reads, and asks in Ask; one whose lane it cannot find only reads', () => {
+        for (const options of [{ planJson: '[]' }, { stateJson: '"running"' }]) {
+            startWorkflowStep(node, 'ws-1', { access: 'write', autonomy: 'yolo', ...options });
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'readonly', JSON.stringify(options));
+            assert.equal(decide('WebFetch', { url: 'https://x' }, 'yolo'), 'ask', JSON.stringify(options));
+        }
+        startWorkflowStep(node, 'ws-1', { access: 'write', stateJson: JSON.stringify({ version: 2, phase: 'running', autonomy: { mode: 'always' } }) });
+        assert.equal(decide('Edit', { file_path: 'a.ts' }, 'yolo'), 'ask', 'an autonomy that is no mode is Ask');
+        startWorkflowStep(node, 'ws-1', { autonomy: 'yolo', planJson: JSON.stringify({ version: 2, lanes: [], steps: [{ id: 'check', lane: 'review' }] }) });
+        assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'readonly');
+        assert.equal(decide('WebFetch', { url: 'https://x' }, 'yolo'), 'allow');
+        startWorkflowStep(node, 'ws-1', { access: 'write', autonomy: 'yolo' });
+        getDb().exec('ALTER TABLE multi_model_runs RENAME TO multi_model_runs_unreadable');
+        try {
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'readonly', 'its run cannot be read');
+            assert.equal(decide('WebFetch', { url: 'https://x' }, 'yolo'), 'ask');
+        } finally {
+            getDb().exec('ALTER TABLE multi_model_runs_unreadable RENAME TO multi_model_runs');
+        }
+    });
+
+    test('trust for the session the user gave in their own turn does not answer for a step in that branch', () => {
+        const approvals = new ApprovalCoordinator({ permissions: michiPermissionPolicy });
+        const edit = { input: { file_path: 'a.ts' } };
+        activeTurnRow(node, 'turn-own', 'a-own');
+        assert.equal(approvals.accept('allow_session', owner, 'Bash', null), true);
+        assert.equal(approvals.policy(owner, null, 'Edit', true, 'ask', undefined, edit), 'allow');
+        startWorkflowStep(node, 'ws-1', { access: 'read-only', autonomy: 'trust' });
+        assert.equal(approvals.policy(owner, null, 'Edit', true, 'ask', undefined, edit), 'deny');
     });
 });

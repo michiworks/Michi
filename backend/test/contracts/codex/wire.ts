@@ -5,6 +5,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { TestContext } from 'node:test';
 import { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import { CodexRuntime } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
+import { CODEX_HOST_MCP_SERVER } from 'michi-runtime/internal/adapters/codex/codexProtocol';
 import type { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
 import type { RuntimePermissionDecision } from '../../../src/agents/types';
 import type { McpSlot } from '../../../src/services/mcpServer';
@@ -50,7 +51,8 @@ export async function wireClient(t: TestContext, cleanup = true, options: { star
         : message.method === 'initialize' ? { userAgent: 'contract-fake' }
         : message.method === 'thread/start' ? { thread: { id: message.params?.ephemeral ? `${threadId}-title` : threadId } }
         : message.method === 'turn/start' ? { turn: { id: title ? 'title-turn' : turnId } }
-        : message.method === 'model/list' ? { data: [] } : {};
+        : message.method === 'model/list' ? { data: [] }
+        : message.method === 'mcpServerStatus/list' ? { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] } : {};
       child.stdout.write(JSON.stringify({ id: message.id, result }) + '\n');
       if (message.method === 'turn/start' && title) {
         queueMicrotask(() => child.stdout.write(JSON.stringify({ method: 'turn/completed', params: {

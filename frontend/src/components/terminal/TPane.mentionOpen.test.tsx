@@ -9,8 +9,12 @@ import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/re
 import type { ArtifactEntry } from '../../state/chatTypes';
 
 const H = vi.hoisted(() => ({
+  download: vi.fn(),
   openArtifactPane: vi.fn(),
+  openPagePane: vi.fn(),
   openPreferredUrl: vi.fn(),
+  backendHasUnifiedPages: vi.fn(async () => false),
+  backendConnectionId: undefined as string | undefined,
   artifacts: [] as ArtifactEntry[],
 }));
 
@@ -33,6 +37,7 @@ vi.mock('../../state/chatStore', async () => {
   const actions = new Proxy({}, {
     get: (_target, key) => {
       if (key === 'openArtifactPane') return H.openArtifactPane;
+      if (key === 'openPagePane') return H.openPagePane;
       if (!others.has(key)) others.set(key, vi.fn());
       return others.get(key);
     },
@@ -47,7 +52,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatStore: () => ({ focusedPane: null }),
     useChatProjects: () => ({
       availableModes: [], agentStatus: null, refreshAgentStatus: vi.fn(),
-      activeProject: { id: 'p1', name: 'P', cwd: '/cwd', artifacts: H.artifacts, edges: [], chatIds: ['node1'], trees: [{ id: 't1', rootNodeId: 'node1' }], activeTreeId: 't1' },
+      activeProject: { id: 'p1', name: 'P', cwd: '/cwd', backendConnectionId: H.backendConnectionId, artifacts: H.artifacts, edges: [], chatIds: ['node1'], trees: [{ id: 't1', rootNodeId: 'node1' }], activeTreeId: 't1' },
     }),
     useChatPanes: () => ({ focusedPane: null, openPanes: [], focusNonce: 0, paneItems: {}, viewMode: 'single' as const }),
     useChatNode: () => node,
@@ -61,16 +66,22 @@ vi.mock('../../services/api', () => ({
   getWebUploadCwd: vi.fn(async () => null),
   importWorkspaceFileUpload: vi.fn(async () => ({ filePath: '', displayName: '' })),
 }));
+vi.mock('../../services/api/artifacts', async (original) => ({ ...await original<typeof import('../../services/api/artifacts')>(), downloadArtifactFile: H.download }));
 vi.mock('../../services/openUrl', () => ({ openPreferredUrl: H.openPreferredUrl }));
-vi.mock('./PaneMessageList', () => ({
-  PaneMessageList: ({ onMentionClick }: { onMentionClick?: (name: string, kind: string) => void }) => (
-    <div>
-      {['design-notes', 'bubble-mock', 'docs-site'].map((name) => (
-        <button key={name} type="button" onClick={() => onMentionClick?.(name, 'context')}>@{name}</button>
-      ))}
-    </div>
-  ),
-}));
+vi.mock('../../state/unifiedPages', () => ({ backendHasUnifiedPages: H.backendHasUnifiedPages }));
+vi.mock('./PaneMessageList', async () => {
+  const { default: MarkdownContent } = await import('../MarkdownContent');
+  return {
+    PaneMessageList: ({ onMentionClick }: { onMentionClick?: (name: string, kind: string) => void }) => (
+      <div>
+        <MarkdownContent text="[Installer](</Downloads/Clash Verge.dmg>) [Package](dist/App.PKG) [Notes](notes.md) [Archive](<归档 资料.zip>)" />
+        {['design-notes', 'bubble-mock', 'docs-site', 'launch-page'].map((name) => (
+          <button key={name} type="button" onClick={() => onMentionClick?.(name, 'context')}>@{name}</button>
+        ))}
+      </div>
+    ),
+  };
+});
 vi.mock('./ComposerShell', () => ({ ComposerShell: React.forwardRef((p: any, _r: any) => p.input) }));
 vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null }));
 vi.mock('./PaneComposerActions', () => ({ PaneComposerActions: () => null }));
@@ -99,12 +110,40 @@ describe('TPane: an @artifact chip', () => {
     H.openArtifactPane.mockReset();
     H.openArtifactPane.mockResolvedValue('pane-1');
     H.openPreferredUrl.mockReset();
+    H.openPagePane.mockReset();
+    H.backendHasUnifiedPages.mockReset().mockResolvedValue(false);
     H.artifacts.length = 0;
     H.artifacts.push(
       entry({ id: 'sym', name: 'design-notes', filePath: '.artifacts/design-notes.md', type: 'doc', kind: 'symlink' }),
       entry({ id: 'html', name: 'bubble-mock', filePath: 'mocks/bubble.html', type: 'file', kind: 'embedded' }),
       entry({ id: 'link', name: 'docs-site', url: 'https://example.com/docs', type: 'link' }),
+      entry({ id: 'page', name: 'launch-page', filePath: 'mocks/launch.html', type: 'file', kind: 'embedded', pageId: 'pg-ctx-page' }),
     );
+  });
+
+  // docs/features/unified-pages.md: an Artifact with a page opens as it where its backend keeps Artifacts as pages.
+  it('opens an artifact with a page as that page on a backend that keeps them, asking only for such an artifact', async () => {
+    H.backendHasUnifiedPages.mockResolvedValue(true);
+    render(<TPane nodeId="node1" />);
+    fireEvent.click(await screen.findByRole('button', { name: '@docs-site' }));
+    await waitFor(() => expect(H.openPreferredUrl).toHaveBeenCalledWith('https://example.com/docs'));
+    expect(H.backendHasUnifiedPages).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '@launch-page' }));
+    await waitFor(() => expect(H.openPagePane).toHaveBeenCalledWith({ pageId: 'pg-ctx-page', workspaceId: 'p1', backendConnectionId: 'local', title: 'launch-page' }));
+    expect(H.backendHasUnifiedPages).toHaveBeenCalledWith('local');
+  });
+
+  it('opens the same artifact as before where the backend does not keep pages', async () => {
+    const onDrawer = vi.fn();
+    window.addEventListener('michi:toggle-artifacts', onDrawer);
+    try {
+      render(<TPane nodeId="node1" />);
+      fireEvent.click(await screen.findByRole('button', { name: '@launch-page' }));
+      await waitFor(() => expect(onDrawer).toHaveBeenCalledTimes(1));
+      expect(H.openPagePane).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('michi:toggle-artifacts', onDrawer);
+    }
   });
   afterEach(() => cleanup());
 
@@ -132,5 +171,41 @@ describe('TPane: an @artifact chip', () => {
     render(<TPane nodeId="node1" />);
     fireEvent.click(await screen.findByRole('button', { name: '@docs-site' }));
     await waitFor(() => expect(H.openPreferredUrl).toHaveBeenCalledWith('https://example.com/docs'));
+  });
+});
+
+describe('TPane installer links', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    H.backendConnectionId = undefined;
+    H.openArtifactPane.mockClear();
+  });
+
+  it('opens local disk images and packages with the desktop and previews documents', async () => {
+    const openPath = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('electron', { openPath });
+    render(<TPane nodeId="node1" />);
+    fireEvent.click(await screen.findByRole('link', { name: 'Installer' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Package' }));
+    expect(openPath.mock.calls).toEqual([['/Downloads/Clash Verge.dmg'], ['/cwd/dist/App.PKG']]);
+    fireEvent.click(screen.getByRole('link', { name: 'Archive' }));
+    expect(openPath).toHaveBeenLastCalledWith('/cwd/归档 资料.zip');
+    expect(H.openArtifactPane).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('link', { name: 'Notes' }));
+    expect(H.openArtifactPane).toHaveBeenCalledWith('notes.md', { parseSourceLocation: true });
+  });
+
+  it.each(['remote', 'browser'])('downloads %s installer links through their workspace', async (context) => {
+    const openPath = vi.fn();
+    if (context === 'remote') {
+      H.backendConnectionId = 'remote';
+      vi.stubGlobal('electron', { openPath });
+    }
+    render(<TPane nodeId="node1" />);
+    fireEvent.click(await screen.findByRole('link', { name: 'Installer' }));
+    expect(openPath).not.toHaveBeenCalled();
+    expect(H.download).toHaveBeenCalledWith('p1', '/Downloads/Clash Verge.dmg');
+    expect(H.openArtifactPane).not.toHaveBeenCalled();
   });
 });

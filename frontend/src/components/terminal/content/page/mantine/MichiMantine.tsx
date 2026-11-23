@@ -12,9 +12,11 @@ import {
   TextInput,
   Tooltip,
   createTheme,
+  defaultVariantColorsResolver,
   type CSSVariablesResolver,
   type MantineColorSchemeManager,
   type MantineColorsTuple,
+  type VariantColorsResolver,
 } from '@mantine/core';
 import './michiMantine.css';
 import { usePagePalette } from '../../../../../state/prefs';
@@ -53,15 +55,19 @@ const shared: Record<string, string> = {
   '--mantine-color-default-hover': 'var(--term-alt)',
   '--mantine-color-default-color': 'var(--term-fg)',
   '--mantine-color-default-border': 'var(--term-line)',
-  '--mantine-primary-color-filled': 'var(--term-accent)',
-  '--mantine-primary-color-filled-hover': mix('--term-accent', 85, '--term-fg'),
+  // What Mantine fills with the primary colour it also writes on (a filled Button, a ticked box, the picked
+  // day, the chosen option), so the fill, its hover and its ink are the accent button's (tokens.ts
+  // accentButtonFor, TK-04): they read at 4.5:1 with any picked accent, where the accent under a fixed
+  // ink does not. Mantine's own ink there is its white; PRIMARY_INK and michiMantine.css replace it.
+  '--mantine-primary-color-filled': 'var(--term-accent-btn-bg)',
+  '--mantine-primary-color-filled-hover': 'var(--term-accent-btn-hover)',
   '--mantine-primary-color-light': 'var(--term-accent-f)',
   '--mantine-primary-color-light-hover': mix('--term-accent', 22, '--term-bg'),
   '--mantine-primary-color-light-color': 'var(--term-accent)',
-  '--mantine-primary-color-contrast': 'var(--term-bg)',
+  '--mantine-primary-color-contrast': 'var(--term-accent-btn-fg)',
   // A component given the primary colour by name reads the colour's own variables, not the primary-color ones.
-  '--mantine-color-michi-filled': 'var(--term-accent)',
-  '--mantine-color-michi-filled-hover': mix('--term-accent', 85, '--term-fg'),
+  '--mantine-color-michi-filled': 'var(--term-accent-btn-bg)',
+  '--mantine-color-michi-filled-hover': 'var(--term-accent-btn-hover)',
   '--mantine-color-michi-light': 'var(--term-accent-f)',
   '--mantine-color-michi-light-hover': mix('--term-accent', 22, '--term-bg'),
   '--mantine-color-michi-light-color': 'var(--term-accent)',
@@ -115,6 +121,21 @@ const DROPDOWN_MOTION = {
 
 const resolver: CSSVariablesResolver = () => ({ variables: {}, light: shared, dark: shared });
 
+/** The ink on the primary colour's fill: the accent button's, through the variable Mantine keeps for it. */
+const PRIMARY_INK = 'var(--mantine-primary-color-contrast)';
+
+/**
+ * Mantine writes white (here --term-surface) on every filled control. On the
+ * primary colour that is the accent button's fill, whose ink can be the
+ * foreground instead (cyan on Bone), so a filled Button or ActionIcon in the
+ * primary colour takes PRIMARY_INK. Another colour keeps Mantine's white.
+ */
+const variantColorResolver: VariantColorsResolver = (input) => {
+  const colors = defaultVariantColorsResolver(input);
+  const primary = input.color === input.theme.primaryColor;
+  return input.variant === 'filled' && primary ? { ...colors, color: PRIMARY_INK } : colors;
+};
+
 const ROOT_ATTR = 'data-michi-mantine';
 const LAYER_ATTR = 'data-michi-mantine-layer';
 
@@ -131,6 +152,7 @@ function themeFor(root: string) {
   return createTheme({
     colors: { michi },
     primaryColor: 'michi',
+    variantColorResolver,
     fontFamily: 'var(--ui-font)',
     fontFamilyMonospace: 'var(--font-mono)',
     headings: { fontFamily: 'var(--ui-font)' },

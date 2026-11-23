@@ -19,6 +19,17 @@ it('fetchAgentStatus normalizes an old remote gateway before exposing state', as
   expect(status.customAgentsEnabled).toBeUndefined();
 });
 
+it('status and catalog keep a runtime\'s workflowLane: false and drop anything else', async () => {
+  const capabilities = { modes: true, permissions: true, models: true, providerModels: false, reasoning: false, supportedReasoningLevels: [], apiKeys: false, warmSessions: false, saveContext: true, spawnBranches: true, nativeResume: true };
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response(JSON.stringify({ runtime: 'crew', label: 'Crew', availableRuntimes: [], hasRequiredKey: true, capabilities: { ...capabilities, workflowLane: false } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ providers: [], models: [], capabilities: { ...capabilities, workflowLane: false } })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ providers: [], models: [], capabilities: { ...capabilities, workflowLane: 'no' } }))));
+  expect((await fetchAgentStatus('local')).capabilities.workflowLane).toBe(false);
+  expect((await fetchRuntimeCatalog('contract-lane-off')).capabilities?.workflowLane).toBe(false);
+  expect((await fetchRuntimeCatalog('contract-lane-malformed')).capabilities).not.toHaveProperty('workflowLane');
+});
+
 it('fetchAgentStatus rejects malformed capabilities instead of hydrating them as a live runtime', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ runtime: 'x', label: 'X', capabilities: [] }))));
   await expect(fetchAgentStatus('local')).rejects.toThrow('Invalid agent status');

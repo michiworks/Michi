@@ -67,6 +67,24 @@ describe('explicit workspace command projection', () => {
     expect(buildExplicitWorkspaceCommands(cur, nodes, delta, new Map()).commands).toEqual([]);
   });
 
+  it("never sends an artifact's page back: pageId is the backend's (unified pages), and learning it writes nothing", () => {
+    const { project, nodes } = fixture();
+    const artifact = { id: 'c1', name: 'report', filePath: '.contexts/report.md', type: 'doc' as const, source: 'agent' as const, createdAt: 1, updatedAt: 1 };
+    const prev: Project = { ...project, artifacts: [artifact] };
+    const cur: Project = { ...prev, artifacts: [{ ...artifact, pageId: 'pg-ctx-c1' }] };
+
+    const unchanged = accumulateWorkspaceDirtyDelta(prev, cur, nodes, nodes, emptyWorkspaceDirtyDelta());
+    expect(buildExplicitWorkspaceCommands(cur, nodes, unchanged, new Map()).commands).toEqual([]);
+
+    const renamed: Project = { ...cur, artifacts: [{ ...cur.artifacts![0]!, name: 'report-v2' }] };
+    const delta = accumulateWorkspaceDirtyDelta(cur, renamed, nodes, nodes, emptyWorkspaceDirtyDelta());
+    const upserts = buildExplicitWorkspaceCommands(renamed, nodes, delta, new Map()).commands.filter((command) => command.type === 'context.upsert');
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]!.payload).toMatchObject({ id: 'c1', name: 'report-v2' });
+    expect(upserts[0]!.payload).not.toHaveProperty('pageId');
+    expect(upserts[0]!.payload).not.toHaveProperty('page_id');
+  });
+
   it('writes nothing for a node that has left the workspace since it was marked', () => {
     const { project, nodes } = fixture();
     // n2 moved to another workspace after its edits were marked here.

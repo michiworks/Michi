@@ -144,6 +144,30 @@ describe('useSpacesFirstRun', () => {
     stop();
   });
 
+  it('keeps a held summary in the first run and polls it, backed off, until upkeep resumes', async () => {
+    const summary = (state: SpacesFirstRunStatus['summary']['state']) => status([run('done', 10, 10)], state);
+    api.start.mockResolvedValue(summary('due'));
+    api.fetch.mockResolvedValueOnce(summary('held')).mockResolvedValueOnce(summary('held')).mockResolvedValueOnce(summary('due'));
+    const finished = vi.fn();
+    const stop = subscribeFirstRunFinished(finished);
+    const { result } = renderHook(() => useSpacesFirstRun('local', { start: true }));
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    await flush();
+    expect(result.current.data?.summary.state).toBe('held');
+    expect(firstRunActive(result.current.data)).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    await flush();
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    expect(api.fetch).toHaveBeenCalledTimes(2);
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    await flush();
+    expect(result.current.data?.summary.state).toBe('due');
+    expect(result.current.justFinished).toBe(false);
+    expect(finished).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('pauses the poll while the window is hidden and reads again when it shows', async () => {
     api.start.mockResolvedValue(status([run('reading', 3, 10)]));
     api.fetch.mockResolvedValue(status([run('reading', 4, 10)]));
@@ -169,6 +193,18 @@ describe('useSpacesFirstRun', () => {
     await act(async () => { answer(status([run('queued', 0, 4)])); });
     await flush();
     expect(readSpacesFirstRun('local').data?.workspaces[0].firstRun?.state).toBe('queued');
+  });
+
+  it('keeps other readers fresh after the visit to Spaces ends', async () => {
+    api.start.mockResolvedValue(status([run('reading', 3, 10)]));
+    api.fetch.mockResolvedValue(status([run('reading', 7, 10)]));
+    const visit = renderHook(() => useSpacesFirstRun('local', { start: true }));
+    const { result } = renderHook(() => useSpacesFirstRun('local'));
+    await flush();
+    visit.unmount();
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    await flush();
+    expect(result.current.data?.workspaces[0].firstRun?.readCount).toBe(7);
   });
 
   it('notes when scheduled jobs are off, still reads the status, and tells an unreachable backend apart', async () => {

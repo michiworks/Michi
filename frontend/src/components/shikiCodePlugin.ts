@@ -1,4 +1,4 @@
-import { createHighlighterCore, type HighlighterCore, type TokensResult } from 'shiki/core';
+import { createHighlighterCore, type GrammarState, type HighlighterCore, type TokensResult } from 'shiki/core';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 
 export type HighlightResult = TokensResult;
@@ -34,6 +34,10 @@ const langLoaders: Record<string, () => Promise<{ default: unknown }>> = {
 const aliases: Record<string, string> = {
   ts: 'typescript',
   js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  mts: 'typescript',
+  cts: 'typescript',
   py: 'python',
   rb: 'ruby',
   rs: 'rust',
@@ -62,6 +66,11 @@ const supported = new Set(Object.keys(langLoaders));
 function normalize(raw: string): string {
   const k = raw.trim().toLowerCase();
   return aliases[k] ?? k;
+}
+
+function resolveLanguage(raw: string): string {
+  const lang = normalize(raw);
+  return supported.has(lang) ? lang : 'text';
 }
 
 let highlighterPromise: Promise<HighlighterCore> | null = null;
@@ -191,7 +200,7 @@ export function createCodePlugin(options: { themes?: ThemePair } = {}): CodeHigh
 
   return {
     highlight(opts: HighlightOptions, callback?: (result: HighlightResult) => void): HighlightResult | null {
-      const lang = supported.has(normalize(opts.language)) ? normalize(opts.language) : 'text';
+      const lang = resolveLanguage(opts.language);
       const themes = opts.themes ?? defaultThemes;
       const key = cacheKey(opts.code, lang, themes);
       const cached = cachedResult(key);
@@ -231,4 +240,62 @@ export function createCodePlugin(options: { themes?: ThemePair } = {}): CodeHigh
       return null;
     },
   };
+}
+
+/** Lines tokenized per call; a run makes calls until its time budget is spent. */
+const SLICE_LINES = 24;
+/** How long one run may hold the main thread before it yields. */
+const SLICE_BUDGET_MS = 12;
+/** A longer line (minified code, data) stays one plain token. */
+const MAX_TOKENIZED_LINE = 2000;
+
+export function cachedHighlight(code: string, language: string, themes: ThemePair): HighlightResult | undefined {
+  return cachedResult(cacheKey(code, resolveLanguage(language), themes));
+}
+
+/**
+ * Highlights a whole file a few lines at a time, yielding between runs so a
+ * long file never holds the main thread. The grammar state carries across
+ * slices, so the lines match a single pass. `onLines` receives each run's
+ * lines in order; a language without a grammar reports none. Returns a cancel.
+ */
+export function highlightInSlices(
+  code: string,
+  language: string,
+  themes: ThemePair,
+  onLines: (lines: HighlightResult['tokens']) => void,
+): () => void {
+  const lang = resolveLanguage(language);
+  let cancelled = false;
+  if (lang === 'text') return () => {};
+  void (async () => {
+    const hl = await getHighlighter();
+    await ensureLang(lang);
+    if (!hl.getLoadedLanguages().includes(lang)) return;
+    const lines = code.split('\n');
+    const all: HighlightResult['tokens'] = [];
+    let grammarState: GrammarState | undefined;
+    let next = 0;
+    while (next < lines.length) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (cancelled) return;
+      const started = performance.now();
+      const run: HighlightResult['tokens'] = [];
+      do {
+        const result = hl.codeToTokens(lines.slice(next, next + SLICE_LINES).join('\n'), {
+          lang,
+          themes: { light: themes[0], dark: themes[1] },
+          grammarState,
+          tokenizeMaxLineLength: MAX_TOKENIZED_LINE,
+        });
+        grammarState = result.grammarState;
+        run.push(...result.tokens);
+        next += SLICE_LINES;
+      } while (next < lines.length && performance.now() - started < SLICE_BUDGET_MS);
+      all.push(...run);
+      onLines(run);
+    }
+    cacheResult(cacheKey(code, lang, themes), { tokens: all }, code.length);
+  })().catch(err => console.error('[shikiCodePlugin] highlight failed:', err));
+  return () => { cancelled = true; };
 }

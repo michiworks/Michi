@@ -4,12 +4,16 @@ import { backendApiBase } from '../../config/backendConnections';
 import { backendEntityId } from '../../config/backendIdentity';
 import {
   cancelMultiModelRun,
+  continueMultiModelBudget,
   editMultiModelPlan,
+  fetchMultiModelStepPart,
   fetchReadyModels,
   replaceMultiModelThread,
   retryMultiModelRun,
   retryMultiModelThread,
+  skipMultiModelStep,
   startMultiModelRun,
+  startMultiModelRunV2,
   stopMultiModelRun,
   stopMultiModelThread,
 } from './multiModelRuns';
@@ -41,6 +45,10 @@ describe('multi-model run API', () => {
       [stopMultiModelThread('local', 'wfr/1', 't1'), '/threads/t1/stop', 'POST', undefined],
       [retryMultiModelThread('local', 'wfr/1', 'a1'), '/threads/a1/retry', 'POST', undefined],
       [replaceMultiModelThread('local', 'wfr/1', 't2', pick), '/threads/t2/replace', 'POST', { pick }],
+      [startMultiModelRunV2('local', 'wfr/1', { expectedRevision: 2, autonomy: 'approve', budgetTokens: 500_000 }), '/start', 'POST',
+        { expectedRevision: 2, autonomy: 'approve', budgetTokens: 500_000 }],
+      [skipMultiModelStep('local', 'wfr/1', 'review-c'), '/steps/review-c/skip', 'POST', undefined],
+      [continueMultiModelBudget('local', 'wfr/1'), '/budget/continue', 'POST', undefined],
     ];
     for (const [index, [promise, path, method, body]] of calls.entries()) {
       await expect(promise).resolves.toMatchObject({ id: 'wfr_1', runtime: 'michi' });
@@ -69,6 +77,38 @@ describe('multi-model run API', () => {
     await expect(startMultiModelRun('local', 'wfr_1')).rejects.toThrow('startMultiModelRun failed: 502');
     stubFetch({ run: { id: 'x' } });
     await expect(startMultiModelRun('local', 'wfr_1')).rejects.toThrow('startMultiModelRun returned a malformed run');
+  });
+});
+
+describe('workflow step parts', () => {
+  it('reads a page of a step\'s part from its route and drops entries it cannot read', async () => {
+    const fetch = stubFetch({
+      part: 'attempts', total: 3, nextCursor: '2',
+      entries: [
+        { attempt: 1, turnId: 'mm-1-a1', nodeId: 'n-branch', outcome: 'failed', errorKind: 'rate_limit', error: '429', tokens: { total: 12 } },
+        { attempt: 2, turnId: 'mm-1-a2', outcome: null, startedAt: 5 },
+        { outcome: 'no attempt number' },
+      ],
+    });
+    await expect(fetchMultiModelStepPart('local', 'wfr_1', 'review-c', 'attempts', '0')).resolves.toEqual({
+      part: 'attempts', total: 3, nextCursor: '2',
+      entries: [
+        { attempt: 1, turnId: 'mm-1-a1', outcome: 'failed', errorKind: 'rate_limit', error: '429', tokens: { total: 12 } },
+        { attempt: 2, turnId: 'mm-1-a2', outcome: null, startedAt: 5 },
+      ],
+    });
+    expect(fetch.mock.calls[0][0]).toBe(`${backendApiBase('local')}/multi-model-runs/wfr_1/steps/review-c?part=attempts&cursor=0`);
+    stubFetch({ part: 'prompt', text: 'Review the draft', totalBytes: 16, nextCursor: null, source: 'plan' });
+    await expect(fetchMultiModelStepPart('local', 'wfr_1', 'review-c', 'prompt')).resolves.toEqual({
+      part: 'prompt', text: 'Review the draft', totalBytes: 16, nextCursor: null, source: 'plan',
+    });
+  });
+
+  it('rejects a page of another part, and keeps a 404 an HttpResponseError for the drawer', async () => {
+    stubFetch({ part: 'prompt', text: 'Review it', totalBytes: 9, nextCursor: null, source: 'turn' });
+    await expect(fetchMultiModelStepPart('local', 'wfr_1', 'draft', 'output')).rejects.toThrow('fetchMultiModelStepPart returned a malformed page');
+    stubFetch({}, 404);
+    await expect(fetchMultiModelStepPart('local', 'wfr_1', 'draft', 'prompt')).rejects.toMatchObject({ status: 404 });
   });
 });
 

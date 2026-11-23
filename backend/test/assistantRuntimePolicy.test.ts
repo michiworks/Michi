@@ -66,6 +66,7 @@ import { fakeMcpRegistry } from './helpers/fakeMcpRegistry';
 import type { McpSlotProvider } from 'michi-runtime/internal/contract/mcp';
 import { chatOwner, runOwner } from './helpers/owners';
 import { codexTestOptions } from './helpers/codexTestOptions';
+import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 
 /**
  * The init the real Claude Code 2.1.305 sent an assistant session started by
@@ -363,7 +364,7 @@ describe('Pi assistant session tools', () => {
     for (const name of extra) assert.ok(names.includes(name), `${name} (PI_MAIN_EXTRA)`);
     const main = MAIN_TOOL_NAMES.filter((name) => !(ASSISTANT_CHANNEL_TOOL_NAMES as readonly string[]).includes(name));
     assert.deepEqual(names.filter((name) => !native.includes(name) && !extra.includes(name)).sort(), [...main].sort(), 'its Michi part is MAIN_TOOL_NAMES');
-    for (const name of ['send_to_thread', 'report_conversation_no_change', 'nothing_to_do']) assert.ok(!names.includes(name), name);
+    for (const name of ['send_to_thread', 'report_conversation_no_change', 'nothing_to_do', 'propose_delegation_policy']) assert.ok(!names.includes(name), name);
     // Memory is its catalog's (the user scope), once: never the ordinary chat's, bound to the assistant's workspace.
     for (const name of ['memory_search', 'memory_save']) assert.ok(names.includes(name), name);
     assert.equal(new Set(names).size, names.length);
@@ -570,7 +571,10 @@ describe('Claude assistant session', () => {
     assert.ok(plain.indexOf(carried) < plain.indexOf('You are the primary Agent'), plain.slice(0, 120));
   });
 
-  test("the assistant's system prompt offers no AskUserQuestion and none of the ordinary chat tools", async () => {
+  test("the assistant's system prompt offers no AskUserQuestion and none of the ordinary chat tools", async (t) => {
+    // Ordinary chats name spawn_agent only while Settings › Experimental › Agent Runs is on.
+    customAgentsFeature.apply({ enableAgentRuns: true });
+    t.after(() => { customAgentsFeature.apply(null); });
     await firstClaudeMessage('n-assistant-prompt', { toolProfile: restrictedChatProfile(), bootstrapInstructions: ASSISTANT_INSTRUCTIONS });
     const assistantPrompt = String(spawned[spawned.length - 1].systemPromptAppend);
     await firstClaudeMessage('n-plain-prompt', {});

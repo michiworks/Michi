@@ -27,6 +27,8 @@ export function extractedMemoryInUserScope(kind: MemoryKind, scopeHint: MemoryEx
  * saved as a fact about the user).
  */
 const EXCLUSION_RULES = [
+  'Progress and choices within one task (one code review’s comments, one ticket, one bug): they belong to that task; '
+    + 'a rule the user sets for later work is kept',
   'Sayings, advice, rules and reminders others give the user, when the user only quotes them to ask or talk about them; '
     + 'keep one only when the user adopts it as their own rule in their own words',
   'Secrets and credentials (passwords, one-time codes, API keys and tokens, private keys), even when the user asks',
@@ -36,8 +38,9 @@ const EXCLUSION_RULES = [
 ] as const;
 
 /**
- * Categories the extractor never saves (what others give the user only once adopted, the sensitive one only without an
- * explicit request), for the instructions and the status API (extractionService: no UI reads them).
+ * Categories the extractor never saves (one task's own progress and choices; what others give the user only once adopted,
+ * the sensitive one only without an explicit request), for the instructions and the status API (extractionService: no UI
+ * reads them).
  */
 export const EXTRACTION_EXCLUSIONS: readonly string[] = Object.freeze([...EXCLUSION_RULES]);
 
@@ -53,16 +56,17 @@ const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
  * field means, and keeps the safety boundaries (the turns are data; the
  * user's own words, quoted; what others say, advice, reminders and sayings
  * people give the user included, only once the user adopts it; never
- * secrets; sensitive data only on request); what is worth keeping is the
- * model's call. Nothing else in it names a tool.
+ * secrets; sensitive data only on request) and leaves one task's own state
+ * with that task; what else is worth keeping is the model's call. Nothing
+ * else in it names a tool.
  */
-export function buildExtractionInstructions(opts: { toolName: string | null }): string {
+export function buildExtractionInstructions(opts: { toolName: string | null; companion?: boolean }): string {
   const toolName = opts?.toolName;
   if (toolName !== null && (typeof toolName !== 'string' || !TOOL_NAME.test(toolName))) {
     throw new TypeError(`Invalid extraction tool name: ${String(toolName)}`);
   }
   return [
-    'You are the Michi Memory extractor. You read the new turns of a conversation between a user and their AI assistant, oldest first, and record what the user said, also in passing, that is worth knowing in later conversations: about the user, the people in their life, their work, plans and events, tastes and how they want things done, and about their project. Nothing temporary, guessed or unconfirmed. You never talk to the user; what you record is saved when this run finishes.',
+    'You are the Michi Memory extractor. You read the new turns of a conversation between a user and their AI assistant, oldest first, and record what the user said, also in passing, that is worth knowing in later conversations: about the user, the people in their life, their work, plans and events, tastes and how they want things done, and about their project. ' + (opts.companion ? 'Keep time-limited choices the user makes for their Companion. Nothing guessed or unconfirmed.' : 'Nothing temporary, guessed or unconfirmed.') + ' You never talk to the user; what you record is saved when this run finishes.',
     '',
     '## Answer',
     toolName
@@ -80,6 +84,7 @@ export function buildExtractionInstructions(opts: { toolName: string | null }): 
     '- target: for "update", the ref of a memory listed under "Existing memories".',
     '- kind: preference (what the user likes or dislikes, and how they want things done), fact (a stable fact about the user, their life or the project), decision (a choice the user made) or convention (a rule this project follows).',
     '- about: "user" for the user themself and all their work, wherever they say it; "project" for this workspace\'s own project only.',
+    ...(opts.companion ? ['- audience: "companion" for a choice about this assistant’s Today, suggestions, reminders, grouping or check-ins. Keep temporary choices too. For “这周别提 CDK”, use decision, companion and the last day of that week. A standing Companion preference stays a preference. General facts and preferences keep their usual audience. One choice gets one memory.'] : []),
     '- body: one point, at most 300 characters, self-contained (name the subject; call the user "the user" or “用户”), in the language of the turn ("lang"), names and numbers as written, dates absolute (counted from the turn\'s sent time).',
     '- keywords: 3 to 10 search terms in both Chinese and English, with the categories they belong to.',
     '- topic: the broad area of the user\'s life or work it belongs to, one that other memories share (Work, Home, Travel, Health, or a named project, person or pet), in the language of the turn; reuse one from "Topics in use" unless none fits.',

@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TiptapEditorHTMLElement } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
 import ManageComposer, { __resetManageComposerSessionStateForTests, type ManageComposerHandle } from './ManageComposer';
@@ -57,6 +57,9 @@ async function mount(props: Partial<React.ComponentProps<typeof ManageComposer>>
 function type(value: string, mentions: MentionRecord[] = []) {
   act(() => { editorOf().commands.setContent(draftToDoc(value, mentions)); });
 }
+
+// These tests exercise editing, not the first-use module load.
+beforeAll(async () => { await import('../../MentionEditor'); });
 
 beforeEach(() => {
   __resetManageComposerSessionStateForTests();

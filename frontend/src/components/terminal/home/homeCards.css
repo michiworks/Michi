@@ -96,19 +96,39 @@
 .home-workspace-chip > .t-toolbar-chip { color: var(--term-fg); }
 .home-workspace-chip > .t-toolbar-chip[data-empty] { color: var(--term-muted); font-style: italic; }
 .home-workspace-chip > .t-toolbar-chip[data-empty][aria-expanded='true'] { color: var(--term-fg); }
+.home-workspace-chip__label { text-align: start; line-height: 1.15; }
+.home-workspace-chip__label > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-workspace-chip__status {
+  color: var(--term-danger-text);
+  font-size: var(--fs-sm);
+  line-height: 1;
+}
 
 /* Below HOME_TRAY_BELOW (Home.tsx) one toolbar row cannot hold the
    workspace, +, permission, model and send controls. The toolbar keeps +,
-   model and send; the workspace and permission chips move to the tray under
-   the composer (ManageComposer.css). */
+   permission and send; the workspace and model chips move to the tray under
+   the composer (ManageComposer.css), where both are named in full. */
 .home-compose [data-composer-tray] .terminal-composer {
   /* The tray adds height below; open with two lines, not three. */
   --composer-min-rows: 2;
   /* The chips' own 8px padding lines their content up with the input. */
   --composer-toolbar-padding: 2px 8px 8px;
 }
-/* A long workspace name shortens before the permission chip does. */
-.composer-tray .home-workspace-chip { flex-shrink: 1; min-width: 0; max-width: 100%; }
+/* The workspace chip fills its half of the tray. */
+.composer-tray .home-workspace-chip,
+.composer-tray .home-workspace-chip > .t-toolbar-chip { flex: 1 1 auto; min-width: 0; }
+/* Crew's setup notice is a status, not a button: in the narrow toolbar it
+   shortens to fit and its tooltip keeps the full text. */
+.home-compose [data-composer-tray] span.t-toolbar-chip[role='status'] {
+  display: block;
+  line-height: var(--composer-chip-height, 30px);
+  text-overflow: ellipsis;
+  cursor: default;
+}
 /* Touch: + becomes square like the send button instead of 30px wide, and
    the tray's chips are as easy to hit. */
 @media (pointer: coarse) {
@@ -267,6 +287,19 @@
 }
 .home-work__count[data-kind='waiting'] i { background: var(--term-waiting); }
 .home-work__count[data-kind='done'] i { background: var(--term-digest); }
+.home-work[data-quiet] {
+  border-color: color-mix(in srgb, var(--term-line) 75%, transparent);
+  background: transparent;
+  color: var(--term-muted);
+}
+.home-work[data-quiet] .home-work__who {
+  color: var(--term-mid);
+  font-weight: 500;
+}
+.home-work__quiet {
+  color: var(--term-muted);
+  white-space: nowrap;
+}
 .home-work__open {
   margin-left: auto;
   display: inline-flex;
@@ -280,7 +313,10 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.home-work__open:hover { text-decoration: underline; }
+.home-work[data-quiet] .home-work__open { color: var(--term-mid); }
+@media (hover: hover) {
+  .home-work__open:hover { text-decoration: underline; }
+}
 .home-work__open:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .home-work__short { display: none; }
 /* A phone: the counts keep their numbers, the words get short and the name goes. */

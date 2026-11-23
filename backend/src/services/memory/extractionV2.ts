@@ -4,21 +4,21 @@ import {
   type MemoryKind, type MemoryRecord, type MemoryScope, type MemorySourceRisk,
 } from 'michi-shared';
 import { log } from '../logger';
-import { holdsWorkspaceMemories } from './assistantConversation';
+import { holdsWorkspaceMemories, isCompanionConversation } from './assistantConversation';
 import { buildExtractionInstructions } from './extractionPolicy';
 import { MEMORY_EXTRACTION_TOOL_NAMES } from './extractionProfile';
 import { extractionIdempotencyKey, getCommittedProposal, insertCommittedProposal, memoryBodyHash, tombstoneBlocks } from './extractionRepository';
 import {
-  activeMemoriesFromTurn, activeMemoryBodies, activeMemoryIdsWithBody, markMemoriesConfirmed, memoryTransaction, michiNotesFromConversation,
+  companionMemoryRows, bumpScopeVersion, updateMemoryRow, conversationWorkspaceId, readConversationMemoryMode, activeMemoriesFromTurn, activeMemoryBodies, activeMemoryIdsWithBody, markMemoriesConfirmed, memoryTransaction, michiNotesFromConversation,
   storedMemoryByRowId, topicsInUse, workspaceAccessible, type StoredMemory,
 } from './memoryRepository';
 import { memoryDay, memoryRef, parseRef } from './memoryRefs';
-import { createMemory, forgetMemory, getMemorySettings, MemoryError } from './memoryService';
+import { announceMemoryChanges, createMemory, forgetMemory, getMemorySettings, MemoryError } from './memoryService';
 import { normalizeText, profileKeywords, segmentTerms } from './memoryTerms';
-import { recallSearch, setTurnKeys } from './recallIndex';
+import { hideCompanionTurn, recallSearch, setTurnKeys } from './recallIndex';
 import { containsCredential } from './secrets';
 import { typedTextBacks } from './typedText';
-import { endOfDay } from './validity';
+import { endOfDay, localMidnightInDays } from './validity';
 
 /**
  * Automatic memory extraction v2 (spec §4): one model answer per batch, the
@@ -99,7 +99,7 @@ function frozen<T>(value: T): T {
  * every field typed and bounded. The same schema validates a memory_extract
  * call (extractionTools.ts) and an evaluation's structured output.
  */
-export const EXTRACTION_PAYLOAD_SCHEMA: Readonly<Record<string, unknown>> = frozen({
+const PAYLOAD_DEFINITION = {
   type: 'object',
   additionalProperties: false,
   required: ['memories', 'turn_keys'],
@@ -144,6 +144,15 @@ export const EXTRACTION_PAYLOAD_SCHEMA: Readonly<Record<string, unknown>> = froz
     exclude_turns: { type: 'array', maxItems: TURN_KEYS_MAX, items: string(TURN_ID_MAX) },
     forget: { type: 'array', maxItems: FORGET_MAX, items: string(REF_MAX) },
   },
+};
+
+export const EXTRACTION_PAYLOAD_SCHEMA: Readonly<Record<string, unknown>> = frozen(PAYLOAD_DEFINITION);
+const memoryList = PAYLOAD_DEFINITION.properties.memories;
+export const COMPANION_EXTRACTION_SCHEMA: Readonly<Record<string, unknown>> = frozen({
+  ...PAYLOAD_DEFINITION,
+  properties: { ...PAYLOAD_DEFINITION.properties, memories: { ...memoryList, items: { ...memoryList.items,
+    properties: { ...memoryList.items.properties, audience: { type: ['string', 'null'], enum: ['all', 'companion', null] } },
+  } } },
 });
 
 export type ExtractionOp = 'add' | 'update';
@@ -156,6 +165,7 @@ export interface ExtractionPayloadMemory {
   target?: string;
   kind: MemoryKind;
   about: ExtractionAbout;
+  audience?: 'companion';
   body: string;
   keywords: string[];
   /** What it is about, in a few words (MemoryRecord.topic). */
@@ -198,7 +208,7 @@ export class ExtractionPayloadError extends Error {
   }
 }
 
-let payloadCheck: ((value: unknown) => { valid: boolean; errorMessage?: string }) | null = null;
+const validators = new Map<boolean, (value: unknown) => { valid: boolean; errorMessage?: string }>();
 
 const ALLOWED: Record<string, string> = {
   op: 'add or update',
@@ -246,7 +256,7 @@ function realDate(value: string): boolean {
 }
 
 interface WireMemory {
-  op: ExtractionOp; target?: string | null; kind: MemoryKind; about: ExtractionAbout; body: string; keywords: string[];
+  op: ExtractionOp; audience?: 'all' | 'companion' | null; target?: string | null; kind: MemoryKind; about: ExtractionAbout; body: string; keywords: string[];
   topic?: string | null; event_date?: string | null; valid_until?: string | null; quote: string; source_turn: string; explicit?: boolean | null;
 }
 
@@ -291,8 +301,12 @@ function withDefaults(value: unknown): unknown {
  * once. A list left out reads as empty (withDefaults). Throws
  * ExtractionPayloadError listing every problem.
  */
-export function validateExtractionPayload(value: unknown): ExtractionPayload {
-  payloadCheck ??= new AjvJsonSchemaValidator().getValidator(EXTRACTION_PAYLOAD_SCHEMA as Record<string, unknown>);
+export function validateExtractionPayload(value: unknown, companion = false): ExtractionPayload {
+  let payloadCheck = validators.get(companion);
+  if (!payloadCheck) {
+    payloadCheck = new AjvJsonSchemaValidator().getValidator(companion ? COMPANION_EXTRACTION_SCHEMA : EXTRACTION_PAYLOAD_SCHEMA);
+    validators.set(companion, payloadCheck);
+  }
   const answer = withDefaults(value);
   const checked = payloadCheck(answer);
   if (!checked.valid) throw new ExtractionPayloadError(schemaProblems(checked.errorMessage));
@@ -317,6 +331,7 @@ export function validateExtractionPayload(value: unknown): ExtractionPayload {
       ...(target ? { target } : {}),
       kind: memory.kind,
       about: memory.about,
+      ...(memory.audience === 'companion' ? { audience: 'companion' as const } : {}),
       body,
       keywords: distinct(memory.keywords, KEYWORDS_MAX),
       ...(topic ? { topic } : {}),
@@ -411,6 +426,7 @@ export interface ExtractionPromptInput {
 }
 
 export interface ExtractionPrompt {
+  companion: boolean;
   system: string;
   prompt: string;
   /** The memories the prompt lists: pass them to commitExtractionPayload as ctx.related. */
@@ -597,7 +613,8 @@ export function buildExtractionPrompt(input: ExtractionPromptInput): ExtractionP
       ? `Call ${toolName} once with the answer for ${count === 1 ? 'this turn' : `these ${count} turns`}, then stop.`
       : 'Reply with the JSON object only.',
   ];
-  return { system: buildExtractionInstructions({ toolName }), prompt: lines.join('\n'), related };
+  const companion = isCompanionConversation(singleConversation(input.turns));
+  return { companion, system: buildExtractionInstructions({ toolName, companion }), prompt: lines.join('\n'), related };
 }
 
 // ── the commit ───────────────────────────────────────────────────────────────
@@ -826,7 +843,9 @@ export function commitExtractionPayload(payload: ExtractionPayload, ctx: Extract
     const excluded = new Set((payload?.exclude_turns ?? []).filter((turnId) => known.has(turnId)));
     result.excludedTurns = excluded.size;
     for (const turnId of excluded) {
-      for (const memory of activeMemoriesFromTurn(ctx.ownerUserId, turnId)) {
+      const prior = activeMemoriesFromTurn(ctx.ownerUserId, turnId);
+      if (isCompanionConversation(known.get(turnId)?.nodeId)) prior.push(...activeMemoriesFromTurn(ctx.ownerUserId, turnId, 'companion'));
+      for (const memory of prior) {
         if (memory.origin === 'extracted' && forgetNote(ctx.ownerUserId, memory.id)) result.forgotten += 1;
       }
     }
@@ -847,6 +866,38 @@ export function commitExtractionPayload(payload: ExtractionPayload, ctx: Extract
       if (excluded.has(turn.turnId)) return drop('excluded');
       if (containsCredential(memory.body) || containsCredential(memory.quote)) return drop('secret');
       if ((perTurn.get(turn.turnId) ?? 0) >= MEMORIES_PER_TURN) return drop('limit');
+      if (memory.audience === 'companion') {
+        if (!turn.nodeId || !isCompanionConversation(turn.nodeId) || conversationWorkspaceId(turn.nodeId) !== ctx.workspaceId
+          || readConversationMemoryMode(turn.nodeId) !== 'learn' || sourceRiskOf(turn, memory.body)) return drop('invalid');
+        const hash = memoryBodyHash(memory.body);
+        if (tombstoneBlocks({ ownerUserId: ctx.ownerUserId, workspaceId: ctx.workspaceId, sourceTurnId: turn.turnId,
+          bodyHash: hash, statedAt: turn.userAt, everywhere: true })) return drop('tombstoned');
+        hideCompanionTurn(ctx.ownerUserId, ctx.workspaceId, turn.nodeId, turn.turnId, turn.userAt);
+        const sourceRef = `conversation:${hash}`;
+        const previous = companionMemoryRows(ctx.ownerUserId, confirmedAt, { material: false, subject: sourceRef, history: true, limit: 1 })[0]?.record;
+        const validUntil = memory.valid_until ? endOfDay(memory.valid_until)
+          : memory.kind === 'decision' ? localMidnightInDays(turn.userAt, 7) : null;
+        if (previous?.status === 'active') {
+          // Retries or a delayed older turn must never renew a more recent choice.
+          if (turn.userAt > (previous.observedAt ?? previous.createdAt)) {
+            const renewed = updateMemoryRow(ctx.ownerUserId, previous.id, previous.version, {
+              validUntil, observedAt: turn.userAt, lastConfirmedAt: turn.userAt,
+            }, confirmedAt);
+            if (renewed) {
+              bumpScopeVersion(ctx.ownerUserId, null, confirmedAt);
+              announceMemoryChanges([renewed], 'updated');
+            }
+          }
+          return drop('duplicate');
+        }
+        const record = createMemory(caller, { scope: { kind: 'user' }, audience: 'companion', sourceRef,
+          kind: memory.kind, body: memory.body, keywords: keywordsOf(memory), topic: memory.topic,
+          validUntil, observedAt: turn.userAt, eventAt: dayStart(memory.event_date),
+          source: { nodeId: turn.nodeId, turnId: turn.turnId }, origin: memory.explicit ? 'explicit' : 'extracted', status: 'active' });
+        perTurn.set(turn.turnId, (perTurn.get(turn.turnId) ?? 0) + 1);
+        result.saved.push({ index, op: 'add', memory: record, supersededId: null, targetIgnored: null });
+        return;
+      }
       const found = targetOf(memory, ctx);
       // What the user saved changes only when they corrected it themself.
       const target = found && (found.record.origin !== 'explicit' || memory.explicit === true) ? found : null;

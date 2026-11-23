@@ -40,20 +40,26 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = ''; });
 
 describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
-  it('⌘J: closed → open on Chat with the composer focused; focus elsewhere → back to the composer on Chat; focus in the panel → close', () => {
+  it('⌘J: closed → open on Chat with the composer focused; on Chat with focus elsewhere → back to the composer; focus in the panel → close', () => {
     const { composer, outside } = mountPanel();
     outside.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 1 });
-    toggleCompanionPanel('today');
-    expect(getCompanionPanelState().tab).toBe('today');
-    // Focus left the panel for the page: ⌘J brings it back to the composer, on Chat.
+    // Focus left the panel for the page: ⌘J brings it back to the composer.
     outside.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 2 });
     composer.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState().open).toBe(false);
+  });
+
+  it('⌘J on Today closes the panel, with focus on the page too, rather than switching to Chat', () => {
+    const { outside } = mountPanel();
+    toggleCompanionPanel('today');
+    outside.focus();
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState()).toMatchObject({ open: false, tab: 'today' });
   });
 
   it('⇧⌘J: opens on Today, moving focus into the panel; on Today with focus in it, closes', () => {

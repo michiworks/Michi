@@ -136,7 +136,7 @@
     "id": "custom-agents",
     "title": "Custom Agents, Runs and watches (experimental)",
     "summary": "Feature gate, definitions, capability/context policies, attempts, watches and Run result actions.",
-    "keywords": "custom agents runs watch delegate experimental MICHI_CUSTOM_AGENTS worker agent library 自定义Agent 实验功能 没有Agents页面 委派 后台任务 订阅 重试",
+    "keywords": "custom agents runs watch delegate experimental enableAgentRuns worker agent library 自定义Agent 实验功能 没有Agents页面 委派 后台任务 订阅 重试",
     "source": "docs/custom-agents.md"
   },
   {

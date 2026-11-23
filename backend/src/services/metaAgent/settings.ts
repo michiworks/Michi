@@ -11,6 +11,7 @@ import {
   META_AGENT_FIRST_RUN_DAYS,
   isAssistantWorkspaceSettings,
   isReasoningLevel,
+  isServiceTierId,
   parseWorkspaceSettings,
   type MetaAgentFirstRunDays,
   type MetaAgentInfo,
@@ -65,10 +66,11 @@ function idOrNull(value: unknown): string | null {
 
 const isFirstRunDays = (value: unknown): value is MetaAgentFirstRunDays => (META_AGENT_FIRST_RUN_DAYS as readonly unknown[]).includes(value);
 
-/** A record without a runtime follows global as a whole, so its other runtime fields are dropped; reading and writing fields stand alone. */
+/** Without a runtime, model/provider/reasoning follow global; speed and reading/writing preferences stand alone. */
 function normalize(value: unknown): MetaAgentSettings {
   const stored = isObject(value) ? value : {};
   const behaviour = {
+    ...(isServiceTierId(stored.serviceTier) ? { serviceTier: stored.serviceTier } : {}),
     writeWorkspaceHomes: typeof stored.writeWorkspaceHomes === 'boolean' ? stored.writeWorkspaceHomes : null,
     maintainSpacesHome: typeof stored.maintainSpacesHome === 'boolean' ? stored.maintainSpacesHome : null,
     firstRunDays: isFirstRunDays(stored.firstRunDays) ? stored.firstRunDays : null,
@@ -174,6 +176,9 @@ export function updateMetaAgentSettings(patch: MetaAgentSettingsPatch, ownerUser
     throw new MetaAgentSettingsError('reasoning must be minimal, low, medium, high, xhigh, max or null');
   }
   const reasoning: RuntimeReasoning | null | undefined = patch.reasoning;
+  if (patch.serviceTier !== undefined && patch.serviceTier !== null && !isServiceTierId(patch.serviceTier)) {
+    throw new MetaAgentSettingsError('serviceTier must be a tier id or null');
+  }
   const writeWorkspaceHomes = patch.writeWorkspaceHomes === undefined ? undefined : patchFlag(patch.writeWorkspaceHomes, 'writeWorkspaceHomes');
   const maintainSpacesHome = patch.maintainSpacesHome === undefined ? undefined : patchFlag(patch.maintainSpacesHome, 'maintainSpacesHome');
   if (patch.firstRunDays !== undefined && patch.firstRunDays !== null && !isFirstRunDays(patch.firstRunDays)) {
@@ -181,7 +186,9 @@ export function updateMetaAgentSettings(patch: MetaAgentSettingsPatch, ownerUser
   }
 
   const current = getMetaAgentSettings(ownerUserId);
+  const serviceTier = patch.serviceTier === undefined ? current.serviceTier : patch.serviceTier;
   const behaviour = {
+    ...(serviceTier ? { serviceTier } : {}),
     writeWorkspaceHomes: writeWorkspaceHomes !== undefined ? writeWorkspaceHomes : current.writeWorkspaceHomes ?? null,
     maintainSpacesHome: maintainSpacesHome !== undefined ? maintainSpacesHome : current.maintainSpacesHome ?? null,
     firstRunDays: patch.firstRunDays !== undefined ? patch.firstRunDays : current.firstRunDays ?? null,
@@ -233,7 +240,8 @@ export function resolveBackgroundRuntime(ownerUserId?: string | null): MetaAgent
   const userId = isCloud() ? ownerUserId ?? undefined : undefined;
   const runtimeId = settings.runtimeId ?? getAgentConfig(userId).runtime;
   const usesProviders = getRuntime(runtimeId)?.capabilities.providerModels === true;
-  return { runtimeId, ...resolveRuntimeProfile(runtimeId, usesProviders, settings, userId), followsGlobal: settings.runtimeId === null };
+  return { runtimeId, ...resolveRuntimeProfile(runtimeId, usesProviders, settings, userId),
+    ...(settings.serviceTier ? { serviceTier: settings.serviceTier } : {}), followsGlobal: settings.runtimeId === null };
 }
 
 /** GET /api/meta-agent. */

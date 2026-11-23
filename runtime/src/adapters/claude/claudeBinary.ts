@@ -27,6 +27,9 @@ export class ClaudeInitTimeoutError extends Error {
   }
 }
 
+/** The prompt-cache lifetimes the CLI accepts. */
+export type ClaudePromptCacheTtl = '5m' | '1h';
+
 export interface SpawnClaudeArgs {
   cwd: string;
   sessionId?: string;
@@ -55,6 +58,14 @@ export interface SpawnClaudeArgs {
    * file to override, so `false` is dropped there.
    */
   ultracode?: boolean;
+  /**
+   * The main conversation's prompt-cache TTL, sent as the setting
+   * promptCacheTtl: it outranks the settings files, and the user's own
+   * CLAUDE_CODE_PROMPT_CACHE_TTL still outranks it. Subagents keep theirs.
+   * Undefined sends nothing: the CLI then uses 5 minutes on Bedrock, Vertex
+   * or an API key.
+   */
+  promptCacheTtl?: ClaudePromptCacheTtl;
   /** Include hook_started/progress/response envelopes in stream-json output. */
   includeHookEvents?: boolean;
   /**

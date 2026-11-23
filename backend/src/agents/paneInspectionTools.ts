@@ -26,6 +26,9 @@
  * fieldToTypebox). Both runtimes import the request-shaping helpers below so their tool calls
  * reject identically (brief: "Use the shared parsers").
  *
+ * With a `workflowRunId`, `inspect_pane`, `read_pane_output` and `wait_pane` read a workflow plan's run
+ * instead (paneInspectionGraph.ts), with the same caller and wait slots.
+ *
  * `wait_pane`'s tool wrapper (P3-5b, this task) calls `waitPane` from `paneInspectionWait.ts`
  * (P3-5) with no `deps` override: the service's own default (`{ clock: systemPaneSubscribeClock
  * }`) is correct for a live tool call, and this layer has no access to a shared
@@ -54,9 +57,10 @@ import { workspaceIdKindHint } from "../services/idKindHint";
 import { readOutput, type ReadPaneOutputResult } from "../services/paneInspectionOutput";
 import { list, type ListPanesResult } from "../services/paneInspectionList";
 import { waitPane } from "../services/paneInspectionWait";
-import { DISABLED_MESSAGE } from "../services/globalContext";
+import { DISABLED_MESSAGE, TEMPORARY_CHAT_MESSAGE, temporaryChatRefuses } from "../services/globalContext";
 import { LOCAL_AGENT_OWNER_ID } from "../services/agentOwner";
 import { codedErrorResult, type McpTextResult } from "./tools/types";
+import { inspectGraphRun, isGraphRunCall, readGraphStep, waitGraphRun } from "./paneInspectionGraph";
 
 // ---------------------------------------------------------------------------
 // Caller binding — the security core (brief step 3 / design §10 / COMMON.md decision 10).
@@ -159,6 +163,9 @@ export interface InspectPaneToolArgs {
   nodeId?: string;
   runId?: string;
   executionRef?: unknown;
+  /** A workflow plan's run instead of a pane (paneInspectionGraph.ts), and one of its steps. */
+  workflowRunId?: string;
+  stepId?: string;
 }
 
 export interface ReadPaneOutputToolArgs {
@@ -170,6 +177,10 @@ export interface ReadPaneOutputToolArgs {
   outputId?: string;
   pageCursor?: string;
   limitBytes?: unknown;
+  /** A workflow plan's run instead of a pane, the step and the part of it to read. */
+  workflowRunId?: string;
+  stepId?: string;
+  part?: unknown;
 }
 
 /**
@@ -208,6 +219,9 @@ export interface WaitPaneToolArgs {
   cursor?: string;
   executionRef?: unknown;
   timeoutMs?: unknown;
+  /** A workflow plan's run instead of a pane; stepId for until 'step_settled'. */
+  workflowRunId?: string;
+  stepId?: string;
 }
 
 function targetFromArgs(args: { paneId?: string; nodeId?: string; runId?: string; executionRef?: unknown }): {
@@ -260,7 +274,7 @@ function renderDescriptor(descriptor: PaneDescriptorV1): string {
   lines.push(`archived: ${descriptor.archived}`);
   lines.push(`observation: freshness=${descriptor.observation.freshness} cursor=${descriptor.observation.cursor}`);
   lines.push(
-    `capabilities: readOutput=${descriptor.capabilities.readOutput} subscribe=${descriptor.capabilities.subscribe} waitForTerminal=${descriptor.capabilities.waitForTerminal}`,
+    `capabilities: readOutput=${descriptor.capabilities.readOutput} waitForTerminal=${descriptor.capabilities.waitForTerminal}`,
   );
 
   lines.push(
@@ -379,6 +393,15 @@ function errorResult(error: unknown): McpTextResult {
   throw error;
 }
 
+function textResult(text: string): McpTextResult {
+  return { content: [{ type: "text", text }] };
+}
+
+/** A temporary chat reads no workflow run, as it reads no other conversation. */
+function refusesGraphRun(binding: PaneInspectionToolBinding): McpTextResult | null {
+  return temporaryChatRefuses(binding.callerNodeId) ? textResult(TEMPORARY_CHAT_MESSAGE) : null;
+}
+
 // ---------------------------------------------------------------------------
 // §7.2 inspect_pane
 // ---------------------------------------------------------------------------
@@ -389,6 +412,7 @@ export function inspectPaneTool(
 ): McpTextResult {
   try {
     const sessionCaller = buildPaneInspectionCaller(binding);
+    if (isGraphRunCall(args)) return refusesGraphRun(binding) ?? textResult(inspectGraphRun(sessionCaller, args));
     const { locator, executionRef } = targetFromArgs(args);
     const caller = scopedToTarget(binding, sessionCaller, locator);
     const descriptor = inspect(caller, { locator, executionRef });
@@ -408,6 +432,7 @@ export function readPaneOutputTool(
 ): McpTextResult {
   try {
     const sessionCaller = buildPaneInspectionCaller(binding);
+    if (isGraphRunCall(args)) return refusesGraphRun(binding) ?? textResult(readGraphStep(sessionCaller, args));
     const selection: ExecutionSelection = args.selection !== undefined
       ? parseExecutionSelection(args.selection)
       : "latest";
@@ -481,6 +506,7 @@ export async function waitPaneTool(
 ): Promise<McpTextResult> {
   try {
     const sessionCaller = buildPaneInspectionCaller(binding);
+    if (isGraphRunCall(args)) return refusesGraphRun(binding) ?? textResult(await waitGraphRun(sessionCaller, args));
     const parsed = parseWaitPaneRequestV1({
       paneId: args.paneId,
       nodeId: args.nodeId,

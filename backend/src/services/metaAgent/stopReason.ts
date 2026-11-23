@@ -29,6 +29,10 @@ const SIGNED_OUT = [
   /\bunauthori[sz]ed\b/, /\b401\b/,
 ];
 
+const AWS_CREDENTIALS = [
+  /\bfailed to load aws credentials\b/, /\baws credential export command\b/, /\baws credentials (unavailable|expired)\b/,
+];
+
 // Signed in, but the provider rejected the credentials: Claude's own
 // authentication failure (claudeAuthRetry.ts), Bedrock's expired or invalid
 // security token.
@@ -80,6 +84,7 @@ export function classifyMetaAgentRunError(error: string, input: { runtimeId: str
   const text = error.toLowerCase();
   const label = runtimeLabel(runtimeIn(text) ?? input.runtimeId);
   if (matches(text, MISSING)) return { reason: 'runtime-missing', message: `${label} is not installed on this computer`, firstLine };
+  if (matches(text, AWS_CREDENTIALS)) return { reason: 'signed-out', message: `${label} could not load AWS credentials`, firstLine };
   if (matches(text, SIGNED_OUT) || classifyAcpError(error) === 'auth') {
     const message = /\bapi key not (configured|set)\b/.test(text) ? `${label} has no API key set up` : `${label} is not signed in`;
     return { reason: 'signed-out', message, firstLine };

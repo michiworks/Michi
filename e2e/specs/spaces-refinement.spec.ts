@@ -51,8 +51,6 @@ for (const palette of ['bone', 'monokai']) test(`Space settings and component pr
     return mock.handle(route);
   } });
   await bootWithWorkspace(page, 'Release workspace');
-  const dialog = page.getByRole('dialog', { name: 'New workspace' });
-  if (await dialog.count()) await dialog.getByRole('button', { name: 'Close' }).click();
   await openArea(page, 'spaces');
   // Pages has no assistant window to put away (DESIGN-v2 §1.4).
   await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);

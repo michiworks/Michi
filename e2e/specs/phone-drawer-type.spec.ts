@@ -99,7 +99,7 @@ async function backgroundWork(page: Page) {
     scope: await px(drawer.getByRole('button', { name: /^Show background work for:/ })),
     runDescription: await px(drawer.getByText(run.description, { exact: true })),
     subagentName: await px(drawer.getByText('Map the auth flow', { exact: true })),
-    kindLine: await px(drawer.getByText('Workflow · Claude Code', { exact: true })),
+    metaLine: await px(drawer.locator('.wf-meta').first()),
   };
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
@@ -141,7 +141,7 @@ async function settings(page: Page) {
 
 const EXPECTED: Record<Preset, unknown> = {
   s: {
-    backgroundWork: { title: 11, running: 11, scope: 11, runDescription: 15, subagentName: 15, kindLine: 13 },
+    backgroundWork: { title: 11, running: 11, scope: 11, runDescription: 15, subagentName: 15, metaLine: 12 },
     artifacts: { title: 11, count: 11, name: 15, meta: 12 },
     settings: {
       list: { title: 11, groupLabel: 12, rowLabel: 15, rowValue: 15 },
@@ -149,7 +149,7 @@ const EXPECTED: Record<Preset, unknown> = {
     },
   },
   l: {
-    backgroundWork: { title: 13, running: 13, scope: 13, runDescription: 17, subagentName: 17, kindLine: 15 },
+    backgroundWork: { title: 13, running: 13, scope: 13, runDescription: 17, subagentName: 17, metaLine: 14 },
     artifacts: { title: 13, count: 13, name: 17, meta: 14 },
     settings: {
       list: { title: 13, groupLabel: 14, rowLabel: 17, rowValue: 17 },
@@ -174,7 +174,7 @@ for (const preset of ['s', 'l'] as const) {
 test('a wide window keeps the desktop drawer sizes', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await boot(page, 'l');
-  expect(await backgroundWork(page)).toEqual({ title: 11, running: 11, scope: 11, runDescription: 12, subagentName: 12, kindLine: 11 });
+  expect(await backgroundWork(page)).toEqual({ title: 11, running: 11, scope: 11, runDescription: 12, subagentName: 12, metaLine: 10 });
 });
 
 test('a Pages view in a phone drawer reads at the size of the page inline', async ({ page }) => {

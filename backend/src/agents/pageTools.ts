@@ -1,9 +1,10 @@
 import { readHomeCards, readHomeCustomization, editHomeCustomization } from '../services/homeCards/repository';
 import { savedChatHomePageId } from '../services/homeCards/chatHomePage';
 import {
-  blockShowsTaskBoard, DEFAULT_COMPANION_NAME, isCheckinBlockSource, isTaskDb, PAGE_LIMITS, TASK_COLUMN, TASK_LIST_LIMITS, TASK_STATUSES, TASK_VIEW,
-  titleColumn,
+  blockShowsTaskBoard, DEFAULT_COMPANION_NAME, isCheckinBlockSource, isTaskDb, PAGE_LIMITS, pageKindOf, savedPageNotesCount, savedPageSource,
+  TASK_COLUMN, TASK_LIST_LIMITS, TASK_STATUSES, TASK_VIEW, titleColumn,
 } from 'michi-shared';
+import { readArtifactText } from './artifactTools';
 import { getDb } from '../services/db';
 import { getAiGlobalContext, getWorkspace } from '../services/dbRepository';
 import { workspaceIdKindHint } from '../services/idKindHint';
@@ -49,6 +50,8 @@ export interface PageToolCaller {
    * pages of every workspace its owner has, naming the workspace per call.
    */
   metaAgent?: boolean;
+  /** The session's working folder, where an Artifact's file is read first (read_page on a saved page). */
+  cwd?: string | null;
 }
 
 type ToolTextContent = { type: 'text'; text: string };
@@ -61,6 +64,8 @@ export interface PageToolResult {
 }
 
 const MAX_LIST_RESULTS = 20;
+/** Bytes of a Markdown saved page's file read_page returns; the rest is the agent's to read with its file tools. */
+export const SAVED_PAGE_TEXT_MAX_BYTES = 32 * 1024;
 const MAX_READ_BLOCKS = PAGE_LIMITS.blocks;
 const MAX_DATABASE_ROWS = 100;
 const MAX_SCAN_PAGES = 2_000;
@@ -291,6 +296,27 @@ function pageRead(page: PageDto, blockIds?: string[]) {
     blocks, truncated: selected.length > blocks.length,
     missingBlockIds: blockIds ? blockIds.filter((id) => !page.blocks.some((block) => block.id === id)) : [],
   };
+}
+
+/**
+ * What read_page adds for an Artifact's page (unified pages): what its first
+ * block names, how many notes follow it, and a Markdown file's text up to
+ * SAVED_PAGE_TEXT_MAX_BYTES. An HTML page, an image or any other file gives
+ * only its path. Null for every other page.
+ */
+function savedPageRead(caller: PageToolCaller, page: PageDto) {
+  const source = savedPageSource(page);
+  if (!source) return null;
+  const kind = pageKindOf(page);
+  const base = {
+    kind, ...(source.kind === 'file' ? { path: source.path } : { url: source.url }), notesCount: savedPageNotesCount(page),
+    note: 'This page is an Artifact: its first block is the file or link, the blocks after it are notes. Add a note with edit_page after the last block; change the file itself with your file tools or update_artifact.',
+  };
+  if (kind !== 'markdown' || source.kind !== 'file') return base;
+  // Another workspace's session folder could hold another file at the same path.
+  const cwd = caller.workspaceId === page.workspaceId ? caller.cwd ?? null : null;
+  const text = readArtifactText({ ownerUserId: caller.ownerUserId, workspaceId: page.workspaceId, cwd }, source.path, SAVED_PAGE_TEXT_MAX_BYTES);
+  return { ...base, ...(text ? { text: text.text, textTruncated: text.truncated } : { textUnavailable: true }) };
 }
 
 /**
@@ -754,7 +780,8 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
         if (args.forEdit !== undefined && typeof args.forEdit !== 'boolean') fail('forEdit must be a boolean');
         const page = getPage(pageId, ownerUserId);
         if (!inScope(scope, page.workspaceId) && !isChatHomePage(scope, page.id)) throw new PageWriteError(404, 'not_found', 'Page not found');
-        const read = pageRead(page, blockIds);
+        const saved = savedPageRead(caller, page);
+        const read = { ...pageRead(page, blockIds), ...(saved ? { savedPage: saved } : {}) };
         const context = { ...pageLayoutContext(page.id, ownerUserId), ...readEditLease(caller, scope, page, args.forEdit === true) };
         return markedRead(caller, name, pageCheckinTaint(page, blockIds), toolResult({ ...read, ...context }), () => toolResult({
           withheld: withheldNote(), ...read,

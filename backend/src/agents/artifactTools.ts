@@ -40,6 +40,7 @@ import path from "path";
 import { artifactTypeForPath } from "michi-shared";
 import { deleteContextAtomically, getWorkspace, listContexts, type ContextRow } from "../services/dbRepository";
 import { resolveWorkspaceRegularFile } from "../services/workspaceFiles";
+import { unifiedPagesFeature } from "../services/pages/savedPages";
 import { NotFoundError, verifySandbox } from "../services/workspaceSandbox";
 import { normalizeWorkspaceCwd } from "./tools/pathSandbox";
 import type { ArtifactToolName } from "./artifactToolNames";
@@ -268,7 +269,14 @@ function artifactView(row: ContextRow): Record<string, unknown> {
     pinned: isPinned(row),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(typeof row.size === "number" ? { size: row.size } : {}),
+    // Its page, while unified pages are on: read_page reads it, edit_page adds notes.
+    ...(row.page_id && unifiedPagesFeature.isEnabled() ? { pageId: row.page_id } : {}),
   };
+}
+
+/** What save_artifact and update_artifact answer: the artifact, and its page when it has one (unified pages). */
+export function artifactResultText(verb: "Saved" | "Updated", result: { name: string; pageId?: string }): string {
+  return `${verb} artifact: @${result.name}${result.pageId ? `\npageId: ${result.pageId}` : ""}`;
 }
 
 // ── Arguments ────────────────────────────────────────────────────────────────
@@ -460,13 +468,8 @@ function cloudOpenAllowed(fd: number, opened: fs.Stats, realRoot: string): boole
   return isInside(kernelPath, realRoot);
 }
 
-/** The document's text, within the budgets; null when it cannot be read or the budget is spent. */
-function readBody(roots: readonly BodyRoot[], relative: string, budget: BodyBudget): string | null {
-  if (roots.length === 0) return null;
-  if (budget.filesRead >= SEARCH_MAX_FILES_READ || budget.bytesRead >= SEARCH_MAX_BYTES_TOTAL) {
-    budget.skipped++;
-    return null;
-  }
+/** The first `maxBytes` of a document in the roots, and its size; null when it cannot be read. */
+function readDocument(roots: readonly BodyRoot[], relative: string, maxBytes: number): { text: string; bytes: number; size: number } | null {
   const file = documentFile(roots, relative);
   if (!file) return null;
   let fd: number | undefined;
@@ -478,18 +481,54 @@ function readBody(roots: readonly BodyRoot[], relative: string, budget: BodyBudg
     const opened = fs.fstatSync(fd);
     if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) return null;
     if (process.env.MICHI_CLOUD === "1" && !cloudOpenAllowed(fd, opened, realRoot)) return null;
-    const length = Math.min(opened.size, SEARCH_MAX_BYTES_PER_FILE, SEARCH_MAX_BYTES_TOTAL - budget.bytesRead);
+    const length = Math.min(opened.size, maxBytes);
     const buffer = Buffer.alloc(length);
     const read = fs.readSync(fd, buffer, 0, length, 0);
-    budget.filesRead++;
-    budget.bytesRead += read;
-    if (read < opened.size) budget.partial++;
-    return buffer.subarray(0, read).toString("utf8");
+    return { text: buffer.subarray(0, read).toString("utf8"), bytes: read, size: opened.size };
   } catch {
     return null;
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
+}
+
+/** The document's text, within the budgets; null when it cannot be read or the budget is spent. */
+function readBody(roots: readonly BodyRoot[], relative: string, budget: BodyBudget): string | null {
+  if (roots.length === 0) return null;
+  if (budget.filesRead >= SEARCH_MAX_FILES_READ || budget.bytesRead >= SEARCH_MAX_BYTES_TOTAL) {
+    budget.skipped++;
+    return null;
+  }
+  const document = readDocument(roots, relative, Math.min(SEARCH_MAX_BYTES_PER_FILE, SEARCH_MAX_BYTES_TOTAL - budget.bytesRead));
+  if (!document) return null;
+  budget.filesRead++;
+  budget.bytesRead += document.bytes;
+  if (document.bytes < document.size) budget.partial++;
+  return document.text;
+}
+
+/**
+ * The text of a workspace file an Artifact's page names (read_page on a
+ * Markdown saved page), at most `maxBytes` of it, read as search reads a
+ * document: inside the session's workspace folders on the desktop, the
+ * owner's verified sandbox in cloud mode, symlinks out of them refused. Null
+ * when the session cannot read it there.
+ */
+export function readArtifactText(caller: ArtifactToolCaller, filePath: string, maxBytes: number): { text: string; truncated: boolean } | null {
+  let roots: BodyRoot[];
+  try {
+    roots = bodyRoots(session(caller));
+  } catch (error) {
+    if (error instanceof ToolError) return null;
+    throw error;
+  }
+  const relative = filePath.replace(/^\.\//, "");
+  if (!relative || path.isAbsolute(relative) || roots.length === 0) return null;
+  const document = readDocument(roots, relative, maxBytes);
+  if (!document) return null;
+  const truncated = document.bytes < document.size;
+  // A cut through a multi-byte character decodes as U+FFFD: drop it.
+  return { text: truncated ? document.text.replace(/\uFFFD$/, "") : document.text, truncated };
 }
 
 function snippetAt(text: string, index: number, length: number): string {

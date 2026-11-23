@@ -6,8 +6,10 @@ import type { AskUserAnswers, AskUserOption, AskUserQuestion, JsonSchemaObject }
 
 export const ASK_USER_TOOL = 'ask_user';
 
-export const ASK_USER_DESCRIPTION = 'Ask the user one or more structured questions. '
-  + 'Use when you need the user to make a choice or provide input before proceeding. '
+export const ASK_USER_DESCRIPTION = 'Ask the user one or more structured questions and wait for the answers. '
+  + 'Use it for a small clarification that needs an answer before you can continue this turn, '
+  + 'or for a choice whose options need explaining or a recommendation: describe each option, '
+  + 'and list the one you recommend first, saying in its description (not its label) that you recommend it and why. '
   + 'A question either lists options, single-select or multi-select, and users can always type a custom answer; '
   + 'or it has a field instead of options: one control such as a number, slider, date, time, text box or checkbox, '
   + 'whose answer comes back as a typed value (a number, true/false, a list for multiselect, null when left empty).';

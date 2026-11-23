@@ -14,7 +14,7 @@ import { createMaintenanceTools } from '../src/services/pages/maintenanceTools';
 import { listMaintenanceSourceResources, refreshMaintenanceSource, type MaintenanceExecutionContext } from '../src/services/pages/maintenanceWriter';
 import { addLayoutRule, saveLayoutPreferences } from '../src/services/pages/layoutRules';
 import { maintenanceContextPrompt } from '../src/agents/maintenancePolicy';
-import { PAGE_BLOCK_CATALOG, PAGE_BLOCK_TYPES } from 'michi-shared';
+import { PAGE_BLOCK_CATALOG, PAGE_BLOCK_TYPES, PAGE_LIMITS } from 'michi-shared';
 
 let dir: string;
 let priorData: string | undefined;
@@ -366,7 +366,31 @@ test('maintenance page reads return bounded block ranges with stable offsets', (
   const second = getMaintenancePageBlocks(page.id, 'alice', { offset: first.nextOffset!, limit: 20 });
   assert.equal(second.page.blocks.length, 5);
   assert.equal(second.nextOffset, null);
-  assert.throws(() => getMaintenancePageBlocks(page.id, 'alice', { limit: 21 }));
+  const whole = getMaintenancePageBlocks(page.id, 'alice');
+  assert.equal(whole.page.blocks.length, 25, 'a page that fits is read in one call');
+  assert.equal(whole.nextOffset, null);
+  assert.throws(() => getMaintenancePageBlocks(page.id, 'alice', { limit: PAGE_LIMITS.blocks + 1 }));
+});
+
+test('a maintenance page read too large for 64 KB returns the blocks that fit and continues after them', () => {
+  const { page } = setup();
+  // 2,000 characters is a block's text limit; at 3 UTF-8 bytes each, 12 blocks make 72 KB.
+  const text = '中'.repeat(2_000);
+  const blocks = Array.from({ length: 12 }, (_, index) => ({ id: `big-${index}`, type: 'markdown', text, rev: 1 }));
+  getDb().prepare('UPDATE pages SET blocks=? WHERE id=?').run(JSON.stringify(blocks), page.id);
+  const seen: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const read = getMaintenancePageBlocks(page.id, 'alice', { offset });
+    assert.ok(read.page.blocks.length > 0 && Buffer.byteLength(JSON.stringify(read), 'utf8') <= 64 * 1024);
+    seen.push(...read.page.blocks.map((block) => block.id));
+    offset = read.nextOffset;
+  }
+  assert.deepEqual(seen, blocks.map((block) => block.id));
+
+  const toggle = { id: 'huge', rev: 1, type: 'toggle', title: 'All of it', blocks: Array.from({ length: 20 }, () => ({ type: 'markdown', text })) };
+  getDb().prepare('UPDATE pages SET blocks=? WHERE id=?').run(JSON.stringify([toggle]), page.id);
+  assert.throws(() => getMaintenancePageBlocks(page.id, 'alice'), /offset 0 does not fit the 64 KB maintenance read limit/);
 });
 
 test('maintenance resource listing pages over more than 100 eligible resources with trusted titles', () => {

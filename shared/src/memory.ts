@@ -37,7 +37,12 @@ export interface MemorySource {
 /** The runtime whose own memory an imported memory was read from: Claude Code's auto memory, Codex memories, Kiro's. */
 export type MemoryImportSource = 'claude' | 'codex' | 'kiro';
 
+export type MemoryAudience = 'all' | 'companion';
+
 export interface MemoryRecord {
+  /** Absent on older backends, which only served general memories. */
+  audience?: MemoryAudience;
+  sourceRef?: string | null;
   id: string;
   ownerUserId: string;
   scope: MemoryScope;
@@ -139,28 +144,6 @@ export interface MemoryProfileResponse {
   rebuildRequested: boolean;
 }
 
-/**
- * What a reply was based on (GET /api/nodes/:nodeId/memory-sources): a memory
- * the conversation's session was given and the reply repeated, as Michi
- * tracks it (backend services/memory/replySources.ts).
- */
-export interface ReplyMemorySource {
-  kind: 'memory';
-  memoryId: string;
-  text: string;
-  /** The user saved it; Michi noted it on its own; it was imported from a runtime's own memory. */
-  savedBy: 'user' | 'michi' | 'import';
-  importSource?: MemoryImportSource;
-  /** When the user said it (ms epoch). */
-  at: number;
-  /** The conversation it came from, while its title may be shown. */
-  from: { nodeId: string; messageId: string | null; title: string } | null;
-}
-
-export interface ReplyMemorySourcesResponse {
-  messages: Array<{ messageId: string; sources: ReplyMemorySource[] }>;
-}
-
 /** Memory is on for everyone until they turn it off. */
 export const DEFAULT_MEMORY_SETTINGS: Readonly<MemorySettings> = Object.freeze({ mode: 'auto' });
 
@@ -178,6 +161,8 @@ export type MemoryChangeAction = 'created' | 'updated' | 'superseded' | 'deleted
 
 /** One stored change; `status` is the record's status after the change (before it, for deleted/rejected). */
 export interface MemoryChangedEvent {
+  /** A private change invalidates Settings without sending the note text. */
+  audience?: MemoryAudience;
   ownerUserId: string;
   workspaceId: string | null;
   memoryId: string;
@@ -218,17 +203,29 @@ export interface MemoryUpdateRequest {
 
 // ── Guesses (/api/memory-guesses) ──────────────────────────────────────────
 
+/** One note a guess rests on. */
+export interface MemoryGuessCitation extends MemoryProfileCitation {
+  /** Michi saved it on its own (never imported or edited by the user): Not worth keeping deletes it. Absent from older backends. */
+  byMichi?: boolean;
+}
+
 /**
  * A pattern background consolidation noticed across two or more of the
- * user's notes, which the user may confirm (it becomes a note they saved) or
- * reject. A guess is never put in a memory pack or used as a fact.
+ * user's notes, which the user may confirm (it becomes a note they saved),
+ * reject, or dismiss with the notes Michi saved on its own. A guess is never
+ * put in a memory pack or used as a fact.
  */
 export interface MemoryGuess {
   id: string;
   body: string;
   /** The notes it rests on, as they read now. */
-  cites: MemoryProfileCitation[];
+  cites: MemoryGuessCitation[];
   createdAt: number;
+}
+
+/** POST /api/memory-guesses/:id/dismiss: how many of its notes went with it. */
+export interface MemoryGuessDismissResponse {
+  removed: number;
 }
 
 /** GET /api/memory-guesses: the pending guesses, newest first. */

@@ -23,6 +23,7 @@ const NEWLINE_SLACK = 256;
 /**
  * Tools whose output a frontend parser reads (page and task receipts, Meta
  * chat cards and lines, scheduled-job receipts, the multi-model plan card,
+ * saved-page result cards (docs/features/unified-pages.md),
  * the agent's own tool lines in state/companion/companionToolLines.ts):
  * they pass through whole.
  * The names the frontend gives normalizeTurnToolName, toolMatch and michiToolNamed;
@@ -34,13 +35,15 @@ export const PARSED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
   'list_page_components', 'read_page_component', 'save_page_component', 'layout_rules',
   'read_conversation_updates', 'start_conversation', 'list_workspaces', 'list_threads', 'search_messages',
   'read_node', 'read_node_overview', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
-  'michi_docs',
+  'read_settings', 'update_settings', 'michi_docs',
   'list_scheduled_jobs', 'create_scheduled_job', 'update_scheduled_job', 'run_scheduled_job', 'delete_scheduled_job',
-  'propose_multi_model_plan',
-  'companion_items', 'companion_item', 'companion_check_now', 'companion_update_item', 'companion_save_notes',
+  'propose_multi_model_plan', 'propose_delegation_policy',
+  'companion_items', 'companion_item', 'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes',
   'companion_goal_progress', 'companion_propose', 'companion_set_name',
-  'companion_set_notifications', 'companion_cr_detail', 'companion_pipeline_detail', 'companion_email_search', 'companion_headline', 'nothing_to_do',
+  'companion_set_notifications', 'companion_set_email_addresses', 'companion_set_email_filter', 'companion_cr_detail', 'companion_pipeline_detail', 'companion_email_read', 'companion_email_search', 'companion_headline', 'nothing_to_do',
   'memory_save', 'memory_update', 'memory_delete',
+  // Unified pages: a save's result card finds its page through the @name in the input, or the output's pageId line.
+  'save_artifact', 'update_artifact',
 ]);
 
 /**

@@ -29,7 +29,7 @@ The composer follows current session capabilities.
 | Crew | Queues for the next turn; official App callers cannot same-turn steer |
 | Antigravity (opt-in: `MICHI_ENABLE_ANTIGRAVITY=1`, or `antigravity` listed in `MICHI_ENABLED_RUNTIMES`) | No steering; a busy send waits for the next turn |
 
-A queued message waits above the composer (**queued 1 · sends when stream ends**). **Steer now** steers it into the running turn where the runtime supports steering; **×** takes it back into the composer, in front of what you have typed since. After a stream error the queue pauses (**paused, review and send manually**): a later turn end does not send it, so take each message back with **×** and send it yourself.
+Queued messages wait above the composer as lines at the prompt, under one caption (**Queued · sends when the reply ends**). Several ordinary messages go as one message; a command, a skill and an answer to a block each go alone, in order. **Steer now** steers what goes next into the running turn as that one message, where the runtime supports steering; a queued skill is a turn of its own and is never steered. If the reply ends before the steer reaches it, those messages go as the next message instead. Clicking a line takes its message back into the composer, in front of what you have typed since. After Stop or a failed reply the queue pauses (**Paused after Stop**, **Paused · the reply failed**): a later turn end does not send it, so press **Send now**, or take the lines back and send them yourself.
 
 Steering does not instantly roll back an executing command. If execution must stop, use Stop, inspect actual effects, then send the corrected request. Queueing and steering do not undo prior effects.
 

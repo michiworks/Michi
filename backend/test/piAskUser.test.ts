@@ -6,6 +6,7 @@ import { buildPiAskUserTool, PI_ASK_USER_INSTRUCTION } from '../src/agents/pi/pi
 import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { makeTurnImageQuota } from '../src/agents/tools/read';
+import { buildPreamble } from '../src/agents/preamble';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { chatOwner, runOwner } from './helpers/owners';
 
@@ -104,12 +105,13 @@ test('Pi ask_user is registered with its instruction and needs no permission car
   const { session, agents } = await fixture(t, async (agent) => {
     outcome = await callTool(agent, 'ask_user', { questions: QUESTIONS });
     agent.emit({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Thanks.' } });
-  });
+  }, { preamble: buildPreamble({ cwd: '/tmp', enableFollowUps: false }) });
   const turn = run(session, 'Help me pick');
   const request = await turn.request();
   const agent = agents[0];
   assert(agent.state.tools.some((tool: { name: string }) => tool.name === 'ask_user'));
   assert(agent.state.systemPrompt.endsWith(PI_ASK_USER_INSTRUCTION));
+  assert.match(agent.state.systemPrompt, /proactively call show_blocks with one form/);
   assert.equal(turn.events.some((event) => event.kind === 'permission_request'), false, 'no approval before a question');
   assert(Number.isSafeInteger(request.requestId) && request.requestId > Date.now(), 'IDs never repeat across sessions');
   assert.deepEqual(request.questions, [
@@ -130,7 +132,7 @@ test('Pi ask_user is registered with its instruction and needs no permission car
   assert.equal((session as any).pendingUserInputs.size, 0);
 });
 
-test('Pi ask_user skip and timeout continue the turn without an answer', async (t) => {
+test('Pi ask_user: a skip continues the turn without an answer; an unanswered question has no time limit', async (t) => {
   const outcomes: any[] = [];
   const { session } = await fixture(t, async (agent) => {
     outcomes.push(await callTool(agent, 'ask_user', { questions: QUESTIONS.slice(0, 1) }));
@@ -148,10 +150,15 @@ test('Pi ask_user skip and timeout continue the turn without an answer', async (
   const previous = process.env.MICHI_APPROVE_TIMEOUT_MS;
   process.env.MICHI_APPROVE_TIMEOUT_MS = '20';
   t.after(() => { if (previous === undefined) delete process.env.MICHI_APPROVE_TIMEOUT_MS; else process.env.MICHI_APPROVE_TIMEOUT_MS = previous; });
-  const timedOut = await run(session, 'Nobody answers').done;
-  assert.equal(outcomes[1].result.content[0].text, 'The user did not answer the questions (skipped or timed out).');
-  assert(timedOut.some((event) => event.kind === 'user_input_resolved' && event.outcome === 'skipped'));
-  assert.deepEqual(timedOut.at(-1), { kind: 'turn_end' });
+  const waiting = run(session, 'Answer later');
+  const later = await waiting.request();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal((session as any).pendingUserInputs.size, 1, 'the question outlasts the approval timeout');
+  session.respondToUserInput(later.requestId, [{ question: 'Which color?', answer: 'Red' }]);
+  const answered = await waiting.done;
+  assert.deepEqual(JSON.parse(outcomes[1].result.content[0].text), { answers: { 'Which color?': 'Red' } });
+  assert(answered.some((event) => event.kind === 'user_input_resolved' && event.outcome === 'answered'));
+  assert.deepEqual(answered.at(-1), { kind: 'turn_end' });
   assert.equal((session as any).pendingUserInputs.size, 0);
 });
 

@@ -3,6 +3,7 @@ import { isAssistantWorkspaceSettings, isSystemWorkspaceSettings, parseChangeSou
 import { getDb, runInTransaction } from '../db';
 import { workspaceOwnerMatches } from '../agentOwner';
 import { savedChatHomePageId } from '../homeCards/chatHomePage';
+import { notifyHomeSummaryChange } from '../metaAgent/homeSummaryChanges';
 
 export class PageWriteError extends Error {
   constructor(
@@ -62,9 +63,10 @@ export function invalidatePages(pageIds: readonly string[], now: number, actor: 
     const id = pending.pop()!;
     if (seen.has(id)) continue;
     seen.add(id);
-    const row = db.prepare('SELECT parent_id FROM pages WHERE id=?').get(id) as { parent_id: string | null } | undefined;
+    const row = db.prepare('SELECT parent_id,role FROM pages WHERE id=?').get(id) as { parent_id: string | null; role: string | null } | undefined;
     if (!row) continue;
     db.prepare('UPDATE pages SET view_version=view_version+1,updated_at=?,updated_by=? WHERE id=?').run(now, actor, id);
+    if (row.role === 'workspace-home') notifyHomeSummaryChange();
     if (row.parent_id) pending.push(row.parent_id);
   }
 }

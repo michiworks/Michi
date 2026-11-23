@@ -84,17 +84,9 @@ describe('TerminalShell in a narrow window', () => {
   });
   afterEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: wideWidth }); });
 
-  // With no workspace yet, the first load opens New workspace; Back closes it.
-  const closeFirstLoadDialog = async () => {
-    await screen.findByRole('dialog');
-    act(() => backTarget()?.back());
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  };
-
   it('opens its drawer with a back swipe from the left edge at a root, and Back closes it', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     const home = await screen.findByText('Conversation home');
-    await closeFirstLoadDialog();
     fireEvent.touchStart(home, { touches: [{ identifier: 1, clientX: 6, clientY: 300 }] });
     fireEvent.touchMove(home, { touches: [{ identifier: 1, clientX: 40, clientY: 300 }] });
     expect(areas()).toBeTruthy();
@@ -109,7 +101,6 @@ describe('TerminalShell in a narrow window', () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true }));
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     const home = await screen.findByText('Conversation home');
-    await closeFirstLoadDialog();
     fireEvent.touchStart(home, { touches: [{ identifier: 1, clientX: 6, clientY: 300 }] });
     fireEvent.touchMove(home, { touches: [{ identifier: 1, clientX: 40, clientY: 300 }] });
     expect(areas()).toBeTruthy();
@@ -120,7 +111,6 @@ describe('TerminalShell in a narrow window', () => {
   it('goes Back to the page a page opened, but starts afresh from a drawer choice', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await screen.findByText('Conversation home');
-    await closeFirstLoadDialog();
     expect(topbar.phoneBack).toBeUndefined();
     act(() => { window.dispatchEvent(new CustomEvent('michi:nav-page', { detail: { page: 'scheduled' } })); });
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
@@ -173,7 +163,7 @@ describe('TerminalShell in a narrow window', () => {
     expect(await screen.findByText('Appearance pane')).toBeTruthy();
     const dialog = screen.getByRole('dialog', { name: 'Settings' });
     const back = within(dialog).getByRole('button', { name: 'Back' });
-    expect(dialog.querySelector('.ui-overlay-header')!.firstElementChild).toBe(back);
+    expect(dialog.querySelector('.ui-overlay-header')!.firstElementChild).toBe(back.parentElement);
     expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
     fireEvent.click(back);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
@@ -229,7 +219,6 @@ describe('TerminalShell in a narrow window', () => {
   it('makes the page under the panel inert while it shows, and hands focus back to it once it is live again', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     const action = await screen.findByRole('button', { name: 'Home action' });
-    await closeFirstLoadDialog();
     const page = action.closest('.terminal-content-col')!;
     act(() => action.focus());
     act(() => openCompanionPanel());
@@ -243,7 +232,6 @@ describe('TerminalShell in a narrow window', () => {
   it('holds the focus in the drawer over an inert page, and hands it back to ≡ when dismissed', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     const action = await screen.findByRole('button', { name: 'Home action' });
-    await closeFirstLoadDialog();
     const page = action.closest('.terminal-content-col')!;
     act(() => toggle().focus());
     fireEvent.click(toggle());
@@ -261,7 +249,6 @@ describe('TerminalShell in a narrow window', () => {
   it('says the Dashboard is covered while the panel or the drawer lies over it', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await screen.findByText('Conversation home');
-    await closeFirstLoadDialog();
     expect(isDashboardUncovered(), 'Home is up').toBe(false);
     fireEvent.keyDown(window, { key: '1', metaKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
@@ -307,7 +294,6 @@ describe('TerminalShell in a narrow window', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await screen.findByText('Conversation home');
-    await closeFirstLoadDialog();
     fireEvent.keyDown(window, { key: '1', metaKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     act(() => openCompanionPanel());

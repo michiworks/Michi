@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReadyModelsDto } from 'michi-shared';
 import { MultiModelModelPicker } from './MultiModelModelPicker';
+import { MenuPresence } from '../../ContextMenu';
 import { backTarget, hasBackLayer, registerBackLayer } from '../../../lib/backStack';
 
 const DTO: ReadyModelsDto = {
@@ -19,19 +20,33 @@ const DTO: ReadyModelsDto = {
   ],
 };
 
-function renderPicker(props: Partial<React.ComponentProps<typeof MultiModelModelPicker>> = {}) {
-  const handlers = { onLoad: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
-  const { unmount } = render(
+type PickerProps = React.ComponentProps<typeof MultiModelModelPicker>;
+
+/** The picker kept open under a row of a card, its callbacks recorded. */
+function Open(props: Omit<PickerProps, 'anchor'>) {
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  return (
     <div>
       <article>
-        <button type="button">outside</button>
-        <MultiModelModelPicker title="Add a model" ready={{ status: 'ready', dto: DTO }} taken={[]} {...handlers} {...props} />
+        <div ref={setRow} data-testid="row"><button type="button">outside</button></div>
       </article>
       <input aria-label="another pane" />
-    </div>,
+      {row && <MultiModelModelPicker anchor={row} {...props} />}
+    </div>
   );
+}
+
+function renderPicker(props: Partial<Omit<PickerProps, 'anchor'>> = {}) {
+  const handlers = { onLoad: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
+  const { unmount } = render(<Open title="Add a model" ready={{ status: 'ready', dto: DTO }} taken={[]} {...handlers} {...props} />);
   return { ...handlers, unmount, picker: screen.getByRole('dialog', { name: 'Add a model · ready models only' }) };
 }
+
+const rect = (left: number, top: number, width: number, height: number) => ({
+  left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+}) as DOMRect;
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('MultiModelModelPicker', () => {
   it('offers the default of a runtime or provider whose model list is empty', () => {
@@ -60,7 +75,7 @@ describe('MultiModelModelPicker', () => {
     expect([kiro.disabled, kiro.textContent]).toEqual([true, 'Kfable-5.1In the plan']);
   });
 
-  it('marks the row\'s own model and the other rows\' models', () => {
+  it('marks the row\'s own model and the other rows\' models, and focuses its own', () => {
     const { picker, onPick, onClose } = renderPicker({
       current: { runtimeId: 'codex', providerId: null, modelId: 'astra' },
       taken: [{ runtimeId: 'codex', providerId: null, modelId: 'sol' }],
@@ -69,6 +84,7 @@ describe('MultiModelModelPicker', () => {
     expect([sol.disabled, sol.textContent]).toEqual([true, 'XGPT-6.1 SolIn the plan']);
     const astra = within(picker).getByRole('button', { name: /GPT-6 Astra/ });
     expect(astra.textContent).toContain('Current');
+    expect(document.activeElement).toBe(astra);
     fireEvent.click(astra);
     expect(onPick).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -76,12 +92,56 @@ describe('MultiModelModelPicker', () => {
 
   it('says it is loading, and offers Retry after a failure', () => {
     const { picker, onLoad, unmount } = renderPicker({ ready: { status: 'loading' } });
-    expect(picker.textContent).toContain('Loading ready models…');
+    expect(within(picker).getByRole('status').textContent).toBe('Loading ready models…');
     unmount();
     const failed = renderPicker({ ready: { status: 'error' }, onLoad });
-    expect(failed.picker.textContent).toContain("Couldn't load the ready models");
-    fireEvent.click(within(failed.picker).getByRole('button', { name: 'Retry' }));
+    expect(within(failed.picker).getByRole('alert').textContent).toContain("Couldn't load the ready models");
+    const retry = within(failed.picker).getByRole('button', { name: 'Retry' });
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
     expect(onLoad).toHaveBeenCalledTimes(3);
+  });
+
+  it('is a menu surface in a portal: a popover and an Esc layer, its clicks no card\'s', () => {
+    const onCardClick = vi.fn();
+    const onCardMouseDown = vi.fn();
+    const handlers = { onLoad: vi.fn(), onPick: vi.fn(), onClose: vi.fn() };
+    render(
+      <div onClick={onCardClick} onMouseDown={onCardMouseDown}>
+        <Open title="Add a model" ready={{ status: 'ready', dto: DTO }} taken={[]} {...handlers} />
+      </div>,
+    );
+    const picker = screen.getByRole('dialog', { name: 'Add a model · ready models only' });
+    expect(picker.parentElement).toBe(document.body);
+    expect(picker.classList.contains('michi-menu')).toBe(true);
+    expect(picker.dataset.menuMotion).toBe('grow');
+    expect(picker.dataset.escapeLayer).toBe('over');
+    fireEvent.mouseDown(within(picker).getByText('Codex'));
+    fireEvent.click(within(picker).getByText('Codex'));
+    fireEvent.click(within(picker).getByRole('button', { name: /GPT-6 Astra/ }));
+    expect(handlers.onPick).toHaveBeenCalledTimes(1);
+    expect([onCardClick.mock.calls.length, onCardMouseDown.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('hangs under its row as wide as it, above it when the room below runs out, and follows it as the page scrolls', () => {
+    // jsdom's window: 1024 × 768.
+    let box = rect(100, 200, 360, 30);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.getAttribute('data-testid') === 'row' ? box : rect(0, 0, 0, 0);
+    });
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('mm-picker') ? 200 : 0;
+    });
+    const { picker } = renderPicker();
+    const place = () => [picker.style.left, picker.style.top, picker.style.width, picker.style.maxHeight];
+    expect(place()).toEqual(['100px', '234px', '360px', '300px']);
+    // Scrolled near the bottom of the window: it opens above, capped by the room there.
+    box = rect(100, 700, 900, 30);
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(place()).toEqual(['100px', '496px', '480px', '300px']);
+    box = rect(100, 150, 200, 30);
+    act(() => { window.dispatchEvent(new Event('scroll')); });
+    expect(place()).toEqual(['100px', '184px', '240px', '300px']);
   });
 
   it("closes on the phone's Back before the drawer it sits in", () => {
@@ -102,52 +162,62 @@ describe('MultiModelModelPicker', () => {
     expect(hasBackLayer()).toBe(false);
   });
 
-  it('closes on Escape while the focus is still outside it (the list is loading)', () => {
-    const { onClose } = renderPicker({ ready: { status: 'loading' } });
-    const outside = screen.getByRole('button', { name: 'outside' });
-    outside.focus();
-    fireEvent.keyDown(outside, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
   it('moves with the arrow keys and closes on Escape or a click outside', () => {
     const { picker, onClose } = renderPicker({ taken: [{ runtimeId: 'codex', providerId: null, modelId: 'astra' }] });
     const enabled = within(picker).getAllByRole('button').filter((button) => !(button as HTMLButtonElement).disabled);
     expect(document.activeElement).toBe(enabled[0]);
-    fireEvent.keyDown(picker, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(enabled[1]);
-    fireEvent.keyDown(picker, { key: 'ArrowUp' });
-    fireEvent.keyDown(picker, { key: 'ArrowUp' });
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(enabled.at(-1));
-    fireEvent.keyDown(picker, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.pointerDown(within(picker).getAllByRole('button')[0]);
     expect(onClose).toHaveBeenCalledTimes(1);
+    // Its row is outside it too.
     fireEvent.pointerDown(screen.getByRole('button', { name: 'outside' }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it('leaves Escape alone while the focus is outside its card, as in another pane', () => {
-    const { onClose } = renderPicker();
+  it('takes Escape wherever the focus is, as every popover does, even while the list loads', () => {
+    const { onClose } = renderPicker({ ready: { status: 'loading' } });
     const elsewhere = screen.getByRole('textbox', { name: 'another pane' });
     elsewhere.focus();
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     elsewhere.dispatchEvent(escape);
-    expect(onClose).not.toHaveBeenCalled();
-    expect(escape.defaultPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(escape.defaultPrevented).toBe(true);
+  });
+
+  it('keeps the keys typed in it from the page', () => {
+    const onPageKey = vi.fn();
+    window.addEventListener('keydown', onPageKey);
+    try {
+      renderPicker();
+      fireEvent.keyDown(document.activeElement!, { key: 'k' });
+      expect(onPageKey).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onPageKey);
+    }
   });
 });
 
-/** A card with its toggle, the way the run cards open the picker. */
-function Toggled({ ready = { status: 'ready', dto: DTO } as const }: { ready?: React.ComponentProps<typeof MultiModelModelPicker>['ready'] }) {
+/** A card row with its toggle, the way the run cards open the picker. */
+function Toggled({ ready = { status: 'ready', dto: DTO } as const }: { ready?: PickerProps['ready'] }) {
   const [open, setOpen] = useState(false);
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
   return (
     <div>
       <article>
         <button type="button">first</button>
-        <div>
+        <div ref={setRow}>
+          <button type="button">Remove</button>
           <button type="button" data-picker-toggle aria-expanded={open} onClick={() => setOpen((value) => !value)}>Replace model</button>
-          {open && <MultiModelModelPicker title="Add a model" ready={ready} onLoad={() => {}} taken={[]} onPick={() => setOpen(false)} onClose={() => setOpen(false)} />}
+          <button type="button">after</button>
+          <MenuPresence>
+            {open && row && <MultiModelModelPicker key="picker" anchor={row} title="Add a model" ready={ready} onLoad={() => {}} taken={[]} onPick={() => setOpen(false)} onClose={() => setOpen(false)} />}
+          </MenuPresence>
         </div>
       </article>
       <input aria-label="another pane" />
@@ -173,6 +243,16 @@ describe('MultiModelModelPicker focus', () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  it('closes on Tab with the focus on its toggle, so Tab goes on from there', () => {
+    render(<Toggled />);
+    toggle().focus();
+    fireEvent.click(toggle());
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('finds its toggle when the click focused nothing (Safari)', () => {
     render(<Toggled />);
     fireEvent.click(toggle());
@@ -181,7 +261,27 @@ describe('MultiModelModelPicker focus', () => {
     expect(document.activeElement).toBe(toggle());
   });
 
-  it('leaves the focus where it went', () => {
+  it('a press on its toggle closes it once, not closed and reopened', () => {
+    render(<Toggled />);
+    fireEvent.click(toggle());
+    fireEvent.pointerDown(toggle());
+    fireEvent.click(toggle());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('leaves the focus where a click outside put it', () => {
+    render(<Toggled />);
+    toggle().focus();
+    fireEvent.click(toggle());
+    const elsewhere = screen.getByRole('textbox', { name: 'another pane' });
+    fireEvent.pointerDown(elsewhere);
+    elsewhere.focus();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('leaves the focus where it went while the list loaded', () => {
     render(<Toggled ready={{ status: 'loading' }} />);
     fireEvent.click(toggle());
     const elsewhere = screen.getByRole('textbox', { name: 'another pane' });
@@ -189,5 +289,22 @@ describe('MultiModelModelPicker focus', () => {
     act(() => { fireEvent.click(toggle()); });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('fades out inside AnimatePresence as a ghost that takes no keys, presses or Back', async () => {
+    render(<Toggled />);
+    toggle().focus();
+    fireEvent.click(toggle());
+    const surface = screen.getByRole('dialog');
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    // Still on screen a moment, but no dialog, no Esc layer and no Back layer.
+    expect(surface.isConnected).toBe(true);
+    expect(surface.getAttribute('aria-hidden')).toBe('true');
+    expect(surface.hasAttribute('data-escape-layer')).toBe(false);
+    expect(hasBackLayer()).toBe(false);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    window.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+    await waitFor(() => expect(surface.isConnected).toBe(false));
   });
 });

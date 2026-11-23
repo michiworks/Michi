@@ -40,7 +40,7 @@ export const CHECKIN_SHADOW_TOLERANCE_MS = 60_000;
 const SHADOW_TURN_CAP_MS = 5 * 60_000;
 
 export type CheckinShadowKind = CheckinPlan['kind'];
-const KINDS: readonly CheckinShadowKind[] = ['worker_report', 'wake', 'heartbeat'];
+const KINDS: readonly CheckinShadowKind[] = ['worker_report', 'wake', 'triage', 'heartbeat'];
 type SettleOutcome = Parameters<typeof settleCheckin>[0]['outcome'];
 const SETTLE_OUTCOMES: ReadonlySet<string> = new Set<SettleOutcome>(['spoke', 'quiet', 'error', 'skipped', 'preempted', 'superseded']);
 
@@ -219,7 +219,7 @@ export function reconcileCheckinShadow(database: DatabaseSync, from: number, to:
     const date = localDateKey(at);
     let entry = days.get(date);
     if (!entry) {
-      entry = { date, counts: { worker_report: { shadow: 0, coordinator: 0 }, wake: { shadow: 0, coordinator: 0 },
+      entry = { date, counts: { triage: { shadow: 0, coordinator: 0 }, worker_report: { shadow: 0, coordinator: 0 }, wake: { shadow: 0, coordinator: 0 },
         heartbeat: { shadow: 0, coordinator: 0 } },
         firstHeartbeat: { shadow: null, coordinator: null } };
       days.set(date, entry);

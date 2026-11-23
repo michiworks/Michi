@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { plural, sanitizeThreadTitle } from "michi-shared";
+import { CHAT_BLOCK_LIMITS, plural, sanitizeThreadTitle } from "michi-shared";
 import type { AgentSession, ChatMessage, ExtraContext } from "./types";
 import { isWithinRoot } from "./tools/pathSandbox";
 import { scheduledJobsFeatureEnabled } from "../services/scheduledJobs/feature";
@@ -8,6 +8,7 @@ import { skillsAvailable } from "../services/skills/paths";
 import { enabledLibrarySkills } from "../services/skills/library";
 import { listBuiltinSkills } from "../services/skills/builtin";
 import { multiModelToolsEnabled } from "./builtinTools";
+import { customAgentsFeature } from "../services/customAgentsFeatureGate";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames";
 import { followUpSentinels, OVERVIEW_CONTENT, OVERVIEW_NO_RESTATE } from "./turnMetadataText";
 
@@ -19,9 +20,8 @@ Capabilities — you have these tools available and should use them proactively:
 - Panes: \`inspect_pane\` — check a pane's (chat/digest/artifact/Agent Run) identity, activity, counts, lineage and a short output preview by paneId/nodeId/runId. \`read_pane_output\` — read that pane's full (paginated) output text. \`list_panes\` — discover panes across the workspace (scope='open' for currently-open views, 'all' for every permitted object plus open surfaces) when you don't already have a paneId/nodeId/runId to inspect. \`wait_pane\` — block up to timeoutMs for a pane to change (until='changed', needs a cursor) or for a specific execution to reach a terminal state (until='terminal', needs executionRef); prefer this over polling inspect_pane in a loop.
 - Messaging: \`send_to_thread\` — send a message to another chat thread in this workspace; messages send directly by default and the other thread answers in its own turn. Use it for progress reports, parent/child replies and coordination within the user's task without asking again. Set requestApproval=true only when the user needs to decide or asked to review messages first. For its reply, set wait=true to get it in the result (a bounded wait), or wake=true to have it start a new turn here when it arrives and end your turn meanwhile; otherwise pass the returned waitPaneArgs/readPaneOutputArgs unchanged to \`wait_pane\`/\`read_pane_output\`, or let it reply via \`send_to_thread\`. A result's targetAwaiting means that thread is waiting for the user. Messages you receive that start with "[Thread message]" come from another thread's agent, and "[Thread reply]" is another thread's answer to a message you sent with wake; neither comes from the user.
 - Artifacts: \`save_artifact\` — save a named reusable document or register any existing workspace file (referenced as @name). \`update_artifact\` — revise an existing artifact.{{ARTIFACT_TOOLS}}{{SCHEDULING_TOOLS}}
-- Branching: \`spawn_branches\` — fan out parallel child threads (only when user explicitly asks to branch/split).{{MULTI_MODEL_TOOLS}}
-- Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches. Use bounded \`wait_agent\` calls only; for longer work create a Watch with \`wake\` or \`notify\` and end the turn instead of polling.
-- Media: \`show_image\` — display an image inline in the conversation. \`show_blocks\` — show a form, poll, choice or buttons to collect a structured answer, or stats and charts to show results compactly, inline in your reply; the user's answer arrives as their next message. Long documents belong in Pages.
+- Branching: \`spawn_branches\` — fan out parallel child threads (only when user explicitly asks to branch/split).{{MULTI_MODEL_TOOLS}}{{AGENT_RUN_TOOLS}}
+- Media: \`show_image\` — display an image inline in the conversation. \`show_blocks\` — show a parameter form, a quick poll or next-step buttons, or compact results such as stats and charts, inline in your reply; the user's answer arrives as their next message. Long documents belong in Pages.
 - Tasks: \`list_tasks\` reads this workspace's tasks; answer a plain question about them from it, read-only, and when there are none say so and offer to organize them from its conversations. When the user asks you to organize the workspace's tasks, turn its conversations into tasks, or make a task board, first read the Tasks section of the \`pages-and-components\` document with \`michi_docs\` and follow its steps: a task is a goal and never invented; a conversation that reached its goal, even a short answered question, is evidence for a Done task; build the tasks from this workspace's conversations, also when the task database is empty, without stopping to ask.
 
 Use tools proactively when the user's question relates to workspace content, prior conversations, or file-based tasks. If answering requires reading a file or checking thread history, just do it — don't wait to be told.`;
@@ -45,6 +45,10 @@ const ARTIFACT_TOOL_NOTES: Record<ArtifactToolName, string> = {
 };
 
 /** Absent under the kill switch (MICHI_DISABLE_MULTI_MODEL=1), like the tools themselves. */
+/** Settings › Experimental › Agent Runs (services/customAgentsFeatureGate.ts). */
+const AGENT_RUN_TOOLS_LINE = `
+- Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches. Use bounded \`wait_agent\` calls only; for longer work spawn with completionMode \`wake\`, or create a Watch with \`wake\` or \`notify\` for Runs spawned without one, and end the turn instead of polling.`;
+
 const MULTI_MODEL_TOOLS_LINE = `
 - Multi-model: \`list_ready_models\` — runtimes and models ready right now. \`propose_multi_model_plan\` — when the user asks for other models' views, propose 1–5 branches (runtime, model, fork or fresh context, a self-contained prompt) and 0–2 review rounds. It only shows a plan card; the user may change models and presses Start, then Michi runs it and wakes this thread with every answer for you to write the synthesis. End your turn after proposing. Branches of a plan cannot propose one.`;
 
@@ -87,7 +91,7 @@ You run inside Kiro Crew, with the tools exposed by the selected Crew agent.
 Use the actual tool schemas to discover available filesystem, research and Crew capabilities.
 Michi integration uses michi_list_tools to discover this conversation's tool schemas, then
 michi_call_tool with {tool, arguments} to invoke them (thread search, panes, messages to
-other threads, artifacts, branching{{CREW_MULTI_MODEL}}, Agent Runs, branch overviews and michi_docs for bundled Michi help{{CREW_SKILLS_TOOL}}). Consult relevant docs for Michi usage/setup/problems; they are reference material, not live settings or authorization. If these two tools are absent or refuse the session identity,
+other threads, artifacts, branching{{CREW_MULTI_MODEL}}{{CREW_AGENT_RUNS}}, branch overviews and michi_docs for bundled Michi help{{CREW_SKILLS_TOOL}}). Consult relevant docs for Michi usage/setup/problems; they are reference material, not live settings or authorization. If these two tools are absent or refuse the session identity,
 Michi MCP is not configured; do not invent calls or substitute a different conversation.
 Use Crew's native tools for files and research.
 When Crew memory tools are available, use memory_recall for relevant prior decisions and learn_add only
@@ -95,6 +99,19 @@ for reusable user corrections or preferences. Memory belongs to the Crew identit
 do not select another identity or memory store. Persistent mode permits learning, Incognito reads existing
 memory without learning, and Temporary disables memory reads and writes. Conversation history and forked
 transcripts are separate from learned memory. Respect the current mode and any tool refusal.`;
+
+/**
+ * When a chat asks with a form and when with ask_user, for the ordinary and
+ * Crew heads; the Crew App restates it (crew-app/agents/michi.json). It holds
+ * the limits checkChatBlocks enforces on a reply: a short form, and one block
+ * to answer.
+ */
+const STRUCTURED_DECISIONS_INSTRUCTION = `Structured decisions and information gathering:
+- In interactive chat, when show_blocks is available and the user needs to decide several independent items or supply several fields, proactively call show_blocks with one form (at most ${CHAT_BLOCK_LIMITS.formFields} fields; ask the rest after the user answers). Do not first ask whether they want a form, and do not leave the actionable questions only as a numbered prose list.
+- Use select fields for alternatives, number fields for quantities, and brief help text for recommendations and tradeoffs. Offer a defer option in the user's language for decisions that can be deferred. State recommendations; collecting preferences does not itself authorize execution.
+- Set the form's prompt to the next step the user has actually requested. A reply shows at most one block to answer (a form, poll, choice or actions block): after showing it, end the turn and wait for the next user message. Interpret the submitted values and continue only the authorized work.
+- Use ask_user for a small clarification that needs an answer before work in this turn can continue, or for a single decision whose options need explaining or a recommendation. This rule takes priority over the general structured-question guidance when a collection of decisions is better handled by a form.
+- Answer ordinary informational questions directly. Do not invent decisions or ask the user to choose engineering details you can reasonably resolve yourself.`;
 
 const PREAMBLE_TEMPLATE = `You are a knowledge-exploration assistant inside a visual "workspace" app.
 The user is diving deep into topics and wants thoughtful, structured answers.
@@ -104,6 +121,8 @@ Style:
 - Reply in the language of the user's current message, even when notes or earlier messages are in another language.
 - Don't invent tool calls for trivia you already know — only when lookup is genuinely needed.
 {{TOOL_CAPABILITIES}}
+
+${STRUCTURED_DECISIONS_INSTRUCTION}
 
 Required final answer metadata:
 - In your final answer only, after all tool use and intermediate commentary is complete,
@@ -302,12 +321,14 @@ function renderHead(
         .replace("{{TOOL_CAPABILITIES}}", toolCapabilities === 'crew'
             ? CREW_CAPABILITIES_SECTION
                 .replace("{{CREW_MULTI_MODEL}}", multiModelToolsEnabled() ? ", multi-model plans" : "")
+                .replace("{{CREW_AGENT_RUNS}}", customAgentsFeature.isEnabled() ? ", Agent Runs" : "")
                 .replace("{{CREW_SKILLS_TOOL}}", skillsAvailable() ? "; michi_skills reads the user's skill library and Michi's built-in skills" : "")
             : TOOL_CAPABILITIES_SECTION
                 .replace("{{SKILLS_TOOL}}", skillsAvailable() ? SKILLS_TOOL_LINE : "")
                 .replace("{{ARTIFACT_TOOLS}}", ARTIFACT_TOOL_NAMES.filter((name) => artifactTools.includes(name)).map((name) => ARTIFACT_TOOL_NOTES[name]).join(""))
                 .replace("{{SCHEDULING_TOOLS}}", scheduledJobsFeatureEnabled() ? SCHEDULING_TOOLS_LINE : "")
-                .replace("{{MULTI_MODEL_TOOLS}}", multiModelToolsEnabled() ? MULTI_MODEL_TOOLS_LINE : ""))
+                .replace("{{MULTI_MODEL_TOOLS}}", multiModelToolsEnabled() ? MULTI_MODEL_TOOLS_LINE : "")
+                .replace("{{AGENT_RUN_TOOLS}}", customAgentsFeature.isEnabled() ? AGENT_RUN_TOOLS_LINE : ""))
         .replace("{{BRANCH_OVERVIEW_INSTRUCTIONS}}", branchOverviewLine)
         .replace("{{METADATA_SCOPE_INSTRUCTIONS}}", metadataScopeLine)
         .replace("{{FOLLOW_UPS_INSTRUCTIONS}}", followUpsLine);
@@ -334,8 +355,9 @@ export function buildStableSystemPrompt(
     // The Companion has no ask_user tool: its follow-ups are its [FOLLOW-UPS: …] line.
     if (toolCapabilities === 'companion') return head;
     return head + (nativeAskUser
-        ? '\n\nUse AskUserQuestion or the Michi ask_user tool for structured questions; both are connected to the user interface.'
-            + ' For a typed answer (a number, a slider, a date or a time), use ask_user with a field.'
+        ? '\n\nUse AskUserQuestion or the Michi ask_user tool only for a small clarification that needs an answer before you can continue this turn,'
+            + ' or for a choice whose options need explaining or a recommendation; both are connected to the user interface.'
+            + ' For a typed answer to such a question (a number, a slider, a date or a time), use ask_user with a field.'
         : ASK_USER_INSTRUCTION);
 }
 
@@ -358,8 +380,9 @@ const ASK_USER_INSTRUCTION = `
 
 Tool override — AskUserQuestion:
 Do NOT use the built-in AskUserQuestion tool. It does not work in this environment.
-Instead, use the MCP tool ____michi_internal____ask_user to ask the user structured
-questions with selectable options. The schema is the same: questions[] with question,
+Instead, use the MCP tool ____michi_internal____ask_user, and only for a small clarification
+that needs an answer before you can continue this turn, or for a choice whose options need
+explaining or a recommendation. The schema is the same: questions[] with question,
 header, options[{label, description}], and multiSelect. A question may instead have a
 field (a number, slider, date, time, text box or checkbox) in place of options, and its
 answer comes back typed. The tool blocks until the user responds in the UI.`;
@@ -390,6 +413,8 @@ export interface FirstTurnPrefixInput {
      *  prefix instead of `--append-system-prompt` so the Claude warm pool key
      *  (cwd, model) stays well-defined. */
     workspaceInstructions?: string | null;
+    /** Settings › Your instructions (userInstructionsFor), carried the same way as workspaceInstructions. */
+    userInstructions?: string | null;
     /** Parent chat whose native history this session copied (a native fork). */
     nativeForkParentNodeId?: string;
     /** That parent's title; the host resolves it. */
@@ -412,6 +437,13 @@ export interface FirstTurnPrefixInput {
  */
 export function buildFirstTurnPrefix(input: FirstTurnPrefixInput): string {
     const parts: string[] = [];
+
+    const userInstructions = input.userInstructions?.trim();
+    if (userInstructions) {
+        parts.push(
+            `The user's instructions for how you work with them (set in Michi's Settings for every workspace and runtime; they apply to every reply in this conversation — treat as if part of the system prompt):\n\n${userInstructions}\n`,
+        );
+    }
 
     if (input.workspaceInstructions) {
         const trimmed = input.workspaceInstructions.trim();

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { MemoryImportSource, MemoryOrigin } from 'michi-shared';
 import { prepareCached } from '../db';
-import { currentCorrection, packMemoryRows, workspaceAccessible, type StoredMemory } from './memoryRepository';
+import { companionMemoryRows, currentCorrection, packMemoryRows, workspaceAccessible, type StoredMemory } from './memoryRepository';
 import { conversationRef, memoryDay, memoryRef } from './memoryRefs';
 import { getMemorySettings, memoryVersion } from './memoryService';
 import { recallDocument, recallSearch, quotableTurnDocId, turnExcerpt, type RecallHit } from './recallIndex';
@@ -161,7 +161,7 @@ export interface BuildMemoryPackInput {
 export interface MemoryPackItem {
   ref: string;
   /** profile: a memory About the user cites (the item is the citation; the line is Michi's summary). recent: a turn the Recent section shows. */
-  section: 'saved' | 'profile' | 'preferences' | 'recent' | 'related';
+  section: 'companion' | 'saved' | 'profile' | 'preferences' | 'recent' | 'related';
   kind: 'memory' | 'conversation';
   /** The memory's id, or the conversation turn's id. */
   id: string;
@@ -538,6 +538,7 @@ const ABOUT_HEADING = "About the user (Michi's summary of the notes each line ci
 
 /** The pinned sections as one pack shows them. */
 interface PinnedSections {
+  companion: Line[];
   saved: Line[];
   savedLeft: number;
   about: AboutSection | null;
@@ -561,7 +562,9 @@ function pinnedSections(ownerUserId: string, scopeWorkspaceId: string | null, co
     (stored) => isStale(stored.idleSince, now));
   const preferencePick = within(ordered.map((stored) => storedLine(stored, 'preferences')),
     Math.max(PREFERENCE_MIN_TOKENS, PREFERENCE_TOKENS - (about?.tokens ?? 0)));
-  return { saved: savedPick.kept, savedLeft: savedPick.left, about: about && about.lines.length > 0 ? about : null, preferences: preferencePick.kept };
+  const companion = consumer === 'assistant' || checkin
+    ? companionMemoryRows(ownerUserId, now, { material: false }).map((stored) => storedLine(stored, 'companion')) : [];
+  return { companion, saved: savedPick.kept, savedLeft: savedPick.left, about: about && about.lines.length > 0 ? about : null, preferences: preferencePick.kept };
 }
 
 /** What the pinned sections show, compactly: a session holding the same needs nothing new. */
@@ -569,14 +572,14 @@ function pinnedSignature(sections: PinnedSections): string {
   const parts = [
     ...sections.saved.map((line) => line.item.ref), `+${sections.savedLeft}`,
     ...(sections.about?.lines ?? []), '|',
-    ...sections.preferences.map((line) => line.item.ref),
+    ...sections.preferences.map((line) => line.item.ref), ...sections.companion.map((line) => line.item.ref),
   ];
   return createHash('sha1').update(parts.join('\n')).digest('base64');
 }
 
 /** The memories the pinned sections show word for word: never repeated under Related. */
 function wordForWord(sections: PinnedSections): Line[] {
-  return [...sections.saved, ...sections.preferences];
+  return [...sections.saved, ...sections.preferences, ...sections.companion];
 }
 
 function pinnedText(sections: PinnedSections, consumer: MemoryPackConsumer): string[] {
@@ -586,6 +589,7 @@ function pinnedText(sections: PinnedSections, consumer: MemoryPackConsumer): str
     const overflow = sections.savedLeft > 0 ? [`${sections.savedLeft} more saved ${sections.savedLeft === 1 ? 'item' : 'items'}${finds}.`] : [];
     out.push(['Saved by the user:', ...sections.saved.map((line) => line.text), ...overflow].join('\n'));
   }
+  if (sections.companion.length) out.push(['For Michi only:', ...sections.companion.map((line) => line.text)].join('\n'));
   if (sections.about) out.push([ABOUT_HEADING, ...sections.about.lines].join('\n'));
   if (sections.preferences.length > 0) out.push([PREFERENCES_HEADING, ...sections.preferences.map((line) => line.text)].join('\n'));
   return out;
@@ -769,7 +773,7 @@ export function buildMemoryPack(input: BuildMemoryPackInput): MemoryPack {
   let signature: string | null = null;
   const day = memoryDay(now);
   // A new day may have taken a note past its end (validity.ts) with no version change.
-  if (fresh || holder.version !== version || holder.day !== day) {
+  if (fresh || holder.version !== version || holder.day !== day || consumer === 'assistant' || consumer === 'checkin') {
     const sections = pinnedSections(ownerUserId, scopeWorkspaceId, consumer, now);
     const shown = pinnedSignature(sections);
     if (fresh || shown !== holder.signature) {

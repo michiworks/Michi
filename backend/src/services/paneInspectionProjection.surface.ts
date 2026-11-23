@@ -152,12 +152,11 @@ export function surfaceToDescriptor(input: SurfaceProjectionInput): PaneDescript
       freshness: 'live',
       cursor: `surface:${registrationId}`,
     },
-    // None of the three capabilities apply: execution is unsupported/unknown (never read via a
-    // capability flag), and conversation/readOutput/waitForTerminal are all unsupported below —
-    // so no capability may be advertised as true without contradicting its own section.
+    // Neither capability applies: latestOutput is unsupported below, so readOutput is false, and
+    // execution is unsupported/unknown, so waitForTerminal is false. Advertising either as true
+    // would contradict its own section.
     capabilities: {
       readOutput: false,
-      subscribe: false,
       waitForTerminal: false,
     },
     activity: activityFor(kind),

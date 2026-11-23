@@ -896,25 +896,12 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-slot__add-btn[aria-expanded='true'] { opacity: 1; pointer-events: auto; }
 .michi-doc-slot__add-btn:active { border-color: var(--term-line-s); color: var(--term-fg); }
 .michi-doc-tabs__list { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 12px; border-bottom: 1px solid var(--term-line); }
+/* .t-underline-tab (index.css) draws the states; the underline sits on the list's line. */
 .michi-doc-tabs__tab {
   margin-bottom: -1px;
   padding: 6px 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--term-mid);
-  font-family: var(--ui-font);
   font-size: var(--fs-md);
-  cursor: pointer;
-  transition: color var(--t-quick) var(--t-ease);
 }
-/* An underline tab hovers with its words (ST-01); the underline itself moves in one frame. */
-@media (hover: hover) {
-  .michi-doc-tabs__tab:hover { color: var(--term-fg); }
-}
-.michi-doc-tabs__tab:active { color: var(--term-fg); }
-.michi-doc-tabs__tab[aria-selected='true'] { border-bottom-color: var(--term-accent); color: var(--term-fg); }
-.michi-doc-tabs__tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 /* The title is a row: its fill reaches 6px past the words on each side and 4px
    above and below, and the margins take that back so nothing moves. */
 .michi-doc-toggle > summary {

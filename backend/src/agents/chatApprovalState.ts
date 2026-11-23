@@ -28,7 +28,10 @@ export const michiPermissionPolicy: PermissionPolicyPort = {
     },
     turnGuard: (owner) => {
         const guard = chatTurnGuard(owner);
-        return !guard ? 'none' : guard.michiDriven ? 'work' : 'egress';
+        if (!guard) return 'none';
+        // A read-only workflow step: Codex runs it in a read-only sandbox, Kiro on its guarded copy.
+        if (guard.workflowStep?.access === 'read-only') return 'readonly';
+        return guard.michiDriven ? 'work' : 'egress';
     },
     grant: (request) => grantChatPermission(request.owner, request.toolName, request.ownerUserId),
     // The user approved this call through Michi's prompt: Michi's own tool, when the call reaches its
@@ -36,11 +39,17 @@ export const michiPermissionPolicy: PermissionPolicyPort = {
     approved: (request) => noteChatToolApproval(request.owner, request.toolName),
     // Only chats have one, and an unconfigured runtime layer has none. Session
     // trust holds in a guarded turn too: forced asks come before it (D19).
+    // A workflow step's token is its own, so trust for the session taken
+    // before it (in the user's own turn in that branch) never answers for its
+    // lane, whose asks are single-use (permissionPolicy.forcedChatDecision).
     resetToken: (owner, ownerUserId) => {
         const nodeId = permissionNodeId(owner);
         if (nodeId === undefined) return undefined;
-        try { return getRuntimeDeps().chatPermissions?.resetToken?.(nodeId, permissionOwnerUserId(owner, ownerUserId)); }
-        catch { return undefined; }
+        let token: string | undefined;
+        try { token = getRuntimeDeps().chatPermissions?.resetToken?.(nodeId, permissionOwnerUserId(owner, ownerUserId)); }
+        catch { token = undefined; }
+        const step = chatTurnGuard(owner)?.workflowStep;
+        return step ? `${token ?? ''}|step:${step.runId}:${step.stepId}` : token;
     },
     grantKey: (toolName) => michiGrantKey(toolName),
 };

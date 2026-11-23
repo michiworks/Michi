@@ -28,6 +28,7 @@ import type { DbEdit, DbViewProps } from './views/viewTypes';
 import '../michi.css';
 import '../threads/threads.css';
 import './db.css';
+import { Button } from '../../../ui/controls';
 
 /** All threads' state columns read left to right as Michi's board always has. */
 const STATE_ORDER: readonly MichiThreadState[] = ['waiting', 'doing', 'stalled', 'done', 'idea'];
@@ -291,10 +292,10 @@ export function DatabaseView({
         />
         {/* All tasks adds no task: a task is added on its workspace's own board. */}
         {!db.merged && (
-          <button type="button" className="michi-db-btn michi-db-btn--primary michi-db__new" onClick={addRow}>
+          <Button variant="primary" size="sm" className="michi-db__new" onClick={addRow}>
             <PlusIcon aria-hidden="true" />
             New
-          </button>
+          </Button>
         )}
       </div>
       <FilterChips db={db} view={view} edit={edit} />

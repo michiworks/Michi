@@ -125,12 +125,12 @@ test('maintenance page set uses frozen block IDs and receipt retries return the 
   assert.deepEqual(getMaintenanceReceipt(input.operationKey)?.result, first);
 });
 
-test('maintenance page set rejects when run authority expires', () => {
+test('maintenance page set rejects once another scheduler holds the lease', () => {
   const args = setup();
   const block = args.page.blocks[0]!;
   const ops = [{ op: 'update', id: block.id, expectRev: block.rev, block: { type: 'markdown', text: 'changed' } }];
   const input = frozenInput(args, ops, []);
-  input.now = 10001;
+  getDb().prepare("UPDATE scheduler_lease SET holder='another-scheduler', expires_at=100000 WHERE id=1").run();
   assert.throws(() => applyMaintenancePageSet(input), (error: unknown) => error instanceof PageWriteError && error.status === 409);
   assert.deepEqual(getPage(args.page.id, 'alice'), args.page);
   assert.equal(getMaintenanceReceipt(input.operationKey), null);

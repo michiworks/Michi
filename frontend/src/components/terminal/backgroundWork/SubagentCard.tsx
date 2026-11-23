@@ -158,7 +158,7 @@ const SubagentWorkRow = React.memo(function SubagentWorkRow({ subagent, active, 
   const word = TONE_WORD[tone];
   const state = word ? <span style={{ flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>{word}</span> : null;
   const time = (
-    <span style={{ flexShrink: 0, minWidth: 34, textAlign: 'right', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }}>
+    <span style={{ flexShrink: 0, width: '8ch', whiteSpace: 'nowrap', textAlign: 'right', fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }}>
       <SubagentDuration subagent={subagent} active={active} />
     </span>
   );

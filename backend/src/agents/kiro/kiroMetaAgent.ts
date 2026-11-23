@@ -146,14 +146,21 @@ export function kiroMetaAgentDir(dataDir: string, toolset: MetaAgentToolset): st
  * kiro-cli in and the config's revision, which tells a running worker's
  * config from a newer one.
  */
+const EMAIL_AGENT = 'michi-email-review';
+const emailReviewOnly = (names: readonly string[] = []) => names.length === 1 && names[0] === 'companion_triage_item';
+const emailReviewDir = (dataDir: string) => path.join(kiroMetaAgentDir(dataDir, 'chat'), 'email-review');
+
 export function ensureKiroMetaAgent(dataDir: string, toolset: MetaAgentToolset, toolNames: readonly string[]): { dir: string; agentName: string; revision: string } {
-    const dir = kiroMetaAgentDir(dataDir, toolset);
-    const agentName = KIRO_META_AGENT_NAMES[toolset];
+    const email = emailReviewOnly(toolNames);
+    const dir = email ? emailReviewDir(dataDir) : kiroMetaAgentDir(dataDir, toolset);
+    const agentName = email ? EMAIL_AGENT : KIRO_META_AGENT_NAMES[toolset];
     const agentsDir = path.join(dir, '.kiro', 'agents');
     fs.mkdirSync(agentsDir, { recursive: true, mode: 0o700 });
     const file = path.join(agentsDir, `${agentName}.json`);
-    const external = externalToolPatterns(toolset);
-    const text = `${JSON.stringify(kiroMetaAgentConfig(toolset, toolNames, external, excludedToolPatterns(dataDir, toolset)), null, 2)}\n`;
+    const external = email ? [] : externalToolPatterns(toolset);
+    const excluded = excludedToolPatterns(dataDir, toolset);
+    const config = { ...kiroMetaAgentConfig(toolset, toolNames, external, excluded), name: agentName };
+    const text = `${JSON.stringify(config, null, 2)}\n`;
     let current: string | null = null;
     try { current = fs.readFileSync(file, 'utf8'); } catch { /* first write */ }
     if (current !== text) writeFileAtomicSync(file, text);
@@ -248,7 +255,7 @@ export function ensureKiroCheckinHome(dataDir: string): string {
 /** Whether `dir` is one of the Meta agent directories under `dataDir` (a check-in session's workspace). */
 export function isKiroMetaAgentDir(dataDir: string, dir: string): boolean {
     const resolved = path.resolve(dir);
-    return (Object.keys(KIRO_META_AGENT_NAMES) as MetaAgentToolset[]).some((toolset) => kiroMetaAgentDir(dataDir, toolset) === resolved);
+    return resolved === emailReviewDir(dataDir) || (Object.keys(KIRO_META_AGENT_NAMES) as MetaAgentToolset[]).some((toolset) => kiroMetaAgentDir(dataDir, toolset) === resolved);
 }
 
 /** v2's `tools` command answer in catalog terms: Michi's tools by name, anything else as `<source>:<name>`. */
@@ -325,14 +332,14 @@ export async function verifyKiroMetaAgentCatalog(input: KiroMetaAgentCatalogChec
         }
         observed = kiroV3MetaAgentCatalog(state.tags);
     }
-    assertMetaAgentToolCatalog({ runtimeId: input.runtimeId, profile: input.profile, observed, extraAllowed: kiroMetaAgentExtraAllowed(toolset) });
+    assertMetaAgentToolCatalog({ runtimeId: input.runtimeId, profile: input.profile, observed, extraAllowed: emailReviewOnly(input.profile.allowedToolNames) ? [] : kiroMetaAgentExtraAllowed(toolset) });
     const michiTools = new Set(input.profile.allowedToolNames ?? []);
     if (!observed.some((name) => michiTools.has(name))) throw metaAgentCatalogUnavailable(input.runtimeId, toolset, 'Kiro listed none of the Michi tools');
     return observed;
 }
 
 export const michiKiroRestrictedAgent = {
-    isRestrictedMode: (modeId: string) => Object.values(KIRO_META_AGENT_NAMES).includes(modeId),
+    isRestrictedMode: (modeId: string) => modeId === EMAIL_AGENT || Object.values(KIRO_META_AGENT_NAMES).includes(modeId),
     ensure: (dataDir: string, toolset: string, names: readonly string[]) => ensureKiroMetaAgent(dataDir, toolset as MetaAgentToolset, names),
     clientOptions: (engine: KiroEngine, agentName: string, opts?: { kiroHome?: string }) =>
         kiroMetaAgentRunOptions(engine, agentName, process.env, opts),
@@ -342,7 +349,7 @@ export const michiKiroRestrictedAgent = {
         ownsWorkspace: isKiroMetaAgentDir,
     },
     catalog: kiroV3MetaAgentCatalog,
-    extraAllowed: (toolset: string) => kiroMetaAgentExtraAllowed(toolset as MetaAgentToolset),
+    extraAllowed: (toolset: string, names?: readonly string[]) => emailReviewOnly(names) ? [] : kiroMetaAgentExtraAllowed(toolset as MetaAgentToolset),
     exclude: (dataDir: string, toolset: string, error: unknown) => excludeRefusedKiroTools(dataDir, toolset as MetaAgentToolset, error),
     verify: verifyKiroMetaAgentCatalog,
 };

@@ -4,8 +4,11 @@ import {
   builtinSkillId,
   isValidSkillName,
   librarySkillId,
+  presetSkillId,
+  PRESET_TASK_ARG,
   runtimeSkillId,
   type AgentCommand,
+  type PresetV1,
   type SkillCatalogError,
   type SkillCatalogResponse,
   type SkillRuntimeInfo,
@@ -13,7 +16,9 @@ import {
 } from 'michi-shared';
 import { SKILL_FILE_MAX_BYTES, type AgentRuntime, type RuntimeSkill, type RuntimeSkillListing } from 'michi-runtime';
 import { listRuntimes } from '../../agents/registry';
+import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
+import { listPresets } from '../multiModel/graph/presets';
 import { isWithinRoot } from '../../agents/tools/pathSandbox';
 import { listBuiltinSkills, type BuiltinSkill } from './builtin';
 import { realpathOrSelf } from './files';
@@ -286,6 +291,22 @@ export function builtinSkillSummary(skill: BuiltinSkill): SkillSummary {
   };
 }
 
+/** A workflow preset as the / menu offers it: run by the user only, beside the built-in skills. */
+function presetSkillSummary(preset: PresetV1): SkillSummary {
+  const hint = preset.args.find((arg) => arg.name === PRESET_TASK_ARG)?.hint;
+  return {
+    id: presetSkillId(preset.name),
+    name: preset.name,
+    description: preset.whenToUse,
+    origin: 'builtin',
+    sourceLabel: 'Preset',
+    ...(hint ? { argumentHint: hint } : {}),
+    userInvocable: true,
+    modelInvocable: false,
+    enabled: true,
+  };
+}
+
 export function runtimeSkillSummary(runtimeId: string, skill: RuntimeSkill): SkillSummary {
   return {
     id: runtimeSkillIdOf(runtimeId, skill),
@@ -394,6 +415,8 @@ export interface SkillCatalogInput {
   /** The workspace folder; without one only library skills are listed. */
   cwd: string | null;
   ownerUserId?: string | null;
+  /** The / menu's workspace, whose workflow presets it offers. */
+  workspaceId?: string | null;
   refresh?: boolean;
 }
 
@@ -422,15 +445,17 @@ export async function listSkillCatalog(input: SkillCatalogInput): Promise<SkillC
 
 /**
  * What the / menu needs on one runtime: the enabled, user-invocable library
- * and built-in skills, every skill of the runtime with its flags (the menu offers the
- * runnable ones and knows the rest when a live session lists them), and
- * the commands it runs. Cloud mode offers only the commands.
+ * and built-in skills, the workspace's workflow presets, every skill of the
+ * runtime with its flags (the menu offers the runnable ones and knows the
+ * rest when a live session lists them), and the commands it runs. Cloud
+ * mode offers only the commands.
  */
 export async function runtimeSkillCatalog(runtime: AgentRuntime, input: SkillCatalogInput): Promise<SkillCatalogResponse> {
   const info = runtimeInfo(runtime);
   if (!skillsAvailable()) return { skills: [], errors: [], libraryAvailable: false, runtimes: [info], commands: hostCommands(runtime) };
   syncSkillMounts();
-  const skills = [...listLibrarySkills().map(librarySkillSummary), ...listBuiltinSkills().map(builtinSkillSummary)]
+  const presets = input.workspaceId ? listPresets(input.ownerUserId ?? LOCAL_AGENT_OWNER_ID, input.workspaceId) : [];
+  const skills = [...listLibrarySkills().map(librarySkillSummary), ...listBuiltinSkills().map(builtinSkillSummary), ...presets.map(presetSkillSummary)]
     .filter((skill) => skill.enabled && skill.userInvocable);
   const errors: SkillCatalogError[] = [];
   let pending = false;

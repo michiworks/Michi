@@ -25,26 +25,65 @@ import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, type SettingsPage }
 import { subscribeSettingsRequests, takeSettingsReveal } from './settingsRequests';
 import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
+import { deferredComponent } from '../../deferredComponent';
 import '../pages/Settings.css';
 import './rail.css';
 
+function LoadingSettings() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const timer = window.setTimeout(() => setSlow(true), 9000); return () => window.clearTimeout(timer); }, []);
+  return <div role="status">{slow ? <>Settings is taking longer to load. <button type="button" className="t-text-btn" onClick={() => window.location.reload()}>Reload window</button></> : 'Loading settings…'}</div>;
+}
+
 // Keep the Settings shell and local appearance controls ready. Other pages
-// load only when opened, without suspending the navigation.
-const GeneralTopicPage = React.lazy(() => import('./GeneralTopicPage'));
-const ModelPane = React.lazy(() => import('../pages/settings/ModelPane').then(module => ({ default: module.ModelPane })));
-const BackupPane = React.lazy(() => import('../pages/settings/BackupPane').then(module => ({ default: module.BackupPane })));
-const MemoryPane = React.lazy(() => import('../pages/settings/MemoryPane').then(module => ({ default: module.MemoryPane })));
-const TrashPane = React.lazy(() => import('../pages/settings/TrashPane').then(module => ({ default: module.TrashPane })));
-const ArchivedPane = React.lazy(() => import('../pages/settings/ArchivedPane').then(module => ({ default: module.ArchivedPane })));
-const SkillsPane = React.lazy(() => import('../pages/settings/SkillsPane').then(module => ({ default: module.SkillsPane })));
-const CompanionSettings = React.lazy(() => import('../companion/CompanionSettings'));
+// load in the background (prefetchSettings) and, once loaded, open at once:
+// React.lazy would show its fallback for 300 ms on each page's first visit
+// even with the code already loaded.
+const loading = <LoadingSettings />;
+const GeneralTopicPage = deferredComponent(() => import('./GeneralTopicPage'), loading);
+const ModelPane = deferredComponent(async () => ({ default: (await import('../pages/settings/ModelPane')).ModelPane }), loading);
+const BackupPane = deferredComponent(async () => ({ default: (await import('../pages/settings/BackupPane')).BackupPane }), loading);
+const MemoryPane = deferredComponent(async () => ({ default: (await import('../pages/settings/MemoryPane')).MemoryPane }), loading);
+const TrashPane = deferredComponent(async () => ({ default: (await import('../pages/settings/TrashPane')).TrashPane }), loading);
+const ArchivedPane = deferredComponent(async () => ({ default: (await import('../pages/settings/ArchivedPane')).ArchivedPane }), loading);
+const SkillsPane = deferredComponent(async () => ({ default: (await import('../pages/settings/SkillsPane')).SkillsPane }), loading);
+const CompanionSettings = deferredComponent(() => import('../companion/CompanionSettings'), loading);
+const DelegationPane = deferredComponent(async () => ({ default: (await import('../pages/settings/DelegationPane')).DelegationPane }), loading);
+
+/** One import per idle period. A cold Settings visit shares the pending import. */
+export function prefetchSettings(): () => void {
+  const loads = [GeneralTopicPage, ModelPane, BackupPane, MemoryPane, TrashPane, ArchivedPane, SkillsPane, CompanionSettings, DelegationPane].map((pane) => pane.preload);
+  let cancel = () => {};
+  let stopped = false;
+  const schedule = () => {
+    if (stopped || !loads.length) return;
+    if (document.hidden) {
+      const resume = () => { if (!document.hidden) { cancel(); schedule(); } };
+      document.addEventListener('visibilitychange', resume);
+      cancel = () => document.removeEventListener('visibilitychange', resume);
+      return;
+    }
+    const load = loads.shift()!;
+    const run = () => { if (!stopped) void load().catch(() => {}).then(schedule); };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(run);
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = window.setTimeout(run, 250);
+      cancel = () => window.clearTimeout(id);
+    }
+  };
+  schedule();
+  return () => { stopped = true; cancel(); };
+}
+
 
 /** How long a picked search result stays marked: the settings-search-hit
  *  highlight in Settings.css runs this long, so the two must match. */
 const SEARCH_HIT_MS = 2400;
 
 function SectionContent({ children }: { children: React.ReactNode }) {
-  return <React.Suspense fallback={<div role="status">Loading settings…</div>}>{children}</React.Suspense>;
+  return <React.Suspense fallback={<LoadingSettings />}>{children}</React.Suspense>;
 }
 
 function countGroups(nodes: Record<string, ChatNodeState>, belongs: (node: ChatNodeState) => boolean): number {
@@ -100,6 +139,7 @@ function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, meta
   searchRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const signedIn = !!useAuthSession()?.user;
+  const customAgents = useChatProjects().agentStatus?.customAgentsEnabled === true;
   const machineIssue = useBackendConnections().some((connection) => connection.id !== LOCAL_BACKEND_CONNECTION_ID && connection.tunnelStatus === 'error');
   const baseId = useId();
   const alert: Partial<Record<SettingsPage, string>> = {
@@ -128,7 +168,7 @@ function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, meta
           <h2 id={headingId} className="settings-window__heading">{group.title}</h2>
           {group.pages.map((item) => {
             const info = SETTINGS_PAGES[item];
-            if ((item === 'account' && !signedIn) || info.only === 'phone' || (info.only === 'app' && !getElectron())) return null;
+            if ((item === 'account' && !signedIn) || info.only === 'phone' || (info.only === 'app' && !getElectron()) || (info.customAgents && !customAgents)) return null;
             const Icon = info.icon;
             const label = settingsPageLabel(item, name);
             const status = alert[item];
@@ -204,7 +244,8 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   /** On a phone: the page's primary action, for the host's header (null when it has none). */
   onHeaderAction?: (action: SettingsHeaderAction | null) => void;
 }) {
-  const { activeProject } = useChatProjects();
+  const { activeProject, agentStatus } = useChatProjects();
+  const customAgents = agentStatus?.customAgentsEnabled === true;
   const history = useHistoryCounts();
   const metaAgentAlert = useMetaAgentSettingsAlert();
   const name = useCompanionName();
@@ -260,10 +301,11 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   }, [page]);
 
   const results = useMemo(() => stacked ? [] : searchSettings(query,
-    (Object.keys(SETTINGS_PAGES) as SettingsPage[]).filter((id) => SETTINGS_PAGES[id].only !== 'phone' && (SETTINGS_PAGES[id].only !== 'app' || !!getElectron())),
+    (Object.keys(SETTINGS_PAGES) as SettingsPage[]).filter((id) => SETTINGS_PAGES[id].only !== 'phone' && (SETTINGS_PAGES[id].only !== 'app' || !!getElectron())
+      && (!SETTINGS_PAGES[id].customAgents || customAgents)),
     (id) => SETTINGS_GROUPS.find((group) => group.pages.includes(id))?.title ?? '',
-    { name, vibrancy: !!getElectron()?.hasVibrancy }),
-  [query, stacked, name]);
+    { name, vibrancy: !!getElectron()?.hasVibrancy, runtime: agentStatus?.runtime }),
+  [query, stacked, name, customAgents, agentStatus?.runtime]);
   const pick = (result: SettingsSearchResult) => {
     openPage(result.page, result.label);
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
@@ -334,6 +376,9 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
       break;
     case 'companion':
       body = <CompanionSettings />;
+      break;
+    case 'delegation':
+      body = <DelegationPane />;
       break;
     default:
       body = <GeneralTopicPage page={page} workspaceReady={workspaceReady} onNav={onNav} />;

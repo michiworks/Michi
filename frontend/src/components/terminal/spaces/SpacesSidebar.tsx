@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { ChevronRightIcon, DocIcon, EyeOffIcon, HomeIcon, KanbanIcon, PlusIcon, SettingsIcon, TableIcon } from '../icons';
+import { ChevronRightIcon, DocIcon, EyeOffIcon, HomeIcon, KanbanIcon, PlusIcon, SlidersIcon, TableIcon } from '../icons';
 import type { FirstRunProgressDto, PageSummaryDto, SpaceSummaryDto, WorkspaceHomeSummaryDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
 import { useChatProjects } from '../../../state/chatStore';
@@ -131,7 +131,7 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
       </SidebarScroller>
       <div className="area-side__foot spaces-side__footer">
         <button type="button" className="area-side__row is-strong is-nav" aria-label="Pages settings" aria-current={settingsOpen ? 'page' : undefined} onClick={onOpenSettings}>
-          <SettingsIcon aria-hidden="true" /><span className="area-side__label">Settings</span>
+          <SlidersIcon aria-hidden="true" /><span className="area-side__label">Pages settings</span>
         </button>
       </div>
     </div>

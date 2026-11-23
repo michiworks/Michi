@@ -1,3 +1,4 @@
+import { companionMemoryCount } from '../memory/memoryRepository';
 /**
  * Every SQL statement of the Companion (db/migrations/0081_companion.sql,
  * 0082_companion_v2.sql) and its single-value state in `meta`
@@ -60,8 +61,11 @@ import {
   type CompanionFeedback,
   type CompanionFeedbackReason,
   type CompanionGoalDto,
+  type CompanionTodayGroup,
   type CompanionItemAction,
+  isOpenCompanionItem,
   type CompanionItemDto,
+  type CompanionTriage,
   type CompanionItemStatus,
   type CompanionItemSubtype,
   type CompanionPostChange,
@@ -101,6 +105,7 @@ import type {
   Observation,
   SourcePollResult,
 } from './types';
+import { withItemWork } from './itemWorkStore';
 
 /** The owner of every Companion row: the Companion exists only in the local app (R2.2). */
 export const COMPANION_OWNER = LOCAL_AGENT_OWNER_ID;
@@ -251,6 +256,8 @@ function cleanFacts(value: unknown): Record<string, CompanionFactValue> {
 // ── Items ───────────────────────────────────────────────────────────────────
 
 interface ItemRow {
+  triage_json: string | null;
+  triage_notice: 'sent' | 'held' | 'fallback' | null;
   id: string;
   source: string;
   subtype: string;
@@ -303,7 +310,7 @@ export function isCompanionItemSubtype(value: unknown): value is CompanionItemSu
 }
 
 const SEVERITIES: readonly CompanionSeverity[] = ['now', 'digest', 'silent'];
-const FEEDBACK_REASONS: readonly CompanionFeedbackReason[] = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy'];
+const FEEDBACK_REASONS: readonly CompanionFeedbackReason[] = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy', 'should_have_told_me'];
 
 /** Open: in front of the user (the SQL form of isOpenCompanionItem). */
 const OPEN_SQL = `status IN ('new','seen','snoozed') AND (status <> 'snoozed' OR (snoozed_until IS NOT NULL AND snoozed_until <= ?))`;
@@ -404,20 +411,27 @@ function raiseOf(row: ItemRow): Pick<CompanionItemDto, 'raised'> {
 const UNRAISE = 'raised_reason = NULL, raised_version = NULL, raised_at = NULL';
 
 function toItemDto(row: ItemRow): CompanionItemDto {
+  const triage = row.triage_json && lookFirstEnabled() ? parseJson(row.triage_json) as CompanionTriage : null;
+  const target = parseCompanionTarget(parseJson(row.target_json));
+  // Older email cards stored the inbox homepage until the next successful poll.
+  const legacyInbox = row.source === 'email' && target?.kind === 'url' && target.url === 'https://outlook.office.com/mail/';
+  const emailNeedsYou = row.source === 'email' && (triage?.choice === 'notify' || triage?.choice === 'keep');
   return {
     id: row.id,
     source: row.source as CompanionSourceKind,
     subtype: row.subtype as CompanionItemSubtype,
-    bucket: row.bucket as CompanionBucket,
+    bucket: emailNeedsYou ? 'needs_you' : row.bucket as CompanionBucket,
     severity: row.severity as CompanionSeverity,
     itemKey: row.item_key,
     version: row.version,
     title: row.title,
     summary: row.summary,
-    target: parseCompanionTarget(parseJson(row.target_json)),
+    target: legacyInbox ? null : target,
     facts: cleanFacts(parseJson(row.facts_json)),
     status: row.status as CompanionItemStatus,
     snoozedUntil: row.snoozed_until,
+    triage,
+    triageNotice: row.triage_notice === 'sent' || row.triage_notice === 'held' ? row.triage_notice : null,
     ...ratingOf(row),
     ...raiseOf(row),
     firstSeenAt: row.first_seen_at,
@@ -427,6 +441,70 @@ function toItemDto(row: ItemRow): CompanionItemDto {
     updatedAt: row.updated_at,
     resolvedAt: row.resolved_at,
   };
+}
+
+export function lookFirstEnabled(): boolean {
+  return getCompanionMeta('companion:look_first') !== '0';
+}
+
+/** Immutable per observed version, including retries from a previous turn. */
+export function saveCompanionTriage(id: string, version: string, judgement: CompanionTriage, runId: string, now: number): boolean {
+  return companionTransaction(() => {
+    const item = getItem(id);
+    if (!lookFirstEnabled() || !item || item.version !== version || item.triage || !isOpenCompanionItem(item, now) || isCompanionItemHidden(item)) return false;
+    const written = getDb().prepare(`UPDATE companion_items SET triage_json = ?, triage_notice = ?, updated_at = ?
+      WHERE owner_user_id = ? AND id = ? AND version = ? AND triage_json IS NULL`).run(JSON.stringify(judgement),
+        judgement.choice === 'notify' && notifiedVersionOf(id) !== version ? null : 'held', now, OWNER, id, version);
+    if (!written.changes) return false;
+    if (item.source === 'email' && judgement.choice === 'dismiss') {
+      const after = applyItemAction(id, { action: 'dismiss' }, now);
+      recordRunChange({ runId, targetKind: 'item', targetId: id, action: 'dismiss', reason: judgement.reason,
+        before: { status: item.status, snoozedUntil: item.snoozedUntil }, after: { status: after.status, snoozedUntil: after.snoozedUntil }, now });
+    }
+    return true;
+  });
+}
+
+/** Interruptions still owed a review, even when an away cursor advanced or the event window rolled over. */
+export function pendingWorkReviews(now: number): CompanionEventRecord[] {
+  const hidden = hiddenItemsSql();
+  const rows = getDb().prepare(`SELECT e.* FROM companion_items i JOIN companion_events e
+    ON e.seq = (SELECT MAX(seq) FROM companion_events WHERE item_id = i.id AND owner_user_id = i.owner_user_id AND version = i.version)
+    WHERE i.owner_user_id = ? AND ${OPEN_SQL} ${hidden.sql} AND i.severity = 'now'
+    AND i.subtype IN ('pipeline_blocked','cr_needs_attention','michi_scheduled_failed') AND i.triage_json IS NULL AND i.triage_notice IS NULL
+    AND i.notified_version IS NOT i.version AND e.kind NOT IN ('baseline','resolved') ORDER BY i.changed_at LIMIT 10`)
+    .all(OWNER, now, ...hidden.args) as unknown as EventRow[];
+  return rows.map(toEvent);
+}
+
+export function pendingEmailReviews(now: number): CompanionItemDto[] {
+  if (!lookFirstEnabled() || !getCompanionSettings().sources.email.enabled) return [];
+  const rows = getDb().prepare(`SELECT i.* FROM companion_items i JOIN companion_snapshots s
+    ON s.owner_user_id = i.owner_user_id AND s.source = i.source AND s.object_key = i.item_key
+    WHERE i.owner_user_id = ? AND i.source = 'email' AND ${OPEN_SQL} AND i.triage_json IS NULL
+    AND json_type(s.state_json, '$.conversationId') = 'text' AND i.notified_version IS NOT i.version
+    ORDER BY i.changed_at, i.id LIMIT 10`).all(OWNER, now) as unknown as ItemRow[];
+  return rows.map(toItemDto);
+}
+
+export function pendingTriageFeedback(): Array<{ id: number; title: string; reason: string }> {
+  return getDb().prepare('SELECT id,title,reason FROM companion_triage_feedback WHERE owner_user_id = ? ORDER BY id LIMIT 20')
+    .all(OWNER) as Array<{ id: number; title: string; reason: string }>;
+}
+
+export function settleTriageFeedback(ids: readonly number[]): void {
+  const drop = getDb().prepare('DELETE FROM companion_triage_feedback WHERE owner_user_id = ? AND id = ?');
+  for (const id of ids) drop.run(OWNER, id);
+}
+
+export function fallbackNoticeDue(id: string, version: string): boolean {
+  const row = itemRow(id);
+  return row?.version === version && row.triage_notice === 'fallback';
+}
+
+export function recordTriageNotice(id: string, version: string, fate: 'sent' | 'held' | 'fallback'): void {
+  getDb().prepare('UPDATE companion_items SET triage_notice = ? WHERE owner_user_id = ? AND id = ? AND version = ?')
+    .run(fate, OWNER, id, version);
 }
 
 function itemRow(id: string): ItemRow | undefined {
@@ -572,7 +650,7 @@ export function upsertItem(draft: ItemDraft, now: number, options: CompanionUpse
     // A meaningful change: everything moves; the user's mute holds.
     const muted = row.status === 'muted';
     const status: CompanionItemStatus = muted ? 'muted' : baseline ? 'seen' : 'new';
-    db.prepare(`UPDATE companion_items SET subtype = ?, version = ?, bucket = ?, severity = ?, title = ?, summary = ?, target_json = ?,
+    db.prepare(`UPDATE companion_items SET triage_json = NULL, triage_notice = NULL, subtype = ?, version = ?, bucket = ?, severity = ?, title = ?, summary = ?, target_json = ?,
         facts_json = ?, status = ?, prior_status = NULL, snoozed_until = ?, changed_at = ?, observed_at = ?, updated_at = ?, resolved_at = ?,
         notified_version = ?, missing_count = 0 WHERE id = ?`)
       .run(next.subtype, next.version, next.bucket, next.severity, next.title, next.summary, next.targetJson, next.factsJson,
@@ -747,6 +825,11 @@ export function applyItemAction(id: string, action: CompanionItemAction, now: nu
           throw invalidRequest(`reason goes with a thumbs-down and is one of: ${FEEDBACK_REASONS.join(', ')}`);
         }
         // The rating belongs to this version (conv-1): a later version reads unrated.
+        db.prepare('DELETE FROM companion_triage_feedback WHERE owner_user_id = ? AND item_id = ? AND version = ?').run(OWNER, id, row.version);
+        if (row.triage_json && action.feedback === 'down' && reason) {
+          db.prepare('INSERT INTO companion_triage_feedback(owner_user_id,item_id,version,reason,title,created_at) VALUES(?,?,?,?,?,?)')
+            .run(OWNER, id, row.version, reason, oneLine([row.title, row.summary?.split(' — ')[0]].filter(Boolean).join(' · ')).slice(0, 240), now);
+        }
         db.prepare('UPDATE companion_items SET feedback = ?, feedback_reason = ?, feedback_version = ?, feedback_at = ?, updated_at = ? WHERE id = ?')
           .run(feedback, reason, feedback === null ? null : row.version, feedback === null ? null : now, now, id);
         if (feedback === 'down') feedbackEffect(row, reason, now);
@@ -766,6 +849,8 @@ export interface CompanionItemQuery {
   limit?: number;
 }
 
+const REVIEWED_BUCKET = `CASE WHEN source = 'email' AND json_extract(triage_json, '$.choice') IN ('notify','keep') THEN 'needs_you' ELSE bucket END`;
+
 /** Open items (isOpenCompanionItem) of the sources that are on, newest change first. */
 export function listOpenItems(now: number, query: CompanionItemQuery = {}): CompanionItemDto[] {
   const limit = Math.min(500, Math.max(1, Math.floor(query.limit ?? SNAPSHOT_ITEM_LIMIT)));
@@ -773,7 +858,7 @@ export function listOpenItems(now: number, query: CompanionItemQuery = {}): Comp
   const filters: string[] = [hidden.sql];
   const args: Array<string | number> = [OWNER, now, ...hidden.args];
   if (query.source) { filters.push('AND source = ?'); args.push(query.source); }
-  if (query.bucket) { filters.push('AND bucket = ?'); args.push(query.bucket); }
+  if (query.bucket) { filters.push(`AND ${lookFirstEnabled() ? REVIEWED_BUCKET : 'bucket'} = ?`); args.push(query.bucket); }
   const rows = getDb().prepare(`SELECT * FROM companion_items WHERE owner_user_id = ? AND ${OPEN_SQL} ${filters.join(' ')}
       ORDER BY changed_at DESC, id DESC LIMIT ?`).all(...args, limit) as unknown as ItemRow[];
   return rows.map(toItemDto);
@@ -783,7 +868,7 @@ export function listOpenItems(now: number, query: CompanionItemQuery = {}): Comp
 export function countOpenItems(now: number): { needsYou: number; newItems: number } {
   const hidden = hiddenItemsSql();
   const row = getDb().prepare(`SELECT
-      COALESCE(SUM(CASE WHEN bucket = 'needs_you' THEN 1 ELSE 0 END), 0) AS needs_you,
+      COALESCE(SUM(CASE WHEN ${lookFirstEnabled() ? REVIEWED_BUCKET : 'bucket'} = 'needs_you' THEN 1 ELSE 0 END), 0) AS needs_you,
       COALESCE(SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END), 0) AS new_items
     FROM companion_items WHERE owner_user_id = ? AND ${OPEN_SQL} ${hidden.sql}`).get(OWNER, now, ...hidden.args) as { needs_you: number; new_items: number };
   return { needsYou: Number(row.needs_you), newItems: Number(row.new_items) };
@@ -796,7 +881,7 @@ export function countOpenItems(now: number): { needsYou: number; newItems: numbe
  */
 export function listUnnotifiedNowItems(now: number): CompanionItemDto[] {
   const hidden = hiddenItemsSql();
-  const rows = getDb().prepare(`SELECT * FROM companion_items WHERE owner_user_id = ? AND ${OPEN_SQL} ${hidden.sql} AND severity = 'now'
+  const rows = getDb().prepare(`SELECT * FROM companion_items WHERE owner_user_id = ? AND ${OPEN_SQL} ${hidden.sql} AND (severity = 'now' ${lookFirstEnabled() ? "OR json_extract(triage_json, '$.choice') = 'notify'" : ''})
       AND (notified_version IS NULL OR notified_version <> version) ORDER BY changed_at ASC, id ASC`).all(OWNER, now, ...hidden.args) as unknown as ItemRow[];
   return rows.map(toItemDto);
 }
@@ -1117,7 +1202,7 @@ interface RunRow {
 }
 
 // 'brief' and 'catch_up' no longer run (2026-11-17); the rows they left still read.
-const RUN_KINDS: readonly CompanionRunKind[] = ['poll', 'heartbeat', 'brief', 'welcome', 'catch_up', 'worker_report', 'wake', 'send'];
+const RUN_KINDS: readonly CompanionRunKind[] = ['poll', 'triage', 'heartbeat', 'brief', 'welcome', 'catch_up', 'worker_report', 'wake', 'send'];
 const RUN_OUTCOMES: readonly CompanionRunOutcome[] = ['running', 'ok', 'spoke', 'quiet', 'skipped', 'error', 'preempted', 'superseded'];
 
 /** A run with what only the backend reads (the DTO leaves these out). */
@@ -2541,6 +2626,12 @@ export function markReminderFired(id: string, now: number): CompanionReminderRec
 /** The Companion's `meta` keys (`companion:settings` and `companion:baseline:*` belong to settings.ts' helpers). */
 export type CompanionMetaKey =
   | 'companion:notes'
+  | 'companion:look_first'
+  | 'companion:email_addresses'
+  | 'companion:email_address_asked'
+  | 'companion:email_filter'
+  | 'companion:previous_email_filter'
+  | 'companion:last_triage_at'
   | 'companion:notes_revision'
   | 'companion:rules'
   | 'companion:heartbeat_cursor'
@@ -2885,10 +2976,12 @@ export function purgeExpired(now: number): CompanionPurgeResult {
           ${unwatched.length > 0 ? `OR (source IN (${placeholders(unwatched.length)}) AND observed_at <= ?)` : ''})
         AND (summary IS NOT NULL OR facts_json <> '{}' OR target_json IS NOT NULL OR title NOT IN ('Email thread','Calendar event'))`)
       .all(OWNER, privacyCutoff, privacyCutoff, ...(unwatched.length > 0 ? [...unwatched, privacyCutoff] : [])) as Array<{ id: string; source: CompanionSourceKind }>;
-    const forget = db.prepare(`UPDATE companion_items SET title = ?, summary = NULL, facts_json = '{}', target_json = NULL WHERE id = ?`);
+    db.prepare('DELETE FROM companion_triage_feedback WHERE owner_user_id = ? AND created_at <= ?').run(OWNER, recordCutoff);
+    const forget = db.prepare(`UPDATE companion_items SET title = ?, summary = NULL, triage_json = NULL, triage_notice = NULL, facts_json = '{}', target_json = NULL WHERE id = ?`);
     const silence = db.prepare('UPDATE companion_events SET summary = NULL WHERE owner_user_id = ? AND item_id = ? AND summary IS NOT NULL');
     let events = 0;
     for (const item of stale) {
+      db.prepare('DELETE FROM companion_triage_feedback WHERE owner_user_id = ? AND item_id = ?').run(OWNER, item.id);
       forget.run(PURGED_TITLES[item.source] ?? 'Item', item.id);
       events += Number(silence.run(OWNER, item.id).changes);
     }
@@ -3069,6 +3162,21 @@ export interface CompanionSnapshotOptions {
   working?: boolean;
 }
 
+/** Applied grouping rules, oldest first so overlaps have stable precedence. */
+export function listTodayGroups(): CompanionTodayGroup[] {
+  return getDb().prepare(`SELECT id, name, basis, match_value AS match FROM companion_today_groups
+    WHERE owner_user_id = ? ORDER BY created_at, id`).all(OWNER) as unknown as CompanionTodayGroup[];
+}
+
+export function addTodayGroup(group: Omit<CompanionTodayGroup, 'id'>, now: number): void {
+  getDb().prepare('INSERT INTO companion_today_groups (id, owner_user_id, name, basis, match_value, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(randomUUID(), OWNER, group.name, group.basis, group.match, now);
+}
+
+export function deleteTodayGroup(id: string): boolean {
+  return Number(getDb().prepare('DELETE FROM companion_today_groups WHERE owner_user_id = ? AND id = ?').run(OWNER, id).changes) > 0;
+}
+
 /** Everything the Companion window shows (GET /api/companion). */
 export function snapshotDto(options: CompanionSnapshotOptions): CompanionSnapshotDto {
   const { now } = options;
@@ -3080,7 +3188,10 @@ export function snapshotDto(options: CompanionSnapshotOptions): CompanionSnapsho
     settings,
     status: options.status ?? defaultCompanionStatus({ settings, now, working: options.working ?? false }),
     conversation: options.conversation,
-    items: listOpenItems(now, { limit: SNAPSHOT_ITEM_LIMIT }),
+    // Each with the conversation Michi started for it, where it stands (itemWorkStore.ts).
+    items: withItemWork(listOpenItems(now, { limit: SNAPSHOT_ITEM_LIMIT })),
+    groups: listTodayGroups(),
+    companionMemoryCount: companionMemoryCount(OWNER),
     cards: listPendingCards(now).map(cardDto),
     goals: listGoals(),
     notes: notes.notes,

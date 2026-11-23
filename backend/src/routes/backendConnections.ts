@@ -1,3 +1,4 @@
+import { Agent } from 'undici';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
@@ -6,6 +7,7 @@ import {
   type BackendConnectionInput,
   deleteBackendConnection,
   getBackendConnection,
+  getProxyBackendConnection,
   listBackendConnections,
   normalizeBackendConnection,
   probeBackendConnection,
@@ -27,6 +29,11 @@ const SKIPPED_RESPONSE_HEADERS = new Set([
   'keep-alive',
   'transfer-encoding',
 ]);
+
+function proxyTimedOut(error: unknown): boolean {
+  const err = error as { code?: string; cause?: { code?: string } } | null;
+  return ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(err?.cause?.code ?? err?.code ?? '');
+}
 
 function proxySuffix(raw: string | string[] | undefined): string {
   if (Array.isArray(raw)) return raw.join('/');
@@ -53,11 +60,29 @@ function connectionInput(body: Record<string, unknown> | undefined, fallbackName
   };
 }
 
-export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunnelManager; remoteSetup?: RemoteDesktopSetup } = {}): express.Router {
+export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunnelManager; remoteSetup?: RemoteDesktopSetup; proxyHeaderTimeoutMs?: number } = {}): express.Router {
   const router = express.Router();
   const tunnelManager = options.tunnelManager ?? sshTunnelManager;
   const remoteSetup = options.remoteSetup ?? new RemoteDesktopSetup({ tunnelManager });
   const recovery = new RemoteServiceRecovery(remoteSetup);
+  const pools = new Map<string, { url: string; regular: Agent; streams: Agent }>();
+  function releasePool(id: string): void {
+    const pool = pools.get(id);
+    if (!pool) return;
+    pools.delete(id);
+    void Promise.allSettled([pool.regular.destroy(), pool.streams.destroy()]);
+  }
+  function proxyPool(id: string, url: string, stream: boolean): Agent {
+    let pool = pools.get(id);
+    if (pool?.url !== url) {
+      releasePool(id);
+      const limits = { connectTimeout: 5000, headersTimeout: 15000, pipelining: 1 };
+      pool = { url, regular: new Agent({ ...limits, connections: 8, bodyTimeout: 30000 }),
+        streams: new Agent({ ...limits, connections: 32, bodyTimeout: 0 }) };
+      pools.set(id, pool);
+    }
+    return stream ? pool.streams : pool.regular;
+  }
   // Latest update attempt per saved machine. A running attempt is also the
   // machine's update lock. Views reopened mid-update follow it from here.
   const updates = new Map<string, RemoteUpdateJob>();
@@ -239,6 +264,7 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
         ...connectionInput(req.body, ''),
       });
       // An earlier outcome describes the previous connection settings.
+      releasePool(connection.id);
       updates.delete(connection.id);
       recovery.stop(connection.id);
       tunnelManager.stop(connection.id);
@@ -254,12 +280,12 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
     updates.delete(req.params.id);
     recovery.stop(req.params.id);
     const deleted = deleteBackendConnection(req.params.id);
-    if (deleted) tunnelManager.stop(req.params.id);
+    if (deleted) { releasePool(req.params.id); tunnelManager.stop(req.params.id); }
     res.status(deleted ? 200 : 404).json(deleted ? { ok: true } : { error: 'Connection not found' });
   });
 
   router.all('/backend-connections/:id/proxy/*splat', async (req, res) => {
-    const connection = getBackendConnection(req.params.id);
+    const connection = await getProxyBackendConnection(req.params.id);
     if (!connection) return res.status(404).json({ error: 'Connection not found' });
     const suffix = proxySuffix(req.params.splat);
     const queryIndex = req.originalUrl.indexOf('?');
@@ -282,18 +308,35 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
 
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const deadline = AbortSignal.timeout(options.proxyHeaderTimeoutMs ?? 15_000);
+    const onDeadline = () => controller.abort(deadline.reason);
+    deadline.addEventListener('abort', onDeadline, { once: true });
     const priorFailure = recovery.currentFailure(connection.id);
     try {
-      const apiUrl = await tunnelManager.apiUrl(connection);
-      if (controller.signal.aborted) return;
+      // Tunnel startup is shared by callers. Detach this request on expiry while the tunnel continues.
+      const signal = controller.signal;
+      const apiUrl = await new Promise<string>((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        if (signal.aborted) { cancel(); return; }
+        signal.addEventListener('abort', cancel, { once: true });
+        tunnelManager.apiUrl(connection).then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+      });
+      signal.throwIfAborted();
       const targetUrl = `${apiUrl}/${suffix}${query}`;
-      const upstream = await fetch(targetUrl, {
+      const stream = /(?:^|\/)(?:stream|subscribe|events|message)$/.test(suffix) || /text\/event-stream/.test(headers.get('accept') ?? '');
+      const init: RequestInit & { dispatcher: Agent } = {
+        dispatcher: proxyPool(connection.id, apiUrl, stream),
         method: req.method,
         headers,
         body,
         redirect: 'manual',
         signal: controller.signal,
-      });
+      };
+      const upstream = await fetch(targetUrl, init);
+      deadline.removeEventListener('abort', onDeadline);
+      // Any response, and each chunk of a stream below, proves the forward
+      // carries bytes, even when its own health probe is slow.
+      tunnelManager.noteTraffic(connection.id, apiUrl);
       // The connection can recover without a recovery job, e.g. a reconnected tunnel.
       if (upstream.ok) recovery.markReachable(connection.id, priorFailure);
       res.status(upstream.status);
@@ -309,12 +352,19 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
       // remote Michi route treats an SSE disconnect as an observer detach,
       // not as a turn cancellation, so the remote agent keeps running.
       res.on('close', () => upstreamStream.destroy());
-      upstreamStream.on('error', () => {
-        if (!controller.signal.aborted && !isUpdating(connection.id)) recovery.start(connection.id);
-        if (!res.writableEnded && !res.destroyed) res.end();
+      upstreamStream.on('error', error => {
+        if (!proxyTimedOut(error) && !controller.signal.aborted && !isUpdating(connection.id)) recovery.start(connection.id);
+        if (!res.writableEnded && !res.destroyed) res.destroy();
       });
       upstreamStream.pipe(res);
+      upstreamStream.on('data', () => tunnelManager.noteTraffic(connection.id, apiUrl));
     } catch (err) {
+      if (res.destroyed) return;
+      if (deadline.aborted || proxyTimedOut(err)) {
+        if (!res.headersSent) res.setHeader('x-michi-overload', 'proxy-timeout').status(504).json({ error: 'Remote Michi was slow to respond.' });
+        else res.destroy();
+        return;
+      }
       if (controller.signal.aborted) return;
       if (!res.headersSent) {
         // Recover the service independently of this renderer's request. Never
@@ -326,7 +376,7 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
       } else if (!res.writableEnded) {
         res.end();
       }
-    }
+    } finally { deadline.removeEventListener('abort', onDeadline); }
   });
 
   return router;

@@ -398,7 +398,7 @@ function describeTest(): void {
     }
   });
 
-  test('an expired scheduler lease cannot advance maintenance cursors and terminal work is recoverable', async () => {
+  test('a scheduler lease another holder took cannot advance maintenance cursors, and terminal work is recoverable', async () => {
     const { scheduler, executor, jobId } = fixture();
     try {
       const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Lease recovery', now });
@@ -430,7 +430,7 @@ function describeTest(): void {
       await scheduler.stop();
     }
   });
-  test('a new lease generation fences maintenance writes even when the same holder reacquires', async () => {
+  test('a lease that expired while its holder was busy keeps that holder\'s maintenance writes', async () => {
     const { scheduler, executor, jobId } = fixture();
     try {
       const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Generation fencing', now });
@@ -438,18 +438,14 @@ function describeTest(): void {
       const run = await beginManagedRun(scheduler, executor, jobId);
       acknowledgeSource(run, 'source-generation');
       route(run, 'source-generation', [{ kind: 'page', id: page.id }]);
-      const before = getPage(page.id, OWNER);
+      const generation = (getDb().prepare('SELECT generation FROM scheduler_lease WHERE id=1').get() as { generation: number }).generation;
       now += 90_001;
-      assert.ok(new ScheduledJobsRepository().acquireLease('maintenance-test-worker', now, 90_000));
-      const result = tool(run, 'maintenance_write_page').execute({ sourceTurnId: 'source-generation', pageId: page.id,
-        ops: [{ op: 'insert', block: { type: 'heading', text: 'Stale finding' }, after: null }] });
-      assert.equal(result.isError, true);
-      assert.match(result.content[0]!.text, /authority expired or changed/);
-      assert.equal(getPage(page.id, OWNER).revision, before.revision);
-      assert.equal((getDb().prepare('SELECT COUNT(*) AS n FROM page_maintenance_receipts').get() as { n: number }).n, 0);
+      assert.equal(new ScheduledJobsRepository().acquireLease('maintenance-test-worker', now, 90_000)?.generation, generation);
+      checked(tool(run, 'maintenance_write_page').execute({ sourceTurnId: 'source-generation', pageId: page.id,
+        ops: [{ op: 'insert', block: { type: 'heading', text: 'Finding after the stall' }, after: null }] }));
       await finish(scheduler, run);
-      assert.equal(scheduler.getRun(run.run.id).status, 'interrupted');
-      assert.equal(scheduler.getJob(jobId).conversationCursor, 0);
+      assert.equal(scheduler.getRun(run.run.id).status, 'succeeded');
+      assert.equal(scheduler.getJob(jobId).conversationCursor, 1);
     } finally {
       await scheduler.stop();
     }

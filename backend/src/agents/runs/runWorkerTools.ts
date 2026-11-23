@@ -1,5 +1,6 @@
 import {
   assertSecretFreePublicPayload,
+  isRecord,
   parseResultBundleV1,
   type ExternalActionReceiptV1,
   type GitChangeSetRefV1,
@@ -20,10 +21,49 @@ import { SUBMIT_AGENT_RESULT_TOOL, type RunWorkerToolProfile } from 'michi-runti
 export { SUBMIT_AGENT_RESULT_TOOL } from 'michi-runtime/internal/contract/tools';
 export type { RunWorkerToolProfile } from 'michi-runtime/internal/contract/tools';
 
+/**
+ * A Run worker's system prompt (PromptPolicyPort.headlessSystemPrompt). The
+ * task, its context and its result contract come in the bootstrap
+ * (runtimeRunExecutor); a chat's reply metadata has no place in a Run.
+ */
+export const RUN_WORKER_SYSTEM_PROMPT = 'You are the worker of a Michi Agent Run: you carry out one task Michi delegated to you, '
+  + 'and no person watches the work as it happens. The task, its context and the result Michi expects come in the first message. '
+  + 'When the environment or Michi refuses a command, a write or a tool, take that as a limit of the task: '
+  + 'report what you could not do instead of working around it.';
+
 function trimConclusion(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return 'The worker completed without a final assistant summary.';
   return trimmed.slice(0, 16_000);
+}
+
+/**
+ * The Result Bundle a submission stands for. Models often leave out what
+ * Michi can supply: the version, empty handoff sections and lists, and each
+ * entry's id, kind and empty fields. Anything else still fails
+ * parseResultBundleV1, which names the field.
+ */
+function completeSubmission(payload: Record<string, unknown>): Record<string, unknown> {
+  const entries = (value: unknown, prefix: string, complete: (item: Record<string, unknown>) => Record<string, unknown>) => {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) return value;
+    return value.map((item, index) => isRecord(item)
+      ? { ...item, ...complete(item), id: item.id ?? `${prefix}-${index + 1}`, kind: item.kind ?? 'unspecified' }
+      : item);
+  };
+  const receipt = (item: Record<string, unknown>) => ({ idempotencyKey: item.idempotencyKey ?? null, details: item.details ?? null });
+  return {
+    ...payload,
+    version: payload.version ?? 1,
+    source: 'submitted',
+    handoff: isRecord(payload.handoff)
+      ? { ...payload.handoff, artifactsOrChanges: payload.handoff.artifactsOrChanges ?? '', unresolvedIssues: payload.handoff.unresolvedIssues ?? '' }
+      : payload.handoff,
+    artifacts: entries(payload.artifacts, 'artifact', (item) => ({ uri: item.uri ?? null, sha256: item.sha256 ?? null, size: item.size ?? null })),
+    resourceMutations: entries(payload.resourceMutations, 'mutation', receipt),
+    externalActions: entries(payload.externalActions, 'action', (item) => ({
+      ...receipt(item), provider: item.provider ?? 'unspecified', externalId: item.externalId ?? null })),
+  };
 }
 
 export class RunResultCollector {
@@ -53,7 +93,8 @@ export class RunResultCollector {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new Error('submit_agent_result payload must be a Result Bundle object');
     }
-    const bundle = parseResultBundleV1({ ...(payload as Record<string, unknown>), source: 'submitted' }, 'submit_agent_result');
+    // Usage the worker writes is not kept: the Attempt's is measured (addUsage).
+    const { usage: _written, ...bundle } = parseResultBundleV1(completeSubmission(payload as Record<string, unknown>), 'submit_agent_result');
     const serialized = canonicalString(bundle);
     if (this.submittedCanonical !== null) {
       if (serialized !== this.submittedCanonical) throw new Error('submit_agent_result already received a different Result Bundle');
@@ -68,10 +109,18 @@ export class RunResultCollector {
   recordResourceMutation(receipt: ResourceMutationReceiptV1): void { this.resourceMutations.push({ ...receipt }); }
   recordExternalAction(receipt: ExternalActionReceiptV1): void { this.externalActions.push({ ...receipt }); }
   recordChangeSet(changeSet: GitChangeSetRefV1 | null): void { this.changeSet = changeSet ? { ...changeSet, changedFiles: [...changeSet.changedFiles] } : undefined; }
-  recordUsage(usage: RunUsageSummaryV1): void { this.usage = { ...usage }; }
+  /** Adds one turn's usage to the Attempt's. */
+  addUsage(usage: RunUsageSummaryV1): void {
+    const total = this.usage;
+    if (!total) { this.usage = { ...usage }; return; }
+    const cachedTokens = total.cachedTokens === undefined && usage.cachedTokens === undefined
+      ? undefined : (total.cachedTokens ?? 0) + (usage.cachedTokens ?? 0);
+    this.usage = { inputTokens: total.inputTokens + usage.inputTokens, outputTokens: total.outputTokens + usage.outputTokens,
+      ...(cachedTokens === undefined ? {} : { cachedTokens }) };
+  }
 
   finalize(finalAssistantText: string): ResultBundleV1 {
-    if (this.submitted) return this.submitted;
+    if (this.submitted) return this.usage ? { ...this.submitted, usage: this.usage } : this.submitted;
     const artifactsOrChanges = [
       this.artifacts.length ? `${this.artifacts.length} artifact(s)` : '',
       this.resourceMutations.length ? `${this.resourceMutations.length} resource mutation(s)` : '',

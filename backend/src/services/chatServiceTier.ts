@@ -2,6 +2,7 @@ import { isServiceTierId } from 'michi-shared';
 import { getDb } from './db';
 import { getNode, getWorkspace } from './dbRepository';
 import { DomainError } from './domainErrors';
+import { readDefaultChatServiceTier } from './chatServiceTierPreferences';
 
 // A chat's speed tier (Codex: Ultrafast). Server-owned on the node like its
 // Ultracode choice; the runtime reads it at every turn
@@ -13,6 +14,10 @@ function ownedChat(nodeId: string, userId?: string | null) {
   if (!node || node.kind !== 'chat' || node.deleted_at) return null;
   if (process.env.MICHI_CLOUD === '1' && (!userId || getWorkspace(node.workspace_id)?.owner_user_id !== userId)) return null;
   return node;
+}
+
+export function resolveDefaultChatServiceTier(userId?: string | null): string | null {
+  return readDefaultChatServiceTier(getDb(), userId);
 }
 
 /** Save the tier (null: standard) for a chat of `userId`'s. */

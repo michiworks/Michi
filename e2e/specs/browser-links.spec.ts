@@ -47,8 +47,6 @@ test('links and agent requests follow the saved Browser preference', async ({ pa
   await expect.poll(() => page.evaluate(() => (window as any).externalUrls)).toContain('https://example.com/agent');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('michi:v1:prefs')!).linkOpenTarget)).toBe('external');
   await page.reload();
-  // The mock workspace API intentionally starts empty after a reload.
-  await page.getByRole('dialog', { name: 'New workspace' }).getByRole('button', { name: 'Close', exact: true }).click();
   await clickLink('https://example.com/restored');
   await expect.poll(() => page.evaluate(() => (window as any).externalUrls)).toContain('https://example.com/restored');
 });

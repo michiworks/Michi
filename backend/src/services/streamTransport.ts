@@ -1,9 +1,10 @@
+import { stalledDuring } from './performanceDiagnostics';
 import { randomBytes } from 'node:crypto';
 import { request, type ClientRequest, type IncomingHttpHeaders, type IncomingMessage, type Server } from 'node:http';
 import { StringDecoder } from 'node:string_decoder';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import { STREAM_TRANSPORT_PATH, STREAM_MAX_BODY_BYTES, STREAM_MAX_FRAME_BYTES, type StreamTransportResponse } from 'michi-shared';
+import { MICHI_OVERLOAD_HEADER, STREAM_TRANSPORT_PATH, STREAM_MAX_BODY_BYTES, STREAM_MAX_FRAME_BYTES, type StreamTransportResponse } from 'michi-shared';
 import { isAllowedLocalOrigin } from './localOrigins';
 import { VIA_HEADER } from './accessLog';
 import { createSlowConsumerGuard } from './httpSse';
@@ -76,8 +77,10 @@ export function createStreamTransport() {
       socket.send(JSON.stringify(frame));
       guard.check();
     };
+    let pingAt = Date.now();
     const heartbeat = setInterval(() => {
-      if (!alive) { socket.terminate(); return; }
+      if (!alive && !stalledDuring(pingAt)) { socket.terminate(); return; }
+      pingAt = Date.now();
       alive = false;
       socket.ping();
     }, 20_000);
@@ -160,7 +163,12 @@ export function createStreamTransport() {
         agent: false,
       });
       channels.set(id, upstream);
-      const headerTimer = setTimeout(() => upstream.destroy(new Error('Stream response timed out')), 30_000);
+      const startedAt = Date.now();
+      const expireHeaders = () => upstream.destroy(new Error('Stream response timed out'));
+      let headerTimer = setTimeout(() => {
+        if (stalledDuring(startedAt)) { headerTimer = setTimeout(expireHeaders, 2000); headerTimer.unref(); }
+        else expireHeaders();
+      }, 30_000);
       headerTimer.unref();
       let ended = false;
       const finish = (error?: Error) => {
@@ -176,7 +184,7 @@ export function createStreamTransport() {
       upstream.on('response', (response) => {
         clearTimeout(headerTimer);
         const decoder = new StringDecoder('utf8');
-        send({ type: 'headers', id, status: response.statusCode ?? 502 });
+        send({ type: 'headers', id, status: response.statusCode ?? 502, ...(response.headers[MICHI_OVERLOAD_HEADER] ? { overloaded: true } : {}) });
         response.on('data', (data: Buffer) => {
           const text = decoder.write(data);
           if (text) send({ type: 'data', id, text });

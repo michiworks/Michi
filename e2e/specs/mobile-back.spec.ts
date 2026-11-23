@@ -205,6 +205,14 @@ test('Back returns to the conversation a branch was opened from, by swipe, ‹ a
     await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
     await goTo('Alternative plan');
     await expect(page.getByRole('button', { name: 'Go back' })).toBeVisible();
+    const controls = page.locator('.terminal-topbar-controls');
+    const [sidebar, back, plus] = await Promise.all([
+      '.t-sidebar-toggle path', '[aria-label="Go back"] path', '.topbar-new-chat path',
+    ].map(selector => controls.locator(selector).boundingBox()));
+    expect(sidebar && back && plus).toBeTruthy();
+    const leftGap = back!.x - (sidebar!.x + sidebar!.width);
+    const rightGap = plus!.x - (back!.x + back!.width);
+    expect(Math.abs(leftGap - rightGap)).toBeLessThan(1);
 
     const touch = finger(cdp, page);
     await touch.down(4, 420);

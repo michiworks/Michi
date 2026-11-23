@@ -9,7 +9,7 @@ import WorkspaceRow, { type WorkspaceRowMove } from './WorkspaceRow';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { descendants } from '../../state/tree';
 import { flattenBranchIds, useSidebarTreeController } from './sidebar/useSidebarTreeController';
-import { EARLIER_GROUP_KEY, splitEarlierWorkspaces } from './sidebar/earlierWorkspaces';
+import { EARLIER_GROUP_KEY, splitEarlierWorkspaces } from '../../state/earlierWorkspaces';
 import { PROVISIONAL_LABEL_STYLE, rowLabel, type RowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
 import { Row } from './primitives';

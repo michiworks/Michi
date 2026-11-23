@@ -58,23 +58,68 @@ export function instrumentDatabase(database: DatabaseSync, name: string, report:
   return database;
 }
 
+const stalls: Array<{ start: number; end: number }> = [];
+let monitorDueAt: number | undefined;
+let monitorThresholdMs = 250;
+
+/** A timer may run before the monitor's delayed callback. Include that outstanding interval. */
+export function stalledDuring(start: number, end = Date.now()): boolean {
+  return stalledTimeDuring(start, end) > 0;
+}
+
+/** Wall-clock time unavailable for keepalives. Clip both recorded and outstanding stalls
+ * to the caller's observation window so repeated sweeps cannot credit the same time twice. */
+export function stalledTimeDuring(start: number, end: number): number {
+  if (end <= start) return 0;
+  let elapsed = 0;
+  let cursor = start;
+  for (const stall of stalls) {
+    elapsed += Math.max(0, Math.min(end, stall.end) - Math.max(cursor, stall.start));
+    cursor = Math.max(cursor, stall.end);
+  }
+  if (monitorDueAt !== undefined && end - monitorDueAt >= monitorThresholdMs) {
+    elapsed += Math.max(0, end - Math.max(cursor, monitorDueAt));
+  }
+  return elapsed;
+}
+
+function readThreadCpu(): NodeJS.CpuUsage | undefined {
+  try { return process.threadCpuUsage?.(); } catch { return undefined; }
+}
+
 /** Logs long event-loop stalls alongside recent synchronous operations, including idle stalls. */
 export function startEventLoopDiagnostics(report: Sink = sink, intervalMs = 1000, thresholdMs = 250): () => void {
   const histogram = monitorEventLoopDelay({ resolution: 20 });
   histogram.enable();
   let previous = performance.now();
   let previousUtilization = performance.eventLoopUtilization();
+  let cpu = readThreadCpu();
+  let faults = process.resourceUsage().majorPageFault;
+  monitorDueAt = Date.now() + intervalMs; monitorThresholdMs = thresholdMs;
   const timer = setInterval(() => {
     const now = performance.now();
     const delayMs = Math.max(histogram.max / 1e6, now - previous - intervalMs);
     const utilization = performance.eventLoopUtilization(previousUtilization);
     previousUtilization = performance.eventLoopUtilization();
+    const wallMs = now - previous;
     previous = now; histogram.reset();
-    if (delayMs >= thresholdMs) reportSafely(report, 'event loop stalled', {
-      delayMs: Math.round(delayMs), utilization: utilization.utilization,
-      recentSync: recent.filter(item => Date.now() - item.endedAt < 60_000),
-    });
+    const end = Date.now();
+    const thread = readThreadCpu();
+    const majorFaults = process.resourceUsage().majorPageFault;
+    monitorDueAt = end + intervalMs;
+    if (delayMs >= thresholdMs) {
+      stalls.push({ start: end - Math.min(wallMs, delayMs), end });
+      if (stalls.length > 64) stalls.shift();
+      const { rss, heapUsed } = process.memoryUsage();
+      reportSafely(report, 'event loop stalled', {
+        delayMs: Math.round(delayMs), utilization: utilization.utilization,
+        wallMs: Math.round(wallMs), majorPageFaults: majorFaults - faults, rss, heapUsed,
+        ...(thread && cpu ? { threadCpuMs: Math.round((thread.user + thread.system - cpu.user - cpu.system) / 1000) } : {}),
+        recentSync: recent.filter(item => end - item.endedAt < 60_000),
+      });
+    }
+    cpu = thread; faults = majorFaults;
   }, intervalMs);
   timer.unref();
-  return () => { clearInterval(timer); histogram.disable(); };
+  return () => { clearInterval(timer); histogram.disable(); monitorDueAt = undefined; stalls.length = 0; };
 }

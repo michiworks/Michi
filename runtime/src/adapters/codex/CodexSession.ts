@@ -42,7 +42,7 @@ import { hostEventSink } from '../../core/hostEventSink';
 import { prepareAttachments } from '../../core/attachments';
 import { formElicitationContent, formElicitationFields } from '../../core/formElicitation';
 import { askUserAnswers } from '../../mcp-host/askUser';
-import { codexChatTurnPolicy } from './codexTurnPolicy';
+import { codexChatTurnPolicy, codexRunTurnPolicy } from './codexTurnPolicy';
 import { CODEX_RESTRICTED_TURN_POLICY } from './codexRestrictedProfile';
 import { CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, isCodexModeKind } from './codexProtocol';
 import { codexSpawnSignal } from './codexCollab';
@@ -116,6 +116,9 @@ export interface CodexSessionDeps {
   toolProfile?: RuntimeToolProfile;
   /** Durable permission broker for Agent Runs. Chat sessions omit this. */
   permissionBroker?: RuntimePermissionBroker;
+  /** RuntimeSessionBootstrapOptions.workspaceAccess and nativeShell; a headless owner's only. */
+  workspaceAccess?: 'read_only' | 'read_write';
+  nativeShell?: false;
   recover?: (session: CodexSession) => Promise<void>;
   cancelTimeoutMs?: number;
   /** How long a tool approval waits for the user before it is declined. Default 300s. */
@@ -179,10 +182,29 @@ export class CodexSession implements AgentSession {
   private readonly toolProfile: RuntimeToolProfile | undefined;
   /** Durable permission broker for Agent Runs. Undefined for chat sessions. */
   private readonly permissionBroker: RuntimePermissionBroker | undefined;
+  /** An Agent Run's access to its cwd (workspaceAccess); undefined for a chat. */
+  private readonly workspaceAccess: 'read_only' | 'read_write' | undefined;
+  /** An Agent Run the host denies the shell: its threads run with Codex's command tools off (CODEX_SHELL_FEATURES_OFF). */
+  public readonly shellOff: boolean;
 
   /** A restricted session (the Michi assistant): read-only sandbox, every approval declined (host profile). */
   get isAssistant(): boolean {
     return this.host.profile.isRestricted(this.toolProfile);
+  }
+
+  /** An Agent Run: a headless owner whose calls its permission broker decides. */
+  get agentRun(): boolean {
+    return !this.interactive && this.permissionBroker !== undefined;
+  }
+
+  /** An Agent Run with read-only access (workspaceAccess). */
+  get readOnlyRun(): boolean {
+    return this.workspaceAccess === 'read_only';
+  }
+
+  /** The thread's sandbox is read-only: the assistant's, or a read-only Agent Run's. */
+  get readOnlySandbox(): boolean {
+    return this.isAssistant || this.readOnlyRun;
   }
 
   /** Either Meta agent toolset: read-only offline turns, every approval declined (assistant/policy.ts). */
@@ -276,10 +298,10 @@ export class CodexSession implements AgentSession {
     { resolve: (optionId: string | null) => void; timer: NodeJS.Timeout; toolName?: string; forced?: boolean }
   >();
 
-  // User input state — same pattern as permissions
+  // User input state — as permissions, but a question waits for the user with no time limit
   private readonly pendingUserInputs = new Map<
     number,
-    { resolve: (answers: UserInputAnswer[] | null) => void; timer: NodeJS.Timeout }
+    { resolve: (answers: UserInputAnswer[] | null) => void }
   >();
 
   /** Called when a tool is granted always-allow, with the canonical tool name. */
@@ -324,6 +346,8 @@ export class CodexSession implements AgentSession {
     this.nativeSessionId = deps.threadId || null;
     this.toolProfile = deps.toolProfile;
     this.permissionBroker = deps.permissionBroker;
+    this.workspaceAccess = this.interactive ? undefined : deps.workspaceAccess;
+    this.shellOff = !this.interactive && deps.nativeShell === false;
     this.recover = deps.recover;
     this.cancelTimeoutMs = deps.cancelTimeoutMs ?? 5_000;
     this.approveTimeoutMs = deps.approveTimeoutMs ?? APPROVE_TIMEOUT_MS;
@@ -498,7 +522,8 @@ export class CodexSession implements AgentSession {
       const mainTurnStart = this.client.request('turn/start', codexTurnStartParams({
         // The Michi assistant runs read-only and offline whatever the chat's mode.
         policy: this.isAssistant ? CODEX_RESTRICTED_TURN_POLICY
-          : this.interactive ? codexChatTurnPolicy(this.permissionModeForTurn!, this.cwd, turnGuard) : {},
+          : this.interactive ? codexChatTurnPolicy(this.permissionModeForTurn!, this.cwd, turnGuard)
+            : codexRunTurnPolicy(this.workspaceAccess, this.cwd),
         threadId: this.threadId,
         input: turnInput,
         effort: this.effort,
@@ -791,7 +816,6 @@ export class CodexSession implements AgentSession {
   respondToUserInput(requestId: number, answers: UserInputAnswer[]): void {
     const entry = this.pendingUserInputs.get(requestId);
     if (!entry) return;
-    clearTimeout(entry.timer);
     this.pendingUserInputs.delete(requestId);
     entry.resolve(answers);
   }
@@ -799,7 +823,6 @@ export class CodexSession implements AgentSession {
   skipUserInput(requestId: number): void {
     const entry = this.pendingUserInputs.get(requestId);
     if (!entry) return;
-    clearTimeout(entry.timer);
     this.pendingUserInputs.delete(requestId);
     entry.resolve(null);
   }
@@ -852,11 +875,7 @@ export class CodexSession implements AgentSession {
         signal?.removeEventListener('abort', onAbort);
         resolve(value);
       };
-      const timer = setTimeout(() => {
-        this.pendingUserInputs.delete(requestId);
-        finish(null);
-      }, this.approveTimeoutMs);
-      this.pendingUserInputs.set(requestId, { resolve: finish, timer });
+      this.pendingUserInputs.set(requestId, { resolve: finish });
       signal?.addEventListener('abort', onAbort, { once: true });
       if (signal?.aborted) onAbort();
     });
@@ -919,6 +938,8 @@ export class CodexSession implements AgentSession {
           workspaceId: this.workspaceId,
           toolName,
           input: params,
+          // Codex asks only to run a call its sandbox would not: approved, it runs unsandboxed.
+          outsideSandbox: true,
         }), signal ? AbortSignal.any([this.interactionAbort.signal, signal]) : this.interactionAbort.signal);
       } catch {
         respond({ decision: 'decline' });
@@ -1037,10 +1058,10 @@ export class CodexSession implements AgentSession {
 
   private clearInteractions(): void {
     this.interactionAbort.abort();
-    for (const entries of [this.pendingPermissions, this.pendingUserInputs]) {
-      for (const entry of entries.values()) { clearTimeout(entry.timer); entry.resolve(null); }
-      entries.clear();
-    }
+    for (const entry of this.pendingPermissions.values()) { clearTimeout(entry.timer); entry.resolve(null); }
+    this.pendingPermissions.clear();
+    for (const entry of this.pendingUserInputs.values()) entry.resolve(null);
+    this.pendingUserInputs.clear();
   }
 
   isBusy(): boolean { return this.state === 'in_turn' || (this.state !== 'crashed' && !!this.turnLock); }
@@ -1181,8 +1202,8 @@ export class CodexSession implements AgentSession {
         if (!r.ok) return { error: r.error };
         return { relPath: r.relPath, mimeType: r.mimeType, size: r.size };
       },
-      onAskUser: async (questions: UserInputQuestion[]) => {
-        const answers = await this.requestUserInput(questions);
+      onAskUser: async (questions: UserInputQuestion[], signal?: AbortSignal) => {
+        const answers = await this.requestUserInput(questions, signal);
         return answers && askUserAnswers(questions, answers);
       },
       ...(!this.isMetaAgent && this.interactive ? {
@@ -1613,6 +1634,16 @@ export class CodexSession implements AgentSession {
     this.idleChildEnded.clear();
     // Michi stops listening to the children: their outcome will not arrive.
     this.endBackgroundSubagents(ends);
+
+    // A Run's commands end with it: Codex keeps a command running after
+    // turn/interrupt, as a background terminal of the thread.
+    if (this.agentRun) {
+      await this.client.request('thread/backgroundTerminals/clean', { threadId: this.threadId }, 2_000).catch((err: unknown) => {
+        this.host.observability.log('warn', 'chat', 'codex did not stop an Agent Run thread\'s background commands', {
+          nodeId: this.id, threadId: this.threadId, error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
 
     // Best-effort thread/unsubscribe (skip if crashed)
     try {

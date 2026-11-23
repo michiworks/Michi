@@ -1,0 +1,11 @@
+-- 0108_context_tombstone_snapshot: what a deleted Artifact was, so its page can bring it back.
+--
+-- Unified pages (docs/features/unified-pages.md): deleting an Artifact sends
+-- its saved page to the page trash. Restoring that page registers the
+-- Artifact again under its id and @name (services/pages/savedPages.ts
+-- restoreSavedPageArtifacts), which needs the row deleteContext removed: its
+-- name, path or address, type, kind, provenance and pin, as JSON. The id's
+-- tombstone goes when the Artifact comes back. Rows tombstoned before this
+-- migration have no snapshot; their pages come back under a name made from
+-- the page itself. runTombstoneGc drops snapshots with their tombstones.
+ALTER TABLE context_tombstones ADD COLUMN snapshot TEXT;

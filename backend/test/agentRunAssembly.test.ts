@@ -68,8 +68,8 @@ describe('AgentRunAssembly', () => {
     assert.deepEqual(await assembly.start(), { launched: 0, reclaimed: 0, waiting: 0, watchesEvaluated: 0, deliveriesRetried: 0, failures: [] });
     assert.equal(assembly.activeTimerCount(), 0);
     const disabledInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
-    await assert.rejects(() => disabledInvoker.invoke('list_agents', {}), /disabled/);
-    await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'operation-1'), /unavailable/);
+    await assert.rejects(() => disabledInvoker.invoke('list_agents', {}), /Agent Runs are off\. Turn them on in Settings › Experimental\./);
+    await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'operation-1'), /Agent Runs are off/);
     await assembly.runMaintenance();
     assert.equal(clock.timers.size, 0);
   });
@@ -97,8 +97,36 @@ describe('AgentRunAssembly', () => {
     enabled = false;
     assert.equal(assembly.enabled, false);
     const newlyDisabledInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
-    await assert.rejects(() => newlyDisabledInvoker.invoke('list_agents', {}), /disabled/);
-    await assert.rejects(() => existingInvoker.invoke('list_agents', {}), /disabled/);
+    await assert.rejects(() => newlyDisabledInvoker.invoke('list_agents', {}), /Agent Runs are off/);
+    await assert.rejects(() => existingInvoker.invoke('list_agents', {}), /Agent Runs are off/);
+  });
+
+  test('the Settings switch starts the service when turned on after boot and closes admission when turned off', async () => {
+    let enabled = false;
+    const clock = new FakeClock();
+    const assembly = createAgentRunAssembly({ isEnabled: () => enabled, dataDir: tmpDir, clock,
+      coordinator: fakeCoordinator(), watches: fakeWatches(),
+      recoverySource: { list: () => [], reclaimExpired: () => false },
+      retention: { cleanupExpired: async () => [] } as any });
+    await assembly.start();
+    assert.equal(assembly.activeTimerCount(), 0, 'off at boot: nothing runs');
+
+    enabled = true;
+    await assembly.featureSwitched();
+    assert.equal(assembly.activeTimerCount(), 2, 'on: started as at boot');
+    const invoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
+
+    enabled = false;
+    await assembly.featureSwitched();
+    assert.equal(assembly.activeTimerCount(), 2, 'off: Runs already going keep their heartbeat');
+    await assert.rejects(() => invoker.invoke('spawn_agent', {}), /Agent Runs are off/);
+    await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'after-off'), /Agent Runs are off/);
+
+    enabled = true;
+    await assembly.featureSwitched();
+    assert.equal(assembly.activeTimerCount(), 2, 'on again: not started twice');
+    await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'bad-request'), (error: Error) => !/Agent Runs are off|unavailable/.test(error.message),
+      'admission is open again, so the request itself is what gets checked');
   });
 
   test('hands a runtime session no Agent Run tools at all while the feature is off', () => {

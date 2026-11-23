@@ -1,53 +1,45 @@
-import type { MemoryRecord, ReplyMemorySource, ReplyMemorySourcesResponse } from 'michi-shared';
-import { getDb, prepareCached } from '../db';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import type { MemoryRecord } from 'michi-shared';
+import { prepareCached } from '../db';
 import { log } from '../logger';
 import { stripSentinelsStreamingSafe } from '../messageSerialization';
 import { digitRuns } from './consolidation';
 import type { MemoryPack, MemoryPackItem } from './contextBuilder';
-import {
-  consolidationRows, conversationWorkspaceId, currentCorrection, markMemoriesUsed, memoryTransaction, readMemoryMode, storedMemories,
-  type StoredMemory,
-} from './memoryRepository';
-import { getConversationMemoryMode, getMemorySettings, type MemoryCaller } from './memoryService';
+import { markMemoriesUsed, readMemoryMode, storedMemories, type StoredMemory } from './memoryRepository';
 import { COMMON_TERMS, segmentTerms } from './memoryTerms';
 import { createRecallMemo, docTerms, queryAtoms, recallTurnMatch } from './recallIndex';
 import { vouchedForRecall } from './typedText';
 
 /**
  * Reply sources (spec round 10 §T): which memories a reply repeated, of what
- * its conversation's session was given, so a quiet line under the reply can
- * say what it was based on. Michi tracks this itself: no model marker, and no
- * prompt or stream change. Past-conversation excerpts are never sources: a
- * reply shares their words far more often than it uses them.
+ * its conversation's session was given, so that a used memory's last_used_at
+ * moves (nothing shows them: the line under the reply went on 2026-11-17).
+ * Michi tracks this itself: no model marker, and no prompt or stream change.
+ * Past-conversation excerpts are never sources: a reply shares their words
+ * far more often than it uses them.
  *
  *  - The ledger (in memory, per conversation, LRU): the memories the
  *    session's pinned sections showed last (noteDelivered, from
  *    memoryInjection's delivery), and per turn the related memories its pack
  *    carried and what memory_search returned in it (noteSearched).
- *  - When a turn finalizes (attributeTurn, a ChatHub.onTurnFinalized
- *    listener after recall indexed it), the candidates are the pinned items
+ *  - When a turn finalizes (attributeTurnInBackground, an onTurnFinalized
+ *    listener, after recall indexed it), the candidates are the pinned items
  *    and the items of this turn and the two before; one is used when recall's
  *    own gate (recallTurnMatch) matches it to the turn's document (whose own
  *    terms do not count toward how common they are), and the reply adds what
  *    matched: two pieces of evidence the user did not write (a matched part
  *    in the reply, a number of the item in it), or one that names the item
  *    (one of its keywords, a number of three digits or more or with a
- *    decimal). Lexical, so it may miss a paraphrase: the line says
- *    it may not list everything. Nothing here reads meaning, and nothing is
- *    shown to a model. The checks of one turn share their index reads, and a
- *    candidate whose words the reply cannot add is never searched.
+ *    decimal). Lexical, so it may miss a paraphrase. Nothing here reads
+ *    meaning, and nothing is shown to a model. The checks of one turn share
+ *    their index reads, and a candidate whose words the reply cannot add is
+ *    never searched.
  *  - A used memory's last_used_at (migration 0091) moves to now: what keeps
  *    Michi's own workspace notes from going stale (validity.ts).
- *  - The rows (memory_turn_sources, migration 0078) hold ids only; triggers
- *    drop them when a memory or a conversation goes, and the read path
- *    (replySourcesView) reads the memory rows (older rows may name
- *    past-conversation turns) and checks each again: a memory merged into
- *    another shows the one it went into, a corrected or removed one shows
- *    nothing.
- *  - Only turns Michi indexes get rows: a person-typed, completed turn of a
- *    conversation that learns, V's included. Use only and Off chats,
- *    scheduled-job turns, check-ins, posts and cancelled or failed turns get
- *    none.
+ *  - Only turns Michi indexes are attributed: a person-typed, completed turn
+ *    of a conversation that learns, V's included. Use only and Off chats,
+ *    scheduled-job turns, check-ins, posts and cancelled or failed turns are
+ *    not.
  */
 
 /** Where an item came from: a memory_search in the turn, or a section of its memory pack. */
@@ -87,7 +79,7 @@ const LIMITS = Object.freeze({
 const ledgers = new Map<string, NodeLedger>();
 
 const SECTION_RANK: Record<ReplySourceSection, number> = {
-  search: 0, related: 1, recent: 2, saved: 3, preferences: 4, profile: 5,
+  search: 0, related: 1, recent: 2, saved: 3, companion: 3, preferences: 4, profile: 5,
 };
 
 /** The node's ledger, touched (LRU); a ledger of another owner starts over. */
@@ -124,7 +116,7 @@ function packMemories(items: readonly MemoryPackItem[]): LedgerItem[] {
   return items.flatMap((item) => (item.kind === 'memory' ? [{ id: item.id, section: item.section }] : []));
 }
 
-const PINNED_SECTIONS = new Set<MemoryPackItem['section']>(['saved', 'preferences', 'profile']);
+const PINNED_SECTIONS = new Set<MemoryPackItem['section']>(['saved', 'companion', 'preferences', 'profile']);
 
 /**
  * A turn's memory pack was delivered to its session (memoryInjection's
@@ -199,7 +191,7 @@ export interface TurnAttribution {
   candidates: LedgerItem[];
   /** Candidates recall's gate was asked about. */
   evaluated: number;
-  /** What the reply was based on, as stored. */
+  /** What the reply was based on: these memories were marked used. */
   used: LedgerItem[];
 }
 
@@ -329,19 +321,23 @@ function settleLedger(ledger: NodeLedger, turnId: string): void {
 }
 
 /**
- * A turn finalized (ChatHub.onTurnFinalized, after recallIndex.indexTurn):
- * stores which of what its session was given its reply repeated, at most
- * LIMITS.sources, checking at most LIMITS.evaluated
+ * The synchronous evaluation of a finalized turn, already indexed (the server
+ * runs attributeTurnInBackground): marks used which of what its session was
+ * given its reply repeated, at most LIMITS.sources, checking at most LIMITS.evaluated
  * candidates in priority order (fewer in a large workspace: evaluatedDocs). Only a completed turn a person typed whose
  * recall document exists and is not hidden, of an owner whose memory is on,
- * gets rows; the rows exist when this returns. Returns what it considered
- * and stored (an evaluation records it); null when the turn gets none. Never
- * throws.
+ * is attributed; the marks are written when this returns. Returns what it
+ * considered and used (an evaluation records it); null when the turn is not
+ * attributed. Never throws.
+ * @testonly
  */
 export function attributeTurn(turn: AttributionTurn): TurnAttribution | null {
   const started = performance.now();
   try {
-    const result = attribute(turn);
+    const steps = attribute(turn);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    const result = step.value;
     if (result) {
       log.debug('workspace', 'reply sources', {
         turnId: turn.turnId, candidates: result.candidates.length, evaluated: result.evaluated, used: result.used.length,
@@ -356,7 +352,26 @@ export function attributeTurn(turn: AttributionTurn): TurnAttribution | null {
   }
 }
 
-function attribute(turn: AttributionTurn): TurnAttribution | null {
+/** Snapshot the delivered items while the turn still owns the ledger. Indexing and recall
+ * run after the foreground turn returns. A new pack can arrive at any yield point. */
+export async function attributeTurnInBackground(turn: AttributionTurn, index: () => void): Promise<void> {
+  const live = ledgers.get(turn.nodeId);
+  const eligible = turn.humanOrigin && turn.persisted !== false && turn.outcome === 'completed';
+  const snapshot = live && eligible ? { ownerUserId: live.ownerUserId, pinned: [...live.pinned],
+    turns: new Map([...live.turns].map(([id, items]) => [id, [...items]])), order: [...live.order] } : null;
+  if (snapshot && live) settleLedger(live, turn.turnId);
+  else dropTurn(turn.nodeId, turn.turnId);
+  await yieldToRequests();
+  try {
+    index();
+    const steps = attribute(turn, snapshot);
+    while (!steps.next().done) await yieldToRequests();
+  } catch (error) {
+    log.warn('workspace', 'reply sources: a turn was not attributed', { turnId: turn.turnId, error: String(error) });
+  }
+}
+
+function* attribute(turn: AttributionTurn, snapshot?: NodeLedger | null): Generator<void, TurnAttribution | null> {
   if (!turn?.nodeId || !turn.turnId) return null;
   const none = () => { dropTurn(turn.nodeId, turn.turnId); return null; };
   if (turn.persisted === false || turn.humanOrigin !== true) return none();
@@ -366,7 +381,8 @@ function attribute(turn: AttributionTurn): TurnAttribution | null {
   const ownerUserId = doc.owner_user_id;
   if (process.env.MICHI_CLOUD === '1' && turn.ownerUserId && turn.ownerUserId !== ownerUserId) return none();
   if ((readMemoryMode(ownerUserId) ?? 'auto') === 'off') return none();
-  const ledger = ledgerOf(ownerUserId, turn.nodeId, false);
+  const deferred = snapshot !== undefined;
+  const ledger = deferred ? (snapshot?.ownerUserId === ownerUserId ? snapshot : null) : ledgerOf(ownerUserId, turn.nodeId, false);
   // Candidates: this turn's searches first, then the pack's related memories, then the pinned sections, the earlier turns' after this one's.
   const pools: LedgerItem[][] = ledger ? [
     ledger.turns.get(turn.turnId) ?? [],
@@ -390,7 +406,7 @@ function attribute(turn: AttributionTurn): TurnAttribution | null {
   const terms = docTerms(doc);
   // The checks of this turn read the index once between them (nothing writes to it meanwhile), and fewer of them run in a
   // large workspace.
-  const memo = createRecallMemo();
+  const memo = deferred ? undefined : createRecallMemo();
   const documents = doc.workspace_id ? (prepareCached(WORKSPACE_DOCS_SQL).get(doc.workspace_id) as { n: number }).n : 0;
   const checks = Math.max(1, Math.min(LIMITS.evaluated, Math.floor(LIMITS.evaluatedDocs / Math.max(1, documents))));
   const considered: LedgerItem[] = [];
@@ -409,6 +425,7 @@ function attribute(turn: AttributionTurn): TurnAttribution | null {
     if (![...atoms].some((atom) => terms.has(atom))) continue;
     // Nor can the reply add what it holds when no term of it is in the reply and missing from the user's words, nor a number.
     if (!replyCouldAdd(query, atoms, replyTerms, userTerms)) continue;
+    if (deferred) yield;
     evaluated += 1;
     gateCalls += 1;
     // The reply's own turn does not make what it repeats look common (it holds every term it repeats).
@@ -416,86 +433,19 @@ function attribute(turn: AttributionTurn): TurnAttribution | null {
     if (!matched || !replyAdds(matched, query, keys, replyTerms, userTerms)) continue;
     used.push(item);
   }
-  const kept = used.slice(0, LIMITS.sources);
-  const now = Date.now();
-  memoryTransaction(() => {
-    prepareCached('DELETE FROM memory_turn_sources WHERE turn_id = ?').run(turn.turnId);
-    const insert = prepareCached(`INSERT OR IGNORE INTO memory_turn_sources (turn_id, item_kind, item_id, owner_user_id, node_id, rank, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`);
-    kept.forEach((item, rank) => {
-      insert.run(turn.turnId, 'memory', item.id, ownerUserId, turn.nodeId, rank, now);
-    });
-    markMemoriesUsed(ownerUserId, kept.map((item) => item.id), now);
-  });
-  if (ledger) settleLedger(ledger, turn.turnId);
-  return { docId: doc.id, candidates: considered, evaluated, used: kept };
-}
-
-// ── reading ──────────────────────────────────────────────────────────────────
-
-interface SourceRow { turn_id: string; item_id: string; rank: number }
-
-/** The user message of a turn, for a source link that opens it. */
-function userMessageOf(turnId: string | null | undefined): string | null {
-  if (!turnId) return null;
-  return (prepareCached('SELECT user_message_id FROM turns WHERE turn_id = ?').get(turnId) as { user_message_id: string | null } | undefined)?.user_message_id ?? null;
-}
-
-/** A memory as a view shows it: itself while active; the note it was merged into when consolidation put it away; nothing else. */
-function shownMemory(ownerUserId: string, stored: StoredMemory | undefined): StoredMemory | null {
-  if (!stored) return null;
-  if (stored.record.status === 'active') return stored;
-  if (stored.record.status !== 'superseded') return null;
-  if (!consolidationRows(ownerUserId, [stored.record.id])[0]?.mergedIntoId) return null; // corrected: no longer what it said
-  return currentCorrection(ownerUserId, stored.record.id);
-}
-
-function memorySource(stored: StoredMemory): ReplyMemorySource {
-  const { record } = stored;
-  const nodeId = record.source?.nodeId;
-  return {
-    kind: 'memory', memoryId: record.id, text: record.body,
-    savedBy: record.origin === 'explicit' ? 'user' : record.importSource ? 'import' : 'michi',
-    ...(record.importSource ? { importSource: record.importSource } : {}),
-    at: record.observedAt ?? record.createdAt,
-    from: stored.sourceTitle && nodeId ? { nodeId, messageId: record.source?.messageId ?? userMessageOf(record.source?.turnId), title: stored.sourceTitle } : null,
-  };
-}
-
-/**
- * GET /api/nodes/:nodeId/memory-sources: for each of these assistant
- * messages of the owner's conversation, what its reply was based on, each
- * item checked again now. Another owner's conversation, or one in Trash, is
- * not_found; with memory off for the owner or in the conversation, nothing.
- * Message ids of other conversations, or inherited from a parent, name no
- * turn here and answer nothing.
- */
-export function replySourcesView(caller: MemoryCaller, nodeId: string, messageIds: readonly string[]): ReplyMemorySourcesResponse {
-  const mode = getConversationMemoryMode(caller, nodeId);
-  const ownerUserId = caller.ownerUserId;
-  if (mode === 'off' || getMemorySettings(ownerUserId).mode === 'off' || messageIds.length === 0) return { messages: [] };
-  const workspaceId = conversationWorkspaceId(nodeId);
-  const turns = getDb().prepare(`SELECT turn_id, assistant_message_id FROM turns WHERE node_id = ? AND assistant_message_id IN (SELECT value FROM json_each(?))`)
-    .all(nodeId, JSON.stringify([...new Set(messageIds)])) as Array<{ turn_id: string; assistant_message_id: string }>;
-  if (turns.length === 0) return { messages: [] };
-  const rows = getDb().prepare(`SELECT turn_id, item_id, rank FROM memory_turn_sources
-      WHERE owner_user_id = ? AND node_id = ? AND item_kind = 'memory' AND turn_id IN (SELECT value FROM json_each(?)) ORDER BY turn_id, rank`)
-    .all(ownerUserId, nodeId, JSON.stringify(turns.map((row) => row.turn_id))) as unknown as SourceRow[];
-  const memories = new Map(storedMemories(ownerUserId, [...new Set(rows.map((row) => row.item_id))]).map((stored) => [stored.record.id, stored]));
-  const messages: ReplyMemorySourcesResponse['messages'] = [];
-  for (const { turn_id: turnId, assistant_message_id: messageId } of turns) {
-    const sources: ReplyMemorySource[] = [];
-    const shown = new Set<string>();
-    for (const row of rows) {
-      if (row.turn_id !== turnId) continue;
-      const stored = shownMemory(ownerUserId, memories.get(row.item_id));
-      if (!stored || shown.has(stored.record.id) || !memoryShowable(stored, ownerUserId, workspaceId)) continue;
-      shown.add(stored.record.id);
-      sources.push(memorySource(stored));
-    }
-    if (sources.length > 0) messages.push({ messageId, sources });
+  let kept = used.slice(0, LIMITS.sources);
+  if (deferred && kept.length) {
+    const current = prepareCached(TURN_DOC_SQL).get(turn.turnId) as TurnDoc | undefined;
+    if (!current || current.id !== doc.id || current.hidden || current.owner_user_id !== ownerUserId
+      || current.workspace_id !== doc.workspace_id || current.content !== doc.content || readMemoryMode(ownerUserId) === 'off') return none();
+    const visible = new Set(storedMemories(ownerUserId, kept.map(item => item.id))
+      .filter(stored => memoryShowable(stored, ownerUserId, doc.workspace_id)
+        && stored.record.version === memories.get(stored.record.id)?.record.version).map(stored => stored.record.id));
+    kept = kept.filter(item => visible.has(item.id));
   }
-  return { messages };
+  markMemoriesUsed(ownerUserId, kept.map((item) => item.id), Date.now());
+  if (ledger && !deferred) settleLedger(ledger, turn.turnId);
+  return { docId: doc.id, candidates: considered, evaluated, used: kept };
 }
 
 /**

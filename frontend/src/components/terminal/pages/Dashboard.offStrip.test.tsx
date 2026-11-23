@@ -45,6 +45,7 @@ describe('Dashboard panes off the strip', () => {
   it('marks a pane scrolled off the strip, and its top-bar caption, for the loop pause until it comes back', () => {
     const { container } = render(
       <div className="terminal-shell">
+        <div data-pane-caption-fills><div data-pane-caption-fill="n1" /><div data-pane-caption-fill="n2" /></div>
         <div data-pane-captions><div data-pane-caption-id="n1" /><div data-pane-caption-id="n2" /></div>
         <TerminalDashboard />
       </div>,
@@ -52,6 +53,7 @@ describe('Dashboard panes off the strip', () => {
     const strip = container.querySelector<HTMLElement>('.terminal-dashboard')!;
     const pane = strip.querySelector<HTMLElement>(':scope > [data-node-id="n2"]')!;
     const caption = container.querySelector<HTMLElement>('[data-pane-caption-id="n2"]')!;
+    const fill = container.querySelector<HTMLElement>('[data-pane-caption-fill="n2"]')!;
     const report = (isIntersecting: boolean) => act(() => {
       const observer = observers.filter((entry) => entry.root === strip).at(-1)!;
       observer.callback([{ target: pane, isIntersecting } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
@@ -60,9 +62,12 @@ describe('Dashboard panes off the strip', () => {
     report(false);
     expect(pane.hasAttribute('data-offstrip')).toBe(true);
     expect(caption.hasAttribute('data-offstrip')).toBe(true);
+    expect(fill.hasAttribute('data-offstrip')).toBe(true);
     expect(strip.querySelector('[data-node-id="n1"]')!.hasAttribute('data-offstrip')).toBe(false);
+    expect(container.querySelector('[data-pane-caption-fill="n1"]')!.hasAttribute('data-offstrip')).toBe(false);
     report(true);
     expect(pane.hasAttribute('data-offstrip')).toBe(false);
     expect(caption.hasAttribute('data-offstrip')).toBe(false);
+    expect(fill.hasAttribute('data-offstrip')).toBe(false);
   });
 });

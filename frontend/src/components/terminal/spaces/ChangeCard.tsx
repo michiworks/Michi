@@ -13,6 +13,7 @@ import { AgentIcon, ICON_PX } from '../icons';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { pagesUpkeepTitle } from '../scheduled/metaAgent/metaAgentCopy';
+import { Button } from '../../ui/controls';
 import './pageChanges.css';
 
 /** Who made the change: Michi's mark for its Pages upkeep, the agent's for a conversation's. */
@@ -466,14 +467,14 @@ export function ChangeCard({ change, onAccept, onDismiss, onReopen, onRevert, on
       <footer className="page-change-card__actions">
         {change.proposalState === 'pending' && (
           <>
-            <button type="button" className="page-change-primary" disabled={loading} onClick={() => editing ? acceptEdited() : void onAccept(change)}>Accept</button>
-            {canEditProposal(change) && <button type="button" disabled={loading} onClick={() => editing ? acceptEdited() : setEditing(true)}>{editing ? 'Edit & accept' : 'Edit & accept'}</button>}
-            <button type="button" disabled={loading} onClick={() => void onDismiss(change)}>Dismiss</button>
+            <Button variant="primary" size="sm" disabled={loading} onClick={() => editing ? acceptEdited() : void onAccept(change)}>Accept</Button>
+            {canEditProposal(change) && <Button size="sm" disabled={loading} onClick={() => editing ? acceptEdited() : setEditing(true)}>Edit &amp; accept</Button>}
+            <Button size="sm" disabled={loading} onClick={() => void onDismiss(change)}>Dismiss</Button>
           </>
         )}
-        {change.proposalState === 'dismissed' && <button type="button" disabled={loading} onClick={() => void onReopen(change)}>Show again</button>}
-        {isPageChangeRevertible(change) && <button type="button" disabled={loading} onClick={() => void onRevert(change)}>Undo</button>}
-        {isPageChangeRedoable(change) && <button type="button" disabled={loading} onClick={() => void onRedo(change)}>Restore</button>}
+        {change.proposalState === 'dismissed' && <Button size="sm" disabled={loading} onClick={() => void onReopen(change)}>Show again</Button>}
+        {isPageChangeRevertible(change) && <Button size="sm" disabled={loading} onClick={() => void onRevert(change)}>Undo</Button>}
+        {isPageChangeRedoable(change) && <Button size="sm" disabled={loading} onClick={() => void onRedo(change)}>Restore</Button>}
       </footer>
     </article>
   );

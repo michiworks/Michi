@@ -61,6 +61,7 @@ export const isTreeArchived = trees.isTreeArchived;
 export type { NodeRow } from './repository/nodes';
 export const listNodes = nodes.listNodes;
 export const getNode = nodes.getNode;
+export const getNodeAppliedCursor = nodes.getNodeAppliedCursor;
 export const saveNode = nodes.saveNode;
 export const markNodeViewed = nodes.markNodeViewed;
 export const markNodeCompletionSeen = nodes.markNodeCompletionSeen;
@@ -185,4 +186,4 @@ export function updateNodeResumeBinding(
   if (!result.changes) throw new Error(`Cannot persist resume binding: node ${nodeId} does not exist`);
 }
 
-export { deleteContextAtomically, isContextTombstoned, contextTombstoneWorkspace } from "./repository/contexts";
+export { deleteContextAtomically, isContextTombstoned, contextTombstoneWorkspace, contextPageId } from "./repository/contexts";

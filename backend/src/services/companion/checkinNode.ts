@@ -28,6 +28,7 @@ import { log } from '../logger';
 import { buildMemoryPack, memoryPackSignature, type BuildMemoryPackInput } from '../memory/contextBuilder';
 import { companionTransaction, setRunCheckinNode } from './repository';
 import { usageOfSummaries } from '../backgroundUsage';
+import { getMetaAgentSettings } from '../metaAgent/settings';
 
 export interface CheckinNode {
   workspaceId: string;
@@ -58,8 +59,8 @@ export function createCheckinNode(runId: string, workspaceId: string, now: numbe
     setRunCheckinNode(runId, nodeId);
     db.prepare(`INSERT INTO trees (id, workspace_id, root_node_id, name, last_active_at, created_at) VALUES (?, ?, ?, NULL, ?, ?)`)
       .run(treeId, workspaceId, nodeId, now, now);
-    db.prepare(`INSERT INTO nodes (id, workspace_id, tree_id, kind, status, created_at) VALUES (?, ?, ?, 'chat', 'idle', ?)`)
-      .run(nodeId, workspaceId, treeId, now);
+    db.prepare(`INSERT INTO nodes (id, workspace_id, tree_id, kind, status, created_at, service_tier) VALUES (?, ?, ?, 'chat', 'idle', ?, ?)`)
+      .run(nodeId, workspaceId, treeId, now, getMetaAgentSettings().serviceTier ?? null);
     return { workspaceId, nodeId, treeId };
   });
 }

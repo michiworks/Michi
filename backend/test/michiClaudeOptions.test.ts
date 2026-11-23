@@ -4,6 +4,7 @@
  * Rows written against the parsing the adapter did before the move.
  * Then the approval gate of a turn that holds check-in material (D4).
  */
+import { isolatedConfigDir } from './isolatedConfigDir';
 import { after, afterEach, beforeEach, describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,6 +21,7 @@ import type { ClaudeSdkTransportOptions } from 'michi-runtime/internal/adapters/
 import { claudeCallNeedsMichiApproval, michiClaudeAdapterOptions } from '../src/agents/michiClaudeOptions';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import * as agentConfig from '../src/services/agentConfig';
+import { writePrefs } from '../src/services/prefsConfig';
 import * as assistantPolicy from '../src/assistant/policy';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveWorkspace } from '../src/services/dbRepository';
@@ -32,6 +34,7 @@ import { chatOwner, runOwner } from './helpers/owners';
 import { activeTurnRow } from './helpers/checkinNodes';
 import { registerLiveSession } from './helpers/liveSession';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
+import { startWorkflowStep } from './helpers/workflowSteps';
 
 const KEYS = [
   'MICHI_CLAUDE_MAX_CONCURRENT', 'MICHI_CLAUDE_POOL_DISABLED', 'MICHI_CLAUDE_POOL_SESSIONS_PER_CWD',
@@ -61,14 +64,27 @@ function withEnv(values: Partial<Record<Key, string | undefined>> = {}): void {
 
 const options = () => michiClaudeAdapterOptions(michiTestHost());
 
-test('limits default to the adapter\'s old constants', () => {
+test('limits default to the adapter\'s old constants, an idle chat keeping its CLI for the hour its cache lasts', () => {
   withEnv();
   assert.deepEqual(options().limits, {
     maxConcurrent: 50,
     pool: { disabled: false, sessionsPerCwd: 2, waitForWarm: true },
     initTimeoutMs: 60_000, approveTimeoutMs: 300_000, disposeTermTimeoutMs: 2000, disposeKillTimeoutMs: 1000,
-    sessionIdleTtlMs: 900_000,
+    sessionIdleTtlMs: 3_600_000,
   });
+});
+
+test('chats ask for a 1-hour prompt cache unless Settings › Prompt cache says 5 minutes, read at each spawn', () => {
+  const built = options();
+  try {
+    assert.equal(built.chatPromptCacheTtl?.(), '1h', 'unset');
+    writePrefs({ claudePromptCacheTtl: '5m' });
+    assert.equal(built.chatPromptCacheTtl?.(), '5m');
+    writePrefs({ claudePromptCacheTtl: '2h' });
+    assert.equal(built.chatPromptCacheTtl?.(), '1h', 'an unknown value');
+  } finally {
+    fs.rmSync(path.join(isolatedConfigDir, 'config.json'), { force: true });
+  }
 });
 
 test("with no setting, the limits and CLI switches are the package's defaults", () => {
@@ -126,9 +142,9 @@ test('the native restore deadline accepts a positive integer up to 2^31 - 1, els
   }
 });
 
-test('the idle release TTL takes a non-negative number, 0 keeping every session; anything else is 15 minutes', () => {
+test('the idle release TTL takes a non-negative number, 0 keeping every session; anything else is an hour', () => {
   const rows: Array<[string | undefined, number]> = [
-    [undefined, 900_000], ['60000', 60_000], ['0', 0], ['', 900_000], [' ', 900_000], ['-1', 900_000], ['soon', 900_000],
+    [undefined, 3_600_000], ['60000', 60_000], ['0', 0], ['', 3_600_000], [' ', 3_600_000], ['-1', 3_600_000], ['soon', 3_600_000],
   ];
   for (const [value, sessionIdleTtlMs] of rows) {
     withEnv({ MICHI_CLAUDE_SESSION_IDLE_TTL_MS: value });
@@ -177,6 +193,18 @@ test("the child's environment is the live one less the backend's own; credential
   Object.assign(process.env, { MICHI_REMOTE_TOKEN: 'fixture-token', MICHI_DATA_DIR: '/fixture/data', NODE_ENV: 'production', ANTHROPIC_API_KEY: 'fixture-key' });
   const env = options().spawnEnv();
   assert.deepEqual(names.filter((name) => name in env), ['ANTHROPIC_API_KEY']);
+});
+
+test("each spawn's environment carries Settings › Claude subagent defaults as saved at that moment", (t) => {
+  withEnv();
+  t.after(() => writePrefs({ claudeSubagentModel: '', claudeSubagentEffort: '' }));
+  const built = options();
+  writePrefs({ claudeSubagentModel: 'claude-sonnet-5-5', claudeSubagentEffort: 'high' });
+  const env = built.spawnEnv();
+  assert.equal(env.CLAUDE_CODE_SUBAGENT_MODEL, 'claude-sonnet-5-5');
+  assert.equal(env.CLAUDE_CODE_SUBAGENT_EFFORT, 'high');
+  writePrefs({ claudeSubagentModel: '', claudeSubagentEffort: '' });
+  assert.equal('CLAUDE_CODE_SUBAGENT_EFFORT' in built.spawnEnv(), false);
 });
 
 test("Michi's options carry the credential notice as their stderr warning", () => {
@@ -374,6 +402,22 @@ describe("a guarded Claude turn, through the session's real PreToolUse hook (E-r
         ['Grep', {}], [michi('read_page'), {}], [michi('edit_page'), {}], [michi('companion_items'), {}], [michi('send_to_thread'), {}]] as const) {
         assert.deepEqual(await preToolUse(sdk, tool, input), {}, `${mode}: ${tool} keeps the CLI's own flow`);
       }
+      t.mock.restoreAll();
+    }
+  });
+
+  test('every call of a read-only workflow step goes to Michi\'s policy past the user\'s allow rules, in every mode', async (t) => {
+    const lane = chatNode('n-lane');
+    startWorkflowStep(lane, 'ws-v', { access: 'read-only', autonomy: 'trust' });
+    for (const mode of ['ask', 'trust', 'yolo'] as const) {
+      modes[lane] = mode;
+      const { sdk } = await sdkOptionsFor(t, lane, true);
+      for (const tool of ['Read', 'Grep', 'Bash', 'WebFetch', 'Write', 'mcp__github__create_issue', michi('read_page'), michi('send_to_thread')]) {
+        assert.equal((await preToolUse(sdk, tool)).hookSpecificOutput?.permissionDecision, 'ask', `${mode}: ${tool}`);
+      }
+      const decide = (tool: string, input: unknown) => michiTestHost().permissions.decide({ owner: chatOwner(lane), ownerUserId: null, toolName: tool, nativeRequest: true, mode, call: { input } });
+      assert.equal(decide('Write', { file_path: 'a.ts' }), 'deny', `${mode}: Write`);
+      assert.equal(decide('Read', { file_path: 'a.ts' }), 'allow', `${mode}: Read`);
       t.mock.restoreAll();
     }
   });

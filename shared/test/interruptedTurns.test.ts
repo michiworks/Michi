@@ -12,7 +12,6 @@ describe('turnInterruptionCause', () => {
   test('expired or refused agent credentials are a credentials interruption', () => {
     for (const error of [
       'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.',
-      'unexpected status 403 Forbidden: User: arn:aws:sts::123456789012:assumed-role/BedrockAccess/someone is not authorized to perform: bedrock:InvokeModel',
       'stream disconnected before completion: failed to load AWS credentials: AWS credential export command failed',
       'Internal error: ExpiredTokenException: the SSO session has expired',
       'The security token included in the request is expired',
@@ -21,7 +20,10 @@ describe('turnInterruptionCause', () => {
   });
 
   test('an ordinary failure is not an interruption', () => {
-    for (const error of [null, undefined, '', 'DeepSeek API key not configured', 'Gemini Argon stopped with: MALFORMED_FUNCTION_CALL', '403 Forbidden']) {
+    for (const error of [null, undefined, '', 'DeepSeek API key not configured', 'Gemini Argon stopped with: MALFORMED_FUNCTION_CALL', '403 Forbidden',
+      // A valid role its policy refuses: signing in again does not help.
+      'unexpected status 403 Forbidden: User: arn:aws:sts::123456789012:assumed-role/BedrockAccess/someone is not authorized to perform: bedrock-mantle:CreateInference on resource: arn:aws:bedrock-mantle:us-east-1:123456789012:project/default because no identity-based policy allows the bedrock-mantle:CreateInference action',
+    ]) {
       assert.equal(turnInterruptionCause(error), null, String(error));
     }
   });

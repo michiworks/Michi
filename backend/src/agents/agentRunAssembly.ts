@@ -16,6 +16,7 @@ import {
   BuiltinAgentCapabilitySource,
 } from '../services/agentCapabilityCatalog';
 import { AgentRunsRepository } from '../services/agentRunsRepository';
+import { effectiveDelegationPolicyForChat, proposeDelegationPolicy } from '../services/delegationPolicies';
 import { getDb, runInTransaction } from '../services/db';
 import { getMichiDataDir } from '../services/dataDir';
 import { chatTargetUnavailable } from '../services/chatTarget';
@@ -48,7 +49,8 @@ import {
   type ParentContinuationSink,
   type RunContextSnapshotStore,
 } from './runs/ports';
-import { createAgentRunToolBridge, type AgentRunToolInvoker } from './runToolBridge';
+import { getRuntime } from './registry';
+import { createAgentRunToolBridge, type AgentRunToolBridgeDeps, type AgentRunToolInvoker, type DelegationPolicyPort } from './runToolBridge';
 import type { ActiveTurnResolver, AgentRunCaller } from './agentRunInvocation';
 import {
   AgentRunParentDelivery,
@@ -64,6 +66,10 @@ import type { ThreadMessagingDeps } from './threadMessageTool';
 import { log } from '../services/logger';
 
 const execFileAsync = promisify(execFile);
+
+/** The builtin tools a spawned Run gets when its definition names none: reads and the web, and edits and commands when it writes. */
+const RUN_READ_TOOLS = ['read', 'ls', 'grep', 'find', 'web_search', 'fetch_content'];
+const RUN_WRITE_TOOLS = ['write', 'edit', 'bash'];
 
 const DEFAULT_HEARTBEAT_MS = 10_000;
 const DEFAULT_MAINTENANCE_MS = 60_000;
@@ -348,6 +354,8 @@ async function exists(filePath: string): Promise<boolean> {
   }
 }
 
+const AGENT_RUNS_OFF = 'Agent Runs are off. Turn them on in Settings › Experimental.';
+
 export class AgentRunAssembly {
   readonly repository: AgentRunsRepository;
   readonly definitionService: AgentDefinitionService;
@@ -368,6 +376,9 @@ export class AgentRunAssembly {
   private readonly timerHandles = new Set<unknown>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly activeTurns: ActiveTurnResolver;
+  private readonly platformPolicy: AgentPermissionPolicyV1;
+  private readonly delegation: DelegationPolicyPort;
+  private readonly defaultCapabilities: NonNullable<AgentRunToolBridgeDeps['defaultCapabilities']>;
   private watchSubscription: (() => void) | null = null;
   private startPromise: Promise<AgentRunRecoverySummary> | null = null;
   private started = false;
@@ -378,7 +389,7 @@ export class AgentRunAssembly {
   private watchEvaluationDirty = false;
 
   constructor(deps: AgentRunAssemblyDeps) {
-    const initialEnabled = deps.enabled ?? process.env.MICHI_CUSTOM_AGENTS === '1';
+    const initialEnabled = deps.enabled ?? false;
     this.isFeatureEnabled = deps.isEnabled ?? (() => initialEnabled);
     this.admissionOpen = deps.isEnabled ? false : this.enabled;
     this.clock = deps.clock ?? systemAgentRunClock;
@@ -389,6 +400,7 @@ export class AgentRunAssembly {
     const dataDir = deps.dataDir ?? getMichiDataDir();
     const defaultCwd = deps.defaultCwd ?? process.cwd();
     const platformPolicy = deps.platformPermissionPolicy ?? DEFAULT_PLATFORM_POLICY;
+    this.platformPolicy = platformPolicy;
     const catalog = deps.definitionService?.capabilityCatalog ?? new AgentCapabilityCatalog(
       deps.isEnabled || this.enabled
         ? [new BuiltinAgentCapabilitySource(), new AgentRunToolCapabilitySource()]
@@ -400,6 +412,18 @@ export class AgentRunAssembly {
       new KiroRunAdapter(),
       new CodexRunAdapter(),
     ]);
+    this.delegation = {
+      runtimeIds: () => registry.supportedRuntimeIds().filter((id) => !!getRuntime(id)),
+      effective: effectiveDelegationPolicyForChat,
+      propose: proposeDelegationPolicy,
+    };
+    // An allowlist runtime (Claude, Pi) runs only the tools a definition names; the others keep their own.
+    this.defaultCapabilities = (ownerUserId, workspaceId, runtimeId, writes) => {
+      if (registry.get(runtimeId)?.nativeToolMode !== 'allowlist') return { version: 1, entries: [] };
+      const available = new Set(catalog.list(ownerUserId, workspaceId).map((entry) => entry.id));
+      const toolRefs = [...RUN_READ_TOOLS, ...(writes ? RUN_WRITE_TOOLS : [])].filter((id) => available.has(id));
+      return catalog.resolve({ ownerUserId, workspaceId, definitionScope: 'workspace', toolRefs, skillRefs: [], mcpServerRefs: [] });
+    };
     this.definitionService = deps.definitionService ?? new AgentDefinitionService({
       capabilityCatalog: catalog,
       repository: new AgentDefinitionsRepository({ capabilityCatalog: catalog }),
@@ -458,11 +482,24 @@ export class AgentRunAssembly {
     return this.isFeatureEnabled();
   }
 
-  /** Opens spawn admission once startup recovery has finished. The feature
-   *  itself is fixed for the life of the process (environment-only gate), so
-   *  there is no matching "disable". */
+  /** Opens spawn admission once startup recovery has finished. */
   completeFeatureEnable(): void {
     if (this.enabled && !this.stopping) this.admissionOpen = true;
+  }
+
+  /**
+   * Settings › Experimental changed the switch. On: start as at boot (recover
+   * the Runs left queued), then admit spawns. Off: admit nothing new; the
+   * tools refuse every call (toolInvokerForSession, createToolInvoker), and
+   * Runs already going finish or can be cancelled from their pane.
+   */
+  async featureSwitched(): Promise<void> {
+    if (!this.enabled) {
+      this.admissionOpen = false;
+      return;
+    }
+    if (!this.started) await this.start();
+    this.completeFeatureEnable();
   }
 
   /** Agent Run tools for a runtime session, or null while the feature is off —
@@ -480,12 +517,14 @@ export class AgentRunAssembly {
       coordinator: this.coordinator,
       repository: this.repository,
       watches: this.watches,
+      maxConcurrentRuns: this.platformPolicy.maxConcurrentRuns,
+      delegation: this.delegation,
+      defaultCapabilities: this.defaultCapabilities,
     });
     return {
       invoke: (name, args, meta) => {
-        if (!this.enabled || !this.accepting) {
-          return Promise.reject(new Error('Custom Agents are disabled or shutting down'));
-        }
+        if (!this.enabled) return Promise.reject(new Error(AGENT_RUNS_OFF));
+        if (!this.accepting) return Promise.reject(new Error('Agent Runs are shutting down'));
         if (name === 'spawn_agent') {
           return this.withSpawnAdmission(() => invoker.invoke(name, args, meta));
         }
@@ -670,9 +709,8 @@ export class AgentRunAssembly {
   }
 
   private async withSpawnAdmission<T>(operation: () => Promise<T>): Promise<T> {
-    if (!this.enabled || !this.accepting || !this.admissionOpen) {
-      throw new Error('Agent Run service is unavailable');
-    }
+    if (!this.enabled) throw new Error(AGENT_RUNS_OFF);
+    if (!this.accepting || !this.admissionOpen) throw new Error('Agent Run service is unavailable');
     return operation();
   }
 

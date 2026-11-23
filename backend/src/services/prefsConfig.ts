@@ -8,6 +8,7 @@
  */
 import { SERVER_PREF_KEYS } from "michi-shared";
 import { readJsonConfig, updateJsonConfig } from "./jsonConfigStore";
+import { getDb } from './db';
 import { getMichiConfigPaths } from './configPaths';
 
 const { configPath: CONFIG_PATH } = getMichiConfigPaths();
@@ -29,12 +30,22 @@ export function readPrefs(): Record<string, unknown> | null {
   return prefs as Record<string, unknown>;
 }
 
+/** Read the UI's backend preferences, including installations predating config.json. */
+export function readSettingsPrefs(): Record<string, unknown> {
+  const prefs = readPrefs();
+  if (prefs) return prefs;
+  const row = getDb().prepare("SELECT value FROM meta WHERE key = 'user_prefs'").get() as { value: string } | undefined;
+  if (!row) return {};
+  migrateFromSqlite(JSON.parse(row.value));
+  return readPrefs() ?? {};
+}
+
 /**
  * Write prefs to config.json. Only persists keys in PERSISTED_KEYS;
  * transient fields are silently dropped. Uses read-modify-write to
  * avoid clobbering other top-level config fields (agent, providerApiKeys).
  */
-export function writePrefs(incoming: Record<string, unknown>): void {
+export function writePrefs(incoming: Record<string, unknown>, verify?: (previous: Record<string, unknown>) => void): void {
   const filtered: Record<string, unknown> = {};
   for (const key of Object.keys(incoming)) {
     if (PERSISTED_KEYS.has(key)) {
@@ -45,6 +56,7 @@ export function writePrefs(incoming: Record<string, unknown>): void {
   updateJsonConfig(CONFIG_PATH, (existing) => {
     const prefs = existing.prefs && typeof existing.prefs === 'object' && !Array.isArray(existing.prefs)
       ? existing.prefs : {};
+    verify?.(prefs);
     return { ...existing, prefs: { ...prefs, ...filtered } };
   });
 }

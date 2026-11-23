@@ -81,6 +81,7 @@ export interface GitChangeEntry {
 
 export type FilePreviewResult =
   | { kind: 'text'; content: string; size: number; modifiedAt: number; extension: string }
+  | { kind: 'pdf'; dataUrl: string; size: number; modifiedAt: number; extension: string }
   | { kind: 'image'; dataUrl: string; size: number; modifiedAt: number; extension: string };
 
 /** Always-on backend (macOS LaunchAgent) state reported by Electron main. */

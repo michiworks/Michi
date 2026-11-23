@@ -86,6 +86,29 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
   assert.equal(piArgs(1.5).limit, 1);
 });
 
+test('with workflow plans on, MCP and Pi give the pane tools the same workflow run fields', async t => {
+  const saved = process.env.MICHI_WORKFLOW_PLANS;
+  process.env.MICHI_WORKFLOW_PLANS = '1';
+  configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: '/tmp/mcp-parity' });
+  t.after(() => {
+    __resetRuntimeDeps();
+    if (saved === undefined) delete process.env.MICHI_WORKFLOW_PLANS;
+    else process.env.MICHI_WORKFLOW_PLANS = saved;
+  });
+  const piTools = buildPiTools({ bridge: {} as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
+    imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type: (await loadPiTypebox()).Type, owner: chatOwner('node-fixture') });
+  const mcpTools = await catalog(t);
+  for (const [name, fields] of [['inspect_pane', ['workflowRunId', 'stepId']], ['read_pane_output', ['workflowRunId', 'stepId', 'part']], ['wait_pane', ['workflowRunId', 'stepId']]] as const) {
+    const mcp = mcpTools.find(tool => tool.name === name)!;
+    const tool = piTools.find(tool => tool.name === name)!;
+    assert.equal(tool.description, mcp.description, name);
+    assert.deepEqual(normalize(JSON.parse(JSON.stringify(tool.parameters))), normalize(mcp.inputSchema), name);
+    for (const field of fields) assert.ok(field in (mcp.inputSchema.properties as object), `${name}.${field}`);
+  }
+  const until = (mcpTools.find(tool => tool.name === 'wait_pane')!.inputSchema.properties as any).until;
+  assert.deepEqual(normalize(until).enum, ['changed', 'terminal', 'step_settled', 'run_terminal', 'needs_input']);
+});
+
 test('unsupported optional MCP capabilities are absent even when explicitly allowlisted', async t => {
   const tools = await catalog(t, { exposedToolNames: new Set(['show_image', 'ask_user']) });
   for (const name of ['show_image', 'ask_user']) assert.equal(tools.some(tool => tool.name === name), false, name);

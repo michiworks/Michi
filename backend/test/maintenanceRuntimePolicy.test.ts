@@ -86,6 +86,8 @@ describe('scheduled maintenance runtime isolation', () => {
     const update = pageOps.items.anyOf.find((branch: any) => branch.properties?.op?.enum?.includes('update'));
     assert.equal(update.properties.expectRev.minimum, 1, 'revision bounds survive conversion');
     assert.equal(update.properties.id.minLength, 1);
+    assert.ok(JSON.stringify(page).length < 1.5 * JSON.stringify(insert.properties.block).length,
+      'the block catalog is listed once, under insert');
 
     const database = emitted.maintenance_write_database as any;
     const databaseOps = database.properties.ops;
@@ -107,7 +109,9 @@ describe('scheduled maintenance runtime isolation', () => {
     for (const type of PAGE_BLOCK_TYPES) {
       const example = PAGE_BLOCK_CATALOG[type].example;
       if (!example) continue;
-      const input = { sourceTurnId: 'source', pageId: 'page', ops: [{ op: 'insert', block: example, after: null }] };
+      const input = { sourceTurnId: 'source', pageId: 'page', ops: [
+        { op: 'insert', block: example, after: null }, { op: 'update', id: 'block-1', expectRev: 1, block: example },
+      ] };
       assert.deepEqual(tools.maintenance_write_page.inputSchema.parse(input), input, `the emitted schema takes a ${type} block as the catalog writes it`);
     }
     const call = (name: string, args: unknown) => mcpServer.server._requestHandlers.get('tools/call')(

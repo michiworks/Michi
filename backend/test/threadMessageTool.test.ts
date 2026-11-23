@@ -682,7 +682,7 @@ describe('send_to_thread MCP registration', () => {
 
   test('passes wait, wake and timeoutMs through, with the schema every runtime sees', async () => {
     persistTurn('n-a', 'turn-person', { end: 'active', origin: 'person' });
-    const h = harness({ newTurnId: freshTurnId });
+    const h = wakeHarness();
     configureThreadMessaging(h.deps);
     const slot = new McpSlotRegistry().create('n-a', tmpDir, null, callbacks() as never, { nodeId: 'n-a', workspaceId: WS });
     const tool = (buildMcpServerForSlot(slot) as any)._registeredTools['send_to_thread'];

@@ -11,15 +11,15 @@
 }
 
 /* The tray under a narrow new-thread composer (the trayBelow prop): Home's
-   workspace chip on the left, the permission chip on the right. It hangs
-   from the composer's bottom edge, inset, so the frame above reads as the
-   message and the tray as where it goes. Corners match the phone composer. */
+   workspace chip in one half, the model chip with its effort in the other,
+   a short rule between. It hangs from the composer's bottom edge, inset, so
+   the frame above reads as the message and the tray as where it goes and
+   who answers. Corners match the phone composer. */
 .composer-tray {
   /* Hover needs to differ from the tray's own fill. */
   --term-hover-bg: color-mix(in srgb, var(--term-fg) 7%, var(--term-alt));
   display: flex;
   align-items: center;
-  gap: 8px;
   min-width: 0;
   margin: 0 8px;
   padding: 0 2px;
@@ -28,32 +28,39 @@
   border-top: 0;
   border-radius: 0 0 calc(var(--ui-radius) * 2) calc(var(--ui-radius) * 2);
 }
+/* Each half is as wide as its content and they share what is left. Short of
+   room the workspace name gives way first (3:1), keeping its folder and a
+   few letters, then the model name; the effort never shortens. */
 .composer-tray__start,
 .composer-tray__end {
   display: flex;
-  flex: 0 1 auto;
   align-items: center;
   min-width: 0;
 }
-.composer-tray__end { margin-left: auto; }
-/* Up-down chevrons mark the chips that open a menu. */
+.composer-tray__start { flex: 1 3 auto; min-width: 96px; }
+.composer-tray__end { flex: 1 1 auto; }
+.composer-tray__end::before {
+  content: '';
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--term-line);
+}
+.composer-tray__end > .t-toolbar-chip { flex: 1 1 auto; }
+/* The phone toolbar shows the model as an icon; here it keeps its name and effort. */
+.composer-tray .composer-model-trigger.t-toolbar-chip { min-width: 0; max-width: none; }
+.composer-tray .composer-model-trigger-effort { display: inline; }
+/* Up-down chevrons mark the chips that open a menu, at the end of their half. */
 .composer-tray button.t-toolbar-chip[aria-haspopup]::after {
   content: '';
   flex: none;
+  margin-left: auto;
   width: 12px;
   height: 12px;
   background: currentColor;
   opacity: .55;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5l3-3 3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5l3-3 3 3M5 9.5l3 3 3-3'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-/* Crew's setup notice is a status, not a button: it shortens to fit and its
-   tooltip keeps the full text. */
-.composer-tray span.t-toolbar-chip[role='status'] {
-  display: block;
-  line-height: var(--composer-chip-height, 30px);
-  text-overflow: ellipsis;
-  cursor: default;
 }
 
 /* A temporary chat about to start (Home's switch, the temporary prop): the

@@ -2,6 +2,7 @@
  * use in both the browser and backend. Client input types intentionally omit
  * server-owned identity, revision, ownership and provenance fields. */
 
+import type { PageCollection } from './directory';
 import { isRecord } from '../guards';
 import { MICHI_DB_COLUMN_TYPES, MICHI_DB_VIEW_TYPES } from '../databaseModel';
 import { parsePageBlock, type BlockSource, type PageBlock, type PageBlockWithSources } from './blocks';
@@ -89,6 +90,11 @@ export interface PageSummaryDto {
   updatedBy: 'user' | 'agent';
   pendingProposals: number;
   helperNodeId: string | null;
+  /**
+   * `saved`: an Artifact's page (directory.ts), kept out of Spaces, sidebar trees,
+   * the per-turn page list and upkeep. Absent from backends without unified pages.
+   */
+  collection?: PageCollection | null;
 }
 
 /** POST /pages/:pageId/helper and /pages/:pageId/helper/promote: the page's helper conversation. */

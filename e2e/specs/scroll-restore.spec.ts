@@ -149,7 +149,7 @@ async function probe(page: Page, nodeId: string): Promise<ScrollProbe> {
 async function openChat(page: Page, title: string, nodeId: string) {
   await page.getByText(title, { exact: true }).first().click();
   await page.locator(`[data-node-id="${nodeId}"] [data-msg-id]`).first().waitFor({ timeout: 10_000 });
-  // Let the mount settle loop and content-visibility inflation finish.
+  // Let the mount settle loop finish.
   await page.waitForTimeout(900);
 }
 
@@ -200,7 +200,7 @@ test.describe('pane scroll restore', () => {
     const p = await probe(page, 'nA');
 
     // The first unseen message sits at upper-middle: ~30% of the viewport
-    // height from the top (generous tolerance for content-visibility drift).
+    // height from the top (allowing for the mount layout settling).
     const unseenTop = await page.evaluate(() => {
       const el = document.querySelector('[data-node-id="nA"] .term-scrollbar') as HTMLElement;
       const msg = el.querySelector('[data-msg-id="u-nA-7"]') as HTMLElement;

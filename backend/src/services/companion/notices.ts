@@ -55,6 +55,8 @@ import {
   listUnnotifiedNowItems,
   markItemsNotified,
   notifiedVersionOf,
+  recordTriageNotice,
+  fallbackNoticeDue,
 } from './repository';
 import { getCompanionSettings } from './settings';
 import type { CompanionClock, CompanionMessageNotifier, CompanionTurnKind } from './types';
@@ -111,7 +113,13 @@ export type CompanionNoticeRequest =
  */
 export type CompanionNotifyResult = 'sent' | 'held' | 'dropped';
 
+export function needsCompanionReview(item: CompanionItemDto): boolean {
+  return item.source === 'cr' || item.source === 'pipeline' || (item.source === 'michi' && !['michi_waiting', 'reminder_due'].includes(item.subtype));
+}
+
 export interface CompanionNoticesDeps {
+  waitForReview?: () => boolean;
+  onDecision?: () => void;
   clock?: CompanionClock;
   /** Kept for the coordinator's call; the notices no longer go through the Companion's bus. */
   bus?: unknown;
@@ -168,7 +176,7 @@ export class CompanionNotices implements CompanionMessageNotifier {
   /** The items each running turn's material was about (expectReply), for a reply reported without them. */
   private readonly runItems = new Map<string, readonly string[]>();
 
-  constructor(deps: CompanionNoticesDeps = {}) {
+  constructor(private readonly deps: CompanionNoticesDeps = {}) {
     this.clock = deps.clock ?? { now: () => Date.now() };
     this.panelFocused = deps.isPanelFocused ?? (() => false);
     this.paneVisible = deps.isPaneVisible ?? defaultPaneVisible;
@@ -261,7 +269,8 @@ export class CompanionNotices implements CompanionMessageNotifier {
   }
 
   private propose(proposal: AgentAttentionProposal): void {
-    attention?.propose(proposal);
+    if (attention) attention.propose(proposal);
+    else proposal.onDecision?.(false);
   }
 
   private notifyItem(itemId: string, escalation: boolean, now: number): CompanionNotifyResult {
@@ -271,18 +280,27 @@ export class CompanionNotices implements CompanionMessageNotifier {
     if (notifiedVersionOf(item.id) === version) return 'dropped';
     if (!isOpenCompanionItem(item, now) || isCompanionItemHidden(item)) return 'dropped';
     // Only an interrupting item notifies; a digest or silent one never does (and keeps its version unmarked).
-    if (escalation ? item.subtype !== 'michi_waiting' || now - item.changedAt < COMPANION_ESCALATE_AFTER_MS : item.severity !== 'now') return 'dropped';
+    if (escalation ? item.subtype !== 'michi_waiting' || now - item.changedAt < COMPANION_ESCALATE_AFTER_MS : item.severity !== 'now' && item.triage?.choice !== 'notify') return 'dropped';
     const entry = { id: item.id, version };
     const settings = getCompanionSettings();
     // A subtype the user's feedback demoted is digest now: held, so undoing the demotion later sends nothing old.
     if (!escalation && isSubtypeDemoted(item.subtype)) {
       this.hold([entry]);
+      if (item.triage) recordTriageNotice(item.id, item.version, 'held');
       return 'held';
     }
     if (this.closed(settings) || this.handled(item)) {
       this.hold([entry]);
+      if (item.triage) recordTriageNotice(item.id, item.version, 'held');
       return 'held';
     }
+    const reviewed = !escalation && item.triage;
+    if (reviewed && reviewed.choice !== 'notify') {
+      this.hold([entry]);
+      return 'held';
+    }
+    const wait = !escalation && !reviewed && needsCompanionReview(item) && this.deps.waitForReview?.();
+    if (wait && !fallbackNoticeDue(item.id, item.version)) return 'dropped';
     markItemsNotified([entry]);
     this.notifiedAt.set(item.id, now);
     const body = escalation
@@ -293,10 +311,14 @@ export class CompanionNotices implements CompanionMessageNotifier {
       fact: itemFact(version),
       kind: 'needs_input',
       reason: 'needs_you',
-      title: settings.displayName,
-      body: clipText(body, ITEM_BODY_MAX),
+      title: reviewed ? clipText(item.title, 120) : settings.displayName,
+      body: reviewed ? clipText(reviewed.reason.replace(/(?:https?:\/\/|www\.)\S+/gi, '').replace(/[\p{Cc}\p{Cf}]/gu, ' '), 80) || clipText(item.title, 80) : clipText(wait ? item.title : body, ITEM_BODY_MAX),
       ref: `item:${item.id}`,
-      open: companionItemTarget(item),
+      open: reviewed ? { kind: 'companion', tab: 'today', itemId: item.id } : companionItemTarget(item),
+      ...(reviewed ? { onDecision: (announced: boolean) => {
+        recordTriageNotice(item.id, item.version, announced ? 'sent' : 'held');
+        this.deps.onDecision?.();
+      } } : {}),
       isCurrent: () => this.stillAbout(item.id, version, this.clock.now()) && !this.closed(getCompanionSettings()) && !this.handled(getItem(item.id) ?? item),
     });
     return 'sent';
@@ -311,6 +333,10 @@ export class CompanionNotices implements CompanionMessageNotifier {
     if (this.closed(settings) || this.panelFocused(now)) return 'dropped';
     const itemIds = request.itemIds.length > 0 ? request.itemIds : this.runItems.get(request.runId) ?? [];
     this.runItems.delete(request.runId);
+    if (request.runKind === 'wake' && this.deps.waitForReview?.() && itemIds.some(id => {
+      const item = getItem(id);
+      return item && needsCompanionReview(item);
+    })) return 'dropped';
     const checkIn = request.runKind === 'wake' || request.runKind === 'heartbeat';
     // A check-in only about items a notice just covered says nothing of its own: one item, one notice.
     if (checkIn && itemIds.length > 0 && itemIds.every((id) => this.recentlyNotified(id, now, COMPANION_WAKE_RENOTIFY_MS))) return 'dropped';

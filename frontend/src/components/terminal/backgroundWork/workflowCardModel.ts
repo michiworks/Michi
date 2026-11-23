@@ -1,72 +1,17 @@
-import { isWorkflowContainerNode, isWorkflowWorkNode, type WorkflowNodeDto, type WorkflowRunDtoV1 } from 'michi-shared';
-import { workflowNodeRows } from '../workflows/workflowPresentation';
+import { isWorkflowWorkNode, type WorkflowNodeDto, type WorkflowRunDtoV1 } from 'michi-shared';
 
 /**
- * What the Background work drawer's workflow card shows, derived from a run:
- * its sections (a Claude phase, a Kiro parallel/loop, or the steps between
- * them), each leaf's state, and the names and model the card states once
- * instead of on every row.
+ * What the Background work drawer's workflow card shows of a run's nodes:
+ * each leaf's state, and the names and model the card states once instead
+ * of on every row. Its stages and their rows are workflowStages.ts.
  */
 
 /** A leaf's state on the card: its node status, or `waiting` while an approval names it. */
 export type CardLeafState = WorkflowNodeDto['status'] | 'waiting';
 
-/** running: a leaf runs or waits. done: every leaf ended. queued: nothing started. */
-type CardSectionState = 'running' | 'done' | 'queued';
-
-export interface CardSection {
-  /** The top-level container this section is; absent for top-level leaves. */
-  node?: WorkflowNodeDto;
-  /** Every node that is not a container (agents, steps, watches), nested containers flattened, in tree order. */
-  leaves: WorkflowNodeDto[];
-  state: CardSectionState;
-}
-
-function sectionState(node: WorkflowNodeDto | undefined, leaves: readonly WorkflowNodeDto[]): CardSectionState {
-  if (leaves.length === 0) {
-    if (node?.status === 'running' || node?.status === 'paused') return 'running';
-    return node && node.status !== 'queued' && node.status !== 'skipped' ? 'done' : 'queued';
-  }
-  if (leaves.some((leaf) => leaf.status === 'running' || leaf.status === 'paused')) return 'running';
-  if (leaves.every((leaf) => leaf.status === 'queued' || leaf.status === 'skipped')) return 'queued';
-  if (leaves.some((leaf) => leaf.status === 'queued')) return 'running';
-  return 'done';
-}
-
-/**
- * The run as sections: each top-level container is one, with every leaf
- * under it; leaves at the top level between containers form untitled ones.
- */
-export function workflowCardSections(nodes: readonly WorkflowNodeDto[]): CardSection[] {
-  const sections: Array<{ node?: WorkflowNodeDto; leaves: WorkflowNodeDto[] }> = [];
-  let current: { node?: WorkflowNodeDto; leaves: WorkflowNodeDto[] } | undefined;
-  for (const { node, depth } of workflowNodeRows(nodes)) {
-    if (depth === 0) {
-      if (isWorkflowContainerNode(node)) {
-        current = { node, leaves: [] };
-        sections.push(current);
-        continue;
-      }
-      if (!current || current.node) {
-        current = { leaves: [] };
-        sections.push(current);
-      }
-      current.leaves.push(node);
-      continue;
-    }
-    if (!isWorkflowContainerNode(node)) current?.leaves.push(node);
-  }
-  return sections.map((section) => ({ ...section, state: sectionState(section.node, section.leaves) }));
-}
-
 /** Leaves the card counts: agents and steps. */
 export function workflowCardLeaves(nodes: readonly WorkflowNodeDto[]): WorkflowNodeDto[] {
   return nodes.filter(isWorkflowWorkNode);
-}
-
-/** Claude-style runs are a sequence of phases: the card draws them as steps. */
-export function hasPhaseSteps(sections: readonly CardSection[]): boolean {
-  return sections.length > 0 && sections.every((section) => section.node?.kind === 'phase');
 }
 
 /** Node ids an open approval names. */
@@ -113,12 +58,4 @@ export function splitToolLine(line: string): { tool?: string; arg: string } {
   const head = space < 0 ? text : text.slice(0, space);
   if (!TOOL_NAME.test(head)) return { arg: text };
   return { tool: head, arg: space < 0 ? '' : text.slice(space).trim() };
-}
-
-/** Wall time of a section: first start to last end (now while running). */
-export function sectionDurationMs(leaves: readonly WorkflowNodeDto[], now: number): number | undefined {
-  const starts = leaves.flatMap((leaf) => (leaf.startedAt !== undefined ? [leaf.startedAt] : []));
-  if (starts.length === 0) return undefined;
-  const ends = leaves.map((leaf) => leaf.endedAt ?? (leaf.status === 'running' || leaf.status === 'paused' ? now : leaf.startedAt ?? 0));
-  return Math.max(0, Math.max(...ends) - Math.min(...starts));
 }

@@ -73,7 +73,6 @@
 .michi-db-tab:focus-visible,
 .michi-db-tool:focus-visible,
 .michi-db-icon-btn:focus-visible,
-.michi-db-btn:focus-visible,
 .michi-db-link-btn:focus-visible,
 .michi-db-chip__x:focus-visible,
 .michi-db-th__btn:focus-visible,
@@ -145,48 +144,6 @@
   color: var(--term-muted);
   font-size: var(--fs-sm);
   white-space: nowrap;
-}
-.michi-db-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--term-fg);
-  font: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .michi-db-btn:not(.michi-db-btn--primary):not(:disabled):hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.michi-db-btn:not(.michi-db-btn--primary):not(:disabled):active {
-  background: var(--term-hover-bg, var(--term-alt));
-}
-.michi-db-btn--primary {
-  border-color: var(--term-accent);
-  background: var(--term-accent);
-  color: var(--term-bg);
-  font-weight: 600;
-}
-.michi-db-btn--primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--term-accent) 86%, var(--term-fg));
-}
-/* As .ui-btn:disabled and its neutral disabled primary in index.css. */
-.michi-db-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.michi-db-btn--primary:disabled {
-  opacity: 1;
-  border-color: transparent;
-  background: var(--term-alt2);
-  color: var(--term-muted);
 }
 .michi-db-link-btn {
   align-self: flex-start;
@@ -408,8 +365,7 @@
   outline: var(--focus-ring);
   color: var(--term-fg);
 }
-.michi-db-input,
-.michi-db-select {
+.michi-db-input {
   box-sizing: border-box;
   height: 28px;
   min-width: 0;
@@ -421,11 +377,12 @@
   font: inherit;
   font-size: var(--fs-md);
 }
+/* Selects are the shared select (index.css select.ui-select), sized to their content here. */
 .michi-db-select {
-  padding-right: 4px;
+  width: auto;
+  min-width: 0;
 }
-.michi-db-input:focus,
-.michi-db-select:focus {
+.michi-db-input:focus {
   /* Forced colours drop the border colour and draw this as a ring. */
   outline: 2px solid transparent;
   border-color: var(--term-accent);
@@ -458,33 +415,7 @@ textarea.michi-db-input {
 .michi-db-switch:hover {
   color: var(--term-fg);
 }
-.michi-db-switch__track {
-  position: relative;
-  flex-shrink: 0;
-  width: 26px;
-  height: 14px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-line);
-  transition: background var(--t-quick) ease;
-}
-.michi-db-switch__track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-mid);
-  transition: transform var(--t-quick) ease, background var(--t-quick) ease;
-}
-.michi-db-switch[aria-checked='true'] .michi-db-switch__track {
-  background: var(--term-accent);
-}
-.michi-db-switch[aria-checked='true'] .michi-db-switch__track::after {
-  transform: translateX(12px);
-  background: var(--term-surface);
-}
+/* The track is the shared Switch's (index.css .ui-switch), lit by the row's aria-checked. */
 .michi-db-switch:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
@@ -1374,13 +1305,6 @@ textarea.michi-db-input {
 
 .michi-batch__btn[data-danger='true'] {
   color: var(--term-danger-text);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .michi-db-switch__track,
-  .michi-db-switch__track::after {
-    transition: none;
-  }
 }
 
 /* ── Conversations (task boards) ─────────────────────────────── */

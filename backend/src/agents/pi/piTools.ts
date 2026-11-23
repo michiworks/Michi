@@ -3,6 +3,7 @@ import { openUrlTool } from '../openUrlTool';
 import { readConversationUpdatesTool } from '../conversationUpdatesTool';
 import { chatNodeOf, isRunOwner, runIdOfOwner } from '../ownerMapping';
 import { reportConversationNoChange } from '../../services/scheduledJobs/conversationBatch';
+import { chatSettingsTool } from '../../services/chatSettings';
 import { michiDocsTool } from '../../services/michiDocs';
 import { michiSkillsTool } from '../../services/skills/michiSkillsTool';
 import { spawnBranchesOffered } from '../../services/spawnLimits';
@@ -45,7 +46,7 @@ import { memoryTool } from "../memoryTools";
 import { MEMORY_TOOL_LABELS } from "../memoryToolNames";
 import { TEMPORARY_CHAT_MESSAGE, paneArgumentNodeIds, temporaryChatRefuses } from "../../services/globalContext";
 import { type ArtifactToolName } from "../artifactToolNames";
-import { artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
+import { artifactResultText, artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
 import { askUserApprover } from "../hostApproval";
 import { formatWebSearchForAgent, isWebSearchEnabled, searchWeb } from "../../services/webSearch";
 import { fetchContent, formatFetchContentForAgent } from "../../services/webFetch";
@@ -319,6 +320,14 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
         const parameters = withPurposeField(t.parameters, Type);
 
         switch (t.name) {
+            case 'read_settings':
+            case 'update_settings': {
+                if (!callerNodeId || isMaintenanceProfile(opts.toolProfile)) return null;
+                const name = t.name;
+                return { name, label: name === 'read_settings' ? 'Read settings' : 'Update settings', description: t.description, parameters,
+                    ...(name === 'update_settings' ? { executionMode: 'sequential' as const } : {}),
+                    execute: async (_id: string, args: unknown) => chatSettingsTool(name, { nodeId: callerNodeId, ownerUserId }, args) };
+            }
             case "michi_docs":
                 return { name: t.name, label: "Michi docs", description: t.description, parameters,
                     execute: async (_id: string, args: any) => michiDocsTool(args) };
@@ -358,6 +367,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             nodeId: (opts.owner && hostOwner(opts.owner).kind === 'chat_node') ? opts.owner.key : null,
                             ownerKind: opts.owner ? hostOwner(opts.owner).kind : null,
                             getActivePageTurnAttribution: opts.getActivePageTurnAttribution,
+                            cwd,
                         }, input);
                         return { ...result, details: result.details };
                     },
@@ -421,7 +431,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         }
                         return {
                             content: [
-                                { type: "text", text: `Saved artifact: @${result.name}` },
+                                { type: "text", text: artifactResultText("Saved", result) },
                             ],
                             details: result,
                         };
@@ -452,7 +462,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         }
                         return {
                             content: [
-                                { type: "text", text: `Updated artifact: @${result.name}` },
+                                { type: "text", text: artifactResultText("Updated", result) },
                             ],
                             details: result,
                         };
@@ -492,7 +502,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     parameters,
                     execute: async (_id: string, args: any) => {
                         const { __tool_use_purpose: _purpose, ...input } = (args ?? {}) as Record<string, unknown>;
-                        const shown = prepareShowBlocks(input);
+                        const shown = prepareShowBlocks(input, { session: opts, turnId: opts.getActivePageTurnAttribution?.()?.turnId });
                         if (!shown.ok) {
                             return { content: [{ type: "text", text: shown.error }], details: { error: shown.error }, isError: true };
                         }
@@ -673,6 +683,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                             runId: typeof args?.runId === "string" ? args.runId : undefined,
                             executionRef: args?.executionRef,
+                            workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                            stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
                         });
                         return { ...result, details: result };
                     },
@@ -696,6 +708,9 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             outputId: typeof args?.outputId === "string" ? args.outputId : undefined,
                             pageCursor: typeof args?.pageCursor === "string" ? args.pageCursor : undefined,
                             limitBytes: typeof args?.limitBytes === "number" ? args.limitBytes : undefined,
+                            workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                            stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
+                            part: args?.part,
                         });
                         return { ...result, details: result };
                     },
@@ -740,6 +755,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
                             executionRef: args?.executionRef,
                             timeoutMs: typeof args?.timeoutMs === "number" ? args.timeoutMs : undefined,
+                            workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                            stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
                         });
                         return { ...result, details: result };
                     },
@@ -1001,7 +1018,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
         throw new Error(`unknown builtin tool: ${(t as any).name}`);
     }).filter(Boolean);
     const tools = opts.agentRunTools
-        ? [...builtinTools, ...buildPiAgentRunTools(opts.agentRunTools, Type)]
+        ? [...builtinTools, ...buildPiAgentRunTools(opts.agentRunTools, Type, isRunOwner(opts.owner))]
         : builtinTools;
     if (opts.toolProfile?.assistant) {
         if (chatNodeOf(opts.owner) === undefined || !isAssistantWorkspace(opts.workspaceId)) return [];
@@ -1047,8 +1064,9 @@ function buildSubmitAgentResultTool(owner: RuntimeSessionOwner, profile: RunWork
     };
 }
 
-function buildPiAgentRunTools(invoker: AgentRunToolInvoker, Type: any): any[] {
-    return AGENT_RUN_TOOL_NAMES.map((name) => ({
+/** A Run is not offered propose_delegation_policy: no user confirms its card there. */
+function buildPiAgentRunTools(invoker: AgentRunToolInvoker, Type: any, run: boolean): any[] {
+    return AGENT_RUN_TOOL_NAMES.filter((name) => !(run && name === 'propose_delegation_policy')).map((name) => ({
         name,
         label: name.replace(/_/g, ' '),
         description: AGENT_RUN_TOOL_DEFINITIONS[name].description,

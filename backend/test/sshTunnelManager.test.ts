@@ -279,6 +279,68 @@ describe('SshTunnelManager', () => {
     } finally { manager.shutdown(); }
   });
 
+  test('recent proxied traffic keeps a forward whose probe times out, until the traffic stops', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    const children: FakeChild[] = [];
+    let port = 32000;
+    const manager = new SshTunnelManager({ allocatePort: async () => ++port,
+      spawnSsh: () => { const child = createFakeChild(); children.push(child); return child; },
+      waitUntilReady: async () => {}, probeTransport: async () => false,
+      probeIntervalMs: 2_000, probeFailureThreshold: 1, recoveryDelayMs: 10 });
+    const tick = async (ms: number) => { t.mock.timers.tick(ms); for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    try {
+      const apiUrl = await manager.apiUrl(sshConnection());
+      manager.noteTraffic('remote-1', apiUrl);
+      for (let i = 0; i < 4; i++) await tick(2_000);
+      assert.equal(children[0].killedWith, undefined, 'bytes came back within the last ten seconds');
+      manager.noteTraffic('remote-1', 'http://127.0.0.1:1/api'); // another forward's bytes prove nothing
+      await tick(2_000);
+      assert.equal(children[0].killedWith, 'SIGTERM');
+    } finally { manager.shutdown(); }
+  });
+
+  test('clearBackoff reconnects now instead of waiting out a pending backoff', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    const children: FakeChild[] = [];
+    let port = 32000;
+    const manager = new SshTunnelManager({ allocatePort: async () => ++port,
+      spawnSsh: () => { const child = createFakeChild(); children.push(child); return child; },
+      waitUntilReady: async () => {}, probeTransport: async () => true, recoveryDelayMs: 30_000 });
+    try {
+      await manager.apiUrl(sshConnection());
+      emitExit(children[0], 255);
+      await assert.rejects(manager.apiUrl(sshConnection()), /SSH exited/);
+      manager.clearBackoff('remote-1');
+      assert.equal(await manager.apiUrl(sshConnection()), 'http://127.0.0.1:32002/api');
+      t.mock.timers.tick(30_000);
+      assert.equal(children.length, 2, 'the cancelled backoff does not start another SSH');
+      manager.clearBackoff('remote-1');
+      assert.equal(children[1].killedWith, undefined, 'a connected tunnel is left alone');
+      assert.equal(manager.status('remote-1').phase, 'connected');
+    } finally { manager.shutdown(); }
+  });
+
+  test('clearBackoff restores a spent retry budget', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    const children: FakeChild[] = [];
+    const manager = new SshTunnelManager({ allocatePort: async () => 32123,
+      spawnSsh: () => { const child = createFakeChild(); children.push(child); return child; },
+      waitUntilReady: async () => {}, probeTransport: async () => true, maxRecoveryAttempts: 1, recoveryDelayMs: 10 });
+    const tick = async (ms: number) => { t.mock.timers.tick(ms); for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    try {
+      await manager.apiUrl(sshConnection());
+      emitExit(children[0], 255);
+      await tick(10);
+      emitExit(children[1], 255);
+      assert.equal(manager.isSupervising('remote-1'), false);
+      await assert.rejects(manager.apiUrl(sshConnection()), /SSH exited/);
+      manager.clearBackoff('remote-1');
+      await manager.apiUrl(sshConnection());
+      assert.equal(children.length, 3);
+      assert.equal(manager.status('remote-1').phase, 'connected');
+    } finally { manager.shutdown(); }
+  });
+
   test('logs probe failures, the detach, each retry and reconnect, and SSH exits by connection id only', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
     const lines: Array<[string, string, string, Record<string, unknown> | undefined]> = [];

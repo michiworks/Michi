@@ -6,7 +6,11 @@ import { MAX_PREVIEW_BYTES } from '../../../services/workspaceFileReader';
 import { getElectron } from '../../../lib/electronBridge';
 import { formatBytes } from '../../../lib/formatBytes';
 import { artifactHostPath } from '../../../lib/workspaceFilePath';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { confirmDialog } from '../../ui/ConfirmDialog';
+import { filePreviewKind } from '../../../lib/filePreviewKind';
+import { openUnpreviewableFile } from '../../../services/openWorkspaceFile';
+import { isLocalProject } from '../../../config/backendConnections';
 import { artifactHasWebPreview } from './artifactListModel';
 
 export type ArtifactType = 'doc' | 'file' | 'image' | 'link';
@@ -25,6 +29,8 @@ export function isEmbeddedArtifact(c: ArtifactEntry): boolean {
 type OpenProject = Pick<Project, 'id' | 'cwd' | 'backendConnectionId'>;
 
 export type ArtifactOpenPlan =
+  /** The Artifact's saved page, on a backend with unified pages (docs/features/unified-pages.md). */
+  | { kind: 'page'; pageId: string; workspaceId: string; backendConnectionId: string }
   | { kind: 'missing' }
   | { kind: 'url'; url: string }
   /** `external` is the host path the OS can open instead; `confirmLarge` asks first when the file is too large to show. */
@@ -37,27 +43,38 @@ export type ArtifactOpenPlan =
   | { kind: 'none' };
 
 /** How a tap on an artifact opens it, wherever the artifact is listed. */
-export function planArtifactOpen(c: ArtifactEntry, { project, missing, hasDesktop }: {
+export function planArtifactOpen(c: ArtifactEntry, { project, missing, hasDesktop, unifiedPages = false }: {
   project: OpenProject | null | undefined;
   /** The drawer found the file gone. */
   missing: boolean;
   /** The desktop app can hand a path to the OS. */
   hasDesktop: boolean;
+  /** The workspace's backend keeps Artifacts as pages (useUnifiedPages). */
+  unifiedPages?: boolean;
 }): ArtifactOpenPlan {
   const t = artifactType(c);
+  // An Artifact with a page opens as that page, whose viewer shows the file,
+  // its notes and its missing state. A reference or symlink stays on the paths
+  // below: the workspace read route the viewer uses refuses files outside it.
+  if (unifiedPages && c.pageId && project && (t === 'link' || isEmbeddedArtifact(c))) {
+    return { kind: 'page', pageId: c.pageId, workspaceId: project.id, backendConnectionId: project.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID };
+  }
   if (missing) return { kind: 'missing' };
   if (t === 'link') return c.url ? { kind: 'url', url: c.url } : { kind: 'none' };
-  const hostPath = artifactHostPath(c, project);
+  const hostPath = project && isLocalProject(project) ? artifactHostPath(c, { cwd: project.cwd }) : null;
+  const preview = filePreviewKind(c.filePath);
   // A reference is a path outside the workspace; a symlink's target is too,
   // and the workspace read route refuses it, so both open at the host path.
   if (!isEmbeddedArtifact(c)) {
-    if (t === 'doc') return { kind: 'pane', path: hostPath ?? c.filePath, external: hostPath, confirmLarge: true };
+    if (t === 'doc' || preview) return { kind: 'pane', path: hostPath ?? c.filePath, external: hostPath, confirmLarge: true };
     return hostPath && hasDesktop ? { kind: 'os', path: hostPath } : { kind: 'unavailable', message: 'Open this reference on its desktop host' };
   }
   if (t === 'doc') return { kind: 'pane', path: c.filePath, external: hostPath, confirmLarge: false };
   if (!project) return { kind: 'none' };
   if (t === 'image' && artifactHasImagePreview(c.filePath)) return { kind: 'lightbox', workspaceId: project.id };
   if (artifactHasWebPreview(c.filePath)) return { kind: 'web-preview' };
+  if (preview) return { kind: 'pane', path: c.filePath, external: hostPath, confirmLarge: false };
+  if (hostPath && hasDesktop) return { kind: 'os', path: hostPath };
   return { kind: 'download', workspaceId: project.id };
 }
 
@@ -73,6 +90,9 @@ export function showArtifactInDrawer(artifactId: string): void {
 export async function openArtifact(c: ArtifactEntry, context: {
   project: OpenProject | null | undefined;
   missing?: boolean;
+  /** The workspace's backend keeps Artifacts as pages: one with a page opens in a Page pane. */
+  unifiedPages?: boolean;
+  openPagePane?: (page: { pageId: string; workspaceId: string; backendConnectionId: string; title?: string }) => unknown;
   openArtifactPane: (filePath: string) => Promise<unknown>;
   onLightbox: (src: string) => void;
   /** The drawer's preview of the artifact: an HTML page, or the note that its file is gone. */
@@ -83,13 +103,26 @@ export async function openArtifact(c: ArtifactEntry, context: {
 }): Promise<void> {
   const electron = getElectron();
   const openPath = electron?.openPath;
-  const plan = planArtifactOpen(c, { project: context.project, missing: !!context.missing, hasDesktop: !!openPath });
+  const plan = planArtifactOpen(c, {
+    project: context.project,
+    missing: !!context.missing,
+    hasDesktop: !!openPath,
+    unifiedPages: !!context.unifiedPages && !!context.openPagePane,
+  });
   const openViaOS = (path: string) => {
     void openPath?.(path).then((r) => {
       if (!r.ok && r.error) console.warn(`openPath(${path}) failed:`, r.error);
     });
   };
   switch (plan.kind) {
+    case 'page':
+      try {
+        context.openPagePane?.({ pageId: plan.pageId, workspaceId: plan.workspaceId, backendConnectionId: plan.backendConnectionId, title: c.name });
+        context.onOpened?.();
+      } catch (err) {
+        context.onError(err instanceof Error ? err.message : String(err));
+      }
+      return;
     case 'missing':
     case 'web-preview':
       context.onPreview();
@@ -101,7 +134,9 @@ export async function openArtifact(c: ArtifactEntry, context: {
       context.onLightbox(artifactImageUrl(plan.workspaceId, c.filePath));
       return;
     case 'os':
-      openViaOS(plan.path);
+      if (context.project) {
+        try { await openUnpreviewableFile(plan.path, context.project); } catch (err) { context.onError((err as Error).message); }
+      }
       return;
     case 'download':
       try { await downloadArtifactFile(plan.workspaceId, c.filePath); } catch (err) { context.onError((err as Error).message); }

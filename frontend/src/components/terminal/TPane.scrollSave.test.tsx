@@ -4,9 +4,9 @@
  *
  * React.StrictMode (dev builds) double-invokes the restore effect:
  * setup → cleanup → setup, synchronously, before the first animation frame.
- * The cleanup calls savePaneScroll() while the layout is still the
- * content-visibility estimate — there the atBottom heuristic reads true and
- * no anchor is measurable, so an ungated save would write
+ * The cleanup calls savePaneScroll() while the mount layout is unsettled —
+ * there the atBottom heuristic reads true and no anchor is measurable, so an
+ * ungated save would write
  * { anchorId: null, atBottom: true, lastSeen: <newest> } over the saved
  * entry, destroying both the anchor and the unread horizon before the second
  * setup reads them. Every pane open in dev then lands at the bottom and

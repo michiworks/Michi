@@ -55,7 +55,11 @@ export interface CreateChildInput {
   runId: string;
   /** Minted and persisted by the orchestrator before this call. */
   childNodeId: string;
-  /** The caller's own setting, read right before this call (readNodePermissionSetting), not its effective mode. */
+  /**
+   * What the branch is seeded with: a multi-model plan's, the caller's own
+   * setting read right before this call (readNodePermissionSetting), not its
+   * effective mode; a workflow plan's, the run's autonomy snapshot.
+   */
   permissionMode: MultiModelPermissionMode;
   approveForMe: boolean;
   choice: MultiModelModelChoice;
@@ -70,6 +74,8 @@ export interface OpenedChild {
   childNodeId: string;
   session: AgentSession;
   forkKind: 'native' | 'text' | 'fresh';
+  /** The node's setting before seeding wrote the given one (a workflow lane's restore entry records it). */
+  priorPermission?: { mode: string | null; approveForMe: boolean };
   /** Release the restore lock once the first turn has been started (startRequestedSelfTurn called). */
   release(): void;
 }
@@ -105,10 +111,13 @@ export async function createChildThread(input: CreateChildInput, deps: ChildThre
   // message (no "Branches N" row under the caller's message).
   const edgeId = insertChildThreadNode({ parent: caller, childNodeId, title: input.title, createdAt: now() });
   let forkKind: OpenedChild['forkKind'] = 'fresh';
+  let priorPermission: OpenedChild['priorPermission'];
   const { session, release } = await openChildThreadSession({
     runtime, childNodeId, workspaceId: workspace.id, owner, profile,
     seed: () => {
       deps.store.markChild(childNodeId, input.runId, fresh);
+      const node = getNode(childNodeId);
+      priorPermission = { mode: node?.permission_mode ?? null, approveForMe: node?.permission_approve_for_me === 1 };
       writeNodePermissionMode(childNodeId, input.permissionMode, permUser, false, input.approveForMe);
       if (!fresh) setEdgeForkProvenance(edgeId, { forkBoundaryMessageId: input.askMessageId });
     },
@@ -134,5 +143,5 @@ export async function createChildThread(input: CreateChildInput, deps: ChildThre
       return session;
     },
   });
-  return { childNodeId, session, forkKind, release };
+  return { childNodeId, session, forkKind, ...(priorPermission ? { priorPermission } : {}), release };
 }

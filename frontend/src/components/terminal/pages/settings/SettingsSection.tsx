@@ -51,8 +51,10 @@ export function SettingsSection({ title, aside, intro, className, children }: {
  * right (under the name when the section is narrow). `children` span the
  * full width below, for a radio list or notes about the control.
  */
-export function SettingsRow({ label, labelFor, labelId, tip, description, control, children }: {
+export function SettingsRow({ label, labelFor, labelId, tip, description, control, children, className }: {
   label: React.ReactNode;
+  /** Beside settings-row, for a row with a layout of its own (a row that opens as a whole). */
+  className?: string;
   /** What the setting does, behind a "?" beside its name (InfoTip). */
   tip?: string;
   /** Renders the name as a <label> for this control id. */
@@ -67,7 +69,7 @@ export function SettingsRow({ label, labelFor, labelId, tip, description, contro
     ? <label className="settings-row__label" htmlFor={labelFor} id={labelId}>{label}</label>
     : <div className="settings-row__label" id={labelId}>{label}</div>;
   return (
-    <div className="settings-row">
+    <div className={className ? `settings-row ${className}` : 'settings-row'}>
       <div className="settings-row__text">
         {tip ? <div className="settings-row__head">{name}<InfoTip text={tip} /></div> : name}
         {description != null && description !== false && <div className="settings-row__desc">{description}</div>}

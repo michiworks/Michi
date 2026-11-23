@@ -93,13 +93,15 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     expect(calls[0].startsWith(backendApiBase('remote-a'))).toBe(true);
   });
 
-  it('validates Attempt and Interaction records in Run detail responses', async () => {
+  it('validates Attempt and Interaction records in Run detail responses, and keeps the policy rule the Run came from', async () => {
     const attempt = { version: 1, id: 'attempt-1', runId: 'same-run', attemptIndex: 0, profileIndex: 0, runtimeProfile: effective.runtimeProfile, status: 'running', publicSessionId: 'session-1', recoveryEnvelope: null, startedAt: 1, checkpointAt: null, completedAt: null, error: null };
     const interaction = { version: 1, id: 'interaction-1', runId: 'same-run', attemptId: 'attempt-1', kind: 'user_input', status: 'pending', request: { prompt: 'Choose' }, response: null, createdAt: 1, resolvedAt: null };
-    vi.stubGlobal('fetch', vi.fn(async () => json({ run: run(), attempts: [attempt], events: [], interactions: [interaction] })));
+    const delegation = { version: 1, scope: 'workspace', scopeId: 'remote-ws', revision: 1, taskClass: 'simple_research', profileName: 'codex-quick', profile: { runtimeId: 'codex' }, access: 'read_only' };
+    vi.stubGlobal('fetch', vi.fn(async () => json({ run: run(), attempts: [attempt], events: [], interactions: [interaction], delegation })));
     const detail = await getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' });
     expect(detail.value.attempts).toEqual([attempt]);
     expect(detail.value.interactions).toEqual([interaction]);
+    expect(detail.value.delegation).toEqual({ taskClass: 'simple_research', profileName: 'codex-quick' });
 
     vi.stubGlobal('fetch', vi.fn(async () => json({ run: run(), attempts: [{ ...attempt, publicSessionId: '' }], events: [], interactions: [] })));
     await expect(getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' })).rejects.toThrow(/publicSessionId/);

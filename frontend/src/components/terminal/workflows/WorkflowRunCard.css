@@ -1,10 +1,8 @@
 /* The chat's workflow card: same layout and status chip as the drawer's
    run card (backgroundWork/WorkflowWorkCard.tsx), with the composer's
    corners so the two stacked boxes match. The multi-model card
-   (MultiModelRunCard.css) wears the same shell, and a message's finished runs
-   fold into one box of the same look (.workflow-fold, MessageWorkflowRuns). */
-.workflow-run-card,
-.workflow-fold {
+   (MultiModelRunCard.css) wears the same shell. */
+.workflow-run-card {
   --workflow-card-bg: color-mix(in srgb, var(--term-alt) 32%, var(--term-surface));
   min-width: 0;
   border: 1px solid var(--term-line);
@@ -12,8 +10,6 @@
   background: var(--workflow-card-bg);
   font-family: var(--ui-font);
   transition: border-color var(--t-soft) var(--t-ease), background var(--t-quick) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
-}
-.workflow-run-card {
   padding: 12px 14px 11px;
 }
 
@@ -184,148 +180,184 @@
   outline-offset: 1px;
 }
 
-/* The fold: one row of counts; its chevron lists the runs, one line each. */
+/* The full line toggles, but the visible summary stays beside the counts. */
+.workflow-fold {
+  min-width: 0;
+  container-type: inline-size;
+  font-family: var(--ui-font);
+}
 .workflow-fold__head {
   display: flex;
-  align-items: center;
-  gap: 10px;
   width: 100%;
-  min-height: 42px;
-  padding: 9px 14px;
+  padding: 0;
   border: 0;
-  border-radius: inherit;
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.workflow-fold__head:active {
-  background: color-mix(in srgb, var(--term-alt) 70%, var(--workflow-card-bg));
+.workflow-fold__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 8px 4px 0;
+  border-radius: var(--ui-radius-sm);
+  transition: background-color var(--t-quick) var(--t-ease);
 }
-.workflow-fold__counts {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.workflow-fold__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--term-fg);
+  font-size: var(--fs-lg);
+  font-weight: 600;
   white-space: nowrap;
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
 }
-.workflow-fold__check {
-  margin-right: 6px;
-  color: var(--term-digest);
-  vertical-align: text-bottom;
-}
-.workflow-fold__count {
-  font-family: var(--font-mono);
-}
-.workflow-fold__sep {
-  margin: 0 8px;
-  color: var(--term-faint);
-}
-/* Down while folded, up while open: › stays the cue that opens a run. */
-.workflow-fold__chevron {
+.workflow-fold__mark {
   display: grid;
   place-items: center;
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  margin: -4px -6px -4px auto;
-  color: var(--term-muted);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-mauve) 12%, var(--term-surface));
+  color: var(--term-mauve);
 }
-.workflow-fold__chevron svg {
-  transform: rotate(90deg);
+.workflow-fold__title::after {
+  content: '';
+  width: 1px;
+  height: 14px;
+  margin-inline: 4px;
+  background: var(--term-line-s);
+  opacity: .65;
+}
+.workflow-fold__counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.workflow-fold__count,
+.workflow-fold__status {
+  display: inline-flex;
+  align-items: center;
+}
+.workflow-fold__status {
+  gap: 4px;
+  color: var(--term-mid);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.workflow-fold__status[data-status='completed'] svg { color: var(--term-digest); }
+.workflow-fold__status[data-status='cancelled'] svg { color: var(--term-muted); }
+.workflow-fold__status[data-status='failed'] { color: var(--term-danger-text); }
+.workflow-fold__chevron {
+  flex: none;
+  margin-left: 2px;
+  color: var(--term-muted);
   transition: transform var(--t-soft) var(--t-ease);
 }
-.workflow-fold__head[aria-expanded='true'] .workflow-fold__chevron svg {
-  transform: rotate(-90deg);
+.workflow-fold__head[aria-expanded='true'] .workflow-fold__chevron {
+  transform: rotate(180deg);
 }
 .workflow-fold__list {
-  margin: 0;
-  padding: 3px 6px 6px;
-  border-top: 1px solid var(--term-line);
+  max-width: 460px;
+  margin: 2px 0 0;
+  padding: 0 0 0 28px;
   list-style: none;
 }
+.workflow-fold__list > li { position: relative; }
+/* The stem under the workflow icon ends at the center of the last row. */
+.workflow-fold__list > li::before,
+.workflow-fold__list > li::after {
+  content: '';
+  position: absolute;
+  left: -16px;
+  background: var(--term-line-s);
+  opacity: .65;
+}
+.workflow-fold__list > li::before { top: 0; bottom: 0; width: 1px; }
+.workflow-fold__list > li:last-child::before { bottom: 50%; }
+.workflow-fold__list > li::after { top: 50%; width: 10px; height: 1px; }
 .workflow-fold__row {
-  display: flex;
-  align-items: baseline;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5em 8ch 12px;
+  align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 36px;
-  padding: 8px;
+  min-height: 34px;
+  padding: 6px 8px 6px 4px;
   border: 0;
-  border-radius: var(--ui-radius);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: var(--fs-md);
   text-align: left;
 }
-button.workflow-fold__row {
-  cursor: pointer;
-}
+button.workflow-fold__row { cursor: pointer; }
+.workflow-fold__head:active .workflow-fold__summary,
 button.workflow-fold__row:active {
-  background: var(--term-hover-bg);
+  background: color-mix(in srgb, var(--term-hover-bg) 90%, var(--term-fg));
 }
 .workflow-fold__name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--term-fg);
-  font-size: var(--fs-md);
-  font-weight: 500;
+  font-size: var(--fs-lg);
 }
-.workflow-fold__status {
-  flex-shrink: 0;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-}
-/* Right-aligned in a fixed width ("143m 18s"), so the statuses line up. */
 .workflow-fold__time {
-  flex-shrink: 0;
-  min-width: 8ch;
   text-align: right;
+  white-space: nowrap;
   color: var(--term-muted);
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
-.workflow-fold__open {
-  flex-shrink: 0;
-  color: var(--term-muted);
-  font-size: var(--fs-xl);
-  line-height: 1;
-  transition: transform var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
-}
+.workflow-fold__open { color: var(--term-muted); }
 .workflow-fold__head:focus-visible,
 .workflow-fold__row:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
-/* Pointers only, like the card: a phone keeps :hover after a tap. */
 @media (hover: hover) {
-  .workflow-fold:has(> .workflow-fold__head:hover) {
-    border-color: var(--term-line-s);
-  }
-  .workflow-fold__head:hover .workflow-fold__chevron {
-    color: var(--term-fg);
-  }
+  .workflow-fold__head:hover .workflow-fold__summary,
   button.workflow-fold__row:hover {
     background: var(--term-hover-bg);
   }
-  button.workflow-fold__row:hover .workflow-fold__open {
-    transform: translateX(2px);
-    color: var(--term-fg);
+}
+@container (max-width: 400px) {
+  .workflow-fold__summary, .workflow-fold__title { gap: 6px; }
+  .workflow-fold__title::after { margin-inline: 2px; }
+  .workflow-fold__counts { column-gap: 8px; }
+  .workflow-fold__row {
+    grid-template-columns: minmax(0, 1fr) 5em 7ch 12px;
+    column-gap: 4px;
   }
+  .workflow-fold__name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (pointer: coarse) {
+  .workflow-fold__summary, .workflow-fold__row { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .workflow-run-card,
   .workflow-run-card__open,
-  .workflow-fold,
-  .workflow-fold__chevron svg,
-  .workflow-fold__open { transition: none; }
+  .workflow-fold__summary,
+  .workflow-fold__chevron { transition: none; }
 }
 
 /* Workflow controls keep their resting look here, not in style={{…}}, so hover can light them. */

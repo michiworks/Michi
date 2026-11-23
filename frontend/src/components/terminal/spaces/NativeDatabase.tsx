@@ -27,6 +27,7 @@ import { useThreadStates } from './useThreadStates';
 /** The toast after Undo on a task board's latest Pages upkeep update. */
 const UPKEEP_UNDONE = 'Undid the Pages upkeep update';
 import './nativeDatabase.css';
+import { Button } from '../../ui/controls';
 
 export interface NativeDatabaseProps {
   databaseId: string;
@@ -203,7 +204,7 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
       return (
         <div className="michi-doc-retry" data-native-database="" data-database-id={databaseId}>
           <p className="michi-doc-unknown" role="alert">{error ?? "Couldn't load this database"}</p>
-          <button type="button" className="michi-db-btn" onClick={refresh}>Retry</button>
+          <Button size="sm" onClick={refresh}>Retry</Button>
         </div>
       );
     }
@@ -225,11 +226,11 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
       <section className="michi-db" aria-label={database.title} data-native-database="" data-database-id={databaseId} data-read-only="" data-presentation={asPage ? 'page' : undefined}>
         {head('table')}
         <p className="michi-doc-unknown" role="status">{ownerReadOnly ? 'This database is read-only because its workspace or page is archived.' : error ?? 'This database is out of date. Refresh before editing.'}</p>
-        {!ownerReadOnly && <button type="button" className="michi-db-btn" onClick={refresh}>Refresh</button>}
+        {!ownerReadOnly && <Button size="sm" onClick={refresh}>Refresh</Button>}
         {failedDraft && (
           <div className="michi-doc-unknown" role="group" aria-label="Unsent database edit">
             <span>{failedDraft.label} remains as an unsaved draft while this database reloads.</span>
-            <button type="button" className="michi-db-btn" onClick={() => setFailedDraft(null)}>Discard draft</button>
+            <Button size="sm" onClick={() => setFailedDraft(null)}>Discard draft</Button>
           </div>
         )}
         <div className="michi-db-table" role="region" aria-label={`${database.title} read-only rows`}>
@@ -260,8 +261,8 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
       {failedDraft && (
         <div className="michi-doc-unknown" role="group" aria-label="Unsent database edit">
           <span>{failedDraft.label} is still an unsaved draft.</span>
-          <button type="button" className="michi-db-btn" onClick={() => { void save(failedDraft.ops, failedDraft.label); }}>Retry saving draft</button>
-          <button type="button" className="michi-db-btn" onClick={() => setFailedDraft(null)}>Discard draft</button>
+          <Button size="sm" onClick={() => { void save(failedDraft.ops, failedDraft.label); }}>Retry saving draft</Button>
+          <Button size="sm" onClick={() => setFailedDraft(null)}>Discard draft</Button>
         </div>
       )}
       {tasks && !displayDb.rows.length && (

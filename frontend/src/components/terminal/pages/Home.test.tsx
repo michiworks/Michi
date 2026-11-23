@@ -5,7 +5,7 @@ import type { HomeCard, HomeCardsDto } from 'michi-shared';
 import TerminalHome from './Home';
 import { PrefsProvider } from '../../../state/prefs';
 import { __resetHomeCardsCacheForTests } from '../../../state/homeCards/useHomeCards';
-import { AppearancePane } from './settings/AppearancePane';
+import { HomeRecommendationsRow } from './settings/HomeRecommendationsRow';
 import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
 import { resetCompanionStoreForTests } from '../../../state/companion/companionStore';
@@ -122,7 +122,7 @@ describe('TerminalHome', () => {
   it('switches Home between default and Pages content from Settings and restores the saved choice', async () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ homeRecommendations: true }));
     api.fetchHomeCards.mockResolvedValue(answer({ contentMode: 'page', contentPage: { id: 'home', title: 'My home layout' } as never }));
-    const view = render(<PrefsProvider><AppearancePane /><TerminalHome onSubmitted={submitted} /></PrefsProvider>);
+    const view = render(<PrefsProvider><HomeRecommendationsRow /><TerminalHome onSubmitted={submitted} /></PrefsProvider>);
     await screen.findByRole('region', { name: 'Home content' });
     const toggle = screen.getByRole('switch', { name: 'Pages recommendations on Home' });
     fireEvent.click(toggle);
@@ -133,7 +133,7 @@ describe('TerminalHome', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('Another road diverged');
     await waitFor(() => expect(JSON.parse(localStorage.getItem('michi:v1:prefs')!).homeRecommendations).toBe(false));
     view.unmount();
-    render(<PrefsProvider><AppearancePane /><TerminalHome onSubmitted={submitted} /></PrefsProvider>);
+    render(<PrefsProvider><HomeRecommendationsRow /><TerminalHome onSubmitted={submitted} /></PrefsProvider>);
     expect(screen.getByRole('switch', { name: 'Pages recommendations on Home' }).getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('region', { name: 'Home content' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Pages recommendations on Home' }));
@@ -354,6 +354,15 @@ describe('TerminalHome', () => {
       expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
     });
 
+    it('renders a quiet summary line when all Michi work counts are zero', async () => {
+      resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
+      await renderHome();
+      const strip = screen.getByRole('group', { name: 'Michi’s work' });
+      expect(strip.hasAttribute('data-quiet')).toBe(true);
+      expect(within(strip).getByText('All quiet today')).toBeTruthy();
+      expect(strip.querySelectorAll('.home-work__count')).toHaveLength(0);
+    });
+
     it('greets with Michi\'s latest line while it is on and the line is fresh (Q45)', async () => {
       const headline = { text: 'Two reviews came back; the nightly passed.', at: Date.now() - 60_000, kind: 'heartbeat' as const };
       resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on(), headline } });
@@ -477,5 +486,13 @@ describe('TerminalHome', () => {
     await renderHome();
     expect(lastChip().active).toBeNull();
     expect(lastChip().liveProjects.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('lists the active workspace first, then the rest most recently used first', async () => {
+    const recent = { id: 'p3', name: 'recent', createdAt: 0, activeTreeId: null, chatIds: ['r'], edges: [], trees: [{ id: 't3', rootNodeId: 'r', createdAt: 0, lastActiveAt: 20 }] };
+    store.projects = [...withThreads, recent] as unknown as Project[];
+    store.nodes = { a: node('a'), r: node('r') };
+    await renderHome();
+    expect(lastChip().liveProjects.map((p) => p.id)).toEqual(['p1', 'p3', 'p2']);
   });
 });

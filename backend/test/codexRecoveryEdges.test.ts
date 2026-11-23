@@ -4,6 +4,7 @@ import { CodexRuntime } from 'michi-runtime/internal/adapters/codex/CodexRuntime
 import { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
 import { CodexRpcError, CodexRpcTimeoutError, type CodexAppServerClient, type NotificationHandler, type ServerRequestHandler } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import { generateCodexTitle } from 'michi-runtime/internal/adapters/codex/codexTitleGenerator';
+import { CODEX_HOST_MCP_SERVER } from 'michi-runtime/internal/adapters/codex/codexProtocol';
 import type { NewAgentSessionOptions, RuntimePermissionDecision } from '../src/agents/types';
 import type { McpSlot, McpSlotRegistry } from '../src/services/mcpServer';
 import { fakeMcpRegistry, type FakeMcpRegistry } from './helpers/fakeMcpRegistry';
@@ -46,6 +47,7 @@ class Client {
     if (method === 'thread/resume') return { thread: { id: request.params.threadId } };
     if (method === 'turn/start') return { turn: { id: `turn-${++this.sequence}` } };
     if (method === 'model/list') return { data: [] };
+    if (method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
     return {};
   }
   onNotification(id: string, handler: NotificationHandler): () => void {

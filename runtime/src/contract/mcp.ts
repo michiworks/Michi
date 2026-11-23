@@ -128,7 +128,9 @@ export interface McpSlot {
   /**
    * Host tool extension: ask_user is offered only when it is present.
    * Resolves with the answers keyed by question: a field question's typed
-   * value (askUserAnswers), any other question's answer text.
+   * value (askUserAnswers), any other question's answer text. It waits for
+   * the user with no time limit; null once they skip, the turn stops or
+   * `signal` (the tool call's) aborts.
    */
   onAskUser?: (questions: Array<{
     question: string;
@@ -136,7 +138,7 @@ export interface McpSlot {
     options: Array<{ label: string; description?: string }>;
     multiSelect: boolean;
     field?: FormField;
-  }>) => Promise<Record<string, FormFieldValue> | null>;
+  }>, signal?: AbortSignal) => Promise<Record<string, FormFieldValue> | null>;
   /** Optional generic Agent Run tools, bound to the session's active turn;
    * absent, the slot offers none. Host tool extension. */
   agentRuns?: AgentRunToolInvoker;

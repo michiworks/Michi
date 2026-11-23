@@ -22,9 +22,10 @@
   border: 1px solid var(--term-line); border-radius: var(--ui-radius);
   box-shadow: var(--term-float-shadow);
 }
+/* No top border: the content column's hairline already runs along the top edge. */
 .meta-chat-panel[data-form='dock'] {
   position: relative; flex: 1 1 0;
-  border-top: 1px solid var(--term-line); border-left: 1px solid var(--term-line);
+  border-left: 1px solid var(--term-line);
 }
 
 .meta-chat-panel__title {

@@ -65,8 +65,9 @@ export interface StreamHandlers {
   onFollowUpsStatus?: (status: 'in_progress' | 'completed' | 'failed') => void;
   onSessionState?: (state: ChatStreamPayloads['session_state']) => void;
   onCommands?: (commands: AgentCommand[]) => void;
-  onArtifactSaved?: (name: string, filePath: string, size?: number, contextId?: string) => void;
-  onArtifactUpdated?: (name: string, filePath: string, size?: number, contextId?: string) => void;
+  /** `pageId`: the Artifact's page, from a backend with unified pages (docs/features/unified-pages.md). */
+  onArtifactSaved?: (name: string, filePath: string, size?: number, contextId?: string, pageId?: string) => void;
+  onArtifactUpdated?: (name: string, filePath: string, size?: number, contextId?: string, pageId?: string) => void;
   /** An agent removed an artifact's registration (delete_artifact); its file is kept. */
   onArtifactDeleted?: (name: string, contextId?: string) => void;
   onImage?: (data: ChatStreamPayloads['image']) => void;
@@ -170,6 +171,7 @@ export function dispatchChatStreamEvent(
         streamEvent.data.filePath,
         streamEvent.data.size,
         streamEvent.data.contextId,
+        streamEvent.data.pageId,
       );
       return;
     case CHAT_STREAM_EVENTS.artifactUpdated:
@@ -178,6 +180,7 @@ export function dispatchChatStreamEvent(
         streamEvent.data.filePath,
         streamEvent.data.size,
         streamEvent.data.contextId,
+        streamEvent.data.pageId,
       );
       return;
     case CHAT_STREAM_EVENTS.artifactDeleted:

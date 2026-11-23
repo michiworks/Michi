@@ -63,6 +63,16 @@ export interface StartConversationCaller {
   nodeId: string | null;
 }
 
+/** How the server, never the model, starts one. */
+export interface StartConversationOptions {
+  /**
+   * false: Michi does not follow it (no delegation, so no worker reports into
+   * its conversation). A Today item's work (companion/itemWork.ts) shows its
+   * result on the item's row instead.
+   */
+  follow?: boolean;
+}
+
 export interface StartConversationArgs {
   workspaceId?: unknown;
   text?: unknown;
@@ -176,6 +186,7 @@ export async function startConversationTool(
   approve: ThreadMessageApprover,
   deps: ThreadMessagingDeps | null = threadMessagingDeps(),
   worktrees: WorkConversationWorktreePort = workConversationWorktrees,
+  options: StartConversationOptions = {},
 ): Promise<McpTextResult> {
   let request: ReturnType<typeof parseArgs>;
   let ownerUserId: string;
@@ -275,7 +286,7 @@ export async function startConversationTool(
   if (outcome.kind === 'failed') {
     return codedErrorResult('UNAVAILABLE', outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
   }
-  const followed = followStartedConversation(caller, { workspaceId: workspace.id, nodeId, title: request.title, now });
+  const followed = options.follow === false ? false : followStartedConversation(caller, { workspaceId: workspace.id, nodeId, title: request.title, now });
 
   let progressCard: ProgressCardDto | null = null;
   if (request.pageId) {

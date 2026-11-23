@@ -11,6 +11,7 @@ import {
   parseSkillFile,
   parseSkillId,
   parseSlashInvocation,
+  presetSkillId,
   readSkillFileInfo,
   runtimeSkillId,
   validateLibrarySkill,
@@ -30,6 +31,7 @@ describe('skill names and ids', () => {
     assert.deepEqual(parseSkillId(librarySkillId('pdf')), { kind: 'library', name: 'pdf' });
     assert.deepEqual(parseSkillId(builtinSkillId('compare')), { kind: 'builtin', name: 'compare' });
     assert.equal(parseSkillId('builtin:Not A Name'), null);
+    assert.deepEqual(parseSkillId(presetSkillId('review-loop')), { kind: 'preset', name: 'review-loop' });
     assert.deepEqual(parseSkillId(runtimeSkillId('claude', 'plugin', 'example:build-package')),
       { kind: 'runtime', runtimeId: 'claude', scope: 'plugin', nativeName: 'example:build-package' });
     assert.deepEqual(parseSkillId(runtimeSkillId('kiro', undefined, 'check')), { kind: 'runtime', runtimeId: 'kiro', scope: '', nativeName: 'check' });

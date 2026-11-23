@@ -45,6 +45,26 @@ export async function savePrefs(prefs: Record<string, unknown>): Promise<boolean
   }
 }
 
+const REMOTE_PREFS_TIMEOUT_MS = 10_000;
+
+/**
+ * Saves server prefs on a connected machine (apiBase: backendApiBase of its
+ * connection), merged into the ones it keeps. Whether it took them.
+ */
+export async function savePrefsOn(apiBase: string, prefs: Record<string, unknown>): Promise<boolean> {
+  try {
+    const res = await backendFetch(`${apiBase}/prefs`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(prefs),
+      signal: AbortSignal.timeout(REMOTE_PREFS_TIMEOUT_MS),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 // ── The chat notification level, as the backend keeps it (DESIGN-v2 §5.2) ──
 
 /** What a PUT of the chat notification level came to. */

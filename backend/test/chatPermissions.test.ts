@@ -11,6 +11,7 @@ import { saveNode, saveWorkspace, getNode } from '../src/services/dbRepository';
 import * as prefsConfig from '../src/services/prefsConfig';
 import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe, grantChatTool, hasChatToolGrant, chatPermissionResetToken } from '../src/services/chatPermissions';
 import { setupPersistenceRoutes } from '../src/routes/persistence';
+import { snapshotAutonomy } from '../src/services/multiModel/graph/autonomy';
 
 const originalReadPrefs = prefsConfig.readPrefs;
 const originalCloud = process.env.MICHI_CLOUD;
@@ -159,4 +160,24 @@ test('permission API saves Approve for me and rejects a non-boolean flag', async
     const prefs = await (await fetch(`${base}/prefs`)).json() as { prefs: Record<string, unknown> };
     assert.equal(prefs.prefs.permissionApproveForMe, true);
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+test('a workflow run\'s autonomy snapshot is the lower of what the user confirmed and the caller\'s effective mode', () => {
+  const caller = { nodeId: 'a', ownerUserId: null };
+  const snapshot = (mode: 'ask' | 'trust' | 'yolo', approveForMe = false) => {
+    const { mode: taken, approveForMe: approve } = snapshotAutonomy(caller, { mode, approveForMe }, 5);
+    return approve ? `${taken}+approve` : taken;
+  };
+  writeNodePermissionMode('a', 'trust');
+  assert.deepEqual(snapshotAutonomy(caller, { mode: 'yolo', approveForMe: false }, 5), { mode: 'trust', approveForMe: false, confirmedAt: 5, restore: [] });
+  assert.equal(snapshot('ask'), 'ask');
+  assert.equal(snapshot('ask', true), 'ask+approve');
+  assert.equal(snapshot('trust', true), 'trust', 'Approve for me holds only under Ask');
+  writeNodePermissionMode('a', 'ask', null, false, true);
+  assert.equal(snapshot('yolo'), 'ask+approve');
+  writeNodePermissionMode('a', 'ask');
+  assert.equal(snapshot('ask', true), 'ask', 'nor above a caller in plain Ask');
+  // The caller's effective mode: the global setting when it is on.
+  writeChatPermissionSettings({ global: true, mode: 'yolo' });
+  assert.equal(snapshot('yolo'), 'yolo');
 });

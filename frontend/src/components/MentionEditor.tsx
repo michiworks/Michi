@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from 'react';
 import { useEditor, EditorContent, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
@@ -35,6 +36,10 @@ import { docToDraft, draftToDoc } from './mentionDoc';
 import { MentionEnter, markMentionEnter } from './mentionEnter';
 import { markComposerEscape } from './composerEscape';
 import { ChatIcon, DocIcon, FileIcon, ImageIcon, LinkIcon } from './terminal/icons';
+import { PageKindGlyph } from './terminal/pageview/PageKindGlyph';
+import { useUnifiedPages } from '../state/unifiedPages';
+import { ensurePageDirectory, pageDirectoryKey, readPageDirectory } from '../state/pages/pageDirectory';
+import { useResource } from '../state/pages/resourceCache';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
 import { EASE } from '../motion/tokens';
@@ -71,9 +76,10 @@ function adoptPendingDomSelection(view: EditorView): void {
   doc.dispatchEvent(new Event('selectionchange'));
 }
 
-/** Line glyph for a mention row: chat bubble for nodes, per-type icon for artifacts. */
+/** Line glyph for a mention row: chat bubble for nodes, per-kind icon for pages, per-type icon for artifacts. */
 function MentionGlyph({ item }: { item: AtMentionItem }) {
   if (item.kind === 'node') return <ChatIcon />;
+  if (item.kind === 'page') return <PageKindGlyph kind={item.pageKind ?? 'page'} />;
   switch (item.artifactType) {
     case 'file': return <FileIcon />;
     case 'image': return <ImageIcon />;
@@ -111,6 +117,12 @@ export interface MentionEditorProps {
   artifacts: ArtifactEntry[];
   currentNodeId: string;
   /**
+   * The workspace whose pages the @ menu lists, on a backend with unified
+   * pages (docs/features/unified-pages.md): its page directory, inserted as
+   * `@page:` mentions. Elsewhere, and without one, the menu lists artifacts.
+   */
+  pageScope?: { backendConnectionId: string; workspaceId: string } | null;
+  /**
    * The conversations the @ menu lists, asked for each time the menu builds
    * its rows (useMentionCandidates), never on render. None when absent.
    */
@@ -129,7 +141,7 @@ export interface MentionEditorProps {
   availableModes?: SessionMode[];
   currentModeId?: string | null;
   onSwitchAgent?: (modeId: string) => void;
-  /** Enable `/`-command autocomplete (TPane: yes; ManageComposer: no). Default true. */
+  /** Enable `/` autocomplete. Default true. */
   enableSlash?: boolean;
 
   /** Enter (no Shift) always submits; `branch` is true for Mod+Enter. Replaces TPane's onKeyDown. */
@@ -224,6 +236,57 @@ type PopupState = {
 /** Rows ride up into the room the ones above them left (a FLIP on transform). */
 const ROW_SETTLE = { duration: 160, easing: `cubic-bezier(${EASE.drawer.join(', ')})` } as const;
 
+/**
+ * How a composer menu's list moves while one query filters it (the @ and the
+ * / menus). The list holds the tallest it has been in this `session`, so the
+ * menu keeps both edges: it sits on the composer, and a top edge that followed
+ * the match count would jump on every key. The height is measured as rendered
+ * (after the list's own cap and the room above the composer), before paint; a
+ * new session starts from its natural height. Rows that stop matching leave;
+ * the ones below ride up into their room instead of snapping there. Positions
+ * are visual (scroll taken off), keyed by `keyOf`, and forgotten when the menu
+ * closes. Returns the list's held min-height in px (0: none).
+ */
+function useFilterMotion<T>(
+  listRef: RefObject<HTMLUListElement | null>,
+  items: readonly T[] | null,
+  keyOf: (item: T) => string,
+  session: number,
+): number {
+  const [held, setHeld] = useState({ session: -1, px: 0 });
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || !items) return;
+    const px = list.offsetHeight;
+    if (held.session !== session || px > held.px) setHeld({ session, px });
+  }, [listRef, items, session, held]);
+
+  const tops = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const next = new Map<string, number>();
+    if (list && items) {
+      const still = prefersReducedMotion();
+      items.forEach((it, i) => {
+        const el = list.children[i] as HTMLElement | undefined;
+        if (!el) return;
+        const key = keyOf(it);
+        const top = el.offsetTop - list.scrollTop;
+        const was = tops.current.get(key);
+        if (!still && was !== undefined && was !== top && typeof el.animate === 'function') {
+          el.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], ROW_SETTLE);
+        }
+        next.set(key, top);
+      });
+    }
+    tops.current = next;
+  }, [listRef, items, keyOf]);
+
+  return held.session === session ? held.px : 0;
+}
+
+const mentionItemKey = (it: AtMentionItem) => it.id;
+
 function SuggestionPopup({
   state,
   selected,
@@ -244,43 +307,8 @@ function SuggestionPopup({
     listRef.current?.children[selected]?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
 
-  // While one `@` is being filtered the list holds the tallest it has been,
-  // so the menu keeps both edges: it sits on the composer, and a top edge that
-  // followed the match count would jump on every key. The height is measured
-  // as rendered (after the list's own cap and the room above the composer),
-  // before paint. A new `@` starts from its natural height.
-  const session = state?.session ?? -1;
-  const [held, setHeld] = useState({ session: -1, px: 0 });
-  const heldPx = held.session === session ? held.px : 0;
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list || !state) return;
-    const px = list.offsetHeight;
-    if (held.session !== session || px > held.px) setHeld({ session, px });
-  }, [state, session, held]);
-
-  // Rows that stop matching leave; the ones below ride up into their room
-  // instead of snapping there. Positions are visual (scroll taken off), keyed
-  // by item, and forgotten when the menu closes.
-  const tops = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const next = new Map<string, number>();
-    if (list && state) {
-      const still = prefersReducedMotion();
-      state.items.forEach((it, i) => {
-        const el = list.children[i] as HTMLElement | undefined;
-        if (!el) return;
-        const top = el.offsetTop - list.scrollTop;
-        const was = tops.current.get(it.id);
-        if (!still && was !== undefined && was !== top && typeof el.animate === 'function') {
-          el.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], ROW_SETTLE);
-        }
-        next.set(it.id, top);
-      });
-    }
-    tops.current = next;
-  }, [state]);
+  // One session per `@`: filtering keeps it, a new `@` starts the next.
+  const heldPx = useFilterMotion(listRef, state?.items ?? null, mentionItemKey, state?.session ?? -1);
 
   if (!state || state.items.length === 0) return null;
   const { items, rect } = state;
@@ -415,6 +443,7 @@ const isTouchScreen = () => window.matchMedia?.(TOUCH_QUERY).matches ?? false;
 function SlashCommandPopup({
   items,
   query,
+  session,
   selected,
   anchor,
   onHover,
@@ -423,6 +452,8 @@ function SlashCommandPopup({
 }: {
   items: SlashItem[];
   query: string;
+  /** One per opening of the menu (and of the /agent picker): filtering keeps it. */
+  session: number;
   selected: number;
   anchor: HTMLElement | null;
   onHover: (i: number) => void;
@@ -435,6 +466,7 @@ function SlashCommandPopup({
   useLayoutEffect(() => {
     listRef.current?.children[selected]?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
+  const heldPx = useFilterMotion(listRef, items, slashItemKey, session);
   if (items.length === 0 || !anchor) return null;
   const rect = anchor.getBoundingClientRect();
   const agents = items[0].source === 'agent';
@@ -457,7 +489,7 @@ function SlashCommandPopup({
       style={{ overflow: 'hidden' }}
     >
       <div className="michi-slash-body">
-        <ul ref={listRef} className="michi-menu-list">
+        <ul ref={listRef} className="michi-menu-list" style={heldPx ? { minHeight: heldPx } : undefined}>
           {items.map((it, i) => {
             const name = <SlashName name={it.name} query={query} />;
             const tag = it.tag && <span className="michi-slash-tag">{it.tag}</span>;
@@ -522,6 +554,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     className,
     artifacts,
     currentNodeId,
+    pageScope = null,
     getMentionCandidates,
     slashEntries,
     onSlashOpen,
@@ -550,6 +583,14 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   const onSlashOpenRef = useRef(onSlashOpen);
   const onSlashPickRef = useRef(onSlashPick);
   contextsRef.current = artifacts;
+  // Pages, where the backend has them: the directory as held when the menu builds its rows.
+  const unifiedPages = useUnifiedPages(pageScope?.backendConnectionId);
+  const pageSource = unifiedPages && pageScope ? pageScope : null;
+  const pageSourceRef = useRef(pageSource);
+  pageSourceRef.current = pageSource;
+  const readPagesRef = useRef(() => (pageSourceRef.current ? readPageDirectory(pageSourceRef.current.backendConnectionId, pageSourceRef.current.workspaceId) : null));
+  const askPagesRef = useRef(() => { const source = pageSourceRef.current; if (source) void ensurePageDirectory(source.backendConnectionId, source.workspaceId); });
+  const mentionQueryRef = useRef<string | null>(null);
   mentionCandidatesRef.current = getMentionCandidates;
   currentNodeIdRef.current = currentNodeId;
   onSubmitRef.current = onSubmit;
@@ -579,7 +620,11 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   };
 
   // ---- /-command state. Driven by the editor's value + caret (not a textarea).
-  const [slashCtx, setSlashCtx] = useState<{ query: string; command?: string } | null>(null);
+  const [slashCtx, setSlashCtx] = useState<{ query: string; command?: string; session: number } | null>(null);
+  // The menu that is open (bare `/` or the /agent picker); each opening is a
+  // new session of its filter motion.
+  const slashOpenedRef = useRef<{ command?: string } | null>(null);
+  const slashSessionRef = useRef(0);
   const [slashSelected, setSlashSelected] = useState(0);
   const slashItems = useMemo<SlashItem[]>(() => {
     if (!enableSlash || !slashCtx) return [];
@@ -620,12 +665,13 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
         suggestion: {
           char: '@',
           items: ({ query }) => {
+            mentionQueryRef.current = query;
             const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
-            return buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree);
+            return buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current());
           },
           command: ({ editor: ed, range, props: picked }) => {
             const item = picked as unknown as AtMentionItem;
-            const refId = item.kind === 'context' ? item.token : item.token.replace(/^node:/, '');
+            const refId = item.kind === 'context' ? item.token : item.token.replace(/^(?:node|page):/, '');
             // The typed `@query` and its on-screen width, read before the
             // insert replaces them, so the chip can grow out of them.
             const typed = ed.state.doc.textBetween(range.from, range.to);
@@ -643,6 +689,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
           render: () => ({
             onStart: (sp: SuggestionProps) => {
               cancelConfirmation();
+              askPagesRef.current();
               suggestionOpenRef.current = true;
               setSelected(0);
               popupSessionRef.current += 1;
@@ -693,6 +740,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
             onExit: () => {
               cancelConfirmation();
               suggestionOpenRef.current = false;
+              mentionQueryRef.current = null;
               setPopup(null);
             },
           }),
@@ -805,6 +853,8 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
         },
       },
     },
+    // The page directory is read (or found fresh) before the first @ needs it.
+    onFocus: () => askPagesRef.current(),
     onUpdate: ({ editor: ed }) => {
       const draft = docToDraft(ed.getJSON() as Parameters<typeof docToDraft>[0]);
       const serialized = serialize(draft.value, draft.mentions);
@@ -822,6 +872,17 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     },
   });
   editorRef.current = editor ?? null;
+
+  // The directory answered while the @ menu is open: its rows take the pages, for the same query.
+  const pageDirectory = useResource<unknown>(pageSource ? pageDirectoryKey(pageSource.backendConnectionId, pageSource.workspaceId) : '').data;
+  useEffect(() => {
+    const query = mentionQueryRef.current;
+    if (!pageDirectory || query === null || !popupRef.current) return;
+    const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
+    const items = buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current());
+    setSelected(0);
+    setPopup((current) => (current ? { ...current, items } : current));
+  }, [pageDirectory]);
 
   // External → editor: re-sync only when the incoming props differ from what we
   // last emitted/applied (draft restore, clear-on-send, history redo). Guard
@@ -863,9 +924,13 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
         pickedSlashRef.current = null;
         onSlashPickRef.current?.(null);
       }
-      const ctx = matchSlashContext(v, before.length);
+      const matched = matchSlashContext(v, before.length);
       // A skill picked by the name /agent takes arguments, not an agent.
-      setSlashCtx(ctx?.command === 'agent' && pickedSlashRef.current?.source === 'skill' ? null : ctx);
+      const ctx = matched?.command === 'agent' && pickedSlashRef.current?.source === 'skill' ? null : matched;
+      const opened = slashOpenedRef.current;
+      if (ctx && (!opened || opened.command !== ctx.command)) slashSessionRef.current += 1;
+      slashOpenedRef.current = ctx;
+      setSlashCtx(ctx && { ...ctx, session: slashSessionRef.current });
       setSlashSelected(0);
     };
     editor.on('update', recompute);
@@ -873,6 +938,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     const blur = () => {
       cancelConfirmation();
       exitSuggestion(editor.view);
+      slashOpenedRef.current = null;
       setSlashCtx(null);
     };
     editor.on('blur', blur);
@@ -994,6 +1060,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
       <SlashCommandPopup
         items={slashItems}
         query={slashCtx?.query ?? ''}
+        session={slashCtx?.session ?? -1}
         selected={slashSelected}
         anchor={hostRef.current}
         onHover={setSlashSelected}

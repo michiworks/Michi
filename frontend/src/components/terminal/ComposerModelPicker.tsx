@@ -14,6 +14,7 @@ import { resolveComposerModel, resolveComposerReasoning } from './composerReason
 import { modelDisplayLabel } from '../../lib/modelLabel';
 import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
 import { isImeComposing } from '../../lib/ime';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 
 type PickerPage = 'overview' | 'model' | 'runtime' | 'provider';
 type SelectionHandler<T> = (value: T) => void | Promise<void>;
@@ -66,14 +67,26 @@ function ServiceTierSwitch({ tier, on, disabled, onToggle }: {
       setPending((shown) => !saved || shown === onRef.current ? null : shown);
     });
   };
+  return <PickerSwitchRow name={tier.name} caption={tier.description} checked={pending ?? on} disabled={disabled} onClick={toggle} />;
+}
+
+/** A picker row that is itself the switch: its name and caption, then the shared Switch track (index.css .ui-switch). */
+function PickerSwitchRow({ name, caption, checked, disabled, unavailable, onClick }: {
+  name: string;
+  caption?: string;
+  checked: boolean;
+  disabled: boolean;
+  unavailable?: boolean;
+  onClick: () => void;
+}) {
   return (
-    <button type="button" role="switch" aria-checked={pending ?? on} disabled={disabled}
-      className="composer-picker-row composer-picker-switch" onClick={toggle}>
+    <button type="button" role="switch" aria-checked={checked} disabled={disabled}
+      className="composer-picker-row composer-picker-switch" data-unavailable={unavailable || undefined} onClick={onClick}>
       <span className="composer-picker-copy">
-        <span className="composer-picker-value">{tier.name}</span>
-        {tier.description && <span className="composer-picker-caption">{tier.description}</span>}
+        <span className="composer-picker-value">{name}</span>
+        {caption && <span className="composer-picker-caption">{caption}</span>}
       </span>
-      <span className="composer-picker-switch-track" aria-hidden="true"><span className="composer-picker-switch-thumb" /></span>
+      <span className="ui-switch" aria-hidden="true"><span className="ui-switch__knob" /></span>
     </button>
   );
 }
@@ -132,7 +145,9 @@ export function ComposerModelPicker({
   const side = useRef<'above' | 'below' | null>(null);
   const caps = catalogCapabilities ?? (resolvedBinding.runtime === agentStatus?.runtime ? agentStatus.capabilities : null);
   const hasModels = !!(caps?.models || caps?.providerModels || resolvedBinding.model);
-  const searchable = page === 'model' && providerModels.length > 7;
+  // A phone's keyboard would cover the list it filters, so the list scrolls instead.
+  const phone = usePhoneLayout();
+  const searchable = !phone && page === 'model' && providerModels.length > 7;
   const effort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, providers);
   const serviceTiers = serviceTier !== undefined && onSaveServiceTier
     ? resolveComposerModel(resolvedBinding, agentStatus, providerModels, providers)?.serviceTiers ?? [] : [];
@@ -351,7 +366,7 @@ export function ComposerModelPicker({
     items[index].scrollIntoView?.({ block: 'nearest' });
   };
 
-  const catalogStatus = (modelsLoading || modelsError || providerModels.length === 0) && (
+  const catalogStatus = providerModels.length === 0 && (
     <div className="composer-picker-status" role="status">
       <span>{modelsError || (modelsLoading ? modelsWaiting ? 'Still loading models…' : 'Loading models…' : 'No models available')}</span>
       {(modelsError || modelsWaiting || !modelsLoading) && (
@@ -409,15 +424,8 @@ export function ComposerModelPicker({
               {effort.adjustable && <EffortControl key={JSON.stringify([resolvedBinding.runtime, resolvedBinding.provider, resolvedBinding.model, effort.levels])} levels={effort.levels} value={effort.value} disabled={listSaving}
                 onSelect={(value) => select(() => onSaveReasoning(value), page, true)} />}
               {caps?.ultracode && ultracode && onSaveUltracode && (
-                <button type="button" role="switch" aria-checked={ultracodePending ?? ultracode.enabled} disabled={listSaving}
-                  className="composer-picker-row composer-picker-switch" data-unavailable={ultracode.available === false || undefined}
-                  onClick={toggleUltracode}>
-                  <span className="composer-picker-copy">
-                    <span className="composer-picker-value">Ultracode</span>
-                    <span className="composer-picker-caption">{ultracodeNote(ultracode)}</span>
-                  </span>
-                  <span className="composer-picker-switch-track" aria-hidden="true"><span className="composer-picker-switch-thumb" /></span>
-                </button>
+                <PickerSwitchRow name="Ultracode" caption={ultracodeNote(ultracode)} checked={ultracodePending ?? ultracode.enabled}
+                  disabled={listSaving} unavailable={ultracode.available === false} onClick={toggleUltracode} />
               )}
               {onSaveServiceTier && serviceTiers.map((tier) => (
                 <ServiceTierSwitch key={tier.id} tier={tier} on={serviceTier === tier.id} disabled={listSaving}

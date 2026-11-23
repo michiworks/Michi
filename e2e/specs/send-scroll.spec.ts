@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi, sseBody, type SseEvent } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR } from '../fixtures/shell';
+import { COMPOSER_EDITOR, openArea } from '../fixtures/shell';
 
 // A send keeps the thread pinned to its bottom, the way a messaging app does:
 // the transcript glides up by what the send added (the user's message and the
@@ -116,6 +116,27 @@ for (const width of [1280, 390]) {
     await emit([{ event: 'done', data: { stopReason: 'end_turn' } }], true);
   });
 }
+
+test('returning from Pages keeps a live reply sized to its visible content', async ({ page }) => {
+  const { scroller, send, emit } = await setUp(page, 1280);
+  await send('Continue');
+  const text = '正在检查对话里的滚动位置。'.repeat(12);
+  await emit([{ event: 'chunk', data: { text } }]);
+  const paragraph = scroller.getByText(text, { exact: true });
+  await expect(paragraph).toBeVisible();
+
+  await openArea(page, 'spaces');
+  await expect(paragraph).toHaveCount(0);
+  await openArea(page, 'conversations');
+  await expect(paragraph).toBeVisible();
+  await expect.poll(() => paragraph.evaluate(el =>
+    el.closest('.terminal-message-assistant')!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
+  )).toBeLessThan(80);
+
+  await emit([{ event: 'chunk', data: { text: '\n\nStill streaming.' } }]);
+  await expect(scroller.getByText('Still streaming.', { exact: true })).toBeVisible();
+  await emit([{ event: 'done', data: { stopReason: 'end_turn' } }], true);
+});
 
 test('a wheel during the send glide leaves the scroll with the reader', async ({ page }) => {
   const { scroller, send, emit, fromBottom } = await setUp(page, 1280);

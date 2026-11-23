@@ -16,3 +16,14 @@ export function formatTokenCount(value: number, { precise = false }: { precise?:
   }
   return `${compact(value / 1_000_000, precise)}M`;
 }
+
+/**
+ * A token count read against a budget: formatTokenCount's label, with two
+ * decimals from a million on (1.52M, 2.25M), so a count just past its limit
+ * does not read as the limit. A workflow plan's cards and the backend's
+ * texts about its run both use it, so they say the same number.
+ */
+export function formatBudgetTokens(value: number): string {
+  if (value < 1_000_000) return formatTokenCount(value);
+  return `${Number((value / 1_000_000).toFixed(2))}M`;
+}

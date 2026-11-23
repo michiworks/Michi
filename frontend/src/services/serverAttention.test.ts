@@ -11,6 +11,7 @@ import {
   activeServerAttentionRecords,
   receiveServerAttentionFrame,
   resetServerAttentionStore,
+  serverQuestionNodeIds,
 } from './serverAttentionStore';
 
 const NOW = 1_000_000;
@@ -232,6 +233,40 @@ describe('presenting server attention', () => {
     receiveServerAttentionFrame('local', 'attention_notification', '{not json');
     receiveServerAttentionFrame('local', 'attention_notification', JSON.stringify({ id: 'x' }));
     expect(activeServerAttentionRecords('local').map((item) => item.id)).toEqual(['attn-newer']);
+  });
+});
+
+describe('serverQuestionNodeIds', () => {
+  const question = (id: string, nodeId: string, workspaceId = 'ws-1') => record({
+    id, key: `node:${nodeId}`, kind: 'needs_input', reason: 'question', body: 'Trip', target: { type: 'node', nodeId, workspaceId },
+  });
+
+  it('names the nodes a backend holds a question open for, the same Set until one comes or goes', () => {
+    expect(serverQuestionNodeIds().size).toBe(0);
+    const card = question('attn-card', 'n1');
+    live(card);
+    const asked = serverQuestionNodeIds();
+    expect([...asked]).toEqual(['n1']);
+    // A completion, an approval and a scheduled run's question are not a conversation's open question.
+    live(record({ id: 'attn-done', key: 'node:n2', target: { type: 'node', nodeId: 'n2', workspaceId: 'ws-1' } }));
+    live(record({ id: 'attn-approval', key: 'node:n3', kind: 'needs_input', reason: 'approval', target: { type: 'node', nodeId: 'n3', workspaceId: 'ws-1' } }));
+    live(record({
+      id: 'attn-run', key: 'scheduled_run:r1', kind: 'needs_input', reason: 'question',
+      target: { type: 'scheduled_run', runId: 'r1', jobId: 'j1', nodeId: 'n4', workspaceId: 'ws-1' },
+    }));
+    expect(serverQuestionNodeIds()).toBe(asked);
+    // Every connection's records count, each under the id this window knows its node by.
+    snapshot([question('attn-remote', 'remote-node', 'ws-r')], 'remote-a');
+    expect([...serverQuestionNodeIds()].sort()).toEqual(['n1', 'remote:remote-a:remote-node']);
+    resolved(card);
+    expect([...serverQuestionNodeIds()]).toEqual(['remote:remote-a:remote-node']);
+    snapshot([], 'remote-a');
+    expect(serverQuestionNodeIds().size).toBe(0);
+  });
+
+  it('marks no row for an id that names another connection\'s node', () => {
+    snapshot([question('attn-foreign', 'remote:remote-b:n9', 'ws-r'), question('attn-remote', 'n2', 'ws-r')], 'remote-a');
+    expect([...serverQuestionNodeIds()]).toEqual(['remote:remote-a:n2']);
   });
 });
 

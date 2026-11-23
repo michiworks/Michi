@@ -30,6 +30,8 @@ export const COMPANION_LIMITS = Object.freeze({
   maxGoals: 10,
   maxGoalChars: 500,
   maxNotesChars: 4000,
+  /** Past this, Michi asks the agent to condense its notes (the save's answer, a check-in's [YOUR NOTES]); the instructions say the same number. */
+  notesSoftChars: 2000,
   /** Michi's latest line for Home (Q45, CompanionHeadlineDto.text). */
   maxHeadlineChars: 120,
   /** Worker report excerpt cap. */

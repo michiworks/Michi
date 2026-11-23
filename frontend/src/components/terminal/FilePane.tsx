@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FilePaneItem, SourceLocation } from '../../state/paneItems';
 import { useChatActions, useChatProjects, useChatStore, ChatNodeStoreContext } from '../../state/chatStore';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
@@ -6,30 +6,42 @@ import { readWorkspaceFile } from '../../services/workspaceFileReader';
 import { getElectron } from '../../lib/electronBridge';
 import { hostPathFor } from '../../lib/workspaceFilePath';
 import { formatBytes } from '../../lib/formatBytes';
-import MarkdownContent from '../MarkdownContent';
+import FileMarkdownView from './FileMarkdownView';
 import SelectionActions from '../SelectionActions';
 import { formatQuotedMessage, QuoteSource } from '../../lib/quoteFormat';
 import { computeTextSelector, rangeToOffsets, type TextSelector } from '../../lib/textSelector';
 import { ChevronDownIcon, RetryIcon, ExternalLinkIcon } from './icons';
 import PanePath from './PanePath';
 import { Button } from '../ui/controls';
-import { usePrefs } from '../../state/prefs';
-import { DARK_PALETTES } from './tokens';
 import { usePaneViewState } from './PaneViewState';
 import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { findTreeIdForNode } from '../../state/tree';
+import './FilePane.css';
 
-const MARKDOWN_EXTS = new Set(['md', 'mdx', 'markdown']);
+import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
+import { filePreviewKind } from '../../lib/filePreviewKind';
+
+/** Larger files stay plain: one element per token would weigh on the pane. */
+const HIGHLIGHT_MAX_CHARS = 256 * 1024;
+
+/** On the pre itself as well as the view, where measuredLineHeight reads it.
+ *  19.5px lines are whole layout units, so line N sits at exactly N - 1 line
+ *  heights and the target band lands on it (1.6's 19.2px rounds each line). */
+// eslint-disable-next-line no-restricted-syntax -- = --fs-md
+const SOURCE_METRICS: React.CSSProperties = { fontSize: 12, lineHeight: 1.625 };
+
+// Shiki loads only with the first file shown as source.
+const FileSourceTokens = React.lazy(() => import('./FileSourceTokens'));
 
 type LoadState =
   | { phase: 'loading' }
   | {
       phase: 'loaded';
       content: string;
-      /** content is the image's data URL. */
-      image: boolean;
+      /** Binary previews keep their typed data URL in content. */
+      format: 'text' | 'image' | 'pdf';
       size: number;
       modifiedAt: number;
       extension: string;
@@ -48,6 +60,14 @@ function basename(filePath: string): string {
   return filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
 }
 
+function countLines(text: string): number {
+  let lineCount = 1;
+  for (let index = text.indexOf('\n'); index >= 0; index = text.indexOf('\n', index + 1)) {
+    lineCount += 1;
+  }
+  return lineCount;
+}
+
 function measuredLineHeight(element: HTMLElement): number | null {
   const style = window.getComputedStyle(element);
   const lineHeight = Number.parseFloat(style.lineHeight);
@@ -57,17 +77,6 @@ function measuredLineHeight(element: HTMLElement): number | null {
   }
   return Number.isFinite(fontSize) && fontSize > 0 ? fontSize * 1.2 : null;
 }
-
-const fileProseVars: React.CSSProperties = {
-  '--tw-prose-body': 'var(--term-fg)',
-  '--tw-prose-headings': 'var(--term-fg)',
-  '--tw-prose-bold': 'var(--term-fg)',
-  '--tw-prose-code': 'var(--term-fg)',
-  '--tw-prose-quotes': 'var(--term-mid)',
-  '--tw-prose-links': 'var(--term-accent-text)',
-  '--tw-prose-counters': 'var(--term-mid)',
-  '--tw-prose-bullets': 'var(--term-mid)',
-} as React.CSSProperties;
 
 function getSelectionSourceLabel(context: unknown): string | undefined {
   return (context as CapturedFileSelection | null)?.source.name;
@@ -80,9 +89,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
   const project = projects.find((candidate) => candidate.id === item.projectId);
-  const { style: shellStyle, recede } = usePaneShellStyle(item.id);
-  const { prefs } = usePrefs();
-  const isDark = DARK_PALETTES.has(prefs.terminalPalette);
+  const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id);
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
   const [reloadKey, setReloadKey] = useState(0);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -103,6 +110,8 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const sourceLocation = item.sourceReferencePath
     ? state.phase === 'loaded' && state.sourceReferenceFallback ? item.sourceLocation : undefined
     : item.sourceLocation;
+  const lineCount = useMemo(() => (state.phase === 'loaded' && state.format === 'text' ? countLines(state.content) : 0), [state]);
+  const lineNumbers = useMemo(() => Array.from({ length: lineCount }, (_, index) => index + 1).join('\n'), [lineCount]);
 
   const getTargetNodes = useCallback(() => {
     const nodes: Record<string, ChatNodeState> = {};
@@ -247,11 +256,11 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     const key = JSON.stringify([backendConnectionId, item.projectId, item.treeId, item.filePath, item.sourceReferencePath, reloadKey]);
     const loadPath = async (targetPath: string): Promise<Extract<LoadState, { phase: 'loaded' }>> => {
       const result = await readWorkspaceFile({ workspaceId: item.projectId, local: isLocalProject({ id: item.projectId, backendConnectionId: project?.backendConnectionId }), path: targetPath });
-      const content = result.kind === 'image' ? result.dataUrl : result.content;
+      const content = result.kind === 'text' ? result.content : result.dataUrl;
       return {
         phase: 'loaded',
         content,
-        image: result.kind === 'image',
+        format: result.kind,
         size: result.size,
         modifiedAt: result.modifiedAt,
         extension: result.extension,
@@ -334,10 +343,6 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     const pre = sourcePreRef.current;
     if (!container || !pre) return;
 
-    let lineCount = 1;
-    for (let index = state.content.indexOf('\n'); index >= 0; index = state.content.indexOf('\n', index + 1)) {
-      lineCount += 1;
-    }
     const targetLine = Math.min(loc.line, lineCount);
     const lineHeight = measuredLineHeight(pre);
     if (!lineHeight) return;
@@ -347,13 +352,20 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     const targetTop = preTop + (targetLine - 1) * lineHeight;
     container.scrollTop = Math.max(0, targetTop - Math.max(0, (container.clientHeight - lineHeight) / 2));
     scrolledToRef.current = loc;
-  }, [item.viewMode, sourceLocation, state]);
+  }, [item.viewMode, lineCount, sourceLocation, state]);
 
   const extension = state.phase === 'loaded'
     ? state.extension
     : (basename(item.filePath).split('.').pop()?.toLowerCase() ?? '');
-  const isMarkdown = MARKDOWN_EXTS.has(extension);
-  const absolutePath = useMemo(() => hostPathFor(resolvedFilePath, project), [resolvedFilePath, project]);
+  const previewKind = filePreviewKind(`file.${extension}`);
+  const isMarkdown = previewKind === 'markdown';
+  const isHtml = previewKind === 'html';
+  const renderedHtml = isHtml && item.viewMode === 'rendered';
+  const showSource = state.phase === 'loaded' && state.format === 'text' && !renderedHtml && (!isMarkdown || item.viewMode === 'source');
+  const targetLine = showSource && item.viewMode === 'source' && sourceLocation
+    ? Math.max(1, Math.min(sourceLocation.line, lineCount))
+    : null;
+  const absolutePath = useMemo(() => project && isLocalProject(project) ? hostPathFor(resolvedFilePath, { cwd: project.cwd }) : null, [resolvedFilePath, project]);
 
   const openExternal = useCallback(() => {
     if (absolutePath) void getElectron()?.openPath?.(absolutePath);
@@ -385,7 +397,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           </Button>
         ) : null}
         {item.diskState === 'removed' ? <span style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>⚠ Deleted on disk</span> : null}
-        {isMarkdown ? (
+        {isMarkdown || isHtml ? (
           <button
             type="button"
             className={`t-text-btn${item.viewMode === 'source' ? ' is-active' : ''}`}
@@ -396,9 +408,10 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           </button>
         ) : null}
         <button type="button" className="t-icon-btn" onClick={() => setReloadKey((value) => value + 1)} aria-label="Reload file" title="Reload file"><RetryIcon /></button>
-        {absolutePath ? <button type="button" className="t-icon-btn" onClick={openExternal} aria-label="Open externally" title="Open externally"><ExternalLinkIcon /></button> : null}
+        {absolutePath && getElectron()?.openPath ? <button type="button" className="t-icon-btn" onClick={openExternal} aria-label="Open externally" title="Open externally"><ExternalLinkIcon /></button> : null}
       </div>
-      <div ref={contentScrollRef} className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '18px 22px 28px', color: 'var(--term-fg)' }}>
+      {/* Source runs to the pane's sides, so the sticky gutter covers the code scrolled under it. */}
+      <div ref={contentScrollRef} className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: renderedHtml || (state.phase === 'loaded' && state.format === 'pdf') ? 0 : showSource ? '18px 0 28px' : '18px 22px 28px', color: 'var(--term-fg)' }}>
         <SelectionActions
           key={feedbackDraftKey}
           selectionDraftKey={feedbackDraftKey}
@@ -413,16 +426,29 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         {state.phase === 'loading' ? <div style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>loading {basename(item.filePath)}…</div> : null}
         {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>⚠ {state.message}</div> : null}
         {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
-          <MarkdownContent text={state.content} className={`prose prose-sm max-w-none wrap-break-word${isDark ? ' prose-invert' : ''}`} style={fileProseVars} />
+          <FileMarkdownView text={state.content} />
         ) : null}
-        {state.phase === 'loaded' && state.image ? (
+        {state.phase === 'loaded' && renderedHtml && <FileHtmlPreview title={basename(resolvedFilePath)} content={state.content} />}
+        {state.phase === 'loaded' && state.format === 'pdf' && <FilePdfPreview title={basename(resolvedFilePath)} dataUrl={state.content} />}
+        {state.phase === 'loaded' && state.format === 'image' ? (
           <img src={state.content} alt={basename(resolvedFilePath)} style={{ maxWidth: '100%', height: 'auto', objectFit: 'contain' }} />
         ) : null}
-        {state.phase === 'loaded' && !state.image && (!isMarkdown || item.viewMode === 'source') ? (
-          // eslint-disable-next-line no-restricted-syntax -- = --fs-md; measuredLineHeight reads it back from computed style
-          <pre ref={sourcePreRef} style={{ margin: 0, minWidth: 'max-content', whiteSpace: 'pre', fontFamily: 'var(--message-code-font, monospace)', fontSize: 12, lineHeight: 1.6, color: 'var(--term-mid)', tabSize: 2 }}>
-            {state.content}
-          </pre>
+        {showSource ? (
+          <div
+            className="file-source"
+            style={{ ...SOURCE_METRICS, '--file-source-surface': surface, '--file-source-digits': String(lineCount).length, '--file-source-target': targetLine ? targetLine - 1 : undefined } as React.CSSProperties}
+          >
+            {targetLine ? <div className="file-source-target" aria-hidden /> : null}
+            <pre ref={sourcePreRef} className="file-source-code" style={SOURCE_METRICS}>
+              {state.content.length <= HIGHLIGHT_MAX_CHARS ? (
+                <Suspense fallback={state.content}>
+                  <FileSourceTokens content={state.content} language={extension} />
+                </Suspense>
+              ) : state.content}
+            </pre>
+            {/* After the text in the DOM, so selection offsets count only the file. */}
+            <div className="file-source-gutter" data-lines={lineNumbers} data-target={targetLine ?? undefined} aria-hidden />
+          </div>
         ) : null}
       </div>
       {state.phase === 'loaded' ? (

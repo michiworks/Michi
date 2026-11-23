@@ -28,6 +28,9 @@ import {
   getItem,
   markCompanionWelcomeDone,
   notifiedVersionOf,
+  saveCompanionTriage,
+  recordTriageNotice,
+  setCompanionMeta,
   resolveItems,
   upsertItem,
 } from '../src/services/companion/repository';
@@ -89,6 +92,30 @@ describe("Michi's notices", () => {
     capture.restore();
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('review waits for its version, records silence, and can release a safe notification exactly once', () => {
+    const reviewGate = new CompanionNotices({ waitForReview: () => true });
+    const item = upsertItem(draft('pipeline:review'), T0).item;
+    const answer = { choice: 'keep' as const, reason: 'A reviewer has taken it.', ask: 'Who is reviewing?', by: 'model' as const };
+    assert.equal(reviewGate.processItems(T0), 0);
+    assert.equal(notifiedVersionOf(item.id), null);
+    assert.equal(saveCompanionTriage(item.id, 'v1', answer, 'run', T0), true);
+    assert.equal(reviewGate.processItems(T0), 0);
+    assert.equal(getItem(item.id)?.triageNotice, 'held');
+    upsertItem(draft('pipeline:review', { version: 'v2' }), T0 + 1);
+    assert.equal(saveCompanionTriage(item.id, 'v1', answer, 'run', T0 + 2), false);
+    assert.equal(saveCompanionTriage(item.id, 'v2', { ...answer, choice: 'notify', reason: 'Owner needed. https://example.org/no' }, 'run', T0 + 2), true);
+    assert.equal(reviewGate.processItems(T0 + 3), 1);
+    assert.equal(reviewGate.processItems(T0 + 4), 0);
+    assert.equal(notices[0]?.body, 'Owner needed.');
+    assert.equal(getItem(item.id)?.triageNotice, 'sent');
+    const failed = upsertItem(draft('pipeline:failed'), T0).item;
+    recordTriageNotice(failed.id, failed.version, 'fallback');
+    assert.equal(reviewGate.processItems(T0 + 4), 1);
+    assert.equal(notices[1]?.body, failed.title);
+    setCompanionMeta('companion:look_first', '0');
+    assert.equal(getItem(item.id)?.triage, null);
   });
 
   test('nothing goes out before the first welcome, and what came in then never bursts out after it', () => {

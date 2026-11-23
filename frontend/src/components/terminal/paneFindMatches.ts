@@ -13,6 +13,8 @@ const NO_MATCHES: Range[] = [];
 function collectFindRanges(root: Element, q: string): Range[] {
   const ranges: Range[] = [];
   for (const frame of Array.from(root.querySelectorAll('[data-msg-id]'))) {
+    // A steered message inside its reply is read with the reply, in place.
+    if (frame.parentElement?.closest('[data-msg-id]')) continue;
     const walker = document.createTreeWalker(frame, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => {
         if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;

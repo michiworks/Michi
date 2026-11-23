@@ -113,6 +113,53 @@ describe('ensureSession', () => {
     });
   });
 
+  describe('while the remote machine reconnects', () => {
+    const gateway = (code: string, error = 'Reconnecting to remote Michi…') => new Response(JSON.stringify({ code, error }), {
+      status: 502, headers: { 'Content-Type': 'application/json' },
+    });
+    const ensured = () => new Response(JSON.stringify({ chatId: 'n1', currentModeId: null, resumeStrategy: 'live' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each(['tunnel_reconnecting', 'remote_starting'])('repeats the same request after a %s gateway answer', async (code) => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn().mockResolvedValueOnce(gateway(code)).mockResolvedValueOnce(gateway(code)).mockResolvedValueOnce(ensured());
+      vi.stubGlobal('fetch', fetchMock);
+      const result = ensureSession({ nodeId: 'n1', workspaceId: 'ws-1' });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(result).resolves.toMatchObject({ chatId: 'n1', resumeStrategy: 'live' });
+      const [first, ...retries] = fetchMock.mock.calls;
+      for (const retry of retries) {
+        expect(retry[0]).toBe(first[0]);
+        expect(retry[1].body).toBe(first[1].body);
+      }
+    });
+
+    it('gives up after about thirty seconds with the gateway error', async () => {
+      vi.useFakeTimers();
+      const fetchMock = vi.fn().mockImplementation(async () => gateway('tunnel_reconnecting'));
+      vi.stubGlobal('fetch', fetchMock);
+      const result = ensureSession({ nodeId: 'n1' });
+      const settled = expect(result).rejects.toMatchObject({ message: 'Reconnecting to remote Michi…', code: 'tunnel_reconnecting' });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settled;
+      // 500, 1000, 2000, then 4000 ms waits up to 27.5 s; a further 4000 ms wait would pass the bound.
+      expect(fetchMock).toHaveBeenCalledTimes(10);
+    });
+
+    it('does not repeat other gateway failures', async () => {
+      const fetchMock = vi.fn().mockResolvedValue(gateway('ssh_auth', 'Permission denied (publickey)'));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(ensureSession({ nodeId: 'n1' })).rejects.toMatchObject({ code: 'ssh_auth' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('carries the durable graph prerequisite in the same request as session creation', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       chatId: 'chat-1', currentModeId: null, resumeStrategy: 'fresh',

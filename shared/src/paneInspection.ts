@@ -142,7 +142,6 @@ export interface PaneDescriptorV1 {
   };
   capabilities: {
     readOutput: boolean;
-    subscribe: boolean;
     waitForTerminal: boolean;
   };
   activity: PaneActivity;

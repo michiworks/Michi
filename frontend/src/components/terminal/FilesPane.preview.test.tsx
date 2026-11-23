@@ -67,3 +67,14 @@ describe('FilesPane filter', () => {
     expect(input.getAttribute('style')).toBeNull();
   });
 });
+
+it('opens HTML as an isolated page and can switch to its source', async () => {
+  H.fetchArtifactContent.mockResolvedValue({ content: '<h1>Report</h1>', extension: 'html', size: 15, modifiedAt: 1 });
+  renderWith([artifact({ name: 'report', filePath: 'report.html', type: 'file' })]);
+  fireEvent.click(screen.getByRole('button', { name: 'report' }));
+  const frame = await screen.findByTitle('report');
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(frame.getAttribute('srcdoc')).toContain('<h1>Report</h1>');
+  fireEvent.click(screen.getByRole('button', { name: 'Source' }));
+  expect(screen.getByText('<h1>Report</h1>').tagName).toBe('PRE');
+});

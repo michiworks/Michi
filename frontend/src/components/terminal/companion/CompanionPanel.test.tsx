@@ -16,7 +16,7 @@ import { backTarget, hasBackLayer } from '../../../lib/backStack';
 import { assistantInfo, companionItem, companionSnapshot, jsonResponse } from '../../../test/companionFixtures';
 import { COMPANION_PANEL_WIDTH_KEY, CompanionPanelHost } from './CompanionPanel';
 
-const mocks = vi.hoisted(() => ({ preempt: vi.fn(), settings: vi.fn() }));
+const mocks = vi.hoisted(() => ({ preempt: vi.fn(), settings: vi.fn(), reveal: vi.fn(async () => true) }));
 vi.mock('./CompanionChatTab', async () => {
   const { useMetaChatRevealPage } = await import('../spaces/metaChat/metaChatRevealPage');
   return {
@@ -32,7 +32,7 @@ vi.mock('../spaces/AssistantHistory', () => ({
 }));
 vi.mock('../../../state/chatStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../state/chatStore')>()),
-  useChatActions: () => ({ revealBackendNode: vi.fn(async () => true) }),
+  useChatActions: () => ({ revealBackendNode: mocks.reveal }),
   useStructuralSelector: (selector: (nodes: Record<string, never>) => unknown) => selector({}),
 }));
 vi.mock('../../../state/companion/companionPresence', () => ({ preemptCompanionTurn: mocks.preempt, noteCompanionComposing: vi.fn() }));
@@ -209,7 +209,8 @@ describe('the panel (DESIGN-v2 §1)', () => {
   it('Today’s Ask attaches the item and drafts only “Tell me more about this.”', async () => {
     render(<CompanionPanelHost narrow={false} />);
     await open({ tab: 'today' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Ask about: CR-1 has 1 comment waiting for your reply' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for CR-1 has 1 comment waiting for your reply' })[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Ask / }));
     expect(getCompanionPanelState().tab).toBe('chat');
     // The Chat tab takes the request; it is queued with the item as a chip and the bare prompt.
     const { takeCompanionRequests } = await import('../../../state/companion/companionPanel');
@@ -313,6 +314,48 @@ describe('the panel (DESIGN-v2 §1)', () => {
     view.rerender(<CompanionPanelHost narrow />);
     fireEvent.click(screen.getByRole('button', { name: 'View page' }));
     await waitFor(() => expect(panel()).toBeNull());
+  });
+
+  it('closes over a narrow window when a Today item opens its link; docked, it stays', async () => {
+    const opened: string[] = [];
+    const onOpenUrl = (event: Event) => { event.preventDefault(); opened.push((event as CustomEvent<{ url: string }>).detail.url); };
+    window.addEventListener('michi:open-url', onOpenUrl);
+    try {
+      const view = render(<CompanionPanelHost narrow={false} />);
+      await open({ tab: 'today' });
+      fireEvent.click(screen.getByRole('button', { name: /^Open the CR:/ }));
+      expect(opened).toEqual(['https://reviews.example.com/reviews/a']);
+      expect(getCompanionPanelState().open).toBe(true);
+      view.rerender(<CompanionPanelHost narrow />);
+      fireEvent.click(screen.getByRole('button', { name: /^Open the CR:/ }));
+      expect(opened).toHaveLength(2);
+      await waitFor(() => expect(panel()).toBeNull());
+    } finally {
+      window.removeEventListener('michi:open-url', onOpenUrl);
+    }
+  });
+
+  it('opens what Michi found for an item beside the item itself: its conversation first, then the item’s page (Q6)', async () => {
+    const work = { id: 'w', intent: 'summarize_cr', label: 'Summarize', origin: 'user' as const, workspaceId: 'ws-w', nodeId: 'n-w',
+      startedAt: 1, state: 'done' as const, summary: 'Two files change', endedAt: 2, stale: false };
+    act(() => resetCompanionStoreForTests({ snapshot: { ...snapshot, items: [{ ...snapshot.items[0], work }, snapshot.items[1]] }, assistant: ready }));
+    const opened: string[] = [];
+    const onOpenUrl = (event: Event) => { event.preventDefault(); opened.push((event as CustomEvent<{ url: string }>).detail.url); };
+    window.addEventListener('michi:open-url', onOpenUrl);
+    mocks.reveal.mockClear();
+    try {
+      render(<CompanionPanelHost narrow={false} />);
+      await open({ tab: 'today' });
+      fireEvent.click(screen.getByRole('button', { name: /^Open the CR:/ }));
+      await waitFor(() => expect(opened).toEqual(['https://reviews.example.com/reviews/a']));
+      expect(mocks.reveal).toHaveBeenCalledWith('ws-w', 'n-w');
+      // The work line opens the conversation alone.
+      fireEvent.click(screen.getByRole('button', { name: 'Sidekick: Two files change. Open the conversation' }));
+      expect(mocks.reveal).toHaveBeenCalledTimes(2);
+      expect(opened).toHaveLength(1);
+    } finally {
+      window.removeEventListener('michi:open-url', onOpenUrl);
+    }
   });
 
   it('moves focus into its menu, and closes it on Escape or a press outside (F1a-review #15)', async () => {

@@ -1,4 +1,4 @@
-import { PAGE_LIMITS, pageBlockInputSchema, TASK_COLUMN } from 'michi-shared';
+import { PAGE_BLOCK_TYPES, PAGE_LIMITS, pageBlockInputSchema, TASK_COLUMN } from 'michi-shared';
 import type { BlockSource, MaintenanceResourceKind } from 'michi-shared';
 import { MAINTENANCE_CORE_TOOL_NAMES } from '../../agents/maintenancePolicy';
 import {
@@ -6,7 +6,7 @@ import {
   type HomeToolContext,
 } from '../metaAgent/firstRunTools';
 import { readMaintenanceSourceMessages, assertMaintenanceSourceCoverageComplete } from './maintenanceRepository';
-import { getDatabase, getMaintenanceDatabasePage, getMaintenancePageBlocks, liveTaskDatabaseId } from './repository';
+import { fitMaintenancePageRead, getDatabase, getMaintenanceDatabasePage, getMaintenancePageBlocks, liveTaskDatabaseId, type MaintenancePageRead } from './repository';
 import { threadStates } from './homeSections';
 import { listTasks } from './taskList';
 import { pageLayoutContext } from './layoutRules';
@@ -59,6 +59,18 @@ const databaseWriteOperation = (op: 'row.add' | 'row.update' | 'row.delete', ext
 });
 /** One branch per catalog block type (blockCatalog.ts). */
 const pageBlockInput = pageBlockInputSchema();
+/**
+ * An update's block refers to insert's form instead of repeating it: the
+ * catalog is most of this tool's schema, which every maintenance request
+ * carries. The writer still checks the block in full (parseAgentPageOps).
+ */
+const pageBlockUpdateInput = {
+  type: 'object',
+  description: 'The block\'s complete new content, in the same type-specific form as an insert operation\'s block.',
+  properties: { type: { type: 'string', enum: [...PAGE_BLOCK_TYPES] } },
+  required: ['type'],
+  additionalProperties: true,
+};
 const pageWriteOperation = (op: 'insert' | 'update' | 'delete' | 'move', extra: Record<string, unknown>, required: string[]) => ({
   type: 'object', properties: { op: { type: 'string', enum: [op] }, ...extra }, required: ['op', ...required], additionalProperties: false,
 });
@@ -66,7 +78,7 @@ const blockSources = { type: 'array', maxItems: 10, description: 'First-time gen
   items: { type: 'object', properties: { nodeId: string, messageId: string }, required: ['nodeId', 'messageId'], additionalProperties: false } };
 const maintenancePageOps = { type: 'array', minItems: 1, maxItems: PAGE_LIMITS.opsPerEdit, items: { oneOf: [
   pageWriteOperation('insert', { block: pageBlockInput, after: { anyOf: [string, { type: 'null' }] }, sources: blockSources }, ['block', 'after']),
-  pageWriteOperation('update', { id: string, expectRev: { type: 'integer', minimum: 1 }, block: pageBlockInput, sources: blockSources }, ['id', 'expectRev', 'block']),
+  pageWriteOperation('update', { id: string, expectRev: { type: 'integer', minimum: 1 }, block: pageBlockUpdateInput, sources: blockSources }, ['id', 'expectRev', 'block']),
   pageWriteOperation('delete', { id: string, expectRev: { type: 'integer', minimum: 1 } }, ['id', 'expectRev']),
   pageWriteOperation('move', { id: string, expectRev: { type: 'integer', minimum: 1 }, after: { anyOf: [string, { type: 'null' }] } }, ['id', 'expectRev', 'after']),
 ] } };
@@ -116,7 +128,7 @@ function noChange(context: MaintenanceExecutionContext, args: Record<string, unk
   const payload = { decision: 'no_change', reason: reason.trim() };
   const assignedIds = {};
   const prior = runInTransaction(() => {
-    assertMaintenanceAuthority(context, now);
+    assertMaintenanceAuthority(context);
     const receipt = getMaintenanceReceipt(operationKey);
     if (!receipt) return null;
     if (receipt.planId !== context.planId || receipt.jobId !== context.jobId || receipt.sourceTurnId !== sourceTurnId ||
@@ -137,7 +149,7 @@ function noChange(context: MaintenanceExecutionContext, args: Record<string, unk
   const frozen = freezeMaintenanceResourcePayload({ ...maintenanceAuthority(context), planId: context.planId, sourceTurnId: sourceTurnId as string, kind, resourceId: args.resourceId,
     payload, assignedIds, now });
   const receipt = runInTransaction(() => {
-    assertMaintenanceAuthority(context, now);
+    assertMaintenanceAuthority(context);
     const prior = getMaintenanceReceipt(operationKey);
     if (!prior) assertMaintenanceResourceCurrent({ workspaceId: context.workspaceId, ownerUserId: context.ownerUserId,
       planId: context.planId, sourceTurnId: sourceTurnId as string, resource });
@@ -173,7 +185,7 @@ export function createMaintenanceTools(
       execute: (raw) => invoke(() => {
         const args = closedArgs(raw, ['sourceTurnId', 'afterMessageId', 'afterPartIndex', 'maxParts', 'acknowledgeParts']);
         const context = requireContext();
-        assertMaintenanceAuthority(context, currentTime());
+        assertMaintenanceAuthority(context);
         validateSourceChoice(context, args.sourceTurnId);
         return (dependencies.readSource ?? readMaintenanceSourceMessages)({ planId: context.planId, ownerUserId: context.ownerUserId,
           sourceTurnId: args.sourceTurnId as string, ...(typeof args.afterMessageId === 'string' ? { afterMessageId: args.afterMessageId } : {}),
@@ -187,7 +199,7 @@ export function createMaintenanceTools(
       description: 'Page through the complete eligible Pages and Databases manifest for one source turn before routing it. For a source that is already routed (a recovered run) it lists the routed resources instead, each with its decision; it does not refresh anything. Reading a routed resource from its first page refreshes its revision.',
       parameters: schema({ sourceTurnId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['sourceTurnId']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'offset', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime());
+        const args = closedArgs(raw, ['sourceTurnId', 'offset', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context);
         validateSourceChoice(context, args.sourceTurnId);
         return listMaintenanceSourceResources(context, args.sourceTurnId as string,
           typeof args.offset === 'number' ? args.offset : 0, typeof args.limit === 'number' ? args.limit : 100);
@@ -195,11 +207,11 @@ export function createMaintenanceTools(
     },
     {
       name: 'maintenance_read_page',
-      description: 'Read a routed page in bounded block ranges of at most 20 blocks and 64 KB. Continue with nextOffset until null. '
+      description: 'Read a routed page from offset: as many blocks as fit in 64 KB, at most limit (default: the rest of the page). Continue with nextOffset until null. '
         + 'layoutPreferences.text is the user\'s instruction document for this page only; follow it together with layoutRules when you write the page. A rule with a sectionLimit is applied by Michi itself and remains authoritative.',
-      parameters: schema({ sourceTurnId: string, pageId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, ['sourceTurnId', 'pageId']),
+      parameters: schema({ sourceTurnId: string, pageId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: PAGE_LIMITS.blocks } }, ['sourceTurnId', 'pageId']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'pageId', 'offset', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime());
+        const args = closedArgs(raw, ['sourceTurnId', 'pageId', 'offset', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context);
         // The first range refreshes a routed page's revision; a continuation must still match the one it started from.
         if (!args.offset) reobserveRoutedResource(context, args.sourceTurnId as string, 'page', args.pageId as string);
         const ref = requireMaintenanceResource(context, args.sourceTurnId as string, 'page', args.pageId as string);
@@ -218,7 +230,7 @@ export function createMaintenanceTools(
       description: 'Read a bounded database page (at most five rows and four selected columns, capped at 64 KB). Each row includes id and rev; use that rev as expectRev in row.update or row.delete. Continue with nextCursor; request specific columnIds and includeBodies only when needed.',
       parameters: schema({ sourceTurnId: string, databaseId: string, cursor: { type: 'string', maxLength: 220 }, limit: { type: 'integer', minimum: 1, maximum: 5 }, columnIds: { type: 'array', maxItems: 4, items: { type: 'string', minLength: 1, maxLength: 200 } }, includeBodies: { type: 'boolean' } }, ['sourceTurnId', 'databaseId']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'databaseId', 'cursor', 'limit', 'columnIds', 'includeBodies']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime());
+        const args = closedArgs(raw, ['sourceTurnId', 'databaseId', 'cursor', 'limit', 'columnIds', 'includeBodies']); const context = requireContext(); assertMaintenanceAuthority(context);
         if (args.cursor === undefined) reobserveRoutedResource(context, args.sourceTurnId as string, 'database', args.databaseId as string);
         const ref = requireMaintenanceResource(context, args.sourceTurnId as string, 'database', args.databaseId as string);
         const database = getMaintenanceDatabasePage(ref.id, context.ownerUserId, {
@@ -245,7 +257,7 @@ export function createMaintenanceTools(
         limit: { type: 'integer', minimum: 1, maximum: MAINTENANCE_TASK_LIMIT },
       }, ['sourceTurnId']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'nodeId', 'query', 'statuses', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime());
+        const args = closedArgs(raw, ['sourceTurnId', 'nodeId', 'query', 'statuses', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context);
         return listMaintenanceTasks(context, args, currentTime());
       }),
     },
@@ -254,7 +266,7 @@ export function createMaintenanceTools(
       description: 'Select pages and databases from the immutable eligible manifest for an original source turn. An empty set requires a reason.',
       parameters: schema({ sourceTurnId: string, candidates: { type: 'array', maxItems: 2000, items: { type: 'object', properties: { kind: { enum: ['page', 'database'] }, id: string }, required: ['kind', 'id'], additionalProperties: false } }, reason: { type: 'string', maxLength: 2000 } }, ['sourceTurnId', 'candidates']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'candidates', 'reason']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime());
+        const args = closedArgs(raw, ['sourceTurnId', 'candidates', 'reason']); const context = requireContext(); assertMaintenanceAuthority(context);
         return routeMaintenanceSource(context, args.sourceTurnId as string, args.candidates, args.reason as string | undefined);
       }),
     },
@@ -263,19 +275,19 @@ export function createMaintenanceTools(
       description: 'Make one final write call for this source turn and page: first read the whole page, then include all intended related changes in this 1-' + PAGE_LIMITS.opsPerEdit + '-operation atomic batch. Preserve unrelated blocks and update a matching existing block instead of inserting a duplicate. Existing-block operations require id and its current rev as expectRev. Protected edits appear in result.proposed and remain unchanged; the proposal is durable handling and final for this page in this run. After a successful applied/proposed response, do not call this writer or maintenance_no_change for this page; only an exact retry replays the receipt. Use insert, update, delete, or move. Insert requires after (a block ID or null). Block inputs follow the type-specific forms in the schema and must not include server-owned id, rev, sources, or edit fields.',
       parameters: schema({ sourceTurnId: string, pageId: string, ops: maintenancePageOps }, ['sourceTurnId', 'pageId', 'ops']),
       // An incremental write cites its source turn; block sources belong to a first-time generation.
-      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'pageId', 'ops']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime()); return writer.page(context, args.sourceTurnId as string, args.pageId as string, withoutSources(args.ops).ops); }),
+      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'pageId', 'ops']); const context = requireContext(); assertMaintenanceAuthority(context); return writer.page(context, args.sourceTurnId as string, args.pageId as string, withoutSources(args.ops).ops); }),
     },
     {
       name: 'maintenance_write_database',
       description: 'Make one final write call for this source turn and database: first read all relevant rows and columns (including bodies when needed), then include all intended related changes in this 1-50-operation atomic batch. Preserve unrelated values and update matching rows instead of adding duplicates. Use row.add (writer assigns ID), row.update with the current row rev as expectRev, or row.delete with the current row rev as expectRev. Protected parts of edits appear in result.proposed and remain unchanged; proposals are durable handling and final for this database in this run. After a successful applied/proposed response, do not call this writer or maintenance_no_change for this database; only an exact retry replays the receipt. Values keys must be exact column IDs from the database read. Example: {"op":"row.update","id":"row-123","expectRev":3,"values":{"column-status":"In progress"}}.',
       parameters: schema({ sourceTurnId: string, databaseId: string, ops: maintenanceDatabaseOps }, ['sourceTurnId', 'databaseId', 'ops']),
-      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'databaseId', 'ops']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime()); return writer.database(context, args.sourceTurnId as string, args.databaseId as string, args.ops); }),
+      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'databaseId', 'ops']); const context = requireContext(); assertMaintenanceAuthority(context); return writer.database(context, args.sourceTurnId as string, args.databaseId as string, args.ops); }),
     },
     {
       name: 'maintenance_no_change',
       description: 'Record an explicit no-additional-change decision for a routed page or database resource.',
       parameters: schema({ sourceTurnId: string, resourceKind: { enum: ['page', 'database'] }, resourceId: string, reason: { type: 'string', minLength: 1, maxLength: 2000 } }, ['sourceTurnId', 'resourceKind', 'resourceId', 'reason']),
-      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'resourceKind', 'resourceId', 'reason']); const context = requireContext(); assertMaintenanceAuthority(context, currentTime()); return noChange(context, args, currentTime()); }),
+      execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'resourceKind', 'resourceId', 'reason']); const context = requireContext(); assertMaintenanceAuthority(context); return noChange(context, args, currentTime()); }),
     },
     {
       name: 'list_threads',
@@ -299,8 +311,8 @@ export function createMaintenanceTools(
     },
     {
       name: 'maintenance_read_workspace_home',
-      description: 'Spaces Home summary only: without workspaceId, list the workspace homes and each first-time generation state; with workspaceId, read that home in block ranges of at most 20 blocks. Continue with nextOffset until null.',
-      parameters: schema({ workspaceId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, []),
+      description: 'Spaces Home summary only: without workspaceId, list the workspace homes and each first-time generation state; with workspaceId, read that home from offset, as many blocks as fit in 64 KB. Continue with nextOffset until null.',
+      parameters: schema({ workspaceId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: PAGE_LIMITS.blocks } }, []),
       execute: homeOnly,
     },
   ];
@@ -330,12 +342,8 @@ export function createMaintenanceTools(
 }
 
 /** A page read carries the page's layout rules, within the same 64 KB bound. */
-function withLayoutRules<T extends { page: { id: string } }>(read: T, ownerUserId: string): T & ReturnType<typeof pageLayoutContext> {
-  const result = { ...read, ...pageLayoutContext(read.page.id, ownerUserId) };
-  if (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAINTENANCE_READ_MAX_BYTES) {
-    throw new PageWriteError(400, 'invalid', 'Requested page block range exceeds the 64 KB maintenance read limit; request a smaller block range');
-  }
-  return result;
+function withLayoutRules<T extends MaintenancePageRead>(read: T, ownerUserId: string): T & ReturnType<typeof pageLayoutContext> {
+  return fitMaintenancePageRead(read, pageLayoutContext(read.page.id, ownerUserId));
 }
 
 const homeOnly = () => failure(new PageWriteError(409, 'invalid', 'This tool is only available while Pages upkeep writes a home page'));

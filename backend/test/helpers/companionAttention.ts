@@ -31,6 +31,7 @@ export function captureCompanionAttention(): CompanionAttentionCapture {
       const itemIds = proposal.key.startsWith('agent:item:') ? [proposal.key.slice('agent:item:'.length)] : [];
       capture.notices.push({ ...proposal, target: proposal.open, itemIds });
       capture.active.set(proposal.key, proposal.fact);
+      proposal.onDecision?.(true);
     },
     active: (prefix) => [...capture.active].filter(([key]) => key.startsWith(prefix)).map(([key, fact]) => ({ key, fact })),
     resolve: (key) => {

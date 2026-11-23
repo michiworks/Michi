@@ -284,6 +284,31 @@ describe('dangerous egress', () => {
   });
 });
 
+describe('commands that only read (readsOnly: what a read-only workflow step may run)', () => {
+  test('vetted reads, as typed and with every part vetted, carry it; the consequence stays what it was', () => {
+    const cases: Record<string, [CallConsequence, boolean]> = {
+      'git log -5': ['local', true], 'rg foo': ['local', true], 'cat a | head': ['local', true], 'cd repo && git diff HEAD~1': ['local', true],
+      'sed -n 1,20p a.ts': ['local', true], 'find . -name "*.ts"': ['local', true], 'git branch -av': ['local', true], 'git tag': ['local', true],
+      'rg foo 2>/dev/null': ['local', true], 'bash -c "git status | head"': ['local', true],
+      'gh pr view 1': ['network_read', true], 'curl -sSL https://x | jq .': ['network_read', true], 'git ls-remote origin': ['network_read', true],
+      'cat a > b': ['local', false], 'cat a | tee b': ['local', false], 'sed -n "w out" a': ['local', false], 'find . -delete': ['local', false],
+      'git branch -D x': ['local', false], 'git tag v1': ['local', false], 'git -c core.pager=x log': ['local', false], 'git diff --output=x': ['local', false],
+      'FOO=1 cat a': ['local', false], './cat a': ['local', false], 'sudo cat a': ['local', false], 'npm test': ['local', false],
+      'echo x > f && curl https://y': ['network_read', false], 'curl -o f https://x': ['network_read', false], 'wget https://x': ['network_read', false],
+      'npm install': ['network_read', false], 'gh pr view 1 --web': ['network_read', false],
+    };
+    for (const [command, [consequence, readsOnly]] of Object.entries(cases)) {
+      const verdict = shellConsequence(command);
+      assert.equal(verdict.consequence, consequence, command);
+      assert.equal(verdict.readsOnly === true, readsOnly, `${command}: readsOnly`);
+    }
+    // Codex's argv, a shell script in it, and the runtimes' web reads.
+    assert.equal(shellConsequence(['git', 'log']).readsOnly, true);
+    assert.equal(shellConsequence(['bash', '-lc', 'rg x']).readsOnly, true);
+    assert.equal(callConsequence({ toolName: 'WebFetch', input: { url: 'https://x' } }).readsOnly, true);
+  });
+});
+
 describe('credential paths', () => {
   test('credential stores, keys and .env files; not their examples or public keys', () => {
     for (const path of ['~/.aws/credentials', '/home/u/.ssh/id_ed25519', '.env', 'app/.env.local', 'server.pem', '/home/u/.auth/cookie',

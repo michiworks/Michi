@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setActiveBackendConnectionId } from '../config/backendConnections';
-import { fetchRuntimeCatalog, listAgentModels } from './api/agentRuntime';
+import { backendApiBase, setKnownBackendConnections, setActiveBackendConnectionId } from '../config/backendConnections';
+import { fetchRuntimeCatalog, listAgentModels, runtimeCatalogFileScope } from './api/agentRuntime';
 
 const catalog = (id: string) => ({ models: [{ id }], providers: [], capabilities: { models: true } });
 
@@ -80,4 +80,23 @@ it('does not reuse a remote catalog snapshot after the connection generation cha
   expect((await fetchRuntimeCatalog('runtime-generation', undefined, opts)).models[0].id).toBe('after-reconnect');
   expect(fetchMock).toHaveBeenCalledTimes(2);
   vi.unstubAllGlobals();
+});
+
+it('scopes disk snapshots to the viewer and the saved remote target and credentials', () => {
+  const connection = { id: 'saved', name: 'SSH', transport: 'ssh' as const, sshHost: 'a', hasToken: true, createdAt: 1, updatedAt: 1 };
+  const base = backendApiBase(connection.id);
+  try {
+    setKnownBackendConnections([connection]);
+    const original = runtimeCatalogFileScope(base, 'pi', 'google', 'alice');
+    expect(original).toBeTruthy();
+    expect(runtimeCatalogFileScope(base, 'pi', 'google', 'bob')).not.toBe(original);
+    expect(runtimeCatalogFileScope(backendApiBase('local'), 'pi', 'google', 'alice')).not.toBe(original);
+    expect(runtimeCatalogFileScope(base, 'pi', 'bedrock', 'alice')).not.toBe(original);
+    setKnownBackendConnections([{ ...connection, tunnelStatus: 'disconnected' }]);
+    expect(runtimeCatalogFileScope(base, 'pi', 'google', 'alice')).toBe(original);
+    setKnownBackendConnections([{ ...connection, updatedAt: 2 }]);
+    expect(runtimeCatalogFileScope(base, 'pi', 'google', 'alice')).not.toBe(original);
+    setKnownBackendConnections([]);
+    expect(runtimeCatalogFileScope(base, 'pi', 'google', 'alice')).toBeUndefined();
+  } finally { setKnownBackendConnections([]); }
 });

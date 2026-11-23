@@ -1,4 +1,4 @@
-import TerminalSettingsArea from './rail/SettingsMain';
+import TerminalSettingsArea, { prefetchSettings } from './rail/SettingsMain';
 import { deferredComponent } from '../deferredComponent';
 import { useShellNavigation, type ShellLocation } from './useShellNavigation';
 import { navigateToNode } from '../../state/navigateToNode';
@@ -28,8 +28,8 @@ import WorkspaceSyncNotice from './WorkspaceSyncNotice';
 import ShellNotices from './ShellNotices';
 import TerminalDashboard from './pages/Dashboard';
 import TerminalHome from './pages/Home';
+import { useHomePreload } from './home/useHomePreload';
 import NewWorkspaceDialog from '../NewWorkspaceDialog';
-import { NewWorkspaceAutoOpen } from './NewWorkspaceAutoOpen';
 import { usePrefs, useDigestEnabled } from '../../state/prefs';
 import { DrawerShell } from '../ui/DrawerShell';
 import { ModalShell } from '../ui/ModalShell';
@@ -42,7 +42,8 @@ import { setManageWorkspaceId, useManageWorkspaceId } from '../../state/manageRo
 import { setManageAgentRoute, useManageAgentRoute } from '../../state/manageRoute';
 import { useAgentDomain } from '../../state/agentDomain';
 import { agentResourceKey, backendConnectionIdFromApiBase } from '../../state/agentIdentity';
-import { activeBackendApiBase, backendConnectionIdForWorkspace, getKnownBackendConnections, isLocalProject } from '../../config/backendConnections';
+import { activeBackendApiBase, backendConnectionIdForWorkspace, getKnownBackendConnections, isLocalProject, projectConnectionId } from '../../config/backendConnections';
+import { useUnifiedPages } from '../../state/unifiedPages';
 import { AgentEnableBlockedError, createAgentDefinition, deleteAgentDefinition, disableAgentDefinition, duplicateAgentDefinition, enableAgentDefinition, getAgentDefinition, updateAgentDefinition } from '../../services/api';
 import { HttpResponseError } from '../../services/api/httpError';
 import type { AgentEnableBlockerV1, CreateAgentDefinitionRequestV1, RuntimeProfileV1 } from 'michi-shared';
@@ -106,6 +107,8 @@ const ROOT_CHOICE_MS = 1500;
 const TerminalMap = deferredComponent<{ onNav: (page: PageId) => void; initialView?: MapView }>(() => import('./pages/Map'), <PageLoading />);
 const TerminalDigest = React.lazy(() => import('./pages/Digest'));
 const ArtifactsDrawer = React.lazy(() => import('./ArtifactsDrawer'));
+// On a backend with unified pages, ⇧⌘A, ⌘; and the top bar open the page picker instead (docs/features/unified-pages.md).
+const PagePicker = React.lazy(() => import('./pageview/PagePicker'));
 const BackgroundWorkDrawer = React.lazy(() => import('./backgroundWork/BackgroundWorkDrawer'));
 const TerminalWorkspaces = deferredComponent<{ onNav: (page: PageId) => void }>(() => import('./pages/Workspaces'), <PageLoading />);
 const TerminalWorkspaceManage = React.lazy(() => import('./pages/WorkspaceManage'));
@@ -194,6 +197,12 @@ export default function TerminalShell() {
   const [artifactRequest, setArtifactRequest] = useState<string | null>(null);
   const clearArtifactRequest = React.useCallback(() => setArtifactRequest(null), []);
   const [artifactsPresent, setArtifactsPresent] = useState(false);
+  // What the Artifacts toggle opened: the drawer, or the page picker where the
+  // workspace's backend keeps Artifacts as pages. A request for one artifact
+  // (showArtifactInDrawer) is the drawer's either way.
+  const [artifactsSurface, setArtifactsSurface] = useState<'drawer' | 'picker'>('drawer');
+  const artifactsOpenRef = React.useRef(artifactsOpen);
+  artifactsOpenRef.current = artifactsOpen;
   // Background work drawer: opened only by a user click (pane-title badge,
   // in-chat subagent/workflow card) through michi:open-background-work.
   const [backgroundWork, setBackgroundWork] = useState<{ request: OpenBackgroundWorkDetail; seq: number } | null>(null);
@@ -312,6 +321,12 @@ export default function TerminalShell() {
     projects, hydrated,
     agentStatus,
   } = useChatProjects();
+  const unifiedPages = useUnifiedPages(activeProject ? projectConnectionId(activeProject) : null);
+  const unifiedPagesRef = React.useRef(unifiedPages);
+  unifiedPagesRef.current = unifiedPages;
+  useEffect(() => { if (hydrated) return prefetchSettings(); }, [hydrated]);
+  // Home's greeting and cards are ready before its first visit (Home reads its own while open).
+  useHomePreload(hydrated && page !== 'home');
   const { openPanes, tabPanes, pagePane, focusedPane, zoomedPane, paneItems } = useChatPanes();
   // A phone shows one pane at a time: nothing to zoom. It also lays the
   // <name> panel over the page (narrowMode below is the same predicate).
@@ -739,12 +754,14 @@ export default function TerminalShell() {
         }
         return;
       }
+      // ⇧⌘H → open Home (leaves ⌘0 free for zoom reset and avoids ⌘0/⌘O visual collision).
+      if (e.shiftKey && !e.altKey && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        setPage('home');
+        return;
+      }
       if (e.shiftKey) return;
       switch (e.key) {
-        case '0':
-          e.preventDefault();
-          setPage('home');
-          break;
         case '1':
           e.preventDefault();
           setPage('dashboard');
@@ -783,8 +800,10 @@ export default function TerminalShell() {
       const artifactId = event.detail?.artifactId;
       setArtifactRequest(artifactId ?? null);
       setArtifactsCut(false);
-      if (artifactId) setArtifactsOpen(true);
-      else setArtifactsOpen((v) => !v);
+      const opening = !!artifactId || !artifactsOpenRef.current;
+      artifactsOpenRef.current = opening;
+      if (opening) setArtifactsSurface(artifactId || !unifiedPagesRef.current ? 'drawer' : 'picker');
+      setArtifactsOpen(opening);
     };
     window.addEventListener('michi:toggle-artifacts', onEvt as EventListener);
     return () => window.removeEventListener('michi:toggle-artifacts', onEvt as EventListener);
@@ -823,17 +842,17 @@ export default function TerminalShell() {
     return () => window.removeEventListener('michi:open-workspace-manage', onOpenManage as EventListener);
   }, [handleNav]);
 
-  // Auto-open new workspace dialog on first mount when there are no workspaces
-  // (NewWorkspaceAutoOpen). Held back until first-run setup is done AND the chosen
-  // runtime is usable (no required key still missing) so the folder picker
-  // never stacks over the FirstRunSetup card or the ApiKeyGate key window.
+  // With no workspace of their own the user starts in Chats (quick chat): a
+  // workspace is made only when they ask for one, and Home's composer needs a
+  // workspace to send into. Trashed workspaces still count, so a Chats in
+  // Trash is not brought back. Waits for first-run setup, which only shows
+  // while there are no workspaces and treats any workspace as set up.
   // The assistant's system workspace isn't one of the user's.
   const userProjectCount = React.useMemo(() => withoutSystemWorkspaces(projects).length, [projects]);
-  const autoOpenReady = hydrated
-    && userProjectCount === 0
-    && prefs.onboardingCompletedAt != null
-    && !(agentStatus && agentStatus.capabilities.apiKeys && !agentStatus.hasRequiredKey);
-  const autoOpenNewWorkspace = React.useCallback(() => setNewWsOpen(true), []);
+  const needsChats = hydrated && userProjectCount === 0 && prefs.onboardingCompletedAt != null;
+  useEffect(() => {
+    if (needsChats) void enterChatsWorkspace();
+  }, [needsChats, enterChatsWorkspace]);
 
   const narrowMode = usePhoneLayout();
   const [narrowOverlayOpen, setNarrowOverlayOpen] = useState(false);
@@ -1071,6 +1090,7 @@ export default function TerminalShell() {
         onNewThread={newThread}
         onOpenPalette={() => { if (hydrated) setPaletteOpen(true); }}
         artifactsOpen={artifactsOpen}
+        artifactsAsPages={unifiedPages}
         remoteRecoveryControl={<RemoteRecoveryIndicator onOpenDetails={openRemoteRecovery} />}
         spacesCrumb={spacesSettingsOpen ? 'Settings' : page === 'spaces' ? (spacesHome.kind === 'all-tasks' ? 'All tasks' : spacesChatView.kind === 'workspace' ? spacesChatView.name : 'Home') : undefined}
         onAreaHome={page === 'scheduled' ? openScheduledHome : undefined}
@@ -1104,7 +1124,6 @@ export default function TerminalShell() {
             customAgentsEnabled={agentStatus?.customAgentsEnabled === true}
             onNav={narrowMode ? handleNavWithClose : handleNav}
             onOpenPalette={openPaletteFromDrawer}
-            onNewThread={newThread}
             narrowMode={narrowMode}
             narrowOverlayOpen={narrowOverlayOpen}
             onCloseOverlay={() => setNarrowOverlayOpen(false)}
@@ -1165,7 +1184,6 @@ export default function TerminalShell() {
           />
         </React.Suspense>
       )}
-      <NewWorkspaceAutoOpen ready={autoOpenReady} onOpen={autoOpenNewWorkspace} />
       <AnimatePresence>
         {hydrated && createSpaceOpen && (
           <CreateSpaceDialog
@@ -1181,11 +1199,6 @@ export default function TerminalShell() {
         onClose={() => setNewWsOpen(false)}
         onCreate={(name, cwd, folders, backendConnectionId) => {
           void createProject(name, cwd, folders, backendConnectionId);
-          setNewWsOpen(false);
-          setPage('home');
-        }}
-        onSkip={() => {
-          void enterChatsWorkspace();
           setNewWsOpen(false);
           setPage('home');
         }}
@@ -1208,11 +1221,17 @@ export default function TerminalShell() {
         </ModalShell>
       )}
       <RemoteRecoveryDrawer open={remoteRecoveryOpen} onClose={closeRemoteRecovery} motion={remoteRecoveryCut ? 'instant' : drawerMotion} onPresenceChange={setRemoteRecoveryPresent} />
-      {hydrated && (artifactsOpen || artifactsPresent) && (
+      {hydrated && ((artifactsOpen && artifactsSurface === 'drawer') || artifactsPresent) && (
         <React.Suspense fallback={null}>
-          <ArtifactsDrawer key={activeProject?.id ?? 'none'} open={artifactsOpen} motion={artifactsCut ? 'instant' : drawerMotion} onPresenceChange={setArtifactsPresent}
+          <ArtifactsDrawer key={activeProject?.id ?? 'none'} open={artifactsOpen && artifactsSurface === 'drawer'} motion={artifactsCut ? 'instant' : drawerMotion} onPresenceChange={setArtifactsPresent}
             onClose={() => { setArtifactsOpen(false); }} closeAtOnce={closeArtifactsAtOnce}
             openArtifactId={artifactRequest} onOpenArtifactHandled={clearArtifactRequest} />
+        </React.Suspense>
+      )}
+      {hydrated && artifactsOpen && artifactsSurface === 'picker' && (
+        <React.Suspense fallback={null}>
+          <PagePicker key={activeProject?.id ?? 'none'} onClose={() => { setArtifactsOpen(false); }} closeAtOnce={closeArtifactsAtOnce}
+            onBrowsePages={() => { closeArtifactsAtOnce(); handleNav('spaces'); }} />
         </React.Suspense>
       )}
       {hydrated && <SourcePopoverHost />}
@@ -1300,7 +1319,7 @@ function AgentManagementLibrary({ onNav }: { onNav: (page: PageId) => void }) {
 }
 
 function profileFromForm(value: AgentDefinitionFormValue['runtimeProfile']): RuntimeProfileV1 {
-  return { version: 1, runtimeId: value.runtimeId.trim(), ...(value.providerId.trim() ? { providerId: value.providerId.trim() } : {}), ...(value.modelId.trim() ? { modelId: value.modelId.trim() } : {}), ...(value.reasoning ? { reasoning: value.reasoning } : {}), ...(value.modeId.trim() ? { modeId: value.modeId.trim() } : {}) };
+  return { version: 1, runtimeId: value.runtimeId.trim(), ...(value.providerId.trim() ? { providerId: value.providerId.trim() } : {}), ...(value.modelId.trim() ? { modelId: value.modelId.trim() } : {}), ...(value.reasoning ? { reasoning: value.reasoning } : {}), ...(value.serviceTier ? { serviceTier: value.serviceTier } : {}), ...(value.modeId.trim() ? { modeId: value.modeId.trim() } : {}) };
 }
 
 function refs(value: string): string[] {

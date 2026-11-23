@@ -66,9 +66,8 @@
 .source-pop__note--closed { color: var(--term-mid); }
 
 /* The cited message, highlighted where the jump landed. The frame holds the
-   message only; its hover actions keep their row under it. Off-screen frames
-   skip painting (content-visibility), which would clip this frame's outset. */
-.terminal-message-frame[data-source-referenced='true'] { content-visibility: visible; }
+   message only; its hover actions keep their row under it. */
+.terminal-message-frame[data-source-referenced='true'] { contain: none; }
 .terminal-message-highlight {
   margin: 4px -9px 0;
   padding: 8px;

@@ -6,8 +6,9 @@ import { MEMORY_TOOL_NAMES, type MemoryToolName } from "./memoryToolNames";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames";
 import type { AgentRunToolName } from './runToolBridge';
 import { PAGE_TOOL_NAMES } from './pageToolNames';
+import { workflowPlansEnabled } from '../services/multiModel/graph/flags';
 import {
-    CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
+    AGENT_WRITABLE_SETTINGS, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, GRAPH_LIMITS, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
     SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS,
 } from 'michi-shared';
 
@@ -60,6 +61,7 @@ export interface ParamField {
 }
 
 export type BuiltinToolName = "open_url"
+    | "read_settings" | "update_settings"
     | "michi_docs"
     | "michi_skills"
     | "spawn_branches"
@@ -340,7 +342,8 @@ const ARTIFACT_TOOLS: readonly BuiltinTool[] = [
             "name, type, filePath or url, pinned, updatedAt and size. Pinned artifacts come first, most recently pinned " +
             "first, then the most recently updated. Filter by type or pinned and page with offset (nextOffset is null on " +
             "the last page); total counts the matching artifacts. The first message names only the pinned ones: use this " +
-            "or search_artifacts to find the artifact the user refers to. Read-only.",
+            "or search_artifacts to find the artifact the user refers to. An artifact with a pageId is also a page: " +
+            "read it with read_page, and put notes about the artifact on that page with edit_page. Read-only.",
         parameters: { object: {
             type: f("string", { optional: true, enum: ["doc", "file", "image", "link"], description: "Only artifacts of this type." }),
             pinned: f("boolean", { optional: true, description: "true: only pinned artifacts; false: only unpinned ones." }),
@@ -355,7 +358,7 @@ const ARTIFACT_TOOLS: readonly BuiltinTool[] = [
             "file path or link URL, or in the text of a document artifact (Markdown saved in .contexts/). Each result says " +
             "where it matched, with a snippet of the document text when it matched there. Pass a few short keywords " +
             "separated by spaces, not a sentence. Michi reads a bounded amount of document text per call and says when it " +
-            "skipped some. Read-only.",
+            "skipped some. A result's pageId is the artifact's page, where edit_page puts notes about it. Read-only.",
         parameters: { object: {
             query: f("string", { minLength: 1, description: "A few keywords separated by spaces, at most 200 characters." }),
             limit: f("integer", { optional: true, minimum: 1, maximum: 50, description: "Artifacts to return, 1-50; default 10." }),
@@ -374,6 +377,133 @@ const ARTIFACT_TOOLS: readonly BuiltinTool[] = [
         } },
     },
 ];
+
+const PROPOSE_MULTI_MODEL_PLAN: BuiltinTool = {
+    name: "propose_multi_model_plan",
+    description:
+        "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). " +
+        "Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" " +
+        "inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads; " +
+        "reviewRounds 0-2 (each branch reads the others' answers and may revise). This only shows a plan card: the user may change models " +
+        "and presses Start; then Michi runs it without you and wakes this thread with every answer so you write the synthesis. End your turn " +
+        "after calling it. Not available inside a branch of a multi-model plan.",
+    parameters: {
+        object: {
+            title: f("string", { description: "Short topic for the card (≤120 chars)." }),
+            threads: f({ array: { object: {
+                runtime: f("string", { description: "runtimeId from list_ready_models." }),
+                model: f("string", { optional: true, description: "modelId from list_ready_models; default: the runtime's default." }),
+                provider: f("string", { optional: true, description: "providerId, for runtimes that list providers." }),
+                reasoning: f("string", { optional: true }),
+                context: f("string", { enum: ["fork", "fresh"], description: "fork: inherits this conversation; fresh: only the prompt." }),
+                prompt: f("string", { description: "What this branch should answer (≤8000 chars)." }),
+            } } }),
+            reviewRounds: f("integer", { optional: true, minimum: 0, maximum: 2, description: "Default 1." }),
+            sharedPrompt: f("string", { optional: true, description: "Prompt for a model the user adds; default: the first thread's prompt." }),
+            sharedContext: f("string", { optional: true, enum: ["fork", "fresh"] }),
+        },
+    },
+};
+
+/**
+ * propose_multi_model_plan while workflow plans are on (graph/flags.ts):
+ * `threads`, a workflow `plan`, which services/multiModel/graph/graphPlan.ts
+ * reads and answers with fix-it errors, a saved `preset` with its `args`, or
+ * a `presetDraft` to save (graph/presets.ts). Off, the tool is exactly
+ * PROPOSE_MULTI_MODEL_PLAN. The guidance lives here, not in the preamble.
+ */
+const PROPOSE_WORKFLOW_PLAN: BuiltinTool = {
+    name: "propose_multi_model_plan",
+    description:
+        "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"), " +
+        "or a workflow across models when the user describes steps for several of them (\"Claude drafts, Codex and Gemini review it, " +
+        "Claude revises\"). Call list_ready_models first and use only its runtime/model ids. Give exactly one of threads, plan, preset or presetDraft. " +
+        "threads: each becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; " +
+        "\"fresh\" gets only your prompt, so make it self-contained. 1-5 threads; reviewRounds 0-2 (each branch reads the others' answers " +
+        "and may revise). The user may change models and presses Start; then Michi runs it without you and wakes this thread with every " +
+        `answer so you write the synthesis. plan: lanes (at most ${GRAPH_LIMITS.lanes}) are branches of this chat, one model each; steps ` +
+        `(at most ${GRAPH_LIMITS.steps}) run on lanes, each lane's steps in order, and a step starts once the steps in its inputs finished. ` +
+        "By default the first lane may write and the others are read-only. The finish wakes this thread with the answers to synthesize, " +
+        "or with one step's answer to deliver. The user picks the permissions and presses Start. To change a plan, call this again with " +
+        "the whole plan: the same card updates in place. Once it runs, check its progress with inspect_pane { workflowRunId: runId }. " +
+        "preset: a saved workflow from list_ready_models' presets, for a request it suits or when the user runs /name; args.task is the " +
+        "user's request in full. It proposes the preset's plan, which you change like any plan. presetDraft: when the user asks to save a " +
+        "workflow run as a preset, or to change a preset, draft it from that run's plan, with {task} in the prompts where the user's request " +
+        "goes and slot:<key> as the runtime of a lane whose model the user may want to change; it shows a save card instead of a plan card. " +
+        "This only shows a card; end your turn after calling it. Not available inside a branch of a multi-model plan.",
+    parameters: {
+        object: {
+            ...PROPOSE_MULTI_MODEL_PLAN.parameters.object,
+            // A preset and a draft have titles of their own.
+            title: { ...PROPOSE_MULTI_MODEL_PLAN.parameters.object.title, optional: true },
+            threads: { ...PROPOSE_MULTI_MODEL_PLAN.parameters.object.threads, optional: true },
+            plan: f({
+                object: {
+                    task: f("string", { description: `The user's request, in full (≤${GRAPH_LIMITS.task} chars).` }),
+                    lanes: f({ array: { object: {
+                        key: f("string", { optional: true, description: "Lane id: lowercase letters, digits and \"-\" (≤16 chars); default: made from the label." }),
+                        label: f("string", { description: `Name on the card, e.g. "Reviewer A" (≤${GRAPH_LIMITS.label} chars).` }),
+                        runtime: f("string", { description: "runtimeId from list_ready_models." }),
+                        provider: f("string", { optional: true, description: "providerId, for runtimes that list providers." }),
+                        model: f("string", { optional: true, description: "modelId from list_ready_models; default: the runtime's default." }),
+                        effort: f("string", { optional: true, description: "A reasoning level from list_ready_models." }),
+                        context: f("string", { optional: true, enum: ["fork", "fresh"], description: "fork: inherits this conversation; fresh (default): only the prompts." }),
+                        access: f("string", { optional: true, enum: ["read-only", "write"], description: "Default: write for the first lane, read-only for the others." }),
+                    } } }, { description: `1-${GRAPH_LIMITS.lanes} lanes.` }),
+                    steps: f({ array: { object: {
+                        id: f("string", { optional: true, description: "Step id: lowercase letters, digits and \"-\" (≤24 chars), not \"finish\"; default: made from the label." }),
+                        lane: f("string", { description: "The key of the lane it runs on." }),
+                        label: f("string", { optional: true, description: `Name on the card (≤${GRAPH_LIMITS.label} chars).` }),
+                        prompt: f("string", { description: `What this step should do (≤${GRAPH_LIMITS.prompt} chars); its inputs' answers follow it.` }),
+                        inputs: f({ array: "string" }, { optional: true, description: "Ids of the steps whose final answers it reads. Default: none." }),
+                        minInputs: f("integer", { optional: true, description: "Start once this many inputs completed, giving the rest quorumWaitMin. Default: all." }),
+                        quorumWaitMin: f("number", { optional: true, description: "Minutes the rest of the inputs get once minInputs completed. Default 10." }),
+                        timeoutMin: f("number", { optional: true, description: "Minutes of active time before the step is stopped. Default 20." }),
+                    } } }, { description: `1-${GRAPH_LIMITS.steps} steps, in order within each lane.` }),
+                    finish: f({ object: {
+                        kind: f("string", { enum: ["synthesize", "deliver"], description: "synthesize: you combine the answers; deliver: you pass on one step's answer." }),
+                        step: f("string", { optional: true, description: "deliver: the step whose answer you receive." }),
+                        from: f({ array: "string" }, { optional: true, description: "synthesize: the steps to combine." }),
+                    } }, { optional: true, description: "Default: synthesize every step no other step reads." }),
+                    limits: f({ object: {
+                        budgetTokens: f("integer", { optional: true, description: "Pause the run once its turns used this many tokens; the user may continue it." }),
+                    } }, { optional: true }),
+                },
+                additionalProperties: true,
+            }, { optional: true, description: "A workflow plan, instead of threads. Its title is the title above." }),
+            preset: f("string", { optional: true, description: "The name of a workflow preset from list_ready_models, instead of threads or plan." }),
+            args: f({ object: {}, additionalProperties: true }, {
+                optional: true, description: "With preset: its arguments, each a string; task is the user's request, in full.",
+            }),
+            presetDraft: f({
+                object: {
+                    fromRunId: f("string", { description: "The runId of the workflow run this preset comes from." }),
+                    name: f("string", { description: "Run as /name: 2-32 lowercase letters, digits and \"-\", not a Michi command such as compare." }),
+                    title: f("string", { description: `For the save card (≤${GRAPH_LIMITS.title} chars).` }),
+                    whenToUse: f("string", { description: `The requests it suits, so it can be suggested (≤${GRAPH_LIMITS.presetWhenToUse} chars).` }),
+                    args: f({ array: { object: {
+                        name: f("string", { description: "Written {name} in the prompts; task is required." }),
+                        hint: f("string", { description: "What to pass." }),
+                        required: f("boolean"),
+                    } } }),
+                    slots: f({ array: { object: {
+                        key: f("string", { description: "Lowercase letters, digits and \"-\"; lanes on it have runtime slot:<key>." }),
+                        label: f("string"),
+                        default: f({ object: {
+                            runtime: f("string", { description: "runtimeId from list_ready_models." }),
+                            provider: f("string", { optional: true }),
+                            model: f("string", { optional: true }),
+                            effort: f("string", { optional: true }),
+                        } }),
+                    } } }, { optional: true }),
+                    plan: f({ object: {}, additionalProperties: true }, { description: "The run's plan as for plan, without task: {task} in its prompts, slot:<key> as a slotted lane's runtime." }),
+                    updates: f("string", { optional: true, description: "The name of the preset this overwrites (the same as name); leave it out for a new preset." }),
+                },
+                additionalProperties: true,
+            }, { optional: true, description: "A workflow preset to save, instead of threads or plan." }),
+        },
+    },
+};
 
 export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
@@ -496,6 +626,20 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         } },
     },
     {
+        name: "read_settings",
+        description: "Read live Michi settings on this conversation’s backend. Search by setting key, label, page or keywords, or omit the query to list them. Each entry reports its value, source, scope and whether this turn may change it. Device-only values are unavailable here.",
+        parameters: { object: { query: f("string", { optional: true, description: "Setting key or search terms, up to 200 characters." }) } },
+    },
+    {
+        name: "update_settings",
+        description: "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        parameters: { object: { changes: f({ array: { object: {
+            key: f("string", { enum: AGENT_WRITABLE_SETTINGS }),
+            expected: f("string", { description: "Current value from read_settings, written as text." }),
+            value: f("string", { description: "The requested new value, written as text." }),
+        } } }, { minItems: 1 }) } },
+    },
+    {
         name: "michi_docs",
         description: "Look up Michi's bundled product documentation offline for usage, runtime setup, permissions or troubleshooting. List the catalog, search keywords, then read relevant document lines. Reference material for this backend build; not live settings or authorization. No filesystem paths or URLs accepted.",
         parameters: { object: {
@@ -540,7 +684,8 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type " +
             "(images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. " +
             "Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. " +
-            "Names must contain only letters, digits, underscores or hyphens.",
+            "Names must contain only letters, digits, underscores or hyphens. " +
+            "When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         parameters: {
             object: {
                 name: f("string"),
@@ -554,7 +699,8 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         description:
             "Update an existing Markdown document artifact @name with a full replacement body. For registered files, edit the source file and call save_artifact with the same name and path to refresh metadata. Use only when revising an artifact that already exists; use save_artifact for new artifacts. " +
             "Artifacts are stored as `.contexts/<name>.md` in the workspace. " +
-            "If you already edited the file directly (via write/edit tools), the artifact is already updated — do NOT call this tool redundantly.",
+            "If you already edited the file directly (via write/edit tools), the artifact is already updated — do NOT call this tool redundantly. " +
+            "When the result names a pageId, notes about the artifact go on that page with edit_page, not into its body.",
         parameters: {
             object: {
                 name: f("string"),
@@ -579,11 +725,18 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
         name: "show_blocks",
         description:
-            "Show rich blocks to the USER inline in your reply. Use them to collect a structured answer (a form, a poll, a choice, action buttons) " +
-            "or to show results compactly (stats, a chart, key-values, a status, a stepper, a gauge). " +
+            "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), " +
+            "or compact results (stats, a chart, key-values, a status, a stepper, a gauge). " +
+            "Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, " +
+            "or a single decision whose options need explaining or a recommendation, use ask_user instead. " +
+            "At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. " +
+            `A form has at most ${CHAT_BLOCK_LIMITS.formFields} fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. ` +
+            "Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. " +
+            "Before the call, write one sentence that introduces the blocks; after it, do not repeat their content. " +
             "When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: " +
-            "the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key). " +
-            "After showing an interactive block, end your turn and wait for that message. Each block is answered once. " +
+            "the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; " +
+            "a field left empty comes back as null, empty text or an empty list). " +
+            "After showing an interactive block, end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. " +
             "Not for long documents, plans or reports: those belong in Pages. " +
             `${CHAT_BLOCK_LIMITS.min}-${CHAT_BLOCK_LIMITS.max} blocks, drawn in order. Block content, by type: ${chatBlockFieldsDoc()}.`,
         parameters: {
@@ -592,7 +745,11 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
                     minItems: CHAT_BLOCK_LIMITS.min,
                     description: `${CHAT_BLOCK_LIMITS.min}-${CHAT_BLOCK_LIMITS.max} blocks, each an object with its type and that type's fields; no id.`,
                 }),
-                title: f("string", { optional: true, description: `Optional heading above the blocks, at most ${CHAT_BLOCK_LIMITS.title} characters.` }),
+                title: f("string", {
+                    optional: true,
+                    description: `Optional name for the blocks, at most ${CHAT_BLOCK_LIMITS.title} characters, read by screen readers and text-only views. `
+                        + "It is not a heading: introduce the blocks in your reply.",
+                }),
             },
         },
     },
@@ -857,32 +1014,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         description: "List the agent runtimes and models that are ready to run right now (ids, labels, defaults, reasoning levels), for propose_multi_model_plan. Read-only.",
         parameters: { object: {} },
     },
-    {
-        name: "propose_multi_model_plan",
-        description:
-            "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). " +
-            "Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" " +
-            "inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads; " +
-            "reviewRounds 0-2 (each branch reads the others' answers and may revise). This only shows a plan card: the user may change models " +
-            "and presses Start; then Michi runs it without you and wakes this thread with every answer so you write the synthesis. End your turn " +
-            "after calling it. Not available inside a branch of a multi-model plan.",
-        parameters: {
-            object: {
-                title: f("string", { description: "Short topic for the card (≤120 chars)." }),
-                threads: f({ array: { object: {
-                    runtime: f("string", { description: "runtimeId from list_ready_models." }),
-                    model: f("string", { optional: true, description: "modelId from list_ready_models; default: the runtime's default." }),
-                    provider: f("string", { optional: true, description: "providerId, for runtimes that list providers." }),
-                    reasoning: f("string", { optional: true }),
-                    context: f("string", { enum: ["fork", "fresh"], description: "fork: inherits this conversation; fresh: only the prompt." }),
-                    prompt: f("string", { description: "What this branch should answer (≤8000 chars)." }),
-                } } }),
-                reviewRounds: f("integer", { optional: true, minimum: 0, maximum: 2, description: "Default 1." }),
-                sharedPrompt: f("string", { optional: true, description: "Prompt for a model the user adds; default: the first thread's prompt." }),
-                sharedContext: f("string", { optional: true, enum: ["fork", "fresh"] }),
-            },
-        },
-    },
+    PROPOSE_MULTI_MODEL_PLAN,
     ...SCHEDULED_JOB_TOOLS,
     ...MEMORY_TOOLS,
     {
@@ -977,6 +1109,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
  * are never offered as Agent capabilities or registered on Run slots. */
 export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<BuiltinToolName>([
     "send_to_thread",
+    "read_settings", "update_settings",
     "propose_multi_model_plan",
     "list_ready_models",
     "report_conversation_no_change",
@@ -985,6 +1118,60 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
     ...ARTIFACT_TOOL_NAMES,
     ...PAGE_TOOL_NAMES,
 ]);
+
+const WORKFLOW_RUN_ID_FIELD = f("string", {
+    optional: true,
+    description: "A workflow plan's run id (\"wfr_...\", from propose_multi_model_plan's result) instead of a pane. Not with paneId/nodeId/runId: runId is an Agent Run.",
+});
+
+/** What inspect_pane, read_pane_output and wait_pane add for a workflow plan's run while workflow plans are on (graph/flags.ts). */
+const WORKFLOW_RUN_FIELDS: Partial<Record<BuiltinToolName, (tool: BuiltinTool) => BuiltinTool>> = {
+    inspect_pane: (tool) => ({
+        ...tool,
+        description: `${tool.description} With workflowRunId instead, it shows a workflow plan's run as its card does: each step's status, `
+            + "what holds it and what needs the user; add stepId for one step in full.",
+        parameters: { object: {
+            ...tool.parameters.object,
+            workflowRunId: WORKFLOW_RUN_ID_FIELD,
+            stepId: f("string", { optional: true, description: "With workflowRunId: the step to show in full (what holds it, model, inputs, tools, time, attempts)." }),
+        } },
+    }),
+    read_pane_output: (tool) => ({
+        ...tool,
+        description: `${tool.description} With workflowRunId, stepId and part instead, it reads one part of a workflow plan's step, `
+            + "paged with pageCursor and limitBytes.",
+        parameters: { object: {
+            ...tool.parameters.object,
+            workflowRunId: WORKFLOW_RUN_ID_FIELD,
+            stepId: f("string", { optional: true, description: "With workflowRunId, required: the step to read." }),
+            part: f("string", {
+                optional: true,
+                enum: ["prompt", "inputs", "output", "log", "attempts"],
+                description: "With workflowRunId, required: prompt (as sent), inputs (what it received from other steps), output (its answer), "
+                    + "log (its tool calls: title, status, time) or attempts.",
+            }),
+        } },
+    }),
+    wait_pane: (tool) => ({
+        ...tool,
+        description: `${tool.description} With workflowRunId instead, it waits on a workflow plan's run: until 'step_settled' (stepId's step `
+            + "ended), 'run_terminal', 'needs_input' (something waits on the user; at once if something already does) or 'changed' "
+            + "(cursor from a prior result). Every result gives the run's cursor.",
+        parameters: { object: {
+            ...tool.parameters.object,
+            workflowRunId: WORKFLOW_RUN_ID_FIELD,
+            stepId: f("string", { optional: true, description: "With until 'step_settled', required: the step to wait for." }),
+            until: f("string", {
+                enum: ["changed", "terminal", "step_settled", "run_terminal", "needs_input"],
+                description: "Which condition ends the wait. 'terminal' is for a pane; 'step_settled', 'run_terminal' and 'needs_input' for workflowRunId.",
+            }),
+        } },
+    }),
+};
+const WORKFLOW_RUN_PANE_TOOLS: ReadonlyMap<BuiltinToolName, BuiltinTool> = new Map(BUILTIN_TOOLS.flatMap((tool) => {
+    const extend = WORKFLOW_RUN_FIELDS[tool.name];
+    return extend ? [[tool.name, extend(tool)] as const] : [];
+}));
 
 /** Deployment-visible built-ins. Keep feature-gated tools out of every tool
  * surface, including Pi sessions, MCP registration, and Agent capability
@@ -995,12 +1182,15 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     // Cloud mode keeps no skill library.
     const skills = skillsAvailable();
     const multiModel = multiModelToolsEnabled();
-    if (webSearch && scheduling && skills && multiModel) return BUILTIN_TOOLS;
+    const workflowPlans = workflowPlansEnabled();
+    if (webSearch && scheduling && skills && multiModel && !workflowPlans) return BUILTIN_TOOLS;
     // fetch_content follows web_search: the same deployment gate, then the same per-user setting in piTools.
-    return BUILTIN_TOOLS.filter((tool) => (webSearch || (tool.name !== "web_search" && tool.name !== "fetch_content"))
+    const enabled = BUILTIN_TOOLS.filter((tool) => (webSearch || (tool.name !== "web_search" && tool.name !== "fetch_content"))
         && (scheduling || !isScheduledJobToolName(tool.name))
         && (skills || tool.name !== "michi_skills")
         && (multiModel || !isMultiModelToolName(tool.name)));
+    if (!workflowPlans) return enabled;
+    return enabled.map((tool) => (tool === PROPOSE_MULTI_MODEL_PLAN ? PROPOSE_WORKFLOW_PLAN : WORKFLOW_RUN_PANE_TOOLS.get(tool.name) ?? tool));
 }
 
 /**
@@ -1024,7 +1214,16 @@ const optionalString = (): ParamField => f('string', { optional: true });
 const requiredId = (): ParamField => f('string', { minLength: 1 });
 export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefinition> = {
     list_agents: { description: 'List enabled Agents available to this Workspace.', parameters: { object: {} } },
-    spawn_agent: { description: 'Start one durable Agent Run and return its Run ID without creating a branch.', parameters: { object: {
+    spawn_agent: { description: 'Start one durable Agent Run and return its Run ID without creating a branch. Name exactly one target: '
+        + 'under a delegation policy, {taskClass, task} (the rule picks runtime, model and access) or {profile, task}; else agentId, '
+        + 'or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). '
+        + 'With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: '
+        + 'end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. '
+        + 'A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. '
+        + 'notify tells the user when the Run ends, and detach reports nowhere.', parameters: { object: {
+        taskClass: f('string', { optional: true, description: 'A task class of the chat\'s delegation policy.' }),
+        profile: f('string', { optional: true, description: 'A profile of the chat\'s delegation policy, for work no rule covers.' }),
+        access: f('string', { optional: true, enum: ['read_only', 'git_worktree'], description: 'With profile only. Default read_only.' }),
         agentId: optionalString(), ephemeralDefinition: optionalObject(), task: requiredId(),
         contextManifest: optionalObject(), permissionRestriction: optionalObject(), environment: optionalObject(), expectedResult: optionalObject(),
         completionMode: f('string', { optional: true, enum: ['wait', 'notify', 'wake', 'detach'] }),
@@ -1033,9 +1232,11 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
     check_agent: { description: 'Read the latest durable Run status and compact handoff.', parameters: { object: { runId: requiredId() } } },
     wait_agent: { description: 'Perform one bounded event-driven wait. Timeout leaves the Run active.', parameters: { object: {
         runId: optionalString(), watchId: optionalString(), timeoutMs: f('integer', { optional: true, minimum: 0 }),
+        untilTerminal: f('boolean', { optional: true, description: 'With runId: keep waiting through progress events until the Run ends or waits for an answer.' }),
     } } },
-    send_agent_input: { description: 'Queue Run input, or explicitly redirect the active Attempt in immediate mode.', parameters: { object: {
+    send_agent_input: { description: 'Queue Run input, or explicitly redirect the active Attempt in immediate mode. While a Run you spawned waits for a permission (check_agent and wait_agent show its pendingPermission), only an exact answer with that interactionId counts: allow, approve, allow_once, yes or allow_always allows it; deny, reject or no denies it. Any other text stays steering and reaches the Run once the permission is answered. While it waits for other input, the text is the answer.', parameters: { object: {
         runId: requiredId(), text: requiredId(), mode: f('string', { optional: true, enum: ['queued', 'immediate'] }), expectedAttemptId: optionalString(),
+        interactionId: optionalString(),
     } } },
     cancel_agent: { description: 'Cancel the currently expected Agent Run Attempt.', parameters: { object: {
         runId: requiredId(), reason: optionalString(), expectedAttemptId: optionalString(),
@@ -1047,15 +1248,43 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
     update_agent_watch: { description: 'Add Runs or update an active Watch condition.', parameters: { object: {
         watchId: requiredId(), addRunIds: f({ array: 'string', itemMinLength: 1 }, { optional: true, minItems: 1 }), condition: optionalObject(),
     } } },
+    propose_delegation_policy: {
+        description: 'When the user says which work to keep handing to another agent (for example "send simple research to Codex"), '
+            + 'propose it as a delegation policy. This only shows a card: nothing applies until the user confirms it there, and from then on '
+            + 'spawn_agent takes {taskClass, task} for each rule. End your turn after proposing; to change it, propose the whole policy again. '
+            + 'Use runtime and model ids from list_ready_models.',
+        parameters: { object: {
+            scope: f('string', { optional: true, enum: ['workspace', 'user', 'chat'], description: 'workspace (default): this workspace; user: every workspace; chat: only this chat.' }),
+            policy: f({ object: {
+                profiles: f({ object: {}, additionalProperties: true }, { description: 'By name, e.g. {"codex-quick": {"runtimeId": "codex", "modelId": "...", "reasoning": "xhigh", "serviceTier": "ultrafast"}}; omitted fields take the runtime\'s defaults.' }),
+                rules: f({ array: { object: {
+                    taskClass: f('string', { description: 'lowercase snake_case, e.g. simple_research.' }),
+                    profile: f('string', { description: 'A name in profiles.' }),
+                    access: f('string', { enum: ['read_only', 'git_worktree'], description: 'read_only: reads the workspace; git_worktree: works in a worktree whose changes the user applies.' }),
+                    when: f('string', { optional: true, description: 'When work belongs to this class, in the user\'s words.' }),
+                } } }, { minItems: 1 }),
+                nativeSubagents: f('string', { optional: true, enum: ['prompt', 'redirect'], description: 'redirect: your own subagent tool is refused and points you to spawn_agent. Default prompt.' }),
+                limits: f({ object: {
+                    maxConcurrentPerChat: f('integer', { optional: true, minimum: 1 }),
+                    maxWallTimeMs: f('integer', { optional: true, minimum: 60_000 }),
+                    maxAttempts: f('integer', { optional: true, minimum: 1 }),
+                    maxTokens: f('integer', { optional: true, minimum: 1_000 }),
+                } }, { optional: true }),
+                guidance: f('string', { optional: true, description: 'Anything else the user said about delegating.' }),
+            } }),
+        } },
+    },
 };
+const resultEntries = (object: Record<string, ParamField>): ParamField =>
+    f({ array: { object: { id: optionalString(), kind: optionalString(), ...object }, additionalProperties: true } }, { optional: true });
 export const SUBMIT_AGENT_RESULT_DEFINITION: SharedToolDefinition = {
-    description: 'Submit the final structured Result Bundle for this exact Agent Run Attempt before finishing.',
+    description: 'Submit the final structured Result Bundle for this exact Agent Run Attempt before finishing. Only status and handoff.conclusion are required; Michi fills omitted ids, kinds and empty fields.',
     parameters: { additionalProperties: true, object: {
-        version: f('integer', { const: 1 }),
+        version: f('integer', { const: 1, optional: true }),
         status: f('string', { enum: ['completed', 'partial', 'blocked', 'failed', 'cancelled'] }),
-        handoff: f({ object: { conclusion: f('string'), artifactsOrChanges: f('string'), unresolvedIssues: f('string') } }),
-        artifacts: f({ array: { object: {}, additionalProperties: true } }),
-        resourceMutations: f({ array: { object: {}, additionalProperties: true } }),
-        externalActions: f({ array: { object: {}, additionalProperties: true } }),
+        handoff: f({ object: { conclusion: f('string'), artifactsOrChanges: optionalString(), unresolvedIssues: optionalString() } }),
+        artifacts: resultEntries({ name: f('string') }),
+        resourceMutations: resultEntries({ summary: f('string') }),
+        externalActions: resultEntries({ summary: f('string'), provider: optionalString() }),
     } },
 };

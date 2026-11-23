@@ -395,7 +395,7 @@ export function applyMaintenancePageSet(args: ApplyMaintenancePageSetInput): Pag
     throw new PageWriteError(400, 'invalid', 'Invalid maintenance operation identity');
   }
   return pagesTransaction(() => {
-    assertMaintenanceAuthority(args.authority, now);
+    assertMaintenanceAuthority(args.authority);
     const plan = getMaintenancePlan(args.planId, args.ownerUserId);
     if (!plan || plan.workspaceId !== args.workspaceId || plan.jobId !== args.authority.jobId ||
         plan.runId !== args.authority.runId || plan.configRevision !== args.authority.configRevision || plan.generation !== args.generation) {

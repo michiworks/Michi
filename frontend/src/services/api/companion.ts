@@ -5,6 +5,7 @@ import {
   COMPANION_HEARTBEAT_MINUTES,
   COMPANION_SOURCE_KINDS,
   DEFAULT_COMPANION_SETTINGS,
+  COMPANION_TRIAGE_CHOICES,
   companionDelegationPath,
   companionRaiseUntil,
   companionRunUndoPath,
@@ -30,6 +31,9 @@ import {
   type CompanionItemDto,
   type CompanionItemRaise,
   type CompanionItemSubtype,
+  type CompanionItemWorkDto,
+  type CompanionItemWorkInput,
+  type CompanionItemWorkState,
   type CompanionPresenceInput,
   type CompanionReminderDto,
   type CompanionRunDto,
@@ -106,7 +110,7 @@ const nullableString = (value: unknown): string | null => (isString(value) ? val
 
 const SEVERITIES = ['now', 'digest', 'silent'] as const;
 const ITEM_STATUSES = ['new', 'seen', 'snoozed', 'dismissed', 'muted', 'resolved'] as const;
-const FEEDBACK_REASONS = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy'] as const;
+const FEEDBACK_REASONS = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy', 'should_have_told_me'] as const;
 const STATES = ['off', 'paused', 'quiet_hours', 'ok', 'degraded'] as const;
 const SOURCE_STATES = ['ok', 'disabled', 'unavailable', 'error', 'pending'] as const;
 const CARD_STATUSES = ['pending', 'applied', 'dismissed', 'expired', 'failed'] as const;
@@ -181,6 +185,32 @@ export function parseCompanionItem(value: unknown): CompanionItemDto | null {
     updatedAt: isNumber(value.updatedAt) ? value.updatedAt : value.changedAt,
     resolvedAt: nullableNumber(value.resolvedAt),
     raised: parseRaise(value.raised),
+    ...(isObject(value.triage) && oneOf(COMPANION_TRIAGE_CHOICES, value.triage.choice)
+      && isString(value.triage.reason) && isString(value.triage.ask) && oneOf(['model', 'filter'] as const, value.triage.by)
+      ? { triage: { choice: value.triage.choice, reason: value.triage.reason, ask: value.triage.ask, by: value.triage.by, ...(isString(value.triage.due) && value.triage.due.trim() ? { due: value.triage.due.trim() } : {}) } } : {}),
+    ...(oneOf(['sent', 'held'] as const, value.triageNotice) ? { triageNotice: value.triageNotice } : {}),
+    ...(parseItemWork(value.work) ? { work: parseItemWork(value.work) } : {}),
+  };
+}
+
+const WORK_STATES: readonly CompanionItemWorkState[] = ['running', 'waiting', 'done', 'failed'];
+
+/** The conversation Michi started for an item (CompanionItemDto.work); one that does not read as one is none. */
+function parseItemWork(value: unknown): CompanionItemWorkDto | null {
+  if (!isObject(value) || !isString(value.id) || !isString(value.intent) || !isString(value.nodeId) || !isString(value.workspaceId)
+    || !oneOf(WORK_STATES, value.state) || !isNumber(value.startedAt)) return null;
+  return {
+    id: value.id,
+    intent: value.intent,
+    label: isString(value.label) ? value.label : value.intent,
+    origin: value.origin === 'prework' ? 'prework' : 'user',
+    workspaceId: value.workspaceId,
+    nodeId: value.nodeId,
+    startedAt: value.startedAt,
+    state: value.state,
+    summary: nullableString(value.summary),
+    endedAt: nullableNumber(value.endedAt),
+    stale: value.stale === true,
   };
 }
 
@@ -256,10 +286,16 @@ function parseStatus(value: unknown): CompanionStatusDto | null {
   };
 }
 
+function rememberedChoice(value: unknown): CompanionCardDto['remembered'] {
+  if (!isObject(value) || !isString(value.id) || !isNumber(value.version) || !(isNumber(value.until) || value.until === null)) return undefined;
+  return { id: value.id, version: value.version, until: value.until };
+}
+
 export function parseCompanionCard(value: unknown): CompanionCardDto | null {
   if (!isObject(value) || !isString(value.id) || !isString(value.kind) || !isString(value.summary) || !oneOf(CARD_STATUSES, value.status)) return null;
   return {
     id: value.id,
+    ...(value.remembered ? { remembered: rememberedChoice(value.remembered) } : {}),
     kind: value.kind as CompanionCardDto['kind'],
     payload: isObject(value.payload) ? value.payload : {},
     summary: value.summary,
@@ -418,6 +454,9 @@ export function parseCompanionSnapshot(value: unknown): CompanionSnapshot | null
     status,
     conversation: parseConversation(value.conversation),
     items: list(value.items, parseCompanionItem),
+    ...(Array.isArray(value.groups) ? { groups: list(value.groups, (g) => isObject(g) && isString(g.id) && isString(g.name)
+      && (g.basis === 'topic' || g.basis === 'workspace') && isString(g.match) ? { id: g.id, name: g.name, basis: g.basis, match: g.match } : null) } : {}),
+    ...(isNumber(value.companionMemoryCount) ? { companionMemoryCount: value.companionMemoryCount } : {}),
     cards: list(value.cards, parseCompanionCard),
     goals: list(value.goals, parseCompanionGoal),
     notes: isString(value.notes) ? value.notes : '',
@@ -439,6 +478,8 @@ export function parseCompanionSnapshot(value: unknown): CompanionSnapshot | null
     ...('getStarted' in value ? { getStarted: parseGetStarted(value.getStarted) } : {}),
     ...(value.offNoticeAt === null || isNumber(value.offNoticeAt) ? { offNoticeAt: value.offNoticeAt } : {}),
     ...('headline' in value ? { headline: parseHeadline(value.headline) } : {}),
+    ...('workWorkspace' in value ? { workWorkspace: isObject(value.workWorkspace) && isString(value.workWorkspace.id) && isString(value.workWorkspace.name)
+      ? { id: value.workWorkspace.id, name: value.workWorkspace.name } : null } : {}),
   };
 }
 
@@ -502,6 +543,13 @@ export async function postCompanionItemAction(id: string, action: CompanionItemA
   const item = parseCompanionItem(await request(`/items/${encodeURIComponent(id)}`, { method: 'POST', body: action }));
   if (!item) throw unexpected();
   return item;
+}
+
+/** POST /companion/items/:id/work: Michi starts the item's intent with the user's message (Today's ✦). */
+export async function postCompanionItemWork(id: string, input: CompanionItemWorkInput): Promise<CompanionItemWorkDto> {
+  const work = parseItemWork(await request(`/items/${encodeURIComponent(id)}/work`, { method: 'POST', body: input }));
+  if (!work) throw unexpected();
+  return work;
 }
 
 export async function postCompanionItemsSeen(ids: readonly string[]): Promise<void> {
@@ -660,4 +708,10 @@ export function subscribeCompanionEvents(options: CompanionEventsSubscription): 
     }
   })();
   return () => { stopped = true; controller.abort(); };
+}
+
+export async function disbandCompanionGroup(id: string, stopGrouping: boolean): Promise<CompanionCardDto['remembered']> {
+  const result = await request(`/groups/${encodeURIComponent(id)}/disband`, { method: 'POST', body: { stopGrouping } });
+  if (!isObject(result)) throw unexpected();
+  return rememberedChoice(result.remembered);
 }

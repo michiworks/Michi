@@ -15,7 +15,7 @@ const store = vi.hoisted(() => ({
   metaAgentAlert: false,
   projects: [] as Array<{ id: string; deletedAt?: number; system?: string; trees: Array<{ id: string; rootNodeId: string; archivedAt?: number }> }>,
   nodes: {} as Record<string, { nodeId: string; projectId: string; deletionGroupId?: string; deletedAt?: number; pageId?: string | null }>,
-  agentStatus: null as null | { runtime: string; label: string; model?: string },
+  agentStatus: null as null | { runtime: string; label: string; model?: string; customAgentsEnabled?: boolean },
   newSkill: vi.fn(),
 }));
 vi.mock('../../../state/metaAgent/useMetaAgentOverview', () => ({ useMetaAgentSettingsAlert: () => store.metaAgentAlert }));
@@ -149,7 +149,7 @@ describe('Settings window', () => {
     // Links is the desktop app's: a browser tab has no browser pane to open them in.
     expect(pagesIn('Workspace')).toEqual(['Machines', 'Scheduled jobs']);
     // Update is a phone's, and Account shows once someone is signed in.
-    expect(pagesIn('App')).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts']);
+    expect(pagesIn('App')).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts', 'Experimental']);
     expect(pagesIn('Data')).toEqual(['Trash', 'Archived', 'Backup & restore']);
     // A deleted thread group plus a deleted workspace; the page helper is not a thread,
     // and the assistant's system workspace keeps its history out of both counts.
@@ -169,6 +169,23 @@ describe('Settings window', () => {
     } finally {
       delete (window as unknown as { electron?: unknown }).electron;
     }
+  });
+
+  it('lists Delegation, and finds its settings, only while this backend runs Agent Runs', () => {
+    const find = (query: string) => {
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: query } });
+      return Array.from(document.querySelectorAll('.settings-window__hit')).map((hit) => hit.querySelector('.settings-window__path')?.textContent);
+    };
+    const agentPages = () => within(within(sections()).getByRole('group', { name: 'Agent' })).getAllByRole('button').map((item) => item.querySelector('span')?.textContent);
+    const { unmount } = render(<Host />);
+    expect(agentPages()).not.toContain('Delegation');
+    // Runtime & model's Claude subagent defaults match too; Delegation's settings do not show.
+    expect(find('Claude subagents')).not.toContain('Agent › Delegation');
+    unmount();
+    store.agentStatus = { ...store.agentStatus!, customAgentsEnabled: true };
+    render(<Host />);
+    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation']);
+    expect(find('Claude subagents')).toContain('Agent › Delegation');
   });
 
   it('opens a page from its group, Trash and Archived included', async () => {
@@ -218,7 +235,7 @@ describe('Settings window', () => {
     const user = { email: 'someone@example.com', name: 'Someone' };
     render(<AuthSessionContext.Provider value={{ user } as never}><Host /></AuthSessionContext.Provider>);
     const app = within(sections()).getByRole('group', { name: 'App' });
-    expect(within(app).getAllByRole('button').map((item) => item.textContent)).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts', 'Account']);
+    expect(within(app).getAllByRole('button').map((item) => item.textContent)).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts', 'Account', 'Experimental']);
   });
 
   it('searches names, descriptions and preference keys, and opens a result on its page', async () => {
@@ -375,11 +392,11 @@ describe('Settings list on a phone', () => {
     expect(screen.queryByRole('searchbox')).toBeNull();
     // A phone updates the machine it opened; the desktop window has no Update page.
     expect(within(within(sections()).getByRole('group', { name: 'App' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
-      .toEqual(['Appearance', 'Notifications', 'Update']);
+      .toEqual(['Appearance', 'Notifications', 'Update', 'Experimental']);
     expect(within(within(sections()).getByRole('group', { name: 'Data' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
       .toEqual(['Trash', 'Archived', 'Backup & restore']);
     expect(description(row('Archived'))).toBe('2');
-    expect(root().querySelectorAll('.settings-phone__chevron')).toHaveLength(12);
+    expect(root().querySelectorAll('.settings-phone__chevron')).toHaveLength(13);
   });
 
   it('names a machine with a connection issue, and the agent when its Pages upkeep needs attention', () => {

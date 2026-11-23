@@ -28,9 +28,11 @@ interface ComposerModelTriggerProps {
   ultracode?: ComposerUltracode;
   /** The chat's speed tier: an indicator while its model runs it. */
   serviceTier?: string | null;
+  /** In the tray under Home's narrow composer: name and effort written out, even on a phone. */
+  inTray?: boolean;
 }
 
-export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding, catalogCapabilities, providerModels, providers, isStreaming, locked = false, modelMenuOpen = false, onOpenModelMenu, switchHint, ultracode, serviceTier }: ComposerModelTriggerProps) {
+export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding, catalogCapabilities, providerModels, providers, isStreaming, locked = false, modelMenuOpen = false, onOpenModelMenu, switchHint, ultracode, serviceTier, inTray = false }: ComposerModelTriggerProps) {
   const caps = catalogCapabilities ?? (resolvedBinding.runtime === agentStatus?.runtime ? agentStatus.capabilities : undefined);
   const ultracodeOn = caps?.ultracode === true && ultracode?.enabled === true;
   const ultracodeLabel = ultracodeOn ? ultracode?.available === false ? 'Ultracode on, but unavailable' : 'Ultracode on' : undefined;
@@ -43,10 +45,10 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
   const effortLabel = effort.adjustable ? REASONING_LABELS[effort.value ?? ''] ?? effort.value : undefined;
   // A locked binding cannot be switched here, so there is nothing to warn about.
   const hint = locked ? undefined : switchHint;
-  const phone = usePhoneLayout();
+  const icon = usePhoneLayout() && !inTray;
 
   return (
-    <button type="button" className={`t-toolbar-chip composer-model-trigger${phone ? ' is-icon' : ''}`} data-compact={toolbarTier > 0 || undefined}
+    <button type="button" className={`t-toolbar-chip composer-model-trigger${icon ? ' is-icon' : ''}`} data-compact={(!inTray && toolbarTier > 0) || undefined}
       aria-label={`${locked ? 'Model' : 'Model settings'}: ${runtimeLabel}, ${modelLabel}${effortLabel ? `, ${effortLabel} effort` : ''}${tierLabel ? `, ${tierLabel}` : ''}${ultracodeLabel ? `, ${ultracodeLabel}` : ''}${hint ? `. ${hint}` : ''}`}
       title={[[runtimeLabel, modelLabel, effortLabel, tierLabel, ultracodeLabel].filter(Boolean).join(' · '), hint].filter(Boolean).join('. ')}
       aria-haspopup={locked ? undefined : 'dialog'} aria-expanded={locked ? undefined : modelMenuOpen} disabled={isStreaming || locked}
@@ -62,7 +64,7 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
         event.stopPropagation();
         if (!modelMenuOpen) event.currentTarget.click();
       }}>
-      {phone ? <>
+      {icon ? <>
         <CpuIcon size={composerIconSize(true)} />
         {effortLabel && <span className="composer-model-trigger-effort" aria-hidden="true">{EFFORT_INITIALS[effort.value ?? ''] ?? effortLabel.charAt(0)}</span>}
         {tier && <ServiceTierMark phone />}
@@ -72,7 +74,8 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
         {effortLabel && <span className="composer-model-trigger-effort">{effortLabel}</span>}
         {tier && <ServiceTierMark />}
         {ultracodeOn && <UltracodeMark unavailable={ultracode?.available === false} />}
-        {!locked && <ChevronRightIcon className="composer-model-chevron" />}
+        {/* The tray draws its own up-down mark on every chip that opens a menu. */}
+        {!locked && !inTray && <ChevronRightIcon className="composer-model-chevron" />}
       </>}
     </button>
   );

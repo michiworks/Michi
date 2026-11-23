@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
+import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
 
 const hash = 'a'.repeat(64);
@@ -133,9 +133,9 @@ class MemoryRepo {
 }
 
 class FakeClock {
-  value = 1_000; timers: Array<() => void> = [];
+  value = 1_000; timers: Array<() => void> = []; delays: number[] = [];
   now = () => this.value;
-  setTimeout = (callback: () => void) => { this.timers.push(callback); return callback; };
+  setTimeout = (callback: () => void, delayMs = 0) => { this.timers.push(callback); this.delays.push(delayMs); return callback; };
   clearTimeout = (_handle: unknown) => {};
   tick() { this.timers.splice(0).forEach((callback) => callback()); }
 }
@@ -272,10 +272,88 @@ describe('AgentRunCoordinator', () => {
     assert.deepEqual(fixture.inputs, [{ text: 'allow_once', mode: 'queued' }]);
   });
 
+  test('only an explicit answer answers a permission; other input waits as steering until the user answers', async () => {
+    const fixture = setup(
+      { status: 'waiting', kind: 'permission', request: { version: 1, tool: 'bash' } },
+      { status: 'completed', resultBundle: result() },
+    );
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    await coordinator.start('owner', queued.id);
+    const attemptId = coordinator.check('owner', queued.id)!.activeAttemptId;
+    const interaction = [...fixture.repository.interactions.values()][0];
+    const typesSince = (seq: number) => fixture.repository.listEvents('owner', queued.id, seq).map((event) => event.type);
+
+    const beforeSteering = coordinator.check('owner', queued.id)!.latestEventSeq;
+    assert.equal(await coordinator.input('owner', queued.id, { version: 1, text: 'Also check the tests', mode: 'queued', expectedAttemptId: attemptId }, 'steer-1'), true);
+    assert.deepEqual(fixture.inputs, []);
+    assert.equal(interaction.status, 'pending');
+    assert.equal(coordinator.check('owner', queued.id)?.status, AgentRunStatus.Waiting);
+    assert.deepEqual(typesSince(beforeSteering), [AgentRunEventType.SteeringQueued]);
+    await assert.rejects(() => coordinator.respondInteraction('owner', queued.id, interaction.id, { version: 1, text: 'sure, go on' }, 'respond-vague'),
+      /permission answer must be/);
+
+    const beforeAnswer = coordinator.check('owner', queued.id)!.latestEventSeq;
+    await coordinator.respondInteraction('owner', queued.id, interaction.id, { decision: 'allow' }, 'respond-allow');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(fixture.inputs, [{ text: 'allow', mode: 'queued' }, { text: 'Also check the tests', mode: 'queued' }]);
+    assert.deepEqual(typesSince(beforeAnswer).slice(0, 2), [AgentRunEventType.InteractionResolved, AgentRunEventType.SteeringApplied]);
+    assert.equal(coordinator.check('owner', queued.id)?.status, AgentRunStatus.Completed);
+  });
+
+  test('an explicit permission answer sent as input is logged as the answer, not as steering', async () => {
+    const fixture = setup(
+      { status: 'waiting', kind: 'permission', request: { version: 1, tool: 'bash' } },
+      { status: 'completed', resultBundle: result() },
+    );
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    await coordinator.start('owner', queued.id);
+    const before = coordinator.check('owner', queued.id)!.latestEventSeq;
+    await coordinator.input('owner', queued.id, { version: 1, text: 'Deny', mode: 'queued', expectedAttemptId: null }, 'answer-1');
+    assert.deepEqual(fixture.inputs, [{ text: 'Deny', mode: 'queued' }]);
+    const types = fixture.repository.listEvents('owner', queued.id, before).map((event) => event.type);
+    assert.equal(types[0], AgentRunEventType.InteractionResolved);
+    assert.equal(types.some((type) => type === AgentRunEventType.SteeringQueued || type === AgentRunEventType.SteeringApplied), false);
+  });
+
+  test('input that may not answer a permission waits as steering, also when it reads as an answer', async () => {
+    const fixture = setup({ status: 'waiting', kind: 'permission', request: { version: 1, tool: 'bash' } });
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    await coordinator.start('owner', queued.id);
+    const before = coordinator.check('owner', queued.id)!.latestEventSeq;
+    await coordinator.input('owner', queued.id, { version: 1, text: 'allow', mode: 'queued', expectedAttemptId: null }, 'steer-1', false);
+    assert.deepEqual(fixture.inputs, []);
+    assert.equal([...fixture.repository.interactions.values()][0].status, 'pending');
+    assert.deepEqual(fixture.repository.listEvents('owner', queued.id, before).map((event) => event.type), [AgentRunEventType.SteeringQueued]);
+  });
+
   test('bounded wait timeout reports stillRunning and never calls cancel', async () => {
     const fixture = setup(); const coordinator = new AgentRunCoordinator(fixture.ports); const queued = await coordinator.spawn(spawnInput());
     const waiting = coordinator.wait('owner', queued.id, 50); fixture.clock.tick();
     assert.deepEqual(await waiting, { run: queued, resultBundle: null, stillRunning: true });
+  });
+
+  test('a terminal-only wait sleeps through progress and returns when the Run waits for an answer or ends', async () => {
+    const fixture = setup('deferred'); const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput()); const running = coordinator.start('owner', queued.id);
+    await new Promise((resolve) => setImmediate(resolve));
+    let settled = false;
+    const waiting = coordinator.wait('owner', queued.id, 50, true).finally(() => { settled = true; });
+    const publish = (type: AgentRunEventType, patch = {}) => coordinator.events.publishCommitted(fixture.repository.appendEventAndProject(
+      'owner', queued.id, fixture.repository.getRun('owner', queued.id)!.latestEventSeq, { type, payload: { version: 1 } }, patch));
+    publish(AgentRunEventType.Assistant);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+    publish(AgentRunEventType.RunStatusChanged, { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission });
+    assert.equal((await waiting).stillRunning, true);
+    publish(AgentRunEventType.RunStatusChanged, { status: AgentRunStatus.Running, waitingReason: null });
+    const ending = coordinator.wait('owner', queued.id, 50, true);
+    publish(AgentRunEventType.RunStatusChanged, { status: AgentRunStatus.Completed, completedAt: 2_000 });
+    assert.equal((await ending).stillRunning, false);
+    fixture.completion!.resolve({ status: 'completed', resultBundle: result() });
+    await running;
   });
 
   test('revoked bindings fail durably before executor start and snapshots do not mutate', async () => {
@@ -417,6 +495,53 @@ describe('AgentRunCoordinator', () => {
     assert.equal(fixture.repository.getRun('owner', queued.id)?.status, AgentRunStatus.Cancelled);
     fixture.completion!.resolve({ status: 'cancelled' });
     assert.equal((await running)?.status, AgentRunStatus.Cancelled);
+  });
+
+  test('an Attempt\'s token budget counts the tokens the Run\'s earlier Attempts recorded', async () => {
+    const fixture = setup();
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn({ ...spawnInput(), ephemeralDefinition: { ...effective(), permissionPolicy: { ...permission, maxTokens: 1_000 } } });
+    for (const [inputTokens, outputTokens] of [[500, 100], [200, 50]]) {
+      fixture.repository.appendEventAndProject('owner', queued.id, fixture.repository.runs.get(queued.id)!.latestEventSeq,
+        { type: AgentRunEventType.Usage, attemptId: 'attempt-old', payload: { version: 1, inputTokens, outputTokens } });
+    }
+    const specs: any[] = [];
+    const start = fixture.ports.executor.start;
+    fixture.ports.executor.start = (spec: any, emit: any) => { specs.push(spec); return start(spec, emit); };
+    await coordinator.start('owner', queued.id);
+    assert.equal(specs[0].tokensUsed, 850);
+  });
+
+  test('a Run is cancelled with the reason once its wall time since it first started runs out', async () => {
+    const fixture = setup('deferred'); const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    // Recovered after a restart: it started 50 of its 60 seconds ago.
+    fixture.repository.runs.get(queued.id)!.startedAt = fixture.clock.value - 50_000;
+    const running = coordinator.start('owner', queued.id);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(fixture.clock.delays, [10_000]);
+    fixture.clock.tick();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(fixture.cancels, ['Wall time limit reached: 1 min']);
+    fixture.completion!.resolve({ status: 'cancelled' });
+    assert.equal((await running)?.status, AgentRunStatus.Cancelled);
+  });
+
+  test('a service_tier event shows its tiers on the Run', async () => {
+    const fixture = setup('deferred');
+    const start = fixture.ports.executor.start;
+    const serviceTier = { requested: 'ultrafast', actual: null };
+    fixture.ports.executor.start = async (spec: any, emit: any) => {
+      await emit({ type: AgentRunEventType.ServiceTier, payload: { version: 1, ...serviceTier }, serviceTier });
+      return start(spec, emit);
+    };
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    const running = coordinator.start('owner', queued.id);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(coordinator.check('owner', queued.id)?.serviceTier, serviceTier);
+    fixture.completion!.resolve({ status: 'completed', resultBundle: result() });
+    await running;
   });
 
   test('administrative quiescence refuses a lease held by another live coordinator', async () => {

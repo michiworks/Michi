@@ -145,8 +145,8 @@ describe('Michi assistant MCP tools', () => {
     assert.deepEqual([...names].sort(), [...MAIN_TOOL_NAMES, ...TURN_METADATA_TOOL_NAMES].sort(), 'the whole catalog');
     assert.deepEqual(names.filter((n) => !(META_AGENT_CHAT_TOOL_NAMES as readonly string[]).includes(n)
       && !(TURN_METADATA_TOOL_NAMES as readonly string[]).includes(n)).sort(),
-      [...SCHEDULED_JOB_TOOL_NAMES, ...MEMORY_TOOL_NAMES, ...COMPANION_OWN_TOOL_NAMES.filter((name) => name !== 'nothing_to_do' && name !== 'companion_headline')].sort(),
-      'beyond ⌘J\'s: the scheduled-job tools, Memory and the agent\'s own, but the check-in-only nothing_to_do and companion_headline (DESIGN-v2 §2.3)');
+      [...SCHEDULED_JOB_TOOL_NAMES, ...MEMORY_TOOL_NAMES, ...COMPANION_OWN_TOOL_NAMES.filter((name) => name !== 'nothing_to_do' && name !== 'companion_headline' && name !== 'companion_triage_item')].sort(),
+      'beyond ⌘J\'s: the scheduled-job tools, Memory and the agent\'s own, but the check-in-only nothing_to_do, companion_headline and companion_triage_item (DESIGN-v2 §2.3)');
     assert.deepEqual(names.filter((n) => !(ASSISTANT_TOOL_NAMES as readonly string[]).includes(n)
       && !(PAGE_TOOL_NAMES as readonly string[]).includes(n) && !isScheduledJobToolName(n) && !isMemoryToolName(n)
       && !(COMPANION_OWN_TOOL_NAMES as readonly string[]).includes(n)).sort(),
@@ -364,6 +364,15 @@ describe('Michi assistant MCP tools', () => {
 
     const missing = await call(slot, 'inspect_pane', { nodeId: 'n-missing' });
     assert.match(missing.text, /NOT_FOUND/);
+  });
+
+  test('the assistant\'s pane tools refuse a workflowRunId, which they do not read yet', async () => {
+    const slot = assistantSlotFor(assistant.nodeId, assistant.workspaceId);
+    for (const [name, args] of [['inspect_pane', {}], ['read_pane_output', { stepId: 'review', part: 'output' }], ['wait_pane', { until: 'needs_input' }]] as const) {
+      const refused = await call(slot, name, { workflowRunId: 'wfr_1', ...args });
+      assert.ok(refused.isError, name);
+      assert.match(refused.text, /^UNSUPPORTED: workflowRunId: the Michi assistant does not read workflow runs/, name);
+    }
   });
 
   test('each workspace\'s "Let AI navigate this workspace" holds for the assistant too', async () => {

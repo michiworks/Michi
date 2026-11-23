@@ -5,8 +5,8 @@ import { log } from '../../services/logger';
  * Michi's ExtensionUIContext for the Pi SDK.
  *
  * Dialogs become questions on the running turn through ask_user's channel:
- * answers, skip, turn cancel, replay after a refresh and the
- * MICHI_APPROVE_TIMEOUT_MS timeout all behave as they do for ask_user, and a
+ * answers, skip, turn cancel and replay after a refresh all behave as they
+ * do for ask_user, which waits with no time limit, and a
  * dismissed dialog returns Pi's cancel value (undefined, or false for
  * confirm). notify becomes a warning on the turn's stream, which the pane
  * shows as a notice. Terminal-only methods have nothing to draw on: they
@@ -103,7 +103,7 @@ const PLAIN_THEME = Object.freeze({
     getBashModeBorderColor: () => plain,
 });
 
-/** The extension's own signal and timeout dismiss its dialog; ask_user's timeout still applies. */
+/** The extension's own signal and timeout dismiss its dialog; without them it waits as ask_user does. */
 function dismissalOf(options: unknown): { signal?: AbortSignal; dispose(): void } {
     const { signal, timeout } = (options && typeof options === 'object' ? options : {}) as { signal?: unknown; timeout?: unknown };
     const signals: AbortSignal[] = signal instanceof AbortSignal ? [signal] : [];

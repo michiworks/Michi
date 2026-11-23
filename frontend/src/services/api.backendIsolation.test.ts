@@ -18,7 +18,7 @@ import { pagesFetch } from './api/pages';
 import { fetchStream } from './api/streamTransport';
 import { answerWorkflowApproval, getWorkflowRun, subscribeWorkflowRuns } from './api/workflowRuns';
 import { fetchReadyModels, startMultiModelRun } from './api/multiModelRuns';
-import { workflowCardSections } from '../components/terminal/backgroundWork/workflowCardModel';
+import { cardStages, nodeTree } from '../components/terminal/backgroundWork/workflowStages';
 
 describe('remote connection data isolation', () => {
   const connectionId = 'remote-isolation';
@@ -154,7 +154,10 @@ describe('remote connection data isolation', () => {
   });
 
   it('marks a broken stream unavailable but preserves intentional observer cancellation', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === `${base}/health`) throw new TypeError('offline');
+      return Response.json({ service: 'michi-backend', status: 'healthy' });
+    }));
     const brokenStream = () => new Response(new ReadableStream({ pull() { throw new TypeError('socket closed'); } }));
     await expect(backendStreamResponse(brokenStream(), connectionId).text()).rejects.toThrow('socket closed');
     expect(backendConnectionUnavailable(connectionId)).toBe(true);
@@ -210,9 +213,34 @@ describe('remote connection data isolation', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the remote generation when the local hop is busy and never replays the write', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 502 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(backendFetch(`${base}/chats/n1/message`, { method: 'POST' })).rejects.toThrow('on this computer');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(backendConnectionUnavailable(connectionId)).toBe(false);
+  });
+
+  it('preserves a structured recovery diagnosis even when the local health probe times out', async () => {
+    const diagnosis = { error: 'SSH authentication expired', code: 'ssh_auth_expired' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/health')
+      ? new Response(null, { status: 504 }) : Response.json(diagnosis, { status: 502 })));
+    const response = await backendFetch(`${base}/workspaces/all`);
+    expect(await response.json()).toEqual(diagnosis);
+    expect(backendConnectionUnavailable(connectionId)).toBe(false);
+  });
+
+  it('returns upstream overload without probing or replaying a failed write', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 504, headers: { 'x-michi-overload': 'proxy-timeout' } }));
+    vi.stubGlobal('fetch', fetch);
+    expect((await backendFetch(`${base}/chats/n1/message`, { method: 'POST' })).status).toBe(504);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(backendConnectionUnavailable(connectionId)).toBe(false);
+  });
+
   it('shares an outage check across failed requests and blocks writes when health also fails', async () => {
     let resolve!: (response: Response) => void;
-    const fetch = vi.fn(async (url: string) => url.endsWith('/health')
+    const fetch = vi.fn(async (url: string) => url !== `${base}/health` && url.endsWith('/health') ? Response.json({ service: 'michi-backend', status: 'healthy' }) : url.endsWith('/health')
       ? new Promise<Response>(done => { resolve = done; })
       : Response.json({ error: 'connection failed' }, { status: 502 }));
     vi.stubGlobal('fetch', fetch);
@@ -224,7 +252,7 @@ describe('remote connection data isolation', () => {
     await Promise.all([first, second]);
     expect(backendConnectionUnavailable(connectionId)).toBe(true);
     await expect(backendFetch(`${base}/workspaces/ws/commands`, { method: 'POST', body: '{}' })).rejects.toThrow('unavailable');
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it('does not invalidate a recovered generation after an old health check fails', async () => {
@@ -268,7 +296,7 @@ describe('remote connection data isolation', () => {
     await expect(backendFetch(`${base}/agent/status`, { signal: controller.signal })).rejects.toThrow('request aborted');
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(backendConnectionUnavailable(connectionId)).toBe(false);
-    fetch.mockImplementation(async () => Response.json({ ok: true }));
+    fetch.mockImplementation(async (url: string) => url === `${base}/health` ? Response.json({ ok: true }) : Response.json({ service: 'michi-backend', status: 'healthy' }));
     fetch.mockRejectedValueOnce(new TypeError('socket closed'));
     await expect(backendFetch(`${base}/agent/status`)).rejects.toThrow('socket closed');
     expect(backendConnectionUnavailable(connectionId)).toBe(true);
@@ -365,7 +393,7 @@ describe('remote connection data isolation', () => {
       await new Promise<void>((resolve) => subscribeWorkflowRuns(workspaceId, { onRun, onDisconnect: () => resolve() }));
       const run = onRun.mock.calls[0][0] as WorkflowRunDtoV1;
       expect(run.omittedLeaves).toEqual(claudeRun.omittedLeaves);
-      expect(workflowCardSections(run.nodes).map((section) => [section.node?.title, section.leaves.length])).toEqual([['Fix', 2]]);
+      expect(cardStages(run, nodeTree(run.nodes), new Set(), 'Agents').map((stage) => [stage.node?.title, stage.leaves.length])).toEqual([['Fix', 2]]);
     });
 
     it('reads the same run from its own requests and commands as from the feed', async () => {

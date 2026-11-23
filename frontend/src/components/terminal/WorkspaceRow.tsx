@@ -33,6 +33,7 @@ import {
   type RowAttention,
 } from '../../state/sidebarSelectors';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
+import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
 import { getKnownBackendConnections } from '../../config/backendConnections';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
 import type { ThreadRowClick } from './sidebar/useSidebarTreeController';
@@ -311,10 +312,11 @@ export default function WorkspaceRow({
   // Folded, the workspace says the strongest thing inside it needs (R2): a
   // thread waiting on you, else one whose last turn failed. Open, its rows say
   // it themselves.
+  const questions = useServerQuestionNodeIds();
   const wsAttentionSelector = useCallback(
     (nodes: Record<string, ChatNodeState>): RowAttention =>
-      workspaceExpanded || forceExpand ? 'none' : workspaceAttention(project, nodes, focusedNodeId, Date.now(), branchChildrenOf),
-    [workspaceExpanded, forceExpand, project, focusedNodeId, branchChildrenOf],
+      workspaceExpanded || forceExpand ? 'none' : workspaceAttention(project, nodes, focusedNodeId, Date.now(), branchChildrenOf, questions),
+    [workspaceExpanded, forceExpand, project, focusedNodeId, branchChildrenOf, questions],
   );
   const wsAttention = useStructuralSelector(wsAttentionSelector);
 

@@ -17,8 +17,10 @@ export type TurnInterruptionCause = 'restart' | 'credentials';
 /**
  * Failures that mean the agent's credentials expired or were refused, as the
  * runtimes word them: Claude's authentication_failed retry, Kiro's SSO token
- * exceptions, and the AWS SDK's (Bedrock through Codex or Pi) refused or
- * unloadable credentials.
+ * exceptions, and the AWS SDK's (Bedrock through Codex or Pi) expired or
+ * unloadable credentials. An AWS 403 "is not authorized to perform" is not one:
+ * the credentials loaded and the role was assumed, and its policy refused the
+ * action, which signing in again does not change.
  */
 const CREDENTIAL_FAILURE = new RegExp([
   'authentication failed',
@@ -28,7 +30,6 @@ const CREDENTIAL_FAILURE = new RegExp([
   'security token included in the request is (?:expired|invalid)',
   'failed to load aws credentials',
   'credential export command',
-  '\\b403 forbidden\\b[^\\n]*assumed-role',
   'credentials? (?:have|has)? ?expired',
   'not (?:logged|signed) in',
 ].join('|'), 'i');

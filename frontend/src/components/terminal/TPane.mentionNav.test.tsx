@@ -40,6 +40,7 @@ vi.mock('../ContextMenu', () => ({ default: () => null }));
 
 import TPane from './TPane';
 import { ChatProvider, useChatPanes, useChatStore } from '../../state/chatStore';
+import { pagePaneId } from '../../state/paneItems';
 import { PrefsProvider } from '../../state/prefs';
 
 if (typeof CSS === 'undefined') (globalThis as { CSS?: unknown }).CSS = {};
@@ -100,6 +101,23 @@ describe('TPane — a chat mention', () => {
     expect(panes.focusedPane).toBe(otherRoot);
     act(() => { store.activateTree(shownTree); });
     expect(panes.openPanes).not.toContain(otherRoot);
+    paneNodeId = null;
+  });
+
+  it('opens a page a message mentioned beside the chat (unified pages)', async () => {
+    localStorage.clear();
+    render(<PrefsProvider><ChatProvider><Harness /></ChatProvider></PrefsProvider>);
+    await waitFor(() => expect(store.hydrated).toBe(true));
+    await act(async () => { await store.createProject('Pages', '/pages'); });
+    let root = '';
+    act(() => { root = store.createThread()!; });
+    paneNodeId = root;
+    act(() => { store.focusPane(root); });
+    await waitFor(() => expect(list.onMentionClick).not.toBeNull());
+    const workspaceId = store.activeProject!.id;
+    act(() => { list.onMentionClick!('Launch review', 'page', 'pg-ctx-c1'); });
+    expect(panes.openPanes).toContain(pagePaneId('local', workspaceId, 'pg-ctx-c1'));
+    expect(panes.paneItems[pagePaneId('local', workspaceId, 'pg-ctx-c1')]).toMatchObject({ kind: 'page', pageId: 'pg-ctx-c1', title: 'Launch review' });
     paneNodeId = null;
   });
 });

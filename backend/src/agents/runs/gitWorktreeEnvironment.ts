@@ -248,7 +248,7 @@ class GitWorktreeLease implements ExecutionEnvironmentLease {
     createdAt: number,
     readonly provenance: ExecutionEnvironmentProvenanceV1,
   ) {
-    this.snapshot = { version: 1 as const, kind: 'git_worktree' as const, cwd: marker.worktreePath, sourceWorkspaceId: workspaceId, baseCommit: provenance.baseCommit!, snapshotHash, createdAt };
+    this.snapshot = { version: 1 as const, kind: 'git_worktree' as const, access: this.access, cwd: marker.worktreePath, sourceWorkspaceId: workspaceId, baseCommit: provenance.baseCommit!, snapshotHash, createdAt };
   }
 
   get leaseId(): string { return this.marker.leaseId; }

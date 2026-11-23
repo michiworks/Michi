@@ -219,7 +219,8 @@ export function subtreeOpenState(
 /**
  * What a sidebar row says beside running and open (R2, the re-entry review):
  * 'waiting' — the conversation's turn waits on you, a permission request or a
- * question; 'failed' — its last turn failed and you have not looked since.
+ * question, or its reply's card waits on your answer; 'failed' — its last
+ * turn failed and you have not looked since.
  * The sidebar decides this for itself (F65: each surface picks the states it
  * shows): a chip after the title, and for waiting a steady rail.
  */
@@ -235,6 +236,8 @@ const RANK_TO_ATTENTION: RowAttention[] = ['none', 'failed', 'waiting'];
  */
 export const FAILED_MARK_MS = 7 * 24 * 60 * 60 * 1000;
 
+const NO_QUESTIONS: ReadonlySet<string> = new Set();
+
 /** The node fields `nodeAttention` reads. */
 type AttentionFacts = Pick<
   ChatNodeState,
@@ -244,7 +247,10 @@ type AttentionFacts = Pick<
 
 /**
  * A node's RowAttention. Waiting holds while the request is open, focused
- * or not, as running does. Failed needs a failure time newer than the
+ * or not, as running does: a permission request or a question of its running
+ * turn, or a question a backend holds open for it (`questions`,
+ * serverQuestionNodeIds), as for a reply whose form, poll, choice or buttons
+ * wait on an answer after its turn ended. Failed needs a failure time newer than the
  * user's last view of the node and inside FAILED_MARK_MS, and the node not
  * focused: looking at it clears it. Focus stamps viewedAt (chatStore), and so
  * does a pane on screen while the window is in front (useFailureSeen.ts). A turn
@@ -265,9 +271,10 @@ export function nodeAttention(
   node: AttentionFacts | undefined,
   focusedNodeId: string | null,
   now: number,
+  questions: ReadonlySet<string> = NO_QUESTIONS,
 ): RowAttention {
   if (!node || !isVisibleConversationNode(node)) return 'none';
-  if (nodeAwaiting(node)) return 'waiting';
+  if (nodeAwaiting(node) || questions.has(nodeId)) return 'waiting';
   if (node.status !== 'error' || nodeId === focusedNodeId) return 'none';
   const failedAt = node.errorCompletedAt;
   if (failedAt === undefined || failedAt <= (node.viewedAt ?? 0) || now - failedAt > FAILED_MARK_MS) return 'none';
@@ -310,7 +317,8 @@ export function hiddenBranchAttention(
  * (a thread waiting on you, else one whose last turn failed). Only the threads
  * its rows can lead to — a mark the user cannot trace to a row is noise, so
  * archived and trashed threads are skipped, as in `workspaceHasUnread`. Pass
- * the workspace's `childrenOf` (from `buildBranchChildrenOf`) when it has one.
+ * the workspace's `childrenOf` (from `buildBranchChildrenOf`) when it has one,
+ * and the open `questions` nodeAttention reads.
  */
 export function workspaceAttention(
   project: Pick<Project, 'trees' | 'edges'>,
@@ -318,10 +326,11 @@ export function workspaceAttention(
   focusedNodeId: string | null,
   now: number = Date.now(),
   childrenOf?: ReadonlyMap<string, readonly string[]>,
+  questions: ReadonlySet<string> = NO_QUESTIONS,
 ): RowAttention {
   const children = childrenOf ?? buildBranchChildrenOf(project.edges);
   const isAlive = (id: string) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]);
-  const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now);
+  const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
   let best: RowAttention = 'none';
   for (const tree of project.trees) {
     if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;

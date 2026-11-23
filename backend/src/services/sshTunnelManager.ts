@@ -1,3 +1,4 @@
+import { stalledDuring } from './performanceDiagnostics';
 import { spawn, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import type { BackendConnectionRecord } from './backendConnections';
@@ -23,7 +24,14 @@ interface TunnelState {
   process?: ChildProcess;
   ready: Promise<string>;
   stderr: string;
+  /** When proxied bytes last came back through this forward. */
+  lastTrafficAt?: number;
 }
+
+// Proxied responses and SSE heartbeats (every 10 s) through a forward prove it
+// carries bytes. A probe that times out on a slow but working path must not
+// detach it and drop every in-flight stream with it.
+const TRAFFIC_LIVENESS_MS = 10_000;
 
 interface TunnelIntent {
   connection: BackendConnectionRecord;
@@ -175,6 +183,28 @@ export class SshTunnelManager {
       || this.status(connectionId).phase === 'connected' || intent.attempts < this.maxRecoveryAttempts);
   }
 
+  /** Bytes from the remote arrived through this forward: a proxied response or a stream chunk. */
+  noteTraffic(connectionId: string, apiUrl: string): void {
+    const state = this.states.get(connectionId);
+    if (state?.localPort && apiUrl === `http://127.0.0.1:${state.localPort}/api`) state.lastTrafficAt = Date.now();
+  }
+
+  /**
+   * Fresh evidence that SSH to this machine works again (a remote inspection
+   * just succeeded through the same route): skip a pending backoff wait and a
+   * spent retry budget, so the next apiUrl() reconnects now instead of
+   * refusing. A connecting or connected tunnel is left alone.
+   */
+  clearBackoff(connectionId: string): void {
+    const intent = this.intents.get(connectionId);
+    const phase = this.status(connectionId).phase;
+    if (!intent || phase === 'connecting' || phase === 'connected') return;
+    clearTimeout(intent.timer);
+    intent.timer = undefined;
+    intent.attempts = 0;
+    intent.failures = 0;
+  }
+
   /** One early, coalesced health check after a failed request or host wake. */
   checkNow(connectionId?: string): void {
     for (const [id, intent] of this.intents) {
@@ -197,15 +227,19 @@ export class SshTunnelManager {
     if (intent.probe || !state?.localPort || this.status(id).phase !== 'connected') return;
     const controller = new AbortController();
     intent.probe = controller;
+    const startedAt = Date.now();
     let alive = false;
     try { alive = await this.probeTransport(`http://127.0.0.1:${state.localPort}/api`, controller.signal); }
     catch { /* probes cannot escape the supervisor */ }
     finally { if (intent.probe === controller) intent.probe = undefined; }
     if (controller.signal.aborted || this.intents.get(id) !== intent || this.states.get(id) !== state) return;
+    if (!alive && Date.now() - (state.lastTrafficAt ?? -Infinity) < TRAFFIC_LIVENESS_MS) alive = true;
     if (alive) {
       if (intent.failures > 0) this.log.info('tunnel', 'forward responding again', { connectionId: id, failures: intent.failures });
       intent.failures = 0;
       intent.attempts = 0; // A local bind alone never resets the retry budget.
+    } else if (stalledDuring(startedAt)) {
+      this.log.info('tunnel', 'deferring forward probe after a local stall', { connectionId: id });
     } else if (++intent.failures >= this.probeFailureThreshold) {
       this.log.warn('tunnel', 'forward stopped responding; detaching', { connectionId: id, failures: intent.failures });
       this.detach(id);

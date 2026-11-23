@@ -299,15 +299,15 @@ function columnValue(key: keyof JobUpdate, value: unknown): string | number | nu
 
 /**
  * Whether an unattended run may still write: it is running, waits for no
- * approval or input, and is claimed under `claimedBy`'s current, unexpired
- * lease. ScheduledJobsRepository.ownsRun has no attention rule on purpose: the
+ * approval or input, and is claimed under `claimedBy`'s current lease
+ * generation (ownsLease). ScheduledJobsRepository.ownsRun has no attention rule on purpose: the
  * scheduler still records and finishes a run that waits for approval.
  */
-export function ownsUnattendedRun(runId: string, claimedBy: string, now: number): boolean {
+export function ownsUnattendedRun(runId: string, claimedBy: string): boolean {
   return !!getDb().prepare(`SELECT 1 FROM scheduled_job_runs r JOIN scheduler_lease l ON l.id = 1
     JOIN scheduler_execution_claims x ON x.run_id = r.id AND x.holder = l.holder AND x.generation = l.generation
-    WHERE r.id = ? AND r.status = 'running' AND r.claimed_by = ? AND r.attention IS NULL AND l.holder = ? AND l.expires_at > ?`)
-    .get(runId, claimedBy, claimedBy, now);
+    WHERE r.id = ? AND r.status = 'running' AND r.claimed_by = ? AND r.attention IS NULL AND l.holder = ? AND l.expires_at > 0`)
+    .get(runId, claimedBy, claimedBy);
 }
 
 export class ScheduledJobsRepository {
@@ -376,7 +376,7 @@ export class ScheduledJobsRepository {
   /** All entrypoints share this transaction, including pending executor starts. */
   claimRun(input: ClaimRunInput): RunAdmissionResult {
     return runInTransaction(() => {
-      if (!this.ownsLease(input.lease, input.now)) return { run: null, reason: 'lease_lost' };
+      if (!this.ownsLease(input.lease)) return { run: null, reason: 'lease_lost' };
       const row = getDb().prepare('SELECT * FROM scheduled_jobs WHERE id = ?').get(input.jobId) as unknown as JobRow | undefined;
       if (!row) return { run: null, reason: 'missing' };
       if (input.requireDue && (row.execution_kind !== 'scheduled' || row.enabled !== 1 || row.auto_paused === 1 || row.next_run_at === null || row.next_run_at > input.now)) {
@@ -433,17 +433,17 @@ export class ScheduledJobsRepository {
     return rows.map(toRunRecord);
   }
 
-  ownsRun(runId: string, lease: SchedulerLease, now: number): boolean {
-    return this.ownsLease(lease, now) && !!getDb().prepare(`SELECT 1 FROM scheduler_execution_claims c
+  ownsRun(runId: string, lease: SchedulerLease): boolean {
+    return this.ownsLease(lease) && !!getDb().prepare(`SELECT 1 FROM scheduler_execution_claims c
       JOIN scheduled_job_runs r ON r.id = c.run_id
       WHERE c.run_id = ? AND c.holder = ? AND c.generation = ? AND r.status = 'running'`)
       .get(runId, lease.holder, lease.generation);
   }
 
   attachRunTarget(runId: string, target: { nodeId: string; treeId: string | null; turnId: string | null },
-    lease: SchedulerLease, now: number, persistentNodeId?: string): boolean {
+    lease: SchedulerLease, persistentNodeId?: string): boolean {
     return runInTransaction(() => {
-      if (!this.ownsRun(runId, lease, now)) return false;
+      if (!this.ownsRun(runId, lease)) return false;
       getDb().prepare('UPDATE scheduled_job_runs SET node_id = ?, tree_id = ?, turn_id = ? WHERE id = ?')
         .run(target.nodeId, target.treeId, target.turnId, runId);
       if (persistentNodeId) getDb().prepare(`UPDATE scheduled_jobs SET persistent_node_id = ?
@@ -462,13 +462,13 @@ export class ScheduledJobsRepository {
       maintenanceConfigRevision?: number; maintenancePlanId?: string | null; maintenanceOwnerUserId?: string };
   }): boolean {
     return runInTransaction(() => {
-      if (!this.ownsRun(runId, lease, fields.finishedAt)) return false;
+      if (!this.ownsRun(runId, lease)) return false;
       let outcome = fields;
       const progress = fields.conversationProgress;
       if (progress && fields.status === 'succeeded') {
-        // Cursor CAS and terminal result commit together. A stale/cancelled/blocked run or an
-        // expired scheduler lease cannot consume input, even if its executor finishes late.
-        let maintenanceReady = ownsUnattendedRun(runId, progress.claimedBy, fields.finishedAt);
+        // Cursor CAS and terminal result commit together. A stale/cancelled/blocked run, or one whose
+        // scheduler lease was taken over or released, cannot consume input, even if its executor finishes late.
+        let maintenanceReady = ownsUnattendedRun(runId, progress.claimedBy);
         if (maintenanceReady && progress.maintenanceConfigRevision !== undefined) {
           const config = getDb().prepare(`SELECT c.revision,c.completion_cursor,c.enabled,c.paused,j.enabled AS job_enabled,j.auto_paused
             FROM scheduled_job_runs r JOIN scheduled_jobs j ON j.id=r.job_id
@@ -508,7 +508,7 @@ export class ScheduledJobsRepository {
           }
         }
         if (Number(advanced.changes) !== 1 || !maintenanceReady) {
-          outcome = { ...fields, status: 'failed', error: 'Conversation progress was not advanced: consumer changed or run lease expired' };
+          outcome = { ...fields, status: 'failed', error: 'Conversation progress was not advanced: its consumer changed' };
         }
       }
       const result = getDb().prepare(`
@@ -523,9 +523,9 @@ export class ScheduledJobsRepository {
     });
   }
 
-  updateFinishedJob(runId: string, lease: SchedulerLease, now: number, update: JobUpdate): boolean {
+  updateFinishedJob(runId: string, lease: SchedulerLease, update: JobUpdate): boolean {
     return runInTransaction(() => {
-      if (!this.ownsLease(lease, now)) return false;
+      if (!this.ownsLease(lease)) return false;
       const claim = getDb().prepare(`SELECT job_id FROM scheduler_execution_claims
         WHERE run_id = ? AND holder = ? AND generation = ?`).get(runId, lease.holder, lease.generation) as { job_id: string } | undefined;
       if (!claim) return false;
@@ -534,9 +534,9 @@ export class ScheduledJobsRepository {
     });
   }
 
-  markAttention(runId: string, attention: 'approval' | 'input', lease: SchedulerLease, now: number): boolean {
+  markAttention(runId: string, attention: 'approval' | 'input', lease: SchedulerLease): boolean {
     return runInTransaction(() => {
-      if (!this.ownsRun(runId, lease, now)) return false;
+      if (!this.ownsRun(runId, lease)) return false;
       getDb().prepare(`UPDATE scheduled_job_runs SET attention = ?, notify_state = 'pending', notify_kind = 'attention'
         WHERE id = ?`).run(attention, runId);
       return true;
@@ -552,7 +552,7 @@ export class ScheduledJobsRepository {
   /** Fence records from older ownership; reservations remain until termination is known. */
   interruptStaleRuns(lease: SchedulerLease, now: number): number {
     return runInTransaction(() => {
-      if (!this.ownsLease(lease, now)) return 0;
+      if (!this.ownsLease(lease)) return 0;
       // Also quarantine untracked rows created by an older backend sharing
       // this database. They have no trustworthy process identity.
       getDb().prepare(`INSERT OR IGNORE INTO scheduler_execution_claims
@@ -626,7 +626,7 @@ export class ScheduledJobsRepository {
    */
   releaseExpiredExecutions(lease: SchedulerLease, now: number): ReleasedExecution[] {
     return runInTransaction(() => {
-      if (!this.ownsLease(lease, now)) return [];
+      if (!this.ownsLease(lease)) return [];
       const expired = getDb().prepare(`SELECT x.run_id, x.job_id, x.workspace_id, x.acquired_at, ${CLAIM_RELEASES_AT} AS releases_at
         FROM scheduler_execution_claims x LEFT JOIN scheduled_jobs j ON j.id = x.job_id
         WHERE (x.holder != ? OR x.generation != ? OR x.quarantined_at IS NOT NULL) AND ${CLAIM_RELEASES_AT} <= ?`)
@@ -655,7 +655,7 @@ export class ScheduledJobsRepository {
    */
   releaseForeignCheckinClaims(lease: SchedulerLease, now: number): number {
     return runInTransaction(() => {
-      if (!this.ownsLease(lease, now)) return 0;
+      if (!this.ownsLease(lease)) return 0;
       const claims = getDb().prepare(`SELECT run_id FROM scheduler_execution_claims
         WHERE (holder != ? OR generation != ?) AND job_id IN (SELECT job_id FROM companion_checkin_jobs)`)
         .all(lease.holder, lease.generation) as Array<{ run_id: string }>;
@@ -673,7 +673,7 @@ export class ScheduledJobsRepository {
    * deliberately retain occupancy; they cannot establish executor termination. */
   reapExitedExecutions(lease: SchedulerLease, now: number): number {
     return runInTransaction(() => {
-      if (!this.ownsLease(lease, now)) return 0;
+      if (!this.ownsLease(lease)) return 0;
       const claims = getDb().prepare(`SELECT run_id, process_id FROM scheduler_execution_claims
         WHERE (holder != ? OR generation != ?) AND process_exit_safe = 1`).all(lease.holder, lease.generation) as Array<{ run_id: string; process_id: number | null }>;
       let reaped = 0;
@@ -698,23 +698,35 @@ export class ScheduledJobsRepository {
     `).run(jobId, jobId, keep);
   }
 
-  ownsLease(lease: SchedulerLease, now: number): boolean {
-    return !!getDb().prepare(`SELECT 1 FROM scheduler_lease WHERE id = 1 AND holder = ? AND generation = ? AND expires_at > ?`)
-      .get(lease.holder, lease.generation, now);
+  /**
+   * The generation is the fencing token: expiry only lets another holder take
+   * the lease, and taking it changes the holder. A lease still naming this
+   * holder and generation is this holder's, however long it was busy, until it
+   * is released.
+   */
+  ownsLease(lease: SchedulerLease): boolean {
+    return !!getDb().prepare(`SELECT 1 FROM scheduler_lease WHERE id = 1 AND holder = ? AND generation = ? AND expires_at > 0`)
+      .get(lease.holder, lease.generation);
   }
 
-  /** A new generation is issued even when the same holder returns after expiry. */
+  /** The same holder keeps its generation, expired or not; any other holder (only after expiry) gets a new one. */
   acquireLease(holder: string, now: number, ttlMs: number): SchedulerLease | null {
     return runInTransaction(() => {
       const row = getDb().prepare('SELECT holder, expires_at, generation FROM scheduler_lease WHERE id = 1').get() as
         { holder: string; expires_at: number; generation: number } | undefined;
       if (row && row.holder !== holder && row.expires_at > now) return null;
-      const generation = row && row.holder === holder && row.expires_at > now ? row.generation : (row?.generation ?? 0) + 1;
+      const generation = row && row.holder === holder && row.expires_at > 0 ? row.generation : (row?.generation ?? 0) + 1;
       getDb().prepare(`INSERT INTO scheduler_lease (id, holder, expires_at, generation) VALUES (1, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at, generation = excluded.generation`)
         .run(holder, now + ttlMs, generation);
       return { holder, generation };
     });
+  }
+
+  /** Extends this holder's current generation; false once another holder took it or it was released. */
+  renewLease(lease: SchedulerLease, now: number, ttlMs: number): boolean {
+    return Number(getDb().prepare('UPDATE scheduler_lease SET expires_at = ? WHERE id = 1 AND holder = ? AND generation = ? AND expires_at > 0')
+      .run(now + ttlMs, lease.holder, lease.generation).changes) === 1;
   }
 
   releaseLease(lease: SchedulerLease): void {

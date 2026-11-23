@@ -51,7 +51,8 @@ import { codexRuntimeSkills, codexSkillInput, hostSkillFolders, type CodexSkillI
 import { CodexSession } from './CodexSession';
 import { completeCodexStructured } from './codexStructured';
 import {
-  CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck, codexRestrictedThreadConfig, codexThreadSandbox,
+  CODEX_RESTRICTED_TURN_POLICY, CODEX_RUN_FEATURES_OFF, CODEX_SHELL_FEATURES_OFF, codexRestrictedMcpCheck, codexRestrictedThreadConfig,
+  codexThreadSandbox,
 } from './codexRestrictedProfile';
 import { CodexAuthMissingError, configureCodexBinaryCache, findCodexBinary, preflightCodexAuth } from './codexBinary';
 import { NativeResumeUnavailableError } from '../../contract/errors';
@@ -764,6 +765,8 @@ export class CodexRuntime implements AgentRuntime {
         profileHash: opts.profileHash,
         toolProfile: opts.toolProfile,
         permissionBroker: opts.permissionBroker,
+        workspaceAccess: opts.workspaceAccess,
+        nativeShell: opts.nativeShell,
         // An ephemeral thread has no rollout to resume: its turn fails instead.
         recover: opts.ephemeral
           ? async () => { throw new Error('This Codex session keeps no native record and is not restored after its app-server stopped.'); }
@@ -797,7 +800,7 @@ export class CodexRuntime implements AgentRuntime {
         developerInstructions: this.buildDeveloperInstructions(enableFollowUps, owner, opts.toolProfile),
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(this.host.profile.isRestricted(opts.toolProfile)),
+        sandbox: codexThreadSandbox(session.readOnlySandbox),
         config,
         ...(effort ? { reasoningEffort: String(effort) } : {}),
         // Not materialized on disk (P3: no rollout, path null). Its memory
@@ -918,6 +921,8 @@ export class CodexRuntime implements AgentRuntime {
       profileHash: opts.profileHash,
       toolProfile: opts.toolProfile,
       permissionBroker: opts.permissionBroker,
+      workspaceAccess: opts.workspaceAccess,
+      nativeShell: opts.nativeShell,
       recover: (s) => this.recoverSession(s),
       skillInput: (skill, cwd) => this.skillInputFor(skill, cwd),
       serviceTiers: (model) => this.serviceTierIds(model),
@@ -934,7 +939,7 @@ export class CodexRuntime implements AgentRuntime {
         developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, owner, opts.toolProfile),
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(this.host.profile.isRestricted(opts.toolProfile)),
+        sandbox: codexThreadSandbox(session.readOnlySandbox),
         config,
         ...(effort ? { reasoningEffort: String(effort) } : {}),
       }) as Promise<Record<string, unknown>>, (resumeResult) => {
@@ -1019,7 +1024,7 @@ export class CodexRuntime implements AgentRuntime {
         model: session.currentModelId || undefined,
         developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, session.owner, session.metaAgentToolProfile),
         approvalPolicy: 'on-request', approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(session.isAssistant),
+        sandbox: codexThreadSandbox(session.readOnlySandbox),
         config,
         ...(session.effort ? { reasoningEffort: session.effort } : {}),
       }, remaining()) as Promise<{ thread?: { id?: string }; threadId?: string }>, (result) => {
@@ -1038,28 +1043,23 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   private buildDeveloperInstructions(enableFollowUps: boolean, owner: RuntimeSessionOwner, toolProfile?: RuntimeToolProfile | null): string {
-    // Run workers keep their Executor-owned tool profile and metadata behavior.
-    // The profile goes along so the host's tool notes name only the tools the Run has.
-    if (ownerMode(owner) === 'headless') {
-      return this.host.prompt.stableSystemPrompt(
-        this.host.prompt.followUpsMetadataOutputMode(false, 'sentinel'),
-        enableFollowUps,
-        undefined,
-        undefined,
-        toolProfile ?? undefined,
-      );
-    }
+    // A Run worker gets its task from the host's bootstrap and reports through its tools, not a chat's reply metadata.
+    if (ownerMode(owner) === 'headless') return this.host.prompt.headlessSystemPrompt?.() ?? '';
     const assistant = this.host.profile.isRestricted(toolProfile) || toolProfile?.assistant === true;
     // A restricted session gets the host's short tool note for its profile.
     return this.host.prompt.stableSystemPrompt(CODEX_METADATA_OUTPUT_MODE, enableFollowUps, false, assistant, toolProfile ?? undefined)
       + (assistant ? '' : this.hostText?.turnMetadataInstruction?.('sentinel', enableFollowUps) ?? '');
   }
 
-  private buildThreadConfig(slotId: string, nativeMemory: boolean): Record<string, unknown> {
+  private buildThreadConfig(slotId: string, session: CodexSession): Record<string, unknown> {
     return {
       ...buildCodexMcpConfig(this.mcpRegistry.endpoint(slotId)),
-      features: { ...CODEX_THREAD_FEATURES_OFF },
-      ...(nativeMemory ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
+      features: {
+        ...CODEX_THREAD_FEATURES_OFF,
+        ...(session.shellOff ? CODEX_SHELL_FEATURES_OFF : {}),
+        ...(session.agentRun ? CODEX_RUN_FEATURES_OFF : {}),
+      },
+      ...(session.keepsNativeMemory() ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
     };
   }
 
@@ -1101,7 +1101,7 @@ export class CodexRuntime implements AgentRuntime {
     bind: (result: T) => void,
     client: CodexAppServerClient = this.client,
   ): Promise<void> {
-    const base = this.buildThreadConfig(slotId, session.keepsNativeMemory());
+    const base = this.buildThreadConfig(slotId, session);
     const profile = session.metaAgentToolProfile;
     const toolset = this.host.profile.toolset?.(profile) ?? 'restricted';
     if (!session.isAssistant) {
@@ -1157,7 +1157,9 @@ export class CodexRuntime implements AgentRuntime {
    * An ordinary session's open: the user's MCP servers disabled by name. Each
    * step only warns when it fails. Codex refusing that configuration (a
    * definite JSON-RPC configuration error, never a timeout) opens the thread
-   * without it.
+   * without it. An Agent Run's open fails instead, and so does one whose
+   * thread still lists a server of the user's open (codexRestrictedMcpCheck):
+   * no Michi gate sees that server's calls.
    */
   private async openIsolatedThread<T>(
     session: CodexSession,
@@ -1181,7 +1183,7 @@ export class CodexRuntime implements AgentRuntime {
     try {
       opened = await open(codexDisableMcpServers(base, disable));
     } catch (error) {
-      if (!(error instanceof CodexRpcError) || !/configuration|mcp_servers/i.test(error.rpcMessage)
+      if (session.agentRun || !(error instanceof CodexRpcError) || !/configuration|mcp_servers/i.test(error.rpcMessage)
         || codexDisableMcpServers(base, disable) === base) throw error;
       warn('codex refused the thread config that disables the user\'s MCP servers; opening the thread with them', {
         servers: disable, error: error.rpcMessage,
@@ -1191,6 +1193,11 @@ export class CodexRuntime implements AgentRuntime {
     }
     bind(opened);
     session.userMcpServers = disable;
+    if (session.agentRun) {
+      const check = codexRestrictedMcpCheck(await this.threadMcpServers(session.threadId, client));
+      if (!check.ok) throw new Error(`Codex cannot run this Agent Run: ${check.reason}`);
+      return;
+    }
     try {
       const statuses = await this.threadMcpServers(session.threadId, client);
       const stillOpen = statuses ? codexOpenUserMcpServers(statuses) : [];

@@ -29,6 +29,7 @@ export type AssistantPurpose = 'main' | 'checkin';
 
 /** The assistant's capabilities. Each one enforces its own rules. */
 export const ASSISTANT_TOOL_NAMES = [
+  'read_settings', 'update_settings',
   'michi_docs',
   'michi_skills',
   'open_url',
@@ -93,7 +94,7 @@ export const COMPANION_OWN_TOOL_NAMES = Object.freeze([
   'companion_items',
   'companion_item',
   'companion_check_now',
-  'companion_update_item',
+  'companion_triage_item', 'companion_update_item',
   'companion_save_notes',
   'companion_goal_progress',
   'companion_edit_goal',
@@ -122,7 +123,7 @@ export const MAIN_TOOL_NAMES: readonly string[] = Object.freeze([
   ...META_AGENT_CHAT_TOOL_NAMES,
   ...SCHEDULED_JOB_TOOL_NAMES,
   ...MEMORY_TOOL_NAMES,
-  ...COMPANION_OWN_TOOL_NAMES.filter((name) => name !== 'nothing_to_do' && name !== 'companion_headline'),
+  ...COMPANION_OWN_TOOL_NAMES.filter((name) => name !== 'nothing_to_do' && name !== 'companion_headline' && name !== 'companion_triage_item'),
 ]);
 
 /**
@@ -161,7 +162,7 @@ export const CHECKIN_TOOL_NAMES: readonly string[] = Object.freeze([
   'open_task_database',
   'companion_items',
   'companion_item',
-  'companion_update_item',
+  'companion_triage_item', 'companion_update_item',
   'companion_save_notes',
   'companion_goal_progress',
   'companion_edit_goal',
@@ -174,9 +175,9 @@ export const CHECKIN_TOOL_NAMES: readonly string[] = Object.freeze([
  * Pi only: the builtins ⌘J had on Pi beside its catalog, which V keeps
  * (§2.3, piTools.ts): artifacts, branches, Agent Runs and Michi's web tools
  * (images and links are in its catalog on every runtime). Nothing else
- * ordinary chats have (send_to_thread, turn metadata) reaches V; its Memory
- * tools are its catalog's. Pi's native file and command tools are the
- * runtime's own (PI_NATIVE_TOOL_NAMES).
+ * ordinary chats have (send_to_thread, turn metadata, delegation policies)
+ * reaches V; its Memory tools are its catalog's. Pi's native file and
+ * command tools are the runtime's own (PI_NATIVE_TOOL_NAMES).
  */
 export const PI_MAIN_EXTRA: readonly string[] = Object.freeze([
   'save_artifact',
@@ -184,7 +185,7 @@ export const PI_MAIN_EXTRA: readonly string[] = Object.freeze([
   'spawn_branches',
   'web_search',
   'fetch_content',
-  ...AGENT_RUN_TOOL_NAMES,
+  ...AGENT_RUN_TOOL_NAMES.filter((name) => name !== 'propose_delegation_policy'),
 ]);
 
 /** Pi's own file and command tools: the runtime's native tools, V's on Pi as on every runtime. */

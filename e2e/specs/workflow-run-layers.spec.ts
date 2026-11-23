@@ -41,6 +41,49 @@ const workspace = {
   ],
 };
 
+test('the finished summary keeps both counts inline and opens from the whole row in a wide or narrow pane', async ({ page }) => {
+  const runs = calls.slice(0, 5).map((_, i) => ({
+    ...summary(i), status: i === 4 ? 'cancelled' : 'completed',
+  }));
+  const custom = async (route: Route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.endsWith('/workflow-runs/subscribe')) {
+      const body = runs.map(run => `event: workflow_run\ndata: ${JSON.stringify({ version: 1, event: 'workflow_run', run, emittedAt: 1 })}\n\n`).join('');
+      await route.fulfill({ contentType: 'text/event-stream', body });
+      return true;
+    }
+    if (pathname.endsWith('/workflow-runs')) {
+      await route.fulfill({ json: { runs } });
+      return true;
+    }
+    return false;
+  };
+  await installMockApi(page, { workspaces: [workspace], custom });
+  await page.goto('/');
+  await openThreadFromSidebar(page, 'Audits');
+  const message = page.locator('[data-msg-id="answer"]');
+  const head = message.getByRole('button', { name: 'Workflows: 4 done, 1 stopped' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(head).toBeVisible();
+    const header = await head.boundingBox();
+    const done = await head.getByText('4 done', { exact: true }).boundingBox();
+    const stopped = await head.getByText('1 stopped', { exact: true }).boundingBox();
+    const check = await head.locator('[data-status="completed"] svg').boundingBox();
+    const chevron = await head.locator('.workflow-fold__chevron').boundingBox();
+    expect(Math.abs(done!.y - stopped!.y)).toBeLessThan(2);
+    expect(Math.abs(check!.y + check!.height / 2 - done!.y - done!.height / 2)).toBeLessThan(2);
+    expect(chevron!.x - stopped!.x - stopped!.width).toBeLessThan(20);
+    await head.click({ position: { x: header!.width - 4, y: header!.height / 2 } });
+    const rows = message.getByRole('list', { name: 'Finished workflow runs' }).getByRole('button');
+    await expect(rows).toHaveCount(5);
+    await expect(rows.first()).toHaveAccessibleName('Open workflow audit-4, stopped');
+    await head.press('Space');
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await expect(rows).toHaveCount(0);
+  }
+});
+
 test('the drawer mounts its first screen, reads summaries whole on screen and mounts the rest on scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const fetched: string[] = [];
@@ -101,9 +144,9 @@ test('the drawer mounts its first screen, reads summaries whole on screen and mo
 test("a running run's progress arrives as patches against the run the feed sent, and its card follows", async ({ page }) => {
   const running: WorkflowRunDtoV1 = {
     ...whole(0), status: 'running', actions: ['stop'], endedAt: undefined, result: undefined,
-    nodes: [{ id: 'agent:0', kind: 'agent', title: 'scan', status: 'running', currentTool: 'Read a.ts', prompt: 'p'.repeat(3_000) }],
+    nodes: [{ id: 'agent:0', kind: 'agent', title: 'scan', status: 'running', currentTool: 'Read a.ts', statusMessage: 'Inspecting the scanner', prompt: 'p'.repeat(3_000) }],
   };
-  const patch = { id: 'wfr_0', baseRevision: running.revision, revision: running.revision + 1, set: { updatedAt: 3_000 }, nodes: [{ id: 'agent:0', set: { currentTool: 'Edit b.ts' } }] };
+  const patch = { id: 'wfr_0', baseRevision: running.revision, revision: running.revision + 1, set: { updatedAt: 3_000 }, nodes: [{ id: 'agent:0', set: { currentTool: 'Edit b.ts', statusMessage: 'Updating cancellation guards' } }] };
   let subscribeUrl = '';
   const fetched: string[] = [];
   const errors: string[] = [];
@@ -138,7 +181,8 @@ test("a running run's progress arrives as patches against the run the feed sent,
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
   const card = page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-card');
-  await expect(card.getByTestId('workflow-now')).toContainText('Edit b.ts');
+  await expect(card.getByTestId('workflow-now')).toContainText('Updating cancellation guards');
+  await expect(card.getByTestId('workflow-now')).not.toContainText('Edit b.ts');
   expect(subscribeUrl).toContain('patches=1');
   // The patch fit the run the feed sent: nothing was read whole.
   expect(fetched).toEqual([]);

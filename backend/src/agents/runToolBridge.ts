@@ -1,25 +1,33 @@
 import {
   AGENT_RUN_LIMITS,
+  DELEGATION_SCOPES,
   AgentPolicyCategory,
   AgentPolicyDecision,
   AgentRunCompletionMode,
   AgentRunInvocationMode,
   AgentRunStatus,
+  AgentRunWaitingReason,
   type AgentDefinitionDtoV1,
-  type AgentPermissionPolicyV1,
-  type AgentRunContextManifestV1,
+  type AgentRunAttemptDtoV1,
   type AgentRunDtoV1,
   type AgentRunInputRequestV1,
+  type AgentRunInteractionDtoV1,
   type AgentRunListQueryV1,
+  type JsonValue,
   type AgentRunWatchDtoV1,
-  type EffectiveAgentDefinitionV1,
-  type ExecutionEnvironmentRequestV1,
-  type ExpectedResultContractV1,
+  type DelegationPolicyProblem,
+  type DelegationPolicyV1,
+  type DelegationScope,
+  type EffectiveCapabilitySnapshotV1,
   type ResultBundleV1,
   type WatchConditionV1,
+  validateDelegationPolicyBody,
 } from 'michi-shared';
 import { compactResultHandoff } from './runs/resultBundle';
+import { DEFAULT_PLATFORM_POLICY } from './runs/effectivePermissionPolicy';
+import { spawnAgentRequest } from './spawnAgentRequest';
 import { isTerminalRunStatus } from './runs/agentRunStateMachine';
+import { permissionAnswer } from './runs/agentRunInteractions';
 import type { SpawnCoordinatedRunInput } from './runs/ports';
 import {
   resolveAgentRunInvocation,
@@ -27,6 +35,7 @@ import {
   type AgentRunCaller,
 } from './agentRunInvocation';
 import type { AgentRunToolInvoker } from 'michi-runtime/internal/contract/tools';
+import type { ProposeDelegationPolicyResult } from '../services/delegationPolicies';
 
 // The Agent Run tool names and invoker live in michi-runtime
 // (runtime/src/contract/tools.ts); re-exported so existing imports keep working.
@@ -45,13 +54,16 @@ interface CoordinatorPort {
   spawn(input: SpawnCoordinatedRunInput): Promise<AgentRunDtoV1>;
   start(ownerUserId: string, runId: string): Promise<AgentRunDtoV1 | null>;
   check(ownerUserId: string, runId: string): AgentRunDtoV1 | null;
-  wait(ownerUserId: string, runId: string, timeoutMs: number): Promise<{ run: AgentRunDtoV1 | null; resultBundle: ResultBundleV1 | null; stillRunning: boolean }>;
-  input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string): Promise<boolean>;
+  wait(ownerUserId: string, runId: string, timeoutMs: number, untilTerminal?: boolean): Promise<{ run: AgentRunDtoV1 | null; resultBundle: ResultBundleV1 | null; stillRunning: boolean }>;
+  input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission?: boolean): Promise<boolean>;
+  respondInteraction(ownerUserId: string, runId: string, interactionId: string, response: JsonValue, operationId: string): Promise<AgentRunInteractionDtoV1 | null>;
   cancel(ownerUserId: string, runId: string, reason: string | null, expectedAttemptId?: string | null, operationId?: string): Promise<boolean>;
 }
 
 interface RepositoryPort {
   listRuns(ownerUserId: string, query: AgentRunListQueryV1): AgentRunDtoV1[];
+  listAttempts?(ownerUserId: string, runId: string): AgentRunAttemptDtoV1[];
+  listInteractions?(ownerUserId: string, runId: string): AgentRunInteractionDtoV1[];
   getWatch(ownerUserId: string, watchId: string): AgentRunWatchDtoV1 | null;
   updateWatch?(ownerUserId: string, watchId: string, addRunIds: readonly string[], condition?: WatchConditionV1): AgentRunWatchDtoV1 | null;
   updateWatchCondition?(ownerUserId: string, watchId: string, condition: WatchConditionV1): boolean;
@@ -63,6 +75,17 @@ interface WatchCoordinatorPort {
     operationId: string): AgentRunWatchDtoV1;
   addRuns(ownerUserId: string, watchId: string, runIds: readonly string[]): number;
   evaluate(ownerUserId: string, watchId: string, manual?: boolean): Promise<boolean>;
+  watchSpawnedRun(run: AgentRunDtoV1): AgentRunWatchDtoV1 | null;
+  spawnWatchHolding(ownerUserId: string, runIds: readonly string[],
+    parent: { parentRunId: string | null; parentNodeId: string | null }): AgentRunWatchDtoV1 | null;
+}
+
+/** A chat's delegation policies (services/delegationPolicies.ts). */
+export interface DelegationPolicyPort {
+  /** The runtimes a profile may name: those that run Agent Runs here. */
+  runtimeIds(): readonly string[];
+  effective(ownerUserId: string, nodeId: string): DelegationPolicyV1 | null;
+  propose(ownerUserId: string, nodeId: string, scope: DelegationScope, body: unknown): ProposeDelegationPolicyResult;
 }
 
 export interface AgentRunToolBridgeDeps {
@@ -72,7 +95,12 @@ export interface AgentRunToolBridgeDeps {
   coordinator: CoordinatorPort;
   repository: RepositoryPort;
   watches: WatchCoordinatorPort;
+  delegation?: DelegationPolicyPort;
+  /** The capability snapshot a spawned Run of this runtime gets when its definition names none; absent: none. */
+  defaultCapabilities?(ownerUserId: string, workspaceId: string, runtimeId: string, writes: boolean): EffectiveCapabilitySnapshotV1;
   maxWaitMs?: number;
+  /** Active Runs one conversation may have spawned at once; default the platform policy's. */
+  maxConcurrentRuns?: number;
 }
 
 interface AgentRunToolState {
@@ -96,6 +124,7 @@ export function createAgentRunToolBridge(deps: AgentRunToolBridgeDeps): AgentRun
         case 'cancel_agent': return cancelAgent(deps, args, meta.runtimeToolCallId ?? null);
         case 'watch_agent_runs': return createWatch(deps, state, args, meta.runtimeToolCallId ?? null);
         case 'update_agent_watch': return updateWatch(deps, args);
+        case 'propose_delegation_policy': return proposeDelegation(deps, args);
       }
     },
   };
@@ -125,42 +154,81 @@ async function listAgents(deps: AgentRunToolBridgeDeps, ownerUserId: string, wor
 
 async function spawnAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, runtimeToolCallId: string | null) {
   const invocation = await resolveAgentRunInvocation(deps.caller, deps.activeTurns, runtimeToolCallId);
+  const { ownerUserId, workspaceId } = deps.caller;
+  const chat = deps.caller.kind === 'conversation' ? deps.caller.parentNodeId : null;
+  const policy = chat ? deps.delegation?.effective(ownerUserId, chat) ?? null : null;
+  const { request, delegation } = spawnAgentRequest({ ...args, completionMode: completionMode(args.completionMode) }, {
+    workspaceId, anchor: invocation.anchor, chat: chat !== null, policy,
+    defaultCapabilities: (runtimeId, writes) => deps.defaultCapabilities?.(ownerUserId, workspaceId, runtimeId, writes) ?? { version: 1, entries: [] },
+  });
   if (deps.caller.kind === 'agent_run') {
     assertRecursiveDelegation(deps, deps.caller.parentRunId, deps.caller.parentAttemptId);
   }
-  const agentId = optionalString(args.agentId);
-  const ephemeralDefinition = objectOrNull(args.ephemeralDefinition) as EffectiveAgentDefinitionV1 | null;
-  if ((agentId === null) === (ephemeralDefinition === null)) throw new Error('spawn_agent requires exactly one agentId or ephemeralDefinition');
-  if (agentId && deps.definitions.getSpawnable && !await deps.definitions.getSpawnable(deps.caller.ownerUserId, agentId, deps.caller.workspaceId)) {
-    throw new Error('enabled Agent Definition not found in this Workspace');
+  const release = chat === null ? null : reserveChatSlot(deps, chat, delegation ? policy?.limits?.maxConcurrentPerChat : undefined);
+  let run: AgentRunDtoV1;
+  try {
+    if (request.agentId && deps.definitions.getSpawnable && !await deps.definitions.getSpawnable(ownerUserId, request.agentId, workspaceId)) {
+      throw new Error('enabled Agent Definition not found in this Workspace');
+    }
+    const { agentId, ephemeralDefinition, task, contextManifest } = request;
+    const operationId = invocation.operationId({ tool: 'spawn_agent', agentId, ephemeralDefinition, task, contextManifest });
+    run = await deps.coordinator.spawn({
+      operationId,
+      ownerUserId,
+      workspaceId,
+      definitionId: agentId,
+      ephemeralDefinition,
+      invocationMode: AgentRunInvocationMode.Delegated,
+      completionMode: request.completionMode,
+      ...invocation.anchor,
+      task,
+      contextManifest,
+      permissionRestriction: request.permissionRestriction,
+      environment: request.environment,
+      expectedResult: request.expectedResult,
+      runTtlMs: request.runTtlMs,
+      delegation,
+    });
+  } finally {
+    release?.();
   }
-  const task = requiredString(args.task, 'task');
-  const contextManifest = (objectOrNull(args.contextManifest) ?? emptyContextManifest()) as AgentRunContextManifestV1;
-  const operationId = invocation.operationId({ tool: 'spawn_agent', agentId, ephemeralDefinition, task, contextManifest });
-  const run = await deps.coordinator.spawn({
-    operationId,
-    ownerUserId: deps.caller.ownerUserId,
-    workspaceId: deps.caller.workspaceId,
-    definitionId: agentId,
-    ephemeralDefinition,
-    invocationMode: AgentRunInvocationMode.Delegated,
-    completionMode: completionMode(args.completionMode),
-    ...invocation.anchor,
-    task,
-    contextManifest,
-    permissionRestriction: (objectOrNull(args.permissionRestriction) as AgentPermissionPolicyV1 | null),
-    environment: (objectOrNull(args.environment) ?? { version: 1, kind: 'auto' }) as ExecutionEnvironmentRequestV1,
-    expectedResult: objectOrNull(args.expectedResult) as ExpectedResultContractV1 | null,
-    runTtlMs: nullableNumber(args.runTtlMs),
-  });
-  void deps.coordinator.start(deps.caller.ownerUserId, run.id).catch(() => undefined);
-  return { version: 1, run: compactRun(run) };
+  const watch = deps.watches.watchSpawnedRun(run);
+  void deps.coordinator.start(ownerUserId, run.id).catch(() => undefined);
+  return { version: 1, run: compactRun(run), ...(delegation ? { delegation } : {}), ...(watch ? { watchId: watch.id } : {}) };
+}
+
+/** Each chat's spawns that took a slot of its concurrency limit and have no Run yet. */
+const pendingChatSpawns = new Map<string, number>();
+
+/**
+ * Takes one of the chat's concurrency slots until its spawn settles: the
+ * chat's active Runs and its spawns still preparing (a worktree, the context)
+ * count, so parallel calls in one message cannot all pass. The limit is the
+ * platform's, or the delegation policy's maxConcurrentPerChat when lower.
+ */
+function reserveChatSlot(deps: AgentRunToolBridgeDeps, nodeId: string, policyLimit: number | undefined): () => void {
+  const platformLimit = deps.maxConcurrentRuns ?? DEFAULT_PLATFORM_POLICY.maxConcurrentRuns;
+  const limit = Math.min(platformLimit, policyLimit ?? platformLimit);
+  const key = `${deps.caller.ownerUserId}\0${deps.caller.workspaceId}\0${nodeId}`;
+  const pending = pendingChatSpawns.get(key) ?? 0;
+  const active = deps.repository.listRuns(deps.caller.ownerUserId, { version: 1, workspaceId: deps.caller.workspaceId, statuses: ACTIVE_STATUSES, limit: 100 })
+    .filter((run) => run.parentNodeId === nodeId).length;
+  if (active + pending >= limit) {
+    const source = limit === policyLimit ? ", the delegation policy's" : '';
+    throw new Error(`spawn_agent: this chat already has ${active + pending} active Agent Runs (limit ${limit}${source}). Fix: wait_agent for one to finish, or cancel_agent one`);
+  }
+  pendingChatSpawns.set(key, pending + 1);
+  return () => {
+    const left = (pendingChatSpawns.get(key) ?? 1) - 1;
+    if (left > 0) pendingChatSpawns.set(key, left);
+    else pendingChatSpawns.delete(key);
+  };
 }
 
 function checkAgent(deps: AgentRunToolBridgeDeps, runId: string) {
   const run = deps.coordinator.check(deps.caller.ownerUserId, runId);
   if (!run || run.workspaceId !== deps.caller.workspaceId) throw new Error('Run not found');
-  return { version: 1, run: compactRun(run) };
+  return { version: 1, run: { ...compactRun(run), ...stopReason(deps, run), ...pendingPermissionView(deps, run) } };
 }
 
 async function waitAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, timeoutMs: number) {
@@ -170,8 +238,9 @@ async function waitAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unkn
   if (runId) {
     const current = deps.coordinator.check(deps.caller.ownerUserId, runId);
     if (!current || current.workspaceId !== deps.caller.workspaceId) throw new Error('Run not found');
-    const result = await deps.coordinator.wait(deps.caller.ownerUserId, runId, timeoutMs);
-    return { version: 1, run: result.run ? compactRun(result.run) : null, resultBundle: compactBundle(result.resultBundle), stillRunning: result.stillRunning };
+    const result = await deps.coordinator.wait(deps.caller.ownerUserId, runId, timeoutMs, args.untilTerminal === true);
+    return { version: 1, run: result.run ? { ...compactRun(result.run), ...stopReason(deps, result.run), ...pendingPermissionView(deps, result.run) } : null,
+      resultBundle: compactBundle(result.resultBundle), stillRunning: result.stillRunning };
   }
   return waitForWatch(deps, watchId!, timeoutMs);
 }
@@ -208,10 +277,57 @@ async function sendAgentInput(deps: AgentRunToolBridgeDeps, args: Record<string,
   const run = ownedRun(deps, runId);
   const invocation = await resolveAgentRunInvocation(deps.caller, deps.activeTurns, runtimeToolCallId);
   const mode = args.mode === 'immediate' ? 'immediate' : 'queued';
+  const text = requiredString(args.text, 'text');
+  const pending = pendingPermission(deps, run);
+  const answer = pending ? permissionAnswer(text) : null;
+  if (pending && answer) {
+    assertAnswersPermission(deps.caller, run, pending, optionalString(args.interactionId));
+    const answered = await deps.coordinator.respondInteraction(deps.caller.ownerUserId, runId, pending.id, {
+      version: 1, text, decision: answer === 'deny' ? 'deny' : 'allow', answeredBy: answeredBy(deps.caller),
+    }, invocation.operationId({ tool: 'send_agent_input', runId, text: args.text, interactionId: pending.id }));
+    return { version: 1, runId, accepted: answered !== null, mode, delivery: 'answer', interactionId: pending.id };
+  }
+  // Only an answer naming the permission it answers (above) answers one: any other text is steering.
   const accepted = await deps.coordinator.input(deps.caller.ownerUserId, runId, {
-    version: 1, text: requiredString(args.text, 'text'), mode, expectedAttemptId: optionalString(args.expectedAttemptId) ?? run.activeAttemptId,
-  }, invocation.operationId({ tool: 'send_agent_input', runId, text: args.text, mode }));
-  return { version: 1, runId, accepted, mode };
+    version: 1, text, mode, expectedAttemptId: optionalString(args.expectedAttemptId) ?? run.activeAttemptId,
+  }, invocation.operationId({ tool: 'send_agent_input', runId, text: args.text, mode }), false);
+  const delivery = run.status !== AgentRunStatus.Waiting ? 'steering'
+    : run.waitingReason === AgentRunWaitingReason.Permission ? 'held_until_permission_answered' : 'answer';
+  return { version: 1, runId, accepted, mode, delivery };
+}
+
+/** The permission the Run waits for an answer to, if it waits for one. */
+function pendingPermission(deps: AgentRunToolBridgeDeps, run: AgentRunDtoV1): AgentRunInteractionDtoV1 | null {
+  if (run.status !== AgentRunStatus.Waiting || run.waitingReason !== AgentRunWaitingReason.Permission) return null;
+  return deps.repository.listInteractions?.(deps.caller.ownerUserId, run.id)
+    .filter((interaction) => interaction.kind === 'permission' && interaction.status === 'pending').at(-1) ?? null;
+}
+
+/** What a pending permission asks, as its parent answers it with send_agent_input. */
+function pendingPermissionView(deps: AgentRunToolBridgeDeps, run: AgentRunDtoV1) {
+  const pending = pendingPermission(deps, run);
+  if (!pending) return {};
+  const request = objectOrNull(pending.request) ?? {};
+  return { pendingPermission: { interactionId: pending.id, title: optionalString(request.title), detail: optionalString(request.detail) } };
+}
+
+/**
+ * A permission answer comes from the chat or Run that spawned the Run, and
+ * names the permission it answers, so it cannot approve a request raised
+ * after the parent read the one it meant. The user answers in the Run pane.
+ */
+function assertAnswersPermission(caller: AgentRunCaller, run: AgentRunDtoV1, pending: AgentRunInteractionDtoV1, interactionId: string | null): void {
+  const parent = caller.kind === 'conversation' ? run.parentRunId === null && run.parentNodeId === caller.parentNodeId
+    : run.parentRunId === caller.parentRunId;
+  if (!parent) throw new Error('send_agent_input: only the chat or Run that spawned this Run answers its permission requests; the user answers them in its Run pane');
+  if (interactionId === pending.id) return;
+  const request = objectOrNull(pending.request) ?? {};
+  const asked = [optionalString(request.title), optionalString(request.detail)].filter(Boolean).join('\n');
+  throw new Error(`send_agent_input: Run ${run.id} waits for permission ${pending.id}${asked ? `:\n${asked}\n` : '. '}Fix: read what it asks, then pass interactionId "${pending.id}" with your answer`);
+}
+
+function answeredBy(caller: AgentRunCaller): JsonValue {
+  return caller.kind === 'conversation' ? { kind: 'parent_agent', nodeId: caller.parentNodeId } : { kind: 'parent_agent', runId: caller.parentRunId };
 }
 
 async function cancelAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, runtimeToolCallId: string | null) {
@@ -231,8 +347,13 @@ async function createWatch(deps: AgentRunToolBridgeDeps, state: AgentRunToolStat
   runIds.forEach((id) => ownedRun(deps, id));
   const invocation = await resolveAgentRunInvocation(deps.caller, deps.activeTurns, runtimeToolCallId);
   const completionMode = args.completionMode === 'wake' ? 'wake' : 'notify';
+  const condition = watchCondition(args.condition);
+  // Runs spawned with wake are already watched; a second wake Watch would wake the Parent twice.
+  const spawnWatch = completionMode === 'wake' && condition.kind === 'all'
+    ? deps.watches.spawnWatchHolding(deps.caller.ownerUserId, runIds, invocation.anchor) : null;
+  if (spawnWatch) return { version: 1, watch: spawnWatch };
   const watch = deps.watches.create(deps.caller.ownerUserId, deps.caller.workspaceId, runIds,
-    watchCondition(args.condition), completionMode, {
+    condition, completionMode, {
       parentRunId: invocation.anchor.parentRunId,
       parentNodeId: invocation.anchor.parentNodeId,
       parentTurnId: invocation.anchor.parentTurnId,
@@ -283,6 +404,33 @@ async function updateWatch(deps: AgentRunToolBridgeDeps, args: Record<string, un
   return { version: 1, watch: deps.repository.getWatch(deps.caller.ownerUserId, watchId) };
 }
 
+const PROPOSAL_NOTE = 'The user confirms or discards this policy on its card; nothing applies until they confirm. End your turn now.';
+
+function policyProblems(problems: readonly DelegationPolicyProblem[]): Error {
+  return new Error(`The policy was not proposed:\n${problems.map((problem) => `- ${problem.path || 'policy'}: ${problem.message}. Fix: ${problem.fix}`).join('\n')}`);
+}
+
+/** Stores the chat's proposal as a draft for the user's card; it writes no policy. */
+function proposeDelegation(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>) {
+  if (deps.caller.kind !== 'conversation' || !deps.delegation) throw new Error('propose_delegation_policy is for a chat, whose user confirms the policy');
+  const scope = (args.scope ?? 'workspace') as DelegationScope;
+  if (!DELEGATION_SCOPES.includes(scope)) throw new Error(`scope must be one of: ${DELEGATION_SCOPES.join(', ')}`);
+  const validated = validateDelegationPolicyBody(args.policy);
+  if (!validated.ok) throw policyProblems(validated.problems);
+  const runtimeIds = deps.delegation.runtimeIds();
+  const unknown = Object.entries(validated.policy.profiles).filter(([, profile]) => !runtimeIds.includes(profile.runtimeId));
+  if (unknown.length) {
+    throw policyProblems(unknown.map(([name, profile]) => ({
+      path: `profiles.${name}.runtimeId`, message: `Runtime "${profile.runtimeId}" cannot run Agent Runs here`, fix: `Use one of: ${runtimeIds.join(', ')}`,
+    })));
+  }
+  const proposed = deps.delegation.propose(deps.caller.ownerUserId, deps.caller.parentNodeId, scope, validated.policy);
+  if (proposed.ok) return { ...proposed.result, note: PROPOSAL_NOTE };
+  if (proposed.code === 'invalid_policy') throw policyProblems(proposed.problems);
+  throw new Error(proposed.code === 'assistant_chat'
+    ? 'Michi\'s own conversations follow no delegation policy; the user sets one from a chat of theirs' : 'This chat was not found');
+}
+
 function assertRecursiveDelegation(deps: AgentRunToolBridgeDeps, parentRunId: string, parentAttemptId: string): void {
   const parent = ownedRun(deps, parentRunId);
   if (parent.activeAttemptId !== parentAttemptId) throw new Error('Parent Attempt is not the active Attempt');
@@ -308,6 +456,8 @@ function assertRecursiveDelegation(deps: AgentRunToolBridgeDeps, parentRunId: st
   if (activeChildren.length >= policy.maxConcurrentRuns) throw new Error('recursive delegation concurrency budget exhausted');
 }
 
+const ACTIVE_STATUSES = Object.values(AgentRunStatus).filter((status) => !isTerminalRunStatus(status));
+
 function ownedRun(deps: AgentRunToolBridgeDeps, runId: string): AgentRunDtoV1 {
   const run = deps.coordinator.check(deps.caller.ownerUserId, runId);
   if (!run || run.workspaceId !== deps.caller.workspaceId) throw new Error('Run not found');
@@ -322,10 +472,25 @@ function compactRun(run: AgentRunDtoV1) {
     status: run.status,
     waitingReason: run.waitingReason,
     activeAttemptId: run.activeAttemptId,
+    serviceTier: runServiceTier(run),
     compactHandoff: run.resultBundle ? compactResultHandoff(run.resultBundle) : null,
     createdAt: run.createdAt,
     completedAt: run.completedAt,
   };
+}
+
+/** The tier the Run asked for and, once an Attempt started, the one it runs at (null: standard); null without a request. */
+function runServiceTier(run: AgentRunDtoV1): { requested: string; actual?: string | null } | null {
+  if (run.serviceTier) return run.serviceTier;
+  const requested = run.effectiveDefinition.runtimeProfile.serviceTier;
+  return requested ? { requested } : null;
+}
+
+/** Why a cancelled or failed Run stopped, its last Attempt's error: a limit reads apart from a user's cancel. */
+function stopReason(deps: AgentRunToolBridgeDeps, run: AgentRunDtoV1): { stopReason?: { code: string; message: string } } {
+  if (run.status !== AgentRunStatus.Cancelled && run.status !== AgentRunStatus.Failed) return {};
+  const error = deps.repository.listAttempts?.(deps.caller.ownerUserId, run.id).at(-1)?.error;
+  return error ? { stopReason: { code: error.code, message: error.message } } : {};
 }
 
 function compactBundle(bundle: ResultBundleV1 | null) {
@@ -342,14 +507,7 @@ function watchResult(deps: AgentRunToolBridgeDeps, watch: AgentRunWatchDtoV1, st
 }
 
 function publicRuntimeProfile(profile: AgentDefinitionDtoV1['runtimeProfile']) {
-  return { version: 1, runtimeId: profile.runtimeId, providerId: profile.providerId ?? null, modelId: profile.modelId ?? null, reasoning: profile.reasoning ?? null, modeId: profile.modeId ?? null };
-}
-
-function emptyContextManifest(): AgentRunContextManifestV1 {
-  // The coordinator snapshots this manifest at spawn. Keep the tool payload
-  // deterministic so a runtime retry without a native tool-call id reuses the
-  // same operation receipt.
-  return { version: 1, entries: [], assembledAt: 0, estimatedChars: 0 };
+  return { version: 1, runtimeId: profile.runtimeId, providerId: profile.providerId ?? null, modelId: profile.modelId ?? null, reasoning: profile.reasoning ?? null, serviceTier: profile.serviceTier ?? null, modeId: profile.modeId ?? null };
 }
 
 function completionMode(value: unknown): AgentRunCompletionMode {
@@ -386,10 +544,6 @@ function requiredString(value: unknown, name: string): string {
 
 function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
-
-function nullableNumber(value: unknown): number | null {
-  return value === null || value === undefined ? null : requiredInteger(value, 'runTtlMs', 0);
 }
 
 function objectOrNull(value: unknown): Record<string, any> | null {

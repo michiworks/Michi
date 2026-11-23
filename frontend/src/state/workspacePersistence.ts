@@ -1,3 +1,4 @@
+import { probeBackendHealth } from '../services/api/backendReachability';
 import { clearRemoteRecoveryIssue, markRemoteRecoveryRetrying, reportRemoteRecoveryFailure, REMOTE_WORKSPACE_RETRY_EVENT } from './remoteRecovery';
 import { useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import {
@@ -69,6 +70,8 @@ import {
   backendConnectionProvisional,
   confirmBackendConnection,
   markBackendConnectionProvisional,
+  backendConnectionGeneration,
+  backendConnectionUnavailable,
   markBackendConnectionReady,
   markBackendConnectionUnavailable,
   whenBackendConnectionConfirmed,
@@ -85,6 +88,7 @@ import { installMatchingPage, mergeFreshOverCached, pageBehindNodes, pageShowabl
 import { markRemoteFirstPaint, resetRemoteFirstPaint } from './remoteFirstPaint';
 import { rememberedPaneTreeIds } from './paneState';
 import {
+  connectionRevision,
   isLocalProject,
   LOCAL_BACKEND_CONNECTION_ID,
   projectConnectionId,
@@ -1439,18 +1443,6 @@ const PROBE_SERVER_ERRORS_KEPT = 2;
 /** Chromium queues at most 64 KiB of beacons per page; leave room for headers. */
 const BEACON_BUDGET_BYTES = 60 * 1024;
 const BEACON_COMMANDS_PER_CHUNK = 100;
-
-/**
- * A saved connection's target and credential revision. Status updates do not
- * change it; an edit does (updatedAt covers token-only edits). Cached remote
- * copies are stamped with it.
- */
-function connectionRevision(connection: BackendConnectionSummary): string {
-  return JSON.stringify([
-    connection.transport, connection.apiUrl, connection.sshHost, connection.sshUser,
-    connection.sshPort, connection.remotePort, connection.hasToken, connection.createdAt, connection.updatedAt,
-  ]);
-}
 
 /** The connection a remote entity id names, or null (local, or not an entity id). */
 function remoteConnectionOf(id: string | null | undefined): string | null {
@@ -3203,6 +3195,7 @@ export function useWorkspacePersistence({
     const applyRemoteSnapshot = (connection: BackendConnectionSummary, snapshot: BackendSnapshot, replace = true): void => {
       if (!isCurrentConnection(connection)) return;
       markBackendConnectionReady(connection.id);
+      confirmBackendConnection(connection.id);
       const projectsBefore = new Map(projectsRef.current.map((project) => [project.id, project] as const));
       const nodesBefore = nodesRef.current;
       const nextState: HydratedState = {
@@ -3321,6 +3314,18 @@ export function useWorkspacePersistence({
           await waitForRemoteRetry(connection.id, retryDelay);
           if (!isCurrentConnection(connection)) return;
 
+          if (backendConnectionUnavailable(connection.id)) {
+            const generation = backendConnectionGeneration(connection.id);
+            // Metadata can recover even while a separate health check is slow. A late
+            // health reply must not make an already hydrated connection provisional again.
+            void probeBackendHealth(connection.id, 5000).then(health => {
+              if (health === 'ready' && isCurrentConnection(connection) && backendConnectionUnavailable(connection.id)
+                && generation === backendConnectionGeneration(connection.id)) {
+                markBackendConnectionProvisional(connection.id);
+                markBackendConnectionReady(connection.id);
+              }
+            });
+          }
           const snapshot = await fetchRemoteSnapshot(connection, false);
           if (!isCurrentConnection(connection)) return;
           if (!snapshot) {

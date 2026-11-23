@@ -38,6 +38,14 @@ describe('nodeAttention', () => {
     expect(nodeAttention('n1', node({ status: 'streaming', pendingPermission: permission }), 'n1', NOW)).toBe('waiting');
   });
 
+  it('waits on the user while a backend holds a question open for the node, as for a reply whose card waits after its turn', () => {
+    const questions = new Set(['n1']);
+    expect(nodeAttention('n1', node(), null, NOW, questions)).toBe('waiting');
+    expect(nodeAttention('n1', node(), 'n1', NOW, questions)).toBe('waiting');
+    expect(nodeAttention('n2', node({ nodeId: 'n2' }), null, NOW, questions)).toBe('none');
+    expect(nodeAttention('n1', node({ pageId: 'page-1' }), null, NOW, questions)).toBe('none');
+  });
+
   it('marks a failure the user has not looked at since', () => {
     expect(nodeAttention('n1', failed(), null, NOW)).toBe('failed');
   });
@@ -126,6 +134,7 @@ describe('workspaceAttention (what a folded workspace says)', () => {
     const nodes = { r1: node({ nodeId: 'r1' }), b1: failed({ nodeId: 'b1' }) };
     const edges = [{ source: 'r1', target: 'b1', kind: 'branch' } as ProjectEdge];
     expect(workspaceAttention(project([tree('t1', 'r1')], edges), nodes, null, NOW)).toBe('failed');
+    expect(workspaceAttention(project([tree('t1', 'r1')], edges), nodes, null, NOW, undefined, new Set(['b1']))).toBe('waiting');
   });
 
   it('marks nothing it cannot lead the user to: an archived or trashed thread', () => {

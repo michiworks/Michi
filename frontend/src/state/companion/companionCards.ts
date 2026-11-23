@@ -147,6 +147,12 @@ function preview(parts: CompanionCardPart[], applyLabel = 'Apply'): CompanionCar
 export function companionCardPreview(card: Pick<CompanionCardDto, 'kind' | 'payload'>, context: CompanionCardContext): CompanionCardPreview {
   const payload = isRecord(card.payload) ? card.payload : {};
   switch (card.kind) {
+    case 'group.add': {
+      const { name, basis, match } = payload;
+      if (!isString(name) || !isString(match) || (basis !== 'workspace' && basis !== 'topic')) return raw(payload);
+      const rule = basis === 'workspace' ? `in workspace “${context.workspaceName(match) ?? match}”` : `with “${match}” in the title or summary`;
+      return preview([{ kind: 'lead', text: `Group On your plate items ${rule} under “${name}”.` }]);
+    }
     case 'conversation.start': {
       const { workspaceId, title, text } = payload;
       if (!isString(workspaceId) || !isString(title) || !isString(text)) return raw(payload);

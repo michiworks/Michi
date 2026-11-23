@@ -94,6 +94,31 @@ describe('MessageBlock — role styling', () => {
     expect(onMentionClick).toHaveBeenCalledWith('Research notes', 'node', 'n-a');
   });
 
+  it('shows a page a message mentioned as a chip that opens it (unified pages)', () => {
+    const onMentionClick = vi.fn();
+    render(
+      <MessageBlock
+        m={{ ...baseMsg, text: 'Compare @Launch review with @Research notes', mentions: [
+          { kind: 'page', refId: 'remote:h:pg-ctx-c1', label: 'Launch review' },
+          { kind: 'node', refId: 'n-a', label: 'Research notes' },
+        ] }}
+        index={0}
+        isDark={false}
+        onEdit={noop}
+        copyText={() => ''}
+        showThoughts={false}
+        density={'comfortable'}
+        onMentionClick={onMentionClick}
+      />,
+    );
+    const chip = screen.getByRole('button', { name: '@Launch review' });
+    expect(chip.getAttribute('data-mention-kind')).toBe('page');
+    fireEvent.click(chip);
+    expect(onMentionClick).toHaveBeenCalledWith('Launch review', 'page', 'remote:h:pg-ctx-c1');
+    fireEvent.click(screen.getByRole('button', { name: '@Research notes' }));
+    expect(onMentionClick).toHaveBeenLastCalledWith('Research notes', 'node', 'n-a');
+  });
+
   it('marks a woken thread reply as the other thread\'s reply', () => {
     const { container } = renderMessage({
       text: 'The API section looks right.',

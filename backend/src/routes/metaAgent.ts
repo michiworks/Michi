@@ -11,7 +11,7 @@ import { MetaAgentSettingsError, metaAgentInfo, updateMetaAgentSettings } from '
 /** The Meta agent reads every workspace: only this machine's app or its authenticated remote owner may configure it. */
 const metaAgentLocalOnly = localOnlyGuard('Pages upkeep requires local or authenticated remote access', { allowAuthenticatedRemote: true });
 
-const FIELDS = ['runtimeId', 'providerId', 'modelId', 'reasoning', 'writeWorkspaceHomes', 'maintainSpacesHome', 'firstRunDays'] as const;
+const FIELDS = ['runtimeId', 'providerId', 'modelId', 'reasoning', 'serviceTier', 'writeWorkspaceHomes', 'maintainSpacesHome', 'firstRunDays'] as const;
 
 function settingsPatch(body: unknown): MetaAgentSettingsPatch {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new MetaAgentSettingsError('body must be an object');
@@ -41,7 +41,7 @@ function retryToolsets(body: unknown): readonly MetaAgentToolset[] {
  * Available locally and to the authenticated remote owner; never mounted in cloud mode.
  *
  *   GET /api/meta-agent           → MetaAgentInfo
- *   PUT /api/meta-agent/settings  {runtimeId?, providerId?, modelId?, reasoning?,
+ *   PUT /api/meta-agent/settings  {runtimeId?, providerId?, modelId?, reasoning?, serviceTier?,
  *                                  writeWorkspaceHomes?, maintainSpacesHome?, firstRunDays?} → MetaAgentInfo
  *                                 null follows the global settings (or the default); omitted keeps the value
  *   POST /api/meta-agent/retry    {toolset?} → MetaAgentInfo

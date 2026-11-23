@@ -165,4 +165,30 @@ describe('workflow run requests on a remote connection', () => {
     ]);
     for (const result of runs) expect(result).toMatchObject({ id: 'wfr_1', workspaceId: remote('p-1'), nodeId: remote('n-1') });
   });
+
+  // The cards open a lane's branch next to its caller; the step ids find a step's node and its approval.
+  it('scopes a workflow plan\'s caller and lane branches, and keeps its step and approval ids', async () => {
+    const lane = (key: string, childNodeId: string | null, previousChildNodeIds?: string[]) => ({
+      key, label: key, runtimeId: 'codex', childNodeId, ...(previousChildNodeIds ? { previousChildNodeIds } : {}),
+    });
+    stubFetch({ run: {
+      ...run({
+        runtime: 'michi', workspaceId: 'p-1', nodeId: 'n-caller',
+        nodes: [{ id: 'review', kind: 'agent', title: 'Review', status: 'running' }],
+        approvals: [{ id: 'ap-1', nodeId: 'review', title: 'gh pr view 1', requestedAt: 1, options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }] }],
+      }),
+      multiModelGraph: {
+        version: 2, phase: 'running', callerNodeId: 'n-caller', callerMessageId: 'm-1',
+        lanes: [lane('author', 'n-b2', ['n-b1']), lane('ra', null)],
+        steps: [{ id: 'review', lane: 'ra', status: 'waiting' }],
+        finish: { kind: 'deliver', step: 'review', status: 'pending' },
+      },
+    } });
+    const result = await getWorkflowRun(connectionId, 'wfr_1');
+    const graph = result.multiModelGraph;
+    if (!graph || 'unsupported' in graph) throw new Error('expected a workflow plan view');
+    expect(graph.callerNodeId).toBe(remote('n-caller'));
+    expect(graph.lanes.map((entry) => [entry.childNodeId, entry.previousChildNodeIds])).toEqual([[remote('n-b2'), [remote('n-b1')]], [null, undefined]]);
+    expect([graph.steps[0].id, result.nodes[0].id, result.approvals?.[0].nodeId, graph.callerMessageId]).toEqual(['review', 'review', 'review', 'm-1']);
+  });
 });

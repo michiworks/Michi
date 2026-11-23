@@ -54,7 +54,9 @@ export function isStoppedStatus(status: string | undefined): boolean {
   return status === 'interrupted' || status === 'cancelled' || status === 'canceled';
 }
 
-/** A failure's first line of output, without the "Error: " prefix or the exit-code line.
+const SCRIPT_ECHO = /^\s*> \S/;
+
+/** A failure's first line of output, without the "Error: " prefix, the exit-code line or a package script's echo.
  *  Kiro wraps output as `{"output": …}`; that is unwrapped first. */
 export function toolErrorLine(tool: ToolCallState): string {
   let text = tool.output ?? '';
@@ -62,7 +64,10 @@ export function toolErrorLine(tool: ToolCallState): string {
     try { const o = JSON.parse(text) as Record<string, unknown>; text = String(o.error ?? o.stderr ?? o.output ?? text); } catch { text = text.replace(/^\s*\{"\w+":"/, '').replace(/\\n/g, '\n'); }
   }
   const lines = text.split('\n');
-  const at = lines.findIndex((l) => l.trim() && !EXIT_LINE.test(l));
+  const said = (l: string) => l.trim() && !EXIT_LINE.test(l);
+  // npm, pnpm and yarn echo the script first ("> pkg@1.2.1 typecheck", "> tsc --noEmit"): what failed comes after.
+  let at = lines.findIndex((l) => said(l) && !SCRIPT_ECHO.test(l));
+  if (at < 0) at = lines.findIndex(said);
   if (at < 0) return '';
   // A line that opens JSON ("Invalid arguments for tool x: [") says what went wrong on the next lines.
   const line = /[[{]\s*$/.test(lines[at]) ? lines.slice(at, at + 8).join(' ') : lines[at];

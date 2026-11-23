@@ -109,4 +109,28 @@ describe('PaneMessageList — branch anchor turn markers', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Open branch: Why a fox?' }));
     expect(onOpenBranch).toHaveBeenCalledWith('child-q');
   });
+
+  it('underlines the passages later comments and quotes replied to; hovering one shows its note and lights its row', async () => {
+    const a1 = makeMsg('a1', 'assistant', 'The quick **brown fox** jumps over the lazy dog.');
+    const u2: ChatMessage = {
+      ...makeMsg('u2', 'user', 'q'),
+      comments: [{ id: 'c1', quotedText: 'brown fox jumps', body: 'why?', createdAt: 0 }],
+      quotedText: 'lazy dog',
+    };
+    const { container } = renderList(makeNode('parent', [makeMsg('u1', 'user', 'q'), a1, u2]), new Map());
+
+    const marks = [...container.querySelectorAll('[data-msg-id="a1"] .t-reply-quote-mark')];
+    expect(marks.map((m) => [m.textContent, m.classList.contains('is-quote')])).toEqual([
+      ['brown fox jumps', false],
+      ['lazy dog', true],
+    ]);
+    expect(marks[0].closest('[role="button"]')).toBeNull();
+
+    fireEvent.pointerEnter(marks[0]);
+    const card = await screen.findByRole('group', { name: 'Reply to this passage' });
+    expect(within(card).getByText('why?')).toBeTruthy();
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-reply-key="u2:c1"]')?.hasAttribute('data-lit')).toBe(true);
+    expect(container.querySelector('[data-reply-key="u2:quote"]')?.hasAttribute('data-lit')).toBe(false);
+  });
 });

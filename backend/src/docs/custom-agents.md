@@ -1,12 +1,10 @@
 # Custom Agents, Runs and watches (experimental)
 
-Applies to: backends started with `MICHI_CUSTOM_AGENTS=1`. Disabled by default. Source checked: 2026-11-12 against the feature gate, definition editor, Run UI and recovery code. This is a source-reviewed experimental guide, not a new live-provider certification.
+Applies to: backends with Settings › Experimental › Agent Runs turned on. Disabled by default. Source checked: 2026-11-12 against the feature gate, definition editor, Run UI and recovery code. This is a source-reviewed experimental guide, not a new live-provider certification.
 
 ## Why is there no Agents page?
 
-The backend reads `MICHI_CUSTOM_AGENTS=1` at startup. Without exactly that value, the Agents entry, definitions, Runs and related tools are unavailable. Existing definitions/history remain in the database. There is no Settings switch or API to enable the feature, and old `customAgents.enabled` config values are ignored.
-
-Set `MICHI_CUSTOM_AGENTS=1` only in the environment of the backend you intend to use (its shell, `backend/.env`, or `~/.michi/.env` for the packaged app; see `configuration` for precedence), then restart that backend. Local and remote backends are separate. A renderer reload alone does not change the startup gate. Restarting can interrupt active work, so finish or stop it first.
+Agent Runs are off until you turn on **Settings › Experimental › Agent Runs**. While off, the Agents entry, definitions, delegation policies, Runs and the Agent Run tools are unavailable to chats on every runtime; existing definitions and Run history stay in the database. The switch is a server pref of the backend you are connected to (local and remote backends are separate) and takes effect without a restart. Turning it off starts no new Runs; Runs already going finish, or you can cancel them from their pane. Old `customAgents.enabled` config values and the former `MICHI_CUSTOM_AGENTS` variable are ignored.
 
 ## Branch, subagent, definition or Run?
 

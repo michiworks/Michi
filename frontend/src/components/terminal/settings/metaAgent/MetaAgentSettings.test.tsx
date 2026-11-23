@@ -128,6 +128,35 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Settings › <name> › Model › Background work', () => {
+  it('offers speed tiers for the resolved model, saves the choice, and switches back to standard', async () => {
+    catalog.value.models = [{ ...MODELS[0], serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }];
+    const info = { ...CUSTOM_CODEX, settings: { ...CUSTOM_CODEX.settings, modelId: null } };
+    await mount(info, 'runtime');
+    const toggle = () => screen.getByRole('switch', { name: 'Background work Ultrafast' });
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+    api.updateMetaAgentSettings.mockResolvedValue({ ...info, settings: { ...info.settings, serviceTier: 'ultrafast' } });
+    fireEvent.click(toggle());
+    await flush();
+    expect(lastPatch()).toEqual({ serviceTier: 'ultrafast' });
+    expect(toggle().getAttribute('aria-checked')).toBe('true');
+    api.updateMetaAgentSettings.mockResolvedValue(info);
+    fireEvent.click(toggle());
+    await flush();
+    expect(lastPatch()).toEqual({ serviceTier: null });
+    expect(toggle().getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('allows a speed choice while following conversations and explains an unavailable saved tier', async () => {
+    catalog.value.models = [{ ...MODELS[0], serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }, MODELS[1]];
+    await mount(followOn('codex', MODELS[0].id), 'runtime');
+    expect(screen.getByRole('switch', { name: 'Background work Ultrafast' })).toBeTruthy();
+    cleanup();
+    await mount({ ...CUSTOM_CODEX, settings: { ...CUSTOM_CODEX.settings, modelId: 'gpt-mini', serviceTier: 'ultrafast' },
+      resolved: { ...CUSTOM_CODEX.resolved, modelId: 'gpt-mini' } }, 'runtime');
+    expect(screen.queryByRole('switch', { name: 'Background work Ultrafast' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('background work uses standard speed');
+  });
+
   it('is Same as conversations by default: one row, no runtime, model or reasoning of its own', async () => {
     await mount(FOLLOW, 'runtime');
     expect(choice().value).toBe('same');

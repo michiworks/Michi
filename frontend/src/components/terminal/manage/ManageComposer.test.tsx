@@ -23,6 +23,7 @@ const createThread = vi.fn(async () => 'new-node-id');
 const createChildChat = vi.fn(async (..._args: unknown[]) => 'child-node-id');
 const sendMessage = vi.fn();
 const setChatUltracode = vi.fn(async (_nodeId: string, _enabled: boolean) => {});
+const setChatServiceTier = vi.fn(async (_nodeId: string, _tier: string | null) => {});
 const selectProject = vi.fn();
 const createContext = vi.fn();
 
@@ -32,6 +33,7 @@ const storeState: Record<string, unknown> = {
   createChildChat,
   sendMessage,
   setChatUltracode,
+  setChatServiceTier,
   selectProject,
   createContext,
   agentStatus: null,
@@ -348,6 +350,121 @@ describe('ManageComposer Home Ultracode', () => {
     expect(toast.error).toHaveBeenCalledWith('Could not turn on Ultracode', {
       description: expect.stringContaining('Failed to save Ultracode'),
     });
+  });
+});
+
+describe('ManageComposer Home speed', () => {
+  const capabilities = { models: true };
+  const models = [
+    { id: 'fast', label: 'Fast', serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] },
+    { id: 'standard', label: 'Standard' },
+  ];
+  beforeEach(() => {
+    __resetManageComposerSessionStateForTests();
+    createThread.mockReset().mockResolvedValue('new-node-id');
+    sendMessage.mockReset();
+    setChatServiceTier.mockReset().mockResolvedValue(undefined);
+    vi.mocked(toast.error).mockClear();
+    storeState.availableModes = [];
+    storeState.projects = [{ id: 'ws1', name: 'Workspace', cwd: '/tmp', artifacts: [] }];
+    storeState.agentStatus = { runtime: 'codex', model: 'fast', capabilities };
+    vi.mocked(fetchRuntimeCatalog).mockResolvedValue({ models, providers: [], capabilities } as never);
+  });
+  afterEach(() => {
+    vi.mocked(fetchRuntimeCatalog).mockResolvedValue({ models: [], providers: [], capabilities: null } as never);
+  });
+
+  async function chooseUltrafast() {
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    const toggle = await screen.findByRole('switch', { name: 'Ultrafast' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Model settings:/ }).getAttribute('aria-label')).toMatch(/Ultrafast on/);
+  }
+
+  async function sendDraft() {
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'Reply quickly' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+  }
+
+  it('waits for the new chat speed to save before sending its first message, then follows the saved Home preference', async () => {
+    let finishSave!: () => void;
+    setChatServiceTier.mockImplementation(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await chooseUltrafast();
+    await sendDraft();
+    await waitFor(() => expect(setChatServiceTier).toHaveBeenCalledExactlyOnceWith('new-node-id', 'ultrafast'));
+    expect(sendMessage).not.toHaveBeenCalled();
+    storeState.agentStatus = { runtime: 'codex', model: 'fast', capabilities, defaultServiceTier: 'ultrafast' };
+    await act(async () => { finishSave(); });
+    expect(sendMessage).toHaveBeenCalledWith('new-node-id', 'Reply quickly', undefined);
+    expect(screen.getByRole('button', { name: /^Model settings:/ }).getAttribute('aria-label')).toMatch(/Ultrafast on/);
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    expect((await screen.findByRole('switch', { name: 'Ultrafast' })).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('turns off the inherited tier before the first message', async () => {
+    storeState.agentStatus = { runtime: 'codex', model: 'fast', capabilities, defaultServiceTier: 'ultrafast' };
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Ultrafast on/ }));
+    const toggle = await screen.findByRole('switch', { name: 'Ultrafast' });
+    await act(async () => { fireEvent.click(toggle); });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await sendDraft();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+    expect(setChatServiceTier).toHaveBeenCalledExactlyOnceWith('new-node-id', null);
+    expect(setChatServiceTier.mock.invocationCallOrder[0]).toBeLessThan(sendMessage.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps the choice across a Home remount and allows turning it off before sending', async () => {
+    const first = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await chooseUltrafast();
+    first.unmount();
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await screen.findByRole('button', { name: /Ultrafast on/ });
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    const toggle = await screen.findByRole('switch', { name: 'Ultrafast' });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await act(async () => { fireEvent.click(toggle); });
+    await sendDraft();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+    expect(setChatServiceTier).not.toHaveBeenCalled();
+  });
+
+  it('still sends at standard speed and explains a failed tier save', async () => {
+    setChatServiceTier.mockRejectedValue(new Error('Failed to save the speed'));
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await chooseUltrafast();
+    await sendDraft();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('new-node-id', 'Reply quickly', undefined));
+    expect(toast.error).toHaveBeenCalledWith('Could not turn on Ultrafast', {
+      description: expect.stringContaining('Failed to save the speed'),
+    });
+  });
+
+  it.each([
+    { runtime: 'codex', model: 'standard' },
+    { runtime: 'kiro', model: 'other-runtime' },
+  ])('does not save a tier after switching to $runtime / $model without it', async (binding) => {
+    const view = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await chooseUltrafast();
+    storeState.agentStatus = { ...binding, capabilities };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(screen.queryByRole('switch', { name: 'Ultrafast' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Model settings:/ }).getAttribute('aria-label')).not.toMatch(/Ultrafast/);
+    await sendDraft();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+    expect(setChatServiceTier).not.toHaveBeenCalled();
+  });
+
+  it('keeps Home speed out of a digest follow-up picker', async () => {
+    const home = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await chooseUltrafast();
+    home.unmount();
+    render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    await screen.findByRole('button', { name: 'Select model: Fast' });
+    expect(screen.queryByRole('switch', { name: 'Ultrafast' })).toBeNull();
   });
 });
 

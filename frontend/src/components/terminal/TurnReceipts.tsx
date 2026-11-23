@@ -1,17 +1,31 @@
 import { useEffect, useMemo } from 'react';
-import type { ToolCallState } from '../../state/chatTypes';
-import { invalidateTurnPageReceipt, parseTurnPageReceipt, receiptShows, taskBoardPageId, type TurnPageReceipt } from '../../lib/turnPageReceipt';
+import { artifactNameKey } from 'michi-shared';
+import type { ArtifactEntry, ToolCallState } from '../../state/chatTypes';
+import { useOptionalChatProjects } from '../../state/chatStore';
+import { useUnifiedPages } from '../../state/unifiedPages';
+import {
+  invalidateTurnPageReceipt, isSavedPageId, parseTurnArtifactWrite, parseTurnPageReceipt, receiptShows, taskBoardPageId, type TurnPageReceipt,
+} from '../../lib/turnPageReceipt';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
-import { RevealOnShow, type RevealRow } from './agentBlockMotion';
+import { RevealList, RevealOnShow, type RevealRow } from './agentBlockMotion';
 import { PageReceiptRow } from './PageReceipt';
 import { ReceiptLedger } from './ReceiptLedger';
 import { ScheduledJobRow, parseCreatedScheduledJob, type CreatedScheduledJob } from './ScheduledJobReceipt';
+import { PageResultCard, type SavedPageResult } from './pageview/PageResultCard';
 
 type Item =
   | { kind: 'page'; id: string; writes: TurnPageReceipt[] }
   | { kind: 'job'; id: string; job: CreatedScheduledJob };
 
 const NO_WRITES: readonly { id: string; receipt: TurnPageReceipt }[] = [];
+const NO_ARTIFACTS: readonly ArtifactEntry[] = [];
+
+interface TurnReceiptsProps {
+  tools: readonly ToolCallState[];
+  workspaceId?: string;
+  backendConnectionId?: string;
+  enter?: boolean;
+}
 
 /**
  * Under a reply: what its tool calls changed, as one list in the order they
@@ -19,13 +33,32 @@ const NO_WRITES: readonly { id: string; receipt: TurnPageReceipt }[] = [];
  * Page rows need the conversation's workspace; without one only jobs show.
  * With `enter` (the reply was made on screen) the list and its later rows
  * grow in as they arrive; otherwise they come settled (TR-36).
+ *
+ * On a backend with unified pages (docs/features/unified-pages.md), a page
+ * the reply saved (save_artifact, update_artifact) or added notes to shows
+ * as a card of that page above the list instead of a row.
  */
-export function TurnReceipts({ tools, workspaceId, backendConnectionId, enter = false }: {
-  tools: readonly ToolCallState[];
-  workspaceId?: string;
-  backendConnectionId?: string;
-  enter?: boolean;
-}) {
+export function TurnReceipts(props: TurnReceiptsProps) {
+  const unified = useUnifiedPages(props.workspaceId ? props.backendConnectionId : null);
+  // Only there does a reply's receipt read the workspace's Artifacts, which re-render it when they change.
+  return unified ? <WithArtifacts {...props} /> : <Receipts {...props} artifacts={null} />;
+}
+
+function WithArtifacts(props: TurnReceiptsProps) {
+  const artifacts = useOptionalChatProjects()?.projects.find((project) => project.id === props.workspaceId)?.artifacts ?? NO_ARTIFACTS;
+  return <Receipts {...props} artifacts={artifacts} />;
+}
+
+/** A saved page's card: the Artifact it is, when this window holds it, says what it is called and where its file is. */
+function savedResult(pageId: string, workspaceId: string, artifact: ArtifactEntry | undefined, title: string): SavedPageResult {
+  return {
+    pageId, workspaceId, title: artifact?.name ?? title,
+    source: artifact ? (artifact.url ? { kind: 'link', url: artifact.url } : artifact.filePath ? { kind: 'file', path: artifact.filePath } : null) : null,
+    saved: false, notesAdded: 0, notesSuggested: 0, quote: null,
+  };
+}
+
+function Receipts({ tools, workspaceId, backendConnectionId, enter = false, artifacts }: TurnReceiptsProps & { artifacts: readonly ArtifactEntry[] | null }) {
   const scope = useMemo(() => (workspaceId && backendConnectionId ? { workspaceId, backendConnectionId } : null), [backendConnectionId, workspaceId]);
   const writes = useMemo(() => (scope ? tools.flatMap((tool) => {
     const receipt = parseTurnPageReceipt(tool, scope.backendConnectionId);
@@ -39,12 +72,31 @@ export function TurnReceipts({ tools, workspaceId, backendConnectionId, enter = 
 
   // The Meta agent window shows its own cards (with Undo) for the page writes.
   const cards = useMetaChatDecorations()?.toolCards;
-  const items = useMemo(() => {
+  const { items, saved } = useMemo(() => {
     const out: Item[] = [];
+    const savedPages: Array<{ id: string; result: SavedPageResult }> = [];
+    const savedById = new Map<string, SavedPageResult>();
     const pageWrites = new Map(cards ? [] : writes.map(({ id, receipt }) => [id, receipt]));
     const byResource = new Map<string, TurnPageReceipt[]>();
+    const byPage = artifacts ? new Map(artifacts.flatMap((artifact) => (artifact.pageId ? [[artifact.pageId, artifact] as const] : []))) : null;
+    const savedResultFor = (toolId: string, pageId: string, pageWorkspaceId: string, artifact: ArtifactEntry | undefined, title: string) => {
+      let result = savedById.get(pageId);
+      if (!result) {
+        result = savedResult(pageId, pageWorkspaceId, artifact, title);
+        savedById.set(pageId, result);
+        savedPages.push({ id: toolId, result });
+      }
+      return result;
+    };
     for (const tool of tools) {
       const receipt = pageWrites.get(tool.id);
+      if (receipt && byPage && scope && receipt.resourceKind === 'page' && (byPage.has(receipt.resourceId) || isSavedPageId(receipt.resourceId))) {
+        const result = savedResultFor(tool.id, receipt.resourceId, receipt.workspaceId ?? scope.workspaceId, byPage.get(receipt.resourceId), receipt.title);
+        result.notesAdded += receipt.appliedCount;
+        result.notesSuggested += receipt.proposedCount;
+        result.quote ??= receipt.changes.find((change) => change.label)?.label ?? null;
+        continue;
+      }
       if (receipt) {
         const key = `${receipt.resourceKind}:${receipt.resourceId}`;
         const group = byResource.get(key);
@@ -55,22 +107,47 @@ export function TurnReceipts({ tools, workspaceId, backendConnectionId, enter = 
         }
         continue;
       }
+      const artifactWrite = byPage && scope ? parseTurnArtifactWrite(tool, scope.backendConnectionId) : null;
+      if (artifactWrite && artifacts && scope) {
+        const key = artifactNameKey(artifactWrite.name);
+        const artifact = artifacts.find((candidate) => candidate.name === artifactWrite.name)
+          ?? artifacts.find((candidate) => artifactNameKey(candidate.name) === key);
+        // The Artifact says which page it is; the tool's own pageId line covers one this window does not hold yet.
+        const pageId = artifact?.pageId ?? artifactWrite.pageId;
+        if (pageId) {
+          const result = savedResultFor(tool.id, pageId, scope.workspaceId, artifact?.pageId ? artifact : byPage?.get(pageId), artifact?.name ?? artifactWrite.name);
+          if (artifactWrite.tool === 'save_artifact') result.saved = true;
+        }
+        continue;
+      }
       const job = parseCreatedScheduledJob(tool);
       if (job) out.push({ kind: 'job', id: tool.id, job });
     }
-    return out;
-  }, [cards, tools, writes]);
+    return { items: out, saved: savedPages };
+  }, [artifacts, cards, scope, tools, writes]);
   const boards = useMemo(() => writes.map(({ receipt }) => receipt), [writes]);
   const rows = useMemo(() => items.flatMap((item): RevealRow[] => {
     if (item.kind === 'job') return [{ key: item.id, node: <ScheduledJobRow job={item.job} backendConnectionId={backendConnectionId} /> }];
     if (!scope) return [];
     return [{ key: item.id, node: <PageReceiptRow writes={item.writes} {...scope} boardPageId={taskBoardPageId(boards, item.writes[0]!.workspaceId)} /> }];
   }), [backendConnectionId, boards, items, scope]);
+  // One HTML page runs per reply: the first card's. The others show what kind of page they are.
+  const cardRows = useMemo(() => (scope ? saved.map(({ id, result }, index): RevealRow => ({
+    key: id,
+    node: <div role="listitem"><PageResultCard result={result} backendConnectionId={scope.backendConnectionId} liveHtml={index === 0} /></div>,
+  })) : []), [saved, scope]);
 
   const ledger = (
-    <RevealOnShow show={rows.length > 0} enter={enter}>
-      <ReceiptLedger rows={rows} enter={enter} />
-    </RevealOnShow>
+    <>
+      <RevealOnShow show={cardRows.length > 0} enter={enter}>
+        <div role="list" className="pg-results" aria-label="Pages this reply saved">
+          <RevealList rows={cardRows} enter={enter} />
+        </div>
+      </RevealOnShow>
+      <RevealOnShow show={rows.length > 0} enter={enter}>
+        <ReceiptLedger rows={rows} enter={enter} />
+      </RevealOnShow>
+    </>
   );
   if (!cards || !scope) return ledger;
   return <>{cards(tools)}{ledger}</>;

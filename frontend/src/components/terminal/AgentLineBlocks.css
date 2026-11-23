@@ -85,12 +85,14 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line__svg.is-fail { color: var(--term-danger); }
 
 /* Lead + rest are one sentence on one line. Under 6em of room the rest wraps
-   onto a clipped second line: readable or gone, never "ran 2 t…". */
+   onto a clipped second line: readable or gone, never "ran 2 t…". They share a
+   baseline: the 13px lead and a 12px mono rest, each centred in its own 18px
+   line box, round to baselines 1px apart in some faces (Inter). */
 .agent-line__txt {
   grid-column: 2;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   column-gap: 8px;
   min-width: 0;
   height: 18px;
@@ -275,6 +277,24 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   line-height: var(--message-body-leading);
 }
 .agent-line-thought p { margin: 0; }
+/* Codex's reasoning headings (CodexStepList): a line each in a thought-only
+   body; between an opened run's steps, one subheading over the calls they led
+   to, at the icon edge like thought prose, a size below the step rows and
+   muted, with air above it so the steps fall into what each was for. */
+.codex-steps__item { display: block; }
+.codex-steps__sep { display: none; }
+.codex-steps__dot { margin-left: 2px; }
+.agent-line-steps__thought--headings { padding: 10px 0 2px; }
+.agent-line-steps > .agent-line-steps__thought--headings:first-child { padding-top: 2px; }
+.agent-line-steps__thought--headings .codex-steps {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  color: var(--term-muted);
+  font: 500 var(--fs-md)/18px var(--ui-font);
+}
+.agent-line-steps__thought--headings .codex-steps__item { display: inline; }
+.agent-line-steps__thought--headings .codex-steps__sep { display: inline; color: var(--term-faint); }
 .agent-line-thought--body {
   margin: 2px 0 6px;
   padding: 2px 0 2px 12px;

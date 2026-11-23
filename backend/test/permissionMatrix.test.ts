@@ -6,6 +6,9 @@
  *
  *   {chat, run} x {ask, trust, yolo} x tool x runtime
  *
+ * and the Run cells once more for a read-only Run (`run-readonly`), whose
+ * decisions no chat mode changes, so it has Ask's cells only.
+ *
  * Chat cells record whether the first request was decided without a prompt,
  * the options offered, the grant keys an "allow always" answer writes and
  * whether the same request then passes without a prompt. Run cells record the
@@ -44,7 +47,7 @@ import type { AcpAgentFlavor } from 'michi-runtime/internal/adapters/kiro/acpAge
 import { CREW_KIRO_FLAVOR } from 'michi-runtime/internal/adapters/crew/crewFlavor';
 import { CodexRuntime } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import type { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
-import { CODEX_SERVER_REQUESTS } from 'michi-runtime/internal/adapters/codex/codexProtocol';
+import { CODEX_HOST_MCP_SERVER, CODEX_SERVER_REQUESTS } from 'michi-runtime/internal/adapters/codex/codexProtocol';
 import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import type { McpSlot } from '../src/services/mcpServer';
 import { ClaudeSession } from 'michi-runtime/internal/adapters/claude/ClaudeSession';
@@ -62,8 +65,9 @@ import { codexTestOptions } from './helpers/codexTestOptions';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'permissionMatrix.json');
 const MODES: ChatPermissionMode[] = ['ask', 'trust', 'yolo'];
-const CONTEXTS = ['chat', 'run'] as const;
+const CONTEXTS = ['chat', 'run', 'run-readonly'] as const;
 type Context = typeof CONTEXTS[number];
+type RunContext = Exclude<Context, 'chat'>;
 
 // ---- Host state ---------------------------------------------------------------
 
@@ -108,21 +112,28 @@ const RUN_CATEGORIES: Partial<Record<AgentPolicyCategory, AgentPolicyDecision>> 
   // ExternalAction is absent: the default broker denies it.
 };
 
-function specWith(categories: Partial<Record<AgentPolicyCategory, AgentPolicyDecision>>): AgentRunSpec {
-  return { effectiveDefinition: { permissionPolicy: { categories } } } as unknown as AgentRunSpec;
+function specWith(categories: Partial<Record<AgentPolicyCategory, AgentPolicyDecision>>, access: 'read_only' | 'read_write'): AgentRunSpec {
+  return {
+    effectiveDefinition: { permissionPolicy: { categories } },
+    executionEnvironment: { version: 1, kind: 'shared_workspace', access, cwd: '/tmp' },
+  } as unknown as AgentRunSpec;
 }
 
 /** RuntimeRunExecutor's default broker, the one production Runs use. */
-function defaultBroker(categories: Partial<Record<AgentPolicyCategory, AgentPolicyDecision>>): RuntimePermissionBroker {
+function defaultBroker(categories: Partial<Record<AgentPolicyCategory, AgentPolicyDecision>>, access: 'read_only' | 'read_write' = 'read_write'): RuntimePermissionBroker {
   const executor = new RuntimeRunExecutor() as unknown as {
     createPermissionBroker(input: { spec: AgentRunSpec }): RuntimePermissionBroker;
   };
-  return executor.createPermissionBroker({ spec: specWith(categories) });
+  return executor.createPermissionBroker({ spec: specWith(categories, access) });
 }
 
-const runBroker = defaultBroker(RUN_CATEGORIES);
-const productionBroker = defaultBroker(
-  intersectPermissionPolicies({ platform: DEFAULT_PLATFORM_POLICY, workspace: DEFAULT_PLATFORM_POLICY }).categories);
+const PRODUCTION_CATEGORIES = intersectPermissionPolicies({ platform: DEFAULT_PLATFORM_POLICY, workspace: DEFAULT_PLATFORM_POLICY }).categories;
+/** Each Run context's broker under RUN_CATEGORIES, and under the policy production Runs start from. */
+const RUN_BROKERS: Record<RunContext, { run: RuntimePermissionBroker; production: RuntimePermissionBroker }> = {
+  run: { run: defaultBroker(RUN_CATEGORIES), production: defaultBroker(PRODUCTION_CATEGORIES) },
+  'run-readonly': { run: defaultBroker(RUN_CATEGORIES, 'read_only'), production: defaultBroker(PRODUCTION_CATEGORIES, 'read_only') },
+};
+let runContext: RunContext = 'run';
 const categoryProbes = Object.values(AgentPolicyCategory).map((category) =>
   [category, defaultBroker({ [category]: AgentPolicyDecision.Allow })] as const);
 
@@ -131,10 +142,11 @@ const brokerCalls: BrokerCall[] = [];
 
 const recordingBroker: RuntimePermissionBroker = {
   async requestPermission(request) {
+    const { run: runBroker, production: productionBroker } = RUN_BROKERS[runContext];
     const decision = await runBroker.requestPermission(request);
     const matches: string[] = [];
     for (const [category, probe] of categoryProbes) {
-      if (await probe.requestPermission(request) === 'allow_once') matches.push(category);
+      if (await probe.requestPermission(request) !== 'deny') matches.push(category);
     }
     // Every category allows it: the broker short-circuits before classifying.
     const category = matches.length === categoryProbes.length ? '(always allowed)' : matches.join('+') || '(none)';
@@ -410,6 +422,7 @@ function codexClient(threadId: string) {
         return { turn: { id: 'title-turn' } };
       }
       if (method === 'turn/start') return { turn: { id: 'turn-1' } };
+      if (method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
       return {};
     },
     onNotification: (id: string, listener: (method: string, params: Record<string, unknown>) => void) => {
@@ -688,7 +701,8 @@ test('chat and Run permission decisions per runtime match the reviewed matrix', 
   try {
     for (const runtime of RUNTIMES) {
       for (const context of CONTEXTS) {
-        for (const nextMode of MODES) {
+        if (context !== 'chat') runContext = context;
+        for (const nextMode of context === 'run-readonly' ? ['ask' as const] : MODES) {
           mode = nextMode;
           const id = `${runtime.id}-${context}-${nextMode}`;
           const owner: RuntimeSessionOwner = context === 'chat'

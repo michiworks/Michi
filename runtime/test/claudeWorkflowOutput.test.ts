@@ -13,7 +13,7 @@ test('a result object is kept indented when it fits and by structure when it doe
   const small = { docs: [{ file: 'tokens.md', rules: 34 }] };
   assert.equal(applyClaudeWorkflowOutput(run, { result: small }, 1).result, JSON.stringify(small, null, 2));
 
-  const docs = ['tokens', 'motion', 'transitions', 'states'].map((name) => ({ file: `${name}.md`, notes: Array.from({ length: 12 }, (_, index) => `${name} note ${index}: ${'x'.repeat(2_000)}`) }));
+  const docs = ['tokens', 'motion', 'transitions', 'states'].map((name) => ({ file: `${name}.md`, notes: Array.from({ length: 20 }, (_, index) => `${name} note ${index}: ${'x'.repeat(2_000)}`) }));
   const result = applyClaudeWorkflowOutput(run, { result: { docs, core: 'Core check passed.' } }, 1).result!;
   assert.ok(result.length <= WORKFLOW_LIMITS.runResult);
   const kept = JSON.parse(result) as { docs: Array<{ file: string }>; core: string };

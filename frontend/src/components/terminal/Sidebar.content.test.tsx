@@ -33,7 +33,7 @@ function Harness() {
     <button onClick={() => setPref('terminalSidebarWidth', 360)}>Resize</button>
     <button onClick={() => setData(data + 1)}>Data</button>
     <DataContext.Provider value={data}>
-      <Sidebar activePage="dashboard" onNav={noop} onOpenPalette={noop} onNewThread={noop} />
+      <Sidebar activePage="dashboard" onNav={noop} onOpenPalette={noop} />
     </DataContext.Provider>
   </>;
 }

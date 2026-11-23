@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BranchRow from './BranchRow';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
 import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 
 const store = vi.hoisted(() => ({
@@ -221,12 +222,57 @@ describe('BranchRow state chips (R2)', () => {
     expect(bar.style.boxShadow).toBe('');
   });
 
+  it('says a branch whose reply\'s card waits needs you, from the question its backend holds open; folded, its parent says it', () => {
+    const card = (nodeId: string) => JSON.stringify({
+      id: `attn-${nodeId}`, key: `node:${nodeId}`, kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+      target: { type: 'node', nodeId, workspaceId: 'p1' }, createdAt: 1, claimedByWindowId: null, claimedAt: null,
+    });
+    try {
+      // No turn runs: no request of a running turn says it.
+      renderRow('b1', { openState: 'none' });
+      render(
+        <BranchRow
+          node={{ nodeId: 'parent', depth: 1, children: [{ nodeId: 'kid', depth: 2, children: [] }] }} depth={1} expanded={false}
+          isFocused={() => false} isSelected={() => false} isExpanded={() => false}
+          onToggle={vi.fn()} onSelect={vi.fn()} onContextMenu={vi.fn()}
+          openState="none" getOpenState={() => 'none'}
+        />,
+      );
+      expect(chip('b1')).toBeNull();
+      expect(chip('parent')).toBeNull();
+      act(() => receiveServerAttentionFrame('local', 'attention_notification', card('b1')));
+      act(() => receiveServerAttentionFrame('local', 'attention_notification', card('kid')));
+      expect(chip('b1')!.textContent).toBe('Needs you');
+      expect(row('b1').getAttribute('aria-label')).toBe('Branch b1, needs you');
+      expect(rail('b1').dataset.rail).toBe('waiting');
+      expect(chip('parent')!.textContent).toBe('Needs you');
+      expect(rail('parent').dataset.rail).toBe('waiting');
+    } finally {
+      resetServerAttentionStore();
+    }
+  });
+
   it('says a failed branch, in danger words', () => {
     store.failed.add('b1');
     renderRow('b1', { openState: 'none' });
     expect(chip('b1')!.textContent).toBe('Failed');
     expect(chip('b1')!.style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
     expect(row('b1').querySelector('[data-rail]')).toBeNull();
+  });
+
+  it('gives way to the hover ⋯ at a card row\'s end, except on the current row, which keeps its room', () => {
+    store.waiting.add('b1');
+    store.prefs = { ...store.prefs, sidebarRowStyle: 'square-full' };
+    try {
+      const { unmount } = renderRow('b1');
+      expect(chip('b1')!.dataset.yields).toBe('true');
+      unmount();
+      renderRow('b1', { isFocused: () => true });
+      expect(chip('b1')!.dataset.yields).toBeUndefined();
+      expect(row('b1').style.paddingRight).toBe('calc(32px)');
+    } finally {
+      store.prefs = { ...store.prefs, sidebarRowStyle: 'classic' };
+    }
   });
 
   it('carries a hidden sub-branch\'s state while collapsed, and hands it down when expanded', () => {

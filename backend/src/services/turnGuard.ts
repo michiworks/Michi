@@ -32,21 +32,45 @@
  *   (permissionPolicy.backgroundRefusal); its closed toolset holds no such
  *   tool, and its name and settings tools refuse a turn that is not the
  *   user's (companion/tools.ts requireUserTurn).
+ * - workflowStep: a step of a plan v2 run (services/multiModel/graph/): the
+ *   turn id is one the run registered in multi_model_turns, never what a
+ *   message's metadata claims, so a turn the user sent in a lane's branch
+ *   has none. It carries the step's lane access and the run's autonomy
+ *   snapshot, which permissionPolicy.workflowLaneDecision applies before
+ *   any other rule, for as long as that turn runs, whatever the run's
+ *   status: a stop or a settle does not open a window.
  *
- * Never throws: a read that fails counts as guarded (fail closed).
+ * Never throws: a read that fails counts as guarded (fail closed), and as a
+ * read-only step asking in Ask when it may hide one. No open database guards
+ * nothing: no turn, and so no step, can be read or run without one (the
+ * backend opens it before any session and closes it after every runtime
+ * shut down).
  */
 
 import type { DatabaseSync } from 'node:sqlite';
+import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { activeCompanionTaint, activeTurnTrust, getTurnTrust, recordUntrustedSource, turnTaintOf, type TrustSource, type TurnRef } from './turnTrust';
 import { openDbOrNull } from './db';
 import { assistantPurposeOf } from '../assistant/identity';
 import { log } from './logger';
+
+/** A plan v2 step's rules (see workflowStep above). */
+export interface WorkflowStepGuard {
+  /** The step's lane: `read-only` may only read; `write` may change the checkout. */
+  access: 'read-only' | 'write';
+  /** The run's autonomy snapshot (state.autonomy.mode). */
+  autonomy: ChatPermissionMode;
+  /** Null when the step's registration cannot be read. */
+  runId: string | null;
+  stepId: string | null;
+}
 
 export interface TurnGuard {
   michiDriven: boolean;
   outsideContent: boolean;
   outsideSourced: boolean;
   background: boolean;
+  workflowStep?: WorkflowStepGuard;
 }
 
 /** No consequence rule holds: the chat's mode decides everything, as before. */
@@ -55,9 +79,9 @@ const FAIL_CLOSED: TurnGuard = Object.freeze({ michiDriven: true, outsideContent
 /** A check-in's own turn: Michi's, from collector material, with nobody to ask. */
 const BACKGROUND: TurnGuard = Object.freeze({ michiDriven: true, outsideContent: true, outsideSourced: true, background: true });
 
-/** Whether any consequence rule holds for the turn: Michi drove it, or it is a check-in's own (outsideSourced implies michiDriven). */
+/** Whether any consequence rule holds for the turn: Michi drove it, it is a check-in's own, or a workflow step (outsideSourced implies michiDriven). */
 export function isGuarded(guard: TurnGuard): boolean {
-  return guard.michiDriven || guard.background;
+  return guard.michiDriven || guard.background || guard.workflowStep !== undefined;
 }
 
 /** A check-in node, by its id prefix or recorded purpose; one that cannot be read counts as one (fail closed). */
@@ -197,6 +221,60 @@ function michiDriven(db: DatabaseSync, nodeId: string, turn: TurnRow | null): bo
   return followedWorkConversation(db, nodeId);
 }
 
+/** A step Michi cannot read: it only reads, and asks in Ask. */
+const unreadableStep = (runId: string | null, stepId: string | null): WorkflowStepGuard => ({ access: 'read-only', autonomy: 'ask', runId, stepId });
+
+function jsonRecord(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+const entries = (value: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object') : [];
+
+interface StepRow { run_id: string; thread_key: string | null; plan_json: string | null; state_json: string | null }
+
+/**
+ * The running turn's step, when the turn is one a plan v2 run registered on
+ * this node (multi_model_turns role 'answer', thread_key = stepId), whatever
+ * the run's status. A step whose run, plan or state cannot be read, or whose
+ * lane says anything but `write`, only reads; an autonomy that is not a
+ * mode asks.
+ */
+function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): WorkflowStepGuard | undefined {
+  // Every turn a run requests has an `mm-` id (multiModel/types.ts).
+  if (!turnId.startsWith('mm-')) return undefined;
+  let row: StepRow | undefined;
+  try {
+    row = db.prepare(`SELECT t.run_id, t.thread_key, r.plan_json, r.state_json FROM multi_model_turns t
+        LEFT JOIN multi_model_runs r ON r.id = t.run_id WHERE t.turn_id = ? AND t.node_id = ? AND t.role = 'answer'`)
+      .get(turnId, nodeId) as unknown as StepRow | undefined;
+  } catch {
+    return unreadableStep(null, null);
+  }
+  if (!row) return undefined;
+  const stepId = row.thread_key;
+  const plan = jsonRecord(row.plan_json);
+  if (!plan) return unreadableStep(row.run_id, stepId);
+  if (plan.version !== 2) return undefined;
+  const state = jsonRecord(row.state_json);
+  if (!state) return unreadableStep(row.run_id, stepId);
+  const laneKey = entries(plan.steps).find((step) => step.id === stepId)?.lane;
+  const lane = entries(plan.lanes).find((candidate) => candidate.key === laneKey);
+  const autonomy = state.autonomy && typeof state.autonomy === 'object' ? (state.autonomy as Record<string, unknown>).mode : undefined;
+  return {
+    access: lane?.access === 'write' ? 'write' : 'read-only',
+    autonomy: isChatPermissionMode(autonomy) ? autonomy : 'ask',
+    runId: row.run_id,
+    stepId,
+  };
+}
+
 /** Any turn of this conversation took in content passed in with a message from a turn that held outside content. */
 function passedInContent(db: DatabaseSync, nodeId: string): boolean {
   return !!db.prepare('SELECT 1 FROM turn_trust WHERE node_id = ? AND tool = ? LIMIT 1').get(nodeId, PASSED_OUTSIDE_TOOL);
@@ -235,18 +313,23 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
   const db = openDbOrNull();
   if (!db) return UNGUARDED;
   if (checkinNode(nodeId)) return BACKGROUND;
+  // null until the running turn is read: until then it may be a step.
+  let step: WorkflowStepGuard | undefined | null = null;
   try {
     const turn = runningTurn(db, nodeId);
+    step = turn ? workflowStepOf(db, nodeId, turn.turn_id) : undefined;
     const companion = activeCompanionTaint(nodeId) !== null;
     const trust = activeTurnTrust(nodeId);
     const readOutside = companion || (trust?.sources ?? []).some(outsideSource);
     const driven = michiDriven(db, nodeId, turn);
     const sourced = driven && (companion || passedInContent(db, nodeId));
-    return driven || readOutside ? { michiDriven: driven, outsideContent: readOutside, outsideSourced: sourced, background: false } : UNGUARDED;
+    const guard = driven || readOutside ? { michiDriven: driven, outsideContent: readOutside, outsideSourced: sourced, background: false } : UNGUARDED;
+    return step ? { ...guard, workflowStep: step } : guard;
   } catch (err) {
     log.warn('chat', 'turn guard read failed; the turn asks before anything leaves the machine', {
       nodeId, error: err instanceof Error ? err.message : String(err),
     });
-    return FAIL_CLOSED;
+    const unread = step === null ? unreadableStep(null, null) : step;
+    return unread ? { ...FAIL_CLOSED, workflowStep: unread } : FAIL_CLOSED;
   }
 }

@@ -1,47 +1,648 @@
-/* Rich blocks inside a reply (show_blocks). One card per call, as wide as the
-   text column; each block keeps its own width inside it and scrolls sideways
-   rather than widening the pane. Mantine controls inside draw their dropdowns
-   in portals, so the message frame's content-visibility does not clip them. */
+/* Rich blocks inside a reply (show_blocks), direction A. The set has no
+   frame: display blocks sit in the reply like its text, and each block the
+   person answers (form, poll, choice, buttons) is a card of its own on the
+   ask card's frame (UserInputBanner.css .ask-card). Chat only: Pages draw
+   the same blocks with their own renderers and styles. */
 .t-chat-blocks {
-  margin: 8px 0;
-  padding: 12px 14px;
+  margin: 6px 0 10px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  background: var(--term-surface);
   color: var(--term-fg);
   font-family: var(--ui-font);
 }
 
-.t-chat-blocks__title {
-  margin: 0;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--term-fg);
-}
-
+/* A display block keeps its own width and scrolls sideways rather than widening the pane. */
 .t-chat-blocks__item {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: visible;
 }
+.t-chat-blocks__card { min-width: 0; max-width: 100%; container: chat-card / inline-size; }
 
-/* A thread that cannot answer (read-only, archived) shows its blocks as they are. */
-.t-chat-blocks[data-disabled='true'] .t-chat-blocks__item {
-  opacity: 0.85;
+/* ── The card: as wide as the reply, its edges on the text's; what it holds goes by its own width (Tiles, below) ── */
+.t-cb-card {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--term-surface);
+  color: var(--term-fg);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+}
+.t-cb-card[aria-busy='true'] { cursor: progress; }
+/* Focus lands on the card when an answer settles (it replaced the pressed control). */
+.t-cb-card:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
 }
 
-@media (max-width: 700px) {
-  .t-chat-blocks {
-    padding: 10px;
-    gap: 12px;
+/* ── Header: a steady waiting dot or the done check, then the one title ── */
+.t-cb-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+/* Waiting on you (TK-05: the waiting hue, never the accent); on the title's first line. */
+.t-cb-dot {
+  flex: none;
+  align-self: flex-start;
+  width: 6px;
+  height: 6px;
+  margin-top: calc(0.7em - 3px);
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-waiting);
+}
+.t-cb-check {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 3px;
+  color: var(--term-digest);
+}
+.t-cb-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.t-cb-meta {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  color: var(--term-muted);
+  white-space: nowrap;
+}
+/* A one-line record (skipped, answered in chat): the title steps back by colour only (ST-23). */
+.t-cb-card[data-quiet] .t-cb-title { color: var(--term-mid); }
+
+/* ── Body: under the title, past the dot ── */
+.t-cb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin-left: 14px;
+}
+
+/* ── Fields: the label over its control, the control as wide as its answer ── */
+.t-cb-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.t-cb-field[data-size='full'] { align-items: stretch; }
+.t-cb-label {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--term-mid);
+}
+.t-cb-help,
+.t-cb-error {
+  margin: 0;
+  line-height: 1.5;
+}
+.t-cb-help { font-size: var(--fs-sm); color: var(--term-muted); }
+/* A value that cannot be read: said in place of the help, so nothing jumps. */
+.t-cb-error { font-size: var(--fs-md); color: var(--term-danger-text); }
+.t-chat-blocks .t-cb-input {
+  height: 26px;
+  padding: 4px 8px;
+  line-height: 1.4;
+}
+.t-chat-blocks .t-cb-input::placeholder { color: var(--term-muted); }
+.t-chat-blocks textarea.t-cb-input {
+  height: auto;
+  min-height: calc(2lh + 10px);
+  max-height: calc(8lh + 10px);
+  field-sizing: content;
+  resize: vertical;
+}
+.t-cb-field[data-size='short'] .t-cb-input { width: 128px; }
+.t-cb-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.t-cb-unit__text { color: var(--term-muted); }
+.t-chat-blocks .t-cb-select {
+  width: auto;
+  min-width: 168px;
+  max-width: 100%;
+  height: 26px;
+  padding: 3px 6px;
+  text-overflow: ellipsis;
+}
+.t-chat-blocks .t-cb-select[data-empty] { color: var(--term-muted); }
+/* A select and, once its Other… entry is chosen, the box for the own answer under it, as wide as the select. */
+.t-cb-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+.t-chat-blocks .t-cb-select option { color: var(--term-fg); }
+
+/* The date keeps Mantine's picker (Michi has no primitive for one), drawn as a .ui-input box. */
+.t-chat-blocks .t-cb-date { width: 168px; max-width: 100%; }
+.t-chat-blocks .t-cb-date .mantine-Input-input {
+  height: 26px;
+  min-height: 26px;
+  padding: 4px 8px;
+  line-height: 1.4;
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+  background: var(--term-alt);
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  transition: border-color var(--t-soft) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
+}
+.t-chat-blocks .t-cb-date .mantine-Input-input:focus,
+.t-chat-blocks .t-cb-date .mantine-Input-input[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--term-accent) 70%, var(--term-line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--term-accent) 22%, transparent);
+  outline: 2px solid transparent;
+}
+.t-chat-blocks .t-cb-date .mantine-Input-placeholder { color: var(--term-muted); }
+.t-chat-blocks .t-cb-date .mantine-Input-section { height: 26px; }
+
+/* A slider: a 4px track and a 12px thumb (20px on touch, below), its value once, beside it. */
+.t-cb-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.t-cb-range {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.t-cb-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--ui-radius-sm);
+  background: linear-gradient(to right, var(--term-accent) var(--pct), var(--term-alt2) var(--pct));
+}
+.t-cb-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 2px solid var(--term-accent);
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-surface);
+}
+.t-cb-range::-moz-range-track { height: 4px; border-radius: var(--ui-radius-sm); background: var(--term-alt2); }
+.t-cb-range::-moz-range-progress { height: 4px; border-radius: var(--ui-radius-sm); background: var(--term-accent); }
+.t-cb-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--term-accent);
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-surface);
+}
+.t-cb-range:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.t-cb-slider output {
+  flex: none;
+  min-width: 64px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--term-fg);
+}
+
+/* A checkbox field: the native box with its label as one target (ST-28). */
+.t-cb-checkline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+  cursor: pointer;
+}
+.t-cb-checkbox {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--term-accent);
+  cursor: pointer;
+}
+
+/* ── Option rows (the ask card's .ask-card-opt): a poll, a choice, a multiselect ──
+   Native radios and checkboxes underneath, so Tab and the arrow keys work;
+   the ring is drawn from their state. */
+.t-cb-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 6px;
+}
+.t-cb-opts[data-in='field'] { margin-left: -8px; }
+.t-cb-opt {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-fg);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--t-soft) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-cb-opt:hover:not(:has(:checked, :disabled), [data-on]) { background: var(--term-hover-bg, var(--term-alt)); }
+  .t-cb-opt:hover:not(:has(:disabled)) .t-cb-ind { border-color: var(--term-mid); }
+}
+.t-cb-opt:not(:has(:checked, :disabled), [data-on]):active { background: var(--term-hover-bg, var(--term-alt)); }
+.t-cb-opt:is(:has(:checked), [data-on]) { background: color-mix(in srgb, var(--term-accent) 8%, transparent); }
+.t-cb-opt:has(:disabled) { cursor: progress; }
+.t-cb-opt:has(:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+/* The native input, unseen, covers its row: a click anywhere on the row is a click on it. */
+.t-cb-opt__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.t-cb-ind {
+  flex: none;
+  position: relative;
+  width: 12px;
+  height: 12px;
+  margin-top: calc(0.7em - 6px);
+  box-sizing: border-box;
+  border: 1.5px solid var(--term-faint);
+  border-radius: var(--ui-radius-pill);
+  transition:
+    border-color var(--t-soft) var(--t-ease),
+    background-color var(--t-soft) var(--t-ease),
+    box-shadow var(--t-soft) var(--t-ease);
+}
+.t-cb-ind[data-kind='checkbox'] { border-radius: var(--ui-radius-sm); }
+.t-cb-opt:is(:has(:checked), [data-on]) .t-cb-ind {
+  border-color: var(--term-accent);
+  background: var(--term-accent);
+  box-shadow: inset 0 0 0 2px var(--term-surface);
+}
+/* A ticked box shows its tick, not the fill alone (ST-18). */
+.t-cb-opt:is(:has(:checked), [data-on]) .t-cb-ind[data-kind='checkbox'] { box-shadow: none; }
+.t-cb-ind[data-kind='checkbox']::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.5px;
+  width: 3px;
+  height: 6px;
+  border: solid var(--term-surface);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  opacity: 0;
+}
+.t-cb-opt:is(:has(:checked), [data-on]) .t-cb-ind[data-kind='checkbox']::after { opacity: 1; }
+.t-cb-opt__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.t-cb-opt__desc {
+  display: block;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+/* The own answer's row (OwnOption): its words typed in place, picked once it
+   has some (data-on). The row draws the focus ring (.t-cb-opt:has(:focus-visible)). */
+.t-cb-own { cursor: text; }
+.t-cb-own__input {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  line-height: inherit;
+  outline: 2px solid transparent;
+}
+.t-cb-own__input::placeholder { color: var(--term-muted); }
+
+/* ── Buttons (actions): each a row, its label over what it sends ── */
+.t-cb-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.t-cb-act {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-soft) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-cb-act:hover:not([aria-disabled='true']) { background: var(--term-hover-bg, var(--term-alt)); }
+  .t-cb-act:hover:not([aria-disabled='true']) .t-cb-act__go { color: var(--term-mid); }
+}
+.t-cb-act:not([aria-disabled='true']):active { background: var(--term-hover-bg, var(--term-alt)); }
+.t-cb-act[aria-disabled='true'] { cursor: progress; }
+.t-cb-act:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.t-cb-act__label { font-weight: 500; }
+.t-cb-act__go {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  color: var(--term-faint);
+}
+/* The cell is as wide as Sending…; ↵ keeps to its end, where it sat alone. */
+.t-cb-act__go .ui-busy-label > * { justify-content: flex-end; }
+.t-cb-act[aria-busy='true'] .t-cb-act__go { color: var(--term-muted); }
+
+/* ── Footer: what goes out on the left; Skip and the one primary action on the right ── */
+.t-cb-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-left: 6px;
+}
+.t-cb-sends {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.t-cb-sends__mark { flex: none; color: var(--term-faint); }
+.t-cb-sends__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-cb-sends[data-open] { align-items: flex-start; }
+.t-cb-sends[data-open] .t-cb-sends__text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.t-cb-sends__toggle {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--term-muted) 40%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color var(--t-soft) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-cb-sends__toggle:hover { color: var(--term-fg); }
+}
+.t-cb-sends__toggle:active { color: var(--term-fg); }
+.t-cb-sends__toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.t-cb-foot__note {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--term-danger-text);
+}
+.t-cb-foot__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* ── Answered: the answers as text in place, at full contrast (ST-31), each under its label where its control was ── */
+.t-cb-receipt {
+  margin: 0 0 0 14px;
+  font-size: var(--fs-md);
+}
+.t-cb-receipt__row {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 2px;
+  min-width: 0;
+}
+.t-cb-receipt__row[data-wide] { grid-column: 1 / -1; }
+.t-cb-receipt dt {
+  align-self: end;
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+  overflow-wrap: anywhere;
+}
+.t-cb-receipt dd {
+  margin: 0;
+  color: var(--term-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.t-cb-picked {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 0 14px;
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.t-cb-picked > svg { flex: none; align-self: center; color: var(--term-mid); }
+/* What a pressed button sent, under its label. */
+.t-cb-picked[data-kind='prompt'] {
+  margin-left: 20px;
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+}
+/* A thread that cannot answer: what the card asks, as text. */
+.t-cb-preview {
+  margin: 0 0 0 14px;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+}
+.t-cb-preview[data-flush] { margin-left: 0; }
+
+/* ── Tiles: one set of 1–4 columns per card, by the card's own width ──
+   A form's fields, a poll's options, the buttons and a form's answers. A
+   column is at least 220px: two from a 504px card, three from 748px, four
+   from 992px (220px a column, 24px gaps, 40px of frame and indent). The item
+   count gives one column fewer where the last row would hold a single item
+   (cardTiles.ts sets --cb-at3 and --cb-at4). Past a width the columns change
+   in one frame (TR-41). After the rules above, so the grid wins. */
+.t-cb-tiles {
+  --cb-cols: 1;
+  --cb-at3: 3;
+  --cb-at4: 4;
+  display: grid;
+  grid-template-columns: repeat(var(--cb-cols), minmax(0, 1fr));
+}
+@container chat-card (width >= 504px) { .t-cb-tiles { --cb-cols: 2; } }
+@container chat-card (width >= 748px) { .t-cb-tiles { --cb-cols: var(--cb-at3); } }
+@container chat-card (width >= 992px) { .t-cb-tiles { --cb-cols: var(--cb-at4); } }
+.t-cb-body.t-cb-tiles { gap: 12px 24px; align-items: start; }
+.t-cb-opts.t-cb-tiles,
+.t-cb-acts.t-cb-tiles { gap: 1px 4px; }
+.t-cb-receipt.t-cb-tiles { gap: 10px 24px; }
+/* A field's label, control and note on three rows shared along its row of
+   fields, so the controls line up where one label wraps and the next does not.
+   A checkbox has no label over it: its line sits on the controls' row. The
+   one column is the field's width: an auto one grows to a select's longest
+   option and runs into the next field. */
+.t-cb-tiles > .t-cb-field {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 4px;
+  justify-items: start;
+  align-content: start;
+}
+.t-cb-tiles > .t-cb-field > .t-cb-label { grid-row: 1; align-self: end; }
+.t-cb-tiles > .t-cb-field > :not(.t-cb-label, .t-cb-help, .t-cb-error) { grid-row: 2; }
+.t-cb-tiles > .t-cb-field > :is(.t-cb-help, .t-cb-error) { grid-row: 3; }
+.t-cb-tiles > .t-cb-field[data-size='full'] { grid-column: 1 / -1; justify-items: stretch; }
+
+/* ── A narrow card (a phone, a narrow split pane): what goes out takes its own row ── */
+@container chat-card (width < 520px) {
+  .t-cb-foot { flex-wrap: wrap; row-gap: 8px; }
+  .t-cb-foot > .t-cb-sends,
+  .t-cb-foot > .t-cb-foot__note { flex: 1 1 100%; }
+}
+
+/* ── Display blocks: stats in a row, no frame of their own ── */
+.t-cb-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+}
+.t-cb-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 280px;
+}
+.t-cb-stat__label { font-size: var(--fs-sm); color: var(--term-muted); }
+.t-cb-stat__value {
+  font-size: var(--fs-4xl);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: var(--ls-tight);
+  font-variant-numeric: tabular-nums;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.t-cb-stat__delta {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--term-muted);
+}
+.t-cb-stat__delta[data-dir='up'] { color: var(--term-accent-text); }
+.t-cb-stat__delta[data-dir='down'] { color: var(--term-waiting-text); }
+.t-cb-stat .michi-doc-stat__spark { margin-top: 4px; }
+
+/* ── Touch: buttons 40px, rows 44px (ST-21), fields 36px with 16px text (TK-10), a slider's band 40px ── */
+@media (hover: none) and (pointer: coarse) {
+  .t-cb-foot .ui-btn {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+  .t-cb-opt,
+  .t-cb-act {
+    min-height: 44px;
+    align-items: center;
+  }
+  .t-cb-opt .t-cb-ind { margin-top: 0; }
+  .t-cb-checkline { min-height: 44px; }
+  .t-chat-blocks .t-cb-input:not(textarea),
+  .t-chat-blocks .t-cb-select,
+  .t-chat-blocks .t-cb-date .mantine-Input-input {
+    height: 36px;
+    min-height: 36px;
+  }
+  /* Fields already take 16px on touch (index.css); the date's picker button reads the same. */
+  .t-chat-blocks .t-cb-date .mantine-Input-input { font-size: var(--fs-2xl); }
+  .t-chat-blocks .t-cb-date .mantine-Input-section { height: 36px; }
+  /* Show grows its hit area, not its look. */
+  .t-cb-sends__toggle {
+    padding: 12px 6px;
+    margin: -12px -6px;
+  }
+  /* A slider takes a 40px band and a 20px thumb; its track stays 4px. */
+  .t-cb-range { height: 40px; }
+  .t-cb-range::-webkit-slider-thumb {
+    width: 20px;
+    height: 20px;
+    margin-top: -8px;
+  }
+  .t-cb-range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
   }
 }
 

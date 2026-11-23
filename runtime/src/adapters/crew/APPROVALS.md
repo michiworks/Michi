@@ -13,7 +13,7 @@
 Runtime 的 sandbox、工具 allowlist 或治理限制。Settings 里的全局 Ask
 即使已开启，也允许对当前请求选择上述有限范围的信任。
 
-想撤销：全局权限开启时，在 **Settings → Model → Permissions** 重新选择
+想撤销：全局权限开启时，在 **Settings → Runtime & model → Permissions** 重新选择
 **Ask**；全局权限关闭时，在当前对话 composer 中重新选择 **Ask**。
 前者清除该用户所有对话的工具授权和临时会话信任；后者只清除当前对话。
 工具信任可以跨该对话的恢复保留，临时会话信任不会写入数据库。分叉对话

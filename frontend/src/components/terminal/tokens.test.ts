@@ -85,6 +85,12 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     expect(contrastRatio(p.bg, p.digest)).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('draws the unread rail at 3:1 on bg, surface and alt, lighter than running on the light palettes', () => {
+    const mark = cssVarsFor(name as keyof typeof PALETTES, p.accent)['--term-digest-mark'];
+    for (const g of [p.bg, p.surface, p.alt]) expect(contrastRatio(mark, g)).toBeGreaterThanOrEqual(3);
+    if (!DARK_PALETTES.has(name as keyof typeof PALETTES)) expect(contrastRatio(mark, p.run)).toBeGreaterThanOrEqual(1.5);
+  });
+
   it('reads the primary button ink (the surface) on its accent fill', () => {
     // .ui-btn--primary / .t-action-btn.is-primary: Send and every text Button.
     expect(contrastRatio(p.surface, p.accent)).toBeGreaterThanOrEqual(4.5);
@@ -214,6 +220,74 @@ describe('the filled danger button', () => {
   });
 });
 
+describe('the primary button', () => {
+  /** The sRGB channels, unrounded, of a `#hex` or of a `color-mix(in srgb, A N%, #b)` whose A is either. */
+  function channelsOf(color: string): number[] {
+    const mix = color.match(/^color-mix\(in srgb, (.+) (\d+)%, (#[0-9a-f]{6})\)$/i);
+    if (!mix) {
+      if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error(`Unsupported color: ${color}`);
+      return [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+    }
+    const [a, b, weight] = [channelsOf(mix[1]), channelsOf(mix[3]), Number(mix[2]) / 100];
+    return a.map((channel, i) => channel * weight + b[i] * (1 - weight));
+  }
+
+  /** What cssVarsFor emits for the button, and the colours it comes to once its references are followed. */
+  function button(palette: keyof typeof PALETTES, accent: string) {
+    const p = PALETTES[palette];
+    const vars = cssVarsFor(palette, accent);
+    const [bg, fg, hover] = [vars['--term-accent-btn-bg'], vars['--term-accent-btn-fg'], vars['--term-accent-btn-hover']];
+    const refs: Record<string, string> = { '--term-surface': p.surface, '--term-fg': p.fg, '--term-accent-btn-bg': bg };
+    const resolve = (value: string) => channelsOf(value.replace(/var\((--[\w-]+)\)/g, (_, ref: string) => refs[ref]));
+    return { bg, fg, hover, fill: resolve(bg), ink: resolve(fg), hoverFill: resolve(hover) };
+  }
+
+  const pairs = (Object.keys(PALETTES) as Array<keyof typeof PALETTES>).flatMap((palette) =>
+    [PALETTES[palette].accent, ...ACCENT_HUES.map(([hue]) => hue)].map((accent) => [palette, accent] as const));
+
+  it('reads its ink at 4.5:1 on its fill and on its hover fill, in every palette with every accent on offer', () => {
+    for (const [palette, accent] of pairs) {
+      const { ink, fill, hoverFill } = button(palette, accent);
+      expect(contrastRatio(ink, fill), `${accent} in ${palette}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(ink, hoverFill), `${accent} in ${palette}, hovered`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(Object.entries(PALETTES))('leaves %s’s own accent as it was: the accent under the surface’s ink, hovering a step toward the text', (name, p) => {
+    expect(button(name as keyof typeof PALETTES, p.accent)).toMatchObject({
+      bg: p.accent,
+      fg: 'var(--term-surface)',
+      hover: 'color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-fg))',
+    });
+  });
+
+  it('keeps a picked hue: the ink changes before the fill does, and the fill steps only as far as 4.5:1 needs', () => {
+    for (const [palette, accent] of pairs) {
+      const p = PALETTES[palette];
+      const { bg, fg, hover } = button(palette, accent);
+      const onSurfaceInk = contrastRatio(p.surface, accent);
+      // The surface's ink wherever it reads; else whichever of the two inks reads better on the hue.
+      const inkIsFg = onSurfaceInk < 4.5 && contrastRatio(p.fg, accent) > onSurfaceInk;
+      const [ink, away] = inkIsFg ? [p.fg, p.surface] : [p.surface, p.fg];
+      expect(fg, `${accent} in ${palette}`).toBe(inkIsFg ? 'var(--term-fg)' : 'var(--term-surface)');
+      // The fill is the hue, or the hue stepped away from its ink; hovering steps it further the same way.
+      const step = bg === accent ? 100 : Number(bg.match(new RegExp(`^color-mix\\(in srgb, ${accent} (\\d+)%, ${away}\\)$`))?.[1]);
+      expect(step, `${accent} in ${palette}: ${bg}`).toBeGreaterThanOrEqual(70);
+      expect(hover).toBe(`color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-${inkIsFg ? 'surface' : 'fg'}))`);
+      for (let less = step + 5; less <= 100; less += 5) {
+        expect(contrastRatio(ink, blend(accent, away, less / 100)), `${accent} in ${palette} at ${less}%`).toBeLessThan(4.5);
+      }
+    }
+  });
+
+  it('takes the text’s ink on a light hue under a light surface and on a dark hue under a dark one', () => {
+    // Cyan read 1.7:1 under Bone’s white ink, ink blue 1.6:1 under Gruvbox’s dark one.
+    expect(button('bone', '#00d9ff')).toMatchObject({ bg: '#00d9ff', fg: 'var(--term-fg)' });
+    expect(button('gruvbox', '#1a4d8f')).toMatchObject({ bg: '#1a4d8f', fg: 'var(--term-fg)' });
+    // Clay misses under both inks on Gruvbox, so its fill steps toward the text under the surface’s ink.
+    expect(button('gruvbox', '#c15f3c')).toMatchObject({ bg: `color-mix(in srgb, #c15f3c 70%, ${PALETTES.gruvbox.fg})`, fg: 'var(--term-surface)' });
+  });
+});
 
 describe('--term-waiting-text', () => {
   it('mixes amber toward fg on the light palettes, is plain amber on the dark ones, and is emitted', () => {

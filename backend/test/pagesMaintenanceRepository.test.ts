@@ -102,10 +102,13 @@ test('maintenance writes need the run to still be this scheduler lease\'s',()=>{
   seedRunAndSource();
   const config=createMaintenanceConfig({workspaceId:'ws',ownerUserId:'alice',jobId:'job',now:20,enabled:true});
   const auth={workspaceId:'ws',ownerUserId:'alice',jobId:'job',runId:'run',claimedBy:'worker',configRevision:config.revision};
-  assertMaintenanceAuthority(auth,30);
-  forEachFenceBreak('run',30,(name)=>assert.throws(()=>assertMaintenanceAuthority(auth,30),PageMaintenanceConflictError,name));
-  assert.throws(()=>assertMaintenanceAuthority({...auth,claimedBy:'another-scheduler'},30),PageMaintenanceConflictError);
-  assertMaintenanceAuthority(auth,30);
+  assertMaintenanceAuthority(auth);
+  forEachFenceBreak('run',30,(name)=>assert.throws(()=>assertMaintenanceAuthority(auth),PageMaintenanceConflictError,name));
+  assert.throws(()=>assertMaintenanceAuthority({...auth,claimedBy:'another-scheduler'}),PageMaintenanceConflictError);
+  assertMaintenanceAuthority(auth);
+  // A lease that expired while its holder was busy is still that holder's until another one takes it.
+  getDb().prepare('UPDATE scheduler_lease SET expires_at=1 WHERE id=1').run();
+  assertMaintenanceAuthority(auth);
 });
 
 test('new source-plan generation can be explicitly bounded for historical reconsideration',()=>{

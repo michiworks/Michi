@@ -256,7 +256,11 @@ test('a pending batch reads only what is left: purged and archived sources are s
   assert.equal(completionCursor(), 0, 'the live source still holds the cursor until it is decided');
 });
 
-const SIGN_IN_STOP = 'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.. Paused after 5 failed runs in a row.';
+const SIGN_IN_ERRORS = [
+  'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.',
+  'stream disconnected before completion: failed to load AWS credentials: AWS credential export command exited with exit status: 1',
+];
+const SIGN_IN_STOP = `${SIGN_IN_ERRORS[0]}. Paused after 5 failed runs in a row.`;
 
 /** The job as the scheduler leaves it after five failed runs in a row. */
 function stopAfterFailures(jobId: string, error: string): void {
@@ -264,11 +268,11 @@ function stopAfterFailures(jobId: string, error: string): void {
     .run(error, now, now, jobId);
 }
 
-test('a sign-in stop is tried again after an hour: a success clears it, a failure stops it again for another hour', async () => {
+for (const signInError of SIGN_IN_ERRORS) test(`a sign-in stop retries hourly and clears on success: ${signInError}`, async () => {
   const executor = new Executor();
   const { scheduler, job } = maintenanceScheduler(executor);
   completeSource('turn-a');
-  stopAfterFailures(job.id, SIGN_IN_STOP);
+  stopAfterFailures(job.id, `${signInError}. Paused after 5 failed runs in a row.`);
   scheduler.start();
   try {
     await scheduler.tick();
@@ -279,7 +283,7 @@ test('a sign-in stop is tried again after an hour: a success clears it, a failur
     await scheduler.tick();
     await until(() => executor.started.length === 1);
     assert.equal(scheduler.getJob(job.id).autoPaused, false, 'the retry runs unpaused');
-    executor.started[0].resolve({ status: 'failed', summary: null, error: 'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.' });
+    executor.started[0].resolve({ status: 'failed', summary: null, error: signInError });
     await until(() => scheduler.getJob(job.id).activeRunId === null);
     const again = scheduler.getJob(job.id);
     assert.equal(again.autoPaused, true, 'one more failure stops it again');
@@ -304,12 +308,12 @@ test('a sign-in stop is tried again after an hour: a success clears it, a failur
   }
 });
 
-test('a renewed sign-in runs a sign-in stop at once; one more failure waits an hour again', async () => {
+for (const signInError of SIGN_IN_ERRORS) test(`a renewed sign-in immediately retries and respects the next failure: ${signInError}`, async () => {
   const executor = new Executor();
   let renewedAt: number | null = null;
   const { scheduler, job } = maintenanceScheduler(executor, () => renewedAt);
   completeSource('turn-a');
-  stopAfterFailures(job.id, SIGN_IN_STOP);
+  stopAfterFailures(job.id, `${signInError}. Paused after 5 failed runs in a row.`);
   scheduler.start();
   try {
     now += 5 * 60_000;
@@ -320,7 +324,7 @@ test('a renewed sign-in runs a sign-in stop at once; one more failure waits an h
     now += 60_000;
     await scheduler.tick();
     await until(() => executor.started.length === 1);
-    executor.started[0].resolve({ status: 'failed', summary: null, error: 'Claude authentication failed. Refresh the CLI credentials and retry; the original session is retained.' });
+    executor.started[0].resolve({ status: 'failed', summary: null, error: signInError });
     await until(() => scheduler.getJob(job.id).activeRunId === null);
     assert.equal(scheduler.getJob(job.id).autoPaused, true);
 

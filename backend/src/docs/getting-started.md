@@ -18,7 +18,7 @@ For an existing source installation, preserve local changes, pull the public `ma
 
 ## 1. Choose where work runs
 
-Create or select a workspace pointing to your project folder. For a remote workspace, choose the saved connection and a path that exists on that server. The backend owns chat data, runtime processes and filesystem operations for the workspace.
+Michi does not ask for a workspace when it first opens. Until you create one, chats you start from Home go to **Chats**, a workspace with no folder. When the agent needs your project, create a workspace with **New workspace** and point it at your project folder. For a remote workspace, choose the saved connection and a path that exists on that server. The backend owns chat data, runtime processes and filesystem operations for the workspace.
 
 Use a disposable project folder while learning so that you can inspect a small file-writing exercise.
 

@@ -26,7 +26,12 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.sidebar-section-label__action:hover,
+@media (hover: hover) {
+  .sidebar-section-label__action:hover {
+    color: var(--term-fg);
+    background: var(--term-hover-bg, var(--term-alt));
+  }
+}
 .sidebar-section-label__action[aria-current='page'] {
   color: var(--term-fg);
   background: var(--term-hover-bg, var(--term-alt));
@@ -45,91 +50,45 @@
   overscroll-behavior: contain;
 }
 
-/* ── Narrow drawer's first row: New chat + Search ─────────────────────────── */
-.sidebar-new-row {
-  flex: none;
-  display: flex;
-  gap: 6px;
-  padding: 10px var(--sb-spine-right, 12px) 4px var(--sb-spine-left, 12px);
-}
-.sidebar-new-row .ui-btn {
-  height: 30px;
-  border-color: var(--term-line);
-  color: var(--term-mid);
-}
-@media (hover: hover) {
-  .sidebar-new-row .ui-btn:hover:not(:disabled) {
-    color: var(--term-fg);
-  }
-}
-.sidebar-new-row .ui-btn svg {
-  flex: none;
-}
-/* Two classes: these override .ui-btn's padding wherever index.css lands. */
-.sidebar-new-row .sidebar-new-row__new {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 0 10px;
-  font-weight: 500;
-}
-.sidebar-new-row__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sidebar-new-row__kbd {
-  margin-left: auto;
-  font-family: var(--ui-font);
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
-}
-.sidebar-new-row .sidebar-new-row__search {
-  flex: none;
-  width: 30px;
-  padding: 0;
-}
-/* The phone drawer: finger-sized, and no keyboard shortcut to show. */
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .sidebar-new-row .ui-btn { height: 40px; }
-  .sidebar-new-row .sidebar-new-row__search { width: 40px; }
-  .sidebar-new-row__kbd { display: none; }
-}
-
-/* ── View tabs: By project / Recent ───────────────────────────────────────── */
+/* ── View tabs: By project / Recent (+ narrow drawer Search) ──────────────── */
 /* Outside the list's scroller, so they stay put while it scrolls. */
-.sidebar-view-tabs {
+.sidebar-view-bar {
   flex: none;
   display: flex;
-  gap: 14px;
+  align-items: center;
+  gap: 8px;
   padding: 8px var(--sb-spine-right, 16px) 2px var(--sb-spine-left, 12px);
 }
+.sidebar-view-tabs {
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+}
+.sidebar-view-search {
+  position: relative;
+  margin-left: auto;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--term-mid);
+}
+/* Touch hit target ≥40×40 without inflating the tab bar's visual height (ST-21). */
+@media (max-width: 700px), (pointer: coarse) {
+  .sidebar-view-search::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+}
+/* Each tab is a .t-underline-tab (index.css), which draws its states. */
 .sidebar-view-tabs__tab {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-height: 24px;
   padding: 0;
-  border: 0;
-  border-bottom: 1.5px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--term-muted);
-  font-family: var(--ui-font);
   font-size: var(--fs-md);
   font-weight: 500;
-  cursor: pointer;
-}
-.sidebar-view-tabs__tab:hover {
-  color: var(--term-fg);
-}
-.sidebar-view-tabs__tab[aria-selected='true'] {
-  color: var(--term-fg);
-  border-bottom-color: var(--term-fg);
-}
-.sidebar-view-tabs__tab:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
 }
 .sidebar-view-tabs__count {
   font-size: var(--fs-xs);
@@ -193,9 +152,16 @@
   font-size: var(--fs-sm);
   cursor: pointer;
 }
-.sidebar-conn-chip:hover {
-  color: var(--term-fg);
-  background: var(--term-hover-bg, var(--term-alt));
+@media (hover: hover) {
+  .sidebar-conn-chip:hover {
+    color: var(--term-fg);
+    background: var(--term-hover-bg, var(--term-alt));
+  }
+  /* Card-mode leaf rows reveal ⋯ on hover without an opaque mask strip, so
+     shrink the title box on hover to keep faded letters clear of ⋯. */
+  .terminal-sidebar[data-row-style]:not([data-row-style='classic']) [data-sidebar-row]:hover > .sb-row-title:not([data-kebab-cleared]) {
+    margin-right: 22px;
+  }
 }
 .sidebar-conn-chip:focus-visible {
   outline: var(--focus-ring);
@@ -344,6 +310,13 @@
     --sb-caret-w: 40px;
   }
 }
+/* Without hover the rows' ⋯ is gone (index.css; a long press opens the menu),
+   so the caret column takes the row end instead of keeping its room. */
+@media (hover: none) {
+  .terminal-sidebar {
+    --sb-caret-mr: 0px;
+  }
+}
 /* A finger on it presses the column alone (data-own-press, lib/touchContextMenu.ts),
    with the card rows' hover tint: it stacks on a current row's fill, where a
    solid fill would punch a lighter hole. */
@@ -352,29 +325,39 @@
   background: var(--sb-card-hover);
 }
 
-/* ── Row state chips (RowAttentionChip) ───────────────────────────────────── */
-/* A row says what it needs after its title: "Needs you" in the waiting hue,
-   "Failed" in the danger one, both from the workflow chips (its colours come
-   in as --sb-attn-*). The sidebar's tighter box: 18px tall against the run
-   chip's 20, and square-ish rather than a pill, so it sits inside a 24px row
-   without lifting it. It never widens the row — the title shrinks first. */
+/* ── Row states (RowAttentionChip) ────────────────────────────────────────── */
+/* A row says what it needs in words, with no fill: "Needs you" in the waiting
+   hue, "Failed" in the danger one, both from the workflow chips (the colour
+   comes in as --sb-attn-fg). Every other row state is a 2px rail or a dot, so
+   a filled box was the heaviest thing in the sidebar. It never widens the
+   row: the title, or on a card's second line the workspace name, shrinks first. */
 .sb-attn {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--ui-radius-sm);
   font-family: var(--ui-font);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   font-weight: 500;
-  line-height: 1;
   white-space: nowrap;
   color: var(--sb-attn-fg);
-  background: var(--sb-attn-bg);
 }
-/* On a workspace row the chip is the last thing in the name line, so it goes
-   to the row's end — its threads' chips line up under it. */
+/* On a card's second line it follows the workspace name, at that line's size. */
+[data-row-workspace] > .sb-attn {
+  font-size: inherit;
+}
+.sb-attn-sep {
+  flex: none;
+  color: var(--term-faint);
+}
+/* A one-line row's word sits where the hover ⋯ lands, so it gives way while
+   the ⋯ shows. Without hover there is no ⋯ to give way to (index.css), and a
+   tap's emulated hover must not change what shows. */
+@media (hover: hover) {
+  .t-row-hover:is(:hover, :focus-visible, :has(:focus-visible), :has(> .row-kebab.is-open)) .sb-attn[data-yields] {
+    visibility: hidden;
+  }
+}
+/* On a workspace row the word is the last thing in the name line, so it goes
+   to the row's end. The hover actions push it in rather than cover it
+   (.ws-head__name padding above). */
 .ws-head__name > .sb-attn {
   margin-left: auto;
 }

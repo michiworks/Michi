@@ -1,0 +1,55 @@
+/* Settings › Delegation (DelegationPane): a policy's profiles and rules as
+   cards of labelled fields, the memory editor's box (memory.css). */
+.delegation-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--settings-card);
+}
+.delegation-item__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 8px 12px;
+}
+.delegation-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.delegation-field[data-wide] { grid-column: 1 / -1; }
+.delegation-field__label {
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+}
+.delegation-item__actions { display: flex; justify-content: flex-end; }
+.delegation-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.delegation-empty .settings-section__status { margin: 0; }
+.delegation-limit.ui-input { width: 120px; }
+.delegation-guidance.ui-input { resize: vertical; line-height: 1.5; }
+.delegation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+.delegation-actions__state {
+  margin-left: auto;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+}
+.delegation-actions + .settings-row__note p { margin: 0; }
+
+/* A phone: one field per line, at the touch height the memory fields use. */
+.terminal-settings[data-stacked] .delegation-item__fields { grid-template-columns: minmax(0, 1fr); }
+.terminal-settings[data-stacked] .delegation-item :is(.ui-input, .ui-select) { height: 40px; }

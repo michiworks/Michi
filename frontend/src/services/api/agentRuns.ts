@@ -16,6 +16,7 @@ import {
   type AgentResourceIdentity, type LocatedAgentResource,
   backendConnectionIdFromApiBase, locatedAgentResource,
 } from '../../state/agentIdentity';
+import { parseRunDelegation, type RunDelegation } from './delegationPolicies';
 import { readSseStream, SseHttpError } from './sseParser';
 import { fetchStream } from './streamTransport';
 
@@ -75,7 +76,7 @@ export async function getAgentRun(identity: AgentResourceIdentity, signal?: Abor
   return locatedAgentResource(identity.backendConnectionId, parseAgentRunDtoV1(field(payload, 'run')));
 }
 
-export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<AgentRunDetailV1>> {
+export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<Omit<AgentRunDetailV1, 'delegation'> & { delegation: RunDelegation | null }>> {
   const payload = await jsonResponse(await backendFetch(`${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}`, { signal }), 'getAgentRunDetail');
   if (!payload || typeof payload !== 'object') throw new Error('getAgentRunDetail returned a malformed payload');
   const detail = payload as Record<string, unknown>;
@@ -83,7 +84,7 @@ export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?
   const attempts = Array.isArray(detail.attempts) ? detail.attempts.map((attempt, index) => parseAgentRunAttemptDtoV1(attempt, `attempts[${index}]`)) : [];
   const events = Array.isArray(detail.events) ? detail.events.map((event: unknown, index: number) => parseAgentRunEventV1(event, `events[${index}]`)) : [];
   const interactions = Array.isArray(detail.interactions) ? detail.interactions.map((interaction, index) => parseAgentRunInteractionDtoV1(interaction, `interactions[${index}]`)) : [];
-  return locatedAgentResource(identity.backendConnectionId, { run, attempts, events, interactions });
+  return locatedAgentResource(identity.backendConnectionId, { run, attempts, events, interactions, delegation: parseRunDelegation(detail.delegation) });
 }
 
 export async function getAgentRunEvents(identity: AgentResourceIdentity, afterSeq = -1, signal?: AbortSignal): Promise<AgentRunEventV1[]> {

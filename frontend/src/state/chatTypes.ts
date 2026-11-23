@@ -1,7 +1,7 @@
 import type { AgentSessionState, ChatStreamEnvelope, ChatStreamPayloads, SteerMessageOptions } from 'michi-shared';
 import type { AgentCommand, AgentReasoning, PlanEntry, RuntimeId, SessionMode } from '../services/api';
 import type { AgentStatus, PermissionRequest, TreeMessagePageEntry } from '../services/api';
-import type { MentionRecord } from '../components/mentions';
+import type { MentionKind, MentionRecord } from '../components/mentions';
 import type { AttachmentRef } from '../lib/composerAttachments';
 import type { UserInputAnswer, UserInputQuestion } from '../services/chatStreamEvents';
 import type { AutoContinueSource, BranchOverviewEntry, LeanNodeField, SteeringReport, TurnEndMark } from 'michi-shared';
@@ -153,7 +153,7 @@ export interface UserSendMeta {
    */
   displayText?: string;
   /** Structured mention records from the composer. Persisted on the ChatMessage for click navigation. */
-  mentions?: Array<{ kind: 'context' | 'node'; refId: string; label: string }>;
+  mentions?: Array<{ kind: MentionKind; refId: string; label: string }>;
   /**
    * A retry, or an edit that keeps its /name, of a message that ran a skill
    * (ChatMessage.skill): that skill runs again by its id rather than by what
@@ -273,12 +273,12 @@ export interface ChatMessage {
   comments?: PendingComment[];
   /**
    * Structured mention records for this user message. Each entry preserves
-   * the kind (context or node), the refId (contextId or nodeId), and the
+   * the kind (context, node or page), the refId (contextId, nodeId or pageId), and the
    * display label. Used by highlightMentions to render clickable chips that
    * can navigate to the referenced artifact or conversation node.
    * Optional — historical messages rely on text-based matching as fallback.
    */
-  mentions?: Array<{ kind: 'context' | 'node'; refId: string; label: string }>;
+  mentions?: Array<{ kind: MentionKind; refId: string; label: string }>;
   /**
    * Set when this user message was relayed, with user approval, from another
    * thread's agent (send_to_thread). `text` then holds only the relayed body.
@@ -363,8 +363,8 @@ export interface ComposerMention {
   start: number;
   /** Exclusive: index of the first char after the chip body. */
   end: number;
-  kind: 'context' | 'node';
-  /** contextId for kind='context'; nodeId for kind='node'. */
+  kind: MentionKind;
+  /** contextId for kind='context'; nodeId for kind='node'; pageId for kind='page'. */
   refId: string;
   /** Display label (without leading @). What the chip renders. */
   label: string;
@@ -659,7 +659,7 @@ export interface ChatNodeState {
   /**
    * Set when the turn the queue waited for ended in an error, or in a Stop
    * (queueStopped), with the queue non-empty. The queue waits for the user
-   * (Send now, or × each entry), whatever turn ends next.
+   * (Send now, or taking each entry back), whatever turn ends next.
    */
   queueErrored?: boolean;
   /** With queueErrored: the user stopped that turn, here or in another window. */
@@ -725,12 +725,19 @@ export interface PendingComment {
  * A message the user composed while node N was streaming. Held in
  * memory on N until the stream ends, then flushed as one combined
  * user message via sendMessage. Paused on stream error or Stop (the
- * `queueErrored` flag) until the user sends it, or on dequeue (when the user × the pill — TPane restores the
+ * `queueErrored` flag) until the user sends it, or on dequeue (when the user takes its line back — TPane restores the
  * entry to the composer draft).
  */
 export interface PendingQueuedMessage {
   /** A steer request owns this entry until it settles; do not auto-flush it. */
   steering?: boolean;
+  /**
+   * The entry that the steer request which last carried this one named on the
+   * wire (SteerMessageOptions.queueId): that request's receipt takes this
+   * entry too. It outlives a request that failed, whose turn may still have
+   * taken the message, and goes when the request was refused.
+   */
+  steerOf?: string;
   /** Stable id used for dequeue lookups. */
   id: string;
   /** User's literal text, including @chip labels (not wire tokens). */
@@ -813,6 +820,8 @@ export interface ArtifactEntry {
   origin?: { nodeId: string; messageId?: string };
   /** Presence = pinned to the top of the shelf. UI ordering only; NOT injection. */
   pinnedAt?: number;
+  /** The Artifact's page, on a backend with unified pages (server-owned: never sent back). */
+  pageId?: string;
   source: 'user' | 'agent';
   /**
    * `embedded` (default if absent): file lives under the workspace's
@@ -890,7 +899,7 @@ export interface Project {
 
 export type ChatAction =
   /** `temporary`: Home started it as a temporary chat; a branch takes its parent's. */
-  | { type: 'create'; nodeId: string; projectId: string; parentNodeId?: string; mergeSources?: string[]; modeId?: string; temporary?: boolean }
+  | { type: 'create'; nodeId: string; projectId: string; parentNodeId?: string; mergeSources?: string[]; modeId?: string; temporary?: boolean; serviceTier?: string }
   | { type: 'set-permission-mode'; nodeId: string; mode: import('michi-shared').ChatPermissionMode; approveForMe?: boolean }
   | { type: 'set-ultracode'; nodeId: string; enabled: boolean }
   | { type: 'set-service-tier'; nodeId: string; serviceTier: string | null }
@@ -914,7 +923,7 @@ export type ChatAction =
       quotedText?: string;
       attachments?: MessageAttachment[];
       comments?: PendingComment[];
-      mentions?: Array<{ kind: 'context' | 'node'; refId: string; label: string }>;
+      mentions?: Array<{ kind: MentionKind; refId: string; label: string }>;
       /** Not a composer send: the composer draft stays (UserSendMeta.keepDraft). */
       keepDraft?: boolean;
       quoteSource?: import('../lib/quoteSource').AnyQuoteSource;
@@ -926,7 +935,11 @@ export type ChatAction =
   | { type: 'chunk'; nodeId: string; assistantId: string; text: string; observedAt?: number }
   | { type: 'steering-report'; nodeId: string; assistantId: string; reports: SteeringReport[] }
   | { type: 'steer-accepted'; nodeId: string; data: ChatStreamPayloads['steer_accepted'] & ChatStreamEnvelope }
-  | { type: 'queue-steering'; nodeId: string; queueId: string; steering: boolean }
+  | {
+      type: 'queue-steering'; nodeId: string; queueId: string; steering: boolean;
+      /** The entry its request names on the wire (PendingQueuedMessage.steerOf); null forgets it. */
+      steerOf?: string | null;
+    }
   | { type: 'thought'; nodeId: string; assistantId: string; text: string; observedAt?: number }
   | { type: 'plan'; nodeId: string; assistantId: string; entries: PlanEntry[] }
   | { type: 'tool-call'; nodeId: string; assistantId: string; tool: ToolCallState; observedAt?: number }
@@ -1125,6 +1138,8 @@ export type ProjectAction =
         source?: 'user' | 'agent';
         origin?: { nodeId: string; messageId?: string };
         kind?: 'embedded' | 'reference' | 'symlink';
+        /** The Artifact's page, as the backend reported it (artifact_saved / artifact_updated). */
+        pageId?: string;
       };
     }
   | {
@@ -1140,6 +1155,8 @@ export type ProjectAction =
         source?: 'user' | 'agent';
         origin?: { nodeId: string; messageId?: string };
         kind?: 'embedded' | 'reference' | 'symlink';
+        /** The Artifact's page, as the backend reported it (artifact_saved / artifact_updated). */
+        pageId?: string;
       };
     }
   | { type: 'delete-context'; projectId: string; contextId: string }
@@ -1468,11 +1485,17 @@ export interface ChatContextValue {
   removePendingComment: (nodeId: string, commentId: string) => void;
   /** Drop every pending comment on the node. Called by the composer on send. */
   clearPendingComments: (nodeId: string) => void;
-  /** Same-turn native steer. Returns accepted=false when the runtime is invisible. */
-  steerMessage: (nodeId: string, text: string, options?: SteerMessageOptions) => Promise<boolean>;
+  /**
+   * Same-turn native steer. Returns accepted=false when the runtime is invisible.
+   * `queueIds`: every queued entry the text combines; `options.queueId` names
+   * the last of them on the wire. The request owns them until it settles.
+   * Accepted, they leave the queue. Otherwise they wait again, and go at once
+   * when the turn ended meanwhile, as its end would have sent them.
+   */
+  steerMessage: (nodeId: string, text: string, options?: SteerMessageOptions, queueIds?: readonly string[]) => Promise<boolean>;
   /** Push a queued message onto the node (used while streaming). */
   queueMessage: (nodeId: string, message: PendingQueuedMessage) => void;
-  /** Remove a queued message by id (used when the user × the pill). */
+  /** Remove a queued message by id (the user took it back to edit). */
   dequeueMessage: (nodeId: string, messageId: string) => void;
   /** Clear the queue and the errored flag on a node. */
   flushQueue: (nodeId: string) => void;

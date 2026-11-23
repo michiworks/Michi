@@ -66,7 +66,7 @@ export function createMaintenanceAccessTools(
       throw new Error('This maintenance turn no longer owns the tool call');
     }
     if (deps.assertAuthority) deps.assertAuthority(context);
-    else assertMaintenanceAuthority(context, Date.now());
+    else assertMaintenanceAuthority(context);
     return context;
   };
   const internal = (context: MaintenanceExecutionContext) => deps.internalTools(context).filter(t => isMaintenanceInternalTool(t.name));

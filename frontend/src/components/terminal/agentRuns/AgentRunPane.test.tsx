@@ -46,6 +46,14 @@ describe('AgentRunPane', () => {
     expect(screen.queryByRole('dialog', { name: 'Agent metadata' })).toBeNull();
   });
 
+  it('names the delegation policy rule the Run was spawned under, or only its profile when spawn_agent named that', () => {
+    const { rerender } = render(<AgentRunPane run={resource} delegation={{ taskClass: 'simple_research', profileName: 'codex-quick' }} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Agent metadata' }));
+    expect(screen.getByTestId('run-metadata-popover').textContent).toContain('policySimple research → codex-quick');
+    rerender(<AgentRunPane run={resource} delegation={{ taskClass: null, profileName: 'codex-quick' }} onClose={() => {}} />);
+    expect(screen.getByTestId('run-metadata-popover').textContent).toContain('policycodex-quickenvironment');
+  });
+
   it('moves focus into agent metadata, and back to the name on Esc and on a press outside it', async () => {
     render(<AgentRunPane run={resource} attempts={[attempt]} events={events} onClose={() => {}} />);
     const name = screen.getByRole('button', { name: 'Agent metadata' });
@@ -116,6 +124,14 @@ describe('AgentRunPane', () => {
     expect(screen.queryByTestId('pending-interaction-actions')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close Run Pane' }));
     expect(close).toHaveBeenCalledWith({ backendConnectionId: 'remote-b', id: 'run-pane' });
+  });
+
+  it('says when the parent agent, not the user, answered a permission', () => {
+    const answered = (response: AgentRunInteractionDtoV1['response']) => ({ ...pending, status: 'resolved' as const, response, resolvedAt: 5 });
+    const { rerender } = render(<AgentRunPane run={resource} interactions={[answered({ decision: 'allow' })]} onClose={() => {}} />);
+    expect(screen.getByText('resolved')).not.toBeNull();
+    rerender(<AgentRunPane run={resource} interactions={[answered({ version: 1, text: 'no', decision: 'deny', answeredBy: { kind: 'parent_agent', nodeId: 'chat-a' } })]} onClose={() => {}} />);
+    expect(screen.getByText('denied by the parent agent')).not.toBeNull();
   });
 
   it('keeps Allow, aria-disabled, while its answer is sent, then gives focus to the answered request', () => {

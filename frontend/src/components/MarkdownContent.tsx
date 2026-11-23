@@ -10,6 +10,7 @@ import { remarkCurrencyGuard } from './remarkCurrencyGuard';
 import { rehypeFileLinks, fileLinkPath } from './rehypeFileLinks';
 import { rehypeAutolinkBareUrls } from './rehypeAutolinkBareUrls';
 import { remarkCjkAutolinkBoundary } from './remarkCjkAutolinkBoundary';
+import { remarkLiteralHtml } from './remarkLiteralHtml';
 import { rehypeLocalOnly } from './rehypeLocalOnly';
 import LegacyCodeBlock, { languageFromClassName } from './LegacyCodeBlock';
 import MarkdownFeatureTable from './MarkdownFeatureTable';
@@ -50,6 +51,12 @@ export interface MarkdownFeatureProfile {
    * the message's own click handler opens them. Default false.
    */
   mentionButtons?: boolean;
+  /**
+   * true: raw HTML renders as the text written, so a user message shows
+   * `<Button>` as typed; only highlightMentions' mention chips stay elements
+   * (remarkLiteralHtml). Default false.
+   */
+  literalHtml?: boolean;
 }
 
 export interface MarkdownContentProps {
@@ -115,7 +122,7 @@ const sanitizeSchema = {
     // (which runs afterwards) can find the math nodes to render.
     // Also allow mention-chip spans with data-mention for user message @mentions.
     div: [...(defaultSchema.attributes?.div ?? []), ['className', 'math', 'math-display']],
-    span: [...(defaultSchema.attributes?.span ?? []), ['className', 'math', 'math-inline', 'mention-chip'], 'dataMention', 'dataMentionKind', 'dataNodeId'],
+    span: [...(defaultSchema.attributes?.span ?? []), ['className', 'math', 'math-inline', 'mention-chip'], 'dataMention', 'dataMentionKind', 'dataNodeId', 'dataPageId'],
   },
 };
 
@@ -412,7 +419,10 @@ function MarkdownContentInner({
   // remark-math to revert its false positives back to plain text: currency
   // (e.g. "$5 to $10") and leaked `${…}` template/shell interpolations (e.g.
   // "${API_BASE_URL}/x/${id}"), so neither is mis-rendered as a formula.
-  const remarkPlugins = useMemo(() => [remarkMath, remarkCurrencyGuard], []);
+  const remarkPlugins = useMemo(
+    () => (features?.literalHtml ? [remarkMath, remarkCurrencyGuard, remarkLiteralHtml] : [remarkMath, remarkCurrencyGuard]),
+    [features?.literalHtml],
+  );
   const cjkRemarkPlugins = useMemo(
     () => features?.cjk
       ? [remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]
@@ -465,7 +475,7 @@ function MarkdownContentInner({
       const external = /^https?:\/\//i.test(url);
       const mailto = /^mailto:/i.test(url);
       const content = ht ? highlightChildren(children, ht) : children;
-      const filePath = fileLinkPath(url);
+      const filePath = fileLinkPath(url, true);
       if (linkRenderer && url && linkRenderer.matches(url)) return <>{linkRenderer.render(url, content)}</>;
 
       // Non-external, non-mailto links (relative paths, hash anchors, bare
@@ -482,7 +492,7 @@ function MarkdownContentInner({
             // Dispatch a bubbling custom event so ancestor components can
             // handle it without prop drilling (e.g. TPane → openArtifactPane).
             e.currentTarget.dispatchEvent(
-              new CustomEvent('michi:internal-link', { bubbles: true, detail: { href: filePath ?? url } }),
+              new CustomEvent('michi:internal-link', { bubbles: true, detail: { href: filePath ?? url, filePath } }),
             );
           }
         }
@@ -492,7 +502,7 @@ function MarkdownContentInner({
         <a
           {...props}
           href={href}
-          title={filePath ? `Open ${filePath} in pane` : props.title}
+          title={filePath ? `Open ${filePath}` : props.title}
           data-file-link={filePath ? true : undefined}
           onClick={handleClick}
           {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}

@@ -58,6 +58,10 @@ async function boot(page: Page, extra: object[] = []) {
 
 /** Selects one paragraph of the answer the way a pointer does. */
 async function selectPara(page: Page, index: number) {
+  // Saving can leave the pointer on a marked passage, whose hover card covers
+  // the next paragraph. Move off the transcript before starting a new drag.
+  await page.getByRole('textbox', { name: 'Message', exact: true }).hover();
+  await expect(page.getByRole('group', { name: 'Reply to this passage' })).toHaveCount(0);
   const para = page.locator('[data-msg-id="a1"] p').nth(index);
   await para.scrollIntoViewIfNeeded();
   const box = await para.evaluate((el) => {
@@ -120,12 +124,12 @@ test('five comments and a quote keep the composer one row tall, and scroll sidew
   expect(await row.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
 });
 
-test('a chip opens the full list above the composer, where a note is edited', async ({ page }) => {
+test('one click edits the chosen comment and updates its chip and the marked passage', async ({ page }) => {
   await boot(page);
   await addComment(page, 0, NOTES[0]);
   await addComment(page, 1, NOTES[1]);
 
-  const chip = page.getByRole('button', { name: `Comment: ${NOTES[1]}`, exact: true });
+  const chip = page.getByRole('button', { name: `Comment: ${NOTES[0]}`, exact: true });
   await chip.click();
   await expect(card(page)).toBeVisible();
   // Over the transcript, above the composer, as wide as it.
@@ -135,10 +139,17 @@ test('a chip opens the full list above the composer, where a note is edited', as
   await expect(card(page).locator('.t-ctx.is-comment')).toHaveCount(2);
   // It opens on the chip's own comment, with its note ready to take the edit.
   await expect(card(page).locator('[data-target]')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: `Edit comment: ${NOTES[1]}` })).toBeFocused();
-
-  await page.getByRole('button', { name: `Edit comment: ${NOTES[1]}` }).click();
   const field = card(page).getByRole('textbox', { name: 'Edit comment' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(NOTES[0]);
+  await field.fill('Is it the timestamp?');
+  // Press the other row beyond its text while the first edit is still open.
+  const other = card(page).getByRole('button', { name: `Edit comment: ${NOTES[1]}`, exact: true });
+  const box = (await other.boundingBox())!;
+  await other.click({ position: { x: box.width - 6, y: box.height - 4 } });
+  await expect(tray(page).getByRole('button', { name: 'Comment: Is it the timestamp?', exact: true })).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(NOTES[1]);
   await field.fill('Break the 9 minutes down by step, please.');
   await page.keyboard.press('Meta+Enter');
   await expect(card(page).getByRole('button', { name: 'Edit comment: Break the 9 minutes down by step, please.' })).toBeFocused();
@@ -148,10 +159,47 @@ test('a chip opens the full list above the composer, where a note is edited', as
   const edited = page.getByRole('button', { name: 'Comment: Break the 9 minutes down by step, please.', exact: true });
   await expect(edited).toBeFocused();
 
+  const mark = page.locator('[data-msg-id="a1"] p').nth(1).locator('.t-reply-quote-mark').first();
+  await mark.hover();
+  await expect(page.getByRole('group', { name: 'Reply to this passage' })).toContainText('Break the 9 minutes down by step, please.');
+
   // Its × takes the comment out of the send.
+  await edited.hover();
   await page.getByRole('button', { name: 'Remove comment: Break the 9 minutes down by step, please.' }).click();
   await expect(tray(page).locator('.t-ctx-chip')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: `Comment: ${NOTES[0]}`, exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Comment: Is it the timestamp?', exact: true })).toBeFocused();
+});
+
+test('on its way to the bar the pointer crosses a commented line above without opening its card', async ({ page }) => {
+  await boot(page);
+  await addComment(page, 0, NOTES[0]);
+  await selectPara(page, 1);
+  await page.evaluate(() => {
+    const seen = () => !!document.querySelector('[role="group"][aria-label="Reply to this passage"]');
+    const w = window as unknown as { cardSeen: boolean };
+    w.cardSeen = seen();
+    new MutationObserver(() => { w.cardSeen ||= seen(); }).observe(document.body, { childList: true, subtree: true });
+  });
+  // From the far end of the selection's first line, slanting up to the bar
+  // across the commented line beside it.
+  const end = await page.locator('[data-msg-id="a1"] p').nth(1).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const first = Array.from(range.getClientRects()).filter(r => r.width > 0)[0];
+    return { x: first.right - 4, y: first.top + first.height / 2 };
+  });
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  const quote = (await page.getByRole('button', { name: 'Quote', exact: true }).boundingBox())!;
+  await page.mouse.move(quote.x + quote.width / 2, quote.y + quote.height / 2, { steps: 40 });
+  expect(await page.evaluate(() => (window as unknown as { cardSeen: boolean }).cardSeen)).toBe(false);
+  const comment = page.getByRole('button', { name: 'Comment', exact: true });
+  await comment.click();
+  await expect(page.getByPlaceholder('your reply to this passage…')).toBeVisible();
+
+  // Once the bar is gone the commented line hovers as before.
+  await page.keyboard.press('Escape');
+  await page.locator('[data-msg-id="a1"] p').first().locator('.t-reply-quote-mark').first().hover();
+  await expect(page.getByRole('group', { name: 'Reply to this passage' })).toContainText(NOTES[0]);
 });
 
 /**
@@ -214,7 +262,7 @@ test("the tray's small buttons take 24px, and 40px on touch, short of their neig
   expect(await hitAt(page, edge - 2, c.y + c.height / 2)).toBe('Close');
   expect(await card(page).evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
 
-  await page.keyboard.press('Escape');
+  await close.click();
   await expect(card(page)).toHaveCount(0);
   await settled(page, tray(page));
   x = (await tray(page).getByRole('button', { name: removeFirst }).boundingBox())!;

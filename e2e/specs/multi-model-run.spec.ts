@@ -57,6 +57,26 @@ function mmRun(multiModel: MultiModelRunView, revision: number, patch: Partial<W
 const LIVE_TAIL = ['#### Where the turns go', '', ...Array.from({ length: 12 }, (_, index) => `- **Step ${index + 1}** writes a \`cursor\` per turn`), '', 'Newest line so far'].join('\n');
 
 const proposed = () => mmRun(view(), 1);
+/** Codex's answer failed; Pi still answers. */
+const failedRow = () => mmRun(view({
+  phase: 'running', startedAt: Date.now() - 9_000,
+  threads: [
+    sol({ childNodeId: 'mm-c1', steps: [{ kind: 'answer', round: 0, status: 'failed', startedAt: Date.now() - 9_000, endedAt: Date.now() - 4_000, error: 'session expired' }, { kind: 'review', round: 1, status: 'pending' }] }),
+    argon({ childNodeId: 'mm-c2', steps: [{ kind: 'answer', round: 0, status: 'running', startedAt: Date.now() - 9_000, now: 'Reading the extraction code' }, { kind: 'review', round: 1, status: 'pending' }] }),
+  ],
+}), 4);
+
+/** The models the Replace and Add pickers offer (GET /multi-model/ready-models). */
+const READY_MODELS = {
+  version: 1,
+  runtimes: [
+    { runtimeId: 'codex', label: 'Codex', defaultModelId: 'sol', defaultProviderId: null, models: [{ modelId: 'sol', label: 'GPT-6.1 Sol' }, { modelId: 'astra', label: 'GPT-6 Astra' }] },
+    {
+      runtimeId: 'pi', label: 'Pi', defaultModelId: 'argon', defaultProviderId: 'google', models: [],
+      providers: [{ providerId: 'google', label: 'Google', models: [{ modelId: 'argon', label: 'Gemini 4 Argon' }, { modelId: 'neon', label: 'Gemini 4 Neon' }] }],
+    },
+  ],
+};
 const started = () => mmRun(view({
   phase: 'running', startedAt: Date.now() - 5_000,
   threads: [
@@ -149,6 +169,13 @@ async function openChat(page: Page) {
       await route.fulfill({ json: { run: current } });
       return true;
     }
+    if (method === 'GET' && path === '/multi-model/ready-models') { await route.fulfill({ json: READY_MODELS }); return true; }
+    const edit = path === `/multi-model-runs/${RUN_ID}/plan` ? 'plan' : path.match(new RegExp(`^/multi-model-runs/${RUN_ID}/threads/([^/]+)/replace$`))?.[1];
+    if ((method === 'PATCH' || method === 'POST') && edit) {
+      posts.push(`${edit === 'plan' ? 'plan' : `replace ${edit}`} ${route.request().postData()}`);
+      await route.fulfill({ json: { run: current } });
+      return true;
+    }
     if (path === '/agent-runs') { await route.fulfill({ json: { runs: [] } }); return true; }
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
@@ -198,6 +225,98 @@ test('the plan card starts the run and turns into progress; a branch approval is
   await expect(approval).toHaveCount(0);
   await expect(badge).toHaveAttribute('data-state', 'running');
   expect(errors).toEqual([]);
+});
+
+test.describe('the ready-models picker', () => {
+  // Short enough that the chat scrolls under the card.
+  test.use({ viewport: { width: 1280, height: 560 } });
+
+  test('hangs under its row in a portal, follows the chat as it scrolls, and picks without opening anything', async ({ page }, info) => {
+    const { message, posts, errors } = await openChat(page);
+    const card = message.getByTestId('multi-model-card');
+    const row = card.getByTestId('mm-plan-row').first();
+    const toggle = row.getByRole('button', { name: 'Replace Codex · GPT-6.1 Sol' });
+    await toggle.click();
+    const picker = page.getByRole('dialog', { name: 'Replace Codex · GPT-6.1 Sol · ready models only' });
+    await expect(picker).toBeVisible();
+    expect(await picker.evaluate((el) => [el.parentElement === document.body, el.classList.contains('michi-menu'), el.getAttribute('data-escape-layer')])).toEqual([true, true, 'over']);
+    await expect(picker.getByRole('button', { name: /GPT-6\.1 Sol/ })).toBeFocused();
+    await expect(picker.getByRole('button', { name: /GPT-6\.1 Sol/ })).toContainText('Current');
+    await expect(picker.getByRole('button', { name: /Gemini 4 Argon/ })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath('replace-picker.png'), animations: 'disabled' });
+
+    // Under its row (or over it, where the window runs out below), its left edge on the row's.
+    const attached = async () => {
+      const [rowBox, box] = await Promise.all([row.boundingBox(), picker.boundingBox()]);
+      if (!rowBox || !box) return null;
+      const below = Math.abs(box.y - (rowBox.y + rowBox.height + 4)) < 1.5;
+      const above = Math.abs(box.y + box.height - (rowBox.y - 4)) < 1.5;
+      return (below || above) && Math.abs(box.x - rowBox.x) < 1.5 ? rowBox.y : null;
+    };
+    await expect.poll(attached).not.toBeNull();
+    const rowAt = await attached();
+    // The chat scrolls under it: it goes with its row.
+    const moved = await page.locator('.terminal-pane[data-node-id="mm-caller"] .terminal-pane__transcript').evaluate((el) => {
+      const from = el.scrollTop;
+      el.scrollTop = from > 0 ? from - 40 : from + 40;
+      return el.scrollTop !== from;
+    });
+    expect(moved).toBe(true);
+    await expect.poll(async () => { const at = await attached(); return at !== null && at !== rowAt; }).toBe(true);
+
+    // A press inside it is its own: the card and the chat under it see nothing.
+    await picker.getByText('Pi', { exact: true }).click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
+
+    await toggle.click();
+    await picker.getByRole('button', { name: /GPT-6 Astra/ }).click();
+    await expect(picker).toBeHidden();
+    await expect.poll(() => posts).toEqual([`plan ${JSON.stringify({ op: 'replace', key: 't1', pick: { runtimeId: 'codex', providerId: null, modelId: 'astra' } })}`]);
+    expect(errors).toEqual([]);
+  });
+
+  test('in the Background work drawer it floats over the card it would be clipped in; Escape closes it, then the drawer', async ({ page }, info) => {
+    const { message, posts, errors, push } = await openChat(page);
+    push(failedRow());
+    const card = message.getByTestId('multi-model-card');
+    await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
+    await card.getByTestId('mm-row').nth(1).click();
+    const drawer = page.getByRole('dialog', { name: 'Background work' });
+    await expect(drawer).toBeVisible();
+    const failed = drawer.getByTestId('multi-model-failed');
+    await failed.getByRole('button', { name: 'Replace model' }).click();
+    const picker = page.getByRole('dialog', { name: 'Replace Codex · GPT-6.1 Sol · ready models only' });
+    await expect(picker).toBeVisible();
+    // Outside the drawer, so neither the card nor the drawer's scroller clips it.
+    expect(await picker.evaluate((el) => !el.closest('[role="dialog"][aria-label="Background work"]'))).toBe(true);
+    const option = picker.getByRole('button', { name: /Gemini 4 Neon/ });
+    await expect(option).toBeVisible();
+    await page.screenshot({ path: info.outputPath('drawer-replace-picker.png'), animations: 'disabled' });
+    expect(await option.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    })).toBe(true);
+    await picker.getByText('Google', { exact: true }).click();
+    await expect(picker).toBeVisible();
+    await expect(drawer).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(drawer).toBeVisible();
+    await expect(failed.getByRole('button', { name: 'Replace model' })).toBeFocused();
+    await failed.getByRole('button', { name: 'Replace model' }).click();
+    await option.click();
+    await expect(picker).toBeHidden();
+    await expect(drawer).toBeVisible();
+    await expect.poll(() => posts).toEqual([`replace t1 ${JSON.stringify({ pick: { runtimeId: 'pi', providerId: 'google', modelId: 'neon' } })}`]);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    expect(errors).toEqual([]);
+  });
 });
 
 test('a row opens the Background work drawer, and Side by side opens the branches next to the chat', async ({ page }) => {

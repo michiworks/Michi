@@ -474,8 +474,9 @@ describe('sessions', () => {
 describe('permissions', () => {
   const { permissions } = createMichiRuntimeHost();
 
-  it('is the port the sessions\' ChatApprovalState uses', () => {
-    assert.equal(permissions, michiPermissionPolicy);
+  it('is the port the sessions\' ChatApprovalState uses, with the delegation policy\'s native subagent rule', () => {
+    for (const [key, method] of Object.entries(michiPermissionPolicy)) assert.equal(permissions[key as keyof typeof permissions], method, key);
+    assert.deepEqual(Object.keys(permissions).filter((key) => !(key in michiPermissionPolicy)), ['nativeSubagentPolicy']);
   });
 
   it('mode → permissionPolicy.chatPermissionMode', (t) => {

@@ -27,9 +27,14 @@ function reserved(requestPath: string): boolean {
 }
 
 export function setupSpaFallback(app: Express, buildDir: string): void {
-  app.use(express.static(buildDir));
+  const root = path.resolve(buildDir);
+  app.use(express.static(root, { setHeaders: (res, file) => {
+    const relative = path.relative(root, file).split(path.sep).join('/');
+    const versioned = /^assets\/[^/]+-[\w-]{8,}\.[a-z0-9]+$/i.test(relative);
+    res.setHeader('Cache-Control', relative === 'index.html' ? 'no-cache' : versioned ? 'public, max-age=31536000, immutable' : 'no-store');
+  } }));
   app.get('/*splat', (req, res, next) => {
     if (reserved(req.path)) return next();
-    res.sendFile('index.html', { root: path.resolve(buildDir) });
+    res.sendFile('index.html', { root, headers: { 'Cache-Control': 'no-cache' } });
   });
 }

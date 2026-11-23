@@ -18,6 +18,7 @@ const HIDDEN = new Set<AgentRunEventType>([
   AgentRunEventType.AttemptStatusChanged,
   AgentRunEventType.Checkpoint,
   AgentRunEventType.Usage,
+  AgentRunEventType.ServiceTier,
   AgentRunEventType.WatchMembershipUpdated,
   AgentRunEventType.WatchFired,
   AgentRunEventType.ParentDeliveryUpdated,

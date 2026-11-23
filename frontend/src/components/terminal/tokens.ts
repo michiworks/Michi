@@ -41,6 +41,12 @@ export interface TerminalTokens {
   digest: string;
   /** Digest fill — pale green background. */
   digestF: string;
+  /**
+   * The digest hue for a thin mark: the sidebar's 2px unread rail. The light
+   * palettes' digest has run's lightness, so on a line that thin the two read
+   * alike; theirs is lighter, at 3:1 on bg, surface and alt. Absent: `digest`.
+   */
+  digestMark?: string;
   /** Violet — tool calls, merge edges, synthesize. */
   mauve: string;
   /** Mauve fill — pale violet background. */
@@ -63,7 +69,7 @@ export const BONE: TerminalTokens = {
   muted: '#70695d', faint: '#8c877c',
   accent: '#b8451f', accentF: '#f4dccf',
   select: '#c48300', selectF: '#f8eccf',
-  digest: '#2f6b4e', digestF: '#d7e7df',
+  digest: '#2f6b4e', digestF: '#d7e7df', digestMark: '#18964c',
   mauve: '#6d4aa8', mauveF: '#ebe4f6',
   danger: '#a8261a',
   // Blue: Bone's accent is rust, too close to danger to mark running.
@@ -76,7 +82,7 @@ export const SLATE: TerminalTokens = {
   muted: '#616876', faint: '#7d8491',
   accent: '#1a4d8f', accentF: '#dbeafe',
   select: '#c48300', selectF: '#fef3c7',
-  digest: '#2f6b4e', digestF: '#d1fae5',
+  digest: '#2f6b4e', digestF: '#d1fae5', digestMark: '#18964c',
   mauve: '#6d4aa8', mauveF: '#ede9fe',
   danger: '#b91c1c',
   run: '#1b6396', runF: '#ddeaf4',
@@ -260,16 +266,18 @@ function contrast(a: number[], b: number[]): number {
  * The accent itself where it reaches `floor` on every ground, else the least
  * step toward the foreground that does, in 5% steps, so a picked hue keeps
  * its look: `color-mix(in srgb, <accent> 95%, <fg>)`, then 90% and on.
+ * `toward` names another colour to step to (accentButtonFor's fill under
+ * the foreground's ink steps to the surface).
  */
-function liftedAccent(p: TerminalTokens, accent: string, grounds: number[][], floor: number): string {
-  const [hue, fg] = [channels(accent), channels(p.fg)];
+function liftedAccent(p: TerminalTokens, accent: string, grounds: number[][], floor: number, toward = p.fg): string {
+  const [hue, end] = [channels(accent), channels(toward)];
   for (let n = 100; n > 0; n -= 5) {
-    const color = blend(hue, fg, n / 100);
+    const color = blend(hue, end, n / 100);
     if (grounds.every((ground) => contrast(color, ground) >= floor)) {
-      return n === 100 ? accent : `color-mix(in srgb, ${accent} ${n}%, ${p.fg})`;
+      return n === 100 ? accent : `color-mix(in srgb, ${accent} ${n}%, ${toward})`;
     }
   }
-  return p.fg;
+  return toward;
 }
 
 /**
@@ -299,6 +307,37 @@ function focusRingFor(palette: TerminalPalette, accent: string): string {
 }
 
 /**
+ * An accent fill that carries ink: its fill, its ink and its hover fill for
+ * the accent in force. The primary button (`<Button variant="primary">` and
+ * Send) reads them, and so does every other one: counts, the other primary
+ * buttons, matched words, a switch's knob, a tick, Mantine's filled primary
+ * (accentFills.css.test.js keeps the list). Every palette's own accent
+ * reads the surface's ink at 4.5:1 or more, so there the fill is the accent
+ * under the surface's ink. A picked hue can miss it either way (cyan under Bone's
+ * white ink reads 1.7:1, ink blue under Gruvbox's dark ink 1.6:1), so:
+ * - the ink is the surface where it reads 4.5:1 on the hue, else whichever of
+ *   the surface and the foreground reads better on it;
+ * - where that ink still misses, the fill steps away from it in 5% steps
+ *   (toward the foreground under the surface's ink, toward the surface under
+ *   the foreground's) until it reads, so a picked hue keeps its look;
+ * - hovering steps the fill 12% further the same way, never toward its ink.
+ * Of the 30 picked pairs that miss, 19 change ink only and 11 step the fill,
+ * none below 70% of the hue. tokens.test.ts checks every palette and accent.
+ */
+function accentButtonFor(palette: TerminalPalette, accent: string): { bg: string; fg: string; hover: string } {
+  const p = PALETTES[palette];
+  const hue = channels(accent);
+  const onSurfaceInk = contrast(channels(p.surface), hue);
+  const inkIsFg = onSurfaceInk < 4.5 && contrast(channels(p.fg), hue) > onSurfaceInk;
+  const [ink, away] = inkIsFg ? (['fg', 'surface'] as const) : (['surface', 'fg'] as const);
+  return {
+    bg: liftedAccent(p, accent, [channels(p[ink])], 4.5, p[away]),
+    fg: `var(--term-${ink})`,
+    hover: `color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-${away}))`,
+  };
+}
+
+/**
  * Build a CSS custom-property map for a palette + user overrides.
  * Apply these as `style={cssVarsFor(...)}` on the shell root; all terminal
  * components read `var(--term-fg)` etc.
@@ -314,6 +353,7 @@ export function cssVarsFor(
   const p = PALETTES[palette];
   const isLight = !DARK_PALETTES.has(palette);
   const floating = palette === 'slate' || palette === 'bone' ? LIGHT_FLOATING_COLORS[palette] : null;
+  const accentButton = accentButtonFor(palette, accent);
   return {
     '--term-bg': p.bg,
     '--term-page-bg': p.bg,
@@ -366,6 +406,9 @@ export function cssVarsFor(
     '--term-scrim': isLight
       ? `color-mix(in srgb, ${p.fg} 20%, transparent)`
       : 'color-mix(in srgb, black 42%, transparent)',
+    // Dimmed sibling cards on Map: dark palettes keep a higher floor so secondary
+    // text and badges stay legible against dark canvas backgrounds.
+    '--map-card-dim': isLight ? '0.62' : '0.74',
     '--term-line': p.line,
     '--term-line-s': p.lineS,
     '--term-fg': p.fg,
@@ -378,6 +421,10 @@ export function cssVarsFor(
     '--term-accent-text': accentTextFor(palette, accent),
     // The one keyboard focus ring (index.css holds its fallback); see focusRingFor.
     '--focus-ring': focusRingFor(palette, accent),
+    // The primary button and Send: fill, ink and hover fill; see accentButtonFor.
+    '--term-accent-btn-bg': accentButton.bg,
+    '--term-accent-btn-fg': accentButton.fg,
+    '--term-accent-btn-hover': accentButton.hover,
     '--term-accent-f': p.accentF,
     '--term-run': p.run,
     '--term-run-f': p.runF,
@@ -390,6 +437,7 @@ export function cssVarsFor(
     '--term-waiting-text': waitingTextFor(palette),
     '--term-digest': p.digest,
     '--term-digest-f': p.digestF,
+    '--term-digest-mark': p.digestMark ?? p.digest,
     '--term-mauve': p.mauve,
     '--term-mauve-f': p.mauveF,
     ...Object.fromEntries(chartSeriesFor(palette, accent).map((color, i) => [`--term-chart-${i + 1}`, color])),

@@ -1,6 +1,6 @@
 # Use KiroCrew in Michi
 
-Updated October 13, 2026 for Michi Crew App **0.6.0** and official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
+Updated November 18, 2026 for Michi Crew App **0.6.1**. The live acceptance record at the end of this guide used official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
 
 KiroCrew supplies the backend. After one-time setup, use **Michi** for chats, approvals, model selection, Memory, resume and forks. Keep KiroCrew running. **Michi MCP and sessionApproval are required and included in the App.**
 
@@ -10,7 +10,7 @@ The public installer clones Michi into **~/Michi**. For that checkout, first fol
 
 The direct **~/.michi/crew-app** instructions below apply only when your source checkout and build actually live at **~/.michi**. On macOS the desktop application is installed in **~/Applications/michi.app**. Crew stores its configuration and Apps in **~/.kiro/crew** by default.
 
-Use a Michi release containing Crew App **0.6.0 or newer**. Update through the normal command:
+Use a Michi release containing Crew App **0.6.1**. If the installed App is older, Michi shows **Sync Crew App** and blocks new Crew work. Update through the normal command:
 
 ```sh
 michi update

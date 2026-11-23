@@ -20,6 +20,7 @@ import { log } from '../logger';
 import { evaluateProviderReadiness } from '../providerReadiness';
 import { getProviderApiKey, listProviderKeyPresence } from '../secrets';
 import { listUserProviderKeys } from '../userKeys';
+import type { GraphReadyRuntime } from './graph/graphPlan';
 import type { MultiModelModelChoice } from './types';
 
 export interface ReadyModelsDeps {
@@ -182,6 +183,19 @@ export class ReadyModelsService {
       runtimeLabel: option.label,
       modelLabel: clampLabel(model?.label ?? modelId ?? 'Default model'),
     };
+  }
+
+  /** The ready runtimes as a workflow plan's lanes may use them (graphPlan's `ready`). */
+  graphRuntimes(snapshot: ReadySnapshot): GraphReadyRuntime[] {
+    return snapshot.runtimes.map(({ runtime, option }) => ({
+      runtimeId: runtime.id, label: option.label, enabled: true, workflowLane: runtime.capabilities.workflowLane !== false,
+    }));
+  }
+
+  /** Whether a registered runtime can take a workflow lane now: its capabilities can change with its configuration (Kiro's agent). */
+  takesWorkflowLane(runtimeId: string): boolean {
+    const runtime = this.runtimes().find((candidate) => candidate.id === runtimeId);
+    return !!runtime && runtime.capabilities.workflowLane !== false;
   }
 
   /** Labels for a runtime/model this backend knows, ready or not (the caller's own labels): the cached catalog's, else the ids. */

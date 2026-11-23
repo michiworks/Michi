@@ -156,11 +156,11 @@ export const runRemoteSsh: RunSsh = (target, script, signal, progress, diagnosti
 interface RemoteInfo {
   home: string; path: string; repo: string | null; token?: string; port?: number;
   dataDir?: string;
-  healthy: boolean; serverId?: string; runtimes: string[]; runtimeWarnings?: string[];
+  healthy: boolean; busy?: boolean; serverId?: string; runtimes: string[]; runtimeWarnings?: string[];
 }
 
 const INSPECT_PYTHON = `
-import os, json, pathlib, urllib.request, shutil, subprocess, time
+import os, json, pathlib, urllib.request, shutil, socket, subprocess, time
 home = pathlib.Path.home()
 managed = home / '.local/share/michi/devdesktop/source'
 candidates = [home / '.michi-remote/remote.env', home / '.michi/remote.env']
@@ -216,8 +216,11 @@ for file in candidates:
         with urllib.request.urlopen(request, timeout=2) as response: health=json.load(response)
         if health.get('service') == 'michi-backend' and health.get('status') == 'healthy':
             candidate.update(healthy=True, serverId=health.get('serverId'))
-    except Exception: pass
-    if selected is None or candidate['healthy']: selected = candidate
+    # Before Python 3.10 a stalled read raises socket.timeout, which is not a TimeoutError.
+    except (socket.timeout, TimeoutError, urllib.error.URLError) as error:
+        if isinstance(getattr(error, 'reason', error), (socket.timeout, TimeoutError)): candidate['busy'] = True
+    except (OSError, ValueError): pass
+    if selected is None or candidate['healthy'] or (candidate.get('busy') and not selected.get('busy')): selected = candidate
     if candidate['healthy']: break
 if selected is not None: result = selected
 print('MICHI_SETUP_JSON:' + json.dumps(result))
@@ -508,6 +511,7 @@ export class RemoteDesktopSetup {
     if (info.port !== connection.remotePort || info.token !== connection.token) {
       throw new RemoteDesktopError('connection_changed', 'The remote port or credentials changed. Connect to this machine again to verify its identity.');
     }
+    if (info.busy && !info.healthy) throw new RemoteDesktopError('remote_busy', 'Remote Michi is busy. Waiting for its health check to respond.');
     if (!info.healthy) {
       if (!info.repo || !info.dataDir) throw new RemoteDesktopError('missing_install', 'No existing Michi installation was found. Use Connect remote to prepare this machine.');
       diagnostics?.stage('start', 'Starting the existing remote Michi service…');
@@ -525,6 +529,9 @@ export class RemoteDesktopSetup {
     if (!existing?.ok) {
       if (existing && !existing.reachable) tunnels.stop(connectionId, existing.apiUrl);
       else if (!existing && !tunnels.isSupervising(connectionId)) tunnels.stop(connectionId);
+      // The inspection above just reached this machine over SSH, so a
+      // supervisor still waiting out its backoff would only make Retry fail.
+      else if (!existing) tunnels.clearBackoff(connectionId);
       diagnostics?.stage('tunnel', 'Opening SSH forwarding…');
       const apiUrl = await tunnels.apiUrl(connection, (source, message) => diagnostics?.append(source, message));
       signal?.throwIfAborted();
@@ -552,6 +559,7 @@ export class RemoteDesktopSetup {
       remoteInspected = true;
       remoteDataDir = info.dataDir;
       const expected = info.token && info.port ? { token: info.token, port: info.port } : undefined;
+      if (info.busy && !info.healthy) throw new RemoteDesktopError('remote_busy', 'Remote Michi is busy. Waiting for its health check to respond.');
       if (!info.healthy && info.repo && info.dataDir && info.token && info.port) {
         progress('start', 'Starting the existing remote Michi service…');
         info = readRemoteJson<RemoteInfo>(await run(target, buildRemoteRecoveryScript({ repo: info.repo, dataDir: info.dataDir, expected }), signal, progress, diagnostics));

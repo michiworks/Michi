@@ -537,6 +537,40 @@ test('cancelling a running turn drops queued input and releases the session once
   assert(!session.log.includes('finalize'));
 });
 
+test('a finished session ends after its turn with what it did: queued input is dropped, later input rejected', async () => {
+  const { script, started, gate } = gatedTurns('one', ' two');
+  const session = new ScriptedSession(script);
+  const { handle, releases } = drive(session, { steering: 'next_turn' });
+  await started.promise;
+  await handle.input('never delivered');
+  await handle.finish();
+  await assert.rejects(handle.input('later'), /already completed or is finalizing/);
+  gate.resolve();
+  assert.deepEqual(await handle.completion, { status: 'completed', result: 'result:one' });
+  assert.deepEqual(session.sent, ['task']);
+  assert.equal(session.cancels, 0);
+  assert.equal(releases(), 1);
+});
+
+test('finishing with interrupt stops the running turn, asks none of its late questions, and still finalizes', async () => {
+  const stopped = deferred();
+  const session = new ScriptedSession(async function* () {
+    yield chunk('partial');
+    await stopped.promise;
+    yield { kind: 'permission_request', requestId: 4, title: 'Write?', options: [] };
+    yield turnEnd('cancelled');
+  });
+  session.onCancel = () => stopped.resolve();
+  session.cancelPermission = (requestId) => { session.log.push(`cancelPermission:${requestId}`); };
+  const { handle } = drive(session);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await handle.finish(true);
+  await handle.finish(true);
+  assert.deepEqual(await handle.completion, { status: 'completed', result: 'result:partial' });
+  assert.equal(session.cancels, 1);
+  assert.deepEqual(session.log, ['send:task', 'event:chunk', 'cancel', 'cancelPermission:4', 'event:turn_end', 'finalize', 'release']);
+});
+
 test('a native turn that ends normally after cancellation is cancelled, not finalized', async () => {
   const gate = deferred();
   const session = new ScriptedSession(async function* () {
@@ -691,6 +725,9 @@ test('a runtime_error event that carries a category is classified by it', async 
     status: 'failed', error: { category: 'auth', message: 'Model failed', retryable: false } });
   assert.deepEqual(await outcome({ kind: 'runtime_error', error: 'Model failed', category: 'capacity' }), {
     status: 'failed', error: { category: 'capacity', message: 'Model failed', retryable: true } });
+  // It wins over a status code in the message.
+  assert.deepEqual(await outcome({ kind: 'runtime_error', error: 'HTTP 429', category: 'transient' }), {
+    status: 'failed', error: { category: 'transient', message: 'HTTP 429', retryable: true } });
   // A category the package does not know (from an untyped producer) falls back to inference.
   assert.deepEqual(await outcome({ kind: 'runtime_error', error: 'socket hang up', category: 'nonsense' as never }), {
     status: 'failed', error: { category: 'transient', message: 'socket hang up', retryable: true } });
@@ -825,6 +862,7 @@ const classifications: Array<[unknown, RuntimeErrorCategory, boolean]> = [
   [new Error('401 Unauthorized'), 'auth', false],
   [new Error('request unauthorised'), 'auth', false],
   [new Error('403 Forbidden'), 'auth', false],
+  [new Error('Request failed with status code 403'), 'auth', false],
   [new Error('please re-auth'), 'auth', false],
   [Object.assign(new Error('nope'), { name: 'AuthError' }), 'auth', false],
   [new Error('unsupported mode'), 'incompatible', false],
@@ -838,6 +876,8 @@ const classifications: Array<[unknown, RuntimeErrorCategory, boolean]> = [
   [new Error('rate limit hit'), 'capacity', true],
   [new Error('ratelimited'), 'capacity', true],
   [new Error('too many requests'), 'capacity', true],
+  [new Error('HTTP 429 from the provider'), 'capacity', true],
+  [new Error('exit code 14290'), 'terminal', false],
   [new Error('request timeout'), 'transient', true],
   [new Error('process timed out'), 'transient', true],
   [new Error('connect ECONNREFUSED'), 'transient', true],

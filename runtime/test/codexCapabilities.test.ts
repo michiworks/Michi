@@ -290,7 +290,7 @@ describe('Codex speed tiers', () => {
     assert.equal('serviceTiers' in listed.find((model) => model.id === 'plain-model')!, false);
   });
 
-  it('sends the chat\'s tier while its model lists it, standard otherwise, and leaves a model without tiers alone', async (t) => {
+  it('sends the chosen tier when available and explicitly falls back to standard when unavailable', async (t) => {
     let chosen: string | null | undefined = 'ultrafast';
     const host = createDefaultHost({ logLevel: 'silent', serviceTier: () => chosen });
     const { server, runtime } = codexRuntime(t, { models, host });
@@ -306,6 +306,10 @@ describe('Codex speed tiers', () => {
 
     chosen = 'ultrafast';
     const plain = await runtime.newSession({ sessionId: 'chat-b', cwd: os.tmpdir(), model: 'plain-model' }) as CodexSession;
+    assert.equal((await runTurn(server, plain)).turnStart.params.serviceTier, 'default');
+    chosen = null;
+    assert.equal('serviceTier' in (await runTurn(server, plain)).turnStart.params, false);
+    chosen = undefined;
     assert.equal('serviceTier' in (await runTurn(server, plain)).turnStart.params, false);
   });
 });

@@ -29,8 +29,9 @@ import {
   type WorkspaceStructureOp,
 } from 'michi-shared';
 import { BACKEND_RESTARTED_ERROR } from '../turnPersistence.recipes';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS } from '../pages/chatBlockWait';
 import { NOTIFIER_GRACE_MS, type AppLauncher } from '../scheduledJobs/appLauncher';
-import type { NodeCompletionSeen, PermissionAnswered } from '../attentionSignals';
+import type { ChatBlockSubmitted, NodeCompletionSeen, PermissionAnswered } from '../attentionSignals';
 import { log } from '../logger';
 import {
   AttentionRepository,
@@ -50,8 +51,9 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * present). Producers propose a fact; after `decisionDelayMs` the fact is
  * checked again and, unless it went stale or a focused window has its target
  * on screen, becomes the active record of its target's key. Records resolve
- * when answered, seen or stale, and expire after `maxAgeMs`; every change is
- * published on the owner's background feeds (attentionFeed.ts).
+ * when answered, seen or stale, and expire after `maxAgeMs` (chat block
+ * questions later, see below); every change is published on the owner's
+ * background feeds (attentionFeed.ts).
  *
  * It is the one place that decides whether to call the user (DESIGN P4):
  * every producer below proposes facts here, and nothing else notifies.
@@ -74,6 +76,19 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * post turns themselves (a check-in's post, first-run narration) neither make
  * a chat record nor leave the conversation's record stale. That
  * conversation's records speak under the agent's name (`assistantName`).
+ *
+ * Chat blocks. A turn that completed with a reply whose form, poll, choice
+ * or buttons wait on the user (pages/chatBlockWait.ts) raises a question,
+ * not a completion, as an ask_user question does: whether or not it was on
+ * screen, and in a send_to_thread exchange too, since only the user can
+ * answer it. It resolves as answered when the user answers or skips them on
+ * the card (chatBlockSubmitted: a skip sends nothing), as stale when a new
+ * turn starts (the user's own message answers them in the chat; a turn
+ * Michi started gives a newer reply, the one a wait is read from), and,
+ * unlike other questions, it outlives a restart while they still wait. It
+ * does not expire after `maxAgeMs` either: the sweep checks it against its
+ * card, and it expires once the card is abandoned
+ * (CHAT_BLOCK_WAIT_MAX_AGE_MS, 30 days, Today's cut-off).
  *
  * The desktop notifier. Electron main subscribes to the feed as the desktop
  * notifier (routes/attention.ts) and shows the records the user's level lets
@@ -111,7 +126,8 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * shows one approval on every running workflow of the chat),
  * `scheduled_run:<runId>` and `agent:…`, one active record per key. Facts:
  * `permission:<turn>:<request>`, `input:<turn>:<request>`,
- * `completion:<completion_seq>`, `failed:<turn>`, `run:<status>`,
+ * `completion:<completion_seq>`, `blocks:<reply>` (its chat blocks wait),
+ * `failed:<turn>`, `run:<status>`,
  * `approval:<requestedAt>` (Claude numbers approvals per session),
  * `attention:<approval|input>:<at>` for a scheduled run, and the producer's own
  * for Michi's.
@@ -165,7 +181,7 @@ export interface AttentionServiceOptions {
   clock?: AttentionClock;
   /** How long a fact must stay current before it becomes a record. */
   decisionDelayMs?: number;
-  /** Active records older than this expire. */
+  /** Active records older than this expire, chat block questions excepted (sweep). */
   maxAgeMs?: number;
   /** Resolved and expired records are deleted after this. */
   retentionMs?: number;
@@ -198,6 +214,7 @@ export interface AgentAttentionProposal {
   /** Where a click takes the user. */
   open: CompanionTarget;
   isCurrent?: () => boolean;
+  onDecision?: (announced: boolean) => void;
 }
 
 export const ATTENTION_DECISION_DELAY_MS = 1_000;
@@ -214,7 +231,7 @@ interface Candidate {
   /** The record to create, read at decision time; null when the fact is no longer current. */
   build(): NewAttention | null;
   /** Called once the candidate is decided or replaced (Run watches await it). */
-  settle(): void;
+  settle(announced?: boolean): void;
 }
 
 interface PendingDecision {
@@ -279,6 +296,23 @@ function isCompanionPost(data: Extract<ChatStreamEvent, { event: 'turn_start' }>
 function completionSeqOf(fact: string): number | null {
   const match = /^completion:(\d+)$/.exec(fact);
   return match ? Number(match[1]) : null;
+}
+
+const BLOCK_WAIT_FACT_PREFIX = 'blocks:';
+
+/** A reply whose chat blocks wait on the user's answer: one fact per reply. */
+function blockWaitFact(messageId: string): string {
+  return `${BLOCK_WAIT_FACT_PREFIX}${encodeURIComponent(messageId)}`;
+}
+
+/** The reply a `blocks:<reply>` fact names; null for any other fact. */
+function blockWaitReplyOf(fact: string): string | null {
+  if (!fact.startsWith(BLOCK_WAIT_FACT_PREFIX)) return null;
+  try {
+    return decodeURIComponent(fact.slice(BLOCK_WAIT_FACT_PREFIX.length));
+  } catch {
+    return null;
+  }
 }
 
 /** One pane as a string: what paneTargetOf names, to match records against a window's panes. */
@@ -513,8 +547,13 @@ export class AttentionService {
           return;
         }
         this.proposeNodeFact(nodeId, turnId, (facts) => {
-          // Only this turn's own completion counts, and only until a focused window saw it.
-          if (facts.lastCompletedTurnId !== turnId || facts.seenCompletionSeq >= facts.completionSeq) return null;
+          // Only this turn's own completion counts.
+          if (facts.lastCompletedTurnId !== turnId) return null;
+          // Its chat blocks wait on the user: a question, seen or not, hand-off or not (see the header).
+          const asked = this.chatBlockQuestion(nodeId, facts);
+          if (asked) return asked;
+          // A completion only until a focused window saw it.
+          if (facts.seenCompletionSeq >= facts.completionSeq) return null;
           // A hand-off within a send_to_thread exchange: the exchange's end notifies instead.
           if (senderWaiting || this.isExchangeHandOff(nodeId, turnId) || this.isHandOffTurn?.(turnId)) return null;
           return {
@@ -540,6 +579,19 @@ export class AttentionService {
       default:
         return;
     }
+  }
+
+  /** The question a reply's chat blocks ask while one still waits on the user; null when none does. */
+  private chatBlockQuestion(nodeId: string, facts: NodeAttentionFacts): NodeFactSpec | null {
+    const ask = this.repository.chatBlockAsk(facts.ownerUserId, nodeId);
+    if (!ask?.waiting) return null;
+    return {
+      fact: blockWaitFact(ask.messageId),
+      kind: 'needs_input',
+      reason: 'question',
+      ...questionAttentionCopy(ask.waiting.title),
+      ...(facts.assistant ? { title: agentNoticeTitle(this.agentName(), 'question') } : {}),
+    };
   }
 
   private proposeFailure(nodeId: string, turnId: string, message: string): void {
@@ -569,7 +621,7 @@ export class AttentionService {
     return new Promise<void>((settle) => {
       this.propose({
         key,
-        settle,
+        settle: () => settle(),
         build: () => {
           const current = this.getRun ? this.getRun(runOwnerUserId, run.id) : run;
           // Terminal statuses are final; a Run that is gone or changed is not reported, nor one
@@ -745,12 +797,12 @@ export class AttentionService {
    * no longer current when decided or the user is looking at it.
    */
   proposeAgent(proposal: AgentAttentionProposal, workspaceId: string, ownerUserId: string): void {
-    if (this.stopped) return;
+    if (this.stopped) { proposal.onDecision?.(false); return; }
     if (!proposal.key.startsWith(AGENT_KEY_PREFIX)) throw new Error(`an agent record's key starts with ${AGENT_KEY_PREFIX}`);
     try {
       this.propose({
         key: proposal.key,
-        settle: () => {},
+        settle: announced => proposal.onDecision?.(announced === true),
         build: () => {
           if (proposal.isCurrent && !proposal.isCurrent()) return null;
           if (this.repository.workspaceState(workspaceId) === 'gone') return null;
@@ -768,6 +820,7 @@ export class AttentionService {
         },
       });
     } catch (error) {
+      proposal.onDecision?.(false);
       this.onError('attention could not take an agent notice', error);
     }
   }
@@ -828,6 +881,25 @@ export class AttentionService {
       }
     } catch (error) {
       this.onError('attention could not apply an answered approval', error);
+    }
+  }
+
+  /**
+   * A block of a chat reply got its submission (attentionSignals.ts): an
+   * answer, which its card sends next, or a skip, which sends nothing and so
+   * starts no turn. The record of that reply's blocks resolves as answered
+   * once none of them waits any more.
+   */
+  chatBlockSubmitted(event: ChatBlockSubmitted): void {
+    if (this.stopped) return;
+    try {
+      const active = this.active.get(nodeKey(event.nodeId));
+      if (!active || blockWaitReplyOf(active.fact) !== event.messageId) return;
+      const ask = this.repository.chatBlockAsk(active.ownerUserId, event.nodeId);
+      if (ask?.messageId === event.messageId && ask.waiting) return;
+      this.resolveRecord(active, 'answered');
+    } catch (error) {
+      this.onError('attention could not apply a chat block answer', error);
     }
   }
 
@@ -984,11 +1056,25 @@ export class AttentionService {
     return this.repository.claim(ownerUserId, id, windowId, this.clock.now());
   }
 
-  /** Expires old active records and deletes long-inactive ones. */
+  /**
+   * Expires old active records and deletes long-inactive ones. A chat block
+   * question lasts as long as its card waits (see the header): the sweep
+   * checks it against the card instead, and it expires only once the card
+   * is abandoned (CHAT_BLOCK_WAIT_MAX_AGE_MS), when Today lets it go too.
+   */
   sweep(): void {
     try {
       const now = this.clock.now();
-      for (const record of this.repository.expireCreatedBefore(now - this.maxAgeMs, now)) {
+      for (const record of [...this.active.values()]) {
+        if (blockWaitReplyOf(record.fact) === null) continue;
+        try {
+          this.revalidate(record);
+        } catch (error) {
+          this.onError('attention could not check a chat block question', error);
+        }
+      }
+      const blockQuestions = { factPrefix: BLOCK_WAIT_FACT_PREFIX, cutoff: now - CHAT_BLOCK_WAIT_MAX_AGE_MS };
+      for (const record of this.repository.expireCreatedBefore(now - this.maxAgeMs, now, blockQuestions)) {
         if (this.active.get(record.key)?.id === record.id) this.active.delete(record.key);
         this.feed.publishResolved(record.ownerUserId, toAttentionResolved(record));
       }
@@ -1003,7 +1089,8 @@ export class AttentionService {
   /**
    * After a restart, questions and approvals cannot be answered any more (their
    * turns were interrupted), completions may have been seen, and targets may
-   * have been trashed, archived, moved or purged. What is still true stays
+   * have been trashed, archived, moved or purged. A reply's chat blocks are
+   * stored with it and can still be answered. What is still true stays
    * active.
    */
   private reconcile(): void {
@@ -1012,7 +1099,7 @@ export class AttentionService {
       // Known as active first: a record whose check fails here is resolved by a later event.
       this.active.set(record.key, record);
       try {
-        if (record.kind === 'needs_input') this.resolveRecord(record, 'stale');
+        if (record.kind === 'needs_input' && blockWaitReplyOf(record.fact) === null) this.resolveRecord(record, 'stale');
         else this.revalidate(record);
       } catch (error) {
         this.onError('attention could not reconcile a record', error);
@@ -1023,8 +1110,9 @@ export class AttentionService {
   /**
    * Checks an active record against its target as it is now: a purged target
    * takes its records with it, a trashed or archived one (or another owner's)
-   * leaves it stale, a seen completion is seen, and a move to another
-   * workspace carries it along.
+   * leaves it stale, a seen completion is seen, chat blocks that no longer
+   * wait leave theirs stale, and a move to another workspace carries it
+   * along.
    */
   private revalidate(record: StoredAttention): void {
     // A Run's, a scheduled run's and Michi's own records live as long as their workspace.
@@ -1047,6 +1135,14 @@ export class AttentionService {
     if (seq !== null && facts.seenCompletionSeq >= seq) {
       this.resolveRecord(record, 'seen');
       return;
+    }
+    const reply = blockWaitReplyOf(record.fact);
+    if (reply !== null) {
+      const ask = this.repository.chatBlockAsk(record.ownerUserId, record.target.nodeId);
+      if (ask?.messageId !== reply || !ask.waiting) {
+        this.resolveRecord(record, 'stale');
+        return;
+      }
     }
     if (facts.workspaceId !== record.target.workspaceId) this.followTarget(record, facts.workspaceId);
   }
@@ -1219,6 +1315,7 @@ export class AttentionService {
     const { candidate } = entry;
     if (this.pending.get(candidate.key) !== entry) return;
     this.pending.delete(candidate.key);
+    let announced = false;
     try {
       const record = candidate.build();
       if (!record) return;
@@ -1233,11 +1330,12 @@ export class AttentionService {
       this.active.set(record.key, result.created);
       if (result.superseded) this.feed.publishResolved(record.ownerUserId, toAttentionResolved(result.superseded));
       this.feed.publishNotification(record.ownerUserId, toAttentionNotification(result.created));
+      announced = this.desktopAccepts(result.created);
       this.wakeDesktopFor(result.created);
     } catch (error) {
       this.onError('attention could not decide a notification', error);
     } finally {
-      candidate.settle();
+      candidate.settle(announced);
     }
   }
 

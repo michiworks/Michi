@@ -79,6 +79,7 @@ export class AgentRunApiService implements AgentRunRouteService {
       contextManifest: request.contextManifest, permissionRestriction: request.permissionRestriction,
       environment: request.environment, expectedResult: request.expectedResult, runTtlMs: request.runTtlMs,
     });
+    this.watches.watchSpawnedRun(run);
     void this.coordinator.start(ownerUserId, run.id).catch(() => undefined);
     return run;
   }
@@ -87,7 +88,7 @@ export class AgentRunApiService implements AgentRunRouteService {
   getDetail(ownerUserId: string, runId: string): AgentRunDetailV1 | null {
     const run = this.repository.getRun(ownerUserId, runId);
     if (!run) return null;
-    return { run, attempts: this.repository.listAttempts(ownerUserId, runId), events: this.repository.listEvents(ownerUserId, runId), interactions: this.repository.listInteractions(ownerUserId, runId) };
+    return { run, attempts: this.repository.listAttempts(ownerUserId, runId), events: this.repository.listEvents(ownerUserId, runId), interactions: this.repository.listInteractions(ownerUserId, runId), delegation: this.repository.getRunDelegation(ownerUserId, runId) };
   }
   events(ownerUserId: string, runId: string, afterSeq: number): AgentRunEventV1[] | null {
     return this.repository.getRun(ownerUserId, runId) ? this.repository.listEvents(ownerUserId, runId, afterSeq, 1_000) : null;

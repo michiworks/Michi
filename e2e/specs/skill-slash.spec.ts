@@ -24,6 +24,42 @@ function kiroWorkspace() {
   };
 }
 
+test('Home completes /sync and sends the selected skill on the first turn', async ({ page }) => {
+  await installMockApi(page, {
+    workspaces: [kiroWorkspace()],
+    skills: [
+      skill({ id: 'library:sync-to-public', name: 'sync-to-public', origin: 'library', description: 'Sync the public repo' }),
+      skill({ id: 'runtime:codex:repo:sync-to-public', name: 'sync-to-public', origin: 'runtime',
+        description: 'Sync from this workspace', runtimeId: 'codex', scope: 'repo' }),
+    ],
+    custom: async (route) => {
+      if (!new URL(route.request().url()).pathname.endsWith('/agent/status')) return false;
+      await route.fulfill({ json: { ...kiroStatus, runtime: 'codex', label: 'Codex',
+        availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }] } });
+      return true;
+    },
+  });
+  await page.goto('/');
+  const home = page.locator('.home-page');
+  const editor = home.locator('[contenteditable="true"]');
+  await editor.fill('/sync');
+  const options = page.getByRole('listbox', { name: 'Slash commands' }).getByRole('option');
+  await expect(options).toHaveText(['/sync-to-publicMichi', '/sync-to-publicCodex']);
+  await expect(page.locator('.michi-slash-detail')).toContainText('Sync the public repo');
+
+  // A plain typed name would run the library skill. Choose the other row.
+  await editor.press('ArrowDown');
+  await editor.press('Enter');
+  await expect(editor).toHaveText('/sync-to-public');
+  await editor.pressSequentially('preview');
+  const firstMessage = page.waitForRequest((req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/message'));
+  await home.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  expect((await firstMessage).postDataJSON()).toMatchObject({
+    text: 'preview', displayText: '/sync-to-public preview',
+    skill: { id: 'runtime:codex:repo:sync-to-public', name: 'sync-to-public', args: 'preview' },
+  });
+});
+
 test('the / menu lists names, describes the highlighted one, and runs the row picked', async ({ page }) => {
   const messages: Array<Record<string, unknown>> = [], commands: string[] = [];
   await installMockApi(page, {
@@ -100,4 +136,47 @@ test('the / menu lists names, describes the highlighted one, and runs the row pi
   await expect.poll(() => messages.length).toBe(2);
   expect(messages[1]).toMatchObject({ text: 'the plan', skill: { id: 'library:context', name: 'context', args: 'the plan' } });
   expect(commands).toEqual(['context']);
+});
+
+test('the / menu keeps its edges while a query filters it; a new / starts from its own height', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await installMockApi(page, {
+    workspaces: [kiroWorkspace()],
+    custom: async (route) => {
+      if (new URL(route.request().url()).pathname.endsWith('/agent/status')) { await route.fulfill({ json: kiroStatus }); return true; }
+      return false;
+    },
+  });
+  await page.goto('/');
+  await page.locator('[data-sidebar-row="kiro-chat"]').click();
+  const editor = page.locator('.terminal-pane[data-node-id="kiro-chat"] [contenteditable="true"]');
+  const menu = page.getByRole('listbox', { name: 'Slash commands', exact: true });
+  const options = menu.getByRole('option');
+  const edges = async () => {
+    const box = (await menu.boundingBox())!;
+    return [Math.round(box.y), Math.round(box.y + box.height)];
+  };
+
+  await editor.click();
+  await page.keyboard.type('/');
+  await expect(menu).toBeVisible();
+  const opened = await edges();
+  const counts = [await options.count()];
+  for (const key of 'fan') {
+    await page.keyboard.type(key);
+    await expect.poll(() => options.count()).toBeLessThanOrEqual(counts[counts.length - 1]);
+    counts.push(await options.count());
+    expect(await edges()).toEqual(opened);
+  }
+  // The query really narrowed the list while the box held still.
+  expect(counts[counts.length - 1]).toBeLessThan(counts[0]);
+
+  // `/fan` entered at once, in a new session, opens at the short list's own height.
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.insertText('/fan');
+  await expect(options).toHaveCount(counts[counts.length - 1]);
+  const [top, bottom] = await edges();
+  expect(bottom).toBe(opened[1]);
+  expect(top).toBeGreaterThan(opened[0]);
 });

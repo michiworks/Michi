@@ -153,7 +153,7 @@ export function TimelineView({ db, view, config, groups, groupColumn, prefs, edi
           <label>
             <span>Dates</span>
             <select
-              className="michi-db-select"
+              className="ui-select michi-db-select"
               value={actualCol.id}
               onChange={(event) => { void edit([viewSave(view, { ...view.config, date: event.currentTarget.value })], 'Changed the timeline'); }}
             >
@@ -163,7 +163,7 @@ export function TimelineView({ db, view, config, groups, groupColumn, prefs, edi
           <label>
             <span>Plan</span>
             <select
-              className="michi-db-select"
+              className="ui-select michi-db-select"
               value={planCol?.id ?? ''}
               onChange={(event) => {
                 const next = event.currentTarget.value;

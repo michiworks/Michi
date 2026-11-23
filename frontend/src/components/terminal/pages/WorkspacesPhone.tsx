@@ -19,6 +19,7 @@ import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { useNodesSelector, useStructuralSelector } from '../../../state/chatStore';
 import { isVisibleConversationNode } from '../../../state/conversationVisibility';
 import { useWaitingWorkflowNodeIds } from '../../../state/workflowDomain';
+import { useServerQuestionNodeIds } from '../../../state/attention/serverQuestions';
 import { nodeAwaiting, nodeWaitingFor, progressStatusLine, threadTitle } from '../../../state/spaceConversations/liveStatus';
 import {
   buildWorkspaceRowContextMenu,
@@ -61,13 +62,19 @@ function newerTurn(nodes: Record<string, ChatNodeState>, current: string | null,
 /** Per workspace, its newest conversation waiting on the user and its newest
  *  one running, from the conversations a person sees (no page helpers or
  *  maintenance runs). `runApprovals`: conversations with a workflow run
- *  waiting on a tool approval (useWaitingWorkflowNodeIds), which wait on the
- *  user with no turn running. */
-export function selectWorkspaceLive(nodes: Record<string, ChatNodeState>, runApprovals?: ReadonlySet<string>): Map<string, WorkspaceLive> {
+ *  waiting on a tool approval (useWaitingWorkflowNodeIds), and `questions`:
+ *  ones a backend holds a question open for (useServerQuestionNodeIds), such
+ *  as a reply whose card waits on an answer; both wait on the user with no
+ *  turn running. */
+export function selectWorkspaceLive(
+  nodes: Record<string, ChatNodeState>,
+  runApprovals?: ReadonlySet<string>,
+  questions?: ReadonlySet<string>,
+): Map<string, WorkspaceLive> {
   const live = new Map<string, WorkspaceLive>();
   for (const node of Object.values(nodes)) {
     if (node.deletedAt || !isVisibleConversationNode(node)) continue;
-    const waiting = nodeAwaiting(node) !== null || !!runApprovals?.has(node.nodeId);
+    const waiting = nodeAwaiting(node) !== null || !!runApprovals?.has(node.nodeId) || !!questions?.has(node.nodeId);
     // A visibly finished answer whose runtime is still cleaning up is not "running".
     const running = !waiting && node.status === 'streaming' && !node.visibleResponseComplete;
     if (!waiting && !running) continue;
@@ -101,10 +108,14 @@ function rowState(card: WorkspaceCardData, live: WorkspaceLive): RowState {
 
 /** Its words come from structural fields (the request, the title), so a streaming reply leaves the row alone. */
 function WaitingLine({ nodeId }: { nodeId: string }) {
+  const questions = useServerQuestionNodeIds();
   const label = useStructuralSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const node = nodes[nodeId];
-    return node && (nodeAwaiting(node) === 'question' ? 'Needs your answer' : 'Needs approval');
-  }, [nodeId]));
+    if (!node) return node;
+    const awaiting = nodeAwaiting(node);
+    // No request of a running turn: a question the backend holds open (a reply's card) is an answer too.
+    return awaiting === 'question' || (!awaiting && questions.has(nodeId)) ? 'Needs your answer' : 'Needs approval';
+  }, [nodeId, questions]));
   const detail = useStructuralSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const node = nodes[nodeId];
     return node && (nodeWaitingFor(node) ?? threadTitle(node));
@@ -322,7 +333,11 @@ export default function PhoneWorkspaces({
   onRename,
 }: Props) {
   const runApprovals = useWaitingWorkflowNodeIds();
-  const selectLive = React.useCallback((nodes: Record<string, ChatNodeState>) => selectWorkspaceLive(nodes, runApprovals), [runApprovals]);
+  const questions = useServerQuestionNodeIds();
+  const selectLive = React.useCallback(
+    (nodes: Record<string, ChatNodeState>) => selectWorkspaceLive(nodes, runApprovals, questions),
+    [runApprovals, questions],
+  );
   const live = useNodesSelector(selectLive, sameLive);
   const liveOf = (id: string) => live.get(id) ?? NO_LIVE;
   const [filter, setFilter] = React.useState<'running' | 'waiting' | null>(null);

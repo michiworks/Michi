@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AgentRunCompletionMode,
   AgentRunEventType,
+  type AgentRunDelegationV1,
   AgentRunStatus,
   type AgentRunWaitingReason,
   parseAgentRunDtoV1,
@@ -16,6 +17,7 @@ import {
   type AgentRunEventV1,
   type AgentRunInteractionDtoV1,
   type AgentRunListQueryV1,
+  type AgentRunServiceTierV1,
   type AgentRunWatchDtoV1,
   type EffectiveAgentDefinitionV1,
   type ExecutionEnvironmentSnapshotV1,
@@ -58,6 +60,7 @@ export interface CreateAgentRunInput {
   expectedResult: ExpectedResultContractV1 | null;
   executionEnvironment: ExecutionEnvironmentSnapshotV1;
   expiresAt: number | null;
+  delegation?: AgentRunDelegationV1 | null;
   initialEvent: { type: AgentRunEventType; payload: JsonValue };
   /**
    * What the caller asked for, which the operation receipt compares. The
@@ -90,6 +93,7 @@ export interface AgentRunProjectionPatch {
   heartbeatAt?: number | null;
   checkpointAt?: number | null;
   handoffSearchText?: string;
+  serviceTier?: AgentRunServiceTierV1 | null;
 }
 
 type RunRow = Record<string, any>;
@@ -155,6 +159,7 @@ export class AgentRunsRepository {
       resultBundle: row.result_bundle ? JSON.parse(row.result_bundle) : null,
       latestEventSeq: row.latest_event_seq, createdAt: row.created_at, startedAt: row.started_at,
       completedAt: row.completed_at, archivedAt: row.archived_at, expiresAt: row.expires_at,
+      ...(row.service_tier ? { serviceTier: JSON.parse(row.service_tier) } : {}),
     });
   }
 
@@ -202,14 +207,15 @@ export class AgentRunsRepository {
         parent_turn_id, parent_message_id, parent_tool_call_id, task, task_search_text,
         agent_name_snapshot, handoff_search_text, context_manifest, expected_result,
         execution_environment, status, waiting_reason, latest_event_seq,
-        created_at, updated_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'queued', NULL, -1, ?, ?, ?)`).run(
+        created_at, updated_at, expires_at, delegation
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 'queued', NULL, -1, ?, ?, ?, ?)`).run(
         runId, input.ownerUserId, input.workspaceId, input.definitionId, input.definitionRevision,
         JSON.stringify(input.effectiveDefinition), input.invocationMode, input.completionMode, input.parentRunId,
         input.parentAttemptId, input.parentNodeId, input.parentTurnId, input.parentMessageId, input.parentToolCallId,
         input.task, normalizeAgentRunSearchText(input.task), normalizeAgentRunSearchText(input.effectiveDefinition.name),
         JSON.stringify(input.contextManifest), input.expectedResult ? JSON.stringify(input.expectedResult) : null,
         JSON.stringify(input.executionEnvironment), now, now, input.expiresAt,
+        input.delegation ? JSON.stringify(input.delegation) : null,
       );
       this.appendEventAndProjectInternal(input.ownerUserId, runId, -1, input.initialEvent, {});
         return this.getRun(input.ownerUserId, runId)!;
@@ -222,6 +228,14 @@ export class AgentRunsRepository {
     const row = getDb().prepare('SELECT * FROM agent_runs WHERE id = ? AND owner_user_id = ?')
       .get(runId, ownerUserId) as RunRow | undefined;
     return row ? this.rowToRun(row) : null;
+  }
+
+  /** What a delegation policy resolved for the Run at spawn, or null. */
+  getRunDelegation(ownerUserId: string, runId: string): AgentRunDelegationV1 | null {
+    requireOwner(ownerUserId);
+    const row = getDb().prepare('SELECT delegation FROM agent_runs WHERE id = ? AND owner_user_id = ?')
+      .get(runId, ownerUserId) as { delegation: string | null } | undefined;
+    return row?.delegation ? JSON.parse(row.delegation) as AgentRunDelegationV1 : null;
   }
 
   listAttempts(ownerUserId: string, runId: string): AgentRunAttemptDtoV1[] {
@@ -494,13 +508,13 @@ export class AgentRunsRepository {
       resultBundle: 'result_bundle', startedAt: 'started_at', completedAt: 'completed_at',
       archivedAt: 'archived_at', leaseToken: 'lease_token', leaseOwner: 'lease_owner',
       leaseExpiresAt: 'lease_expires_at', heartbeatAt: 'heartbeat_at', checkpointAt: 'checkpoint_at',
-      handoffSearchText: 'handoff_search_text',
+      handoffSearchText: 'handoff_search_text', serviceTier: 'service_tier',
     };
     for (const [key, column] of Object.entries(columns) as Array<[keyof AgentRunProjectionPatch, string]>) {
       if (!(key in patch)) continue;
       sets.push(`${column} = ?`);
       const value = patch[key];
-      values.push(key === 'resultBundle' && value != null ? JSON.stringify(value)
+      values.push((key === 'resultBundle' || key === 'serviceTier') && value != null ? JSON.stringify(value)
         : key === 'handoffSearchText' && typeof value === 'string' ? normalizeAgentRunSearchText(value) : value ?? null);
     }
     values.push(runId, ownerUserId, expectedLatestSeq);

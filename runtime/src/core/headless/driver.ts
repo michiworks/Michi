@@ -134,6 +134,13 @@ export interface HeadlessSessionHandle<R> {
    * the steering strategy.
    */
   input(text: string, mode?: HeadlessInputMode): Promise<void>;
+  /**
+   * Ends the session with what its turns did: no turn follows the current
+   * one, queued input is dropped and later input rejected, and the driver
+   * finalizes as after a last turn. `interrupt` also stops a turn still
+   * running; ended that way, it finalizes too. Repeated calls do nothing.
+   */
+  finish(interrupt?: boolean): Promise<void>;
   cancel(): Promise<void>;
 }
 
@@ -191,6 +198,7 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
   const messages = mergeMessages(options.messages);
 
   let cancelled = false;
+  let finishing = false;
   let pending: PendingInteraction | null = null;
   let iterator: AsyncIterableIterator<NormalizedEvent> | null = null;
   let assistantText = '';
@@ -259,6 +267,9 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
       if (next.done) break;
       const event = next.value;
       if (event.kind === 'chunk') assistantText += event.text;
+      // The turn of a finishing session is stopping: a question it asks late is not put to anyone.
+      if (finishing && event.kind === 'permission_request') { session.cancelPermission?.(event.requestId); continue; }
+      if (finishing && event.kind === 'user_input_request') { session.skipUserInput?.(event.requestId); continue; }
       const write = options.onEvent(event);
       if (write) await write;
       if (event.kind === 'permission_request') {
@@ -393,8 +404,8 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
      *   turn it targets, then the input is sent as the next turn.
      * - **`none` steering**: rejects input.
      *
-     * The terminalization barrier rejects input once the session has begun
-     * finalization or is already terminal.
+     * The terminalization barrier rejects input once the session is
+     * finishing, has begun finalization or is already terminal.
      */
     input: async (text, mode = 'queued') => {
       // Resolve pending durable interactions first (any strategy)
@@ -423,10 +434,10 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
         return;
       }
 
-      // Terminalization barrier: reject input once the session is finalizing
-      // or terminal. This prevents races where input arrives between the last
-      // turn ending and the result being built.
-      if (phase !== 'active') {
+      // Terminalization barrier: reject input once the session is finishing,
+      // finalizing or terminal. This prevents races where input arrives
+      // between the last turn ending and the result being built.
+      if (phase !== 'active' || finishing) {
         throw new Error(messages.inputRejected);
       }
 
@@ -461,6 +472,13 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
         const result = await steer.call(session, text);
         if (!result.accepted) throw new Error(result.reason ?? messages.steerRejected);
       }
+    },
+
+    finish: async (interrupt = false) => {
+      if (finishing || phase === 'terminal') return;
+      finishing = true;
+      queuedInput = null;
+      if (interrupt && activeTurn !== null && !pending) await session.cancel();
     },
 
     cancel: async () => {

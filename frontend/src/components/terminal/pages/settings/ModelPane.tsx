@@ -36,10 +36,12 @@ import { BedrockConfigPanel } from './BedrockConfigPanel';
 import { approveForMeRuntimeIds, supportsChatYolo } from '../../../../lib/chatPermissionModes';
 import { chatPermissionChoiceParts, type ChatPermissionChoice } from 'michi-shared';
 import { SettingsRow, SettingsSection } from './SettingsSection';
+import { UserInstructionsRow } from './UserInstructionsSection';
+import { ClaudeSubagentSection } from './ClaudeSubagentSection';
 import { ModelCombobox } from './ModelCombobox';
 import { useFocusAfterChange } from './useFocusAfterChange';
 import { isImeComposing } from '../../../../lib/ime';
-import { SEGMENTED_MAX, Segmented } from './controls';
+import { SEGMENTED_MAX, Segmented, type RadioOption } from './controls';
 import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
 
 export function ModelPane({
@@ -69,6 +71,8 @@ export function ModelPane({
   const showApiKeys = !!caps?.apiKeys;
   const showKiroSidecarTitles = agentStatus?.runtime === 'kiro'
     && agentStatus.availableRuntimes.some((runtime) => runtime.id === 'kiro' && runtime.available);
+  const showClaudeSubagentSettings = agentStatus?.runtime === 'claude'
+    || !!agentStatus?.availableRuntimes.some((runtime) => runtime.id === 'claude' && runtime.available);
 
   return (
     <div className="model-pane">
@@ -129,19 +133,26 @@ export function ModelPane({
           />
         ) : null;
       })()}
+
+      {agentStatus?.runtime === 'claude' && <ClaudePromptCacheRow />}
       </SettingsSection>
+
+      {/* What every chat does: your instructions, follow-ups and its permissions. */}
+      <SettingsSection title="Chats">
+        <UserInstructionsRow />
+        <FollowUpsRow />
+        <PermissionRows apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : undefined}
+          runtimeIds={[...(agentStatus ? [agentStatus.runtime] : []), ...visibleRuntimes.map((runtime) => runtime.id)]}
+          approveRuntimeIds={approveForMeRuntimeIds(agentStatus)} />
+      </SettingsSection>
+
+      {showClaudeSubagentSettings && <ClaudeSubagentSection />}
 
       {agentStatus && <WebSearchControls status={agentStatus} onChanged={refreshAgentStatus} />}
 
       {showKiroSidecarTitles && <KiroSidecarTitleToggle />}
       {agentStatus?.runtime === 'crew' && <><CrewAppSetupNotice apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : API_BASE_URL} />
         <CrewMemorySettings apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : API_BASE_URL} /></>}
-      <FollowUpsToggle />
-      <PermissionSettings apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : undefined}
-        runtimeIds={[...(agentStatus ? [agentStatus.runtime] : []), ...visibleRuntimes.map((runtime) => runtime.id)]}
-        approveRuntimeIds={approveForMeRuntimeIds(agentStatus)} />
-
-
     </div>
   );
 }
@@ -674,14 +685,28 @@ function KiroSidecarTitleToggle() {
   );
 }
 
-function FollowUpsToggle() {
+function FollowUpsRow() {
   const { prefs, setPref } = usePrefs();
   const enabled = prefs.enableFollowUps;
   return (
-    <SettingsSection title="Follow-ups">
-      <SettingsRow label="Generate follow-up questions"
-        control={<Switch on={enabled} onChange={(v) => setPref('enableFollowUps', v)} aria-label="Generate follow-up questions" />} />
-    </SettingsSection>
+    <SettingsRow label="Generate follow-up questions"
+      control={<Switch on={enabled} onChange={(v) => setPref('enableFollowUps', v)} aria-label="Generate follow-up questions" />} />
+  );
+}
+
+const CLAUDE_PROMPT_CACHE_OPTIONS: ReadonlyArray<RadioOption<'1h' | '5m'>> = [
+  { value: '1h', label: '1 hour' },
+  { value: '5m', label: '5 minutes' },
+];
+
+/** What a Claude chat's process asks for when it starts (backend agents/michiClaudeOptions.ts); a running one keeps its own. */
+function ClaudePromptCacheRow() {
+  const { prefs, setPref } = usePrefs();
+  return (
+    <SettingsRow label="Prompt cache"
+      description="Claude chats: replies within this time of the last one reuse the cache and start sooner. 1-hour cache writes cost more."
+      control={<Segmented label="Claude prompt cache" value={prefs.claudePromptCacheTtl} opts={CLAUDE_PROMPT_CACHE_OPTIONS}
+        onChange={(ttl) => setPref('claudePromptCacheTtl', ttl)} />} />
   );
 }
 
@@ -692,7 +717,13 @@ function FollowUpsToggle() {
  */
 const CLAUDE_YOLO_RESTART_NOTE = 'Moving a Claude chat into or out of YOLO restarts it on its next message, which stops any workflow it is running.';
 
-function PermissionSettings({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: string; runtimeIds: readonly string[]; approveRuntimeIds: readonly string[] }) {
+/**
+ * The permission rows of Settings › Runtime & model › Chats. Each note sits
+ * under the control it is about: the YOLO restart under the switch that can
+ * cross it, how the modes run under the mode, which shows only while
+ * permissions are global.
+ */
+function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: string; runtimeIds: readonly string[]; approveRuntimeIds: readonly string[] }) {
   const claudeAvailable = runtimeIds.includes('claude');
   const permissions = usePermissionPreferences(apiBase);
   const supportsYolo = runtimeIds.some(supportsChatYolo);
@@ -704,24 +735,22 @@ function PermissionSettings({ apiBase, runtimeIds, approveRuntimeIds }: { apiBas
     catch (error) { toast.error(error instanceof Error ? error.message : 'Failed to save permission settings'); }
     finally { setSaving(false); }
   };
-  return <SettingsSection title="Permissions">
+  const modesNote = `${supportsYolo
+    ? 'Changes apply to the next turn. Trust keeps native sandbox limits; YOLO uses full access where supported. Kiro, Crew and Pi use Trust for YOLO. Agent Runs use their own permissions.'
+    : 'Changes apply to the next turn. Ask requests approval; Trust approves tools automatically. Agent Runs use their own permissions.'}${approveRuntimeIds.length > 0 ? ' Approve for me lets Kiro V3 approve routine work and ask when unsure; other runtimes use Ask.' : ''}`;
+  return <>
     <SettingsRow label="Use global permissions"
       description={permissions.global ? 'One permission mode for all chats. Permission controls are hidden in the Composer.' : 'Set permissions separately in each chat’s Composer. New chats start in Ask.'}
       control={<Switch on={permissions.global} busy={saving || permissions.loading}
-        onChange={(global) => { if (!saving && !permissions.loading) void save(global); }} aria-label="Use global permissions" />} />
+        onChange={(global) => { if (!saving && !permissions.loading) void save(global); }} aria-label="Use global permissions" />}>
+      {/* Turning global permissions on or off can also cross YOLO. */}
+      {claudeAvailable && supportsYolo && <p className="settings-row__note">{CLAUDE_YOLO_RESTART_NOTE}</p>}
+    </SettingsRow>
     {permissions.global && <GlobalPermissionModeRow choice={permissions.choice} disabled={saving || permissions.loading}
-      runtimeIds={runtimeIds} approveRuntimeIds={approveRuntimeIds}
+      runtimeIds={runtimeIds} approveRuntimeIds={approveRuntimeIds} note={modesNote}
       onChange={(choice) => { void save(true, choice); }} />}
     {permissions.error && <p role="alert" className="settings-section__status">{permissions.error} <button type="button" className="settings-row__link" onClick={() => { void permissions.retry(); }} disabled={permissions.loading}>Retry</button></p>}
-    <p className="settings-section__status model-pane__permissions-note">
-      {supportsYolo
-        ? 'Changes apply to the next turn. Trust keeps native sandbox limits; YOLO uses full access where supported. Kiro, Crew and Pi use Trust for YOLO. Agent Runs use their own permissions.'
-        : 'Changes apply to the next turn. Ask requests approval; Trust approves tools automatically. Agent Runs use their own permissions.'}
-      {approveRuntimeIds.length > 0 ? ' Approve for me lets Kiro V3 approve routine work and ask when unsure; other runtimes use Ask.' : null}
-      {/* Turning global permissions on or off can also cross YOLO. */}
-      {claudeAvailable && supportsYolo ? ` ${CLAUDE_YOLO_RESTART_NOTE}` : null}
-    </p>
-  </SettingsSection>;
+  </>;
 }
 
 /** The Composer chip's choices, in its order: Approve for me is a kind of Ask. */
@@ -733,11 +762,13 @@ const GLOBAL_PERMISSION_CHOICES = [PERMISSION_CHOICES[0], APPROVE_FOR_ME_CHOICE,
  * Approve for me where one of them has it, and shows a saved choice the way
  * the runtimes run it (YOLO as Trust, Approve for me as Ask).
  */
-function GlobalPermissionModeRow({ choice, disabled, runtimeIds, approveRuntimeIds, onChange }: {
+function GlobalPermissionModeRow({ choice, disabled, runtimeIds, approveRuntimeIds, note, onChange }: {
   choice: ChatPermissionChoice;
   disabled: boolean;
   runtimeIds: readonly string[];
   approveRuntimeIds: readonly string[];
+  /** How the modes run on these runtimes, under the row. */
+  note: string;
   onChange: (choice: ChatPermissionChoice) => void;
 }) {
   const selectId = useId();
@@ -761,6 +792,8 @@ function GlobalPermissionModeRow({ choice, disabled, runtimeIds, approveRuntimeI
         onChange={(event) => onChange(event.target.value as ChatPermissionChoice)}
       >
         {choices.map((option) => <option key={option.mode} value={option.mode}>{option.label}</option>)}
-      </select>} />
+      </select>}>
+      <p className="settings-row__note">{note}</p>
+    </SettingsRow>
   );
 }

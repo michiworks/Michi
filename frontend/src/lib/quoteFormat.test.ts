@@ -1,4 +1,4 @@
-import { formatQuotedMessage, QuoteSource } from './quoteFormat';
+import { formatNewChatQuotedMessage, formatQuotedMessage, QuoteSource } from './quoteFormat';
 
 describe('formatQuotedMessage with artifact source', () => {
   const source: QuoteSource = {
@@ -30,4 +30,13 @@ test('file quotes and branch prompts identify the previously read version', () =
   expect(result).toContain('current file may differ');
   expect(result).toContain('does not provide the old full file');
   expect(result).toContain('`/actual/spec.md`');
+});
+
+test('a new chat from a selection says the passage came from another conversation', () => {
+  const result = formatNewChatQuotedMessage('line one\nline two', ' why? ');
+  expect(result).toContain('from a Michi agent reply in another conversation');
+  expect(result).not.toContain('previous assistant reply');
+  expect(result).toContain('Selected passage:\n> line one\n> line two');
+  expect(result.endsWith("User's question:\nwhy?")).toBe(true);
+  expect(formatNewChatQuotedMessage('  ', 'just this')).toBe('just this');
 });

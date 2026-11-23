@@ -40,7 +40,7 @@ function assertGolden(name: string, actual: unknown): void {
 
 /** The env the adapters, the prompts and the title model read; pinned, then restored. */
 const PINNED_ENV = [
-  'MICHI_CLOUD', 'MICHI_CUSTOM_AGENTS', 'MICHI_KIRO_ENGINE',
+  'MICHI_CLOUD', 'MICHI_KIRO_ENGINE',
   'MICHI_TITLE_MODEL_KIRO', 'MICHI_TITLE_TIMEOUT_MS', 'MICHI_CREW_MEMORY_MODE', 'MICHI_CREW_ACP_BIN',
   'KIROCREW_HOME', 'MICHI_CREW_APP', 'MICHI_DATA_DIR', 'MICHI_KIRO_PRELOAD_TOOLS', 'CALLER_SETTING',
   'MICHI_DISABLE_MULTI_MODEL',

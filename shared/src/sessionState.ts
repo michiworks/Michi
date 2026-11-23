@@ -1,5 +1,6 @@
 import type { RuntimeReasoning } from './agentRuns';
-import { isReasoningLevel, sanitizeReasoningLevels, type ModelReasoningCapabilities } from './reasoning';
+import { isReasoningLevel } from './reasoning';
+import { normalizeAgentModel, type AgentModelInfo } from './runtimeContracts';
 
 export interface AgentCommand {
   name: string;
@@ -50,7 +51,7 @@ export interface AgentSessionState {
   modelId?: string | null;
   reasoning?: RuntimeReasoning | null;
   availableModes?: Array<{ id: string; name: string; description?: string }>;
-  availableModels?: Array<ModelReasoningCapabilities & { id: string; label?: string; description?: string }>;
+  availableModels?: AgentModelInfo[];
   commands?: AgentCommand[];
   mcpErrors?: Array<{ serverName: string; error: string }>;
   /** A chat session that can run Ultracode (AgentCapabilities.ultracode); absent otherwise. */
@@ -95,14 +96,10 @@ export function parseSessionState(data: Record<string, unknown>): AgentSessionSt
     mode && typeof mode.id === 'string' ? [{ id: mode.id, name: typeof mode.name === 'string' ? mode.name : mode.id,
       ...(typeof mode.description === 'string' ? { description: mode.description } : {}),
     }] : []);
-  if (Array.isArray(data.availableModels)) state.availableModels = data.availableModels.flatMap((model) =>
-    model && typeof model.id === 'string' ? [{ id: model.id,
-      ...(typeof model.label === 'string' ? { label: model.label } : {}),
-      ...(typeof model.description === 'string' ? { description: model.description } : {}),
-      ...(typeof model.supportsReasoning === 'boolean' ? { supportsReasoning: model.supportsReasoning } : {}),
-      ...(Array.isArray(model.supportedReasoningLevels) ? { supportedReasoningLevels: sanitizeReasoningLevels(model.supportedReasoningLevels) } : {}),
-      ...(isReasoningLevel(model.defaultReasoning) ? { defaultReasoning: model.defaultReasoning } : {}),
-    }] : []);
+  if (Array.isArray(data.availableModels)) state.availableModels = data.availableModels.flatMap((value) => {
+    const model = normalizeAgentModel(value);
+    return model ? [model] : [];
+  });
   if (Array.isArray(data.commands)) state.commands = parseAgentCommands(data.commands);
   if (Array.isArray(data.mcpErrors)) state.mcpErrors = data.mcpErrors.flatMap((error) =>
     error && typeof error.serverName === 'string' && typeof error.error === 'string'

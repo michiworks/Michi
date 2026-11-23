@@ -1,6 +1,55 @@
 import { expect, test } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openArea } from '../fixtures/shell';
+import { openArea, openSettings } from '../fixtures/shell';
+
+test('background Ultrafast is saved, survives reload, and reports standard speed on an unsupported model', async ({ page }) => {
+  const settings = { runtimeId: 'codex', providerId: null, modelId: 'fast', reasoning: null, serviceTier: null as string | null };
+  const capabilities = { modes: false, permissions: true, models: true, providerModels: false, reasoning: false,
+    apiKeys: false, warmSessions: false, saveContext: false, spawnBranches: false, nativeResume: false };
+  await page.addInitScript(() => {
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true }));
+    localStorage.setItem('michi:migrated', '1');
+  });
+  await installMockApi(page, {
+    workspaces: [{ workspace: { id: 'speed-workspace', name: 'Speed test', created_at: 1 },
+      trees: [], nodes: [], edges: [], messages: [], contexts: [], artifacts: [] }],
+    custom: async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/meta-agent' || path === '/api/meta-agent/settings') {
+        if (route.request().method() === 'PUT') Object.assign(settings, route.request().postDataJSON());
+        await route.fulfill({ json: { settings, resolved: { ...settings, followsGlobal: false },
+          availability: { available: true, reason: null }, guard: { maintenance: null, chat: null } } });
+        return true;
+      }
+      if (path === '/api/agent/status') {
+        await route.fulfill({ json: { runtime: 'codex', model: 'fast', label: 'Codex', capabilities, hasRequiredKey: true,
+          availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }] } });
+        return true;
+      }
+      if (path === '/api/agent/runtime-catalog') {
+        await route.fulfill({ json: { capabilities, providers: [], models: [
+          { id: 'fast', label: 'Fast', isDefault: true, serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] },
+          { id: 'plain', label: 'Plain' },
+        ] } });
+        return true;
+      }
+      return false;
+    },
+  });
+  await page.goto('/');
+  await openSettings(page, 'Michi');
+  const speed = page.getByRole('switch', { name: 'Background work Ultrafast' });
+  await expect(speed).not.toBeChecked();
+  await speed.click();
+  await expect(speed).toBeChecked();
+  expect(settings.serviceTier).toBe('ultrafast');
+  await page.reload();
+  await openSettings(page, 'Michi');
+  await expect(speed).toBeChecked();
+  await page.getByRole('combobox', { name: 'Background work model' }).selectOption('plain');
+  await expect(speed).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'background work uses standard speed' })).toBeVisible();
+});
 
 test('Scheduled lists only the user’s jobs: Pages upkeep and its managed jobs have no row there (Q8)', async ({ page }) => {
   const overview = {

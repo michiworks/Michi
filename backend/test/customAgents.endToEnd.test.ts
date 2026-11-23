@@ -18,7 +18,7 @@ import {
   type ResultBundleV1,
   type SpawnAgentRunRequestV1,
 } from 'michi-shared';
-import { createAgentRunAssembly, type AgentRunAssembly } from '../src/agents/agentRunAssembly';
+import { createAgentRunAssembly, ProductionParentTarget, type AgentRunAssembly } from '../src/agents/agentRunAssembly';
 import type {
   AgentRunExecutionEvent,
   AgentRunExecutionOutcome,
@@ -136,6 +136,19 @@ class LifecycleExecutor implements AgentRunExecutor {
       cancel: async () => {},
     };
   }
+}
+
+/** Each Run's Attempt ends when the test settles it. */
+class SettledExecutor implements AgentRunExecutor {
+  readonly settle = new Map<string, (outcome: AgentRunExecutionOutcome) => void>();
+
+  async start(spec: AgentRunSpec): Promise<AgentRunHandle> {
+    const outcome = deferred<AgentRunExecutionOutcome>();
+    this.settle.set(spec.runId, outcome.resolve);
+    return { completion: outcome.promise, input: async () => {}, cancel: async () => {} };
+  }
+
+  async resume(): Promise<AgentRunHandle> { throw new Error('not resumed in this test'); }
 }
 
 function definitionRequest(): CreateAgentDefinitionRequestV1 {
@@ -357,5 +370,72 @@ describe('Custom Agents real-database lifecycle', () => {
     assert.ok(assembly.repository.listEvents(OWNER, interrupted.id)
       .some((event) => event.type === AgentRunEventType.RecoveryStarted));
     assert.equal(assembly.repository.listEvents(OTHER_OWNER, interrupted.id).length, 0);
+  });
+
+  test('Runs one turn spawns with wake wake their Parent once, and an archived Parent not at all', async () => {
+    const catalog = new AgentCapabilityCatalog([], (runtimeId) => runtimeId === 'fixture-runtime');
+    const definitions = new AgentDefinitionService({
+      capabilityCatalog: catalog,
+      repository: new AgentDefinitionsRepository({ capabilityCatalog: catalog }),
+      runtimeReadiness: { validate: () => {} },
+    });
+    const draft = await definitions.create(OWNER, definitionRequest(), 'create-definition');
+    const agentId = (await definitions.enable(OWNER, draft.id, 'enable-definition'))!.id;
+    const woken: Array<{ turnId: string; text: string }> = [];
+    const target = new ProductionParentTarget({ ensureParentSession: async () => ({ id: 'parent-node' }) } as any, {
+      startRequestedSelfTurn: async ({ turnId, text }: { turnId: string; text: string }) => {
+        woken.push({ turnId, text });
+        return { turnId, assistantId: 'woken-answer', existing: false, done: Promise.resolve() };
+      },
+      requestedTurnStatus: () => 'completed',
+    } as any, {} as any, { acquireRestoreLock: async () => () => {}, isLiveSession: () => true });
+    const executor = new SettledExecutor();
+    assembly = createAgentRunAssembly({
+      enabled: true,
+      dataDir,
+      defaultCwd: repositoryCwd,
+      definitionService: definitions,
+      executor,
+      parentSink: { deliver: (input) => target.continueParent(input) },
+      activeTurns: { resolve: () => ({ turnId: 'parent-turn', messageId: 'parent-message', toolCallId: null }) },
+      platformPermissionPolicy: buildPolicy,
+      heartbeatIntervalMs: 0,
+      maintenanceIntervalMs: 0,
+    });
+    await assembly.start();
+    const tools = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: OWNER, workspaceId: WORKSPACE, parentNodeId: 'parent-node' });
+    const spawn = async (task: string) => {
+      const result = await tools.invoke('spawn_agent', {
+        agentId, task, completionMode: 'wake', environment: { version: 1, kind: 'shared_workspace', access: 'read_only' },
+      }, { runtimeToolCallId: task });
+      const runId = (result.run as { id: string }).id;
+      return { runId, watchId: result.watchId as string, settle: await waitFor(() => executor.settle.get(runId) ?? null, `${task} to start`) };
+    };
+    const done = (conclusion: string): AgentRunExecutionOutcome => ({ status: 'completed', resultBundle: {
+      version: 1, status: 'completed', source: 'submitted', handoff: { conclusion, artifactsOrChanges: '', unresolvedIssues: '' },
+      artifacts: [], resourceMutations: [], externalActions: [],
+    } });
+    const deliveryOf = (watchId: string) => (getDb().prepare('SELECT delivery_status FROM agent_run_watches WHERE id = ?')
+      .get(watchId) as { delivery_status: string }).delivery_status;
+
+    const first = await spawn('first');
+    const second = await spawn('second');
+    assert.equal(second.watchId, first.watchId);
+    const watched = await tools.invoke('watch_agent_runs', { runIds: [first.runId, second.runId], completionMode: 'wake' },
+      { runtimeToolCallId: 'watch' });
+    assert.equal((watched.watch as { id: string }).id, first.watchId, 'watching them again adds no second wake');
+    first.settle(done('First answer'));
+    second.settle(done('Second answer'));
+    await waitFor(() => deliveryOf(first.watchId) === 'delivered' || null, 'the wake');
+    assert.deepEqual(woken.map((wake) => wake.turnId), [`agent-watch-${first.watchId}`]);
+    assert.match(woken[0].text, /First answer/);
+    assert.match(woken[0].text, /Second answer/);
+
+    const late = await spawn('late');
+    assert.notEqual(late.watchId, first.watchId);
+    getDb().prepare("UPDATE nodes SET status = 'archived' WHERE id = 'parent-node'").run();
+    late.settle(done('Late answer'));
+    await waitFor(() => deliveryOf(late.watchId) === 'undeliverable' || null, 'the archived Parent to refuse the wake');
+    assert.equal(woken.length, 1);
   });
 });

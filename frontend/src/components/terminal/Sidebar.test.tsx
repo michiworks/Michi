@@ -16,7 +16,7 @@ function wrap(ui: React.ReactElement) {
 }
 
 describe('TerminalSidebar narrow drawer entry points', () => {
-  it('closes the drawer before its Search opens the palette', () => {
+  it('closes the drawer before its Search opens the palette and leaves New chat to the Topbar', () => {
     const calls: string[] = [];
     render(
       wrap(
@@ -28,26 +28,23 @@ describe('TerminalSidebar narrow drawer entry points', () => {
           narrowOverlayOpen
           onCloseOverlay={() => calls.push('close')}
           onOpenPalette={() => calls.push('palette')}
-          onNewThread={() => calls.push('new')}
         />,
       ),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(calls).toEqual(['new', 'close', 'palette']);
+    expect(calls).toEqual(['close', 'palette']);
   });
 });
 
 describe('TerminalSidebar BottomNav', () => {
-  it('leaves New chat and Search to the Topbar in a wide window, and carries them in the narrow drawer', () => {
-    const onNewThread = vi.fn();
+  it('leaves Search to the Topbar in a wide window, and tucks it beside the view tabs in the narrow drawer', () => {
     const onOpenPalette = vi.fn();
     const ui = (narrow: boolean) => wrap(
       <TerminalSidebar
         activePage="dashboard"
         onNav={() => {}}
         onOpenPalette={onOpenPalette}
-        onNewThread={onNewThread}
         narrowMode={narrow}
         narrowOverlayOpen={narrow}
       />,
@@ -56,12 +53,9 @@ describe('TerminalSidebar BottomNav', () => {
     expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
 
-    // The drawer's scrim covers the Topbar: New chat (⌘T, which opens Home) and Search (⌘K).
+    // The narrow drawer leaves New chat to the Topbar above it and carries Search beside the view tabs.
     rerender(ui(true));
-    const newChat = screen.getByRole('button', { name: 'New chat' });
-    expect(newChat.textContent).toContain('T');
-    fireEvent.click(newChat);
-    expect(onNewThread).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(onOpenPalette).toHaveBeenCalledTimes(1);
   });
@@ -223,7 +217,6 @@ describe('TerminalSidebar BottomNav', () => {
             activePage="dashboard"
             onNav={() => {}}
             onOpenPalette={() => {}}
-            onNewThread={() => {}}
           />,
         ),
       );

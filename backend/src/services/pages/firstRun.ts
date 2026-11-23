@@ -2,6 +2,7 @@ import { isSystemWorkspaceSettings, type FirstRunProgressDto, type FirstRunState
 import { getDb } from '../db';
 import { workspaceOwnerMatches } from '../agentOwner';
 import { PageWriteError, pagesTransaction, requirePagesWorkspace } from './core';
+import { notifyHomeSummaryChange } from '../metaAgent/homeSummaryChanges';
 
 type FirstRunRow = {
   workspace_id: string; owner_user_id: string; started_at: number; start_seq: number; read_count: number;
@@ -70,6 +71,7 @@ export function queueFirstRun(input: QueueFirstRunInput): FirstRunProgressDto {
       VALUES(?,?,?,?,0,?,'queued',NULL,?) ON CONFLICT(workspace_id,owner_user_id) DO UPDATE SET
       started_at=excluded.started_at,start_seq=excluded.start_seq,read_count=0,total=excluded.total,state='queued',error=NULL,updated_at=excluded.updated_at`)
       .run(input.workspaceId, input.ownerUserId, now, startSeq, total, now);
+    notifyHomeSummaryChange();
     return dto(row(input.workspaceId, input.ownerUserId)!);
   });
 }
@@ -98,6 +100,7 @@ export function updateFirstRun(input: UpdateFirstRunInput): FirstRunProgressDto 
     }
     getDb().prepare('UPDATE page_first_runs SET state=?,read_count=?,total=?,error=?,updated_at=? WHERE workspace_id=? AND owner_user_id=?')
       .run(state, readCount, total, error, now, input.workspaceId, input.ownerUserId);
+    notifyHomeSummaryChange();
     return dto(row(input.workspaceId, input.ownerUserId)!);
   });
 }

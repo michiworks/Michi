@@ -63,7 +63,7 @@ test('remote history opens at the recent page, loads older messages, and survive
   const older = page.getByRole('button', { name: 'Load older messages', exact: true });
   const transcript = page.locator('.terminal-pane__transcript').first();
   // Real reader input cancels an in-progress restore. Programmatic scrolling
-  // alone can race the preceding page's content-visibility settling pass.
+  // alone can race the preceding page's scroll anchoring pass.
   const scrollToHistoryStart = async () => {
     await transcript.hover();
     await page.mouse.wheel(0, -100_000);

@@ -12,7 +12,7 @@ import { InfoTip } from '../../ui/InfoTip';
 
 // 'brief' and 'catch_up' no longer run (2026-11-17); the runs they left still read.
 const RUN_KIND_LABEL: Record<CompanionRunDto['kind'], string> = {
-  poll: 'Check', heartbeat: 'Check-in', brief: 'Brief', welcome: 'Welcome', catch_up: 'Catch-up', worker_report: 'Worker report', wake: 'Alert',
+  triage: 'Email review', poll: 'Check', heartbeat: 'Check-in', brief: 'Brief', welcome: 'Welcome', catch_up: 'Catch-up', worker_report: 'Worker report', wake: 'Alert',
   send: 'Follow-up',
 };
 

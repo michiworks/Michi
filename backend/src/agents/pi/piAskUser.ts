@@ -13,9 +13,10 @@ export const PI_ASK_USER_TOOL = ASK_USER_TOOL;
  * AskUserQuestion tool. This is that line for Pi's single question tool.
  */
 export const PI_ASK_USER_INSTRUCTION =
-    "Use the ask_user tool for structured questions when you need the user to choose or clarify something before continuing. "
+    "Use the ask_user tool only for a small clarification that needs an answer before you can continue this turn, "
+    + "or for a choice whose options need explaining or a recommendation. "
     + "It is connected to the user interface and waits for the user's answer; the user can also type their own answer. "
-    + "For a number, a date, a time or other typed input, give the question a field instead of options.";
+    + "For a number, a date, a time or other typed input in such a question, give it a field instead of options.";
 
 /** Shows the questions and resolves the answers, or null when skipped, timed out or cancelled. */
 export type PiUserInputRequester = (

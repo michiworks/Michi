@@ -222,7 +222,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   }
   if (ctx.companion) out.push(...companionCommands(ctx.companion));
   if (ctx.hasActiveProject) {
-    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Go to home', keys: kbd('mod', '0'), run: () => ctx.setPage('home') });
+    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Go to home', keys: kbd('shift', 'mod', 'H'), run: () => ctx.setPage('home') });
     out.push(
       // 'branches' is the retired Overview page; the shell opens Map › Doc for it.
       { id: 'nav.branches',   group: 'nav', icon: 'branches', label: 'Open branch overview (Map › Doc)',  run: () => ctx.setPage('branches') },

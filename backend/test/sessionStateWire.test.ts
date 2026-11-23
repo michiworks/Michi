@@ -16,7 +16,8 @@ function claudeState(): AgentSessionState {
   return {
     runtimeId: 'claude', nativeEngine: 'agent-sdk', version: 7, modelId: 'opus', currentModeId: 'default',
     availableModes: [{ id: 'default', name: 'Default', description: 'Ask before edits' }],
-    availableModels: [{ id: 'opus', label: 'Opus', description: 'Most capable' }],
+    availableModels: [{ id: 'opus', label: 'Opus', description: 'Most capable',
+      serviceTiers: [{ id: 'fast', name: 'Fast' }] }],
     mcpErrors: [{ serverName: 'builder', error: 'timed out' }],
     ultracode: { requested: true, active: false },
     commands: [
@@ -65,4 +66,5 @@ test('a window parses the feed copy into the same menu rows', () => {
   const parsed = parseChatStreamEvent('session_state', JSON.stringify({ ...projected, nodeId: 'n-1', chatId: 'n-1' }));
   assert.equal(parsed?.event, 'session_state');
   assert.deepEqual(parsed?.event === 'session_state' ? parsed.data.commands : undefined, projected.commands);
+  assert.deepEqual(parsed?.event === 'session_state' ? parsed.data.availableModels : undefined, projected.availableModels);
 });

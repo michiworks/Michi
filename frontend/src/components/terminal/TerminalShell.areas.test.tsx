@@ -9,9 +9,7 @@ import { OPEN_SETTINGS_SECTION_EVENT } from './scheduled/metaAgent/metaAgentNav'
 import { openScheduledHome } from './scheduled/scheduledNav';
 
 vi.mock('./pages/Home', () => ({ default: () => <div>Conversation home</div> }));
-// With no workspace the shell offers New workspace on load; its modal would hold the shortcuts these tests press.
 vi.mock('../NewWorkspaceDialog', () => ({ default: () => null }));
-vi.mock('./NewWorkspaceAutoOpen', () => ({ NewWorkspaceAutoOpen: () => null }));
 vi.mock('./pages/Dashboard', () => ({ default: () => <div>Conversation dashboard</div> }));
 vi.mock('./pages/Scheduled', async () => {
   const nav = await vi.importActual<typeof import('./scheduled/scheduledNav')>('./scheduled/scheduledNav');
@@ -116,7 +114,7 @@ describe('TerminalShell areas', () => {
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     const dialog = await screen.findByRole('dialog', { name: 'Settings' });
     // These are page shortcuts: Settings owns keyboard interaction while open.
-    fireEvent.keyDown(window, { key: '0', metaKey: true });
+    fireEvent.keyDown(window, { key: 'H', metaKey: true, shiftKey: true });
     expect(screen.getByText('Conversation dashboard')).toBeTruthy();
     expect(screen.queryByText('Conversation home')).toBeNull();
     dialog.focus();

@@ -209,6 +209,7 @@ function memoryFields(record: MemoryRecord): DocFields {
  * again).
  */
 export function indexMemory(record: MemoryRecord): void {
+  if (record.audience === 'companion') return;
   try {
     writeDoc('memory', memoryFields(record));
   } catch (error) {
@@ -492,6 +493,14 @@ export function resetOwnerRecall(ownerUserId: string): number {
       WHERE owner_user_id = ? AND doc_kind = 'turn' AND hidden = 0`).run(ownerUserId);
     return Number(hidden.changes);
   });
+}
+
+/** After extraction marks a user turn Companion-only, keep its transcript out of shared Recent and recall, including backfill. */
+export function hideCompanionTurn(ownerUserId: string, workspaceId: string, nodeId: string, turnId: string, at: number): void {
+  const existing = prepareCached("SELECT id FROM memory_recall_docs WHERE owner_user_id = ? AND doc_kind = 'turn' AND ref_id = ?").get(ownerUserId, turnId) as { id: number } | undefined;
+  if (existing) { hideDoc(existing.id); return; }
+  prepareCached(`INSERT INTO memory_recall_docs (id, owner_user_id, workspace_id, doc_kind, ref_id, node_id, turn_id, at, snippet, hidden)
+    VALUES (?, ?, ?, 'turn', ?, ?, ?, ?, '', 1)`).run(nextUnusedId('memory_recall_docs'), ownerUserId, workspaceId, turnId, nodeId, turnId, at);
 }
 
 /**
@@ -915,7 +924,7 @@ const NEWEST_SQL = `SELECT d.id AS id, d.doc_kind AS kind, d.at AS at, d.active 
   WHERE ${ATOM_SCOPE} ORDER BY d.at DESC, d.id DESC LIMIT ?`;
 /** What ranking needs of the documents that passed the gate. */
 const RANK_SQL = `SELECT d.id AS id, d.at AS at, d.active AS active, m.origin AS origin FROM memory_recall_docs d
-  LEFT JOIN memories m ON d.doc_kind = 'memory' AND m.id = d.ref_id AND m.owner_user_id = d.owner_user_id
+  LEFT JOIN general_memories m ON d.doc_kind = 'memory' AND m.id = d.ref_id AND m.owner_user_id = d.owner_user_id
   WHERE d.id IN (SELECT value FROM json_each(?))`;
 
 const HIT_SQL = `SELECT d.id, d.doc_kind, d.ref_id, d.node_id, d.turn_id, d.workspace_id, d.at, d.title, d.snippet, d.active, d.hidden,
@@ -929,7 +938,7 @@ const HIT_SQL = `SELECT d.id, d.doc_kind, d.ref_id, d.node_id, d.turn_id, d.work
     m.topic AS memory_topic, m.valid_until AS memory_valid_until, ${IDLE_SINCE_SQL} AS memory_idle_since
   FROM memory_recall_docs d
   LEFT JOIN nodes n ON n.id = d.node_id
-  LEFT JOIN memories m ON d.doc_kind = 'memory' AND m.id = d.ref_id AND m.owner_user_id = d.owner_user_id
+  LEFT JOIN general_memories m ON d.doc_kind = 'memory' AND m.id = d.ref_id AND m.owner_user_id = d.owner_user_id
   WHERE d.id IN (SELECT value FROM json_each(?)) AND d.owner_user_id = ?`;
 
 interface WorkspaceRow {

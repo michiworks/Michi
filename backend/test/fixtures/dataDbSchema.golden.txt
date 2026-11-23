@@ -319,7 +319,8 @@ table agent_runs
   | started_at INTEGER,
   | completed_at INTEGER,
   | archived_at INTEGER,
-  | expires_at INTEGER,
+  | expires_at INTEGER, service_tier TEXT CHECK (service_tier IS NULL OR json_valid(service_tier)), delegation TEXT
+  | CHECK (delegation IS NULL OR (json_valid(delegation) AND json_extract(delegation, '$.version') = 1)),
   | CHECK (
   | (lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL) OR
   | (lease_token IS NOT NULL AND lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
@@ -367,6 +368,8 @@ table agent_runs
   column 35 completed_at INTEGER
   column 36 archived_at INTEGER
   column 37 expires_at INTEGER
+  column 38 service_tier TEXT
+  column 39 delegation TEXT
   foreign key 0.0 active_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 parent_message_id -> messages(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 parent_turn_id -> turns(turn_id); on update NO ACTION; on delete SET NULL; match NONE
@@ -743,6 +746,38 @@ table companion_goals
   column 8 removed_at INTEGER
   column 9 text_origin TEXT; not null; default 'user'
 index sqlite_autoindex_companion_goals_1 on companion_goals; unique; origin pk (id)
+table companion_item_work
+  | CREATE TABLE companion_item_work (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL DEFAULT 'local-user',
+  | item_id TEXT NOT NULL,
+  | item_version TEXT NOT NULL,
+  | intent TEXT NOT NULL,
+  | label TEXT NOT NULL,
+  | origin TEXT NOT NULL CHECK (origin IN ('user','prework')),
+  | work_key TEXT,
+  | workspace_id TEXT NOT NULL,
+  | node_id TEXT NOT NULL,
+  | created_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null; default 'local-user'
+  column 2 item_id TEXT; not null
+  column 3 item_version TEXT; not null
+  column 4 intent TEXT; not null
+  column 5 label TEXT; not null
+  column 6 origin TEXT; not null
+  column 7 work_key TEXT
+  column 8 workspace_id TEXT; not null
+  column 9 node_id TEXT; not null
+  column 10 created_at INTEGER; not null
+index idx_companion_item_work_item on companion_item_work; origin c (owner_user_id, item_id, created_at)
+  | CREATE INDEX idx_companion_item_work_item ON companion_item_work(owner_user_id, item_id, created_at DESC)
+index idx_companion_item_work_key on companion_item_work; unique; origin c; partial (owner_user_id, work_key)
+  | CREATE UNIQUE INDEX idx_companion_item_work_key ON companion_item_work(owner_user_id, work_key) WHERE work_key IS NOT NULL
+index idx_companion_item_work_node on companion_item_work; origin c (node_id)
+  | CREATE INDEX idx_companion_item_work_node ON companion_item_work(node_id)
+index sqlite_autoindex_companion_item_work_1 on companion_item_work; unique; origin pk (id)
 table companion_items
   | CREATE TABLE companion_items (
   | id TEXT PRIMARY KEY,
@@ -769,7 +804,7 @@ table companion_items
   | updated_at INTEGER NOT NULL,
   | resolved_at INTEGER,
   | notified_version TEXT,
-  | missing_count INTEGER NOT NULL DEFAULT 0, feedback_version TEXT, feedback_at INTEGER, raised_reason TEXT, raised_version TEXT, raised_at INTEGER,
+  | missing_count INTEGER NOT NULL DEFAULT 0, feedback_version TEXT, feedback_at INTEGER, raised_reason TEXT, raised_version TEXT, raised_at INTEGER, triage_json TEXT, triage_notice TEXT,
   | UNIQUE (owner_user_id, item_key)
   | )
   column 0 id TEXT; pk 1
@@ -802,6 +837,8 @@ table companion_items
   column 27 raised_reason TEXT
   column 28 raised_version TEXT
   column 29 raised_at INTEGER
+  column 30 triage_json TEXT
+  column 31 triage_notice TEXT
 index idx_companion_items_open on companion_items; origin c (owner_user_id, status, changed_at)
   | CREATE INDEX idx_companion_items_open ON companion_items(owner_user_id, status, changed_at)
 index idx_companion_items_source on companion_items; origin c (owner_user_id, source, status)
@@ -964,15 +1001,48 @@ table companion_snapshots
   column 7 last_seen_at INTEGER; not null
   column 8 missing_count INTEGER; not null; default 0
 index sqlite_autoindex_companion_snapshots_1 on companion_snapshots; unique; origin pk (owner_user_id, source, object_key)
+table companion_today_groups
+  | CREATE TABLE companion_today_groups (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL DEFAULT 'local-user',
+  | name TEXT NOT NULL,
+  | basis TEXT NOT NULL CHECK (basis IN ('workspace','topic')),
+  | match_value TEXT NOT NULL,
+  | created_at INTEGER NOT NULL,
+  | UNIQUE(owner_user_id, basis, match_value)
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null; default 'local-user'
+  column 2 name TEXT; not null
+  column 3 basis TEXT; not null
+  column 4 match_value TEXT; not null
+  column 5 created_at INTEGER; not null
+index sqlite_autoindex_companion_today_groups_1 on companion_today_groups; unique; origin pk (id)
+index sqlite_autoindex_companion_today_groups_2 on companion_today_groups; unique; origin u (owner_user_id, basis, match_value)
+table companion_triage_feedback
+  | CREATE TABLE companion_triage_feedback (
+  | id INTEGER PRIMARY KEY, owner_user_id TEXT NOT NULL DEFAULT 'local-user', item_id TEXT NOT NULL,
+  | version TEXT NOT NULL, reason TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL,
+  | UNIQUE(owner_user_id, item_id, version)
+  | )
+  column 0 id INTEGER; pk 1
+  column 1 owner_user_id TEXT; not null; default 'local-user'
+  column 2 item_id TEXT; not null
+  column 3 version TEXT; not null
+  column 4 reason TEXT; not null
+  column 5 title TEXT; not null
+  column 6 created_at INTEGER; not null
+index sqlite_autoindex_companion_triage_feedback_1 on companion_triage_feedback; unique; origin u (owner_user_id, item_id, version)
 table context_tombstones
   | CREATE TABLE context_tombstones (
   | id TEXT PRIMARY KEY,
   | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   | deleted_at INTEGER NOT NULL
-  | )
+  | , snapshot TEXT)
   column 0 id TEXT; pk 1
   column 1 workspace_id TEXT; not null
   column 2 deleted_at INTEGER; not null
+  column 3 snapshot TEXT
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_context_tombstones_deleted on context_tombstones; origin c (deleted_at)
   | CREATE INDEX idx_context_tombstones_deleted ON context_tombstones(deleted_at)
@@ -987,7 +1057,7 @@ table contexts
   | auto_inject INTEGER NOT NULL DEFAULT 0,
   | source TEXT NOT NULL DEFAULT 'user',
   | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL, rev INTEGER, type TEXT, url TEXT, origin_node_id TEXT, origin_message_id TEXT, kind TEXT, pinned_at INTEGER,
+  | updated_at INTEGER NOT NULL, rev INTEGER, type TEXT, url TEXT, origin_node_id TEXT, origin_message_id TEXT, kind TEXT, pinned_at INTEGER, page_id TEXT,
   | UNIQUE(workspace_id, name)
   | )
   column 0 id TEXT; pk 1
@@ -1006,11 +1076,72 @@ table contexts
   column 13 origin_message_id TEXT
   column 14 kind TEXT
   column 15 pinned_at INTEGER
+  column 16 page_id TEXT
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_contexts_page on contexts; unique; origin c; partial (page_id)
+  | CREATE UNIQUE INDEX idx_contexts_page ON contexts(page_id) WHERE page_id IS NOT NULL
 index idx_contexts_workspace on contexts; origin c (workspace_id)
   | CREATE INDEX idx_contexts_workspace ON contexts(workspace_id)
 index sqlite_autoindex_contexts_1 on contexts; unique; origin pk (id)
 index sqlite_autoindex_contexts_2 on contexts; unique; origin u (workspace_id, name)
+table delegation_policies
+  | CREATE TABLE delegation_policies (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | scope TEXT NOT NULL CHECK (scope IN ('user', 'workspace', 'chat')),
+  | workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  | node_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
+  | json TEXT NOT NULL CHECK (json_valid(json) AND json_extract(json, '$.version') = 1),
+  | revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  | updated_at INTEGER NOT NULL,
+  | CHECK ((scope = 'user' AND workspace_id IS NULL AND node_id IS NULL)
+  | OR (scope = 'workspace' AND workspace_id IS NOT NULL AND node_id IS NULL)
+  | OR (scope = 'chat' AND workspace_id IS NULL AND node_id IS NOT NULL))
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 scope TEXT; not null
+  column 3 workspace_id TEXT
+  column 4 node_id TEXT
+  column 5 json TEXT; not null
+  column 6 revision INTEGER; not null; default 1
+  column 7 updated_at INTEGER; not null
+  foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_delegation_policies_scope on delegation_policies; unique; origin c (owner_user_id, scope, (expression), (expression))
+  | CREATE UNIQUE INDEX idx_delegation_policies_scope
+  | ON delegation_policies (owner_user_id, scope, IFNULL(workspace_id, ''), IFNULL(node_id, ''))
+index sqlite_autoindex_delegation_policies_1 on delegation_policies; unique; origin pk (id)
+table delegation_policy_drafts
+  | CREATE TABLE delegation_policy_drafts (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | scope TEXT NOT NULL CHECK (scope IN ('user', 'workspace', 'chat')),
+  | json TEXT NOT NULL CHECK (json_valid(json) AND json_extract(json, '$.version') = 1),
+  | base_revision INTEGER CHECK (base_revision IS NULL OR base_revision >= 1),
+  | status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'discarded', 'superseded')),
+  | created_at INTEGER NOT NULL,
+  | resolved_at INTEGER,
+  | CHECK ((status = 'pending') = (resolved_at IS NULL))
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 node_id TEXT; not null
+  column 3 workspace_id TEXT; not null
+  column 4 scope TEXT; not null
+  column 5 json TEXT; not null
+  column 6 base_revision INTEGER
+  column 7 status TEXT; not null; default 'pending'
+  column 8 created_at INTEGER; not null
+  column 9 resolved_at INTEGER
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_delegation_policy_drafts_pending on delegation_policy_drafts; origin c; partial (node_id)
+  | CREATE INDEX idx_delegation_policy_drafts_pending
+  | ON delegation_policy_drafts (node_id) WHERE status = 'pending'
+index sqlite_autoindex_delegation_policy_drafts_1 on delegation_policy_drafts; unique; origin pk (id)
 table edges
   | CREATE TABLE edges (
   | id TEXT PRIMARY KEY,
@@ -1041,6 +1172,8 @@ index idx_edges_target on edges; origin c (target_node_id)
 index idx_edges_workspace on edges; origin c (workspace_id)
   | CREATE INDEX idx_edges_workspace ON edges(workspace_id)
 index sqlite_autoindex_edges_1 on edges; unique; origin pk (id)
+view general_memories
+  | CREATE VIEW general_memories AS SELECT * FROM memories WHERE audience = 'all'
 table home_card_uses
   | CREATE TABLE home_card_uses (
   | owner_user_id TEXT NOT NULL,
@@ -1089,6 +1222,25 @@ table home_reminders
   column 2 version TEXT; not null
   column 3 until_at INTEGER
 index sqlite_autoindex_home_reminders_1 on home_reminders; unique; origin pk (owner_user_id, item_id)
+table home_summary_discovery
+  | CREATE TABLE home_summary_discovery (
+  | owner_user_id TEXT PRIMARY KEY REFERENCES meta_agent_home_state(owner_user_id) ON DELETE CASCADE,
+  | input_version INTEGER NOT NULL DEFAULT 1,
+  | checked_version INTEGER NOT NULL DEFAULT 0,
+  | input_json TEXT CHECK(input_json IS NULL OR json_valid(input_json)),
+  | audience TEXT,
+  | validated_at INTEGER,
+  | next_check_at INTEGER
+  | )
+  column 0 owner_user_id TEXT; pk 1
+  column 1 input_version INTEGER; not null; default 1
+  column 2 checked_version INTEGER; not null; default 0
+  column 3 input_json TEXT
+  column 4 audience TEXT
+  column 5 validated_at INTEGER
+  column 6 next_check_at INTEGER
+  foreign key 0.0 owner_user_id -> meta_agent_home_state(owner_user_id); on update NO ACTION; on delete CASCADE; match NONE
+index sqlite_autoindex_home_summary_discovery_1 on home_summary_discovery; unique; origin pk (owner_user_id)
 table kiro_fork_anchors
   | CREATE TABLE kiro_fork_anchors (
   | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -1128,7 +1280,7 @@ table memories
   | supersedes_id TEXT REFERENCES memories(id) ON DELETE SET NULL,
   | version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL, keywords TEXT NOT NULL DEFAULT '', event_at INTEGER, observed_at INTEGER, import_source TEXT, import_ref TEXT, merged_into_id TEXT, user_edited_at INTEGER, topic TEXT, valid_until INTEGER, last_used_at INTEGER, last_confirmed_at INTEGER,
+  | updated_at INTEGER NOT NULL, keywords TEXT NOT NULL DEFAULT '', event_at INTEGER, observed_at INTEGER, import_source TEXT, import_ref TEXT, merged_into_id TEXT, user_edited_at INTEGER, topic TEXT, valid_until INTEGER, last_used_at INTEGER, last_confirmed_at INTEGER, audience TEXT NOT NULL DEFAULT 'all' CHECK (audience IN ('all', 'companion')), source_ref TEXT,
   | CHECK ((scope = 'user' AND workspace_id IS NULL) OR (scope = 'workspace' AND workspace_id IS NOT NULL))
   | )
   column 0 row_id INTEGER; pk 1
@@ -1160,8 +1312,14 @@ table memories
   column 26 valid_until INTEGER
   column 27 last_used_at INTEGER
   column 28 last_confirmed_at INTEGER
+  column 29 audience TEXT; not null; default 'all'
+  column 30 source_ref TEXT
   foreign key 0.0 supersedes_id -> memories(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_companion_memories on memories; origin c; partial (owner_user_id, last_confirmed_at, updated_at)
+  | CREATE INDEX idx_companion_memories ON memories(owner_user_id, last_confirmed_at DESC, updated_at DESC) WHERE audience = 'companion' AND status = 'active'
+index idx_companion_memory_subject on memories; unique; origin c; partial (owner_user_id, source_ref)
+  | CREATE UNIQUE INDEX idx_companion_memory_subject ON memories(owner_user_id, source_ref) WHERE audience = 'companion' AND status = 'active' AND source_ref IS NOT NULL
 index idx_memories_merged_into on memories; origin c; partial (merged_into_id)
   | CREATE INDEX idx_memories_merged_into ON memories(merged_into_id) WHERE merged_into_id IS NOT NULL
 index idx_memories_owner_scope_status on memories; origin c (owner_user_id, scope, status)
@@ -1189,9 +1347,6 @@ trigger memories_fts_au on memories
   | INSERT INTO memories_fts(memories_fts, rowid, body) VALUES ('delete', old.row_id, old.body);
   | INSERT INTO memories_fts(rowid, body) VALUES (new.row_id, new.body);
   | END
-trigger memory_turn_sources_memory_ad on memories
-  | CREATE TRIGGER memory_turn_sources_memory_ad AFTER DELETE ON memories
-  | BEGIN DELETE FROM memory_turn_sources WHERE item_kind = 'memory' AND item_id = old.id; END
 table memories_fts
   | CREATE VIRTUAL TABLE memories_fts USING fts5(
   | body,
@@ -1217,6 +1372,16 @@ table memories_fts_idx
   column 0 segid (untyped); not null; pk 1
   column 1 term (untyped); not null; pk 2
   column 2 pgno (untyped)
+table memory_companion_items
+  | CREATE TABLE memory_companion_items (
+  | memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+  | item_id TEXT NOT NULL,
+  | PRIMARY KEY (memory_id, item_id)
+  | )
+  column 0 memory_id TEXT; not null; pk 1
+  column 1 item_id TEXT; not null; pk 2
+  foreign key 0.0 memory_id -> memories(id); on update NO ACTION; on delete CASCADE; match NONE
+index sqlite_autoindex_memory_companion_items_1 on memory_companion_items; unique; origin pk (memory_id, item_id)
 table memory_consolidation_log
   | CREATE TABLE memory_consolidation_log (
   | run_id TEXT NOT NULL,
@@ -1609,13 +1774,6 @@ trigger memory_recall_docs_read_outside_ai on memory_recall_docs
   | BEGIN
   | UPDATE memory_recall_docs SET read_outside = 1 WHERE id = new.id;
   | END
-trigger memory_turn_sources_doc_ad on memory_recall_docs
-  | CREATE TRIGGER memory_turn_sources_doc_ad AFTER DELETE ON memory_recall_docs WHEN old.doc_kind = 'turn'
-  | BEGIN DELETE FROM memory_turn_sources WHERE item_kind = 'conversation' AND item_id = CAST(old.id AS TEXT); END
-trigger memory_turn_sources_doc_hidden on memory_recall_docs
-  | CREATE TRIGGER memory_turn_sources_doc_hidden AFTER UPDATE OF hidden ON memory_recall_docs
-  | WHEN new.hidden = 1 AND new.doc_kind = 'turn'
-  | BEGIN DELETE FROM memory_turn_sources WHERE item_kind = 'conversation' AND item_id = CAST(new.id AS TEXT); END
 table memory_recall_fts
   | CREATE VIRTUAL TABLE memory_recall_fts USING fts5(
   | terms,
@@ -1693,29 +1851,6 @@ table memory_settings
   column 1 mode TEXT; not null
   column 2 updated_at INTEGER; not null
 index sqlite_autoindex_memory_settings_1 on memory_settings; unique; origin pk (owner_user_id)
-table memory_turn_sources
-  | CREATE TABLE memory_turn_sources (
-  | turn_id TEXT NOT NULL,
-  | item_kind TEXT NOT NULL, -- 'memory' | 'conversation' (validated by the app)
-  | item_id TEXT NOT NULL, -- memories.id, or memory_recall_docs.id as text
-  | owner_user_id TEXT NOT NULL,
-  | node_id TEXT NOT NULL,
-  | rank INTEGER NOT NULL,
-  | created_at INTEGER NOT NULL,
-  | PRIMARY KEY (turn_id, item_kind, item_id)
-  | )
-  column 0 turn_id TEXT; not null; pk 1
-  column 1 item_kind TEXT; not null; pk 2
-  column 2 item_id TEXT; not null; pk 3
-  column 3 owner_user_id TEXT; not null
-  column 4 node_id TEXT; not null
-  column 5 rank INTEGER; not null
-  column 6 created_at INTEGER; not null
-index idx_memory_turn_sources_item on memory_turn_sources; origin c (item_kind, item_id)
-  | CREATE INDEX idx_memory_turn_sources_item ON memory_turn_sources(item_kind, item_id)
-index idx_memory_turn_sources_node on memory_turn_sources; origin c (node_id)
-  | CREATE INDEX idx_memory_turn_sources_node ON memory_turn_sources(node_id)
-index sqlite_autoindex_memory_turn_sources_1 on memory_turn_sources; unique; origin pk (turn_id, item_kind, item_id)
 table memory_user_profiles
   | CREATE TABLE memory_user_profiles (
   | owner_user_id TEXT PRIMARY KEY,
@@ -1848,7 +1983,7 @@ table meta_agent_home_runs
   | result_json TEXT,
   | error TEXT,
   | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL, rewrote_blocks_json TEXT,
   | UNIQUE(job_id, run_id)
   | )
   column 0 id TEXT; pk 1
@@ -1865,6 +2000,7 @@ table meta_agent_home_runs
   column 11 error TEXT
   column 12 created_at INTEGER; not null
   column 13 updated_at INTEGER; not null
+  column 14 rewrote_blocks_json TEXT
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_meta_agent_home_runs_owner_created on meta_agent_home_runs; origin c (owner_user_id, kind, state, created_at)
   | CREATE INDEX idx_meta_agent_home_runs_owner_created ON meta_agent_home_runs(owner_user_id, kind, state, created_at)
@@ -1900,6 +2036,10 @@ table meta_agent_home_state
   column 11 halted_at INTEGER
   column 12 updated_at INTEGER; not null
 index sqlite_autoindex_meta_agent_home_state_1 on meta_agent_home_state; unique; origin pk (owner_user_id)
+trigger home_summary_owner_insert on meta_agent_home_state
+  | CREATE TRIGGER home_summary_owner_insert AFTER INSERT ON meta_agent_home_state BEGIN
+  | INSERT OR IGNORE INTO home_summary_discovery(owner_user_id) VALUES(NEW.owner_user_id);
+  | END
 table meta_agent_maintenance_state
   | CREATE TABLE meta_agent_maintenance_state (
   | owner_user_id TEXT PRIMARY KEY,
@@ -2253,12 +2393,6 @@ trigger memory_recall_docs_node_purged on nodes
   | BEGIN
   | DELETE FROM memory_recall_docs WHERE doc_kind = 'turn' AND node_id = new.id;
   | END
-trigger memory_turn_sources_node_ad on nodes
-  | CREATE TRIGGER memory_turn_sources_node_ad AFTER DELETE ON nodes
-  | BEGIN DELETE FROM memory_turn_sources WHERE node_id = old.id; END
-trigger memory_turn_sources_node_purged on nodes
-  | CREATE TRIGGER memory_turn_sources_node_purged AFTER UPDATE OF purged_at ON nodes
-  | WHEN new.purged_at IS NOT NULL BEGIN DELETE FROM memory_turn_sources WHERE node_id = new.id; END
 trigger nodes_fts_ad on nodes
   | CREATE TRIGGER nodes_fts_ad AFTER DELETE ON nodes BEGIN
   | INSERT INTO nodes_fts(nodes_fts, rowid, title) VALUES('delete', old.rowid, old.title);
@@ -2385,6 +2519,8 @@ index idx_page_changes_page on page_changes; origin c (page_id, seq)
   | CREATE INDEX idx_page_changes_page ON page_changes(page_id, seq)
 index idx_page_changes_page_created on page_changes; origin c (page_id, created_at)
   | CREATE INDEX idx_page_changes_page_created ON page_changes(page_id, created_at)
+index idx_page_changes_page_pending on page_changes; origin c; partial (page_id, seq)
+  | CREATE INDEX idx_page_changes_page_pending ON page_changes(page_id, seq) WHERE proposal_state='pending'
 index idx_page_changes_source on page_changes; origin c (workspace_id, source_node_id, seq)
   | CREATE INDEX idx_page_changes_source ON page_changes(workspace_id, source_node_id, seq)
 index idx_page_changes_source_node on page_changes; origin c (source_node_id)
@@ -2631,6 +2767,20 @@ table page_first_runs
 index idx_page_first_runs_owner on page_first_runs; origin c (owner_user_id, started_at)
   | CREATE INDEX idx_page_first_runs_owner ON page_first_runs(owner_user_id, started_at)
 index sqlite_autoindex_page_first_runs_1 on page_first_runs; unique; origin pk (workspace_id, owner_user_id)
+trigger home_summary_first_run_delete on page_first_runs
+  | CREATE TRIGGER home_summary_first_run_delete AFTER DELETE ON page_first_runs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=OLD.owner_user_id;
+  | END
+trigger home_summary_first_run_insert on page_first_runs
+  | CREATE TRIGGER home_summary_first_run_insert AFTER INSERT ON page_first_runs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=NEW.owner_user_id;
+  | END
+trigger home_summary_first_run_update on page_first_runs
+  | CREATE TRIGGER home_summary_first_run_update
+  | AFTER UPDATE OF state,error,updated_at,workspace_id,owner_user_id ON page_first_runs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id);
+  | END
 table page_layout_preferences
   | CREATE TABLE page_layout_preferences (
   | page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
@@ -2714,6 +2864,19 @@ index idx_page_maintenance_job on page_maintenance_configs; origin c (job_id)
   | CREATE INDEX idx_page_maintenance_job ON page_maintenance_configs(job_id)
 index sqlite_autoindex_page_maintenance_configs_1 on page_maintenance_configs; unique; origin u (job_id)
 index sqlite_autoindex_page_maintenance_configs_2 on page_maintenance_configs; unique; origin pk (workspace_id, owner_user_id)
+trigger home_summary_config_delete on page_maintenance_configs
+  | CREATE TRIGGER home_summary_config_delete AFTER DELETE ON page_maintenance_configs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=OLD.owner_user_id;
+  | END
+trigger home_summary_config_insert on page_maintenance_configs
+  | CREATE TRIGGER home_summary_config_insert AFTER INSERT ON page_maintenance_configs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=NEW.owner_user_id;
+  | END
+trigger home_summary_config_update on page_maintenance_configs
+  | CREATE TRIGGER home_summary_config_update AFTER UPDATE OF job_id,owner_user_id ON page_maintenance_configs BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id);
+  | END
 table page_maintenance_exclusion_periods
   | CREATE TABLE page_maintenance_exclusion_periods (
   | id TEXT PRIMARY KEY,
@@ -3064,7 +3227,7 @@ table pages
   | created_at INTEGER NOT NULL,
   | deleted_at INTEGER,
   | deletion_group_id TEXT
-  | , role TEXT CHECK(role IS NULL OR role IN ('spaces-home','workspace-home')), layout_rules TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(layout_rules) AND json_type(layout_rules)='array'), hidden_at INTEGER)
+  | , role TEXT CHECK(role IS NULL OR role IN ('spaces-home','workspace-home')), layout_rules TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(layout_rules) AND json_type(layout_rules)='array'), hidden_at INTEGER, collection TEXT CHECK(collection IS NULL OR collection = 'saved'))
   column 0 id TEXT; pk 1
   column 1 owner_user_id TEXT; not null
   column 2 workspace_id TEXT; not null
@@ -3084,9 +3247,12 @@ table pages
   column 16 role TEXT
   column 17 layout_rules TEXT; not null; default '[]'
   column 18 hidden_at INTEGER
+  column 19 collection TEXT
   foreign key 0.0 helper_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 parent_id -> pages(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_pages_collection on pages; origin c (workspace_id, collection, updated_at)
+  | CREATE INDEX idx_pages_collection ON pages(workspace_id, collection, updated_at)
 index idx_pages_owner on pages; origin c (owner_user_id, workspace_id)
   | CREATE INDEX idx_pages_owner ON pages(owner_user_id, workspace_id)
 index idx_pages_spaces_home on pages; unique; origin c; partial (owner_user_id)
@@ -3096,6 +3262,23 @@ index idx_pages_tree on pages; origin c (workspace_id, parent_id, deleted_at, po
 index idx_pages_workspace_home on pages; unique; origin c; partial (workspace_id)
   | CREATE UNIQUE INDEX idx_pages_workspace_home ON pages(workspace_id) WHERE role='workspace-home'
 index sqlite_autoindex_pages_1 on pages; unique; origin pk (id)
+trigger home_summary_page_delete on pages
+  | CREATE TRIGGER home_summary_page_delete AFTER DELETE ON pages
+  | WHEN OLD.role='workspace-home' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=OLD.owner_user_id;
+  | END
+trigger home_summary_page_insert on pages
+  | CREATE TRIGGER home_summary_page_insert AFTER INSERT ON pages
+  | WHEN NEW.role='workspace-home' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1 WHERE owner_user_id=NEW.owner_user_id;
+  | END
+trigger home_summary_page_update on pages
+  | CREATE TRIGGER home_summary_page_update
+  | AFTER UPDATE OF blocks,updated_at,hidden_at,deleted_at,role,workspace_id,owner_user_id ON pages
+  | WHEN OLD.role='workspace-home' OR NEW.role='workspace-home' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id);
+  | END
 table scheduled_job_runs
   | CREATE TABLE scheduled_job_runs (
   | id TEXT PRIMARY KEY,
@@ -3143,6 +3326,25 @@ index idx_scheduled_job_runs_notify on scheduled_job_runs; origin c (notify_stat
 index idx_scheduled_job_runs_status on scheduled_job_runs; origin c (status)
   | CREATE INDEX idx_scheduled_job_runs_status ON scheduled_job_runs(status)
 index sqlite_autoindex_scheduled_job_runs_1 on scheduled_job_runs; unique; origin pk (id)
+trigger home_summary_manual_delete on scheduled_job_runs
+  | CREATE TRIGGER home_summary_manual_delete AFTER DELETE ON scheduled_job_runs
+  | WHEN OLD.trigger='manual' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (SELECT owner_user_id FROM page_maintenance_configs WHERE job_id=OLD.job_id);
+  | END
+trigger home_summary_manual_insert on scheduled_job_runs
+  | CREATE TRIGGER home_summary_manual_insert AFTER INSERT ON scheduled_job_runs
+  | WHEN NEW.trigger='manual' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (SELECT owner_user_id FROM page_maintenance_configs WHERE job_id=NEW.job_id);
+  | END
+trigger home_summary_manual_update on scheduled_job_runs
+  | CREATE TRIGGER home_summary_manual_update
+  | AFTER UPDATE OF trigger,started_at,job_id ON scheduled_job_runs
+  | WHEN OLD.trigger='manual' OR NEW.trigger='manual' BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (SELECT owner_user_id FROM page_maintenance_configs WHERE job_id IN (OLD.job_id,NEW.job_id));
+  | END
 table scheduled_jobs
   | CREATE TABLE scheduled_jobs (
   | id TEXT PRIMARY KEY,
@@ -3381,6 +3583,8 @@ index idx_turns_node on turns; origin c (node_id)
 index idx_turns_node_completion on turns; origin c; partial (node_id, completion_seq)
   | CREATE INDEX idx_turns_node_completion ON turns(node_id, completion_seq)
   | WHERE completion_seq IS NOT NULL
+index idx_turns_recent_errors on turns; origin c; partial ((expression), turn_id)
+  | CREATE INDEX idx_turns_recent_errors ON turns(COALESCE(completed_at, updated_at) DESC, turn_id) WHERE status='error'
 index sqlite_autoindex_turns_1 on turns; unique; origin pk (turn_id)
 table user_agent_configs
   | CREATE TABLE user_agent_configs (
@@ -3441,6 +3645,29 @@ table work_conversation_worktrees
   column 6 created_at INTEGER; not null
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_work_conversation_worktrees_1 on work_conversation_worktrees; unique; origin pk (node_id)
+table workflow_presets
+  | CREATE TABLE workflow_presets (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  | name TEXT NOT NULL,
+  | json TEXT NOT NULL CHECK (json_valid(json) AND json_extract(json, '$.version') = 1),
+  | revision INTEGER NOT NULL DEFAULT 1,
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT
+  column 3 name TEXT; not null
+  column 4 json TEXT; not null
+  column 5 revision INTEGER; not null; default 1
+  column 6 created_at INTEGER; not null
+  column 7 updated_at INTEGER; not null
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_workflow_presets_name on workflow_presets; unique; origin c (owner_user_id, (expression), name)
+  | CREATE UNIQUE INDEX idx_workflow_presets_name ON workflow_presets (owner_user_id, IFNULL(workspace_id, ''), name)
+index sqlite_autoindex_workflow_presets_1 on workflow_presets; unique; origin pk (id)
 table workflow_runs
   | CREATE TABLE "workflow_runs" (
   | id TEXT PRIMARY KEY,
@@ -3518,3 +3745,23 @@ table workspaces
 index idx_workspaces_owner on workspaces; origin c (owner_user_id)
   | CREATE INDEX idx_workspaces_owner ON workspaces(owner_user_id)
 index sqlite_autoindex_workspaces_1 on workspaces; unique; origin pk (id)
+trigger home_summary_workspace_delete on workspaces
+  | CREATE TRIGGER home_summary_workspace_delete AFTER DELETE ON workspaces BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (OLD.owner_user_id,'local-user');
+  | END
+trigger home_summary_workspace_insert on workspaces
+  | CREATE TRIGGER home_summary_workspace_insert AFTER INSERT ON workspaces BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (NEW.owner_user_id,'local-user');
+  | END
+trigger home_summary_workspace_update on workspaces
+  | CREATE TRIGGER home_summary_workspace_update
+  | AFTER UPDATE OF name,settings,deleted_at,archived_at,purged_at,owner_user_id,created_at ON workspaces
+  | WHEN OLD.name IS NOT NEW.name OR OLD.settings IS NOT NEW.settings
+  | OR OLD.deleted_at IS NOT NEW.deleted_at OR OLD.archived_at IS NOT NEW.archived_at
+  | OR OLD.purged_at IS NOT NEW.purged_at OR OLD.owner_user_id IS NOT NEW.owner_user_id
+  | OR OLD.created_at IS NOT NEW.created_at BEGIN
+  | UPDATE home_summary_discovery SET input_version=input_version+1
+  | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id,'local-user');
+  | END

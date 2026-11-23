@@ -11,7 +11,8 @@
 /** The message was sent by a multi-model plan the user started (not by an agent's send_to_thread). */
 export interface ThreadMessagePlanSource {
   runId: string;
-  step: 'answer' | 'review' | 'synthesis' | 'addendum';
+  /** 'step' / 'deliver': a workflow plan's (plan v2) step, and its finish delivering one step's answer. */
+  step: 'answer' | 'review' | 'synthesis' | 'addendum' | 'step' | 'deliver';
   /** Review round (1..2) for 'review'. */
   round?: number;
   /** The plan's review round count, for "Review 1/2". */
@@ -22,6 +23,13 @@ export interface ThreadMessagePlanSource {
   branches?: number;
   /** 'answer' / 'review': the caller's runtime label ("Claude Code"), the mock's caption source. */
   fromLabel?: string;
+  /** Workflow plans: the step and its lane (multiModelGraph.ts id syntax), the lane's access and the turn's attempt (from 1). */
+  stepId?: string;
+  laneKey?: string;
+  /** The lane's label ("Reviewer C"), the caption's name for it; older messages have only the key. */
+  laneLabel?: string;
+  access?: 'read-only' | 'write';
+  attempt?: number;
 }
 
 /** User-message metadata marking a message relayed from another thread. */
@@ -156,12 +164,23 @@ export function threadMessageBody(content: string): string {
   return index < 0 ? content : content.slice(index + THREAD_MESSAGE_BODY_MARKER.length);
 }
 
-const PLAN_STEPS = new Set<ThreadMessagePlanSource['step']>(['answer', 'review', 'synthesis', 'addendum']);
+const PLAN_STEPS = new Set<ThreadMessagePlanSource['step']>(['answer', 'review', 'synthesis', 'addendum', 'step', 'deliver']);
 const PLAN_RUN_ID_MAX_CHARS = 64;
 const PLAN_LABEL_MAX_CHARS = 80;
+const PLAN_BRANCHES_MAX = 12; // a workflow plan's steps (GRAPH_LIMITS.steps)
+const PLAN_ATTEMPT_MAX = 24; // the turns a run may start (GRAPH_LIMITS.turns)
+// multiModelGraph.ts's id syntax, repeated: this module imports nothing.
+const PLAN_STEP_ID = /^[a-z][a-z0-9-]{0,23}$/;
+const PLAN_LANE_KEY = /^[a-z][a-z0-9-]{0,15}$/;
 
 function boundedInteger(value: unknown, max: number): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max ? value : undefined;
+}
+
+/** A caption's label, trimmed and cut to PLAN_LABEL_MAX_CHARS; '' when there is none. */
+function planLabel(value: unknown): string {
+  const label = typeof value === 'string' ? value.trim() : '';
+  return label.length > PLAN_LABEL_MAX_CHARS ? `${label.slice(0, PLAN_LABEL_MAX_CHARS - 1)}…` : label;
 }
 
 /** A plan source with every field validated; undefined when runId or step is unusable. */
@@ -172,8 +191,10 @@ function parsePlanSource(value: unknown): ThreadMessagePlanSource | undefined {
   if (!PLAN_STEPS.has(raw.step as ThreadMessagePlanSource['step'])) return undefined;
   const round = boundedInteger(raw.round, 2);
   const rounds = boundedInteger(raw.rounds, 2);
-  const branches = boundedInteger(raw.branches, 5);
-  const label = typeof raw.fromLabel === 'string' ? raw.fromLabel.trim() : '';
+  const branches = boundedInteger(raw.branches, PLAN_BRANCHES_MAX);
+  const label = planLabel(raw.fromLabel);
+  const laneLabel = planLabel(raw.laneLabel);
+  const attempt = boundedInteger(raw.attempt, PLAN_ATTEMPT_MAX);
   return {
     runId: raw.runId,
     step: raw.step as ThreadMessagePlanSource['step'],
@@ -181,7 +202,12 @@ function parsePlanSource(value: unknown): ThreadMessagePlanSource | undefined {
     ...(rounds !== undefined ? { rounds } : {}),
     ...(raw.context === 'fork' || raw.context === 'fresh' ? { context: raw.context } : {}),
     ...(branches !== undefined ? { branches } : {}),
-    ...(label ? { fromLabel: label.length > PLAN_LABEL_MAX_CHARS ? `${label.slice(0, PLAN_LABEL_MAX_CHARS - 1)}…` : label } : {}),
+    ...(label ? { fromLabel: label } : {}),
+    ...(typeof raw.stepId === 'string' && PLAN_STEP_ID.test(raw.stepId) ? { stepId: raw.stepId } : {}),
+    ...(typeof raw.laneKey === 'string' && PLAN_LANE_KEY.test(raw.laneKey) ? { laneKey: raw.laneKey } : {}),
+    ...(laneLabel ? { laneLabel } : {}),
+    ...(raw.access === 'read-only' || raw.access === 'write' ? { access: raw.access } : {}),
+    ...(attempt ? { attempt } : {}),
   };
 }
 

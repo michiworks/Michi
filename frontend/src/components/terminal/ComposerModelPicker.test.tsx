@@ -136,6 +136,21 @@ describe('ComposerModelPicker', () => {
     expect(screen.getByText('No matching models')).toBeTruthy();
   });
 
+  it('leaves the search out on a phone, focusing the chosen model instead', () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      render(<ComposerModelPicker {...baseProps} resolvedBinding={{ ...baseProps.resolvedBinding, model: 'model-3' }}
+        providerModels={Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` }))} />);
+      fireEvent.click(screen.getByRole('button', { name: /Select model/ }));
+      expect(screen.queryByRole('searchbox')).toBeNull();
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitemradio')).toHaveLength(10);
+      expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: 'Model 3' }));
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
+  });
+
   it('commits only the final drag step and honors the advertised effort levels', () => {
     const onSaveReasoning = vi.fn();
     render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} />);

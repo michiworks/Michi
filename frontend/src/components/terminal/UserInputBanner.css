@@ -103,6 +103,18 @@
   max-height: 40vh;
   overflow-y: auto;
 }
+/* Fenced snippets use the transcript's code block and copy action. Only the
+   opening paragraph carries the question's emphasis; code keeps normal weight. */
+.ask-card-qmarkdown {
+  white-space: normal;
+  font-weight: 400;
+}
+.ask-card-qmarkdown > .prose > p:first-child { font-weight: 600; }
+/* A snippet in a question asks to be copied, so its action stays discoverable. */
+.ask-card-qmarkdown .michi-code-copy {
+  opacity: 1;
+  pointer-events: auto;
+}
 .ask-card-chip {
   flex: none;
   max-width: 40%;

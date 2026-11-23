@@ -13,6 +13,7 @@ import { COMPANION_LIMITS } from './companionConstants';
 // ── The runs a post names (DESIGN-v2 §3.1, §4) ──────────────────────────────
 
 export type CompanionRunKind =
+  | 'triage'
   | 'poll'
   | 'heartbeat'
   /** The morning brief, gone since 2026-11-17: never started again; older runs and posts keep the kind. */
@@ -44,7 +45,7 @@ export type CompanionRunKind =
 export type CompanionCheckinKind = Exclude<CompanionRunKind, 'poll' | 'send'>;
 
 export const COMPANION_CHECKIN_KINDS: readonly CompanionCheckinKind[] = Object.freeze([
-  'heartbeat', 'brief', 'welcome', 'catch_up', 'worker_report', 'wake',
+  'triage', 'heartbeat', 'brief', 'welcome', 'catch_up', 'worker_report', 'wake',
 ]);
 
 // ── companionPost: posted check-ins (DESIGN-v2 §3.3, §3.4) ──────────────────

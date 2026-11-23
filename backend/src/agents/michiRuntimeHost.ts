@@ -7,6 +7,7 @@ import type {
 import { discardBackgroundTurn, ownerMode } from 'michi-runtime';
 import * as agentConfig from '../services/agentConfig';
 import * as agentOwner from '../services/agentOwner';
+import * as agentRunsRepository from '../services/agentRunsRepository';
 import * as backgroundSubagentRegistry from '../services/backgroundSubagentRegistry';
 import * as branchBoundary from '../services/branchBoundary';
 import * as chatServiceTier from '../services/chatServiceTier';
@@ -27,13 +28,16 @@ import * as assistantIdentity from '../assistant/identity';
 import * as assistantPolicy from '../assistant/policy';
 import { artifactToolsForProfile } from './artifactToolNames';
 import { michiPermissionPolicy } from './chatApprovalState';
-import { chatNodeOf, isRunOwner } from './ownerMapping';
+import { chatNodeOf, hostOwner, isRunOwner } from './ownerMapping';
 import * as permissionPolicy from './permissionPolicy';
 import * as followUpsExperiment from './followUpsExperiment';
+import * as nativeSubagents from './nativeSubagentPolicy';
 import * as kiroHostText from './hostText/kiro';
 import * as preamble from './preamble';
 import * as sessionRegistry from './sessionRegistry';
 import * as turnMetadataState from './turnMetadataState';
+import { RUN_WORKER_SYSTEM_PROMPT } from './runs/runWorkerTools';
+import { userInstructionsFor } from './userInstructions';
 import type { RuntimeToolProfile } from './types';
 
 type LogStage = Parameters<typeof logger.log.info>[0];
@@ -42,6 +46,12 @@ type LogStage = Parameters<typeof logger.log.info>[0];
 function withForkParentTitle<T extends { nativeForkParentNodeId?: string }>(input: T): T & { nativeForkParentTitle?: string | null } {
   if (!input.nativeForkParentNodeId) return input;
   return { ...input, nativeForkParentTitle: dbRepository.getNode(input.nativeForkParentNodeId)?.title ?? null };
+}
+
+/** The user's instructions (Settings › Runtime & model) for a first message, when the profile gets them and they are set. */
+function withUserInstructions(profile: RuntimeToolProfile | null | undefined): { userInstructions?: string } {
+  const userInstructions = userInstructionsFor(profile);
+  return userInstructions ? { userInstructions } : {};
 }
 
 /** The head of a restricted or assistant session: maintenance's, the Companion's, or the Michi assistant's. */
@@ -79,8 +89,9 @@ export function createMichiRuntimeHost(): RuntimeHost {
           const nodeId = chatNodeOf(owner);
           return nodeId !== undefined && chatUltracode.resolveChatUltracode(nodeId, permissionPolicy.permissionOwnerUserId(owner!, ownerUserId));
         },
-        // A chat node's own tier (null: standard); Agent Runs and anonymous warm sessions have none.
+        // A chat node's own tier (null: standard), an Agent Run's its profile's; anonymous warm sessions have none.
         serviceTier: (owner, ownerUserId) => {
+          if (isRunOwner(owner)) return runServiceTier(owner!, ownerUserId);
           const nodeId = chatNodeOf(owner);
           return nodeId === undefined ? undefined : chatServiceTier.resolveChatServiceTier(nodeId, permissionPolicy.permissionOwnerUserId(owner!, ownerUserId));
         },
@@ -90,10 +101,11 @@ export function createMichiRuntimeHost(): RuntimeHost {
       dataDir: () => dataDir.getMichiDataDir(),
     },
     prompt: {
-      // The artifact manifest points only to lookup tools the profile has.
-      firstTurnPrefix: ({ toolProfile, ...input }) => preamble.buildFirstTurnPrefix({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile) }),
+      // The artifact manifest points only to lookup tools the profile has. Both
+      // first messages carry the user's instructions, so every adapter's sessions get them.
+      firstTurnPrefix: ({ toolProfile, ...input }) => preamble.buildFirstTurnPrefix({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...withUserInstructions(toolProfile) }),
       // The artifact tools beyond save/update are named only where the profile has them (not Agent Runs).
-      preamble: ({ toolProfile, ...input }) => preamble.buildPreamble({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...((metaAgentGuard.isMetaAgentProfile(toolProfile) || assistantPolicy.isAssistantProfile(toolProfile)) ? { toolCapabilities: restrictedHead(toolProfile) } : {}) }),
+      preamble: ({ toolProfile, ...input }) => preamble.buildPreamble({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...withUserInstructions(toolProfile), ...((metaAgentGuard.isMetaAgentProfile(toolProfile) || assistantPolicy.isAssistantProfile(toolProfile)) ? { toolCapabilities: restrictedHead(toolProfile) } : {}) }),
       // The assistant gets its own short tool note instead of the ordinary chat tools.
       // Adapters pass back what followUpsMetadataOutputMode returned, never the
       // runtime's deprecated 'structured-tool'.
@@ -108,6 +120,7 @@ export function createMichiRuntimeHost(): RuntimeHost {
         return (preamble.followUpReminder(userTurnCount, enableFollowUps) || '')
           + kiroHostText.BRANCH_OVERVIEW_TOOL_REMINDER;
       },
+      headlessSystemPrompt: () => RUN_WORKER_SYSTEM_PROMPT,
       skillTurnNote: () => preamble.SKILL_TURN_NOTE,
       followUpsExperimentMode: () => 'sentinel',
       followUpsMetadataOutputMode: (overviewTool) => followUpsExperiment.followUpsMetadataOutputMode(overviewTool),
@@ -162,8 +175,9 @@ export function createMichiRuntimeHost(): RuntimeHost {
       registerSession: (...args) => sessionRegistry.registerSession(...args),
       dropSession: (chatId) => sessionRegistry.dropSession(chatId),
     },
-    // The one implementation, shared with the sessions' ChatApprovalState.
-    permissions: michiPermissionPolicy,
+    // The one implementation, shared with the sessions' ChatApprovalState; Claude's own
+    // subagents follow the chat's delegation policy, which only the adapter reads.
+    permissions: { ...michiPermissionPolicy, nativeSubagentPolicy: (...args) => nativeSubagents.nativeSubagentPolicy(...args) },
     principal: {
       resolve: (ownerUserId) => ownerUserId ?? agentOwner.LOCAL_AGENT_OWNER_ID,
       workspaceOwnerMatches: (...args) => agentOwner.workspaceOwnerMatches(...args),
@@ -228,6 +242,17 @@ function boundChatNode(owner: RuntimeSessionOwner): string {
   const nodeId = chatNodeOf(owner);
   if (nodeId === undefined) throw new Error('Only a chat session records a native session id');
   return nodeId;
+}
+
+/**
+ * The tier of the profile an Agent Run's sessions run, its primary one as in
+ * RuntimeRunExecutor's profileFor; null (standard) when it asks for none.
+ */
+function runServiceTier(owner: RuntimeSessionOwner, ownerUserId: string | null | undefined): string | null {
+  const run = hostOwner(owner);
+  if (run.kind !== 'agent_run' || !ownerUserId) return null;
+  return new agentRunsRepository.AgentRunsRepository().getRun(ownerUserId, run.runId)
+    ?.effectiveDefinition.runtimeProfile.serviceTier ?? null;
 }
 
 /** A chat's turn starts in chatHub; one Michi cannot place is cancelled and drained (BackgroundTurnConsumer). */

@@ -62,10 +62,11 @@ async function sample(page: Page, action: 'open' | 'close', count: number) {
       await new Promise(requestAnimationFrame);
       const time = performance.now();
       const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-      const error = Math.max(...panes.map(pane => {
-        const caption = document.querySelector<HTMLElement>(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!;
-        return Math.abs(pane.getBoundingClientRect().left - caption.getBoundingClientRect().left);
-      }));
+      // Each caption's title and, beneath it, its fill move with the pane.
+      const error = Math.max(...panes.flatMap(pane => [
+        document.querySelector<HTMLElement>(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!,
+        document.querySelector<HTMLElement>(`[data-pane-caption-fill="${pane.dataset.nodeId}"]`)!,
+      ].map(caption => Math.abs(pane.getBoundingClientRect().left - caption.getBoundingClientRect().left))));
       frames.push({ time: time - start, delta: time - previousTime, width: paragraph.getBoundingClientRect().width, scroll: strip.scrollLeft, error,
         widths: panes.map(pane => pane.getBoundingClientRect().width),
         scale: panes.map(pane => new DOMMatrixReadOnly(getComputedStyle(pane).transform).a),

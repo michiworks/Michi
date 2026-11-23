@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampWorkflowResult, omittedItemsCount } from '../src/workflowResultClamp';
+import { clampWorkflowResult, omittedItemsCount, workflowReportKey } from '../src/workflowResultClamp';
 
 const note = (n: number) => `Note ${n}: ${'detail '.repeat(40).trim()}`;
 
@@ -44,6 +44,24 @@ test('when short strings are not enough, lists keep their first items and say ho
   // Cut again, a list counts what the first cut left out too.
   const again = (JSON.parse(clampWorkflowResult(text, 1_000)!) as { findings: unknown[] }).findings;
   assert.equal(again.length - 1 + omittedItemsCount(again[again.length - 1])!, 200);
+});
+
+test('a report stays whole while the rest is cut around it; too long even alone, it keeps its start', () => {
+  const report = `# Findings\n\n${'Finding. '.repeat(560)}`;
+  const value = { report, notes: [note(1), note(2), note(3), note(4)] };
+  const text = clampWorkflowResult(value, 6_000)!;
+  assert.ok(text.length <= 6_000);
+  const kept = JSON.parse(text) as typeof value;
+  assert.equal(kept.report, report);
+  assert.equal(kept.notes.length, 4);
+  assert.ok(kept.notes.every((text) => text.endsWith('…')));
+
+  const alone = JSON.parse(clampWorkflowResult(value, 3_000)!) as Record<string, string>;
+  assert.deepEqual(Object.keys(alone), ['report']);
+  assert.ok(alone.report.length > 2_900 && alone.report.endsWith('…') && report.startsWith(alone.report.slice(0, -1)));
+
+  assert.equal(workflowReportKey({ finalReport: 'a\nb' }), 'finalReport');
+  assert.equal(workflowReportKey({ report: 'One line.' }), undefined, 'a one-line report is a field like any other');
 });
 
 test('JSON text over the limit is cut by structure; other text and too-wide JSON are cut at the limit', () => {

@@ -69,7 +69,6 @@ const DEFAULT_PROCESS_CAP = 20;
 const DEFAULT_IDLE_TTL_MS = 300_000;
 const DEFAULT_WARM_POOL_SIZE = 3;
 const DEFAULT_CONCURRENCY_CAP = 100;
-const DEFAULT_APPROVE_TIMEOUT_MS = 300_000;
 const DEFAULT_SESSION_IDLE_TTL_MS = 15 * 60_000;
 /**
  * A session whose workflow is running or paused stays live: Kiro wakes it
@@ -191,7 +190,7 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
         clientOptions(engine: KiroEngine, agentName: string, opts?: { kiroHome?: string }): AcpClientOptions;
         catalog(tags: readonly unknown[]): string[];
         /** Catalog entries outside the profile's tools that the host still accepts for the toolset, in `catalog` terms. */
-        extraAllowed?(toolset: string): readonly string[];
+        extraAllowed?(toolset: string, names?: readonly string[]): readonly string[];
         /**
          * After a session of the toolset failed to open: whether the host
          * changed the agent config to exclude what the error names (tools of
@@ -225,7 +224,8 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
      * host guards (PermissionPolicyPort.turnGuard: anything but `none`) runs
      * on a copy of the chat's agent that pre-approves no tools, so every
      * call reaches the host's approval. Absent: every turn keeps the chat's
-     * agent (Kiro Crew, Antigravity).
+     * agent (Kiro Crew, Antigravity), and the runtime reports
+     * `workflowLane: false`.
      */
     guardedAgent?: KiroGuardedAgentOptions;
     /**
@@ -267,10 +267,8 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
     warmPoolSize?: number;
     /** Maximum number of bound sessions (Michi: MICHI_KIRO_MAX_CONCURRENT). Default 100. */
     concurrencyCap?: number;
-    /** How long ask_user waits for an answer (Michi: MICHI_APPROVE_TIMEOUT_MS), read per question. Default 5 minutes. */
-    approveTimeoutMs?: () => number;
     /**
-     * Custom Agents are on (Michi: MICHI_CUSTOM_AGENTS=1), so a shared v3 MCP
+     * Custom Agents are on (Michi: Settings › Experimental › Agent Runs), so a shared v3 MCP
      * catalog advertises the Agent Run tools the bridge can create. Read
      * per catalog. Default off.
      */
@@ -553,10 +551,10 @@ export class AcpAgentRuntime implements AgentRuntime {
     private publicIdByNativeSid = new Map<string, string>();
     /** Monotonic request id for user-input requests across all sessions. */
     private nextUserInputRequestId = 0;
-    /** Pending user-input promises, keyed by requestId. */
+    /** Pending user-input promises, keyed by requestId, with the native session that asked. */
     private readonly pendingUserInputs = new Map<
         number,
-        { resolve: (answers: UserInputAnswer[] | null) => void; timer: NodeJS.Timeout }
+        { sessionId: string; resolve: (answers: UserInputAnswer[] | null) => void }
     >();
 
     private readonly defaultCwd: string;
@@ -640,7 +638,9 @@ export class AcpAgentRuntime implements AgentRuntime {
         this.id = options.id ?? "kiro";
         this.label = options.label ?? "Kiro";
         this.flavor = options.flavor ?? KIRO_FLAVOR;
-        this.capabilities = { ...KIRO_CAPABILITIES, ...options.capabilitiesOverride };
+        // Without a guarded agent a read-only step would run on the chat's own
+        // agent, whose pre-approved tools skip the host's rules: no workflow lane.
+        this.capabilities = { ...KIRO_CAPABILITIES, ...options.capabilitiesOverride, ...(this.guardedAgent ? {} : { workflowLane: false }) };
         this.engine = options.engine ?? 'v2';
         assertHostPorts(options.host, kiroHostPorts(this.flavor, this.engine), `AcpAgentRuntime (${this.id})`);
         this.isolatedSession = options.isolatedSession === true;
@@ -759,6 +759,10 @@ export class AcpAgentRuntime implements AgentRuntime {
         const binding = this.getBindingByNativeSid(sid);
         const group = binding && this.mcpSessionGroups.get(binding.cwd);
         if (group) this.mcpRegistry!.endSessionTurn(group, sid);
+        // ask_user has no time limit: a cancelled turn's question ends here.
+        for (const [requestId, entry] of this.pendingUserInputs) {
+            if (entry.sessionId === sid) this.skipUserInput(requestId);
+        }
     }
 
     private workerForNativeId(sid: string): AcpAgentRuntime | undefined {
@@ -1177,7 +1181,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             onSetBranchOverview: (overview) => this.handleSetBranchOverview(getSlotId()!, overview),
             metadataDoneSentinel: KIRO_METADATA_DONE_SENTINEL,
             onShowImage: (inputPath) => this.handleShowImage(getSlotId(), inputPath),
-            onAskUser: (questions) => this.handleAskUser(getSlotId()!, questions),
+            onAskUser: (questions, signal) => this.handleAskUser(getSlotId()!, questions, signal),
         };
     }
 
@@ -1276,7 +1280,13 @@ export class AcpAgentRuntime implements AgentRuntime {
         });
     }
 
-    private async handleAskUser(slotId: string, questions: UserInputQuestion[]): Promise<AskUserAnswers | null> {
+    /**
+     * Waits for the user with no time limit: until they answer or skip, the
+     * turn is cancelled (endMcpSessionTurn), the call's `signal` aborts (the
+     * agent dropped it) or the runtime shuts down.
+     */
+    private async handleAskUser(slotId: string, questions: UserInputQuestion[], signal?: AbortSignal): Promise<AskUserAnswers | null> {
+        if (signal?.aborted) return null;
         const slot = this.mcpRegistry?.get(slotId);
         if (!slot) return null;
         const parentChatId = slot.parentChatId;
@@ -1287,7 +1297,7 @@ export class AcpAgentRuntime implements AgentRuntime {
 
         // Push user_input_request so frontend renders the banner. A question
         // nobody can see (no session, or a turn whose frames are discarded)
-        // is answered "no answer" now rather than after the timeout.
+        // is answered "no answer" now rather than never.
         const shown = client?.injectUpdate(parentChatId, {
             sessionUpdate: "user_input_request",
             requestId,
@@ -1295,14 +1305,11 @@ export class AcpAgentRuntime implements AgentRuntime {
         }) === true;
         if (!shown) return null;
 
-        const TIMEOUT_MS = this.runtimeOptions.approveTimeoutMs?.() ?? DEFAULT_APPROVE_TIMEOUT_MS;
+        const abort = () => this.skipUserInput(requestId);
         const answers = await new Promise<UserInputAnswer[] | null>((resolve) => {
-            const timer = setTimeout(() => {
-                this.pendingUserInputs.delete(requestId);
-                resolve(null);
-            }, TIMEOUT_MS);
-            this.pendingUserInputs.set(requestId, { resolve, timer });
-        });
+            this.pendingUserInputs.set(requestId, { sessionId: parentChatId, resolve });
+            signal?.addEventListener('abort', abort, { once: true });
+        }).finally(() => signal?.removeEventListener('abort', abort));
 
         // Push resolved event so frontend clears the banner
         client?.injectUpdate(parentChatId, {
@@ -1325,7 +1332,6 @@ export class AcpAgentRuntime implements AgentRuntime {
             for (const client of this.pool.values()) if (client.respondToUserInput?.(requestId, answers)) return;
             return;
         }
-        clearTimeout(entry.timer);
         this.pendingUserInputs.delete(requestId);
         entry.resolve(answers);
     }
@@ -1336,7 +1342,6 @@ export class AcpAgentRuntime implements AgentRuntime {
             for (const client of this.pool.values()) if (client.skipUserInput?.(requestId)) return;
             return;
         }
-        clearTimeout(entry.timer);
         this.pendingUserInputs.delete(requestId);
         entry.resolve(null);
     }
@@ -2725,7 +2730,7 @@ export class AcpAgentRuntime implements AgentRuntime {
         if (!tags) return catalogUnavailable(this.host, this.id, toolset, 'Kiro has no tool catalog for this session');
         try {
             const agent = this.runtimeOptions.restrictedAgent!;
-            assertToolCatalog(this.host, { runtimeId: this.id, profile, observed: agent.catalog(tags), extraAllowed: agent.extraAllowed?.(toolset) });
+            assertToolCatalog(this.host, { runtimeId: this.id, profile, observed: agent.catalog(tags), extraAllowed: agent.extraAllowed?.(toolset, profile.allowedToolNames) });
             return null;
         } catch (error) {
             return error as Error;
@@ -3422,11 +3427,8 @@ export class AcpAgentRuntime implements AgentRuntime {
         await Promise.allSettled([...this.startLocks.values(), ...this.warmSessionLocks.values()]);
         await Promise.allSettled(this.cancelRecoveryLocks.values());
         await this.titleGenerator?.shutdown().catch(() => {});
-        // Clear pending user-input requests (avoid leaked timers + dangling promises).
-        for (const [, entry] of this.pendingUserInputs) {
-            clearTimeout(entry.timer);
-            entry.resolve(null);
-        }
+        // Clear pending user-input requests (avoid dangling promises).
+        for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
         this.pendingUserInputs.clear();
 
         // Clear all idle timers so they don't fire after shutdown.

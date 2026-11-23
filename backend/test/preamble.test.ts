@@ -20,10 +20,13 @@ import {
     buildPreamble,
 } from '../src/agents/preamble';
 import { artifactToolsForProfile } from '../src/agents/artifactToolNames';
+import { PI_ASK_USER_INSTRUCTION } from '../src/agents/pi/piAskUser';
+import { ASK_USER_DESCRIPTION } from 'michi-runtime/internal/mcp-host/askUser';
 import { MICHI_PREAMBLE_HEAD, MICHI_PREAMBLE_TAIL } from 'michi-shared';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setBuiltinSkillsForTests } from '../src/services/skills/builtin';
+import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 import { skillLibraryRoot, skillStatePath } from '../src/services/skills/paths';
 
 describe('buildStableSystemPrompt', () => {
@@ -31,12 +34,45 @@ describe('buildStableSystemPrompt', () => {
         assert.match(buildStableSystemPrompt('sentinel', true, true), /Use AskUserQuestion or the Michi ask_user tool/);
         assert.doesNotMatch(buildStableSystemPrompt('sentinel', true), /Use AskUserQuestion or the Michi ask_user tool/);
     });
+    test('ordinary and Crew chat prompts share form guidance without adding it to restricted heads', () => {
+        const formGuidance = /proactively call show_blocks with one form/;
+        for (const toolCapabilities of ['michi', 'crew'] as const) {
+            for (const prompt of [
+                buildStableSystemPrompt('sentinel', true, true, toolCapabilities),
+                buildStableSystemPrompt('sentinel-followups-tool-overview', false, false, toolCapabilities),
+                buildMetadataSystemPrompt('sentinel', true, toolCapabilities),
+                buildPreamble({ enableFollowUps: false, cwd: '/tmp/x', toolCapabilities }),
+            ]) {
+                assert.match(prompt, formGuidance);
+                assert.match(prompt, /In interactive chat, when show_blocks is available/);
+                assert.match(prompt, /Use ask_user for a small clarification/);
+                assert.match(prompt, /end the turn and wait for the next user message/);
+                // A reply's limits, which checkChatBlocks enforces, and the single decision that goes to ask_user.
+                assert.match(prompt, /one form \(at most 6 fields; ask the rest after the user answers\)/);
+                assert.match(prompt, /A reply shows at most one block to answer/);
+                assert.match(prompt, /or for a single decision whose options need explaining or a recommendation/);
+            }
+        }
+        for (const toolCapabilities of ['assistant', 'companion', 'maintenance'] as const) {
+            assert.doesNotMatch(buildStableSystemPrompt('sentinel', false, false, toolCapabilities), formGuidance);
+            assert.doesNotMatch(buildPreamble({ enableFollowUps: false, cwd: '/tmp/x', toolCapabilities }), formGuidance);
+        }
+    });
+    test("Claude's question line, the override, Pi's line and ask_user's description give ask_user one scope", () => {
+        // The override wraps its lines.
+        const scope = new RegExp(('a small clarification that needs an answer before you can continue this turn, '
+            + 'or for a choice whose options need explaining or a recommendation').replace(/ /g, '\\s+'));
+        for (const text of [buildStableSystemPrompt('sentinel', true, true), buildStableSystemPrompt('sentinel', true, false), PI_ASK_USER_INSTRUCTION, ASK_USER_DESCRIPTION]) {
+            assert.match(text, scope);
+        }
+    });
     test("the assistant's head advertises none of the ordinary chat tools", () => {
         // Tools and wording an assistant session cannot use.
         const ordinaryOnly = [/save_artifact/, /spawn_branches/, /_scheduled_job/, /show_image/, /spawn_agent/, /`bash`/, /propose_multi_model_plan/,
             /Use AskUserQuestion or the Michi ask_user tool/];
         const previous = process.env.MICHI_SCHEDULED_JOBS;
         delete process.env.MICHI_SCHEDULED_JOBS;
+        customAgentsFeature.apply({ enableAgentRuns: true });
         try {
             const ordinary = buildStableSystemPrompt('sentinel', true, true);
             for (const pattern of ordinaryOnly) assert.match(ordinary, pattern, `ordinary chats keep ${pattern}`);
@@ -51,6 +87,7 @@ describe('buildStableSystemPrompt', () => {
             // Its structured questions go through Michi's ask_user tool.
             assert.match(buildStableSystemPrompt('sentinel', true, false, 'assistant'), /____michi_internal____ask_user/);
         } finally {
+            customAgentsFeature.apply(null);
             if (previous === undefined) delete process.env.MICHI_SCHEDULED_JOBS;
             else process.env.MICHI_SCHEDULED_JOBS = previous;
         }
@@ -123,6 +160,18 @@ describe('buildStableSystemPrompt', () => {
         assert.match(some, /`search_artifacts` —/);
         assert.doesNotMatch(some, /`list_artifacts` —|`delete_artifact` —/);
     });
+    test('ordinary and Crew heads name Agent Runs only while Settings › Experimental › Agent Runs is on', () => {
+        try {
+            for (const prompt of [buildStableSystemPrompt('sentinel', true, true), buildStableSystemPrompt('sentinel', true, false, 'crew')]) {
+                assert.doesNotMatch(prompt, /Agent Runs|spawn_agent/);
+            }
+            customAgentsFeature.apply({ enableAgentRuns: true });
+            assert.match(buildStableSystemPrompt('sentinel', true, true), /\n- Agent Runs: `list_agents`, `spawn_agent`/);
+            assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /, Agent Runs, branch overviews/);
+        } finally {
+            customAgentsFeature.apply(null);
+        }
+    });
     test('ordinary and Crew heads name multi-model plans unless the kill switch is set', () => {
         const previous = process.env.MICHI_DISABLE_MULTI_MODEL;
         try {
@@ -131,13 +180,13 @@ describe('buildStableSystemPrompt', () => {
                 assert.match(prompt, /- Multi-model: `list_ready_models` — runtimes and models ready right now\. `propose_multi_model_plan` —/);
                 assert.match(prompt, /End your turn after proposing\. Branches of a plan cannot propose one\./);
             }
-            assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /branching, multi-model plans, Agent Runs/);
+            assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /branching, multi-model plans, branch overviews/);
             process.env.MICHI_DISABLE_MULTI_MODEL = '1';
             for (const prompt of [buildStableSystemPrompt('sentinel', true, true), buildPreamble({ enableFollowUps: true, cwd: '/tmp/x' })]) {
                 assert.doesNotMatch(prompt, /list_ready_models|propose_multi_model_plan|Multi-model/);
-                assert.match(prompt, /only when user explicitly asks to branch\/split\)\.\n- Agent Runs:/);
+                assert.match(prompt, /only when user explicitly asks to branch\/split\)\.\n- Media:/);
             }
-            assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /branching, Agent Runs/);
+            assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /branching, branch overviews/);
         } finally {
             if (previous === undefined) delete process.env.MICHI_DISABLE_MULTI_MODEL;
             else process.env.MICHI_DISABLE_MULTI_MODEL = previous;
@@ -176,6 +225,14 @@ describe('buildFirstTurnPrefix', () => {
         assert.match(s, /do not relaunch or resume it here; to see its progress, inspect the parent thread \(node n-parent\)/);
         assert.match(buildFirstTurnPrefix({ cwd: '/tmp/x', nativeForkParentNodeId: 'n-parent' }), /thread "Untitled thread" \(node n-parent\)/);
         assert.doesNotMatch(buildFirstTurnPrefix({ cwd: '/tmp/x', workspaceInstructions: 'be brief' }), /a branch of the thread/);
+    });
+
+    test("the user's instructions open the prefix, ahead of the workspace's; blank ones add nothing", () => {
+        const s = buildFirstTurnPrefix({ cwd: '/tmp/x', userInstructions: '  Reply in Chinese.\n', workspaceInstructions: 'Cite file paths.' });
+        assert.match(s, /^The user's instructions for how you work with them \(set in Michi's Settings for every workspace and runtime;.*\):\n\nReply in Chinese\.\n/);
+        assert.ok(s.indexOf('Reply in Chinese.') < s.indexOf('Workspace instructions'));
+        assert.equal(buildFirstTurnPrefix({ cwd: '/tmp/x', userInstructions: ' \n ' }), '');
+        assert.match(buildPreamble({ enableFollowUps: true, cwd: '/tmp/x', userInstructions: 'Reply in Chinese.' }), /how you work with them[^\n]*\n\nReply in Chinese\.\n/);
     });
 });
 

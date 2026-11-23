@@ -57,6 +57,46 @@ describe('steered user messages', () => {
     expect(nodes.n.lastAppliedBackgroundSeq).toBe(2);
   });
 
+  it('takes every queued entry its steer request carried, and no other, off the queue', () => {
+    const queued = (id: string, steerOf?: string, steering = !!steerOf) => ({
+      id, value: id, mentions: [], attachments: [], queuedAt: 1, ...(steerOf ? { steerOf } : {}), ...(steering ? { steering } : {}),
+    });
+    const withQueue = (...pendingQueued: ReturnType<typeof queued>[]) => { const nodes = initial(); nodes.n.pendingQueued = pendingQueued; return nodes; };
+    const ids = (nodes: Record<string, ChatNodeState>) => nodes.n.pendingQueued?.map((q) => q.id);
+    const accept = (nodes: Record<string, ChatNodeState>, data = receipt) => reduceNodes(nodes, { type: 'steer-accepted', nodeId: 'n', data });
+    // The receipt names one of the entries a request combined; each remembers it.
+    expect(ids(accept(withQueue(queued('first', 'q'), queued('q', 'q'), queued('later'))))).toEqual(['later']);
+    // The request let go when its response was lost; the turn took the message all the same.
+    expect(ids(accept(withQueue(queued('first', 'q', false), queued('q', 'q', false), queued('later'))))).toEqual(['later']);
+    // Another request's entries stay, and so does all of the queue for a steer that came from none of it.
+    expect(ids(accept(withQueue(queued('q'), queued('held', 'held'))))).toEqual(['held']);
+    const { queueId: _none, ...typed } = receipt;
+    expect(ids(accept(withQueue(queued('q'), queued('held', 'held')), typed as typeof receipt))).toEqual(['q', 'held']);
+  });
+
+  it('remembers the entry a steer request names until that request is refused', () => {
+    const nodes = initial();
+    nodes.n.pendingQueued = [{ id: 'q', value: 'Use cobalt', mentions: [], attachments: [], queuedAt: 1 }];
+    const held = reduceNodes(nodes, { type: 'queue-steering', nodeId: 'n', queueId: 'q', steering: true, steerOf: 'last' });
+    expect(held.n.pendingQueued![0]).toMatchObject({ steering: true, steerOf: 'last' });
+    // Its outcome unknown, the entry is let go and still answers to the request's receipt.
+    const failed = reduceNodes(held, { type: 'queue-steering', nodeId: 'n', queueId: 'q', steering: false });
+    expect(failed.n.pendingQueued![0]).toMatchObject({ steering: false, steerOf: 'last' });
+    const refused = reduceNodes(held, { type: 'queue-steering', nodeId: 'n', queueId: 'q', steering: false, steerOf: null });
+    expect(refused.n.pendingQueued![0].steering).toBe(false);
+    expect(refused.n.pendingQueued![0]).not.toHaveProperty('steerOf');
+  });
+
+  it('ends a pause with the queue a receipt empties', () => {
+    const nodes = initial();
+    nodes.n.queueErrored = true;
+    nodes.n.queueStopped = true;
+    const next = reduceNodes(nodes, { type: 'steer-accepted', nodeId: 'n', data: receipt });
+    expect(next.n.pendingQueued).toBeUndefined();
+    expect(next.n.queueErrored).toBeUndefined();
+    expect(next.n.queueStopped).toBeUndefined();
+  });
+
   it('keeps a late receipt with its old reply without changing the newer turn', () => {
     const nodes = initial();
     nodes.n.messages.push({ id: 'new-a', role: 'assistant', text: '', toolCalls: [], streaming: true });

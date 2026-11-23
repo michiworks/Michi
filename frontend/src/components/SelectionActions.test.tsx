@@ -2,7 +2,7 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
-import SelectionActions, { dockClearance, placeDock, placeTouchPopup, stickyPlacement, findMessageIdForRange, type SelectionActionsProps } from './SelectionActions';
+import SelectionActions, { dockClearance, placeDock, placeTouchPopup, selectionBridge, stickyPlacement, findMessageIdForRange, type SelectionActionsProps } from './SelectionActions';
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -90,6 +90,20 @@ describe('SelectionActions', () => {
     expect(onComment).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
     expect(onComment).toHaveBeenCalledWith('immutable source text', 'Comment on the original passage', expect.any(Range), { source: 'original.md' });
+  });
+
+  it('words Branch as asking in a new chat where the conversation cannot branch', () => {
+    const onBranch = vi.fn();
+    render(<ContextHarness onQuote={vi.fn()} onBranch={onBranch} onComment={vi.fn()} branchAs="new-chat" />);
+    selectContextSource();
+    expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask in new chat' }));
+    expect(screen.queryByText('Branch from selection')).toBeNull();
+    expect(screen.getByText('Ask in new chat')).toBeTruthy();
+    const textarea = screen.getByRole('textbox');
+    fireEvent.change(textarea, { target: { value: 'why this?' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Start chat/ }));
+    expect(onBranch).toHaveBeenCalledWith('immutable source text', 'why this?', undefined, expect.any(Range));
   });
 
   it('hands the keyboard to the pane composer when Esc closes its composer', () => {
@@ -771,6 +785,82 @@ describe('SelectionActions', () => {
     expect(bar().hasAttribute('aria-hidden')).toBe(false);
     expect(bar().getAttribute('data-escape-layer')).toBe('over');
     expect(document.body.querySelectorAll('.sel-actions-popup')).toHaveLength(1);
+  });
+
+  it('bridges a mouse selection to its bar, letting a held button through and the wheel scroll the text', () => {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: vi.fn(() => [rect(300, 200, 120, 18), rect(300, 222, 160, 18)] as unknown as DOMRectList),
+    });
+    const scrollBy = vi.fn();
+    function Harness() {
+      const ref = React.useRef<HTMLDivElement>(null);
+      React.useEffect(() => {
+        if (!ref.current) return;
+        ref.current.getBoundingClientRect = () => rect(0, 0, 1000, 600);
+        ref.current.scrollBy = scrollBy;
+      }, []);
+      return (
+        <div ref={ref}>
+          hello world foobar
+          <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+        </div>
+      );
+    }
+    render(<Harness />);
+    const textNode = screen.getByText('hello world foobar').firstChild!;
+    const select = (pointerType: string) => act(() => {
+      pointerDown(pointerType);
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 11);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      vi.advanceTimersByTime(80);
+    });
+    const bridge = () => document.body.querySelector<HTMLElement>('.sel-actions-term-bridge');
+
+    // Bar 240..520 × 148..184 over a selection 300..460 from y 200.
+    select('mouse');
+    expect(bridge()?.style.left).toBe('240px');
+    expect(bridge()?.style.top).toBe('148px');
+    expect(bridge()?.style.height).toBe('52px');
+    // The drag that made the selection is still on.
+    expect(bridge()?.style.pointerEvents).toBe('none');
+    act(() => { document.body.dispatchEvent(new Event('pointerup', { bubbles: true })); });
+    expect(bridge()?.style.pointerEvents).toBe('');
+
+    fireEvent.wheel(bridge()!, { deltaY: 120 });
+    expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 120 });
+
+    select('touch');
+    expect(bridge()).toBeNull();
+  });
+});
+
+describe('selectionBridge', () => {
+  const popup = { left: 100, top: 100, right: 380, bottom: 136 };
+
+  it('spans from the popup to a wider selection edge, past the popup’s near corners', () => {
+    const points = selectionBridge(popup, [rect(50, 152, 600, 18), rect(50, 174, 300, 18)], true);
+    expect(points).toHaveLength(4);
+    expect(points).toEqual(expect.arrayContaining([
+      { x: 100, y: 100 }, { x: 380, y: 100 }, { x: 650, y: 152 }, { x: 50, y: 152 },
+    ]));
+  });
+
+  it('narrows from the popup to a shorter selection below it', () => {
+    const points = selectionBridge({ left: 100, top: 196, right: 380, bottom: 232 }, [rect(200, 162, 60, 18)], false);
+    expect(points).toHaveLength(6);
+    expect(points).toEqual(expect.arrayContaining([
+      { x: 100, y: 232 }, { x: 380, y: 232 }, { x: 380, y: 196 }, { x: 260, y: 180 }, { x: 200, y: 180 }, { x: 100, y: 196 },
+    ]));
+  });
+
+  it('has nothing to bridge when the popup meets the selection', () => {
+    expect(selectionBridge(popup, [rect(50, 130, 600, 18)], true)).toBeNull();
+    expect(selectionBridge(popup, [], true)).toBeNull();
   });
 });
 

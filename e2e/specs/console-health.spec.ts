@@ -55,7 +55,7 @@ test('local boot, fonts, drawers and optional pages do not produce console error
   await expect(artifacts).toHaveCount(0);
   await expect(trigger).toBeFocused();
 
-  // Custom Agents is off unless the backend opts in (MICHI_CUSTOM_AGENTS=1):
+  // Custom Agents is off unless Settings › Experimental › Agent Runs is on:
   // no sidebar entry, no Settings category, and none of its routes are polled.
   await expect(page.locator('.terminal-sidebar').getByText('Agents', { exact: true })).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+,');

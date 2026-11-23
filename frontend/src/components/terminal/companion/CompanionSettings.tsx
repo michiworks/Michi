@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useState } from 'react';
+import { onCompanionMemoryChanged } from '../../../state/memory/memoryNotifications';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
   COMPANION_LIMITS,
   companionAgo,
@@ -9,6 +10,7 @@ import {
 } from 'michi-shared';
 import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
 import { isImeComposing } from '../../../lib/ime';
+import { kbd } from '../../../lib/platform';
 import type { AssistantInfo } from '../../../services/api/assistant';
 import {
   addCompanionGoal,
@@ -30,11 +32,15 @@ import {
   useCompanion,
 } from '../../../state/companion/companionStore';
 import { companionPipelineWatchLine } from '../../../state/companion/companionView';
+import { useEditedText } from './useEditedText';
 import { useMemoryLearning } from '../../../state/memory/learningStatus';
 import { Button, Switch } from '../../ui/controls';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
+import { HomeRecommendationsRow } from '../pages/settings/HomeRecommendationsRow';
 import { SettingsRow, SettingsSection } from '../pages/settings/SettingsSection';
-import { useOpenSettingsPage } from '../pages/settings/settingsPhone';
+import { useOpenSettingsPage, useSettingsPhone } from '../pages/settings/settingsPhone';
+import { ChevronRightIcon } from '../icons';
+import { WorkingNotesDialog, WorkingNotesLevel, WorkingNotesMeter } from './WorkingNotesEditor';
 import { PAGES_UPKEEP_TITLE } from '../rail/settingsPages';
 import { BackgroundWorkSettings, PagesUpkeepSettings, useLocalAgentStatus } from '../settings/metaAgent/MetaAgentSettings';
 import { metaAgentRuntimeLabel } from '../settings/metaAgent/runtimeCopy';
@@ -86,44 +92,13 @@ function TextField({ id, value, placeholder, maxLength, label, onCommit, width =
   );
 }
 
-/**
- * A text the user edits over a value that can change elsewhere meanwhile (a
- * check-in saving its notes, an applied card, another window). Until the
- * user types it shows the value as it is now; once they do, it keeps their
- * text, and says so when the value changes under it. Save or Discard ends
- * the edit; a failed save keeps it.
- */
-function useEditedText(value: string) {
-  const [edit, setEdit] = useState<{ text: string; base: string } | null>(null);
-  return {
-    text: edit ? edit.text : value,
-    edited: edit !== null,
-    changedElsewhere: edit !== null && value !== edit.base && value !== edit.text,
-    change: (text: string) => setEdit((current) => {
-      const base = current ? current.base : value;
-      return text === base ? null : { text, base };
-    }),
-    discard: () => setEdit(null),
-    /**
-     * A save (or Clear) clicked while `shown` was on screen went through, as
-     * `stored` (the backend tidies it): show the value again, unless the user
-     * typed on since the click.
-     */
-    saved: (shown: string, stored: string) => setEdit((current) => (
-      !current || current.text === shown || current.text === stored ? null : { text: current.text, base: stored }
-    )),
-  };
-}
-
-/** A long text the user writes (rules, notes): Save and, when it has text, Clear. */
-function LongText({ value, maxLength, label, placeholder, changedNote, onSave, extra }: {
+/** A long text the user writes (rules, Settings › Runtime & model › Your instructions): Save and, when it has text, Clear. */
+export function LongText({ value, maxLength, label, placeholder, changedNote, onSave }: {
   value: string; maxLength: number; label: string; placeholder: string;
   /** Shown when the value changes while the user edits it. */
   changedNote: string;
   /** Saves the text: the text as saved, or null when it was not (the caller says why). */
   onSave(text: string): Promise<string | null>;
-  /** More actions beside Save (the notes' Keep). */
-  extra?: React.ReactNode;
 }) {
   const draft = useEditedText(value);
   const [saving, setSaving] = useState(false);
@@ -145,7 +120,6 @@ function LongText({ value, maxLength, label, placeholder, changedNote, onSave, e
       <div className="companion-settings-actions">
         <Button size="sm" variant="primary" disabled={saving || !draft.edited || draft.text === value} onClick={() => { void save(draft.text); }}>Save</Button>
         {draft.edited && <Button size="sm" variant="ghost" disabled={saving} onClick={draft.discard}>Discard</Button>}
-        {!draft.edited && extra}
         {value && <Button size="sm" variant="ghost" danger disabled={saving} onClick={() => { void save(''); }}>Clear</Button>}
         <span className="companion-settings-muted">{draft.text.length} / {maxLength}</span>
       </div>
@@ -154,12 +128,12 @@ function LongText({ value, maxLength, label, placeholder, changedNote, onSave, e
 }
 
 /** A setting's text in one line under its name: its first line, or "None". */
-function previewLine(text: string): string {
+export function previewLine(text: string): string {
   return text.split('\n').map((line) => line.trim()).find(Boolean) ?? 'None';
 }
 
 /** "Edit" beside a row whose editor opens in place under it; "Done" closes it. */
-function EditToggle({ open, label, onToggle }: { open: boolean; label: string; onToggle(): void }) {
+export function EditToggle({ open, label, onToggle }: { open: boolean; label: string; onToggle(): void }) {
   return <Button size="sm" aria-expanded={open} aria-label={open ? `Done editing ${label}` : `Edit ${label}`} onClick={onToggle}>{open ? 'Done' : 'Edit'}</Button>;
 }
 
@@ -267,16 +241,18 @@ function GoalsEditor({ goals, name }: { goals: readonly CompanionGoalDto[]; name
   );
 }
 
-/** Instructions › Memory: Settings › Memory as it is, and the way there. */
-function MemoryRow() {
+/** Settings › <name> › Memory: Settings › Memory as it is, and the way there. */
+function MemoryRow({ count }: { count?: number }) {
   const memory = useMemoryLearning();
+  const hasCompanionMemory = count !== undefined;
+  useEffect(() => hasCompanionMemory ? onCompanionMemoryChanged(() => scheduleCompanionRefresh()) : undefined, [hasCompanionMemory]);
   const openSettingsPage = useOpenSettingsPage();
   const state = memory === null ? null : !memory.memoryOn ? 'Off' : `Learn from conversations: ${memory.learning ? 'On' : 'Off'}`;
   return (
     <SettingsRow label="Memory"
       control={<>
         {state && <span className="settings-row__state">{state}</span>}
-        <button type="button" className="settings-row__link" onClick={() => openSettingsPage('memory')}>Settings › Memory</button>
+        <button type="button" className="settings-row__link" onClick={() => count === undefined ? openSettingsPage('memory') : openSettingsPage('memory', 'Michi only')}>{count === undefined ? 'Settings › Memory' : `Michi only · ${count}`}</button>
       </>} />
   );
 }
@@ -284,7 +260,8 @@ function MemoryRow() {
 function SettingsBody({ snapshot, name }: { snapshot: CompanionSnapshot; name: string }) {
   const { settings, status } = snapshot;
   const [error, setError] = useState<string | null>(null);
-  const [keepingNotes, setKeepingNotes] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const phone = useSettingsPhone();
   // Which options and editors are open in place under their rows.
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const nameId = useId();
@@ -320,42 +297,41 @@ function SettingsBody({ snapshot, name }: { snapshot: CompanionSnapshot; name: s
   const optionsToggle = (key: string, label: string) => (
     <button type="button" className="settings-row__link" aria-expanded={isOpen(key)} aria-label={`${label} options`} onClick={() => toggle(key)}>Options</button>
   );
-  const saveNotes = async (notes: string): Promise<string | null> => {
-    try {
-      const saved = await saveCompanionNotes(notes);
-      // The user wrote them: from now on the conversation reads them (DESIGN-v2 §2.8 T1).
-      updateCompanionSnapshot((current) => ({
-        ...current, notes: saved.notes, notesRevision: saved.notesRevision ?? current.notesRevision + 1, notesOrigin: 'user',
-      }));
-      return saved.notes;
-    } catch (cause) {
-      setError(errorText(cause, 'Couldn’t save the notes'));
-      return null;
-    }
-  };
-  const keepNotes = async () => {
-    setKeepingNotes(true);
-    try { await saveNotes(snapshot.notes); } finally { setKeepingNotes(false); }
+  const saveNotes = async (notes: string): Promise<string> => {
+    const saved = await saveCompanionNotes(notes);
+    // The user wrote them: from now on the conversation reads them (DESIGN-v2 §2.8 T1).
+    updateCompanionSnapshot((current) => ({
+      ...current, notes: saved.notes, notesRevision: saved.notesRevision ?? current.notesRevision + 1, notesOrigin: 'user',
+    }));
+    return saved.notes;
   };
   // Off is Pause Michi until resumed (Q30): its settings stay shown and editable, and apply once it is on (Q33).
   const on = !settings.paused;
   const line = companionStatusLine(snapshot, Date.now());
   const checkinNotes = snapshot.notesOrigin === 'checkin' && snapshot.notes.trim() !== '';
   const goals = snapshot.goals;
+  const notesProps = { notes: snapshot.notes, byCheckin: checkinNotes, name, onSave: saveNotes };
+  const closeNotes = useCallback(() => setNotesOpen(false), []);
+  if (phone && notesOpen) return <WorkingNotesLevel {...notesProps} onClose={closeNotes} />;
 
   return (
     <>
       <SettingsSection title={name} aside={on && <span className="companion-settings-muted">{line.text}</span>}>
+        {/* The switch that turns it on and off comes first, by its name, as a page's main switch does
+            (Bluetooth, Wi-Fi): off also hides its button and ⌘J, and the off notice and palette say "Turn Michi on". */}
+        <SettingsRow label={name}
+          description={on
+            ? 'Check-ins, Pages upkeep and checks of your sources.'
+            : `Off · its button and ${kbd('mod', 'J')} are hidden. Settings apply when on.`}
+          control={<Switch on={on} aria-label={name} onChange={(next) => { void patch({ paused: !next }); }} />} />
         <SettingsRow label="Name" labelFor={nameId}
           control={<TextField id={nameId} value={settings.displayName} maxLength={40} label="Name"
             onCommit={(next) => { if (next) void patch({ displayName: next }); }} />} />
-        <SettingsRow label={name}
-          tip="Off stops check-ins, Pages upkeep and the automatic checks of your sources. You can still talk to it. Memory follows Settings › Memory."
-          description={on ? undefined : 'Off · settings apply when on'}
-          control={<Switch on={on} aria-label={name} onChange={(next) => { void patch({ paused: !next }); }} />} />
         <SettingsRow label="Auto-continue your chats"
           control={<Switch on={settings.autoContinueChats} aria-label="Auto-continue your chats"
             onChange={(next) => { void patch({ autoContinueChats: next }); }} />} />
+        {/* What it remembers is about it as a whole, not an instruction. */}
+        <MemoryRow count={snapshot.companionMemoryCount} />
         {error && <p className="settings-section__status" role="alert">{error}</p>}
       </SettingsSection>
 
@@ -403,31 +379,23 @@ function SettingsBody({ snapshot, name }: { snapshot: CompanionSnapshot; name: s
             </div>
           )}
         </SettingsRow>
-        <SettingsRow label="Working notes"
-          description={<span className="companion-settings-preview">{checkinNotes ? `Written by ${name} · ` : ''}{previewLine(snapshot.notes)}</span>}
-          control={<EditToggle open={isOpen('notes')} label="working notes" onToggle={() => toggle('notes')} />}>
-          {isOpen('notes') && (
-            <div className="companion-settings-editor">
-              {checkinNotes && (
-                <p className="settings-row__note" role="note">
-                  {`Your conversation with ${name} doesn’t read notes ${name} wrote during a check-in until you keep or edit them.`}
-                </p>
-              )}
-              <LongText value={snapshot.notes} maxLength={COMPANION_LIMITS.maxNotesChars} label="Working notes" placeholder="No notes yet."
-                changedNote={`${name} updated these notes while you were editing. Save replaces them with your text; Discard loads the new version.`}
-                onSave={saveNotes}
-                extra={checkinNotes && <Button size="sm" disabled={keepingNotes} onClick={() => { void keepNotes(); }}>Keep</Button>} />
-            </div>
-          )}
-        </SettingsRow>
+        {/* The whole row opens the notes, full screen on a phone and in a large window on a desktop. */}
+        <SettingsRow label="Working notes" className="companion-notes-row"
+          description={<>
+            {checkinNotes && <span className="companion-settings-preview">{`${name} wrote`}</span>}
+            <WorkingNotesMeter notes={snapshot.notes} />
+          </>}
+          control={<button type="button" className="t-icon-btn t-rest-ink companion-notes-open" aria-label="Open working notes" onClick={() => setNotesOpen(true)}>
+            <ChevronRightIcon size="sm" />
+          </button>} />
         <SettingsRow label="Goals" description={goals.length === 0 ? 'None' : count(goals.length, 'goal')}
           control={<EditToggle open={isOpen('goals')} label="goals" onToggle={() => toggle('goals')} />}>
           {isOpen('goals') && <GoalsEditor goals={goals} name={name} />}
         </SettingsRow>
-        <MemoryRow />
       </SettingsSection>
 
       <PagesSection />
+      {!phone && <WorkingNotesDialog {...notesProps} open={notesOpen} onClose={closeNotes} />}
     </>
   );
 }
@@ -437,6 +405,7 @@ function PagesSection() {
   return (
     <SettingsSection title={PAGES_UPKEEP_TITLE}>
       <PagesUpkeepSettings />
+      <HomeRecommendationsRow />
     </SettingsSection>
   );
 }

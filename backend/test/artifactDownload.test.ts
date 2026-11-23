@@ -34,6 +34,8 @@ test('downloads arbitrary original bytes with ownership and containment checks',
   assert.equal(res.status, 200);
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
   assert.match(res.headers.get('content-disposition')!, /^attachment;/);
+  assert.equal((await fetch(`${base}/owned/download?path=${encodeURIComponent(path.join(root, 'data.unknown'))}`)).status, 200);
+  assert.equal((await fetch(`${base}/owned/download?path=${encodeURIComponent(path.join(outside, 'secret'))}`)).status, 404);
   const html = await fetch(`${base}/owned/download?path=page.html`);
   assert.equal(html.headers.get('content-type'), 'application/octet-stream');
   assert.equal(html.headers.get('x-content-type-options'), 'nosniff');

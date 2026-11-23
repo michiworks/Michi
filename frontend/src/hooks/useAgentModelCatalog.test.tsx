@@ -7,6 +7,7 @@ vi.mock('../services/api', () => ({
 
 import { listAgentModels } from '../services/api';
 import { useAgentModelCatalog } from './useAgentModelCatalog';
+import { CATALOG_MAX_AGE_MS } from '../services/catalogRequestCache';
 
 describe('useAgentModelCatalog', () => {
   beforeEach(() => {
@@ -15,6 +16,7 @@ describe('useAgentModelCatalog', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('automatically retries a transient failure', async () => {
@@ -65,7 +67,7 @@ describe('useAgentModelCatalog', () => {
     expect(result.current.models).toEqual([{ id: 'gemini-pro' }]);
   });
 
-  it('reuses the local catalog on reopen and refreshes only for an explicit retry', async () => {
+  it('reuses a recent local catalog on reopen and supports an explicit retry', async () => {
     vi.mocked(listAgentModels).mockResolvedValue({ models: [{ id: 'opus' }], sanitizedModel: null });
     const view = renderHook(({ enabled }) => useAgentModelCatalog({ enabled, runtime: 'claude' }),
       { initialProps: { enabled: true } });
@@ -78,5 +80,20 @@ describe('useAgentModelCatalog', () => {
     view.rerender({ enabled: false });
     view.rerender({ enabled: true });
     expect(listAgentModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes an expired catalog on reopen without polling while closed', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    vi.mocked(listAgentModels).mockResolvedValueOnce({ models: [{ id: 'old' }], sanitizedModel: null })
+      .mockResolvedValue({ models: [{ id: 'new' }], sanitizedModel: null });
+    const view = renderHook(({ enabled }) => useAgentModelCatalog({ enabled, runtime: 'codex' }),
+      { initialProps: { enabled: true } });
+    await waitFor(() => expect(view.result.current.models[0]?.id).toBe('old'));
+    view.rerender({ enabled: false });
+    now.mockReturnValue(CATALOG_MAX_AGE_MS);
+    expect(listAgentModels).toHaveBeenCalledTimes(1);
+    view.rerender({ enabled: true });
+    await waitFor(() => expect(view.result.current.models[0]?.id).toBe('new'));
+    expect(listAgentModels).toHaveBeenLastCalledWith({ runtime: 'codex', provider: undefined, refresh: true, connectionId: 'local' });
   });
 });

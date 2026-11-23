@@ -136,6 +136,12 @@ describe('createChildThread', () => {
     assert.deepEqual([node.permission_mode, node.permission_approve_for_me], ['ask', 1]);
   });
 
+  test('a new branch reports the setting it had before seeding, for a workflow lane\'s restore entry', async () => {
+    const opened = await createChildThread(input({ permissionMode: 'ask', context: 'fresh' }), deps());
+    opened.release();
+    assert.deepEqual(opened.priorPermission, { mode: null, approveForMe: false });
+  });
+
   test('a fork without the ask falls back to fresh', async () => {
     const opened = await createChildThread(input({ askMessageId: null, choice: { ...input({}).choice, runtimeId: 'other' } }), deps());
     opened.release();

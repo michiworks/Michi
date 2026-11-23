@@ -53,13 +53,39 @@ describe('where Today puts what Michi watches', () => {
       companionItem('r2', { subtype: 'cr_review_stale', bucket: 'stalled', title: 'CR-2 has waited 4 workdays for your review', changedAt: NOW - minutes(90), facts: { cr: 'CR-2', idleWorkdays: 4 } }),
     ]);
     const [row] = waiting.rows;
-    expect(row.title).toBe('2 of other people’s CRs wait for your review');
+    expect(row.title).toBe('2 CRs to review');
     expect(row.summary).toBe('CR-2, CR-1');
-    expect(row.meta).toBe('1–4 workdays');
-    expect(row.action).toMatchObject({ kind: 'open', label: 'Start with the oldest' });
-    // The oldest is first, so the step and the list agree.
+    expect(row.meta).toBe('1–4 days');
+    // The oldest is first.
     expect(row.action?.kind === 'open' && row.action.item.id).toBe('r2');
     expect(row.members?.map((member) => member.title)).toEqual(['CR-2 is waiting for your review', 'CR-1 is waiting for your review']);
+  });
+
+  it('names a review by the CR’s own title and who asked, with its revision and wait as tags', () => {
+    const { waiting } = view([
+      companionItem('r1', { subtype: 'cr_review_requested', bucket: 'needs_you', title: 'Review requested: CR-1', changedAt: NOW - minutes(30),
+        // A check-in may reword the summary; the title comes from the facts.
+        summary: 'kim is waiting on your review of the planner', facts: { cr: 'CR-1', author: 'kim', title: 'Trim the planner', revision: 2, idleWorkdays: 1 } }),
+      companionItem('r2', { subtype: 'cr_review_stale', bucket: 'stalled', title: 'CR-2 has waited 4 workdays for your review', changedAt: NOW - minutes(90),
+        facts: { cr: 'CR-2', author: 'lee', title: 'Fix retries', revision: 1, idleWorkdays: 4 } }),
+      companionItem('r3', { subtype: 'cr_review_requested', bucket: 'needs_you', title: 'Review requested: CR-3', changedAt: NOW - minutes(10), facts: { cr: 'CR-3', author: 'lee', title: 'Drop the flag' } }),
+    ]);
+    const [row] = waiting.rows;
+    expect([row.title, row.summary, row.people]).toEqual(['3 CRs to review', 'lee, kim', ['lee', 'kim']]);
+    expect(row.members?.map((member) => [member.title, member.summary, member.people, member.tags])).toEqual([
+      ['Fix retries', 'lee · CR-2', ['lee'], [{ tone: 'wait', text: '4 days' }]],
+      ['Trim the planner', 'kim · CR-1', ['kim'], [{ tone: 'plain', text: 'rev 2' }, { tone: 'wait', text: '1 day' }]],
+      ['Drop the flag', 'lee · CR-3', ['lee'], []],
+    ]);
+  });
+
+  it('says what a conversation waits for as a tag, and keeps only its subject in the words', () => {
+    const waiting = (id: string, wait: string, summary: string) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest', title: id, summary, facts: { wait } });
+    const rows = (item: CompanionItemDto) => view([item]).waiting.rows.map((row) => [row.summary, row.tags]);
+    expect(rows(waiting('a', 'block', 'Waiting for your answer: 读书会：需要你定的事'))).toEqual([['读书会：需要你定的事', [{ tone: 'wait', text: 'Your answer' }]]]);
+    expect(rows(waiting('b', 'approval', 'Waiting for your approval: run rm -rf build'))).toEqual([['run rm -rf build', [{ tone: 'wait', text: 'Your approval' }]]]);
+    expect(rows(waiting('c', 'asked', 'Asked you a question'))).toEqual([[null, [{ tone: 'wait', text: 'Your answer' }]]]);
+    expect(rows(waiting('d', 'failed', 'Failed: the model refused'))).toEqual([['the model refused', [{ tone: 'fail', text: 'Failed' }]]]);
   });
 
   it('marks a row that interrupts, and gives a reminder Done instead of somewhere to go', () => {
@@ -100,9 +126,9 @@ describe('where Today puts what Michi watches', () => {
     ]);
     expect(waiting.count).toBe(0);
     expect(mine.count).toBe(2);
-    expect(mine.folds.map((fold) => [fold.summary, fold.meta])).toEqual([
-      ['1 of your CRs is approved and not merged', '2h ago'],
-      ['1 conversation you haven’t answered', '5 days'],
+    expect(mine.folds.map((fold) => [fold.summary, fold.meta, fold.count])).toEqual([
+      ['Approved, not merged', '2h ago', 1],
+      ['Unanswered conversations', '5 days', 1],
     ]);
     expect(mine.folds[0].entries[0]).toMatchObject({ title: 'CR-5', summary: 'Trim the planner', action: { label: 'Merge it' } });
     expect(mine.folds[1].entries[0]).toMatchObject({ action: { label: 'Back to it' } });
@@ -138,8 +164,9 @@ describe('where Today puts what Michi watches', () => {
   it('keeps mail out of what waits until a check-in raised it with a reason', () => {
     expect(view([mail()]).waiting.count).toBe(0);
     const raised = view([mail({ raised: raise('The deadline is today', NOW - minutes(5)) })]);
-    expect(raised.waiting.rows.map((row) => [row.title, row.summary, row.action?.label])).toEqual([
-      ['Gentle reminder', 'Michi raised this — The deadline is today', 'Open the mail'],
+    // The reason waits behind Why; the row keeps the mail's own words.
+    expect(raised.waiting.rows.map((row) => [row.title, row.summary, row.reason, row.action?.label])).toEqual([
+      ['Gentle reminder', 'Morgan, Alex', 'Michi raised this — The deadline is today', 'Open the mail'],
     ]);
     expect(raised.aside.count).toBe(0);
   });
@@ -158,7 +185,7 @@ describe('where Today puts what Michi watches', () => {
     ]);
     expect(waiting.rows.map((row) => row.title)).toEqual(['Checkout failed in production', '2 things Michi raised']);
     expect(waiting.rows[1].summary).toBe('Gentle reminder, CR-7');
-    expect(waiting.rows[1].members?.map((member) => member.summary)).toEqual([
+    expect(waiting.rows[1].members?.map((member) => member.reason)).toEqual([
       'Michi raised this — The deadline is today',
       'Michi raised this — It changed the file you are editing',
     ]);
@@ -185,8 +212,8 @@ describe('where Today puts what Michi watches', () => {
       ['cr-review', 'CR-9 is waiting for your review'],
       ['conflict', 'Two meetings clash at 16:00'],
     ]);
-    expect(waiting.rows[0].members?.map((member) => member.summary)).toEqual([expect.not.stringContaining('raised this'), 'Michi raised this — Your release train leaves at 15:00']);
-    expect(waiting.rows[1].summary).toBe('Michi raised this — Alex is blocked on it before the freeze');
+    expect(waiting.rows[0].members?.map((member) => member.reason)).toEqual([null, 'Michi raised this — Your release train leaves at 15:00']);
+    expect(waiting.rows[1].reason).toBe('Michi raised this — Alex is blocked on it before the freeze');
   });
 
   it('lets a raise go at the local midnight after it: yesterday\u2019s reason is not today\u2019s', () => {
@@ -209,8 +236,18 @@ describe('where Today puts what Michi watches', () => {
 
   it('counts the header from the rows themselves, so the two cannot disagree', () => {
     expect(companionTodayHeadline(0)).toBe('Nothing is waiting on you');
-    expect(companionTodayHeadline(1)).toBe('1 thing waiting on you');
-    expect(companionTodayHeadline(4)).toBe('4 things waiting on you');
+    expect(companionTodayHeadline(1)).toBe('1 waiting on you');
+    expect(companionTodayHeadline(4)).toBe('4 waiting on you');
+  });
+
+  it('puts a deadline a mail states in front as a tag, and Michi’s judgement behind Why', () => {
+    const judged = mail({ triage: { choice: 'keep', reason: 'A filing task due 11/24 18:00; it can wait until then.', ask: 'What do I file?', by: 'model', due: '11/24 18:00' } });
+    const [row] = view([judged]).waiting.rows;
+    expect([row.title, row.summary, row.tags, row.reason]).toEqual([
+      'Gentle reminder', 'Morgan, Alex', [{ tone: 'due', text: 'Due 11/24 18:00' }], 'A filing task due 11/24 18:00; it can wait until then.',
+    ]);
+    const digest = view([mail({ triage: { choice: 'digest', reason: 'A newsletter.', ask: 'Summarize?', by: 'model' } })]).aside.entries[0];
+    expect([digest.summary, digest.tags, digest.reason]).toEqual(['Gentle reminder', [], 'A newsletter.']);
   });
 });
 

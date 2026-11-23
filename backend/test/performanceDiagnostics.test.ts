@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { instrumentDatabase, timedSync, withPerformanceContext, startEventLoopDiagnostics } from '../src/services/performanceDiagnostics';
+import { instrumentDatabase, timedSync, withPerformanceContext, stalledTimeDuring, startEventLoopDiagnostics } from '../src/services/performanceDiagnostics';
 
 const block = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -36,7 +36,9 @@ test('event-loop watchdog detects a stall and stops cleanly', async () => {
   const stop = startEventLoopDiagnostics((_, details) => events.push(details), 20, 50);
   try {
     await new Promise(resolve => setTimeout(resolve, 30));
+    const before = Date.now();
     block(110);
+    assert.ok(stalledTimeDuring(before, Date.now()) >= 50);
     await new Promise(resolve => setTimeout(resolve, 40));
     assert.ok(events.some(event => Number(event.delayMs) >= 50));
   } finally { stop(); }

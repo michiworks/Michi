@@ -95,7 +95,7 @@ export function SidebarOpenRail({ state, isCard, pulseOnce = false, drawIn, unre
     background: streaming
       ? 'var(--term-run)'
       : mark === 'waiting' ? 'var(--term-waiting)'
-      : mark === 'unread' ? 'var(--term-digest)' : (isCard ? 'var(--term-line-s)' : 'var(--term-accent)'),
+      : mark === 'unread' ? 'var(--term-digest-mark)' : (isCard ? 'var(--term-line-s)' : 'var(--term-accent)'),
     boxShadow: streaming ? '0 0 6px 0 currentColor' : undefined,
     // Only turning green eases: run to unread keeps the rail and changes its
     // colour. Every other change is a status swap and lands at once.

@@ -11,6 +11,8 @@ export interface SeedTurn {
   error?: string | null;
   userText?: string;
   reply?: string;
+  /** The reply's stored blocks (messages.blocks), e.g. a `{ kind: 'blocks' }` set a show_blocks call drew. */
+  replyBlocks?: unknown[];
   /** Marks the turn's user message as a scheduled job's input. */
   scheduledJobId?: string;
 }
@@ -42,18 +44,19 @@ export function seedConversation(input: SeedConversation): void {
     VALUES (?,?,?,'chat',?,?,?,?,?,?)`).run(input.nodeId, input.workspaceId, treeId, input.title === undefined ? `Chat ${input.nodeId}` : input.title,
     input.nodeStatus ?? 'idle', input.deletedAt ?? null, input.deletionGroupId ?? null, input.maintenanceJobId ?? null, first - 1);
   let seq = 0;
-  const message = db.prepare('INSERT INTO messages(id,node_id,role,content,seq,created_at,metadata) VALUES (?,?,?,?,?,?,?)');
+  const message = db.prepare('INSERT INTO messages(id,node_id,role,content,seq,created_at,metadata,blocks) VALUES (?,?,?,?,?,?,?,?)');
   turns.forEach((turn, index) => {
     const id = turn.id ?? `${input.nodeId}-t${index}`;
     const userId = `${id}-u`;
     const replyId = `${id}-a`;
     message.run(userId, input.nodeId, 'user', turn.userText ?? `Question ${index}`, seq++, turn.startedAt,
-      turn.scheduledJobId ? JSON.stringify({ scheduledJobId: turn.scheduledJobId }) : null);
-    message.run(replyId, input.nodeId, 'assistant', turn.reply ?? '', seq++, turn.startedAt + 1, null);
+      turn.scheduledJobId ? JSON.stringify({ scheduledJobId: turn.scheduledJobId }) : null, null);
+    message.run(replyId, input.nodeId, 'assistant', turn.reply ?? '', seq++, turn.startedAt + 1, null,
+      turn.replyBlocks ? JSON.stringify(turn.replyBlocks) : null);
     const completedAt = turn.status === 'active' ? null : turn.completedAt ?? turn.startedAt + 10;
     db.prepare(`INSERT INTO turns(turn_id,node_id,user_message_id,assistant_message_id,status,stop_reason,error,started_at,completed_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, input.nodeId, userId, replyId, turn.status, turn.stopReason ?? null, turn.error ?? null,
       turn.startedAt, completedAt, turn.updatedAt ?? completedAt ?? turn.startedAt);
   });
-  if (input.userMessageAt !== undefined) message.run(`${input.nodeId}-later`, input.nodeId, 'user', 'Later', seq++, input.userMessageAt, null);
+  if (input.userMessageAt !== undefined) message.run(`${input.nodeId}-later`, input.nodeId, 'user', 'Later', seq++, input.userMessageAt, null, null);
 }

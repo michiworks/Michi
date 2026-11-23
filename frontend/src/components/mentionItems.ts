@@ -1,4 +1,6 @@
+import { fileKindForPath, type PageDirectoryEntry, type PageKind } from 'michi-shared';
 import type { ArtifactEntry, ChatNodeState } from '../state/chatStore';
+import { PAGE_KIND_LABEL, pageMatchesQuery } from '../state/pages/pageDirectory';
 
 export interface AtMentionItem {
   /** Unique key for dedup / rendering. */
@@ -8,9 +10,11 @@ export interface AtMentionItem {
   /** Short description (e.g. "context · auto" or "node · 3 msgs"). */
   description?: string;
   /** What kind of mention this is. */
-  kind: 'context' | 'node';
+  kind: 'context' | 'node' | 'page';
   /** Artifact type for `context` items (drives the popup glyph). */
   artifactType?: 'doc' | 'file' | 'image' | 'link';
+  /** What a `page` item is (drives the popup glyph). */
+  pageKind?: PageKind;
   /** The token inserted into the input (without the leading @). */
   token: string;
 }
@@ -44,6 +48,43 @@ export interface MentionCandidates {
 
 export const NO_MENTION_CANDIDATES: MentionCandidates = { sameTree: [], crossTree: [] };
 
+/** Pages the @ menu lists at most: the directory comes newest first, and typing finds the rest. */
+export const PAGE_MENTION_CAP = 50;
+
+function pageItem(id: string, label: string, kind: PageKind, alias: string | undefined): AtMentionItem {
+  return {
+    id: `page-${id}`,
+    label,
+    description: `${PAGE_KIND_LABEL[kind]}${alias && alias !== label ? ` · @${alias}` : ''}`,
+    kind: 'page',
+    pageKind: kind,
+    token: `page:${id}`,
+  };
+}
+
+/**
+ * The pages an @ menu lists on a backend with unified pages: the directory's,
+ * found by title, old @name or file name, and an Artifact's page the
+ * directory does not list yet (by its @name). Artifacts without a page stay
+ * context mentions.
+ */
+function pageMentionItems(q: string, pages: readonly PageDirectoryEntry[], artifacts: readonly ArtifactEntry[]): AtMentionItem[] {
+  const items: AtMentionItem[] = [];
+  const listed = new Set<string>();
+  for (const page of pages) {
+    listed.add(page.id);
+    if (items.length >= PAGE_MENTION_CAP || !pageMatchesQuery(page, q)) continue;
+    items.push(pageItem(page.id, page.title || page.aliases[0] || 'Untitled page', page.kind, page.aliases[0]));
+  }
+  for (const artifact of artifacts) {
+    if (!artifact.pageId || listed.has(artifact.pageId) || items.length >= PAGE_MENTION_CAP) continue;
+    if (q && !artifact.name.toLowerCase().includes(q) && !artifact.filePath.toLowerCase().includes(q)) continue;
+    const kind: PageKind = artifact.url ? 'link' : fileKindForPath(artifact.filePath);
+    items.push(pageItem(artifact.pageId, artifact.name, kind, undefined));
+  }
+  return items;
+}
+
 /**
  * Build the list of mentionable items from same-tree nodes + artifacts +
  * optional cross-tree nodes from other threads in the same workspace.
@@ -54,6 +95,9 @@ export const NO_MENTION_CANDIDATES: MentionCandidates = { sameTree: [], crossTre
  * Artifacts stay above cross-tree nodes because the cross-tree list is the
  * longest segment (capped at ~50) and would otherwise bury the handful of
  * deliberately saved documents.
+ *
+ * `pages` (a backend with unified pages, its directory once read): pages take
+ * the artifacts' place, inserted as `@page:` mentions (pageMentionItems).
  */
 export function buildAtMentionItems(
   query: string,
@@ -61,6 +105,7 @@ export function buildAtMentionItems(
   sameTreeNodes: readonly ChatNodeState[],
   currentNodeId: string,
   crossTreeNodes?: readonly CrossTreeGroup[],
+  pages?: readonly PageDirectoryEntry[] | null,
 ): AtMentionItem[] {
   const q = query.toLowerCase();
   const items: AtMentionItem[] = [];
@@ -81,7 +126,9 @@ export function buildAtMentionItems(
     });
   }
 
+  if (pages) items.push(...pageMentionItems(q, pages, artifacts));
   for (const ctx of artifacts) {
+    if (pages && ctx.pageId) continue;
     const label = ctx.name;
     if (q && !label.toLowerCase().includes(q)) continue;
     // Legacy rows have no `type`; infer it the way ArtifactEntry documents (url → link, else doc).

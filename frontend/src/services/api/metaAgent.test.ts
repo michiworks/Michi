@@ -44,6 +44,8 @@ describe('isMetaAgentInfo', () => {
     expect(isMetaAgentInfo({ ...GOOD, settings: { ...GOOD.settings, runtimeId: 3 } })).toBe(false);
     expect(isMetaAgentInfo({ settings: GOOD.settings })).toBe(false);
     expect(isMetaAgentInfo('<!doctype html>')).toBe(false);
+    expect(isMetaAgentInfo({ ...GOOD, settings: { ...GOOD.settings, serviceTier: 'ultrafast' } })).toBe(true);
+    expect(isMetaAgentInfo({ ...GOOD, settings: { ...GOOD.settings, serviceTier: 'Ultra Fast!' } })).toBe(false);
   });
 });
 
@@ -73,6 +75,13 @@ describe('Meta agent client', () => {
     expect(String(url)).toMatch(/\/meta-agent\/settings$/);
     expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual({ runtimeId: null, providerId: null, modelId: null, reasoning: null });
+  });
+
+  it('saves and reads the background speed tier', async () => {
+    const fast = { ...GOOD, settings: { ...GOOD.settings, serviceTier: 'ultrafast' }, resolved: { ...GOOD.resolved, serviceTier: 'ultrafast' } };
+    answer(200, fast);
+    await expect(updateMetaAgentSettings({ serviceTier: 'ultrafast' })).resolves.toEqual(fast);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ serviceTier: 'ultrafast' });
   });
 
   it('reads the reading and writing settings and today’s usage, filling in what an older backend leaves out', async () => {

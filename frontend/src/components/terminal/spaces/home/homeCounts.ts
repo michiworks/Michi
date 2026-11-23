@@ -101,8 +101,3 @@ export function useSpacesHomeSections(connectionId: string): HomeResource<Spaces
     : null), [failedKey, openedKey, resource.data]);
   return { ...resource, data };
 }
-
-/** The "Waiting on you" total: conversations waiting for a reply plus page suggestions waiting for review. */
-export function homeWaitingTotal(sections: SpacesHomeSectionsDto | null | undefined): number {
-  return sections?.waiting.total ?? 0;
-}

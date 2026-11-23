@@ -32,6 +32,8 @@ const CREW_CAPABILITIES: Partial<AgentCapabilities> = {
     // Available through the optional official App stdio relay.
     saveContext: true,
     spawnBranches: true,
+    // No guarded agent holds a read-only workflow step to reading.
+    workflowLane: false,
     // Kept: nativeResume (session/load), models (adapter's models block),
     // reasoning (v2 sends `effort`; errors remain visible).
 };

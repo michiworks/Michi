@@ -13,7 +13,9 @@ import type { ChatNodeState } from './chatTypes';
  * What `/name` means in a chat: the / menu lists these entries and a send
  * resolves its text against the same list, so the row picked is what runs.
  * Order: Michi's own commands, the runtime's commands, library skills,
- * Michi's built-in skills, then the runtime's skills. A command and skills may share a name.
+ * Michi's built-in skills and the workspace's workflow presets, then the
+ * runtime's skills. A command and skills may share a name; a preset never
+ * takes the name of one of Michi's own commands (isPresetName).
  */
 export interface SlashEntry {
   name: string;
@@ -24,7 +26,7 @@ export interface SlashEntry {
   takesArgs: boolean;
   /** The arguments it expects. */
   hint?: string;
-  /** Who provides a skill: Michi for the library, Built-in for Michi's own, else the runtime's label. */
+  /** Who provides a skill: Michi for the library, Built-in for Michi's own, the catalog's own label (Preset), else the runtime's label. */
   sourceLabel?: string;
   /** Another entry has the same name: the menu marks this row with it ("Skill", or the source where skills share it). */
   tag?: string;
@@ -171,7 +173,7 @@ function skillEntries(catalog: SlashSkillCatalog, live: readonly AgentCommand[],
     const skillRuntimeId = michi ? undefined : skill.runtimeId ?? runtimeId;
     add(skillEntry(michi ? skill.name : skill.nativeName ?? skill.name,
       { id: skill.id, name: skill.name, origin: skill.origin, ...(skillRuntimeId ? { runtimeId: skillRuntimeId } : {}) },
-      { description: skill.description, hint: skill.argumentHint, sourceLabel: skillSourceLabel(skill.origin, runtimeLabel) }));
+      { description: skill.description, hint: skill.argumentHint, sourceLabel: skill.sourceLabel ?? skillSourceLabel(skill.origin, runtimeLabel) }));
   }
   if (!runtimeId) return entries;
   const known = new Set(runtimeSkills.flatMap((skill) => [skill.name, skill.nativeName ?? '']).filter(Boolean).map((name) => name.toLowerCase()));

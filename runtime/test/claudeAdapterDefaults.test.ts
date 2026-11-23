@@ -19,7 +19,7 @@ describe('Claude adapter defaults', () => {
       maxConcurrent: 50,
       pool: { disabled: false, sessionsPerCwd: 2, waitForWarm: true },
       initTimeoutMs: 60_000, approveTimeoutMs: 300_000, disposeTermTimeoutMs: 2000, disposeKillTimeoutMs: 1000,
-      sessionIdleTtlMs: 900_000,
+      sessionIdleTtlMs: 3_600_000,
     });
     assert.deepEqual(DEFAULT_CLAUDE_CLI_FLAGS, { bare: false, strictMcp: false, forwardSubagentText: true, humanOrigin: true });
   });

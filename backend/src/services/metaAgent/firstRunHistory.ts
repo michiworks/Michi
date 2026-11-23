@@ -1,4 +1,5 @@
-import { META_AGENT_DEFAULT_FIRST_RUN_DAYS, META_AGENT_FIRST_RUN_DAYS, parseBranchOverviewEntries } from 'michi-shared';
+import { isSystemWorkspaceSettings, META_AGENT_DEFAULT_FIRST_RUN_DAYS, META_AGENT_FIRST_RUN_DAYS, parseBranchOverviewEntries } from 'michi-shared';
+import { ownerMatchSql, ownerMatchParams } from '../agentOwner';
 import { getDb } from '../db';
 import { liveConversationSql } from '../nodeLifecycleSql';
 import { notTemporaryChatSql } from '../memory/temporaryChat';
@@ -72,9 +73,13 @@ export function historyListPage(all: HistoryConversation[], offset: number, limi
   return page();
 }
 
-/** Whether a workspace has a finished conversation of its own (not a maintenance run's) a first run could read. */
-export function hasCompletedConversation(workspaceId: string): boolean {
-  return !!getDb().prepare(`SELECT 1 FROM turns t JOIN nodes n ON n.id=t.node_id WHERE n.workspace_id=? AND n.kind='chat'
-    AND n.deleted_at IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND ${notTemporaryChatSql('n')}
-    AND t.status='completed' LIMIT 1`).get(workspaceId);
+/** Find newly eligible workspaces without reading their home pages, proposals or blocks. */
+export function firstRunWorkspaceIds(ownerUserId: string, completedOnly: boolean): string[] {
+  const completed = `EXISTS (SELECT 1 FROM nodes n JOIN turns t ON t.node_id=n.id WHERE n.workspace_id=w.id AND n.kind='chat'
+    AND n.deleted_at IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL AND ${notTemporaryChatSql('n')} AND t.status='completed')`;
+  const rows = getDb().prepare(`SELECT w.id,w.settings FROM workspaces w WHERE ${ownerMatchSql()}
+    AND w.deleted_at IS NULL AND w.archived_at IS NULL AND w.purged_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM page_first_runs f WHERE f.workspace_id=w.id AND f.owner_user_id=?)
+    ${completedOnly ? `AND ${completed}` : ''}`).all(...ownerMatchParams(ownerUserId), ownerUserId) as Array<{ id: string; settings: string | null }>;
+  return rows.filter(row => !isSystemWorkspaceSettings(row.settings)).map(row => row.id);
 }

@@ -16,7 +16,7 @@ vi.mock('../../../../state/chatStore', () => ({
   useStructuralSelector: (select: (nodes: unknown) => unknown) => select(mocks.nodes),
 }));
 
-import { homeWaitingTotal, openedSinceDone, openedSinceFailed, useSpacesHomeSections, withoutOpenedDone, withoutOpenedFailures } from './homeCounts';
+import { openedSinceDone, openedSinceFailed, useSpacesHomeSections, withoutOpenedDone, withoutOpenedFailures } from './homeCounts';
 
 const done = (nodeId: string, at: number | null): HomeSectionItem => ({
   id: `conversation:${nodeId}`, kind: 'conversation', workspaceId: 'ws', workspaceName: 'w', title: nodeId, at, summary: '', agentClaim: false,
@@ -46,7 +46,6 @@ describe('Spaces Home counts', () => {
     expect(after.done).toEqual({ items: [done('b', 1)], total: 8, ruleIds: ['r'] });
     expect(after.waiting).toBe(sections.waiting);
     expect(withoutOpenedDone(sections, new Set())).toBe(sections);
-    expect(homeWaitingTotal(after)).toBe(3);
   });
 
   it('reads the sidebar Failed mark for a failed row: still failed, and opened at or after the failure, or on screen now', () => {
@@ -74,19 +73,19 @@ describe('Spaces Home counts', () => {
     expect(after.stalled).toEqual({ items: [], total: 1 });
     expect(after.byWorkspace).toEqual({ ws: { waiting: 2, stalled: 1 }, 'ws-2': { waiting: 1, stalled: 0 } });
     expect(after.done).toBe(sections.done);
-    expect(homeWaitingTotal(after)).toBe(3);
     expect(withoutOpenedFailures(sections, new Set(['conversation:a'])), 'a Just done row is not a failure').toBe(sections);
     expect(withoutOpenedFailures(sections, new Set())).toBe(sections);
   });
 
   it('gives every reader the same sections, already without the rows you opened', () => {
-    mocks.sections = { waiting: { items: [], total: 0 }, stalled: { items: [], total: 0 },
+    mocks.sections = { waiting: { items: [done('w', 5)], total: 3 }, stalled: { items: [], total: 0 },
       done: { items: [done('a', 5), done('b', 5), done('c', 5)], total: 3 }, conversations: { available: true } };
     mocks.nodes = { a: { viewedAt: 6 } };
     mocks.focusedNodeId = 'c';
     const { result } = renderHook(() => useSpacesHomeSections('local'));
     expect(result.current.data?.done.items.map((item) => item.title)).toEqual(['b']);
     expect(result.current.data?.done.total).toBe(1);
+    expect(result.current.data?.waiting.total).toBe(3);
   });
 
   it('drops a failed Waiting or Stalled row you opened since, and keeps one that failed after your look', () => {

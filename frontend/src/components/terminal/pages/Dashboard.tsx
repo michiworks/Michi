@@ -31,7 +31,7 @@ import { paneFileDropTarget } from '../paneFileDropTargets';
 import { isFileDrag, useFileDropZone } from '../useFileDropZone';
 import { FileDropOverlay } from '../PaneDragOverlays';
 import { usePaneLayout } from '../usePaneLayout';
-import { bindPaneCaptionScroll } from '../paneCaptionScroll';
+import { bindPaneCaptionScroll, captionCellPane, paneCaptionStrips } from '../paneCaptionScroll';
 import { afterPaneMotion, scrollWithPaneLayout } from '../paneReveal';
 import { paneEntrance, PANE_EASE } from '../paneMotion';
 import { isFreshBranch, playBranchPush } from '../branchMotion';
@@ -48,7 +48,7 @@ const FilesPane = lazy(() => import('../FilesPane'));
 const ReviewPane = lazy(() => import('../ReviewPane'));
 const PagePane = lazy(() => import('../spaces/PagePane'));
 const AgentRunPaneSurface = lazy(() => import('../agentRuns/AgentRunPaneSurface'));
-const WorkflowRunPane = lazy(() => import('../workflows/WorkflowRunPane').then((module) => ({ default: module.WorkflowRunPane })));
+const WorkflowRunPane = lazy(() => import('../multiModel/graph/graphRunPaneRouter').then((module) => ({ default: module.WorkflowRunPaneRouter })));
 const notificationTracker = createAgentRunNotificationTracker();
 
 function WorkflowRunPaneSurface({ item }: { item: WorkflowRunPaneItem }) {
@@ -333,17 +333,18 @@ export default function TerminalDashboard() {
     const strip = stripRef.current;
     const stores = paneShownRef.current;
     const off = offStrip.current;
-    const captions = () => strip?.closest('.terminal-shell')?.querySelector<HTMLElement>('[data-pane-captions]') ?? null;
+    // Its title and its fill, each in a strip of its own.
+    const captions = () => paneCaptionStrips(strip?.closest('.terminal-shell'));
     if (!freezesOffStrip || !strip || typeof IntersectionObserver === 'undefined') {
       off.clear();
       for (const shown of stores.values()) shown.setFrozen(false);
-      for (const marked of [strip, captions()]) {
+      for (const marked of [strip, ...captions()]) {
         marked?.querySelectorAll('[data-offstrip]').forEach((el) => el.removeAttribute('data-offstrip'));
       }
       return;
     }
     const observer = new IntersectionObserver((entries) => {
-      const cells = captions()?.children;
+      const cells = captions().flatMap(caption => Array.from(caption.children));
       for (const entry of entries) {
         const pane = entry.target as HTMLElement;
         const id = pane.dataset.nodeId;
@@ -351,8 +352,8 @@ export default function TerminalDashboard() {
         if (entry.isIntersecting) off.delete(id);
         else off.add(id);
         pane.toggleAttribute('data-offstrip', !entry.isIntersecting);
-        for (const cell of cells ?? []) {
-          if ((cell as HTMLElement).dataset.paneCaptionId === id) cell.toggleAttribute('data-offstrip', !entry.isIntersecting);
+        for (const cell of cells) {
+          if (captionCellPane(cell) === id) cell.toggleAttribute('data-offstrip', !entry.isIntersecting);
         }
         stores.get(id)?.setFrozen(!entry.isIntersecting && !pane.contains(document.activeElement));
       }
@@ -366,8 +367,8 @@ export default function TerminalDashboard() {
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
-    const captions = strip?.closest('.terminal-shell')?.querySelector<HTMLElement>('[data-pane-captions]');
-    if (!strip || !captions) return;
+    const captions = paneCaptionStrips(strip?.closest('.terminal-shell'));
+    if (!strip || !captions.length) return;
     // Translated wrappers can temporarily extend scrollWidth. Clamp to the
     // final extent once so closing at the right edge cannot drift each frame.
     const finalExtent = layout.padding + layout.contentWidth + layout.paddingRight;
@@ -428,11 +429,12 @@ export default function TerminalDashboard() {
     const total = layout.padding + layout.contentWidth + layout.paddingRight;
     const keepPosition = closing && previous?.focused === focusedPane;
     const target = Math.max(0, Math.min(keepPosition ? strip.scrollLeft : left + layout.widths[index] / 2 - strip.clientWidth / 2, total - strip.clientWidth));
-    const captions = strip.closest('.terminal-shell')?.querySelector<HTMLElement>('[data-pane-captions]');
-    const mirror = (left: number) => { if (captions) captions.style.transform = `translateX(${-left}px)`; };
+    const shell = strip.closest('.terminal-shell');
+    const captions = paneCaptionStrips(shell);
+    const mirror = (left: number) => { for (const caption of captions) caption.style.transform = `translateX(${-left}px)`; };
     if (layout.animationRef.current) {
       const stop = scrollWithPaneLayout(strip, layout.animationRef.current, target, mirror);
-      const viewport = captions?.parentElement;
+      const viewport = shell?.querySelector<HTMLElement>('[data-pane-caption-viewport]');
       viewport?.addEventListener('wheel', stop, { passive: true });
       revealRef.current = () => { stop(); viewport?.removeEventListener('wheel', stop); };
     } else {
@@ -682,7 +684,9 @@ export default function TerminalDashboard() {
             </RetainedPaneContent>
             </PaneShownContext.Provider>
             </div>
-            {!phone && !layout.zoomed && <ResizeHandle
+            {/* A pane whose right side is the window's has no resize edge
+                there; one dragged onto it keeps its edge until release. */}
+            {!phone && !layout.zoomed && (id !== layout.edgePaneId || dragWidth?.id === id) && <ResizeHandle
                 paneRef={{ current: paneRefs.current[id] ?? null }}
                 label={`Resize pane ${i + 1}`}
                 onResize={(w) => { dragWidthRef.current = { id, width: w }; setPaneDragWidth(dragWidthRef.current); }}

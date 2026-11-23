@@ -30,6 +30,7 @@ import { createPiSession, piHostHistory, selectPiSessionKind, shouldNavigatePiTr
 import { discardPiSdkSessionDirectory, type PiEphemeralSessionDeps } from "./piSdkHarness";
 import * as sessionRegistry from "../sessionRegistry";
 import { buildPreamble, buildFormatReminder } from "../preamble";
+import { userInstructionsFor } from "../userInstructions";
 import { artifactToolsForProfile } from "../artifactToolNames";
 import { isAssistantProfile, isCompanionProfile } from "../../assistant/policy";
 import { isMaintenanceProfile } from '../maintenancePolicy';
@@ -174,6 +175,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
                 ...(branchContextText ? [branchContextText] : []),
                 ...(opts.mergeContexts ?? []),
             ],
+            userInstructions: userInstructionsFor(opts.toolProfile),
             ...piHostSkills(owner, opts.toolProfile),
         });
         const effectivePreamble = [preamble, opts.bootstrapInstructions].filter(Boolean).join("\n\n");
@@ -285,6 +287,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             artifactTools: isRunOwner(owner) ? [] : artifactToolsForProfile(opts.toolProfile),
             cwd: opts.cwd,
             ancestors: ancestorChain,
+            userInstructions: userInstructionsFor(opts.toolProfile),
             ...piHostSkills(owner, opts.toolProfile),
         });
         const effectivePreamble = [preamble, opts.bootstrapInstructions].filter(Boolean).join("\n\n");

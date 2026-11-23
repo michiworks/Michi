@@ -14,6 +14,7 @@ export function shortcutGroups(name: string): Group[] {
       title: 'Navigation (terminal)',
       bindings: [
         { keys: kbd('mod', 'K'), label: 'Open command palette' },
+        { keys: kbd('shift', 'mod', 'H'), label: 'Home page' },
         { keys: kbd('mod', '1'), label: 'Dashboard page' },
         { keys: kbd('mod', 'M'), label: 'Map page' },
         { keys: kbd('mod', 'D'), label: 'Digest page', digest: true },
@@ -39,8 +40,6 @@ export function shortcutGroups(name: string): Group[] {
       bindings: [
         { keys: kbd('enter'), label: 'Send message' },
         { keys: kbd('mod', 'enter'), label: 'Branch — send as a new child chat' },
-        { keys: '/fanout a; b; c', label: 'Fan out into N sibling branches' },
-        { keys: '/btw <msg>', label: `Branch with this message (alias of ${kbd('mod', 'enter')})` },
       ],
     },
     {
@@ -48,7 +47,15 @@ export function shortcutGroups(name: string): Group[] {
       bindings: [
         { keys: '↑ ↓', label: 'Move highlight' },
         { keys: kbd('enter'), label: 'Run selected command' },
-        { keys: 'esc', label: 'Close palette' },
+        { keys: 'Esc', label: 'Close palette' },
+      ],
+    },
+    {
+      // Typed in the composer, not pressed: kept apart from the shortcuts.
+      title: 'Slash commands',
+      bindings: [
+        { keys: '/fanout a; b; c', label: 'Fan out into N sibling branches' },
+        { keys: '/btw <msg>', label: `Branch with this message (alias of ${kbd('mod', 'enter')})` },
       ],
     },
   ];

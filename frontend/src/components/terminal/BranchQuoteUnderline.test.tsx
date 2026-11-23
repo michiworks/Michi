@@ -1,6 +1,11 @@
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { BranchQuoteUnderline, type BranchQuoteAnchor } from './BranchQuoteUnderline';
+import { ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
+import type { ReplyQuote } from '../../state/replyQuotes';
+
+const H = vi.hoisted(() => ({ phone: false }));
+vi.mock('../../hooks/usePhoneLayout', () => ({ usePhoneLayout: () => H.phone, isPhoneLayout: () => H.phone }));
 
 const oneAnchor: BranchQuoteAnchor[] = [{
   childNodeId: 'c1',
@@ -133,5 +138,71 @@ describe('BranchQuoteUnderline drawing', () => {
     unmount();
     expect(draws[0].animation.cancel).toHaveBeenCalled();
     expect(span.style.paddingBottom).toBe('');
+  });
+});
+
+describe('BranchQuoteUnderline editing a reply still in the composer', () => {
+  const draftComment: ReplyQuote = { key: 'draft:c1', kind: 'comment', text: 'x', note: 'first note', pending: true, draft: true, commentId: 'c1' };
+  const draftQuote: ReplyQuote = { key: 'draft:quote', kind: 'quote', text: 'x', pending: true, draft: true };
+  const sent: ReplyQuote = { key: 'u1:c2', kind: 'comment', text: 'x', note: 'sent note', at: Date.now() };
+  const edits = (): ReplyQuoteEdit => ({ saveComment: vi.fn(), removeComment: vi.fn(), saveQuote: vi.fn(), removeQuote: vi.fn() });
+  const renderWith = (replies: ReplyQuote[], edit: ReplyQuoteEdit) => render(
+    <ReplyQuoteEditContext.Provider value={edit}>
+      <BranchQuoteUnderline anchors={[]} replies={replies}>x</BranchQuoteUnderline>
+    </ReplyQuoteEditContext.Provider>,
+  );
+  afterEach(() => { H.phone = false; });
+
+  it('edits in the card: the row opens its editor, Save keeps the card and Delete removes', async () => {
+    const edit = edits();
+    renderWith([draftComment, sent], edit);
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'x' }));
+    // Only the unsent one can be changed.
+    expect(screen.queryAllByRole('button', { name: 'Edit comment' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+    const field = screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement;
+    expect(field.value).toBe('first note');
+    expect(document.activeElement).toBe(field);
+    // An open editor keeps the card when the pointer leaves.
+    fireEvent.pointerLeave(screen.getByRole('button', { name: 'x' }));
+    await new Promise((r) => setTimeout(r, 150));
+    fireEvent.change(field, { target: { value: 'second note' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(edit.saveComment).toHaveBeenCalledWith('c1', 'second note');
+    expect(screen.getByRole('group', { name: '2 replies to this passage' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit comment' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete comment' }));
+    expect(edit.removeComment).toHaveBeenCalledWith('c1');
+  });
+
+  it('a quote given words becomes a comment; Esc leaves it as it was', () => {
+    const edit = edits();
+    renderWith([draftQuote], edit);
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'x' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit quote' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note on the quote' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit quote' }));
+    const field = screen.getByRole('textbox', { name: 'Note on the quote' });
+    fireEvent.change(field, { target: { value: 'why?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(edit.saveQuote).toHaveBeenCalledWith('why?');
+  });
+
+  it('on a phone the row opens the bottom sheet comments are written in', () => {
+    H.phone = true;
+    const edit = edits();
+    renderWith([draftComment], edit);
+    fireEvent.click(screen.getByRole('button', { name: 'x' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+    expect(screen.queryByRole('group', { name: 'Reply to this passage' })).toBeNull();
+    const sheet = document.querySelector('.sel-actions-term-composer.is-sheet')!;
+    const field = sheet.querySelector('textarea')!;
+    expect(field.value).toBe('first note');
+    fireEvent.change(field, { target: { value: 'from the phone' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
+    expect(edit.saveComment).toHaveBeenCalledWith('c1', 'from the phone');
   });
 });

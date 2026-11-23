@@ -7,6 +7,8 @@ import { HOME_SECTION_LIMIT } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { createDatabase, createPage, deletePage, getPage } from '../src/services/pages/repository';
+import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS } from '../src/services/pages/chatBlockWait';
 import { applyAgentPageEdits, applyUserPageEdits } from '../src/services/pages/pageWrites';
 import { applyUserDatabaseEdits } from '../src/services/pages/databaseWrites';
 import { getSpacesHome, setWorkspaceHomeHidden } from '../src/services/pages/homePages';
@@ -170,6 +172,65 @@ test('a reply ending in a question waits for your answer; the row quotes the que
   assert.equal(lastQuestion('Done.\n\n1. Keep it?'), 'Keep it?');
   assert.equal(lastQuestion('打包好了。\n\n等你选安装路径：~/.kiro/crew/apps，还是独立目录？'), '等你选安装路径：~/.kiro/crew/apps，还是独立目录？');
   assert.equal(lastQuestion('Use v1.2.3? Or wait for 1.3?'), 'Or wait for 1.3?');
+});
+
+const TRIP_FORM = { id: 'cb-form', type: 'form', title: 'Trip', prompt: 'Plan it', fields: [{ key: 'city', label: 'City', type: 'text' }] };
+const WHEN_POLL = { id: 'cb-poll', type: 'poll', question: 'When?', options: ['Mon', 'Tue?'] };
+const NIGHTS = { id: 'cb-stat', type: 'stat', label: 'Nights', value: '3' };
+/** A reply's stored blocks: a lead-in, then one show_blocks set. */
+const showing = (block: Record<string, unknown>) => [
+  { id: 'b0', kind: 'answer', rawText: 'Before I plan:' },
+  { id: 'b1', kind: 'blocks', blocks: [block], fallbackText: 'The card as text' },
+];
+/** Skip on a card: a submission, and no message. */
+const skipCard = (nodeId: string, blockId: string) => recordBlockSubmission({
+  workspaceId: 'ws', ownerUserId: OWNER, host: { kind: 'chat', nodeId, messageId: `${nodeId}-t0-a` }, blockId, signature: 'sig', value: { skipped: true }, text: '',
+});
+
+test('a reply whose form, poll or buttons wait on you is Waiting on you until they are answered, skipped or superseded', () => {
+  const form = chat({ status: 'completed', reply: 'Before I plan:\n\nTrip\n- City', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 5_000 });
+  // Its stored text ends with the poll's options; a question mark there asks nothing.
+  const poll = chat({ status: 'completed', reply: 'Before I plan:\n\nWhen?\n- Mon\n- Tue?', replyBlocks: showing(WHEN_POLL), startedAt: NOW - 4_000 });
+  const skipped = chat({ status: 'completed', reply: 'Before I plan:\n\nWhen?\n- Mon\n- Tue?', replyBlocks: showing(WHEN_POLL), startedAt: NOW - 3_000 });
+  skipCard(skipped, 'cb-poll');
+  const inChat = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 2_000 }, { userMessageAt: NOW - 1_000 });
+  const display = chat({ status: 'completed', reply: 'Booked.\n\nNights: 3', replyBlocks: showing(NIGHTS), startedAt: NOW - 1_500 });
+  // Completed before the last look: only its waiting card keeps it on the Home.
+  const earlier = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 2 * DAY });
+  const quiet = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 4 * DAY });
+  const sections = read(undefined, NOW - DAY);
+  assert.deepEqual(ids(sections.waiting), [poll, form, earlier]);
+  assert.deepEqual(sections.waiting.items.map((item) => item.summary), ['Asked: When?', 'Waiting for your answer: Trip', 'Waiting for your answer: Trip']);
+  assert.deepEqual(ids(sections.stalled), [quiet], 'three quiet days on a card stall it, as a question does');
+  assert.deepEqual(ids(sections.done), [display, skipped], 'a skipped card ends the wait; display blocks never start one');
+  assert.ok(![...ids(sections.waiting), ...ids(sections.stalled), ...ids(sections.done)].includes(inChat), 'a message in the chat answered it');
+  assert.deepEqual(sections.byWorkspace, { ws: { waiting: 3, stalled: 1 } });
+
+  const cards = new Map(threadCards({ ownerUserId: OWNER, workspaceId: 'ws', nodeIds: [form, skipped, quiet], now: NOW }).map((card) => [card.nodeId, card]));
+  assert.deepEqual([cards.get(form)?.state, cards.get(form)?.summary], ['waiting', 'Waiting for your answer: Trip']);
+  assert.equal(cards.get(skipped)?.state, 'done');
+  assert.equal(cards.get(quiet)?.state, 'stalled');
+});
+
+test('a card nobody answered is let go once it is abandoned, as Today lets it go; the question mark its text ends with asks nothing', () => {
+  const text = 'Before I plan:\n\nWhen?\n- Mon\n- Tue?';
+  const quiet = chat({ status: 'completed', reply: text, replyBlocks: showing(WHEN_POLL), startedAt: NOW - CHAT_BLOCK_WAIT_MAX_AGE_MS + DAY });
+  const abandoned = chat({ status: 'completed', reply: text, replyBlocks: showing(WHEN_POLL), startedAt: NOW - CHAT_BLOCK_WAIT_MAX_AGE_MS - DAY });
+  const sections = read(undefined, NOW - DAY);
+  assert.deepEqual(ids(sections.stalled), [quiet]);
+  assert.deepEqual([...ids(sections.waiting), ...ids(sections.done)], []);
+  const all = new Map(homeConversations({ ownerUserId: OWNER, now: NOW, since: NOW - DAY }).items.map((item) => [item.id, item.state]));
+  assert.deepEqual([all.get(`conversation:${quiet}`), all.get(`conversation:${abandoned}`)], ['stalled', null]);
+  assert.equal(threadCards({ ownerUserId: OWNER, workspaceId: 'ws', nodeIds: [abandoned], now: NOW })[0]?.state, 'done');
+});
+
+test('in the cloud a card waiting in another owner\'s workspace is on their Home alone', () => {
+  process.env.MICHI_CLOUD = '1';
+  getDb().prepare('UPDATE workspaces SET owner_user_id=? WHERE id=?').run(OWNER, 'ws');
+  const mine = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 2_000 });
+  const theirs = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), startedAt: NOW - 1_000 }, { workspaceId: 'ws-x' });
+  assert.deepEqual(ids(read().waiting), [mine]);
+  assert.deepEqual(ids(homeSections({ ownerUserId: 'someone-else', now: NOW, since: LONG_AGO }).waiting), [theirs]);
 });
 
 test('after three quiet days a waiting conversation moves to Stalled, listed once; a normal completion never stalls', () => {

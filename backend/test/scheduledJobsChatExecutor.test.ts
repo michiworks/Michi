@@ -21,6 +21,8 @@ import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
 import { ScheduledJobScheduler } from '../src/services/scheduledJobs/scheduler';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { updateAgentConfig } from '../src/services/agentConfig';
+import { createMichiRuntimeHost } from '../src/agents/michiRuntimeHost';
+import { chatOwner } from './helpers/owners';
 
 function iterator(events: NormalizedEvent[], gate?: Promise<void>): AsyncIterableIterator<NormalizedEvent> {
   let index = 0;
@@ -540,13 +542,14 @@ describe('ChatScheduledJobExecutor', () => {
 
   test('a profile resolved when the run started replaces the job\'s own runtime fields', async () => {
     const resolved = await executor().start(job({ runtimeId: null, providerId: null, modelId: null, reasoning: null }), run, {
-      onAttention: () => {}, runtimeProfile: { runtimeId: 'kiro', providerId: null, modelId: 'deep', reasoning: 'low' },
+      onAttention: () => {}, runtimeProfile: { runtimeId: 'kiro', providerId: null, modelId: 'deep', reasoning: 'low', serviceTier: 'ultrafast' },
     });
     await resolved.done;
     const node = getNode(resolved.nodeId);
     assert.equal(node?.runtime_id, 'kiro');
     assert.equal(node?.model_id, 'deep');
     assert.equal(node?.reasoning, 'low');
+    assert.equal(createMichiRuntimeHost().config.features.serviceTier?.(chatOwner(resolved.nodeId), null), 'ultrafast');
 
     await assert.rejects(() => executor().start(job({ runtimeId: 'kiro' }), run, {
       onAttention: () => {}, runtimeProfile: { runtimeId: 'missing', providerId: null, modelId: null, reasoning: null },

@@ -73,6 +73,19 @@ export function getDb(): DatabaseSync {
   return _db;
 }
 
+/**
+ * A worker thread's connection: read-only, never migrated, and the one getDb()
+ * answers in that thread, so the same readers run there unchanged.
+ */
+export function useReadOnlyDb(dbPath: string): DatabaseSync {
+  closeDb();
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  db.exec('PRAGMA query_only=ON');
+  db.exec('PRAGMA busy_timeout=1000');
+  _db = db;
+  return db;
+}
+
 /** The open database, or null before initDb: for reads that must never open (and migrate) one themselves. */
 export function openDbOrNull(): DatabaseSync | null {
   return _db;

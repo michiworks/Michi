@@ -32,13 +32,14 @@ const AGENT_RUN_EFFECTS: Record<typeof AGENT_RUN_TOOL_NAMES[number], MichiToolEf
   cancel_agent: 'michi_write',
   watch_agent_runs: 'read',
   update_agent_watch: 'michi_write',
+  propose_delegation_policy: 'channel',
 };
 
 /** Every Michi tool by its bare name: builtin, assistant, the agent's own, maintenance and Agent Run tools. */
 export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Object.freeze(Object.fromEntries([
   // Conversations, panes, docs and the skill library; Kiro Crew's relay listing of Michi's tools.
   ...of('read', [
-    'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane', 'read_conversation_updates', 'show_image', 'show_blocks', 'michi_list_tools',
   ]),
   // Pages, databases, tasks, Home and components; preview_page hands out a read-only loopback link.
@@ -46,7 +47,7 @@ export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Obj
     'list_pages', 'read_page', 'preview_page', 'read_database', 'read_home', 'list_page_components', 'read_page_component', 'list_tasks',
   ]),
   ...of('michi_write', [
-    'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
+    'update_settings', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
   ]),
   // Scheduled jobs: each runs a prompt later on the user's runtime.
@@ -61,7 +62,7 @@ export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Obj
   ...of('read', ['companion_items', 'companion_item', 'companion_read']),
   ...of('outside_read', ['companion_check_now']),
   ...of('michi_write', [
-    'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal',
+    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal',
     'companion_set_name', 'companion_set_notifications',
   ]),
   ...of('channel', ['companion_propose', 'companion_headline', 'nothing_to_do', 'ask_user', 'submit_agent_result']),

@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo } from 'react';
-import type { BlockSource, PageBlock, PageChangeDto, PageEditOp, PageSummaryDto } from 'michi-shared';
+import { SAVED_COLLECTION, type BlockSource, type PageBlock, type PageChangeDto, type PageEditOp, type PageSummaryDto } from 'michi-shared';
 import type { PagePaneItem } from '../../../state/paneItems';
+import type { Project } from '../../../state/chatTypes';
 import { useChatActions, useChatProjects, useChatNodesSnapshot } from '../../../state/chatStore';
-import { usePage, type PageApplyResult } from '../../../state/pages/usePage';
+import { usePage, type PageApplyResult, type UsePageResult } from '../../../state/pages/usePage';
 import { revealPageSource } from '../../../state/pages/revealSource';
 import { useSpaceTree } from '../../../state/pages/useSpaceTree';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
@@ -20,31 +21,47 @@ import { toast } from 'sonner';
 import { CustomBlock } from './components/CustomBlock';
 import { openNativePageRoute } from './SpacesPage';
 import { LiveThreadCards } from './NativeThreadCards';
+import PageView from '../pageview/PageView';
 import './spaces.css';
+import { Button } from '../../ui/controls';
 
+/** Why a page cannot be written in this pane, or null when it can. */
+function pageReadOnlyReason(owner: Project | undefined, pageState: Pick<UsePageResult, 'status' | 'stale'>): string | null {
+  if (owner?.archivedAt != null || owner?.deletedAt != null) return 'This workspace is archived or deleted. The page is read-only.';
+  if (!owner) return 'This page’s workspace is unavailable here. The page is read-only.';
+  if (pageState.stale || pageState.status !== 'ready') return 'This page is out of date. Reconnect before editing.';
+  return null;
+}
+
+/**
+ * A page in a pane. A saved page (an Artifact's, docs/features/unified-pages.md)
+ * opens as its file in PageView; every other page keeps the document below (plan D8).
+ */
 function PagePane({ item }: { item: PagePaneItem }) {
   const { projects } = useChatProjects();
-  const { revealBackendNode } = useChatActions();
-  const nodes = useChatNodesSnapshot();
-  const host = projects.find((project) => project.id === item.projectId);
   const owner = projects.find((project) => project.id === item.workspaceId);
   const pageState = usePage({
     backendConnectionId: item.backendConnectionId,
     workspaceId: item.workspaceId,
     pageId: item.pageId,
   });
+  const readOnlyReason = pageReadOnlyReason(owner, pageState);
+  if (pageState.page?.collection === SAVED_COLLECTION) {
+    return <PageView item={item} page={pageState.page} state={pageState} readOnlyReason={readOnlyReason} />;
+  }
+  return <NativePagePane item={item} pageState={pageState} readOnlyReason={readOnlyReason} />;
+}
+
+function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneItem; pageState: UsePageResult; readOnlyReason: string | null }) {
+  const { projects } = useChatProjects();
+  const { revealBackendNode } = useChatActions();
+  const nodes = useChatNodesSnapshot();
+  const host = projects.find((project) => project.id === item.projectId);
+  const owner = projects.find((project) => project.id === item.workspaceId);
   const { pages } = useSpaceTree({ backendConnectionId: item.backendConnectionId, workspaceId: item.workspaceId });
   const page = pageState.page;
   const changes = pageState.changes ?? [];
-  const ownerArchived = owner?.archivedAt != null || owner?.deletedAt != null;
-  const readOnly = ownerArchived || !owner || pageState.status !== 'ready' || pageState.stale;
-  const readOnlyReason = ownerArchived
-    ? 'This workspace is archived or deleted. The page is read-only.'
-    : !owner
-      ? 'This page’s workspace is unavailable here. The page is read-only.'
-      : pageState.stale || pageState.status !== 'ready'
-        ? 'This page is out of date. Reconnect before editing.'
-        : null;
+  const readOnly = readOnlyReason !== null;
   const openStandalone = useCallback(() => openNativePageRoute({
     pageId: item.pageId,
     workspaceId: item.workspaceId,
@@ -115,7 +132,7 @@ function PagePane({ item }: { item: PagePaneItem }) {
     'data-backend-connection-id': item.backendConnectionId,
   } as const;
   if (pageState.status === 'loading' && !page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p role="status">Loading page…</p></section>;
-  if (pageState.status === 'error' && !page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p className="spaces-error" role="alert">{pageState.error || 'This page could not be loaded.'}</p><button type="button" className="spaces-secondary" onClick={pageState.refresh}>Retry</button></section>;
+  if (pageState.status === 'error' && !page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p className="spaces-error" role="alert">{pageState.error || 'This page could not be loaded.'}</p><Button size="sm" onClick={pageState.refresh}>Retry</Button></section>;
   if (!page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p role="alert">This page is unavailable.</p></section>;
 
   const ownerName = owner?.name || item.workspaceId;

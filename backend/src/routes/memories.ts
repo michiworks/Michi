@@ -4,7 +4,7 @@ import { isAssistantNode } from '../assistant/identity';
 import { beginSse } from '../services/httpSse';
 import { log } from '../services/logger';
 import { wakeMemoryExtraction } from '../services/memory/extractionService';
-import { confirmGuess, listGuesses, rejectGuess } from '../services/memory/guesses';
+import { confirmGuess, dismissGuess, listGuesses, rejectGuess } from '../services/memory/guesses';
 import { subscribeMemoryChanges } from '../services/memory/memoryChangeFeed';
 import { requestAgentOwnerOrNull } from '../services/agentOwner';
 import {
@@ -24,7 +24,6 @@ import {
   type MemoryCaller,
   type MemoryServiceErrorResponse,
 } from '../services/memory/memoryService';
-import { replySourcesView } from '../services/memory/replySources';
 import { memoryProfileView, profileLineMemoryIds, requestProfileRebuild } from '../services/memory/userProfile';
 import { requireRequestAccess } from './middleware/sessionAccess';
 
@@ -118,24 +117,9 @@ function nodeIdParam(req: Request): string {
   return String(req.params.nodeId ?? '');
 }
 
-/** GET /nodes/:nodeId/memory-sources takes 1 to MESSAGES_MAX assistant message ids, each 1 to MESSAGE_ID_MAX characters. */
-const MESSAGES_MAX = 100;
-const MESSAGE_ID_MAX = 200;
-
-function messageIdsParam(req: Request): string[] {
-  const raw = queryString(req, 'messages');
-  const parts = raw === undefined ? [] : raw.split(',').map((part) => part.trim());
-  if (parts.length === 0 || parts.some((part) => !part || part.length > MESSAGE_ID_MAX)) {
-    throw new RequestError(`messages must list 1 to ${MESSAGES_MAX} assistant message ids, comma-separated, each at most ${MESSAGE_ID_MAX} characters`);
-  }
-  const ids = [...new Set(parts)];
-  if (ids.length > MESSAGES_MAX) throw new RequestError(`messages must list at most ${MESSAGES_MAX} ids`);
-  return ids;
-}
-
 export function setupMemoryRoutes(): express.Router {
   const router = express.Router();
-  router.use(['/memories', '/memory-settings', '/memory-profile', '/memory-guesses', '/nodes/:nodeId/memory-mode', '/nodes/:nodeId/memory-sources'],
+  router.use(['/memories', '/memory-settings', '/memory-profile', '/memory-guesses', '/nodes/:nodeId/memory-mode'],
     requireRequestAccess);
 
   /**
@@ -150,19 +134,26 @@ export function setupMemoryRoutes(): express.Router {
       res.status(401).json(body);
       return;
     }
+    const audience = req.query.audience ?? 'all';
+    if (audience !== 'all' && audience !== 'companion') {
+      res.status(400).json({ error: 'Unknown memory audience', code: 'invalid_argument' });
+      return;
+    }
     const observer = beginSse(res);
     if (!observer.write(': connected\n\n')) return;
     observer.addCleanup(subscribeMemoryChanges(who.ownerUserId, (event) => {
       observer.write(`event: memory_changed\ndata: ${JSON.stringify(event)}\n\n`);
-    }));
+    }, audience));
     observer.heartbeat(': keepalive\n\n', SSE_HEARTBEAT_MS.memoryChanges);
   });
 
   router.get('/memories', route((req, res, who) => {
     const scope = queryString(req, 'scope');
     if (scope !== undefined && scope !== 'user' && scope !== 'workspace') throw new RequestError('scope must be user or workspace');
+    const audience = queryString(req, 'audience');
+    if (audience !== undefined && audience !== 'all' && audience !== 'companion') throw new RequestError('Unknown memory audience');
     res.json(listMemories(who, {
-      scope,
+      scope, audience,
       workspaceId: queryString(req, 'workspaceId'),
       status: queryStatuses(req),
       query: queryString(req, 'q'),
@@ -202,7 +193,9 @@ export function setupMemoryRoutes(): express.Router {
 
   // As memory_delete: every version goes, with tombstones so extraction never saves it again; conversations are unchanged.
   router.delete('/memories/:id', route((req, res, who) => {
-    forgetMemory(who, memoryIdParam(req));
+    const version = queryString(req, 'expectedVersion');
+    if (version !== undefined && !/^[1-9]\d*$/u.test(version)) throw new RequestError('expectedVersion must be a positive integer');
+    forgetMemory(who, memoryIdParam(req), version === undefined ? undefined : Number(version));
     res.status(204).end();
   }));
 
@@ -295,6 +288,12 @@ export function setupMemoryRoutes(): express.Router {
     res.status(204).end();
   }));
 
+  // Not worth keeping: the guess goes, and so do the notes under it that Michi saved on its own.
+  router.post('/memory-guesses/:id/dismiss', route((req, res, who) => {
+    jsonBody(req, []);
+    res.json({ removed: dismissGuess(who, String(req.params.id ?? '')) });
+  }));
+
   // ── a conversation's memory setting ──
 
   router.get('/nodes/:nodeId/memory-mode', route((req, res, who) => {
@@ -322,13 +321,6 @@ export function setupMemoryRoutes(): express.Router {
   router.put('/nodes/:nodeId/memory-mode', refuseCheckinNode, refuseAssistantNode, route((req, res, who) => {
     const body = jsonBody(req, ['mode']);
     res.json(chooseConversationMemoryMode(who, nodeIdParam(req), body.mode));
-  }));
-
-  // ── what a reply was based on (services/memory/replySources.ts) ──
-
-  // The memories these assistant messages repeated (V's too); another owner's conversation answers 404.
-  router.get('/nodes/:nodeId/memory-sources', refuseCheckinNode, route((req, res, who) => {
-    res.json(replySourcesView(who, nodeIdParam(req), messageIdsParam(req)));
   }));
 
   return router;

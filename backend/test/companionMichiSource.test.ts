@@ -30,6 +30,7 @@ import {
 import { createMichiSource, MICHI_ABANDONED_AFTER_MS, resolveMichiWaitingItem } from '../src/services/companion/sources/michi';
 import { CompanionEventBus } from '../src/services/companion/delivery';
 import { watchConversationWaiting } from '../src/services/companion/conversationWaiting';
+import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
 import type { ItemDraft, SourcePollResult } from '../src/services/companion/types';
 import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 
@@ -158,6 +159,60 @@ describe('Companion Michi source', () => {
 
     viewed(unseen, NOW);
     assert.equal(byNode((await poll(NOW + MINUTE)).drafts).has(unseen), false, 'having it on screen settles it by the next poll');
+  });
+
+  test('a reply whose card waits on the user is waiting, as on the Spaces Home, until the card is answered or skipped', async () => {
+    const form = { id: 'cb-form', type: 'form', title: 'Trip', prompt: 'Plan it', fields: [{ key: 'city', label: 'City', type: 'text' }] };
+    const replyBlocks = [{ id: 'b0', kind: 'answer', rawText: 'Before I plan:' }, { id: 'b1', kind: 'blocks', blocks: [form], fallbackText: 'Trip\n- City?' }];
+    // Its stored text ends with the form's fields; the question mark there asks nothing.
+    const card = chat({ status: 'completed', reply: 'Before I plan:\n\nTrip\n- City?', replyBlocks, startedAt: NOW - 2 * HOUR });
+    const quiet = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks, startedAt: NOW - 4 * DAY - HOUR });
+    let items = byNode((await poll()).drafts);
+    assert.deepEqual([items.get(card)!.subtype, items.get(card)!.bucket, items.get(card)!.summary, items.get(card)!.facts.wait],
+      ['michi_waiting', 'needs_you', 'Waiting for your answer: Trip', 'block']);
+    assert.deepEqual([items.get(quiet)!.subtype, items.get(quiet)!.summary], ['michi_stalled', 'Waiting on you for 4 days · Waiting for your answer: Trip']);
+
+    recordBlockSubmission({
+      workspaceId: 'ws', ownerUserId: 'local-user', host: { kind: 'chat', nodeId: card, messageId: `${card}-t0-a` },
+      blockId: 'cb-form', signature: 'sig', value: { skipped: true }, text: '',
+    });
+    items = byNode((await poll(NOW + MINUTE)).drafts);
+    assert.deepEqual([items.get(card)!.subtype, items.get(card)!.summary], ['michi_done', 'Before I plan:'], 'skipped: it finished');
+  });
+
+  test('skipping a card clears its Today wait at once, though no turn follows; answering one of two leaves it', async () => {
+    const form = { id: 'cb-form', type: 'form', title: 'Trip', fields: [{ key: 'city', label: 'City', type: 'text' }] };
+    const when = { id: 'cb-poll', type: 'poll', question: 'When?', options: ['Mon', 'Tue'] };
+    const card = chat({ status: 'completed', reply: 'Trip', replyBlocks: [{ id: 'b1', kind: 'blocks', blocks: [form, when] }] });
+    const { result, drafts } = await poll();
+    applySourcePoll({ source: 'michi', result, drafts, now: NOW });
+    assert.equal(getItemByKey(`michi:node:${card}`)?.subtype, 'michi_waiting');
+    const bus = new CompanionEventBus();
+    const reasons: string[] = [];
+    const unsubscribe = bus.subscribe({ changed: (event) => { reasons.push(event.reason); } });
+    const checked: string[] = [];
+    // The default block signal, as server.ts starts it; the hub never sends a turn event here.
+    const stop = watchConversationWaiting({
+      hub: { subscribeBackground: () => () => {} },
+      bus,
+      resolveWaitingItem: (id) => { checked.push(id); return resolveMichiWaitingItem(id, () => null, NOW + 1); },
+    });
+    const store = (blockId: string) => recordBlockSubmission({
+      workspaceId: 'ws', ownerUserId: 'local-user', host: { kind: 'chat', nodeId: card, messageId: `${card}-t0-a` },
+      blockId, signature: 'sig', value: null, text: '',
+    });
+    try {
+      store('cb-form');
+      assert.equal(getItemByKey(`michi:node:${card}`)?.status, 'seen', 'the poll still waits');
+      store('cb-poll');
+      assert.equal(getItemByKey(`michi:node:${card}`)?.status, 'resolved');
+      assert.deepEqual(reasons, ['items']);
+    } finally {
+      stop();
+      unsubscribe();
+    }
+    store('cb-later');
+    assert.deepEqual(checked, [card, card], 'stopped, it hears no more');
   });
 
   test('versions hold while the state holds; entering stalled is a new version; the age is a display field', async () => {

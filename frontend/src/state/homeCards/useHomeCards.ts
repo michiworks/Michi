@@ -47,6 +47,28 @@ function withoutCard(cards: HomeCardsDto, cardId: string): HomeCardsDto {
   return { ...cards, sets };
 }
 
+/**
+ * Read the cards before Home opens (the shell, once the workspace is up), so
+ * its first visit shows them at once rather than placeholders. The answer is
+ * remembered as Home's own read would be; a remembered one is not read again
+ * (Home reads afresh whenever it opens). A remote's read waits for its first paint.
+ */
+export async function preloadHomeCards(base: string, connectionId: string, key: string, signal?: AbortSignal): Promise<HomeCardsDto | null> {
+  const known = remembered(connectionId, key);
+  if (known) return known.cards;
+  try {
+    await whenRemoteFirstPaint(connectionId);
+    if (signal?.aborted || remembered(connectionId, key)) return remembered(connectionId, key)?.cards ?? null;
+    const cards = await fetchHomeCards(base, signal);
+    if (signal?.aborted) return null;
+    // Home's own read may have answered meanwhile: it stands.
+    if (!remembered(connectionId, key)) remember(connectionId, { key, cards });
+    return remembered(connectionId, key)?.cards ?? cards;
+  } catch {
+    return null;
+  }
+}
+
 /** @testonly */
 export function __resetHomeCardsCacheForTests(): void {
   lastAnswers.clear();

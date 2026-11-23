@@ -10,11 +10,13 @@ export interface RuntimeProfileDraft {
   providerId: string;
   modelId: string;
   reasoning: RuntimeReasoning | '';
+  /** A speed tier id the model lists; empty for standard. */
+  serviceTier: string;
   modeId: string;
 }
 
 export const emptyRuntimeProfileDraft = (): RuntimeProfileDraft => ({
-  runtimeId: '', providerId: '', modelId: '', reasoning: '', modeId: '',
+  runtimeId: '', providerId: '', modelId: '', reasoning: '', serviceTier: '', modeId: '',
 });
 
 /**
@@ -78,6 +80,10 @@ interface Props {
 export default function AgentRuntimeProfileFields({ value, onChange, prefix = 'runtime', errors = {}, compact = false, catalog = null }: Props) {
   const set = <K extends keyof RuntimeProfileDraft>(key: K, next: RuntimeProfileDraft[K]) => onChange({ ...value, [key]: next });
   const { runtimes, providers, models, reasoningLevels, retry } = useRuntimeProfileChoices(value, catalog);
+  const model = value.modelId ? models?.find((entry) => entry.id === value.modelId) : models?.find((entry) => entry.isDefault);
+  const serviceTiers = model?.serviceTiers ?? [];
+  // Only a model the loaded catalog knows can lack a tier; until then the saved tier shows as saved.
+  const tierUnavailable = !!value.serviceTier && !!model && !serviceTiers.some((tier) => tier.id === value.serviceTier);
   return (
     <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
       {retry && <RuntimeOptionsError onRetry={retry} />}
@@ -135,6 +141,20 @@ export default function AgentRuntimeProfileFields({ value, onChange, prefix = 'r
       <Field label="Mode" error={errors.modeId}>
         {(control) => <input className="ui-input" aria-label={`${prefix} mode`} {...control} value={value.modeId} onChange={(event) => set('modeId', event.target.value)} placeholder="optional mode" />}
       </Field>
+      {(serviceTiers.length > 0 || value.serviceTier) && (
+        <Field label="Speed" error={errors.serviceTier}>
+          {(control) => <>
+            <select className="ui-select" aria-label={`${prefix} speed`} {...control} value={value.serviceTier} onChange={(event) => set('serviceTier', event.target.value)}>
+              <option value="">standard</option>
+              {serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}
+              {tierUnavailable
+                ? <option value={value.serviceTier} disabled>{value.serviceTier} (unavailable)</option>
+                : <SavedOption id={value.serviceTier} options={serviceTiers} />}
+            </select>
+            {tierUnavailable && <span role="status">The selected model does not offer {value.serviceTier}; runs use standard speed.</span>}
+          </>}
+        </Field>
+      )}
     </div>
   );
 }

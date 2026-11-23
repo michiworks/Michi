@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentRunStatus, type AgentRunDtoV1, type AgentRunWatchDtoV1, type WatchConditionV1 } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunStatus, type AgentRunDtoV1, type AgentRunWatchDtoV1, type WatchConditionV1 } from 'michi-shared';
 import { AgentRunWatchCoordinator, watchConditionSatisfied } from '../src/agents/runs/agentRunWatchCoordinator';
 
 function run(id: string, status: AgentRunStatus): AgentRunDtoV1 {
@@ -73,6 +73,34 @@ describe('AgentRunWatchCoordinator', () => {
     assert.equal(await coordinator.evaluate('owner', manual.id), false);
     assert.equal(await coordinator.evaluate('owner', deadline.id), false);
     assert.equal(await coordinator.evaluate('owner', empty.id, true), false);
+  });
+
+  test('Runs spawned with wake share one Watch per Parent turn, which waits for all of them', async () => {
+    const repo = new WatchRepo();
+    const spawned = (id: string, parentTurnId: string, completionMode = AgentRunCompletionMode.Wake) => {
+      const value = { ...run(id, AgentRunStatus.Queued), ownerUserId: 'owner', workspaceId: 'ws', completionMode,
+        parentRunId: null, parentAttemptId: null, parentNodeId: 'node', parentTurnId } as AgentRunDtoV1;
+      repo.runs.set(id, value);
+      return value;
+    };
+    const deliveries: string[][] = [];
+    const coordinator = new AgentRunWatchCoordinator(repo as any, { notify: async () => {} },
+      { deliver: async ({ runIds }) => { deliveries.push(runIds); return 'delivered'; } },
+      { now: () => 5, setTimeout: () => 0, clearTimeout: () => {} });
+    const first = coordinator.watchSpawnedRun(spawned('a', 'turn-1'))!;
+    assert.equal(coordinator.watchSpawnedRun(spawned('b', 'turn-1'))?.id, first.id);
+    assert.notEqual(coordinator.watchSpawnedRun(spawned('c', 'turn-2'))?.id, first.id);
+    assert.equal(coordinator.watchSpawnedRun(spawned('d', 'turn-1', AgentRunCompletionMode.Detach)), null);
+    assert.deepEqual(repo.watches.get(first.id)?.runIds, ['a', 'b']);
+
+    repo.runs.set('a', { ...repo.runs.get('a')!, status: AgentRunStatus.Failed });
+    assert.equal(await coordinator.evaluate('owner', first.id), false, 'a failed sibling does not wake the Parent early');
+    const restarted = new AgentRunWatchCoordinator(repo as any, { notify: async () => {} }, { deliver: async () => 'delivered' });
+    assert.equal(await restarted.evaluate('owner', first.id), false, 'nor after a restart');
+    repo.runs.set('b', { ...repo.runs.get('b')!, status: AgentRunStatus.Completed });
+    assert.equal(await coordinator.evaluate('owner', first.id), true);
+    assert.deepEqual(deliveries, [['a', 'b']]);
+    assert.notEqual(coordinator.watchSpawnedRun(spawned('e', 'turn-1'))?.id, first.id, 'a later spawn gets a new Watch');
   });
 
   test('fire is claimed once and crash-after-delivery retry is idempotent by deliveryId', async () => {

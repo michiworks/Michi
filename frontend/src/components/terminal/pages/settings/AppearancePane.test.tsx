@@ -29,9 +29,9 @@ describe('Appearance pane heading', () => {
 describe('Appearance at a glance', () => {
   it('shows the few decisions as rows under their groups, and keeps everything else in a closed Advanced', () => {
     render(<AppearancePane />);
-    expect(groups()).toEqual(['Theme', 'Reading', 'Panes', 'Home', 'Features', 'Advanced']);
+    expect(groups()).toEqual(['Theme', 'Reading', 'Panes', 'Advanced']);
     expect(rowNames()).toEqual(['Palette', 'Accent', 'Density', 'Text size', 'Show thoughts',
-      'Dim unfocused panes', 'Single-page mode', 'Reduce motion', 'Pages recommendations', 'Digest']);
+      'Dim unfocused panes', 'Single-page mode', 'Reduce motion']);
     expect(advanced().getAttribute('aria-expanded')).toBe('false');
     expect(advanced().getAttribute('aria-controls')).toBeNull();
     // One row under the Advanced label says what it holds, and names itself by both.
@@ -40,17 +40,16 @@ describe('Appearance at a glance', () => {
     fireEvent.click(advanced());
     expect(advanced().getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(advanced().getAttribute('aria-controls')!)).toBeTruthy();
-    expect(rowNames().slice(10)).toEqual(['Interface font', 'Message font', 'Composer size', 'Code blocks', 'Code wrap',
+    expect(rowNames().slice(8)).toEqual(['Interface font', 'Message font', 'Composer size', 'Code blocks', 'Code wrap',
       'Corner radius', 'Sidebar row style', 'Sidebar timestamps', 'Sidebar glass',
-      'Glass defaults', 'Dim strength', 'Pane width mode', 'Default pane width',
+      'Dim strength', 'Pane width mode', 'Default pane width',
       'Single-pane reading width', 'Chrome rules']);
     fireEvent.click(advanced());
-    expect(rowNames()).toHaveLength(10);
+    expect(rowNames()).toHaveLength(8);
   });
 
   it('counts in its "N more" the Advanced rows its line does not name', () => {
-    const named = new Set(['Interface font', 'Message font', 'Code blocks', 'Corner radius', 'Window glass', 'Sidebar glass',
-      'Glass defaults']);
+    const named = new Set(['Interface font', 'Message font', 'Code blocks', 'Corner radius', 'Window glass', 'Sidebar glass']);
     for (const layout of ['window', 'phone'] as const) {
       const { unmount } = render(<SettingsLayoutContext.Provider value={layout}><AppearancePane /></SettingsLayoutContext.Provider>);
       const shown = rowNames().length;
@@ -81,7 +80,7 @@ describe('Appearance at a glance', () => {
     expect(setPref).toHaveBeenCalledWith('sidebarTranslucency', 40);
     expect(screen.queryByRole('combobox', { name: 'Sidebar material' })).toBeNull();
     setPref.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Sidebar glass' }));
     expect(Object.fromEntries(setPref.mock.calls)).toEqual({
       sidebarTranslucency: DEFAULT_PREFS.sidebarTranslucency,
     });
@@ -90,7 +89,7 @@ describe('Appearance at a glance', () => {
   it('offers no glass reset while the glass is as tuned', () => {
     render(<AppearancePane />);
     fireEvent.click(advanced());
-    expect((screen.getByRole('button', { name: 'Reset' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Reset Sidebar glass' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('keeps Window glass under Advanced where the window can be see-through', () => {
@@ -127,8 +126,6 @@ describe('Appearance at a glance', () => {
     render(<AppearancePane />);
     fireEvent.click(screen.getByRole('switch', { name: 'Reduce motion' }));
     expect(setPref).toHaveBeenCalledWith('reduceMotion', !DEFAULT_PREFS.reduceMotion);
-    fireEvent.click(screen.getByRole('switch', { name: 'Pages recommendations on Home' }));
-    expect(setPref).toHaveBeenCalledWith('homeRecommendations', !DEFAULT_PREFS.homeRecommendations);
   });
 
   it('turns thoughts back on where this device had them off', () => {
@@ -314,7 +311,7 @@ describe('Appearance on a phone', () => {
 
   it('offers its own Text size instead of the desktop text, composer and sidebar sizes', () => {
     phone();
-    expect(rowNames()).toEqual(['Palette', 'Accent', 'Text size', 'Show thoughts', 'Reduce motion', 'Pages recommendations', 'Digest']);
+    expect(rowNames()).toEqual(['Palette', 'Accent', 'Text size', 'Show thoughts', 'Reduce motion']);
     const size = screen.getByRole('radiogroup', { name: 'Text size' });
     expect(within(size).getAllByRole('radio').map((radio) => (radio as HTMLInputElement).checked)).toEqual([true, false, false]);
     fireEvent.click(within(size).getByRole('radio', { name: 'Large' }));

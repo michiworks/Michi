@@ -1,6 +1,9 @@
 import { constants as fsConstants, promises as fsp } from 'node:fs';
 import * as path from 'node:path';
-import { isWorkflowRunTerminal, type WorkflowApprovalOption } from 'michi-shared';
+import {
+  clampWorkflowText, extractToolUsePurpose, isWorkflowRunTerminal, WORKFLOW_LIMITS,
+  type WorkflowApprovalOption, type WorkflowNodeDto,
+} from 'michi-shared';
 import type { WorkflowRunContext, WorkflowRunSink } from '../../contract/host';
 import {
   applyClaudeWorkflowEnvelope,
@@ -49,6 +52,7 @@ export type WorkflowApprovalOutcome =
 
 export interface ClaudeWorkflowTap {
   observe(envelope: Record<string, unknown>): void;
+  observeAgentToolUse(agentId: string, toolName: string, input: Record<string, unknown>): void;
   /** Workflows of this session still running. */
   hasOpenRuns(): boolean;
   /**
@@ -120,8 +124,18 @@ export function createClaudeWorkflowTap(deps: ClaudeWorkflowTapDeps): ClaudeWork
   // Why Michi is about to stop each open run, consumed when it ends.
   const stopReasons = new Map<string, string>();
   const approvals = new Map<string, PendingApproval>();
+  const agentOwners = new Map<string, { taskId: string; nodeId: string }>();
+  const activity = new Map<string, Pick<WorkflowNodeDto, 'currentTool' | 'statusMessage'>>();
   let approvalSeq = 0;
   const openTasks = () => [...tasks.entries()].filter(([taskId]) => !finished.has(taskId));
+
+  function forgetAgents(taskId: string, keepActivity?: ReadonlySet<string>): void {
+    for (const [agentId, owner] of agentOwners) {
+      if (owner.taskId !== taskId) continue;
+      agentOwners.delete(agentId);
+      if (!keepActivity?.has(agentId)) activity.delete(agentId);
+    }
+  }
 
   function finish(pending: PendingApproval, outcome: WorkflowApprovalOutcome): void {
     if (pending.done) return;
@@ -166,6 +180,27 @@ export function createClaudeWorkflowTap(deps: ClaudeWorkflowTapDeps): ClaudeWork
   }
 
   return {
+    observeAgentToolUse(agentId, toolName, input) {
+      const purpose = extractToolUsePurpose(input)
+        ?? ((toolName === 'Bash' || toolName === 'PowerShell') && typeof input.description === 'string' ? input.description : undefined);
+      const argument = ['command', 'file_path', 'path', 'pattern', 'query', 'url']
+        .map((key) => input[key]).find((value): value is string => typeof value === 'string' && !!value.trim());
+      const next = {
+        currentTool: clampWorkflowText(argument ? `${toolName} ${argument}` : toolName, WORKFLOW_LIMITS.line),
+        statusMessage: clampWorkflowText(purpose, WORKFLOW_LIMITS.line),
+      };
+      // Hooks can arrive before the first batched workflow snapshot.
+      activity.delete(agentId);
+      activity.set(agentId, next);
+      if (activity.size > WORKFLOW_LIMITS.nodes) activity.delete(activity.keys().next().value!);
+      const owner = agentOwners.get(agentId);
+      const context = owner && !finished.has(owner.taskId) ? tasks.get(owner.taskId) : undefined;
+      if (!owner || !context) return;
+      deps.hub.update(context, 'claude', owner.taskId, (run) => ({
+        ...run, nodes: run.nodes.map((node) => node.id === owner.nodeId && node.status === 'running' ? { ...node, ...next } : node),
+      }));
+    },
+
     observe(envelope) {
       if (envelope['type'] !== 'system') return;
       if (isClaudeWorkflowStart(envelope)) {
@@ -188,7 +223,38 @@ export function createClaudeWorkflowTap(deps: ClaudeWorkflowTapDeps): ClaudeWork
       const taskId = claudeTaskId(envelope);
       const context = taskId ? tasks.get(taskId) : undefined;
       if (!taskId || !context) return;
-      const run = deps.hub.update(context, 'claude', taskId, (current) => applyClaudeWorkflowEnvelope(current, envelope, now()));
+      const progress = envelope['workflow_progress'];
+      const agents = new Map<string, string>();
+      const previousAgents = new Set<string>();
+      for (const owner of agentOwners.values()) {
+        if (owner.taskId === taskId) previousAgents.add(owner.nodeId);
+      }
+      if (Array.isArray(progress) && !finished.has(taskId)) {
+        for (const raw of progress) {
+          const item = raw && typeof raw === 'object' ? raw as Record<string, unknown> : undefined;
+          if (item?.['type'] !== 'workflow_agent' || typeof item['agentId'] !== 'string' || typeof item['index'] !== 'number') continue;
+          const nodeId = `agent:${item['index']}`;
+          agents.set(nodeId, item['agentId']);
+        }
+        forgetAgents(taskId, new Set(agents.values()));
+      }
+      const run = deps.hub.update(context, 'claude', taskId, (current) => {
+        const next = applyClaudeWorkflowEnvelope(current, envelope, now());
+        return { ...next, nodes: next.nodes.map((node) => {
+          const agentId = agents.get(node.id);
+          const latest = agentId ? activity.get(agentId) : undefined;
+          if (agentId && node.status === 'running') agentOwners.set(agentId, { taskId, nodeId: node.id });
+          if (node.status !== 'running') {
+            if (agentId) {
+              activity.delete(agentId);
+              agentOwners.delete(agentId);
+            }
+            // A last tool's purpose is not a finished agent's report.
+            if (previousAgents.has(node.id)) return { ...node, statusMessage: undefined };
+          }
+          return node.status === 'running' && latest ? { ...node, ...latest } : node;
+        }) };
+      });
       if (envelope['subtype'] === 'task_notification') {
         const file = typeof envelope['output_file'] === 'string' ? envelope['output_file'] : undefined;
         if (file) {
@@ -205,6 +271,7 @@ export function createClaudeWorkflowTap(deps: ClaudeWorkflowTapDeps): ClaudeWork
         }
         if (!finished.has(taskId)) deps.hub.registerControls(context.ownerUserId, 'claude', taskId, {});
         finished.add(taskId);
+        forgetAgents(taskId);
         if (envelope['subtype'] === 'task_notification') {
           tasks.delete(taskId);
           finished.delete(taskId);
@@ -255,6 +322,8 @@ export function createClaudeWorkflowTap(deps: ClaudeWorkflowTapDeps): ClaudeWork
       tasks.clear();
       finished.clear();
       stopReasons.clear();
+      agentOwners.clear();
+      activity.clear();
     },
   };
 }

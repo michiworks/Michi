@@ -9,6 +9,7 @@ import {
   type MemoryCreateRequest,
   type MemoryExtractionState,
   type MemoryGuess,
+  type MemoryGuessCitation,
   type MemoryListResponse,
   type MemoryMode,
   type MemoryProfileCitation,
@@ -17,11 +18,8 @@ import {
   type MemorySettings,
   type MemoryStatus,
   type MemoryUpdateRequest,
-  type ReplyMemorySource,
-  type ReplyMemorySourcesResponse,
 } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
-import { backendFetch } from './backendRequest';
 import { openSseFeed } from './sseFeed';
 
 // Michi Memory on this machine's backend (backend/src/routes/memories.ts):
@@ -90,14 +88,13 @@ function isMemoryChangedEvent(value: unknown): value is MemoryChangedEvent {
     && optionalString(value.nodeId) && (value.supersedesId === undefined || value.supersedesId === null || typeof value.supersedesId === 'string');
 }
 
-/** `apiBase`: another backend's API (a conversation's), reached through backendFetch; absent: this machine's. */
-async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}, apiBase?: string): Promise<unknown> {
+async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<unknown> {
   const options: RequestInit = {
     ...(init.signal ? { signal: init.signal } : {}),
     ...(init.method ? { method: init.method } : {}),
     ...(init.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
   };
-  const response = apiBase === undefined ? await fetch(`${API_BASE_URL}${path}`, options) : await backendFetch(`${apiBase}${path}`, options);
+  const response = await fetch(`${API_BASE_URL}${path}`, options);
   if (response.status === 204) return null;
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -120,6 +117,7 @@ function recordOf(body: unknown): MemoryRecord {
 }
 
 export interface MemoryListQuery {
+  audience?: MemoryRecord['audience'];
   /** user: the global (user) scope only; workspace: workspace scopes; absent: both. */
   scope?: 'user' | 'workspace';
   workspaceId?: string;
@@ -134,6 +132,7 @@ export interface MemoryListQuery {
 /** Newest first. */
 export async function listMemories(query: MemoryListQuery = {}): Promise<MemoryListResponse> {
   const params = new URLSearchParams();
+  if (query.audience) params.set('audience', query.audience);
   if (query.scope) params.set('scope', query.scope);
   if (query.workspaceId) params.set('workspaceId', query.workspaceId);
   if (query.status?.length) params.set('status', query.status.join(','));
@@ -156,9 +155,9 @@ export async function updateMemory(id: string, patch: MemoryUpdateRequest): Prom
   return recordOf(await request(`/memories/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }));
 }
 
-/** `apiBase`: the backend that holds the memory (a conversation's, for what a reply was based on); absent: this machine's. */
-export async function deleteMemory(id: string, apiBase?: string): Promise<void> {
-  await request(`/memories/${encodeURIComponent(id)}`, { method: 'DELETE' }, apiBase);
+export async function deleteMemory(id: string, expectedVersion?: number): Promise<void> {
+  const query = expectedVersion === undefined ? '' : `?expectedVersion=${expectedVersion}`;
+  await request(`/memories/${encodeURIComponent(id)}${query}`, { method: 'DELETE' });
 }
 
 /** The mode, and the one-time notice's state where the backend has it. */
@@ -171,9 +170,8 @@ function settingsOf(body: unknown): MemorySettings {
   };
 }
 
-/** `apiBase`: another backend's settings (a conversation's), else this machine's. */
-export async function fetchMemorySettings(signal?: AbortSignal, apiBase?: string): Promise<MemorySettings> {
-  return settingsOf(await request('/memory-settings', { signal }, apiBase));
+export async function fetchMemorySettings(signal?: AbortSignal): Promise<MemorySettings> {
+  return settingsOf(await request('/memory-settings', { signal }));
 }
 
 export async function saveMemorySettings(mode: MemoryMode): Promise<MemorySettings> {
@@ -237,6 +235,9 @@ export async function rebuildMemoryProfile(): Promise<MemoryProfileView> {
 
 // ── guesses ────────────────────────────────────────────────────────────────
 
+const isGuessCitation = (value: unknown): value is MemoryGuessCitation => isCitation(value)
+  && ['undefined', 'boolean'].includes(typeof (value as { byMichi?: unknown }).byMichi);
+
 function isGuess(value: unknown): value is MemoryGuess {
   return isObject(value) && typeof value.id === 'string' && typeof value.body === 'string' && typeof value.createdAt === 'number'
     && Array.isArray(value.cites);
@@ -247,7 +248,7 @@ export async function fetchMemoryGuesses(signal?: AbortSignal): Promise<MemoryGu
   try {
     const body = await request('/memory-guesses', { signal });
     if (!isObject(body) || !Array.isArray(body.guesses)) return [];
-    return body.guesses.filter(isGuess).map((guess) => ({ ...guess, cites: guess.cites.filter(isCitation) }));
+    return body.guesses.filter(isGuess).map((guess) => ({ ...guess, cites: guess.cites.filter(isGuessCitation) }));
   } catch (error) {
     if (isMemoryUnavailable(error)) return [];
     throw error;
@@ -264,37 +265,10 @@ export async function rejectMemoryGuess(id: string): Promise<void> {
   await request(`/memory-guesses/${encodeURIComponent(id)}/reject`, { method: 'POST', body: {} });
 }
 
-// ── what a reply was based on ──────────────────────────────────────────────
-
-const IMPORT_SOURCES = ['claude', 'codex', 'kiro'];
-
-function isFrom(value: unknown): boolean {
-  return isObject(value) && typeof value.nodeId === 'string' && (value.messageId === null || typeof value.messageId === 'string')
-    && typeof value.title === 'string';
-}
-
-/** A memory source (an older backend may also list past-conversation turns: they are left out). */
-function isReplyMemorySource(value: unknown): value is ReplyMemorySource {
-  if (!isObject(value) || value.kind !== 'memory' || typeof value.text !== 'string' || typeof value.at !== 'number') return false;
-  return typeof value.memoryId === 'string' && (value.savedBy === 'user' || value.savedBy === 'michi' || value.savedBy === 'import')
-    && (value.importSource === undefined || IMPORT_SOURCES.includes(value.importSource as string))
-    && (value.from === null || isFrom(value.from));
-}
-
-/**
- * GET /api/nodes/:nodeId/memory-sources on the conversation's backend
- * (`apiBase`): for each of these assistant messages, the memories its reply
- * was based on. A message with none is left out. A backend without the route
- * rejects with an unavailable MemoryApiError.
- */
-export async function fetchReplyMemorySources(apiBase: string, nodeId: string, messageIds: readonly string[], signal?: AbortSignal): Promise<ReplyMemorySourcesResponse> {
-  const query = messageIds.map((id) => encodeURIComponent(id)).join(',');
-  const body = await request(`/nodes/${encodeURIComponent(nodeId)}/memory-sources?messages=${query}`, { signal }, apiBase);
-  if (!isObject(body) || !Array.isArray(body.messages)) throw unexpected();
-  return {
-    messages: body.messages.flatMap((message) => (isObject(message) && typeof message.messageId === 'string' && Array.isArray(message.sources)
-      ? [{ messageId: message.messageId, sources: message.sources.filter(isReplyMemorySource) }] : [])),
-  };
+/** Not worth keeping: the guess goes with the notes under it Michi saved on its own; answers how many went. */
+export async function dismissMemoryGuess(id: string): Promise<number> {
+  const body = await request(`/memory-guesses/${encodeURIComponent(id)}/dismiss`, { method: 'POST', body: {} });
+  return isObject(body) && typeof body.removed === 'number' ? body.removed : 0;
 }
 
 // ── automatic memory (C5) ──────────────────────────────────────────────────
@@ -354,6 +328,7 @@ export async function setMemoryExtractionPaused(paused: boolean): Promise<Memory
 // ── change feed (C4) ───────────────────────────────────────────────────────
 
 export interface MemoryChangeSubscription {
+  audience?: MemoryRecord['audience'];
   onEvent: (event: MemoryChangedEvent) => void;
   onOpen?: () => void;
   /** The feed ended or failed; an SseHttpError carries the HTTP status. Not called after unsubscribe. */
@@ -366,7 +341,8 @@ export interface MemoryChangeSubscription {
  * unsubscribe.
  */
 export function subscribeMemoryChanges(options: MemoryChangeSubscription): () => void {
-  return openSseFeed(`${API_BASE_URL}/memories/changes/stream`, {
+  const query = options.audience === 'companion' ? '?audience=companion' : '';
+  return openSseFeed(`${API_BASE_URL}/memories/changes/stream${query}`, {
     label: 'subscribeMemoryChanges',
     silenceMs: sseSilenceTimeoutMs(SSE_HEARTBEAT_MS.memoryChanges),
     onOpen: options.onOpen,

@@ -1,8 +1,8 @@
-import { isSystemWorkspaceSettings, type BlockSource, type ChangeEvidence, type ChangeReadScope, type FirstRunState, type PageWriteResult } from 'michi-shared';
+import { isSystemWorkspaceSettings, PAGE_LIMITS, type BlockSource, type ChangeEvidence, type ChangeReadScope, type FirstRunState, type PageWriteResult } from 'michi-shared';
 import { getDb } from '../db';
 import { PageWriteError, pagesTransaction } from '../pages/core';
 import { assertMaintenanceAuthority } from '../pages/maintenanceRepository';
-import { getMaintenancePageBlocks } from '../pages/repository';
+import { fitMaintenancePageRead, getMaintenancePageBlocks } from '../pages/repository';
 import { getFirstRun, updateFirstRun } from '../pages/firstRun';
 import { listWorkspaceHomes } from '../pages/homePages';
 import { readNode, readNodeOverview, type ReadNodeOpts } from '../globalContext';
@@ -40,7 +40,7 @@ function activeRun(context: HomeToolContext, kind: HomeRunKind | null, now: numb
     throw new PageWriteError(409, 'invalid', kind === 'first-run'
       ? 'History tools are only available during a first-time generation' : 'Workspace homes are only read for the Spaces Home summary');
   }
-  assertMaintenanceAuthority(context, now);
+  assertMaintenanceAuthority(context);
   return run;
 }
 
@@ -139,10 +139,10 @@ export function readWorkspaceHome(context: HomeToolContext, args: Record<string,
   const home = homes.find((entry) => entry.workspaceId === args.workspaceId);
   if (!home?.homePageId) throw new PageWriteError(404, 'not_found', 'Workspace home not found');
   const offset = integer(args.offset, 'offset', 0, 1_000, 0);
-  const limit = integer(args.limit, 'limit', 1, 20, 20);
+  const limit = integer(args.limit, 'limit', 1, PAGE_LIMITS.blocks, PAGE_LIMITS.blocks);
   const page = getMaintenancePageBlocks(home.homePageId, context.ownerUserId, { offset, limit });
   noteReadHome(run.id, home.workspaceId);
-  return { workspaceId: home.workspaceId, workspaceName: home.workspaceName, ...page };
+  return fitMaintenancePageRead(page, { workspaceId: home.workspaceId, workspaceName: home.workspaceName });
 }
 
 function targetOf(run: HomeRunRecord, args: Record<string, unknown>): string {
@@ -203,7 +203,7 @@ export function writeTargetPage(context: HomeToolContext, args: Record<string, u
   if (!targetIsHome(run)) throw new PageWriteError(404, 'not_found', 'Home page not found');
   const sources = sourcesFor(run, context, args.ops);
   const result = pagesTransaction(() => {
-    assertMaintenanceAuthority(context, now);
+    assertMaintenanceAuthority(context);
     const current = homeRunFor(context)!;
     stillOpen(current);
     const page = writeHomePage({ ownerUserId: context.ownerUserId, pageId, ops: sources.ops, execution: context.execution,
@@ -228,7 +228,7 @@ export function recordTargetNoChange(context: HomeToolContext, args: Record<stri
   if (run.state === 'no_change' && JSON.stringify(run.result) === JSON.stringify(result)) return result;
   stillOpen(run);
   const recorded = pagesTransaction(() => {
-    assertMaintenanceAuthority(context, now);
+    assertMaintenanceAuthority(context);
     if (!finishHomeRun(run.id, { state: 'no_change', result }, now)) throw new PageWriteError(409, 'stale_revision', 'This home run already finished');
     finishProgress(run, context, now);
     return result;

@@ -5,10 +5,10 @@ import {
   confirmMemoryGuess,
   createMemory,
   deleteMemory,
+  dismissMemoryGuess,
   fetchMemoryExtractionStatus,
   fetchMemoryGuesses,
   fetchMemoryProfile,
-  fetchReplyMemorySources,
   isMemoryNotFound,
   isMemoryUnavailable,
   isMemoryVersionConflict,
@@ -100,30 +100,6 @@ describe('memory REST client', () => {
   });
 });
 
-describe('what a reply was based on', () => {
-  const BASE = 'http://localhost:3000/api';
-  const MEMORY = { kind: 'memory', memoryId: 'mem-1', text: 'Use pnpm', savedBy: 'import', importSource: 'claude', at: 5, from: null };
-  // What an older backend also listed.
-  const CHAT = { kind: 'conversation', docId: 7, text: 'The launch is on March 3', at: 6, from: { nodeId: 'n-2', messageId: 'u-1', title: null } };
-
-  it('asks the conversation’s backend for its messages at once, keeping well-formed memories only', async () => {
-    answer(200, { messages: [{ messageId: 'a,1', sources: [MEMORY, CHAT, { kind: 'memory' }] }, { broken: true }] });
-    expect(await fetchReplyMemorySources(BASE, 'n/1', ['a,1', 'a-2'])).toEqual({ messages: [{ messageId: 'a,1', sources: [MEMORY] }] });
-    const { url } = lastCall();
-    expect(url.pathname).toBe('/api/nodes/n%2F1/memory-sources');
-    expect(url.search).toBe('?messages=a%2C1,a-2');
-    answer(404, '<html>Cannot GET</html>');
-    expect(isMemoryUnavailable(await fetchReplyMemorySources(BASE, 'n-1', ['a-1']).catch((error: unknown) => error))).toBe(true);
-  });
-
-  it('forgets a memory on the conversation’s backend', async () => {
-    answer(204);
-    await deleteMemory('mem 1', 'http://localhost:3000/api/backend-connections/remote-1/proxy');
-    expect(lastCall().url.pathname).toBe('/api/backend-connections/remote-1/proxy/memories/mem%201');
-    expect(lastCall().init?.method).toBe('DELETE');
-  });
-});
-
 describe('the profile, reset and the notice', () => {
   it('keeps each profile line’s place in the backend’s list, and reads a backend without a profile as none', async () => {
     answer(200, {
@@ -156,6 +132,13 @@ describe('the profile, reset and the notice', () => {
     answer(204);
     await rejectMemoryGuess('mg-2');
     expect(lastCall().url.pathname).toMatch(/\/memory-guesses\/mg-2\/reject$/);
+    answer(200, { removed: 2 });
+    expect(await dismissMemoryGuess('mg-3')).toBe(2);
+    expect(lastCall().url.pathname).toMatch(/\/memory-guesses\/mg-3\/dismiss$/);
+    expect(lastCall().init?.method).toBe('POST');
+    const own = { ...cite, byMichi: true };
+    answer(200, { guesses: [{ id: 'mg-4', body: 'Likes heat', createdAt: 4, cites: [own, { ...cite, byMichi: 'yes' }] }] });
+    expect((await fetchMemoryGuesses())[0]!.cites).toEqual([own]);
   });
 
   it('confirms a reset, and records the one-time notice as seen', async () => {

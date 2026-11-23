@@ -35,6 +35,10 @@ vi.mock('../../services/api/artifacts', async () => {
 vi.mock('../../lib/electronBridge', () => ({
   getElectron: mockGetElectron,
 }));
+const unifiedPages = vi.hoisted(() => ({ supported: false, asked: [] as Array<string | null | undefined> }));
+vi.mock('../../state/unifiedPages', () => ({
+  useUnifiedPages: (connectionId: string | null | undefined) => { unifiedPages.asked.push(connectionId); return unifiedPages.supported; },
+}));
 
 const mockActions = {
   createContext: vi.fn(),
@@ -42,6 +46,7 @@ const mockActions = {
   deleteContext: vi.fn(),
   pinContext: vi.fn(),
   openArtifactPane: vi.fn(),
+  openPagePane: vi.fn(),
   revealNode: mockNavigate,
 };
 
@@ -83,6 +88,8 @@ beforeEach(() => {
   mockDownload.mockReset();
   mockDownload.mockResolvedValue(undefined);
   mockNavigate.mockReset();
+  unifiedPages.supported = false;
+  unifiedPages.asked.length = 0;
 });
 
 const now = Date.now();
@@ -322,17 +329,17 @@ describe('ArtifactsDrawer HTML preview', () => {
     expect(await screen.findByRole('button', { name: 'Remove from Artifacts' })).toBeTruthy();
   });
 
-  it('still downloads files it cannot preview', async () => {
+  it('opens a PDF in a pane', async () => {
     mockContexts.push(htmlMock({ name: 'report', filePath: 'out/report.pdf' }));
     render(<ArtifactsDrawer open onClose={() => {}} />);
     fireEvent.click(screen.getByText('report'));
-    await waitFor(() => expect(mockDownload).toHaveBeenCalledWith('p1', 'out/report.pdf'));
+    await waitFor(() => expect(mockActions.openArtifactPane).toHaveBeenCalledWith('out/report.pdf'));
     expect(screen.queryByTestId('artifact-preview')).toBeNull();
   });
 });
 
 describe('ArtifactsDrawer open routing', () => {
-  it('opens a reference image via the OS opener, not the lightbox', () => {
+  it('opens a reference image in a pane', async () => {
     mockContexts.push({
       id: 'ref-img',
       name: 'diagram',
@@ -345,7 +352,7 @@ describe('ArtifactsDrawer open routing', () => {
     });
     render(<ArtifactsDrawer open onClose={() => {}} />);
     fireEvent.click(screen.getByText('diagram'));
-    expect(mockOpenPath).toHaveBeenCalledWith('/Users/me/Pictures/diagram.png');
+    await waitFor(() => expect(mockActions.openArtifactPane).toHaveBeenCalledWith('/Users/me/Pictures/diagram.png'));
     // No lightbox <img> rendered for a reference image.
     expect(screen.queryByRole('img')).toBeNull();
   });
@@ -382,6 +389,22 @@ describe('ArtifactsDrawer open routing', () => {
     render(<ArtifactsDrawer open onClose={() => {}} />);
     fireEvent.click(screen.getByText('bundle'));
     expect(await screen.findByText('Open this reference on its desktop host')).toBeTruthy();
+  });
+
+  // docs/features/unified-pages.md: on such a backend an Artifact with a page opens as it, and the drawer closes.
+  it('opens an artifact as its page where the backend keeps Artifacts as pages', async () => {
+    unifiedPages.supported = true;
+    mockContexts.push(htmlMock({ pageId: 'pg-ctx-bubble' }));
+    const closeAtOnce = vi.fn();
+    render(<ArtifactsDrawer open onClose={() => {}} closeAtOnce={closeAtOnce} />);
+    expect(unifiedPages.asked.at(-1)).toBe('local');
+    fireEvent.click(screen.getByText('user-bubble-mock'));
+    await waitFor(() => expect(mockActions.openPagePane).toHaveBeenCalledWith({
+      pageId: 'pg-ctx-bubble', workspaceId: 'p1', backendConnectionId: 'local', title: 'user-bubble-mock',
+    }));
+    expect(closeAtOnce).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('artifact-preview')).toBeNull();
+    expect(mockFetchContent).not.toHaveBeenCalled();
   });
 
   it('opens the artifact another surface asked for', async () => {

@@ -1,4 +1,4 @@
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { composerEditor } from './shell';
 import { createSpacesHomeMock } from './spacesHomeFixtures';
 import { createMemoryMock } from './memoryFixtures';
@@ -477,6 +477,10 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
     const path = url.pathname.replace(/^.*\/api/, '');
     const method = route.request().method();
 
+    if (method === 'GET' && url.pathname === '/api/health') {
+      return route.fulfill({ json: { service: 'michi-backend', status: 'healthy' } });
+    }
+
     // ── SSE stream ───────────────────────────────────────────────────────
     if (method === 'POST' && /^\/chats\/[^/]+\/message$/.test(path)) {
       if (overrides.streamDelayMs) {
@@ -618,12 +622,9 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
 
     // boot gates (added to the app after these fixtures were first written).
     // Without these the app parks on the FirstRunSetup "Welcome to Michi"
-    // wizard: the workspace-dialog auto-open in TerminalShell is gated on
-    // `prefs.onboardingCompletedAt != null`, and FirstRunSetup itself pops
-    // whenever onboarding is incomplete. Returning a completed-onboarding pref
-    // simulates a returning user, suppressing the wizard and letting the
-    // new-workspace dialog auto-open — the state every spec's bootWithWorkspace
-    // expects.
+    // wizard, which pops whenever onboarding is incomplete. Returning a
+    // completed-onboarding pref simulates a returning user: no wizard, and
+    // with no workspace the shell lands in the folder-less Chats workspace.
     if (method === 'GET' && path === '/prefs') {
       return json({ prefs: { onboardingCompletedAt: 1, ...overrides.prefs } });
     }
@@ -754,25 +755,36 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
 // ── App boot helpers ─────────────────────────────────────────────────────────
 
 /**
- * Boot the app, dismiss the auto-opened "create workspace" dialog by creating
- * a default workspace with no cwd. Returns when the chat composer is visible.
+ * Open New workspace as Home's workspace chip and the Workspaces page do (Michi
+ * never opens it by itself). The shell listens only once hydrated, so the
+ * event repeats until the dialog shows. Returns the dialog.
+ */
+export async function openNewWorkspaceDialog(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
+  await expect(async () => {
+    if (!(await dialog.isVisible())) {
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('michi:open-new-workspace')));
+    }
+    await expect(dialog).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  return dialog;
+}
+
+/** Picks a machine from New workspace's machine menu, e.g. 'Connect SSH…'. */
+export async function chooseMachine(page: Page, dialog: Locator, label: string) {
+  await dialog.getByRole('button', { name: /^machine / }).click();
+  await page.getByRole('menu', { name: 'Machine' }).getByText(label, { exact: true }).click();
+}
+
+/**
+ * Boot the app and create a workspace with no cwd through New workspace.
+ * Returns when the chat composer is visible.
  */
 export async function bootWithWorkspace(page: Page, name = 'E2E Workspace') {
   await page.goto('/');
-
-  // Open the new-workspace dialog once Home is ready if it was not opened automatically.
-  // NewWorkspaceDialog has: <input placeholder="Untitled workspace"> + <button>Create</button>.
-  const nameInput = page.getByPlaceholder(/workspace|untitled/i).first();
-  const home = page.locator('.home-page');
-  await nameInput.or(home).first().waitFor({ state: 'visible', timeout: 10_000 });
-  await expect(async () => {
-    if (!(await nameInput.isVisible())) {
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('michi:open-new-workspace')));
-    }
-    await expect(nameInput).toBeVisible({ timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
-  await nameInput.fill(name);
-  await page.getByRole('button', { name: /^create$/i }).click();
+  const dialog = await openNewWorkspaceDialog(page);
+  await dialog.getByRole('textbox').first().fill(name);
+  await dialog.getByRole('button', { name: /^create$/i }).click();
 
   // Wait for the TipTap-backed MentionEditor used by the Home composer.
   await composerEditor(page).first().waitFor({ state: 'visible', timeout: 10_000 });

@@ -42,6 +42,7 @@ const config: KnipConfig = {
         'src/server.ts!',
         'src/services/dbWorkerThread.ts!',
         'src/services/metaAgentMetricsWorker.ts!',
+        'src/services/backgroundReadWorker.ts!',
         'src/services/searchWorker.ts!',
         'src/agents/pi/piSdkBundle.ts!',
         'test/**/*.test.ts',

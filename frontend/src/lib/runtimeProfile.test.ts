@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { changeRuntimeProfile, profileReasoningLevels, resolveProfileReasoning } from './runtimeProfile';
 import type { AgentCapabilities } from '../services/api/agentRuntime';
 
-const value = { runtimeId: 'pi', providerId: 'a', modelId: 'm1', reasoning: 'max', modeId: 'plan', name: 'preserved' };
+const value = { runtimeId: 'pi', providerId: 'a', modelId: 'm1', reasoning: 'max', serviceTier: 'ultrafast', modeId: 'plan', name: 'preserved' };
 const caps: AgentCapabilities = { nativeResume: false, reasoning: true, supportedReasoningLevels: ['low', 'high'], modes: true, models: true, permissions: false, providerModels: true, apiKeys: true, warmSessions: false, saveContext: false, spawnBranches: false };
 describe('runtime profile dependency rules', () => {
   it('clears runtime-specific choices for both select and manual input changes', () => {
-    expect(changeRuntimeProfile(value, 'runtimeId', 'codex')).toEqual({ ...value, runtimeId: 'codex', providerId: '', modelId: '', reasoning: '', modeId: '' });
-    expect(changeRuntimeProfile(value, 'providerId', 'b')).toEqual({ ...value, providerId: 'b', modelId: '', reasoning: '' });
-    expect(changeRuntimeProfile(value, 'modelId', 'm2')).toEqual({ ...value, modelId: 'm2', reasoning: '' });
+    expect(changeRuntimeProfile(value, 'runtimeId', 'codex')).toEqual({ ...value, runtimeId: 'codex', providerId: '', modelId: '', reasoning: '', serviceTier: '', modeId: '' });
+    expect(changeRuntimeProfile(value, 'providerId', 'b')).toEqual({ ...value, providerId: 'b', modelId: '', reasoning: '', serviceTier: '' });
+    expect(changeRuntimeProfile(value, 'modelId', 'm2')).toEqual({ ...value, modelId: 'm2', reasoning: '', serviceTier: '' });
     expect(changeRuntimeProfile(value, 'runtimeId', 'pi')).toBe(value);
   });
   it('uses the shared model/provider/runtime resolver and keeps unknown catalogs editable', () => {

@@ -127,6 +127,19 @@ describe('memory routes (cloud)', () => {
     assert.deepEqual((await call('GET', '/memories', 'bob')).json.items, []);
   });
 
+  test('Settings lists Companion memories on request and a stale Undo cannot delete a renewed choice', async () => {
+    const note = createMemory({ ownerUserId: 'alice' }, { audience: 'companion', sourceRef: 'proposal:goal.add:subject',
+      scope: { kind: 'user' }, kind: 'decision', body: 'Turned down a suggestion', sourceRisk: 'untrusted', status: 'active', origin: 'explicit' });
+    assert.deepEqual((await call('GET', '/memories', 'alice')).json.items, []);
+    assert.deepEqual((await call('GET', '/memories?audience=companion', 'bob')).json.items, []);
+    assert.deepEqual((await call('GET', '/memories?audience=companion', 'alice')).json.items.map((m: MemoryRecord) => m.id), [note.id]);
+    assert.equal((await call('GET', '/memories?audience=unknown', 'alice')).status, 400);
+    const extended = await call('PATCH', `/memories/${note.id}`, 'alice', { validUntil: Date.now() + 86_400_000, expectedVersion: note.version });
+    assert.equal(extended.status, 200);
+    assert.equal((await call('DELETE', `/memories/${note.id}?expectedVersion=${note.version}`, 'alice')).status, 409);
+    assert.equal((await call('DELETE', `/memories/${note.id}?expectedVersion=${extended.json.memory.version}`, 'alice')).status, 204);
+  });
+
   test('rejects fields that would choose origin, status, owner or source, and malformed queries', async () => {
     for (const extra of [{ origin: 'extracted' }, { status: 'pending' }, { ownerUserId: 'bob' }, { source: { nodeId: 'n' } }]) {
       const response = await call('POST', '/memories', 'alice', { scope: { kind: 'user' }, kind: 'fact', body: 'x', ...extra });

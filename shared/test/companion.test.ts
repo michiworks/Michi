@@ -81,7 +81,7 @@ describe('check-in node and post ids (DESIGN-v2 §2.2, §3.3)', () => {
 describe('run kinds (DESIGN-v2 §3.1, §4)', () => {
   test('check-in kinds are every run kind but polls and sends', () => {
     // Compile-time: this record must name every CompanionCheckinKind, and nothing else.
-    const every: Record<CompanionCheckinKind, true> = { heartbeat: true, brief: true, welcome: true, catch_up: true, worker_report: true, wake: true };
+    const every: Record<CompanionCheckinKind, true> = { triage: true, heartbeat: true, brief: true, welcome: true, catch_up: true, worker_report: true, wake: true };
     assert.deepEqual([...COMPANION_CHECKIN_KINDS].sort(), Object.keys(every).sort());
     const notCheckins: CompanionRunKind[] = ['poll', 'send'];
     for (const kind of notCheckins) assert.equal((COMPANION_CHECKIN_KINDS as readonly string[]).includes(kind), false, kind);

@@ -31,7 +31,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { companionCheckinTurnId, companionPostId, type CompanionStatusDto } from 'michi-shared';
+import { COMPANION_LIMITS, companionCheckinTurnId, companionPostId, type CompanionStatusDto } from 'michi-shared';
 import { COMPANION_OWN_TOOL_NAMES, type CompanionOwnToolName } from '../src/assistant/policy';
 import { ensureAssistant } from '../src/assistant/store';
 import { assistantToolsFor, type AssistantToolContext } from '../src/assistant/tools';
@@ -709,7 +709,7 @@ describe('the Companion\'s own tools', () => {
   });
 
   describe('when Michi cannot read the user\'s rules (§1.3)', () => {
-    const ACTION_TOOLS: readonly CompanionOwnToolName[] = ['companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose', 'companion_session_send'];
+    const ACTION_TOOLS: readonly CompanionOwnToolName[] = ['companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose', 'companion_session_send'];
     const refusal = (tool: string) => `REFUSED: Michi could not read the user's rules for you this turn, so ${tool} did nothing. Answer without acting on your own, and tell the user if it matters.`;
 
     test('a user turn the route marked: every action tool refuses, the rest still answer', async () => {
@@ -825,6 +825,15 @@ describe('the Companion\'s own tools', () => {
       assert.equal((await call('companion_save_notes', hidden, { notes: 'Watch CR-2' })).text.startsWith('INVALID_ARGUMENT: expectedRevision'), true);
       assert.equal((await call('companion_save_notes', hidden, { notes: 'Watch CR-2', expectedRevision: 2 })).text, 'Notes saved (revision 3).');
       assert.deepEqual(emitted, ['notes', 'notes']);
+    });
+
+    test('companion_save_notes asks for notes over the soft limit to be condensed, and still saves them', async () => {
+      const hidden = ctx(hiddenTurn());
+      const notes = 'x'.repeat(COMPANION_LIMITS.notesSoftChars + 1);
+      const saved = await call('companion_save_notes', hidden, { notes, expectedRevision: 0 });
+      assert.deepEqual(saved, { isError: false, text: `Notes saved (revision 1), but they are ${notes.length} characters, over ${COMPANION_LIMITS.notesSoftChars}. Condense them: drop resolved and finished lines and what Today already shows, and save again with expectedRevision 1. If every line is still open, leave them.` });
+      assert.equal(getCompanionNotesState().notes, notes);
+      assert.equal((await call('companion_save_notes', hidden, { notes: 'x'.repeat(COMPANION_LIMITS.notesSoftChars), expectedRevision: 1 })).text, 'Notes saved (revision 2).');
     });
 
     test('companion_goal_progress records the reading on a goal', async () => {

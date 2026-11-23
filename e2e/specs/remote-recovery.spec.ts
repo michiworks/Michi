@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, chooseMachine, installMockApi, openNewWorkspaceDialog } from '../fixtures/mockApi';
 import { openSettings, settingsMain } from '../fixtures/shell';
 
 const recoveryGraceMs = 5 * 60_000;
@@ -32,7 +32,7 @@ for (const entry of ['settings', 'workspace']) {
     } });
     if (entry === 'workspace') {
       await page.goto('/');
-      await page.getByRole('dialog', { name: 'New workspace' }).getByLabel('Backend connection').selectOption('__add_remote__');
+      await chooseMachine(page, await openNewWorkspaceDialog(page), 'Connect SSH…');
     } else {
       await bootWithWorkspace(page);
       const settings = await openSettings(page, 'General');

@@ -1,6 +1,7 @@
 /**
- * Unread in the workspace tree: the collapsed workspace header's unread ring,
- * and filter mode (only unread threads, "Read all").
+ * Unread in the workspace tree: the collapsed workspace header's unread ring
+ * (and, on the same header, Needs you for a question its backend holds
+ * open), and filter mode (only unread threads, "Read all").
  *
  * Mounts WorkspaceRow directly with a seeded ChatProvider so we control
  * focusedNodeId precisely, avoiding the auto-focus side-effect from
@@ -13,6 +14,7 @@ import WorkspaceRow from './WorkspaceRow';
 import WorkspaceTree from './WorkspaceTree';
 import { ChatProvider, useChatNode, useChatStore } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -186,6 +188,25 @@ describe('WorkspaceRow unread ring', () => {
     const threadRail = () => title.closest('[data-sidebar-row]')!.querySelector('[data-rail]') as HTMLElement | null;
     await waitFor(() => expect(threadRail()?.dataset.rail).toBe('unread'));
     expect(headerRail()).toBeNull();
+  });
+
+  it('says a collapsed workspace needs you while its backend holds a question open for a thread, as for a reply whose card waits', async () => {
+    const headerChip = () => header().querySelector('.sb-attn') as HTMLElement | null;
+    try {
+      renderHeader(false, { project, nodes: { r1: { ...nodes.r1, viewedAt: NOW + 1 } } });
+      await screen.findByTestId('hydrated');
+      expect(headerChip()).toBeNull();
+      // Claimed by another window, so this one shows no notice of its own: it only holds the record.
+      act(() => receiveServerAttentionFrame('local', 'attention_snapshot', JSON.stringify({ protocol: 'v1', notifications: [{
+        id: 'attn-1', key: 'node:r1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target: { type: 'node', nodeId: 'r1', workspaceId: 'p1' }, createdAt: NOW, claimedByWindowId: 'another-window', claimedAt: NOW,
+      }] })));
+      await waitFor(() => expect(headerChip()?.textContent).toBe('Needs you'));
+      expect(headerRail()?.dataset.rail).toBe('waiting');
+      expect(header().getAttribute('aria-label')).toBe('Ring Workspace, needs you');
+    } finally {
+      resetServerAttentionStore();
+    }
   });
 });
 

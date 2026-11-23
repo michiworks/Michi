@@ -8,6 +8,8 @@ import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { DUR, EASE } from '../../motion/tokens';
 import { useFresh } from '../../motion/useFresh';
 import { isImeComposing } from '../../lib/ime';
+import MarkdownContent from '../MarkdownContent';
+import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../markdownProse';
 import { CheckIcon } from './icons';
 import { answerOf, blankValue, isMissing, type FieldRaw } from './content/page/vendor-blocks/src/desk/blocks/catalog/interactive/fieldValues';
 import './UserInputBanner.css';
@@ -45,6 +47,8 @@ const CHANGE_ARROW = ' → ';
 /** `Label: value`, `Label：value` or `Label → value`, with a short label. */
 const DETAIL_LINE = /^([^\s:：→“”"][^:：→“”"]{0,39}?)(?::\s+|：\s*|\s+→\s+)(\S[\s\S]*)$/;
 const QUOTED = /^“([\s\S]*)”$/;
+const CODE_FENCE_LINE = /^[ \t]{0,3}(?:`{3,}|~{3,})/m;
+const QUESTION_MARKDOWN = { ...UNTRUSTED_MARKDOWN, literalHtml: true };
 
 function detailOf(label: string, value: string): QuestionDetail {
   const quotedChange = QUOTED_CHANGE.exec(value);
@@ -77,6 +81,9 @@ export function questionLayout(text: string): { title: string; details: Question
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i];
     if (!line) return null;
+    // Code (including `key: value` inside it) belongs to the Markdown body,
+    // not the approval's label/value list. Quoted prompts are consumed below.
+    if (CODE_FENCE_LINE.test(line)) return null;
     const match = DETAIL_LINE.exec(line);
     if (!match) {
       details.push({ value: line });
@@ -233,7 +240,16 @@ function QuestionHeader({ text, header, multiSelect, focusable, onResize }: {
         <span className="ask-card-qmark" aria-hidden />
         {layout
           ? <span className="ask-card-qtitle">{layout.title}</span>
-          : <span className="ask-card-qtext">{text}</span>}
+          : CODE_FENCE_LINE.test(text) ? (
+            <div className="ask-card-qtext ask-card-qmarkdown">
+              <MarkdownContent
+                text={text}
+                className={TERM_PROSE_CLASS}
+                style={INHERIT_PROSE_STYLE}
+                features={QUESTION_MARKDOWN}
+              />
+            </div>
+          ) : <span className="ask-card-qtext">{text}</span>}
         {header && <span className="ask-card-chip">{header}</span>}
       </div>
       {layout && (
@@ -603,17 +619,17 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
     }
   }, [safeIdx, qWidth, questions, selections, otherTexts, fieldRaws, contentTick]);
 
-  // A field's control grows after it loads, when its error or a multiselect's
-  // pills show, and as a textarea sizes itself: follow its question's height.
+  // Fields and Markdown can grow after their lazy content loads: follow the
+  // active question's height when controls, code or formulas finish rendering.
   // The question's height is its content's; the viewport's own does not feed back.
-  const activeHasField = !!questions[safeIdx]?.field;
+  const activeHasDynamicContent = !!questions[safeIdx]?.field || CODE_FENCE_LINE.test(questions[safeIdx]?.question ?? '');
   useLayoutEffect(() => {
     const item = questionRefs.current[safeIdx];
-    if (!activeHasField || !item || typeof ResizeObserver === 'undefined') return;
+    if (!activeHasDynamicContent || !item || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => setViewH(item.offsetHeight + 2));
     ro.observe(item);
     return () => ro.disconnect();
-  }, [safeIdx, activeHasField]);
+  }, [safeIdx, activeHasDynamicContent]);
 
   useEffect(() => () => {
     if (advanceTimer.current) clearTimeout(advanceTimer.current);
@@ -841,6 +857,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
                 style={qWidth ? { width: qWidth } : undefined}
                 data-active={active ? 'true' : undefined}
                 aria-hidden={active ? undefined : true}
+                inert={active ? undefined : true}
               >
                 <QuestionHeader
                   text={question.question}

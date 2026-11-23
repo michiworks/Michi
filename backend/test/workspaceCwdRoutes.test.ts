@@ -162,7 +162,7 @@ test('both requests succeed after a missing folder is restored', async () => {
   const modes = await fetch(`${base}/workspaces/ws/modes`);
   assert.equal(modes.status, 200);
   assert.deepEqual(await modes.json(), catalog);
-  assert.deepEqual(warmed, [cwd]);
+  assert.deepEqual(warmed, [fs.realpathSync.native(cwd)]);
   assert.deepEqual(discovered, [fs.realpathSync.native(cwd)]);
 });
 

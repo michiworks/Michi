@@ -1,4 +1,5 @@
-import { michiBareToolName } from 'michi-shared';
+import { michiBareToolName, parseMultiModelProposalResult, parsePresetDraftResult } from 'michi-shared';
+import { normalizeToolResultEnvelope } from '../../lib/turnPageReceipt';
 import type { PhraseVerb } from './toolCallGrouping';
 
 /**
@@ -17,6 +18,11 @@ interface MichiToolCopy {
   many: string;
   /** The object the input names, when it names one a reader would recognize. IDs never qualify. */
   from?: (input: ToolInput) => string | undefined;
+  /**
+   * The object the call's result names, which wins over `from`: a result
+   * stays short and whole, while an input past the 16 KB cut no longer parses.
+   */
+  fromResult?: (results: readonly unknown[]) => string | undefined;
 }
 
 type ToolInput = Readonly<Record<string, unknown>>;
@@ -36,6 +42,7 @@ const host = (input: ToolInput, key: string) => {
 const file = (input: ToolInput, key: string) => text(input, key)?.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
 /** How many items an array field holds ("questions", "topics"), 0 when absent. */
 const countOf = (input: ToolInput, key: string) => (Array.isArray(input[key]) ? (input[key] as unknown[]).length : 0);
+const isWorkflowPlanResult = (value: unknown) => { const result = parseMultiModelProposalResult(value); return !!result && 'shape' in result; };
 
 const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   // Threads and panes
@@ -53,7 +60,13 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   spawn_branches: { verb: 'start', object: 'branches', many: 'branches # times', from: (i) => (countOf(i, 'topics') > 1 ? `${countOf(i, 'topics')} branches` : countOf(i, 'topics') === 1 ? 'a branch' : undefined) },
   ask_user: { verb: 'ask', object: 'you a question', many: 'you # times', from: (i) => (countOf(i, 'questions') > 1 ? `you ${countOf(i, 'questions')} questions` : undefined) },
   // Multi-model plans
-  propose_multi_model_plan: { verb: 'create', object: 'a multi-model plan', many: 'multi-model plans' },
+  propose_multi_model_plan: {
+    verb: 'create', object: 'a multi-model plan', many: 'multi-model plans',
+    // Which it proposes: a workflow plan (written out, or from a preset) or a preset's draft; threads keep the generic copy.
+    fromResult: (results) => (results.some((value) => parsePresetDraftResult(value)) ? 'a workflow preset draft'
+      : results.some(isWorkflowPlanResult) ? 'a workflow plan' : undefined),
+    from: (i) => (i.presetDraft ? 'a workflow preset draft' : i.plan || i.preset ? 'a workflow plan' : undefined),
+  },
   list_ready_models: { verb: 'list', object: 'ready models', many: 'ready models # times' },
   // Artifacts, media and the web
   save_artifact: { verb: 'save', object: 'an artifact', many: 'artifacts', from: (i) => (text(i, 'name') ? `@${text(i, 'name')}` : file(i, 'path')) },
@@ -138,10 +151,11 @@ export function michiToolName(title: string): string | undefined {
   return name !== undefined && Object.hasOwn(MICHI_TOOL_COPY, name) ? name : undefined;
 }
 
-/** A call's copy: verb and object, `generic` when the input named nothing specific. */
-export function michiToolPhrase(name: string, input: ToolInput | null): { verb: PhraseVerb; object: string; many: string; generic: boolean } | undefined {
+/** A call's copy: verb and object, `generic` when neither its result nor its input named anything specific. */
+export function michiToolPhrase(name: string, input: ToolInput | null, output?: string): { verb: PhraseVerb; object: string; many: string; generic: boolean } | undefined {
   const copy = MICHI_TOOL_COPY[name];
   if (!copy) return undefined;
-  const specific = input ? copy.from?.(input) : undefined;
+  const specific = (copy.fromResult && output ? copy.fromResult(normalizeToolResultEnvelope(output)) : undefined)
+    ?? (input ? copy.from?.(input) : undefined);
   return { verb: copy.verb, object: specific ?? copy.object, many: copy.many, generic: !specific };
 }

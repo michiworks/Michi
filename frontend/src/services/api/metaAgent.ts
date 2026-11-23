@@ -1,7 +1,7 @@
 import type {
   MetaAgentGuardStatus, MetaAgentInfo as SharedMetaAgentInfo, MetaAgentSettingsPatch, MetaAgentToolset, MetaAgentUsageToday,
 } from 'michi-shared';
-import { META_AGENT_FIRST_RUN_DAYS } from 'michi-shared';
+import { isServiceTierId, META_AGENT_FIRST_RUN_DAYS } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
 
 // The Meta agent's one settings record, served by the local backend's
@@ -54,6 +54,7 @@ function isGuardStatus(value: unknown): value is MetaAgentGuardStatus | null {
 }
 
 const nullableFlag = (value: unknown) => value === undefined || value === null || typeof value === 'boolean';
+const optionalTier = (value: unknown) => value === undefined || value === null || isServiceTierId(value);
 const nullableDays = (value: unknown) => value === undefined || value === null || (META_AGENT_FIRST_RUN_DAYS as readonly unknown[]).includes(value);
 const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -67,6 +68,7 @@ export function isMetaAgentInfo(value: unknown): value is SharedMetaAgentInfo & 
   const { settings, resolved, guard } = value;
   return nullableString(settings.runtimeId) && nullableString(settings.providerId)
     && nullableString(settings.modelId) && nullableString(settings.reasoning)
+    && optionalTier(settings.serviceTier) && optionalTier(resolved.serviceTier)
     && nullableFlag(settings.writeWorkspaceHomes) && nullableFlag(settings.maintainSpacesHome) && nullableDays(settings.firstRunDays)
     && typeof resolved.runtimeId === 'string' && resolved.runtimeId !== ''
     && typeof resolved.followsGlobal === 'boolean'

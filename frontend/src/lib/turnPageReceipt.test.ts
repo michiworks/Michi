@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  isSavedPageId, parseTurnArtifactWrite,
   invalidateTurnPageReceipt, michiToolCall, parseTurnPageInvalidation, parseTurnPageReceipt, resetTurnPageReceiptInvalidationForTests, taskBoardPageId,
   taskWriteLine,
 } from './turnPageReceipt';
@@ -456,5 +457,31 @@ describe("Crew's michi_call_tool", () => {
   it('reads nothing from a wrapper that names another tool', () => {
     expect(parseTurnPageReceipt(crew('read_page', write), 'local')).toBeNull();
     expect(parseTurnPageInvalidation(crew('read_page', write), 'local')).toBeNull();
+  });
+});
+
+describe('Artifact writes on a backend with unified pages', () => {
+  it('reads the @name a finished save_artifact or update_artifact wrote, through Crew\'s wrapper too', () => {
+    expect(parseTurnArtifactWrite({ title: 'mcp____michi_internal____save_artifact', status: 'completed', inputJson: '{"name":" notes ","body":"x"}' }, 'local'))
+      .toEqual({ tool: 'save_artifact', name: 'notes' });
+    expect(parseTurnArtifactWrite({ title: 'michi_call_tool', status: 'completed', inputJson: JSON.stringify({ tool: 'update_artifact', arguments: { name: 'plan', body: 'y' } }) }, 'local'))
+      .toEqual({ tool: 'update_artifact', name: 'plan' });
+    expect(parseTurnArtifactWrite({ title: 'save_artifact', status: 'failed', inputJson: '{"name":"notes"}' }, 'local')).toBeNull();
+    expect(parseTurnArtifactWrite({ title: 'save_artifact', status: 'completed', inputJson: '{"path":"a.md"}' }, 'local')).toBeNull();
+    expect(parseTurnArtifactWrite({ title: 'edit_page', status: 'completed', inputJson: '{"name":"notes"}' }, 'local')).toBeNull();
+  });
+
+  it('reads the output\'s pageId line, plain or inside an MCP text envelope, in renderer identity', () => {
+    const plain = { title: 'save_artifact', status: 'completed', inputJson: '{"name":"notes"}', output: 'Saved @notes (.contexts/notes.md)\npageId: pg-ctx-ctx-1' };
+    expect(parseTurnArtifactWrite(plain, 'local')).toEqual({ tool: 'save_artifact', name: 'notes', pageId: 'pg-ctx-ctx-1' });
+    const wrapped = { ...plain, output: JSON.stringify([{ type: 'text', text: plain.output }]) };
+    expect(parseTurnArtifactWrite(wrapped, 'host')?.pageId).toBe('remote:host:pg-ctx-ctx-1');
+    expect(parseTurnArtifactWrite({ ...plain, output: 'see pageId: pg-ctx-x in the text' }, 'local')?.pageId).toBeUndefined();
+  });
+
+  it('knows an Artifact\'s page by its id, a remote one included', () => {
+    expect(isSavedPageId('pg-ctx-ctx-1')).toBe(true);
+    expect(isSavedPageId('remote:host:pg-ctx-ctx-1')).toBe(true);
+    expect(isSavedPageId('page-1')).toBe(false);
   });
 });

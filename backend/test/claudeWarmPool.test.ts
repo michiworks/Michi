@@ -171,7 +171,7 @@ describe('ClaudeWarmPool — registerWorkspace + replenish', () => {
         await pool.shutdown();
     });
 
-    test('idle TTL fires → entry disposed + removed', async () => {
+    test('idle TTL fires in an idle workspace → entry disposed + removed', async () => {
         const disposed: string[] = [];
         const spawner: Spawner = async (cwd, model) => ({
             id: `${cwd}/${model}`,
@@ -179,13 +179,122 @@ describe('ClaudeWarmPool — registerWorkspace + replenish', () => {
             dispose: async () => { disposed.push(`${cwd}/${model}`); },
             warmInit: async () => {},
         } as unknown as ClaudeSession);
-        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1, idleTtlMs: 30 });
+        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1, idleTtlMs: 30, activeWindowMs: 0 });
         await pool.registerWorkspace('/tmp/a');
         assert.equal(pool.size(), 1);
 
         await new Promise((r) => setTimeout(r, 80));
         assert.equal(pool.size(), 0);
         assert.deepEqual(disposed, ['/tmp/a/sonnet']);
+        await pool.shutdown();
+    });
+
+    test('idle TTL fires in a workspace still in use → a fresh process takes the expired one\'s place', async () => {
+        const disposed: string[] = [];
+        let spawned = 0;
+        const spawner: Spawner = async (cwd, model) => {
+            const id = `${cwd}/${model}/${++spawned}`;
+            return { id, isAlive: () => true, dispose: async () => { disposed.push(id); }, warmInit: async () => {} } as unknown as ClaudeSession;
+        };
+        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1, idleTtlMs: 30 });
+        await pool.registerWorkspace('/tmp/a');
+
+        await new Promise((r) => setTimeout(r, 50));
+        assert.ok(disposed.includes('/tmp/a/sonnet/1'), 'the expired process was disposed');
+        const next = pool.take('/tmp/a', 'sonnet');
+        assert.ok(next && next.id !== '/tmp/a/sonnet/1', 'the next chat still starts warm');
+        await pool.shutdown();
+    });
+
+    test('registering a known workspace again refills a slot whose warm-up failed', async () => {
+        let attempts = 0;
+        const spawner: Spawner = async (cwd, model) => {
+            if (++attempts === 1) throw new Error('warm failed');
+            return fakeSession(`${cwd}/${model}`);
+        };
+        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1 });
+        await pool.registerWorkspace('/tmp/a');
+        assert.equal(pool.size(), 0);
+
+        await pool.registerWorkspace('/tmp/a');
+        await new Promise((r) => setTimeout(r, 5));
+        assert.equal(pool.size(), 1);
+        await pool.shutdown();
+    });
+
+    test('replenish refills a registered workspace after a cold spawn and ignores any other folder', async () => {
+        const spawnedFor: string[] = [];
+        const spawner: Spawner = async (cwd, model) => {
+            spawnedFor.push(cwd);
+            if (spawnedFor.length === 1) throw new Error('warm failed');
+            return fakeSession(`${cwd}/${model}`);
+        };
+        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1 });
+        await pool.registerWorkspace('/tmp/a');
+
+        pool.replenish('/tmp/elsewhere', 'sonnet');
+        pool.replenish('/tmp/a', 'sonnet');
+        await new Promise((r) => setTimeout(r, 5));
+        assert.deepEqual(spawnedFor, ['/tmp/a', '/tmp/a']);
+        assert.ok(pool.take('/tmp/a', 'sonnet'));
+        await pool.shutdown();
+    });
+
+    test('take leaves a warm process the caller refuses for the next caller', async () => {
+        const spawner: Spawner = async (cwd, model) => fakeSession(`${cwd}/${model}`);
+        const pool = new ClaudeWarmPool({ spawner, perf, currentModel: 'sonnet', sessionsPerSlot: 1 });
+        await pool.registerWorkspace('/tmp/a');
+
+        assert.equal(pool.take('/tmp/a', 'sonnet', () => false), null);
+        assert.equal(pool.size(), 1);
+        assert.ok(pool.take('/tmp/a', 'sonnet', () => true));
+        await pool.shutdown();
+    });
+});
+
+describe('ClaudeWarmPool — refresh', () => {
+    /** A spawner whose sessions are named by `generation`, which a test sets as a setting changes. */
+    function namedSpawner(state: { generation: string; disposed: string[]; hold?: Promise<void> }): Spawner {
+        let n = 0;
+        return async () => {
+            const id = `${state.generation}-${++n}`;
+            if (state.hold) await state.hold;
+            return {
+                id,
+                isAlive: () => true,
+                dispose: async () => { state.disposed.push(id); },
+                warmInit: async () => {},
+            } as unknown as ClaudeSession;
+        };
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 10));
+
+    test('replaces every warm process with one started after the change', async () => {
+        const state = { generation: 'old', disposed: [] as string[] };
+        const pool = new ClaudeWarmPool({ spawner: namedSpawner(state), perf, currentModel: 'sonnet', sessionsPerSlot: 1 });
+        await pool.registerWorkspace('/tmp/a');
+        state.generation = 'new';
+        pool.refresh();
+        await settle();
+        assert.deepEqual(state.disposed, ['old-1']);
+        assert.equal((pool.take('/tmp/a', 'sonnet') as unknown as { id: string }).id, 'new-2');
+        await pool.shutdown();
+    });
+
+    test('a process that was starting during the change is dropped and started again', async () => {
+        let release!: () => void;
+        const state = { generation: 'old', disposed: [] as string[], hold: new Promise<void>((r) => { release = r; }) as Promise<void> | undefined };
+        const pool = new ClaudeWarmPool({ spawner: namedSpawner(state), perf, currentModel: 'sonnet', sessionsPerSlot: 1 });
+        const warming = pool.registerWorkspace('/tmp/a');
+        await settle();
+        state.generation = 'new';
+        pool.refresh();
+        state.hold = undefined;
+        release();
+        await warming;
+        await settle();
+        assert.deepEqual(state.disposed, ['old-1']);
+        assert.equal((pool.take('/tmp/a', 'sonnet') as unknown as { id: string }).id, 'new-2');
         await pool.shutdown();
     });
 });

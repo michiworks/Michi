@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
+import type { MultiModelGraphView, MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import { WorkflowDomainProvider, useOptionalWorkflowDomain, type WorkflowDomainApi } from '../../../state/workflowDomain';
 import { onOpenBackgroundWork, type OpenBackgroundWorkDetail } from '../backgroundWork/backgroundWorkEvents';
@@ -33,6 +33,22 @@ function run(patch: Partial<WorkflowRunDtoV1> = {}): WorkflowRunDtoV1 {
   };
 }
 
+function graphView(patch: Partial<MultiModelGraphView> = {}): MultiModelGraphView {
+  return {
+    version: 2, phase: 'proposed', title: 'Review the retry design', taskPreview: '', planRevision: 1, callerNodeId: 'caller', callerMessageId: 'm1',
+    autonomyChoices: ['ask'], budget: { limitTokens: null, usedTokens: 0 },
+    lanes: [{
+      key: 'author', label: 'Author', runtimeId: 'claude', providerId: null, modelId: null, effort: null, runtimeLabel: 'Claude Code',
+      modelLabel: 'Opus 5.5', context: 'fresh', access: 'write', childNodeId: null,
+    }],
+    steps: [{ id: 'draft', lane: 'author', status: 'pending', wave: 1, access: 'write', context: 'fresh', inputs: [], minInputs: 0, promptPreview: 'Draft it.', segments: [] }],
+    finish: { kind: 'deliver', step: 'draft', status: 'pending' },
+    ...patch,
+  };
+}
+
+const graphRun = (graph: MultiModelGraphView, patch: Partial<WorkflowRunDtoV1> = {}) => run({ multiModel: undefined, multiModelGraph: graph, ...patch });
+
 const mcp = (value: unknown) => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 
 function tool(patch: Partial<ToolCallState> = {}): ToolCallState {
@@ -41,6 +57,9 @@ function tool(patch: Partial<ToolCallState> = {}): ToolCallState {
     inputJson: JSON.stringify({ title: 'Caching' }), output: mcp(result), ...patch,
   };
 }
+
+/** A propose call of the workflow plan wfr_1 at `revision`. */
+const graphTool = (revision: number) => tool({ id: `call-${revision}`, output: mcp({ status: 'proposed', runId: 'wfr_1', nativeId: 'mm_1', shape: 'graph', revision }) });
 
 function setup(tools: ToolCallState[], opts: { runs?: WorkflowRunDtoV1[]; get?: WorkflowDomainApi['get']; readOnly?: boolean } = {}) {
   const handlers: Array<Parameters<WorkflowDomainApi['subscribe']>[1]> = [];
@@ -66,7 +85,10 @@ function setup(tools: ToolCallState[], opts: { runs?: WorkflowRunDtoV1[]; get?: 
 }
 
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('MultiModelReceipt', () => {
   it.each([
@@ -79,6 +101,65 @@ describe('MultiModelReceipt', () => {
   ])('renders the card of a %s proposal', (_name, call) => {
     setup([call], { runs: [run()] });
     expect(screen.getByTestId('multi-model-card').getAttribute('data-phase')).toBe('running');
+  });
+
+  it('renders the update line for a plan of a version it cannot render', () => {
+    setup([tool()], { runs: [run({ multiModel: undefined, multiModelGraph: { version: 3, phase: 'running', title: 'Next', unsupported: true } })] });
+    expect(screen.queryByTestId('multi-model-card')).toBeNull();
+    expect(screen.getByTestId('multi-model-card-unsupported')).toBeTruthy();
+  });
+
+  it('renders a workflow plan\'s plan card before Start, and its progress card from Start on', () => {
+    const { push } = setup([graphTool(1)], { runs: [graphRun(graphView())] });
+    expect(screen.getByTestId('graph-plan-card').dataset.phase).toBe('proposed');
+    push(graphRun(graphView({ phase: 'running', autonomy: 'ask', startedAt: 3_000 }), { revision: 3 }));
+    expect(screen.queryByTestId('graph-plan-card')).toBeNull();
+    expect(screen.getByTestId('graph-progress-card').dataset.phase).toBe('running');
+  });
+
+  it('folds the receipt of a revision the agent replaced in place to one line; the latest revision\'s receipt has the card', () => {
+    const { setTools } = setup([graphTool(1)], { runs: [graphRun(graphView({ planRevision: 2 }))] });
+    expect(screen.queryByTestId('graph-plan-card')).toBeNull();
+    expect(screen.getByTestId('multi-model-card-revised').textContent).toBe('Workflow planReview the retry designPlan revised below (version 2)');
+    // A reply that proposed twice: its latest call counts.
+    setTools([graphTool(1), graphTool(2)]);
+    expect(screen.queryByTestId('multi-model-card-revised')).toBeNull();
+    expect(screen.getByTestId('graph-plan-card').dataset.revision).toBe('2');
+  });
+
+  it('fetches the run again when Start finds the plan revised since the card showed it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'The plan changed. Check it and press Start again.', code: 'revision_mismatch' }), { status: 409 })));
+    const get = vi.fn(async () => graphRun(graphView({ planRevision: 2 }), { revision: 3 }));
+    // The reply proposed revision 2 before the feed brought it.
+    setup([graphTool(2)], { runs: [graphRun(graphView())], get });
+    expect(screen.getByTestId('graph-plan-card').dataset.revision).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(screen.getByTestId('graph-plan-card').dataset.revision).toBe('2'));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders the save card of a preset draft, saves the draft it shows, and stays saved once the agent drafted it again', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ run: graphRun(graphView()) })));
+    vi.stubGlobal('fetch', fetchMock);
+    const presetDraft: NonNullable<MultiModelGraphView['presetDraft']> = {
+      revision: 1, status: 'proposed', name: 'review-loop', title: 'Review loop', whenToUse: 'A design needs a review',
+      args: [{ name: 'task', hint: 'the design', required: true }],
+      slots: [{ key: 'author', label: 'Author', runtimeId: 'claude', runtimeLabel: 'Claude Code', modelLabel: 'Opus 5.5' }],
+    };
+    const draftTool = tool({ id: 'call-draft', output: mcp({ status: 'preset_proposed', runId: 'wfr_1', draftRevision: 1, next: 'End your turn.' }) });
+    const { push } = setup([draftTool], { runs: [graphRun(graphView({ phase: 'completed', startedAt: 3_000, presetDraft }))] });
+    const card = screen.getByTestId('preset-save-card');
+    expect(card.dataset.state).toBe('proposed');
+    fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url, init]) => [String(url).replace(/^.*\/api/, ''), JSON.parse(init.body as string)]))
+      .toEqual([['/multi-model-runs/wfr_1/preset-draft/confirm', { draftRevision: 1 }]]));
+    const saved = { revision: 1, status: 'saved' as const, name: 'review-loop', title: 'Review loop', presetRevision: 1 };
+    push(graphRun(graphView({ phase: 'completed', startedAt: 3_000, presetDraft: { ...presetDraft, revision: 2, answered: [saved] } }), { revision: 5 }));
+    expect(screen.getByTestId('preset-save-card').dataset.state).toBe('saved');
+    expect(screen.getByTestId('preset-save-card').textContent).toContain('Saved as /review-loop (version 1)');
+    // A draft the user never answered folds under the newer one.
+    push(graphRun(graphView({ phase: 'completed', startedAt: 3_000, presetDraft: { ...presetDraft, revision: 2 } }), { revision: 6 }));
+    expect(screen.getByTestId('preset-save-card').dataset.state).toBe('replaced');
   });
 
   it('renders nothing for a failed, refused or other call', () => {

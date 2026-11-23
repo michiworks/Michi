@@ -56,7 +56,8 @@ export interface AgentToolBridgeDeps {
      */
     spawnRefusal?: (args: { parentChatId: string; ownerUserId?: string | null; requested: number }) => string | null;
     /**
-     * Records agent-owned context metadata immediately after the file write.
+     * Records agent-owned context metadata immediately after the file write:
+     * the row's id, with the Artifact's page when it has one (unified pages).
      * Optional so isolated runtime/unit tests can use the filesystem-only bridge.
      */
     persistContext?: (context: {
@@ -65,7 +66,7 @@ export interface AgentToolBridgeDeps {
         name: string;
         filePath: string;
         size: number;
-    }) => string | false | null | void;
+    }) => string | { id: string; pageId?: string } | false | null | void;
     agentRuns?: AgentRunToolInvoker;
     agentRunToolsForSession?: AgentRunToolInvokerFactory;
 }
@@ -78,13 +79,31 @@ function contextFilePath(name: string): string {
     return `.contexts/${name}.md`;
 }
 
+/**
+ * Writes an artifact's file in cwd's own `.contexts` folder, never through a
+ * symlink: a repository can commit `.contexts/notes.md` linking to
+ * `~/.bashrc`, and Michi's backend writes outside any agent's sandbox.
+ * False when the folder or the file is a symlink.
+ */
+function writeContextFile(cwd: string, filePath: string, body: string, create: boolean): boolean {
+    const dir = path.join(cwd, ".contexts");
+    if (create) fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(cwd, filePath);
+    if (fs.lstatSync(dir).isSymbolicLink() || fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+    const { O_WRONLY, O_TRUNC, O_CREAT, O_NOFOLLOW } = fs.constants;
+    const fd = fs.openSync(target, O_WRONLY | O_TRUNC | (create ? O_CREAT : 0) | (O_NOFOLLOW ?? 0), 0o666);
+    try { fs.writeFileSync(fd, body, "utf-8"); } finally { fs.closeSync(fd); }
+    return true;
+}
+
 /** Michi's bridge has every business effect, so every adapter offers all of their tools. */
 export type MichiAgentToolBridge = AgentToolBridge
     & Required<Pick<AgentToolBridge, "spawnBranches" | "saveContext" | "updateContext">>;
 
 export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentToolBridge {
-    const persistContext = (args: { chatId?: string; ownerUserId?: string | null; name: string; filePath: string; size: number }): string | undefined | null => {
-        if (!args.chatId || !deps.persistContext) return undefined;
+    /** The durable ids a result carries ({} without a durable row), or null when persisting failed. */
+    const persistContext = (args: { chatId?: string; ownerUserId?: string | null; name: string; filePath: string; size: number }): { id?: string; pageId?: string } | null => {
+        if (!args.chatId || !deps.persistContext) return {};
         try {
             const persisted = deps.persistContext({
                 chatId: args.chatId,
@@ -94,7 +113,9 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
                 size: args.size,
             });
             if (persisted === false || persisted === null) return null;
-            return typeof persisted === "string" ? persisted : undefined;
+            if (typeof persisted === "string") return { id: persisted };
+            if (!persisted) return {};
+            return { id: persisted.id, ...(persisted.pageId ? { pageId: persisted.pageId } : {}) };
         } catch (err) {
             log.error("bridge", "context metadata persistence failed", { chatId: args.chatId, name: args.name, err: (err as Error).message });
             return null;
@@ -152,22 +173,23 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
                     const { realPath, stat } = resolveWorkspaceRegularFile(path.relative(root, source), root);
                     const filePath = path.relative(root, realPath).split(path.sep).join('/');
                     const result = { name: args.name, filePath, size: stat.size };
-                    const id = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
-                    return id === null ? null : { ...result, ...(id ? { id } : {}) };
+                    const ids = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
+                    return ids === null ? null : { ...result, ...ids };
                 } catch {
                     return null;
                 }
             }
             if (typeof args.body !== "string") return null;
-            const dir = path.join(args.cwd, ".contexts");
-            fs.mkdirSync(dir, { recursive: true });
             const filePath = contextFilePath(args.name);
-            fs.writeFileSync(path.join(args.cwd, filePath), args.body, "utf-8");
+            if (!writeContextFile(args.cwd, filePath, args.body, true)) {
+                log.warn("bridge", "saveContext rejected (symlink in .contexts)", { name: args.name, cwd: args.cwd });
+                return null;
+            }
             log.info("bridge", "context saved", { name: args.name, size: args.body.length, cwd: args.cwd });
             const result = { name: args.name, filePath, size: args.body.length };
-            const contextId = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
-            if (contextId === null) return null;
-            return { ...result, ...(contextId ? { id: contextId } : {}) };
+            const ids = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
+            if (ids === null) return null;
+            return { ...result, ...ids };
         },
         updateContext(args: BridgeUpdateContextArgs): BridgeUpdateContextResult | null {
             if (!isValidContextName(args.name) || typeof args.body !== "string") {
@@ -180,12 +202,15 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
                 log.warn("bridge", "updateContext rejected (missing context)", { name: args.name, cwd: args.cwd });
                 return null;
             }
-            fs.writeFileSync(absolutePath, args.body, "utf-8");
+            if (!writeContextFile(args.cwd, filePath, args.body, false)) {
+                log.warn("bridge", "updateContext rejected (symlink in .contexts)", { name: args.name, cwd: args.cwd });
+                return null;
+            }
             log.info("bridge", "context updated", { name: args.name, size: args.body.length, cwd: args.cwd });
             const result = { name: args.name, filePath, size: args.body.length };
-            const contextId = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
-            if (contextId === null) return null;
-            return { ...result, ...(contextId ? { id: contextId } : {}) };
+            const ids = persistContext({ chatId: args.chatId, ownerUserId: args.ownerUserId, ...result });
+            if (ids === null) return null;
+            return { ...result, ...ids };
         },
     };
 }

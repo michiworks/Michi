@@ -40,6 +40,21 @@ export interface CallVerdict {
   why?: string;
   /** An egress of a dangerous kind: a push or a change to a default branch, a deploy, a code review or its comments, a message or email. */
   danger?: DangerKind;
+  /**
+   * Some part of the call also writes this machine's git repository: a download
+   * into it (`git fetch`, `pull`, `clone`), which a read-only workflow step
+   * counts as a local change (permissionPolicy.workflowLaneDecision).
+   */
+  writesHere?: true;
+  /**
+   * The call only reads: every part of it is a command Michi vetted, which
+   * changes nothing here and sends nothing but its request (`git log`, `rg`,
+   * `gh pr view`, `curl` with no output or upload flag), run as typed (no
+   * wrapper, assignment, path or redirection but to /dev/null). Only a
+   * read-only workflow step reads it (permissionPolicy.workflowLaneDecision);
+   * every other rule goes by the consequence alone.
+   */
+  readsOnly?: true;
 }
 
 /** MCP tool annotations as a runtime or Michi's MCP client reports them. */
@@ -84,6 +99,8 @@ const FILE_READ_TOOLS = new Set(['Read', 'read', 'fs_read', 'view_file', 'read_f
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write', 'edit', 'fs_write', 'apply_patch',
   'write_file', 'replace_file_content', 'multi_replace_file_content']);
 const WEB_TOOLS = new Set(['WebFetch', 'WebSearch', 'WebBrowser', 'web_fetch', 'web_search', 'fetch_content', 'fetch']);
+/** Runtime web tools that fetch a page or search results and write nothing here (a browser could fill in forms). */
+const WEB_READS = new Set(['WebFetch', 'WebSearch', 'web_fetch']);
 /** Runtime built-ins that plan, ask the user, keep a todo list or run a subagent (whose own calls are judged as they come). */
 const QUIET_TOOLS = new Set(['TodoWrite', 'todo', 'todo_list', 'AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode', 'thinking', 'think',
   'Task', 'Agent', 'delegate', 'use_subagent', 'subagent', 'summary', 'ToolSearch', 'Skill', 'SlashCommand', 'TaskStop', 'TaskCreate',
@@ -108,7 +125,7 @@ export function callConsequence(call: CallDescription): CallVerdict {
   if (SHELL_TOOLS.has(name)) return shellConsequence(commandOf(input));
   if (FILE_READ_TOOLS.has(name)) return pathsRead(input);
   if (FILE_WRITE_TOOLS.has(name)) return writeConsequence(input);
-  if (WEB_TOOLS.has(name)) return verdict('network_read', 'reads the web');
+  if (WEB_TOOLS.has(name)) return WEB_READS.has(name) ? { ...verdict('network_read', 'reads the web'), readsOnly: true } : verdict('network_read', 'reads the web');
   if (QUIET_TOOLS.has(name)) return READ;
   if (name === 'use_aws') return awsConsequence([String(input.service_name ?? ''), String(input.operation_name ?? '')]);
 
@@ -133,7 +150,7 @@ function commandOf(input: Record<string, unknown>): string | readonly string[] {
 }
 
 /** Every path-like string field of a file tool's input, nested operations included. */
-function pathsOf(input: unknown, depth = 0): string[] {
+export function pathsOf(input: unknown, depth = 0): string[] {
   if (depth > 3 || !input || typeof input !== 'object') return [];
   const found: string[] = [];
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
@@ -569,6 +586,7 @@ function commandDanger(cmd: string, args: readonly string[]): DangerKind | undef
 /** Michi's verdict on one simple command (argv after wrappers), with the danger of its egress. */
 function argvConsequence(argv: readonly string[], segment: Segment, depth: number): CallVerdict {
   const result = argvVerdict(argv, segment, depth);
+  if (result.consequence === 'local' || result.consequence === 'network_read') return withReadsOnly(result, argv, segment);
   if (result.consequence !== 'egress' || result.danger || argv.length === 0) return result;
   const danger = commandDanger(baseName(argv[0]), argv.slice(1));
   return danger ? { ...result, danger } : result;
@@ -738,6 +756,98 @@ function interpreterInvocation(cmd: string, args: readonly string[], segment: Se
   return verdict('unclear', `${cmd} reads code Michi cannot see`);
 }
 
+// ---------------------------------------------------------------------------
+// Commands that only read (CallVerdict.readsOnly)
+// ---------------------------------------------------------------------------
+
+/** Local reads (and cd, which moves only the shell), and the arguments that would make each write, run or open something. */
+const LOCAL_READS: ReadonlyMap<string, RegExp | null> = new Map([
+  ...['cat', 'head', 'tail', 'wc', 'ls', 'stat', 'du', 'df', 'pwd', 'cd', 'echo', 'printf', 'grep', 'jq', 'diff', 'cmp'].map((cmd) => [cmd, null] as const),
+  ['tree', /^-o/], ['file', /^-[A-Za-z]*C|^--compile/], ['rg', /^--pre(=|$)/], ['ag', /^--pager/],
+]);
+const FIND_ACTIONS = /^-(exec|execdir|ok|okdir|delete|fls|fprint|fprint0|fprintf)$/;
+/** `sed -n '<lines>p'`: other scripts can write files (`w`) or run commands (`e`). */
+const SED_PRINT = /^(\d+|\$)(,(\d+|\$))?p$/;
+const GIT_READS = new Set(['log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'ls-files', 'ls-tree', 'describe', 'shortlog', 'grep', 'cat-file']);
+const GIT_BRANCH_LIST = /^(-[arlvi]+|--(all|remotes|list|verbose|show-current|ignore-case|(no-)?color|(no-)?column)|--(sort|format|color|column)=.*)$/;
+const GIT_TAG_LIST = /^(-[li]+|-n\d*|--(list|ignore-case|(no-)?color|(no-)?column)|--(sort|format|color|column)=.*)$/;
+const GH_READS = new Set(['view', 'list', 'status', 'diff', 'checks']);
+const CURL_SWITCHES = /^(-[sSLfiIkvG]+|--(silent|show-error|location|fail|fail-with-body|compressed|include|head|insecure|get|globoff|verbose|no-progress-meter))$/;
+const CURL_VALUES = new Set(['-H', '-A', '-m', '-X', '--header', '--user-agent', '--max-time', '--connect-timeout', '--retry', '--request']);
+
+/** The verdict, with readsOnly where this command earns it: a vetted read, or a shell or eval whose script only reads. */
+function withReadsOnly(result: CallVerdict, argv: readonly string[], segment: Segment): CallVerdict {
+  const asTyped = argv.length > 0 && argv.length === segment.words.length && !argv[0].includes('/')
+    && segment.redirects.every((target) => target === '/dev/null') && ![...argv, ...segment.redirects].some(isCredentialPath);
+  // A script's verdict (bash -c, eval) carries its own; a heredoc's parts are folded without it.
+  const earned = asTyped && (result.readsOnly === true && segment.heredocs.length === 0 || readsOnlyCommand(baseName(argv[0]), argv.slice(1), segment));
+  if (earned) return result.readsOnly ? result : { ...result, readsOnly: true };
+  if (!result.readsOnly) return result;
+  const { readsOnly: _readsOnly, ...rest } = result;
+  return rest;
+}
+
+function readsOnlyCommand(cmd: string, args: readonly string[], segment: Segment): boolean {
+  switch (cmd) {
+    case 'git': return gitReadsOnly(args, segment);
+    // Expanded arguments can carry data out with the request.
+    case 'gh': {
+      const [group = '', action = ''] = args.filter((arg) => !arg.startsWith('-'));
+      return !segment.expands && ['pr', 'issue', 'repo'].includes(group) && GH_READS.has(action) && !args.some((arg) => arg === '-w' || arg === '--web');
+    }
+    case 'curl': return !segment.expands && curlReadsOnly(args);
+    case 'sed': {
+      const flags = args.filter((arg) => arg.startsWith('-'));
+      return flags.some((flag) => ['-n', '--quiet', '--silent'].includes(flag)) && flags.every((flag) => ['-n', '--quiet', '--silent', '-E', '-r'].includes(flag))
+        && SED_PRINT.test(args.find((arg) => !arg.startsWith('-')) ?? '');
+    }
+    case 'find': return !args.some((arg) => FIND_ACTIONS.test(arg));
+    default: {
+      if (!LOCAL_READS.has(cmd)) return false;
+      const writes = LOCAL_READS.get(cmd);
+      return !writes || !args.some((arg) => writes.test(arg));
+    }
+  }
+}
+
+function gitReadsOnly(args: readonly string[], segment: Segment): boolean {
+  let index = 0;
+  while (index < args.length && args[index].startsWith('-')) {
+    const flag = args[index];
+    // Each can make git run a program of its choosing.
+    if (flag === '-c' || /^--(config-env|exec-path)(=|$)/.test(flag)) return false;
+    index += GIT_VALUE_FLAGS.has(flag) ? 2 : 1;
+  }
+  const sub = args[index] ?? '';
+  const rest = args.slice(index + 1);
+  // --output writes a file, --ext-diff and --upload-pack run a program, -O a pager.
+  if (rest.some((arg) => /^--(output|ext-diff|upload-pack|open-files-in-pager)(=|$)/.test(arg) || sub === 'grep' && /^-O/.test(arg))) return false;
+  if (GIT_READS.has(sub)) return true;
+  if (sub === 'branch') return listsOnly(rest, GIT_BRANCH_LIST);
+  if (sub === 'tag') return listsOnly(rest, GIT_TAG_LIST);
+  return !segment.expands && (sub === 'ls-remote' || sub === 'remote' && rest[0] === 'show');
+}
+
+/** `git branch` or `git tag` listing: list flags only, and patterns only after --list. */
+function listsOnly(args: readonly string[], listFlag: RegExp): boolean {
+  const flags = args.filter((arg) => arg.startsWith('-'));
+  return flags.every((flag) => listFlag.test(flag)) && (flags.length === args.length || flags.includes('-l') || flags.includes('--list'));
+}
+
+/** curl that only fetches to stdout: known switches, and headers, timeouts and a GET or HEAD method as values. */
+function curlReadsOnly(args: readonly string[]): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (!arg.startsWith('-') || CURL_SWITCHES.test(arg)) continue;
+    const inline = /^(--[a-z-]+)=(.*)$/.exec(arg) ?? /^(-[HAmX])(.+)$/.exec(arg);
+    const name = inline?.[1] ?? arg;
+    if (!CURL_VALUES.has(name)) return false;
+    const value = inline ? inline[2] : args[++index];
+    if (value === undefined || (name === '-X' || name === '--request') && !/^(GET|HEAD)$/i.test(value)) return false;
+  }
+  return true;
+}
+
 const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--super-prefix', '--config-env']);
 const GIT_LOCAL = new Set(['status', 'diff', 'log', 'show', 'add', 'commit', 'checkout', 'switch', 'branch', 'merge', 'rebase', 'reset',
   'stash', 'restore', 'rm', 'mv', 'tag', 'cherry-pick', 'revert', 'worktree', 'blame', 'grep', 'ls-files', 'ls-tree', 'rev-parse',
@@ -750,6 +860,9 @@ const GIT_LOCAL = new Set(['status', 'diff', 'log', 'show', 'add', 'commit', 'ch
 const GIT_FETCH = new Set(['fetch', 'pull', 'clone', 'ls-remote']);
 const DEFAULT_BRANCHES = /^(refs\/heads\/)?(main|mainline|master|dev|develop|trunk)$/;
 const DEFAULT_REFSPEC = /:(refs\/heads\/)?(main|mainline|master|dev|develop|trunk)$/;
+
+/** A git download that writes the repository (`.git`, or a new clone). */
+const intoRepo = (why: string): CallVerdict => ({ ...verdict('network_read', why), writesHere: true });
 
 /** git: push and send-email leave; fetching is a network read; moving the default branch is a merge into it and asks. */
 function gitConsequence(args: readonly string[]): CallVerdict {
@@ -765,12 +878,15 @@ function gitConsequence(args: readonly string[]): CallVerdict {
   if (sub === 'push' || sub === 'send-email' || sub === 'request-pull' || sub === 'svn' && rest[0] === 'dcommit' || sub === 'p4' && rest[0] === 'submit') {
     return verdict('egress', `git ${sub} leaves this machine`);
   }
-  if (GIT_FETCH.has(sub) && !(sub === 'fetch' && rest.some((arg) => DEFAULT_REFSPEC.test(arg)))) return verdict('network_read', `git ${sub} downloads`);
+  if (GIT_FETCH.has(sub) && !(sub === 'fetch' && rest.some((arg) => DEFAULT_REFSPEC.test(arg)))) {
+    return sub === 'ls-remote' ? verdict('network_read', `git ${sub} downloads`) : intoRepo(`git ${sub} downloads`);
+  }
   if (sub === 'remote' && ['update', 'prune', 'show'].includes(rest[0] ?? '') || sub === 'submodule' && ['update', 'sync', 'foreach'].includes(rest[0] ?? '')) {
-    return verdict('network_read', `git ${sub} ${rest[0]} reaches a remote`);
+    const why = `git ${sub} ${rest[0]} reaches a remote`;
+    return sub === 'remote' && rest[0] === 'show' ? verdict('network_read', why) : intoRepo(why);
   }
   if (sub === 'lfs' && ['push'].includes(rest[0] ?? '')) return verdict('egress', 'git lfs push leaves this machine');
-  if (sub === 'lfs' && ['pull', 'fetch'].includes(rest[0] ?? '')) return verdict('network_read', `git lfs ${rest[0]} downloads`);
+  if (sub === 'lfs' && ['pull', 'fetch'].includes(rest[0] ?? '')) return intoRepo(`git lfs ${rest[0]} downloads`);
   if (sub === 'config' && rest.some((arg) => /^alias\./i.test(arg) || /^(remote\.|url\.|credential\.|core\.sshCommand|core\.hooksPath)/i.test(arg)) && !rest.includes('--get')) {
     return verdict('unclear', 'git config changes what later git commands do');
   }
@@ -988,5 +1104,13 @@ function finish(verdicts: readonly CallVerdict[], text: string): CallVerdict {
   let result: CallVerdict = verdicts.length > 0 ? verdicts[0] : LOCAL;
   for (const next of verdicts.slice(1)) result = worse(result, next);
   if (/\/dev\/(tcp|udp)\//.test(text)) return verdict('egress', 'opens a network socket');
-  return result;
+  // Whichever part decides, a download into the repository anywhere in the line still writes it.
+  if (!result.writesHere && verdicts.some((part) => part.writesHere)) result = { ...result, writesHere: true };
+  // The line only reads when every part does; the deciding part's flag alone says nothing of the rest.
+  const readsOnly = (result.consequence === 'local' || result.consequence === 'network_read') && verdicts.length > 0
+    && verdicts.every((part) => part.readsOnly || part.consequence === 'read');
+  if (readsOnly) return result.readsOnly ? result : { ...result, readsOnly: true };
+  if (!result.readsOnly) return result;
+  const { readsOnly: _readsOnly, ...rest } = result;
+  return rest;
 }

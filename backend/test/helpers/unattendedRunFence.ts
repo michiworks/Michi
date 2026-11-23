@@ -4,7 +4,7 @@ type Row = Record<string, unknown>;
 
 /** Each way a running scheduler run stops being `holder`'s to write for. */
 const BREAKS: Array<[string, (runId: string, now: number) => void]> = [
-  ['the lease expired', (_runId, now) => { getDb().prepare('UPDATE scheduler_lease SET expires_at=? WHERE id=1').run(now); }],
+  ['the lease was released', () => { getDb().prepare('UPDATE scheduler_lease SET expires_at=0 WHERE id=1').run(); }],
   ['another process holds the lease', () => { getDb().prepare("UPDATE scheduler_lease SET holder='another-scheduler' WHERE id=1").run(); }],
   ['the run has no execution claim', (runId) => { getDb().prepare('DELETE FROM scheduler_execution_claims WHERE run_id=?').run(runId); }],
   ['the claim is from an older lease generation', () => { getDb().prepare('UPDATE scheduler_lease SET generation=generation+1 WHERE id=1').run(); }],

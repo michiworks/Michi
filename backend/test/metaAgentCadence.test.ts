@@ -104,7 +104,11 @@ beforeEach(() => {
   now = T; seq = 0; calls = []; finishers = [];
   mock.method(Date, 'now', () => now);
   updateAgentConfig({ runtime: 'pi' });
-  scheduler = new ScheduledJobScheduler({ repository: new ScheduledJobsRepository(), events: new ScheduledJobEventBus(),
+  scheduler = newScheduler();
+});
+
+function newScheduler(deps: Partial<ConstructorParameters<typeof ScheduledJobScheduler>[0]> = {}): ScheduledJobScheduler {
+  return new ScheduledJobScheduler({ repository: new ScheduledJobsRepository(), events: new ScheduledJobEventBus(),
     workspaceExists: () => true, runtimeExists: () => true, clock: () => now, createId: () => `job-${++seq}`,
     pollIntervalMs: 600_000, maxConcurrentRuns: 4,
     executor: { start: async (job) => {
@@ -114,8 +118,9 @@ beforeEach(() => {
       const done = new Promise<ScheduledRunOutcome>((resolve) => { finishers.push(resolve); });
       return { nodeId, treeId: null, turnId: null, done, cancel: () => finishers.at(-1)?.({ status: 'cancelled', summary: null, error: null }) };
     } },
+    ...deps,
   });
-});
+}
 
 afterEach(async () => {
   for (const finish of finishers) finish({ status: 'cancelled', summary: null, error: null });
@@ -220,6 +225,31 @@ describe('incremental Pages batches', () => {
     seedWatch({ workspaceId: 'b', ownerUserId: OWNER, title: 'Tickets', instructions: 'Check open tickets', intervalMinutes: 30, now });
     assert.equal(maintenanceHasWork('b', OWNER, now, true), true, 'a due watch');
     chat.stop();
+  });
+
+  test('a run does not start when its job changed, or the scheduler stopped, while its discovery was read', async () => {
+    const a = enroll('a');
+    complete('a');
+    let answer: (() => void) | null = null;
+    let signalReading!: () => void;
+    let reading = new Promise<void>(resolve => { signalReading = resolve; });
+    const paced = newScheduler({ maintenanceDiscovery: async () => {
+      await new Promise<void>((resolve) => { answer = resolve; signalReading(); });
+      return { work: [a], failures: [] };
+    } });
+    try {
+      paced.start(); await reading;
+      new ScheduledJobsRepository().updateJob(a, { name: 'Renamed meanwhile', updatedAt: now + 1 });
+      answer!(); await flush(); await flush();
+      assert.deepEqual(calls, [], 'a job read before its discovery changed');
+
+      answer = null;
+      reading = new Promise<void>(resolve => { signalReading = resolve; });
+      paced.wakeJobs([]); await reading;
+      const stopping = paced.stop();
+      answer!(); await stopping;
+      assert.deepEqual(calls, [], 'the scheduler stopped');
+    } finally { await paced.stop(); }
   });
 
   test('a Run now that found no free slot starts once one frees up, still manual, past the waits', async () => {

@@ -30,7 +30,7 @@ const SNAPSHOT_TOTAL_BYTES = SSE_REPLAY_BYTES;
  * A finished run larger than this goes out as its summary
  * (summarizeWorkflowRun, marked `partial`): a card reads the whole run
  * when it is shown. Open runs change live and go whole; so do multi-model
- * runs, whose chat card would read them whole at once.
+ * runs and workflow plans, whose chat card would read them whole at once.
  */
 const SUMMARY_FROM_BYTES = 8_000;
 
@@ -51,7 +51,7 @@ export function snapshotRuns(listed: WorkflowRunDtoV1[], totalBytes = SNAPSHOT_T
   const sizes: number[] = [];
   for (const run of listed) {
     const bytes = runBytes(run);
-    const summary = isWorkflowRunOpen(run) || run.multiModel || bytes <= SUMMARY_FROM_BYTES ? undefined : summarizeWorkflowRun(run);
+    const summary = isWorkflowRunOpen(run) || run.multiModel || run.multiModelGraph || bytes <= SUMMARY_FROM_BYTES ? undefined : summarizeWorkflowRun(run);
     runs.push(summary ?? run);
     sizes.push(summary ? runBytes(summary) : bytes);
   }

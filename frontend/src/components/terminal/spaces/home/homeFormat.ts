@@ -1,15 +1,9 @@
-import { type PageBlock, type PageChangeDto, type SpaceActivityItem } from 'michi-shared';
+import type { PageChangeDto, SpaceActivityItem } from 'michi-shared';
 import { michiHomeEyebrow } from '../../content/home/michiHomeFormat';
 
 /** Today as Michi Home writes it, `Fri, Oct 23`, whatever the browser's locale. */
 export function homeDateLabel(now: Date): string {
   return michiHomeEyebrow(now.getTime(), null);
-}
-
-/** Who a block belongs to: a person edited it, an agent wrote it, or neither has claimed it. */
-export function blockAuthor(block: PageBlock): 'human' | 'agent' | null {
-  if (block.edit) return 'human';
-  return block.sources?.length ? 'agent' : null;
 }
 
 /** The changes a home marks on its blocks: suggestions still waiting, and whatever changed after `lastSeenSeq`. */

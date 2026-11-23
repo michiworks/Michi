@@ -2,13 +2,15 @@ import { REASONING_LEVELS, isReasoningLevel, resolveReasoningOptions } from 'mic
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo } from '../services/api/agentRuntime';
 
 /** A choice invalidates only fields whose meaning depends on that choice. */
-export function changeRuntimeProfile<T extends { runtimeId: string; providerId: string; modelId: string; reasoning: string; modeId?: string }>(
+export function changeRuntimeProfile<T extends { runtimeId: string; providerId: string; modelId: string; reasoning: string; serviceTier?: string; modeId?: string }>(
   value: T, field: 'runtimeId' | 'providerId' | 'modelId', next: string,
 ): T {
   if (value[field] === next) return value;
-  if (field === 'runtimeId') return { ...value, runtimeId: next, providerId: '', modelId: '', reasoning: '', ...(value.modeId === undefined ? {} : { modeId: '' }) };
-  if (field === 'providerId') return { ...value, providerId: next, modelId: '', reasoning: '' };
-  return { ...value, modelId: next, reasoning: '' };
+  // Speed tiers, like reasoning levels, are the model's own.
+  const modelChoices = { reasoning: '', ...(value.serviceTier === undefined ? {} : { serviceTier: '' }) };
+  if (field === 'runtimeId') return { ...value, runtimeId: next, providerId: '', modelId: '', ...modelChoices, ...(value.modeId === undefined ? {} : { modeId: '' }) };
+  if (field === 'providerId') return { ...value, providerId: next, modelId: '', ...modelChoices };
+  return { ...value, modelId: next, ...modelChoices };
 }
 
 export function profileReasoningLevels(

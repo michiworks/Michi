@@ -7,7 +7,76 @@ export const stripEnv = (command: string) => command.replace(/^\s*(?:[A-Za-z_][A
 /** A shell command as a base verb + object: `git diff --stat` → list "changed files".
  *  `generic` marks objects that say little ("tests", "the project"): the
  *  agent's own purpose, when it has one, says more. */
-export interface CommandPhrase { verb: PhraseVerb; object: string; generic?: boolean }
+export interface CommandPhrase {
+  verb: PhraseVerb;
+  object: string;
+  generic?: boolean;
+  /** Where a search ran, as typed (`rg x backend/src` → "backend/src"). */
+  where?: string;
+}
+
+/** `sh -c` / `zsh -lc` (any path or shell of the sh family), then one shell word: the command it runs. */
+const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+(?:-l\s+)?-(?:l?c|cl)\s+/;
+
+/** One shell word at the start of `s`, quotes removed; null unless it is all of `s`. */
+function soleShellWord(s: string): string | null {
+  let out = '';
+  let i = 0;
+  while (i < s.length && !/\s/.test(s[i])) {
+    const c = s[i];
+    if (c === "'") {
+      const end = s.indexOf("'", i + 1);
+      if (end < 0) return null;
+      out += s.slice(i + 1, end);
+      i = end + 1;
+    } else if (c === '"') {
+      i++;
+      while (i < s.length && s[i] !== '"') {
+        if (s[i] === '\\' && s[i + 1] === '\n') i += 2;
+        else if (s[i] === '\\' && i + 1 < s.length && '"\\$`'.includes(s[i + 1])) { out += s[i + 1]; i += 2; }
+        else out += s[i++];
+      }
+      if (i >= s.length) return null;
+      i++;
+    } else if (c === '\\' && i + 1 < s.length) {
+      out += s[i + 1];
+      i += 2;
+    } else {
+      out += s[i++];
+    }
+  }
+  return s.slice(i).trim() ? null : out;
+}
+
+/**
+ * The command a shell wrapper runs: Codex sends every command as
+ * `/bin/zsh -lc '…'`, which says nothing about what it does. Anything else,
+ * or a wrapper that is not followed by exactly one word, stays as it is.
+ */
+export function unwrapShell(command: string): string {
+  const m = SHELL_WRAPPER.exec(command);
+  if (!m) return command;
+  const inner = soleShellWord(command.slice(m[0].length));
+  return inner?.trim() ? inner : command;
+}
+
+/** rg and grep options that take the next word as their value (`-A 7`, `-g '*.ts'`). */
+const SEARCH_VALUE_OPTION = /^(?:-[ABCmgtTfMj]|--(?:after-context|before-context|context|max-count|glob|iglob|type|type-not|file|max-depth|max-columns|max-filesize|encoding|sort|sortr|threads|include|exclude|exclude-dir))$/;
+
+/** A search's pattern and the paths it searched: option values skipped, `-e x` as the pattern. */
+function searchArgs(args: readonly string[]): { pattern?: string; paths: string[] } {
+  let pattern: string | undefined;
+  const pos: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '-e' || a === '--regexp') { pattern ??= args[++i]; continue; }
+    if (SEARCH_VALUE_OPTION.test(a)) { i++; continue; }
+    if (a === '--') { pos.push(...args.slice(i + 1)); break; }
+    if (a.startsWith('-')) continue;
+    pos.push(a);
+  }
+  return pattern !== undefined ? { pattern, paths: pos } : { pattern: pos[0], paths: pos.slice(1) };
+}
 
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 /** A file or ref as an object, unless it is a shell variable, a glob or a brace list that names nothing. */
@@ -168,8 +237,11 @@ function segmentPhrase(segment: string): CommandPhrase | null {
     }
     case 'tee': return pos[0] ? { verb: 'create', object: basename(pos[0]) } : null;
     case 'rg': case 'grep': {
-      const pattern = pos[0] ? readablePattern(pos[0]) : undefined;
-      return pattern ? { verb: 'search', object: `for ${clip(pattern, 40)}` } : null;
+      const { pattern: raw, paths } = searchArgs(args);
+      const pattern = raw ? readablePattern(raw) : undefined;
+      if (!pattern) return null;
+      const where = paths.filter((p) => !/[$`]/.test(p)).join(', ');
+      return { verb: 'search', object: `for ${clip(pattern, 40)}`, ...(where ? { where: clip(where, 60) } : {}) };
     }
     case 'curl': case 'wget': {
       const url = pos.find((a) => /^https?:\/\//.test(a));
@@ -194,12 +266,16 @@ export function commandPhrase(command: string): CommandPhrase | null {
 /** Output filters after a pipe, which do not change what a line did. */
 const FILTER = /^(?:tail|head|grep|rg|sed|awk|sort|uniq|wc|cut|tr|jq|less|cat|column|xargs\s+-0?\s*echo)\b/;
 
-/** A command line's program and its plain arguments ("node 02-basics.mjs", "packagebuild vs printpackages"),
+const INTERPRETER = /^(?:python[\d.]*|node|bash|sh|zsh|ruby|perl|deno|tsx|ts-node)$/;
+
+/** A command line's program and its plain arguments ("packagebuild vs printpackages"), or the script an interpreter runs,
  *  stopping at a flag, a quote, a variable or a redirect. */
 export function commandHead(command: string): string {
   const first = commandSegments(command).find((s) => !/^(?:cd|for|do|done|while|if|then|fi|\[)\b/.test(s) && /^[\w./@+-]+(?:\s|$)/.test(s) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(s));
   if (!first) return 'a command';
   const words = first.split(/\s+/);
+  // An interpreter running a script is the script ("python3 /tmp/x/resolve.py" → "resolve.py").
+  if (INTERPRETER.test(basename(words[0])) && /^[\w./@+-]+\.\w+$/.test(words[1] ?? '')) return clip(basename(words[1]), 48);
   const plain = [words[0]];
   for (const w of words.slice(1, 3)) { if (!/^[\w./:@+-]+$/.test(w) || w.startsWith('-')) break; plain.push(w); }
   return clip(plain.join(' '), 48);

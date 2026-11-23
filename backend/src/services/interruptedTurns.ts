@@ -30,8 +30,8 @@ const OWNER_SQL = "(w.owner_user_id=? OR (?='local-user' AND ?<>'1'))";
 const SCHEDULED_SQL = "COALESCE(json_extract(CASE WHEN json_valid(um.metadata) THEN um.metadata ELSE '{}' END,'$.scheduledJobId'),'')";
 
 type CandidateRow = {
-  turn_id: string; node_id: string; workspace_id: string; workspace_name: string; workspace_settings: string | null;
-  title: string | null; first_user: string | null; error: string | null; completed_at: number | null; updated_at: number;
+  turn_id: string; node_id: string; workspace_id: string; workspace_name: string;
+  title: string | null; first_user: string | null; completed_at: number | null; updated_at: number;
 };
 
 function oneLine(text: string, max: number): string {
@@ -52,10 +52,18 @@ function readDismissed(ownerUserId: string): string[] {
   }
 }
 
+const configured = new WeakSet<ReturnType<typeof getDb>>();
+
 export function listInterruptedTurns(ownerUserId: string, now = Date.now()): InterruptedTurnsDto {
   const since = now - INTERRUPTED_TURN_LIMITS.maxAgeMs;
-  const rows = getDb().prepare(`SELECT t.turn_id,t.node_id,n.workspace_id,w.name AS workspace_name,w.settings AS workspace_settings,
-      n.title,t.error,t.completed_at,t.updated_at,
+  const db = getDb();
+  if (!configured.has(db)) {
+    db.function('michi_interrupted_error', { deterministic: true }, value => Number(typeof value === 'string' && !!turnInterruptionCause(value)));
+    db.function('michi_system_workspace', { deterministic: true }, value => Number(isSystemWorkspaceSettings(typeof value === 'string' ? value : null)));
+    configured.add(db);
+  }
+  const rows = db.prepare(`SELECT t.turn_id,t.node_id,n.workspace_id,w.name AS workspace_name,
+      n.title,t.completed_at,t.updated_at,
       CASE WHEN trim(COALESCE(n.title,''))='' THEN (SELECT f.content FROM messages f WHERE f.node_id=n.id AND f.role='user'
         AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user
     FROM turns t JOIN nodes n ON n.id=t.node_id JOIN workspaces w ON w.id=n.workspace_id
@@ -69,24 +77,21 @@ export function listInterruptedTurns(ownerUserId: string, now = Date.now()): Int
       AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
       AND tr.archived_at IS NULL AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL
       AND ${OWNER_SQL} AND ${SCHEDULED_SQL}=''
-    ORDER BY COALESCE(t.completed_at,t.updated_at) DESC`)
-    .all(since, ownerUserId, ownerUserId, process.env.MICHI_CLOUD ?? '') as unknown as CandidateRow[];
-  const dismissed = new Set(readDismissed(ownerUserId));
-  const items: InterruptedTurnV1[] = [];
-  for (const row of rows) {
-    if (items.length >= INTERRUPTED_TURN_LIMITS.items) break;
-    if (dismissed.has(row.turn_id) || isSystemWorkspaceSettings(row.workspace_settings)) continue;
-    if (!turnInterruptionCause(row.error)) continue;
+      AND michi_interrupted_error(t.error) AND NOT michi_system_workspace(w.settings)
+      AND t.turn_id NOT IN (SELECT value FROM json_each(?))
+    ORDER BY COALESCE(t.completed_at,t.updated_at) DESC, t.turn_id LIMIT ?`)
+    .all(since, ownerUserId, ownerUserId, process.env.MICHI_CLOUD ?? '', JSON.stringify(readDismissed(ownerUserId)), INTERRUPTED_TURN_LIMITS.items) as unknown as CandidateRow[];
+  const items: InterruptedTurnV1[] = rows.map(row => {
     const title = row.title?.trim() || oneLine((row.first_user ?? '').split('\n')[0] ?? '', TITLE_MAX) || 'Untitled conversation';
-    items.push({
+    return {
       turnId: row.turn_id,
       nodeId: row.node_id,
       workspaceId: row.workspace_id,
       workspaceName: row.workspace_name,
       title,
       interruptedAt: row.completed_at ?? row.updated_at,
-    });
-  }
+    };
+  });
   return { items };
 }
 

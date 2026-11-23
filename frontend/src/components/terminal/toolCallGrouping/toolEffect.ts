@@ -4,7 +4,7 @@ import { isFailedStatus, isTerminalStatus } from './toolStatus';
 import { toolCommand, toolPath } from './toolInput';
 import { subagentToolInfo } from './subagentTools';
 import { michiCopy, toolKind } from './toolKind';
-import { commandSegments, stripEnv } from './commandPhrase';
+import { commandPhrase, commandSegments, isSimpleCommand, stripEnv } from './commandPhrase';
 
 const GIT_PREFIX = String.raw`git\s+(?:(?:-C|-c|--git-dir|--work-tree)\s+\S+\s+|--no-pager\s+)*`;
 const STATE_SEGMENT = new RegExp(
@@ -35,12 +35,15 @@ export function toolOutcomeIcon(tool: ToolCallState): OutcomeIcon {
   if (kind === 'subagent') return 'agent';
   if (changesState(tool) && michiCopy(tool)) return 'edit';
   if (kind === 'bash') {
-    const segments = commandSegments(toolCommand(tool) ?? '');
+    const command = toolCommand(tool) ?? '';
+    const segments = commandSegments(command);
     for (let i = segments.length - 1; i >= 0; i--) {
       const m = GIT_GLYPH.exec(segments[i]);
       if (m) return m[1] as OutcomeIcon;
     }
-    return 'terminal';
+    // One search or read, as its row names it: the icon of the tool that does the same.
+    const verb = isSimpleCommand(command) ? commandPhrase(command)?.verb : undefined;
+    return verb === 'search' ? 'search' : verb === 'read' ? 'file' : 'terminal';
   }
   if (kind === 'read') return 'file';
   if (kind === 'grep' || kind === 'glob') return 'search';

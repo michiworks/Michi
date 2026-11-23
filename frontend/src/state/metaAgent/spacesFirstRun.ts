@@ -43,6 +43,7 @@ interface Entry {
   listeners: Set<() => void>;
   watchers: number;
   timer: number | null;
+  intervalMs: number;
 }
 
 const entries = new Map<string, Entry>();
@@ -52,7 +53,7 @@ let watching = 0;
 function entry(connectionId: string): Entry {
   let current = entries.get(connectionId);
   if (!current) {
-    current = { snapshot: INITIAL, generation: 0, visiting: null, listeners: new Set(), watchers: 0, timer: null };
+    current = { snapshot: INITIAL, generation: 0, visiting: null, listeners: new Set(), watchers: 0, timer: null, intervalMs: FIRST_RUN_POLL_MS };
     entries.set(connectionId, current);
   }
   return current;
@@ -72,11 +73,14 @@ export function firstRunClosed(status: SpacesFirstRunStatus | null | undefined):
   return status.closed ?? status.summary.summarizedAt !== null;
 }
 
-/** A first read or the Spaces Home summary is still being read or written, and nothing has stopped the runs. */
+/**
+ * A first read or the Spaces Home summary is still being read or written, and nothing has stopped the runs.
+ * A held summary is still due: it waits for Pages upkeep to resume, so it has not finished.
+ */
 function homeRunsBusy(status: SpacesFirstRunStatus | null | undefined): boolean {
   if (!status || status.requestedAt === null || status.haltedReason) return false;
   return status.workspaces.some((workspace) => workspace.hiddenAt === null && isFirstRunInProgress(workspace.firstRun))
-    || status.summary.state === 'due' || status.summary.state === 'running';
+    || status.summary.state === 'due' || status.summary.state === 'held' || status.summary.state === 'running';
 }
 
 /** The first run, the first time only, is still reading or writing. */
@@ -97,6 +101,8 @@ function writtenKey(status: SpacesFirstRunStatus): string {
 function publish(connectionId: string, current: Entry, next: FirstRunSnapshot): void {
   const previous = current.snapshot;
   const finished = !!next.data && firstRunActive(previous.data) && !firstRunActive(next.data) && !next.data.haltedReason;
+  current.intervalMs = previous.data && next.data && JSON.stringify(previous.data) === JSON.stringify(next.data)
+    ? Math.min(60_000, 2 * current.intervalMs) : FIRST_RUN_POLL_MS;
   current.snapshot = finished ? { ...next, justFinished: true } : next;
   for (const listener of current.listeners) listener();
   if (previous.data && next.data && writtenKey(previous.data) !== writtenKey(next.data)) notifyPageChanged({ backendConnectionId: connectionId });
@@ -166,7 +172,7 @@ function schedule(connectionId: string, current: Entry): void {
   current.timer = window.setTimeout(() => {
     current.timer = null;
     void refreshSpacesFirstRun(connectionId);
-  }, FIRST_RUN_POLL_MS);
+  }, current.intervalMs);
 }
 
 function onVisibility(): void {

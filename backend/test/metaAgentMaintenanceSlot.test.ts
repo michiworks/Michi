@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { PAGE_LIMITS } from 'michi-shared';
 import { META_AGENT_MAINTENANCE_TOOL_NAMES } from '../src/agents/maintenancePolicy';
 import { buildMcpServerForSlot, McpSlotRegistry } from '../src/services/mcpServer';
 import { createMaintenanceTools } from '../src/services/pages/maintenanceTools';
@@ -27,7 +28,7 @@ test('the maintenance slot serves the whole Meta agent maintenance toolset and n
   assert.deepEqual(schemas.read_node.required, ['nodeId']);
   assert.equal(schemas.list_threads.properties.limit.maximum, 50);
   assert.equal(schemas.list_threads.properties.workspaceId, undefined, 'history stays inside the run\'s workspace');
-  assert.equal(schemas.maintenance_read_workspace_home.properties.limit.maximum, 20);
+  assert.equal(schemas.maintenance_read_workspace_home.properties.limit.maximum, PAGE_LIMITS.blocks);
 });
 
 test('history and workspace-home tools refuse a send without a home run', async () => {

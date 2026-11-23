@@ -9,6 +9,8 @@ import { getElectron } from '../../lib/electronBridge';
 import { artifactHostPath, parentDirectory } from '../../lib/workspaceFilePath';
 import { importWorkspaceFile, importWorkspaceFileUpload, linkWorkspaceFile } from '../../services/api';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { useUnifiedPages } from '../../state/unifiedPages';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendIdentity';
 import { Lightbox } from './Lightbox';
 import { FilePlusIcon, MoreIcon, PlusIcon } from './icons';
 import ContextMenu, { MenuPresence, menuOpenKey, type MenuItem, type MenuSection } from '../ContextMenu';
@@ -85,6 +87,7 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
     deleteContext,
     pinContext,
     openArtifactPane,
+    openPagePane,
     revealNode,
   } = useChatStore();
   const readNode = useChatNodeReader();
@@ -102,6 +105,8 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   const artifacts = useMemo(() => activeProject?.artifacts ?? [], [activeProject]);
+  // On a backend that keeps Artifacts as pages, one with a page opens as it (artifactOpen.ts).
+  const unifiedPages = useUnifiedPages(activeProject ? activeProject.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID : null);
   const cwd = activeProject?.cwd;
   const workspaceId = activeProject?.id;
   const heads = useArtifactHeads(workspaceId, artifacts, open);
@@ -173,13 +178,15 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
     (c: ArtifactEntry) => openArtifactWith(c, {
       project: activeProject,
       missing: isMissing(c),
+      unifiedPages,
+      openPagePane,
       openArtifactPane,
       onLightbox: (src) => setLightbox({ src, name: c.name }),
       onPreview: () => setPreviewId(c.id),
       onError: (message) => { setPreviewId(null); setPasteErr(message); setAdding(true); },
       onOpened: closeAtOnce,
     }),
-    [activeProject, isMissing, openArtifactPane, closeAtOnce],
+    [activeProject, isMissing, unifiedPages, openPagePane, openArtifactPane, closeAtOnce],
   );
 
   useEffect(() => {

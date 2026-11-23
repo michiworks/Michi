@@ -10,6 +10,21 @@
  */
 
 import { parseMultiModelRunView, trimMultiModelRunView, type MultiModelRunView } from "./multiModel";
+import {
+  GRAPH_BLOCKED_KINDS,
+  GRAPH_ERROR_KINDS,
+  GRAPH_LIMITS,
+  isGraphLaneKey,
+  isGraphStepId,
+  parseMultiModelGraphField,
+  trimGraphView,
+  type BlockedBy,
+  type BlockedKind,
+  type ErrorKind,
+  type GraphInputReceipt,
+  type MultiModelGraphStub,
+  type MultiModelGraphView,
+} from "./multiModelGraph";
 import { parseSubagentEnds, type SubagentEnd } from "./subagents";
 import { clampText } from "./text";
 import { clampWorkflowResult } from "./workflowResultClamp";
@@ -82,7 +97,7 @@ export interface WorkflowNodeDto {
   prompt?: string;
   /** Latest in-flight tool or step message. */
   currentTool?: string;
-  /** Latest progress line (Kiro step send_message). */
+  /** Latest reported tool purpose or progress line (e.g. Kiro step send_message). */
   statusMessage?: string;
   /** What the node returned (captured output / result preview). */
   result?: string;
@@ -104,6 +119,33 @@ export interface WorkflowNodeDto {
   needsInput?: true;
   /** Proposed by a plan update that is not applied yet. */
   planned?: true;
+  // A workflow plan's step (runtime 'michi', multiModelGraph.ts): what changes while it runs, so a change
+  // patches this node alone; the run's graph view has the rest, and stepRecordOf merges the two.
+  /** The plan step this node is (its id too); absent on the lanes' nodes (`lane:<key>`) and the finish's. */
+  stepId?: string;
+  /** The step's lane key. */
+  lane?: string;
+  wave?: number;
+  /** Place among what needs the user, 1 first. */
+  needsYouRank?: number;
+  blockedBy?: BlockedBy;
+  errorKind?: ErrorKind;
+  /**
+   * Time running, not waiting on the user and not paused, in the stretches that ended; activeSince is when the
+   * open one began. A client adds `now - activeSince` itself, so a step that only runs changes no snapshot.
+   */
+  activeMs?: number;
+  activeSince?: number;
+  /** Time waiting on the user, as activeMs counts its own. */
+  waitingMs?: number;
+  waitingSince?: number;
+  queuedAt?: number;
+  stalledSince?: number;
+  /** When the step's turn last showed anything. */
+  lastEventAt?: number;
+  /** What the step received of each input. */
+  inputs?: GraphInputReceipt[];
+  attemptsCount?: number;
 }
 
 /** Parent node id ("" = top level) → status → leaves left out of `nodes`. */
@@ -198,6 +240,12 @@ export interface WorkflowRunDtoV1 {
   partial?: true;
   /** runtime 'michi' only: the multi-model run view both cards render (shared/src/multiModel.ts). */
   multiModel?: MultiModelRunView;
+  /**
+   * runtime 'michi' only, never with `multiModel`: a workflow plan's view
+   * (shared/src/multiModelGraph.ts), or a stub for a version this build
+   * cannot render.
+   */
+  multiModelGraph?: MultiModelGraphView | MultiModelGraphStub;
 }
 
 /**
@@ -262,8 +310,12 @@ export const WORKFLOW_LIMITS = {
   prompt: 4_000,
   /** A step's or an agent's result. */
   result: 8_000,
-  /** The run's own result: written once, when it ends; cut by structure (clampWorkflowResult). */
-  runResult: 32_000,
+  /**
+   * The run's own result: written once, when it ends; cut by structure
+   * (clampWorkflowResult). Room for a long report, and still within
+   * snapshotBytes beside node skeletons.
+   */
+  runResult: 128_000,
   error: 2_000,
   title: 300,
   line: 400,
@@ -320,14 +372,21 @@ export function isWorkflowRunOpen(run: Pick<WorkflowRunDtoV1, "status">): boolea
   return !isWorkflowRunTerminal(run.status);
 }
 
-/** A proposed multi-model plan waits for Start: open (the feed holds it) but not running work. */
-export function isWorkflowRunAwaitingStart(run: Pick<WorkflowRunDtoV1, "runtime" | "multiModel">): boolean {
-  return run.runtime === "michi" && run.multiModel?.phase === "proposed";
+/** A proposed multi-model or workflow plan waits for Start: open (the feed holds it) but not running work. */
+export function isWorkflowRunAwaitingStart(run: Pick<WorkflowRunDtoV1, "runtime" | "multiModel" | "multiModelGraph">): boolean {
+  return run.runtime === "michi" && (run.multiModel?.phase === "proposed" || run.multiModelGraph?.phase === "proposed");
 }
 
-/** Open and not awaiting Start: what running counts, badges and sidebar indicators show. */
-export function isWorkflowRunActive(run: Pick<WorkflowRunDtoV1, "status" | "runtime" | "multiModel">): boolean {
-  return isWorkflowRunOpen(run) && !isWorkflowRunAwaitingStart(run);
+/**
+ * Open and not awaiting Start: what running counts, badges and sidebar
+ * indicators show. A plan of a newer version counts only in the phases this
+ * build knows run work, so a phase it does not know shows no badge.
+ */
+export function isWorkflowRunActive(run: Pick<WorkflowRunDtoV1, "status" | "runtime" | "multiModel" | "multiModelGraph">): boolean {
+  if (!isWorkflowRunOpen(run)) return false;
+  const graph = run.runtime === "michi" ? run.multiModelGraph : undefined;
+  if (graph && "unsupported" in graph) return graph.phase === "running" || graph.phase === "paused";
+  return !isWorkflowRunAwaitingStart(run);
 }
 
 export const clampWorkflowText = clampText;
@@ -422,6 +481,39 @@ function parseArtifacts(value: unknown): Record<string, string> | undefined {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+const BLOCKED_KINDS: ReadonlySet<BlockedKind> = new Set(GRAPH_BLOCKED_KINDS);
+const ERROR_KINDS: ReadonlySet<ErrorKind> = new Set(GRAPH_ERROR_KINDS);
+const INPUT_STATUSES = new Set(["used", "late", "missing"]);
+
+function parseBlockedBy(value: unknown): BlockedBy | undefined {
+  const raw = record(value);
+  const text = clampWorkflowText(raw?.text, GRAPH_LIMITS.blockedText);
+  if (!raw || !BLOCKED_KINDS.has(raw.kind as BlockedKind) || !text) return undefined;
+  const refs = Array.isArray(raw.refs)
+    ? raw.refs.filter((ref): ref is string => !!str(ref) && ref.length <= WORKFLOW_LIMITS.title).slice(0, GRAPH_LIMITS.inputs)
+    : [];
+  const root = clampWorkflowText(raw.root, GRAPH_LIMITS.blockedText);
+  const completed = Number.isSafeInteger(raw.completed) && (raw.completed as number) >= 0 ? raw.completed as number : undefined;
+  return {
+    kind: raw.kind as BlockedKind, text, refs,
+    ...(completed !== undefined ? { completed } : {}),
+    ...(root ? { root } : {}),
+    ...(raw.needsYou === true ? { needsYou: true as const } : {}),
+  };
+}
+
+function parseInputReceipts(value: unknown): GraphInputReceipt[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const inputs = value.flatMap((item): GraphInputReceipt[] => {
+    const raw = record(item);
+    const chars = num(raw?.chars);
+    if (!raw || !isGraphStepId(raw.stepId) || chars === undefined || !INPUT_STATUSES.has(raw.status as string)) return [];
+    const reason = clampWorkflowText(raw.reason, WORKFLOW_LIMITS.line);
+    return [{ stepId: raw.stepId, chars, truncated: raw.truncated === true, status: raw.status as GraphInputReceipt["status"], ...(reason ? { reason } : {}) }];
+  }).slice(0, GRAPH_LIMITS.inputs);
+  return inputs.length > 0 ? inputs : undefined;
+}
+
 function parseNode(value: unknown): WorkflowNodeDto | null {
   const raw = record(value);
   const id = str(raw?.id);
@@ -447,9 +539,18 @@ function parseNode(value: unknown): WorkflowNodeDto | null {
   if (result) node.result = result;
   const error = clampWorkflowText(raw.error, WORKFLOW_LIMITS.error);
   if (error) node.error = error;
-  for (const key of ["iteration", "attempt", "startedAt", "endedAt", "toolCount"] as const) {
+  for (const key of ["iteration", "attempt", "startedAt", "endedAt", "toolCount",
+    "wave", "needsYouRank", "activeMs", "activeSince", "waitingMs", "waitingSince", "queuedAt", "stalledSince", "lastEventAt",
+    "attemptsCount"] as const) {
     if (num(raw[key]) !== undefined) node[key] = num(raw[key]);
   }
+  if (isGraphStepId(raw.stepId)) node.stepId = raw.stepId;
+  if (isGraphLaneKey(raw.lane)) node.lane = raw.lane;
+  const blockedBy = parseBlockedBy(raw.blockedBy);
+  if (blockedBy) node.blockedBy = blockedBy;
+  if (ERROR_KINDS.has(raw.errorKind as ErrorKind)) node.errorKind = raw.errorKind as ErrorKind;
+  const inputs = parseInputReceipts(raw.inputs);
+  if (inputs) node.inputs = inputs;
   const usage = parseUsage(raw.usage);
   if (usage) node.usage = usage;
   const loop = parseLoop(raw.loop);
@@ -553,8 +654,11 @@ export function parseWorkflowRunDto(value: unknown): WorkflowRunDtoV1 | null {
   if (approvals.length > 0) run.approvals = approvals;
   if (runtime === "michi") {
     // A michi run without a valid view still parses; its cards then render nothing.
+    // A run has one view for good, so a stray second one is dropped.
     const view = parseMultiModelRunView(raw.multiModel);
+    const graph = view ? null : parseMultiModelGraphField(raw.multiModelGraph);
     if (view) run.multiModel = view;
+    else if (graph) run.multiModelGraph = graph;
   }
   const omittedLeaves = parseOmittedLeaves(raw.omittedLeaves);
   if (omittedLeaves) run.omittedLeaves = omittedLeaves;
@@ -656,6 +760,15 @@ function clampOptional(value: string | undefined, max: number): string | undefin
   return value === undefined ? undefined : clampWorkflowText(value, max);
 }
 
+/**
+ * A workflow plan's graph view (multiModelGraph.ts), trimmed like the rest of
+ * the run. WorkflowRunDtoV1 does not declare the field yet; until it does,
+ * the trimming reaches it by name.
+ */
+function trimGraphField(run: WorkflowRunDtoV1, max: number): void {
+  if (run.multiModelGraph && !("unsupported" in run.multiModelGraph)) run.multiModelGraph = trimGraphView(run.multiModelGraph, max);
+}
+
 /** One trimming pass: every text field clamped to `max`, the log cut to `logEntries`. */
 function trimWorkflowRun(run: WorkflowRunDtoV1, max: number, logEntries: number): WorkflowRunDtoV1 {
   const clampNode = (node: WorkflowNodeDto): WorkflowNodeDto => {
@@ -678,6 +791,14 @@ function trimWorkflowRun(run: WorkflowRunDtoV1, max: number, logEntries: number)
         return kept;
       });
     }
+    // A plan step's inputs keep what they were; why one is missing goes like other text. Its blockedBy stays
+    // whole: it is the step's status, already short (GRAPH_LIMITS.blockedText).
+    if (node.inputs) {
+      out.inputs = node.inputs.map(({ reason, ...rest }) => {
+        const kept = max === 0 ? undefined : clampOptional(reason, max);
+        return kept === undefined ? rest : { ...rest, reason: kept };
+      });
+    }
     return out;
   };
   const out: WorkflowRunDtoV1 = {
@@ -691,19 +812,21 @@ function trimWorkflowRun(run: WorkflowRunDtoV1, max: number, logEntries: number)
   };
   setText("definition", max === 0 ? undefined : clampOptional(run.definition, max * 2));
   setText("statusDetail", clampOptional(run.statusDetail, Math.max(max, WORKFLOW_LIMITS.line)));
-  setText("result", clampWorkflowResult(run.result, Math.max(max * 4, 400)));
+  // The run's own result is the last text to go: whole until node text is dropped.
+  setText("result", max === 0 ? clampWorkflowResult(run.result, 400) : run.result);
   // Approvals are never trimmed: the user must see the whole request they
   // allow. They are already bounded (WORKFLOW_LIMITS.approvals × prompt).
   if (out.multiModel) out.multiModel = trimMultiModelRunView(out.multiModel, max);
+  trimGraphField(out, max);
   return out;
 }
 
 /**
  * Keep a snapshot near `maxBytes` (WORKFLOW_LIMITS.snapshotBytes by
  * default, counted in UTF-16 units) so one huge run cannot flood a stream.
- * Text detail is trimmed in steps, then dropped; nodes, statuses and
- * pending approvals (whole) are always kept, so progress, controls and what
- * the user is asked to allow stay correct. A run whose skeleton alone is
+ * Text detail is trimmed in steps, then dropped, the run's own result
+ * last; nodes, statuses and pending approvals (whole) are always kept, so
+ * progress, controls and what the user is asked to allow stay correct. A run whose skeleton alone is
  * larger is returned as that skeleton. Returns `run` itself when it fits.
  */
 export function boundWorkflowRun(
@@ -735,7 +858,7 @@ const SUMMARY_RESULT = 1_200;
 export function summarizeWorkflowRun(run: WorkflowRunDtoV1): WorkflowRunDtoV1 {
   const nodes = run.nodes.map((node) => {
     const out: WorkflowNodeDto = { ...node };
-    for (const key of ["prompt", "result", "statusMessage", "currentTool", "error"] as const) delete out[key];
+    for (const key of ["prompt", "result", "statusMessage", "currentTool", "error", "inputs"] as const) delete out[key];
     const failure = clampWorkflowText(node.error?.split("\n", 1)[0], WORKFLOW_LIMITS.line);
     if (failure) out.error = failure;
     if (node.rounds) {
@@ -753,6 +876,8 @@ export function summarizeWorkflowRun(run: WorkflowRunDtoV1): WorkflowRunDtoV1 {
   delete out.result;
   const preview = clampWorkflowResult(run.result, SUMMARY_RESULT);
   if (preview) out.result = preview;
+  // A plan's view keeps its structure and statuses; its steps' failures keep their first line on their nodes.
+  trimGraphField(out, 0);
   return out;
 }
 

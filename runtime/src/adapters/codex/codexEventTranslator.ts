@@ -103,6 +103,16 @@ function tokenUsageSnapshot(value: unknown): CodexTokenUsageSnapshot | undefined
   return Object.values(snapshot).some((field) => field !== undefined) ? snapshot : undefined;
 }
 
+/** `total` less `base`, field by field: what the thread spent since `base`. */
+function tokensSince(total: CodexTokenUsageSnapshot, base: CodexTokenUsageSnapshot | undefined): CodexTokenUsageSnapshot {
+  const out: CodexTokenUsageSnapshot = {};
+  for (const key of Object.keys(total) as Array<keyof CodexTokenUsageSnapshot>) {
+    const value = total[key];
+    if (value !== undefined) out[key] = Math.max(0, value - (base?.[key] ?? 0));
+  }
+  return out;
+}
+
 function contextUsagePercentage(activeTokens: number, modelContextWindow: number): number {
   if (modelContextWindow <= CODEX_CONTEXT_BASELINE_TOKENS) return 100;
   const effectiveWindow = modelContextWindow - CODEX_CONTEXT_BASELINE_TOKENS;
@@ -337,6 +347,11 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
   // report the last known fill.
   let lastContextUsagePercentage = 0;
   let lastTurnTokenUsage: CodexTokenUsageSnapshot | undefined;
+  // The thread's cumulative `total` before this turn (its first update's
+  // `total` less that request's `last`) and its latest: the turn's tokens
+  // are the difference, `last` being only the latest request's.
+  let turnBaseTokens: CodexTokenUsageSnapshot | undefined;
+  let threadTokens: CodexTokenUsageSnapshot | undefined;
   const outputBuffers = new Map<string, string>();
   const toolPresentations = new Map<string, ToolPresentation>();
 
@@ -346,6 +361,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
     lastReasoningSummaryPartKey = undefined;
     lastAgentMessageItemId = undefined;
     lastTurnTokenUsage = undefined;
+    turnBaseTokens = undefined;
+    threadTokens = undefined;
     outputBuffers.clear();
     toolPresentations.clear();
   }
@@ -580,13 +597,19 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
         // only for older flat payloads that do not provide `last`.
         const active = last ?? total;
         lastTurnTokenUsage = tokenUsageSnapshot(active);
+        const cumulative = last && total !== tokenUsage ? tokenUsageSnapshot(total) : undefined;
+        if (cumulative) {
+          turnBaseTokens ??= tokensSince(cumulative, lastTurnTokenUsage);
+          threadTokens = cumulative;
+        }
         const window = tokenUsage['modelContextWindow'] ?? p['modelContextWindow'];
         const modelContextWindow = typeof window === 'number' ? window : 0;
         if (modelContextWindow > 0) {
           const activeTokens = numberField(active, 'totalTokens') ?? 0;
           const percentage = contextUsagePercentage(activeTokens, modelContextWindow);
           lastContextUsagePercentage = percentage;
-          emit({ kind: 'context_usage', contextUsagePercentage: percentage });
+          emit({ kind: 'context_usage', contextUsagePercentage: percentage,
+            ...(threadTokens ? { turnTokens: tokensSince(threadTokens, turnBaseTokens) } : {}) });
         }
         break;
       }
@@ -610,6 +633,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
           turnDurationMs,
           source: 'native',
           ...lastTurnTokenUsage,
+          ...(threadTokens ? { turnTokens: tokensSince(threadTokens, turnBaseTokens) } : {}),
         });
         if (stopReason === 'failed') {
           emit({

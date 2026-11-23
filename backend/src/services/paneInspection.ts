@@ -541,7 +541,7 @@ function digestDescriptor(caller: PaneInspectionCaller, node: NodeRow, observedA
     // Placeholder — `mintChatCursor` below overwrites this with a ring-minted token before the
     // descriptor is returned. Never the literal `node:${node.id}` pattern (P3-3b's whole point).
     observation: { observedAt, freshness: 'persisted', cursor: '' },
-    capabilities: { readOutput: false, subscribe: true, waitForTerminal: false },
+    capabilities: { readOutput: false, waitForTerminal: false },
     activity: 'unknown',
     execution: { status: 'unknown', reason: 'Digest generation status is not modeled in the first release (design §5.1 footnote 1).' },
     timeline: { resourceCreatedAt: node.created_at, firstExecutionStartedAt: null },
@@ -572,7 +572,7 @@ function artifactDescriptor(caller: PaneInspectionCaller, node: NodeRow, observe
     // Placeholder — `mintChatCursor` below overwrites this with a ring-minted token before the
     // descriptor is returned. Never the literal `node:${node.id}` pattern (P3-3b's whole point).
     observation: { observedAt, freshness: 'persisted', cursor: '' },
-    capabilities: { readOutput: false, subscribe: true, waitForTerminal: false },
+    capabilities: { readOutput: false, waitForTerminal: false },
     activity: 'not_applicable',
     execution: { status: 'ready', value: null },
     timeline: { resourceCreatedAt: node.created_at, firstExecutionStartedAt: null },

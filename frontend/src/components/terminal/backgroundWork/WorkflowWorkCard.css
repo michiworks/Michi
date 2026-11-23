@@ -121,3 +121,347 @@ button.workflow-phase-band:focus-visible {
   opacity: 1;
   cursor: progress;
 }
+
+/* ── The card's head, stages and rows (WorkflowWorkCard.tsx). One text edge, 16px in. ── */
+.wf-head {
+  padding: 12px 16px;
+}
+.wf-head-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.wf-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.wf-description {
+  margin: 4px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  color: var(--term-mid);
+}
+.wf-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  margin-top: 6px;
+}
+.wf-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.wf-status-detail {
+  margin: 8px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+}
+.wf-status-detail[data-tone='danger'] {
+  color: var(--term-danger-text);
+}
+.wf-status-detail[data-tone='waiting'] {
+  color: var(--term-waiting-text);
+}
+.wf-empty {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--term-line);
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+}
+
+/* The stages: a mark and a name each, the current one filled while the card is open on it. */
+.wf-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 2px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--term-line);
+}
+.wf-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
+  font-size: var(--fs-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wf-stage[data-current] {
+  color: var(--term-fg);
+}
+.wf-stage[aria-pressed='true'] {
+  background: var(--term-alt);
+}
+@media (hover: hover) {
+  .wf-stage:hover {
+    background: var(--term-hover-bg, var(--term-alt));
+  }
+}
+.wf-stage:active {
+  background: var(--term-hover-bg, var(--term-alt));
+}
+.wf-stage:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.wf-stage-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-stage-name[data-hidden] {
+  display: none;
+}
+.wf-stage-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.wf-stage-failed {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-danger-text);
+}
+.wf-stage-link {
+  flex-shrink: 0;
+  width: 6px;
+  margin: 0 2px;
+  height: 1px;
+  background: var(--term-line-s);
+}
+.wf-stage-mark {
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--term-muted);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wf-stage-mark[data-state='done'] {
+  stroke: var(--term-digest);
+}
+.wf-stage-mark[data-state='failed'] {
+  stroke: var(--term-danger-text);
+}
+.wf-stage-mark[data-state='running'] {
+  stroke: var(--term-fg);
+}
+.wf-stage-mark[data-state='waiting'] {
+  stroke: var(--term-waiting-text);
+}
+.wf-stage-mark-core {
+  fill: currentColor;
+  stroke: none;
+}
+.wf-stage-mark[data-state='running'] .wf-stage-mark-core {
+  fill: var(--term-fg);
+}
+.wf-stage-mark[data-state='waiting'] .wf-stage-mark-core {
+  fill: var(--term-waiting-text);
+}
+.wf-stage-mark[data-state='stopped'] .wf-stage-mark-core {
+  fill: var(--term-muted);
+}
+
+/* The open stage: a line about it, its share bar, its rows. */
+.wf-body {
+  padding: 0 8px 8px;
+}
+.wf-sub {
+  margin: 0;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-md);
+  color: var(--term-mid);
+}
+.wf-body[data-stacked] .wf-sub {
+  white-space: normal;
+}
+.wf-sub-note {
+  color: var(--term-muted);
+}
+.wf-share {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin: 6px 8px;
+}
+.wf-share > span {
+  border-radius: var(--ui-radius-sm);
+}
+.wf-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-rows > li {
+  list-style: none;
+  min-width: 0;
+}
+
+/* A row: name, what it does, then its time and its state at the end. */
+.wf-row {
+  display: grid;
+  grid-template-columns: var(--wf-name, 12ch) minmax(0, 1fr) auto 12px;
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+}
+.wf-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.wf-row-name {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: calc(var(--indent, 0) * 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+}
+.wf-row[data-state='completed'] .wf-row-name {
+  color: var(--term-mid);
+}
+.wf-row[data-state='queued'] .wf-row-name,
+.wf-row[data-state='skipped'] .wf-row-name,
+.wf-row[data-state='cancelled'] .wf-row-name {
+  color: var(--term-muted);
+}
+.wf-row-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-md);
+  color: var(--term-mid);
+}
+.wf-row-value[data-tone='muted'] {
+  color: var(--term-muted);
+}
+.wf-row-value[data-tone='danger'] {
+  color: var(--term-danger-text);
+}
+.wf-row-value[data-tone='waiting'] {
+  color: var(--term-waiting-text);
+}
+.wf-row-tail {
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+/* A running row ends with its live time, where a finished row's mark is. */
+.wf-row[data-state='running'] .wf-row-tail {
+  grid-column: 3 / 5;
+  color: var(--term-mid);
+}
+.wf-row-mark {
+  display: inline-flex;
+  justify-content: center;
+  width: 12px;
+}
+/* A phase's one agent named as the phase: the stage names it, the row is its line. */
+.wf-row[data-only] .wf-row-name {
+  display: none;
+}
+.wf-row[data-only] {
+  grid-template-columns: minmax(0, 1fr) auto 12px;
+}
+.wf-row-group .wf-row-name {
+  grid-column: 1 / 4;
+  color: var(--term-mid);
+}
+
+/* On a phone: name and time on one line, what it does under the name. */
+.wf-row[data-stacked] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 8px;
+}
+.wf-row-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.wf-row-line .wf-row-name {
+  flex: 1;
+}
+.wf-row[data-stacked] > .wf-row-value {
+  display: -webkit-box;
+  padding-left: calc(var(--indent, 0) * 20px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.wf-row-group[data-stacked] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* An open card's last line: the run's id and start, its inputs and log. */
+.wf-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--term-line);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.wf-foot-sep {
+  color: var(--term-faint);
+}
+.wf-foot-links {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: auto;
+}
+.wf-foot-link {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  text-decoration-color: var(--term-line-s);
+  text-underline-offset: 2px;
+}

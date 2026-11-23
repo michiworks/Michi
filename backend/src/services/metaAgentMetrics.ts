@@ -1,3 +1,4 @@
+import { withPerformanceContext } from './performanceDiagnostics';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { MetaAgentTodayMetrics, MetaAgentUsageToday } from 'michi-shared';
@@ -122,7 +123,7 @@ export function readMetaAgentMetrics(ownerUserId: string, now = Date.now()): Pro
 /** Warm independently of HTTP reads and continue refreshing while the server runs. */
 export function startMetaAgentMetrics(): void {
   if (timer) return;
-  const refresh = () => { void readMetaAgentMetrics(LOCAL_AGENT_OWNER_ID).catch(() => {}); };
+  const refresh = () => { void withPerformanceContext('job:metrics', () => readMetaAgentMetrics(LOCAL_AGENT_OWNER_ID)).catch(() => {}); };
   refresh(); timer = setInterval(refresh, FRESH_MS); timer.unref();
 }
 

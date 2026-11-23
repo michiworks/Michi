@@ -1,4 +1,5 @@
-// Michi shim for agent-desk shared/i18n.ts: Michi's interface is English only, so every L() takes its English side.
+// Michi shim for agent-desk shared/i18n.ts: Pages' blocks speak English, so every L() takes its English side.
+// (A chat reply's cards speak English too: components/terminal/chatBlocks/chatBlockLocale.ts.)
 export type Lang='zh'|'en';
 export const LANGS:readonly Lang[]=['en'];
 export const isLang=(value:unknown):value is Lang=>value==='zh'||value==='en';

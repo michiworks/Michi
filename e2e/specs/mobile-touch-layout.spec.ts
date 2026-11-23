@@ -166,6 +166,10 @@ test('message actions, follow-up toggle and sidebar row buttons are finger-sized
   const caret = row.locator('[data-card-caret]');
   const column = (await caret.boundingBox())!;
   expect(Math.min(column.width, column.height)).toBeGreaterThanOrEqual(40);
+  // With the ⋯ hidden the column ends at the row's content edge, not short of it.
+  const rowBox = (await row.boundingBox())!;
+  const rowPaddingRight = await row.evaluate(el => parseFloat(getComputedStyle(el).paddingRight));
+  expect(column.x + column.width).toBeCloseTo(rowBox.x + rowBox.width - rowPaddingRight, 0);
   const title = row.getByText('Tool results', { exact: true });
   const titleBox = (await title.boundingBox())!;
   expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(column.x);
@@ -350,7 +354,9 @@ test('Settings on a phone opens on its section list, then a full-width section; 
   await expect(nav).toBeVisible();
   await expect(content).toBeHidden();
   await expect(nav.getByRole('button', { name: 'Appearance', exact: true })).toBeFocused();
-  await back.click();
+  // Back stretches over the title: a tap on the title goes back too.
+  const title = (await drawer.locator('.ui-overlay-header .ui-overlay-title').boundingBox())!;
+  await page.mouse.click(title.x + title.width / 2, title.y + title.height / 2);
   await expect(drawer).toHaveCount(0);
 
   // Reopening starts on the list again.

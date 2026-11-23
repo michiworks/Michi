@@ -248,7 +248,6 @@ export function agentRunToDescriptor(input: AgentRunProjectionInput): PaneDescri
     },
     capabilities: {
       readOutput: true,
-      subscribe: true,
       waitForTerminal: true,
     },
     activity: activityForRun(run, cancelling),

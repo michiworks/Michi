@@ -54,9 +54,11 @@ describe('MarkdownContent optional Streamdown-parity features', () => {
       />,
     );
 
+    expect(container.querySelector('[aria-label="Copy table"]')).toBeNull();
+    fireEvent.click(container.querySelector('[aria-label="Table actions"]')!);
     fireEvent.click(container.querySelector('[aria-label="Copy table"]')!);
     expect(clipboard).toHaveBeenCalledOnce();
-    expect(clipboard.mock.calls[0][0]).toContain('| A | B |');
+    expect(clipboard.mock.calls[0][0]).toBe('| A | B |\n| --- | --- |\n| one | two |');
   });
 
   it('keeps mixed cell content in one element for the phone card grid', () => {

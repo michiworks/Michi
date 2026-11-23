@@ -1,29 +1,19 @@
 /* Workspace Manage page (pages/WorkspaceManage.tsx). */
 
-/* Chats / Artifacts / Digests: underline tabs, weight unchanged when selected. */
+/* Chats / Artifacts / Digests: .t-underline-tab (index.css) draws their
+   states; here the page's size, with the underline on the strip's line. */
 .manage-tab {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
   margin-bottom: -1px;
   padding: 10px 18px 12px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--term-muted);
-  font-family: var(--ui-font);
   font-size: var(--fs-xl);
   font-weight: 400;
   line-height: 1.2;
-  cursor: pointer;
 }
 .manage-tabs--compact .manage-tab { min-height: 44px; padding: 10px 12px 12px; }
-.manage-tab[aria-selected='true'] { border-bottom-color: var(--term-accent); color: var(--term-fg); }
-.manage-tab:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .manage-tab__count { color: var(--term-muted); font-size: var(--fs-md); }
-@media (hover: hover) {
-  .manage-tab:hover { color: var(--term-fg); }
-}
 
 /* A list row whose button stretches over it, with its own buttons above. It
    lights for the pointer and for keyboard focus, not for a click's focus. */

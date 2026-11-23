@@ -6,9 +6,10 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { log } from '../services/logger';
 import { getDb, runInTransaction } from '../services/db';
-import { readPrefs, writePrefs, migrateFromSqlite } from '../services/prefsConfig';
+import { readSettingsPrefs, writePrefs } from '../services/prefsConfig';
 import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe } from '../services/chatPermissions';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
+import { writeDefaultChatServiceTier } from '../services/chatServiceTierPreferences';
 import { writeNodeUltracode } from '../services/chatUltracode';
 import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, isChatPermissionMode, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
 import { getNode } from '../services/dbRepository';
@@ -29,6 +30,7 @@ import { normalizeIncomingMessageRow } from '../services/messageSerialization';
 import { requireWorkspaceOwner, requireNodeOwner } from './middleware/ownership';
 import { ensureDurableGraphNode } from '../services/graphCommands';
 import { applyWorkspaceCommands, MAX_COMMANDS_PER_BATCH } from '../services/domainCommands';
+import { unifiedPagesFeature } from '../services/pages/savedPages';
 import { DomainError } from '../services/domainErrors';
 import { recordStructureChange, runWithStructureOrigin, structureEvents, structureOriginOf } from '../services/structureEvents';
 import { domainErrorResponse } from './domainErrorResponse';
@@ -98,7 +100,7 @@ function reservedNodeInTree(treeId: string): string | null {
   return rows.map((row) => row.id).find((id): id is string => typeof id === 'string' && isCheckinNodeId(id)) ?? null;
 }
 
-export function setupPersistenceRoutes(): express.Router {
+export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | Promise<void> } = {}): express.Router {
   const router = express.Router();
   router.use(requireRequestAccess);
 
@@ -210,8 +212,8 @@ export function setupPersistenceRoutes(): express.Router {
     res.json({ enabled, ...(session?.getSessionState ? { sessionState: session.getSessionState() } : {}) });
   });
 
-  // A chat's speed tier (null: standard). Sessions read it at every turn, so
-  // saving it is all a change takes.
+  // Save the chat's tier and remember it for new chats. Sessions read their
+  // own saved choice at every turn.
   router.put('/nodes/:nodeId/service-tier', refuseReservedNodeParam, requireNodeOwner, async (req, res) => {
     if (process.env.MICHI_CLOUD === '1' && !req.user?.id) return res.status(401).json({ error: 'unauthorized' });
     const { nodeId } = req.params;
@@ -221,7 +223,10 @@ export function setupPersistenceRoutes(): express.Router {
     const missing = await ensureRequestedGraphNode(req, nodeId, req.body?.graphPrerequisite);
     if (missing) return res.status(missing.status).json(missing.body);
     try {
-      writeNodeServiceTier(nodeId, serviceTier, req.user?.id);
+      runInTransaction(() => {
+        writeNodeServiceTier(nodeId, serviceTier, req.user?.id);
+        writeDefaultChatServiceTier(getDb(), serviceTier, req.user?.id);
+      });
     } catch (err) {
       const failure = domainErrorResponse(err);
       return res.status(failure.status).json({ error: failure.error });
@@ -262,6 +267,10 @@ export function setupPersistenceRoutes(): express.Router {
       artifactWriteAnswers: 'v1',
       // POST /workspaces/:id/commands rejects a larger batch (code too_many_commands).
       maxCommandsPerBatch: MAX_COMMANDS_PER_BATCH,
+      // Every Artifact is a page while Settings › Experimental › Unified pages
+      // is on (services/pages/savedPages.ts): the page directory, saved pages,
+      // pageId on artifact events. Absent, a frontend keeps the Artifacts drawer.
+      ...(unifiedPagesFeature.isEnabled() ? { unifiedPages: 'v1' as const } : {}),
     });
   });
 
@@ -829,28 +838,17 @@ export function setupPersistenceRoutes(): express.Router {
       const permissions = readChatPermissionSettings(req.user?.id);
       const permissionPrefs = { globalPermissions: permissions.global, permissionMode: permissions.mode,
         permissionApproveForMe: permissions.approveForMe === true, bypassPermissions: false };
-      const prefs = readPrefs();
-      if (!prefs) {
-        // One-time migration: if config.json has no prefs yet, seed from SQLite.
-        const db = getDb();
-        const row = db.prepare("SELECT value FROM meta WHERE key = 'user_prefs'").get() as { value: string } | undefined;
-        if (row) {
-          const legacy = JSON.parse(row.value);
-          migrateFromSqlite(legacy);
-          return res.json({ prefs: { ...readPrefs(), ...permissionPrefs } });
-        }
-        return res.json({ prefs: permissionPrefs });
-      }
-      res.json({ prefs: { ...prefs, ...permissionPrefs } });
+      res.json({ prefs: { ...readSettingsPrefs(), ...permissionPrefs } });
     } catch (err) {
       const mapped = jsonConfigErrorResponse(err);
       res.status(mapped?.status ?? 500).json(mapped?.body ?? { error: (err as Error).message });
     }
   });
 
-  router.put('/prefs', (req, res) => {
+  router.put('/prefs', async (req, res) => {
     try {
       writePrefs(req.body);
+      await options.onPrefsWritten?.();
       res.json({ ok: true });
     } catch (err) {
       const mapped = jsonConfigErrorResponse(err);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentCommand, SkillSummary } from 'michi-shared';
+import { isPresetName, type AgentCommand, type SkillSummary } from 'michi-shared';
 import { buildSlashEntries, liveSlashCommands, pickedSlashEntry, recordedSlashSkill, resolveSlashRun, type SlashSkillCatalog } from './slashEntries';
 
 function skill(overrides: Partial<SkillSummary> & Pick<SkillSummary, 'id' | 'name' | 'origin'>): SkillSummary {
@@ -81,6 +81,21 @@ describe('buildSlashEntries', () => {
     expect(resolveSlashRun('/compare queues', entries, row)).toMatchObject({ kind: 'skill', skill: { id: 'builtin:compare' }, args: 'queues' });
     const alone = buildSlashEntries({ runtimeId: 'claude', catalog: catalog([builtin('compare')]) });
     expect(resolveSlashRun('/compare', alone)).toMatchObject({ kind: 'skill', skill: { id: 'builtin:compare' }, args: '' });
+  });
+
+  it('lists the workspace\'s workflow presets after the built-in skills as Preset, and none takes the name of one of Michi\'s own commands', () => {
+    const preset = skill({ id: 'preset:review-loop', name: 'review-loop', origin: 'builtin', sourceLabel: 'Preset', modelInvocable: false, argumentHint: 'the change' });
+    const entries = buildSlashEntries({ runtimeId: 'claude', runtimeLabel: 'Claude', catalog: catalog([builtin('compare'), preset, claudeSkill('review-loop')]) });
+    expect(rows(entries.filter((entry) => entry.source !== 'local'))).toEqual([
+      ['compare', 'skill', undefined],
+      ['review-loop', 'skill', 'Preset'],
+      ['review-loop', 'skill', 'Claude'],
+    ]);
+    expect(entries.find((entry) => entry.skill?.id === 'preset:review-loop')).toMatchObject({ sourceLabel: 'Preset', hint: 'the change' });
+    expect(resolveSlashRun('/review-loop the retry design', entries)).toEqual({
+      kind: 'skill', skill: { id: 'preset:review-loop', name: 'review-loop', origin: 'builtin' }, args: 'the retry design',
+    });
+    for (const name of LOCAL) expect(isPresetName(name), name).toBe(false);
   });
 
   it('adds the live skill commands the catalog lacks, but not prompts', () => {

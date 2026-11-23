@@ -189,7 +189,9 @@ describe('MultiModelRunCard: the plan', () => {
   it('replaces a model from the ready list, where another row\'s model is not offered', async () => {
     const { card } = renderCard(run(view()));
     fireEvent.click(within(card).getByRole('button', { name: 'Replace Kiro · Fable 5.1' }));
-    const picker = await within(card).findByRole('dialog', { name: 'Replace Kiro · Fable 5.1 · ready models only' });
+    // A popover: in a portal, not in the card.
+    const picker = await screen.findByRole('dialog', { name: 'Replace Kiro · Fable 5.1 · ready models only' });
+    expect(card.contains(picker)).toBe(false);
     await waitFor(() => expect(within(picker).getByRole('button', { name: /GPT-6\.1 Sol/ })).toBeTruthy());
     const solOption = within(picker).getByRole('button', { name: /GPT-6\.1 Sol/ }) as HTMLButtonElement;
     expect(solOption.textContent).toContain('In the plan');
@@ -201,13 +203,13 @@ describe('MultiModelRunCard: the plan', () => {
       `${base}/plan`, 'PATCH', JSON.stringify({ op: 'replace', key: 't2', pick: { runtimeId: 'kiro', providerId: null, modelId: 'kopus' } }),
     ]));
     expect(calls()[0][0]).toBe(`${backendApiBase('local')}/multi-model/ready-models?workspaceId=ws`);
-    expect(within(card).queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('adds a model, and Start and Cancel post to the run', async () => {
     const { card } = renderCard(run(view()));
     fireEvent.click(within(card).getByRole('button', { name: '＋ Add model' }));
-    const picker = await within(card).findByRole('dialog', { name: 'Add a model · ready models only' });
+    const picker = await screen.findByRole('dialog', { name: 'Add a model · ready models only' });
     await waitFor(() => expect(within(picker).getByRole('button', { name: /GPT-6 Astra/ })).toBeTruthy());
     fireEvent.click(within(picker).getByRole('button', { name: /GPT-6 Astra/ }));
     await waitFor(() => expect(calls().at(-1)?.[2]).toBe(JSON.stringify({ op: 'add', pick: { runtimeId: 'codex', providerId: null, modelId: 'astra' } })));
@@ -217,32 +219,40 @@ describe('MultiModelRunCard: the plan', () => {
     await waitFor(() => expect(calls().at(-1)?.slice(0, 2)).toEqual([`${base}/cancel`, 'POST']));
   });
 
-  it('gives the focus back to the row after a pick, and Escape back to the toggle; Escape in another pane stays there', async () => {
-    const elsewhere = document.body.appendChild(document.createElement('textarea'));
-    try {
-      const { card } = renderCard(run(view()));
-      const toggle = within(card).getByRole('button', { name: 'Replace Kiro · Fable 5.1' });
-      toggle.focus();
-      fireEvent.click(toggle);
-      const picker = await within(card).findByRole('dialog');
-      await waitFor(() => expect(picker.contains(document.activeElement)).toBe(true));
-      elsewhere.focus();
-      fireEvent.keyDown(elsewhere, { key: 'Escape' });
-      expect(within(card).getByRole('dialog')).toBe(picker);
-      within(picker).getByRole('button', { name: /Fable 5\.1/ }).focus();
-      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-      expect(within(card).queryByRole('dialog')).toBeNull();
-      expect(document.activeElement).toBe(toggle);
-      // A pick disables ⇄ while the edit is sent: the focus stays in the row.
-      fireEvent.click(toggle);
-      const reopened = await within(card).findByRole('dialog');
-      await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
-      fireEvent.click(within(reopened).getByRole('button', { name: /Opus 5\.5/ }));
-      expect(within(card).queryByRole('dialog')).toBeNull();
-      expect(within(card).getAllByTestId('mm-plan-row')[1].contains(document.activeElement)).toBe(true);
-    } finally {
-      elsewhere.remove();
-    }
+  it('gives the focus to the row\'s model on open, back to the toggle on Escape, and to the row after a pick', async () => {
+    const { card } = renderCard(run(view()));
+    const toggle = within(card).getByRole('button', { name: 'Replace Kiro · Fable 5.1' });
+    toggle.focus();
+    fireEvent.click(toggle);
+    const picker = await screen.findByRole('dialog');
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('KFable 5.1Current'));
+    expect(picker.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    // A pick disables ⇄ while the edit is sent: the focus stays in the row.
+    fireEvent.click(toggle);
+    const reopened = await screen.findByRole('dialog');
+    await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
+    fireEvent.click(within(reopened).getByRole('button', { name: /Opus 5\.5/ }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(within(card).getAllByTestId('mm-plan-row')[1].contains(document.activeElement)).toBe(true);
+  });
+
+  it('a click in a progress row\'s picker opens no drawer', async () => {
+    const onOpenDrawer = vi.fn();
+    const { card } = renderCard(run(view({
+      phase: 'running', startedAt: NOW - 90_000,
+      threads: [sol({ steps: steps(['running', 'pending']) }), fable({ steps: steps(['failed', 'pending'], [{ error: 'session expired' }]) })],
+    })), { onOpenDrawer });
+    const row = within(card).getAllByTestId('mm-row')[1];
+    fireEvent.click(within(row).getByRole('button', { name: 'Replace model' }));
+    const picker = await screen.findByRole('dialog', { name: 'Replace Kiro · Fable 5.1 · ready models only' });
+    await waitFor(() => expect(within(picker).getByRole('button', { name: /Opus 5\.5/ })).toBeTruthy());
+    fireEvent.click(within(picker).getByText('Kiro'));
+    fireEvent.click(within(picker).getByRole('button', { name: /Opus 5\.5/ }));
+    await waitFor(() => expect(calls().at(-1)?.slice(0, 2)).toEqual([`${base}/threads/t2/replace`, 'POST']));
+    expect(onOpenDrawer).not.toHaveBeenCalled();
   });
 
   it('keeps rows looking the same under a hover (touch) and explains Fork on a tap', () => {
@@ -464,7 +474,7 @@ describe('MultiModelRunCard: progress', () => {
     expect(line.textContent).toContain('Long request: check it in the branch');
     const code = within(line).getByRole('button', { name: detail });
     fireEvent.click(code);
-    expect(code.className).toBe('open');
+    expect(code.classList.contains('open')).toBe(true);
     fireEvent.click(within(line).getByRole('button', { name: 'Open branch' }));
     expect(chat.actions!.openPanesSideBySide).toHaveBeenCalledWith('caller', ['c1'], { focusNodeId: 'c1' });
   });

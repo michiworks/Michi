@@ -28,8 +28,11 @@
  * that slept past it continues nothing). At its time it still needs: no
  * newer turn in the conversation (the user wrote, or Michi sent something),
  * no Stop in it meanwhile, nothing running or queued there, no approval or
- * question waiting; until then it waits. At most AT_ONCE continuations
- * run at once.
+ * question waiting, and no card in its reply waiting on an answer (a form,
+ * poll, choice or buttons, pages/chatBlockWait.ts): the turn would go on
+ * without the user's answer, and its reply would take the place of the one
+ * that asks, where Home, Today and the attention record read the wait.
+ * Until then it waits. At most AT_ONCE continuations run at once.
  *
  * How many. Each continuation is a visible user message
  * "[auto-continue n/3 · <reason>]" with the shared continuation prompt
@@ -65,6 +68,7 @@ import { isAssistantNode } from '../assistant/identity';
 import { requestAgentOwnerOrNull } from './agentOwner';
 import { openDbOrNull } from './db';
 import { log } from './logger';
+import { chatBlockAsk } from './pages/chatBlockWait';
 import { classifyTurnFailure } from './turnFailure';
 import { isMichiWorkConversation } from './turnGuard';
 
@@ -305,6 +309,8 @@ export class AutoContinue {
     const { hub } = this.deps;
     if (hub.isBusy(candidate.chatId)) return 'wait';
     if (hub.getPendingPermission(candidate.chatId) || hub.getPendingUserInput(candidate.chatId)) return 'wait';
+    // A card its reply shows waits on the user: a continuation would go on without their answer.
+    if (chatBlockAsk(candidate.agentOwner, candidate.nodeId)?.waiting) return 'wait';
     return 'go';
   }
 

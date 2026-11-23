@@ -4,7 +4,9 @@ import {
   AgentRunCompletionMode,
   AgentRunEventType,
   AgentRunStatus,
+  executionEnvironmentAccess,
   type AgentRunInputRequestV1,
+  type AgentRunInteractionDtoV1,
   type AgentRunDtoV1,
   type JsonValue,
   type EffectiveAgentDefinitionV1,
@@ -13,7 +15,7 @@ import {
   type StructuredRunErrorV1,
 } from 'michi-shared';
 import { AgentRunEventBus } from './agentRunEventBus';
-import { AgentRunInteractions } from './agentRunInteractions';
+import { AgentRunInteractions, permissionAnswer } from './agentRunInteractions';
 import { intersectPermissionPolicies } from './effectivePermissionPolicy';
 import { deriveParentPermissionSnapshot, type ParentPermissionPort } from './parentPermissionSnapshot';
 import { normalizeContextManifest } from './contextManifest';
@@ -22,6 +24,7 @@ import { deriveRunExpiresAt } from './agentRunRetention';
 import { isTerminalRunStatus } from './agentRunStateMachine';
 import { planAgentRunRecovery } from './agentRunRecovery';
 import { withDeadline } from '../runtimeLifecycle';
+import { log } from '../../services/logger';
 import type {
   AgentRunCoordinatorPorts,
   AgentRunExecutionOutcome,
@@ -39,6 +42,8 @@ interface LiveAttempt {
   environment: PreparedExecutionEnvironment;
   profileIndex: number;
   recoveryEnvelope: Parameters<typeof planAgentRunRecovery>[0]['recoveryEnvelope'];
+  /** Steering sent while a permission waited for its answer. */
+  heldInput?: Array<{ text: string; mode: AgentRunInputRequestV1['mode']; operationId: string }>;
 }
 
 interface PreparedResource {
@@ -56,6 +61,9 @@ export class AgentRunCoordinator {
   private readonly prepared = new Map<string, PreparedResource>();
   private readonly quiescing = new Set<string>();
   private readonly administrativeQuiescing = new Set<string>();
+  /** Per live Run: its wall-time timer, and the limit that stopped it. */
+  private readonly wallClocks = new Map<string, unknown>();
+  private readonly limitStops = new Map<string, StructuredRunErrorV1>();
 
   constructor(private readonly ports: AgentRunCoordinatorPorts) {
     this.clock = ports.clock ?? systemAgentRunClock;
@@ -102,7 +110,7 @@ export class AgentRunCoordinator {
         parentTurnId: input.parentTurnId, parentMessageId: input.parentMessageId,
         parentToolCallId: input.parentToolCallId, task: input.task,
         contextManifest: manifest, expectedResult: input.expectedResult,
-        executionEnvironment: environment.snapshot, expiresAt,
+        executionEnvironment: environment.snapshot, expiresAt, delegation: input.delegation ?? null,
         initialEvent: {
           type: AgentRunEventType.RunStatusChanged,
           payload: { version: 1, from: null, to: AgentRunStatus.Queued },
@@ -225,7 +233,7 @@ export class AgentRunCoordinator {
       }
       const committed = this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
         type: runtimeEvent.type, payload: runtimeEvent.payload, attemptId: attempt.id,
-      });
+      }, runtimeEvent.serviceTier ? { serviceTier: runtimeEvent.serviceTier } : undefined);
       this.events.publishCommitted(committed);
     };
     const spec = {
@@ -233,6 +241,7 @@ export class AgentRunCoordinator {
       task: run.task, effectiveDefinition: run.effectiveDefinition,
       contextManifest: run.contextManifest, expectedResult: run.expectedResult,
       executionEnvironment: run.executionEnvironment, recoveryEnvelope,
+      ...(run.effectiveDefinition.permissionPolicy.maxTokens != null ? { tokensUsed: this.recordedTokens(ownerUserId, runId) } : {}),
     };
     const handle = nativeResumeToken === null
       ? await this.ports.executor.start(spec, emit)
@@ -252,12 +261,14 @@ export class AgentRunCoordinator {
       await handle.cancel('Run ended before its runtime started').catch(() => undefined);
       return run;
     }
+    const startedAt = run.startedAt ?? this.clock.now();
     const runningEvent = this.ports.repository.appendEventAndProject(ownerUserId, runId, run.latestEventSeq, {
       type: AgentRunEventType.RunStatusChanged, attemptId: attempt.id,
       payload: { version: 1, from: run.status, to: AgentRunStatus.Running },
-    }, { status: AgentRunStatus.Running, activeAttemptId: attempt.id, startedAt: run.startedAt ?? this.clock.now() });
+    }, { status: AgentRunStatus.Running, activeAttemptId: attempt.id, startedAt });
     this.live.set(runId, live);
     this.events.publishCommitted(runningEvent);
+    this.armWallClock(ownerUserId, run, startedAt);
     // A cancel requested while the runtime started had no handle to stop.
     const requested = this.cancellationRequestedSince(ownerUserId, runId, claimedSeq);
     if (requested !== undefined) await handle.cancel(requested);
@@ -289,7 +300,7 @@ export class AgentRunCoordinator {
     }
     if (outcome.status === 'cancelled') {
       return this.finalize(ownerUserId, run, attemptId, leaseToken, 'cancelled', AgentRunStatus.Cancelled, null,
-        outcome.error ?? structuredError('cancelled', 'Run was cancelled', false));
+        this.limitStops.get(runId) ?? outcome.error ?? structuredError('cancelled', 'Run was cancelled', false));
     }
     const attempts = this.ports.repository.listAttempts(ownerUserId, runId);
     const plan = planAgentRunRecovery({ run, attempts, error: outcome.error, recoveryEnvelope: outcome.recoveryEnvelope ?? recoveryEnvelope });
@@ -317,6 +328,7 @@ export class AgentRunCoordinator {
   private finalize(ownerUserId: string, run: AgentRunDtoV1, attemptId: string, leaseToken: string,
     attemptStatus: 'completed' | 'failed' | 'cancelled', runStatus: AgentRunStatus.Completed | AgentRunStatus.Failed | AgentRunStatus.Cancelled,
     bundle: ResultBundleV1 | null, error: StructuredRunErrorV1 | null): AgentRunDtoV1 {
+    this.releaseLimits(run.id);
     const finalized = this.ports.repository.finalizeAttempt(ownerUserId, run.id, attemptId, leaseToken,
       attemptStatus, runStatus, bundle, error, run.latestEventSeq, {
         type: AgentRunEventType.RunStatusChanged,
@@ -334,17 +346,24 @@ export class AgentRunCoordinator {
     return this.ports.repository.getRun(ownerUserId, runId);
   }
 
-  async wait(ownerUserId: string, runId: string, timeoutMs: number): Promise<{
+  /** Waits for the Run's next event, or with untilTerminal until it ends or waits for an answer. */
+  async wait(ownerUserId: string, runId: string, timeoutMs: number, untilTerminal = false): Promise<{
     run: AgentRunDtoV1 | null; resultBundle: ResultBundleV1 | null; stillRunning: boolean;
   }> {
+    const settled = (current: AgentRunDtoV1 | null) => !current || isTerminalRunStatus(current.status)
+      || (untilTerminal && current.status === AgentRunStatus.Waiting);
     let run = this.ports.repository.getRun(ownerUserId, runId);
-    if (!run || isTerminalRunStatus(run.status)) return { run, resultBundle: run?.resultBundle ?? null, stillRunning: false };
-    await this.events.waitForEvent(runId, run.latestEventSeq, timeoutMs, this.clock);
-    run = this.ports.repository.getRun(ownerUserId, runId);
+    const deadline = this.clock.now() + timeoutMs;
+    while (!settled(run)) {
+      const event = await this.events.waitForEvent(runId, run!.latestEventSeq, Math.max(0, deadline - this.clock.now()), this.clock);
+      run = this.ports.repository.getRun(ownerUserId, runId);
+      if (!event || !untilTerminal) break;
+    }
     return { run, resultBundle: run?.resultBundle ?? null, stillRunning: !!run && !isTerminalRunStatus(run.status) };
   }
 
-  async input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string): Promise<boolean> {
+  /** `answersPermission` false: text that names a permission answer is steering too (a parent agent answers through respondInteraction). */
+  async input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission = true): Promise<boolean> {
     const run = this.ports.repository.getRun(ownerUserId, runId);
     if (!run) return false;
     const live = this.live.get(runId);
@@ -352,6 +371,7 @@ export class AgentRunCoordinator {
     if (request.expectedAttemptId && request.expectedAttemptId !== live.attemptId) throw new Error('expected Attempt does not match the active Attempt');
     const pending = this.ports.repository.listInteractions?.(ownerUserId, runId)
       .filter((interaction) => interaction.status === 'pending').at(-1);
+    if (pending) return this.inputWhileWaiting(ownerUserId, runId, live, pending, request, operationId, answersPermission);
     let current = this.requireRun(ownerUserId, runId);
     const queued = this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
       type: AgentRunEventType.SteeringQueued, attemptId: live.attemptId,
@@ -359,29 +379,75 @@ export class AgentRunCoordinator {
     });
     this.events.publishCommitted(queued);
     await live.handle.input(request.text, request.mode);
-    if (pending) this.interactions.resolve(ownerUserId, pending.id,
-      { version: 1, text: request.text }, `${operationId}:interaction`);
     current = this.requireRun(ownerUserId, runId);
     const applied = this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
       type: AgentRunEventType.SteeringApplied, attemptId: live.attemptId,
       payload: { version: 1, operationId, mode: request.mode },
     });
     this.events.publishCommitted(applied);
-    if (pending) this.continueLiveAttempt(runId, live);
+    return true;
+  }
+
+  /** Input while the Run waits for an answer. It answers the question, except
+   * that only an explicit answer (permissionAnswer) answers a permission: other
+   * text is steering, held until the permission is answered. */
+  private async inputWhileWaiting(ownerUserId: string, runId: string, live: LiveAttempt,
+    pending: AgentRunInteractionDtoV1, request: AgentRunInputRequestV1, operationId: string, answersPermission: boolean): Promise<boolean> {
+    if (pending.kind !== 'permission' || (answersPermission && permissionAnswer(request.text) !== null)) {
+      await this.answerInteraction(ownerUserId, runId, live, pending.id, { version: 1, text: request.text },
+        `${operationId}:interaction`);
+      return true;
+    }
+    (live.heldInput ??= []).push({ text: request.text, mode: request.mode, operationId });
+    const current = this.requireRun(ownerUserId, runId);
+    this.events.publishCommitted(this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
+      type: AgentRunEventType.SteeringQueued, attemptId: live.attemptId,
+      payload: { version: 1, operationId, mode: request.mode, text: request.text, heldForInteractionId: pending.id },
+    }));
     return true;
   }
 
   async respondInteraction(ownerUserId: string, runId: string, interactionId: string,
     response: JsonValue, operationId: string) {
     const interaction = this.ports.repository.getInteraction(ownerUserId, interactionId);
-    if (!interaction || interaction.runId !== runId) return null;
+    if (!interaction || interaction.runId !== runId || interaction.status !== 'pending') return null;
     const live = this.live.get(runId);
     if (!live || live.ownerUserId !== ownerUserId) throw new Error('live Run not found; interaction remains waiting');
+    if (interaction.kind === 'permission' && permissionAnswer(interactionResponseText(response)) === null) {
+      throw new Error('a permission answer must be allow, approve, allow_once, yes, allow_always, deny, reject or no');
+    }
+    return this.answerInteraction(ownerUserId, runId, live, interactionId, response, operationId);
+  }
+
+  private async answerInteraction(ownerUserId: string, runId: string, live: LiveAttempt, interactionId: string,
+    response: JsonValue, operationId: string) {
     await live.handle.input(interactionResponseText(response), 'queued');
     const resolved = this.interactions.resolve(ownerUserId, interactionId, response, operationId);
     if (!resolved) return null;
+    await this.applyHeldInput(ownerUserId, runId, live);
     this.continueLiveAttempt(runId, live);
     return resolved;
+  }
+
+  /** Delivers the steering held while a permission waited, before the Attempt continues. */
+  private async applyHeldInput(ownerUserId: string, runId: string, live: LiveAttempt): Promise<void> {
+    const held = live.heldInput ?? [];
+    live.heldInput = undefined;
+    for (const input of held) {
+      try {
+        await live.handle.input(input.text, input.mode);
+      } catch (error) {
+        log.warn('chat', 'Agent Run steering held for a permission was not delivered', {
+          runId, error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      const current = this.requireRun(ownerUserId, runId);
+      this.events.publishCommitted(this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
+        type: AgentRunEventType.SteeringApplied, attemptId: live.attemptId,
+        payload: { version: 1, operationId: input.operationId, mode: input.mode },
+      }));
+    }
   }
 
   heartbeatAll(): number {
@@ -423,6 +489,7 @@ export class AgentRunCoordinator {
     } finally {
       this.live.delete(runId);
       this.quiescing.delete(runId);
+      this.releaseLimits(runId);
     }
     return this.requireRun(live.ownerUserId, runId);
   }
@@ -466,7 +533,10 @@ export class AgentRunCoordinator {
     // lease expired ends now. One a live owner holds keeps the request, which
     // executeClaimed honors once its runtime has started.
     const cancelled = this.ports.repository.cancelRunWithoutHandle(ownerUserId, runId, reason);
-    if (cancelled) this.events.publishCommitted(cancelled);
+    if (cancelled) {
+      this.releaseLimits(runId);
+      this.events.publishCommitted(cancelled);
+    }
     return true;
   }
 
@@ -490,7 +560,48 @@ export class AgentRunCoordinator {
         { version: 1, reason }, `${operationId}:interaction:${interaction.id}`);
     }
     this.finalize(ownerUserId, this.requireRun(ownerUserId, runId), live.attemptId, live.leaseToken,
-      'cancelled', AgentRunStatus.Cancelled, null, structuredError('cancelled', 'Run was cancelled', false));
+      'cancelled', AgentRunStatus.Cancelled, null, this.limitStops.get(runId) ?? structuredError('cancelled', 'Run was cancelled', false));
+  }
+
+  /** The tokens of the Usage events the Run recorded: what its earlier Attempts, before a restart too, used. */
+  private recordedTokens(ownerUserId: string, runId: string): number {
+    let total = 0;
+    for (let afterSeq = -1; ;) {
+      const page = this.ports.repository.listEvents(ownerUserId, runId, afterSeq, 1_000);
+      for (const event of page) if (event.type === AgentRunEventType.Usage) total += usageTokens(event.payload);
+      if (page.length < 1_000) return total;
+      afterSeq = page[page.length - 1].seq;
+    }
+  }
+
+  /** Stops the Run once it has run for its policy's maxWallTimeMs since it first started. */
+  private armWallClock(ownerUserId: string, run: AgentRunDtoV1, startedAt: number): void {
+    this.clearWallClock(run.id);
+    const limitMs = run.effectiveDefinition.permissionPolicy.maxWallTimeMs;
+    const handle = this.clock.setTimeout(() => {
+      this.wallClocks.delete(run.id);
+      this.stopForLimit(ownerUserId, run.id, 'wall_time_exceeded', `Wall time limit reached: ${durationLabel(limitMs)}`);
+    }, Math.max(0, startedAt + limitMs - this.clock.now()));
+    // The timer alone must not keep the process alive.
+    (handle as { unref?: () => void } | null)?.unref?.();
+    this.wallClocks.set(run.id, handle);
+  }
+
+  private clearWallClock(runId: string): void {
+    const handle = this.wallClocks.get(runId);
+    if (handle !== undefined) this.clock.clearTimeout(handle);
+    this.wallClocks.delete(runId);
+  }
+
+  /** Cancels the Run with the limit as its reason, and its Attempt ends with that error. */
+  private stopForLimit(ownerUserId: string, runId: string, code: string, message: string): void {
+    this.limitStops.set(runId, { version: 1, code, category: 'terminal', message, retryable: false });
+    void this.cancel(ownerUserId, runId, message).catch(() => undefined);
+  }
+
+  private releaseLimits(runId: string): void {
+    this.clearWallClock(runId);
+    this.limitStops.delete(runId);
   }
 
   /** Quiesce one Run for destructive owner administration.
@@ -520,6 +631,7 @@ export class AgentRunCoordinator {
         );
         this.live.delete(runId);
         this.quiescing.delete(runId);
+        this.releaseLimits(runId);
         if (event) this.events.publishCommitted(event);
         return;
       } finally {
@@ -532,6 +644,7 @@ export class AgentRunCoordinator {
       null,
       'Run cancelled because its owner is being deleted',
     );
+    this.releaseLimits(runId);
     if (event) this.events.publishCommitted(event);
   }
 
@@ -559,17 +672,31 @@ function structuredError(code: string, message: string, retryable: boolean): Str
   return { version: 1, code, category: 'terminal', message, retryable };
 }
 
+/** A Usage event's tokens: input plus output. */
+function usageTokens(payload: JsonValue): number {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 0;
+  const count = (value: JsonValue | undefined) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  return count(payload.inputTokens) + count(payload.outputTokens);
+}
+
+function durationLabel(ms: number): string {
+  return ms % 60_000 === 0 ? `${ms / 60_000} min` : `${Math.round(ms / 1_000)} s`;
+}
+
 function interactionResponseText(response: JsonValue): string {
   if (typeof response === 'string') return response;
-  if (response && typeof response === 'object' && !Array.isArray(response)
-    && typeof response.text === 'string') return response.text;
+  if (response && typeof response === 'object' && !Array.isArray(response)) {
+    if (typeof response.text === 'string') return response.text;
+    // The Run pane's Allow and Deny.
+    if (typeof response.decision === 'string') return response.decision;
+  }
   return JSON.stringify(response);
 }
 
 function environmentLeaseFromSnapshot(run: AgentRunDtoV1): PreparedExecutionEnvironment {
   return {
     leaseId: `snapshot:${run.id}`, ownerRunId: run.id,
-    access: run.executionEnvironment.kind === 'git_worktree' ? 'read_write' : 'read_only',
+    access: executionEnvironmentAccess(run.executionEnvironment),
     snapshot: run.executionEnvironment,
     provenance: { version: 1, sourceRepositoryRoot: null, baseCommit: run.executionEnvironment.baseCommit ?? null,
       stagedPatchHash: null, unstagedPatchHash: null, untrackedFiles: [], skippedSensitivePaths: [] },

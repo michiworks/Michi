@@ -19,6 +19,7 @@ import {
 } from './dbOps';
 import type { DbEdit } from './views/viewTypes';
 import { isImeComposing } from '../../../../lib/ime';
+import { Button } from '../../../ui/controls';
 
 export const TYPE_ICON: Record<MichiDbColumnType, IconComponent> = {
   text: TypeIcon,
@@ -227,7 +228,7 @@ export function AddColumnButton({ db, view, edit }: { db: MichiDatabase; view: M
               })}
             </div>
             <div className="michi-db-form__actions">
-              <button type="submit" className="michi-db-btn michi-db-btn--primary">Add</button>
+              <Button type="submit" variant="primary" size="sm">Add</Button>
             </div>
           </form>
         </DbPopover>

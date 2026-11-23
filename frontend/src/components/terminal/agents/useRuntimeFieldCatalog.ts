@@ -1,10 +1,12 @@
 import React from 'react';
 import { fetchAgentStatus, fetchRuntimeCatalog } from '../../../services/api/agentRuntime';
+import { useAuthSession } from '../../../services/auth';
 import { useBackendScope } from '../../../hooks/useBackendScope';
 import { catalogKey, type RuntimeFieldCatalog } from './AgentRuntimeProfileFields';
 
 /** Advisory editor catalogs follow the edited resource, including remote reconnects. */
 export function useRuntimeFieldCatalog(connectionId?: string): RuntimeFieldCatalog | null {
+  const userId = useAuthSession()?.user.id;
   const scope = useBackendScope(connectionId);
   const lifetime = React.useMemo(() => ({ key: scope.key, disposed: false, pending: new Set<string>(), loaded: new Set<string>(), failed: new Set<string>(), timers: new Set<ReturnType<typeof setTimeout>>() }), [scope.key]);
   const [state, setState] = React.useState<{ key: string; catalog: Omit<RuntimeFieldCatalog, 'request'> | null }>({ key: scope.key, catalog: null });
@@ -24,7 +26,7 @@ export function useRuntimeFieldCatalog(connectionId?: string): RuntimeFieldCatal
     lifetime.pending.add(key);
     const load = async (attempt: number) => {
       try {
-        const response = await fetchRuntimeCatalog(runtimeId, providerId || undefined, { connectionId: scope.connectionId });
+        const response = await fetchRuntimeCatalog(runtimeId, providerId || undefined, { connectionId: scope.connectionId, userId });
         if (lifetime.disposed) return;
         if (!response.capabilities) throw new Error('Runtime catalog is not ready');
         const capabilities = response.capabilities;
@@ -51,7 +53,7 @@ export function useRuntimeFieldCatalog(connectionId?: string): RuntimeFieldCatal
       lifetime.pending.delete(key);
     };
     void load(0);
-  }, [scope.key, scope.connectionId, lifetime]);
+  }, [scope.key, scope.connectionId, lifetime, userId]);
   const retry = React.useCallback((runtimeId: string, providerId: string) => {
     lifetime.failed.delete(catalogKey(runtimeId, providerId));
     request(runtimeId, providerId);

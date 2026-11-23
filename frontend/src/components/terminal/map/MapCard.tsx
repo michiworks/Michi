@@ -50,8 +50,10 @@ export function MapCard({
   const hiddenTrailCount = trail.length - shownTrail.length;
   const streaming = node.status === 'streaming';
   const msgCount = nodeMessageCount(node);
+  const showBody = !expanded && !!body && body.trim() !== (node.title ?? '').trim();
   const classNames = ['map-card',
     streaming ? 'map-card--breathe' : '',
+    dim ? 'map-card--dim' : '',
     grow ? 'map-card--in' : '',
     anc ? 'map-card--anc' : '',
     mergeSource ? 'map-card--merge-source' : '',
@@ -71,7 +73,6 @@ export function MapCard({
         // Sharp corners everywhere — this is paper, not a chip.
         borderRadius: 0,
         cursor: 'pointer',
-        opacity: dim ? 0.45 : 1,
         boxShadow: '0 2px 6px color-mix(in srgb, var(--term-fg) 5%, transparent), 0 16px 40px -20px color-mix(in srgb, var(--term-fg) 22%, transparent)',
       }}
     >
@@ -118,7 +119,7 @@ export function MapCard({
           </div>
           <DisclosureChevron open={expanded} style={{ fontSize: 'var(--fs-md)', lineHeight: 1.8, color: 'var(--term-faint)' }} />
         </div>
-        {!expanded && body && (
+        {showBody && (
           <div style={{
             marginTop: 6, fontSize: 'var(--fs-xl)', lineHeight: 1.55, color: 'var(--term-mid)',
             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -127,9 +128,9 @@ export function MapCard({
         <div style={{ marginTop: 10, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {isMain && <span style={chipStyle('var(--term-accent-text)', 'var(--term-accent-f)')}>MAIN</span>}
           {isMerge && <span style={chipStyle('var(--term-mauve)', 'var(--term-mauve-f)')}>MERGED</span>}
-          {msgCount > 0 && <span style={chipStyle('var(--term-muted)', 'var(--term-alt)')}>{msgCount} msgs</span>}
+          {msgCount > 0 && <span style={chipStyle('var(--term-muted)', 'var(--term-alt)')}>{msgCount} {msgCount === 1 ? 'msg' : 'msgs'}</span>}
           {streaming ? (
-            <span style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-accent-text)' }}>
+            <span style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-run)' }}>
               <span className="map-card__live-dot">●</span> streaming
             </span>
           ) : node.lastAssistantAt ? (

@@ -1,4 +1,5 @@
 import { backendFetch, backendRequestOptions, beforeBackendWrite } from './backendRequest';
+import { MICHI_OVERLOAD_HEADER } from 'michi-shared';
 import { confirmBackendConnectionUnavailable } from './backendReachability';
 import { backendRequestUrl, connectionIdFromApiUrl, mapBackendPayload } from '../../config/backendIdentity';
 import { backendConnectionGeneration } from '../../config/backendConnectionState';
@@ -122,7 +123,7 @@ function postJsonWithUploadProgress<T>(
     };
     xhr.onabort = () => reject(new Error('upload cancelled'));
     xhr.onload = async () => {
-      if ([502, 503, 504].includes(xhr.status)) await confirmBackendConnectionUnavailable(connectionId, null, generation);
+      if ([502, 503, 504].includes(xhr.status) && !xhr.getResponseHeader?.(MICHI_OVERLOAD_HEADER)) await confirmBackendConnectionUnavailable(connectionId, null, generation);
       if (generation !== backendConnectionGeneration(connectionId)) {
         reject(new DOMException('Remote connection changed while uploading', 'AbortError'));
         return;

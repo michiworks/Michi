@@ -52,7 +52,7 @@ interface RunChatStreamOptions {
     /** It answers a block a reply showed (ChatMessage.blockAnswer). */
     blockAnswer?: import('michi-shared').BlockAnswerSource;
     /** The chats and artifacts it @-mentioned, so an edit or retry after a reload still attaches them. */
-    mentions?: Array<{ kind: 'context' | 'node'; refId: string; label: string }>;
+    mentions?: Array<{ kind: import('../lib/mentions').MentionKind; refId: string; label: string }>;
   };
   /** The skill this message runs; see streamMessage. */
   skill?: import('michi-shared').SkillInvocationRequest;

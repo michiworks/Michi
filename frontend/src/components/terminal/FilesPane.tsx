@@ -11,8 +11,10 @@ import MarkdownContent from '../MarkdownContent';
 import { DocIcon, ExternalLinkIcon, SearchIcon } from './icons';
 import { DisclosureChevron } from './primitives';
 import { isLocalProject } from '../../config/backendConnections';
-
-const MARKDOWN_EXTS = new Set(['md', 'mdx', 'markdown']);
+import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
+import { filePreviewKind } from '../../lib/filePreviewKind';
+import { openUnpreviewableFile } from '../../services/openWorkspaceFile';
+import { toast } from 'sonner';
 
 type DirectoryState =
   | { phase: 'loading'; entries: FileTreeEntry[] }
@@ -37,7 +39,7 @@ function basename(value: string): string {
 }
 
 export function workspaceRoots(project: Project | undefined): string[] {
-  if (!project) return [];
+  if (!project || !isLocalProject(project)) return [];
   const candidates = project.folders?.length
     ? project.folders.map((folder) => folder.path)
     : project.cwd ? [project.cwd] : [];
@@ -49,7 +51,7 @@ export function resolveArtifactSelection(artifact: ArtifactEntry, project: Proje
   const id = `artifact:${artifact.id}`;
   // folders[0] is the cwd; a project without a cwd keeps its first folder.
   const cwd = project?.cwd ?? project?.folders?.[0]?.path;
-  const absolutePath = artifactHostPath(artifact, project && { ...project, cwd }) ?? undefined;
+  const absolutePath = project && isLocalProject(project) ? artifactHostPath(artifact, { cwd }) ?? undefined : undefined;
   if (absolutePath && isAbsoluteFilePath(artifact.filePath)) return { id, label: artifact.name, absolutePath };
   return { id, label: artifact.name, absolutePath, artifactPath: artifact.filePath };
 }
@@ -160,7 +162,9 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
   }, [project, selection]);
 
   const extension = state.phase === 'loaded' ? state.result.extension.toLowerCase() : '';
-  const isMarkdown = MARKDOWN_EXTS.has(extension);
+  const previewKind = filePreviewKind(`file.${extension}`);
+  const isMarkdown = previewKind === 'markdown';
+  const isHtml = previewKind === 'html';
 
   return (
     <div style={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -169,16 +173,16 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
         <span title={selection?.absolutePath ?? selection?.artifactPath} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: selection ? 'var(--term-mid)' : 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>
           {selection ? selection.absolutePath ?? selection.artifactPath : '/'}
         </span>
-        {state.phase === 'loaded' && state.result.kind === 'text' && isMarkdown ? (
+        {state.phase === 'loaded' && state.result.kind === 'text' && (isMarkdown || isHtml) ? (
           <button type="button" className={`t-text-btn${viewMode === 'source' ? ' is-active' : ''}`} aria-pressed={viewMode === 'source'} onClick={() => setViewMode((value) => value === 'rendered' ? 'source' : 'rendered')}>
             Source
           </button>
         ) : null}
-        {selection?.absolutePath ? (
+        {selection?.absolutePath && getElectron()?.openPath ? (
           <button type="button" className="t-icon-btn" aria-label="Open file externally" title="Open externally" onClick={() => { void getElectron()?.openPath?.(selection.absolutePath!); }}><ExternalLinkIcon /></button>
         ) : null}
       </div>
-      <div className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: state.phase === 'loaded' && state.result.kind === 'image' ? 18 : '20px 22px 28px', color: 'var(--term-fg)' }}>
+      <div className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: state.phase === 'loaded' && (state.result.kind === 'pdf' || (isHtml && viewMode === 'rendered')) ? 0 : state.phase === 'loaded' && state.result.kind === 'image' ? 18 : '20px 22px 28px', color: 'var(--term-fg)' }}>
         {state.phase === 'empty' ? (
           <div style={{ minHeight: '100%', display: 'grid', placeItems: 'center', color: 'var(--term-muted)', textAlign: 'center' }}>
             <div>
@@ -190,13 +194,15 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
         ) : null}
         {state.phase === 'loading' ? <div style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>loading {selection?.label}…</div> : null}
         {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>{state.message}</div> : null}
+        {state.phase === 'loaded' && state.result.kind === 'pdf' && <FilePdfPreview title={selection?.label ?? 'PDF'} dataUrl={state.result.dataUrl} />}
+        {state.phase === 'loaded' && state.result.kind === 'text' && isHtml && viewMode === 'rendered' && <FileHtmlPreview title={selection?.label ?? 'HTML'} content={state.result.content} />}
         {state.phase === 'loaded' && state.result.kind === 'image' ? (
           <img src={state.result.dataUrl} alt={selection?.label ?? 'Preview'} style={{ display: 'block', maxWidth: '100%', maxHeight: '100%', margin: '0 auto', objectFit: 'contain' }} />
         ) : null}
         {state.phase === 'loaded' && state.result.kind === 'text' && isMarkdown && viewMode === 'rendered' ? (
           <MarkdownContent text={state.result.content} className="prose prose-sm max-w-none wrap-break-word" />
         ) : null}
-        {state.phase === 'loaded' && state.result.kind === 'text' && (!isMarkdown || viewMode === 'source') ? (
+        {state.phase === 'loaded' && state.result.kind === 'text' && ((!isMarkdown && !isHtml) || viewMode === 'source') ? (
           <pre style={{ margin: 0, minWidth: 'max-content', whiteSpace: 'pre', fontFamily: 'var(--message-code-font, monospace)', fontSize: 'var(--fs-md)', lineHeight: 1.6, color: 'var(--term-mid)', tabSize: 2 }}>{state.result.content}</pre>
         ) : null}
       </div>
@@ -219,6 +225,15 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState('');
   const [selection, setSelection] = useState<FileSelection | null>(null);
+
+  function selectFile(file: FileSelection) {
+    const path = file.artifactPath ?? file.absolutePath;
+    if (project && path && !filePreviewKind(path)) {
+      void openUnpreviewableFile(path, project).catch(error => toast.error(error.message));
+      return;
+    }
+    setSelection(file);
+  }
 
   const loadDirectory = useCallback(async (directory: string) => {
     const current = directoriesRef.current[directory];
@@ -277,7 +292,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
       style={shellStyle}
     >
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'grid', gridTemplateColumns: side.columns }}>
-        <Preview selection={selection} project={project} />
+        <Preview key={selection?.id} selection={selection} project={project} />
         <aside ref={side.columnRef} style={{ position: 'relative', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--term-line)' }}>
           <div style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', padding: '0 9px', borderBottom: '1px solid var(--term-line)' }}>
             <label className="ui-search ui-search--compact">
@@ -298,7 +313,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
                     {directories[root]?.phase === 'loading' ? <div style={{ padding: '5px 12px 5px 29px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>loading…</div> : null}
                     {directories[root]?.phase === 'error' ? <div style={{ padding: '5px 12px 5px 29px', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{(directories[root] as Extract<DirectoryState, { phase: 'error' }>).message}</div> : null}
                     {directories[root]?.entries.map((entry) => (
-                      <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => setSelection({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />
+                      <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => selectFile({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />
                     ))}
                   </div>
                 ) : null}
@@ -308,7 +323,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
               <section style={{ borderTop: '1px solid var(--term-line)', paddingTop: 6 }}>
                 <div style={{ height: 25, display: 'flex', alignItems: 'center', padding: '0 9px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)', fontWeight: 600, letterSpacing: 'var(--ls-wide)' }}>ARTIFACTS</div>
                 {artifactSelections.filter((artifact) => !normalizedFilter || artifact.label.toLocaleLowerCase().includes(normalizedFilter)).map((artifact) => (
-                  <button key={artifact.id} type="button" onClick={() => setSelection(artifact)} title={artifact.absolutePath ?? artifact.artifactPath} className={selection?.id === artifact.id ? 't-row-hover is-active' : 't-row-hover'} style={{ width: '100%', minHeight: 28, display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'center', gap: 4, padding: '3px 9px', border: 0, background: selection?.id === artifact.id ? 'var(--term-alt)' : 'transparent', color: selection?.id === artifact.id ? 'var(--term-fg)' : 'var(--term-mid)', cursor: 'pointer', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-sm)', textAlign: 'left' }}>
+                  <button key={artifact.id} type="button" onClick={() => selectFile(artifact)} title={artifact.absolutePath ?? artifact.artifactPath} className={selection?.id === artifact.id ? 't-row-hover is-active' : 't-row-hover'} style={{ width: '100%', minHeight: 28, display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'center', gap: 4, padding: '3px 9px', border: 0, background: selection?.id === artifact.id ? 'var(--term-alt)' : 'transparent', color: selection?.id === artifact.id ? 'var(--term-fg)' : 'var(--term-mid)', cursor: 'pointer', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-sm)', textAlign: 'left' }}>
                     <span aria-hidden style={{ color: 'var(--term-accent)', textAlign: 'center' }}>▤</span>
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{artifact.label}</span>
                   </button>

@@ -19,7 +19,9 @@ export type CompanionErrorCode =
   /** A fired or cancelled reminder cannot be paused or resumed. */
   | 'reminder_closed'
   /** Get started's workspace homes need scheduled jobs, which are off in this backend (MICHI_SCHEDULED_JOBS=0). */
-  | 'scheduler_off';
+  | 'scheduler_off'
+  /** An item's work could not start its conversation (itemWork.ts); the message says why. */
+  | 'start_failed';
 
 export class CompanionError extends Error {
   constructor(

@@ -1,13 +1,14 @@
-import { after, before, describe, test } from 'node:test';
+import { after, before, describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ChatStreamEvent, WorkflowRunDtoV1 } from 'michi-shared';
+import { parseMultiModelProposalResult, type ChatStreamEvent, type WorkflowRunDtoV1 } from 'michi-shared';
 import type { BackgroundSubscriber, StartRequestedSelfTurnArgs } from '../src/agents/chatHub';
-import { MultiModelError, type MultiModelToolCaller } from '../src/agents/multiModelTool';
+import { MultiModelError, proposeMultiModelPlanTool, type GraphProposalToolResult, type MultiModelToolCaller, type PresetDraftToolResult } from '../src/agents/multiModelTool';
 import type { AgentRuntime, AgentSession } from '../src/agents/types';
 import type { PermissionAnswered } from '../src/services/attentionSignals';
 import { readNodePermissionSetting, writeChatPermissionSettings } from '../src/services/chatPermissions';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import type { CreateChildInput, OpenedChild } from '../src/services/multiModel/childThreads';
+import { readPresets, savePreset } from '../src/services/multiModel/graph/presetStore';
 import { MultiModelOrchestrator } from '../src/services/multiModel/orchestrator';
 import { ReadyModelsService } from '../src/services/multiModel/readyModels';
 import { SqliteMultiModelStore, type MultiModelRunRecord } from '../src/services/multiModel/store';
@@ -90,6 +91,7 @@ class FakeChat {
     return true;
   }
   holdsSession() { return false; }
+  isActive() { return false; }
   getPendingPermission(chatId: string) { return this.pending.get(chatId) ?? null; }
   subscribeBackground(sub: BackgroundSubscriber) { this.subs.push(sub); return () => {}; }
   onCancel(listener: (request: { chatId: string; turnId: string }) => void) { this.cancelListeners.add(listener); return () => {}; }
@@ -181,6 +183,40 @@ const THREE_THREADS = {
   ...TWO_THREADS,
   threads: [...TWO_THREADS.threads, { runtime: 'alpha', model: 'a2', context: 'fresh', prompt: 'Which cache?' }],
 };
+
+const GRAPH = {
+  title: 'Cache review',
+  plan: {
+    task: 'Which cache should we use? Have it reviewed.',
+    lanes: [{ key: 'author', label: 'Author', runtime: 'beta', model: 'b1', context: 'fork' }, { key: 'reviewer', label: 'Reviewer', runtime: 'gamma' }],
+    steps: [
+      { id: 'draft', lane: 'author', prompt: 'Draft the cache design.' },
+      { id: 'review', lane: 'reviewer', prompt: 'Review the draft.', inputs: ['draft'] },
+    ],
+  },
+};
+
+const REVISED_GRAPH = {
+  ...GRAPH,
+  plan: {
+    ...GRAPH.plan,
+    lanes: [...GRAPH.plan.lanes, { key: 'second', label: 'Second reviewer', runtime: 'alpha', model: 'a2' }],
+    steps: [...GRAPH.plan.steps, { id: 'second-review', lane: 'second', prompt: 'Review the draft too.', inputs: ['draft'] }],
+  },
+};
+
+const ASK = { mode: 'ask', approveForMe: false } as const;
+
+/** Sets MICHI_WORKFLOW_PLANS for the rest of the test; the test's end restores it. */
+function workflowPlans(t: TestContext): (value: string | undefined) => void {
+  const prior = process.env.MICHI_WORKFLOW_PLANS;
+  t.after(() => { if (prior === undefined) delete process.env.MICHI_WORKFLOW_PLANS; else process.env.MICHI_WORKFLOW_PLANS = prior; });
+  return (value) => { if (value === undefined) delete process.env.MICHI_WORKFLOW_PLANS; else process.env.MICHI_WORKFLOW_PLANS = value; };
+}
+
+async function proposeGraph(h: Harness, args: Record<string, unknown>, extra: Partial<MultiModelToolCaller> = {}): Promise<GraphProposalToolResult> {
+  return await h.orchestrator.propose(h.toolCaller(extra), args) as GraphProposalToolResult;
+}
 
 function harness(opts: { permission?: string; seed?: { ws: string; tree: string; caller: string }; workflowStore?: WorkflowRunStore; chat?: FakeChat } = {}): Harness {
   const seed = opts.seed ?? seedCaller(opts.permission);
@@ -348,6 +384,25 @@ describe('MultiModelOrchestrator', () => {
     controller.abort();
     await rejectsWith(h.orchestrator.propose(h.toolCaller(), TWO_THREADS, { signal: controller.signal }), 'refused', /stopped before the plan was shown/);
     assert.equal(count(), before);
+  });
+
+  test('list_ready_models ends with the chat\'s workflow presets, only while workflow plans are on', async (t) => {
+    const h = harness();
+    const args = [{ name: 'task', hint: 'the question', required: true }];
+    savePreset({ ownerUserId: OWNER, workspaceId: h.ws }, {
+      name: 'cache-review', title: 'Cache review', whenToUse: 'Choosing a cache', args, slots: [],
+      plan: {
+        title: '', lanes: [{ key: 'l1', label: 'Beta', runtime: 'beta', context: 'fresh', access: 'write' }],
+        steps: [{ id: 's1', lane: 'l1', prompt: '{task}', inputs: [], minInputs: 0, quorumWaitMin: 0, timeoutMin: 20 }],
+        finish: { kind: 'deliver', step: 's1' }, limits: {},
+      },
+    }, 1);
+    assert.equal('presets' in await h.orchestrator.listReadyModels(h.toolCaller()), false);
+    process.env.MICHI_WORKFLOW_PLANS = 'on';
+    t.after(() => { delete process.env.MICHI_WORKFLOW_PLANS; });
+    const listed = await h.orchestrator.listReadyModels(h.toolCaller());
+    assert.deepEqual(Object.keys(listed), ['version', 'runtimes', 'current', 'presets']);
+    assert.deepEqual(listed.presets, [{ name: 'cache-review', whenToUse: 'Choosing a cache', args }]);
   });
 
   test('editPlan removes, restores, replaces and adds rows within the limits', async () => {
@@ -1318,7 +1373,7 @@ describe('MultiModelOrchestrator', () => {
   });
 
   test('recovery: a proposed plan is re-attached; a running run settles its receipts and is interrupted', async () => {
-    // The real store: hub.recover() writes the proposal back as cancelled, and both round-trip through run_json.
+    // The real store: both runs round-trip through run_json.
     const workflowStore = new SqliteWorkflowRunStore();
     const h = harness({ workflowStore });
     const proposed = await h.propose();
@@ -1408,5 +1463,180 @@ describe('MultiModelOrchestrator', () => {
     await rejectsWith(h.orchestrator.stopThread(OWNER, runId, 't1'), 'not_running');
     await rejectsWith(h.orchestrator.retryThread(OWNER, runId, 't1'), 'thread_not_retryable');
     await rejectsWith(h.orchestrator.stopThread(OWNER, runId, 't9'), 'not_found');
+  });
+  test('workflow plans: proposing again revises the card in place, anchored to the revising turn', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    const first = await proposeGraph(h, GRAPH);
+    assert.deepEqual({ ...first, runId: undefined, nativeId: undefined }, {
+      status: 'proposed', runId: undefined, nativeId: undefined, shape: 'graph', revision: 1,
+      lanes: [
+        { key: 'author', label: 'Author', runtime: 'beta', model: 'b1', access: 'write', context: 'fork' },
+        { key: 'reviewer', label: 'Reviewer', runtime: 'gamma', access: 'read-only', context: 'fresh' },
+      ],
+      steps: [{ id: 'draft', lane: 'author', inputs: [], wave: 1 }, { id: 'review', lane: 'reviewer', inputs: ['draft'], wave: 2 }],
+      finish: { kind: 'synthesize', from: ['review'] },
+      plan: first.plan,
+      next: first.next,
+    });
+    assert.match(first.plan, /^- reviewer "Reviewer": Gamma · Default model, read-only, fresh$/m, 'the prose names the defaults Michi filled in');
+    assert.match(first.runId, /^wfr_/);
+    assert.match(first.nativeId, /^mm_/);
+
+    insertMessage(h.caller, `m-revise-${seeds}`, 'user', 'Have Alpha review it too.');
+    const turn = { turnId: `turn-revise-${h.caller}`, assistantId: `m-assistant-revise-${h.caller}` };
+    const tool = await proposeMultiModelPlanTool(h.toolCaller({ turn }), REVISED_GRAPH, {}, h.orchestrator);
+    const revised = JSON.parse(tool.content[0].text) as GraphProposalToolResult;
+    assert.deepEqual(parseMultiModelProposalResult(revised), { status: 'proposed', shape: 'graph', runId: first.runId, nativeId: first.nativeId, revision: 2 },
+      'the receipt reads the tool\'s result as the same card\'s revision 2');
+    assert.deepEqual(revised.steps.map((step) => step.id), ['draft', 'review', 'second-review']);
+    const record = store.getAnyRunById(first.runId)!;
+    assert.deepEqual([record.status, record.callerTurnId, record.callerMessageId, record.askMessageId],
+      ['proposed', turn.turnId, turn.assistantId, `m-revise-${seeds}`]);
+    const view = h.run(first.runId).multiModelGraph;
+    assert.ok(view && !('unsupported' in view));
+    assert.deepEqual([view.planRevision, view.callerMessageId, view.steps.length], [2, turn.assistantId, 3]);
+    assert.deepEqual(store.listRunsForCaller(h.caller, ['proposed', 'cancelled']).map((run) => run.id), [first.runId], 'one run, one card');
+
+    await h.orchestrator.startRunV2(OWNER, first.runId, { expectedRevision: 2, autonomy: ASK });
+    await until(() => h.created.length === 1, 'the fork lane opened');
+    assert.equal(h.created[0].askMessageId, `m-revise-${seeds}`, 'the fork is cut after the revision request');
+  });
+
+  test('workflow plans: a multi-model plan is replaced by a workflow plan, and the other way round', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    const detail = (runId: string) => (store.getAnyRunById(runId)!.state as { statusDetail?: string | null }).statusDetail;
+    const threads = await h.propose();
+    const graph = (await proposeGraph(h, GRAPH)).runId;
+    assert.notEqual(graph, threads);
+    assert.deepEqual([store.getAnyRunById(threads)!.status, detail(threads)], ['cancelled', 'Replaced by a newer plan']);
+    const again = await h.propose();
+    assert.deepEqual([store.getAnyRunById(graph)!.status, detail(graph)], ['cancelled', 'Replaced by a newer plan']);
+    assert.deepEqual(store.listRunsForCaller(h.caller, ['proposed']).map((run) => run.id), [again]);
+  });
+
+  test('workflow plans: Start with the revision the card showed before the agent revised it is revision_mismatch', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    const { runId } = await proposeGraph(h, GRAPH);
+    await proposeGraph(h, REVISED_GRAPH);
+    await rejectsWith(h.orchestrator.startRunV2(OWNER, runId, { expectedRevision: 1, autonomy: ASK }), 'revision_mismatch', /revision 2/);
+    assert.equal(store.getAnyRunById(runId)!.status, 'proposed');
+    await h.orchestrator.startRunV2(OWNER, runId, { expectedRevision: 2, autonomy: ASK });
+    // A revision that comes after Start finds the run started.
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), GRAPH), 'refused', /already running/);
+    assert.equal((store.getAnyRunById(runId)!.plan as { planRevision?: number }).planRevision, 2);
+  });
+
+  test('workflow plans: the deliver turn cannot propose: it is stored as the synthesis', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    const deliverPlan = { title: 'Draft', plan: { ...GRAPH.plan, lanes: [GRAPH.plan.lanes[0]], steps: [GRAPH.plan.steps[0]], finish: { kind: 'deliver', step: 'draft' } } };
+    const { runId } = await proposeGraph(h, deliverPlan);
+    await h.orchestrator.startRunV2(OWNER, runId, { expectedRevision: 1, autonomy: ASK });
+    const turnEnding = (suffix: string) => [...h.chat.turns.keys()].find((id) => id.startsWith('mm-') && id.endsWith(suffix));
+    await until(() => !!turnEnding('-draft-a1'), 'the step began');
+    h.chat.answer(turnEnding('-draft-a1'), 'The draft.');
+    await until(() => !!turnEnding('-fin-a1'), 'the deliver turn began');
+    const finish = turnEnding('-fin-a1')!;
+    assert.equal(store.turn(finish)?.role, 'synthesis');
+    const deliver = { turnId: finish, assistantId: replyId(h.caller, finish) };
+    await rejectsWith(h.orchestrator.propose(h.toolCaller({ turn: deliver }), GRAPH), 'refused');
+    h.chat.answer(finish, 'Here is the draft.');
+    await until(() => store.getAnyRunById(runId)!.status === 'completed', 'delivered');
+    await rejectsWith(h.orchestrator.propose(h.toolCaller({ turn: deliver }), GRAPH), 'refused', /Write the synthesis/);
+  });
+
+  test('workflow plans: a turn whose two proposals failed gets too_many_attempts; off, a plan is not read at all', async (t) => {
+    const plans = workflowPlans(t);
+    const h = harness();
+    plans(undefined);
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), GRAPH), 'invalid', /threads must list/);
+    plans('on');
+    const broken = { ...GRAPH, plan: { ...GRAPH.plan, steps: [{ id: 'draft', lane: 'nope', prompt: 'Draft it.' }] } };
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), broken), 'plan_invalid', /steps\[0\]\.lane/);
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), { ...GRAPH, threads: TWO_THREADS.threads }), 'invalid', /exactly one of threads/);
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), GRAPH), 'too_many_attempts');
+    assert.equal(store.listRunsForCaller(h.caller, ['proposed']).length, 0);
+    // The count is the turn's: the next turn proposes, and a multi-model plan stays as it was.
+    const next = h.toolCaller({ turn: { turnId: `turn-next-${h.caller}`, assistantId: `m-next-${h.caller}` } });
+    assert.equal((await h.orchestrator.propose(next, GRAPH) as GraphProposalToolResult).shape, 'graph');
+    assert.ok(await h.propose());
+  });
+
+  test('workflow presets: a preset proposes its plan, expanded for its args; an unknown one is preset_not_found', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    savePreset({ ownerUserId: OWNER, workspaceId: null }, {
+      name: 'cache-review', title: 'Cache review', whenToUse: 'Choosing a cache', args: [{ name: 'task', hint: 'the question', required: true }],
+      slots: [{ key: 'reviewers', label: 'Reviewers', default: { runtime: 'gamma' } }],
+      plan: {
+        title: '', limits: {}, finish: { kind: 'deliver', step: 'review' },
+        lanes: [
+          { key: 'author', label: 'Author', runtime: 'beta', model: 'b1', context: 'fork', access: 'write' },
+          { key: 'reviewer', label: 'Reviewer', runtime: 'slot:reviewers', context: 'fresh', access: 'read-only' },
+        ],
+        steps: [
+          { id: 'draft', lane: 'author', prompt: 'Answer: {task}', inputs: [], minInputs: 0, quorumWaitMin: 0, timeoutMin: 20 },
+          { id: 'review', lane: 'reviewer', prompt: 'Review the answer.', inputs: [{ step: 'draft', select: 'final' }], minInputs: 1, quorumWaitMin: 0, timeoutMin: 20 },
+        ],
+      },
+    }, 1);
+    const proposed = await proposeGraph(h, { preset: 'cache-review', args: { task: 'LRU or LFU?' } });
+    assert.deepEqual(proposed.lanes.map((lane) => lane.runtime), ['beta', 'gamma']);
+    const { plan } = store.getAnyRunById(proposed.runId)! as { plan: { title: string; task: string; presetRef?: unknown; steps: Array<{ prompt: string }> } };
+    assert.deepEqual([plan.title, plan.task, plan.presetRef, plan.steps[0].prompt], ['Cache review', 'LRU or LFU?', { name: 'cache-review', revision: 1 }, 'Answer: LRU or LFU?']);
+    await assert.rejects(h.orchestrator.propose(h.toolCaller(), { preset: 'nope', args: { task: 'x' } }), (error: unknown) => {
+      assert.ok(error instanceof MultiModelError);
+      assert.deepEqual([error.code, error.status, error.field?.path], ['preset_not_found', 404, 'preset']);
+      return true;
+    });
+    await rejectsWith(h.orchestrator.propose(h.toolCaller(), { preset: 'cache-review' }), 'plan_invalid', /^args\.task: /);
+  });
+
+  test('workflow presets: a draft waits on its run for Save or Discard; one named like a preset updates it, one version up', async (t) => {
+    workflowPlans(t)('on');
+    const h = harness();
+    const { runId } = await proposeGraph(h, GRAPH);
+    const draft = {
+      fromRunId: runId, name: 'cache-loop', title: 'Cache review', whenToUse: 'Choosing a cache',
+      args: [{ name: 'task', hint: 'the question', required: true }],
+      slots: [{ key: 'reviewers', label: 'Reviewers', default: { runtime: 'gamma' } }],
+      plan: { ...GRAPH.plan, task: undefined, lanes: [GRAPH.plan.lanes[0], { key: 'reviewer', label: 'Reviewer', runtime: 'slot:reviewers' }] },
+    };
+    const proposeDraft = async (patch: Record<string, unknown> = {}) => await h.orchestrator.propose(h.toolCaller(), { presetDraft: { ...draft, ...patch } }) as PresetDraftToolResult;
+    const first = await proposeDraft();
+    assert.deepEqual({ ...first, next: undefined }, { status: 'preset_proposed', runId, draftRevision: 1, next: undefined });
+    const presetDraft = () => (h.run(runId).multiModelGraph as { presetDraft?: Record<string, unknown> }).presetDraft;
+    const savedPreset = () => readPresets(OWNER, h.ws).find((preset) => preset.name === 'cache-loop');
+    assert.deepEqual(presetDraft(), {
+      revision: 1, status: 'proposed', name: 'cache-loop', title: 'Cache review', whenToUse: 'Choosing a cache', args: draft.args,
+      slots: [{ key: 'reviewers', label: 'Reviewers', runtimeId: 'gamma', runtimeLabel: 'Gamma', modelLabel: 'Default model' }],
+    });
+    const stored = (store.getAnyRunById(runId)!.state as { presetDraft?: { preset: { plan: { lanes: unknown[]; steps: Array<{ prompt: string; minInputs: number }> } } } }).presetDraft!.preset.plan;
+    assert.deepEqual(stored.lanes[1], { key: 'reviewer', label: 'Reviewer', runtime: 'slot:reviewers', context: 'fresh', access: 'read-only' }, 'saved normalized, on its slot');
+    assert.deepEqual(stored.steps.map((step) => step.minInputs), [0, 1]);
+
+    await rejectsWith(h.orchestrator.confirmPresetDraft(OWNER, runId, 2), 'not_proposed', /newer draft/);
+    await h.orchestrator.confirmPresetDraft(OWNER, runId, 1);
+    assert.equal(presetDraft()?.status, 'saved');
+    assert.deepEqual([savedPreset()?.revision, savedPreset()?.workspaceId], [1, null], 'a new preset is for every workspace of its owner');
+    await rejectsWith(h.orchestrator.confirmPresetDraft(OWNER, runId, 1), 'not_proposed', /already saved/);
+
+    await rejectsWith(proposeDraft(), 'plan_invalid', /exists \(version 1\)/);
+    const update = await proposeDraft({ updates: 'cache-loop', whenToUse: 'Any cache question' });
+    assert.deepEqual([update.draftRevision, update.overwrites], [2, { name: 'cache-loop', revision: 1 }]);
+    assert.equal(presetDraft()?.overwrites, 1);
+    const savedFirst = { revision: 1, status: 'saved', name: 'cache-loop', title: 'Cache review', presetRevision: 1 };
+    assert.deepEqual(presetDraft()?.answered, [savedFirst], 'the saved draft stays saved on its card');
+    await h.orchestrator.discardPresetDraft(OWNER, runId, 2);
+    assert.deepEqual([presetDraft()?.status, savedPreset()?.revision], ['discarded', 1]);
+    await proposeDraft({ updates: 'cache-loop', whenToUse: 'Any cache question' });
+    await h.orchestrator.confirmPresetDraft(OWNER, runId, 3);
+    assert.deepEqual([savedPreset()?.revision, savedPreset()?.whenToUse], [2, 'Any cache question']);
+    assert.deepEqual(presetDraft()?.answered, [
+      savedFirst, { revision: 2, status: 'discarded', name: 'cache-loop', title: 'Cache review' }, { ...savedFirst, revision: 3, presetRevision: 2 },
+    ]);
   });
 });

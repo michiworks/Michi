@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronRightIcon } from '../../icons';
 import type { MemoryGuess } from 'michi-shared';
 import { onMemoryChanged, runSelfCreate } from '../../../../state/memory/memoryNotifications';
-import { confirmMemoryGuess, fetchMemoryGuesses, isMemoryNotFound, rejectMemoryGuess } from '../../../../services/api/memories';
+import { confirmMemoryGuess, dismissMemoryGuess, fetchMemoryGuesses, isMemoryNotFound, rejectMemoryGuess } from '../../../../services/api/memories';
+import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button } from '../../../ui/controls';
 import { SettingsSection } from './SettingsSection';
 
@@ -11,7 +12,8 @@ import { SettingsSection } from './SettingsSection';
  * memories (GET /api/memory-guesses), which agents never use until the user
  * confirms one. Collapsed, shown only while there is a guess, with no count:
  * nothing here asks for the user's attention. That's right saves the guess as
- * a memory of the user's; Not true drops it for good.
+ * a memory of the user's; Not true drops it for good; Not worth keeping drops
+ * it with the memories under it that Michi saved on its own.
  */
 
 const RELOAD_DEBOUNCE_MS = 250;
@@ -20,12 +22,12 @@ function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'unknown error';
 }
 
-export function MemoryGuesses({ memoryOn, reloadKey, onConfirmed }: {
+export function MemoryGuesses({ memoryOn, reloadKey, onMemoriesChanged }: {
   memoryOn: boolean;
   /** Changes when every memory was deleted: the guesses are read again. */
   reloadKey: number;
-  /** A guess became a memory of the user's. */
-  onConfirmed?: () => void;
+  /** A guess became a memory of the user's, or took memories with it. */
+  onMemoriesChanged?: () => void;
 }) {
   const [guesses, setGuesses] = useState<MemoryGuess[]>([]);
   const [open, setOpen] = useState(false);
@@ -71,7 +73,7 @@ export function MemoryGuesses({ memoryOn, reloadKey, onConfirmed }: {
         <ul id={listId} className="memory-guesses__list" aria-label="Guesses">
           {guesses.map((guess) => (
             <GuessItem key={guess.id} guess={guess} memoryOn={memoryOn} onStale={() => { void load(); }}
-              onSettled={(confirmed) => { settled(guess.id); if (confirmed) onConfirmed?.(); }} />
+              onSettled={(changed) => { settled(guess.id); if (changed) onMemoriesChanged?.(); }} />
           ))}
         </ul>
       )}
@@ -82,21 +84,31 @@ export function MemoryGuesses({ memoryOn, reloadKey, onConfirmed }: {
 function GuessItem({ guess, memoryOn, onSettled, onStale }: {
   guess: MemoryGuess;
   memoryOn: boolean;
-  /** Answered: confirmed (true) or rejected. */
-  onSettled: (confirmed: boolean) => void;
+  /** Answered; `changed` when memories were saved or deleted with it. */
+  onSettled: (changed: boolean) => void;
   /** The guess no longer applies (its memories changed, or it was answered elsewhere). */
   onStale: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const answer = async (right: boolean) => {
+  const answer = async (choice: 'right' | 'wrong' | 'not_worth') => {
+    const removable = guess.cites.filter((cite) => cite.byMichi).length;
+    if (choice === 'not_worth' && removable > 0 && !await confirmDialog({
+      title: removable === 1 ? 'Delete the memory it’s based on?' : `Delete the ${removable} memories it’s based on?`,
+      message: `Michi saved ${removable === 1 ? 'it' : 'them'} on its own. Agents won’t read ${removable === 1 ? 'it' : 'them'} again; `
+        + `the conversations stay.${removable < guess.cites.length ? ' Memories you saved stay too.' : ''}`,
+      confirmLabel: 'Delete',
+      danger: true,
+    })) return;
     setBusy(true);
     setError(null);
     try {
-      if (right) await runSelfCreate(() => confirmMemoryGuess(guess.id));
-      else await rejectMemoryGuess(guess.id);
-      onSettled(right);
+      let changed = choice === 'right';
+      if (choice === 'right') await runSelfCreate(() => confirmMemoryGuess(guess.id));
+      else if (choice === 'wrong') await rejectMemoryGuess(guess.id);
+      else changed = await dismissMemoryGuess(guess.id) > 0;
+      onSettled(changed);
     } catch (failure) {
       setBusy(false);
       const code = (failure as { code?: string | null })?.code;
@@ -120,8 +132,9 @@ function GuessItem({ guess, memoryOn, onSettled, onStale }: {
         </ul>
       )}
       <div className="memory-guesses__actions">
-        <Button size="sm" variant="primary" disabled={busy || !memoryOn} onClick={() => { void answer(true); }}>That’s right</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void answer(false); }}>Not true</Button>
+        <Button size="sm" variant="primary" disabled={busy || !memoryOn} onClick={() => { void answer('right'); }}>That’s right</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void answer('wrong'); }}>Not true</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void answer('not_worth'); }}>Not worth keeping</Button>
       </div>
       {error && <p className="memory-guesses__error" role="alert">{error}</p>}
     </li>

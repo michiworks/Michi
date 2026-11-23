@@ -329,6 +329,7 @@ export function itemLine(item: CompanionItemDto, now: number): string {
   if (link) parts.push(materialLine(link, 300));
   const facts = factsText(item.facts, now);
   if (facts) parts.push(`facts: ${facts}`);
+  if (item.triage) parts.push(`reviewed: ${item.triage.choice} — ${materialLine(item.triage.reason, 300)}`);
   if (item.feedback === 'down') parts.push(`the user marked it not useful${item.feedbackReason ? ` (${item.feedbackReason})` : ''}`);
   if (item.feedback === 'up') parts.push('the user marked it useful');
   // What a check-in raised today, so the next one sees it and lowers it, or leaves it, instead of raising it again.
@@ -422,9 +423,10 @@ function standingBlocks(input: StandingInput): string[] {
     blocks.push(fill('block.goals', { goals: input.goals.map((goal) => goalLine(goal, input.now)).join('\n') }));
   }
   const notes = materialBlock(input.notes, COMPANION_LIMITS.maxNotesChars + 100);
-  blocks.push(notes
-    ? fill('block.notes', { revision: input.notesRevision, notes })
-    : fill('block.notesEmpty', { revision: input.notesRevision }));
+  const softChars = COMPANION_LIMITS.notesSoftChars;
+  blocks.push(!notes ? fill('block.notesEmpty', { revision: input.notesRevision })
+    : input.notes.length > softChars ? fill('block.notesLong', { revision: input.notesRevision, notes, chars: input.notes.length, softChars })
+      : fill('block.notes', { revision: input.notesRevision, notes }));
   if (input.cardResults.length > 0) {
     blocks.push(fill('block.cardResults', { results: input.cardResults.map(cardResultLine).join('\n') }));
   }
@@ -454,6 +456,7 @@ export interface CompanionItemFeedback {
 
 /** Everything a hidden turn's note is made of; the kind decides which parts it shows. */
 export interface CompanionTurnView {
+  turnedDown?: readonly string[];
   kind: CompanionTurnKind;
   material: CompanionMaterial;
   /** Items the changes name that are not in material.open any more (resolved, dismissed, muted), by id. */
@@ -648,14 +651,26 @@ export function composeCompanionTurn(view: CompanionTurnView): string {
     fill('block.runTime', { runTime: formatRunTime(material.now) }),
     ...standingBlocks({ ...material, waitingCards: view.waitingCards ?? [] }),
   ];
+  if (material.reviewItems?.length) {
+    blocks.push('Review each assigned item before alerting the user. For stalled work read the relevant conversation or review, identify the blocker and next action, and advance work within your existing permissions. Record each result with companion_triage_item. Use notify only when the user should be interrupted, keep for work that can wait, digest for information, and dismiss for irrelevant items. Omit a separate alert about these items.');
+    blocks.push(collectorData(material.reviewItems.map(item => itemLine(item, material.now))));
+  }
+  if (material.triageFeedback?.length) {
+    blocks.push('Turn these user corrections into short email rules in Working notes using companion_save_notes. Keep the existing notes and generalize only what the user corrected. Update the filter if useful.');
+    blocks.push(collectorData(material.triageFeedback.map(entry => `${materialLine(entry.title, 150)}: ${entry.reason}`)));
+  }
+  if (material.confirmEmailAddress) blocks.push(`Ask once which email addresses belong to the user. Suggest ${materialLine(material.confirmEmailAddress, 180)} and let them supply another.`);
   const off = offSourcesBlock(view.offSources);
   if (off) blocks.push(off);
   const recent = recentConversationBlock(view.recentConversation ?? [], material.now);
   if (recent) blocks.push(recent);
+  const declined = view.turnedDown?.length
+    ? [fill('block.turnedDown'), ...view.turnedDown.slice(0, 15).map((line) => `- ${materialLine(line, 300)}`)] : [];
   if (view.kind === 'worker_report') {
     for (const report of material.reports) blocks.push(workerReportBlock(report, view));
+    if (declined.length) blocks.push(collectorData(declined));
   } else {
-    blocks.push(collectorData(dataLines(view)));
+    blocks.push(collectorData([...dataLines(view), ...declined]));
   }
   blocks.push(body(view));
   return blocks.join('\n\n');
@@ -799,7 +814,7 @@ export interface CompanionPostFact {
 
 // 'brief' and 'catch_up' no longer run (2026-11-17); a post one of them left still reads.
 const POST_KIND_WORDS: Record<CompanionCheckinKind, string> = {
-  welcome: 'first welcome', heartbeat: 'heartbeat', wake: 'wake', brief: 'morning brief', worker_report: 'worker report', catch_up: 'catch-up',
+  triage: 'email review', welcome: 'first welcome', heartbeat: 'heartbeat', wake: 'wake', brief: 'morning brief', worker_report: 'worker report', catch_up: 'catch-up',
 };
 
 /** A check-in's kind in words: `wake`, `worker report`, `heartbeat`. */

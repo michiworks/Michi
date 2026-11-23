@@ -19,12 +19,17 @@ vi.mock('../services/api', () => ({
 const connectRemoteDesktop = vi.hoisted(() => vi.fn());
 vi.mock('../services/api/backendConnections', () => ({ connectRemoteDesktop }));
 
+/** Picks a machine from the machine row's menu. */
+function pickMachine(label: string) {
+  fireEvent.click(screen.getByRole('button', { name: /^machine / }));
+  fireEvent.click(screen.getByText(label, { selector: '[role^="menuitem"]' }));
+}
+
 function renderDialog(overrides: Partial<React.ComponentProps<typeof NewWorkspaceDialog>> = {}) {
   const props: React.ComponentProps<typeof NewWorkspaceDialog> = {
     open: true,
     onClose: vi.fn(),
     onCreate: vi.fn(),
-    onSkip: vi.fn(),
     ...overrides,
   };
   const view = render(<NewWorkspaceDialog {...props} />);
@@ -38,7 +43,7 @@ describe('NewWorkspaceDialog closing', () => {
     let finish!: (value: unknown) => void;
     connectRemoteDesktop.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const dialog = renderDialog();
-    fireEvent.change(screen.getByLabelText('Backend connection'), { target: { value: '__add_remote__' } });
+    pickMachine('Connect SSH…');
     fireEvent.change(screen.getByLabelText('Remote SSH host'), { target: { value: 'dev-box' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(connectRemoteDesktop).toHaveBeenCalledTimes(1);
@@ -53,7 +58,7 @@ describe('NewWorkspaceDialog closing', () => {
     });
 
     dialog.rerender({ open: true });
-    expect((screen.getByLabelText('Backend connection') as HTMLSelectElement).value).toBe('local');
+    expect(screen.getByRole('button', { name: 'machine This computer' })).toBeTruthy();
     expect(screen.queryByPlaceholderText('/home/you/project')).toBeNull();
   });
 });
@@ -80,10 +85,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
     await act(async () => {
-      const addBtn = screen.getByText((_content, el) =>
-        el?.tagName === 'BUTTON' && el.textContent === '+ Add folder',
-      );
-      fireEvent.click(addBtn);
+      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
     });
 
     expect(screen.getByRole('alert').textContent).toMatch(/overlaps with an existing folder/i);
@@ -106,10 +108,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
     await act(async () => {
-      const addBtn = screen.getByText((_content, el) =>
-        el?.tagName === 'BUTTON' && el.textContent === '+ Add folder',
-      );
-      fireEvent.click(addBtn);
+      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
     });
 
     expect(screen.getByText(/overlaps with an existing folder/i)).toBeTruthy();
@@ -133,10 +132,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
     await act(async () => {
-      const addBtn = screen.getByText((_content, el) =>
-        el?.tagName === 'BUTTON' && el.textContent === '+ Add folder',
-      );
-      fireEvent.click(addBtn);
+      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
     });
 
     expect(screen.getByText('second')).toBeTruthy();
@@ -152,7 +148,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove folder' }));
   });
 
-  it('lets the keyboard reach a folder\'s Make primary and remove, with no pointer over the row', async () => {
+  it('lets the keyboard reach a folder\'s set cwd and remove, with no pointer over the row', async () => {
     let callCount = 0;
     mockElectron = {
       chooseFolder: vi.fn().mockImplementation(async () => {
@@ -165,18 +161,18 @@ describe('NewWorkspaceDialog multi-folder', () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
     await act(async () => {
-      fireEvent.click(screen.getByText((_content, el) => el?.tagName === 'BUTTON' && el.textContent === '+ Add folder'));
+      fireEvent.click(screen.getByRole('button', { name: 'add folder' }));
     });
-    // Never hovered: both controls are in the document, revealed by focus.
-    const makePrimary = screen.getByRole('button', { name: 'Make primary' });
+    // Never hovered: set cwd is in the document, revealed by focus; × always shows.
+    const setCwd = screen.getByRole('button', { name: 'set cwd' });
     const remove = screen.getAllByRole('button', { name: 'Remove folder' })[1];
-    for (const control of [makePrimary, remove]) {
-      expect(control.classList.contains('t-reveal')).toBe(true);
-      expect(control.style.color).not.toBe('transparent');
-    }
-    expect(makePrimary.closest('.t-reveal-host')).toBe(remove.closest('.t-reveal-host'));
-    fireEvent.click(makePrimary);
-    expect(screen.getByText('second').closest('.t-reveal-host')?.textContent).toContain('Primary');
+    expect(setCwd.classList.contains('t-reveal')).toBe(true);
+    expect(remove.classList.contains('t-reveal')).toBe(false);
+    expect(setCwd.closest('.t-reveal-host')).toBe(remove.closest('.t-reveal-host'));
+    fireEvent.click(setCwd);
+    expect(screen.getByText('second').closest('.t-reveal-host')?.textContent).toContain('cwd');
+    // The name follows the folder the agent starts in.
+    expect(screen.getByPlaceholderText('second')).toBeTruthy();
   });
 
   it('creates without folders when none are added', () => {
@@ -196,7 +192,7 @@ describe('NewWorkspaceDialog multi-folder', () => {
       updatedAt: 1,
     }]);
     const props = renderDialog();
-    fireEvent.change(screen.getByLabelText('Backend connection'), { target: { value: 'remote-1' } });
+    pickMachine('Build server');
     fireEvent.change(screen.getByPlaceholderText('/home/you/project'), { target: { value: '/srv/project' } });
     fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
     expect(props.onCreate).toHaveBeenCalledWith(
@@ -205,7 +201,6 @@ describe('NewWorkspaceDialog multi-folder', () => {
       [expect.objectContaining({ path: '/srv/project' })],
       'remote-1',
     );
-    expect(screen.queryByRole('button', { name: /open quick chat/i })).toBeNull();
   });
 
   it('shows browser fallback notice when using showDirectoryPicker', async () => {

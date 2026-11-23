@@ -84,8 +84,8 @@ describe('createBackgroundTurnBinding', () => {
     dispatchChatStreamEvent(deleted, handlers);
 
     expect(onSpawnBranches).toHaveBeenCalledTimes(1);
-    expect(onArtifactSaved).toHaveBeenCalledWith('notes', '/tmp/notes.md', 12, undefined);
-    expect(onArtifactUpdated).toHaveBeenCalledWith('notes', '/tmp/notes.md', 18, undefined);
+    expect(onArtifactSaved).toHaveBeenCalledWith('notes', '/tmp/notes.md', 12, undefined, undefined);
+    expect(onArtifactUpdated).toHaveBeenCalledWith('notes', '/tmp/notes.md', 18, undefined, undefined);
     expect(onArtifactDeleted.mock.calls).toEqual([['notes', 'ctx-1']]);
     expect(lastTurnRef.current).toBe('self-turn-1');
     expect(lastSeqRef.current).toBe(4);

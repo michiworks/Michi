@@ -1,7 +1,8 @@
 /**
  * Michi itself as a Companion source (DESIGN §5, R2.2, R2.4): which of the
  * user's conversations wait on them (an approval or a question in a running
- * turn, a failed or interrupted last turn, a reply that ends in a question),
+ * turn, a failed or interrupted last turn, a reply that ends in a question
+ * or shows a form, poll, choice or buttons nobody answered yet),
  * which have waited for days (stalled), which finished since the user last
  * had them on screen (done, by `nodes.viewed_at`), and which scheduled jobs'
  * latest run failed.
@@ -23,7 +24,8 @@
  * the user had the conversation on screen since, or after a week, as on the
  * Spaces Home and the sidebar's Failed mark (homeSections' failureSettled).
  * A conversation the Companion delegated is not "done" while
- * its worker report covers it (SYNTHESIS D5).
+ * its worker report covers it (SYNTHESIS D5). Nor is one Michi started for a Today item
+ * (itemWorkStore.ts): that item's row shows its result.
  *
  * Versions encode the state only (R2.7): waiting / stalled / done, the turn,
  * its reply and what it waits for. Entering stalled is a new version, so it
@@ -40,8 +42,10 @@ import { COMPANION_LIMITS, TURN_ENDED_EARLY, isAssistantWorkspaceSettings, isSys
 import { LOCAL_AGENT_OWNER_ID } from '../../agentOwner';
 import { getDb } from '../../db';
 import { notTemporaryChatSql } from '../../memory/temporaryChat';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql, type ChatBlockAsk } from '../../pages/chatBlockWait';
 import { failureSettled, lastQuestion, serverLiveWait, STALLED_AFTER_MS, type HomeLiveWaitReader } from '../../pages/homeSections';
 import { stableHash } from '../observations';
+import { itemWorkNodeIdsSince } from '../itemWorkStore';
 import { getItemByKey, listDelegationsSince, resolveItems } from '../repository';
 import type {
   CompanionDraftInput,
@@ -58,8 +62,12 @@ const SOURCE = 'michi' as const;
 const POLL_MS = MINUTE_MS;
 /** A finished conversation the user does not open stays "done" this long. */
 export const MICHI_DONE_WINDOW_MS = 3 * DAY_MS;
-/** A conversation that has waited on the user longer than this is abandoned: no item. */
-export const MICHI_ABANDONED_AFTER_MS = 30 * DAY_MS;
+/**
+ * A conversation that has waited on the user longer than this is abandoned:
+ * no item. The Spaces Home and the attention service let a card nobody
+ * answered go at the same age, so the one value lives with the cards.
+ */
+export const MICHI_ABANDONED_AFTER_MS = CHAT_BLOCK_WAIT_MAX_AGE_MS;
 /** Most conversations one poll reports, newest first; more makes the poll incomplete (no absence counts). */
 const MAX_CONVERSATIONS = 500;
 const MAX_JOBS = 200;
@@ -74,7 +82,7 @@ const ENDED_EARLY: Readonly<Record<string, string>> = TURN_ENDED_EARLY;
 
 // ── Reading conversations ───────────────────────────────────────────────────
 
-interface ConversationRow {
+export interface ConversationRow {
   turn_id: string;
   node_id: string;
   workspace_id: string;
@@ -94,6 +102,14 @@ interface ConversationRow {
   reply_head: string | null;
   reply_tail: string | null;
   asks: number;
+  /** The reply shows a card: a form, poll, choice or buttons (show_blocks). */
+  shows_card: number;
+  /**
+   * What a completed reply's chat blocks ask (chatBlockWait.ts), read with
+   * the row (withBlockAsks): for a poll in the worker thread, so classifying
+   * reads nothing more on the main thread. Absent when the reply shows no card.
+   */
+  block_ask?: ChatBlockAsk | null;
   replied: number;
 }
 
@@ -112,7 +128,7 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
       w.name AS workspace_name,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,substr(t.error,1,400) AS error,t.started_at,t.updated_at,t.completed_at,
       a.id AS reply_id,substr(a.content,1,400) AS reply_head,substr(rtrim(COALESCE(a.content,'')),-800) AS reply_tail,
-      ${TRAILING_QUESTION_SQL} AS asks,
+      ${TRAILING_QUESTION_SQL} AS asks,${replyShowsCardSql('a')} AS shows_card,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
         AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied
     FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
@@ -124,20 +140,27 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
 
 /**
  * Conversations that can be in a section now: a running or failed latest
- * turn, a reply ending in a question, or one that completed in the done
- * window; none whose latest turn is older than the abandoned cut-off.
+ * turn, a reply ending in a question or showing a card, or one that
+ * completed in the done window; none whose latest turn is older than the
+ * abandoned cut-off.
  */
-function candidateRows(owner: string, now: number): ConversationRow[] {
+export function candidateRows(owner: string, now: number): ConversationRow[] {
   const sql = `${CONVERSATION_SELECT}
       AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?
-      AND (t.status IN ('active','error') OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>?)))`;
-  return getDb().prepare(sql).all(...ownerParams(owner), now - MICHI_ABANDONED_AFTER_MS, now - MICHI_DONE_WINDOW_MS) as unknown as ConversationRow[];
+      AND (t.status IN ('active','error') OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>? OR ${replyShowsCardSql('a')})))`;
+  return withBlockAsks(owner, getDb().prepare(sql).all(...ownerParams(owner), now - MICHI_ABANDONED_AFTER_MS, now - MICHI_DONE_WINDOW_MS) as unknown as ConversationRow[]);
 }
 
 function rowsForNodes(owner: string, nodeIds: readonly string[]): ConversationRow[] {
   if (nodeIds.length === 0) return [];
-  return getDb().prepare(`${CONVERSATION_SELECT} AND n.id IN (${nodeIds.map(() => '?').join(',')})`)
-    .all(...ownerParams(owner), ...nodeIds) as unknown as ConversationRow[];
+  return withBlockAsks(owner, getDb().prepare(`${CONVERSATION_SELECT} AND n.id IN (${nodeIds.map(() => '?').join(',')})`)
+    .all(...ownerParams(owner), ...nodeIds) as unknown as ConversationRow[]);
+}
+
+/** The rows, each completed reply that shows a card with what it asks, read on the reader's thread. */
+function withBlockAsks(owner: string, rows: ConversationRow[]): ConversationRow[] {
+  for (const row of rows) if (row.turn_status === 'completed' && row.shows_card) row.block_ask = chatBlockAsk(owner, row.node_id);
+  return rows;
 }
 
 /** Settings JSON of a workspace an agent may read: not a hidden system one, "Let AI navigate this workspace" not off. */
@@ -163,7 +186,8 @@ function conversationTitle(row: Pick<ConversationRow, 'title' | 'first_user'>): 
   return line ? oneLine(line, TITLE_MAX) : 'Untitled conversation';
 }
 
-type WaitKind = 'approval' | 'question' | 'asked' | 'failed' | 'interrupted';
+/** `block`: a form, poll, choice or buttons in the reply wait for the answer (chatBlockWait.ts). */
+type WaitKind = 'approval' | 'question' | 'asked' | 'block' | 'failed' | 'interrupted';
 
 /** Why a conversation waits on the user, and since when; null when it does not. */
 function waitOf(row: ConversationRow, live: HomeLiveWaitReader): { kind: WaitKind; summary: string; at: number } | null {
@@ -182,6 +206,9 @@ function waitOf(row: ConversationRow, live: HomeLiveWaitReader): { kind: WaitKin
     const line = firstLine(row.error);
     return { kind: 'failed', summary: line ? oneLine(`Failed: ${line}`, SUMMARY_MAX) : 'Failed', at };
   }
+  // As the Spaces Home reads it: a reply with chat blocks asks through them, whatever its stored text ends with.
+  const ask = row.turn_status === 'completed' ? row.block_ask : null;
+  if (ask) return ask.waiting ? { kind: 'block', summary: oneLine(chatBlockWaitSummary(ask.waiting), SUMMARY_MAX), at } : null;
   if (row.turn_status === 'completed' && row.asks) {
     const question = lastQuestion(row.reply_tail ?? '');
     return { kind: 'asked', summary: oneLine(question ? `Asked: ${question}` : 'Asked you a question', SUMMARY_MAX), at };
@@ -498,6 +525,8 @@ export interface CompanionMichiSourceOptions {
   live?: HomeLiveWaitReader;
   /** Whose workspaces (default: the local agent owner). */
   ownerUserId?: string;
+  /** The conversations a poll classifies (default: candidateRows on this thread); the server reads them in a worker thread (backgroundReader.ts). */
+  readConversations?: (ownerUserId: string, now: number) => Promise<ConversationRow[]>;
 }
 
 export interface CompanionMichiSource extends CompanionSource {
@@ -512,10 +541,12 @@ class MichiSource implements CompanionMichiSource {
   readonly kind = SOURCE;
   private readonly live: HomeLiveWaitReader;
   private readonly owner: string;
+  private readonly readConversations: (ownerUserId: string, now: number) => Promise<ConversationRow[]>;
 
   constructor(options: CompanionMichiSourceOptions) {
     this.live = options.live ?? serverLiveWait;
     this.owner = options.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
+    this.readConversations = options.readConversations ?? (async (owner, now) => candidateRows(owner, now));
   }
 
   intervalMs(_settings: CompanionSettings): number {
@@ -527,23 +558,27 @@ class MichiSource implements CompanionMichiSource {
       return { source: SOURCE, ok: false, complete: false, observations: [], error: 'disabled', detail: 'Off in Companion settings' };
     }
     try {
-      return this.collect(ctx.now);
+      return await this.collect(ctx.now);
     } catch {
       return { source: SOURCE, ok: false, complete: false, observations: [], error: 'tool_error', detail: 'Could not read your Michi conversations' };
     }
   }
 
-  private collect(now: number): SourcePollResult {
+  private async collect(now: number): Promise<SourcePollResult> {
+    const rows = await this.readConversations(this.owner, now);
     const delegations = new Map(listDelegationsSince(now - MICHI_DONE_WINDOW_MS - DAY_MS).map((delegation) => [delegation.nodeId, delegation]));
+    // A conversation started for a Today item shows its result on that item's row, not as a "done" item of its own.
+    const itemWork = itemWorkNodeIdsSince(now - MICHI_DONE_WINDOW_MS - DAY_MS);
     const conversations: Observation[] = [];
     const counts = { waiting: 0, stalled: 0, done: 0 };
-    for (const row of candidateRows(this.owner, now)) {
+    for (const row of rows) {
       if (!readableWorkspace(row.workspace_settings)) continue;
       const state = this.classify(row, now);
       if (!state) continue;
       if (state.section === 'done') {
         const delegation = delegations.get(row.node_id);
-        state.delegated = !!delegation && (delegation.state === 'following' || delegation.lastReportedMessageId === state.replyId);
+        state.delegated = itemWork.has(row.node_id)
+          || (!!delegation && (delegation.state === 'following' || delegation.lastReportedMessageId === state.replyId));
       }
       counts[state.section] += 1;
       conversations.push(observe(`michi:node:${state.nodeId}`, state, conversationVersion(state), now));

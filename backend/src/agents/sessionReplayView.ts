@@ -57,6 +57,7 @@ function storedMetadata(raw: ReplayRow['metadata']): Record<string, unknown> | n
 const POST_LABEL: Record<CompanionPostMetadata['kind'], string> = {
     heartbeat: 'a check-in',
     wake: 'a check-in',
+    triage: 'an email review',
     catch_up: 'a catch-up',
     brief: 'a morning brief',
     worker_report: 'a worker update',

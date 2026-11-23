@@ -45,6 +45,17 @@ describe('Meta agent stop reasons', () => {
     assert.equal(isSignInFailure(null), false);
   });
 
+  test('AWS credential loading and export failures recover as sign-in failures', () => {
+    for (const error of [
+      'stream disconnected before completion: failed to load AWS credentials: AWS credential export command exited with exit status: 1',
+      'AWS credential export command exited with exit status: 1',
+      'AWS credentials unavailable. Refresh your credentials in your terminal, then retry.',
+    ]) {
+      assert.deepEqual(classify(error, 'codex'), { reason: 'signed-out', message: 'Codex could not load AWS credentials' });
+      assert.equal(isSignInFailure(`${error}. Paused after 5 failed runs in a row.`), true);
+    }
+  });
+
   test('Kiro startup and Crew readiness failures surface as signed out', () => {
     assert.equal(classify(new KiroSignedOutError().message, 'kiro').reason, 'signed-out');
     assert.equal(classify('Kiro CLI setup or sign-in is required', 'crew').reason, 'signed-out');

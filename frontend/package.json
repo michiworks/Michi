@@ -81,7 +81,7 @@
     "build": "npm --prefix .. run shared:build && npm run build:raw",
     "build:raw": "vite build",
     "typecheck": "npm --prefix .. run shared:build && npm run typecheck:raw",
-    "typecheck:raw": "tsc --noEmit --incremental --tsBuildInfoFile .typecheck.tsbuildinfo",
+    "typecheck:raw": "tsc --noEmit",
     "check:unused": "npm --prefix .. run shared:build && tsc -p tsconfig.unused.json",
     "lint": "eslint src",
     "preview": "vite preview",

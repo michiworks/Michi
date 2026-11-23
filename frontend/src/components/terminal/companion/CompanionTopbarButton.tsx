@@ -43,7 +43,6 @@ export function CompanionTopbarButton() {
           minWidth: 26,
           height: 26,
           padding: '0 6px',
-          color: panel.open ? undefined : 'var(--term-faint)',
           flexShrink: 0,
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}

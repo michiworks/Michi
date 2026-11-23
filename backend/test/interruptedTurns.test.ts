@@ -93,3 +93,14 @@ test('a dismissed turn stays dismissed; another owner cannot dismiss or see it',
   assert.equal(dismissInterruptedTurn('alice', item.turnId), true, 'dismissing twice is fine');
   assert.deepEqual(listInterruptedTurns('alice', NOW).items, []);
 });
+
+
+test('applies the item limit after excluding newer ordinary errors and dismissed turns', () => {
+  const eligible = Array.from({ length: INTERRUPTED_TURN_LIMITS.items }, () => chat([{ status: 'error', error: 'backend_restarted', completedAt: NOW - 2000 }]));
+  for (let i = 0; i < INTERRUPTED_TURN_LIMITS.items; i++) chat([{ status: 'error', error: 'ordinary error', completedAt: NOW - 1000 }]);
+  const dismissed = chat([{ status: 'error', error: 'backend_restarted', completedAt: NOW }]);
+  const newest = listInterruptedTurns(OWNER, NOW).items[0];
+  assert.equal(newest.nodeId, dismissed);
+  assert.ok(dismissInterruptedTurn(OWNER, newest.turnId));
+  assert.deepEqual(new Set(listInterruptedTurns(OWNER, NOW).items.map(item => item.nodeId)), new Set(eligible));
+});

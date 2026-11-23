@@ -18,7 +18,8 @@ against a dedicated folder such as `/tmp/michi-live-TASK`, with separate `data/`
 and `config/` children. Supply an unused `PORT`, `MICHI_BIND_HOST=127.0.0.1`,
 `MICHI_DATA_DIR=/tmp/michi-live-TASK/data`,
 `MICHI_CONFIG_DIR=/tmp/michi-live-TASK/config`,
-`MICHI_ENABLED_RUNTIMES=claude,codex,kiro,pi`, and `MICHI_CUSTOM_AGENTS=1`.
+and `MICHI_ENABLED_RUNTIMES=claude,codex,kiro,pi`; then turn on Settings ›
+Experimental › Agent Runs (server pref `enableAgentRuns`).
 Keep `MICHI_CLOUD` unset and `MICHI_SCHEDULED_JOBS` enabled. Do not set
 `MICHI_CLAUDE_BARE=1` for native AskUserQuestion coverage. Reuse the machine's
 existing authenticated native CLI environment and existing authorized Pi keys;

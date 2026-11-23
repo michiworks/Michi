@@ -7,6 +7,7 @@ import { displayPath, formatAgo } from './workspaceList';
 import { _resetForTest, getManageWorkspaceId } from '../../../state/manageRoute';
 import { setKnownBackendConnections } from '../../../config/backendConnections';
 import { installTouchContextMenu, LONG_PRESS_MS } from '../../../lib/touchContextMenu';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../../services/serverAttentionStore';
 
 const base = { chatIds: [], edges: [], activeTreeId: null, artifacts: [] };
 const tree = (id: string, lastActiveAt: number) => ({ id, rootNodeId: `${id}-root`, createdAt: 0, lastActiveAt });
@@ -358,6 +359,21 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('reads a workspace whose workflow waits on a tool approval as waiting', () => {
     expect(selectWorkspaceLive(phoneNodes, new Set(['p-1'])).get('ws-p')).toEqual({ waiting: 'p-1', running: null });
+  });
+
+  it('reads a workspace whose thread\'s card waits on an answer as needing your answer', () => {
+    receiveServerAttentionFrame('local', 'attention_notification', JSON.stringify({
+      id: 'attn-1', key: 'node:p-1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+      target: { type: 'node', nodeId: 'p-1', workspaceId: 'ws-p' }, createdAt: 1, claimedByWindowId: null, claimedAt: null,
+    }));
+    try {
+      render(<TerminalWorkspaces onNav={vi.fn()} />);
+      expect(within(rowOf('ws-p')).getByText('Needs your answer')).toBeTruthy();
+      expect(within(rowOf('ws-p')).getByText('Pinned thread')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /2 needs you/ })).toBeTruthy();
+    } finally {
+      resetServerAttentionStore();
+    }
   });
 
   it('filters to what needs you or is running from the counts at the top', () => {

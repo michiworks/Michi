@@ -5,7 +5,8 @@ import type { AttentionFeed } from '../../src/services/attention/attentionFeed';
 import type { AttentionClock } from '../../src/services/attention/attentionService';
 
 // Shared by the attention tests that drive the service with turn events on a
-// manual clock (attentionStructure, attentionWakeChains, attentionRoutes).
+// manual clock (attentionStructure, attentionWakeChains, attentionRoutes,
+// attentionChatBlocks).
 
 interface Timer { at: number; fn: () => void; every?: number }
 
@@ -63,6 +64,18 @@ export function completeTurn(nodeId: string, workspaceId: string, turnId: string
   snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: 1, text: 'All done.' }));
   snapshot = applyTurnEvent(snapshot, ev('done', { seq: 2, stopReason: 'end_turn', completedAt: 5 }));
   finalizeTurn(snapshot);
+}
+
+/** Persists a turn whose reply shows these chat blocks (one show_blocks call) after a lead-in; returns the reply's id. */
+export function completeTurnShowingBlocks(nodeId: string, workspaceId: string, turnId: string, blocks: unknown[]): string {
+  const assistantId = `a-${turnId}-${++turnSeq}`;
+  let snapshot = createDurableTurn({ turnId, assistantId, nodeId, workspaceId, displayUserText: 'Plan my trip', startedAt: 1 });
+  beginTurn(snapshot);
+  snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: 1, text: 'Before I plan, a few details:' }));
+  snapshot = applyTurnEvent(snapshot, ev('blocks', { seq: 2, blocks, fallbackText: 'Trip details' }));
+  snapshot = applyTurnEvent(snapshot, ev('done', { seq: 3, stopReason: 'end_turn', completedAt: 5 }));
+  finalizeTurn(snapshot);
+  return assistantId;
 }
 
 export const turnStart = (nodeId: string, turnId: string, userMetadata?: DurableMessageMetadata) =>

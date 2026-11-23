@@ -415,7 +415,7 @@ export function applyComponentDbEdits(input: ApplyComponentDbEditsInput): PageWr
 export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetInput): PageWriteResult & { receipt: MaintenanceReceipt } {
   return pagesTransaction(() => {
     const now = pageTimestamp(input.now);
-    assertMaintenanceAuthority(input, now);
+    assertMaintenanceAuthority(input);
     const plan = getMaintenancePlan(input.planId, input.ownerUserId);
     if (!plan || plan.workspaceId !== input.workspaceId || plan.jobId !== input.jobId || plan.runId !== input.runId || plan.configRevision !== input.configRevision) {
       throw new PageWriteError(409, 'stale_revision', 'Maintenance plan changed');
@@ -444,7 +444,7 @@ export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetIn
       runId: input.runId, evidence: [input.evidence] };
     const result = applyAgentDbEditsWithSource({ databaseId: input.databaseId, workspaceId: input.workspaceId,
       ownerUserId: input.ownerUserId, source, ops: expectedPayload.ops, now }, source,
-      () => assertMaintenanceAuthority(input, now), assigned.rowIds as string[]);
+      () => assertMaintenanceAuthority(input), assigned.rowIds as string[]);
     if (result.rejected.length) throw invalid(`Maintenance row batch rejected: ${result.rejected[0]!.message}`);
     if (!result.applied.length && !result.proposed.length) throw invalid('Maintenance row batch made no verified change');
     const outcome = result.applied.length ? 'written' : 'proposed';

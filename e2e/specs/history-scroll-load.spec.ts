@@ -60,7 +60,9 @@ test('reading upward loads older history on its own and keeps the viewport still
   }
   expect(reads.find(url => url.searchParams.has('beforeSeq'))?.searchParams.get('beforeSeq')).toBe('105');
   expect(await transcript.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  // The message in view before the page lands stays where it is after.
+  // The reader keeps reading upward while the page loads; the message in
+  // view when it lands, not where the load started, stays where it is after.
+  await page.mouse.wheel(0, -100);
   await page.waitForTimeout(300);
   const inView = await transcript.evaluate(el => {
     const top = el.getBoundingClientRect().top;

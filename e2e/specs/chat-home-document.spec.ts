@@ -86,7 +86,8 @@ test('Chat Home renders and edits a native Page below its working composer, surv
   await expect(body.getByRole('checkbox', { name: 'Review the plan' })).toBeChecked();
   await openArea(page, 'settings');
   const settings = page.locator('.terminal-settings');
-  await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+  // Home's recommendations are under Settings › Michi › Pages.
+  await settings.getByRole('button', { name: 'Michi', exact: true }).click();
   const recommendations = settings.getByRole('switch', { name: 'Pages recommendations on Home' });
   await expect(recommendations).toBeChecked();
   await recommendations.click();
@@ -98,7 +99,7 @@ test('Chat Home renders and edits a native Page below its working composer, surv
   expect(await composerTop()).toBe(loadingTop);
   await expect(page.locator('.terminal-sidebar').getByRole('button', { name: /^All threads/ })).toHaveCount(0);
   await openArea(page, 'settings');
-  await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await settings.getByRole('button', { name: 'Michi', exact: true }).click();
   await expect(recommendations).not.toBeChecked();
   await recommendations.click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('michi:v1:prefs')!).homeRecommendations)).toBe(true);

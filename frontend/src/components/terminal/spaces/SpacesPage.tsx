@@ -11,6 +11,7 @@ import { clearHeldWorkspaceHome, useHeldWorkspaceHome } from '../../../state/pag
 import type { OpenNativePageRoute } from '../../../state/pages/nativePageRoute';
 import type { SpaceRoute } from './SpaceView';
 import { ModalShell } from '../../ui/ModalShell';
+import { Button } from '../../ui/controls';
 import { homeDateLabel } from './home/homeFormat';
 import './spaces.css';
 import '../rail/rail.css';
@@ -78,16 +79,16 @@ export function CreateSpaceDialog({ activeWorkspaceId, onClose, onCreated }: {
     // Esc, Back, the scrim and × close it, except while the page is being created.
     <ModalShell open onClose={onClose} title="Create a page" width={440} dismissible={!creating} captureEscape>
       <form className="spaces-modal" onSubmit={(event) => void submit(event)}>
-        {connections.length > 1 && <label>Backend<select disabled={Boolean(createdPage)} value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
+        {connections.length > 1 && <label>Backend<select className="ui-select" disabled={Boolean(createdPage)} value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
           {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
         </select></label>}
-        <label>Workspace<select required disabled={Boolean(createdPage)} value={createdPage?.workspaceId ?? workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}><option value="" disabled>Select a workspace</option>{workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label>
+        <label>Workspace<select className="ui-select" required disabled={Boolean(createdPage)} value={createdPage?.workspaceId ?? workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}><option value="" disabled>Select a workspace</option>{workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label>
         <label>Name<input autoFocus maxLength={200} required disabled={Boolean(createdPage)} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Product research" /></label>
-        <label>Starting point<select disabled={Boolean(createdPage)} value={template} onChange={(event) => setTemplate(event.target.value as typeof template)}>{templates.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+        <label>Starting point<select className="ui-select" disabled={Boolean(createdPage)} value={template} onChange={(event) => setTemplate(event.target.value as typeof template)}>{templates.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
         <MaintenanceEnrollmentCheckbox checked={maintenanceEnabled} onChange={setMaintenanceEnabled} disabled={creating} />
         {error && <p role="alert" className="spaces-form-error">{error}</p>}
         {!workspaces.length && <p className="spaces-form-error">There are no workspaces on this backend yet.</p>}
-        <footer><button type="button" className="spaces-secondary" disabled={creating} onClick={onClose}>Cancel</button><button type="submit" className="spaces-primary" disabled={creating || !workspaceId || !title.trim()}>{creating ? 'Creating…' : 'Create page'}</button></footer>
+        <footer><Button variant="ghost" disabled={creating} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={creating} busyLabel="Creating…" disabled={!workspaceId || !title.trim()}>Create page</Button></footer>
       </form>
     </ModalShell>
   );

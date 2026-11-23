@@ -4,12 +4,13 @@ import { openUrlTool } from '../agents/openUrlTool';
 import { readConversationUpdatesTool } from '../agents/conversationUpdatesTool';
 import { isRunOwner, chatNodeOf, hostOwner, runIdOfOwner } from '../agents/ownerMapping';
 import { reportConversationNoChange } from './scheduledJobs/conversationBatch';
+import { chatSettingsTool } from './chatSettings';
 import { michiDocsTool } from './michiDocs';
 import { michiSkillsTool } from './skills/michiSkillsTool';
 import { spawnBranchesOffered } from './spawnLimits';
 import { PAGE_TOOL_NAMES, type ActivePageTurnAttributionGetter, type PageToolName } from '../agents/pageToolNames';
 import { runPageTool } from '../agents/pageTools';
-import { askBeforeTaintedTool, taintGatedMichiTool, taintedMichiToolGate } from '../agents/taintedToolGate';
+import { askBeforeTaintedTool, laneRefusedMichiTool, readOnlyRunRefusal, taintGatedMichiTool, taintedMichiToolGate, workflowLaneRefusal } from '../agents/taintedToolGate';
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
@@ -77,7 +78,7 @@ import {
 } from "../agents/scheduledJobTools";
 import { MEMORY_TOOL_NAMES, isMemoryToolName, memoryTool, type MemoryToolName } from "../agents/memoryTools";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "../agents/artifactToolNames";
-import { artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
+import { artifactResultText, artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
 import { askUserApprover } from "../agents/hostApproval";
 import {
     AGENT_RUN_TOOL_NAMES,
@@ -468,7 +469,7 @@ function registerMaintenanceTools(registerTool: AddTool, slot: McpSlot): void {
                 if (!parsed.success) throw new Error('Invalid Michi tool arguments');
                 signal?.throwIfAborted();
                 if (getContext()?.execution.turnId !== context.execution.turnId) throw new Error('Maintenance turn changed');
-                assertMaintenanceAuthority(context, Date.now());
+                assertMaintenanceAuthority(context);
                 return await tool.handler(parsed.data, { signal }) as import('@modelcontextprotocol/sdk/types.js').CallToolResult;
             },
         })),
@@ -540,7 +541,7 @@ function showSlotImage(slot: McpSlot, sink: SessionToolSink | undefined, inputPa
 
 /** The artifact_saved / artifact_updated payload for a context the bridge saved or updated. */
 function artifactPayload(result: BridgeContextResult): Extract<MichiHostEvent, { type: "artifact_saved" }>["payload"] {
-    return { contextId: result.id, name: result.name, filePath: result.filePath, size: result.size };
+    return { contextId: result.id, name: result.name, filePath: result.filePath, size: result.size, ...(result.pageId ? { pageId: result.pageId } : {}) };
 }
 
 function allowedAgentRunToolNames(slot: McpSlot): AgentRunToolName[] {
@@ -548,7 +549,8 @@ function allowedAgentRunToolNames(slot: McpSlot): AgentRunToolName[] {
         ?? (slot.exposedToolNames
             ? AGENT_RUN_TOOL_NAMES
             : isRunOwner(slot.owner) ? [] : AGENT_RUN_TOOL_NAMES);
-    return configured.filter((name) => isToolExposed(slot, name));
+    // A Run has no user to confirm a delegation policy's card.
+    return configured.filter((name) => isToolExposed(slot, name) && !(name === 'propose_delegation_policy' && isRunOwner(slot.owner)));
 }
 
 /** What a tool's handler gets besides its arguments. */
@@ -578,12 +580,20 @@ interface ToolConfig {
  * runs. Otherwise it asks through the slot's ask_user channel, or is refused
  * when there is none (Codex MCP calls, and Kiro tools the user's agent
  * pre-allows, never reach the runtime gate). send_to_thread is not gated: its
- * message carries the turn's outside content to the turn it starts.
+ * message carries the turn's outside content to the turn it starts. First, a
+ * read-only workflow step is refused what it may not run, send_to_thread
+ * included (workflowLaneRefusal), and so is a read-only Agent Run
+ * (readOnlyRunRefusal).
  */
 function taintGated(slot: McpSlot, name: string, handler: ToolHandler): ToolHandler {
-    if (name === SEND_TO_THREAD_TOOL || !taintGatedMichiTool(name)) return handler;
+    const tainted = name !== SEND_TO_THREAD_TOOL && taintGatedMichiTool(name);
+    if (!tainted && !laneRefusedMichiTool(name)) return handler;
     return async (args, extra) => {
-        const gate = taintedMichiToolGate(resolveSlotBinding(slot).nodeId, name);
+        const nodeId = resolveSlotBinding(slot).nodeId;
+        const refusal = workflowLaneRefusal(nodeId, name) ?? readOnlyRunRefusal(slot.owner, name);
+        if (refusal) return { content: [{ type: "text" as const, text: `REFUSED: ${refusal}` }], isError: true };
+        if (!tainted) return handler(args, extra);
+        const gate = taintedMichiToolGate(nodeId, name);
         if (gate.kind === "refuse") return { content: [{ type: "text" as const, text: `REFUSED: ${gate.reason}` }], isError: true };
         if (gate.kind === "ask") {
             const refused = await askBeforeTaintedTool(slot.onAskUser, name, args, gate.reason);
@@ -668,10 +678,16 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 nodeId: binding.nodeId,
                 ownerKind: slot.owner ? hostOwner(slot.owner).kind : null,
                 getActivePageTurnAttribution: slot.getActivePageTurnAttribution,
+                cwd: slot.cwd,
             }, args);
         });
     }
 
+    for (const name of ['read_settings', 'update_settings'] as const) {
+        if (!exposes(name) || isRunOwner(slot.owner)) continue;
+        registerTool(name, { ...builtinRegistration(name), annotations: { readOnlyHint: name === 'read_settings' } },
+            (args) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args));
+    }
     const docsTool = listEnabledBuiltinTools().find(tool => tool.name === 'michi_docs');
     if (docsTool && exposes(docsTool.name)) registerTool(docsTool.name, {
         description: docsTool.description,
@@ -733,7 +749,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                         const result = slot.onSaveArtifact(name, args.body, args.path);
                         if (!result) throw new Error(`Could not save artifact: @${name}`);
                         report({ type: "artifact_saved", payload: artifactPayload(result) });
-                        return { content: [{ type: "text", text: `Saved artifact: @${result.name}` }] };
+                        return { content: [{ type: "text", text: artifactResultText("Saved", result) }] };
                     }
                     case "update_artifact": {
                         const name = typeof args?.name === "string" ? args.name.trim() : "";
@@ -744,7 +760,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                         const result = slot.onUpdateArtifact(name, args.body);
                         if (!result) throw new Error(`Artifact does not exist or could not be updated: @${name}`);
                         report({ type: "artifact_updated", payload: artifactPayload(result) });
-                        return { content: [{ type: "text", text: `Updated artifact: @${result.name}` }] };
+                        return { content: [{ type: "text", text: artifactResultText("Updated", result) }] };
                     }
                     case "show_image": {
                         const p = typeof args?.path === "string" ? args.path : "";
@@ -755,7 +771,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                         return { content: [{ type: "text", text: `Displayed ${result.relPath} to the user.` }] };
                     }
                     case "show_blocks": {
-                        const shown = prepareShowBlocks(args ?? {});
+                        const shown = prepareShowBlocks(args ?? {}, { session: slot, turnId: slot.getActivePageTurnAttribution?.()?.turnId });
                         if (!shown.ok) return { content: [{ type: "text", text: shown.error }], isError: true };
                         report({ type: "blocks", payload: shown.payload });
                         return { content: [{ type: "text", text: shown.text }] };
@@ -955,6 +971,8 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                 runId: typeof args?.runId === "string" ? args.runId : undefined,
                 executionRef: args?.executionRef,
+                workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
             });
         },
     );
@@ -975,6 +993,9 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 outputId: typeof args?.outputId === "string" ? args.outputId : undefined,
                 pageCursor: typeof args?.pageCursor === "string" ? args.pageCursor : undefined,
                 limitBytes: args?.limitBytes,
+                workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
+                part: args?.part,
             });
         },
     );
@@ -1013,6 +1034,8 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 cursor: typeof args?.cursor === "string" ? args.cursor : undefined,
                 executionRef: args?.executionRef,
                 timeoutMs: args?.timeoutMs,
+                workflowRunId: typeof args?.workflowRunId === "string" ? args.workflowRunId : undefined,
+                stepId: typeof args?.stepId === "string" ? args.stepId : undefined,
             });
         },
     );
@@ -1173,11 +1196,12 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 })).min(1).max(4).describe("Questions to ask (1-4)."),
             },
         },
-        async (args) => {
+        async (args, extra) => {
             // zod checks types and counts; blank text is the shared rule's to reject.
             const questions = parseAskUserQuestions(args?.questions);
             if (typeof questions === "string") return { content: [{ type: "text", text: questions }], isError: true };
-            const answers = await slot.onAskUser!(questions);
+            // No time limit: the card waits for the user until the call itself goes.
+            const answers = await slot.onAskUser!(questions, extra?.signal);
             if (!answers) return { content: [{ type: "text", text: ASK_USER_NOT_ANSWERED }] };
             return { content: [{ type: "text", text: JSON.stringify({ answers }) }] };
         },
@@ -1294,6 +1318,7 @@ function hostToolDef(tool: MichiTool): HostToolDef<McpSlot> {
  * session group's routing argument. There is no session sink here, so
  * tools report nothing to a session. Invalid arguments get the host's text
  * (keepArgumentErrorText).
+ * @testonly
  */
 export function buildMcpServerForSlot(slot: McpSlot, sessionAnchor?: string): McpServer {
     const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });

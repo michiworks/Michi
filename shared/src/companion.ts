@@ -1,6 +1,7 @@
 import type { MichiAssistantInfo } from './assistant';
 import { isChatPermissionChoice, type ChatPermissionChoice } from './chatPermissions';
 import { DEFAULT_COMPANION_NAME } from './companionConstants';
+import type { CompanionItemWorkDto } from './companionIntents';
 import type { CompanionCheckinKind, CompanionPostChange, CompanionPostChangeAction, CompanionRunKind } from './companionMessageMetadata';
 import type { CompanionStatusLine } from './companionStatus';
 import type { RuntimeReasoning } from './reasoning';
@@ -146,7 +147,7 @@ export type CompanionItemStatus = 'new' | 'seen' | 'snoozed' | 'dismissed' | 'mu
 export type CompanionFeedback = 'up' | 'down';
 
 /** Why the user gave a thumbs-down (Dot/Pulse-style steering). */
-export type CompanionFeedbackReason = 'not_relevant' | 'already_handled' | 'too_early' | 'too_late' | 'too_noisy';
+export type CompanionFeedbackReason = 'not_relevant' | 'already_handled' | 'too_early' | 'too_late' | 'too_noisy' | 'should_have_told_me';
 
 /** Where "Open" takes the user. */
 export type CompanionTarget =
@@ -156,7 +157,19 @@ export type CompanionTarget =
   | { kind: 'companion'; tab: CompanionTab; itemId?: string }
   | { kind: 'settings' };
 
+export const COMPANION_TRIAGE_CHOICES = ['notify', 'keep', 'digest', 'dismiss'] as const;
+export interface CompanionTriage {
+  choice: typeof COMPANION_TRIAGE_CHOICES[number];
+  reason: string;
+  ask: string;
+  by: 'model' | 'filter';
+  /** A deadline the mail itself states, as short as it states it ("11/24 18:00"); Today shows it as a tag. Absent when the mail gives none, and on older judgements. */
+  due?: string;
+}
+
 export interface CompanionItemDto {
+  triage?: CompanionTriage | null;
+  triageNotice?: 'sent' | 'held' | null;
   id: string;
   source: CompanionSourceKind;
   subtype: CompanionItemSubtype;
@@ -187,6 +200,12 @@ export interface CompanionItemDto {
    * companionItemRaise. Absent from older backends.
    */
   raised?: CompanionItemRaise | null;
+  /**
+   * The newest conversation Michi started for this item (Today's ✦, or its
+   * own step, companionPrework) and where it stands: the row shows it. Null
+   * or absent when there is none, and from older backends.
+   */
+  work?: CompanionItemWorkDto | null;
   /** When Michi first saw the object. */
   firstSeenAt: number;
   /** When the object last changed meaningfully (the current version began). */
@@ -397,6 +416,7 @@ export interface CompanionStatusDto {
 }
 
 export type CompanionCardKind =
+  | 'group.add'
   | 'goal.add'
   | 'goal.update'
   | 'goal.remove'
@@ -484,7 +504,26 @@ export type CompanionCardStatus = 'pending' | 'applied' | 'dismissed' | 'expired
  * Apply. Outcomes reach the Companion at the start
  * of its next turn.
  */
+export interface CompanionRememberedChoice { id: string; until: number | null; version: number }
+
+export interface CompanionTodayGroup {
+  id: string;
+  name: string;
+  basis: 'workspace' | 'topic';
+  match: string;
+}
+
+/** A group only collects live On your plate items. A raise always takes priority. */
+export function companionGroupMatches(group: Pick<CompanionTodayGroup, 'basis' | 'match'>, item: CompanionItemDto, now: number): boolean {
+  if (!['cr_approved', 'cr_unpublished', 'michi_stalled', 'cr_stale'].includes(item.subtype)
+    || !isOpenCompanionItem(item, now) || companionItemRaise(item, now)) return false;
+  if (group.basis === 'workspace') return item.target?.kind === 'node' && item.target.workspaceId === group.match;
+  return `${item.title} ${item.summary ?? ''}`.normalize('NFKC').toLowerCase().includes(group.match);
+}
+
 export interface CompanionCardDto {
+  /** Present on a successful Dismiss response when memory is enabled. */
+  remembered?: CompanionRememberedChoice;
   id: string;
   kind: CompanionCardKind;
   /** Kind-specific payload, validated server-side on create and on apply. */
@@ -684,12 +723,16 @@ export interface CompanionHeadlineDto {
 }
 
 export interface CompanionSnapshotDto {
+  /** Where an item's work runs unless the user picks another workspace (POST /companion/items/:id/work); null when there is none. Absent from older backends. */
+  workWorkspace?: { id: string; name: string } | null;
   settings: CompanionSettings;
   status: CompanionStatusDto;
   conversation: CompanionConversationDto | null;
   /** Open items (not resolved / dismissed / muted), newest change first. */
   items: CompanionItemDto[];
   cards: CompanionCardDto[];
+  groups?: CompanionTodayGroup[];
+  companionMemoryCount?: number;
   goals: CompanionGoalDto[];
   notes: string;
   /** Bumps on every notes write; the Companion's companion_save_notes must pass the revision it read. */

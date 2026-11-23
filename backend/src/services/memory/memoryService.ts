@@ -158,15 +158,17 @@ export function announceMemoryChanges(records: readonly MemoryRecord[], action: 
 }
 
 function emitChanged(record: MemoryRecord, action: MemoryChangeAction): void {
+  const privateNote = record.audience === 'companion';
   const event: MemoryChangedEvent = {
     ownerUserId: record.ownerUserId,
     workspaceId: scopeWorkspaceId(record.scope),
     memoryId: record.id,
     action,
     status: record.status,
-    body: record.body,
+    body: privateNote ? '' : record.body,
+    ...(privateNote ? { audience: 'companion' as const } : {}),
     origin: record.origin,
-    ...(record.source?.nodeId ? { nodeId: record.source.nodeId } : {}),
+    ...(!privateNote && record.source?.nodeId ? { nodeId: record.source.nodeId } : {}),
     supersedesId: record.supersedesId,
   };
   runAfterCommit(() => {
@@ -403,6 +405,8 @@ export function setMemorySettings(ownerUserId: string, settings: MemorySettings)
 // ── writes ─────────────────────────────────────────────────────────────────
 
 export interface CreateMemoryInput {
+  audience?: MemoryRecord['audience'];
+  sourceRef?: string | null;
   scope: MemoryScope;
   kind: MemoryKind;
   body: string;
@@ -466,13 +470,14 @@ export function createMemory(caller: MemoryCaller, input: CreateMemoryInput): Me
     let old: MemoryRecord | null = null;
     if (input.supersedesId !== undefined && input.supersedesId !== null) {
       old = requireMemory(ownerUserId, input.supersedesId);
+      if (old.audience !== (input.audience ?? 'all')) throw new MemoryError('invalid_state', 'The memories have different audiences');
       if (old.status === 'superseded') {
         throw new MemoryError('invalid_state', 'That memory was already corrected; correct the newer one');
       }
     }
     const now = Date.now();
     const record = insertMemoryRow({
-      id: `mem-${randomUUID()}`, ownerUserId, workspaceId, kind, body, status, origin, source, sourceRisk,
+      id: `mem-${randomUUID()}`, ownerUserId, workspaceId, kind, body, status, origin, source, sourceRisk, audience: input.audience, sourceRef: input.sourceRef,
       supersedesId: old?.id ?? null, keywords, topic: topic === null ? null : spelledTopic(ownerUserId, topic), eventAt,
       observedAt: observedAt ?? now, validUntil, now,
     });
@@ -567,6 +572,7 @@ export function updateMemory(caller: MemoryCaller, id: string, patch: MemoryPatc
     }
     if (current.status === 'superseded') throw new MemoryError('invalid_state', 'A superseded memory cannot be edited');
     const fromWorkspaceId = scopeWorkspaceId(current.scope);
+    if (current.audience === 'companion' && patch.scope?.kind === 'workspace') throw new MemoryError('invalid_argument', 'Companion memories apply only to Michi');
     if (patch.scope !== undefined) {
       const toWorkspaceId = resolveScope(ownerUserId, patch.scope);
       if (toWorkspaceId !== fromWorkspaceId) changes.workspaceId = toWorkspaceId;
@@ -759,9 +765,10 @@ function releaseMergedInto(ownerUserId: string, ids: readonly string[], now: num
  * (userProfile.ts). Past conversations are not touched. Returns the removed
  * records, the one named first.
  */
-function removeMemory(ownerUserId: string, id: string, reason: MemoryRemoval['reason'], forget = false, hooks = true): ForgetResult {
+function removeMemory(ownerUserId: string, id: string, reason: MemoryRemoval['reason'], forget = false, hooks = true, expectedVersion?: number): ForgetResult {
   const { restored, ...result } = memoryTransaction((): ForgetResult & { restored: MemoryRecord[] } => {
     const current = requireMemory(ownerUserId, id);
+    if (expectedVersion !== undefined && current.version !== expectedVersion) throw new MemoryError('version_conflict', 'This memory changed since you saw it', current.version);
     if (reason === 'rejected' && current.status !== 'pending') {
       throw new MemoryError('invalid_state', 'Only a pending memory can be rejected');
     }
@@ -815,8 +822,8 @@ export function removeImportCopy(caller: MemoryCaller, id: string): void {
  * As ChatGPT's and Claude's forget, it deletes the memory; the conversations
  * it came from are unchanged.
  */
-export function forgetMemory(caller: MemoryCaller, id: string): ForgetResult {
-  return removeMemory(owner(caller), id, 'deleted', true);
+export function forgetMemory(caller: MemoryCaller, id: string, expectedVersion?: number): ForgetResult {
+  return removeMemory(owner(caller), id, 'deleted', true, true, expectedVersion);
 }
 
 // ── conversations and reset ────────────────────────────────────────────────
@@ -956,6 +963,7 @@ export function getMemory(caller: MemoryCaller, id: string): MemoryRecord {
 }
 
 export interface MemoryListQuery {
+  audience?: MemoryRecord['audience'];
   /** user: the user scope only. workspace: workspaceId's, or every workspace's. Absent: both. */
   scope?: 'user' | 'workspace';
   workspaceId?: string | null;
@@ -1007,7 +1015,7 @@ export function listMemories(caller: MemoryCaller, q: MemoryListQuery = {}): { i
   };
   const terms = q.query ? splitTerms(q.query) : null;
   const page = listMemoryRows(ownerUserId, {
-    scope, statuses, terms: terms && terms.all.length > 0 ? terms : null, beforeRowId, limit,
+    scope, audience: q.audience, statuses, terms: terms && terms.all.length > 0 ? terms : null, beforeRowId, limit,
   });
   return { items: page.records, nextCursor: page.more && page.lastRowId !== null ? encodeCursor(page.lastRowId) : null };
 }
