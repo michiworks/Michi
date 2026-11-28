@@ -169,7 +169,9 @@ test.describe('chat blocks', () => {
     await expect(set.locator('.t-cb-card')).toHaveCount(1);
     const poll = set.getByRole('group', { name: 'Which day should we leave?' });
     await expect(poll).toBeVisible();
-    await expect(poll.locator('.t-cb-dot')).toBeVisible();
+    // Waiting on the person: the Needs you chip at the header's right (no yellow dot).
+    await expect(poll.locator('.run-chip')).toHaveText('Needs you');
+    await expect(poll.locator('.t-cb-dot')).toHaveCount(0);
     // The stats sit in one row in the reply's flow, with no frame of their own.
     await expect(set.locator('.t-cb-stats .t-cb-stat')).toHaveCount(2);
     await expect(set.getByText('$420')).toBeVisible();
@@ -205,10 +207,10 @@ test.describe('chat blocks', () => {
     await expect(page.getByText('Noted, thanks.', { exact: true })).toBeVisible();
     // Answered: the pick as text, at full contrast, with no control to send it again.
     await expect(pollCard(page).getByText(/^Submitted ·/)).toBeVisible();
-    await expect(pollCard(page).getByText('Saturday', { exact: true })).toBeVisible();
+    await expect(pollCard(page).locator('.t-cb-row__a')).toHaveText('Saturday');
     await expect(pollCard(page).getByRole('radio')).toHaveCount(0);
     await expect(pollCard(page).getByRole('button')).toHaveCount(0);
-    await expect(pollCard(page).locator('.t-cb-dot')).toHaveCount(0);
+    await expect(pollCard(page).locator('.run-chip')).toHaveCount(0);
     expect(mock.sent).toHaveLength(2);
 
     await page.setViewportSize({ width: 390, height: 844 });
@@ -231,11 +233,13 @@ test.describe('chat blocks', () => {
 
     await formCard(page).getByRole('textbox', { name: 'City' }).fill('Lisbon');
     await formCard(page).getByRole('textbox', { name: 'Nights' }).fill('3');
-    await formCard(page).getByRole('button', { name: 'Submit' }).click();
+    await formCard(page).getByRole('button', { name: 'Send', exact: true }).click();
     // The receipt takes the place of the control that sent it, and the focus with it, while the reply is on its way.
     const receipt = formCard(page).getByRole('group', { name: 'Trip details' });
     await expect(receipt).toBeFocused();
-    await expect(receipt.locator('.t-cb-receipt dd')).toHaveText(['Lisbon', '3']);
+    // Every field's answer is listed under the title, label → value.
+    await expect(receipt.locator('.t-cb-kv dt')).toHaveText(['City', 'Nights']);
+    await expect(receipt.locator('.t-cb-kv dd')).toHaveText(['Lisbon', '3']);
     await expect.poll(() => mock.sent.length).toBe(1);
     expect(mock.sent[0]).toEqual({ path: expect.stringContaining('/chats/blocks-node/message'), displayText: 'Plan the trip with these details\n\n{"city":"Lisbon","nights":3}',
       blockAnswer: { messageId: 'blocks-node-a', blockId: 'cb-form', title: 'Trip details' } });
@@ -245,7 +249,7 @@ test.describe('chat blocks', () => {
     await page.reload();
     await openThread(page, 'blocks-node');
     await expect(formCard(page).getByText(/^Submitted ·/)).toBeVisible();
-    await expect(formCard(page).locator('.t-cb-receipt dd')).toHaveText(['Lisbon', '3']);
+    await expect(formCard(page).locator('.t-cb-kv dd')).toHaveText(['Lisbon', '3']);
     await expect(formCard(page).getByRole('textbox')).toHaveCount(0);
     await expect(formCard(page).getByRole('button')).toHaveCount(0);
     expect(mock.sent).toHaveLength(1);
@@ -299,7 +303,9 @@ test.describe('chat blocks', () => {
 
     await openThread(page, 'skip-node');
     // A card the agent wrote in Chinese still words its own buttons and lines in English.
-    await expect(pollCard(page, 'zh-poll').getByText('Sends your pick')).toBeVisible();
+    // What the Vote sends is its description (and its tip), not a line on the card.
+    await expect(pollCard(page, 'zh-poll').getByRole('button', { name: 'Vote' })).toHaveAccessibleDescription('Sends your pick');
+    expect((await pollCard(page, 'zh-poll').getByText('Sends your pick').boundingBox())!.width).toBeLessThanOrEqual(1);
     await expect(pollCard(page, 'zh-poll').getByRole('button', { name: 'Vote' })).toBeDisabled();
     await pollCard(page, 'zh-poll').getByRole('button', { name: 'Skip' }).click();
     await expect(pollCard(page, 'zh-poll').getByText('Skipped', { exact: true })).toBeVisible();
@@ -309,9 +315,10 @@ test.describe('chat blocks', () => {
     expect(mock.sent).toHaveLength(0);
 
     await openThread(page, 'past-node');
-    await expect(pollCard(page, 'old-poll').getByText('Answered in chat', { exact: true })).toBeVisible();
+    // The message that answered is known, so the card links to it.
+    await expect(pollCard(page, 'old-poll').getByRole('button', { name: 'Answered in chat ↓' })).toBeVisible();
     await expect(pollCard(page, 'old-poll').getByRole('radio')).toHaveCount(0);
-    await expect(pollCard(page, 'old-poll').getByRole('button')).toHaveCount(0);
+    await expect(pollCard(page, 'old-poll').getByRole('button')).toHaveCount(1);
 
     await openThread(page, 'relay-node');
     await expect(pollCard(page, 'relay-poll').getByRole('radio')).toHaveCount(2);
@@ -323,10 +330,10 @@ test.describe('chat blocks', () => {
     await pollCard(page).getByRole('button', { name: 'Vote' }).click();
     await expect.poll(() => mock.sent.length).toBe(1);
     await expect(pollCard(page).getByText(/^Submitted ·/)).toBeVisible();
-    await expect(formCard(page).getByText('Answered in chat', { exact: true })).toBeVisible();
+    await expect(formCard(page).getByText('Answered in chat ↓', { exact: true })).toBeVisible();
     await expect(formCard(page).getByRole('textbox')).toHaveCount(0);
 
-    // Buttons: each row says what it sends; the press is the answer, and Skip is there too.
+    // Buttons: each card says what it sends; the press is the answer, and Skip is there too.
     await openThread(page, 'next-node');
     const next = blockCard(page, 'next-steps');
     await expect(next.getByRole('button', { name: 'Skip' })).toBeVisible();
@@ -334,7 +341,10 @@ test.describe('chat blocks', () => {
     await expect.poll(() => mock.sent.length).toBe(2);
     expect(mock.sent[1]).toMatchObject({ displayText: 'Book the trip as planned', blockAnswer: { messageId: 'next-node-a', blockId: 'next-steps', title: 'Book it' } });
     await expect(next.getByText(/^Submitted ·/)).toBeVisible();
-    await expect(next.getByText('Book the trip as planned', { exact: true })).toBeVisible();
+    // Only the button pressed, not the one it was offered with: the answer to its Next step.
+    await expect(next.locator('.t-cb-row__q')).toHaveText('Next step');
+    await expect(next.getByText('Book it', { exact: true })).toBeVisible();
+    await expect(next.getByText('Not yet')).toHaveCount(0);
     await expect(next.getByRole('button')).toHaveCount(0);
 
     await page.reload();
@@ -342,7 +352,7 @@ test.describe('chat blocks', () => {
     await expect(pollCard(page, 'zh-poll').getByText('Skipped', { exact: true })).toBeVisible();
     await openThread(page, 'pair-node');
     await expect(pollCard(page).getByText(/^Submitted ·/)).toBeVisible();
-    await expect(formCard(page).getByText('Answered in chat', { exact: true })).toBeVisible();
+    await expect(formCard(page).getByText('Answered in chat ↓', { exact: true })).toBeVisible();
     expect(mock.sent).toHaveLength(2);
     expect(errors).toEqual([]);
   });

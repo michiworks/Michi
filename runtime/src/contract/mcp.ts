@@ -1,7 +1,20 @@
-import type { FormField, FormFieldValue, ResultBundleV1 } from 'michi-shared';
+import type { FormField, FormFieldValue, ResultBundleV1, UserInputApproval } from 'michi-shared';
 import type { McpHttpEndpoint } from '../mcp-host/types';
-import type { RuntimeSessionOwner } from './types';
+import type { RuntimeSessionOwner, RuntimePermissionBroker } from './types';
 import type { AgentRunToolInvoker, AgentRunToolName, BridgeContextResult } from './tools';
+
+/**
+ * An image show_image displayed: what an onShowImage callback returns and the
+ * image event carries. width and height are its pixel size when its header
+ * reads, so the transcript reserves the picture's own box before it loads.
+ */
+export interface ShownImage {
+  relPath: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+}
 
 export type { McpHttpEndpoint } from '../mcp-host/types';
 
@@ -87,6 +100,13 @@ export interface McpSlot {
   restricted?: boolean;
   maintenance?: boolean;
   /**
+   * The slot is a chat session group's catalog copy (createSessionGroup): it
+   * lists what any session of the group may be offered, and runs no tool
+   * itself; each call runs against the slot bound to its session. A host
+   * lists a tool there that only some chats take, and offers it per call.
+   */
+  sessionGroupCatalog?: true;
+  /**
    * The chat turn the slot's session runs now, or null. `approveForMe`: the
    * session may approve the turn's later tools without asking the host (Kiro's
    * Approve for me, which only reopening the session takes away), so a host
@@ -112,7 +132,7 @@ export interface McpSlot {
   /** Host tool extension: update_artifact is offered only when it is present. */
   onUpdateArtifact?: (name: string, body: string) => BridgeContextResult | null;
   /** Host tool extension: show_image is offered only when it is present. */
-  onShowImage?: (inputPath: string, caption?: string) => { relPath: string; mimeType: string; size: number } | { error: string };
+  onShowImage?: (inputPath: string, caption?: string) => ShownImage | { error: string };
   /** Structured turn metadata callbacks of the host's turn-metadata
    * protocol. Optional so runtimes expose only the metadata tools they can
    * route back into their own event stream. Host tool extension. */
@@ -138,12 +158,16 @@ export interface McpSlot {
     options: Array<{ label: string; description?: string }>;
     multiSelect: boolean;
     field?: FormField;
+    /** Michi's own approvals only (backend singleUseApproval.ts): the agent's ask_user never sets it. */
+    approval?: UserInputApproval;
   }>, signal?: AbortSignal) => Promise<Record<string, FormFieldValue> | null>;
   /** Optional generic Agent Run tools, bound to the session's active turn;
    * absent, the slot offers none. Host tool extension. */
   agentRuns?: AgentRunToolInvoker;
   agentRunToolNames?: readonly AgentRunToolName[];
   /** Host tool extension: an Agent Run worker's submit_agent_result. */
+  runPermissionBroker?: RuntimePermissionBroker;
+  askRunPermission?: (tool: string, input: Record<string, unknown>, signal?: AbortSignal) => Promise<boolean>;
   onSubmitAgentResult?: (payload: unknown) => ResultBundleV1;
   /**
    * Never on the binding: the session's sink (McpSlotCallbacks.sink) goes
@@ -207,6 +231,8 @@ export interface McpSlotCallbacks {
   onAskUser?: McpSlot['onAskUser'];
   agentRuns?: AgentRunToolInvoker;
   agentRunToolNames?: readonly AgentRunToolName[];
+  runPermissionBroker?: McpSlot['runPermissionBroker'];
+  askRunPermission?: McpSlot['askRunPermission'];
   onSubmitAgentResult?: McpSlot['onSubmitAgentResult'];
 }
 
@@ -220,6 +246,8 @@ export type McpSlotRebindPatch = Partial<Pick<McpSlot,
   | 'ownerUserId'
   | 'agentRuns'
   | 'agentRunToolNames'
+  | 'runPermissionBroker'
+  | 'askRunPermission'
   | 'onSubmitAgentResult'
 >>;
 

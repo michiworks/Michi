@@ -125,7 +125,7 @@ describe('ManageComposer insert', () => {
     await mount();
     type('帮我看看');
     act(() => { editorOf().commands.focus('end'); });
-    fireEvent.click(screen.getByRole('button', { name: 'Mention context or node' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mention a chat or artifact' }));
     expect(draft().value).toBe('帮我看看 @');
   });
 

@@ -1,0 +1,560 @@
+/* The Review pane (ReviewPane.tsx) and its chat's caption toggle
+   (ChatReviewToggle.tsx). Panes, bars and rows are square; cards, chips and
+   checks round through the radius tokens, and no rounded element takes a side
+   bar. Hover sits behind (hover: hover); presses and keyboard focus do not. */
+
+.review-pane {
+  position: relative;
+}
+
+/* ── Caption ── */
+.review-cap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--term-line);
+  flex-shrink: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+  color: var(--term-mid);
+}
+.review-cap__bind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--ui-radius-sm);
+  color: var(--term-accent-text);
+}
+.review-cap__bind:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.review-cap__keys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--ui-radius-sm);
+  color: var(--term-muted);
+}
+.review-cap__keys:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.review-cap__title {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-fg);
+  font-size: var(--fs-lg);
+}
+.review-cap__source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.review-cap__partial {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--term-waiting) 35%, var(--term-line));
+  border-radius: var(--ui-radius-sm);
+  color: var(--term-waiting-text);
+  font-size: var(--fs-2xs);
+}
+.review-cap__partial:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.review-cap__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 72px;
+  max-width: 50%;
+  overflow: hidden;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.review-cap__chip--static {
+  border-color: transparent;
+  cursor: default;
+}
+@media (hover: hover) {
+  button.review-cap__chip:not(:disabled):hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+button.review-cap__chip:not(:disabled):active,
+.review-cap__chip[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); }
+button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
+.review-cap__chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-cap__chip-count,
+.review-cap__chip > svg {
+  flex-shrink: 0;
+}
+.review-cap__chip-count {
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+.review-cap__spacer { flex: 1; min-width: 4px; }
+.review-cap__layout { flex-shrink: 0; }
+.review-cap__layout .ui-segmented__option,
+.review-tree__order .ui-segmented__option {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-sm);
+}
+.review-cap__icon {
+  flex-shrink: 0;
+  color: var(--term-muted);
+}
+.review-cap__icon[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--term-fg) 8%, transparent);
+  color: var(--term-fg);
+}
+@media (hover: hover) {
+  .review-cap__icon[aria-pressed='true']:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--term-fg) 12%, transparent);
+  }
+}
+
+/* ── Body: the file list beside the diff, or over it when the pane is compact ── */
+.review-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+.review-body[data-compact] { grid-template-columns: minmax(0, 1fr); }
+.review-body__tree {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border-right: 1px solid var(--term-line);
+}
+.review-body__tree--over {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(300px, 88%);
+  z-index: var(--z-pane-overlay);
+  background: var(--term-surface);
+  box-shadow: var(--term-float-shadow);
+}
+.review-body__main {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.review-body__main:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* ── File list ── */
+.review-tree { padding: 4px 0 12px; font-family: var(--ui-font); }
+.review-tree__list { list-style: none; margin: 0; padding: 0; }
+.review-tree__order {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 4px;
+}
+.review-tree__progress {
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.review-tree__group {
+  padding: 10px 10px 4px;
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-tree__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-right: 6px;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.review-tree__row--overview {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--term-line);
+}
+.review-tree__row[data-current] {
+  background: var(--term-alt);
+  box-shadow: inset 2px 0 0 var(--term-accent);
+}
+@media (hover: hover) {
+  .review-tree__row:not([data-current]):hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .review-tree__row:hover .review-tree__open { color: var(--term-fg); }
+}
+.review-tree__row:not([data-current]):has(> .review-tree__open:active) { background: var(--term-hover-bg, var(--term-alt)); }
+.review-tree__open {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 6px 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-md);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--t-quick) var(--t-ease);
+}
+.review-tree__row--overview .review-tree__open { grid-template-columns: minmax(0, 1fr); }
+.review-tree__open:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.review-tree__row[data-current] .review-tree__open { color: var(--term-fg); }
+.review-tree__name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.review-tree__base,
+.review-tree__dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-tree__base { font-family: var(--font-mono); font-size: var(--fs-md); }
+.review-tree__name--ui { font-family: var(--ui-font); color: var(--term-fg); }
+.review-tree__row[data-viewed] .review-tree__base { color: var(--term-muted); }
+.review-tree__dir { color: var(--term-muted); font-size: var(--fs-xs); }
+.review-tree__index {
+  display: inline-block;
+  min-width: 14px;
+  margin-right: 4px;
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+/* ── Marks shared by the list and the file head ── */
+.review-status {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-mid);
+}
+.review-status[data-status='A'] { color: var(--term-digest); }
+.review-status[data-status='M'] { color: var(--term-accent-text); }
+.review-status[data-status='D'] { color: var(--term-danger-text); }
+.review-stat {
+  display: inline-flex;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.review-stat__add { color: var(--term-digest); }
+.review-stat__del { color: var(--term-danger-text); }
+.review-stat__bin { color: var(--term-muted); }
+.review-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-waiting-f);
+  color: var(--term-waiting-text);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+.review-tree__row--overview .review-count { margin-right: 6px; }
+
+/* The viewed check: a 24px target around a 14px box. Lapsed draws the box in
+   the waiting hue; its tip says why. */
+.review-check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+}
+.review-check::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px solid var(--term-mid);
+  border-radius: var(--ui-radius-sm);
+  transition: background var(--t-quick) var(--t-ease), border-color var(--t-quick) var(--t-ease);
+}
+.review-check > svg { position: relative; }
+.review-check[data-state='viewed'] { color: var(--term-accent-btn-fg); }
+.review-check[data-state='viewed']::before {
+  background: var(--term-accent-btn-bg);
+  border-color: var(--term-accent-btn-bg);
+}
+.review-check[data-state='lapsed'] { color: var(--term-waiting-text); cursor: help; }
+.review-check[data-state='lapsed']::before {
+  border-color: var(--term-waiting);
+  background: var(--term-waiting-f);
+}
+@media (hover: hover) {
+  .review-check[data-state='unviewed']:hover::before { border-color: var(--term-fg); }
+}
+.review-check[data-state='unviewed']:active::before { background: var(--term-hover-bg, var(--term-alt)); }
+.review-check:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* ── One file ── */
+.review-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--term-line);
+  background: var(--term-surface);
+  font-size: var(--fs-sm);
+}
+.review-file-head__path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+}
+.review-file-head__dir { color: var(--term-muted); }
+.review-diff { padding: 8px 0 24px; }
+.review-diff__fold {
+  padding: 2px 14px;
+  background: var(--term-alt);
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.review-diff__threads {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 14px 10px 28px;
+}
+.review-diff__threads--off { padding-top: 8px; padding-left: 14px; }
+
+/* ── A thread card ── */
+.review-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--term-surface);
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+}
+.review-thread[data-resolved] { color: var(--term-mid); }
+.review-thread__comment { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.review-thread__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+.review-thread__author { color: var(--term-fg); font-weight: 500; }
+.review-thread__line { font-family: var(--font-mono); }
+.review-thread__draft { color: var(--term-waiting-text); }
+.review-thread__resolved {
+  display: inline-flex;
+  color: var(--term-digest);
+  border-radius: var(--ui-radius-sm);
+}
+.review-thread__resolved:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.review-thread__body { color: var(--term-fg); min-width: 0; overflow-wrap: anywhere; }
+.review-thread__actions { padding-top: 8px; border-top: 1px solid var(--term-line); }
+
+/* ── States and the stand-in Overview ── */
+.review-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 20px 22px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+}
+.review-state__failed { color: var(--term-danger-text); border-radius: var(--ui-radius-sm); }
+.review-state__failed:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.review-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px 24px;
+  font-family: var(--ui-font);
+}
+.review-overview__title {
+  margin: 0;
+  color: var(--term-fg);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.review-overview__meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+.review-overview__desc { color: var(--term-fg); }
+.review-overview .review-diff__threads { padding: 0; }
+
+/* ── The chat caption's Review toggle (beside .pane-caption-badge) ── */
+.review-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  flex-shrink: 0;
+  border-radius: var(--ui-radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: pointer;
+}
+.review-toggle[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--term-fg) 8%, transparent);
+  color: var(--term-fg);
+}
+.review-toggle:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* The CR's own line: id, title, merged, reviewers, checks (ReviewCrHeader.tsx). */
+.review-crhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--term-line);
+  font-size: var(--fs-md);
+  color: var(--term-mid);
+  min-width: 0;
+}
+.review-crhead__id { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--term-accent-text); text-decoration: none; }
+@media (hover: hover) { .review-crhead__id:hover { text-decoration: underline; text-underline-offset: 2px; } }
+.review-crhead__id:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.review-crhead__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-fg); }
+.review-crhead__merged {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--term-mauve);
+  background: color-mix(in srgb, var(--term-mauve) 14%, transparent);
+}
+.review-crhead__spacer { flex: 1; }
+.review-crhead__people { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.review-crhead__rv {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-alt2);
+  color: var(--term-fg);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.review-crhead__rv:focus-visible, .review-crhead__check:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.review-crhead__rv-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: grid;
+  place-items: center;
+  width: 11px;
+  height: 11px;
+  border-radius: var(--ui-radius-pill);
+  border: 1px solid var(--term-surface);
+  font-size: 7px;
+  color: var(--term-bg);
+}
+.review-crhead__rv[data-state='approved'] .review-crhead__rv-mark { background: var(--term-digest); }
+.review-crhead__rv[data-state='changes'] .review-crhead__rv-mark { background: var(--term-waiting); }
+.review-crhead__check {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.review-crhead__check[data-status='ok'] { color: var(--term-digest); }
+.review-crhead__check[data-status='fail'] { color: var(--term-danger-text); }
+.review-crhead__check[data-status='warn'] { color: var(--term-waiting-text); }
+.review-crhead__check[data-status='running'] { color: var(--term-run); }
+.review-crhead__check[data-status='skipped'] { color: var(--term-muted); }
+.review-pane[data-review-presentation='sheet'] .review-crhead__check:not([data-status='ok']) { display: none; }
+
+/* Threads only bots wrote: folded to one row; opened, small, headings as bold text, tables scroll. */
+.review-thread--bot { font-size: var(--fs-sm); }
+.review-thread--bot[data-folded] { padding-block: 0; }
+.review-thread__fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) { .review-thread__fold:hover { color: var(--term-fg); } }
+.review-thread__fold:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.review-thread__fold-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-thread__fold-count { font-size: var(--fs-xs); color: var(--term-muted); }
+.review-thread__fold--close { justify-content: flex-end; min-height: 24px; }
+.review-thread__fold--close svg { transform: rotate(180deg); }
+.review-thread__body--bot { font-size: var(--fs-sm); color: var(--term-mid); }
+.review-thread__body--bot :is(h1, h2, h3, h4, h5, h6) { margin: 4px 0; font-size: inherit; font-weight: 600; line-height: inherit; }
+.review-thread__body--bot table { display: block; max-width: 100%; overflow-x: auto; }
+.review-thread__body--bot :is(th, td) { white-space: nowrap; }

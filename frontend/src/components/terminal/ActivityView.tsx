@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Transition } from 'motion/react';
-import { useChatPanes, useChatProjects, useChatActions, useChatNodesSnapshot, useStructuralSelector } from '../../state/chatStore';
+import { useChatPanes, useChatProjects, useChatActions, useChatNodesSnapshot, useStructuralSnapshot } from '../../state/chatStore';
 import { EASE } from '../../motion/tokens';
 import { usePrefs } from '../../state/prefs';
 import type { Project, Tree, ProjectEdge, ChatNodeState } from '../../state/chatTypes';
-import { buildBranchChildrenOf, buildTree, findTreeIdForNode } from '../../state/tree';
+import { buildTree, findTreeIdForNode } from '../../state/tree';
+import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import ThreadRow from './ThreadRow';
 import BranchRow from './BranchRow';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
@@ -13,20 +14,18 @@ import { flattenBranchIds, useSidebarTreeController, type ThreadRowClick } from 
 import {
   nodeOpenState,
   subtreeOpenState,
-  selectProjectNodeStatuses,
   orderPinnedFirst,
   flattenBranches,
-  treeHasUnread,
+  treeHasUnreadAmong,
   type NodePinnedAt,
   type OpenState,
 } from '../../state/sidebarSelectors';
-import { useOptionalAgentDomain } from '../../state/agentDomain';
+import { useProjectNodeStatuses, useUnreadCandidates } from '../../state/nodeStatusHooks';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
-import { agentResourceKey, identityOf } from '../../state/agentIdentity';
-import { AgentRunsActivity } from './agentRuns/AgentRunsActivity';
 import {
   ACTIVITY_PAGE_SIZE,
   ACTIVITY_PREVIEW_LIMIT,
+  limitShowing,
   truncateActivityBuckets,
 } from './activityTruncation';
 import { withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
@@ -127,12 +126,14 @@ export function deriveActivityData(
   focusedNodeId: string | null = null,
   /** Trees the list last showed under Unread (see `heldTreeId` below). */
   shownUnread: ReadonlySet<string> = NO_TREES,
+  /** The node status index's unread candidates: a thread reaching none of them is read without a walk (null: walk each). */
+  unreadCandidates: ReadonlySet<string> | null = null,
 ): ActivityTree[] {
   const items: ActivityTree[] = [];
   const focusedProjectId = focusedNodeId !== null ? nodes[focusedNodeId]?.projectId : undefined;
   for (const project of projects) {
     if (project.deletedAt || project.archivedAt) continue;
-    const childrenOf = buildBranchChildrenOf(project.edges);
+    const childrenOf = cachedBranchChildrenOf(project.edges);
     // The thread being read keeps the Unread place it was opened from until
     // the user switches to another thread: reading it must not pull its row
     // out from under them.
@@ -143,7 +144,7 @@ export function deriveActivityData(
       if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
       const running = hasRunningNode(tree, childrenOf, nodes, workRunning);
       const held = tree.id === heldTreeId && shownUnread.has(tree.id);
-      const unread = !running && (held || treeHasUnread(tree, project.edges, nodes, focusedNodeId, childrenOf));
+      const unread = !running && (held || treeHasUnreadAmong(tree, project.edges, nodes, focusedNodeId, unreadCandidates, childrenOf));
       const bucket = getTimeBucket(tree.lastActiveAt, running, unread);
       items.push({ tree, project, isRunning: running, bucket });
     }
@@ -183,12 +184,14 @@ export default function ActivityView({
     deleteTree,
     moveTreeToWorkspace,
     renameNode,
-    openAgentRunPane,
   } = useChatActions();
-  const agentDomain = useOptionalAgentDomain();
-  const agentState = agentDomain?.state;
   const { prefs } = usePrefs();
   const nodes = useChatNodesSnapshot();
+  // deriveActivityData reads structural fields only (status, deletion,
+  // visibility, completion facts, backgroundTurnAssistantId, projectId), so a
+  // render re-derives the list only after a structural change, not because
+  // streamed tokens replaced the nodes map.
+  const structuralNodes = useStructuralSnapshot(nodes);
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const geom = rowGeom(prefs.sidebarRowStyle);
@@ -197,19 +200,17 @@ export default function ActivityView({
   // same update that focuses it, so only the list's previous state knows it
   // was opened from there.
   const shownUnreadRef = useRef<ReadonlySet<string>>(NO_TREES);
+  // Threads that can reach no unread candidate skip their unread walk.
+  const unreadCandidates = useUnreadCandidates();
   const activityItems = useMemo(
-    () => deriveActivityData(projects, nodes, workRunning, focusedNodeId, shownUnreadRef.current),
-    [projects, nodes, workRunning, focusedNodeId],
+    () => deriveActivityData(projects, structuralNodes, workRunning, focusedNodeId, shownUnreadRef.current, unreadCandidates?.candidates ?? null),
+    [projects, structuralNodes, workRunning, focusedNodeId, unreadCandidates],
   );
   useEffect(() => {
     shownUnreadRef.current = new Set(
       activityItems.filter((item) => item.bucket === 'unread').map((item) => item.tree.id),
     );
   }, [activityItems]);
-  const agentRuns = useMemo(
-    () => Object.values(agentState?.runs ?? {}).filter((resource) => resource.value.workspaceId === activeProjectId),
-    [activeProjectId, agentState?.runs],
-  );
 
   const bucketGroups = useMemo(() => {
     const groups = new Map<TimeBucket, ActivityTree[]>();
@@ -226,6 +227,20 @@ export default function ActivityView({
   // thread past the default cap needs that thread rendered.
   const [visibleLimit, setVisibleLimit] = useState(() => rememberedVisibleLimit);
   useEffect(() => { rememberedVisibleLimit = visibleLimit; }, [visibleLimit]);
+  // A conversation opened from elsewhere (Today, search, a link) in a thread
+  // past the cap grows the cap to it, in the render that focuses it: the
+  // reveal (useSidebarTreeController) scrolls only to a row that is rendered.
+  const [cappedFor, setCappedFor] = useState<string | null>(null);
+  if (focusedPane !== cappedFor) {
+    setCappedFor(focusedPane);
+    const projectId = focusedPane ? nodes[focusedPane]?.projectId : undefined;
+    const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
+    const treeId = focusedPane && project ? findTreeIdForNode(focusedPane, project) : null;
+    const needed = treeId
+      ? limitShowing(bucketGroups, BUCKET_ORDER, CAP_EXEMPT_BUCKETS, (item) => item.tree.id === treeId)
+      : 0;
+    if (needed > visibleLimit) setVisibleLimit(needed);
+  }
   const { visible: visibleBuckets, hidden: hiddenCount } = useMemo(
     () => truncateActivityBuckets(bucketGroups, BUCKET_ORDER, visibleLimit, CAP_EXEMPT_BUCKETS),
     [bucketGroups, visibleLimit],
@@ -279,6 +294,7 @@ export default function ActivityView({
     openThreadRoot,
     clickThreadRow,
     selectBranch,
+    zoomRow,
     isBranchSelected,
     menu,
     menuSections,
@@ -294,19 +310,7 @@ export default function ActivityView({
     () => projects.flatMap((p) => p.chatIds),
     [projects],
   );
-  const nodeStatusesSelector = useCallback(
-    (ns: Record<string, ChatNodeState>) => selectProjectNodeStatuses(allChatIds, ns),
-    [allChatIds],
-  );
-  const nodeStatuses = useStructuralSelector(
-    nodeStatusesSelector,
-    (a, b) => {
-      const ak = Object.keys(a);
-      if (ak.length !== Object.keys(b).length) return false;
-      for (const id of ak) if (a[id] !== b[id]) return false;
-      return true;
-    },
-  );
+  const nodeStatuses = useProjectNodeStatuses(allChatIds);
 
   const getNodeOpenState = useCallback(
     (id: string): OpenState =>
@@ -316,7 +320,7 @@ export default function ActivityView({
 
   const getSubtreeOpenState = useCallback(
     (rootId: string, edges: readonly ProjectEdge[]): OpenState =>
-      subtreeOpenState(rootId, edges, isAlive, getNodeOpenState),
+      subtreeOpenState(rootId, edges, isAlive, getNodeOpenState, cachedBranchChildrenOf(edges)),
     [isAlive, getNodeOpenState],
   );
 
@@ -325,7 +329,8 @@ export default function ActivityView({
 
   return (
     <SidebarScroller
-      scrollKey="activity"
+      scrollKey={phoneDrawer ? 'phone-activity' : 'activity'}
+      restoreScroll={!phoneDrawer || (chatViewActive && openPanes.length > 0)}
       className="activity-view"
       style={{
         paddingLeft: 'var(--sb-inset, 0px)',
@@ -335,17 +340,6 @@ export default function ActivityView({
       onPointerEnter={() => { pointerOverRef.current = true; }}
       onPointerLeave={() => { pointerOverRef.current = false; }}
     >
-      {agentRuns.length > 0 && (
-        <AgentRunsActivity
-          runs={agentRuns}
-          onOpen={(identity) => {
-            const resource = agentState?.runs[agentResourceKey(identity)];
-            if (!resource) return;
-            openAgentRunPane(identityOf(resource), resource.value.workspaceId, resource.value.effectiveDefinition.name);
-            onActivate?.();
-          }}
-        />
-      )}
       {/* One flat list, labels and rows as siblings, so a row that changes
           bucket moves instead of remounting under another section. */}
       {BUCKET_ORDER.flatMap((bucket) => {
@@ -396,6 +390,7 @@ export default function ActivityView({
               onClickThread={clickThreadRow}
               shownTreeIds={shownTreeIds}
               onSelectBranch={selectBranch}
+              onZoom={zoomRow}
               onBranchContextMenu={openBranchMenu}
               moveTargets={moveTargetsOf(item.project.id)}
               activeProjectId={chatViewActive ? activeProjectId : null}
@@ -418,7 +413,7 @@ export default function ActivityView({
       {hiddenCount > 0 && (
         <ActivityLoadMoreSentinel onLoadMore={() => setVisibleLimit((v) => v + ACTIVITY_PAGE_SIZE)} />
       )}
-      {activityItems.length === 0 && agentRuns.length === 0 && (
+      {activityItems.length === 0 && (
         <div
           style={{
             padding: '40px 16px',
@@ -489,6 +484,7 @@ function ActivityTreeEntry({
   onClickThread,
   shownTreeIds,
   onSelectBranch,
+  onZoom,
   onBranchContextMenu,
   moveTargets,
   activeProjectId,
@@ -523,6 +519,8 @@ function ActivityTreeEntry({
   onClickThread: (tree: Tree, project: Project, event: React.MouseEvent | undefined, row: ThreadRowClick) => void;
   shownTreeIds: readonly string[];
   onSelectBranch: (nodeId: string, event: React.MouseEvent) => void;
+  /** Double-click on a thread or branch row: it fills the pane strip. */
+  onZoom: (nodeId: string) => void;
   onBranchContextMenu: (nodeId: string, event: React.MouseEvent) => void;
   moveTargets: readonly MoveTargetWorkspace[];
   activeProjectId: string | null;
@@ -543,7 +541,7 @@ function ActivityTreeEntry({
   const { prefs } = usePrefs();
   const geom = rowGeom(prefs.sidebarRowStyle);
   const { tree, project } = item;
-  const rawRoot = buildTree(tree.rootNodeId, project.edges, isAlive);
+  const rawRoot = buildTree(tree.rootNodeId, project.edges, isAlive, cachedBranchChildrenOf(project.edges));
   const root = phoneDrawer
     ? flattenBranches(rawRoot, project.edges, nodePinnedAt)
     : orderPinnedFirst(rawRoot, nodePinnedAt);
@@ -572,6 +570,7 @@ function ActivityTreeEntry({
         onActivate={(e?: React.MouseEvent) =>
           onClickThread(tree, project, e, { hasBranches, expanded: threadOpen, isActive, shownTreeIds })}
         onToggleExpand={() => toggleThread(tree.id)}
+        onZoom={() => onZoom(tree.rootNodeId)}
         actions={{
           activateTree: (treeId) => {
             const t = project.trees.find((tt) => tt.id === treeId);
@@ -639,6 +638,7 @@ function ActivityTreeEntry({
               isMenuTarget={isBranchMenuTarget}
               onToggle={toggleBranch}
               onSelect={onSelectBranch}
+              onZoom={onZoom}
               onContextMenu={onBranchContextMenu}
               openState={getNodeOpenState(child.nodeId)}
               getOpenState={getNodeOpenState}

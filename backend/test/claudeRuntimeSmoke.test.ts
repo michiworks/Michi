@@ -11,7 +11,7 @@
  * Timeout: 60 s per test, 120 s total.
  */
 
-import { test, describe, before, after } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
 import express from 'express';
@@ -26,15 +26,8 @@ import { randomUUID } from 'node:crypto';
 const ENABLED =
   process.env.MICHI_CLAUDE_SMOKE === '1' || process.argv.includes('--smoke');
 
-if (!ENABLED) {
-  // node:test's describe/test are still registered synchronously; use skip.
-  describe('smoke (skipped — set MICHI_CLAUDE_SMOKE=1 to run)', () => {
-    test.skip('ClaudeRuntime smoke — skipped', () => {});
-  });
-  // Nothing else runs in this file.
-} else {
-  runSmokeTests();
-}
+// Nothing runs in this file otherwise.
+if (ENABLED) runSmokeTests();
 
 function runSmokeTests(): void {
   // ── Lazy imports (only when ENABLED so normal test pass never loads them) ──

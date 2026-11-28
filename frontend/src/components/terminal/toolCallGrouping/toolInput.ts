@@ -40,16 +40,40 @@ function regexStringField(detail: string | undefined, keys: string[]): string | 
   return undefined;
 }
 
+/**
+ * Characters of tool details kept parsed (parseDetailObject). A tool row's
+ * input and detail are read by a dozen helpers each render (toolKind, its
+ * phrase, outcome, payload, effect), each once a JSON.parse of the same text.
+ */
+export const PARSED_DETAIL_BUDGET = 4 * 1024 * 1024;
+// By content, least recently used first: a streaming input that grows is a
+// new key, and the old one ages out. Callers only read the objects.
+const parsedDetails = new Map<string, Record<string, unknown> | null>();
+let parsedDetailChars = 0;
+
 export function parseDetailObject(detail: string | undefined): Record<string, unknown> | null {
-  if (!detail?.trim().startsWith('{')) return null;
+  if (!detail || !/^\s*\{/.test(detail)) return null;
+  const cached = parsedDetails.get(detail);
+  if (cached !== undefined) {
+    parsedDetails.delete(detail);
+    parsedDetails.set(detail, cached);
+    return cached;
+  }
+  let result: Record<string, unknown> | null = null;
   try {
     const parsed = JSON.parse(detail);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) result = parsed as Record<string, unknown>;
+  } catch { /* not JSON: null */ }
+  if (detail.length <= PARSED_DETAIL_BUDGET) {
+    parsedDetails.set(detail, result);
+    parsedDetailChars += detail.length;
+    for (const key of parsedDetails.keys()) {
+      if (parsedDetailChars <= PARSED_DETAIL_BUDGET) break;
+      parsedDetails.delete(key);
+      parsedDetailChars -= key.length;
+    }
   }
+  return result;
 }
 
 export function detailField(

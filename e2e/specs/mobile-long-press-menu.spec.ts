@@ -172,7 +172,7 @@ test('a press that moves scrolls instead, and a tap still opens the thread', asy
   }
 });
 
-test('the pane title and the pane switcher offer Close and Close Others on a long press', async ({ browser, baseURL }) => {
+test('the pane title and the pane switcher offer Close and Close others on a long press', async ({ browser, baseURL }) => {
   const { context, page, cdp } = await phone(browser, baseURL);
   try {
     await boot(page);
@@ -183,7 +183,7 @@ test('the pane title and the pane switcher offer Close and Close Others on a lon
     const list = page.getByRole('navigation', { name: 'Branches and panes' });
     const branchItem = list.locator('.mobile-pane-item', { hasText: 'Alternative plan' });
     await longPress(page, cdp, branchItem);
-    await expect(page.getByRole('menu', { name: 'Actions' }).getByRole('menuitem')).toHaveText(['Close', 'Close Others']);
+    await expect(page.getByRole('menu', { name: 'Actions' }).getByRole('menuitem')).toHaveText(['Close', 'Close others']);
     await page.getByRole('menuitem', { name: 'Close', exact: true }).tap();
     // The list stays open so several panes can be closed in a row.
     await expect(list).toBeVisible();
@@ -192,7 +192,7 @@ test('the pane title and the pane switcher offer Close and Close Others on a lon
 
     const title = page.locator('.mobile-pane-title');
     await longPress(page, cdp, title);
-    const closeOthers = page.getByRole('menuitem', { name: 'Close Others' });
+    const closeOthers = page.getByRole('menuitem', { name: 'Close others' });
     await expect(closeOthers).toBeDisabled();
     await page.locator('.phone-menu-scrim').tap({ position: { x: 380, y: 830 } });
     await expect(page.getByRole('menu', { name: 'Actions' })).toHaveCount(0);

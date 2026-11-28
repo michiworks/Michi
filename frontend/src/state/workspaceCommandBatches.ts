@@ -125,7 +125,7 @@ export type CommandFailure =
   /** Unreachable, timed out, overloaded or a server fault: try again later. */
   | { kind: 'retry' }
   /** 409: the backend's state moved under this window; re-read and try again. */
-  | { kind: 'conflict'; message: string }
+  | { kind: 'conflict'; code?: string; message: string }
   /** The batch was larger than the backend takes. */
   | { kind: 'too_many'; maxCommands?: number }
   /** Any other 4xx: sending the same writes again will fail the same way. */
@@ -142,7 +142,7 @@ export function classifyCommandFailure(error: unknown): CommandFailure {
   const code = typeof failure.code === 'string' ? failure.code : undefined;
   const message = typeof failure.message === 'string' ? failure.message : `HTTP ${status}`;
   if (status >= 500 || status === 408 || status === 429) return { kind: 'retry' };
-  if (status === 409) return { kind: 'conflict', message };
+  if (status === 409) return { kind: 'conflict', ...(code ? { code } : {}), message };
   const reported = failure.detail?.maxCommands;
   if (code === 'too_many_commands') {
     return { kind: 'too_many', ...(typeof reported === 'number' && reported > 0 ? { maxCommands: reported } : {}) };

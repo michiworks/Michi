@@ -56,6 +56,8 @@ interface PaneComposerToolbarLeftProps {
   currentMode?: SessionMode;
   currentModeId?: string;
   availableModesCount: number;
+  /** Whether the chat's own runtime lists modes; absent follows the default runtime's. */
+  modesSupported?: boolean;
   agentStatus: AgentStatus | null;
   onPickFile: () => void;
   onInsertMentionTrigger: () => void;
@@ -73,6 +75,7 @@ export function PaneComposerToolbarLeft({
   currentModeId,
   availableModesCount,
   agentStatus,
+  modesSupported = agentStatus?.capabilities.modes,
   onPickFile,
   onInsertMentionTrigger,
   onOpenAgentMenu,
@@ -81,12 +84,12 @@ export function PaneComposerToolbarLeft({
   const showAgentChip =
     enableAgentChip &&
     toolbarTier < 2 &&
-    agentStatus?.capabilities.modes !== false &&
+    modesSupported !== false &&
     !!(
       currentMode ||
       currentModeId ||
       availableModesCount > 0 ||
-      agentStatus?.capabilities.modes === true
+      modesSupported === true
     );
   const iconSize = composerIconSize(usePhoneLayout());
 
@@ -112,11 +115,11 @@ export function PaneComposerToolbarLeft({
             </button>
           </HoverTip>
 
-          <HoverTip label="Mention context or node">
+          <HoverTip label="Mention a chat or artifact">
             <button
               type="button"
               className="t-toolbar-chip composer-mention"
-              aria-label="Mention context or node"
+              aria-label="Mention a chat or artifact"
               onMouseDown={keepFocus}
               onClick={onInsertMentionTrigger}
               style={{ flexShrink: 0, padding: 0, width: 'var(--composer-chip-height, 30px)', justifyContent: 'center', lineHeight: 1 }}

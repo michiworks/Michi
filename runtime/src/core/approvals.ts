@@ -45,7 +45,7 @@ export function chatApprovalOptions(toolName?: string): PermissionOption[] {
   return [
     { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
     { optionId: 'allow_once', name: 'Allow Once', kind: 'allow_once' },
-    { optionId: 'allow_always', name: 'Trust this tool', kind: 'allow_always', ...(!toolName ? { disabled: true } : {}) },
+    { optionId: 'allow_always', name: 'Always allow this tool', kind: 'allow_always', ...(!toolName ? { disabled: true } : {}) },
     { optionId: 'allow_session', name: 'Trust all tools for this session', kind: 'allow_session' },
   ];
 }

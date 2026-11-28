@@ -5,7 +5,7 @@ import { useChatStore, useChatNodesSnapshot } from '../../../state/chatStore';
 import { useStreamingNodeIds } from '../../../state/nodeActivity';
 import ContextMenu, { menuOpenKey } from '../../ContextMenu';
 import { isMapGraphEdge, mapGraphNodeIds, visibleMapNodeIds } from './mapVisibility';
-import { buildTreeContextMenu, selectionActionState, type SelectionActionState, type SelectionRules } from '../../../lib/treeContextMenu';
+import { buildTreeContextMenu, mergeBlockReasons, selectionActionState, type SelectionActionState, type SelectionRules } from '../../../lib/treeContextMenu';
 import { requestDigest } from '../../../lib/digestPrompt';
 import { requestDigestFocus } from '../../../state/digestFocus';
 import { useDigestEnabled } from '../../../state/prefs';
@@ -25,6 +25,7 @@ import type { PageId } from '../../../state/commands';
 import type { Tree } from '../../../state/chatTypes';
 import { DUR } from '../../../motion/tokens';
 import { exportPanelEvent } from '../../../state/appEvents';
+import { HoverTip } from '../../ui/Popover';
 
 // MapCard boxes fed to the layout engines use measured DOM heights (see
 // cardHeights below). Expanding a card reflows the graph so neighbors slide
@@ -44,7 +45,7 @@ const GLASS_BORDER = '1px solid color-mix(in srgb, var(--term-fg) 8%, transparen
 const GLASS_SHADOW = '0 12px 36px -18px color-mix(in srgb, var(--term-fg) 35%, transparent)';
 
 const EMPTY_TREES: readonly Tree[] = [];
-// The bar and the context menu share these, so both refuse the same merges.
+// The bar, the context menu and the dimmed cards share these, so all refuse the same merges.
 const MAP_SELECTION_RULES: SelectionRules = { requireIdle: true, requireSingleThread: true };
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
@@ -457,7 +458,7 @@ export default function TerminalMap({
           fontSize: 'var(--fs-lg)',
         }}
       >
-        — no workspace —
+        No workspace
       </div>
     );
   }
@@ -469,6 +470,13 @@ export default function TerminalMap({
   const selectedMapIds = liveIds.filter((id) => selection.has(id));
   const selectionState = selectionActionState({
     ids: selectedMapIds,
+    project: activeProject,
+    nodes: nodesSnapshot,
+    ...MAP_SELECTION_RULES,
+  });
+  const mergeBlocked = mergeBlockReasons({
+    ids: liveIds,
+    selectedIds: selectedMapIds,
     project: activeProject,
     nodes: nodesSnapshot,
     ...MAP_SELECTION_RULES,
@@ -709,11 +717,14 @@ export default function TerminalMap({
                     expanded={exp}
                     unread={isNodeUnread(n, null)}
                     anc={ancestorSet != null && ancestorSet.has(id)}
-                    dim={ancestorSet != null && !ancestorSet.has(id) && !(mergeHighlightSet != null && mergeHighlightSet.has(id))}
+                    // While chats are selected, only a card a Merge would refuse
+                    // recedes (UX-RV-02); the hover chain still lights up.
+                    dim={selectedMapIds.length === 0 && ancestorSet != null && !ancestorSet.has(id) && !(mergeHighlightSet != null && mergeHighlightSet.has(id))}
                     grow={growIds.has(id)}
                     isMain={id === rootNodeId}
                     isMerge={!!(n.mergeSources && n.mergeSources.length > 0)}
                     mergeSource={mergeHighlightSet != null && mergeHighlightSet.has(id) && id !== hoveredId}
+                    mergeBlockedReason={mergeBlocked.get(id)}
                     onOpenPane={() => {
                       openPane(id);
                       if (n.kind === 'digest' && digestEnabled) {
@@ -816,18 +827,18 @@ function ZoomPill({ camera }: { camera: MapCameraController }) {
         boxShadow: GLASS_SHADOW,
       }}
     >
-      <button type="button" className={btn} style={btnStyle} onClick={onZoomOut} title="zoom out">−</button>
+      <button type="button" className={btn} style={btnStyle} onClick={onZoomOut} title="Zoom out">−</button>
       <span style={{
         fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-fg)',
         minWidth: 40, textAlign: 'center',
       }}>{Math.round(zoom * 100)}%</span>
-      <button type="button" className={btn} style={btnStyle} onClick={onZoomIn} title="zoom in">+</button>
+      <button type="button" className={btn} style={btnStyle} onClick={onZoomIn} title="Zoom in">+</button>
       <button
         type="button"
         className={`t-text-btn${auto ? ' is-active' : ''}`}
         aria-pressed={auto}
         onClick={onFit}
-        title="fit map to the visible area"
+        title="Fit map to the visible area"
         style={{
           borderLeft: GLASS_BORDER, borderRadius: 0,
           fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps)',
@@ -856,8 +867,6 @@ export function MapSelectionBar({
   onClear: () => void;
 }) {
   const { canWeave: canMerge, canDigest } = state;
-  const digestTitle = state.digestReason ?? 'Create a digest from the selected nodes.';
-  const mergeTitle = state.weaveReason ?? 'Merge selected nodes into a new thread.';
 
   return (
     <div
@@ -903,13 +912,19 @@ export function MapSelectionBar({
       >
         {names.join(', ')}
       </span>
-      <button type="button" disabled={!canMerge} title={mergeTitle} onClick={onMerge} className="map-selection__action">
-        Merge
-      </button>
-      {onDigest && (
-        <button type="button" disabled={!canDigest} title={digestTitle} onClick={onDigest} className="map-selection__action">
-          Digest
+      {/* Unavailable, they stay focusable and say why (ST-12); their
+          handlers ignore the click. Available, they show no tip. */}
+      <HoverTip label={state.weaveReason} disabled={canMerge}>
+        <button type="button" aria-disabled={canMerge ? undefined : true} onClick={onMerge} className="map-selection__action">
+          Merge
         </button>
+      </HoverTip>
+      {onDigest && (
+        <HoverTip label={state.digestReason} disabled={canDigest}>
+          <button type="button" aria-disabled={canDigest ? undefined : true} onClick={onDigest} className="map-selection__action">
+            Digest
+          </button>
+        </HoverTip>
       )}
       <button type="button" onClick={onExport} className="map-selection__action">
         Export

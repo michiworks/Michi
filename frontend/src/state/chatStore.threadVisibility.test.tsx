@@ -98,15 +98,11 @@ describe('ChatProvider bulk thread selection', () => {
 
   it('Select all takes the threads the sidebar lists: no hidden helper, Trash, archive or merge chat', async () => {
     const result = await hydratedStore();
-    await act(async () => { await result.current.store.createMergedChat(['n-old', 'n-new']); });
+    let branchId = '';
+    await act(async () => { branchId = await result.current.store.createBlankChild('n-old'); });
+    await act(async () => { await result.current.store.createMergedChat(['n-old', branchId]); });
     act(() => result.current.store.selectAllTrees());
     expect(selected(result)).toEqual(['t-new', 't-old']);
-  });
-
-  it('selectTrees takes the ids a surface shows', async () => {
-    const result = await hydratedStore();
-    act(() => result.current.store.selectTrees(['t-old']));
-    expect(selected(result)).toEqual(['t-old']);
   });
 
   it('deleting everything Select all took leaves nothing in Trash that Trash does not list', async () => {

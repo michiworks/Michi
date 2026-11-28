@@ -196,11 +196,9 @@ export interface PaneInspectionRingOptions {
 export class PaneInspectionRing {
   private readonly now: () => number;
   private readonly createToken: () => string;
-  /** NOT `readonly` — see `resetEpoch()`. In production this is set once at construction and
-   *  never touched again (a real restart constructs a brand-new process, and therefore a
-   *  brand-new instance, rather than calling a method on the old one). The setter exists solely
-   *  so tests can exercise the epoch-mismatch branch without spinning up a second process. */
-  private epoch: string;
+  /** Set once at construction: a real restart constructs a brand-new process, and therefore a
+   *  brand-new instance with a fresh epoch. */
+  private readonly epoch: string;
   private readonly cursorTtlMs: number;
   private readonly ringMaxAgeMs: number;
   private readonly ringMaxEvents: number;
@@ -223,22 +221,6 @@ export class PaneInspectionRing {
     this.ringMaxEvents = opts.ringMaxEvents ?? PANE_INSPECTION_LIMITS.ringMaxEvents;
     this.ringMaxBytes = opts.ringMaxBytes ?? PANE_INSPECTION_LIMITS.ringMaxBytes;
     this.workspaceRingBudgetBytes = opts.workspaceRingBudgetBytes ?? PANE_INSPECTION_LIMITS.workspaceRingBudgetBytes;
-  }
-
-  /** Test-only: simulates "the backend process restarted" WITHOUT constructing a new instance —
-   *  a real restart never calls this; it just builds a fresh `PaneInspectionRing` with a fresh
-   *  random epoch, at which point every previously-minted cursor is `unknown_cursor` to the new
-   *  instance simply because it never existed in the new instance's `cursors` map. This method
-   *  exists purely so a test can exercise the OTHER path to the same outcome: a cursor this
-   *  instance still has on file, but tagged with an epoch that no longer matches — this is the
-   *  literal `epoch_mismatch` branch in `resolveCursor`, which is otherwise unreachable from
-   *  outside this class in a real deployment (there, a restart always means a new `cursors` map
-   *  too, so `unknown_cursor` is what actually gets returned; `epoch_mismatch` only exists as a
-   *  defensive/diagnostic label for a cursor bookkeeping bug that leaks state across a would-be
-   *  restart boundary, which this method is the only way to provoke on purpose). Rings and their
-   *  content are untouched — only the epoch tag changes. */
-  resetEpoch(newEpoch?: string): void {
-    this.epoch = newEpoch ?? randomUUID();
   }
 
   // -------------------------------------------------------------------------
@@ -627,22 +609,6 @@ export class PaneInspectionRing {
   /** Current revision for an object, or `null` if no ring exists yet. Exposed for tests. */
   getRevision(paneId: string): number | null {
     return this.objects.get(paneId)?.revision ?? null;
-  }
-
-  /** Whether an object's ring currently exists at all (vs. never created or evicted). Exposed for
-   *  tests. */
-  hasRing(paneId: string): boolean {
-    return this.objects.has(paneId);
-  }
-
-  /** Current retained-event count for an object's ring. Exposed for tests. */
-  getEventCount(paneId: string): number {
-    return this.objects.get(paneId)?.events.length ?? 0;
-  }
-
-  /** Current retained-bytes total for an object's ring. Exposed for tests. */
-  getRingBytes(paneId: string): number {
-    return this.objects.get(paneId)?.bytes ?? 0;
   }
 }
 

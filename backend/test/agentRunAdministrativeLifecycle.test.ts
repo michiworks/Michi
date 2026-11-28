@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { AgentRunAdministrativeLifecycle } from '../src/services/agentRunAdministrativeLifecycle';
 import { AgentRunsRepository } from '../src/services/agentRunsRepository';
+import { importRunHeaders } from '../src/services/runs/runImporter';
+import { oweWake } from '../src/services/wakes/wakeStore';
 
 let dataDir: string;
 
@@ -76,8 +78,25 @@ describe('AgentRunAdministrativeLifecycle', () => {
     lifecycle.abortOwnerDeletion(prepared);
   });
 
+  test('deleting the owner\'s Agent Run rows deletes their Run wakes, and no other wakes', async () => {
+    seedRun('run-done', 'completed');
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-a', 'chat', 'idle', 1)`);
+    for (const [id, kind, owner] of [['agent-watch-w1', 'run_end', 'owner-a'], ['agent-attention-i1', 'run_question', 'owner-a'],
+      ['wf-1-end', 'workflow_end', 'owner-a'], ['agent-watch-w2', 'run_end', 'owner-b']] as const) {
+      oweWake({ id, ownerUserId: owner, workspaceId: 'ws-a', targetNodeId: 'chat', sourceKind: kind, sourceRef: `${id}-ref`, callerTurnId: null });
+    }
+    const lifecycle = new AgentRunAdministrativeLifecycle({ quiesceRun: async () => {}, cleanupRun: async () => {} });
+    const prepared = await lifecycle.prepareOwnerDeletion('owner-a');
+    lifecycle.deleteOwnerAgentRows(prepared);
+    assert.deepEqual((getDb().prepare('SELECT id FROM wakes ORDER BY id').all() as Array<{ id: string }>).map((row) => row.id),
+      ['agent-watch-w2', 'wf-1-end']);
+    await lifecycle.cleanupPreparedDeletion(prepared);
+    lifecycle.finishOwnerDeletion(prepared);
+  });
+
   test('persists failed cleanup and removes the durable job on a later retry', async () => {
     seedRun('run-done', 'completed');
+    assert.equal((await importRunHeaders()).written, 1);
     let fail = true;
     const lifecycle = new AgentRunAdministrativeLifecycle({
       quiesceRun: async () => {},
@@ -95,6 +114,7 @@ describe('AgentRunAdministrativeLifecycle', () => {
       throw error;
     }
     const first = await lifecycle.cleanupPreparedDeletion(prepared);
+    assert.equal(getDb().prepare("SELECT 1 FROM runs WHERE id = 'run-done'").get(), undefined);
     assert.deepEqual(first.failed, [{ runId: 'run-done', message: 'filesystem busy' }]);
     fail = false;
     const retried = await lifecycle.retryPendingCleanup();

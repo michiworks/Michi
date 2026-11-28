@@ -29,7 +29,7 @@ function openMemorySettings(): void {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: { section: 'memory' } }));
 }
 
-/** The first run's progress on the card after Start, and its end: "Workspace homes are ready · Open Pages". */
+/** The first run's progress on the card after Start, and its end: "Workspace overviews are ready · Open Pages". */
 function HomesProgress() {
   const { data } = useSpacesFirstRun(LOCAL_BACKEND_CONNECTION_ID);
   if (!data || data.requestedAt === null) return <p className="companion-get-started__progress" aria-busy="true">Starting…</p>;
@@ -44,13 +44,13 @@ function HomesProgress() {
   if (firstRunActive(data)) {
     const reading = progress.current
       ? `Reading ${progress.current.workspaceName}: ${progress.read} of ${plural(progress.total, 'conversation')}`
-      : data.summary.state === 'running' ? 'Writing the Pages Home…'
+      : data.summary.state === 'running' ? 'Writing the summary in Pages…'
         : progress.total > 0 ? `${progress.read} of ${plural(progress.total, 'conversation')} read` : 'Waiting for its turn…';
     return <p className="companion-get-started__progress" role="status" aria-busy="true"><span className="agent-spinner" aria-hidden="true" /> {reading}</p>;
   }
   return (
     <p className="companion-get-started__progress" role="status" data-tone="done">
-      Workspace homes are ready
+      Workspace overviews are ready
       {progress.failed.length > 0 && <> ({plural(progress.failed.length, 'workspace')} could not be written)</>}
       {' · '}<button type="button" className="companion-link-btn" onClick={openPages}>Open Pages</button>
     </p>
@@ -133,12 +133,12 @@ export function CompanionGetStarted({ getStarted, settings, name }: {
           <li>
             {started ? (
               <span className="companion-get-started__choice" data-off={homesShown ? undefined : ''}>
-                <Mark on={homesShown} /> Keep workspace homes up to date
+                <Mark on={homesShown} /> Keep workspace overviews up to date
               </span>
             ) : (
               <label className="companion-get-started__choice">
                 <input type="checkbox" checked={homes} disabled={busy} onChange={(event) => setHomes(event.target.checked)} />
-                Keep workspace homes up to date <span className="companion-get-started__hint">(reads the last {getStarted.firstRunDays} days)</span>
+                Keep workspace overviews up to date <span className="companion-get-started__hint">(reads the last {getStarted.firstRunDays} days)</span>
               </label>
             )}
           </li>

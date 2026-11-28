@@ -19,6 +19,17 @@ afterEach(() => {
   }
 });
 
+test('the tool bridge forwards live Agent Runs availability without caching it', () => {
+  let enabled = false;
+  const bridge = createAgentToolBridge({
+    createChild: async () => ({ chatId: 'child', nodeId: 'child' }),
+    agentRunToolsEnabled: () => enabled,
+  });
+  assert.equal(bridge.agentRunToolsEnabled?.(), false);
+  enabled = true;
+  assert.equal(bridge.agentRunToolsEnabled?.(), true);
+});
+
 describe('AgentToolBridge contexts', () => {
   test('does not report success when durable metadata cannot be recorded', () => {
     const cwd = mkTmpDir();
@@ -98,6 +109,27 @@ describe('AgentToolBridge spawned identity', () => {
     assert.deepEqual(created, [{
       title: 'Child', prompt: 'Investigate', chatId: 'chat-child', nodeId: 'node-child',
     }]);
+  });
+});
+
+describe('AgentToolBridge branches on a delegation policy rule', () => {
+  test('passes a topic\'s taskClass to its child, and refuses the whole call when one cannot resolve', async () => {
+    const children: Array<{ title: string; role?: { taskClass?: string; profile?: string } }> = [];
+    const bridge = createAgentToolBridge({
+      createChild: async (args) => { children.push({ title: args.title, ...(args.role ? { role: args.role } : {}) }); return { chatId: `c-${children.length}`, nodeId: `n-${children.length}` }; },
+      branchRoleRefusal: ({ role }) => (role.taskClass === 'exec' ? null : `spawn_branches: the delegation policy has no taskClass "${role.taskClass}"`),
+    });
+    await bridge.spawnBranches({
+      parentChatId: 'parent', cwd: mkTmpDir(), enableFollowUps: true,
+      topics: [{ title: 'Codex pane', prompt: 'Implement', taskClass: ' exec ' }, { title: 'Here', prompt: 'Look' }],
+    });
+    assert.deepEqual(children, [{ title: 'Codex pane', role: { taskClass: 'exec' } }, { title: 'Here' }]);
+    children.length = 0;
+    await assert.rejects(bridge.spawnBranches({
+      parentChatId: 'parent', cwd: mkTmpDir(), enableFollowUps: true,
+      topics: [{ title: 'Fine', prompt: 'Look' }, { title: 'Bad', prompt: 'Review', taskClass: 'review' }],
+    }), /no taskClass "review"/);
+    assert.deepEqual(children, [], 'no child is made before every topic resolves');
   });
 });
 

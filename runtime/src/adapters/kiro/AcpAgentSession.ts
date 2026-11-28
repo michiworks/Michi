@@ -1,3 +1,6 @@
+import { isRunExternalTool } from '../../contract/tools';
+import { permissionDetail } from '../../core/permissionPrompt';
+import { nextInteractionRequestId } from '../../core/pendingInteractions';
 import { ApprovalCoordinator, chatApprovalOptions } from '../../core/approvals';
 import { acpPermissionToolName, acpToolIdentity, kiroBrokerToolName, KiroToolCallNames, type KiroToolNameResolver } from './kiroToolNames';
 import { isHeadlessOwner, isInteractiveOwner } from './kiroOwner';
@@ -39,7 +42,7 @@ import type {
 } from "../../contract/types";
 import type { NormalizedEvent, PlanEntry } from "../../contract/events";
 import { omitInlineImages, TOOL_PAYLOAD_MAX, truncateToolOutput } from "../../contract/toolPayload";
-import { ACPRequestNotSentError, type AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acpClient";
+import { ACPError, ACPRequestNotSentError, type AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acpClient";
 import type { AcpAgentRuntime } from "./AcpAgentRuntime";
 import { KIRO_FLAVOR, type AcpAgentFlavor } from "./acpAgentFlavor";
 import { injectedHostEvent } from "./kiroHostEvents";
@@ -243,6 +246,8 @@ export class AcpAgentSession implements AgentSession {
     private enableFollowUps: boolean;
     private readonly toolProfile?: RuntimeToolProfile;
     private readonly permissionBroker?: RuntimePermissionBroker;
+    /** An Agent Run with read-only access (workspaceAccess): its reads too reach the broker (reconcileGuardedAgent). */
+    private readonly readOnlyRun: boolean;
     private readonly workspaceId: string | null;
     private readonly ownerUserId: string | null;
     private activeMaintenanceExecutionContext: MaintenanceExecutionContext | null = null;
@@ -314,6 +319,8 @@ export class AcpAgentSession implements AgentSession {
             runtimeProfileHash?: string | null;
             toolProfile?: RuntimeToolProfile;
             permissionBroker?: RuntimePermissionBroker;
+            /** An Agent Run's access to its cwd: a read-only one runs on an agent that pre-approves no reads. */
+            workspaceAccess?: 'read_only' | 'read_write';
             /** Reported to the Run permission broker. */
             ownerUserId?: string | null;
             workspaceId?: string | null;
@@ -335,6 +342,7 @@ export class AcpAgentSession implements AgentSession {
         this.runtimeProfileHash = opts?.runtimeProfileHash ?? null;
         this.toolProfile = opts?.toolProfile;
         this.permissionBroker = opts?.permissionBroker;
+        this.readOnlyRun = opts?.permissionBroker !== undefined && opts?.workspaceAccess === 'read_only';
         this.ownerUserId = opts?.ownerUserId ?? null;
         this.workspaceId = opts?.workspaceId ?? null;
     }
@@ -611,9 +619,12 @@ export class AcpAgentSession implements AgentSession {
                 // V3 has no idempotency key: an absent response does not prove
                 // the submitted prompt did no work. Only a transport preflight
                 // rejection is known not to have reached the server.
-                const safeToResend = this.nativeEngine !== 'v3' || err instanceof ACPRequestNotSentError;
+                // An agent that answered the prompt with an error tagged
+                // `prompt_submitted` took it and ran it: resending would repeat the work.
+                const submitted = err instanceof ACPError && (err.rpcData as { code?: unknown } | undefined)?.code === 'prompt_submitted';
+                const safeToResend = !submitted && (this.nativeEngine !== 'v3' || err instanceof ACPRequestNotSentError);
                 const canRetry = safeToResend && attempt === 0 && !firstVisibleYielded && isRetryable(cls);
-                if (!safeToResend && isRetryable(cls) && err instanceof Error) {
+                if (!safeToResend && !submitted && isRetryable(cls) && err instanceof Error) {
                     err.message = `Kiro stopped responding after the request was submitted. It may have performed actions. Check the session before retrying. ${err.message}`;
                 }
                 if (!canRetry) {
@@ -727,6 +738,7 @@ export class AcpAgentSession implements AgentSession {
             return;
         }
         if (this.stateListeners.size) this.observeClient(c);
+        await this.runtime.refreshAgentRunTools?.(this.nativeSessionId, signal);
         await this.reconcilePolicyPresets(c);
         await this.reconcileGuardedAgent();
         let endMcpTurn: (() => void) | undefined;
@@ -806,8 +818,10 @@ export class AcpAgentSession implements AgentSession {
      * own agent, the tools it pre-approves would skip the host's rules. Going
      * back that fails leaves the copy or fallback, which only ask more.
      * Every turn of an Agent Run (a session with a permission broker) is
-     * guarded: the broker decides each of its calls. Restricted (Meta agent)
-     * sessions keep their agents.
+     * guarded: the broker decides each of its calls. A read-only Run runs on
+     * a copy that pre-approves no reads either (ensureReadOnly), so each
+     * read reaches the broker too (A2); if Kiro selects none of them it does
+     * not run. Restricted (Meta agent) sessions keep their agents.
      */
     private async reconcileGuardedAgent(): Promise<void> {
         const guarded = this.runtime.guardedAgent;
@@ -821,6 +835,10 @@ export class AcpAgentSession implements AgentSession {
         // A guarded turn's fallback this chat is on (or was on before a restart): the mode it left.
         const left = this.runtime.guardedFallbacks.get(sid);
         const base = inCopy ? guarded.baseOf(current!) : left ? left.base : current;
+        if (run && this.readOnlyRun && guarded.ensureReadOnly) {
+            await this.selectReadOnlyAgent(guarded.ensureReadOnly.bind(guarded), base, current);
+            return;
+        }
         if (this.turnGuarded || run) {
             let target: string | null;
             try {
@@ -859,6 +877,33 @@ export class AcpAgentSession implements AgentSession {
             return;
         }
         if (inCopy || left) await this.leaveGuardedAgent(base, left !== undefined);
+    }
+
+    /** A read-only Run's agent: the first of ensureReadOnly's that Kiro selects; none, and nothing runs. */
+    private async selectReadOnlyAgent(ensureReadOnly: (base: string | null, cwd: string) => string[], base: string | null,
+        current: string | null): Promise<void> {
+        let candidates: string[];
+        try {
+            candidates = ensureReadOnly(base, this.cwd);
+        } catch (error) {
+            throw new Error(`Could not prepare a copy of this Agent Run's Kiro agent that pre-approves no reads, so nothing ran: ${errorText(error)}`);
+        }
+        if (current !== null && candidates.includes(current)) return;
+        const sid = this.nativeSessionId;
+        let failure: unknown = new Error('no agent to switch to');
+        for (const target of candidates) {
+            try {
+                await (this.runtime.selectGuardedAgent
+                    ? this.runtime.selectGuardedAgent(sid, target)
+                    : this.runtime.setMode(sid, target));
+                this.runtime.host.observability.log('info', 'acp', 'Kiro read-only Agent Run runs on an agent that pre-approves no reads',
+                    { sessionId: sid, agent: target, base });
+                return;
+            } catch (error) {
+                failure = error;
+            }
+        }
+        throw new Error(`Kiro could not switch this read-only Agent Run to an agent that pre-approves no reads, so nothing ran: ${errorText(failure)}`);
     }
 
     /**
@@ -1078,6 +1123,9 @@ export class AcpAgentSession implements AgentSession {
                 this.pendingChatPermissions.delete(update.requestId);
                 this.permissionToolCalls.delete(update.requestId);
                 yield { kind: "permission_resolved" as const, requestId: update.requestId };
+            } else if (kind === 'run_host_permission') {
+                const host = this.hostPermissions.get(update.requestId);
+                if (host) yield host.event;
             } else if (kind === "permission_request") {
                 if (signal.aborted || this.runtime.host.profile.isRestricted(this.toolProfile)) { this.runtime.cancelPermission(this.nativeSessionId, update.requestId); continue; }
                 // Incoming permission request from kiro-cli — headless owners
@@ -1091,7 +1139,10 @@ export class AcpAgentSession implements AgentSession {
                     // name; an unnamed tool stays "unknown", never its title.
                     const toolName = kiroBrokerToolName(update.toolCall, update._meta, toolCallNames.get(update.toolCall?.toolCallId), resolveToolName);
                     // The call's arguments, as a chat's below: on v3 they come on the tool_call update only.
-                    const decision = await this.permissionBroker.requestPermission({
+                    // Only kiro-cli's MCP identity can defer approval to the Michi host endpoint.
+                    const identity = update._meta?.kiro?.mcpTool?.identity ?? update._meta?.mcpToolIdentity;
+                    const brokeredAtHost = identity?.serverName === 'michi' && identity.toolName === toolName && isRunExternalTool(toolName);
+                    const decision = brokeredAtHost ? 'allow_once' : await this.permissionBroker.requestPermission({
                         owner: this.owner,
                         ownerUserId: this.ownerUserId,
                         workspaceId: this.workspaceId,
@@ -1136,13 +1187,15 @@ export class AcpAgentSession implements AgentSession {
                         (option: { kind?: string }) => option.kind !== 'allow_always' && option.kind !== 'reject_always',
                     );
                     const allow = options.find((option: { kind?: string }) => option.kind === 'allow_once');
-                    const toolName = this.flavor.tools?.relayedHostTool?.(update.toolCall, update._meta)
+                    // A relayed host tool is decided on the arguments the relay runs it with, not the relay call's own input.
+                    const relayed = this.flavor.tools?.relayedHostTool?.(update.toolCall, update._meta);
+                    const toolName = relayed?.name
                         ?? acpPermissionToolName(update.toolCall, update._meta, resolveToolName, toolCallNames.get(update.toolCall?.toolCallId));
                     const owner = this.owner ?? interactiveOwner(this.id);
                     // Kiro sends the call's kind (and on v3 its arguments) on the tool_call update, not in the request.
                     const seen = toolCallNames.call(update.toolCall?.toolCallId);
                     const callKind = typeof update.toolCall?.kind === 'string' ? update.toolCall.kind : seen.kind;
-                    const call = { input: update.toolCall?.rawInput ?? seen.rawInput, ...(callKind ? { kind: callKind } : {}) };
+                    const call = { input: relayed ? relayed.input : update.toolCall?.rawInput ?? seen.rawInput, ...(callKind ? { kind: callKind } : {}) };
                     const policy = this.approvals.policy(owner, null, toolName ?? '', true, this.turnPermissionMode, undefined, call);
                     if (allow && policy === 'allow') {
                         this.runtime.respondToPermission(this.nativeSessionId, update.requestId, allow.optionId);
@@ -1411,7 +1464,27 @@ export class AcpAgentSession implements AgentSession {
         await this.runtime.setModel(this.nativeSessionId, modelId);
     }
 
+    private readonly hostPermissions = new Map<number, { event: Extract<NormalizedEvent, { kind: 'permission_request' }>; resolve: (allowed: boolean) => void }>();
+
+    async askRunHostPermission(tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
+        const turn = this.activeTurn;
+        if (!turn || turn.signal.aborted || signal?.aborted) return false;
+        const lifetime = signal ? AbortSignal.any([turn.signal, signal]) : turn.signal;
+        const requestId = nextInteractionRequestId();
+        const abort = () => this.hostPermissions.get(requestId)?.resolve(false);
+        try {
+            return await new Promise<boolean>(resolve => {
+                this.hostPermissions.set(requestId, { resolve, event: { kind: 'permission_request', requestId, title: `Approve ${tool}?`,
+                    detail: permissionDetail(tool, input), options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] } });
+                lifetime.addEventListener('abort', abort, { once: true });
+                if (!this.runtime.getClient(this.cwd)?.injectUpdate(this.nativeSessionId, { sessionUpdate: 'run_host_permission', requestId })) resolve(false);
+            });
+        } finally { this.hostPermissions.delete(requestId); lifetime.removeEventListener('abort', abort); }
+    }
+
     respondToPermission(requestId: number, optionId: string): void {
+        const host = this.hostPermissions.get(requestId);
+        if (host) { host.resolve(optionId === 'allow_once'); return; }
         const toolCallId = this.permissionToolCalls.get(requestId);
         if (isHeadlessOwner(this.owner)) {
             const c = this.runtime.getClient(this.cwd);
@@ -1441,6 +1514,8 @@ export class AcpAgentSession implements AgentSession {
     }
 
     cancelPermission(requestId: number): void {
+        const host = this.hostPermissions.get(requestId);
+        if (host) { host.resolve(false); return; }
         const toolCallId = this.permissionToolCalls.get(requestId);
         this.pendingChatPermissions.delete(requestId);
         this.permissionToolCalls.delete(requestId);

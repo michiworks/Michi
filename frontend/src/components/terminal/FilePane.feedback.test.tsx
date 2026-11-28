@@ -9,7 +9,7 @@ const { webcrypto } = require('node:crypto') as { webcrypto: Crypto };
 
 const H = vi.hoisted(() => ({
   props: null as SelectionActionsProps | null,
-  fetch: vi.fn(), comment: vi.fn(), draft: vi.fn(), branch: vi.fn(), update: vi.fn(),
+  fetch: vi.fn(), comment: vi.fn(), draft: vi.fn(), branch: vi.fn(), update: vi.fn(), focus: vi.fn(),
   nodes: {} as Record<string, ChatNodeState>, projects: [] as Project[],
 }));
 vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetch }));
@@ -23,11 +23,12 @@ vi.mock('../../state/chatStore', async () => {
   return {
     ChatNodeStoreContext: ReactModule.createContext({ getNode: (id: string) => H.nodes[id] }),
     useChatProjects: () => ({ projects: H.projects }), useChatStore: () => ({}),
-    useChatActions: () => ({ focusPane: vi.fn(), setFocusedNodeId: vi.fn(), updatePaneItem: H.update,
+    useChatActions: () => ({ focusPane: H.focus, setFocusedNodeId: vi.fn(), updatePaneItem: H.update,
       createChildChat: H.branch, addPendingComment: H.comment, setComposerDraft: H.draft }),
   };
 });
 import FilePane from './FilePane';
+import { getSourceNavState, resetSourceNavForTests } from '../../state/sourceNav/sourceNav';
 
 const item: FilePaneItem = { id: 'file', kind: 'file', projectId: 'p1', treeId: 't1', originChatNodeId: 'a', title: 'doc', createdAt: 1, filePath: '/doc.txt', viewMode: 'source' };
 const v1 = 'first line\nselected 中文🙂 passage\nlast line';
@@ -45,7 +46,7 @@ beforeEach(() => {
   H.nodes = Object.fromEntries(['a','b'].map(nodeId => [nodeId, { nodeId, projectId: 'p1', kind: 'chat', title: `Thread ${nodeId}`, chatId: nodeId, status: 'idle', messages: [], followUps: [] }]));
   H.projects = [{ id: 'p1', name: 'P', chatIds: ['a','b'], edges: [{source:'a',target:'b'}], trees: [{id:'t1',rootNodeId:'a',createdAt:1,lastActiveAt:1}], activeTreeId:'t1', artifacts:[],createdAt:1 }];
   H.fetch.mockReset().mockResolvedValue({ content: v1, size: v1.length, modifiedAt: 1, extension: 'txt' });
-  H.comment.mockReset().mockReturnValue(true); H.draft.mockReset(); H.branch.mockReset().mockResolvedValue('child');
+  H.comment.mockReset().mockReturnValue(true); H.draft.mockReset(); H.focus.mockReset(); resetSourceNavForTests(); H.branch.mockReset().mockResolvedValue('child');
 });
 
 describe('FilePane captured feedback', () => {
@@ -62,8 +63,6 @@ describe('FilePane captured feedback', () => {
     }), expect.objectContaining({nodeId:'a',treeId:'t1'}));
     const banner = render(<>{H.props!.renderSelectionContext!(context, vi.fn())}</>);
     expect(banner.getByText('File changed since this selection.')).toBeTruthy();
-    expect(banner.container.querySelector('details')).toBeNull();
-    expect(banner.queryByText(/Read version/)).toBeNull();
   });
 
   it('rejects an invalid target without falling back and allows explicit replacement', async () => {
@@ -90,6 +89,14 @@ describe('FilePane captured feedback', () => {
     act(() => { context = capture(view.container); });
     act(() => { expect(H.props!.onQuote('selected', undefined, context)).toBe(false); });
     expect(H.draft).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the quoted thread and asks its composer for the keyboard', async () => {
+    const view = render(<FilePane item={item} />); await loaded(view.container);
+    let context: unknown; act(() => { context = capture(view.container); });
+    act(() => { expect(H.props!.onQuote('selected', undefined, context)).toBe(true); });
+    expect(H.focus).toHaveBeenCalledWith('a');
+    expect(getSourceNavState().focus).toMatchObject({ nodeId: 'a' });
   });
 
   it('isolates backend reads and ignores a digest that finishes after its load was replaced', async () => {

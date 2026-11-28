@@ -1,5 +1,5 @@
 import dagre from '@dagrejs/dagre';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalMap from './Map';
 
@@ -178,10 +178,15 @@ describe('Map selection actions', () => {
     window.addEventListener('michi:digest-prompt', digestSpy as EventListener);
     render(<TerminalMap />);
 
-    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Digest' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Merge' }).getAttribute('aria-disabled')).toBe('true');
+    const digest = screen.getByRole('button', { name: 'Digest' });
+    expect(digest.getAttribute('aria-disabled')).toBeNull();
     expect(screen.queryByText('Node n2')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
+    // An available action shows no tip.
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => { digest.focus(); });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.click(digest);
     expect((digestSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
       projectId: 'p1',
       sourceIds: ['n1'],
@@ -189,13 +194,69 @@ describe('Map selection actions', () => {
     window.removeEventListener('michi:digest-prompt', digestSpy as EventListener);
   });
 
-  it('disables Merge and Digest while any selected node is streaming', () => {
+  it('refuses Merge and Digest while any selected node is streaming, and ignores their clicks', () => {
     storeState.nodes.n2 = node('n2', 'streaming');
+    const digestSpy = vi.fn();
+    window.addEventListener('michi:digest-prompt', digestSpy as EventListener);
+    try {
+      render(<TerminalMap />);
 
-    render(<TerminalMap />);
+      const merge = screen.getByRole('button', { name: 'Merge' });
+      const digest = screen.getByRole('button', { name: 'Digest' });
+      expect(merge.getAttribute('aria-disabled')).toBe('true');
+      expect(digest.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(merge);
+      fireEvent.click(digest);
+      expect(createMergedChat).not.toHaveBeenCalled();
+      expect(digestSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('michi:digest-prompt', digestSpy as EventListener);
+    }
+  });
 
-    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Digest' }) as HTMLButtonElement).disabled).toBe(true);
+  it('dims the chats a Merge with the selection would refuse, and says why', () => {
+    // Thread t1 is n1 -> n2 and n1 -> n3; n2's merge thread t2 (root M) is on its Map.
+    storeState.project = {
+      ...sameTreeProject(),
+      chatIds: ['n1', 'n2', 'n3', 'M'],
+      edges: [
+        { source: 'n1', target: 'n2', kind: 'branch' },
+        { source: 'n1', target: 'n3', kind: 'branch' },
+        { source: 'n2', target: 'M', kind: 'merge' },
+      ],
+      trees: [
+        { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: 0 },
+        { id: 't2', rootNodeId: 'M', createdAt: 1, lastActiveAt: 1, kind: 'merge' },
+      ],
+    };
+    storeState.nodes = {
+      n1: node('n1'), n2: node('n2'), n3: node('n3', 'streaming'), M: { ...node('M'), mergeSources: ['n2'] },
+    };
+    storeState.selection = new Set(['n1']);
+    toggleSelection.mockClear();
+    const blocked = () => Array.from(document.querySelectorAll('.map-card--blocked'), (el) => el.getAttribute('data-map-node'));
+    const view = render(<TerminalMap />);
+
+    expect(blocked().sort()).toEqual(['M', 'n3']);
+    // The pointer still rests on the card just picked: its chain lights up, but
+    // a mergeable card does not recede like a refused one.
+    const dimmed = () => Array.from(document.querySelectorAll('.map-card--dim'), (el) => el.getAttribute('data-map-node'));
+    fireEvent.mouseEnter(document.querySelector('div[data-map-node="n1"][data-context-target]')!);
+    expect(document.querySelector('.map-card--anc')?.getAttribute('data-map-node')).toBe('n1');
+    expect(dimmed()).toEqual([]);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => { screen.getByRole('button', { name: 'Node n3' }).focus(); });
+    expect(screen.getByRole('tooltip').textContent).toBe('Wait for streaming to finish before merging.');
+    act(() => { screen.getByRole('button', { name: 'Node M' }).focus(); });
+    expect(screen.getByRole('tooltip').textContent).toBe('Merge needs chats from one thread.');
+
+    fireEvent.click(document.querySelector('div[data-map-node="n3"][data-context-target]')!, { metaKey: true });
+    expect(toggleSelection).toHaveBeenCalledWith('n3');
+
+    storeState.selection = new Set();
+    view.rerender(<TerminalMap />);
+    expect(blocked()).toEqual([]);
+    expect(dimmed().sort()).toEqual(['M', 'n2', 'n3']);
   });
 
   it('offers no Digest action while Settings › Digest is off', () => {
@@ -241,7 +302,7 @@ describe('Map context menu', () => {
     expect(screen.getByRole('toolbar', { name: 'Map selection actions' }).textContent).toContain('1SELECTED');
 
     openCardMenu('n2');
-    expect(screen.queryByRole('menuitem', { name: /Weave/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Merge \d/ })).toBeNull();
     fireEvent.click(menuItem(/Delete subtree/));
     await waitFor(() => expect(deleteNode).toHaveBeenCalled());
     expect(deleteNode).toHaveBeenCalledExactlyOnceWith('n2');
@@ -281,22 +342,23 @@ describe('Map context menu', () => {
     expect(screen.queryByRole('menuitem', { name: /Rename/ })).toBeNull();
   });
 
-  it('refuses Weave and Digest when the bar does, and says why', () => {
+  it('refuses Merge and Digest when the bar does, and says why', () => {
     storeState.selection = new Set(['n1', 'n2']);
     storeState.nodes.n2 = node('n2', 'streaming');
     render(<TerminalMap />);
 
     openCardMenu('n1');
-    const weave = menuItem(/^Weave 2 chats/);
+    const weave = menuItem(/^Merge 2 chats/);
     const digest = menuItem(/^Digest from 2 chats/);
     expect(weave.getAttribute('aria-disabled')).toBe('true');
     expect(digest.getAttribute('aria-disabled')).toBe('true');
     expect(weave.textContent).toContain('Wait for streaming to finish before merging.');
-    expect(screen.getByRole('button', { name: 'Merge' }).getAttribute('title'))
-      .toBe('Wait for streaming to finish before merging.');
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => { screen.getByRole('button', { name: 'Merge' }).focus(); });
+    expect(screen.getByRole('tooltip').textContent).toBe('Wait for streaming to finish before merging.');
   });
 
-  it('refuses a cross-thread Weave in a merge thread, as the bar does', () => {
+  it('refuses a cross-thread Merge in a merge thread, as the bar does', () => {
     storeState.project = {
       ...sameTreeProject(),
       chatIds: ['A', 'A1', 'M'],
@@ -314,11 +376,11 @@ describe('Map context menu', () => {
     storeState.selection = new Set(['A1', 'M']);
     render(<TerminalMap />);
 
-    expect((screen.getByRole('button', { name: 'Merge' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Merge' }).getAttribute('aria-disabled')).toBe('true');
     openCardMenu('M');
-    const weave = menuItem(/^Weave 2 chats/);
+    const weave = menuItem(/^Merge 2 chats/);
     expect(weave.getAttribute('aria-disabled')).toBe('true');
-    expect(weave.textContent).toContain('Merge requires nodes from a single thread.');
+    expect(weave.textContent).toContain('Merge needs chats from one thread.');
   });
 });
 

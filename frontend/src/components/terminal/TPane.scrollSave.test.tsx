@@ -20,7 +20,7 @@
  * either. These tests mount the real TPane with stubbed children; jsdom's
  * zero geometry stands in for the unsettled pre-paint layout.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, act } from '@testing-library/react';
 
@@ -67,7 +67,7 @@ vi.mock('../../state/chatStore', async () => {
     mkMsg('m12', 1, 1200),
   ];
   const node = {
-    id: 'node1',
+    nodeId: 'node1',
     chatId: 'chat1',
     projectId: 'p1',
     kind: 'chat',
@@ -108,28 +108,30 @@ vi.mock('../../state/chatStore', async () => {
     },
   };
 });
-vi.mock('../../state/prefs', () => ({
+vi.mock('../../state/prefs', async () => ({
+  ...await vi.importActual<any>('../../state/prefs'),
   usePrefs: () => ({ prefs: {}, setPref: vi.fn() }),
 }));
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async () => ({
+  ...await vi.importActual<any>('../../services/api'),
+  // agentDomain (under the pane's Agent Run controls) builds its default API from these when it loads.
+  listAgentRuns: vi.fn(async () => ({ runs: [] })),
+  spawnAgentRun: vi.fn(),
+  getAgentRunDetail: vi.fn(),
+  getAgentRunEvents: vi.fn(),
+  subscribeAgentRuns: vi.fn(() => () => {}),
+  sendAgentRunInput: vi.fn(),
+  cancelAgentRun: vi.fn(),
   listAgentModels: vi.fn(async () => []),
   saveAgentOptions: vi.fn(async () => {}),
   getWebUploadCwd: vi.fn(async () => null),
   importWorkspaceFileUpload: vi.fn(async () => ({ filePath: '', displayName: '' })),
 }));
-vi.mock('./PaneMessageList', () => ({
-  PaneMessageList: () => (
-    <div>
-      {Array.from({ length: 12 }, (_, i) => (
-        <div key={i} data-msg-id={`m${i + 1}`} style={{ height: 100 }}>msg</div>
-      ))}
-    </div>
-  ),
-}));
 vi.mock('./ComposerShell', () => ({
   ComposerShell: React.forwardRef((p: any, _r: any) => p.input),
 }));
-vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null }));
+// No queued messages here, so nothing to steer.
+vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null, queueSteer: () => null }));
 vi.mock('./PaneComposerActions', () => ({ PaneComposerActions: () => null }));
 vi.mock('./PaneComposerToolbarLeft', () => ({ PaneComposerToolbarLeft: () => null }));
 vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: () => null }));
@@ -162,6 +164,8 @@ function readCache(): Record<string, any> {
 }
 
 describe('paneScrollCache save gating', () => {
+  // Each test re-imports TPane after vi.resetModules; the first import transforms it, so pay that once here, not in whichever test runs first.
+  beforeAll(async () => { await import('./TPane'); });
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -251,6 +255,37 @@ describe('paneScrollCache save gating', () => {
     // prop makes it read the loaded node.
     rerender(<TPane nodeId="node1" contentMaxWidth={640} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(sendScroll.glideToTail).not.toHaveBeenCalled();
+  });
+
+  // An Agent Run's wake turn stores Michi's prompt as a user message. It
+  // arrives in the background, so it must not carry a reader who scrolled up
+  // to the tail the way the person's own send does.
+  const arrive = async (message: Record<string, unknown>) => {
+    seedCache();
+    vi.resetModules();
+    const { default: TPane } = await import('./TPane');
+    const { rerender } = render(<TPane nodeId="node1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    nodeState.lazy = {
+      ...nodeState.full,
+      messages: [
+        ...nodeState.full.messages,
+        { id: 'm13', role: 'user', text: 'prompt', content: 'prompt', createdAt: 1300, toolCalls: [], blocks: [], ...message },
+        { id: 'm14', role: 'assistant', text: '', content: '', createdAt: 1300, toolCalls: [], blocks: [] },
+      ],
+    };
+    rerender(<TPane nodeId="node1" contentMaxWidth={640} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+  };
+
+  it('a new message the person sent starts the send glide', async () => {
+    await arrive({});
+    expect(sendScroll.glideToTail).toHaveBeenCalledTimes(1);
+  });
+
+  it('an Agent Run wake arriving in the background does not start the send glide', async () => {
+    await arrive({ agentRunWake: { kind: 'end', runIds: ['run-1'] } });
     expect(sendScroll.glideToTail).not.toHaveBeenCalled();
   });
 });

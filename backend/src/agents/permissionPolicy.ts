@@ -12,7 +12,9 @@
  *   (forcedChatDecision); everything else runs without asking;
  * - in a check-in's own turn, whatever is not a read or a local change is
  *   refused (backgroundRefusal);
- * - a turn the user sent follows the chat's mode, whatever it read.
+ * - a turn the user sent follows the chat's mode, whatever it read; in Ask,
+ *   a spawn_agent call the chat's confirmed delegation policy settles runs
+ *   without its own card (delegationInjection.ts coversSpawn).
  * Before all of these, a step of a workflow plan (plan v2) follows its lane
  * and the run's autonomy snapshot (workflowLaneDecision).
  */
@@ -25,7 +27,9 @@ import { chatNodeOf } from './ownerMapping';
 import { isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
 import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
-import { noteRuntimeToolApproval, readOnlyLaneMichiRule } from './taintedToolGate';
+import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
+import { delegationInjector, isThreadSpawn } from './delegationInjection';
+import { hasRunInteractionId } from './runs/addressedPermissionReply';
 
 /**
  * The chat node whose modes, grants and reset token apply to an owner;
@@ -120,6 +124,11 @@ const THREAD_MESSAGE_TOOLS = michiToolNames(['send_to_thread']);
 // permission card in front of them, as on Pi.
 const QUESTION_TOOLS = michiToolNames(['ask_user', 'show_blocks']);
 
+// A message shown to the user after a turn their view folds (agents/showToUser.ts):
+// it only draws text in Michi's own view, and such a turn often has nobody
+// watching it, so no permission card stands in front of it.
+const SHOW_TO_USER_TOOLS = michiToolNames(['show_to_user']);
+
 // Michi Memory reads, writes and deletes (agents/memoryTools.ts) under every
 // runtime's name for them: Pi's, Claude's and Codex's MCP name, Kiro's; in
 // ordinary chats and in the assistant's conversation (V) alike. They reach
@@ -130,7 +139,7 @@ const QUESTION_TOOLS = michiToolNames(['ask_user', 'show_blocks']);
 // such a turn memory_delete deletes nothing. None of them asks.
 const MEMORY_SELF_SCOPED_TOOLS = michiToolNames(['memory_search', 'memory_save', 'memory_update', 'memory_delete']);
 
-// Michi's reads: its bundled docs and skill library, and the threads, messages, panes, pages,
+// Michi's reads: its bundled docs and skill library, the workflow template library, and the threads, messages, panes, pages,
 // tasks, scheduled jobs and Agent Runs of the session's own user, which each
 // tool scopes itself whatever the model passes. They change nothing.
 // michi_list_tools is Kiro Crew's relay listing Michi's tools.
@@ -138,7 +147,7 @@ const MICHI_READ_ONLY_TOOLS = michiToolNames([
     'read_settings', 'michi_docs', 'michi_skills', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
-    'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'michi_list_tools',
+    'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'michi_list_tools', 'list_workflows',
 ]);
 
 // What Michi records about the running turn and its thread: the branch
@@ -154,7 +163,7 @@ const TURN_METADATA_TOOLS = michiToolNames([
  * are not here; nor are the Artifacts tools, which are matched as Michi's
  * own only (isMichiTool). */
 const CHAT_SELF_SCOPED_TOOLS: ReadonlySet<string> = new Set([
-    ...THREAD_MESSAGE_TOOLS, ...QUESTION_TOOLS, ...MEMORY_SELF_SCOPED_TOOLS, ...MICHI_READ_ONLY_TOOLS, ...TURN_METADATA_TOOLS,
+    ...THREAD_MESSAGE_TOOLS, ...QUESTION_TOOLS, ...SHOW_TO_USER_TOOLS, ...MEMORY_SELF_SCOPED_TOOLS, ...MICHI_READ_ONLY_TOOLS, ...TURN_METADATA_TOOLS,
 ]);
 
 /**
@@ -193,16 +202,30 @@ const ARTIFACT_READ_TOOLS: ReadonlySet<string> = new Set<string>(ARTIFACT_READ_T
 const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings']);
 
 // The plan card is the consent: proposing runs nothing, and the list is read-only.
-const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models']
+const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models', 'propose_workflow', 'run_workflow']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
 
 // The policy card is the consent: proposing writes no policy (services/delegationPolicies.ts).
 const DELEGATION_PROPOSAL_TOOLS = new Set(['propose_delegation_policy']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
 
+// spawn_agent, Michi's own only (isMichiTool). In Ask, a call the chat's
+// confirmed delegation policy settles runs without its own card: the user
+// confirmed that policy's card. Any other spawn asks (modePolicy), except
+// one with surface "thread" on Pi, which runs as spawn_branches does there.
+const SPAWN_AGENT_TOOL: ReadonlySet<string> = new Set(['spawn_agent']);
+
+const RUN_INPUT_TOOL: ReadonlySet<string> = new Set(['send_agent_input']);
+
+function isRunInputTool(toolName: string, nativeRequest: boolean, hostTool: boolean): boolean {
+    // Pi registers Michi's own tool by its bare name. Every prefixed Pi tool belongs to an MCP server.
+    return nativeRequest ? isMichiTool(RUN_INPUT_TOOL, toolName, true, hostTool) : toolName === 'send_agent_input';
+}
+
 // Michi's reply metadata (mcpServer.ts): the host asks for it every turn, and it only
 // records the branch's overview, title and follow-ups. Asking for it would stop every turn.
-const HOST_METADATA_TOOLS = new Set(['set_branch_overview', 'set_follow_ups', 'set_title']
+// A workflow step's submit_result only hands the step's result to its run.
+const HOST_METADATA_TOOLS = new Set(['set_branch_overview', 'set_follow_ups', 'set_title', 'submit_result']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
 
 // The agent's own tools (assistant/policy.ts COMPANION_OWN_TOOL_NAMES) under
@@ -210,7 +233,7 @@ const HOST_METADATA_TOOLS = new Set(['set_branch_overview', 'set_follow_ups', 's
 // where it needs one (companion_session_send asks for the exact text), so
 // no runtime prompt is added on top, as for scoped thread messaging above.
 const COMPANION_SELF_GATED_TOOLS = new Set(['companion_items', 'companion_item', 'companion_check_now',
-    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose',
+    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_edit_watch', 'companion_propose',
     'companion_set_name', 'companion_set_notifications', 'companion_read', 'companion_pipeline_detail',
     'companion_session_send', 'companion_headline', 'nothing_to_do']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
@@ -264,13 +287,18 @@ export function workflowLaneDecision(owner: RuntimeSessionOwner, toolName: strin
     if (!step) return null;
     if (step.access === 'write' && selfGated(owner, toolName, nativeRequest, hostTool)) return null;
     const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
+    return workflowStepCallDecision(step.access, step.autonomy, toolName, verdict);
+}
+
+export function workflowStepCallDecision(access: 'write' | 'read-only', autonomy: ChatPermissionMode,
+    toolName: string, verdict: CallVerdict): LaneDecision {
     const what = verdict.why ?? toolName;
-    if (step.access === 'write') {
-        const asks = step.autonomy === 'ask' ? verdict.consequence !== 'read'
-            : verdict.consequence === 'egress' && (step.autonomy === 'trust' || !!verdict.danger);
+    if (access === 'write') {
+        const asks = autonomy === 'ask' ? verdict.consequence !== 'read'
+            : verdict.consequence === 'egress' && (autonomy === 'trust' || !!verdict.danger);
         return laneDecision(asks ? 'ask' : 'allow', what, verdict);
     }
-    return laneDecision(readOnlyCallDecision(toolName, verdict, step.autonomy === 'ask' ? 'ask' : 'allow'), what, verdict);
+    return laneDecision(readOnlyCallDecision(toolName, verdict, autonomy === 'ask' ? 'ask' : 'allow'), what, verdict);
 }
 
 /**
@@ -300,6 +328,17 @@ export function readOnlyCallDecision(toolName: string, verdict: CallVerdict, net
     }
 }
 
+/**
+ * A Pi chat in Plan mode: what the read-only rule says of a call. 'deny' is
+ * refused with the plan-mode reason; 'allow' and 'ask' go on to the chat's
+ * own approval policy, so planning adds no asks of its own. The Michi-tool
+ * rule (readOnlyLaneMichiRule) applies as well: save_artifact, spawn_agent
+ * and Pages writes are refused, while ask_user, set_title and todo still run.
+ */
+export function planModeCallDecision(toolName: string, input: unknown): PermissionDecision {
+    return readOnlyCallDecision(toolName, callConsequence({ toolName, input }), 'allow');
+}
+
 const WHY_DRIVEN = 'Michi is doing this work for you';
 const WHY_SOURCED = 'this work started from content someone else wrote';
 
@@ -313,6 +352,7 @@ const WHY_SOURCED = 'this work started from content someone else wrote';
  */
 export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail = {}, nativeRequest = false,
     hostTool = false): ForcedAsk | null {
+    if (isRunInputTool(toolName, nativeRequest, hostTool) && hasRunInteractionId(detail.input)) return null;
     // A workflow step's ask is single-use too: no grant or trust for the session may answer its lane's next call.
     // Its deny is never forced: an adapter that reads the forced ask first would show a card for it.
     const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
@@ -322,6 +362,10 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
     // A check-in's own turn has nobody to ask: backgroundRefusal refuses instead.
     if (!guard || guard.background) return null;
     const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
+    // Pi dispatches its Agent Run tools directly, without the MCP taint gate.
+    if (!nativeRequest && toolName === 'send_agent_input') {
+        return { decision: 'ask', reason: TAINTED_TOOL_ASK_REASON, verdict };
+    }
     if (verdict.consequence !== 'egress' || !verdict.danger) return null;
     const because = guard.outsideSourced ? WHY_SOURCED : WHY_DRIVEN;
     return { decision: 'ask', reason: `Leaves this machine (${verdict.why ?? toolName}), and ${because}.`, verdict };
@@ -341,6 +385,7 @@ export function backgroundRefusal(owner: RuntimeSessionOwner, toolName: string, 
     if (lane) return lane.decision === 'deny' ? lane.reason : null;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return null;
     if (!chatTurnGuard(owner)?.background) return null;
+    if (isRunInputTool(toolName, nativeRequest, hostTool)) return BACKGROUND_TOOL_REFUSAL;
     const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
     if (verdict.consequence === 'read' || verdict.consequence === 'local') return null;
     return `A check-in runs with nobody to ask, so Michi refuses this (${verdict.why ?? toolName}).`;
@@ -353,24 +398,29 @@ export function backgroundRefusal(owner: RuntimeSessionOwner, toolName: string, 
  * before execution. In a Michi-driven turn (D19, Q26), forcedChatDecision
  * asks first, and what it lets through runs without asking (a work
  * conversation). A workflow step's lane decides before all of them
- * (workflowLaneDecision). `hostTool`: PermissionDecisionRequest.hostTool. */
+ * (workflowLaneDecision). In Ask, a spawn_agent call the chat's confirmed
+ * delegation policy settles runs unasked. `hostTool`: PermissionDecisionRequest.hostTool. */
 export function resolveChatPolicy(owner: RuntimeSessionOwner, ownerUserId: string | null, toolName: string, nativeRequest = false,
     mode = chatPermissionMode(owner, ownerUserId), hostTool = false, detail: ChatCallDetail = {}): PermissionDecision {
     const nodeId = permissionNodeId(owner);
+    if (isRunInputTool(toolName, nativeRequest, hostTool) && hasRunInteractionId(detail.input)) return 'deny';
     const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
     if (lane) return lane.decision;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return 'allow';
     if (backgroundRefusal(owner, toolName, detail, nativeRequest, hostTool)) return 'deny';
     if (forcedChatDecision(owner, toolName, detail, nativeRequest, hostTool)) return 'ask';
     if (chatTurnGuard(owner)?.michiDriven) return 'allow';
-    return modePolicy(owner, ownerUserId, toolName, nativeRequest, mode, nodeId);
+    return modePolicy(owner, ownerUserId, toolName, nativeRequest, mode, nodeId, hostTool, detail.input);
 }
 
 function modePolicy(owner: RuntimeSessionOwner, ownerUserId: string | null, toolName: string, nativeRequest: boolean,
-    mode: ChatPermissionMode, nodeId: string | undefined): PermissionDecision {
+    mode: ChatPermissionMode, nodeId: string | undefined, hostTool: boolean, input: unknown): PermissionDecision {
     if (mode !== 'ask') return 'allow';
     if (nodeId !== undefined && permissionDeps()?.chatPermissions?.hasGrant(nodeId, michiGrantKey(toolName), permissionOwnerUserId(owner, ownerUserId))) return 'allow';
-    return !nativeRequest && READ_TOOLS.has(toolName) ? 'allow' : 'ask';
+    if (nodeId !== undefined && isMichiTool(SPAWN_AGENT_TOOL, toolName, nativeRequest, hostTool)
+        && delegationInjector.coversSpawn(permissionOwnerUserId(owner, ownerUserId), nodeId, input)) return 'allow';
+    // spawn_agent with surface "thread" opens spawn_branches' branch chats, so Pi runs it as it runs spawn_branches.
+    return !nativeRequest && (READ_TOOLS.has(toolName) || (toolName === 'spawn_agent' && isThreadSpawn(input))) ? 'allow' : 'ask';
 }
 
 /**

@@ -14,7 +14,7 @@ import { openScheduledHome, setScheduledCrumb } from './scheduledNav';
 import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
 import { StatusDot } from './ScheduledJobDetail';
 import { RUN_STATUS_LABELS, formatDateTime, formatDuration } from './scheduleModel';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
 import { useVisiblePoll } from '../../../state/visiblePoll';
 
 /** The run, refreshed while it changes (its lifecycle frames, and a poll while it runs). */
@@ -71,7 +71,7 @@ export function ScheduledRunPage({ job, runId, now: pageNow, onOpenJob }: {
   const { revealBackendNode } = useChatActions();
   const [moving, setMoving] = React.useState(false);
   const descriptor = React.useMemo(() => run?.nodeId ? {
-    backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId: run.workspaceId, treeId: run.treeId ?? '', nodeId: run.nodeId,
+    backendConnectionId: backendConnectionIdForWorkspace(run.workspaceId), workspaceId: run.workspaceId, treeId: run.treeId ?? '', nodeId: run.nodeId,
   } : null, [run?.nodeId, run?.workspaceId, run?.treeId]);
   // Loads the thread into the store when this window does not hold it yet.
   const thread = useEmbeddedChatNode(descriptor);
@@ -95,7 +95,7 @@ export function ScheduledRunPage({ job, runId, now: pageNow, onOpenJob }: {
 
   const openInWorkspace = async (target: ScheduledJobRunDto) => {
     if (!target.nodeId) return;
-    if (await revealBackendNode(target.workspaceId, target.nodeId)) openScheduledHome();
+    if (await revealBackendNode(target.workspaceId, target.nodeId, target.treeId)) openScheduledHome();
     else toast.error('That thread is no longer available');
   };
   const move = async () => {

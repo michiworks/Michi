@@ -1,18 +1,7 @@
 /* The ready-models picker (MultiModelModelPicker.tsx): a menu surface
    (PopoverSurface, .michi-menu) under the row that opened it, in the in-chat
    card or the Background work drawer's card. Its options are menu rows
-   (.ui-menu-item): the runtime's glyph, the model, its status at the end. */
-.mm-picker .glyph {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--term-line-s);
-  font: 600 var(--fs-xs)/1 var(--font-mono);
-  color: var(--term-mid);
-  background: var(--term-surface);
-}
+   (.ui-menu-item): the runtime's avatar, the model, its status at the end. */
 /* A runtime's heading is a group heading (TK-15); its providers' sit under it. */
 .mm-picker .mm-picker__runtime {
   font-size: var(--fs-xs);

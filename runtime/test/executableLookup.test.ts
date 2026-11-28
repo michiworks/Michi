@@ -87,7 +87,7 @@ describe("executableLookup", () => {
   });
 
   test("resolveNamedBinary skips a candidate that cannot run and records why", () => {
-    const files = new Set(["/stale/claude", "/agentspaces/cecelia/bin/claude"]);
+    const files = new Set(["/stale/claude", "/usr/local/bin/claude"]);
     const result = resolveNamedBinary("claude", {
       platform: "linux",
       home: "/home/u",
@@ -95,7 +95,7 @@ describe("executableLookup", () => {
       fs: { exists: (filePath) => files.has(filePath), isRunnable: (filePath) => files.has(filePath) },
       unusableReason: (filePath) => (filePath === "/stale/claude" ? "exit 1: not associated with any tool" : null),
     });
-    assert.equal(result.found, "/agentspaces/cecelia/bin/claude");
+    assert.equal(result.found, "/usr/local/bin/claude");
     assert.ok(result.tried.includes("/stale/claude (exit 1: not associated with any tool)"));
   });
 });

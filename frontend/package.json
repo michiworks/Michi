@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
+    "michi-review": "file:../review",
+    "michi-shared": "file:../shared",
     "@better-auth/core": "^1.6.11",
     "@dagrejs/dagre": "^1.1.4",
     "@dnd-kit/core": "^6.3.1",
@@ -42,7 +44,6 @@
     "lucide-react": "1.46.0",
     "marked": "^17.0.6",
     "mermaid": "^11.12.2",
-    "michi-shared": "file:../shared",
     "motion": "^14.9.0",
     "qrcode-generator": "^2.0.4",
     "react": "^19.2.0",

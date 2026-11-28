@@ -1,7 +1,7 @@
 import cors from 'cors';
 import type { Express, RequestHandler } from 'express';
 import { isIP } from 'node:net';
-import { MICHI_REQUEST_HEADERS } from 'michi-shared';
+import { MICHI_REQUEST_HEADERS, UI_TOKEN_HEADER } from 'michi-shared';
 import { isLoopbackHostname } from 'michi-runtime/internal/core/loopback';
 import { log } from './logger';
 
@@ -37,7 +37,7 @@ const DEV_RENDERER_PORT = '3001';
 /** Auth mode's CORS origins when MICHI_CORS_ORIGINS is unset: `npm run dev`'s renderer and backend. */
 const AUTH_DEV_ORIGINS = ['http://localhost:3001', 'http://localhost:3000'];
 const CORS_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', ...MICHI_REQUEST_HEADERS];
+const CORS_ALLOWED_HEADERS = ['Content-Type', 'Authorization', ...MICHI_REQUEST_HEADERS, UI_TOKEN_HEADER];
 /** Distinct refused origins and hosts logged per process. */
 const REFUSAL_LOG_LIMIT = 50;
 

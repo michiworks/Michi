@@ -382,9 +382,22 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 /* A row that only opens keeps its icon and its status, and all of it opens the item. */
 .settings-history__row:not(:has(.settings-history__check)) .settings-history__kind { opacity: 1; }
 .settings-history__row:not(:has(.settings-history__check)) .settings-history__open::after { left: 0; }
-.settings-history__row:not(:has(.settings-history__check)) .settings-history__when { opacity: 1; }
+.settings-history__row:not(:has(.settings-history__check, .settings-history__actions)) .settings-history__when { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   .settings-history__detail { animation: none; }
   .settings-history__loading span { animation: none; }
 }
+
+/* The title and detail share the available height, including short previews. */
+.terminal-settings:is([data-page='trash'], [data-page='archived']) .terminal-settings-content:has(.settings-history__detail) { display: flex; flex-direction: column; }
+.terminal-settings:is([data-page='trash'], [data-page='archived']) :is(.settings-history:has(.settings-history__detail), .settings-history__detail) { display: flex; flex: 1; flex-direction: column; }
+.terminal-settings:is([data-page='trash'], [data-page='archived']) .settings-history__detail-actions { margin-top: auto; }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] .settings-history__spacer { display: none; }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] .ui-btn:last-child { grid-area: 1 / 2; }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar > select { order: 2; flex-basis: 100%; }
+
+.terminal-settings[data-page='trash'] .settings-history__search.ui-search { flex: 1 1 80px; min-width: 0; }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__search.ui-search { flex: 1 1 0; min-width: 0; }
+.terminal-settings--drawer[data-stacked][data-page='trash'] .settings-history__filter { order: 2; flex: 1 1 100%; }

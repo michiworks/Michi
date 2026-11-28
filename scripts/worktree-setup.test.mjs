@@ -65,9 +65,11 @@ test('links the main install, with workspace packages resolving to the worktree'
   for (const workspace of WORKSPACES) {
     assert.equal(readlinkSync(join(worktree, 'node_modules', `michi-${workspace}`)), `../${workspace}`);
   }
-  assert.ok(isDir(join(worktree, 'backend', 'node_modules')));
-  assert.equal(readlinkSync(join(worktree, 'backend', 'node_modules', 'be-only')), join(main, 'backend', 'node_modules', 'be-only'));
-  for (const workspace of ['frontend', 'shared', 'runtime']) {
+  for (const [workspace, only] of [['backend', 'be-only'], ['frontend', 'fe-only']]) {
+    assert.ok(isDir(join(worktree, workspace, 'node_modules')));
+    assert.equal(readlinkSync(join(worktree, workspace, 'node_modules', only)), join(main, workspace, 'node_modules', only));
+  }
+  for (const workspace of ['shared', 'runtime']) {
     assert.equal(readlinkSync(join(worktree, workspace, 'node_modules')), join(main, workspace, 'node_modules'));
   }
   assert.equal(JSON.parse(readFileSync(join(worktree, MARKER), 'utf8')).main, main);
@@ -103,8 +105,13 @@ test('refuses the main checkout and real directories it would replace', (t) => {
   assert.throws(() => setupWorktree(worktree, { main: worktree }), /refusing to link .* to itself/);
   assert.deepEqual(readdirSync(join(main, 'node_modules')).sort(), before);
 
-  write(join(worktree, 'frontend', 'node_modules', 'installed', 'package.json'));
-  assert.throws(() => setupWorktree(worktree), /refusing to replace .*frontend\/node_modules: it is a real directory/);
+  write(join(worktree, 'shared', 'node_modules', 'installed', 'package.json'));
+  assert.throws(() => setupWorktree(worktree), /refusing to replace .*shared\/node_modules: it is a real directory/);
+  rmSync(join(worktree, 'shared', 'node_modules'), { recursive: true });
+  // frontend/node_modules is a real directory of links; a package installed in it is still not replaced.
+  rmSync(join(worktree, 'frontend', 'node_modules', 'fe-only'));
+  write(join(worktree, 'frontend', 'node_modules', 'fe-only', 'package.json'));
+  assert.throws(() => setupWorktree(worktree), /refusing to replace .*frontend\/node_modules\/fe-only: it is a real directory/);
 });
 
 test('the command prints how to remove the worktree, links first', (t) => {
@@ -114,12 +121,29 @@ test('the command prints how to remove the worktree, links first', (t) => {
   const run = spawnSync(process.execPath, [SCRIPT, worktree, '--main', main], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   const lines = run.stdout.split('\n').map((line) => line.trim());
-  const removeLinks = lines.indexOf(`rm ${join(worktree, 'frontend', 'node_modules')}`);
-  const removeDirs = lines.indexOf(`rm -r ${join(worktree, 'node_modules')} ${join(worktree, 'backend', 'node_modules')}`);
+  const removeLinks = lines.indexOf(`rm ${join(worktree, 'shared', 'node_modules')}`);
+  const removeDirs = lines.indexOf(`rm -r ${join(worktree, 'node_modules')} ${join(worktree, 'backend', 'node_modules')} ${join(worktree, 'frontend', 'node_modules')}`);
   const removeWorktree = lines.indexOf(`git -C ${main} worktree remove ${worktree}`);
   assert.ok(removeLinks >= 0 && removeLinks < removeDirs && removeDirs < removeWorktree, run.stdout);
 
   const refused = spawnSync(process.execPath, [SCRIPT, main], { encoding: 'utf8' });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /is the main checkout/);
+});
+
+test('tool caches stay in the worktree: none is linked, and an old cache link is dropped', (t) => {
+  const { main, worktree } = repo(t);
+  for (const dir of ['node_modules', join('frontend', 'node_modules')]) {
+    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest']) write(join(main, dir, cache, 'x'), '');
+  }
+  mkdirSync(join(worktree, 'node_modules'));
+  symlinkSync(join(main, 'node_modules', '.vite-temp'), join(worktree, 'node_modules', '.vite-temp'));
+  setupWorktree(worktree);
+  for (const dir of ['node_modules', join('frontend', 'node_modules')]) {
+    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest']) assert.equal(existsSync(join(worktree, dir, cache)), false, `${dir}/${cache}`);
+  }
+  write(join(worktree, 'frontend', 'node_modules', '.vite-temp', 'config.mjs'), '');
+  assert.equal(existsSync(join(main, 'frontend', 'node_modules', '.vite-temp', 'config.mjs')), false);
+  setupWorktree(worktree);
+  assert.ok(isDir(join(worktree, 'frontend', 'node_modules', '.vite-temp')), 'a cache the worktree made is kept');
 });

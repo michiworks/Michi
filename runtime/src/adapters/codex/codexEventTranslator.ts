@@ -1,6 +1,7 @@
 import type { NormalizedEvent } from '../../contract/events';
 import { omitInlineImages, truncateToolOutput, truncateToolPayload } from '../../contract/toolPayload';
 import { contextFillPercentage } from '../../contract/usage';
+import { parseJsonAnswer } from '../../core/structuredAnswer';
 import {
   CODEX_COLLAB_ITEM,
   CODEX_SUBAGENT_ACTIVITY_ITEM,
@@ -38,6 +39,14 @@ const N = {
   error: 'error',
   mcpStartupStatus: 'mcpServer/startupStatus/updated',
 } as const;
+
+/**
+ * Codex's own image tools. `imageView` is the model looking at a file;
+ * `imageGeneration` carries the generated image as base64 in `result`, which
+ * never goes into a chip (the host shows the saved file instead).
+ */
+const IMAGE_VIEW_ITEM = 'imageView';
+const IMAGE_GENERATION_ITEM = 'imageGeneration';
 
 const TOOL_ITEM_TYPES = new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'dynamicToolCall', 'webSearch']);
 
@@ -277,6 +286,35 @@ function toolPresentation(item: Record<string, unknown>): ToolPresentation {
   return { title: itemType, kindType: 'tool', detail: '' };
 }
 
+/** The chip of an image item, built only from fields that are safe to show (never `result`, the image bytes). */
+function imageItemChip(item: Record<string, unknown>, completed: boolean): {
+  title: string; kindType: string; detail?: string; status: 'in_progress' | 'completed' | 'failed'; inputJson?: string; output?: string;
+} {
+  if (item['type'] === IMAGE_VIEW_ITEM) {
+    const path = stringField(item, 'path');
+    const base = pathBasename(path);
+    return {
+      title: base ? `View image ${base}` : 'View image',
+      kindType: 'read',
+      ...(path ? { detail: cap(path) } : {}),
+      status: completed ? 'completed' : 'in_progress',
+      inputJson: truncateToolPayload({ path: path ?? null }),
+    };
+  }
+  const revisedPrompt = stringField(item, 'revisedPrompt');
+  const savedPath = stringField(item, 'savedPath') ?? null;
+  const failed = completed && (item['failure'] != null || item['status'] === 'failed');
+  const summary = { revisedPrompt: revisedPrompt ?? null, savedPath, status: stringField(item, 'status') ?? null };
+  return {
+    title: 'Generate image',
+    kindType: 'tool',
+    ...(revisedPrompt ? { detail: cap(revisedPrompt) } : {}),
+    status: !completed ? 'in_progress' : failed ? 'failed' : 'completed',
+    inputJson: truncateToolPayload(summary),
+    ...(completed ? { output: truncateToolOutput(summary) } : {}),
+  };
+}
+
 type ToolIdentity = Pick<Extract<NormalizedEvent, { kind: 'tool_call' | 'tool_call_update' }>, 'toolName' | 'mcpServer' | 'hostTool'>;
 
 /** The read-only command actions codex parses a shell command into, by the name of the tool that does the same. */
@@ -297,6 +335,8 @@ function toolIdentity(item: Record<string, unknown>): ToolIdentity {
   }
   if (itemType === 'fileChange') return { toolName: 'apply_patch' };
   if (itemType === 'webSearch') return { toolName: 'web_search' };
+  if (itemType === IMAGE_VIEW_ITEM) return { toolName: 'view_image' };
+  if (itemType === IMAGE_GENERATION_ITEM) return { toolName: 'image_gen' };
   if (itemType === 'mcpToolCall') {
     const tool = stringField(item, 'tool');
     const server = stringField(item, 'server');
@@ -323,6 +363,15 @@ export interface CodexTranslatorHandle {
   startTurn: () => void;
 }
 
+export interface CodexTranslatorOptions {
+  /**
+   * The session's turns carry an outputSchema (an Agent Run's): turn_end
+   * reports the final agentMessage as structuredOutput, the JSON object it
+   * holds or null.
+   */
+  structuredOutput?: boolean;
+}
+
 /**
  * Creates a stateful translator that converts codex app-server wire
  * notifications into Michi NormalizedEvents.
@@ -330,7 +379,7 @@ export interface CodexTranslatorHandle {
  * Pure in terms of side-effects: the only observable output is through `emit`.
  * No I/O; state is limited to a turn-start timestamp.
  */
-export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): CodexTranslatorHandle {
+export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, options: CodexTranslatorOptions = {}): CodexTranslatorHandle {
   let turnStartMs: number = Date.now();
   let lastRuntimeError: string | undefined;
   let lastReasoningSummaryPartKey: string | undefined;
@@ -340,6 +389,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
   // ("…`ls ~`.I can't…"), so a new item starts a new paragraph (as Claude's
   // translator does between text blocks).
   let lastAgentMessageItemId: string | undefined;
+  // That item's text: with an outputSchema, the turn's final one is its structured output.
+  let lastAgentMessageText = '';
   // Last context-window fill % observed from tokenUsageUpdated this turn, so
   // the turn-end usage_summary can report it instead of a hardcoded 0
   // (matches claudeEventTranslator). Persists across turns because the
@@ -360,6 +411,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
     lastRuntimeError = undefined;
     lastReasoningSummaryPartKey = undefined;
     lastAgentMessageItemId = undefined;
+    lastAgentMessageText = '';
     lastTurnTokenUsage = undefined;
     turnBaseTokens = undefined;
     threadTokens = undefined;
@@ -388,7 +440,9 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
         if (itemId && lastAgentMessageItemId !== undefined && itemId !== lastAgentMessageItemId) {
           emit({ kind: 'chunk', text: '\n\n' });
         }
+        if (itemId !== lastAgentMessageItemId) lastAgentMessageText = '';
         if (itemId) lastAgentMessageItemId = itemId;
+        lastAgentMessageText += text;
         emit({ kind: 'chunk', text });
         break;
       }
@@ -449,6 +503,16 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
             status: 'in_progress',
             kindType: codexCollabKind(item),
             inputJson: truncateToolPayload(codexCollabInput(item)),
+            ...toolIdentity(item),
+          });
+          break;
+        }
+        if (itemType === IMAGE_VIEW_ITEM || itemType === IMAGE_GENERATION_ITEM) {
+          const chip = imageItemChip(item, false);
+          emit({
+            kind: 'tool_call',
+            toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
+            ...chip,
             ...toolIdentity(item),
           });
           break;
@@ -521,6 +585,16 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
           emit({ kind: 'chunk', text });
           break;
         }
+        if (itemType === IMAGE_VIEW_ITEM || itemType === IMAGE_GENERATION_ITEM) {
+          const chip = imageItemChip(item, true);
+          emit({
+            kind: 'tool_call_update',
+            toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
+            ...chip,
+            ...toolIdentity(item),
+          });
+          break;
+        }
         if (!TOOL_ITEM_TYPES.has(itemType)) break;
         const id = typeof item['id'] === 'string' ? item['id'] : '';
         const status = item['status'] === 'declined' ? 'declined' : item['status'] === 'failed' ? 'failed' : 'completed';
@@ -538,6 +612,24 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
           // Display copy of a completed item: Codex already gave the model its result.
           output: truncateToolOutput(omitInlineImages(rawOutput)),
           ...toolIdentity(item),
+        });
+        break;
+      }
+
+      // ── Checklist plan ──────────────────────────────────────────────────────
+
+      case N.turnPlanUpdated: {
+        // The whole checklist each time; an empty list means it was cleared.
+        const steps = Array.isArray(p['plan']) ? p['plan'].filter(isRecord) : [];
+        emit({
+          kind: 'plan',
+          entries: steps
+            .filter((s) => typeof s['step'] === 'string' && s['step'].trim())
+            .map((s) => ({
+              content: s['step'] as string,
+              status: s['status'] === 'inProgress' ? 'in_progress' as const : s['status'] === 'completed' ? 'completed' as const : 'pending' as const,
+              priority: 'medium' as const,
+            })),
         });
         break;
       }
@@ -644,7 +736,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void): Code
           lastRuntimeError = undefined;
           break;
         }
-        emit({ kind: 'turn_end', stopReason: stopReason === 'interrupted' ? 'cancelled' : stopReason });
+        emit({ kind: 'turn_end', stopReason: stopReason === 'interrupted' ? 'cancelled' : stopReason,
+          ...(options.structuredOutput && stopReason !== 'interrupted' ? { structuredOutput: parseJsonAnswer(lastAgentMessageText) } : {}) });
         lastRuntimeError = undefined;
         break;
       }

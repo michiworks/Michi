@@ -1,106 +1,57 @@
-import { AgentRunEventType, AgentRunStatus } from 'michi-shared';
-import type {
-  AgentRunAttemptDtoV1,
-  AgentRunDtoV1,
-  AgentRunEventV1,
-} from 'michi-shared';
+import { executionEnvironmentAccess, runtimeShortLabel } from 'michi-shared';
+import type { AgentRunDtoV1, AgentRunStatus, RuntimeProfileV1 } from 'michi-shared';
 import type {
   AgentResourceIdentity,
   LocatedAgentResource,
 } from '../../../state/agentIdentity';
 import { identityOf } from '../../../state/agentIdentity';
+import { modelDisplayLabel } from '../../../lib/modelLabel';
+import { folderCountLabel, taskClassLabel, tierLabel } from '../delegation/delegationPresentation';
 
 export type LocatedAgentRun = LocatedAgentResource<AgentRunDtoV1>;
 
-export interface AgentRunActivityGroups {
-  needsAttention: LocatedAgentRun[];
-  running: LocatedAgentRun[];
-  failed: LocatedAgentRun[];
-  recentlyCompleted: LocatedAgentRun[];
-}
-
-const ACTIVE = new Set<AgentRunStatus>([
-  AgentRunStatus.Queued,
-  AgentRunStatus.Preparing,
-  AgentRunStatus.Running,
-  AgentRunStatus.Recovering,
-]);
+export const RUN_STATUS_LABEL: Record<AgentRunStatus, string> = {
+  queued: 'Queued', preparing: 'Preparing', running: 'Running', waiting: 'Waiting',
+  recovering: 'Recovering', completed: 'Done', failed: 'Failed', cancelled: 'Stopped',
+};
 
 export function runIdentity(run: LocatedAgentRun): AgentResourceIdentity {
   return identityOf(run);
 }
 
-export function selectAgentRunActivityGroups(
-  runs: readonly LocatedAgentRun[],
-  now = Date.now(),
-  recentWindowMs = 7 * 24 * 60 * 60 * 1000,
-): AgentRunActivityGroups {
-  const groups: AgentRunActivityGroups = {
-    needsAttention: [], running: [], failed: [], recentlyCompleted: [],
-  };
-  for (const resource of runs) {
-    const run = resource.value;
-    if (run.status === AgentRunStatus.Waiting) groups.needsAttention.push(resource);
-    else if (ACTIVE.has(run.status)) groups.running.push(resource);
-    else if (run.status === AgentRunStatus.Failed) groups.failed.push(resource);
-    else if (
-      run.status === AgentRunStatus.Completed
-      && run.completedAt !== null
-      && now - run.completedAt <= recentWindowMs
-    ) groups.recentlyCompleted.push(resource);
-  }
-  const time = (resource: LocatedAgentRun) => resource.value.completedAt ?? resource.value.startedAt ?? resource.value.createdAt;
-  groups.needsAttention.sort((a, b) => time(b) - time(a));
-  groups.running.sort((a, b) => time(b) - time(a));
-  groups.failed.sort((a, b) => time(b) - time(a));
-  groups.recentlyCompleted.sort((a, b) => time(b) - time(a));
-  return groups;
-}
-
-/** The run cards of each message on one Backend, in creation order: one pass over the runs. */
-export function groupParentRunCards(
-  runs: readonly LocatedAgentRun[],
-  backendConnectionId: string,
-): Map<string, LocatedAgentRun[]> {
-  const byMessage = new Map<string, LocatedAgentRun[]>();
-  for (const resource of runs) {
-    const messageId = resource.value.parentMessageId;
-    if (resource.backendConnectionId !== backendConnectionId || !messageId) continue;
-    const cards = byMessage.get(messageId);
-    if (cards) cards.push(resource);
-    else byMessage.set(messageId, [resource]);
-  }
-  for (const cards of byMessage.values()) cards.sort((a, b) => a.value.createdAt - b.value.createdAt);
-  return byMessage;
-}
-
-export function hasRecoveredAttempt(
-  attempts: readonly AgentRunAttemptDtoV1[] = [],
-  events: readonly AgentRunEventV1[] = [],
-): boolean {
-  return attempts.length > 1 || events.some((event) => event.type === AgentRunEventType.RecoveryStarted);
-}
-
-export function compactRunHandoff(run: AgentRunDtoV1): string | null {
-  const handoff = run.resultBundle?.handoff;
-  if (!handoff) return null;
-  return handoff.conclusion.trim() || handoff.artifactsOrChanges.trim() || handoff.unresolvedIssues.trim() || null;
-}
-
-export function elapsedRunLabel(run: AgentRunDtoV1, now = Date.now()): string {
-  const start = run.startedAt ?? run.createdAt;
-  const end = run.completedAt ?? now;
-  const seconds = Math.max(0, Math.floor((end - start) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+/**
+ * "Codex gpt-6.1-sol": the runtime's short name, then the model without its
+ * vendor prefix. The provider is left to the Run's metadata (its Provider row).
+ */
+export function profileLabel(profile: RuntimeProfileV1): string {
+  const runtime = runtimeShortLabel(profile.runtimeId) ?? profile.runtimeId;
+  if (!profile.modelId) return runtime;
+  // No catalog here (a card per run): the id reads as a name once "openai." or "us.amazon." is off it.
+  const model = modelDisplayLabel(profile.runtimeId, profile.modelId, []).replace(/^(?:[a-z]+\.)+(?=[a-z])/, '');
+  return `${runtime} ${model}`;
 }
 
 export function runtimeProfileLabel(run: AgentRunDtoV1): string {
-  const profile = run.effectiveDefinition.runtimeProfile;
-  return [profile.runtimeId, profile.providerId, profile.modelId].filter(Boolean).join(' · ');
+  return profileLabel(run.effectiveDefinition.runtimeProfile);
+}
+
+/**
+ * The Run's name as a title. A one-off Run under a delegation policy is named
+ * for its task class (simple_research → "Simple research"); a saved agent's
+ * name is someone's words and stays as written, "reviewer" included.
+ */
+export function runDisplayName(run: AgentRunDtoV1): string {
+  const name = run.effectiveDefinition.name;
+  return run.definitionId === null && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(name) ? taskClassLabel(name) : name;
+}
+
+/** Where the Run works: "Read-only", "Git worktree", or "In place" when it writes the workspace folder itself; with its folder count when it writes only some. */
+export function environmentLabel(run: AgentRunDtoV1): string {
+  const environment = run.executionEnvironment;
+  if (executionEnvironmentAccess(environment) === 'read_only') return 'Read-only';
+  const where = environment.kind === 'git_worktree' ? 'Git worktree' : 'In place';
+  const folders = environment.writable?.length;
+  return folders ? `${where} · ${folderCountLabel(folders)}` : where;
 }
 
 /**
@@ -110,6 +61,6 @@ export function runtimeProfileLabel(run: AgentRunDtoV1): string {
 export function serviceTierLabel(run: AgentRunDtoV1): string | null {
   const requested = run.serviceTier?.requested ?? run.effectiveDefinition.runtimeProfile.serviceTier;
   if (!requested) return null;
-  const name = requested.charAt(0).toUpperCase() + requested.slice(1);
-  return run.serviceTier?.actual === null ? `standard (${name} unavailable)` : name;
+  const name = tierLabel(requested);
+  return run.serviceTier?.actual === null ? `Standard (${name} unavailable)` : name;
 }

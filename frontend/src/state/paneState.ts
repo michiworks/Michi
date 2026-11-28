@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ViewMode } from './chatTypes';
 import { isPaneItem, type PaneItem } from './paneItems';
+import { arrangeBoundPaneMap, boundReviewPaneId, reorderBoundPanes } from './boundReviewPanes';
 export type { ViewMode } from './chatTypes';
 
 type PaneUpdater<T> = T | ((prev: T) => T);
@@ -47,6 +48,15 @@ export function rememberedPaneTreeIds(projectId: string): string[] {
 /** The pane that takes the focus when the focused `closedId` closes: the one before it, else the first left. */
 export function paneAfterClose(panes: readonly string[], closedId: string): string | null {
   return panes[panes.indexOf(closedId) - 1] ?? panes.find((id) => id !== closedId) ?? null;
+}
+
+/** paneAfterClose when `closedId` takes its bound Review with it: neither of the two takes the focus. */
+function paneAfterPairClose(panes: readonly string[], closedId: string): string | null {
+  const review = boundReviewPaneId(closedId);
+  const closing = (id: string) => id === closedId || id === review;
+  const at = panes.indexOf(closedId);
+  for (let i = at - 1; i >= 0; i -= 1) if (!closing(panes[i])) return panes[i];
+  return panes.find((id) => !closing(id)) ?? null;
 }
 
 function readPaneItems(): Record<string, PaneItem> {
@@ -163,9 +173,17 @@ interface UsePaneStateArgs {
 }
 
 export function usePaneState({ projects, activeProjectId, singlePage = false }: UsePaneStateArgs) {
-  const [openPanesMap, setOpenPanesMap] = useState<Record<string, string[]>>(
-    () => readPaneMap<Record<string, string[]>>(PANE_OPEN_KEY, {}),
+  const [openPanesMap, setOpenPanesMapState] = useState<Record<string, string[]>>(
+    () => arrangeBoundPaneMap(readPaneMap<Record<string, string[]>>(PANE_OPEN_KEY, {})),
   );
+  // Every write keeps a bound Review right after its chat and closes it with
+  // its chat (boundReviewPanes.ts), whichever caller wrote the list.
+  const setOpenPanesMap = useCallback((update: PaneUpdater<Record<string, string[]>>) => {
+    setOpenPanesMapState((prev) => {
+      const next = typeof update === 'function' ? (update as (p: Record<string, string[]>) => Record<string, string[]>)(prev) : update;
+      return next === prev ? prev : arrangeBoundPaneMap(next);
+    });
+  }, []);
   const [focusedPaneMap, setFocusedPaneMap] = useState<Record<string, string | null>>(
     () => readPaneMap<Record<string, string | null>>(PANE_FOCUS_KEY, {}),
   );
@@ -216,7 +234,7 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
       const next = typeof updater === 'function' ? (updater as (p: string[]) => string[])(cur) : updater;
       return { ...prev, [key]: next };
     });
-  }, []);
+  }, [setOpenPanesMap]);
 
   const setFocusedPane = useCallback((updater: PaneUpdater<string | null>) => {
     const key = paneKeyRef.current;
@@ -253,7 +271,7 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
       }
       return next;
     });
-  }, []);
+  }, [setOpenPanesMap]);
 
   const setPaneSlot = useCallback(
     (projectId: string, treeId: string, panes: string[], focused: string | null) => {
@@ -261,7 +279,7 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
       setOpenPanesMap((prev) => ({ ...prev, [key]: panes }));
       setFocusedPaneMap((prev) => ({ ...prev, [key]: focused }));
     },
-    [],
+    [setOpenPanesMap],
   );
 
   /** Puts a closed pane back where it was in its slot (Undo of a close), focused when it was. */
@@ -276,14 +294,14 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
       });
       if (focused) setFocusedPaneMap((prev) => ({ ...prev, [key]: paneId }));
     },
-    [],
+    [setOpenPanesMap],
   );
 
   const ensurePaneSlot = useCallback((projectId: string, treeId: string, rootNodeId: string) => {
     const key = `${projectId}::${treeId}`;
     setOpenPanesMap((prev) => (prev[key]?.length ? prev : { ...prev, [key]: [rootNodeId] }));
     setFocusedPaneMap((prev) => (prev[key] ? prev : { ...prev, [key]: rootNodeId }));
-  }, []);
+  }, [setOpenPanesMap]);
 
   // Mirror both pane maps so prunePaneIds can compute the prune against the
   // latest values outside any setState updater (updaters must stay pure) while
@@ -340,7 +358,10 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
    * active pane key) can't reach. No-op (no setState) when nothing was open for
    * those ids, so it's safe to call on every nodes change.
    */
-  const prunePaneIds = useCallback((deadIds: ReadonlySet<string>) => {
+  const prunePaneIds = useCallback((deadChatIds: ReadonlySet<string>) => {
+    // A dead chat's Review goes with it.
+    const deadIds = new Set(deadChatIds);
+    for (const id of deadChatIds) deadIds.add(boundReviewPaneId(id));
     const { openPanesMap: nextOpen, focusedPaneMap: nextFocused } = prunePaneMaps(
       openPanesMapRef.current,
       focusedPaneMapRef.current,
@@ -352,7 +373,7 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
     clearZoom(Object.entries(zoomMapRef.current)
       .filter(([key, target]) => deadIds.has(target) || deadIds.has(focusedPaneMapRef.current[key] ?? ''))
       .map(([key]) => key));
-  }, [clearZoom]);
+  }, [clearZoom, setOpenPanesMap]);
 
   const openPane = useCallback(
     (nodeId: string) => {
@@ -413,7 +434,7 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
       });
       setFocusedPaneMap((prev) => ({ ...prev, [key]: nodeId }));
     },
-    [],
+    [setOpenPanesMap],
   );
 
   /** Open a pane in an explicit tree slot without stealing that slot's focus.
@@ -426,23 +447,26 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
         return cur.includes(nodeId) ? prev : { ...prev, [key]: [...cur, nodeId] };
       });
     },
-    [],
+    [setOpenPanesMap],
   );
 
   const closePane = useCallback(
     (nodeId: string) => {
       const key = paneKeyRef.current;
+      // A chat's bound Review closes with it (the list's arrangement drops it too).
+      const review = boundReviewPaneId(nodeId);
+      const closing = (id: string) => id === nodeId || id === review;
       if (key && zoomMapRef.current[key]) {
         const panes = openPanesMapRef.current[key] ?? [];
         const items = paneItemsRef.current;
         const zoomed = resolveZoomedPane(zoomMapRef.current[key], panes, items, focusedPaneMapRef.current[key] ?? null);
-        const strip = panes.filter((id) => id !== nodeId && items[id]?.kind !== 'browser');
+        const strip = panes.filter((id) => !closing(id) && items[id]?.kind !== 'browser');
         // Closing the zoomed pane ends the zoom; focus moves on unzoomed.
-        if (zoomed === nodeId || strip.length < 2) clearZoom([key]);
+        if ((zoomed !== null && closing(zoomed)) || strip.length < 2) clearZoom([key]);
       }
       setOpenPanes((prev) => {
-        setFocusedPane((cur) => (cur === nodeId ? paneAfterClose(prev, nodeId) : cur));
-        return prev.filter((id) => id !== nodeId);
+        setFocusedPane((cur) => (cur !== null && closing(cur) ? paneAfterPairClose(prev, nodeId) : cur));
+        return prev.filter((id) => !closing(id));
       });
     },
     [clearZoom, setFocusedPane, setOpenPanes],
@@ -476,20 +500,12 @@ export function usePaneState({ projects, activeProjectId, singlePage = false }: 
 
   // Reorder an open pane: move `fromId` so it sits at the index currently
   // occupied by `toId`. No-op when either id isn't currently open or the two
-  // are the same. Used by tab-strip and pane-header drag-and-drop.
+  // are the same. Used by tab-strip and pane-header drag-and-drop. A chat and
+  // its bound Review move as one (reorderBoundPanes).
   const reorderPane = useCallback(
     (fromId: string, toId: string) => {
       if (fromId === toId) return;
-      setOpenPanes((prev) => {
-        const fromIdx = prev.indexOf(fromId);
-        const toIdx = prev.indexOf(toId);
-        if (fromIdx === -1 || toIdx === -1) return prev;
-        const next = prev.slice();
-        next.splice(fromIdx, 1);
-        const insertAt = next.indexOf(toId);
-        next.splice(insertAt + (fromIdx < toIdx ? 1 : 0), 0, fromId);
-        return next;
-      });
+      setOpenPanes((prev) => reorderBoundPanes(prev, fromId, toId));
     },
     [setOpenPanes],
   );

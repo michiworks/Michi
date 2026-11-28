@@ -276,7 +276,10 @@ describe('work conversations', () => {
     chatsOn = true;
     await userTurn('w1', { stop: 'max_turn_requests' }, 'Let me take over');
     assert.equal(michiWorkerState('w1')?.userTookOver, true);
-    assert.equal(auto.pending()[0]?.work, false);
+    await advance(WORK_WAIT_MS);
+    assert.equal(continuations('w1').length, 1, 'not on a work conversation\'s wait');
+    await advance(USER_WAIT_MS - WORK_WAIT_MS);
+    assert.equal(continuations('w1').length, 2);
   });
 
   test('nothing continues while Michi is paused', async () => {
@@ -401,7 +404,8 @@ describe('the user\'s own conversations', () => {
   test('a sign-in failure is left to the Interrupted notice', async () => {
     chatsOn = true;
     await userTurn('u1', { fail: 'ExpiredTokenException: the token expired' });
-    assert.equal(auto.pending().length, 0);
+    await advance(USER_WAIT_MS);
+    assert.deepEqual(continuations('u1'), []);
   });
 });
 
@@ -435,6 +439,7 @@ describe('across conversations', () => {
     sent.set('m1', []);
     makeWorkConversation('m1');
     await userTurn('m1', { stop: 'max_turn_requests' });
-    assert.equal(auto.pending().length, 0);
+    await advance(WORK_WAIT_MS);
+    assert.deepEqual(continuations('m1'), []);
   });
 });

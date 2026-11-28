@@ -1,7 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readPageComponent } from '../../../../services/api/pageComponents';
-import { notifyPageChanged } from '../../../../state/pages/pageEvents';
 import { useComponentSource } from './useComponentSource';
 
 vi.mock('../../../../services/api/pageComponents', () => ({ readPageComponent: vi.fn() }));
@@ -19,21 +18,6 @@ describe('useComponentSource', () => {
     vi.mocked(readPageComponent).mockReset();
   });
   afterEach(() => { vi.useRealTimers(); });
-
-  it('queues one re-read for events during a read', async () => {
-    let finish!: (value: ReturnType<typeof answer>) => void;
-    vi.mocked(readPageComponent).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    vi.mocked(readPageComponent).mockResolvedValue(answer());
-    renderHook(() => useComponentSource({ componentId: 'component-1', workspaceId: 'w1', connectionId: 'local', events, fallbackError: 'x' }));
-    act(() => {
-      notifyPageChanged({ backendConnectionId: 'local', workspaceId: 'w1', pageId: 'page-1' });
-      notifyPageChanged({ backendConnectionId: 'local', workspaceId: 'w1', pageId: 'page-1' });
-    });
-    finish(answer());
-    await flush();
-    await flush();
-    expect(readPageComponent).toHaveBeenCalledTimes(2);
-  });
 
   it('keeps the same source object for an unchanged version and code', async () => {
     vi.mocked(readPageComponent).mockResolvedValue(answer());

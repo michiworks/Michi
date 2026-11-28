@@ -42,6 +42,7 @@ const agentStatus = {
   runtime: 'kiro', label: 'Kiro', model: 'claude-opus-5.5', reasoning: 'high', hasRequiredKey: true,
   capabilities: { modes: true, permissions: true, models: true, providerModels: false, reasoning: true,
     supportedReasoningLevels: ['low', 'medium', 'high'], apiKeys: false, warmSessions: true, saveContext: true, spawnBranches: true },
+  availableRuntimes: [],
 };
 
 const mockProject = {
@@ -181,7 +182,7 @@ describe('TPane sends beside the composer with its binding', () => {
   it('resends an edited message on the composer binding', () => {
     node = boundNode;
     render(<TPane nodeId="n1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'edit and resend' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit and resend:/ }));
     fireEvent.change(document.querySelector('.user-edit-area')!, { target: { value: 'hello again' } });
     const resend = screen.getByRole('button', { name: /Resend/ });
     resend.focus();

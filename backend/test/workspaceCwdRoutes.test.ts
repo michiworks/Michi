@@ -15,6 +15,7 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import * as repository from '../src/services/dbRepository';
 import * as config from '../src/services/agentConfig';
 import * as registry from '../src/agents/registry';
+import { CodexAuthMissingError } from 'michi-runtime/internal/adapters/codex/codexBinary';
 import { __resetRuntimeDeps, configureRuntimeDeps } from '../src/agents/runtimeDeps';
 
 const originalEnv = { ...process.env };
@@ -150,6 +151,30 @@ test('every route that takes a desktop folder refuses an unusable one with the s
   }
   assert.deepEqual([warmed, loaded, digestCwds], [[], [], []]);
   assert.equal(fs.existsSync(path.join(directory, '.contexts')), false);
+});
+
+test('Test Connection probes the pane\'s own runtime, and falls back to the default for an unknown one', async () => {
+  const probed: string[] = [];
+  const stub = (id: string) => ({ id, capabilities: { warmSessions: false },
+    checkHealth: async () => { probed.push(id); return { ok: id !== 'other', detail: `from ${id}` }; } });
+  const runtimes: Record<string, ReturnType<typeof stub>> = { kiro: stub('kiro'), other: stub('other') };
+  (registry.getRuntime as unknown as { mock: { mockImplementation(fn: (id: string) => unknown): void } })
+    .mock.mockImplementation((id: string) => runtimes[id]);
+  const health = async (body: Record<string, unknown>) => (await post('/runtime/health', { cwd: directory, ...body })).json();
+  assert.deepEqual(await health({ runtimeId: 'other' }), { ok: false, detail: 'from other' });
+  assert.deepEqual(await health({}), { ok: true, detail: 'from kiro' });
+  assert.deepEqual(await health({ runtimeId: 'no-such-runtime' }), { ok: true, detail: 'from kiro' });
+  assert.deepEqual(probed, ['other', 'kiro', 'kiro']);
+});
+
+test('a session that fails for a missing login answers with the login_required code', async () => {
+  saveWorkspace(directory);
+  getDb().prepare("INSERT INTO nodes (id,workspace_id,kind,status,created_at) VALUES ('node-a','ws','chat','idle',1)").run();
+  const failing = { ...registry.getRuntime('kiro'), newSession: async () => { throw new CodexAuthMissingError('Codex needs a login'); } };
+  (registry.getRuntime as unknown as { mock: { mockImplementation(fn: () => unknown): void } }).mock.mockImplementation(() => failing);
+  const response = await post('/nodes/node-a/ensure-session', { cwd: directory, workspaceId: 'ws' });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { code: 'login_required', error: 'Codex needs a login' });
 });
 
 test('both requests succeed after a missing folder is restored', async () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +14,7 @@ import {
   renderEnvironmentFile,
   renderSystemdUnit,
   resolveRemoteConfig,
+  waitForHealth,
 } from './remote-control.mjs';
 
 test('remote launch defaults to detached loopback mode', () => {
@@ -97,6 +99,42 @@ test('health checks use a reachable address for wildcard and explicit binds', ()
   assert.equal(healthHostForBind('0.0.0.0'), '127.0.0.1');
   assert.equal(healthHostForBind('::'), '::1');
   assert.equal(healthHostForBind('10.0.0.8'), '10.0.0.8');
+});
+
+test('database maintenance extends the health wait only for its owner and within a hard deadline', async (t) => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'michi-remote-startup-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const file = path.join(dataDir, 'startup-task.json');
+  let now = 1000;
+  let stopTaskAt = Infinity;
+  let healthyAt = Infinity;
+  t.mock.method(Date, 'now', () => now);
+  const server = http.createServer((_req, res) => {
+    now += 5;
+    if (now === stopTaskAt) rmSync(file);
+    res.end(JSON.stringify({ service: 'michi-backend', status: now >= healthyAt ? 'healthy' : 'starting' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const config = { dataDir, bindHost: '127.0.0.1', port: server.address().port, token: 'test' };
+  const background = { pid: process.pid, startedAt: now };
+  const announce = (task, pid, startedAt) => writeFileSync(file, JSON.stringify({ task, pid, startedAt }));
+  const wait = () => waitForHealth(config, background, 20, 60);
+
+  announce('migration', process.pid, now);
+  stopTaskAt = now + 20;
+  healthyAt = now + 30;
+  await wait(); // Maintenance ends before the backend can serve health.
+
+  healthyAt = Infinity;
+  announce('vacuum', process.pid, now);
+  await assert.rejects(wait(), /within 60ms/);
+  announce('vacuum', process.ppid, now);
+  await assert.rejects(wait(), /within 20ms/);
+  announce('vacuum', process.pid, background.startedAt - 1);
+  await assert.rejects(wait(), /within 20ms/);
+  writeFileSync(file, '{');
+  await assert.rejects(wait(), /within 20ms/);
 });
 
 test('package exposes the one-command remote lifecycle scripts', () => {

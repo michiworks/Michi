@@ -86,6 +86,19 @@ describe('what a proposal’s Apply does', () => {
       .toEqual(['Starts watching: MyService, Other', 'Stops watching: Old']);
   });
 
+  it('what Michi watches: each person or pipeline it starts or stops watching, and a change to one it watches', () => {
+    const watched = context({ settings: { ...structuredClone(DEFAULT_COMPANION_SETTINGS), watches: [
+      { id: 'cr.author:robinkay', kind: 'cr.author', subject: 'robinkay', packages: [], notify: 'digest', origin: 'agent', note: null, addedAt: 0 },
+    ] } });
+    const preview = companionCardPreview(card('watches.update', {
+      add: [{ kind: 'cr.author', subject: 'caseylee', packages: ['ExampleCatalogService*'] }, { kind: 'cr.author', subject: 'robinkay', notify: 'now' }],
+      remove: ['pipeline:Old'],
+    }), watched);
+    expect(preview.parts[0]).toEqual({ kind: 'lead', text: 'Changes what Michi watches:' });
+    expect(fields(preview.parts)).toEqual(['Starts watching: CRs by caseylee · ExampleCatalogService*', 'Changes: CRs by robinkay', 'Stops watching: Pipeline Old']);
+    expect(companionCardPreview(card('watches.update', { add: [{ kind: 'cr.author' }] }), watched).parts.some((part) => part.kind === 'fields')).toBe(false);
+  });
+
   it('names the agent in its leads, never “the Companion” (§1.5)', () => {
     const named = context({ settings: { ...structuredClone(DEFAULT_COMPANION_SETTINGS), displayName: 'Robin' } });
     const lead = (kind: CompanionCardDto['kind'], payload: Record<string, unknown>, at = named) => companionCardPreview(card(kind, payload), at).parts[0];
@@ -109,7 +122,7 @@ describe('what a proposal’s Apply does', () => {
     // Every choice says how its tools run; an unknown workspace and an empty title still read.
     const runsIn = (choice: string, extra: Record<string, unknown> = {}) => fields(companionCardPreview(card('session.send', { ...payload, permissionWhenProposed: choice, ...extra }), context()).parts);
     expect(runsIn('ask')).toContain('Runs in: Ask: its tools ask you before they run');
-    expect(runsIn('approve')).toContain('Runs in: Ask with Approve for me: its classifier approves some tools without asking you');
+    expect(runsIn('approve')).toContain('Runs in: Ask with Approve for me: some routine work runs without asking you');
     expect(runsIn('yolo')).toContain('Runs in: YOLO: everything it does runs without asking');
     expect(runsIn('trust', { workspaceId: 'ws-9', title: '' })).toEqual(expect.arrayContaining(['Conversation: Untitled conversation', 'Workspace: ws-9']));
     // The agent by its name.

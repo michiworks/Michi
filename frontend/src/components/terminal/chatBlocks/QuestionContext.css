@@ -1,0 +1,54 @@
+/* ── A long question's context, under its ask (QuestionContext.tsx) ──
+   Short: one quiet line. Long: a quiet box as wide as its text (no bar of
+   its own, so it never stacks with the card's waiting bar), its first three
+   lines until opened. Line breaks in the text are paragraphs. */
+.t-q-context {
+  min-width: 0;
+  font-size: var(--fs-lg);
+  line-height: 1.7;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+}
+.t-q-context p { margin: 0; }
+.t-q-context p + p { margin-top: 8px; }
+.t-q-context[data-kind='line'] { max-width: 68ch; }
+.t-q-context[data-kind='box'] {
+  align-self: flex-start;
+  max-width: min(100%, 72ch);
+  padding: 8px 12px;
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-alt) 55%, transparent);
+}
+.t-q-context__text[data-folded] {
+  max-height: calc(3 * 1.7em);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.7em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 1.7em), transparent);
+}
+.t-q-context__toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 2px 0 0 -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
+}
+@media (hover: hover) {
+  .t-q-context__toggle:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+}
+.t-q-context__toggle:active { background: var(--term-hover-bg, var(--term-alt)); }
+.t-q-context__toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+@media (hover: none) and (pointer: coarse) {
+  .t-q-context__toggle { min-height: 40px; }
+}

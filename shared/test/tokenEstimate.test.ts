@@ -17,6 +17,6 @@ describe('estimateTokens', () => {
   });
 
   test('adds both kinds in mixed text', () => {
-    assert.equal(estimateTokens('合并 three threads'), 2 + Math.ceil(' three threads'.length / 4));
+    assert.equal(estimateTokens('合并 three threads'), 6);
   });
 });

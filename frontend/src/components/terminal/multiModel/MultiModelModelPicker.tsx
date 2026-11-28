@@ -6,8 +6,9 @@ import { useBackLayer } from '../../../lib/backStack';
 import { PopoverSurface } from '../../ui/Popover';
 import { pickMenuSide, useAnchoredPosition } from '../../ui/useAnchoredPosition';
 import { useMenuEscape } from '../../ui/useMenuEscape';
-import { runtimeGlyph } from './multiModelPresentation';
+import { ModelAvatar } from './ModelAvatar';
 import './MultiModelModelPicker.css';
+import { SkeletonList } from '../../ui/Loading';
 
 /**
  * The multi-model cards' model picker, a popover under the row it replaces
@@ -41,12 +42,6 @@ export function useReadyModels(backendConnectionId: string, workspaceId: string)
     );
   }, [backendConnectionId, workspaceId]);
   return { state, load };
-}
-
-/** A runtime's one-letter mark, in its color. */
-export function ModelGlyph({ runtimeId, label }: { runtimeId: string; label: string }) {
-  const glyph = runtimeGlyph(runtimeId, label);
-  return <span aria-hidden className="glyph" style={{ color: glyph.color }}>{glyph.letter}</span>;
 }
 
 /**
@@ -290,7 +285,7 @@ export function MultiModelModelPicker({ anchor, title, ready, onLoad, current, t
       <div onKeyDown={onKeyDown}>
         <div className="michi-menu-section">{title} · ready models only</div>
         <div className="michi-menu-divider" />
-        {(!ready || ready.status === 'loading') && <div className="mm-picker__state" role="status">Loading ready models…</div>}
+        {(!ready || ready.status === 'loading') && <SkeletonList label="Loading ready models…" />}
         {ready?.status === 'error' && (
           <div className="mm-picker__state" role="alert">
             Couldn&apos;t load the ready models
@@ -312,7 +307,7 @@ export function MultiModelModelPicker({ anchor, title, ready, onLoad, current, t
                   disabled={inPlan}
                   onClick={() => (isCurrent ? onClose() : onPick(option.pick))}
                 >
-                  <ModelGlyph runtimeId={option.pick.runtimeId} label={group.runtime.label} />
+                  <ModelAvatar small runtimeId={option.pick.runtimeId} label={group.runtime.label} />
                   <span className="michi-menu-label">{option.label}</span>
                   <span className="mm-picker__status">{isCurrent ? 'Current' : inPlan ? 'In the plan' : 'Ready'}</span>
                 </button>

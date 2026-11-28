@@ -107,6 +107,7 @@ test('a user message Michi sent after the reply answers nothing; the next one th
     companionSend: { runId: 'run-1', via: 'checkin' },
     threadMessage: { fromNodeId: 'n-other', fromTitle: 'Other', kind: 'reply', hop: 1 },
     scheduledJobId: 'job-1',
+    agentRunWake: { kind: 'end', runIds: ['run-1'] },
   };
   chat('michi', [{ replyBlocks: shows([FORM]) }]);
   const message = getDb().prepare("INSERT INTO messages(id,node_id,role,content,seq,created_at,metadata) VALUES (?,'michi','user','From Michi',?,?,?)");

@@ -18,7 +18,11 @@
     "incremental": true,
     "tsBuildInfoFile": "./.typecheck.tsbuildinfo",
     "allowImportingTsExtensions": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    // As vite.config.mts resolves it, so a worktree without the package link still checks.
+    "paths": {
+      "michi-review/diff": ["../review/src/diff/index.ts"]
+    }
   },
   "include": ["src"]
 }

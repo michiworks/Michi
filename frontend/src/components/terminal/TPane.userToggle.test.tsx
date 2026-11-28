@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, act, fireEvent } from '@testing-library/react';
 
-const geom = vi.hoisted(() => ({ scrollHeight: 800, userMessageHeight: 100 }));
+const geom = vi.hoisted(() => ({ scrollHeight: 800, userMessageHeight: 100, followUpsHeight: 0 }));
 const observers = vi.hoisted(() => [] as Array<{ cb: () => void; targets: Element[] }>);
 
 if (typeof (globalThis as any).CSS === 'undefined') (globalThis as any).CSS = {};
@@ -139,7 +139,30 @@ vi.mock('./PaneMessageList', () => ({
         <button type="button">Copy</button>
       </div>
       </div>
-      <div data-msg-id="a1">assistant reply</div>
+      <div data-msg-id="a1">
+        assistant reply
+        {/* Like the meta line's Explore further: its rows sit after the answer. */}
+        <button
+          type="button"
+          aria-expanded={geom.followUpsHeight > 0}
+          aria-controls="follow-up-rows"
+          onClick={(e) => {
+            e.stopPropagation();
+            geom.scrollHeight += 111;
+            geom.followUpsHeight += 111;
+          }}
+        >
+          Explore further
+        </button>
+      </div>
+      <div>
+        <div
+          id="follow-up-rows"
+          ref={(el) => {
+            if (el) Object.defineProperty(el, 'offsetHeight', { configurable: true, get: () => geom.followUpsHeight });
+          }}
+        />
+      </div>
       <button type="button" onClick={() => {
         onBranchFollowUp('Explore this');
         geom.scrollHeight += 120;
@@ -150,7 +173,8 @@ vi.mock('./PaneMessageList', () => ({
 vi.mock('./ComposerShell', () => ({
   ComposerShell: React.forwardRef((p: any, _r: any) => p.input),
 }));
-vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null }));
+// No queued messages here, so nothing to steer.
+vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null, queueSteer: () => null }));
 vi.mock('./PaneComposerActions', () => ({ PaneComposerActions: () => null }));
 vi.mock('./PaneComposerToolbarLeft', () => ({ PaneComposerToolbarLeft: () => null }));
 vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: () => null }));
@@ -196,6 +220,7 @@ describe('follow mode and user expand clicks', () => {
   beforeEach(() => {
     geom.scrollHeight = 800;
     geom.userMessageHeight = 100;
+    geom.followUpsHeight = 0;
     observers.length = 0;
     window.localStorage.clear();
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -245,6 +270,14 @@ describe('follow mode and user expand clicks', () => {
     geom.scrollHeight += 200;
     resize();
     expect(scroller.scrollTop).toBe(620);
+  });
+
+  it('opening what a control in the answer controls elsewhere does not jump to the bottom', async () => {
+    const { scroller, resize, getByRole } = await mountFollowingPane();
+    expect(scroller.scrollTop).toBe(300);
+    fireEvent.click(getByRole('button', { name: 'Explore further' }));
+    resize();
+    expect(scroller.scrollTop).toBe(300);
   });
 
   it('a click that changes nothing keeps follow mode', async () => {

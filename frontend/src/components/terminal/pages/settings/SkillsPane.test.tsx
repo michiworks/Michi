@@ -132,11 +132,22 @@ beforeEach(() => {
   backend.errors = [];
   backend.pending = [];
   backend.unavailable = undefined;
-  workspaces.projects = [workspace('ws-a', 'Alpha', '/repo')];
+  workspaces.projects = [workspace(expect.getState().currentTestName!, 'Alpha', '/repo')];
 });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Settings › Skills', () => {
+  it('shows cached skills immediately on reopen while reading the workspace again', async () => {
+    const first = render(<Host />);
+    await screen.findByRole('button', { name: 'explain' });
+    first.unmount();
+    vi.mocked(listSkills).mockImplementationOnce(() => new Promise(() => {}));
+    render(<Host />);
+    expect(screen.getByRole('button', { name: 'explain' })).toBeTruthy();
+    expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
+    expect(listSkills).toHaveBeenCalledTimes(2);
+  });
+
   it('lists the library and each runtime’s skills, by source, a few at a time', async () => {
     render(<Host />);
     const library = await screen.findByRole('region', { name: /^Library/ });
@@ -229,13 +240,13 @@ describe('Settings › Skills', () => {
     workspaces.projects = [workspace('ws-a', 'Alpha', '/repo'), workspace('ws-b', 'Beta', '/beta')];
     render(<Host />);
     await screen.findByRole('region', { name: /^Claude/ });
-    const select = within(group(/^Runtime skills/)).getByRole('combobox');
+    const select = screen.getByRole('combobox', { name: 'Workspace' });
     select.focus();
     let fail!: (error: Error) => void;
     vi.mocked(listSkills).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
     fireEvent.change(select, { target: { value: 'ws-b' } });
     const runtimes = group(/^Runtime skills/);
-    expect(within(runtimes).getByRole('status', { name: 'Loading runtime skills…' })).toBeTruthy();
+    expect(within(runtimes).getByRole('status', { name: 'Loading' })).toBeTruthy();
     expect(rowNames(group(/^Library/))).toEqual(['review-pr']);
     expect(screen.getByRole('searchbox', { name: 'Search skills' })).toBeTruthy();
     expect(document.activeElement).toBe(select);
@@ -249,7 +260,7 @@ describe('Settings › Skills', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search skills' }), { target: { value: 'explain' } });
     backend.runtime = backend.runtime.filter((skill) => skill.runtimeId !== 'codex');
     fireEvent.change(select, { target: { value: 'ws-a' } });
-    expect(await within(group(/^Runtime skills/)).findByRole('heading', { name: 'No matching skills' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'No matching skills' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: /^Library/ })).toBeNull();
     expect(document.activeElement).toBe(select);
   });
@@ -307,7 +318,7 @@ describe('Settings › Skills', () => {
 
     await openSkill('compare', /^Built-in/);
     expect(screen.getByText('Built-in skill')).toBeTruthy();
-    expect(screen.getByText('Read only')).toBeTruthy();
+    expect(screen.queryByText('Read only')).toBeNull();
     const details = screen.getByRole('region', { name: 'Details' });
     expect(within(details).getByText('/compare')).toBeTruthy();
     expect(within(details).getByText('Ships with Michi')).toBeTruthy();
@@ -317,6 +328,7 @@ describe('Settings › Skills', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }));
     await waitFor(() => expect(setBuiltinSkillEnabled).toHaveBeenCalledWith('compare', false, { backendConnectionId: 'local' }));
     expect(await screen.findByText('Built-in skill · Off')).toBeTruthy();
+    expect(screen.getByText('Off · no runtime loads it, and it isn’t in the / menu.')).toBeTruthy();
     expect(updateLibrarySkill).not.toHaveBeenCalled();
   });
 
@@ -445,9 +457,7 @@ describe('Settings › Skills', () => {
     const view = render(<Host />);
     expect(await screen.findByText('This Michi backend doesn’t support Skills yet.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New skill' })).toBeNull();
-    // Another workspace may live on a backend that has them.
-    expect(screen.getByRole('searchbox', { name: 'Search skills' })).toBeTruthy();
-    expect(within(group(/^Runtime skills/)).getByRole('combobox')).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
     view.unmount();
     backend.unavailable = 'skills_unavailable';
     render(<Host />);

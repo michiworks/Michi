@@ -553,11 +553,9 @@ describe('Meta agent overview', () => {
       assert.equal(result.cursors[0].problem, undefined);
     });
 
+    // Each reason's wording: metaAgentStopReason.test.ts. Here, the workspace's name reaches the message.
     for (const [error, reason, message] of [
-      ['No Codex auth found. Expected /h/.codex/auth.json. Run `codex login` to authenticate', 'signed-out', 'Codex is not signed in'],
-      ['Claude AI usage limit reached|1761234567', 'quota', 'Claude reached its usage or rate limit'],
       ['A pending maintenance source is no longer readable; progress retained', 'needs-attention', 'A conversation in A could not be read'],
-      ['The model returned an empty answer\n  at turn.ts:4', 'other', 'The model returned an empty answer'],
     ] as const) {
       test(`reason ${reason}`, () => {
         const jobs = scheduler();

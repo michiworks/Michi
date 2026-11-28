@@ -3,6 +3,7 @@ import { blockLocation } from 'michi-shared';
 import { PAGE_LIMITS, parseChangeSource } from 'michi-shared';
 import type { AgentPageEditOp, BlockLocation, BlockSource, ChangeSource, MaintenanceResourceRef, PageBlock, PageChangeDto, PageDto, PageWriteCommitStatus, PageWriteResult, TargetMutation } from 'michi-shared';
 import { assertPageRequestSize, invalidatePages, newPageId, pageTimestamp, PageWriteError, pagesTransaction, requireChatChangeSource, type ChatChangeSource } from './core';
+import { assertWithinPageBudget } from './pageBudget';
 import { assertNoNewTaskBoardOnHome, getPage, isHomePage, pageConversationIds, savePageContent, validateConversationReferences, validatePageReferences } from './repository';
 import { pinHumanPageComponentBlocks } from './componentReferences';
 import { canonical, sameCanonical } from './canonicalJson';
@@ -439,6 +440,7 @@ export function applyMaintenancePageSet(args: ApplyMaintenancePageSetInput): Pag
       source: { nodeId: args.source.nodeId, turnId: args.source.turnId, assistantId: args.source.assistantId },
       rawOps: parsedOps, now, assignedIds: args.assignedIds.blockIds, atomic: true });
     if (planned.records.length === 0) throw new PageWriteError(400, 'invalid', 'Maintenance operation set made no change; record an explicit no-change decision');
+    assertWithinPageBudget(page.id, page.blocks, planned.working);
 
     const contentChanged = !same(planned.working, page.blocks);
     const updated = contentChanged

@@ -374,6 +374,45 @@ test('a renewed sign-in does not lift any other stop', async () => {
   }
 });
 
+test('a workspace-data stop holds until Michi restarts, then is tried once', async () => {
+  const executor = new Executor();
+  const { scheduler, job } = maintenanceScheduler(executor);
+  const dataError = 'active tree must belong to the same workspace';
+  completeSource('turn-a');
+  stopAfterFailures(job.id, `${dataError}. Paused after 5 failed runs in a row.`);
+  scheduler.start();
+  let restarted: ScheduledJobScheduler | null = null;
+  try {
+    now += 3 * 60 * 60_000;
+    await scheduler.tick();
+    await flush();
+    assert.equal(executor.started.length, 0, 'the process that stopped it holds it');
+    assert.equal(metaAgentOverview({ ownerUserId: OWNER, now }).stopped?.reason, 'workspace-data');
+    await scheduler.stop();
+
+    // A restart, as an update does: a new scheduler on the same database.
+    now += 60_000;
+    restarted = new ScheduledJobScheduler({ repository: new ScheduledJobsRepository(), executor,
+      events: new ScheduledJobEventBus(), workspaceExists: () => true, runtimeExists: (runtimeId) => runtimeId === 'pi',
+      clock: () => now, instanceId: 'attention-test-restarted', createId: () => `job-${++nextId}`, pollIntervalMs: 60_000, signInRenewedAt: () => null });
+    restarted.start();
+    await restarted.tick();
+    await until(() => executor.started.length === 1);
+    assert.equal(restarted.getJob(job.id).autoPaused, false, 'the retry runs unpaused');
+    executor.started[0].resolve({ status: 'failed', summary: null, error: dataError });
+    await until(() => restarted!.getJob(job.id).activeRunId === null);
+    assert.equal(restarted.getJob(job.id).autoPaused, true, 'one more failure stops it again');
+
+    now += 3 * 60 * 60_000;
+    await restarted.tick();
+    await flush();
+    assert.equal(executor.started.length, 1, 'and this process holds it again');
+  } finally {
+    await scheduler.stop();
+    await restarted?.stop();
+  }
+});
+
 test('any other stop holds until Retry', async () => {
   const executor = new Executor();
   const { scheduler, job } = maintenanceScheduler(executor);

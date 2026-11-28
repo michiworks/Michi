@@ -1,3 +1,4 @@
+import type { CSSProperties, ReactNode } from 'react';
 import { toast } from 'sonner';
 
 /**
@@ -26,12 +27,23 @@ export interface UndoEntry {
   readonly toastId?: string | number;
 }
 
+/** What an Undo toast says when it is shorter than the entry's label: `Done` with the item's title after it. */
+export interface UndoToast {
+  title: string;
+  /** The subject, on the same line in the muted ink. */
+  description?: string;
+  icon?: ReactNode;
+}
+
 export interface RecordUndoInput {
   label: string;
   undo: () => unknown;
-  /** Shows the label in a toast with an Undo button: for actions that take something out of view. */
-  toast?: boolean;
+  /** Shows the label (or the toast's own words) in a toast with an Undo button: for actions that take something out of view. */
+  toast?: boolean | UndoToast;
 }
+
+/** How long an Undo toast stays (owner, 2026-11-23); its countdown line (index.css `.app-toast-undo`) runs as long. */
+const UNDO_TOAST_MS = 6000;
 
 export type UndoOutcome = 'undone' | 'empty' | 'stale' | 'partial' | 'failed';
 
@@ -52,8 +64,18 @@ export function recordUndo(input: RecordUndoInput): string | null {
     collecting.push(entry);
     return id;
   }
-  const toastId = input.toast
-    ? toast(input.label, { id, action: { label: 'Undo', onClick: () => { void undoEntry(id); } } })
+  const shown = input.toast === true ? { title: input.label } : input.toast || null;
+  const toastId = shown
+    ? toast(shown.title, {
+      id,
+      description: shown.description,
+      icon: shown.icon,
+      duration: UNDO_TOAST_MS,
+      className: 'app-toast-undo',
+      classNames: shown.icon ? { icon: 'app-toast-icon' } : undefined,
+      style: { '--app-toast-life': `${UNDO_TOAST_MS}ms` } as CSSProperties,
+      action: { label: 'Undo', onClick: () => { void undoEntry(id); } },
+    })
     : undefined;
   stack = [...stack, toastId === undefined ? entry : { ...entry, toastId }].slice(-LIMIT);
   return id;

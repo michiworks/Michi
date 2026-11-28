@@ -30,7 +30,7 @@ export const AGENT_MICHI_ENV: readonly string[] = Object.freeze([
  * build: that one keeps MICHI_DATA_DIR, where bin/michi installs, and drops
  * NODE_ENV of any value and systemd's service variables.
  */
-export const BACKEND_ENV: readonly string[] = Object.freeze(['PORT', 'BETTER_AUTH_SECRET']);
+const BACKEND_ENV: readonly string[] = Object.freeze(['PORT', 'BETTER_AUTH_SECRET']);
 
 const AGENT_MICHI = new Set(AGENT_MICHI_ENV);
 const BACKEND = new Set(BACKEND_ENV);

@@ -122,13 +122,22 @@ describe('turn attention rule and wording, shared by the server and a window wit
     for (const [stopReason, kind] of cases) assert.equal(turnEndAttentionKind(stopReason), kind, String(stopReason));
   });
 
+  test('a completion shows the first non-empty line of the plain answer', () => {
+    const answer = '\n---\n\n> **全量测试通过。** [报告](report.md) <span class="mention-chip">@Build</span> `ok`\nDetails';
+    assert.deepEqual(completionAttentionCopy('后台跑的', answer), { title: '后台跑的', body: '全量测试通过。 报告 @Build ok' });
+    assert.equal(completionAttentionCopy('', '```js\n\n  const file_name = "**raw**";\n```').body, 'const file_name = "**raw**";');
+    assert.equal(completionAttentionCopy('', '```js\n```\n---').body, 'Done');
+    assert.equal(completionAttentionCopy('', '🔥'.repeat(80)).body, '🔥'.repeat(80));
+    assert.equal(completionAttentionCopy('', '🔥'.repeat(81)).body, '🔥'.repeat(79) + '…');
+  });
+
   test('empty text falls back to the default wording', () => {
     assert.deepEqual(approvalAttentionCopy('Run ls'), { title: 'Tool approval needed', body: 'Run ls' });
     assert.deepEqual(approvalAttentionCopy(''), { title: 'Tool approval needed', body: 'A tool is waiting for your approval' });
     assert.deepEqual(questionAttentionCopy(''), { title: 'Agent needs your input', body: 'Please answer' });
     assert.deepEqual(questionAttentionCopy(undefined), { title: 'Agent needs your input', body: 'Please answer' });
-    assert.deepEqual(completionAttentionCopy('Release'), { title: 'Release', body: 'Streaming finished' });
-    assert.deepEqual(completionAttentionCopy(''), { title: 'Branch complete', body: 'Streaming finished' });
+    assert.deepEqual(completionAttentionCopy('Release'), { title: 'Release', body: 'Done' });
+    assert.deepEqual(completionAttentionCopy(''), { title: 'Branch complete', body: 'Done' });
     assert.deepEqual(failureAttentionCopy(null, 'quota'), { title: 'Conversation', body: 'Failed: quota' });
     assert.deepEqual(failureAttentionCopy('Release', ''), { title: 'Release', body: 'The turn failed' });
   });

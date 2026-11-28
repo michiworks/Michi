@@ -49,6 +49,8 @@ import { NewChatSheetSlot, PageProgressCards } from './conversation/SpaceConvers
 import { openNewChatSheet } from '../../../state/spaceConversations/store';
 import { useLayoutRulesMenu } from './layoutRules/LayoutRulesMenu';
 import { usePageArrival } from './usePageArrival';
+import { StillLoading } from '../../ui/Loading';
+import { CjkWrap } from '../../ui/CjkWrap';
 
 export type SpaceRoute = { type: 'spaces' } | { type: 'space'; pageId: string; workspaceId: string; backendConnectionId: string };
 
@@ -423,7 +425,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
 
   const shell = { layout: 'column' as const, className: 'space-doc spaces-home spaces-space', columnClassName: 'spaces-home__doc', scrollerRef: shellRef };
   const skeletonBars = <div className="michi-doc-skeleton" aria-hidden="true"><span style={{ width: 120, height: 10 }} /><span style={{ width: '46%', height: 24 }} /><span style={{ width: '62%' }} /><span style={{ width: '100%', height: 64 }} /></div>;
-  if (skeleton) return <DocumentShell label="Page" {...shell} busy>{skeletonBars}<p className="space-doc__status" role="status">Loading page…</p></DocumentShell>;
+  if (skeleton) return <DocumentShell label="Page" {...shell} busy>{skeletonBars}<p className="sr-only" role="status">Loading page…</p><StillLoading onRetry={pageState.refresh} resetKey={route.pageId} /></DocumentShell>;
   if (pageState.status === 'error' && !page) return <DocumentShell label="Page" {...shell}><p className="michi-doc-unknown michi-doc-retry" role="alert">{pageState.error || 'This page could not be loaded.'} <button type="button" className="michi-doc-link-btn" onClick={pageState.refresh}>Retry</button> <button type="button" className="michi-doc-link-btn" onClick={onBack}>All Pages</button></p></DocumentShell>;
   if (!page) return <DocumentShell label="Page" {...shell}><p className="michi-doc-unknown" role="alert">This page is unavailable. It may have been deleted or disconnected from its backend. <button type="button" className="michi-doc-link-btn" onClick={onBack}>All Pages</button></p></DocumentShell>;
 
@@ -454,7 +456,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
     data={arriving ? { 'data-arriving': '' } : undefined}
     after={<>
     {/* The skeleton fades out under the page as it arrives, in a copy of the column laid over it. */}
-    {arriving && <div className="area-settings__doc spaces-home__doc spaces-arrival-ghost" aria-hidden="true" inert>{skeletonBars}<p className="space-doc__status">Loading page…</p></div>}
+    {arriving && <div className="area-settings__doc spaces-home__doc spaces-arrival-ghost" aria-hidden="true" inert>{skeletonBars}</div>}
     <AnimatePresence>{menuAnchor && <MichiMenu
       key="page-actions"
       anchor={menuAnchor}
@@ -485,7 +487,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
     <header className="spaces-home__head">
       <p className="area-settings__kicker">{caption}</p>
       <div className="spaces-home__title-row michi-doc-title-row">
-        <h1 className="spaces-home__title">{page.title || 'Untitled page'}</h1>
+        <h1 className="spaces-home__title"><CjkWrap text={page.title || 'Untitled page'} /></h1>
         <span className="spaces-home-spacer" />
         {!readOnly && <button ref={settingsButtonRef} type="button" className="michi-doc-title__open" aria-label="Page settings" onClick={() => setPanel('settings')}><SettingsIcon size="lg" /></button>}
         <button ref={actionsButtonRef} type="button" className="michi-doc-title__open space-doc__menu" aria-label="Page actions" aria-haspopup="menu" aria-expanded={Boolean(menuAnchor)} onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}><MoreIcon size="lg" /></button>

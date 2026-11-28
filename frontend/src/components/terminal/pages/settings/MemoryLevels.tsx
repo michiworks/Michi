@@ -25,7 +25,8 @@ import {
 } from '../../../../services/api/memories';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button } from '../../../ui/controls';
-import { HistoryDetail, HistoryEmpty, HistoryGroup, HistoryLoading, HistoryRow, HistorySearch, HistoryToolbar } from './HistoryList';
+import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
+import { HistoryDetail, HistoryEmpty, HistoryGroup, HistoryRow, HistorySearch, HistoryToolbar } from './HistoryList';
 import { useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { memoryMatches, sameScope, scopeKey, shelvesOf, summaryOf, topicNamesIn, topicOf, type MemoryShelf, type MemoryTopic } from './memoryLibrary';
 import { errorText, LIBRARY_MAX, type MemoryContext, type MemoryLibrary, type MemoryProfile } from './useMemoryLibrary';
@@ -153,13 +154,16 @@ async function deleteOne(record: MemoryRecord, library: MemoryLibrary): Promise<
 
 // ── Your memories ──────────────────────────────────────────────────────────
 
-export function MemoryManageLevel({ library, profile, context, memoryOn, entrance, query, onQuery, filter, onFilter, onBack, onOpenTopic, onOpenMemory }: {
+export function MemoryManageLevel({ onTurnOn, modeSaving, modeError, library, profile, context, memoryOn, entrance, query, onQuery, filter, onFilter, onBack, onOpenTopic, onOpenMemory }: {
   library: MemoryLibrary;
   profile: MemoryProfile;
   context: MemoryContext;
   memoryOn: boolean;
   /** Opened from Settings › Memory, the level drills in as the others do; Back returns to it in one frame. */
   entrance: boolean;
+  onTurnOn: () => void;
+  modeSaving: boolean;
+  modeError: string | null;
   query: string;
   onQuery: (query: string) => void;
   filter: MemoryFilter;
@@ -172,6 +176,7 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const addRef = useRef<HTMLButtonElement>(null);
+  const phone = useSettingsPhone();
   const companion = filter === 'companion';
   const addAction = useAddAction(!companion && memoryOn && !adding && library.status === 'ready', () => setAdding(true), addRef);
   // The form takes its own focus; once it closes, Add memory, else the title, has it.
@@ -184,20 +189,19 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
 
   let body: React.ReactNode;
   if (library.status === 'loading') {
-    body = <HistoryLoading label="Loading memories…" />;
+    body = <SettingsSkeleton />;
   } else if (library.status === 'error') {
-    body = <div className="settings-history__error" role="alert">
-      <span>Couldn’t load memories: {library.error}.</span><Button size="sm" onClick={() => { void library.reload(); }}>Try again</Button>
-    </div>;
+    body = <SettingsErrorRow message={`Couldn’t load memories: ${library.error}.`} onRetry={library.reload} />;
   } else if (companion) {
     const rows = library.records.filter((record) => memoryMatches(record, query));
     body = rows.length ? <HistoryGroup title="Michi only" count={rows.length}>
       {rows.map((record) => <MemoryRow key={record.id} record={record} query={query} onOpen={() => onOpenMemory(record.id)}
         onDelete={() => { void deleteOne(record, library); }} />)}
-    </HistoryGroup> : <HistoryEmpty icon={BrainIcon} title={query.trim() ? 'No matching memories' : 'No Companion memories yet'}>{null}</HistoryEmpty>;
+    </HistoryGroup> : <HistoryEmpty icon={BrainIcon} title={query.trim() ? 'No matching memories' : 'No Michi-only memories yet'}>{query.trim() ? `Nothing matches “${query.trim()}”.` : "Memories saved just for Michi appear here."}</HistoryEmpty>;
   } else if (library.records.length === 0) {
     body = !adding && <HistoryEmpty icon={BrainIcon} title="Nothing remembered yet"
-      action={memoryOn ? <Button onClick={() => setAdding(true)}><PlusIcon aria-hidden="true" />Add memory</Button> : undefined}>
+      action={memoryOn ? <Button onClick={() => setAdding(true)}><PlusIcon aria-hidden="true" />Add memory</Button> : <span>Memory is off · <Button size="sm" disabled={modeSaving} onClick={onTurnOn}>Turn on</Button></span>}>
+      {modeError && <span role="alert" className="memory-notice is-error">{modeError}</span>}
       Michi saves what you ask it to remember, and what you say about yourself and your work in conversations.
     </HistoryEmpty>;
   } else if (searching) {
@@ -231,18 +235,19 @@ export function MemoryManageLevel({ library, profile, context, memoryOn, entranc
 
   // Escape goes back, as it does from a topic or a memory; a search or the Add form takes it first.
   return <div className="memory-manage" data-entrance={entrance || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
-    <LevelHead backLabel="Memory" onBack={onBack} title="Your memories" action={addAction} />
-    {!companion && <p className="settings-history__lede">Agents read these in every conversation. Open a topic to see each memory in it.</p>}
-    <HistoryToolbar>
+    <LevelHead backLabel="Memory" onBack={onBack} title="Your memories" />
+    <p className="settings-history__lede">{companion ? "Only Michi reads these memories." : "Agents read these in every conversation. Open a topic to see each memory in it."}</p>
+    {(companion || memoryOn || library.records.length > 0 || library.status !== 'ready') && <HistoryToolbar>
       <HistorySearch inputRef={search} value={query} onChange={onQuery} label="Search memories" placeholder="Search memories" />
       <select className="ui-select" aria-label="Show" value={shownFilter} onChange={(event) => onFilter(event.target.value)}>
         <option value={ALL_MEMORIES}>All memories{companion ? '' : ` · ${library.records.length}`}</option>
         <option value="companion">Michi only</option>
         {!companion && all.map((shelf) => <option key={shelf.key} value={shelf.key}>{label(shelf)} · {shelf.count}</option>)}
       </select>
-    </HistoryToolbar>
+    </HistoryToolbar>}
     {!companion && adding && <AddMemory library={library} context={context} onDone={() => setAdding(false)} />}
     {body}
+    {!phone && addAction && <div className="settings-history__detail-actions">{addAction}</div>}
     {library.truncated && <p className="settings-history__note">The newest {LIBRARY_MAX.toLocaleString()} memories are listed here.</p>}
   </div>;
 }
@@ -597,7 +602,8 @@ function AddMemory({ library, context, initial, onDone }: {
         <input className="ui-input memory-field" aria-label="Topic" list={topicsId} value={topic} placeholder="Topic" maxLength={MEMORY_TOPIC_MAX_CHARS}
           spellCheck={false} autoComplete="off" onChange={(event) => setTopic(event.target.value)} onKeyDown={keys} />
         <datalist id={topicsId}>{topics.map((name) => <option key={name} value={name} />)}</datalist>
-        <span className="settings-history__spacer" />
+      </div>
+      <div className="memory-editor__actions memory-add__buttons">
         <Button size="sm" variant="ghost" aria-disabled={busy || undefined} onClick={() => { if (!busy) onDone(); }}>Cancel</Button>
         <Button size="sm" variant="primary" disabled={!body.trim()} busy={busy} busyLabel="Saving…" onClick={() => { void save(); }}>Save memory</Button>
       </div>

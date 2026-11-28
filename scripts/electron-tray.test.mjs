@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { startMain } from './lib/electron-main-harness.mjs';
 
 // The menu-bar / notification-area icon (DESIGN-v2 §5.1). Reads the tsc
 // output; run `npm run electron:build-main` first. No Electron process,
@@ -15,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 // feed's `companion_changed` frames (W3-H serves the real ones). The shared
 // contract itself (its tsc output, which `test:contracts` builds first) is
 // read where the mirrors must agree with it: the paths, the status lines of
-// companionStatusLine, the notice gate and the change frame.
+// companionStatusLine, the notice gate and the change frame. The last section
+// runs main.ts itself, under the in-memory Electron of
+// scripts/lib/electron-main-harness.mjs.
 const require = createRequire(import.meta.url);
 const tray = require('../electron/dist/tray.js');
 const desktop = require('../electron/dist/desktopSettings.js');
@@ -34,8 +37,7 @@ const SETTINGS = { kind: 'settings' };
 /**
  * CompanionTrayDto as the backend sends it (shared/src/companion.ts,
  * delivery.ts companionTrayDto): `welcomeWanted` is the welcome the tray
- * reads (W0b recheck D-1, DESIGN-v2 §8.1 "D2 → H"); the deprecated
- * `welcomeDone` is gone from the contract.
+ * reads (W0b recheck D-1, DESIGN-v2 §8.1 "D2 → H").
  */
 function dto(overrides = {}) {
   return {
@@ -52,9 +54,6 @@ function dto(overrides = {}) {
     ...overrides,
   };
 }
-
-/** The DTO as an older backend sent it: with the legacy `welcomeDone`, always `!welcomeWanted`. */
-const withLegacyWelcomeDone = (value) => ({ ...value, welcomeDone: !value.welcomeWanted });
 
 const needs = (n) => Array.from({ length: n }, (_, i) => ({
   id: `cmi-${i + 1}`,
@@ -158,39 +157,16 @@ test('the icon keeps its place: a fixed GUID on macOS, and on Windows only in th
 
 // ── The data ─────────────────────────────────────────────────────────────────
 
-test('the DTO is rebuilt from its known fields; the welcome is read from welcomeWanted, never welcomeDone', () => {
+test('the DTO is rebuilt from its known fields; the welcome is read from welcomeWanted', () => {
   const parsed = tray.parseCompanionTrayDto({ ...dto({ needsYou: needs(2), needsYouTotal: 2, badge: 1 }), extra: true });
   assert.deepEqual(parsed, {
     displayName: 'Robin', enabled: true, paused: false, welcomeWanted: false, conversationWaiting: false,
     statusLine: { text: 'Watching · checked 2m ago', tone: 'ok' }, badge: 1, needsYou: needs(2), needsYouTotal: 2,
     revision: 7,
   });
-  assert.equal('welcomeDone' in parsed, false);
-  // Even when the deprecated field disagrees (it never should), welcomeWanted decides.
-  assert.equal(tray.parseCompanionTrayDto({ ...dto(), welcomeWanted: true, welcomeDone: true }).welcomeWanted, true);
-  assert.equal(tray.parseCompanionTrayDto({ ...dto(), welcomeWanted: false, welcomeDone: false }).welcomeWanted, false);
+  assert.equal(tray.parseCompanionTrayDto({ ...dto(), welcomeWanted: true }).welcomeWanted, true);
   const { welcomeWanted: _w, ...withoutWanted } = dto();
-  assert.equal(tray.parseCompanionTrayDto({ ...withoutWanted, welcomeDone: false }).welcomeWanted, false, 'welcomeDone alone asks for nothing');
-});
-
-test('an extra legacy welcomeDone (an older backend\'s) is ignored: the DTO reads as the one the backend sends now', () => {
-  for (const welcomeWanted of [true, false]) {
-    const current = dto({ welcomeWanted, needsYou: needs(1), needsYouTotal: 1 });
-    assert.equal('welcomeDone' in current, false);
-    const legacy = withLegacyWelcomeDone(current);
-    assert.equal(legacy.welcomeDone, !welcomeWanted);
-    assert.deepEqual(tray.parseCompanionTrayDto(legacy), tray.parseCompanionTrayDto(current));
-    assert.equal(tray.parseCompanionTrayDto(current).welcomeWanted, welcomeWanted);
-    assert.deepEqual(
-      tray.trayMenuModel({ kind: 'ready', dto: tray.parseCompanionTrayDto(legacy) }, { platform: 'darwin' }),
-      tray.trayMenuModel({ kind: 'ready', dto: tray.parseCompanionTrayDto(current) }, { platform: 'darwin' }),
-    );
-  }
-  const shared = read('shared/src/companion.ts');
-  const from = shared.indexOf('export interface CompanionTrayDto');
-  const trayDto = shared.slice(from, shared.indexOf('\n}\n', from));
-  assert.match(trayDto, /^\s*welcomeWanted: boolean;$/m, 'the shared DTO is where the welcome is read');
-  assert.doesNotMatch(trayDto, /^\s*welcomeDone\??:/m, 'and has no welcomeDone field any more');
+  assert.equal(tray.parseCompanionTrayDto(withoutWanted).welcomeWanted, false, 'no welcomeWanted asks for nothing');
 });
 
 // ── The shared contract the mirrors follow (shared/dist) ─────────────────────
@@ -275,7 +251,6 @@ test('the DTO: a malformed core is refused; the rest falls back so the menu stil
   }));
   assert.equal(loose.displayName, 'Michi', 'the default name (DESIGN-v2 Q4)');
   assert.equal(loose.conversationWaiting, false);
-  assert.equal('briefReady' in loose, false, 'the morning brief went on 2026-11-17');
   assert.equal(loose.needsYou.length, tray.TRAY_MAX_NEEDS_YOU);
   assert.equal(tray.TRAY_MAX_NEEDS_YOU, 5);
   assert.deepEqual(loose.needsYou[3], { id: 'cmi-z', title: 'Odd', isNew: false, target: { kind: 'companion', tab: 'today', itemId: 'cmi-z' } });
@@ -333,9 +308,6 @@ test('menu: the full menu, top to bottom, named by the display name, with no sho
 test('menu: before the welcome the status row says hello; while the conversation waits it says so; both open the chat', () => {
   const hello = tray.trayMenuModel(ready({ welcomeWanted: true }), { platform: 'darwin' });
   assert.deepEqual(entry(hello, 'Say hello to Robin'), { type: 'item', label: 'Say hello to Robin', enabled: true, action: { kind: 'open', target: CHAT } });
-  // The deprecated field alone never asks for a welcome (D-1).
-  const doneOnly = tray.trayMenuModel({ kind: 'ready', dto: tray.parseCompanionTrayDto({ ...dto(), welcomeDone: false }) }, { platform: 'darwin' });
-  assert.equal(labels(doneOnly)[0], 'Robin · Watching · checked 2m ago');
   const waiting = tray.trayMenuModel(ready({ conversationWaiting: true, welcomeWanted: true }), { platform: 'darwin' });
   assert.deepEqual(entry(waiting, 'Robin is waiting for you').action, { kind: 'open', target: CHAT });
   assert.equal(labels(waiting)[0], 'Robin is waiting for you');
@@ -387,13 +359,6 @@ test('menu: a warning status row (Auth expired, a source degraded) opens Setting
   // A short-lived status still takes its place, unclickable.
   const transient = tray.trayMenuModel(ready({ statusLine: { text: 'Auth expired — refresh your credentials', tone: 'warn' } }), { platform: 'darwin', transientStatus: 'Another Michi is checking' });
   assert.deepEqual(transient[0], { type: 'item', label: 'Another Michi is checking', enabled: false, action: null });
-});
-
-test('menu: "Say hello" only while the agent is on: the panel and the backend start no welcome otherwise', () => {
-  assert.equal(labels(tray.trayMenuModel(ready({ welcomeWanted: true }), { platform: 'darwin' }))[0], 'Say hello to Robin');
-  const off = tray.trayMenuModel(ready({ welcomeWanted: true, paused: true, statusLine: { text: 'Off', tone: 'off' } }), { platform: 'darwin' });
-  assert.equal(labels(off)[0], 'Robin · Off');
-  assert.ok(entry(off, 'Turn Robin on'), 'what the user can do instead');
 });
 
 test('menu: on Windows an ampersand in text from the backend shows as itself, not as a mnemonic', () => {
@@ -1109,100 +1074,243 @@ test('a failing change handler is logged without dropping the stream', async () 
   });
 });
 
-// ── main.ts wiring (read from source: main needs Electron to run) ────────────
+// ── main.ts wiring (built main under scripts/lib/electron-main-harness.mjs) ──
 
-const mainSource = read('electron/main.ts');
+/** Electron main's one notification subscription: the attention desktop feed. */
+const STREAM = 'GET /api/attention/desktop/stream';
+const TRAY_GET = 'GET /api/companion/tray';
+/** A background launch quits after this long without a window (main.ts). */
+const BACKGROUND_IDLE_MS = 15 * 60_000;
 
-test('main: the Dock click opens a window when no Michi window is open, counting only Michi\'s own windows', () => {
-  const activate = mainSource.slice(mainSource.indexOf("app.on('activate'"), mainSource.indexOf("app.on('activate'") + 400);
-  assert.match(activate, /if \(windows\.size === 0\)/);
-  assert.doesNotMatch(mainSource, /getAllWindows\(\)/, 'a tray popover or any other window must not count');
+/** Main's window `index`, once it loaded its page. */
+async function mainWindow(main, index = 0) {
+  await waitFor(() => main.windows[index]?.loads.length > 0, `window ${index}`);
+  return main.windows[index];
+}
+
+/** The first icon main put up. */
+async function iconOf(main) {
+  main.ready();
+  await waitFor(() => main.trays.length > 0, 'the icon');
+  return main.trays[0];
+}
+
+/** Clicks the icon: the labels of the menu that pops up, or null when none does. */
+function clickMenu(icon, click = 'click') {
+  const before = icon.popUps.length;
+  icon.emit(click);
+  return icon.popUps.length > before ? labels(icon.popUps.at(-1)) : null;
+}
+
+/** A finished Scheduled Job run, as the backend sends it on the desktop feed. */
+const runRecord = (runId) => ({
+  id: `attn-${runId}`, key: `scheduled_run:${runId}`, kind: 'finished', reason: 'run_completed', title: 'Digest', body: 'All quiet',
+  target: { type: 'scheduled_run', runId, jobId: 'job-1', nodeId: 'n-1', workspaceId: 'ws-1' }, createdAt: Date.now(),
+  claimedByWindowId: null, claimedAt: null,
 });
 
-test('main: Windows groups toasts under the packaged app id', () => {
-  assert.equal(tray.APP_USER_MODEL_ID, JSON.parse(read('package.json')).build.appId);
-  assert.match(mainSource, /if \(process\.platform === 'win32'\) app\.setAppUserModelId\(APP_USER_MODEL_ID\);/);
+test('main: Windows groups toasts under the packaged app id', async (t) => {
+  const main = await startMain(t, { platform: 'win32' });
+  await mainWindow(main);
+  assert.equal(main.appUserModelId, JSON.parse(read('package.json')).build.appId);
 });
 
-test('main: closing the last window follows windowAllClosedAction, and the tray menu is popped up, never set as the context menu', () => {
-  const closed = appHandler('window-all-closed');
-  assert.match(closed, /windowAllClosedAction\(/);
-  // "Up" means an icon actually came up (TrayIconSlot never holds a blank one).
-  assert.match(closed, /trayShown: trayIcon\.current !== null/);
-  assert.match(mainSource, /icon\.popUpContextMenu\(/);
-  assert.doesNotMatch(mainSource, /setContextMenu\(/);
+test('main: closing the last window keeps Michi running while its icon is up; on Windows it quits when none came up', async (t) => {
+  const withIcon = await startMain(t, { mode: 'packaged', platform: 'win32', userDataFiles: { 'desktop-lifetime.json': JSON.stringify({ keepInBackground: true }) }, tray: true });
+  await iconOf(withIcon);
+  (await mainWindow(withIcon)).close();
+  withIcon.electron.app.emit('window-all-closed');
+  assert.equal(withIcon.log.includes('app.quit'), false, 'the icon is the way back');
+  await withIcon.dispose();
+
+  // The OS refuses the icon: with none up Michi quits, as before v2, rather than run with no way back.
+  const refused = await startMain(t, { mode: 'packaged', platform: 'win32', userDataFiles: { 'desktop-lifetime.json': JSON.stringify({ keepInBackground: true }) }, tray: { failing: ['new'] } });
+  (await mainWindow(refused)).close();
+  refused.electron.app.emit('window-all-closed');
+  assert.ok(refused.log.includes('app.quit'));
 });
 
-test('main: the tray refreshes from the desktop feed, never from /companion/events, whose subscribers must be windows only', () => {
-  for (const file of fs.readdirSync(path.join(root, 'electron')).filter((name) => name.endsWith('.ts'))) {
-    assert.doesNotMatch(read(`electron/${file}`), /companion\/events/, `electron/${file}`);
+test('main: with "Hide the Dock icon" on, closing the last window hides the Dock icon; off, it stays', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true });
+  await iconOf(main);
+  (await mainWindow(main)).close();
+  main.electron.app.emit('window-all-closed');
+  assert.equal(main.log.includes('dock.hide'), false, 'off by default');
+  main.electron.app.emit('activate');
+  const second = await mainWindow(main, 1);
+  await main.invoke('desktop:setResidency', second.webContents, { hideDock: true });
+  second.close();
+  main.electron.app.emit('window-all-closed');
+  assert.ok(main.log.includes('dock.hide'));
+});
+
+test('main: a click pops the menu up at once from the cached data; it is never set as the icon\'s context menu', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true, ready: false });
+  main.backend.setCompanionTray(dto({ needsYou: needs(1), needsYouTotal: 1, badge: 1 }));
+  main.ready();
+  const icon = await iconOf(main);
+  await waitFor(() => icon.tooltips.at(-1) === 'Michi — 1 new', 'the tray data');
+  const menu = clickMenu(icon);
+  assert.deepEqual(menu?.slice(0, 3), ['Robin · Watching · checked 2m ago', 'Needs you', '● CR-1 has 2 unresolved comments']);
+  assert.equal(menu.at(-1), 'Quit Michi');
+  assert.deepEqual(clickMenu(icon, 'right-click'), menu, 'either button on macOS');
+  assert.deepEqual(icon.contextMenus, []);
+});
+
+test('main: the icon follows companion_changed frames on the desktop feed; main never opens the windows\' /companion/events stream', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true, ready: false });
+  main.backend.setCompanionTray(dto());
+  main.ready();
+  const icon = await iconOf(main);
+  // Fetched once the backend is ready, and again once the feed connects (changes made while it was away sent no frame).
+  await waitFor(() => main.backend.requests.filter((request) => request === TRAY_GET).length >= 2, 'the first tray data');
+  main.backend.setCompanionTray(dto({ badge: 2, needsYou: needs(2), needsYouTotal: 2 }));
+  main.backend.pushChanged(8);
+  await waitFor(() => icon.tooltips.at(-1) === 'Michi — 2 new', 'the changed data');
+  assert.deepEqual(icon.images, ['trayTemplate.png', 'trayAttentionTemplate.png']);
+  assert.equal(main.backend.requests.some((request) => request.includes('/companion/events')), false);
+});
+
+test('main: a background launch shows no icon, and quits after 15 minutes without a window', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true, argv: ['--michi-background-launch'] });
+  await waitFor(() => main.backend.requests.includes(STREAM), 'boot to finish');
+  assert.deepEqual([main.trays.length, main.windows.length], [0, 0]);
+  main.runTimers(BACKGROUND_IDLE_MS);
+  assert.ok(main.log.includes('app.quit'));
+});
+
+test('main: a background launch the user opens a window in gets the icon, and no longer quits when idle', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true, argv: ['--michi-background-launch'] });
+  await waitFor(() => main.backend.streams.size === 1, 'the notification feed');
+  // `michi` from a shell: any window the user opens counts, not only the Dock's.
+  main.electron.app.emit('second-instance', {}, ['michi']);
+  (await mainWindow(main)).close();
+  const icon = await iconOf(main);
+  main.electron.app.emit('window-all-closed');
+  // Nor does a banner delivered with no window open start the idle clock again.
+  main.backend.pushRecord(runRecord('run-1'));
+  await waitFor(() => main.notifications.some((notification) => notification.options.title === 'Digest'), 'the banner');
+  main.runTimers(BACKGROUND_IDLE_MS);
+  assert.equal(main.log.includes('app.quit'), false);
+  assert.equal(icon.destroyed, false);
+});
+
+test('main: a Tray the OS refuses, or one that fails once it is up, leaves no icon, and startup, the window and the Settings switch go on without it', async (t) => {
+  // 'new': no icon comes up. 'isDestroyed': asking whether it is still there throws, so main cannot draw it once it came up.
+  for (const failing of [['new'], ['isDestroyed']]) {
+    const main = await startMain(t, { platform: 'darwin', tray: { failing } });
+    const win = await mainWindow(main);
+    await waitFor(() => main.backend.streams.size === 1, 'the notification feed');
+    assert.equal(main.trays.some((icon) => clickMenu(icon) !== null), false, `${failing}: Michi holds no icon`);
+    assert.deepEqual((await main.invoke('desktop:setResidency', win.webContents, { tray: true })).tray, { supported: true, enabled: true });
+    assert.equal(main.backend.requests.includes(TRAY_GET), false, `${failing}: with no icon nothing fetches its data`);
+    await main.dispose();
   }
-  assert.match(mainSource, /onChanged: \(\) => trayController\.scheduleRefresh\(\)/);
 });
 
-test('main: a background launch shows no icon and quits when idle until the user opens a window', () => {
-  assert.match(mainSource, /\(!launchedInBackground \|\| backgroundEngaged\)/, 'trayWanted waits for the user');
-  assert.match(mainSource, /function armBackgroundIdleQuit\(\): void \{\n {2}if \(!launchedInBackground \|\| backgroundEngaged\) return;/);
-  const create = mainSource.slice(mainSource.indexOf('async function createWindow('), mainSource.indexOf('async function createWindow(') + 600);
-  assert.match(create, /engageBackgroundLaunch\(\);/);
+test('main: an icon update that cannot be shown leaves the icon as it was: an image missing from the package, a tooltip the OS refuses', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: { missing: ['trayAttentionTemplate.png'], failing: ['setToolTip'] }, ready: false });
+  main.backend.setCompanionTray(dto({ badge: 1 }));
+  main.ready();
+  const icon = await iconOf(main);
+  await waitFor(() => clickMenu(icon)?.[0] === 'Robin · Watching · checked 2m ago', 'the tray data');
+  assert.deepEqual(icon.images, ['trayTemplate.png'], 'never a blank image');
+  assert.equal(icon.destroyed, false);
 });
 
-/** A top-level function of main.ts, from its signature to its closing brace. */
-function mainFunction(signature) {
-  const start = mainSource.indexOf(signature);
-  assert.ok(start >= 0, `main.ts has ${signature}`);
-  return mainSource.slice(start, mainSource.indexOf('\n}\n', start) + 2);
-}
-
-/** A top-level `app.on(event, …)` handler of main.ts. */
-function appHandler(event) {
-  const start = mainSource.indexOf(`app.on('${event}'`);
-  assert.ok(start >= 0, `main.ts handles ${event}`);
-  return mainSource.slice(start, mainSource.indexOf('\n});\n', start) + 4);
-}
-
-test('main: the icon is an add-on: whatever goes wrong with it stays inside syncTray, and only TrayIconSlot makes or changes it', () => {
-  // Startup, createWindow (a background launch the user opens) and setResidency all call it: none may throw.
-  assert.match(mainFunction('function syncTray(): void'), /try \{\n\s+if \(trayWanted\(\)\) ensureTray\(\);\n\s+else destroyTray\(\);\n\s+\} catch \(err\) \{[\s\S]*?\n\s+destroyTray\(\);\n {2}\}\n\}/);
-  const ensure = mainFunction('function ensureTray(): void');
-  assert.match(ensure, /const icon = trayIcon\.show\(/);
-  assert.match(ensure, /if \(!icon\) return;\n\s+renderTray\(\);\n\s+trayController\.setActive\(true\);/, 'no icon: the controller stays idle');
-  const slot = mainSource.slice(mainSource.indexOf('new TrayIconSlot<'), mainSource.indexOf('\n});\n', mainSource.indexOf('new TrayIconSlot<')));
-  assert.equal((mainSource.match(/new Tray\(/g) ?? []).length, (slot.match(/new Tray\(/g) ?? []).length, 'every Tray is made by the slot');
-  assert.doesNotMatch(mainSource, /\.setImage\(/, 'every image change goes through the slot, which never blanks the icon');
-  assert.match(mainFunction('function renderTray(): void'), /try \{[\s\S]*trayIcon\.setFile\([\s\S]*\} catch \(err\) \{/);
+test('main: the Settings switch takes the icon down and puts one back at once, never two', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true });
+  const win = await mainWindow(main);
+  const shown = () => main.trays.filter((icon) => !icon.destroyed).length;
+  assert.equal(shown(), 1);
+  assert.equal((await main.invoke('desktop:setResidency', win.webContents, { tray: false })).tray.enabled, false);
+  assert.equal(shown(), 0);
+  await main.invoke('desktop:setResidency', win.webContents, { tray: true });
+  await main.invoke('desktop:setResidency', win.webContents, { tray: true });
+  assert.deepEqual([main.trays.length, shown()], [2, 1]);
 });
 
-test('main: a login launch starts with the icon and no window, and opens a window when the icon did not come up', () => {
-  const boot = mainSource.slice(mainSource.indexOf('app.whenReady().then('), mainSource.indexOf("app.on('window-all-closed'"));
-  const decided = boot.indexOf('const mode = startupModeAfterTray(requestedMode, trayIcon.current !== null);');
-  assert.ok(decided > boot.indexOf('syncTray();'), 'decided once the icon was tried');
-  const trayBranch = boot.slice(boot.indexOf("} else if (mode === 'tray' && process.platform !== 'win32') {"), boot.indexOf('} else {', boot.indexOf("} else if (mode === 'tray' && process.platform !== 'win32') {")));
-  assert.ok(trayBranch.length > 0);
-  assert.doesNotMatch(trayBranch, /createWindow\(/);
-  assert.match(boot, /windowsLifetime\.onAppReady\([\s\S]*createWindow\(undefined, undefined, \{ hidden: ready\.startHidden \}\)/);
+test('main: an installed Windows login launch keeps its window hidden behind the icon and opens it when the icon cannot come up', async (t) => {
+  const argv = ['--michi-login-launch'];
+  const main = await startMain(t, { mode: 'packaged', platform: 'win32', userDataFiles: { 'desktop-lifetime.json': JSON.stringify({ keepInBackground: true }) }, tray: true, argv });
+  await waitFor(() => main.backend.requests.includes(STREAM), 'boot to finish');
+  assert.deepEqual([main.trays.length, main.windows.length], [1, 1]);
+  assert.equal(main.windows[0].shown, false);
+  await main.dispose();
+
+  const refused = await startMain(t, { mode: 'packaged', platform: 'win32', userDataFiles: { 'desktop-lifetime.json': JSON.stringify({ keepInBackground: true }) }, tray: { failing: ['new'] }, argv });
+  await mainWindow(refused);
+  assert.equal(refused.trays.length, 0);
 });
 
-test('main: a startup that fails (a backend that never becomes healthy) still settles the icon: "Can\'t reach Michi\'s backend", not "starting…" forever', () => {
-  const boot = mainSource.slice(mainSource.indexOf('app.whenReady().then('), mainSource.indexOf("app.on('window-all-closed'"));
-  const failed = boot.slice(boot.lastIndexOf('} catch (err) {'));
-  assert.match(failed, /'startup failed'[\s\S]*trayController\.start\(\);[\s\S]*throw err;/);
+test('main: a backend that misses its health deadline settles the icon on "Can\'t reach Michi\'s backend", not "starting…" forever', async (t) => {
+  const main = await startMain(t, { mode: 'packaged', platform: 'darwin', tray: true, ready: false, env: { MICHI_BACKEND_HEALTH_TIMEOUT_MS: '300' } });
+  main.backend.setHealthy(false);
+  main.backend.setCompanionTray(dto());
+  main.ready();
+  const icon = await iconOf(main);
+  await waitFor(() => clickMenu(icon)?.[0] === "Can't reach Michi's backend", 'the status row to settle');
 });
 
-test('main: the icon goes when the quit really goes ahead (will-quit), not while a window can still cancel it, and before a relaunch', () => {
-  assert.doesNotMatch(appHandler('before-quit'), /destroyTray|stopBackend|trayController\.stop/, 'before-quit never tears down tray or backend');
-  assert.match(appHandler('will-quit'), /trayController\.stop\(\);\n\s+destroyTray\(\);/);
-  const relaunch = mainSource.slice(mainSource.indexOf("onDesktopCommand('app:relaunch'"), mainSource.indexOf('\n});\n', mainSource.indexOf("onDesktopCommand('app:relaunch'")));
-  // app.exit() skips before-quit and will-quit alike.
-  assert.match(relaunch, /trayController\.stop\(\);\n\s+destroyTray\(\);/);
-  assert.match(relaunch, /app\.relaunch\(\{ args: relaunchArgs\(process\.argv\) \}\);\n\s+app\.exit\(0\);/);
-  assert.doesNotMatch(relaunch, /app\.relaunch\(\)/, 'not as a login or background launch again');
+test('main: a startup that fails still settles the icon on "Can\'t reach Michi\'s backend", not "starting…" forever', async (t) => {
+  const main = await startMain(t, { mode: 'packaged', platform: 'darwin', tray: true, forkError: new Error('spawn ENOMEM') });
+  await waitFor(() => main.bootError, 'startup to fail');
+  assert.equal(main.bootError.message, 'spawn ENOMEM');
+  await waitFor(() => clickMenu(main.trays[0])?.[0] === "Can't reach Michi's backend", 'the status row to settle');
 });
 
-test('main: the one-time note is marked shown (hintShown) with a write that cannot throw out of window-all-closed', () => {
-  const hint = mainFunction('function showStillRunningHint(): void');
-  assert.match(hint, /hintShown: true/);
-  assert.match(hint, /writeDesktopSettingsQuietly\(desktopSettingsFile\(\), next,/);
-  assert.doesNotMatch(hint, /saveDesktopSettings\(/);
-  assert.match(appHandler('window-all-closed'), /if \(action\.showHint\) showStillRunningHint\(\);/);
+test('main: a quit a window cancels leaves the icon up; the quit that goes ahead takes it down', async (t) => {
+  const main = await startMain(t, { mode: 'packaged', platform: 'darwin', tray: true });
+  const win = await mainWindow(main);
+  const icon = await iconOf(main);
+  await main.invoke('terminal:create', win.webContents, 'a', '/', 80, 24);
+  main.state.messageBoxResponse = 1;
+  main.electron.app.quit();
+  await waitFor(() => main.messageBoxes.length === 1, 'the running-terminal confirmation');
+  assert.equal(main.log.at(-1), 'app.quit:cancelled');
+  assert.equal(icon.destroyed, false, 'Cancel leaves Michi as it was');
+
+  main.ptys[0].emitExit(0);
+  main.electron.app.quit();
+  await waitFor(() => main.log.at(-1) === 'app.quit:done', 'the quit');
+  assert.equal(icon.destroyed, true, 'no ghost icon is left in the notification area');
+});
+
+test('main: a relaunch takes the icon down before the app exits, and starts again without the login flag', async (t) => {
+  const main = await startMain(t, { mode: 'packaged', platform: 'win32', userDataFiles: { 'desktop-lifetime.json': JSON.stringify({ keepInBackground: true }) }, tray: true, argv: ['--michi-login-launch', '--remote-debugging-port=9222'] });
+  await iconOf(main);
+  await waitFor(() => main.backend.requests.includes(STREAM), 'boot to finish');
+  main.send('app:relaunch', null);
+  await waitFor(() => main.log.includes('app.exit:0'), 'the relaunch');
+  // app.exit() skips will-quit: the icon goes first, or Windows keeps a ghost of it.
+  assert.deepEqual(main.log.filter((entry) => /^(tray\.destroy|app\.relaunch|app\.exit)/.test(entry)), ['tray.destroy', 'app.relaunch', 'app.exit:0']);
+  const [{ args }] = main.relaunches;
+  assert.ok(args.includes('--remote-debugging-port=9222'));
+  assert.equal(args.includes('--michi-login-launch'), false, 'an ordinary launch, which opens its window');
+});
+
+test('main: the first time the last window closes with the icon up, a note says Michi still runs; it is saved, and said once', async (t) => {
+  const main = await startMain(t, { platform: 'darwin', tray: true });
+  await iconOf(main);
+  (await mainWindow(main)).close();
+  main.electron.app.emit('window-all-closed');
+  assert.deepEqual(main.notifications.map((note) => [note.options, note.shown]), [[{ title: 'Michi', body: 'Michi is still running in the menu bar.' }, true]]);
+  assert.deepEqual(main.readJson(path.join(main.userData, 'desktop-settings.json')), { tray: { enabled: true, hideDockWhenNoWindows: false, hintShown: true } });
+  main.electron.app.emit('activate');
+  (await mainWindow(main, 1)).close();
+  main.electron.app.emit('window-all-closed');
+  assert.equal(main.notifications.length, 1);
+});
+
+test('main: a note whose setting cannot be saved is still said once, and the failed write stays inside window-all-closed', async (t) => {
+  // desktop-settings.json is a folder, so it cannot be written (as with no permission, or a full disk).
+  const main = await startMain(t, { platform: 'darwin', tray: true, userDataFiles: { 'desktop-settings.json/blocked': '' } });
+  await iconOf(main);
+  (await mainWindow(main)).close();
+  assert.doesNotThrow(() => main.electron.app.emit('window-all-closed'));
+  main.electron.app.emit('activate');
+  (await mainWindow(main, 1)).close();
+  main.electron.app.emit('window-all-closed');
+  assert.deepEqual(main.notifications.map((note) => note.options.body), ['Michi is still running in the menu bar.']);
+  assert.match(fs.readFileSync(path.join(main.logDir, 'electron-main.log'), 'utf8'), /desktop settings not saved/);
 });

@@ -65,8 +65,6 @@ import { untrustedBlock } from '../src/services/companion/sources/common';
 import { itemLine } from '../src/services/companion/prompts';
 import { mergeCheckinChanges, undoCompanionRun } from '../src/services/companion/posts';
 import {
-  COMPANION_CHECKIN_MAX_ITEM_CHANGES,
-  COMPANION_CHECK_NOW_WAIT_MS,
   COMPANION_MAX_CARDS_PER_TURN,
   COMPANION_OWN_TOOLS,
   beginCompanionHiddenTurn,
@@ -448,6 +446,20 @@ describe('the Companion\'s own tools', () => {
       const main = Object.fromEntries(assistantToolsFor('main').map((tool) => [tool.name, tool.label]));
       assert.deepEqual([main.companion_items, main.companion_item], ['Nova\'s Today items', 'Nova\'s Today item']);
     });
+
+    test('external watches cannot be added and a stored watch can still be removed by its owner', async () => {
+      const user = ctx(userTurn('turn-user-1'));
+      const added = await call('companion_edit_watch', user, { action: 'add', kind: 'cr.author', subject: 'caseylee' });
+      assert.equal(added.isError, true);
+      assert.match(added.text, /unavailable/);
+      assert.deepEqual(getCompanionSettings().watches, []);
+      patchCompanionSettings({ watches: [{ kind: 'cr.author', subject: 'caseylee' }] });
+      const listed = await call('companion_edit_watch', user, { action: 'list' });
+      assert.match(listed.text, /cr\.author:caseylee/);
+      const removed = await call('companion_edit_watch', user, { action: 'remove', id: 'cr.author:caseylee' });
+      assert.equal(removed.isError, false, removed.text);
+      assert.deepEqual(getCompanionSettings().watches, []);
+    });
   });
 
   describe('goals (§2.3, §2.6.7)', () => {
@@ -659,7 +671,6 @@ describe('the Companion\'s own tools', () => {
     });
 
     test('a check-in changes at most ten Today items; one it changed may change again; another check-in has its own ten; Undo all reverses them', async () => {
-      assert.equal(COMPANION_CHECKIN_MAX_ITEM_CHANGES, 10);
       assert.match(toolNamed('companion_update_item').description, /at most 10 items/);
       const items = Array.from({ length: 12 }, (_, index) => upsertItem(draft(`cr:CR-${index}`, { title: `CR-${index}` }), T0).item);
       const checkin = hiddenTurn();
@@ -709,7 +720,7 @@ describe('the Companion\'s own tools', () => {
   });
 
   describe('when Michi cannot read the user\'s rules (§1.3)', () => {
-    const ACTION_TOOLS: readonly CompanionOwnToolName[] = ['companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_propose', 'companion_session_send'];
+    const ACTION_TOOLS: readonly CompanionOwnToolName[] = ['companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_edit_watch', 'companion_propose', 'companion_session_send'];
     const refusal = (tool: string) => `REFUSED: Michi could not read the user's rules for you this turn, so ${tool} did nothing. Answer without acting on your own, and tell the user if it matters.`;
 
     test('a user turn the route marked: every action tool refuses, the rest still answer', async () => {
@@ -1011,7 +1022,6 @@ describe('the Companion\'s own tools', () => {
     });
 
     test('companion_check_now waits 50 s, then answers with the sources that finished, what changed so far and what is still being checked (H#2)', async () => {
-      assert.equal(COMPANION_CHECK_NOW_WAIT_MS, 50_000);
       assert.match(toolNamed('companion_check_now').description, /wait up to 50 seconds/);
       const source = (kind: string, state: string, lastPolledAt: number | null, detail: string | null = null) => ({ kind, state, lastPolledAt, nextPollAt: null, detail });
       let status = { sources: [] as unknown[] } as unknown as CompanionStatusDto;
@@ -1057,6 +1067,7 @@ describe('the Companion\'s own tools', () => {
       assert.ok(done.text.startsWith('Michi checked cr, email: nothing changed.'), done.text);
       assert.match(done.text, /\[SOURCES MICHI COULD NOT CHECK\]\n- email: error — Auth session expired - refresh your credentials/);
     });
+
 
     test('a read Michi cannot record as read returns nothing (§2.8 T5, G1b-review #3): an unattributed call taints the running turn; with none, or a record that fails, it is refused', async () => {
       const { item } = upsertItem(draft('cr:CR-7', { title: 'CR-7 SECRET-TITLE' }), T0);

@@ -96,12 +96,6 @@ test('mountMcp serves slot and session-group tool calls through the package host
     assert.equal(textOf(viaGroup), 'Saved artifact: @routed');
     assert.deepEqual(saved, [{ name: 'direct', size: 3 }, { name: 'large', size: 5 * 1024 * 1024 }, { name: 'routed', size: 3 }]);
 
-    // The follow-ups Stop-hook POC's route is gone.
-    const hook = await fetch(`${base}/codex-hooks/${slot.slotId}/stop`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hook_event_name: 'Stop' }),
-    });
-    assert.equal(hook.status, 404);
-    await hook.body?.cancel();
     // Requests the host served keep their Express path for the access log.
     assert.ok(logged.includes(`POST /mcp/${slot.slotId}`), logged.join('\n'));
     assert.ok(logged.includes(`POST /mcp-session/${group}`), logged.join('\n'));

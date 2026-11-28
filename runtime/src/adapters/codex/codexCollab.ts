@@ -106,6 +106,18 @@ export function codexSpawnSignal(item: Item): { childThreadId: string | null } |
   return null;
 }
 
+/** The child thread ids a spawn item names: what Codex created, not what a later tool call mentions. */
+export function codexSpawnedThreadIds(item: Item): string[] {
+  if (item['type'] === CODEX_SUBAGENT_ACTIVITY_ITEM) {
+    const id = item['kind'] === 'started' ? str(item['agentThreadId']) : undefined;
+    return id ? [id] : [];
+  }
+  if (item['type'] === CODEX_COLLAB_ITEM && item['tool'] === 'spawnAgent' && Array.isArray(item['receiverThreadIds'])) {
+    return (item['receiverThreadIds'] as unknown[]).filter((id): id is string => typeof id === 'string' && !!id);
+  }
+  return [];
+}
+
 function agentPathName(agentPath: string | undefined): string | undefined {
   const segments = (agentPath ?? '').split('/').filter(Boolean);
   const last = segments.at(-1);

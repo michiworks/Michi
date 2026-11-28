@@ -40,10 +40,12 @@
 
 import { COMPANION_LIMITS, TURN_ENDED_EARLY, isAssistantWorkspaceSettings, isSystemWorkspaceSettings, type CompanionSettings, type CompanionTarget } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../../agentOwner';
+import { silentCollaborationTurnSql } from '../../collaborationTurnSql';
 import { getDb } from '../../db';
 import { notTemporaryChatSql } from '../../memory/temporaryChat';
 import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql, type ChatBlockAsk } from '../../pages/chatBlockWait';
 import { failureSettled, lastQuestion, serverLiveWait, STALLED_AFTER_MS, type HomeLiveWaitReader } from '../../pages/homeSections';
+import { pendingWakeSql } from '../../wakes/wakeStore';
 import { stableHash } from '../observations';
 import { itemWorkNodeIdsSince } from '../itemWorkStore';
 import { getItemByKey, listDelegationsSince, resolveItems } from '../repository';
@@ -111,6 +113,10 @@ export interface ConversationRow {
    */
   block_ask?: ChatBlockAsk | null;
   replied: number;
+  /** The turn is a silent collaboration turn (collaborationTurnSql.ts): nothing in it is for the user, its cards aside. */
+  silent: number;
+  /** Michi still owes the chat a wake (services/wakes/): its work goes on, so it is not done yet. */
+  wake_pending: number;
 }
 
 /** The workspace is the owner's (on a local backend, the local user owns them all). Params: owner, owner, MICHI_CLOUD. */
@@ -129,11 +135,13 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
       t.status AS turn_status,t.stop_reason,substr(t.error,1,400) AS error,t.started_at,t.updated_at,t.completed_at,
       a.id AS reply_id,substr(a.content,1,400) AS reply_head,substr(rtrim(COALESCE(a.content,'')),-800) AS reply_tail,
       ${TRAILING_QUESTION_SQL} AS asks,${replyShowsCardSql('a')} AS shows_card,
+      ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+      ${pendingWakeSql('n')} AS wake_pending
     FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN trees tr ON tr.id=n.tree_id
-    JOIN turns t ON t.turn_id=(SELECT l.turn_id FROM turns l WHERE l.node_id=n.id ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
+    JOIN turns t ON t.rowid=(SELECT l.rowid FROM turns l WHERE l.node_id=n.id ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
     LEFT JOIN messages a ON a.id=t.assistant_message_id AND a.node_id=n.id
     LEFT JOIN messages um ON um.id=t.user_message_id AND um.node_id=n.id
     WHERE ${LIVE_SQL} AND ${OWNER_SQL} AND ${SCHEDULED_SQL}=''`;
@@ -142,12 +150,15 @@ const CONVERSATION_SELECT = `SELECT t.turn_id,n.id AS node_id,n.workspace_id,n.t
  * Conversations that can be in a section now: a running or failed latest
  * turn, a reply ending in a question or showing a card, or one that
  * completed in the done window; none whose latest turn is older than the
- * abandoned cut-off.
+ * abandoned cut-off. The latest turn is found in idx_turns_node_started
+ * (as on the Spaces Home, homeSections.ts), and the reply is read only for a
+ * completed turn the done window does not already let in: its text before
+ * its blocks.
  */
 export function candidateRows(owner: string, now: number): ConversationRow[] {
   const sql = `${CONVERSATION_SELECT}
       AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?
-      AND (t.status IN ('active','error') OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>? OR ${replyShowsCardSql('a')})))`;
+      AND (t.status IN ('active','error') OR (t.status='completed' AND (t.completed_at>? OR ${TRAILING_QUESTION_SQL} OR ${replyShowsCardSql('a')})))`;
   return withBlockAsks(owner, getDb().prepare(sql).all(...ownerParams(owner), now - MICHI_ABANDONED_AFTER_MS, now - MICHI_DONE_WINDOW_MS) as unknown as ConversationRow[]);
 }
 
@@ -209,7 +220,8 @@ function waitOf(row: ConversationRow, live: HomeLiveWaitReader): { kind: WaitKin
   // As the Spaces Home reads it: a reply with chat blocks asks through them, whatever its stored text ends with.
   const ask = row.turn_status === 'completed' ? row.block_ask : null;
   if (ask) return ask.waiting ? { kind: 'block', summary: oneLine(chatBlockWaitSummary(ask.waiting), SUMMARY_MAX), at } : null;
-  if (row.turn_status === 'completed' && row.asks) {
+  // A silent collaboration turn's reply went to another thread: its question is not the user's.
+  if (row.turn_status === 'completed' && row.asks && !row.silent) {
     const question = lastQuestion(row.reply_tail ?? '');
     return { kind: 'asked', summary: oneLine(question ? `Asked: ${question}` : 'Asked you a question', SUMMARY_MAX), at };
   }
@@ -434,12 +446,12 @@ interface WorkerRow {
 /**
  * A user message nobody but the user wrote, as SQL on `u` (DESIGN-v2 §4):
  * not one of the agent's follow-ups (`companionSend`), not Michi's automatic
- * continuation of a turn (`autoContinue`) and not a thread message from a
- * conversation in the agent's own workspace (`?` is that workspace list as
- * JSON; the MVP's assistant sent those).
+ * continuation of a turn (`autoContinue`) or Agent Run wake (`agentRunWake`),
+ * and not a thread message from a conversation in the agent's own workspace
+ * (`?` is that workspace list as JSON; the MVP's assistant sent those).
  */
 const HUMAN_MESSAGE_SQL = `(u.metadata IS NULL OR NOT json_valid(u.metadata) OR (json_extract(u.metadata,'$.companionSend') IS NULL
-  AND json_extract(u.metadata,'$.autoContinue') IS NULL
+  AND json_extract(u.metadata,'$.autoContinue') IS NULL AND json_extract(u.metadata,'$.agentRunWake') IS NULL
   AND (json_extract(u.metadata,'$.threadMessage.fromNodeId') IS NULL OR json_extract(u.metadata,'$.threadMessage.fromNodeId') NOT IN
     (SELECT f.id FROM nodes f WHERE f.workspace_id IN (SELECT value FROM json_each(?))))))`;
 
@@ -491,12 +503,16 @@ interface FocusRow {
   last_user_at: number;
 }
 
-/** Conversations the user wrote in during the last three hours, newest first (≤ 5): a turn's [CURRENT FOCUS]. */
+/**
+ * Conversations the user wrote in during the last three hours, newest first (≤ 5): a turn's [CURRENT FOCUS].
+ * An Agent Run wake keeps its prompt as the turn's user message (`agentRunWake`), but Michi wrote it, not the user.
+ */
 function focusSnapshot(owner: string, live: HomeLiveWaitReader, now: number): CompanionFocusEntry[] {
   const recent = getDb().prepare(`SELECT n.id AS node_id,MAX(t.started_at) AS last_user_at
       FROM turns t JOIN messages um ON um.id=t.user_message_id AND um.node_id=t.node_id
       JOIN nodes n ON n.id=t.node_id JOIN workspaces w ON w.id=n.workspace_id LEFT JOIN trees tr ON tr.id=n.tree_id
       WHERE t.started_at>=? AND ${LIVE_SQL} AND ${OWNER_SQL} AND ${SCHEDULED_SQL}=''
+        AND (um.metadata IS NULL OR NOT json_valid(um.metadata) OR json_extract(um.metadata,'$.agentRunWake') IS NULL)
       GROUP BY n.id ORDER BY last_user_at DESC LIMIT 25`).all(now - FOCUS_WINDOW_MS, ...ownerParams(owner)) as unknown as FocusRow[];
   const lastUser = new Map(recent.map((row) => [row.node_id, Number(row.last_user_at)]));
   const rows = rowsForNodes(owner, recent.map((row) => row.node_id)).filter((row) => readableWorkspace(row.workspace_settings));
@@ -627,7 +643,8 @@ class MichiSource implements CompanionMichiSource {
       return { ...base, section: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', summary: wait.summary, at: wait.at, wait: wait.kind };
     }
     // Done: completed in the window, not answered since, and not on screen since it finished.
-    if (row.turn_status !== 'completed' || row.replied || row.completed_at === null) return null;
+    // A silent collaboration turn is no news (collaborationTurnSql.ts), and a chat still owed a wake is not done yet.
+    if (row.turn_status !== 'completed' || row.replied || row.silent || row.wake_pending || row.completed_at === null) return null;
     if (now - row.completed_at > MICHI_DONE_WINDOW_MS) return null;
     if (row.viewed_at !== null && row.viewed_at >= row.completed_at) return null;
     const early = row.stop_reason ? ENDED_EARLY[row.stop_reason] : undefined;

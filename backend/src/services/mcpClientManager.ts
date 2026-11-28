@@ -21,9 +21,12 @@ import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import type { JsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js';
 import { DEFAULT_INHERITED_ENV_VARS } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const MCP_SETUP_TIMEOUT_MS = 30_000;
 const MCP_CLEANUP_TIMEOUT_MS = 5_000;
+const MCP_SESSION_DELETE_TIMEOUT_MS = 1_500;
 const MCP_MAX_TOOL_PAGES = 100;
 const MCP_MAX_TOOLS = 10_000;
 
@@ -31,6 +34,16 @@ const MCP_MAX_TOOLS = 10_000;
 // so we dynamic-import at first use.
 let _sdkClientModule: typeof import("@modelcontextprotocol/sdk/client/index.js") | null = null;
 let _sdkStdioModule: typeof import("@modelcontextprotocol/sdk/client/stdio.js") | null = null;
+let _sdkHttpModule: typeof import("@modelcontextprotocol/sdk/client/streamableHttp.js") | null = null;
+let _sdkSseModule: typeof import("@modelcontextprotocol/sdk/client/sse.js") | null = null;
+
+async function loadSdkHttp() {
+    return (_sdkHttpModule ??= await import("@modelcontextprotocol/sdk/client/streamableHttp.js"));
+}
+
+async function loadSdkSse() {
+    return (_sdkSseModule ??= await import("@modelcontextprotocol/sdk/client/sse.js"));
+}
 
 async function loadSdkClient() {
     if (!_sdkClientModule) {
@@ -46,10 +59,11 @@ async function loadSdkStdio() {
     return _sdkStdioModule;
 }
 
-/** Configuration for a single MCP server to connect to. */
-export interface McpServerConfig {
+/** Configuration for a stdio MCP server (a child process). */
+export interface McpStdioServerConfig {
     /** Unique name for this MCP server (e.g. "sample", "sample-docs"). */
     serverName: string;
+    transport?: 'stdio';
     /** Executable command (e.g. "sample-mcp"). */
     command: string;
     /** Command-line arguments. */
@@ -58,6 +72,29 @@ export interface McpServerConfig {
     env?: Record<string, string>;
     /** Working directory for the child process. */
     cwd?: string;
+}
+
+/** Configuration for a remote MCP server over streamable HTTP (SSE fallback for legacy servers). */
+export interface McpHttpServerConfig {
+    serverName: string;
+    transport: 'http';
+    url: string;
+    /** Static request headers. Prefer headersFromEnv for credentials. */
+    headers?: Record<string, string>;
+    /** Header name → name of the environment variable read at connect time. */
+    headersFromEnv?: Record<string, string>;
+    /** Stdio-only fields, absent here; declared so readers of the union need no cast. */
+    command?: undefined;
+    args?: undefined;
+    env?: undefined;
+    cwd?: undefined;
+}
+
+/** Configuration for a single MCP server to connect to. */
+export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig;
+
+export function isHttpMcpConfig(config: McpServerConfig): config is McpHttpServerConfig {
+    return config.transport === 'http';
 }
 
 /** A discovered MCP tool, as returned by the server. */
@@ -83,7 +120,7 @@ export interface McpClientManagerOptions {
     cloudEnvironment?: { ownerUserId: string; env?: Record<string, string> };
 }
 
-export function mcpSubprocessEnvironment(config: McpServerConfig, options: McpClientManagerOptions): Record<string, string> {
+export function mcpSubprocessEnvironment(config: McpStdioServerConfig, options: McpClientManagerOptions): Record<string, string> {
     if (process.env.MICHI_CLOUD === '1') {
         const policy = options.cloudEnvironment;
         if (!options.ownerUserId || !policy || policy.ownerUserId !== options.ownerUserId) {
@@ -102,10 +139,33 @@ export function mcpSubprocessEnvironment(config: McpServerConfig, options: McpCl
     return { ...agentSpawnEnv(), ...config.env };
 }
 
+// Node's Headers rejects some values and echoes the value in its error text,
+// which would carry the credential into warnings and tool output. Check here
+// and name only the header (and variable).
+function assertValidHeader(name: string, value: string, variable?: string): void {
+    const source = variable ? ` (from ${variable})` : '';
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) throw new Error(`MCP header name ${JSON.stringify(name)} is invalid`);
+    if (/[\r\n\0]/.test(value.replace(/^[\t \r\n]+|[\t \r\n]+$/g, '')) || /[^\u0000-\u00ff]/.test(value)) {
+        throw new Error(`MCP header ${name}${source} has an invalid value`);
+    }
+}
+
+function resolveHttpHeaders(config: McpHttpServerConfig): Record<string, string> {
+    const headers: Record<string, string> = { ...config.headers };
+    for (const [name, value] of Object.entries(headers)) assertValidHeader(name, value);
+    for (const [name, variable] of Object.entries(config.headersFromEnv ?? {})) {
+        const value = process.env[variable];
+        if (value === undefined || value === '') throw new Error(`MCP header variable ${variable} is not set`);
+        assertValidHeader(name, value, variable);
+        headers[name] = value;
+    }
+    return headers;
+}
+
 interface ManagedConnection {
     serverName: string;
     client: InstanceType<typeof import("@modelcontextprotocol/sdk/client/index.js").Client>;
-    transport: InstanceType<typeof import("@modelcontextprotocol/sdk/client/stdio.js").StdioClientTransport>;
+    transport: Transport;
     tools: McpToolInfo[];
     outputValidators: Map<string, JsonSchemaValidator<unknown>>;
 }
@@ -154,45 +214,85 @@ export class McpClientManager {
 
     private async openConnection(config: McpServerConfig, signal: AbortSignal): Promise<{ tools: McpToolInfo[] }> {
         const { Client } = await abortable(loadSdkClient(), signal);
-        const { StdioClientTransport } = await abortable(loadSdkStdio(), signal);
-        signal.throwIfAborted();
+        let transport: Transport;
+        let describe: string;
+        let fallback: (() => Promise<Transport>) | undefined;
+        if (isHttpMcpConfig(config)) {
+            // mcpSubprocessEnvironment is never reached on this path, so the
+            // cloud gate lives here, before any network I/O.
+            if (process.env.MICHI_CLOUD === '1') {
+                throw Object.assign(new Error('External MCP requires an owner-scoped cloud configuration and credential policy'), { code: 'MCP_CLOUD_POLICY_REQUIRED' });
+            }
+            const url = new URL(config.url);
+            const headers = resolveHttpHeaders(config);
+            const { StreamableHTTPClientTransport } = await abortable(loadSdkHttp(), signal);
+            signal.throwIfAborted();
+            log.info("mcp", `connecting to MCP server: ${config.serverName}`, { transport: 'http', url: url.origin + url.pathname });
+            transport = new StreamableHTTPClientTransport(url, { requestInit: { headers } });
+            describe = url.origin + url.pathname;
+            fallback = async () => {
+                const { SSEClientTransport } = await abortable(loadSdkSse(), signal);
+                // The SDK applies requestInit headers to the event-stream request as well as to POSTs.
+                return new SSEClientTransport(url, { requestInit: { headers } });
+            };
+        } else {
+            const { StdioClientTransport } = await abortable(loadSdkStdio(), signal);
+            signal.throwIfAborted();
 
-        log.info("mcp", `connecting to MCP server: ${config.serverName}`, {
-            command: config.command,
-            args: config.args,
-        });
+            log.info("mcp", `connecting to MCP server: ${config.serverName}`, {
+                command: config.command,
+                args: config.args,
+            });
 
-        const transport = new StdioClientTransport({
-            command: config.command,
-            args: config.args,
-            env: mcpSubprocessEnvironment(config, this.options),
-            cwd: config.cwd,
-            stderr: "pipe",
-            // A result the SDK's default 10 MiB read buffer would refuse,
-            // closing the server's connection, is one Michi carries elsewhere.
-            maxBufferSize: JSON_BODY_LIMIT_BYTES,
-        });
-        // Nothing reads the child's stderr, and a pipe nobody reads fills up
-        // until a long-lived server blocks writing to it: drain and discard
-        // it (never logged; it can carry anything the server prints).
-        transport.stderr?.on("data", () => {});
+            const stdio = new StdioClientTransport({
+                command: config.command,
+                args: config.args,
+                env: mcpSubprocessEnvironment(config, this.options),
+                cwd: config.cwd,
+                stderr: "pipe",
+                // A result the SDK's default 10 MiB read buffer would refuse,
+                // closing the server's connection, is one Michi carries elsewhere.
+                maxBufferSize: JSON_BODY_LIMIT_BYTES,
+            });
+            // Nothing reads the child's stderr, and a pipe nobody reads fills up
+            // until a long-lived server blocks writing to it: drain and discard
+            // it (never logged; it can carry anything the server prints).
+            stdio.stderr?.on("data", () => {});
+            transport = stdio;
+            describe = config.command;
+        }
 
         const client = new Client(
             { name: "michi", version: "1.0.0" },
         );
         // Own the transport before either handshake or discovery can suspend.
-        const conn: ManagedConnection = { serverName: config.serverName, client, transport, tools: [], outputValidators: new Map() };
+        let conn: ManagedConnection = { serverName: config.serverName, client, transport, tools: [], outputValidators: new Map() };
         this.pendingConnections.add(conn);
 
         try {
-            await abortable(client.connect(transport, { signal, timeout: MCP_SETUP_TIMEOUT_MS }), signal);
+            try {
+                await abortable(client.connect(transport, { signal, timeout: MCP_SETUP_TIMEOUT_MS }), signal);
+            } catch (err) {
+                // 404/405 at initialize is the legacy HTTP+SSE server signature: retry once over SSE.
+                const status = (err as { code?: unknown }).code;
+                if (!fallback || signal.aborted || (status !== 404 && status !== 405)) throw err;
+                await this.closeConnection(conn);
+                signal.throwIfAborted();
+                log.info('mcp', `MCP server ${config.serverName} is not streamable HTTP; retrying over SSE`, { transport: 'sse', url: describe });
+                const sse = await fallback();
+                const retry = new Client({ name: "michi", version: "1.0.0" });
+                conn = { serverName: config.serverName, client: retry, transport: sse, tools: [], outputValidators: new Map() };
+                this.pendingConnections.add(conn);
+                await abortable(retry.connect(sse, { signal, timeout: MCP_SETUP_TIMEOUT_MS }), signal);
+            }
+            const { client: activeClient } = conn;
             signal.throwIfAborted();
             let cursor: string | undefined;
             const seen = new Set<string>();
             const names = new Set<string>();
             for (let page = 0; ; page++) {
                 if (page >= MCP_MAX_TOOL_PAGES) throw new Error('MCP tool discovery exceeded its page limit');
-                const response = await abortable(client.listTools(cursor !== undefined ? { cursor } : undefined, { signal, timeout: MCP_SETUP_TIMEOUT_MS }), signal);
+                const response = await abortable(activeClient.listTools(cursor !== undefined ? { cursor } : undefined, { signal, timeout: MCP_SETUP_TIMEOUT_MS }), signal);
                 for (const t of response.tools) {
                     if (names.has(t.name)) throw new Error(`MCP tool discovery returned duplicate tool: ${t.name}`);
                     names.add(t.name);
@@ -220,7 +320,7 @@ export class McpClientManager {
             await this.closeConnection(conn);
             signal.throwIfAborted();
             throw new Error(
-                `Failed to connect to MCP server "${config.serverName}" (${config.command}): ${(err as Error).message}`,
+                `Failed to connect to MCP server "${config.serverName}" (${describe}): ${(err as Error).message}`,
             );
         }
     }
@@ -306,8 +406,23 @@ export class McpClientManager {
         if (!work) {
             this.closingConnections.add(conn);
             work = Promise.allSettled([
-                Promise.resolve().then(() => conn.client.close()),
-                Promise.resolve().then(() => conn.transport.close()),
+                Promise.resolve().then(async () => {
+                    // End the server-side session first (best effort; DELETE may be refused),
+                    // before the transport's close aborts the request. The DELETE gets its
+                    // own short budget: only transport.close() aborts it, so an unanswered
+                    // one must never use up the cleanup deadline that poisons the manager.
+                    // Closing the transport afterwards aborts any DELETE still in flight.
+                    const terminate = (conn.transport as Partial<StreamableHTTPClientTransport>).terminateSession;
+                    if (terminate) {
+                        let timer: NodeJS.Timeout | undefined;
+                        await Promise.race([
+                            terminate.call(conn.transport).catch(() => {}),
+                            new Promise<void>((resolve) => { timer = setTimeout(resolve, MCP_SESSION_DELETE_TIMEOUT_MS); timer.unref?.(); }),
+                        ]);
+                        clearTimeout(timer);
+                    }
+                    await conn.client.close();
+                }).then(() => conn.transport.close(), (error) => Promise.resolve().then(() => conn.transport.close()).then(() => { throw error; })),
             ]).then((results) => {
                 const failed = results.find((result) => result.status === 'rejected');
                 if (failed?.status === 'rejected') throw failed.reason;

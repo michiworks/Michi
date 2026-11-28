@@ -4,39 +4,37 @@
  * "[Thread reply]" message (formatThreadReply). The sender's agent ends its
  * turn instead of waiting, and the reply continues its task.
  *
- * Durability (services/threadMessageWakeStore.ts, migration 0065). The tool
+ * Registration (services/threadMessageWakeStore.ts, migration 0065). The tool
  * writes the record before it delivers the message, keyed by the target turn,
- * with the reply turn's derived id (threadReplyTurnId). A delivery claims it
- * pending -> delivering once and settles it delivered when the reply turn has
- * begun, or undeliverable (the sender was deleted, archived or put in the
- * trash, or AI navigation was turned off). A delivery retried after a crash
- * passes the same turn id, so ChatHub returns the reply turn that already
- * began instead of sending the reply twice.
+ * with the reply turn's derived id (threadReplyTurnId), and watches the
+ * target turn's completion (watchThreadWake).
  *
- * Triggers. In this process the tool watches the target turn's completion
- * (watchThreadWake). At startup, recoverThreadMessageWakes re-evaluates what
- * the previous process left open, one wake at a time: a target turn that
- * ended is delivered. Nobody may be at the keyboard after a restart, so an
- * answer the restart cut short, or a message that never started, starts no
- * turn: the record settles undeliverable (`interrupted`, `not_started`). A
- * reply turn that a restart interrupts keeps its ordinary restart receipt
- * and is not run again, so it needs no exemption from interrupted-turn
- * recovery; its record settles delivered. Startup also drops settled records
- * older than SETTLED_WAKE_RETENTION_MS.
+ * Firing. When the target's turn ends, fireThreadWake applies the outcome
+ * rules and, when a reply is owed, moves the record pending -> delivering and
+ * owes the reply's wakes row (source thread_reply) in one transaction, then
+ * schedules it (ThreadMessagingDeps.scheduleWake). The wake dispatcher
+ * (services/wakes/) delivers it: it renders the reply at delivery
+ * (renderThreadReply), retries a session that does not open or a turn that
+ * does not begin with backoff, and settles this record with the wakes row in
+ * one transaction. The reply turn's id never changes, so a delivery retried
+ * after a crash returns the turn that already began instead of sending the
+ * reply twice.
  *
- * Stop (ChatHub.cancel, wired in server.ts to settleStoppedThreadWakes). The
- * user stopping the turn that asked for a wake settles it `caller_cancelled`,
- * also when its reply waits in the sender's queue behind that turn (the
- * queued reply is withdrawn: StartRequestedSelfTurnArgs.shouldStart).
- * Stopping the target's turn for the message settles it `target_cancelled`:
- * no reply starts. A turn the runtime itself ended as cancelled is not a Stop,
- * and its reply says it was stopped.
+ * Restarts. Boot reconciliation (services/wakes/wakeBoot.ts, step 2) settles
+ * what a previous process left open. Nobody may be at the keyboard after a
+ * restart, so an answer the restart cut short, or a message that never
+ * started, starts no turn: the record settles undeliverable (`interrupted`,
+ * `not_started`). A reply turn that a restart interrupts keeps its ordinary
+ * restart receipt and is not run again; its record settles delivered. Boot
+ * also drops settled records older than 14 days.
  *
- * Retries. When the sender's session does not open, or its reply turn does
- * not begin, the claim goes back to pending for the next startup, up to
- * THREAD_WAKE_MAX_ATTEMPTS failures; then it is undeliverable. A delivery
- * this process's shutdown would cut short (ThreadMessagingDeps.isShuttingDown)
- * leaves the record open without counting.
+ * Stop (ChatHub.cancel, wired in server.ts). The user stopping the turn that
+ * asked for a wake withdraws it (`caller_cancelled`): before it fired, here
+ * (settleStoppedThreadWakes); after, through its wakes row (the dispatcher's
+ * Stop listener, which runs first), also when its reply waits in the
+ * sender's queue behind that turn. Stopping the target's turn for the message
+ * settles it `target_cancelled`: no reply starts. A turn the runtime itself
+ * ended as cancelled is not a Stop, and its reply says it was stopped.
  *
  * Ordering. Like the message itself, the reply turn is a requested self-turn
  * registered under the sender's restore lock: it queues behind the sender's
@@ -66,15 +64,12 @@ import { log } from "../services/logger";
 import { authorizeCaller, type PaneInspectionCaller } from "../services/paneInspection";
 import { readOutput } from "../services/paneInspectionOutput";
 import {
-  claimThreadWake,
   createThreadWake,
   getThreadWake,
-  listOpenThreadWakes,
-  pruneSettledThreadWakes,
-  releaseThreadWake,
+  listPendingThreadWakes,
+  oweThreadReply,
   settleStoppedTurnWakes,
   settleThreadWake,
-  settleUnbegunThreadWake,
   threadTurnReceipt,
   type NewThreadWake,
   type ThreadTurnReceipt,
@@ -85,31 +80,14 @@ import { BACKEND_RESTARTED_ERROR } from "../services/turnPersistence.recipes";
 import { getTurnTrust, recordUntrustedSource, type TurnRef } from "../services/turnTrust";
 import { recordPassedOutsideContent, turnHoldsOutsideContent } from "../services/turnGuard";
 import { buildPaneInspectionCaller } from "./paneInspectionTools";
-import { startUnderRestoreLock } from "./requestedTurnStart";
 import type { ThreadMessagingDeps } from "./threadMessageTool";
 import type { AgentSession } from "./types";
 
 /** The longest reply a wait result or a thread reply carries; read_pane_output pages the rest. */
 export const THREAD_REPLY_MAX_BYTES = PANE_INSPECTION_LIMITS.readOutputDefaultBytes;
 
-/** Failed deliveries (the sender's session did not open, its turn did not begin) before a wake is undeliverable. */
-export const THREAD_WAKE_MAX_ATTEMPTS = 3;
-
-/** How long startup keeps settled wakes. */
-const SETTLED_WAKE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
-
-/** Startup's pause between two wakes whose reply turns it started. */
-const RECOVERY_STAGGER_MS = 100;
-
-type WakeDeps = Pick<ThreadMessagingDeps, "ensureSession" | "startTurn" | "acquireRestoreLock" | "isLiveSession" | "isShuttingDown">;
-
-/**
- * Wakes this process registered and still owns, from registration on (the
- * message may still be queued, with no turn row yet): startup recovery
- * leaves them to their watcher.
- */
-const watched = new Set<string>();
-const inFlight = new Map<string, Promise<ThreadWakeState | null>>();
+/** What firing a wake needs from the tool's wiring. */
+type FireDeps = Pick<ThreadMessagingDeps, "isShuttingDown" | "scheduleWake">;
 
 /**
  * Turns the user stopped in this process, newest last: a wake one of them
@@ -131,23 +109,22 @@ export function threadReplyTurnId(targetTurnId: string): string {
 export function registerThreadWake(input: Omit<NewThreadWake, "requestedTurnId">): ThreadWakeRecord {
   const record = createThreadWake({ ...input, requestedTurnId: threadReplyTurnId(input.targetTurnId) });
   if (input.callerTurnId && stoppedTurns.has(input.callerTurnId)) {
-    settleThreadWake(record.targetTurnId, "undeliverable", "caller_cancelled");
+    settleThreadWake(record.targetTurnId, "caller_cancelled");
     return getThreadWake(record.targetTurnId) ?? record;
   }
-  watched.add(record.targetTurnId);
   return record;
 }
 
 /** The message never began and the sender was told so: nothing to wake it for. */
 export function abandonThreadWake(targetTurnId: string, detail: string): void {
-  settleThreadWake(targetTurnId, "undeliverable", detail);
-  watched.delete(targetTurnId);
+  settleThreadWake(targetTurnId, detail);
 }
 
 /**
  * ChatHub.cancel's listener (server.ts): the user stopped `turnId`, so no
  * reply starts a turn for a wake that turn asked for, or for the message it
- * was answering. Never throws.
+ * was answering. Settles the wakes that have not fired; the wake
+ * dispatcher's own listener withdraws those that have. Never throws.
  */
 export function settleStoppedThreadWakes(turnId: string): void {
   stoppedTurns.add(turnId);
@@ -162,11 +139,11 @@ export function settleStoppedThreadWakes(turnId: string): void {
 
 /**
  * A structure frame archived or deleted chats, threads or workspaces
- * (server.ts): every open wake whose sender is now archived, in the Trash or
- * gone settles undeliverable with its delivery's detail. Putting the sender
- * away ends its wait for the reply, so a sender restored before the reply
- * comes is not woken by it. A wake whose reply turn already began is left
- * to its delivery. Never throws.
+ * (server.ts): every wake that has not fired whose sender is now archived,
+ * in the Trash or gone settles undeliverable with its delivery's detail.
+ * Putting the sender away ends its wait for the reply, so a sender restored
+ * before the reply comes is not woken by it. A wake that fired settles
+ * through its wakes row (WakeDispatcher.structureChanged). Never throws.
  */
 export function settleRetiredSenderWakes(frame: WorkspaceStructureChangedEvent): void {
   const retiring = frame.resync === true
@@ -175,11 +152,11 @@ export function settleRetiredSenderWakes(frame: WorkspaceStructureChangedEvent):
   try {
     let settled = 0;
     for (let after: string | null = null; ;) {
-      const records = listOpenThreadWakes(after, 100);
+      const records = listPendingThreadWakes(after, 100);
       for (const record of records) {
         const unavailable = chatTargetUnavailable(getNode(record.callerNodeId));
         if (!unavailable || unavailable === "not_chat" || unavailable === "moved") continue;
-        if (settleUnbegunThreadWake(record.targetTurnId, SENDER_UNAVAILABLE[unavailable])) settled += 1;
+        if (settleThreadWake(record.targetTurnId, SENDER_UNAVAILABLE[unavailable])) settled += 1;
       }
       if (records.length < 100) break;
       after = records[records.length - 1].targetTurnId;
@@ -190,121 +167,71 @@ export function settleRetiredSenderWakes(frame: WorkspaceStructureChangedEvent):
   }
 }
 
-/** Delivers the wake once the target's turn for the message has ended (or never began). */
-export function watchThreadWake(targetTurnId: string, targetTurnEnded: Promise<unknown>, deps: WakeDeps): Promise<ThreadWakeState | null> {
-  watched.add(targetTurnId);
+/** Fires the wake once the target's turn for the message has ended (or never began). */
+export function watchThreadWake(targetTurnId: string, targetTurnEnded: Promise<unknown>, deps: FireDeps): Promise<ThreadWakeState | null> {
   return targetTurnEnded.then(() => true, () => false)
-    .then((ended) => deliverThreadWake(targetTurnId, deps, { targetEnded: ended }))
+    .then((ended) => fireThreadWake(targetTurnId, deps, { targetEnded: ended }))
     .catch((error) => {
-      log.warn("chat", "thread reply delivery failed", { targetTurnId, error: errorMessage(error) });
+      log.warn("chat", "thread reply wake not fired", { targetTurnId, error: errorMessage(error) });
       return null;
-    })
-    .finally(() => watched.delete(targetTurnId));
-}
-
-interface DeliveryOptions {
-  /** Startup: settles what a restart cut short instead of leaving it open. */
-  recovery?: boolean;
-  /** The target turn's runner has ended in this process (its `done` resolved). */
-  targetEnded?: boolean;
-  /** Called when the reply turn has been handed to startTurn: it is queued in the sender. */
-  onQueued?: () => void;
+    });
 }
 
 /**
- * Delivers one wake if it is due; resolves with its state afterwards
- * ('delivered' once the reply turn began). Idempotent: a settled wake, or
- * one whose reply turn exists, starts nothing. `recovery` (startup) settles
- * a target turn a restart interrupted, which a process that is itself
- * shutting down leaves for the next startup.
+ * Fires a pending wake if its reply is due: in one transaction the record
+ * moves to delivering and the reply's wakes row is owed, then the row is
+ * scheduled on the wake dispatcher (without scheduleWake, the dispatcher
+ * delivers it at the next boot). Returns the record's state afterwards.
+ * `targetEnded`: the target turn's runner has ended in this process (its
+ * `done` resolved).
  */
-export function deliverThreadWake(targetTurnId: string, deps: WakeDeps, opts: DeliveryOptions = {}): Promise<ThreadWakeState | null> {
-  const running = inFlight.get(targetTurnId);
-  if (running) return running;
-  const delivery = deliverOnce(targetTurnId, deps, opts)
-    .finally(() => inFlight.delete(targetTurnId));
-  inFlight.set(targetTurnId, delivery);
-  return delivery;
-}
-
-export interface ThreadWakeRecovery {
-  delivered: number;
-  undeliverable: number;
-  /** Still open: the target is still answering, or the delivery is left for the next startup. */
-  open: number;
-  failed: number;
-}
-
-/**
- * Startup: delivers or settles the wakes a previous process left open. One
- * at a time until its reply turn is queued, `staggerMs` apart after one that
- * started a turn: a busy sender holds up no other, and the turns do not all
- * start at once.
- */
-export async function recoverThreadMessageWakes(
-  deps: WakeDeps | null,
-  opts: { staggerMs?: number; now?: number } = {},
-): Promise<ThreadWakeRecovery> {
-  const summary: ThreadWakeRecovery = { delivered: 0, undeliverable: 0, open: 0, failed: 0 };
-  const pruned = pruneSettledThreadWakes((opts.now ?? Date.now()) - SETTLED_WAKE_RETENTION_MS);
-  if (pruned > 0) log.info("chat", "settled thread reply wakes pruned", { count: pruned });
-  if (!deps) return summary;
-  const staggerMs = opts.staggerMs ?? RECOVERY_STAGGER_MS;
-  const page = 100;
-  const deliveries: Array<Promise<void>> = [];
-  let startedTurn = false;
-  for (let after: string | null = null; ;) {
-    const records = listOpenThreadWakes(after, page);
-    for (const record of records) {
-      if (watched.has(record.targetTurnId)) continue;
-      if (startedTurn && staggerMs > 0) await new Promise((resolve) => setTimeout(resolve, staggerMs));
-      startedTurn = false;
-      // Resolved when the reply turn is queued, or when the delivery ends short of that.
-      let queued!: () => void;
-      const reachedQueue = new Promise<void>((resolve) => { queued = resolve; });
-      const onQueued = () => { startedTurn = true; queued(); };
-      deliveries.push(deliverThreadWake(record.targetTurnId, deps, { recovery: true, onQueued }).then((state) => {
-        if (state === "delivered") summary.delivered += 1;
-        else if (state === "undeliverable") summary.undeliverable += 1;
-        else summary.open += 1;
-      }, (error) => {
-        summary.failed += 1;
-        log.warn("chat", "thread reply recovery failed", { targetTurnId: record.targetTurnId, error: errorMessage(error) });
-      }).finally(queued));
-      await reachedQueue;
-    }
-    if (records.length < page) break;
-    after = records[records.length - 1].targetTurnId;
-  }
-  await Promise.all(deliveries);
-  return summary;
-}
-
-async function deliverOnce(targetTurnId: string, deps: WakeDeps, opts: DeliveryOptions): Promise<ThreadWakeState | null> {
+export function fireThreadWake(targetTurnId: string, deps: FireDeps, opts: { targetEnded?: boolean } = {}): ThreadWakeState | null {
   const record = getThreadWake(targetTurnId);
-  if (!record || record.state === "delivered" || record.state === "undeliverable") return record?.state ?? null;
-  // A reply turn that began is a delivered wake, whatever happened to it since.
-  if (threadTurnReceipt(record.requestedTurnId)) return settle(record, "delivered", "began");
+  if (!record || record.state !== "pending") return record?.state ?? null;
   const outcome = replyOutcome(threadTurnReceipt(record.targetTurnId));
   if (outcome === null) {
     // The target turn ended here without a final receipt (ChatHub could not
     // save its end): no turn will finish it, and a restart would call it
-    // interrupted. Otherwise it is still answering, and its watcher delivers it.
-    if (opts.targetEnded && !deps.isShuttingDown?.()) return settle(record, "undeliverable", "target_unsaved");
+    // interrupted. Otherwise it is still answering, and its watcher fires it.
+    if (opts.targetEnded && !deps.isShuttingDown?.()) return settle(record, "target_unsaved");
     return record.state;
   }
-  if (outcome === "interrupted" || outcome === "not_started") {
-    // After a restart nobody may be at the keyboard: the answer the restart
-    // cut short, or a message that never began, starts no turn on its own.
-    if (opts.recovery) return settle(record, "undeliverable", outcome);
-    // This process's own shutdown cut the answer short: the next startup settles it.
-    if (outcome === "interrupted") return record.state;
-  }
-  if (deps.isShuttingDown?.()) return record.state;
-  if (record.state === "pending" && !claimThreadWake(targetTurnId)) return getThreadWake(targetTurnId)?.state ?? null;
+  // This process's own shutdown cut the answer short: boot reconciliation settles it.
+  if (outcome === "interrupted") return record.state;
+  const shuttingDown = deps.isShuttingDown?.() ?? false;
+  // A message that never began while this process shuts down: boot reconciliation settles it.
+  if (shuttingDown && outcome === "not_started") return record.state;
+  if (!oweThreadReply(targetTurnId)) return getThreadWake(targetTurnId)?.state ?? null;
+  log.info("chat", "thread reply owed", { targetTurnId, callerNodeId: record.callerNodeId, outcome });
+  // Shutting down, the dispatcher has stopped: the owed row (no age cutoff) is delivered after the next boot.
+  if (!shuttingDown) deps.scheduleWake?.(record.requestedTurnId);
+  return "delivering";
+}
 
+/** The reply turn a fired wake starts in the sender, as the wake dispatcher takes it (services/wakes/wakeSources.ts RenderedWake). */
+export interface ThreadReplyTurn {
+  text: string;
+  displayText: string;
+  userMetadata: DurableMessageMetadata;
+  /** The owner the sender's session opens as: the send's own, resolved (the local owner for a NULL owner_user_id). */
+  sessionOwnerUserId: string;
+  /** The target's outcome, the record's detail once the reply turn began. */
+  beganDetail: ThreadReplyOutcome;
+  /** Under the sender's restore lock, before the turn starts: the reply's trust marks. Never throws. */
+  beforeStart(session: AgentSession): void;
+}
+
+/**
+ * The reply a fired wake delivers, read now: the target's outcome and
+ * answer, as the sender may still read them. A string is why it cannot be
+ * delivered (the sender is gone or no chat, or AI navigation is off).
+ */
+export function renderThreadReply(record: ThreadWakeRecord): ThreadReplyTurn | string {
+  const outcome = replyOutcome(threadTurnReceipt(record.targetTurnId));
+  // A fired wake's target has ended; a receipt still active was never saved.
+  if (outcome === null) return "target_unsaved";
   const sender = deliverableSender(record);
-  if (typeof sender === "string") return settle(record, "undeliverable", sender);
+  if (typeof sender === "string") return sender;
   const reply = outcome === "not_started" ? null : readReply(sender.caller, record);
   const fromTitle = sanitizeThreadTitle(getNode(record.targetNodeId)?.title ?? null);
   const text = formatThreadReply({
@@ -315,55 +242,15 @@ async function deliverOnce(targetTurnId: string, deps: WakeDeps, opts: DeliveryO
     text: reply?.text ?? "",
     truncated: reply?.truncated,
   });
-  const userMetadata: DurableMessageMetadata = {
-    threadMessage: { fromNodeId: record.targetNodeId, fromTitle, kind: "reply", hop: record.hop },
+  return {
+    text,
+    // The reply stays visible as sent.
+    displayText: text,
+    userMetadata: { threadMessage: { fromNodeId: record.targetNodeId, fromTitle, kind: "reply", hop: record.hop } },
+    sessionOwnerUserId: sender.caller.ownerUserId,
+    beganDetail: outcome,
+    beforeStart: (session) => markReplyTrust(record, reply?.text ?? "", session.runtimeId),
   };
-
-  let session: AgentSession | null;
-  try {
-    session = await deps.ensureSession({ ownerUserId: sender.caller.ownerUserId, workspaceId: record.workspaceId, nodeId: record.callerNodeId });
-  } catch (error) {
-    return retryLater(record, `session_unavailable: ${errorMessage(error)}`, deps);
-  }
-  if (!session) return retryLater(record, "session_unavailable", deps);
-  // Opening the session can take a while: a Stop may have settled the wake,
-  // shutdown begun, or the sender been archived meanwhile.
-  const claimed = getThreadWake(targetTurnId);
-  if (claimed?.state !== "delivering") return claimed?.state ?? null;
-  if (deps.isShuttingDown?.()) return releaseThreadWake(targetTurnId, null);
-  const still = deliverableSender(record);
-  if (typeof still === "string") return settle(record, "undeliverable", still);
-
-  const release = await deps.acquireRestoreLock(record.callerNodeId);
-  if (deps.isShuttingDown?.()) {
-    release();
-    return releaseThreadWake(targetTurnId, null);
-  }
-  const start = startUnderRestoreLock(release, session, deps.isLiveSession, () => {
-    markReplyTrust(record, reply?.text ?? "", session.runtimeId);
-    return deps.startTurn({
-      chatId: session.id,
-      nodeId: record.callerNodeId,
-      ownerUserId: record.ownerUserId,
-      turnId: record.requestedTurnId,
-      text,
-      displayText: text,
-      userMetadata,
-      session,
-      // A Stop of the asking turn while the reply waits behind it withdraws the reply.
-      shouldStart: () => getThreadWake(targetTurnId)?.state === "delivering",
-    });
-  });
-  opts.onQueued?.();
-  try {
-    const started = await start;
-    void started.done.catch(() => {});
-  } catch (error) {
-    const now = getThreadWake(targetTurnId);
-    if (now?.state !== "delivering") return now?.state ?? null;
-    return retryLater(record, `begin_failed: ${errorMessage(error)}`, deps);
-  }
-  return settle(record, "delivered", outcome);
 }
 
 function replyOutcome(receipt: ThreadTurnReceipt | null): ThreadReplyOutcome | null {
@@ -468,27 +355,11 @@ function markReplyTrust(record: ThreadWakeRecord, replyText: string, runtimeId: 
   }
 }
 
-/**
- * The delivery could not finish now: the claim goes back for the next
- * startup, as an attempt that failed with `detail` (the last allowed one
- * makes the wake undeliverable), or uncounted while this process shuts down.
- */
-function retryLater(record: ThreadWakeRecord, detail: string, deps: WakeDeps): ThreadWakeState | null {
-  const shuttingDown = deps.isShuttingDown?.() === true;
-  const state = releaseThreadWake(record.targetTurnId, shuttingDown ? null : { detail, maxAttempts: THREAD_WAKE_MAX_ATTEMPTS });
-  if (state === null) return getThreadWake(record.targetTurnId)?.state ?? null;
-  const meta = { targetTurnId: record.targetTurnId, callerNodeId: record.callerNodeId, detail };
-  if (state === "undeliverable") log.warn("chat", "thread reply undeliverable", meta);
-  else log.warn("chat", shuttingDown ? "thread reply left for the next startup" : "thread reply will be retried at the next startup", meta);
-  return state;
-}
-
-function settle(record: ThreadWakeRecord, state: "delivered" | "undeliverable", detail: string): ThreadWakeState {
-  settleThreadWake(record.targetTurnId, state, detail);
-  const meta = { targetTurnId: record.targetTurnId, callerNodeId: record.callerNodeId, detail };
-  if (state === "delivered") log.info("chat", "thread reply delivered", meta);
-  else log.warn("chat", "thread reply undeliverable", meta);
-  return getThreadWake(record.targetTurnId)?.state ?? state;
+function settle(record: ThreadWakeRecord, detail: string): ThreadWakeState | null {
+  if (settleThreadWake(record.targetTurnId, detail)) {
+    log.warn("chat", "thread reply undeliverable", { targetTurnId: record.targetTurnId, callerNodeId: record.callerNodeId, detail });
+  }
+  return getThreadWake(record.targetTurnId)?.state ?? null;
 }
 
 function errorMessage(error: unknown): string {

@@ -19,6 +19,7 @@ import NativeDatabase from './NativeDatabase';
 import { NativeTaskView } from './NativeTaskView';
 import './spaces.css';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { DocumentSkeleton } from '../../ui/Loading';
 
 const DEFAULT_PALETTE: TerminalPalette = 'slate';
 const ignore = () => {};
@@ -41,7 +42,9 @@ export default function PagePreview({ pageId, workspaceId, palette: asked }: { p
 
   if (!page) {
     return <main className="page-preview-status" style={{ padding: 24, color: 'var(--term-fg)', background: 'var(--term-bg)', minHeight: '100vh' }}>
-      <p role={outcome === 'error' ? 'alert' : 'status'}>{outcome === 'error' ? state.error || 'This page could not be loaded.' : 'Loading page…'}</p>
+      {outcome === 'error'
+        ? <p role="alert">{state.error || 'This page could not be loaded.'}</p>
+        : <DocumentSkeleton onRetry={state.refresh} />}
     </main>;
   }
 

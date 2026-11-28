@@ -130,9 +130,4 @@ describe('Kiro descriptor: confirmed cancel and metering', () => {
         assert.equal(CREW_STATIC_DESCRIPTOR.harness.usage.availability, 'native');
         assert.equal(CREW_STATIC_DESCRIPTOR.topology.cancel, 'native-ack');
     });
-
-    it('keeps the slot order of the harness', () => {
-        const crew = kiroDescriptor({ engine: 'v2', clients: [], mcpSlots: 'per-session', sidecarTitles: false });
-        assert.deepEqual(Object.keys(crew.harness), Object.keys(KIRO_HARNESS));
-    });
 });

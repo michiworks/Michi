@@ -311,8 +311,5 @@ describe('rereading only changed homes', () => {
     assert.match(failed, /^- Workspace ws-a \(ws-a\) \(changed\): first-time generation failed: Quota exhausted$/m);
     assert.match(homeSummaryPrompt({ runId: 'run-1', spacesHomePageId, ownerUserId: OWNER, workspaces: two.workspaces }),
       /^1\. Read every workspace home with maintenance_read_workspace_home/m);
-
-    // The chat Home's greeting and cards are no longer the summary's (D13).
-    assert.doesNotMatch(homeSummaryPrompt({ runId: 'run-1', spacesHomePageId, ownerUserId: OWNER, workspaces: two.workspaces }), /greeting|cards/);
   });
 });

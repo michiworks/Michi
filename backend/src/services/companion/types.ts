@@ -280,6 +280,12 @@ export interface CompanionService {
   /** Polls these sources (all when omitted) as soon as possible; returns once queued, never waiting for a poll. */
   checkNow(kinds?: readonly CompanionConfigurableSource[]): void;
   /**
+   * Brings these sources' next scheduled poll forward to now, without Check
+   * now (the poll's trigger stays `schedule`) and not while paused; throws
+   * notOwner() without the scheduler lease. Absent: the no-op service.
+   */
+  pollSoon?(kinds: readonly CompanionConfigurableSource[]): void;
+  /**
    * A renderer beacon (POST /companion/presence answers 204): whether the
    * user is active, looks at the Companion or types to it. A composing
    * beacon stops a running hidden turn first (R2.8); it resolves once that

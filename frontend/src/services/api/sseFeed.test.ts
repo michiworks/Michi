@@ -140,6 +140,25 @@ describe('createReconnectingFeed', () => {
     loop.stop();
   });
 
+  it('reopens on the next task for an immediate end, which does not grow the backoff', async () => {
+    const { loop, attempts, last } = feed();
+    loop.start();
+    last().onDisconnect(new Error('down'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(attempts).toHaveLength(2);
+    last().onDisconnect(undefined, false, true);
+    expect(attempts).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts).toHaveLength(3);
+    // The next failure waits as the second one would have: 2 s.
+    last().onDisconnect(new Error('down'));
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(attempts).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts).toHaveLength(4);
+    loop.stop();
+  });
+
   it('starts the delay over once an open lasted healthyMs', async () => {
     const { loop, attempts, last } = feed();
     loop.start();

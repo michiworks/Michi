@@ -1,8 +1,9 @@
 import React, { useCallback, useId } from 'react';
-import { useChatProjects, useStructuralSelector } from '../../../state/chatStore';
+import { useChatProjects } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { usePrefs } from '../../../state/prefs';
-import { selectUnreadTotal } from '../../../state/sidebarSelectors';
+import { countUnread } from '../../../state/sidebarSelectors';
+import { useUnreadSelector } from '../../../state/nodeStatusHooks';
 import { useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../../../state/remoteRecovery';
 import { kbd } from '../../../lib/platform';
 import { HoverTip } from '../../ui/Popover';
@@ -39,11 +40,12 @@ export function SidebarViewTabs({ id, onOpenPalette, searchDisabled = false }: {
 }) {
   const { prefs, setPref } = usePrefs();
   const { projects, focusedNodeId } = useChatProjects();
+  // Walks only the workspaces holding an unread candidate (selectUnreadTotal).
   const unreadSelector = useCallback(
-    (nodes: Record<string, ChatNodeState>) => selectUnreadTotal(projects, nodes, focusedNodeId),
+    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) => countUnread(projects, nodes, focusedNodeId, candidates),
     [projects, focusedNodeId],
   );
-  const unread = useStructuralSelector(unreadSelector);
+  const unread = useUnreadSelector(unreadSelector);
   const select = (view: (typeof VIEWS)[number]['view'], focus = false) => {
     if (prefs.sidebarView !== view) setPref('sidebarView', view);
     if (focus) document.getElementById(`${id}-${view}`)?.focus();

@@ -27,7 +27,7 @@ describe('undo history', () => {
   it('offers Undo in a toast for the same entry, and dismisses that toast when ⌘Z uses it', async () => {
     const undo = vi.fn();
     const id = recordUndo({ label: 'Moved “A” to Trash', undo, toast: true });
-    expect(toast).toHaveBeenCalledWith('Moved “A” to Trash', { id, action: { label: 'Undo', onClick: expect.any(Function) } });
+    expect(toast).toHaveBeenCalledWith('Moved “A” to Trash', expect.objectContaining({ id, duration: 6000, className: 'app-toast-undo', action: { label: 'Undo', onClick: expect.any(Function) } }));
     const { action } = vi.mocked(toast).mock.calls[0][1] as unknown as { action: { onClick: () => void } };
     action.onClick();
     expect(undo).toHaveBeenCalledTimes(1);

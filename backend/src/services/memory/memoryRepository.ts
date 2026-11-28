@@ -145,6 +145,8 @@ export interface NewMemoryRow {
   observedAt: number;
   validUntil: number | null;
   now: number;
+  /** When it was first written, if before now (a memory carried from another Michi); defaults to now. */
+  createdAt?: number;
 }
 
 const ID_SEQUENCES = {
@@ -169,16 +171,20 @@ export function nextUnusedId(table: keyof typeof ID_SEQUENCES): number {
   return next;
 }
 
-export function insertMemoryRow(row: NewMemoryRow): MemoryRecord {
-  getDb().prepare(`INSERT INTO memories (row_id, id, owner_user_id, scope, workspace_id, kind, body, status, origin,
+export function insertMemoryRow(row: NewMemoryRow, idOnConflict?: () => string): MemoryRecord {
+  const conflict = idOnConflict ? ' ON CONFLICT(id) DO NOTHING' : '';
+  const inserted = getDb().prepare(`INSERT INTO memories (row_id, id, owner_user_id, scope, workspace_id, kind, body, status, origin,
       source_node_id, source_message_id, source_turn_id, source_artifact_id, source_risk, supersedes_id,
       version, created_at, updated_at, keywords, event_at, observed_at, topic, valid_until, audience, source_ref)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)${conflict}`).run(
     nextUnusedId('memories'), row.id, row.ownerUserId, row.workspaceId === null ? 'user' : 'workspace', row.workspaceId,
     row.kind, row.body, row.status, row.origin,
     row.source?.nodeId ?? null, row.source?.messageId ?? null, row.source?.turnId ?? null, row.source?.artifactId ?? null,
-    row.sourceRisk, row.supersedesId, row.now, row.now, encodeKeywords(row.keywords), row.eventAt, row.observedAt, row.topic, row.validUntil, row.audience ?? 'all', row.sourceRef ?? null,
+    row.sourceRisk, row.supersedesId, Math.min(row.createdAt ?? row.now, row.now), row.now, encodeKeywords(row.keywords), row.eventAt, row.observedAt, row.topic, row.validUntil, row.audience ?? 'all', row.sourceRef ?? null,
   );
+  if (idOnConflict && Number(inserted.changes) === 0) {
+    return insertMemoryRow({ ...row, id: idOnConflict() });
+  }
   const stored = findMemory(row.ownerUserId, row.id);
   if (!stored) throw new Error('memory insert was not readable');
   return stored;

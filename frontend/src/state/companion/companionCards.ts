@@ -1,4 +1,5 @@
 import { DEFAULT_COMPANION_NAME, companionCardButtonLabel, parseCompanionSessionSendCardPayload } from 'michi-shared';
+import { companionWatchLabel } from './companionView';
 import type {
   ChatPermissionChoice,
   CompanionCardDto,
@@ -44,7 +45,7 @@ export interface CompanionCardContext {
   items: readonly Pick<CompanionItemDto, 'id' | 'title'>[];
   rules: string;
   /** `displayName` names the agent in the leads (DESIGN-v2 §1.5); the default name without it. */
-  settings: Pick<CompanionSettings, 'sources'> & Partial<Pick<CompanionSettings, 'displayName'>>;
+  settings: Pick<CompanionSettings, 'sources'> & Partial<Pick<CompanionSettings, 'displayName' | 'watches'>>;
   workspaceName(id: string): string | null;
 }
 
@@ -62,7 +63,7 @@ const SOURCE_NAMES: ReadonlyMap<string, string> = new Map<CompanionConfigurableS
  */
 const RUNS_IN: Readonly<Record<ChatPermissionChoice, string>> = {
   ask: 'Ask: its tools ask you before they run',
-  approve: 'Ask with Approve for me: its classifier approves some tools without asking you',
+  approve: 'Ask with Approve for me: some routine work runs without asking you',
   trust: 'Trust: its tools run without asking',
   yolo: 'YOLO: everything it does runs without asking',
 };
@@ -237,6 +238,20 @@ export function companionCardPreview(card: Pick<CompanionCardDto, 'kind' | 'payl
       if (remove && remove.length > 0) rows.push({ label: 'Stops watching', value: remove.join(', ') });
       if (rows.length === 0) return raw(payload);
       return preview([{ kind: 'lead', text: `Changes the pipelines ${agentName(context)} watches:` }, { kind: 'fields', rows }]);
+    }
+    case 'watches.update': {
+      const { add, remove } = payload;
+      if ((add !== undefined && !Array.isArray(add)) || (remove !== undefined && !isStringList(remove))) return raw(payload);
+      const watched = new Set((context.settings.watches ?? []).map((watch) => watch.id));
+      const rows: Array<{ label: string; value: string }> = [];
+      for (const entry of add ?? []) {
+        if (!isRecord(entry) || !isString(entry.kind) || !isString(entry.subject) || (entry.packages !== undefined && !isStringList(entry.packages))) return raw(payload);
+        const watch = { kind: entry.kind as NonNullable<CompanionSettings['watches']>[number]['kind'], subject: entry.subject, packages: (entry.packages as string[] | undefined) ?? [] };
+        rows.push({ label: watched.has(`${entry.kind}:${entry.subject}`) ? 'Changes' : 'Starts watching', value: companionWatchLabel(watch) });
+      }
+      for (const id of remove ?? []) rows.push({ label: 'Stops watching', value: companionWatchLabel(id) });
+      if (rows.length === 0) return raw(payload);
+      return preview([{ kind: 'lead', text: `Changes what ${agentName(context)} watches:` }, { kind: 'fields', rows }]);
     }
     case 'session.send': {
       // DESIGN-v2 §4: the target as it was when proposed (title, workspace, how its tools run) and the

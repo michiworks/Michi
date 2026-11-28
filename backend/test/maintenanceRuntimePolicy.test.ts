@@ -179,7 +179,7 @@ describe('maintenance context prompt', () => {
     assert.match(prefix, /replace that block with what was settled: the chosen option with its substance/);
     assert.match(prefix, /do not keep a debate that has ended/);
     assert.match(prefix, /turn that claim into a conflict holding both versions/);
-    assert.match(prefix, /mark the assistant's proposals as proposals and say whether the user answered/);
+    assert.match(prefix, /proposal the user has not answered is marked as a proposal/);
     assert.match(prefix, /next-steps only for steps someone decided to take/);
     // The new rules sit before the edit protection, which still bounds every replacement.
     assert.ok(prefix.indexOf('Let the page\'s structure follow') < prefix.indexOf('Replace only blocks no person edited'));

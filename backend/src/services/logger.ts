@@ -22,7 +22,7 @@ import { formatLogLine } from "michi-shared";
  */
 
 type Level = "DEBUG" | "INFO" | "WARN" | "ERROR";
-type Stage =
+export type Stage =
     | "performance"
     | "boot"
     | "http"
@@ -34,7 +34,8 @@ type Stage =
     | "auth"
     | "tree"
     | "scheduler"
-    | "tunnel";
+    | "tunnel"
+    | "settings-sync";
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5MB per file before rotation
 
@@ -124,6 +125,13 @@ export const log = {
     },
     error(stage: Stage, msg: string, meta?: Record<string, unknown>): void {
         emit("ERROR", stage, msg, meta);
+    },
+    /** An ERROR written before this returns, for a process about to die: the
+     *  stream behind error() loses what it has not flushed when the process exits. */
+    errorNow(stage: Stage, msg: string, meta?: Record<string, unknown>): void {
+        const line = formatLogLine(new Date().toISOString(), "ERROR", stage, msg, meta);
+        try { fs.appendFileSync(BACKEND_LOG, line); } catch { /* stderr still has it */ }
+        try { fs.writeSync(2, line); } catch { /* no stderr */ }
     },
     /** Raw passthrough for kiro-cli child stderr/stdout. Does not parse;
      *  records exactly what the child wrote, with a per-write timestamp on

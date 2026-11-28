@@ -2,43 +2,23 @@ import React from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
 import { Button } from '../ui/controls';
+import { permissionChoices, permissionOptionLabel as optionLabel, type PermissionCopy } from './permissionCopy';
 
-/** How a choice reads by its kind: the runtime's own names vary, so its prompts read the same everywhere. */
-const KIND_LABEL: Record<string, string> = {
-  reject_once: 'Deny',
-  reject_always: 'Never allow',
-  allow_once: 'Allow Once',
-  allow_always: 'Trust this tool',
-  allow_session: 'Trust all tools for this session',
-};
-
-/**
- * The button's words. Michi's own prompts (source michi_policy: Pi's tool
- * approvals and the single-use questions it asks, like a follow-up's "Don't
- * send / Send / Send, and stop asking for this conversation") name each
- * answer, so their name shows; a name that is only the kind's label in
- * other case keeps the label. A runtime's prompts read by kind.
- */
-function optionLabel(permission: PermissionRequest, option: PermissionRequest['options'][number]): string {
-  const label = KIND_LABEL[option.kind] ?? option.name;
-  if (permission.source !== 'michi_policy') return label;
-  const name = typeof option.name === 'string' ? option.name.trim() : '';
-  return name && name.toLowerCase() !== label.toLowerCase() ? name : label;
-}
+/** A request as the banner shows it: an Agent Run's requests have no runtime request number. */
+export type BannerPermission = Omit<PermissionRequest, 'requestId'> & { requestId?: number };
 
 interface PermissionBannerProps {
-  permission: PermissionRequest;
+  permission: BannerPermission;
+  /** The words to show (permissionCopy): the action, then the command and folder. Absent: the request's own title and detail. */
+  copy?: PermissionCopy;
   onRespond: (optionId: string) => void;
   readOnly?: boolean;
 }
 
-export default function PermissionBanner({ permission, onRespond, readOnly = false }: PermissionBannerProps) {
-  const rejectOptions = permission.options.filter(
-    (o) => o.kind === 'reject_once' || o.kind === 'reject_always',
-  );
-  const allowOptions = permission.options.filter(
-    (o) => o.kind === 'allow_once' || o.kind === 'allow_always' || o.kind === 'allow_session',
-  );
+export default function PermissionBanner({ permission, copy, onRespond, readOnly = false }: PermissionBannerProps) {
+  const headline = copy?.headline ?? permission.title;
+  const detail = copy ? copy.detail : permission.detail;
+  const { reject: rejectOptions, allow: allowOptions } = permissionChoices(permission.options);
   const hasTrustChoices = allowOptions.some((o) => o.kind === 'allow_session');
 
   return (
@@ -66,7 +46,7 @@ export default function PermissionBanner({ permission, onRespond, readOnly = fal
           fontFamily: 'var(--ui-font)',
         }}
       >
-        {permission.title}
+        {headline}
         {readOnly && <span className="sr-only"> — Viewing only; another window must respond.</span>}
         <div
           data-testid="permission-source"
@@ -75,7 +55,7 @@ export default function PermissionBanner({ permission, onRespond, readOnly = fal
           {permissionSourceLabel(permission.source)}
         </div>
       </div>
-      {permission.detail && (
+      {detail && (
         <pre
           style={{
             margin: 0,
@@ -93,7 +73,7 @@ export default function PermissionBanner({ permission, onRespond, readOnly = fal
             lineHeight: 1.45,
           }}
         >
-          {permission.detail}
+          {detail}
         </pre>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>

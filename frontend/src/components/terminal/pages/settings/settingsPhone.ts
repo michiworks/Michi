@@ -25,7 +25,7 @@ export function useSettingsPhone(): boolean {
 export const SETTINGS_WINDOW_WIDTH = 880;
 /** Widths of what the panel beside the window holds (.settings-toc, .settings-window__aside > .appearance-preview). */
 export const SETTINGS_TOC_WIDTH = 196;
-export const SETTINGS_PREVIEW_WIDTH = 288;
+export const SETTINGS_PREVIEW_WIDTH = 240;
 
 /**
  * The panel beside the Settings window, outside its right edge: a long page's
@@ -129,8 +129,8 @@ export function useSettingsHeaderAction(label: string | null, onClick: () => voi
 
 /**
  * Opens another Settings page from a pane, pointing at one of its settings
- * by the name that page shows it under: a link such as Settings › <name>'s
- * "When Michi's windows are closed". The Settings window provides it; outside
+ * by the name that page shows it under: a link such as Settings › Scheduled
+ * jobs' "Keep Michi running after you quit". The Settings window provides it; outside
  * the window it asks the shell to open Settings there (requestSettings).
  */
 export type OpenSettingsPage = (page: SettingsPage, setting?: string) => void;

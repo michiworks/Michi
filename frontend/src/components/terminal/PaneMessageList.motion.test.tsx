@@ -124,7 +124,7 @@ describe('PaneMessageList message motion', () => {
     it('a picked follow-up fades the section away and its bubble in', async () => {
       const onContinueFollowUp = vi.fn();
       const { container, rerender } = render(list(withFollowUps, { prefs: followUpPrefs, onContinueFollowUp }));
-      const section = screen.getByRole('region', { name: 'Suggested follow-ups' });
+      const section = screen.getByRole('region', { name: 'Explore further' });
 
       fireEvent.click(screen.getByRole('button', { name: /Continue follow-up in current pane: Dig into the cache/ }));
       expect(onContinueFollowUp).toHaveBeenCalledWith('Dig into the cache');
@@ -141,10 +141,10 @@ describe('PaneMessageList message motion', () => {
     it('a loading section replaced mid-stream goes at once, not over the typing answer', () => {
       const loading: ChatNodeState = { ...hydrated, status: 'streaming', followUpsGenerating: true };
       const { rerender } = render(list(loading, { prefs: followUpPrefs }));
-      expect(screen.getByRole('region', { name: 'Suggested follow-ups' })).not.toBeNull();
+      expect(screen.getByRole('region', { name: 'Explore further' })).not.toBeNull();
       // The questions arrived; the answer is still typing, so none show yet.
       rerender(list({ ...loading, followUps: ['Dig into the cache'] }, { prefs: followUpPrefs }));
-      expect(screen.queryByRole('region', { name: 'Suggested follow-ups' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Explore further' })).toBeNull();
       expect(document.querySelector('.t-followups')).toBeNull();
     });
 
@@ -206,7 +206,7 @@ describe('PaneMessageList message motion', () => {
     const prefs = { ...DEFAULT_PREFS, enableFollowUps: true };
     const before: ChatNodeState = { ...hydrated, followUps: ['Dig into the cache'] };
     const { rerender } = render(list(before, { prefs }));
-    fireEvent.click(screen.getByRole('button', { name: 'Explore further' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore further, 1' }));
     const sent = reduce(before, { type: 'user-send', nodeId: 'n1', assistantId: 'a-local', userText: 'next' });
     rerender(list(sent, { prefs }));
     rerender(list({ ...sent, status: 'idle', followUps: ['And then?'] }, { prefs }));

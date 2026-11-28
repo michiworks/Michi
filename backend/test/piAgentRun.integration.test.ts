@@ -31,25 +31,30 @@ class PiTransportSession implements AgentSession {
 }
 
 test('fake Pi transport receives a node-free Run profile and structured submission wins', async () => {
-  const session = new PiTransportSession(); let options: NewAgentSessionOptions | null = null; let loads = 0;
+  const session = new PiTransportSession(); let options: NewAgentSessionOptions | null = null; let resumed: unknown = null; let loads = 0;
   const runtime: AgentRuntime = {
     descriptor: UNKNOWN_RUNTIME_DESCRIPTOR,
     id: 'pi', label: 'Pi fake', capabilities: { modes: false, permissions: true, models: true, providerModels: true, reasoning: true, supportedReasoningLevels: ['high'], apiKeys: true, warmSessions: false, saveContext: true, spawnBranches: false, nativeResume: false },
     async warm() {},
-    async newSession(opts) {
+    async newSession(opts) { return open(opts); },
+    async loadSession(opts) { loads += 1; resumed = opts; return open(opts); },
+    releaseSession() {}, async shutdown() {},
+  };
+  function open(opts: NewAgentSessionOptions) {
+    {
       options = opts; session.runtimeProfileHash = opts.profileHash ?? null;
       const result: ResultBundleV1 = { version: 1, status: 'completed', source: 'inferred', handoff: { conclusion: 'Pi structured result', artifactsOrChanges: '', unresolvedIssues: '' }, artifacts: [], resourceMutations: [], externalActions: [] };
       (opts.toolProfile as RunWorkerToolProfile).runWorkerTools.submitAgentResult(opts.owner!, result);
       return session;
-    },
-    async loadSession() { loads += 1; return session; }, releaseSession() {}, async shutdown() {},
-  };
+    }
+  }
   const executor = new RuntimeRunExecutor({ resolveRuntime: () => runtime, adapters: [new PiRunAdapter()] });
-  const handle = await executor.resume(runSpec(), 'ignored-pi-token', async () => {});
+  const handle = await executor.resume(runSpec(), { v: 1, engine: 'pi-sdk', scopeAttemptId: 'earlier', scopeProfileHash: null }, async () => {});
   const outcome = await handle.completion;
   assert.equal(outcome.status, 'completed');
   if (outcome.status === 'completed') assert.equal(outcome.resultBundle.handoff.conclusion, 'Pi structured result');
-  assert.equal(loads, 0, 'Pi must use replay/new-session fallback instead of native resume');
+  assert.equal(loads, 1, 'Pi resumes through loadSession although its chat capability nativeResume is false');
+  assert.deepEqual((resumed as { nativeResumeToken: unknown }).nativeResumeToken, { v: 1, engine: 'pi-sdk', scopeAttemptId: 'earlier', scopeProfileHash: null });
   const captured = options as NewAgentSessionOptions | null;
   assert(captured);
   assert.equal(captured.parentChatId, undefined);

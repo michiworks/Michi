@@ -83,15 +83,28 @@ for (const enabled of [true, false]) test(`the title thread follows the host's t
   const host = michiTestHost();
   host.title = { ...host.title, enabled: (runtimeId) => { assert.equal(runtimeId, 'codex'); return enabled; } };
   let threads = 0;
-  const runtime = new CodexRuntime({ ...codexTestOptions({ host }), bridge: makeStubBridge(), mcpSlots: makeStubMcpRegistry() }, { client: makeStubClient({
-    request: async (method: string) => (method === 'thread/start' ? { thread: { id: `title-policy-${++threads}` } } : {}),
-  }) });
+  const titleThreads: string[] = [];
+  const client = makeStubClient({ request: async (method: string, params: any) => {
+    if (method === 'thread/start') {
+      const id = `title-policy-${++threads}`;
+      if (params.ephemeral) titleThreads.push(id);
+      return { thread: { id } };
+    }
+    if (method === 'turn/start') {
+      setImmediate(() => (client as any)._emit(params.threadId, 'turn/completed', { threadId: params.threadId, turn: { status: 'completed' } }));
+      return { turn: { id: `turn-${params.threadId}` } };
+    }
+    return {};
+  } });
+  const runtime = new CodexRuntime({ ...codexTestOptions({ host }), bridge: makeStubBridge(), mcpSlots: makeStubMcpRegistry() }, { client });
   try {
     const chat = await runtime.newSession({ sessionId: `title-chat-${enabled}`, cwd: '/tmp', model: 'm' });
     const run = await runtime.newSession({ sessionId: `title-run-${enabled}`, cwd: '/tmp', model: 'm',
       owner: runOwner('r', `title-run-${enabled}`) });
-    assert.equal((chat as any).generateTitleOnFirstTurn, enabled);
-    assert.equal((run as any).generateTitleOnFirstTurn, false, 'Agent Runs never title');
+    for await (const _event of chat.send('Name this chat')) { /* drain */ }
+    assert.equal(titleThreads.length, enabled ? 1 : 0);
+    for await (const _event of run.send('Name this run')) { /* drain */ }
+    assert.equal(titleThreads.length, enabled ? 1 : 0, 'Agent Runs never title');
   } finally {
     await runtime.shutdown();
   }

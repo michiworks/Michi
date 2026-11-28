@@ -377,6 +377,7 @@ export interface NodeInstallRead {
 
 export interface NodeInstallReadOptions<T> {
   workspaceId: string;
+  treeIdHint?: string | null;
   nodeId: string;
   /** Reads before giving up on a node that keeps changing under them. */
   attempts: number;
@@ -401,8 +402,8 @@ export interface NodeInstallReadOptions<T> {
 }
 
 /**
- * Read a node's workspace structure, then one page of the node (never the
- * workspace's other bodies), and install them. A page that disagrees with
+ * Read a node's workspace structure and one page of the node, in parallel
+ * when its tree is known, and install them. A page that disagrees with
  * its structure read, or a local change to the node or its project during
  * the reads, reads again. 'gone' when there is nothing to install (the
  * workspace, node or thread is not there, or `idle` stopped waiting);
@@ -424,14 +425,18 @@ export async function readAndInstallNode<T>(options: NodeInstallReadOptions<T>):
     if (!projectBefore || (options.nodeHeld && !nodeBefore)) return 'gone';
     const connectionId = projectBefore.backendConnectionId;
     const readStartedAt = Date.now();
-    const structure = await options.fetchStructure(workspaceId,
-      AbortSignal.any([signal, AbortSignal.timeout(options.readTimeoutMs)]));
+    const fetchPage = (treeId: string) => options.fetchPage(workspaceId, treeId, connectionId, signal,
+      { nodeId, limit: nodePageLimit(options.node()) });
+    const [structure, hintedPage] = await Promise.all([
+      options.fetchStructure(workspaceId, AbortSignal.any([signal, AbortSignal.timeout(options.readTimeoutMs)])),
+      options.treeIdHint ? fetchPage(options.treeIdHint).catch(() => null) : null,
+    ]);
     throwIfAborted();
     if (structure === null) return 'gone';
     const located = structureNodeRow(structure, nodeId, connectionId ?? LOCAL_BACKEND_CONNECTION_ID);
     if (!located || (pageTreeId && located.treeId !== pageTreeId)) return 'gone';
-    const page = await options.fetchPage(workspaceId, located.treeId, connectionId, signal,
-      { nodeId, limit: nodePageLimit(options.node()) });
+    const page = hintedPage && options.treeIdHint === located.treeId && nodePageInstallable(hintedPage, nodeId, located.messageCount)
+      ? hintedPage : await fetchPage(located.treeId);
     throwIfAborted();
     if (!nodePageInstallable(page, nodeId, located.messageCount)) {
       pageTreeId = located.treeId;
@@ -468,6 +473,23 @@ export function backgroundReplayCursor(
   const turnId = node.lastAppliedBackgroundTurnId ?? node.lastAppliedTurnId;
   const seq = node.lastAppliedBackgroundTurnId ? node.lastAppliedBackgroundSeq : node.lastAppliedSeq;
   return turnId && typeof seq === 'number' ? { turnId, seq } : null;
+}
+
+/**
+ * The seq of the next frame of `turnId` this window can apply: one past the
+ * furthest either cursor reached in that turn, or 0, its turn_start, when
+ * neither names it. Every frame of a turn reaches the feed in order, so a
+ * frame past this one follows frames this window never applied.
+ */
+export function nextTurnSeq(node: ChatNodeState, turnId: string): number {
+  let applied = -1;
+  if (node.lastAppliedBackgroundTurnId === turnId && typeof node.lastAppliedBackgroundSeq === 'number') {
+    applied = node.lastAppliedBackgroundSeq;
+  }
+  if (node.lastAppliedTurnId === turnId && typeof node.lastAppliedSeq === 'number') {
+    applied = Math.max(applied, node.lastAppliedSeq);
+  }
+  return applied + 1;
 }
 
 /**

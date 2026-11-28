@@ -12,6 +12,8 @@ import { AssistantAttachmentsPreBlock } from './assistant/AssistantAttachments';
 import { CloseIcon, EditIcon, FileIcon } from './icons';
 import { oneLine, sourceMeta } from './ContextItem';
 import { ContextTray } from './ContextTray';
+import { useReviewDrafts } from '../../state/reviewDrafts';
+import { ReviewSendButton } from './review/ReviewSend';
 
 const QUEUED_FADE_OUT = { duration: DUR.dismiss, ease: 'linear' } as const;
 const QUEUED_FOLD = { duration: 0.2, ease: EASE.drawer, opacity: QUEUED_FADE_OUT } as const;
@@ -28,6 +30,18 @@ const QUEUED_EXIT_REDUCED: TargetAndTransition = { opacity: 0, transition: QUEUE
 const NO_QUEUE: readonly PendingQueuedMessage[] = [];
 const NO_COMMENTS: readonly PendingComment[] = [];
 const LOCAL_SLASH_ENTRIES = buildSlashEntries({});
+
+export function queueSteer(
+  queued: readonly PendingQueuedMessage[], slashEntries: readonly SlashEntry[] | undefined,
+  canSteer: boolean, paused: boolean, steering: boolean,
+): { ids: string[]; busy: boolean } | null {
+  if (!canSteer || paused || !queued.length) return null;
+  if (steering || queued.some((entry) => entry.steering)) return { ids: [], busy: true };
+  const entries = slashEntries ?? LOCAL_SLASH_ENTRIES;
+  const next = nextQueuedBatch(queued, entries);
+  if (!next.length || resolveSlashRun(next[0].value, entries, next[0].slash?.entry)?.kind === 'skill') return null;
+  return { ids: next.map((entry) => entry.id), busy: false };
+}
 
 export interface PanePendingAttachment {
   id: string;
@@ -48,13 +62,10 @@ interface PaneComposerPreBlocksProps {
   pendingAttachments: readonly PanePendingAttachment[];
   /** The workspace the pending attachments were uploaded to: the pane's own, not the shell's. */
   workspaceId?: string;
-  canSteerQueued: boolean;
   /** The chat's / entries: a queued message that runs a skill is a turn of its own, never steered. */
   slashEntries?: readonly SlashEntry[];
   /** A steer request is on its way. */
   steeringQueued: boolean;
-  /** Steer these entries into the running turn as one message. */
-  onSteerQueued: (queueIds: string[]) => void;
   /** Take an entry back into the composer. */
   onRestoreQueued: (queueId: string) => void;
   /** Send a paused queue now. */
@@ -71,10 +82,8 @@ export function PaneComposerPreBlocks({
   quotedText,
   pendingAttachments,
   workspaceId,
-  canSteerQueued,
   slashEntries,
   steeringQueued,
-  onSteerQueued,
   onRestoreQueued,
   onSendQueuedNow,
   onEditPendingComment,
@@ -87,6 +96,8 @@ export function PaneComposerPreBlocks({
   const mountedRef = useRef(false);
   useEffect(() => { mountedRef.current = true; }, []);
   const quoteMeta = sourceMeta(node.composerDraft?.quoteSource, false);
+  // The review tray of this chat: what its review cards queued for one Send.
+  const review = useReviewDrafts(node.nodeId);
 
   return (
     <>
@@ -100,9 +111,7 @@ export function PaneComposerPreBlocks({
             slashEntries={slashEntries ?? LOCAL_SLASH_ENTRIES}
             paused={!!node.queueErrored}
             stopped={!!node.queueStopped}
-            canSteer={canSteerQueued}
             steering={steeringQueued}
-            onSteer={onSteerQueued}
             onSendNow={node.status !== 'streaming' ? onSendQueuedNow : undefined}
             onRestore={onRestoreQueued}
           />
@@ -118,6 +127,11 @@ export function PaneComposerPreBlocks({
         onEditComment={onEditPendingComment}
         onRemoveComment={onRemovePendingComment}
         onDismissQuote={onDismissQuote}
+        reviewDrafts={review.drafts}
+        onRemoveReviewDraft={review.remove}
+        reviewSend={review.drafts.length > 0
+          ? <ReviewSendButton chatNodeId={node.nodeId} count={review.drafts.length} streaming={node.status === 'streaming'} />
+          : undefined}
       />
 
       <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={onRemovePendingAttachment} />
@@ -197,15 +211,13 @@ function queueStatus(count: number, paused: boolean, stopped: boolean, together:
  * when the queue goes and holds the one action that changes that. While the
  * queue leaves it is out of the a11y tree and inert.
  */
-function QueueBlock({ queued, slashEntries, paused, stopped, canSteer, steering, onSteer, onSendNow, onRestore }: {
+function QueueBlock({ queued, slashEntries, paused, stopped, steering, onSendNow, onRestore }: {
   queued: readonly PendingQueuedMessage[];
   slashEntries: readonly SlashEntry[];
   /** The queue waits for the user: its turn errored, or was stopped (stopped). */
   paused: boolean;
   stopped: boolean;
-  canSteer: boolean;
   steering: boolean;
-  onSteer: (queueIds: string[]) => void;
   /** Absent while a turn runs. */
   onSendNow?: () => void;
   onRestore: (queueId: string) => void;
@@ -213,11 +225,7 @@ function QueueBlock({ queued, slashEntries, paused, stopped, canSteer, steering,
   const present = useIsPresent();
   const fresh = useFresh(queued[0].queuedAt);
   const reduced = useReducedMotionConfig() === true;
-  // What goes next as one message; a steer request's own entries are already on their way.
-  const next = nextQueuedBatch(queued.filter((entry) => !entry.steering), slashEntries);
   const busy = steering || queued.some((entry) => entry.steering);
-  const steerable = canSteer && !paused && (busy || (next.length > 0
-    && resolveSlashRun(next[0].value, slashEntries, next[0].slash?.entry)?.kind !== 'skill'));
   const [lead, rest] = queueStatus(queued.length, paused, stopped, nextQueuedBatch(queued, slashEntries).length === queued.length, busy);
   return (
     <motion.div
@@ -230,11 +238,6 @@ function QueueBlock({ queued, slashEntries, paused, stopped, canSteer, steering,
       <div className="t-queue-cap" data-fresh={fresh || undefined}>
         <span><span className="t-queue-lead">{lead}</span>{rest}</span>
         {paused && onSendNow && <Button size="sm" onClick={onSendNow}>Send now</Button>}
-        {steerable && (
-          <Button size="sm" busy={busy} busyLabel="Steering…" onClick={() => onSteer(next.map((entry) => entry.id))}>
-            Steer now
-          </Button>
-        )}
       </div>
       <ol className="t-queue-lines" aria-label="Queued messages">
         <AnimatePresence initial={false}>

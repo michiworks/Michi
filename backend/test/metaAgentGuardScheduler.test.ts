@@ -143,12 +143,10 @@ describe('scheduled maintenance and the Meta agent restriction check', () => {
     await until(() => scheduler.getJob(jobId).activeRunId === null);
   }
 
-  // How each runtime surfaces a failed check to the scheduled run.
+  // The two ways a failed check reaches the scheduled run (which runtime uses which:
+  // metaAgentGuardStatus.test.ts, "what a scheduled run sees from each runtime").
   const surfaced: Array<{ runtimeId: string; how: string; behavior: (error: MetaAgentGuardError) => Behavior }> = [
     { runtimeId: 'codex', how: 'its session refuses to open', behavior: (error) => ({ kind: 'reject', error }) },
-    { runtimeId: 'kiro', how: 'its session refuses to open', behavior: (error) => ({ kind: 'reject', error }) },
-    { runtimeId: 'kiro', how: 'its turn ends with the error', behavior: (error) => ({ kind: 'fail', error: error.message }) },
-    { runtimeId: 'claude', how: 'its turn ends with the error', behavior: (error) => ({ kind: 'fail', error: error.message }) },
     { runtimeId: 'pi', how: 'its turn ends with the error', behavior: (error) => ({ kind: 'fail', error: error.message }) },
   ];
   for (const { runtimeId, how, behavior } of surfaced) {
@@ -163,7 +161,6 @@ describe('scheduled maintenance and the Meta agent restriction check', () => {
         assert.equal(job.lastError, error.message);
         assert.deepEqual(metaAgentInfo().guard.maintenance,
           { state: 'failed', runtimeId, toolset: 'maintenance', unexpectedTools: ['native:Bash', 'mcp_server:github'], checkedAt: now });
-        assert.equal(metaAgentInfo().guard.chat, null);
       } finally {
         await scheduler.stop();
       }

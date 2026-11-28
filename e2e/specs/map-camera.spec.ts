@@ -161,5 +161,5 @@ test('pinch zoom is anchored at the cursor and stays on the compositor', async (
   // Same point of the card is still under the cursor.
   expect(Math.abs(after.x + after.width * fx - cursor.x)).toBeLessThan(2);
   await expect(page.locator('[data-map-world]')).toHaveCSS('will-change', 'auto');
-  await expect(page.getByTitle('fit map to the visible area')).not.toHaveClass(/is-active/);
+  await expect(page.getByTitle('Fit map to the visible area')).not.toHaveClass(/is-active/);
 });

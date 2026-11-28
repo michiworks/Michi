@@ -70,7 +70,7 @@ describe('HomeWorkspaceChip', () => {
     expect(screen.getByText('Futures').parentElement?.textContent).toBe('FuturesRemote · Dev desktop');
   });
 
-  it('fires onNewWorkspace when "new workspace" row clicked', () => {
+  it('fires onNewWorkspace when "New workspace" row clicked', () => {
     vi.useFakeTimers();
     const onNew = vi.fn();
     render(
@@ -81,8 +81,8 @@ describe('HomeWorkspaceChip', () => {
         onNewWorkspace={onNew}
       />,
     );
-    fireEvent.click(screen.getByText('no workspace'));
-    fireEvent.click(screen.getByText('new workspace'));
+    fireEvent.click(screen.getByText('No workspace'));
+    fireEvent.click(screen.getByText('New workspace'));
     flushBlink();
     expect(onNew).toHaveBeenCalled();
   });
@@ -127,7 +127,7 @@ describe('HomeWorkspaceChip', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('offers "no workspace" in the menu for touch and keyboard', () => {
+  it('offers "No workspace" in the menu for touch and keyboard', () => {
     vi.useFakeTimers();
     const onClear = vi.fn();
     render(
@@ -140,7 +140,7 @@ describe('HomeWorkspaceChip', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Stocks' }));
-    fireEvent.click(screen.getByText('no workspace'));
+    fireEvent.click(screen.getByText('No workspace'));
     flushBlink();
     expect(onClear).toHaveBeenCalledTimes(1);
   });
@@ -156,9 +156,9 @@ describe('HomeWorkspaceChip', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: 'Chat without a workspace' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'no workspace' }));
-    expect(screen.getByText('new workspace')).toBeTruthy();
-    // The chip's own label is the only "no workspace": the menu adds no row.
-    expect(screen.getAllByText('no workspace')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'No workspace' }));
+    expect(screen.getByText('New workspace')).toBeTruthy();
+    // The chip's own label is the only "No workspace": the menu adds no row.
+    expect(screen.getAllByText('No workspace')).toHaveLength(1);
   });
 });

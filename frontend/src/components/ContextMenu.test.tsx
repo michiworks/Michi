@@ -258,3 +258,127 @@ describe('ContextMenu filter on a touch screen', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox'));
   });
 });
+
+describe('ContextMenu submenus', () => {
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ x: left, y: top, left, top, right: left + width, bottom: top + height, width, height, toJSON: () => ({}) }) as DOMRect;
+  const open = () => {
+    // Reduced motion: a choice runs without its confirm blink.
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    const run = { open: vi.fn(), hour: vi.fn(), noisy: vi.fn() };
+    const onClose = vi.fn();
+    render(<ContextMenu x={20} y={40} onClose={onClose} sections={[
+      { items: [{ id: 'open', label: 'Open', keys: 'O', run: run.open }] },
+      { items: [{ id: 'more', label: 'More', run: () => {}, submenu: [{ items: [
+        { id: 'hour', label: 'Snooze for 1 hour', run: run.hour },
+        { id: 'down', label: 'Not helpful', run: () => {}, submenu: [{ items: [{ id: 'noisy', label: 'Too noisy', run: run.noisy }] }] },
+      ] }] }] },
+    ]} />);
+    return { run, onClose, more: screen.getByRole('menuitem', { name: 'More' }) };
+  };
+  // jsdom has no PointerEvent: a mouse event under a pointer's name carries the coordinates.
+  const pointer = (type: 'pointermove' | 'pointerout', row: HTMLElement, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, relatedTarget: null });
+    Object.defineProperty(event, 'pointerType', { value: 'mouse' });
+    fireEvent(row, event);
+  };
+  const hover = (row: HTMLElement, x = 0, y = 0) => pointer('pointermove', row, x, y);
+  const leave = (row: HTMLElement, x = 0, y = 0) => pointer('pointerout', row, x, y);
+
+  it('opens beside the menu after a beat under the pointer, over it rather than in its place', () => {
+    vi.useFakeTimers();
+    const { run, onClose, more } = open();
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    hover(more);
+    expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(screen.getByRole('menu', { name: 'More' })).toBeTruthy();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: /^Open/ })).toBeTruthy();
+    // A choice in it runs and closes the whole menu.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Snooze for 1 hour' }));
+    expect(run.hour).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('opens nothing for a pointer that only crosses the row, and closes when another row takes the hover', () => {
+    vi.useFakeTimers();
+    const { more } = open();
+    hover(more);
+    leave(more);
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+    fireEvent.click(more);
+    expect(screen.getByRole('menu', { name: 'More' })).toBeTruthy();
+    hover(screen.getByRole('menuitem', { name: /^Open/ }));
+    expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+  });
+
+  it('stays open while the pointer heads for it across other rows, until its grace runs out', () => {
+    vi.useFakeTimers();
+    const { more } = open();
+    fireEvent.click(more);
+    const sub = screen.getByRole('menu', { name: 'More' });
+    vi.spyOn(sub, 'getBoundingClientRect').mockReturnValue(box(300, 100, 200, 80));
+    const openRow = screen.getByRole('menuitem', { name: /^Open/ });
+    // Out of More's right half toward the submenu, over Open on the way.
+    leave(more, 280, 120);
+    hover(openRow, 290, 118);
+    expect(screen.getByRole('menu', { name: 'More' })).toBeTruthy();
+    // Away from it: Open takes the hover back at once.
+    hover(openRow, 100, 60);
+    expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+    // A pointer resting on a row when the grace ends gives it the hover then.
+    fireEvent.click(more);
+    vi.spyOn(screen.getByRole('menu', { name: 'More' }), 'getBoundingClientRect').mockReturnValue(box(300, 100, 200, 80));
+    leave(more, 280, 120);
+    hover(openRow, 290, 118);
+    const elementFromPoint = vi.fn(() => openRow);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: elementFromPoint });
+    try {
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(elementFromPoint).toHaveBeenCalledWith(290, 118);
+      expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+    } finally {
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+    }
+  });
+
+  it('opens on → with its first row focused; ← and Esc go back one level, then Esc closes the menu', () => {
+    const { run, onClose, more } = open();
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(more);
+    fireEvent.keyDown(more, { key: 'ArrowRight' });
+    const hour = screen.getByRole('menuitem', { name: 'Snooze for 1 hour' });
+    expect(document.activeElement).toBe(hour);
+    // ↓ moves inside the submenu, and a nested one opens on Enter.
+    fireEvent.keyDown(hour, { key: 'ArrowDown' });
+    const down = screen.getByRole('menuitem', { name: 'Not helpful' });
+    expect(document.activeElement).toBe(down);
+    fireEvent.keyDown(down, { key: 'Enter' });
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Too noisy' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(document.activeElement).toBe(down);
+    expect(screen.queryByRole('menu', { name: 'Not helpful' })).toBeNull();
+    // A letter belongs to the panel that holds focus: O is the menu's, not the submenu's.
+    fireEvent.keyDown(down, { key: 'o' });
+    expect(run.open).not.toHaveBeenCalled();
+    fireEvent.keyDown(down, { key: 'Escape' });
+    expect(document.activeElement).toBe(more);
+    expect(screen.queryByRole('menu', { name: 'More' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(more, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('takes a press inside a submenu as the menu’s own, and runs a nested choice', () => {
+    const { run, onClose, more } = open();
+    fireEvent.click(more);
+    fireEvent.mouseDown(screen.getByRole('menuitem', { name: 'Snooze for 1 hour' }));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Not helpful' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Too noisy' }));
+    expect(run.noisy).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});

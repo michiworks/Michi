@@ -10,9 +10,7 @@ import {
   type CompanionRunDto,
   type CompanionRunKind,
   type CompanionSettings,
-  type CompanionSnapshotDto,
   type CompanionStatusDto,
-  type CompanionStatusLineInput,
 } from '../src/index';
 
 /** A Michi the user turned on (Resume): it starts paused. */
@@ -104,13 +102,10 @@ describe('the status line while the agent works (DESIGN-v2 §3.8, W0 review #3)'
     assert.equal('stoppable' in line({ working: true }), false);
   });
 
-  test('names the check-in that runs, and takes a whole snapshot as the tray will', () => {
+  test('names the check-in that runs', () => {
     assert.equal(companionCheckinRunning([{ kind: 'poll', outcome: 'running' }, { kind: 'wake', outcome: 'running' }]), 'wake');
     assert.equal(companionCheckinRunning([{ kind: 'send', outcome: 'running' }, { kind: 'brief', outcome: 'ok' }]), null);
     assert.equal(companionCheckinRunning(undefined), null);
-    // Compile-time: a snapshot is a status line input.
-    const asInput = (snapshot: CompanionSnapshotDto): CompanionStatusLineInput => snapshot;
-    assert.equal(typeof asInput, 'function');
   });
 });
 

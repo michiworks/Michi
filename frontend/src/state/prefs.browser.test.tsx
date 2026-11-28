@@ -11,17 +11,18 @@ describe('Browser preference', () => {
   it('hydrates remote preferences', async () => {
     api.fetchPrefs.mockResolvedValue({ linkOpenTarget: 'external' });
     await act(async () => { render(<PrefsProvider><BrowserSettingsPane /></PrefsProvider>); });
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('external');
+    expect((screen.getByRole('radio', { name: 'System browser' }) as HTMLInputElement).checked).toBe(true);
   });
   it('saves a Settings change locally and to the backend', async () => {
     vi.useFakeTimers();
     render(<PrefsProvider><BrowserSettingsPane /></PrefsProvider>);
     // Nothing is saved before GET /prefs answers (here: it fails).
     await act(async () => {});
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'external' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'System browser' }));
+    expect(screen.queryByText(/If Michi Browser is unavailable/)).toBeNull();
     await act(async () => { vi.advanceTimersByTime(500); });
     expect(JSON.parse(localStorage.getItem('michi:v1:prefs')!).linkOpenTarget).toBe('external');
-    expect(api.savePrefs).toHaveBeenCalledWith(expect.objectContaining({ linkOpenTarget: 'external' }));
+    expect(api.savePrefs).toHaveBeenCalledWith(expect.objectContaining({ edits: { linkOpenTarget: 'external' } }));
   });
 });
 
@@ -46,13 +47,6 @@ describe('stored preferences from either copy', () => {
     { notifications: 'loud' },
     { messageFontSize: 40 },
     { codeBlockStyle: 'x' },
-    // Retired settings: an older build's values are dropped.
-    { terminalDensity: 'dense' },
-    { sidebarInset: 8 },
-    { paneSpawnAnimation: 'fission' },
-    { sidebarVibrancy: 'hud' },
-    { fontFamily: 'serif' },
-    { paneTopFadeHeight: 60 },
   ])('read %j as the default, whether this browser or the backend holds it', async (stored) => {
     let seen: Prefs | undefined;
     const mount = async () => {

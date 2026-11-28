@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SUBAGENT_LIMITS, SUBAGENT_UNTRACKED_ERROR, type MultiModelGraphView, type MultiModelRunView, type WorkflowRunDtoV1 } from 'michi-shared';
+import { AgentRunStatus, SUBAGENT_LIMITS, SUBAGENT_UNTRACKED_ERROR, type BackgroundTaskInfo, type MultiModelRunView, type WorkflowRunDtoV1 } from 'michi-shared';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from './chatTypes';
 import type { LocatedWorkflowRun } from './workflowDomain';
 import {
@@ -394,7 +394,7 @@ describe('selectBackgroundWork: subagents', () => {
 
   it('shows nothing for a conversation whose messages are not loaded yet', () => {
     const node = chat([], { messagesLoaded: false });
-    expect(selectBackgroundWork(node, [])).toEqual({ subagents: [], workflows: [] });
+    expect(selectBackgroundWork(node, [])).toEqual({ subagents: [], workflows: [], commands: [] });
   });
 });
 
@@ -557,6 +557,56 @@ describe('background agents no live process tracks', () => {
   });
 });
 
+describe('selectBackgroundWork: Agent Runs', () => {
+  const runEntry = (sessionId: string, messageId: string | null, patch: Partial<SubagentInfo> = {}, workflowStep = false) =>
+    ({ subagent: subagent({ sessionId, ...patch }), messageId, workflowStep,
+      run: { value: { status: patch.status === 'terminated' ? AgentRunStatus.Completed : AgentRunStatus.Running, archivedAt: null } } });
+
+  it('keeps active Runs and the most recent completions after a later reply, by finish time', () => {
+    const node = chat([user('u1'), assistant('a1'), user('u2'), assistant('a2')]);
+    const work = selectBackgroundWork(node, [], {}, undefined, undefined, [
+      runEntry('first', 'a1', { status: 'terminated', endedAt: 1 }),
+      runEntry('third', 'a1', { status: 'terminated', endedAt: 3 }),
+      runEntry('second', 'a1', { status: 'terminated', endedAt: 2 }),
+      runEntry('agent-run:local:old-running', 'a1'),
+      runEntry('fourth', 'a1', { status: 'terminated', endedAt: 4 }),
+    ]);
+    expect(ids(work.subagents)).toEqual(['agent-run:local:old-running', 'third', 'second', 'fourth']);
+    expect(work.subagents.map((item) => item.active)).toEqual([true, false, false, false]);
+  });
+
+  it('lists a workflow\'s step only when the drawer is opened on it: its workflow\'s card shows it', () => {
+    const node = chat([user('u1'), assistant('a1')]);
+    const step = runEntry('agent-run:local:step', 'a1', {}, true);
+    expect(selectBackgroundWork(node, [], {}, undefined, undefined, [step]).subagents).toEqual([]);
+    expect(ids(selectBackgroundWork(node, [], { subagentIds: new Set(['agent-run:local:step']) }, undefined, undefined, [step]).subagents))
+      .toEqual(['agent-run:local:step']);
+  });
+
+  it('makes the top-bar button wait while a Run needs the person', () => {
+    const nodes = { n1: chat([user('u'), assistant('a')]) };
+    const waiting = [{ ...runEntry('agent-run:local:r', 'a'), needsYou: true }];
+    expect(selectBackgroundWorkIndicator(nodes, ['n1'], 'n1', [], undefined, undefined, () => waiting)).toMatchObject({
+      nodeId: 'n1', running: { subagents: 1 }, waiting: true,
+    });
+  });
+
+  it('never uses a pane left from another workspace as the fallback', () => {
+    const nodes = { n1: chat([]), n2: chat([], { nodeId: 'n2', projectId: 'other' }) };
+    const runs = (node: ChatNodeState) => node.nodeId === 'n2' ? [runEntry('running', null)] : [];
+    expect(selectBackgroundWorkIndicator(nodes, ['n1', 'n2'], 'n1', [], undefined, undefined, runs, 'ws')).toBeNull();
+  });
+
+  it('uses another open chat with a live Run ahead of finished Run history from earlier replies', () => {
+    const nodes = { n1: chat([assistant('new-reply')]), n2: chat([], { nodeId: 'n2', title: 'Code review' }) };
+    const runs = (node: ChatNodeState) => node.nodeId === 'n1'
+      ? [runEntry('done', 'old-reply', { status: 'terminated', endedAt: 5 })] : [runEntry('live', null)];
+    expect(selectBackgroundWorkIndicator(nodes, ['n1', 'n2'], 'n1', [], undefined, undefined, runs, 'ws')).toMatchObject({
+      nodeId: 'n2', sourceTitle: 'Code review', runStatus: AgentRunStatus.Running,
+    });
+  });
+});
+
 describe('selectBackgroundWork: workflows', () => {
   const messages = [
     user('u1'),
@@ -625,38 +675,6 @@ describe('selectBackgroundWork: multi-model runs', () => {
     expect(runIds(selectBackgroundWork(node, [proposed, cancelled, started]).workflows)).toEqual(['started']);
     const keep = { runKeys: new Set([JSON.stringify(['local', 'proposed'])]) };
     expect(runIds(selectBackgroundWork(node, [proposed, cancelled], keep).workflows)).toEqual(['proposed']);
-  });
-
-  const graph = (id: string, multiModelGraph: WorkflowRunDtoV1['multiModelGraph'], patch: Partial<WorkflowRunDtoV1> = {}) =>
-    run({ id, runtime: 'michi', status: 'running', startedAt: 110, multiModelGraph, ...patch });
-  const workflowPlan = (patch: Partial<MultiModelGraphView> = {}): MultiModelGraphView => ({
-    version: 2, phase: 'running', title: 'Review', taskPreview: '', planRevision: 1, callerNodeId: 'n1', callerMessageId: 'plan',
-    autonomyChoices: [], budget: { limitTokens: null, usedTokens: 0 }, lanes: [], steps: [], finish: { kind: 'synthesize', status: 'pending' },
-    startedAt: 120, ...patch,
-  });
-
-  it('leaves out plans of a newer version, even kept', () => {
-    const newer = graph('newer', { version: 3, phase: 'running', title: 'Next', unsupported: true });
-    const keep = { runKeys: new Set([JSON.stringify(['local', 'newer'])]) };
-    expect(runIds(selectBackgroundWork(chat(messages), [newer, plan('started', {})], keep).workflows)).toEqual(['started']);
-  });
-
-  it('lists a started workflow plan at the message that proposed it, and one waiting for Start only kept', () => {
-    const started = graph('workflow', workflowPlan());
-    const [item] = selectBackgroundWork(chat(messages), [started]).workflows;
-    expect([item.run.value.id, item.messageId, item.active, item.latestTurn]).toEqual(['workflow', 'plan', true, false]);
-    // Proposed in the latest turn, which would list it otherwise.
-    const proposed = graph('proposed', workflowPlan({ phase: 'proposed', startedAt: undefined, callerMessageId: 'later' }), { status: 'paused' });
-    expect(selectBackgroundWork(chat(messages), [proposed]).workflows).toEqual([]);
-    expect(runIds(selectBackgroundWork(chat(messages), [proposed], { runKeys: new Set([JSON.stringify(['local', 'proposed'])]) }).workflows)).toEqual(['proposed']);
-  });
-
-  it('keeps a finished workflow plan with the turn its finish wrote', () => {
-    const finished = (patch: Partial<MultiModelGraphView> = {}) => graph('done', workflowPlan({ phase: 'completed', ...patch }), { status: 'completed' });
-    // The plan message is not the latest turn any more, and nothing runs.
-    expect(selectBackgroundWork(chat(messages), [finished()]).workflows).toEqual([]);
-    const [item] = selectBackgroundWork(chat(messages), [finished({ lastMessageId: 'later' })]).workflows;
-    expect([item.run.value.id, item.messageId, item.active, item.latestTurn]).toEqual(['done', 'plan', false, true]);
   });
 
   it('places a run at its plan message and keeps it with the turn of its synthesis or latest addendum', () => {
@@ -752,5 +770,46 @@ describe('selectBackgroundWorkIndicator', () => {
     expect(sameBackgroundWorkIndicator(a, { ...a, waiting: true })).toBe(false);
     expect(sameBackgroundWorkIndicator(a, null)).toBe(false);
     expect(sameBackgroundWorkIndicator(null, null)).toBe(true);
+  });
+});
+
+describe('selectBackgroundWork: script workflows', () => {
+  const scriptPlan = (phase: 'proposed' | 'started' | 'cancelled') => ({ phase, planRevision: 1, phases: [{ title: 'Draft' }], roles: [] });
+  it('lists a script run once started, though it has no plan view\'s start time; a plan waiting for Start or cancelled before it is not listed', () => {
+    const node = chat([user('u1'), assistant('a1')]);
+    const proposed = run({ id: 'proposed', runtime: 'michi', status: 'paused', scriptPlan: scriptPlan('proposed') });
+    const cancelled = run({ id: 'cancelled', runtime: 'michi', status: 'cancelled', endedAt: 2_000, scriptPlan: scriptPlan('cancelled') });
+    const started = run({ id: 'started', runtime: 'michi', status: 'running', scriptPlan: scriptPlan('started') });
+    expect(runIds(selectBackgroundWork(node, [proposed, cancelled, started]).workflows)).toEqual(['started']);
+  });
+});
+
+describe('selectBackgroundWork: background commands', () => {
+  const task = (taskId: string, patch: Partial<BackgroundTaskInfo> = {}): BackgroundTaskInfo => ({
+    taskId, kind: 'shell', description: `Run ${taskId}`, status: 'running', startedAt: 100, live: true, ...patch,
+  });
+  const asked = (createdAt: number): ChatMessage => ({ ...user('u'), createdAt });
+
+  it('lists running commands and the ones that ended since the latest user message, running first', () => {
+    const node = chat([asked(1_000), assistant('a1')]);
+    const tasks = [
+      task('old', { status: 'completed', startedAt: 10, endedAt: 500 }),
+      task('recent', { status: 'failed', startedAt: 600, endedAt: 1_200 }),
+      task('build', { startedAt: 900 }),
+    ];
+    const work = selectBackgroundWork(node, [], {}, undefined, tasks);
+    expect(work.commands.map((item) => [item.task.taskId, item.active])).toEqual([['build', true], ['recent', false]]);
+    // A kept one stays listed whatever its age.
+    expect(selectBackgroundWork(node, [], { taskIds: new Set(['old']) }, undefined, tasks).commands.map((item) => item.task.taskId))
+      .toEqual(['build', 'old', 'recent']);
+  });
+
+  it('counts running commands on the indicator and describes them', () => {
+    const node = chat([asked(1_000), assistant('a1')]);
+    const tasks = () => [task('build'), task('watch', { kind: 'monitor' }), task('done', { status: 'completed', endedAt: 2_000 })];
+    const indicator = selectBackgroundWorkIndicator({ n1: node }, ['n1'], 'n1', [], undefined, tasks);
+    expect(indicator).toEqual({ nodeId: 'n1', running: { subagents: 0, workflows: 0, commands: 2 }, total: 3, waiting: false });
+    expect(describeRunningWork(indicator!.running)).toBe('2 commands running');
+    expect(sameBackgroundWorkIndicator(indicator, { ...indicator!, running: { subagents: 0, workflows: 0, commands: 1 } })).toBe(false);
   });
 });

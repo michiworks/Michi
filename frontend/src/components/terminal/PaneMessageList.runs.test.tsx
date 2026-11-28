@@ -39,7 +39,7 @@ describe('PaneMessageList reply runs', () => {
     expect(usageLines).toEqual(['15k tokens', '1k tokens']);
     const part = container.querySelector('[data-msg-id="a1"]')!;
     expect(part.getAttribute('data-run-part')).toBe('true');
-    expect(part.querySelector('[aria-label="copy message"]')).toBeNull();
+    expect(part.querySelector('[data-message-action="copy"]')).toBeNull();
     expect(container.querySelector('[data-msg-id="a2"]')!.getAttribute('data-run-end')).toBe('true');
     expect(container.querySelector('[data-msg-id="a3"]')!.hasAttribute('data-run-end')).toBe(false);
   });
@@ -52,8 +52,36 @@ describe('PaneMessageList reply runs', () => {
       message('a1', 'assistant', 'First part.'),
       message('a2', 'assistant', 'Second part.'),
     ]));
-    fireEvent.click(container.querySelector('[data-msg-id="a2"] [aria-label="copy message"]')!);
+    fireEvent.click(container.querySelector('[data-msg-id="a2"] [data-message-action="copy"]')!);
     expect(writeText).toHaveBeenCalledWith('First part.\n\nSecond part.');
+  });
+});
+
+describe('PaneMessageList: an Agent Run wake', () => {
+  const thread = (agentRunWake: ChatMessage['agentRunWake']) => [
+    message('u1', 'user', 'Split it into two Runs'),
+    message('a1', 'assistant', 'Started two Agent Runs.', { usageSummary: usage(10_000, 2_000) }),
+    message('w1', 'user', 'Background Agent work reached its Watch condition.', { agentRunWake }),
+    message('a2', 'assistant', 'Both Runs are merged.', { usageSummary: usage(5_000, 1_000) }),
+  ];
+
+  it.each<NonNullable<ChatMessage['agentRunWake']>>([
+    { kind: 'end', runIds: ['run-1', 'run-2'] },
+    { kind: 'question', runIds: ['run-2'] },
+  ])('leaves out the %o prompt and reads the woken reply as the same message', (agentRunWake) => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { container } = render(list(thread(agentRunWake)));
+    expect(container.querySelector('[data-msg-id="w1"]')).toBeNull();
+    expect(screen.queryByText(/Watch condition/)).toBeNull();
+    expect(screen.queryByText(/Results from|Agent Run result|Question from an Agent Run/)).toBeNull();
+    const first = container.querySelector('[data-msg-id="a1"]')!;
+    expect(first.getAttribute('data-run-part')).toBe('true');
+    expect(first.getAttribute('data-next-role')).toBe('assistant');
+    expect(container.querySelector('[data-msg-id="a2"]')!.getAttribute('data-run-end')).toBe('true');
+    expect(screen.getAllByTestId('turn-usage').map((el) => el.textContent)).toEqual(['15k tokens']);
+    fireEvent.click(container.querySelector('[data-msg-id="a2"] [data-message-action="copy"]')!);
+    expect(writeText).toHaveBeenCalledWith('Started two Agent Runs.\n\nBoth Runs are merged.');
   });
 });
 

@@ -11,6 +11,7 @@ import {
   type UpdateAgentDefinitionRequestV1,
 } from 'michi-shared';
 import { getRuntime } from '../agents/registry';
+import { DEFAULT_DELEGATED_RUN_TTL_MS } from '../agents/runs/agentRunRetention';
 import { assertModelReasoningCompatible } from '../agents/modelReasoning';
 import type { AgentReasoning } from '../agents/types';
 import { getProviderApiKey } from './secrets';
@@ -35,8 +36,9 @@ export interface RuntimeProfileReadiness {
   validate(profile: RuntimeProfileV1, ownerUserId: string): Promise<void> | void;
 }
 
+/** Effective defaults for delegated spawns. Manual Runs use the Definition's own default. */
 export interface AgentSpawnRetentionMetadata {
-  defaultRunTtlMs: number | null;
+  defaultRunTtlMs: number;
   maxRunTtlMs: number;
   indefiniteByDefault: boolean;
 }
@@ -243,7 +245,7 @@ export class AgentDefinitionService {
   }
 
   retentionMetadata(definition: Pick<AgentDefinitionDtoV1, 'defaultRunTtlMs'>): AgentSpawnRetentionMetadata {
-    const defaultRunTtlMs = parseRunTtl(definition.defaultRunTtlMs);
-    return { defaultRunTtlMs, maxRunTtlMs: MAX_RUN_TTL_MS, indefiniteByDefault: defaultRunTtlMs === null };
+    const defaultRunTtlMs = parseRunTtl(definition.defaultRunTtlMs) ?? DEFAULT_DELEGATED_RUN_TTL_MS;
+    return { defaultRunTtlMs, maxRunTtlMs: MAX_RUN_TTL_MS, indefiniteByDefault: false };
   }
 }

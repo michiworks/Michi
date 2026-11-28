@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1 } from 'michi-shared';
 import type { LocatedAgentResource } from '../../../state/agentIdentity';
-import { groupParentRunCards, selectAgentRunActivityGroups } from './agentRunSelectors';
+import {
+  environmentLabel, profileLabel, runDisplayName, serviceTierLabel,
+} from './agentRunSelectors';
 
 const HASH = 'c'.repeat(64);
 function located(backendConnectionId: string, id: string, status: AgentRunStatus, parentMessageId: string | null = null): LocatedAgentResource<AgentRunDtoV1> {
@@ -21,28 +23,45 @@ function located(backendConnectionId: string, id: string, status: AgentRunStatus
 }
 
 describe('agentRunSelectors', () => {
-  it('groups attention, active, failed, and recent completed Runs', () => {
-    const groups = selectAgentRunActivityGroups([
-      located('a', 'waiting', AgentRunStatus.Waiting), located('a', 'running', AgentRunStatus.Running),
-      located('a', 'failed', AgentRunStatus.Failed), located('a', 'done', AgentRunStatus.Completed),
-    ], 300, 1000);
-    expect(groups.needsAttention.map((run) => run.value.id)).toEqual(['waiting']);
-    expect(groups.running.map((run) => run.value.id)).toEqual(['running']);
-    expect(groups.failed.map((run) => run.value.id)).toEqual(['failed']);
-    expect(groups.recentlyCompleted.map((run) => run.value.id)).toEqual(['done']);
+  it('titles a policy Run by its task class and leaves a written name as written', () => {
+    const named = (name: string) => {
+      const run = located('a', 'run', AgentRunStatus.Running).value;
+      return runDisplayName({ ...run, effectiveDefinition: { ...run.effectiveDefinition, name } });
+    };
+    expect(named('simple_research')).toBe('Simple research');
+    expect(named('review')).toBe('Review');
+    expect(named('Snapshot Implementer')).toBe('Snapshot Implementer');
+    expect(named('codex-quick')).toBe('codex-quick');
+    // A saved agent's name is someone's words, whatever its shape.
+    const saved = located('a', 'run', AgentRunStatus.Running).value;
+    expect(runDisplayName({ ...saved, definitionId: 'agent-1', definitionRevision: 3, effectiveDefinition: { ...saved.effectiveDefinition, name: 'reviewer' } })).toBe('reviewer');
   });
 
-  it('groups Parent cards by Backend and message, in creation order', () => {
-    const earlier = located('remote-a', 'earlier', AgentRunStatus.Running, 'message-1');
-    const runs = [
-      located('remote-a', 'same-id', AgentRunStatus.Running, 'message-1'),
-      located('remote-b', 'same-id', AgentRunStatus.Running, 'message-1'),
-      { ...earlier, value: { ...earlier.value, createdAt: 50 } },
-      located('remote-a', 'other', AgentRunStatus.Running, 'message-2'),
-      located('remote-a', 'manual', AgentRunStatus.Running),
-    ];
-    const ids = (byMessage: Map<string, typeof runs>) => Object.fromEntries([...byMessage].map(([id, cards]) => [id, cards.map((run) => run.value.id)]));
-    expect(ids(groupParentRunCards(runs, 'remote-a'))).toEqual({ 'message-1': ['earlier', 'same-id'], 'message-2': ['other'] });
-    expect(ids(groupParentRunCards(runs, 'remote-b'))).toEqual({ 'message-1': ['same-id'] });
+  it('labels a profile by its runtime and its model without the vendor prefix', () => {
+    expect(profileLabel({ version: 1, runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol' })).toBe('Codex gpt-6.1-sol');
+    expect(profileLabel({ version: 1, runtimeId: 'codex' })).toBe('Codex');
+    // Every segment of the prefix goes, and a version's dot stays.
+    expect(profileLabel({ version: 1, runtimeId: 'pi', providerId: 'bedrock', modelId: 'us.amazon.nova-pro-v1' })).toBe('Pi nova-pro-v1');
+    expect(profileLabel({ version: 1, runtimeId: 'codex', modelId: 'gpt-6.1-sol' })).toBe('Codex gpt-6.1-sol');
+  });
+
+  it('labels the execution environment and its writable folders', () => {
+    const shared = located('a', 'run', AgentRunStatus.Running).value;
+    // A Run recorded before access was kept reads the workspace it shares.
+    expect(environmentLabel(shared)).toBe('Read-only');
+    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_only' } })).toBe('Read-only');
+    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_write' } })).toBe('In place');
+    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, kind: 'git_worktree', baseCommit: 'abc' } })).toBe('Git worktree');
+    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, kind: 'git_worktree', writable: ['docs'] } })).toBe('Git worktree · 1 folder');
+    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_write', writable: ['docs', 'e2e/specs'] } })).toBe('In place · 2 folders');
+  });
+
+  it('names the speed tier a Run asked for, and standard when its model lacks it', () => {
+    const run = located('a', 'run', AgentRunStatus.Running).value;
+    const asked = { ...run, effectiveDefinition: { ...run.effectiveDefinition, runtimeProfile: { ...run.effectiveDefinition.runtimeProfile, serviceTier: 'ultrafast' } } };
+    expect(serviceTierLabel(run)).toBeNull();
+    expect(serviceTierLabel(asked)).toBe('Ultrafast');
+    expect(serviceTierLabel({ ...asked, serviceTier: { requested: 'ultrafast', actual: 'ultrafast' } })).toBe('Ultrafast');
+    expect(serviceTierLabel({ ...asked, serviceTier: { requested: 'ultrafast', actual: null } })).toBe('Standard (Ultrafast unavailable)');
   });
 });

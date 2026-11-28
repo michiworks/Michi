@@ -356,7 +356,6 @@ describe('TerminalShell shortcuts', () => {
     reportRemoteRecoveryFailure({ id: 'remote-c', name: 'build+', sshHost: 'build+', transport: 'ssh', hasToken: true, createdAt: 1, updatedAt: 1 }, new Error('offline'));
     vi.setSystemTime(Date.now() + REMOTE_RECOVERY_GRACE_MS);
     renderShell();
-    expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Remote connection details:/ }));
     expect(screen.getByRole('dialog', { name: 'Remote connections' })).toBeTruthy();
     fireEvent.keyDown(window, { key: 'w', metaKey: true });
@@ -523,19 +522,16 @@ describe('TerminalShell shortcuts', () => {
   const navTo = (page: string) => act(() => { window.dispatchEvent(new CustomEvent('michi:nav-page', { detail: { page } })); });
   const topbarPage = (container: HTMLElement) => container.querySelector<HTMLElement>('.terminal-topbar')?.dataset.page;
 
-  it('redirects legacy All threads navigation to Home and removes its sidebar entry', () => {
+  it('redirects legacy All threads navigation to Home', () => {
     const { container } = renderShell();
     navTo('threads');
     expect(topbarPage(container)).toBe('home');
-    expect(screen.queryByRole('main', { name: 'All threads' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'All threads' })).toBeNull();
   });
 
-  it('opens Map for the retired Overview page, and has no Overview button', () => {
+  it('opens Map for the retired Overview page', () => {
     const { container } = renderShell();
     navTo('branches');
     expect(topbarPage(container)).toBe('map');
-    expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
     // A second request keeps Map open (it switches to Doc) instead of toggling it shut.
     navTo('branches');
     expect(topbarPage(container)).toBe('map');
@@ -594,16 +590,6 @@ describe('TerminalShell shortcuts', () => {
     } finally {
       field.remove();
     }
-  });
-
-  it('⌘J with the conversation open as a pane just toggles the panel: "Open as pane" is gone', () => {
-    storeState.openPanes = ['n-asst'];
-    storeState.focusedPane = 'n-asst';
-    renderShell();
-    navTo('dashboard');
-    fireEvent.keyDown(window, { key: 'j', metaKey: true });
-    expect(closePaneSpy).not.toHaveBeenCalled();
-    expect(panelFake.toggles).toEqual(['chat']);
   });
 
   it('⌘W in the panel closes the panel, not the focused pane', () => {

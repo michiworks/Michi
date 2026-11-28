@@ -25,8 +25,8 @@ describe('BedrockConfigPanel', () => {
 
   it('uses the shared field and button styles, so keyboard focus shows a ring', async () => {
     const { container } = render(<BedrockConfigPanel provider={provider} onChanged={onChanged} />);
-    await waitFor(() => expect(api.getBedrockConfig).toHaveBeenCalled());
-    expect(container.querySelector('select')?.className).toBe('ui-select');
+    await screen.findByRole('combobox', { name: 'Region' });
+    expect(container.querySelector('select')?.className).toContain('ui-select');
     for (const field of container.querySelectorAll<HTMLInputElement>('input:not([type="radio"])')) {
       expect(field.className).toBe('ui-input');
       expect(field.style.outline).toBe('');
@@ -36,10 +36,19 @@ describe('BedrockConfigPanel', () => {
     }
   });
 
+  it('keeps Verify available while environment credentials override the form', async () => {
+    api.getBedrockConfig.mockResolvedValue({ configured: true, envDetected: true, envRegion: 'us-west-2', envProfile: 'work' });
+    render(<BedrockConfigPanel provider={provider} onChanged={onChanged} />);
+    expect(await screen.findByRole('combobox', { name: 'Region' })).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Verify connection' })).toHaveProperty('disabled', false);
+  });
+
   it('shows a save that throws and frees Save', async () => {
     api.saveBedrockConfig.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     render(<BedrockConfigPanel provider={provider} onChanged={onChanged} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect((await screen.findByRole('alert')).textContent).toBe('Failed to fetch');
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
@@ -49,7 +58,7 @@ describe('BedrockConfigPanel', () => {
   it('shows a clear the backend refuses and keeps the form', async () => {
     api.clearBedrockConfig.mockResolvedValueOnce({ ok: false, error: 'status 500' });
     render(<BedrockConfigPanel provider={provider} onChanged={onChanged} />);
-    fireEvent.change(screen.getByPlaceholderText('Profile name (e.g. claude)'), { target: { value: 'work' } });
+    fireEvent.change(await screen.findByPlaceholderText('Profile name (e.g. claude)'), { target: { value: 'work' } });
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
 
     expect(await screen.findByText('status 500')).toBeTruthy();

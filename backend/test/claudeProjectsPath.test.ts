@@ -43,19 +43,6 @@ describe('claudeProjectsPath', () => {
     }
   });
 
-  // ── Case 1: getClaudeProjectsDir converts cwd slashes to dashes ──────────
-
-  test('getClaudeProjectsDir returns <HOME>/.claude/projects/-Users-foo-bar for /Users/foo/bar', () => {
-    const result = getClaudeProjectsDir(claude, '/Users/foo/bar');
-    const expected = path.join(os.homedir(), '.claude', 'projects', '-Users-foo-bar');
-    assert.equal(result, expected);
-  });
-
-  test('an empty CLAUDE_CONFIG_DIR counts as unset, as it does for auth preflight and the CLI child', () => {
-    process.env.CLAUDE_CONFIG_DIR = '';
-    assert.equal(getClaudeProjectsDir(claude, '/Users/foo/bar'), path.join(os.homedir(), '.claude', 'projects', '-Users-foo-bar'));
-  });
-
   test('encodes underscores, spaces, and dots like the native CLI', () => {
     assert.equal(getClaudeProjectsDir(claude, '/tmp/my_project.v1/work dir'),
       path.join(os.homedir(), '.claude', 'projects', '-tmp-my-project-v1-work-dir'));
@@ -65,7 +52,7 @@ describe('claudeProjectsPath', () => {
     const cwd = `/Users/me/work/${'deeply_nested_folder/'.repeat(10)}`;
     const slug = claudeProjectSlug(cwd);
     // Claude Code 2.1: `${name.slice(0, 200)}-${Math.abs(hashCode(cwd)).toString(36)}`.
-    assert.equal(slug, `${cwd.replace(/[^a-zA-Z0-9]/g, '-').slice(0, 200)}-4580t`);
+    assert.equal(slug, `-Users-me-work-${'deeply-nested-folder-'.repeat(8)}deeply-nested-fol-4580t`);
     assert.equal(claudeProjectSlug('/a/b'), '-a-b');
   });
 
@@ -129,24 +116,6 @@ describe('claudeProjectsPath', () => {
     const result = getClaudeJsonlPath(claude, '/x/y', 'sid-1');
     const expected = path.join(os.homedir(), '.claude', 'projects', '-x-y', 'sid-1.jsonl');
     assert.equal(result, expected);
-  });
-
-  // ── Case 3: trailing slash behavior ──────────────────────────────────────
-  //
-  // Non-alphanumeric characters in the raw cwd string become dashes.
-  // '/Users/foo/bar/' → '-Users-foo-bar-'  (trailing dash)
-  // This is the actual behavior — document it as a known quirk.
-
-  test('getClaudeProjectsDir produces trailing dash when cwd has trailing slash', () => {
-    const result = getClaudeProjectsDir(claude, '/Users/foo/bar/');
-    // The implementation replaces every '/' with '-', including the trailing one.
-    // Expected: '-Users-foo-bar-' (trailing dash)
-    const expected = path.join(os.homedir(), '.claude', 'projects', '-Users-foo-bar-');
-    assert.equal(
-      result,
-      expected,
-      'trailing slash becomes trailing dash — callers should strip trailing slashes before calling',
-    );
   });
 
   // ── Case 4: $HOME env var change is reflected ─────────────────────────────

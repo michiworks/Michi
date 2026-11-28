@@ -262,6 +262,7 @@ describe('ChatScheduledJobExecutor', () => {
 
     assert.equal(outcome.status, 'succeeded');
     assert.equal(outcome.summary, 'Today Markets were calm.');
+    // The user reads the run as it is: the runtime gets the prompt with no fold note.
     assert.equal(sessions[0].prompt, 'Summarize the news');
     const node = getNode(handle.nodeId);
     assert.equal(node?.tree_id, handle.treeId);
@@ -342,6 +343,7 @@ describe('ChatScheduledJobExecutor', () => {
     const prompt = sessions.at(-1)?.prompt ?? '';
     assert.match(prompt, /result 15[\s\S]*result 19/);
     assert.doesNotMatch(prompt, /result 14/);
+    assert.doesNotMatch(prompt, /show_to_user/);
     assert.equal(listMessages(rotated.nodeId)[0].content, 'Summarize the news', 'the thread shows the job prompt only');
 
     // Moved to the workspace, the thread is the user's: the job does not continue it.

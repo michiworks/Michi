@@ -116,21 +116,6 @@ test('the feed sends each session\'s state without prompts or skill descriptions
   assert.equal(session.getSessionState!().commands?.length, 3, 'in-process subscribers keep the whole state');
 });
 
-test('a no-applied-turn cursor is answered with a gap when SQLite holds a turn', () => {
-  const gaps: Array<[string, { turnId: string; seq: number }]> = [];
-  const detach = chatHub.subscribeBackground({
-    includeForeground: true,
-    send: () => {},
-    gap: (chatId, cursor) => { gaps.push([chatId, cursor]); },
-    close: () => {},
-  }, {
-    cursors: { 'chat-ran-away': { ...NO_APPLIED_TURN_CURSOR }, 'chat-never-ran': { ...NO_APPLIED_TURN_CURSOR } },
-    durableCursors: { 'chat-ran-away': { turnId: 'turn-1', seq: 7 } },
-  });
-  detach();
-  assert.deepEqual(gaps, [['chat-ran-away', { turnId: 'turn-1', seq: 7 }]]);
-});
-
 describe('durable cursors over HTTP', () => {
   let dir = '';
   const previousDataDir = process.env.MICHI_DATA_DIR;

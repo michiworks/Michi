@@ -40,20 +40,16 @@ it('keeps startup failures quiet for five minutes, then offers diagnostics throu
   act(() => { vi.advanceTimersByTime(1); });
   const indicator = screen.getByRole('button', { name: 'Remote connection details: 2 remotes unavailable' });
   expect(indicator.textContent).toBe('');
-  expect(screen.queryByText('2 remotes unavailable')).toBeNull();
   expect(screen.queryByText('offline')).toBeNull();
   expect(fetchAgentStatus).not.toHaveBeenCalled();
-  expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
   act(() => {
     markRemoteRecoveryRetrying('c');
     reportRemoteRecoveryFailure(remote, new Error('still offline'));
   });
   expect(getRemoteRecoveryIssues()).toHaveLength(2);
   expect(getRemoteRecoveryIssues()[0].attempts).toBe(2);
-  expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
   view.unmount();
   render(<Recovery />);
-  expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
   const trigger = screen.getByRole('button', { name: 'Remote connection details: 2 remotes unavailable' });
   trigger.focus();
   fireEvent.click(trigger);
@@ -69,7 +65,6 @@ it('keeps startup failures quiet for five minutes, then offers diagnostics throu
   fireEvent.keyDown(window, { key: 'Escape' });
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(trigger);
-  expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
 });
 
 it('never surfaces a startup outage that recovers during the grace period and gives a later outage its own grace period', () => {
@@ -131,7 +126,6 @@ it('keeps redacted history through retries and removes only the recovered machin
   expect(screen.getByRole('region', { name: 'Remote recovery: Other' })).toBeTruthy();
   act(() => { clearRemoteRecoveryIssue('other'); });
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
   act(() => { reportRemoteRecoveryFailure(other, new Error('new outage')); });
   expect(screen.queryByRole('dialog')).toBeNull();
 });
@@ -155,7 +149,6 @@ it('retries only the chosen machine and disables its action while a retry is in 
     expect((machine.getByRole('button', { name: 'Trying…' }) as HTMLButtonElement).disabled).toBe(true);
     expect(getRemoteRecoveryIssues()[1].retrying).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('region', { name: 'Remote connection issues' })).toBeNull();
     expect(retry).toHaveBeenCalledOnce();
     expect(getRemoteRecoveryIssues()[0].retrying).toBe(true);
   } finally {

@@ -98,7 +98,7 @@ In the Crew sidebar, new Michi chats are filed under **Michi Crew / <workspace n
 
 ## 5. Choose a Memory mode
 
-When the runtime selected in **Settings → Runtime & model** is **Kiro Crew**, a **Memory** selector appears above **FOLLOW-UPS**. It sets the default for **new Crew chats**. Until you choose one, the default is **Read only**: Michi Memory learns from your Michi chats, so Crew recalls what its own memory already holds without adding to it.
+When the runtime selected in **Settings → Runtime & model** is **Kiro Crew**, a **Memory** selector appears at the end of that page. It sets the default for **new Crew chats**. Until you choose one, the default is **Read only**: Michi Memory learns from your Michi chats, so Crew recalls what its own memory already holds without adding to it.
 
 | Mode | Behavior |
 | --- | --- |
@@ -112,7 +112,7 @@ Memory is separate from chat history. **Off** does not delete messages; Michi st
 
 ## 6. Choose how tools are approved
 
-Set the mode in **Michi Settings → Runtime & model → Permissions**:
+Set the mode in **Michi Settings → Runtime & model → Chats → Use global permissions**:
 
 - **Use global permissions on:** one setting applies across chats; the composer hides its permission switch.
 - **Use global permissions off:** choose **Ask / Trust** in each chat's composer.
@@ -121,15 +121,15 @@ Set the mode in **Michi Settings → Runtime & model → Permissions**:
 
 There is one approval workflow, in Michi. If sessionApproval consent is missing or revoked, setup is incomplete: new turns are blocked until access is restored.
 
-Michi's own conversation tools run without a card in every mode, as on the other runtimes: `michi_list_tools`, Michi's reads, a turn's title and follow-ups, questions, thread messages and Memory. A card for another Michi tool called through `michi_call_tool` names that tool, and **Trust this tool** trusts that one Michi tool.
+Michi's own conversation tools run without a card in every mode, as on the other runtimes: `michi_list_tools`, Michi's reads, a turn's title and follow-ups, questions, thread messages and Memory. A card for another Michi tool called through `michi_call_tool` names that tool, and **Always allow this tool** trusts that one Michi tool.
 
 Crew has no separate Michi YOLO control. A global Michi YOLO preference behaves as Trust for Crew. Crew's own allowlists, governance rules, and global YOLO apply first. If Crew auto-approves an operation, there is no pending request for Michi Ask to intercept.
 
 | Approval button | Scope |
 | --- | --- |
 | Deny | Reject this request without saving a grant. |
-| Allow Once | Approve only this request. |
-| Trust this tool | Save a grant for this tool in the current Michi chat; it can survive resume. Disabled when the runtime cannot identify the tool reliably. |
+| Allow once | Approve only this request. |
+| Always allow this tool | Save a grant for this tool in the current Michi chat; it can survive resume. Disabled when the runtime cannot identify the tool reliably. |
 | Trust all tools for this session | Trust tools in the current runtime session. This is temporary, is not saved to the database, and expires when the session is recreated or permission settings are explicitly changed. |
 
 To revoke trust, select **Ask** again. With global permissions enabled, this clears the user's chat tool grants; with per-chat permissions, it clears only that chat's grants. Forks do not inherit these grants.
@@ -141,7 +141,7 @@ Buttons are neutral gray until hover/focus. There are no dedicated approval shor
 1. Send a short message in a new Crew chat. Confirm that you receive a reply and a title.
 2. Change Memory to Off, then create a new chat to test that default.
 3. Ask: **“Call michi_list_tools and list the Michi tools available to this chat.”** Confirm a tool result; an installed manifest alone does not prove that routing works.
-4. Select Ask and request a small tool operation in a disposable test directory. Low-risk reads may be auto-approved by Crew. When a card appears, test Allow Once, then Deny on a separate request.
+4. Select Ask and request a small tool operation in a disposable test directory. Low-risk reads may be auto-approved by Crew. When a card appears, test Allow once, then Deny on a separate request.
 5. Finish a turn, reopen the chat, and try a historical fork to check resume and branching.
 
 ## 8. Troubleshooting
@@ -150,6 +150,7 @@ Buttons are neutral gray until hover/focus. There are no dedicated approval shor
 | --- | --- |
 | Crew runtime or setup files are missing | The installed Michi version must include Crew support. Update the installed application; a local development merge alone is insufficient. |
 | Crew setup required | Install or Sync the complete App, complete sessionApproval consent, and enable/approve Stub / Routed. Restart the Gateway if Crew requests it. |
+| Reconnect Crew, or "token exchange failed (HTTP 403): invalid secret" | Kiro Crew 0.13 accepts Michi only after its owner enables the App again. Choose Reconnect Crew in the composer, or turn michi-crew-runtime off and on in Crew Apps. Michi gets the App secret from Kiro Crew and keeps it in memory only. |
 | Crew is unavailable or a chat cannot start | Run the official Gateway, confirm the App is Enabled, and check the Node executable and ACP build. Custom Gateway URLs must remain loopback addresses. |
 | MCP reports missing caller identity | Reload Developer → MCP Management after Sync and resolve command changed by approving the current launch. Confirm Stub / Routed, restart the Gateway, then send a new turn from Michi. A saved Stub opt-in can coexist with an unapproved launch; direct stdio cannot replace the broker route. |
 | MCP uses an old worktree | Check MICHI_CREW_INSTALL_DIR for a custom installation and refresh the registered source described in section 9. |
@@ -204,6 +205,6 @@ If the registered source points into a code checkout, do not overwrite it with g
 
 Text/thinking, native tool results, model/reasoning/template selection, resume, historical forks, Crew Memory, Michi MCP and approvals in Michi are implemented. Official App callers cannot use **same-turn steer**; busy messages queue for the next turn. Crew compacts automatically, and `/compact` in an idle Michi chat runs Crew's own compaction. Michi shows the subagents Crew starts, but each spawn must be approved on a Crew dashboard tab (Michi cannot answer it, and with no tab open Crew refuses the spawn); there is no Michi control of running subagents. Usage shows Crew's per-turn credits and context %. The adapter does not support image/audio attachments. Private Member Memory inheritance remains unverified.
 
-On October 13, 2026, the production manifest passed official **0.9.0-insider.6** parser/install/Sync checks in an isolated home. The actual installed App was updated through Crew's **Sync** UI. Real model calls verified concurrent MCP isolation, adapter restart/resume, independent fork bindings and refusal for unbound sessions. Default-path startup with spaces and an empty Node PATH, plus same-connection handler updates and rebuild recovery, passed real stdio transport tests. The official broker also loaded a new relay generation during the same real model turn while retaining its host process, then recovered the original generation. Native approval allow/reject/cancel and a clean successor turn passed against an isolated official Gateway. In the actual Michi browser UI, Allow Once wrote the expected test file and Deny prevented a separate file from being created. An isolated old App version displayed Sync Crew App, and returning to 0.6.0 restored Ask. Trust button semantics have automated coverage; these two Trust choices were not manually exercised against a real model in this acceptance run.
+On October 13, 2026, the production manifest passed official **0.9.0-insider.6** parser/install/Sync checks in an isolated home. The actual installed App was updated through Crew's **Sync** UI. Real model calls verified concurrent MCP isolation, adapter restart/resume, independent fork bindings and refusal for unbound sessions. Default-path startup with spaces and an empty Node PATH, plus same-connection handler updates and rebuild recovery, passed real stdio transport tests. The official broker also loaded a new relay generation during the same real model turn while retaining its host process, then recovered the original generation. Native approval allow/reject/cancel and a clean successor turn passed against an isolated official Gateway. In the actual Michi browser UI, Allow once wrote the expected test file and Deny prevented a separate file from being created. An isolated old App version displayed Sync Crew App, and returning to 0.6.0 restored Ask. Trust button semantics have automated coverage; these two Trust choices were not manually exercised against a real model in this acceptance run.
 
 The exact default `~/.michi` path was tested in an isolated HOME with the official Python and real stdio transport. This machine's installed App uses the custom-worktree compatibility environment, so the real Crew routing tests use that environment. These are macOS checks; Windows/Linux launcher compatibility is designed but has not received live acceptance on those platforms. The macOS installer/update packaging itself was inspected, not run during acceptance, because it replaces the user's desktop app. The source/build integration and all required artifacts were verified separately.

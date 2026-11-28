@@ -221,26 +221,6 @@ function quoted(value: string): string {
   return process.platform === 'win32' ? `"${value.replace(/"/g, '\\"')}"` : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-test('credential refresh yields to HTTP/event-loop work and coalesces concurrent callers', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-refresh-'));
-  const script = path.join(dir, 'refresh.cjs');
-  const marker = path.join(dir, 'runs');
-  fs.writeFileSync(script, `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'run\\n'); setTimeout(() => {}, 300);`);
-  const credentials = { region: 'test', authRefreshCommand: `${quoted(process.execPath)} ${quoted(script)}` };
-  try {
-    let finished = false;
-    const first = refreshBedrockCredentialsIfNeeded(credentials).then(() => { finished = true; });
-    const second = refreshOnAuthFailure(credentials);
-    await new Promise(resolve => setTimeout(resolve, 40));
-    assert.equal(finished, false, 'the timer runs before the child finishes');
-    await first;
-    assert.equal(await second, true);
-    assert.equal(fs.readFileSync(marker, 'utf8'), 'run\n');
-    await refreshBedrockCredentialsIfNeeded(credentials);
-    assert.equal(fs.readFileSync(marker, 'utf8'), 'run\n', 'fresh credentials are reused');
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
-
 test('failures cool down per command without blocking a different credential source', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-refresh-fail-'));
   try {

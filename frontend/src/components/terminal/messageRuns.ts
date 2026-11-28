@@ -1,11 +1,28 @@
+import { isPersonChatMessage } from 'michi-shared';
 import type { ChatMessage } from '../../state/chatTypes';
 import type { TurnUsageInfo } from './MessageBlock';
+
+/** Self-turn input ids also identify Michi's messages from before source metadata was recorded. */
+export function isPersonTranscriptMessage(message: ChatMessage): boolean {
+  return message.role === 'user' && !message.id.startsWith('u-self-') && isPersonChatMessage(message);
+}
+
+/**
+ * An Agent Run wake's prompt: Michi's message to the agent, which the
+ * transcript leaves out. The Run's line in the reply that started it already
+ * shows its end or its question, and the woken reply reads as that reply's
+ * next part (messageRunPositions).
+ */
+export function isAgentRunWakeInput(message: ChatMessage): boolean {
+  return message.role === 'user' && !!message.agentRunWake;
+}
 
 /**
  * Where a message sits in a run of replies. Replies with no user message
  * between them (a turn woken by a finished subagent or a thread message)
  * read as one message: the agent label shows on the first part only, and the
- * actions and usage on the last.
+ * actions and usage on the last. An Agent Run wake's prompt between them is
+ * not shown, so it does not end the run either.
  */
 export interface MessageRunPosition {
   /** A reply directly before this one belongs to the same run. */
@@ -21,14 +38,21 @@ export interface MessageRunPosition {
  * before (the inherited-history boundary); runs do not cross it.
  */
 export function messageRunPositions(messages: readonly ChatMessage[], breakBefore?: number): MessageRunPosition[] {
-  const joins = (i: number) =>
-    i > 0 && i !== breakBefore && messages[i].role === 'assistant' && messages[i - 1].role === 'assistant';
+  const joins = (i: number) => {
+    if (messages[i].role !== 'assistant') return false;
+    let previous = i - 1;
+    while (previous >= 0 && isAgentRunWakeInput(messages[previous])) previous -= 1;
+    const crossesBreak = breakBefore !== undefined && breakBefore > previous && breakBefore <= i;
+    return previous >= 0 && !crossesBreak && messages[previous].role === 'assistant';
+  };
   const positions: MessageRunPosition[] = [];
   let start = 0;
   for (let i = 0; i < messages.length; i++) {
     const continuesRun = joins(i);
-    if (!continuesRun) start = i;
-    positions.push({ continuesRun, runContinues: i + 1 < messages.length && joins(i + 1), start });
+    if (!continuesRun && !isAgentRunWakeInput(messages[i])) start = i;
+    let next = i + 1;
+    while (next < messages.length && isAgentRunWakeInput(messages[next])) next += 1;
+    positions.push({ continuesRun, runContinues: next < messages.length && joins(next), start });
   }
   return positions;
 }

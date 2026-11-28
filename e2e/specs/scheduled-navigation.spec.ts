@@ -47,8 +47,6 @@ async function boot(page: Page) {
 test('ordinary job details and sidebar selection restore together after closing', async ({ page }) => {
   await boot(page);
   await openArea(page, 'scheduled');
-  // Pages upkeep runs when conversations go quiet, not on a schedule: no row for it here (Q8).
-  await expect(page.getByText('Michi · Pages upkeep')).toHaveCount(0);
   await page.getByRole('button', { name: 'Open Morning digest', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Scheduled job', exact: true });
   await expect(dialog.getByRole('heading', { name: 'Morning digest', exact: true })).toBeVisible();

@@ -6,7 +6,6 @@ import {
   claudeTitleModelId,
   type ClaudeTitleRequest,
 } from 'michi-runtime/internal/adapters/claude/claudeTitleGenerator';
-import { resolveClaudeCliModelId } from 'michi-runtime/internal/adapters/claude/claudeModelCatalog';
 import { ClaudeRuntime } from 'michi-runtime/internal/adapters/claude/ClaudeRuntime';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
 
@@ -75,7 +74,7 @@ describe('claudeTitleModelId', () => {
 
   test('a concrete id, or no list, goes through the static alias table', () => {
     assert.equal(claudeTitleModelId('claude-haiku-4-5', LISTED), 'claude-haiku-4-5');
-    assert.equal(claudeTitleModelId('haiku', null), resolveClaudeCliModelId('haiku'));
+    assert.equal(claudeTitleModelId('haiku', null), 'claude-haiku-4-5');
   });
 });
 

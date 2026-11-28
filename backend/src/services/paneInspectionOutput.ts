@@ -16,9 +16,11 @@
  * page and never silently skips bytes.
  */
 
+import { lastDeniedRunPermission, permissionDenialFromEvent, withPermissionDenial } from '../agents/runs/agentRunPermissionReview';
 import { randomBytes } from 'node:crypto';
 import {
   AGENT_ATTEMPT_TERMINAL_STATUSES,
+  AgentRunEventType,
   PANE_INSPECTION_LIMITS,
   PaneInspectionError,
   stripTurnMetadataSentinels,
@@ -458,8 +460,15 @@ function resolveRunLatestOrExecution(
   const ref: ExecutionRef = { kind: 'agent_run', runId: run.id };
   const terminal = isTerminalRunStatus(run.status);
 
-  if (terminal && run.resultBundle && !outputId?.startsWith('run-attempt:')) {
-    const text = compactResultHandoff(run.resultBundle);
+  const attempts = runsRepository.listAttempts(caller.ownerUserId, run.id);
+  const selected = selectedAttempt(run, attempts);
+  const attempt = outputId?.startsWith('run-attempt:')
+    ? attempts.find((a) => `run-attempt:${a.id}` === outputId) ?? null
+    : selected;
+
+  const denial = attempt?.id === selected?.id ? lastDeniedRunPermission(run, runsRepository) : null;
+  if (terminal && (run.resultBundle || (!attempt && denial)) && !outputId?.startsWith('run-attempt:')) {
+    const text = withPermissionDenial(run.resultBundle ? compactResultHandoff(run.resultBundle) : '', denial);
     return {
       outputId: `run-handoff:${run.id}`,
       execution: ref,
@@ -470,16 +479,14 @@ function resolveRunLatestOrExecution(
     };
   }
 
-  const attempts = runsRepository.listAttempts(caller.ownerUserId, run.id);
-  const attempt = outputId?.startsWith('run-attempt:')
-    ? attempts.find((a) => `run-attempt:${a.id}` === outputId) ?? null
-    : selectedAttempt(run, attempts);
-
   if (!attempt) return emptyResolved(ref);
 
   // §6.4/§10: assistant text WITHIN ONE ATTEMPT ONLY, in seq order (listEvents reads by seq).
   const allEvents = readRunEventsThrough(runsRepository, caller.ownerUserId, run.id, run.latestEventSeq);
-  const text = assistantTextForAttempt(allEvents, attempt.id);
+  const historicalDenial = attempt.id !== selected?.id
+    ? allEvents.filter(event => event.attemptId === attempt.id && event.type === AgentRunEventType.PermissionDenied).at(-1) : null;
+  const text = withPermissionDenial(assistantTextForAttempt(allEvents, attempt.id),
+    historicalDenial ? permissionDenialFromEvent(historicalDenial.payload) : denial);
 
   return {
     outputId: `run-attempt:${attempt.id}`,

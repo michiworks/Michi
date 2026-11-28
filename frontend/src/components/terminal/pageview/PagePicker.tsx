@@ -25,6 +25,7 @@ import { Button } from '../../ui/controls';
 import { CloseIcon, PagesIcon, SearchIcon } from '../icons';
 import { ResourceBody } from './ResourceBody';
 import './pageEntries.css';
+import { SkeletonList } from '../../ui/Loading';
 
 /** The highlight has to rest this long before its preview loads, so arrowing down a list reads nothing on the way. */
 const PREVIEW_SETTLE_MS = 120;
@@ -73,7 +74,8 @@ function NativePreview({ entry, backendConnectionId }: { entry: PageDirectoryEnt
     return name ? [name] : [];
   }).slice(0, PREVIEW_LINES), [snapshot.data]);
   if (!snapshot.data) {
-    return <div className="pg-preview__lines" role="status">{snapshot.status === 'error' ? 'No preview' : 'Loading preview…'}</div>;
+    if (snapshot.status === 'error') return <div className="pg-preview__lines" role="status">No preview</div>;
+    return <SkeletonList rows={PREVIEW_LINES} label="Loading preview…" slowAfterMs={false} />;
   }
   return (
     <div className="pg-preview__lines">
@@ -175,7 +177,7 @@ export default function PagePicker({ onClose, closeAtOnce = onClose, onBrowsePag
       </div>
     );
   } else if (!entries) {
-    status = <div className="pg-picker__state" role="status"><p>Loading pages…</p></div>;
+    status = <SkeletonList rows={5} label="Loading pages…" onRetry={directory.refresh} />;
   } else if (!entries.length) {
     status = (
       <div className="pg-picker__state pg-picker__state--empty">

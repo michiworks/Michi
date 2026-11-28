@@ -43,7 +43,7 @@ describe('SourceTrace', () => {
 
   it('says what a run with no cited message read', () => {
     render(<SourceTrace source={{ ...run, read: { kind: 'workspace-homes', count: 2 }, evidence: [] }} onOpenSource={vi.fn()} />);
-    expect(screen.getByText('Read 2 workspace homes')).toBeTruthy();
+    expect(screen.getByText('Read 2 workspace overviews')).toBeTruthy();
   });
 
   it('marks a cited question unavailable when it cannot be opened', async () => {

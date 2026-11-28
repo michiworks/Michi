@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from 'express';
 import { DELEGATION_SCOPES, type DelegationScope } from 'michi-shared';
 import { requestAgentOwnerOrNull } from '../services/agentOwner';
+import { requireUiRequest } from './middleware/uiToken';
 import {
   confirmDelegationDraft,
   deleteDelegationPolicy,
@@ -8,6 +9,8 @@ import {
   effectiveDelegationPolicyForChat,
   readDelegationDraft,
   readDelegationPolicy,
+  readDelegationPolicyView,
+  readDelegationUsage,
   writeDelegationPolicy,
   type DelegationTarget,
   type ResolveDelegationDraftResult,
@@ -16,6 +19,8 @@ import {
 export interface DelegationPolicyRouteDeps {
   /** The Agent Runs gate: every route answers 404 while it is off. */
   isEnabled: () => boolean;
+  /** While true (Settings › Experimental › Workflows on), every write needs the UI (middleware/uiToken.ts). */
+  uiOnlyWrites?: () => boolean;
 }
 
 function param(req: Request, key: string): string {
@@ -49,7 +54,7 @@ function sendDraftResult(res: Response, result: ResolveDelegationDraftResult): v
 /** Delegation policies and the drafts agents propose (shared/src/delegationPolicy.ts documents the routes). */
 export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): express.Router {
   const router = express.Router();
-  const roots = ['/delegation-policies', '/delegation-policy-drafts'];
+  const roots = ['/delegation-policies', '/delegation-policies-usage', '/delegation-policies-view', '/delegation-policy-drafts'];
   router.use(roots, (_req, res, next) => {
     if (!deps.isEnabled()) { res.status(404).json({ error: 'custom_agents_disabled' }); return; }
     next();
@@ -60,6 +65,8 @@ export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): ex
     if (!id) res.status(401).json({ error: 'unauthenticated' });
     return id;
   };
+  // A recipe that runs without a plan card relies on the policy being the user's, so an agent's shell cannot write it.
+  const uiOnly = requireUiRequest({ when: () => deps.uiOnlyWrites?.() === true });
 
   router.get('/delegation-policies/effective', (req, res) => {
     const ownerUserId = owner(req, res);
@@ -67,6 +74,24 @@ export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): ex
     const nodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId : '';
     if (!nodeId) { res.status(400).json({ error: 'nodeId is required' }); return; }
     res.json({ policy: effectiveDelegationPolicyForChat(ownerUserId, nodeId) });
+  });
+
+  router.get(['/delegation-policies-usage/:scope', '/delegation-policies-usage/:scope/:id'], (req, res) => {
+    const ownerUserId = owner(req, res);
+    if (!ownerUserId) return;
+    const scopeTarget = target(req);
+    const usage = scopeTarget ? readDelegationUsage(ownerUserId, scopeTarget) : undefined;
+    if (usage === undefined) { res.status(404).json({ error: 'not_found' }); return; }
+    res.json(usage);
+  });
+
+  router.get(['/delegation-policies-view/:scope', '/delegation-policies-view/:scope/:id'], (req, res) => {
+    const ownerUserId = owner(req, res);
+    if (!ownerUserId) return;
+    const scopeTarget = target(req);
+    const view = scopeTarget ? readDelegationPolicyView(ownerUserId, scopeTarget) : undefined;
+    if (view === undefined) { res.status(404).json({ error: 'not_found' }); return; }
+    res.json(view);
   });
 
   const scoped = ['/delegation-policies/:scope', '/delegation-policies/:scope/:id'];
@@ -78,7 +103,7 @@ export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): ex
     if (policy === undefined) { res.status(404).json({ error: 'not_found' }); return; }
     res.json({ policy });
   });
-  router.put(scoped, (req, res) => {
+  router.put(scoped, uiOnly, (req, res) => {
     const ownerUserId = owner(req, res);
     if (!ownerUserId) return;
     const scopeTarget = target(req);
@@ -91,7 +116,7 @@ export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): ex
     else if (result.code === 'invalid_policy') res.status(400).json({ error: result.code, problems: result.problems });
     else res.status(409).json({ error: result.code, current: result.current });
   });
-  router.delete(scoped, (req, res) => {
+  router.delete(scoped, uiOnly, (req, res) => {
     const ownerUserId = owner(req, res);
     if (!ownerUserId) return;
     const scopeTarget = target(req);
@@ -110,11 +135,11 @@ export function setupDelegationPolicyRoutes(deps: DelegationPolicyRouteDeps): ex
     if (!found) { res.status(404).json({ error: 'not_found' }); return; }
     res.json(found);
   });
-  router.post('/delegation-policy-drafts/:draftId/confirm', (req, res) => {
+  router.post('/delegation-policy-drafts/:draftId/confirm', uiOnly, (req, res) => {
     const ownerUserId = owner(req, res);
     if (ownerUserId) sendDraftResult(res, confirmDelegationDraft(ownerUserId, param(req, 'draftId')));
   });
-  router.post('/delegation-policy-drafts/:draftId/discard', (req, res) => {
+  router.post('/delegation-policy-drafts/:draftId/discard', uiOnly, (req, res) => {
     const ownerUserId = owner(req, res);
     if (ownerUserId) sendDraftResult(res, discardDelegationDraft(ownerUserId, param(req, 'draftId')));
   });

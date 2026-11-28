@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { buildCommands, CommandContext, filterCommands, matchRange, selectRecentThreads, type Command } from './commands';
+import { buildCommands, CommandContext, commandScore, matchRanges, rankCommands, selectRecentThreads, type Command } from './commands';
 import type { Project, Tree } from './chatTypes';
 
 function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
@@ -24,7 +24,6 @@ function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
     activeTreeId: null,
     liveTrees: [],
     archivedTrees: [],
-    customAgentsEnabled: true,
     ...overrides,
   };
 }
@@ -46,13 +45,13 @@ describe('buildCommands', () => {
 
   it('offers Open Skills, which opens Settings › Skills, with or without a workspace, after the other actions', () => {
     const setPage = vi.fn();
-    const alone = buildCommands(makeCtx({ customAgentsEnabled: false, setPage }));
+    const alone = buildCommands(makeCtx({ setPage }));
     expect(alone.map((c) => c.id)).toEqual(['skills.open']);
     alone[0].run();
     expect(setPage).toHaveBeenCalledWith('skills');
     const companion = { name: 'Robin', ask: vi.fn(), today: vi.fn(), newConversation: vi.fn(), settings: vi.fn() };
     const actions = buildCommands(makeCtx({ hasActiveProject: true, companion })).filter((c) => c.group === 'action').map((c) => c.id);
-    expect(actions.slice(0, 5)).toEqual(['agents.open', 'companion.ask', 'companion.today', 'companion.new', 'companion.settings']);
+    expect(actions.slice(0, 4)).toEqual(['companion.ask', 'companion.today', 'companion.new', 'companion.settings']);
     expect(actions.indexOf('skills.open')).toBeGreaterThan(actions.indexOf('action.permissions'));
   });
 
@@ -68,20 +67,12 @@ describe('buildCommands', () => {
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'thread.new-temporary')).toBe(false);
   });
 
-  it('does not offer the removed All threads page', () => {
-    const cmds = buildCommands(makeCtx({ hasActiveProject: true }));
-    expect(cmds.some(c => c.id === 'nav.threads')).toBe(false);
-    expect(cmds.find(c => c.group === 'nav')?.id).toBe('nav.home');
-  });
-
   it('adds weave/digest/export/clear when selection has ≥2 items', () => {
     const cmds = buildCommands(makeCtx({ hasActiveProject: true, digestEnabled: true, selection: new Set(['n1', 'n2']) }));
     const actionIds = cmds.filter((c) => c.group === 'action').map((c) => c.id);
     expect(actionIds).toEqual(expect.arrayContaining([
       'action.weave', 'action.digest', 'action.export', 'action.clear',
     ]));
-    expect(actionIds).not.toContain('action.summary');
-    expect(actionIds).not.toContain('action.synthesize');
   });
 
   it('offers no Digest command while Settings › Digest is off', () => {
@@ -130,12 +121,6 @@ describe('the agent’s commands (DESIGN-v2 §1.2)', () => {
     expect(ids).not.toContain('companion.check');
     expect(ids).not.toContain('companion.pause');
   });
-
-  it('has none without the agent, and never the old "Ask the assistant" row', () => {
-    const cmds = buildCommands(makeCtx({ hasActiveProject: true }));
-    expect(cmds.some((cmd) => cmd.id.startsWith('companion.') || cmd.id === 'assistant.open')).toBe(false);
-    expect(buildCommands(makeCtx({ companion: companion() })).some((cmd) => cmd.label === 'Ask the assistant')).toBe(false);
-  });
 });
 
 describe('thread commands', () => {
@@ -166,7 +151,7 @@ describe('workspace commands', () => {
       ['Stocks', undefined],
       ['Bonds', 'Remote · Dev desktop'],
     ]);
-    expect(filterCommands(rows, 'dev desktop').map((c) => c.id)).toEqual(['workspace.switch.w2']);
+    expect(rankCommands(rows, 'dev desktop').map((c) => c.id)).toEqual(['workspace.switch.w2']);
   });
 
   it('finds a chat by the workspace it lives in, and marks where the words sit in a name', () => {
@@ -174,10 +159,53 @@ describe('workspace commands', () => {
       { id: 'a', group: 'chat', icon: 'chat', label: 'Fireworks', where: 'Tokyo trip', run: () => {} },
       { id: 'b', group: 'chat', icon: 'chat', label: 'Groceries', run: () => {} },
     ];
-    expect(filterCommands(rows, 'tokyo').map((c) => c.id)).toEqual(['a']);
-    expect(matchRange('Fireworks', ' WORK ')).toEqual([4, 8]);
-    expect(matchRange('Fireworks', 'tokyo')).toBeNull();
-    expect(matchRange('İstanbul', 'stan')).toBeNull();
+    expect(rankCommands(rows, 'tokyo').map((c) => c.id)).toEqual(['a']);
+    expect(matchRanges('Fireworks', ' WORK ')).toEqual([[4, 8]]);
+    expect(matchRanges('Fireworks', 'tokyo', ['Tokyo trip'])).toEqual([]);
+    expect(matchRanges('İstanbul', 'stan')).toEqual([]);
+  });
+});
+
+describe('ranking', () => {
+  const row = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, group: 'nav', icon: 'home', label, run: () => {}, ...extra });
+  const ids = (cmds: Command[], query: string) => rankCommands(cmds, query).map((c) => c.id);
+
+  it('finds each word on its own, in any order', () => {
+    const rows = [row('jobs', 'Open scheduled jobs'), row('perm', 'Permission settings'), row('arch', 'Archive current thread')];
+    expect(ids(rows, 'sched jobs')).toEqual(['jobs']);
+    expect(ids(rows, 'settings perm')).toEqual(['perm']);
+    expect(ids(rows, 'arch thread')).toEqual(['arch']);
+    // Every word has to match.
+    expect(ids(rows, 'sched perm')).toEqual([]);
+  });
+
+  it('puts a name that starts with the word first, then one with a word that starts with it, then the rest', () => {
+    const rows = [row('inside', 'Roadmaps'), row('word', 'Open map'), row('start', 'Map overview')];
+    expect(ids(rows, 'map')).toEqual(['start', 'word', 'inside']);
+    // Rows that match as well keep their order.
+    expect(ids([row('a', 'Open map'), row('b', 'Open maps')], 'map')).toEqual(['a', 'b']);
+  });
+
+  it('finds short words only where a word starts, and meta and workspace only there too', () => {
+    const rows = [row('home', 'Go to home'), row('open', 'Open map'), row('meta', 'Usage', { meta: 'latest' }), row('test', 'Tests')];
+    expect(ids(rows, 'o')).toEqual(['open']);
+    expect(ids(rows, 'test')).toEqual(['test']);
+  });
+
+  it('finds an abbreviation of a name, after every fuller match', () => {
+    const rows = [row('share', 'Share project'), row('shop', 'Shopping list')];
+    expect(ids(rows, 'shpr')).toEqual(['share']);
+    expect(matchRanges('Share project', 'shpr')).toEqual([[0, 2], [6, 8]]);
+    expect(commandScore(row('share', 'Share project'), 'shpr')).toBeLessThan(commandScore(row('shop', 'Shopping list'), 'shop')!);
+  });
+
+  it('finds words anywhere in Chinese and Japanese names, which have no spaces', () => {
+    const rows = [row('sync', '跨机器设置同步'), row('page', 'Pages、文件预览与批注')];
+    expect(ids(rows, '设置')).toEqual(['sync']);
+    expect(ids(rows, '预览')).toEqual(['page']);
+    expect(ids(rows, '跨机')).toEqual(['sync']);
+    expect(commandScore(rows[0], '跨机')).toBeGreaterThan(commandScore(rows[0], '设置')!);
+    expect(matchRanges('跨机器设置同步', '设置')).toEqual([[3, 5]]);
   });
 });
 

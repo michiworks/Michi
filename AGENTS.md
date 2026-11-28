@@ -5,14 +5,51 @@ resolve discrepancies. README.md documents architecture and setup; read relevant
 sections when needed, not the whole document before every edit.
 Keep this file in version control so new checkouts and worktrees receive the same
 project guidance. Keep personal preferences and machine-specific notes separate.
+Each line names a check that fails, points to a skill or doc, or says when it
+retires; a change that adds lines here removes or merges as many.
+
+## Working copy
+
+The main checkout stays on dev and holds no work in progress. Several sessions
+share it, and an Agent Run's worktree starts from its uncommitted changes unless
+its rule sets `worktreeBase: "head"` or its request sets `base: "head"`.
+Use `baseRef` to start clean at a named branch, tag or commit.
+Make changes in your own worktree (`git worktree add <path> -b <branch> dev`,
+then `node scripts/worktree-setup.mjs <path>`), commit there, and bring validated
+commits to dev from the main checkout with `git cherry-pick` or `git merge --ff-only`.
+
+## Working practices
+
+- Scale: one user, two or three machines, one data.db. Offer "keep as is" or
+  the smallest change first. A new mechanism, setting or option names the risk
+  it removes at this scale and when it would be worth adding, or stays out.
+  Check usage (data.db counts, logs) before extending a feature.
+- Reuse first: before new UI or a new mechanism, find the existing one
+  (`DESIGN.md`, `frontend/src/components/ui`, ComposerShell, `shared/src`,
+  `runtime/src/core`) and name it in the plan. Extend it when both share the
+  invariant, lifecycle and failure handling; never join look-alikes with a mode
+  flag. A bug fix covers its whole class (`agent-skills/fix-the-class/SKILL.md`).
+- Evidence: claims about cause or completion cite a file:line, command output,
+  log line or commit. Report which checks passed, failed or were incomplete,
+  and where a fix was verified (build; mock or real backend; local or remote;
+  Chromium or iPhone), or write "passed in X, not verified in Y".
+- Decisions: the user's decisions are the `已定（owner <date>）` lines in
+  `docs/design/ux-guidelines.md` and those in Michi Memory. Check them before
+  implementing, compare the result with the approved mock or spec, and when a
+  new design conflicts with one, say so and ask instead of overriding it.
+- Scope: one kind of change per commit; structure and behavior in separate
+  commits. Stage only this task's files; leave other sessions' uncommitted
+  files alone. A yes covers only what the question named. Before ending, list
+  each branch, worktree and mock you created as merged to local dev, waiting
+  for the user, or discarded.
 
 ## Commands
 
 Install with `npm install` from the root. The npm workspaces are `frontend/`,
-`backend/`, `shared/` and `runtime/` (`michi-runtime`, the agent runtime
-layer; the repo uses its TypeScript source unbuilt, and its `build` and
-`pack:check` scripts serve only the published package), plus the Electron
-wrapper in `electron/`. Node.js 22.19+ is required (`engines.node` in
+`backend/`, `shared/`, `review/` (`michi-review`, the review engine) and
+`runtime/` (`michi-runtime`, the agent runtime layer; the repo uses its
+TypeScript source unbuilt, and its `build` and `pack:check` scripts serve only
+the published package), plus the Electron wrapper in `electron/`. Node.js 22.19+ is required (`engines.node` in
 package.json): the backend uses built-in SQLite, and the Pi packages need 22.19.
 
 - `npm run dev`: builds shared code, then starts the backend esbuild watcher
@@ -52,6 +89,11 @@ package.json): the backend uses built-in SQLite, and the Pi packages need 22.19.
   (backend/test/runtimeBoundary.test.ts).
   `npm run typecheck -w michi-runtime` builds shared code, then checks src
   and tests.
+- `npm test -w michi-review` (`npm run test:review`): builds shared code and runs node --test
+  through ts-node on review/test/*.test.ts, the review engine package (`michi-review`: review service reads
+  and Send's write client, local git sources, Michi's read of a change; README in review/). Michi is its
+  host (backend/src/services/review/host.ts); tests that need Michi's database, routes or server stay in
+  backend/test. `npm run typecheck -w michi-review` checks src and tests.
 - `npm test -w michi-shared`: runs node --test through ts-node on
   shared/test/*.test.ts against shared source; no shared:build needed. Parity
   and integration tests of shared code stay with their consumers.
@@ -67,7 +109,9 @@ package.json): the backend uses built-in SQLite, and the Pi packages need 22.19.
   isolate a checkout; this disables reuse of an existing server.
 - `npm run check`: runs `test:contracts` (builds shared code and the Electron
   main process, then runs the root scripts/*.test.mjs files it lists), the
-  shared tests, `check:knip` and `check:deps`. Every root scripts/*.test.mjs
+  shared tests, `check:knip`, `check:deps` and `test:copy`
+  (frontend/src/vagueCopy.test.js: UX-CT-02 button names and failure words,
+  UX-CT-05 aria-label case; PENDING only shrinks). Every root scripts/*.test.mjs
   belongs in test:contracts or in a narrower test:* script (test:worktree,
   test:dev-port, test:perf and others). check:knip (scripts/knip-baseline.mjs)
   and check:deps (backend/scripts/dependencyRules.cjs: agents/** -> services/db
@@ -121,8 +165,8 @@ Choose validation by the behavior and dependencies affected:
   resolutions and interactions with newer changes. Repeat passed checks only when
   the resulting code, environment or evidence gives a reason to do so. A routine
   local merge does not require another full suite.
-- Merging into dev is a release: any session may push dev, and a push triggers
-  the remote install. Finish validation before merging, not after.
+- Merging into dev makes a release candidate: only the user pushes dev, and a
+  push triggers the remote install. Finish validation before merging, not after.
 
 During edits, use explicit test files, `test:related` with this task's source files,
 or a focused watch loop. When several independent test files are already selected,
@@ -154,18 +198,9 @@ npm run test:changed -w frontend
 npm run test:node -w frontend
 npm run test:dom -w frontend
 
-# Typecheck the affected workspace once after the final relevant TypeScript edits.
-npm run typecheck -w frontend
-
-# Backend typecheck builds shared before checking src and tests.
 # test:file's isolateUserDirs preload keeps tests out of ~/.michi (data.db, config, logs).
 npm run typecheck:tests -w backend
 npm run test:file -w backend -- test/pagesRepository.test.ts test/pageDatabaseWrites.test.ts
-
-# Full suites when the scope above warrants them.
-npm test -w frontend
-npm test -w backend
-npm run test:runtime
 ```
 
 - `test:changed` includes staged, unstaged and untracked changes. Common modules
@@ -183,10 +218,17 @@ npm run test:runtime
   stop only processes started for the current task. Lower concurrency or rerun
   the affected file when appropriate, rather than launching another full suite.
 - Do not pipe test output through `tail`: it hides progress and can mask failure.
-  Report which checks passed, failed or were incomplete. A successful focused
-  rerun does not make an earlier failed full run a full-suite pass.
+  A successful focused rerun does not make an earlier failed full run a
+  full-suite pass.
+- A new regression test counts once it has failed with the fix reverted; the
+  commit body says how.
 - `frontend/vitest.config.mts` owns Node globs and DOM exceptions. Some `.ts`
   files render hooks or use window-backed storage; keep those in the DOM project.
+- On Linux, Codex Agent Runs that write run commands behind Codex's network
+  proxy with a loopback of their own (CODEX_NETWORK_PROXY_ACTIVE).
+  scripts/loopbackNoProxy.cjs, loaded by the backend and runtime test preloads,
+  frontend/vitest.config.mts and e2e/playwright.config.ts, sends tests' loopback
+  requests direct; a new test entry point that starts local servers loads it too.
 - Golden write switches (e.g. MICHI_UPDATE_MCP_GOLDEN=1) take effect only with
   MICHI_GOLDEN_WRITE_CONFIRM=1; the test preloads drop inherited ones otherwise.
 - Cleanup branches: `npm run test:integrity -- dev` reports added
@@ -250,6 +292,8 @@ npm run test:runtime
   Cancelling a send rejected as busy must not cancel the previous turn. Late
   events from an older turn must not consume a newer turn's queue, invalidate its
   session binding or overwrite its foreground state.
+- Branch on status and error codes, never on error.message, statusDetail or
+  titles; a new turn error code goes into TURN_ERROR_CODES (`shared/src/turnErrors.ts`).
 - Preserve turn/assistant IDs and sequence watermarks across live streams,
   replay and hydration.
 - Kiro MCP HTTP entries require headers: [] even when empty; see

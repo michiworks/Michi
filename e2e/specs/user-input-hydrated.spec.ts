@@ -66,7 +66,7 @@ test('a question saved before this window opened can be answered from a phone', 
     await expect(yes).toBeEnabled();
     await yes.tap();
     await expect(yes).toHaveAttribute('aria-checked', 'true');
-    await card.getByRole('button', { name: 'Submit', exact: true }).tap();
+    await card.getByRole('button', { name: 'Send', exact: true }).tap();
     await expect.poll(() => responses.length).toBe(1);
     expect(responses[0]).toMatchObject({ requestId: 3, interactionId: 'turn-1:input:3', answers: [{ id: 'q1', answer: 'Yes, send it' }] });
   } finally {

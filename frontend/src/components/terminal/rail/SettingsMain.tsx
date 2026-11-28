@@ -12,6 +12,7 @@ import { useBackendConnections } from '../../../state/useBackendConnections';
 import { useAuthSession } from '../../../services/auth';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { useCompanionName } from '../../../state/companion/companionName';
+import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailability';
 import { getElectron } from '../../../lib/electronBridge';
 import { AppearancePane } from '../pages/settings/AppearancePane';
 import {
@@ -26,13 +27,16 @@ import { subscribeSettingsRequests, takeSettingsReveal } from './settingsRequest
 import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
 import { deferredComponent } from '../../deferredComponent';
+import { SettingsEmpty, SettingsSkeleton } from '../pages/settings/SettingsStatus';
+import { usePageTrash } from '../pages/settings/HistoryList';
 import '../pages/Settings.css';
 import './rail.css';
 
 function LoadingSettings() {
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = window.setTimeout(() => setSlow(true), 9000); return () => window.clearTimeout(timer); }, []);
-  return <div role="status">{slow ? <>Settings is taking longer to load. <button type="button" className="t-text-btn" onClick={() => window.location.reload()}>Reload window</button></> : 'Loading settings…'}</div>;
+  if (!slow) return <SettingsSkeleton />;
+  return <div className="settings-section__status" role="status">Settings is taking longer to load. <button type="button" className="t-text-btn" onClick={() => window.location.reload()}>Reload window</button></div>;
 }
 
 // Keep the Settings shell and local appearance controls ready. Other pages
@@ -49,10 +53,11 @@ const ArchivedPane = deferredComponent(async () => ({ default: (await import('..
 const SkillsPane = deferredComponent(async () => ({ default: (await import('../pages/settings/SkillsPane')).SkillsPane }), loading);
 const CompanionSettings = deferredComponent(() => import('../companion/CompanionSettings'), loading);
 const DelegationPane = deferredComponent(async () => ({ default: (await import('../pages/settings/DelegationPane')).DelegationPane }), loading);
+const WorkflowsPane = deferredComponent(async () => ({ default: (await import('../pages/settings/WorkflowsPane')).WorkflowsPane }), loading);
 
 /** One import per idle period. A cold Settings visit shares the pending import. */
 export function prefetchSettings(): () => void {
-  const loads = [GeneralTopicPage, ModelPane, BackupPane, MemoryPane, TrashPane, ArchivedPane, SkillsPane, CompanionSettings, DelegationPane].map((pane) => pane.preload);
+  const loads = [GeneralTopicPage, ModelPane, BackupPane, MemoryPane, TrashPane, ArchivedPane, SkillsPane, CompanionSettings, DelegationPane, WorkflowsPane].map((pane) => pane.preload);
   let cancel = () => {};
   let stopped = false;
   const schedule = () => {
@@ -99,7 +104,7 @@ function countGroups(nodes: Record<string, ChatNodeState>, belongs: (node: ChatN
  * workspaces, and archived threads plus archived nodes. The assistant's
  * system workspace keeps its history out of both.
  */
-function useHistoryCounts(): { trash: number; archived: number } {
+function useHistoryCounts() {
   const { projects } = useChatProjects();
   const hidden = useMemo(() => systemWorkspaceIds(projects), [projects]);
   const shown = useMemo(() => projects.filter((project) => !hidden.has(project.id)), [projects, hidden]);
@@ -111,7 +116,9 @@ function useHistoryCounts(): { trash: number; archived: number } {
     liveProjectIds.has(node.projectId) && isArchiveGroupId(node.deletionGroupId))
     + shown.reduce((sum, project) => sum + (project.deletedAt ? 0 : project.trees.filter((tree) => tree.archivedAt && nodes[tree.rootNodeId] && !nodes[tree.rootNodeId].deletedAt).length), 0),
   [liveProjectIds, shown]));
-  return { trash: trashGroups + deletedProjects, archived };
+  const pages = usePageTrash(shown);
+  const pageCount = shown.reduce((sum, project) => sum + (project.deletedAt ? 0 : pages.pageTrash.get(project.id)?.length ?? 0), 0);
+  return { trash: trashGroups + deletedProjects + pageCount, archived, pages };
 }
 
 /** The element of a page that shows a setting, found by the name a search result carries. */
@@ -125,8 +132,9 @@ function findSetting(root: HTMLElement, label: string): HTMLElement | null {
 export type SettingsLevel = 'menu' | 'section';
 
 /** The desktop window's navigation: search, then every page in its group. */
-function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, metaAgentAlert, searchRef }: {
+function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, history, metaAgentAlert, searchRef }: {
   page: SettingsPage;
+  pages: readonly SettingsPage[];
   /** The agent's name: Settings › <name>'s label. */
   name: string;
   query: string;
@@ -139,7 +147,6 @@ function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, meta
   searchRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const signedIn = !!useAuthSession()?.user;
-  const customAgents = useChatProjects().agentStatus?.customAgentsEnabled === true;
   const machineIssue = useBackendConnections().some((connection) => connection.id !== LOCAL_BACKEND_CONNECTION_ID && connection.tunnelStatus === 'error');
   const baseId = useId();
   const alert: Partial<Record<SettingsPage, string>> = {
@@ -167,9 +174,8 @@ function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, meta
         return <div key={group.title} className="settings-window__group" role="group" aria-labelledby={headingId}>
           <h2 id={headingId} className="settings-window__heading">{group.title}</h2>
           {group.pages.map((item) => {
-            const info = SETTINGS_PAGES[item];
-            if ((item === 'account' && !signedIn) || info.only === 'phone' || (info.only === 'app' && !getElectron()) || (info.customAgents && !customAgents)) return null;
-            const Icon = info.icon;
+            if (!pages.includes(item) || (item === 'account' && !signedIn)) return null;
+            const Icon = SETTINGS_PAGES[item].icon;
             const label = settingsPageLabel(item, name);
             const status = alert[item];
             const count = item === 'trash' || item === 'archived' ? String(history[item] || '') : '';
@@ -191,12 +197,12 @@ function WindowNav({ page, name, query, onQuery, onOpen, onSubmit, history, meta
 }
 
 /** Matching settings, each with where it is; picking one opens its page there. */
-function SearchResults({ query, results, onPick }: { query: string; results: SettingsSearchResult[]; onPick: (result: SettingsSearchResult) => void }) {
+function SearchResults({ query, results, onPick, onClear }: { query: string; results: SettingsSearchResult[]; onClear: () => void; onPick: (result: SettingsSearchResult) => void }) {
   return (
     <section className="terminal-settings-content settings-window__results term-scrollbar" aria-label="Search results">
-      <p className="settings-window__count" role="status">
-        {results.length === 0 ? <>No settings match “{query.trim()}”.</> : <>{results.length} {results.length === 1 ? 'setting matches' : 'settings match'} “{query.trim()}”</>}
-      </p>
+      {results.length === 0 ? <SettingsEmpty size="card" icon={<SearchIcon aria-hidden="true" />}>
+        <p role="status">No settings match “{query.trim()}”.</p><Button onClick={onClear}>Clear search</Button>
+      </SettingsEmpty> : <p className="settings-window__count" role="status">{results.length} {results.length === 1 ? 'setting matches' : 'settings match'} “{query.trim()}”</p>}
       {results.length > 0 && <ul className="settings-window__hits">
         {results.map((result) => <li key={`${result.page}:${result.group ?? ''}:${result.label}`}>
           <button type="button" className="settings-window__hit" onClick={() => onPick(result)}>
@@ -207,7 +213,6 @@ function SearchResults({ query, results, onPick }: { query: string; results: Set
           </button>
         </li>)}
       </ul>}
-      {results.length === 0 && <p className="settings-window__tip">Try a setting’s name, like Reduce motion, or a word such as theme or permissions.</p>}
     </section>
   );
 }
@@ -228,9 +233,10 @@ function SearchResults({ query, results, onPick }: { query: string; results: Set
  * (Pages upkeep's alert) can open a page directly. A request that names a
  * setting (settingsRequests.ts) points at it once its page shows.
  */
-export default function SettingsMain({ page, onPageChange, workspaceReady = true, onNav, view: hostView, onViewChange, stacked = false, backRef, onHeaderAction }: {
+export default function SettingsMain({ page, onPageChange, workspaceReady = true, onNav, view: hostView, onViewChange, stacked = false, backRef, onHeaderAction, onClose }: {
   page: SettingsPage;
   onPageChange: (page: SettingsPage) => void;
+  onClose?: () => void;
   workspaceReady?: boolean;
   onNav: (page: PageId) => void;
   view?: SettingsLevel;
@@ -246,6 +252,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
 }) {
   const { activeProject, agentStatus } = useChatProjects();
   const customAgents = agentStatus?.customAgentsEnabled === true;
+  const scriptWorkflows = useWorkflowsSettingsShown();
   const history = useHistoryCounts();
   const metaAgentAlert = useMetaAgentSettingsAlert();
   const name = useCompanionName();
@@ -300,12 +307,17 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
     return subscribeSettingsRequests(take);
   }, [page]);
 
-  const results = useMemo(() => stacked ? [] : searchSettings(query,
-    (Object.keys(SETTINGS_PAGES) as SettingsPage[]).filter((id) => SETTINGS_PAGES[id].only !== 'phone' && (SETTINGS_PAGES[id].only !== 'app' || !!getElectron())
-      && (!SETTINGS_PAGES[id].customAgents || customAgents)),
+  const electron = getElectron();
+  const windowPages = useMemo(() => SETTINGS_GROUPS.flatMap(group => group.pages).filter(id => {
+    const info = SETTINGS_PAGES[id];
+    if (info.only === 'web' && electron) return false;
+    if (info.only === 'app' && !electron) return false;
+    return (!info.customAgents || customAgents) && (!info.scriptWorkflows || scriptWorkflows);
+  }), [electron, customAgents, scriptWorkflows]);
+  const results = useMemo(() => stacked ? [] : searchSettings(query, windowPages,
     (id) => SETTINGS_GROUPS.find((group) => group.pages.includes(id))?.title ?? '',
-    { name, vibrancy: !!getElectron()?.hasVibrancy, runtime: agentStatus?.runtime }),
-  [query, stacked, name, customAgents, agentStatus?.runtime]);
+    { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime }),
+  [query, stacked, windowPages, name, electron, agentStatus?.runtime]);
   const pick = (result: SettingsSearchResult) => {
     openPage(result.page, result.label);
     requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
@@ -349,7 +361,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
 
   const registerBack = useCallback((close: (() => void) | null) => { if (backRef) backRef.current = close; }, [backRef]);
 
-  const waiting = <div role="status">Loading workspaces…</div>;
+  const waiting = <SettingsSkeleton />;
   const heading = <h1 ref={headingRef} tabIndex={-1} className="terminal-settings-heading">{label}</h1>;
   let body: React.ReactNode;
   switch (page) {
@@ -366,7 +378,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
       body = workspaceReady ? <MemoryPane onNav={onNav} /> : waiting;
       break;
     case 'trash':
-      body = <TrashPane onNav={onNav} />;
+      body = <TrashPane onNav={onNav} pages={history.pages} />;
       break;
     case 'archived':
       body = <ArchivedPane onNav={onNav} />;
@@ -380,16 +392,21 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
     case 'delegation':
       body = <DelegationPane />;
       break;
+    case 'workflows':
+      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} />;
+      break;
     default:
       body = <GeneralTopicPage page={page} workspaceReady={workspaceReady} onNav={onNav} />;
   }
+  const closeButton = !stacked && onClose && <button type="button" className="ui-overlay-close settings-window__close" aria-label="Close" onClick={onClose}><CloseIcon aria-hidden="true" /></button>;
   const action = stacked ? null : headerAction;
   const content = (
     <section id={contentId} ref={contentRef} className="terminal-settings-content term-scrollbar" aria-label={label}
       key={`${page}:${target?.seq ?? 0}`}>
       {/* The heading keeps its place as an action comes and goes, so focus on it stays. */}
-      {!titled && <div className="settings-titlebar" data-action={action ? '' : undefined}>{heading}
+      {!titled && <div className="settings-titlebar" data-action={action || closeButton ? '' : undefined}>{heading}
         {action && <Button variant="primary" onClick={action.onClick}>{action.icon && <action.icon aria-hidden="true" />}{action.label}</Button>}
+        {closeButton}
       </div>}
       <SettingsTargetContext.Provider value={target?.label ?? null}>
         <SettingsOpenContext.Provider value={openPage}>
@@ -425,10 +442,11 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
     <SettingsLayoutContext.Provider value="window">
       <SettingsAsideContext.Provider value={aside}>
         <div className="terminal-settings terminal-settings--window" data-page={page} data-cards="">
-          <WindowNav page={page} name={name} query={query} onQuery={setQuery} onOpen={(next) => openPage(next)}
+          {(searching || titled) && closeButton}
+          <WindowNav page={page} pages={windowPages} name={name} query={query} onQuery={setQuery} onOpen={(next) => openPage(next)}
             onSubmit={() => { if (results[0]) pick(results[0]); }}
             history={workspaceReady ? history : { trash: 0, archived: 0 }} metaAgentAlert={metaAgentAlert} searchRef={searchRef} />
-          {searching ? <SearchResults query={query} results={results} onPick={pick} /> : content}
+          {searching ? <SearchResults onClear={() => { setQuery(''); searchRef.current?.focus(); }} query={query} results={results} onPick={pick} /> : content}
         </div>
         {/* Beside the window, outside its edge; drawn only while something is in it. Inside the
             dialog, so it shares the window's focus, Escape and motion, and a click on it is not one on the scrim. */}

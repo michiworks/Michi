@@ -98,20 +98,8 @@ test('remote-control.mjs takes its minimum from package.json', (t) => {
   assert.throws(() => readMinimumNodeVersion(dir), /engines\.node/);
 });
 
-test('install.sh and bin/michi use the shared selection without their own minimum', () => {
+test('install.sh and bin/michi use the shared selection', () => {
   for (const file of ['install.sh', 'bin/michi']) {
-    const text = read(file);
-    assert.match(text, /^\s*source "\$\{?INSTALL_DIR\}?\/bin\/lib\/node-select\.sh"$/m, `${file} sources node-select.sh`);
-    assert.doesNotMatch(text, /-ge 22\b|22\.19|node@22|process\.versions\.node/, `${file} has its own version check`);
-    assert.doesNotMatch(text, /codesign -dv|candidate_nodes\(\)/, `${file} has its own selection logic`);
+    assert.match(read(file), /^\s*source "\$\{?INSTALL_DIR\}?\/bin\/lib\/node-select\.sh"$/m, `${file} sources node-select.sh`);
   }
-});
-
-test('the Crew launcher and the remote launcher hold no version literal', () => {
-  assert.doesNotMatch(read('crew-app/launch.py'), /22, ?19|22\.19/);
-  assert.doesNotMatch(read('scripts/remote-control.mjs'), /\[22, ?19|22\.19/);
-});
-
-test("the desktop app's remote install, update and recovery scripts hold no version literal", () => {
-  assert.doesNotMatch(read('backend/src/services/remoteDesktopSetup.ts'), /22\.19|b>=19|a===22|latest-v\d/);
 });

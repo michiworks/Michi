@@ -2,11 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { NormalizedEvent } from '../src/contract/events';
 import { discardBackgroundTurn } from '../src/core/backgroundTurns';
-import * as root from '../src/index';
-
-test('the package root exports discardBackgroundTurn', () => {
-  assert.equal(root.discardBackgroundTurn, discardBackgroundTurn);
-});
 
 test('a discarded background turn is cancelled first, then drained to its end', async () => {
   const steps: string[] = [];

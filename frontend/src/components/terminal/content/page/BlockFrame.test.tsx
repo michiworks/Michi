@@ -90,7 +90,11 @@ describe('BlockFrame', () => {
   });
 
   it('keeps sources folded until asked, then lists them; a known conversation opens its thread', async () => {
-    const { chrome } = renderFrame();
+    const onOpen = vi.fn();
+    renderFrame(plan, makeChrome('ok', { sources: vi.fn(() => [
+      { key: '0', kind: 'conversation' as const, label: 'KiroCrew · S7', detail: '2d', onOpen },
+      { key: '1:path', kind: 'file' as const, label: 'crew-mcp/tests/fixtures.ts', path: 'crew-mcp/tests/fixtures.ts' },
+    ]) }));
     expect(screen.queryByRole('dialog', { name: 'Sources for Plan vs actual' })).toBeNull();
     const button = screen.getByRole('button', { name: 'Sources 2' });
     fireEvent.click(button);
@@ -101,24 +105,9 @@ describe('BlockFrame', () => {
     const thread = within(pop).getByRole('button', { name: /KiroCrew · S7/ });
     await waitFor(() => expect(document.activeElement).toBe(thread));
     fireEvent.click(thread);
-    expect(chrome!.openThread).toHaveBeenCalledWith('t7');
+    expect(onOpen).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog', { name: 'Sources for Plan vs actual' })).toBeNull();
     expect(document.activeElement).toBe(button);
-  });
-
-  it('has no Sources and no Edit on a data block without sources', () => {
-    renderFrame({ type: 'metrics', id: 'm', items: [{ label: 'Used', value: '7 days' }] });
-    expect(screen.queryByRole('button', { name: /Sources/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Branch' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy();
-  });
-
-  it('branches with the block', () => {
-    const { chrome } = renderFrame();
-    fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
-    expect(chrome!.branch).toHaveBeenCalledWith(plan);
   });
 
   describe('Ask', () => {
@@ -286,73 +275,6 @@ describe('BlockFrame', () => {
       expect((screen.getByRole('textbox', { name: /^Edit / }) as HTMLTextAreaElement).value).toBe('S3 naming is snake_case.');
     });
 
-    it('does not edit another paragraph when a piece id shifts to it', async () => {
-      // `intro~1` was "Second." — a paragraph added above makes `intro~1` "New first." and moves "Second." to `intro~2`.
-      const piece = { type: 'markdown', id: 'intro~1', text: 'Second.' } as MichiPageBlock;
-      const chrome = makeChrome('stale');
-      const { rerender } = renderFrame(piece, chrome, { segmentOf: 'intro' });
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      fireEvent.change(screen.getByRole('textbox', { name: /^Edit / }), { target: { value: 'Second, edited.' } });
-      fireEvent.click(screen.getByText('Save', { selector: 'button' }), mouse);
-      await flush();
-      const next = makeChrome('ok', { generatedAt: 200 });
-      rerender({ chrome: next, block: { type: 'markdown', id: 'intro~1', text: 'New first.' } });
-      expect(screen.queryByRole('button', { name: 'Reapply' })).toBeNull();
-      expect(screen.getByLabelText('What the block says now').textContent).toBe('New first.');
-      expect(next.apply).not.toHaveBeenCalled();
-      // A piece of the same block with the same words still matches: an unrelated edit elsewhere in the block.
-      rerender({ chrome: next, block: piece });
-      expect(screen.getByRole('button', { name: 'Reapply' })).toBeTruthy();
-    });
-
-    it('keeps editing a piece that became a block of its own with the same words', async () => {
-      // An edit elsewhere in `intro` cut it into one block per paragraph: `intro~1` is now a block, saying what it said.
-      const piece = { type: 'markdown', id: 'intro~1', text: 'Second.' } as MichiPageBlock;
-      const { rerender } = renderFrame(piece, makeChrome('ok'), { segmentOf: 'intro' });
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      fireEvent.change(screen.getByRole('textbox', { name: /^Edit / }), { target: { value: 'Second, edited.' } });
-      const next = makeChrome('ok', { generatedAt: 200 });
-      rerender({ chrome: next, block: { ...piece }, segmentOf: undefined });
-      expect(screen.queryByLabelText('What the block says now')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Reapply' }), mouse);
-      await flush();
-      expect(next.apply).toHaveBeenCalledWith(
-        [{ op: 'update', id: 'intro~1', block: { type: 'markdown', id: 'intro~1', text: 'Second, edited.' } }], 'Page updated', 200,
-      );
-    });
-
-    it('adds a new block under a piece that became a block of its own, where it stands', async () => {
-      const piece = { type: 'markdown', id: 'intro~1', text: 'Second.' } as MichiPageBlock;
-      const chrome = makeChrome('ok');
-      const { rerender } = renderFrame(piece, chrome, { segmentOf: 'intro' });
-      fireEvent.click(screen.getByRole('button', { name: 'Add block below' }));
-      fireEvent.change(screen.getByRole('textbox', { name: 'New text' }), { target: { value: 'After second' } });
-      rerender({ block: { ...piece }, segmentOf: undefined });
-      fireEvent.click(screen.getByText('Add', { selector: 'button' }), mouse);
-      await flush();
-      expect(chrome.findBlock).not.toHaveBeenCalled();
-      expect(chrome.orphan).not.toHaveBeenCalled();
-      expect(chrome.apply).toHaveBeenCalledWith(
-        [{ op: 'insert', after: 'intro~1', block: { type: 'markdown', text: 'After second' } }], 'Block added', 100,
-      );
-    });
-
-    it('adds a new block under the words it was opened below, wherever they went', async () => {
-      const piece = { type: 'markdown', id: 'intro~1', text: 'Second.' } as MichiPageBlock;
-      const findBlock = vi.fn(() => 'intro~2');
-      const chrome = makeChrome('ok', { findBlock });
-      const { rerender } = renderFrame(piece, chrome, { segmentOf: 'intro' });
-      fireEvent.click(screen.getByRole('button', { name: 'Add block below' }));
-      fireEvent.change(screen.getByRole('textbox', { name: 'New text' }), { target: { value: 'After second' } });
-      rerender({ block: { type: 'markdown', id: 'intro~1', text: 'New first.' } });
-      fireEvent.click(screen.getByText('Add', { selector: 'button' }), mouse);
-      await flush();
-      expect(findBlock).toHaveBeenCalledWith(JSON.stringify(['intro', 'markdown', 'Second.', '', null, null, null]));
-      expect(chrome.apply).toHaveBeenCalledWith(
-        [{ op: 'insert', after: 'intro~2', block: { type: 'markdown', text: 'After second' } }], 'Block added', 100,
-      );
-    });
-
     it('keeps a new block’s words for the page when what it went under is gone', async () => {
       const chrome = makeChrome('ok');
       const { rerender } = renderFrame(note, chrome);
@@ -506,86 +428,28 @@ describe('BlockFrame', () => {
   });
 
   describe('marks', () => {
-    it('tags a block the person edited, and offers to hand it back', async () => {
-      const { chrome } = renderFrame({ ...note, edit: { at: 5, anchor: null } });
+    it('tags a block the person edited', () => {
+      renderFrame({ ...note, edit: { at: 5, anchor: null } });
       expect(screen.getByText('You edited')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: /Hand back to agent/ }));
-      await flush();
-      expect(chrome!.apply).toHaveBeenCalledWith([{ op: 'release', id: 'md' }], 'Handed back to the agent', undefined);
-    });
-
-    it('shows an agent note as one', () => {
-      renderFrame({ type: 'markdown', id: 'n', text: 'Decided in S3 already; the block above may be outdated.', staleFor: 'md' });
-      expect(screen.getByText('Agent note')).toBeTruthy();
-    });
-
-    it('has no hand-back for a block the agent wrote', () => {
-      renderFrame(note);
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      expect(screen.queryByRole('menuitem', { name: /Hand back/ })).toBeNull();
     });
   });
 
   describe('block menu', () => {
-    it('lists Ask, Branch, Sources, Copy, moves and Delete', () => {
-      renderFrame();
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      const menu = screen.getByRole('menu', { name: 'Block menu for Plan vs actual' });
-      const names = within(menu).getAllByRole('menuitem').map((i) => i.textContent);
-      expect(names).toEqual(['Ask/', 'Branch from here', 'Sources2', 'Copy text', 'Copy link', 'Move up', 'Move down', 'Delete⌫']);
-    });
-
-    it('copies, links, moves and deletes', async () => {
-      const { chrome } = renderFrame();
-      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy text' }));
-      expect(chrome!.copy).toHaveBeenCalledWith([plan]);
-      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy link' }));
-      expect(chrome!.copyLink).toHaveBeenCalledWith('pa');
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
-      expect(chrome!.move).toHaveBeenCalledWith('pa', -1);
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      fireEvent.click(screen.getByRole('menuitem', { name: /Delete/ }));
-      await flush();
-      expect(chrome!.apply).toHaveBeenCalledWith([{ op: 'delete', id: 'pa' }], 'Deleted block', undefined);
-      // Gone from reach until the page drops it: no chrome, not focusable.
-      const group = screen.getByRole('group', { name: 'Plan vs actual' });
-      expect(group.dataset.removing).toBe('true');
-      expect(group.hasAttribute('inert')).toBe(true);
-      expect(screen.queryByRole('toolbar')).toBeNull();
-    });
-
-    it('disables Move while another move is on its way', () => {
-      renderFrame(plan, makeChrome('ok', { moving: vi.fn(() => true) }));
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      expect(screen.getByRole('menuitem', { name: 'Move up' }).getAttribute('aria-disabled')).toBe('true');
-      expect(screen.getByRole('menuitem', { name: 'Move down' }).getAttribute('aria-disabled')).toBe('true');
-    });
-
-    it('disables the move off either end', () => {
-      renderFrame(plan, makeChrome(), { index: 0, count: 1 });
-      fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-      expect(screen.getByRole('menuitem', { name: 'Move up' }).getAttribute('aria-disabled')).toBe('true');
-      expect(screen.getByRole('menuitem', { name: 'Move down' }).getAttribute('aria-disabled')).toBe('true');
-    });
-
     it('opens Ask from the menu', () => {
-      renderFrame();
+      renderFrame(plan, makeChrome('ok', { menuEntries: (_block, actions) => [{ id: 'ask', label: 'Ask', onSelect: actions.ask }] }));
       fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
       fireEvent.click(screen.getByRole('menuitem', { name: /Ask/ }));
       expect(screen.getByRole('dialog', { name: 'Ask about Plan vs actual' })).toBeTruthy();
     });
 
     it('moves with the keyboard and closes on Escape', () => {
-      const { chrome } = renderFrame();
+      const copy = vi.fn();
+      renderFrame(plan, makeChrome('ok', { menuEntries: () => [{ id: 'select', label: 'Select', onSelect: vi.fn() }, { id: 'copy', label: 'Copy text', onSelect: copy }] }));
       const handle = screen.getByRole('button', { name: 'Block menu' });
       fireEvent.click(handle);
       fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
       fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
-      expect(chrome!.branch).toHaveBeenCalledWith(plan);
+      expect(copy).toHaveBeenCalledOnce();
       fireEvent.click(handle);
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       expect(screen.queryByRole('menu')).toBeNull();
@@ -616,6 +480,10 @@ describe('BlockFrame', () => {
       fireEvent.keyDown(group, { key: 'Backspace' });
       await flush();
       expect(chrome!.apply).toHaveBeenCalledWith([{ op: 'delete', id: 'pa' }], 'Deleted block', undefined);
+      // Gone from reach until the page drops it: no chrome, not focusable.
+      expect(group.dataset.removing).toBe('true');
+      expect(group.hasAttribute('inert')).toBe(true);
+      expect(screen.queryByRole('toolbar')).toBeNull();
     });
   });
 
@@ -670,7 +538,8 @@ describe('BlockFrame', () => {
 
   describe('toolbar', () => {
     it('is one tab stop; the arrow keys move along it', () => {
-      renderFrame();
+      const entry = (id: string, label: string) => ({ id, label, onSelect: vi.fn() });
+      renderFrame(plan, makeChrome('ok', { menuEntries: () => [entry('select', 'Select'), entry('ask', 'Ask'), entry('sources', 'Sources'), entry('archive', 'Archive')] }));
       const toolbar = screen.getByRole('toolbar', { name: 'Actions for Plan vs actual' });
       const buttons = within(toolbar).getAllByRole('button');
       expect(buttons.map((b) => b.tabIndex)).toEqual([0, -1, -1, -1]);
@@ -780,41 +649,24 @@ describe('BlockFrame', () => {
 
     it('selects on ⌘-click and Shift-click instead of acting', () => {
       const { chrome } = renderFrame();
-      fireEvent.click(screen.getByRole('button', { name: 'Branch' }), { metaKey: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Ask' }), { metaKey: true });
       expect(chrome!.select).toHaveBeenLastCalledWith('pa', 'toggle');
-      expect(chrome!.branch).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
       fireEvent.click(screen.getByRole('group', { name: 'Plan vs actual' }), { shiftKey: true });
       expect(chrome!.select).toHaveBeenLastCalledWith('pa', 'extend');
     });
 
-    it('marks a selected block and starts a margin drag from the margin itself', () => {
-      const { chrome } = renderFrame(plan, makeChrome(), { selected: true });
+    it('marks a selected block', () => {
+      renderFrame(plan, makeChrome(), { selected: true });
       const group = screen.getByRole('group', { name: 'Plan vs actual' });
       expect(group.dataset.selected).toBe('true');
       expect(screen.getByRole('checkbox', { name: 'Select Plan vs actual' }).getAttribute('aria-checked')).toBe('true');
-      const margin = group.querySelector('.michi-doc-block__margin')!;
-      fireEvent.pointerDown(margin, { button: 0 });
-      expect(chrome!.marginDown).toHaveBeenCalledWith('pa');
-      fireEvent.pointerEnter(margin);
-      expect(chrome!.marginEnter).toHaveBeenCalledWith('pa');
     });
 
-    it('marks a piece of an agent Markdown block with the block it came from', () => {
-      renderFrame({ type: 'markdown', id: 'intro~1', text: 'Second paragraph.' }, makeChrome(), { segmentOf: 'intro' });
-      const group = screen.getByRole('group', { name: 'Second paragraph.' });
-      expect(group.dataset.blockId).toBe('intro~1');
-      expect(group.dataset.segmentOf).toBe('intro');
-    });
-
-    it('a nested block has its chrome on the toolbar: no margin, no checkbox, no moves', () => {
+    it('a nested block has no margin: no checkbox and no block menu', () => {
       renderFrame(note, makeChrome(), { index: undefined });
       expect(screen.queryByRole('checkbox')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Block menu' })).toBeNull();
-      const toolbar = screen.getByRole('toolbar', { name: /Actions for/ });
-      expect(within(toolbar).getByRole('button', { name: 'Add block below' })).toBeTruthy();
-      fireEvent.click(within(toolbar).getByRole('button', { name: 'More actions' }));
-      expect(screen.queryByRole('menuitem', { name: 'Move up' })).toBeNull();
-      expect(screen.getByRole('menuitem', { name: /Delete/ })).toBeTruthy();
     });
   });
 });

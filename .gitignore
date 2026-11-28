@@ -79,6 +79,8 @@ dist-electron/
 /.claude/rules/*
 !/.claude/rules/testing.md
 .playwright-mcp/
+# Impeccable review output. Its config and the critiques already recorded stay tracked.
+/.impeccable/
 .sisyphus/
 .worktrees/
 .omc/

@@ -8,7 +8,8 @@ import {
 } from '../../../../state/prefs';
 import { Button, Switch } from '../../../ui/controls';
 import { ACCENT_HUES, DARK_PALETTES, PALETTES, resolveAccent } from '../../tokens';
-import { Radio, Segmented, type RadioOption } from './controls';
+import { Segmented } from '../../../ui/Segmented';
+import { Radio, type RadioOption } from './controls';
 import { DIM_STRENGTH_MIN, dimStrength, rememberDimStrength, toggleFocusDim } from './focusDim';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SETTINGS_PREVIEW_WIDTH, useSettingsAside, useSettingsAsideRoom, useSettingsLayout, useSettingsTarget } from './settingsPhone';
@@ -56,10 +57,9 @@ function CornerRadiusPreview() {
  * one of them opens Advanced (settingsSearch.ts lists them under 'Advanced').
  */
 const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
-  'Interface font', 'Message font', 'Composer size', 'Code blocks', 'Code wrap', 'Corner radius',
+  'Interface font', 'Composer size', 'Code blocks', 'Code wrap', 'Corner radius',
   'Sidebar row style', 'Sidebar timestamps', 'Window glass', 'Sidebar glass',
-  'Dim strength', 'Pane width mode',
-  'Default pane width', 'Single-pane reading width', 'Chrome rules',
+  'Single-pane reading width', 'Chrome rules',
 ]);
 
 /**
@@ -68,14 +68,15 @@ const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
  * Composer size (a phone's Text size covers it) and pane layout.
  */
 const ADVANCED_UNNAMED = ['Code wrap', 'Sidebar row style', 'Sidebar timestamps'];
-const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Dim strength', 'Pane width mode', 'Default pane width',
-  'Single-pane reading width', 'Chrome rules'];
+const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width', 'Chrome rules'];
 
 const PALETTE_CHOICES: ReadonlyArray<{ value: TerminalPalette; label: string }> = [
   { value: 'bone', label: 'Bone' },
   { value: 'slate', label: 'Slate' },
+  { value: 'white', label: 'White' },
   { value: 'monokai', label: 'Monokai' },
   { value: 'gruvbox', label: 'Gruvbox' },
+  { value: 'black', label: 'Black' },
 ];
 
 /**
@@ -125,7 +126,7 @@ const DENSITIES: ReadonlyArray<{ value: SidebarDensity; label: string }> = [
 /** What Advanced holds, for the row that opens it. */
 function advancedSummary({ desktop }: { desktop: boolean }): string {
   const more = ADVANCED_UNNAMED.length + (desktop ? ADVANCED_UNNAMED_DESKTOP.length : 0);
-  return `Fonts, code blocks, glass, corner radius and ${more} more`;
+  return `Font, code blocks, glass, corner radius and ${more} more`;
 }
 
 /** Px values as the segments show them: "16", "14.5". */
@@ -167,7 +168,7 @@ function AppearancePreview() {
 /** The palettes as small windows in their own colours, the current one ringed. */
 function PalettePicker({ value, onPick }: { value: TerminalPalette; onPick: (palette: TerminalPalette) => void }) {
   return (
-    <div className="settings-themes" role="group" aria-label="Palette">
+    <div className="settings-themes settings-themes--palettes" role="group" aria-label="Palette">
       {PALETTE_CHOICES.map(({ value: palette, label }) => (
         <button key={palette} type="button" className="settings-theme" aria-pressed={palette === value} onClick={() => onPick(palette)}>
           <span className="settings-theme__thumb" style={paletteThumb(palette)} aria-hidden="true" />
@@ -191,19 +192,22 @@ function AccentPicker({ value, onPick }: { value: string; onPick: (color: string
 }
 
 /** A slider and its value, for a row's control slot. */
-function Range({ id, value, min, max, step, unit = 'px', onChange }: {
+function Range({ id, value, min, max, step, unit = 'px', disabled, label, action, onChange }: {
   id: string;
   value: number;
   min: number;
   max: number;
   step: number;
   unit?: string;
+  disabled?: boolean;
+  label?: string;
+  action?: React.ReactNode;
   onChange: (value: number) => void;
 }) {
   return (
     <div className="settings-range settings-range--row">
-      <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
-      <span className="settings-range__value">{value}{unit}</span>
+      <input id={id} disabled={disabled} aria-label={label} type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <span className="settings-range__value">{value}{unit}</span>{action}
     </div>
   );
 }
@@ -221,6 +225,8 @@ export function AppearancePane() {
   const target = useSettingsTarget();
   // In the window the preview sits beside it when the screen has room, under the settings when not.
   const aside = useSettingsAside();
+  // Beside the window only where it fits without moving the window; read at render, so the
+  // window never shifts when Appearance opens.
   const previewRoom = useSettingsAsideRoom(SETTINGS_PREVIEW_WIDTH);
   const previewHost = layout === 'window' && previewRoom ? aside : null;
   const currentAccent = resolveAccent(prefs.terminalAccentOverrides, prefs.terminalPalette);
@@ -243,20 +249,22 @@ export function AppearancePane() {
 
   return (
     <div className="appearance-pane" data-preview={(layout === 'window' && !previewHost) || undefined}>
+    {/* Without room beside the window, the preview leads the page instead of ending it (D3). */}
+    {!previewHost && layout === 'window' && <AppearancePreview />}
     <div className="appearance-pane__settings">
       <SettingsSection title="Theme">
         <SettingsRow label="Palette" description="Pick the current palette again to reset its accent.">
           <PalettePicker value={prefs.terminalPalette} onPick={pickPalette} />
         </SettingsRow>
         {/* Under its name on one line, as Palette's choices are. */}
-        <SettingsRow label="Accent" description="The highlight color of the current palette.">
+        <SettingsRow label="Accent">
           <AccentPicker value={currentAccent}
             onPick={(color) => setPref('terminalAccentOverrides', { ...prefs.terminalAccentOverrides, [prefs.terminalPalette]: color })} />
         </SettingsRow>
       </SettingsSection>
 
       <SettingsSection title="Reading">
-        {phone ? <SettingsRow label="Text size" description="Messages and the rest of the phone's interface.">
+        {phone ? <SettingsRow label="Text size">
           <Radio label="Text size" opts={PHONE_TEXT_SIZES} value={prefs.phoneTextSize}
             onChange={(value) => setPref('phoneTextSize', value)} />
         </SettingsRow> : <>
@@ -268,17 +276,30 @@ export function AppearancePane() {
         </>}
         <SettingsRow label="Show thoughts" description="Thinking and plan blocks in replies, on this device."
           control={<Switch on={prefs.showThoughts} aria-label="Show thoughts" onChange={(value) => setPref('showThoughts', value)} />} />
-      </SettingsSection>
-
-      <SettingsSection title="Panes">
-        {!phone && <SettingsRow label="Dim unfocused panes" description="Lowers the other panes when two or more are open."
-          control={<Switch on={prefs.focusDim > 0} aria-label="Dim unfocused panes"
-            onChange={(on) => setPref('focusDim', toggleFocusDim(prefs.focusDim, on))} />} />}
-        {!phone && <SettingsRow label="Single-page mode" description="One pane at a time; the thread’s other panes become tabs."
-          control={<Switch on={prefs.singlePageMode} aria-label="Single-page mode" onChange={(value) => setPref('singlePageMode', value)} />} />}
         <SettingsRow label="Reduce motion" description="Turns off drawer slides and pane transitions, and shows streamed text as it arrives."
           control={<Switch on={prefs.reduceMotion} aria-label="Reduce motion" onChange={(value) => setPref('reduceMotion', value)} />} />
       </SettingsSection>
+
+      {!phone && <SettingsSection title="Panes">
+        <SettingsRow label="Single-page mode" description="One pane at a time; the thread’s other panes become tabs."
+          control={<Switch on={prefs.singlePageMode} aria-label="Single-page mode" onChange={(value) => setPref('singlePageMode', value)} />} />
+        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Dim unfocused panes"
+          control={<Switch on={prefs.focusDim > 0} aria-label="Dim unfocused panes"
+            onChange={(on) => setPref('focusDim', toggleFocusDim(prefs.focusDim, on))} />} />
+        <SettingsRow label="Dim strength" labelFor={`${id}-dim`} disabled={prefs.singlePageMode || !prefs.focusDim}
+          control={<Range label="Dim strength" disabled={prefs.singlePageMode || !prefs.focusDim} id={`${id}-dim`} value={dimStrength(prefs.focusDim)} min={DIM_STRENGTH_MIN} max={100} step={5} unit="%"
+            onChange={(value) => { rememberDimStrength(value); setPref('focusDim', value); }} />} />
+        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Pane width mode" labelFor={`${id}-width-mode`} description="A width you drag stays."
+          control={<select id={`${id}-width-mode`} className="ui-select settings-row__select" value={prefs.paneWidthMode}
+            onChange={(event) => setPref('paneWidthMode', event.target.value as typeof prefs.paneWidthMode)}>
+            <option value="fixed">Fixed width</option>
+            <option value="half">Half viewport</option>
+            <option value="adaptive">Half at 2, fixed at 3+</option>
+          </select>} />
+        <SettingsRow disabled={prefs.singlePageMode} label="Default pane width" labelFor={`${id}-pane-width`} description="Applies to new panes."
+          control={<Range id={`${id}-pane-width`} value={prefs.defaultPaneWidth} min={360} max={1200} step={20}
+            onChange={(value) => setPref('defaultPaneWidth', value)} />} />
+      </SettingsSection>}
 
       {/* Home's recommendations are in Settings › <name> › Pages, Digest in Experimental. */}
 
@@ -301,77 +322,57 @@ export function AppearancePane() {
             <ChevronRightIcon className="appearance-advanced__chevron" aria-hidden="true" />
           </button>
           {advancedOpen && <div className="appearance-advanced__rows" id={`${id}-advanced-body`}>
-          <SettingsRow label="Interface font" description="Everything but message text."
+          <SettingsRow label="Interface font" description="Menus, labels and message text."
             control={<Segmented label="Interface font" opts={UI_FONT_OPTS} value={prefs.uiFont}
               onChange={(value) => setPref('uiFont', value)} />} />
-          <SettingsRow label="Message font" description="Message text in chats."
-            control={<Segmented label="Message font" opts={['Source Serif 4', 'Geist']} value={prefs.messageFont}
-              onChange={(value) => setPref('messageFont', value)} />} />
-          {!phone && <SettingsRow label="Composer size" labelFor={`${id}-composer`} description="Text you type in the composer."
+          {!phone && <SettingsRow label="Composer size" labelFor={`${id}-composer`}
             control={<Range id={`${id}-composer`} value={prefs.composerFontSize} min={12} max={22} step={0.5}
               onChange={(value) => setPref('composerFontSize', value)} />} />}
           <SettingsRow label="Code blocks" description="Hairline shows the language as a faint label over the code; Header puts it in a bar above."
             control={<Segmented label="Code blocks" opts={CODE_BLOCK_STYLES} value={prefs.codeBlockStyle}
               onChange={(value) => setPref('codeBlockStyle', value)} />} />
-          <SettingsRow label="Code wrap" description="Wrap long lines in code blocks instead of scrolling sideways."
+          <SettingsRow label="Code wrap"
             control={<Switch on={prefs.codeWrap} aria-label="Code wrap" onChange={(value) => setPref('codeWrap', value)} />} />
-          <SettingsRow label="Corner radius" labelFor={`${id}-radius`} description="Menus, dialogs, buttons and cards."
+          <SettingsRow label="Corner radius" labelFor={`${id}-radius`}
             control={<Range id={`${id}-radius`} value={prefs.cornerRadius} min={0} max={CORNER_RADIUS_MAX} step={1}
               onChange={(value) => setPref('cornerRadius', value)} />}>
             <CornerRadiusPreview />
           </SettingsRow>
-          <SettingsRow label="Sidebar row style" description="How thread rows in the sidebar are drawn.">
-            <Radio
-              label="Sidebar row style"
-              opts={SIDEBAR_ROW_STYLE_OPTIONS}
-              value={prefs.sidebarRowStyle}
-              onChange={(value) => setPref('sidebarRowStyle', value)}
-            />
+          <SettingsRow label="Sidebar row style">
+            <div className="settings-themes" role="group" aria-label="Sidebar row style">
+              {SIDEBAR_ROW_STYLE_OPTIONS.map(option => <button key={option.value} type="button" className="settings-theme"
+                aria-pressed={prefs.sidebarRowStyle === option.value} title={option.description} onClick={() => setPref('sidebarRowStyle', option.value)}>
+                <span className="appearance-row-thumb" data-style={option.value} aria-hidden="true"><i /><i /></span>
+                <span className="settings-theme__name">{option.label}</span>
+              </button>)}
+            </div>
           </SettingsRow>
-          <SettingsRow label="Sidebar timestamps" description="Show last-active time on thread rows."
+          <SettingsRow label="Sidebar timestamps"
             control={<Switch on={prefs.showSidebarTimestamps} aria-label="Sidebar timestamps" onChange={(value) => setPref('showSidebarTimestamps', value)} />} />
-          {glass && <SettingsRow label="Window glass" description="See the desktop through the sidebar. Turn off if drawers or ⌘K flicker."
+          {glass && <SettingsRow label="Window glass" description="Turn off if drawers or ⌘K flicker."
             control={<Switch on={prefs.windowGlass} aria-label="Window glass" onChange={(value) => setPref('windowGlass', value)} />} />}
-          <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`} description="How much shows through the sidebar. Reset puts back the tuned look."
-            control={<>
-              <Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"
-                onChange={(value) => setPref('sidebarTranslucency', value)} />
-              <Button size="sm" disabled={glassIsDefault} aria-label="Reset Sidebar glass" onClick={resetGlass}>Reset</Button>
-            </>} />
+          <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`}
+            control={<Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"
+                onChange={(value) => setPref('sidebarTranslucency', value)} action={<Button size="sm" disabled={glassIsDefault} aria-label="Reset Sidebar glass" onClick={resetGlass}>Reset</Button>} />} />
           {!phone && <>
-            <SettingsRow label="Dim strength" labelFor={`${id}-dim`} description="How much Dim unfocused panes lowers the other panes. Moving it turns dimming on."
-              control={<Range id={`${id}-dim`} value={dimStrength(prefs.focusDim)} min={DIM_STRENGTH_MIN} max={100} step={5} unit="%"
-                onChange={(value) => { rememberDimStrength(value); setPref('focusDim', value); }} />} />
-            <SettingsRow label="Pane width mode" labelFor={`${id}-width-mode`} description="With two or more panes. A width you drag stays."
-              control={<select id={`${id}-width-mode`} className="ui-select settings-row__select" value={prefs.paneWidthMode}
-                onChange={(event) => setPref('paneWidthMode', event.target.value as typeof prefs.paneWidthMode)}>
-                <option value="fixed">Fixed width</option>
-                <option value="half">Half viewport</option>
-                <option value="adaptive">Half at 2, fixed at 3+</option>
-              </select>} />
-            <SettingsRow label="Default pane width" labelFor={`${id}-pane-width`} description="For new panes that have no width of their own."
-              control={<Range id={`${id}-pane-width`} value={prefs.defaultPaneWidth} min={360} max={1200} step={20}
-                onChange={(value) => setPref('defaultPaneWidth', value)} />} />
-            <SettingsRow label="Single-pane reading width" labelFor={`${id}-reading`} description="The widest text runs when one pane is open."
+            <SettingsRow label="Single-pane reading width" labelFor={`${id}-reading`}
               control={<div className="settings-range settings-range--row">
                 <input id={`${id}-reading`} type="range" min={480} max={1280} step={1}
                   value={prefs.singlePaneContentWidth ?? DEFAULT_PREFS.singlePaneContentWidth!}
                   disabled={prefs.singlePaneContentWidth === null}
                   onChange={(event) => setPref('singlePaneContentWidth', Number(event.target.value))} />
                 <span className="settings-range__value">{prefs.singlePaneContentWidth === null ? 'full' : `${prefs.singlePaneContentWidth}px`}</span>
-                <button type="button" className="ui-btn ui-btn--sm settings-range__toggle" aria-pressed={prefs.singlePaneContentWidth === null}
-                  onClick={() => setPref('singlePaneContentWidth', prefs.singlePaneContentWidth === null ? DEFAULT_PREFS.singlePaneContentWidth : null)}>
-                  Full width
-                </button>
+                <label className="appearance-full-width"><Switch aria-label="Full width" on={prefs.singlePaneContentWidth === null}
+                  onChange={full => setPref('singlePaneContentWidth', full ? null : DEFAULT_PREFS.singlePaneContentWidth)} />Full</label>
               </div>} />
-            <SettingsRow label="Chrome rules" description="Hairline rules between panes."
+            <SettingsRow label="Chrome rules" description="Lines between panes."
               control={<Switch on={prefs.paneRules} aria-label="Chrome rules" onChange={(value) => setPref('paneRules', value)} />} />
           </>}
           </div>}
         </div>
       </section>
     </div>
-    {previewHost ? createPortal(<AppearancePreview />, previewHost) : layout === 'window' && <AppearancePreview />}
+    {previewHost && createPortal(<AppearancePreview />, previewHost)}
     </div>
   );
 }

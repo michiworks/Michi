@@ -22,6 +22,10 @@ function proposalSubject(kind: CompanionCardKind, payload: Record<string, unknow
     case 'goal.update': case 'goal.remove': subject = payload.goalId; break;
     case 'pipeline.watch': subject = ['add', 'remove'].map((direction) => [...(payload[direction] as string[] ?? [])].sort()); break;
     case 'watch.add': subject = [payload.itemId, payload.until]; break;
+    case 'watches.update': subject = [
+      ((payload.add as Array<{ kind?: unknown; subject?: unknown }> | undefined) ?? []).map((watch) => `${String(watch.kind)}:${String(watch.subject)}`).sort(),
+      [...(payload.remove as string[] ?? [])].sort(),
+    ]; break;
     case 'source.update': subject = [payload.source, payload.enabled]; break;
     case 'session.send': subject = payload.nodeId; break;
     case 'rules.update': subject = 'rules'; break;

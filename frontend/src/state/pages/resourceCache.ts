@@ -125,6 +125,17 @@ interface PollHolder { refresh: () => void; deferred: boolean }
 const pollers = new Map<string, { holders: PollHolder[]; stop: () => void }>();
 
 /**
+ * @testonly Forgets every read and poll, for a test file whose tests read the
+ * same key straight from this cache. It does not reset cachedRead's in-flight
+ * reads or pageDirectory, so it is not a global between-tests reset.
+ */
+export function resetResourcesForTests(): void {
+  for (const poller of pollers.values()) poller.stop();
+  pollers.clear();
+  entries.clear();
+}
+
+/**
  * One visible-tab poll and focus refresh per key, however many readers mount
  * it; each mount still reads on its own mount and page events. The poll runs
  * the newest reader that doesn't defer to a remote's first paint.

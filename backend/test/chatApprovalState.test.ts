@@ -1,7 +1,6 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
-import { ApprovalCoordinator } from 'michi-runtime';
 import { ChatApprovalState, chatApprovalOptions, acpPermissionToolName, approvalCoversTool } from '../src/agents/chatApprovalState';
 import { AcpAgentSession } from 'michi-runtime/internal/adapters/kiro/AcpAgentSession';
 import type { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
@@ -69,8 +68,7 @@ test('Run owners cannot acquire ordinary session or tool trust; ambiguous ACP ti
     assert.equal(chatApprovalOptions().find((o) => o.kind === 'allow_always')?.disabled, true);
 });
 
-test('ChatApprovalState is the package ApprovalCoordinator; a grant covers the same Michi canonical tool', () => {
-    assert.ok(new ChatApprovalState() instanceof ApprovalCoordinator);
+test('a grant covers the same Michi canonical tool', () => {
     assert.equal(approvalCoversTool('allow_always', 'Bash', 'bash'), true);
     assert.equal(approvalCoversTool('allow_always', 'MultiEdit', 'Edit'), true);
     assert.equal(approvalCoversTool('allow_always', 'Read', 'read'), false, 'Read grants keep their own key');
@@ -78,9 +76,6 @@ test('ChatApprovalState is the package ApprovalCoordinator; a grant covers the s
     assert.equal(approvalCoversTool('allow_session', 'bash', 'edit'), true);
     assert.equal(new ChatApprovalState().covers('allow_always', 'Write', 'write'), true);
 });
-
-for (const decision of ['allow_once', 'reject_once', 'michi:allow_always', 'michi:allow_session']) {
-}
 
 test('ACP resolved and cancelled requests cannot create grants', async () => {
     const { grants } = setup();

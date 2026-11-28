@@ -157,7 +157,6 @@ describe('Michi assistant MCP tools', () => {
       assert.ok(!names.includes(writer), `${writer} is not offered to V`);
     }
     for (const name of ['michi_skills', 'open_url', 'show_image']) assert.ok(names.includes(name), `${name} is V's too`);
-    assert.deepEqual(names.filter((name) => name.startsWith('desk_')), [], 'nothing reads or writes Agent Desk');
   });
 
   test('V reads skills, opens links in its own conversation and shows images, through its host', async () => {
@@ -213,7 +212,7 @@ describe('Michi assistant MCP tools', () => {
     const run = Object.keys(tools(assistantSlotFor(assistant.nodeId, assistant.workspaceId, {
       owner: runOwner('r-1', 'a-1'),
     }, async () => null)));
-    assert.ok(!run.includes('list_workspaces') && !run.includes(START_CONVERSATION_TOOL) && !run.includes('companion_rename'));
+    assert.ok(!run.includes('list_workspaces') && !run.includes(START_CONVERSATION_TOOL));
   });
 
   test('ordinary chat slots keep their tools and never see the assistant ones', () => {
@@ -224,7 +223,6 @@ describe('Michi assistant MCP tools', () => {
     for (const name of ['list_workspaces', START_CONVERSATION_TOOL]) {
       assert.ok(!names.includes(name), `${name} is assistant-only`);
     }
-    assert.deepEqual(names.filter((name) => name.startsWith('desk_')), []);
   });
 
   test('a slot that is not serving refuses every call, and serves again only when its session says so', async () => {

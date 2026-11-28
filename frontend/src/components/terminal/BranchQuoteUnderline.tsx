@@ -9,8 +9,7 @@ import { EASE } from '../../motion/tokens';
 import type { ChatNodeState } from '../../state/chatTypes';
 import type { ReplyQuote } from '../../state/replyQuotes';
 import { BranchStatusLabel } from './BranchAnchorRow';
-import { CommentGlyph, ReplyGlyph } from './ContextItem';
-import { ArrowUpRightIcon, BranchIcon, EditIcon } from './icons';
+import { ArrowUpRightIcon, BranchIcon, ChatIcon, EditIcon, ReplyIcon } from './icons';
 import { ReplyCardEditor, ReplyEditSheet, ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { isImeComposing } from '../../lib/ime';
 
@@ -127,7 +126,7 @@ function ReplyCardItem({ reply, edit, editing, onEdit, onDone }: {
         />
       )}
       <span className="t-branch-card-head">
-        <span className="t-branch-card-glyph" aria-hidden>{quote ? <ReplyGlyph /> : <CommentGlyph />}</span>
+        <span className="t-branch-card-glyph" aria-hidden>{quote ? <ReplyIcon size="md" /> : <ChatIcon size="md" />}</span>
         <span className="t-branch-card-title">{quote ? 'Quote' : 'Comment'}</span>
         {time && <span className="t-branch-card-state"><span className="t-branch-card-time">{time}</span></span>}
         {editable && <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon /></span>}

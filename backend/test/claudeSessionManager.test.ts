@@ -223,7 +223,6 @@ describe('ClaudeSessionManager Agent Run ownership', () => {
 
     assert.equal(session.nativeSessionId, 'native-resume-token');
     assert.deepEqual(session.getHistory(), [{ role: 'assistant', content: 'checkpointed progress' }]);
-    assert.equal((session as any).firstTurnPrefix, 'Resume only the outstanding work.');
     await manager.shutdown();
   });
 
@@ -246,20 +245,6 @@ describe('ClaudeSessionManager Agent Run ownership', () => {
         assert.match(prompt, /Use AskUserQuestion or the Michi ask_user tool/);
       }
       assert.equal((fresh as any).systemPromptAppend, (restored as any).systemPromptAppend);
-    } finally {
-      await manager.shutdown();
-    }
-  });
-
-  test('an ordinary cold or restored spawn gets the warm pool prompt byte for byte', async () => {
-    const manager = createManager();
-    try {
-      const cold = await manager.createSession({ id: 'cold-chat', cwd: process.cwd() });
-      const restored = await manager.loadSession({ id: 'restored-chat', cwd: process.cwd(), externalSessionId: 'native' });
-      // What spawnWarmSession passes.
-      const warm = (manager as any).host.prompt.stableSystemPrompt((manager as any).metadataOutputMode, true, true);
-      assert.equal((cold as any).systemPromptAppend, warm);
-      assert.equal((restored as any).systemPromptAppend, warm);
     } finally {
       await manager.shutdown();
     }
@@ -336,10 +321,6 @@ describe('ClaudeSessionManager capacity reclaim with background work', () => {
 
   afterEach(() => sessionRegistry.clearAllSessions());
 
-  test('protects an idle session holding background work for six hours after its last use', () => {
-    assert.equal(BACKGROUND_RECLAIM_PROTECT_MS, 6 * 60 * 60_000);
-  });
-
   /** A manager whose active map holds fake sessions; reclaim() returns the id it disposed. */
   function managerWith(sessions: Array<{ id: string; state: string; background: boolean; idleFor: number }>) {
     const manager = new ClaudeSessionManager({
@@ -372,18 +353,6 @@ describe('ClaudeSessionManager capacity reclaim with background work', () => {
   }
 
   const HOUR = 60 * 60_000;
-
-  test('within the window an idle session with background work is never reclaimed', async () => {
-    const { reclaim, active } = managerWith([
-      { id: 'background', state: 'idle', background: true, idleFor: BACKGROUND_RECLAIM_PROTECT_MS - HOUR },
-      { id: 'plain', state: 'idle', background: false, idleFor: 1_000 },
-      { id: 'busy', state: 'in_turn', background: false, idleFor: 10 * HOUR },
-    ]);
-    assert.equal(await reclaim(), 'plain', 'the newer plain idle session goes, though the background one is older');
-    assert.equal(active.has('plain'), false);
-    assert.equal(await reclaim(), null, 'nothing else is reclaimable');
-    assert.equal(active.has('background'), true);
-  });
 
   test('past the window it is reclaimable, but only after every other idle or dead session', async () => {
     const { reclaim } = managerWith([

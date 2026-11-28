@@ -8,4 +8,8 @@ describe('CHAT_BLOCK_STRINGS', () => {
   it('says how long ago', () => {
     expect([minutesAgo(0), minutesAgo(5), minutesAgo(60 * 30)].map((at) => CHAT_BLOCK_STRINGS.ago(at, NOW))).toEqual(['just now', '5m ago', 'yesterday']);
   });
+
+  it('counts a form’s fields in its kicker', () => {
+    expect([1, 6].map(CHAT_BLOCK_STRINGS.formKicker)).toEqual(['Form · 1 field', 'Form · 6 fields']);
+  });
 });

@@ -34,17 +34,10 @@ export interface StreamingMarkdownBlock {
   kind: MarkdownBlockKind;
 }
 
-/**
- * Committed parser state for append-only streaming Markdown.
- *
- * `parsedFrom` is primarily diagnostic/test metadata: zero means the whole
- * document was parsed, while a positive value means only the unstable tail
- * beginning at that source offset was re-lexed.
- */
+/** Committed parser state for append-only streaming Markdown. */
 export interface IncrementalStreamingMarkdownBlockState {
   markdown: string;
   blocks: StreamingMarkdownBlock[];
-  parsedFrom: number;
 }
 
 function openTagPattern(tagName: string): RegExp {
@@ -168,7 +161,6 @@ function fullStreamingMarkdownBlockState(markdown: string): IncrementalStreaming
   return {
     markdown,
     blocks: splitStreamingMarkdownBlocks(markdown),
-    parsedFrom: 0,
   };
 }
 
@@ -219,7 +211,6 @@ export function updateStreamingMarkdownBlocks(
   return {
     markdown,
     blocks: [...stableBlocks, ...tailBlocks],
-    parsedFrom,
   };
 }
 

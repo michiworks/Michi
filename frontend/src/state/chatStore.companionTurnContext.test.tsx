@@ -43,7 +43,7 @@ vi.mock('./metaAgent/useMetaAgent', async (importOriginal) => ({
 import * as api from '../services/api';
 import { metaAgentTurnContextFor } from '../services/api/assistant';
 import type { MetaAgentChatTurnContext } from 'michi-shared';
-import { ChatProvider, isCompanionSelfMessage, revealInCompanionPanel, useChatActions, useChatNodesSnapshot, useChatStore } from './chatStore';
+import { ChatProvider, revealInCompanionPanel, useChatActions, useChatNodesSnapshot, useChatStore } from './chatStore';
 import { PrefsProvider } from './prefs';
 import { resetUserWorkspaceForTests } from './assistant/userWorkspace';
 import { addAssistantAttachments, noteAssistantContextSent, resetAssistantComposerForTests } from './assistant/assistantComposer';
@@ -213,16 +213,6 @@ describe('what a message to the agent refers to goes with it (F1a-review #1)', (
 });
 
 describe('the agent’s own messages and reveals into the panel', () => {
-  it('counts only posts (the shared cmp-post- contract) and narration as the agent’s own (F1b-review #7)', () => {
-    const assistant = (id: string) => ({ id, role: 'assistant' as const });
-    expect(isCompanionSelfMessage(assistant('cmp-post-r1'))).toBe(true);
-    expect(isCompanionSelfMessage(assistant('mna-1'))).toBe(true);
-    // A check-in's own turn id never names a message of V.
-    expect(isCompanionSelfMessage(assistant('cmp-r1'))).toBe(false);
-    expect(isCompanionSelfMessage(assistant('cmp-post-'))).toBe(false);
-    expect(isCompanionSelfMessage({ id: 'cmp-post-r1', role: 'user' })).toBe(false);
-  });
-
   it('turns a source jump into V into the panel showing the message, with no Back bar left (F1b-review #6)', async () => {
     resetSourceNavForTests();
     resetCompanionStoreForTests({ assistant: ASSISTANT });

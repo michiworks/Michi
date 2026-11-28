@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { blockSubmissionSignature, type BlockAnswerSource, type BlockSubmission } from 'michi-shared';
 import type { BlockSubmissions } from '../../../state/pages/useBlockSubmissions';
+import { requestMessageJump } from '../../../state/sourceNav/sourceNav';
 import { answeredInChat, type ReplyFollowUps } from './chatBlockFollowUps';
 
 /**
@@ -18,9 +19,10 @@ export type ChatCardPhase = 'waiting' | 'preview' | 'pending' | 'submitted' | 's
  * refuse it before it reaches the conversation (another send to it still
  * preparing, a command running, history that would not load, a Stop while it
  * waited): `onRejected` then runs, at once or later, and the composer is left
- * as it was.
+ * as it was. With `sendAfter`, the message goes only once it settles true
+ * (the answer stored); false ends the send without `onRejected`.
  */
-export type ChatBlockSend = (text: string, answer?: BlockAnswerSource, onRejected?: () => void) => boolean;
+export type ChatBlockSend = (text: string, answer?: BlockAnswerSource, onRejected?: () => void, sendAfter?: Promise<boolean>) => boolean;
 
 /** A skip is stored as a submission with no value that sent nothing, so a reload shows it skipped too. */
 export const SKIPPED_VALUE = null;
@@ -46,6 +48,9 @@ export interface CardLocal {
 }
 
 const IDLE: CardLocal = { busy: null, sent: null, unsent: false, skipped: false, error: null };
+
+/** What became of storing an answer: stored, nowhere to store it, or refused (another window's came first, or the write failed). */
+type Kept = 'stored' | 'unrecorded' | 'refused';
 
 /** What an answer names (ChatMessage.blockAnswer): the reply, the block and its title. */
 const answerSource = (messageId: string | undefined, blockId: string | null, title: string): BlockAnswerSource | undefined =>
@@ -111,6 +116,8 @@ export interface ChatBlockAnswerInput {
   block: { id?: unknown; type?: unknown; [key: string]: unknown };
   /** The reply the block is in. */
   messageId?: string;
+  /** The thread the reply is in: where an answer written in the chat is found. */
+  nodeId?: string;
   send?: ChatBlockSend;
   /** The reply's stored submissions; null where the host keeps none. */
   submissions: BlockSubmissions | null;
@@ -133,6 +140,8 @@ export interface ChatBlockAnswer {
   failedHere: boolean;
   /** The answer a receipt shows: the stored one, else what this window sent unstored. */
   answer: { value: unknown; at: number } | null;
+  /** Answered by a message in the chat: scrolls to it; null while it is not known (or the thread is not). */
+  showChatAnswer: (() => void) | null;
   /** Stores `value`, then sends `text` in the person's name as the answer to this block, titled `title`. */
   submit: (value: unknown, text: string, title: string) => void;
   /** Stores a skip and sends nothing. */
@@ -151,7 +160,7 @@ export interface ChatBlockAnswer {
  * comes back instead and nothing is sent), then sent through the pane's send;
  * a skip is stored and sends nothing.
  */
-export function useChatBlockAnswer({ block, messageId, send, submissions, reply, streaming = false }: ChatBlockAnswerInput): ChatBlockAnswer {
+export function useChatBlockAnswer({ block, messageId, nodeId, send, submissions, reply, streaming = false }: ChatBlockAnswerInput): ChatBlockAnswer {
   const blockId = typeof block.id === 'string' && block.id ? block.id : null;
   const signature = blockSubmissionSignature(block);
   const recordable = !!submissions && !!blockId && !submissions.unavailable;
@@ -174,18 +183,20 @@ export function useChatBlockAnswer({ block, messageId, send, submissions, reply,
    * Sends `text` as this block's answer through the pane: true when it went.
    * The pane's send is its thread's and outlives the card, so an answer
    * stored after the card closed (a switch of thread or tree while it was
-   * stored) still goes. A refusal that comes once the send was taken turns
-   * the card back: a `stored` answer to Send again, else to its controls,
-   * saying so.
+   * stored) still goes. `kept` is what became of storing it; while it is
+   * still being stored, the message goes once that is not `refused`. A
+   * refusal that comes once the send was taken turns the card back, once
+   * the store has settled: a stored answer to Send again, an unstored one
+   * to its controls, saying so; a refused store already says why.
    */
-  const deliver = useCallback((text: string, title: string, stored: boolean): boolean => {
+  const deliver = useCallback((text: string, title: string, kept: Kept | Promise<Kept>): boolean => {
     const { send: sendNow, messageId: id, blockId: bid } = latest.current;
     if (!sendNow) return false;
     let taken = false;
     let refusedAtOnce = false;
-    const refused = () => {
-      if (!taken) { refusedAtOnce = true; return; }
-      if (stored) {
+    const turnBack = (outcome: Kept) => {
+      if (outcome === 'refused') return;
+      if (outcome === 'stored') {
         focusNext.current = 'resend';
         update((l) => ({ ...l, sent: null, unsent: true }));
       } else {
@@ -193,7 +204,14 @@ export function useChatBlockAnswer({ block, messageId, send, submissions, reply,
         update((l) => ({ ...l, sent: null, error: 'send' }));
       }
     };
-    const accepted = sendNow(text, answerSource(id, bid, title), refused);
+    const refused = () => {
+      if (!taken) { refusedAtOnce = true; return; }
+      if (typeof kept === 'string') turnBack(kept);
+      else void kept.then(turnBack);
+    };
+    const source = answerSource(id, bid, title);
+    const accepted = typeof kept === 'string' ? sendNow(text, source, refused)
+      : sendNow(text, source, refused, kept.then((outcome) => outcome !== 'refused'));
     taken = true;
     return accepted && !refusedAtOnce;
   }, [update]);
@@ -204,18 +222,18 @@ export function useChatBlockAnswer({ block, messageId, send, submissions, reply,
     busy.current = true;
     focusNext.current = 'root';
     setLocal((l) => ({ ...l, busy: 'submit', error: null }));
-    let kept: 'stored' | 'unrecorded' | 'refused' = 'unrecorded';
-    if (now.recordable) {
-      let saved: BlockSubmission | null = null;
-      try { saved = await now.submissions!.submit(now.blockId!, now.signature, value, text); } catch { saved = null; }
-      kept = saved ? 'stored' : 'refused';
-    }
+    // Stored first, as first write wins: another window's answer comes back instead and nothing goes out.
+    // The send starts with the store and waits for it, so its thread makes the session ready meanwhile.
+    const storing: Kept | Promise<Kept> = now.recordable
+      ? now.submissions!.submit(now.blockId!, now.signature, value, text).then((saved) => (saved ? 'stored' : 'refused'), () => 'refused')
+      : 'unrecorded';
+    const accepted = deliver(text, title, storing);
+    const kept = typeof storing === 'string' ? storing : await storing;
     busy.current = false;
     // Refused: another window answered first (its answer now shows, and takes the focus) or the write failed; nothing goes out.
     if (kept === 'refused') { update((l) => ({ ...l, busy: null, error: 'save' })); return; }
-    const recorded = kept === 'stored';
-    if (deliver(text, title, recorded)) { update((l) => ({ ...l, busy: null, sent: { value, at: Date.now() }, unsent: false })); return; }
-    if (recorded) { focusNext.current = 'resend'; update((l) => ({ ...l, busy: null, unsent: true })); return; }
+    if (accepted) { update((l) => ({ ...l, busy: null, sent: { value, at: Date.now() }, unsent: false })); return; }
+    if (kept === 'stored') { focusNext.current = 'resend'; update((l) => ({ ...l, busy: null, unsent: true })); return; }
     focusNext.current = null;
     update((l) => ({ ...l, busy: null, error: 'send' }));
   }, [deliver, update]);
@@ -236,7 +254,7 @@ export function useChatBlockAnswer({ block, messageId, send, submissions, reply,
   const resend = useCallback((title: string) => {
     const was = latest.current.stored;
     if (!was || busy.current) return;
-    if (deliver(was.text, title, true)) {
+    if (deliver(was.text, title, 'stored')) {
       focusNext.current = 'root';
       setLocal((l) => ({ ...l, sent: { value: was.value, at: was.submittedAt }, unsent: false }));
     } else {
@@ -273,8 +291,10 @@ export function useChatBlockAnswer({ block, messageId, send, submissions, reply,
     (target === 'resend' ? resendRef.current ?? root : root).focus({ preventScroll: true });
   }, [phase]);
 
+  const chatMessageId = reply?.firstAfterId;
   return {
     phase,
+    showChatAnswer: nodeId && chatMessageId ? () => requestMessageJump(nodeId, chatMessageId) : null,
     busy: local.busy,
     error: stored ? null : local.error,
     failedHere: phase === 'send-failed' && local.unsent,

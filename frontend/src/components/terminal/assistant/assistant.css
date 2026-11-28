@@ -22,6 +22,9 @@
   font-size: 11px;
   line-height: 18px;
 }
+/* In the sent bubble: above its text, with nothing to remove. */
+.assistant-attachments.is-msg { margin: 0 0 8px; }
+.assistant-attach.is-sent { padding-right: 8px; }
 .assistant-attach--more {
   padding-right: 8px;
   cursor: pointer;

@@ -11,6 +11,8 @@ import {
   type CompanionTurnMetadata,
 } from './companionMessageMetadata';
 import type { ThreadMessageSource } from './threadMessage';
+import type { AgentRunWakeSource } from './agentRunWake';
+import type { StartedFromSource } from './startedFrom';
 import { isFormFieldValue, parseFormField, type FormField, type FormFieldValue } from './formField';
 import type { AutoContinueSource, TurnEndMark } from './turnEnd';
 import type { SkillMessageMetadata } from './skills';
@@ -82,6 +84,17 @@ export interface DurableMessageMetadata {
    * user's messages from Michi's.
    */
   autoContinue?: AutoContinueSource;
+  /**
+   * On a user message: Michi sent it to wake the chat for its Agent Runs
+   * (backend services/wakes/, agents/runs/agentRunWakeSources.ts), with the
+   * prompt the agent got as its text. Michi's, not the user's.
+   */
+  agentRunWake?: AgentRunWakeSource;
+  /**
+   * On the first user message of a conversation Michi opened: a Today item
+   * or the chat that spawned it, named over the message (startedFrom.ts).
+   */
+  startedFrom?: StartedFromSource;
 }
 
 /**
@@ -155,6 +168,48 @@ export interface UserInputQuestion {
    * free-text box for a question with no options, so it stays answerable.
    */
   field?: FormField;
+  /**
+   * Michi's own approval of one action, never an agent's question: the card
+   * draws each option as a button that answers at once. A card that does not
+   * know approvals shows the options and the question as they are.
+   */
+  approval?: UserInputApproval;
+}
+
+/** The glyph that leads an approval's fact. */
+export const USER_INPUT_APPROVAL_ICONS = ['schedule', 'next', 'permissions', 'thread', 'notify', 'time-limit', 'visibility', 'workspace', 'removes', 'note'] as const;
+export type UserInputApprovalIcon = typeof USER_INPUT_APPROVAL_ICONS[number];
+
+/** One fact of an approval, drawn as a chip: `strong` (when given) in bold, then `text`. */
+export interface UserInputApprovalFact {
+  icon: UserInputApprovalIcon;
+  text: string;
+  strong?: string;
+  /** warn: what then runs without asking; danger: what is lost. */
+  tone?: 'warn' | 'danger';
+}
+
+export interface UserInputApproval {
+  /** The option that approves. */
+  approve: string;
+  /** The option that only declines: the card's quiet button. Any other option sits between the two. */
+  decline: string;
+  /** The approving action destroys something: its button takes the danger style. */
+  danger?: boolean;
+  /**
+   * The action and what it acts on ("Create", "MyTime check-in"): the card's
+   * title and the receipt's subject. Without them the card keeps the
+   * question's own layout.
+   */
+  verb?: string;
+  subject?: string;
+  /** A time on some weekdays (0 is Sunday), drawn as a week strip. */
+  week?: { days: number[]; time: string; zone?: string };
+  facts?: UserInputApprovalFact[];
+  /** The long text approved (a prompt, a call's arguments), shown folded. */
+  body?: { text: string; code?: boolean };
+  /** Why Michi asks this time. */
+  note?: string;
 }
 
 export interface UserInputRequestPayload {
@@ -337,7 +392,8 @@ export interface ChatStreamPayloads {
      */
     assistantMetadata?: TurnStartAssistantMetadata;
   };
-  image: { path: string; caption?: string; mimeType: string; size: number };
+  /** width and height are the picture's pixel size, sent when its header read (see imagePixelSize). */
+  image: { path: string; caption?: string; mimeType: string; size: number; width?: number; height?: number };
   /**
    * Rich blocks an agent showed in its reply (show_blocks), each with the id
    * Michi gave it. `fallbackText` is their plain text, built by the backend
@@ -385,6 +441,64 @@ function optionalString(value: unknown): string | undefined {
 
 function optionalFiniteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * An image's width and height, kept only as a pair of positive integers, so a
+ * transcript image reserves its own box before it loads; `{}` otherwise.
+ */
+export function imagePixelSize(value: { width?: unknown; height?: unknown }): { width: number; height: number } | Record<string, never> {
+  const { width, height } = value;
+  return typeof width === "number" && typeof height === "number"
+    && Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0
+    ? { width, height }
+    : {};
+}
+
+const APPROVAL_ICONS = new Set<string>(USER_INPUT_APPROVAL_ICONS);
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+/**
+ * A question's approval, when it names two of the question's own options;
+ * otherwise none, and the question reads as any other. Parts that do not
+ * parse are dropped one by one.
+ */
+function parseUserInputApproval(raw: unknown, optionLabels: readonly string[]): UserInputApproval | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const value = raw as Record<string, unknown>;
+  const approve = optionalString(value.approve);
+  const decline = optionalString(value.decline);
+  if (!approve || !decline || approve === decline || !optionLabels.includes(approve) || !optionLabels.includes(decline)) return undefined;
+  const verb = nonEmptyString(value.verb);
+  const subject = nonEmptyString(value.subject);
+  const week = objectOrEmpty(value.week);
+  const days = Array.isArray(week.days) ? [...new Set(week.days.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b) : [];
+  const time = nonEmptyString(week.time);
+  const zone = nonEmptyString(week.zone);
+  const facts = (Array.isArray(value.facts) ? value.facts : []).flatMap((entry): UserInputApprovalFact[] => {
+    const fact = objectOrEmpty(entry);
+    const text = nonEmptyString(fact.text);
+    if (!text || typeof fact.icon !== "string" || !APPROVAL_ICONS.has(fact.icon)) return [];
+    const strong = nonEmptyString(fact.strong);
+    const tone = fact.tone === "warn" || fact.tone === "danger" ? fact.tone : undefined;
+    return [{ icon: fact.icon as UserInputApprovalIcon, text, ...(strong ? { strong } : {}), ...(tone ? { tone } : {}) }];
+  });
+  const body = objectOrEmpty(value.body);
+  const bodyText = nonEmptyString(body.text);
+  const note = nonEmptyString(value.note);
+  return {
+    approve,
+    decline,
+    ...(value.danger === true ? { danger: true } : {}),
+    ...(verb && subject ? { verb, subject } : {}),
+    ...(days.length && time ? { week: { days, time, ...(zone ? { zone } : {}) } } : {}),
+    ...(facts.length ? { facts } : {}),
+    ...(bodyText ? { body: { text: bodyText, ...(body.code === true ? { code: true } : {}) } } : {}),
+    ...(note ? { note } : {}),
+  };
 }
 
 /**
@@ -553,13 +667,17 @@ const parsers = {
             : [];
           // A field that does not parse is dropped: the question is then answered as text.
           const field = q.field === undefined ? undefined : parseFormField(q.field);
+          const multiSelect = q.multiSelect === true;
+          // An approval answers with one of its options: never on a field or multi-select question.
+          const approval = field || multiSelect ? undefined : parseUserInputApproval(q.approval, options.map((option) => option.label));
           return {
             ...(typeof q.id === 'string' ? { id: q.id } : {}),
             question: stringOrEmpty(q.question),
             header: optionalString(q.header),
             options,
-            multiSelect: q.multiSelect === true,
+            multiSelect,
             ...(field && typeof field === 'object' ? { field } : {}),
+            ...(approval ? { approval } : {}),
           };
         })
       : [];
@@ -644,6 +762,7 @@ const parsers = {
     caption: optionalString(d.caption),
     mimeType: stringOrEmpty(d.mimeType),
     size: optionalFiniteNumber(d.size) ?? 0,
+    ...imagePixelSize(d),
   }),
   blocks: (d) => ({
     blocks: Array.isArray(d.blocks) ? d.blocks.filter((block) => !!block && typeof block === "object" && !Array.isArray(block)) : [],

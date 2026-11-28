@@ -61,7 +61,6 @@ test('narrow toolbar retains view navigation, keyboard escape and focus', async 
   await expect(map).toBeHidden();
   await trigger.click();
   await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-views.png') });
-  await expect(page.getByRole('button', { name: 'Overview', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Map', exact: true }).click();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toBeFocused();
@@ -252,7 +251,7 @@ test('a phone Home keeps one toolbar row and moves workspace and model to a tray
       const toolbar = page.locator('.home-compose .terminal-composer__toolbar');
       const attach = await box(toolbar.locator('.composer-attach'));
       // Typing @ still mentions; the phone has no @ chip.
-      await expect(toolbar.getByRole('button', { name: 'Mention context or node', exact: true })).toBeHidden();
+      await expect(toolbar.getByRole('button', { name: 'Mention a chat or artifact', exact: true })).toBeHidden();
       const send = await box(toolbar.getByRole('button', { name: 'Send (Enter)', exact: true }));
       // One toolbar row: +, permissions and send.
       expect(Math.abs(send.y - attach.y)).toBeLessThan(1);

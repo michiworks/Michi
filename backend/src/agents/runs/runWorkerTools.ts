@@ -1,4 +1,5 @@
 import {
+  AGENT_RUN_LIMITS,
   assertSecretFreePublicPayload,
   isRecord,
   parseResultBundleV1,
@@ -10,7 +11,11 @@ import {
   type ResultBundleV1,
   type RunUsageSummaryV1,
 } from 'michi-shared';
-import type { RuntimeSessionOwner } from '../types';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { externalServerNames, withExternalServer, type ExternalGatewayDependencies } from '../../services/externalToolGateway';
+import { LOCAL_AGENT_OWNER_ID } from '../../services/agentOwner';
+import { RUN_EXTERNAL_TOOL_NAMES, type RunExternalToolName } from 'michi-runtime/internal/contract/tools';
+import type { RuntimePermissionBroker, RuntimeSessionOwner } from '../types';
 import { isRunOwner, sameHostOwner } from '../ownerMapping';
 import { canonicalString } from '../../services/pages/canonicalJson';
 import { SUBMIT_AGENT_RESULT_TOOL, type RunWorkerToolProfile } from 'michi-runtime/internal/contract/tools';
@@ -72,7 +77,7 @@ export class RunResultCollector {
   private readonly artifacts: ResultArtifactRefV1[] = [];
   private readonly resourceMutations: ResourceMutationReceiptV1[] = [];
   private readonly externalActions: ExternalActionReceiptV1[] = [];
-  private changeSet: GitChangeSetRefV1 | undefined;
+  private changeSet?: GitChangeSetRefV1 | null;
   private usage: RunUsageSummaryV1 | undefined;
 
   constructor(readonly owner: RuntimeSessionOwner) {
@@ -94,7 +99,8 @@ export class RunResultCollector {
       throw new Error('submit_agent_result payload must be a Result Bundle object');
     }
     // Usage the worker writes is not kept: the Attempt's is measured (addUsage).
-    const { usage: _written, ...bundle } = parseResultBundleV1(completeSubmission(payload as Record<string, unknown>), 'submit_agent_result');
+    const { usage: _written, permissionDenial: _workerDenial, ...bundle } =
+      parseResultBundleV1(completeSubmission(payload as Record<string, unknown>), 'submit_agent_result');
     const serialized = canonicalString(bundle);
     if (this.submittedCanonical !== null) {
       if (serialized !== this.submittedCanonical) throw new Error('submit_agent_result already received a different Result Bundle');
@@ -108,7 +114,7 @@ export class RunResultCollector {
   recordArtifact(artifact: ResultArtifactRefV1): void { this.artifacts.push({ ...artifact }); }
   recordResourceMutation(receipt: ResourceMutationReceiptV1): void { this.resourceMutations.push({ ...receipt }); }
   recordExternalAction(receipt: ExternalActionReceiptV1): void { this.externalActions.push({ ...receipt }); }
-  recordChangeSet(changeSet: GitChangeSetRefV1 | null): void { this.changeSet = changeSet ? { ...changeSet, changedFiles: [...changeSet.changedFiles] } : undefined; }
+  recordChangeSet(changeSet: GitChangeSetRefV1 | null): void { this.changeSet = changeSet ? { ...changeSet, changedFiles: [...changeSet.changedFiles] } : null; }
   /** Adds one turn's usage to the Attempt's. */
   addUsage(usage: RunUsageSummaryV1): void {
     const total = this.usage;
@@ -120,14 +126,12 @@ export class RunResultCollector {
   }
 
   finalize(finalAssistantText: string): ResultBundleV1 {
-    if (this.submitted) return this.usage ? { ...this.submitted, usage: this.usage } : this.submitted;
     const artifactsOrChanges = [
       this.artifacts.length ? `${this.artifacts.length} artifact(s)` : '',
       this.resourceMutations.length ? `${this.resourceMutations.length} resource mutation(s)` : '',
       this.externalActions.length ? `${this.externalActions.length} external action(s)` : '',
-      this.changeSet?.summary ?? '',
     ].filter(Boolean).join('; ');
-    return parseResultBundleV1({
+    const bundle: ResultBundleV1 = this.submitted ?? {
       version: 1,
       status: 'completed',
       source: 'inferred',
@@ -139,8 +143,15 @@ export class RunResultCollector {
       artifacts: this.artifacts,
       resourceMutations: this.resourceMutations,
       externalActions: this.externalActions,
-      ...(this.changeSet ? { changeSet: this.changeSet } : {}),
-      ...(this.usage ? { usage: this.usage } : {}),
+    };
+    const measured = this.usage ? { ...bundle, usage: this.usage } : bundle;
+    if (this.changeSet === undefined) return this.submitted ? measured : parseResultBundleV1(measured);
+    const { changeSet: _submittedChangeSet, ...result } = measured;
+    if (this.changeSet === null) return parseResultBundleV1(result);
+    return parseResultBundleV1({
+      ...result, changeSet: this.changeSet,
+      handoff: { ...result.handoff, artifactsOrChanges: [this.changeSet.summary, result.handoff.artifactsOrChanges]
+        .filter(Boolean).join('; ').slice(0, AGENT_RUN_LIMITS.receiptText) },
     });
   }
 }
@@ -150,5 +161,51 @@ export function createRunResultCollector(owner: RuntimeSessionOwner): RunResultC
 }
 
 export function discoverRunWorkerTools(owner: RuntimeSessionOwner): readonly string[] {
-  return isRunOwner(owner) ? [SUBMIT_AGENT_RESULT_TOOL] : [];
+  return isRunOwner(owner) ? [SUBMIT_AGENT_RESULT_TOOL, ...RUN_EXTERNAL_TOOL_NAMES] : [];
+}
+
+/** Owner and approval callbacks come from the immutable Run session, never from tool arguments. */
+export async function invokeRunExternalTool(name: RunExternalToolName, args: Record<string, unknown>, binding: {
+  owner?: RuntimeSessionOwner; ownerUserId?: string | null; workspaceId: string | null;
+  runPermissionBroker?: RuntimePermissionBroker;
+  askRunPermission?: (tool: string, input: Record<string, unknown>, signal?: AbortSignal) => Promise<boolean>;
+}, signal?: AbortSignal, deps: ExternalGatewayDependencies = {}): Promise<CallToolResult> {
+  const { owner, workspaceId, ownerUserId, runPermissionBroker, askRunPermission } = binding;
+  if (!owner || !isRunOwner(owner) || !workspaceId || ownerUserId !== LOCAL_AGENT_OWNER_ID || !runPermissionBroker || process.env.MICHI_CLOUD === '1') {
+    throw new Error('External tools require the local Run owner and its permission broker');
+  }
+  const authorize = async () => {
+    signal?.throwIfAborted();
+    const decision = await runPermissionBroker.requestPermission({ owner, ownerUserId, workspaceId, toolName: name, input: args });
+    const allowed = decision === 'ask' ? await askRunPermission?.(name, args, signal)
+      : decision === 'allow_once' || decision === 'allow_always';
+    if (!allowed) {
+      throw new Error('Denied by Run permission policy');
+    }
+    signal?.throwIfAborted();
+    if (owner !== binding.owner || ownerUserId !== binding.ownerUserId || workspaceId !== binding.workspaceId || runPermissionBroker !== binding.runPermissionBroker) {
+      throw new Error('Run binding changed during approval');
+    }
+  };
+  if (name === 'external_list_tools') {
+    await authorize();
+    if (args.server !== undefined && typeof args.server !== 'string') throw new Error('Invalid server');
+    const servers = args.server === undefined ? externalServerNames(deps) : [args.server];
+    const tools = [];
+    for (const server of servers) {
+      tools.push(...await withExternalServer(server, ownerUserId, deps, signal, async (entries, readOnly) => entries.map(t => ({
+        server, tool: t.name, description: t.description ?? '', inputSchema: t.inputSchema, readOnly: readOnly(t),
+      }))));
+    }
+    return { content: [{ type: 'text', text: JSON.stringify({ tools }) }] };
+  }
+  if (typeof args.server !== 'string' || typeof args.tool !== 'string' || (args.arguments !== undefined && !isRecord(args.arguments))) throw new Error('Invalid external tool call');
+  const server = args.server;
+  const input = args.arguments ?? {};
+  return withExternalServer(server, ownerUserId, deps, signal, async (entries, _readOnly, call) => {
+    const tool = entries.find(t => t.name === args.tool);
+    if (!tool) throw new Error('External tool is unavailable');
+    await authorize();
+    return call(tool, input);
+  });
 }

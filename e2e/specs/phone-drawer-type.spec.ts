@@ -99,7 +99,8 @@ async function backgroundWork(page: Page) {
     scope: await px(drawer.getByRole('button', { name: /^Show background work for:/ })),
     runDescription: await px(drawer.getByText(run.description, { exact: true })),
     subagentName: await px(drawer.getByText('Map the auth flow', { exact: true })),
-    metaLine: await px(drawer.locator('.wf-meta').first()),
+    // What the run runs on and used sits in the open card's footer.
+    metaLine: await (async () => { await drawer.getByTestId('workflow-stage').first().click(); return px(drawer.locator('.wf-meta').first()); })(),
   };
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);

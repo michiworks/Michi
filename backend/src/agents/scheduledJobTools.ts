@@ -40,6 +40,7 @@ import {
   type ScheduledJobVisibility,
   type ScheduledJobsSchedulerStatus,
   plural,
+  type UserInputApprovalFact,
 } from "michi-shared";
 import { computeNextRun, systemTimeZone } from "../services/scheduledJobs/schedule";
 import {
@@ -54,7 +55,7 @@ import { isTemporaryChat } from "../services/memory/temporaryChat";
 
 import { askUserApprover, type HostApprovalRequest, type HostApprovalResult, type HostApprover } from "./hostApproval";
 import { type ScheduledJobToolName } from "./scheduledJobToolNames";
-import { declinedApprovalNext, type AskUser } from "./singleUseApproval";
+import { declinedApprovalNext, type ApprovalPresentation, type AskUser } from "./singleUseApproval";
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from "./tools/types";
 
 export { SCHEDULED_JOB_TOOL_NAMES, isScheduledJobToolName, type ScheduledJobToolName } from "./scheduledJobToolNames";
@@ -135,15 +136,44 @@ function intervalText(seconds: number): string {
   return plural(seconds, "second");
 }
 
-function formatTime(ms: number, timeZone: string): string {
+function formatTime(ms: number, timeZone: string, withWeekday = false): string {
   try {
     return new Intl.DateTimeFormat("en-US", {
-      timeZone, year: "numeric", month: "short", day: "numeric",
+      timeZone, ...(withWeekday ? { weekday: "long" as const } : {}), year: "numeric", month: "short", day: "numeric",
       hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short",
     }).format(ms);
   } catch {
     return new Date(ms).toISOString();
   }
+}
+
+/** The local weekday of `ms` ("Thursday"): what "tomorrow" is checked against. */
+function weekdayOf(ms: number, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long" }).format(ms);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" }).format(ms);
+  }
+}
+
+/**
+ * How far a run is from now, to the minute, as the agent repeats it: "in 48m",
+ * "in 7h48m", "in 31h48m", "in 3d 4h"; "now" once due. Hours run to two days,
+ * so a "tomorrow" read a day late shows as the 30-odd hours it is.
+ */
+function fromNowText(ms: number, now: number): string {
+  const total = Math.round((ms - now) / 60_000);
+  if (total <= 0) return "now";
+  if (total < 60) return `in ${total}m`;
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (hours < 48) return `in ${hours}h${rest ? `${String(rest).padStart(2, "0")}m` : ""}`;
+  return `in ${Math.floor(hours / 24)}d${hours % 24 ? ` ${hours % 24}h` : ""}`;
+}
+
+/** A first or next run as an approval card says it: "Thursday, Nov 26, 2026, 09:00 GMT+9 (in 7h48m)". */
+function runAtText(ms: number, timeZone: string, now: number): string {
+  return `${formatTime(ms, timeZone, true)} (${fromNowText(ms, now)})`;
 }
 
 export function describeJobSchedule(schedule: ScheduledJobSchedule, localTimeZone: string): string {
@@ -193,6 +223,16 @@ function timeView(ms: number | null, timeZone: string): { at: string; local: str
   return ms === null ? null : { at: new Date(ms).toISOString(), local: formatTime(ms, timeZone) };
 }
 
+/** A coming run: when, its local weekday, and how far away ("in 7h48m"), so the agent can say exactly when it fires. */
+function nextRunView(ms: number | null, timeZone: string, now: number): { at: string; local: string; weekday: string; fromNow: string } | null {
+  return ms === null ? null : { at: new Date(ms).toISOString(), local: formatTime(ms, timeZone), weekday: weekdayOf(ms, timeZone), fromNow: fromNowText(ms, now) };
+}
+
+/** The local time now, which the agent counts "tomorrow" from. */
+function nowView(env: Env): { at: string; local: string; weekday: string } {
+  return { at: new Date(env.now).toISOString(), local: formatTime(env.now, env.timeZone), weekday: weekdayOf(env.now, env.timeZone) };
+}
+
 function jobView(job: ScheduledJobDto, env: Env, full: boolean): Record<string, unknown> {
   const tz = scheduleTimeZone(job.schedule, env);
   return {
@@ -201,7 +241,7 @@ function jobView(job: ScheduledJobDto, env: Env, full: boolean): Record<string, 
     state: job.activeRunId ? "running" : job.autoPaused ? "paused_after_failures" : job.enabled ? "active" : "paused",
     schedule: job.schedule,
     scheduleText: describeJobSchedule(job.schedule, env.timeZone),
-    nextRun: timeView(job.nextRunAt, tz),
+    nextRun: nextRunView(job.nextRunAt, tz, env.now),
     lastRun: job.lastRunAt === null ? null : {
       ...timeView(job.lastRunAt, tz),
       status: job.lastStatus,
@@ -420,7 +460,7 @@ function createLines(fields: ParsedJobFields, env: Env, workspace: string | null
   return [
     ...(workspace ? [`Workspace: ${workspace}`] : []),
     `Schedule: ${describeJobSchedule(fields.schedule, env.timeZone)}`
-      + (fields.enabled ? (next !== null ? `, first run ${formatTime(next, tz)}` : "") : " (starts paused)"),
+      + (fields.enabled ? (next !== null ? `, first run ${runAtText(next, tz, env.now)}` : "") : " (starts paused)"),
     `Permissions: ${PERMISSION_TEXT[fields.permissionMode]}`,
     `Thread: ${SESSION_TEXT[fields.sessionMode]}`,
     `Runs show: ${VISIBILITY_TEXT[fields.visibility]}`,
@@ -428,6 +468,131 @@ function createLines(fields: ParsedJobFields, env: Env, workspace: string | null
     `Time limit: ${minutes(fields.timeoutSeconds)} per run`,
     `Prompt: ${quotedPrompt(fields.prompt)}`,
   ];
+}
+
+// ── Approval cards ───────────────────────────────────────────────────────────
+// What the card draws beside the texts above (UserInputApproval): short facts
+// as chips, a weekly time as a week strip, the prompt folded. The texts stay
+// the question, for cards and notices that read only it.
+
+/** `M H * * DOW`: one time on every day (`*`), a range (`1-5`) or a list of weekdays. */
+const WEEKLY_CRON = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7]-[0-7]|[0-7](?:,[0-7])*)$/;
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** The zone's short name at `ms` ("GMT+9", "PST"). */
+function zoneName(ms: number, timeZone: string): string | undefined {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(ms).find((part) => part.type === "timeZoneName")?.value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A cron schedule that runs at one time on some weekdays, as the week strip draws it. */
+function weekOf(schedule: ScheduledJobSchedule, env: Env): ApprovalPresentation["week"] {
+  if (schedule.kind !== "cron") return undefined;
+  const match = WEEKLY_CRON.exec(schedule.expression.trim());
+  if (!match) return undefined;
+  const minute = Number(match[1]);
+  const hour = Number(match[2]);
+  if (minute > 59 || hour > 23) return undefined;
+  const field = match[3];
+  let days: number[];
+  if (field === "*") days = [0, 1, 2, 3, 4, 5, 6];
+  else if (field.includes("-")) {
+    const [from, to] = field.split("-").map(Number);
+    if (from > to) return undefined;
+    days = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  } else days = field.split(",").map(Number);
+  const zone = zoneName(env.now, scheduleTimeZone(schedule, env));
+  return { days: [...new Set(days.map((day) => day % 7))].sort((a, b) => a - b), time: `${pad2(hour)}:${pad2(minute)}`, ...(zone ? { zone } : {}) };
+}
+
+/** A schedule the week strip cannot draw, as one short chip. */
+function scheduleChip(schedule: ScheduledJobSchedule, env: Env): string {
+  switch (schedule.kind) {
+    case "every": return `Every ${intervalText(schedule.everySeconds)}`;
+    case "cron": return `Cron ${schedule.expression} · ${schedule.timezone ?? env.timeZone}`;
+    case "at": return `Once · ${formatTime(schedule.at, env.timeZone)}`;
+  }
+}
+
+/** The calendar day of `ms` in `timeZone`, to tell today and tomorrow apart. */
+function dayKey(ms: number, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+/** "today", "tomorrow" or the weekday ("Mon"), with the time unless the week strip shows it. */
+function firstRunChip(ms: number, timeZone: string, env: Env, withTime: boolean): string {
+  const day = dayKey(ms, timeZone);
+  const word = day === dayKey(env.now, timeZone) ? "today"
+    : day === dayKey(env.now + 86_400_000, timeZone) ? "tomorrow"
+      : new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric" }).format(ms);
+  const time = withTime ? ` ${new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms)}` : "";
+  return `First run ${word}${time} · ${fromNowText(ms, env.now)}`;
+}
+
+const PERMISSION_CHIP: Record<ChatPermissionMode, UserInputApprovalFact> = {
+  ask: { icon: "permissions", strong: "Ask", text: "waits for your approvals" },
+  trust: { icon: "permissions", strong: "Trust", text: "runs tools without asking", tone: "warn" },
+  yolo: { icon: "permissions", strong: "YOLO", text: "full access, without asking", tone: "danger" },
+};
+
+const THREAD_CHIP: Record<ScheduledJobSessionMode, string> = {
+  fresh: "New thread each run",
+  persistent: "One thread",
+};
+
+function workspaceChip(name: string | null | undefined): UserInputApprovalFact[] {
+  return name ? [{ icon: "workspace", text: name }] : [];
+}
+
+function createPresentation(fields: ParsedJobFields, env: Env, workspace: string | null, note: string | undefined): ApprovalPresentation {
+  const tz = scheduleTimeZone(fields.schedule, env);
+  const week = weekOf(fields.schedule, env);
+  const next = fields.enabled ? computeNextRun(fields.schedule, env.now) : null;
+  const facts: UserInputApprovalFact[] = [
+    ...(week ? [] : [{ icon: "schedule" as const, text: scheduleChip(fields.schedule, env) }]),
+    fields.enabled
+      ? (next !== null ? { icon: "next" as const, text: firstRunChip(next, tz, env, !week) } : null)
+      : { icon: "next" as const, text: "Starts paused" },
+    PERMISSION_CHIP[fields.permissionMode],
+    { icon: "thread" as const, text: THREAD_CHIP[fields.sessionMode] },
+    ...(fields.notify ? [{ icon: "notify" as const, text: "Notify" }] : []),
+    { icon: "time-limit" as const, text: minutes(fields.timeoutSeconds) },
+    ...(fields.visibility === "scheduled" ? [{ icon: "visibility" as const, text: "Scheduled only" }] : []),
+    ...workspaceChip(workspace),
+  ].filter((fact): fact is UserInputApprovalFact => fact !== null);
+  return { verb: "Create", subject: fields.name, ...(week ? { week } : {}), facts, body: { text: fields.prompt.trim() }, ...(note ? { note } : {}) };
+}
+
+function runPresentation(job: ScheduledJobDto, workspace: string | null | undefined): ApprovalPresentation {
+  return {
+    verb: "Run",
+    subject: job.name,
+    facts: [PERMISSION_CHIP[job.permissionMode], { icon: "thread", text: THREAD_CHIP[job.sessionMode] }, { icon: "time-limit", text: minutes(job.timeoutSeconds) }, ...workspaceChip(workspace)],
+    body: { text: job.prompt.trim() },
+  };
+}
+
+function deletePresentation(job: ScheduledJobDto, workspace: string | null | undefined): ApprovalPresentation {
+  const removes = (text: string): UserInputApprovalFact => ({ icon: "removes", text, tone: "danger" });
+  return {
+    danger: true,
+    verb: "Delete",
+    subject: job.name,
+    facts: [
+      removes("The job"),
+      removes("Its run history"),
+      visibilityOf(job) === "scheduled" ? removes("Its runs' threads") : { icon: "thread", text: "Its threads stay" },
+      ...workspaceChip(workspace),
+    ],
+  };
 }
 
 function notifyText(notify: boolean): string {
@@ -446,7 +611,9 @@ function updateLines(job: ScheduledJobDto, patch: Partial<ParsedJobFields>, env:
   const status = (enabled: boolean) => (enabled ? "on" : "paused");
   if (patch.name !== undefined) change("Name", job.name, patch.name);
   if (patch.schedule !== undefined) {
-    change("Schedule", describeJobSchedule(job.schedule, env.timeZone), describeJobSchedule(patch.schedule, env.timeZone));
+    const next = (patch.enabled ?? job.enabled) ? computeNextRun(patch.schedule, env.now) : null;
+    change("Schedule", describeJobSchedule(job.schedule, env.timeZone),
+      describeJobSchedule(patch.schedule, env.timeZone) + (next !== null ? `, next run ${runAtText(next, scheduleTimeZone(patch.schedule, env), env.now)}` : ""));
   }
   if (patch.enabled !== undefined) change("Status", status(job.enabled), status(patch.enabled));
   if (patch.permissionMode !== undefined) change("Permissions", PERMISSION_TEXT[job.permissionMode], PERMISSION_TEXT[patch.permissionMode]);
@@ -556,6 +723,7 @@ function listJobs(deps: ScheduledJobToolDeps, scope: JobScope, args: Record<stri
   const jobs = deps.scheduler.listJobs().filter(scope.listFilter(args));
   return jsonResult({
     timeZone: env.timeZone,
+    now: nowView(env),
     count: jobs.length,
     jobs: jobs.map((job) => scopedJobView(scope, job, env, false)),
     ...(note ? { note } : {}),
@@ -578,6 +746,14 @@ function readOutsideContent(nodeId: string): boolean {
 
 /** Why a create asks although the user's setting does not. */
 const OUTSIDE_CONTENT_LINE = "Michi asks because this conversation read content from outside it.";
+const OUTSIDE_CONTENT_NOTE = "This conversation read outside content";
+
+/** A note goes before the quoted prompt, which must stay the last line (the card reads it to the end). */
+function withNote(lines: string[], note: string | undefined): string[] {
+  if (!note) return lines;
+  const last = lines.length - 1;
+  return last >= 0 && lines[last].startsWith("Prompt: ") ? [...lines.slice(0, last), note, lines[last]] : [...lines, note];
+}
 
 /** A temporary chat's job would carry what was said in it into runs that are ordinary conversations. */
 function refuseInTemporaryChat(scope: JobScope, what: string): void {
@@ -604,8 +780,9 @@ async function createJob(
       action: "create",
       jobName: fields.name,
       title: `Create scheduled job “${fields.name}”?`,
-      lines: [...createLines(fields, env, workspace.name), ...(setting ? [] : [OUTSIDE_CONTENT_LINE])],
+      lines: withNote(createLines(fields, env, workspace.name), setting ? undefined : OUTSIDE_CONTENT_LINE),
       approveLabel: "Create",
+      presentation: createPresentation(fields, env, workspace.name, setting ? undefined : OUTSIDE_CONTENT_NOTE),
     });
     if (!approval.approved) return declined(approval, "no job was created");
     // The approval may have waited minutes: the workspace must still take jobs from this caller.
@@ -615,11 +792,12 @@ async function createJob(
   const note = schedulerNote(deps, scope, env);
   return jsonResult({
     status: "created",
+    now: nowView(env),
     job: scopedJobView(scope, job, env, false),
     ...(note ? { note } : {}),
     ...(asks ? {} : {
-      next: "Created without asking (the user's setting). Tell the user what you scheduled: its name, schedule and first run, "
-        + "permissions and thread mode. They can change or delete it on the Scheduled page.",
+      next: "Created without asking (the user's setting). Tell the user what you scheduled: its name, schedule and first run "
+        + "(job.nextRun: weekday, local time and how far away), permissions and thread mode. They can change or delete it on the Scheduled page.",
     }),
   });
 }
@@ -633,7 +811,7 @@ async function updateJob(
   if (Object.keys(patch).length === 0) throw new CodedToolError("INVALID_ARGUMENT", "pass at least one field to change");
   const changed = deps.scheduler.validateUpdate(job.id, patch);
   const keys = Object.keys(changed);
-  if (keys.length === 0) return jsonResult({ status: "unchanged", job: scopedJobView(scope, job, env, false) });
+  if (keys.length === 0) return jsonResult({ status: "unchanged", now: nowView(env), job: scopedJobView(scope, job, env, false) });
   // Pausing only reduces what runs unattended, so it needs no approval.
   const pauseOnly = keys.length === 1 && changed.enabled === false;
   if (!pauseOnly) {
@@ -645,13 +823,15 @@ async function updateJob(
       title: `Change scheduled job “${job.name}”?`,
       lines: [...scope.workspaceLines(job), ...updateLines(job, changed, env)],
       approveLabel: "Save changes",
+      // The before → after lines are the card's body; the subject names the receipt.
+      presentation: { verb: "Change", subject: job.name },
     });
     if (!approval.approved) return declined(approval, "the job was not changed");
     // The approval may have waited minutes: the job must still be ours.
     ownJob(deps, scope, jobId);
   }
   const updated = deps.scheduler.updateJob(job.id, changed);
-  return jsonResult({ status: pauseOnly ? "paused" : "updated", job: scopedJobView(scope, updated, env, false) });
+  return jsonResult({ status: pauseOnly ? "paused" : "updated", now: nowView(env), job: scopedJobView(scope, updated, env, false) });
 }
 
 async function runJob(
@@ -667,6 +847,7 @@ async function runJob(
     title: `Run scheduled job “${job.name}” now?`,
     lines: [...scope.workspaceLines(job), ...runLines(job)],
     approveLabel: "Run now",
+    presentation: runPresentation(job, scope.workspaceOf?.(job)?.name),
   });
   if (!approval.approved) return declined(approval, "nothing was started");
   ownJob(deps, scope, jobId);
@@ -690,6 +871,7 @@ async function deleteJob(
     title: `Delete scheduled job “${job.name}”?`,
     lines: [...scope.workspaceLines(job), ...deleteLines(job)],
     approveLabel: "Delete",
+    presentation: deletePresentation(job, scope.workspaceOf?.(job)?.name),
   });
   if (!approval.approved) return declined(approval, "the job was not deleted");
   ownJob(deps, scope, jobId);

@@ -3,6 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import { pendingMigrations, runMigrations as runSqlMigrations } from './migrate';
 import { snapshotBeforeMigrations } from './migrationSnapshot';
+import { compactDatabase } from './dbCompaction';
+import { withDatabaseStartupTask } from './databaseStartupTask';
 import { getMichiDataDir } from './dataDir';
 import { log } from './logger';
 import { instrumentDatabase, timedSync } from './performanceDiagnostics';
@@ -38,6 +40,19 @@ export function getDbPath(): string {
   return path.join(getMichiDataDir(), 'data.db');
 }
 
+/** Keep the pre-migration backup and the SQL it protects in the same startup task. */
+function migrateDatabase(db: DatabaseSync, dir: string, start: SchemaStart = 'current'): void {
+  const firstPending = start === 'upgrade' ? `v${getSchemaVersion(db) + 1}` : pendingMigrations(db, dir)[0];
+  const migrate = () => {
+    snapshotBeforeMigrations(db, firstPending);
+    if (start === 'empty') inTransaction(db, () => createSchemaTables(db));
+    else if (start === 'upgrade') inTransaction(db, () => upgradeToV14(db));
+    runSqlMigrations(db, dir);
+  };
+  if (firstPending) withDatabaseStartupTask(getMichiDataDir(), 'migration', migrate);
+  else migrate();
+}
+
 export function initDb(): DatabaseSync {
   if (_db) return _db;
   const db = instrumentDatabase(new DatabaseSync(getDbPath()), 'main-db');
@@ -52,14 +67,10 @@ export function initDb(): DatabaseSync {
     // runInTransaction() below.
     db.exec('PRAGMA busy_timeout = 15000');
     const migrationsDir = resolveMigrationsDir('migrations');
-    // Throws UnsupportedSchemaError, before anything is written, for a database below V14.
-    const fresh = isFreshSchema(db);
-    // Copies an existing database to backups/ before the migrations below
-    // change it; when the copy fails this throws and nothing is migrated.
-    snapshotBeforeMigrations(db, pendingMigrations(db, migrationsDir)[0]);
-    if (fresh) createV14Schema(db);
-    // File-based SQL migration runner — records applied files in schema_migrations.
-    runSqlMigrations(db, migrationsDir);
+    // Throws UnsupportedSchemaError, before anything is written, for a database below V11.
+    migrateDatabase(db, migrationsDir, schemaStart(db));
+    // Hands free pages back to the file system; logs and continues on failure.
+    compactDatabase(db);
   } catch (err) {
     // No half-initialized connection stays open; the next getDb() starts over.
     closeDb();
@@ -142,8 +153,7 @@ export function getAuditDb(): DatabaseSync {
     // otherwise hit SQLITE_BUSY here too.
     db.exec('PRAGMA busy_timeout = 15000');
     const migrationsDir = resolveMigrationsDir('auditMigrations');
-    snapshotBeforeMigrations(db, pendingMigrations(db, migrationsDir)[0]);
-    runSqlMigrations(db, migrationsDir);
+    migrateDatabase(db, migrationsDir);
   } catch (err) {
     db?.close();
     _auditDbFailure = err as Error;
@@ -187,15 +197,17 @@ export function closeAuditDb(): void {
 }
 
 // Callbacks registered (runAfterCommit) while runInTransaction's body runs.
-let commitHooks: Array<() => void> | null = null;
+type CommitHooks = Map<string | symbol, () => void>;
+let commitHooks: CommitHooks | null = null;
 
 /**
  * Run `fn` once the current runInTransaction commits; dropped if it rolls
  * back (or is retried). Outside a transaction a write has already committed,
- * so `fn` runs now. One failing callback does not stop the others.
+ * so `fn` runs now. A key replaces earlier work with that key in the same
+ * committed transaction. One failing callback does not stop the others.
  */
-export function runAfterCommit(fn: () => void): void {
-  if (commitHooks) commitHooks.push(fn);
+export function runAfterCommit(fn: () => void, key?: string): void {
+  if (commitHooks) commitHooks.set(key ?? Symbol(), fn);
   else runCommitHook(fn);
 }
 
@@ -221,13 +233,13 @@ export function runInTransaction<T>(fn: () => T): T {
   for (let attempt = 0; ; attempt++) {
     db.exec('BEGIN');
     const outerHooks = commitHooks;
-    const hooks: Array<() => void> = [];
+    const hooks: CommitHooks = new Map();
     commitHooks = hooks;
     try {
       const result = fn();
       db.exec('COMMIT');
       commitHooks = outerHooks;
-      for (const hook of hooks) runCommitHook(hook);
+      for (const hook of hooks.values()) runCommitHook(hook);
       return result;
     } catch (err) {
       commitHooks = outerHooks;
@@ -247,15 +259,18 @@ function runInSavepoint<T>(db: DatabaseSync, fn: () => T): T {
   const name = `tx_${++savepointSerial}`;
   db.exec(`SAVEPOINT ${name}`);
   const outerHooks = commitHooks;
-  const hooks: Array<() => void> = [];
+  const hooks: CommitHooks = new Map();
   commitHooks = hooks;
   try {
     const result = fn();
     db.exec(`RELEASE SAVEPOINT ${name}`);
     commitHooks = outerHooks;
     // A transaction begun outside runInTransaction has no frame to join.
-    if (outerHooks) outerHooks.push(...hooks);
-    else for (const hook of hooks) runCommitHook(hook);
+    if (outerHooks) {
+      for (const [key, hook] of hooks) outerHooks.set(key, hook);
+    } else {
+      for (const hook of hooks.values()) runCommitHook(hook);
+    }
     return result;
   } catch (err) {
     commitHooks = outerHooks;
@@ -279,8 +294,8 @@ function sleepSyncMs(ms: number): void {
 }
 
 /**
- * The oldest schema initDb opens: `meta.schema_version` 14, written by the last
- * of the retired in-process steps V1..V14 (2026-05-25). The SQL files build on
+ * The schema the SQL files start from: `meta.schema_version` 14, written by the
+ * last of the retired in-process steps V1..V14 (2026-05-25). The SQL files build on
  * it; the first, 0000_baseline, repeats the V1..V14 DDL. Their runner first ran
  * on 2026-05-27, after V14, so a database with its ledger (schema_migrations)
  * is at V14 even without that row.
@@ -288,7 +303,13 @@ function sleepSyncMs(ms: number): void {
 const MIN_SCHEMA_VERSION = 14;
 
 /**
- * A data.db below MIN_SCHEMA_VERSION: initDb no longer upgrades one, and
+ * The oldest schema initDb still upgrades to V14 itself (upgradeToV14): V11,
+ * written by Michi from 2026-05-21. Older databases are refused.
+ */
+const OLDEST_UPGRADABLE_SCHEMA = 11;
+
+/**
+ * A data.db below OLDEST_UPGRADABLE_SCHEMA: initDb no longer upgrades one, and
  * throws this before writing anything to it.
  */
 export class UnsupportedSchemaError extends Error {
@@ -296,8 +317,8 @@ export class UnsupportedSchemaError extends Error {
 
   constructor(readonly dbPath: string, readonly schemaVersion: number) {
     super(
-      `${dbPath} predates schema v14 (May 2026): it is at v${schemaVersion}, which this Michi no longer upgrades. ` +
-        'Open it once with an older Michi release to upgrade it, then retry.',
+      `${dbPath} predates schema v11 (May 2026): it is at v${schemaVersion}, which this Michi no longer upgrades. ` +
+        'Open it once with a Michi release from before 2026-11-08 to upgrade it, then retry.',
     );
     this.name = 'UnsupportedSchemaError';
   }
@@ -313,36 +334,32 @@ function getSchemaVersion(db: DatabaseSync): number {
 }
 
 /**
- * True for an empty database, which initDb creates at V14; false for one at
- * V14 or later, by its schema_version or SQL ledger. Throws
- * UnsupportedSchemaError for any other: a database below V14, which the SQL
- * files cannot bring up to date.
+ * What initDb does before the SQL files: `empty` creates the V14 schema,
+ * `upgrade` brings a V11..V13 database to it, `current` is at V14 or later
+ * by its schema_version or SQL ledger.
  */
-function isFreshSchema(db: DatabaseSync): boolean {
+type SchemaStart = 'empty' | 'upgrade' | 'current';
+
+/**
+ * Throws UnsupportedSchemaError for a database below V11, which neither
+ * upgradeToV14 nor the SQL files can bring up to date.
+ */
+function schemaStart(db: DatabaseSync): SchemaStart {
   const version = getSchemaVersion(db);
-  if (version >= MIN_SCHEMA_VERSION) return false;
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get()) return false;
-  if (!db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) return true;
+  if (version >= MIN_SCHEMA_VERSION) return 'current';
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get()) return 'current';
+  if (!db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get()) return 'empty';
+  if (version >= OLDEST_UPGRADABLE_SCHEMA) return 'upgrade';
   const error = new UnsupportedSchemaError(getDbPath(), version);
-  log.error('boot', 'database predates schema v14; not opening it', { db: error.dbPath, schemaVersion: version });
+  log.error('boot', 'database predates schema v11; not opening it', { db: error.dbPath, schemaVersion: version });
   throw error;
 }
 
-/**
- * Creates the V14 schema on an empty database the way the retired V1..V14
- * steps did: V1's tables, then the columns V5, V9, V10 and V11 added, then the
- * tables of V7 and V13. Every data.db was made like this, so a new one keeps
- * their column order and stored CREATE text (test/fixtures/dataDbSchema.golden.txt);
- * 0000_baseline.sql orders nodes' columns differently. One transaction, so a
- * crash cannot leave a partial schema, which the next start would refuse.
- *
- * Some SQL files add these columns again (0005_branch_anchor, 0031): migrate.ts
- * skips such a duplicate ADD COLUMN, so keep that tolerance.
- */
-function createV14Schema(db: DatabaseSync): void {
+/** One transaction, so a crash cannot leave a partial schema, which the next start would refuse. */
+function inTransaction(db: DatabaseSync, work: () => void): void {
   db.exec('BEGIN');
   try {
-    createSchemaTables(db);
+    work();
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -350,6 +367,51 @@ function createV14Schema(db: DatabaseSync): void {
   }
 }
 
+/**
+ * The retired steps V12..V14 (last in b2d0f650) for a database a Michi of
+ * 2026-05-21..25 left at V11..V13: messages.blocks, user_provider_keys and
+ * trees.pinned_at, each skipped when present as those steps did.
+ */
+function upgradeToV14(db: DatabaseSync): void {
+  const hasColumn = (table: string, column: string) =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>).some((row) => row.name === column);
+  if (!hasColumn('messages', 'blocks')) db.exec('ALTER TABLE messages ADD COLUMN blocks TEXT');
+  db.exec(USER_PROVIDER_KEYS_DDL);
+  if (!hasColumn('trees', 'pinned_at')) db.exec('ALTER TABLE trees ADD COLUMN pinned_at INTEGER');
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(String(MIN_SCHEMA_VERSION));
+}
+
+/**
+ * V13: BYOK provider keys, scoped per user. Plaintext keys are encrypted at
+ * rest with AES-256-GCM using MICHI_ENCRYPTION_KEY (see services/userKeys.ts).
+ *
+ * No FK on user_id because Better-Auth's `user` table lives in a
+ * separate sqlite file (auth.sqlite) and SQLite can't enforce FKs across
+ * databases. Application code is the single writer.
+ */
+const USER_PROVIDER_KEYS_DDL = `
+    CREATE TABLE IF NOT EXISTS user_provider_keys (
+      user_id    TEXT NOT NULL,
+      provider   TEXT NOT NULL,
+      ciphertext BLOB NOT NULL,
+      iv         BLOB NOT NULL,
+      tag        BLOB NOT NULL,
+      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000),
+      PRIMARY KEY (user_id, provider)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_provider_keys_user ON user_provider_keys(user_id);
+  `;
+
+/**
+ * Creates the V14 schema on an empty database the way the retired V1..V14
+ * steps did: V1's tables, then the columns V5, V9, V10 and V11 added, then the
+ * tables of V7 and V13. Every data.db was made like this, so a new one keeps
+ * their column order and stored CREATE text (test/fixtures/dataDbSchema.golden.txt);
+ * 0000_baseline.sql orders nodes' columns differently.
+ *
+ * Some SQL files add these columns again (0005_branch_anchor, 0031): migrate.ts
+ * skips such a duplicate ADD COLUMN, so keep that tolerance.
+ */
 function createSchemaTables(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS meta (
@@ -503,24 +565,7 @@ function createSchemaTables(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_grants_workspace ON workspace_permission_grants(workspace_id);
   `);
 
-  // V13: BYOK provider keys, scoped per user. Plaintext keys are encrypted at
-  // rest with AES-256-GCM using MICHI_ENCRYPTION_KEY (see services/userKeys.ts).
-  //
-  // No FK on user_id because Better-Auth's `user` table lives in a
-  // separate sqlite file (auth.sqlite) and SQLite can't enforce FKs across
-  // databases. Application code is the single writer.
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS user_provider_keys (
-      user_id    TEXT NOT NULL,
-      provider   TEXT NOT NULL,
-      ciphertext BLOB NOT NULL,
-      iv         BLOB NOT NULL,
-      tag        BLOB NOT NULL,
-      updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now') * 1000),
-      PRIMARY KEY (user_id, provider)
-    );
-    CREATE INDEX IF NOT EXISTS idx_user_provider_keys_user ON user_provider_keys(user_id);
-  `);
+  db.exec(USER_PROVIDER_KEYS_DDL);
 
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(String(MIN_SCHEMA_VERSION));
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isPaneItem, normalizeBrowserUrl, pagePaneId } from './paneItems';
+import { isPaneItem, normalizeBrowserUrl, pagePaneId, reviewPaneSource, reviewPaneSourceKey, type ReviewPaneItem } from './paneItems';
+import { boundReviewPaneId } from './boundReviewPanes';
 
 describe('pane items', () => {
   it('accepts only complete serializable descriptors', () => {
@@ -55,4 +56,56 @@ it('restores legacy file descriptors and validates optional origin chats', () =>
   expect(isPaneItem(item)).toBe(true);
   expect(isPaneItem({ ...item, originChatNodeId: 'n' })).toBe(true);
   expect(isPaneItem({ ...item, originChatNodeId: 3 })).toBe(false);
+});
+
+describe('Review pane items', () => {
+  const base = { kind: 'review', projectId: 'p1', treeId: 't1', title: 'Review', createdAt: 1 } as const;
+  const view = { order: 'guide', widened: false } as const;
+
+  it('binds to a chat only under that chat’s id', () => {
+    const bound = { ...base, id: boundReviewPaneId('n1'), boundNodeId: 'n1' };
+    expect(isPaneItem(bound)).toBe(true);
+    expect(isPaneItem({ ...bound, boundNodeId: 'n2' })).toBe(false);
+    expect(isPaneItem({ ...base, id: 'pane:review:1', boundNodeId: 'n1' })).toBe(false);
+    expect(isPaneItem({ ...bound, boundNodeId: 7 })).toBe(false);
+  });
+
+  it('accepts each source kind, and a CR whose revisions are not known yet', () => {
+    const item = { ...base, id: 'pane:review:1' };
+    for (const source of [
+      { kind: 'cr', crId: 'CR-123', pair: { from: 'base', to: 3 } },
+      { kind: 'cr', crId: 'CR-123', pair: { from: 2, to: 3 } },
+      { kind: 'cr', crId: 'CR-123' },
+      { kind: 'worktree', workspaceId: 'p1', against: 'HEAD' },
+      { kind: 'commit', workspaceId: 'p1', sha: 'abc123' },
+      { kind: 'branch', workspaceId: 'p1', base: 'dev', head: 'feat' },
+      { kind: 'turn', workspaceId: 'p1', nodeId: 'n1', turnId: 'm1' },
+    ]) expect(isPaneItem({ ...item, source })).toBe(true);
+    for (const source of [
+      { kind: 'cr', crId: '123' },
+      { kind: 'cr', crId: 'CR-123', pair: { from: 'base', to: 0 } },
+      { kind: 'worktree', workspaceId: 'p1', against: 'index' },
+      { kind: 'turn', workspaceId: 'p1', nodeId: 'n1' },
+      { kind: 'gist' },
+      null,
+    ]) expect(isPaneItem({ ...item, source })).toBe(false);
+  });
+
+  it('validates its view state', () => {
+    const item = { ...base, id: 'pane:review:1' };
+    expect(isPaneItem({ ...item, view })).toBe(true);
+    expect(isPaneItem({ ...item, view: { ...view, file: 'src/a.ts', widened: true, restoreWidths: { chat: 480 } } })).toBe(true);
+    expect(isPaneItem({ ...item, view: { ...view, order: 'size' } })).toBe(false);
+    expect(isPaneItem({ ...item, view: { ...view, widened: 'yes' } })).toBe(false);
+    expect(isPaneItem({ ...item, view: { ...view, file: '' } })).toBe(false);
+    expect(isPaneItem({ ...item, view: { ...view, restoreWidths: { chat: -1 } } })).toBe(false);
+    expect(isPaneItem({ ...item, view: { order: 'guide' } })).toBe(false);
+  });
+
+  it('reads a launcher’s Review as the working tree, and keys a CR with no pair as its latest', () => {
+    const item = { ...base, id: 'pane:review:1' } as ReviewPaneItem;
+    expect(reviewPaneSource(item)).toEqual({ kind: 'worktree', workspaceId: 'p1', against: 'HEAD' });
+    expect(reviewPaneSourceKey({ kind: 'cr', crId: 'CR-9' })).toBe('cr:CR-9:latest');
+    expect(reviewPaneSourceKey({ kind: 'cr', crId: 'CR-9', pair: { from: 'base', to: 2 } })).toBe('cr:CR-9:base..2');
+  });
 });

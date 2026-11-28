@@ -182,8 +182,10 @@
 
 /* ── Workspace headers (card row styles) ──────────────────────────────────── */
 /* Folded workspaces stack as a list. The 14px above a header sets an open
-   workspace's threads apart from the next one; a folded one has none to set apart. */
-.terminal-sidebar [data-ws-open='false'] + [data-ws-open='false'] {
+   workspace's threads apart from the next one; a folded one has none to set apart.
+   The workspace above decides, not the header's own state, so a header stays
+   under the pointer while it folds and opens. */
+.terminal-sidebar [data-ws-open='false'] + [data-ws-open] {
   --sb-ws-head-gap: 2px;
 }
 /* The name runs to the row's edge. ⋯ and + sit over its end and take their
@@ -216,44 +218,35 @@
   pointer-events: auto;
 }
 /* ── Thread selection bar (TreeSelectionBar) ──────────────────────────────── */
-/* Its actions are words, as small as when they were spans; Select all is a
-   native box with its word. Merge stays focusable while it is unavailable,
-   so its hint can be read. */
-.tree-selection-bar__action,
-.tree-selection-bar__all {
-  display: inline-flex;
+/* One line at any sidebar width: the count, then the shared text buttons
+   (All, Archive, Delete) and the clear ×. All rests disabled once every
+   thread is selected; ⌘A selects all too. */
+.tree-selection-bar {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--term-muted);
-  font: inherit;
-  font-size: var(--fs-xs);
-  cursor: pointer;
-  transition: color var(--t-quick) var(--t-ease);
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 6px 0 14px;
+  background: var(--term-alt);
+  border-bottom: 1px solid var(--term-line);
+  font-family: var(--ui-font);
+  white-space: nowrap;
+  overflow: hidden;
 }
-.tree-selection-bar__all input {
-  width: 13px;
-  height: 13px;
-  margin: 0;
-  accent-color: var(--term-accent);
-  cursor: pointer;
+.tree-selection-bar__count {
+  margin-right: auto;
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
 }
-.tree-selection-bar__action[data-strong] { color: var(--term-fg); }
-.tree-selection-bar__action[data-danger] { color: var(--term-danger-text); }
-.tree-selection-bar__action[aria-disabled='true'] {
-  color: var(--term-muted);
-  opacity: 0.5;
-  cursor: not-allowed;
+.tree-selection-bar__count strong {
+  color: var(--term-fg);
+  font-weight: 600;
 }
-.tree-selection-bar__action[aria-busy='true'] { cursor: progress; }
+.tree-selection-bar .t-text-btn[data-danger] { color: var(--term-danger-text); }
 @media (hover: hover) {
-  .tree-selection-bar__action:not([data-danger], [aria-disabled='true']):hover,
-  .tree-selection-bar__all:hover {
-    color: var(--term-fg);
-  }
+  .tree-selection-bar .t-text-btn[data-danger]:hover:not(:disabled) { color: var(--term-danger-text); }
 }
+.tree-selection-bar .t-icon-btn { color: var(--term-muted); }
 
 /* ── Merged section (WorkspaceTree) ───────────────────────────────────────── */
 /* A row's title is a button whose ::after covers the row, so the whole row

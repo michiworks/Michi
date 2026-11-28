@@ -1,5 +1,7 @@
 import type {
   AgentSessionState,
+  BackgroundTaskInfo,
+  BackgroundTaskOutput,
   ChatPermissionMode,
   CrewMemoryMode,
   SubagentEnd,
@@ -754,10 +756,40 @@ export type BackgroundSubagentContext = WorkflowRunContext;
 
 /** Background subagents a live session still tracks, reported per session source. */
 export interface BackgroundSubagentSink {
-  /** The source's background subagents for the owner now; an empty list withdraws them. */
-  report(context: BackgroundSubagentContext, source: string, sessionIds: readonly string[]): void;
+  /**
+   * The source's background subagents for the owner now; an empty list
+   * withdraws them. `runningIds`: those of `sessionIds` still running, the
+   * others finished and wait for a turn to report them. Omitted (an adapter
+   * that cannot tell them apart): all of them run.
+   */
+  report(context: BackgroundSubagentContext, source: string, sessionIds: readonly string[], runningIds?: readonly string[]): void;
   /** The source's process ended with these still tracked: withdraw them and record how each ended. */
   end(context: BackgroundSubagentContext, source: string, ends: readonly SubagentEnd[]): void;
+}
+
+// ---- Background tasks ----------------------------------------------------------
+
+/** Where a session's background commands are shown: like its background subagents, its chat. */
+export type BackgroundTaskContext = WorkflowRunContext;
+
+/** What the host may do with a reporting source's tasks while its process runs. */
+export interface BackgroundTaskControls {
+  /** The end of a task's output; rejects when the process cannot read it. */
+  output(taskId: string): Promise<BackgroundTaskOutput>;
+  /** Stop a running task; rejects when the process refuses or is gone. */
+  stop(taskId: string): Promise<void>;
+}
+
+/**
+ * Background shell commands and Monitor watches a live session's process
+ * runs (or ran), reported per session source as a whole list each time it
+ * changes.
+ */
+export interface BackgroundTaskSink {
+  /** The source's tasks now, running and recently ended; an empty list withdraws them. */
+  report(context: BackgroundTaskContext, source: string, tasks: readonly BackgroundTaskInfo[], controls: BackgroundTaskControls): void;
+  /** The source's process ended: its running tasks ended with it, and nothing can read or stop them any more. */
+  end(context: BackgroundTaskContext, source: string): void;
 }
 
 // ---- Titles --------------------------------------------------------------------
@@ -817,6 +849,8 @@ export interface RuntimeHost {
   workflows: WorkflowRunSink;
   /** Asserted by Claude and Codex, which report background subagents. */
   backgroundSubagents: BackgroundSubagentSink;
+  /** Optional; Claude reports its background commands here when a host provides it. */
+  backgroundTasks?: BackgroundTaskSink;
   /**
    * @experimental No adapter calls it; its shape may change when one does.
    * Outside the v1 compatibility guarantee.

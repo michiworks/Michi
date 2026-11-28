@@ -44,9 +44,6 @@ echo "[bench] instance=$MICHI_DEV_INSTANCE_ID  config=$MICHI_CONFIG_DIR"
 
 cd "$CHECKOUT"
 
-# Kill stale processes
-node scripts/kill-stale-dev.mjs 2>/dev/null || true
-
 # Build shared + electron main (required)
 npm run shared:build 2>/dev/null
 npm run electron:build-main 2>/dev/null
@@ -58,30 +55,47 @@ npm run electron:rebuild-native 2>/dev/null || true
 RENDERER_PORT=$(node "$SCRIPT_DIR/find-open-port.mjs" "${MICHI_RENDERER_PORT:-3001}")
 export MICHI_RENDERER_PORT="$RENDERER_PORT"
 export MICHI_RENDERER_URL="http://127.0.0.1:$RENDERER_PORT"
+BACKEND_PORT=$(node "$SCRIPT_DIR/find-open-port.mjs" "${MICHI_BACKEND_PORT:-${PORT:-3000}}")
+if [[ "$BACKEND_PORT" == "$RENDERER_PORT" ]]; then
+  BACKEND_PORT=$(node "$SCRIPT_DIR/find-open-port.mjs" "$((RENDERER_PORT % 65535 + 1))")
+fi
+export PORT="$BACKEND_PORT" MICHI_BACKEND_PORT="$BACKEND_PORT"
+export VITE_API_URL="http://127.0.0.1:$BACKEND_PORT/api"
 
-echo "[bench] renderer port=$RENDERER_PORT"
+echo "[bench] renderer port=$RENDERER_PORT backend port=$BACKEND_PORT"
 
-# Backend, renderer and Electron as electron:dev starts them, minus the build
-# steps above, piped to tee with a timeout so it auto-kills.
+# A separate process group lets the capture stop its own servers even when a
+# developer is running Electron or Vite from the same checkout.
+set -m
 (
+  set +m
   npx concurrently \
     "cd backend && MICHI_REMOTE_ACCESS=0 MICHI_BIND_HOST=127.0.0.1 npm run dev:raw" \
     "cd frontend && npm run dev:raw -- --host 127.0.0.1 --port $RENDERER_PORT" \
     "npx wait-on $MICHI_RENDERER_URL && NODE_OPTIONS= ELECTRON_DEV=1 ./node_modules/.bin/electron electron/dist/main.js" \
-    2>&1
-) | tee "$LOG" &
-MAIN_PID=$!
+    2>&1 | tee "$LOG"
+) </dev/null &
+bench_pid=$!
+set +m
+stop_capture() {
+  kill -TERM -- "-$bench_pid" 2>/dev/null || true
+  for ((i=0; i<60; i++)); do
+    kill -0 -- "-$bench_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  kill -KILL -- "-$bench_pid" 2>/dev/null || true
+  wait "$bench_pid" 2>/dev/null || true
+}
+trap stop_capture EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# Wait for the capture duration
 sleep "$DURATION"
-
-echo ""
-echo "[bench] capture complete, killing processes..."
-kill "$MAIN_PID" 2>/dev/null || true
-pkill -P "$MAIN_PID" 2>/dev/null || true
-sleep 1
-node scripts/kill-stale-dev.mjs 2>/dev/null || true
-sleep 2
+if ! kill -0 "$bench_pid" 2>/dev/null; then
+  wait "$bench_pid" || exit 1
+fi
+stop_capture
+trap - EXIT INT TERM
 
 echo ""
 echo "============================================"

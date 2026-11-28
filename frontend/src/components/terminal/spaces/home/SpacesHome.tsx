@@ -1,7 +1,7 @@
 import React from 'react';
 import { toast } from 'sonner';
 import type { WorkspaceHomeSummaryDto } from 'michi-shared';
-import { RetryIcon } from '../../icons';
+import { UpdateIcon } from '../../icons';
 import { useProgressCards, useSpaceActivity, useSpacesHome, useSpacesHomeWorkspaces } from '../../../../state/pages/useSpacesHome';
 import { retryMetaAgentGuard, useMetaAgent } from '../../../../state/metaAgent/useMetaAgent';
 import { metaAgentStatus, type MetaAgentStatusKind } from '../../../../state/metaAgent/metaAgentStatus';
@@ -148,7 +148,7 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
             <span className="spaces-home__date">{homeDateLabel(now ?? new Date(clock))}</span>
             <span className="spaces-home-spacer" />
             <Button size="sm" className="spaces-home__update" onClick={update_} disabled={offline || update.phase === 'running'} aria-busy={update.phase === 'running' || undefined}>
-              <RetryIcon size="sm" aria-hidden="true" />Update
+              <UpdateIcon size="sm" aria-hidden="true" />Update
             </Button>
             <LayoutRulesMenuButton pageId={page?.id ?? null} backendConnectionId={backendConnectionId} readOnly={offline} />
           </div>
@@ -184,7 +184,7 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
             onRetryWorkspace={(workspaceId) => { void retrySpacesFirstRunNow(backendConnectionId, workspaceId); }}
           />}
         {home.status === 'error' && !page && <p className="spaces-home-muted" role="alert">
-          {home.error || 'The Pages Home could not be loaded.'} <button type="button" className="spaces-home-link" onClick={home.refresh}>Retry</button>
+          {home.error || 'The summary in Pages could not be loaded.'} <button type="button" className="spaces-home-link" onClick={home.refresh}>Retry</button>
         </p>}
         {home.stale && <p className="spaces-home-muted" role="status">Showing the last saved Home. Reconnect before editing.</p>}
 

@@ -90,6 +90,8 @@ export interface PopoverSurfaceProps {
    *  renders it inside `<AnimatePresence>`, fades out (80ms) as an inert ghost.
    *  Tooltips, hover cards and the @ / slash autocompletes only fade in. */
   animate?: boolean;
+  /** Fade in only, never grow: a hover card (HoverCard), which comes and goes with the pointer. */
+  fadeOnly?: boolean;
   /** Replaces the default fade-out of a menu surface (a motion target with its
    *  own transition). Plays only inside the caller's `<AnimatePresence>`. */
   exit?: TargetAndTransition;
@@ -135,6 +137,7 @@ export const PopoverSurface = React.forwardRef<HTMLDivElement, PopoverSurfacePro
       maxHeight,
       zIndex,
       animate = variant === 'menu',
+      fadeOnly = false,
       exit,
       glass = false,
       role,
@@ -157,7 +160,7 @@ export const PopoverSurface = React.forwardRef<HTMLDivElement, PopoverSurfacePro
     const solidGlass = useGlass && getElectron() !== null;
     // Menus grow in with motion; everything else keeps the CSS fade below. A
     // caller transform would fight the growth.
-    const grows = animate && !isTooltip && role !== 'tooltip'
+    const grows = animate && !fadeOnly && !isTooltip && role !== 'tooltip'
       && !(menuKind && FADE_ONLY_MENUS.has(menuKind)) && style?.transform === undefined;
 
     const baseStyle: React.CSSProperties = {
@@ -542,9 +545,19 @@ export interface HoverTipProps {
 }
 
 /** Until then a hover opens its tip at once: the pointer is moving along a
- * row of tipped controls whose last tip just closed. */
+ * row of tipped controls whose last tip just closed. Hover cards share it. */
 let hoverTipWarmUntil = 0;
 const HOVER_TIP_WARM_MS = 600;
+
+/** A tip or hover card closed a moment ago: the next one opens without its dwell (TR-14). */
+export function hoverTipsWarm(): boolean {
+  return Date.now() < hoverTipWarmUntil;
+}
+
+/** A tip or hover card just closed. */
+export function warmHoverTips(): void {
+  hoverTipWarmUntil = Date.now() + HOVER_TIP_WARM_MS;
+}
 
 /**
  * Attach a delayed hover/focus tooltip to one anchor element. The anchor is
@@ -595,7 +608,7 @@ export function HoverTip({
   const showAfterHover = React.useCallback(() => {
     if (disabled || lastInputWasTouch()) return;
     clearTimer();
-    if (delayMs <= 0 || Date.now() < hoverTipWarmUntil) {
+    if (delayMs <= 0 || hoverTipsWarm()) {
       setOpen(true);
       return;
     }
@@ -616,7 +629,7 @@ export function HoverTip({
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      hoverTipWarmUntil = Date.now() + HOVER_TIP_WARM_MS;
+      warmHoverTips();
     };
   }, [open, hide]);
 
@@ -689,9 +702,12 @@ export interface MenuItemProps {
   danger?: boolean;
   /** Greyed out and non-interactive (cursor: not-allowed). */
   disabled?: boolean;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLLIElement>) => void;
   onMouseDown?: React.MouseEventHandler<HTMLLIElement>;
   onMouseEnter?: React.MouseEventHandler<HTMLLIElement>;
+  /** For a row that opens a submenu on hover (ContextMenu). */
+  onPointerMove?: React.PointerEventHandler<HTMLLIElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLLIElement>;
   /** For a list that follows only a pointer that moves (the palette). */
   onMouseMove?: React.MouseEventHandler<HTMLLIElement>;
   onContextMenu?: React.MouseEventHandler<HTMLLIElement>;
@@ -702,6 +718,11 @@ export interface MenuItemProps {
   /** DOM id, e.g. for a list's aria-activedescendant. */
   id?: string;
   'aria-selected'?: boolean;
+  /** A row that opens a submenu, and whether it is open. */
+  'aria-haspopup'?: 'menu';
+  'aria-expanded'?: boolean;
+  /** Which entry of its menu the row is, for a menu that finds it again (ContextMenu). */
+  'data-menu-item'?: string;
   /** Inline overrides for the rare callsite that needs custom layout. */
   style?: React.CSSProperties;
   className?: string;
@@ -727,6 +748,8 @@ export function MenuItem(props: MenuItemProps) {
     onMouseDown,
     onMouseEnter,
     onMouseMove,
+    onPointerMove,
+    onPointerLeave,
     onContextMenu,
     title,
     role,
@@ -745,17 +768,22 @@ export function MenuItem(props: MenuItemProps) {
       tabIndex={tabIndex}
       title={title}
       aria-selected={ariaSelected}
+      aria-haspopup={props['aria-haspopup']}
+      aria-expanded={props['aria-expanded']}
+      data-menu-item={props['data-menu-item']}
       aria-disabled={disabled || undefined}
       data-active={active ? 'true' : undefined}
       data-danger={danger ? 'true' : undefined}
       data-disabled={disabled ? 'true' : undefined}
-      onClick={() => {
+      onClick={(event) => {
         if (disabled) return;
-        onClick?.();
+        onClick?.(event);
       }}
       onMouseDown={onMouseDown}
       onMouseEnter={onMouseEnter}
       onMouseMove={onMouseMove}
+      onPointerMove={onPointerMove}
+      onPointerLeave={onPointerLeave}
       onContextMenu={onContextMenu}
       className={`ui-menu-item${className ? ` ${className}` : ''}`}
       style={style}

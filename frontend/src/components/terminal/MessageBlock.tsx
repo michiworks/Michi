@@ -9,27 +9,32 @@ import { useRuntimeLabel } from '../../state/skillCatalog';
 import { skillSourceLabel } from '../../state/slashEntries';
 import { isSubagentActive } from '../../state/backgroundWork';
 import { isRunningStatus, isHiddenInternalTool, toolSpanMs } from './toolCallGrouping';
-import { AgentTurnContext, LineRun, LineWorkFold, useAgentTurnInfo, type LineRunItem } from './AgentLineBlocks';
+import { AgentTurnContext, LineRun, LineWorkFold, MessageAgentRuns, useAgentTurnInfo, type LineRunItem } from './AgentLineBlocks';
 import { splitFinishedTurn } from './workFold';
+import { isPersonTranscriptMessage } from './messageRuns';
 import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
 import { visibleGroupTools } from './subagents/subagentPresentation';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
 import { TurnReceipts } from './TurnReceipts';
 import { MultiModelReceipt } from './multiModel/MultiModelReceipt';
+import { WorkflowScriptReceipt } from './workflows/WorkflowScriptReceipt';
 import { DelegationPolicyReceipt } from './delegation/DelegationPolicyReceipt';
 import { MessageWorkflowRuns } from './workflows/MessageWorkflowRuns';
 import type { WorkflowPlacement } from '../../state/workflowDomain';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
 import type { TerminalDensity } from '../../state/prefs';
 import { Reveal, RevealOnShow, revealOpened } from './agentBlockMotion';
+import { useFindReveal, type FindProbe } from './findFolds';
 import type { PlanEntry } from '../../services/api';
 import MarkdownContent from '../MarkdownContent';
 import { MarkdownTableLiveContext } from '../MarkdownFeatureTable';
+import { michiOneLine } from './content/michiPlainText';
 import { QuoteChip } from './QuoteChip';
 import { AttachmentPills } from './AttachmentPills';
 import { CommentChips } from './CommentChips';
 import {
+  blocksShowNothing,
   carryEqual,
   isClusterableAnswerRun,
   sameBlockRefs,
@@ -40,7 +45,7 @@ import {
   type AssistantRun,
   type SentinelCarry,
 } from '../../state/streamingProjection';
-import { hasAssistantBlocks } from '../../state/assistantBlocks';
+import { answerVisibleText, assistantRawHead, hasAssistantBlocks, visibleMessageText } from '../../state/assistantBlocks';
 import type { ChildAnchor } from '../../state/branchAnchors';
 import { replyQuoteKey, replyQuotesEqual, type ReplyQuote } from '../../state/replyQuotes';
 import { ANCHOR_GROW_FROM, ANCHOR_GROW_STYLE, ANCHOR_GROW_TO, BranchAnchorRow } from './BranchAnchorRow';
@@ -54,19 +59,23 @@ import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer } from './paneFocus';
 import UserInputBanner, { ResolvedUserInput } from './UserInputBanner';
-import { useChatActions } from '../../state/chatStore';
+import { useChatActions, useOptionalNodesSelector } from '../../state/chatStore';
+import { askAnsweredInChat } from './askAnsweredInChat';
 import { useIsCompanionNodeId } from '../../state/companion/companionStore';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useCompanionName } from '../../state/companion/companionName';
-import { BranchIcon, CheckIcon, CopyIcon, EditIcon, ForkIcon, PlayIcon, RetryIcon, SettingsIcon } from './icons';
+import { CompanionGlyph } from './companion/CompanionGlyph';
+import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CopyIcon, EditIcon, ForkIcon, LockIcon, PlayIcon, RetryIcon, SettingsIcon, SubagentIcon } from './icons';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { formatMessageTime } from '../../lib/messageTime';
+import { CONTENT_LANG_HEAD, contentLang } from '../../lib/contentLang';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { isImeComposing } from '../../lib/ime';
 import { kbd } from '../../lib/platform';
 import type { MultiModelBranchControls } from './multiModelBranch';
 import { TurnEndNote } from './TurnEndNote';
 import { MarkdownLinkRendererContext } from '../markdownLinkRenderer';
+import { TURN_TAINT_LINE, type TurnTaintNote } from '../../state/companion/turnTaintNote';
 
 const StreamingMarkdownContent = React.lazy(() => import('./StreamingMarkdownContent'));
 
@@ -84,13 +93,16 @@ export const NodeUserInputContext = createContext<NodeUserInputContextValue | nu
 /** Renders a user-input segment inline within the weave pipeline. */
 function InlineUserInputSegment({ requestId, interaction }: { requestId: number; interaction?: DurableUserInput }) {
   const ctx = useContext(NodeUserInputContext);
+  const ctxNodeId = ctx?.nodeId;
+  // A boolean that flips once: the selector runs on commits, the segment renders only when it changes.
+  const answeredInChat = useOptionalNodesSelector(useCallback((nodes) => !!ctxNodeId && askAnsweredInChat(nodes[ctxNodeId], requestId), [ctxNodeId, requestId]));
   const current = ctx?.userInput;
   const matchesCurrent = current?.requestId === requestId && (!interaction || !current.interactionId || current.interactionId === interaction.interactionId);
   const ui: UserInputRequest | undefined = interaction
     ? { ...interaction, resolved: interaction.status !== 'pending', interrupted: interaction.status === 'interrupted', receivedAt: matchesCurrent ? current?.receivedAt : undefined }
     : matchesCurrent ? current : undefined;
   if (!ui) return null;
-  if (ui.resolved) return <ResolvedUserInput userInput={ui} />;
+  if (ui.resolved) return <ResolvedUserInput userInput={ui} answeredInChat={answeredInChat && !ui.answers.length && !ui.interrupted} />;
   if (!matchesCurrent || !ctx) return <UserInputBanner userInput={ui} readOnly onSubmit={() => {}} onSkip={() => {}} />;
   return <ActiveUserInputSegment userInput={ui} nodeId={ctx.nodeId} />;
 }
@@ -100,6 +112,17 @@ function ActiveUserInputSegment({ userInput, nodeId }: { userInput: UserInputReq
   return <UserInputBanner userInput={userInput}
     onSubmit={(answers) => resolveUserInputRequest(nodeId, answers)}
     onSkip={() => skipUserInputRequest(nodeId)} />;
+}
+
+/** The "Explore further" toggle the latest answer's meta line carries for
+ *  the follow-ups under it (PaneMessageList). Pass a memoized object: it takes
+ *  part in memoization. */
+export interface FollowUpsToggle {
+  count: number;
+  collapsed: boolean;
+  /** The follow-up rows' container. */
+  contentId: string;
+  onToggle: () => void;
 }
 
 export interface TurnUsageInfo {
@@ -148,6 +171,25 @@ function usageTitle(usage: TurnUsageInfo): string {
   return details.join(', ');
 }
 
+function mentionPattern(label: string): RegExp {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|(?<=\\s))@(${escaped})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+}
+
+function messageExcerpt(message: ChatMessage, index: number, contextNames?: ReadonlySet<string>): string {
+  let text = visibleMessageText(message);
+  if (message.role === 'user' && text.includes('@')) {
+    const labels = new Set([...(contextNames ?? []), ...(message.mentions ?? []).map(mention => mention.label)]);
+    for (const label of [...labels].sort((a, b) => b.length - a.length)) {
+      text = text.replace(mentionPattern(label), ' ');
+    }
+  }
+  const plain = michiOneLine(text);
+  const head = plain.match(/^.{1,24}/u)?.[0];
+  if (!head) return `Message ${index + 1}`;
+  return head.length < plain.length ? `${head.trimEnd()}…` : head;
+}
+
 /**
  * A message's action row. Under a user message: copy, retry, edit, branch
  * and the time, on hover. Under an answer it is the answer's meta line
@@ -162,6 +204,9 @@ function MessageActions({
   pinned = false,
   restVisible = false,
   answer = false,
+  message,
+  index,
+  contextNames,
   time,
   copyText,
   onRetry,
@@ -169,12 +214,16 @@ function MessageActions({
   editRef,
   onBranch,
   usageInfo,
+  followUps,
 }: {
   /** Shown at rest: the latest answer's meta line. */
   pinned?: boolean;
   /** Touch screens show this row without a tap (index.css). */
   restVisible?: boolean;
   answer?: boolean;
+  message: ChatMessage;
+  index: number;
+  contextNames?: ReadonlySet<string>;
   time: string;
   /** The words Copy puts on the clipboard, read at the press. */
   copyText: () => string;
@@ -184,8 +233,10 @@ function MessageActions({
   editRef?: React.Ref<HTMLButtonElement>;
   onBranch?: () => void;
   usageInfo?: TurnUsageInfo | null;
+  followUps?: FollowUpsToggle;
 }) {
   const { result: copyResult, status: copyStatus, copy } = useCopyFeedback();
+  const excerpt = useMemo(() => messageExcerpt(message, index, contextNames), [message, index, contextNames]);
   const usageText = answer && usageInfo ? usageMetaText(usageInfo) : null;
   const usageDetails = answer && usageInfo ? usageTitle(usageInfo) : '';
   return (
@@ -200,8 +251,9 @@ function MessageActions({
           type="button"
           onClick={(e) => { e.stopPropagation(); void copy(copyText()); }}
           className="t-icon-btn t-rest-ink"
-          title="copy message"
-          aria-label="copy message"
+          data-message-action="copy"
+          title="Copy message"
+          aria-label={`Copy message: “${excerpt}”`}
         >
           {copyResult === 'copied' ? <CheckIcon /> : <CopyIcon />}
         </button>
@@ -212,8 +264,8 @@ function MessageActions({
             type="button"
             onClick={(e) => { e.stopPropagation(); onRetry(); }}
             className="t-icon-btn t-rest-ink"
-            title="retry this turn"
-            aria-label="retry this turn"
+            title="Retry this turn"
+            aria-label={`Retry this turn: “${excerpt}”`}
           >
             <RetryIcon />
           </button>
@@ -224,8 +276,8 @@ function MessageActions({
             type="button"
             onClick={(e) => { e.stopPropagation(); onEdit(); }}
             className="t-icon-btn t-rest-ink"
-            title="edit and resend"
-            aria-label="edit and resend"
+            title="Edit and resend"
+            aria-label={`Edit and resend: “${excerpt}”`}
           >
             <EditIcon />
           </button>
@@ -235,8 +287,8 @@ function MessageActions({
             type="button"
             onClick={(e) => { e.stopPropagation(); onBranch(); }}
             className="t-icon-btn t-rest-ink"
-            title="branch from here"
-            aria-label="branch from here"
+            title="Branch from here"
+            aria-label={`Branch from here: “${excerpt}”`}
           >
             <BranchIcon />
           </button>
@@ -259,6 +311,21 @@ function MessageActions({
           </span>
         )}
       </div>
+      {/* Outside the hover reveal: it shows whenever the follow-ups do. */}
+      {answer && followUps && (
+        <button
+          type="button"
+          className="t-text-btn t-followups-meta-toggle"
+          aria-label={`Explore further, ${followUps.count}`}
+          aria-expanded={!followUps.collapsed}
+          aria-controls={followUps.contentId}
+          onClick={(e) => { e.stopPropagation(); followUps.onToggle(); }}
+        >
+          Explore further
+          <span className="t-followups-count" aria-hidden>{followUps.count}</span>
+          <ChevronDownIcon size="sm" aria-hidden />
+        </button>
+      )}
     </div>
   );
 }
@@ -451,7 +518,7 @@ function ThinkingIndicator() {
   // not reasoning). Reuses the existing bounce-dot @keyframes in index.css.
   // Entrance and exit belong to PendingIndicatorSlot.
   return (
-    <div style={{ padding: '6px 0' }} aria-label="loading" role="status">
+    <div style={{ padding: '6px 0' }} aria-label="Loading" role="status">
       <span className="typing-dot" />
       <span className="typing-dot" style={{ animationDelay: '.15s' }} />
       <span className="typing-dot" style={{ animationDelay: '.3s' }} />
@@ -494,21 +561,20 @@ const PendingIndicatorSlot = React.memo(function PendingIndicatorSlot({ show }: 
 /**
  * Under a user message of an ordinary chat whose live session read
  * check-in material on an earlier turn (the route's companionTurn.carriedTaint,
- * w3-fix D17): why its tools ask. The agent's own conversation draws its
- * route lines itself (CompanionChatTab's afterMessage decoration). The route
- * arrives after the send: under a message sent on screen (`enter`) the note
- * grows in.
+ * w3-fix D17): why its tools ask, once, on the first such message
+ * (turnTaintNoteAt). The agent's own conversation draws its route lines itself
+ * (CompanionChatTab's afterMessage decoration). The route arrives after the
+ * send: under a message sent on screen (`enter`) the note grows in.
  */
-function CarriedTaintNote({ message, enter }: { message: Pick<ChatMessage, 'role' | 'companionTurn'>; enter: boolean }) {
-  const turn = message.role === 'user' ? message.companionTurn : undefined;
+function CarriedTaintNote({ note, enter }: { note: TurnTaintNote | null | undefined; enter: boolean }) {
   return (
-    <RevealOnShow show={!!turn?.carriedTaint && !turn.startTaint} enter={enter}>
+    <RevealOnShow show={note === 'carried'} enter={enter}>
       <p
         role="note"
         className="terminal-message-turn-note"
-        style={{ margin: '4px 0 0', textAlign: 'right', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, margin: '4px 0 0', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}
       >
-        Anything that would leave this machine asks first: this conversation read check-in material earlier.
+        <LockIcon size="sm" aria-hidden="true" />{TURN_TAINT_LINE.carried}
       </p>
     </RevealOnShow>
   );
@@ -585,8 +651,7 @@ export function highlightMentions(
   if (pageMentions && pageMentions.length > 0) {
     const sorted = [...pageMentions].sort((a, b) => b.label.length - a.label.length);
     for (const { label, pageId } of sorted) {
-      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(?:^|(?<=\\s))@(${escaped})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+      const re = mentionPattern(label);
       result = result.replace(re, (_full, matched: string) => {
         const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const pageIdEsc = pageId.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -599,8 +664,7 @@ export function highlightMentions(
   if (nodeMentions && nodeMentions.length > 0) {
     const sorted = [...nodeMentions].sort((a, b) => b.label.length - a.label.length);
     for (const { label, nodeId } of sorted) {
-      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(?:^|(?<=\\s))@(${escaped})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+      const re = mentionPattern(label);
       result = result.replace(re, (_full, matched: string) => {
         const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const nodeIdEsc = nodeId.replace(/"/g, '&quot;');
@@ -613,8 +677,7 @@ export function highlightMentions(
   if (contextNames.size > 0) {
     const sorted = [...contextNames].sort((a, b) => b.length - a.length);
     for (const name of sorted) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const re = new RegExp(`(?:^|(?<=\\s))@(${escaped})(?=\\s|[,;:!?）)}\\]"]|$)`, 'giu');
+      const re = mentionPattern(name);
       result = result.replace(re, (_full, matched: string) => {
         const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="context">@${htmlEsc}</span>`;
@@ -672,7 +735,7 @@ const thoughtProseVars: React.CSSProperties = {
   '--tw-prose-links': 'var(--term-accent-text)',
 } as React.CSSProperties;
 
-/** A user message shows its text as written, `<tags>` included. */
+/** A user message shows its text as written, `<tags>` included; its CR, task and ticket links are smart links. */
 const USER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
   literalHtml: true,
 };
@@ -685,8 +748,10 @@ const USER_MENTION_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile
 
 /** Feature profile for answer-segment Markdown: enables table controls
  *  (copy / download / fullscreen toolbar + auto-measure-then-lock column
- *  widths to prevent reflow during streaming). */
+ *  widths to prevent reflow during streaming), draws Mermaid fences, and
+ *  renders CR, task and ticket links as smart links. */
 const ANSWER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
+  mermaid: true,
   tableControls: true,
 };
 
@@ -1138,9 +1203,11 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
     return activityWindowMs(span.startedAt, span.endedAt);
   }, [split, turnDurationMs, m.blocks, m.toolCalls]);
   if (!split || !parts) return <BlockAssistantRuns {...props} />;
+  const findWork: FindProbe = (query) => split.tools.some(query.tool)
+    || split.work.some((block) => (block.kind === 'answer' || block.kind === 'thinking') && query.text(block.rawText));
   return (
     <>
-      <LineWorkFold tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents}>
+      <LineWorkFold tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents} find={findWork}>
         <BlockAssistantRuns {...props} m={parts.work} onSmoothingChange={undefined} />
       </LineWorkFold>
       {split.lifted.length > 0 && <BlockAssistantRuns {...props} m={parts.lifted} onSmoothingChange={undefined} />}
@@ -1192,7 +1259,7 @@ function BlockAssistantRuns({
   }, [onSmoothingChange, tailAnswerRunId]);
   return (
     <>
-      {m.streaming && <PendingIndicatorSlot show={runs.length === 0 && !hidePendingIndicator} />}
+      {m.streaming && <PendingIndicatorSlot show={blocksShowNothing(m.blocks ?? []) && !hidePendingIndicator} />}
       {clusters.map((cluster, clusterIndex) => {
         const following = clusters[clusterIndex + 1];
         const nextBlock = following
@@ -1288,7 +1355,8 @@ const USER_COLLAPSE_MAX_LINES = 8;
 // on the clamped content, not a gradient of the bubble's colour painted over
 // it: the bubble is a translucent lift over whatever it sits on
 // (--term-user-bubble-bg), so there is no one colour to fade into.
-const COLLAPSE_FADE = 'linear-gradient(to bottom, black calc(100% - 2.6em), transparent)';
+const COLLAPSE_FADE_EM = 2.6;
+const COLLAPSE_FADE = `linear-gradient(to bottom, black calc(100% - ${COLLAPSE_FADE_EM}em), transparent)`;
 
 /** "Show more" under a long user message, and the plan messages' Show toggles. */
 const USER_TEXT_TOGGLE_STYLE: React.CSSProperties = {
@@ -1315,6 +1383,8 @@ function useToggleHeightTween(
   expanded: boolean,
   shutHeight: () => number | null,
   onShut: () => void,
+  /** Set when find opened it: it opens at once and scrolls nothing (find scrolls to its match). */
+  quietRef?: React.RefObject<boolean>,
 ): () => boolean {
   const reduceMotion = useReducedMotionConfig() ?? false;
   /** The height a toggle starts from, measured on the click. */
@@ -1339,7 +1409,9 @@ function useToggleHeightTween(
     const el = contentRef.current;
     const from = toggleFromRef.current;
     toggleFromRef.current = null;
-    if (!el) return;
+    const quiet = quietRef?.current;
+    if (quietRef) quietRef.current = false;
+    if (!el || quiet) return;
     const smooth = !reduceMotion && !MotionGlobalConfig.skipAnimations;
     const clampHeight = shutHeight();
     if (from === null || clampHeight == null) {
@@ -1400,7 +1472,8 @@ function CollapsibleUserText({
   // The clamp style is on. Expanding drops it at once; collapsing keeps it
   // off until the height has come down to it.
   const [clamping, setClamping] = useState(true);
-  const measure = useToggleHeightTween(contentRef, expanded, () => clampHeight, () => setClamping(true));
+  const openedByFindRef = useRef(false);
+  const measure = useToggleHeightTween(contentRef, expanded, () => clampHeight, () => setClamping(true), openedByFindRef);
 
   const toggle = () => {
     const tweens = measure();
@@ -1436,6 +1509,16 @@ function CollapsibleUserText({
   }, [contentKey]);
 
   const collapsed = overflowing && !expanded;
+  // Find visits a match the clamp cuts off or fades out: the message opens.
+  useFindReveal(contentRef, collapsed, (range) => {
+    const el = contentRef.current;
+    if (!el) return false;
+    const fade = COLLAPSE_FADE_EM * (parseFloat(getComputedStyle(el).fontSize) || 0);
+    if (range.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom - fade) return false;
+    openedByFindRef.current = true;
+    setExpanded(true);
+    setClamping(false);
+  });
 
   return (
     <div style={{ position: 'relative' }}>
@@ -1578,6 +1661,8 @@ function ErrorTail({
 
   const isConnection = errorKind === 'connection';
   const isAuth = errorKind === 'auth';
+  // Codex without `codex login`: not Kiro's session (credential refresh), and nothing was sent, so no resume.
+  const loginRequired = errorKind === 'login_required';
   // A plan step's turn is the run's: no resume, inspection or rerun in the pane.
   const action = planStep ? undefined : turnErrorAction(errorKind);
   const inspectOriginal = action === 'inspect-existing-turn';
@@ -1592,6 +1677,8 @@ function ErrorTail({
     ? errorKind === 'turn_persistence_failed' ? 'Result could not be saved' : 'Original result is not confirmed'
     : isConnection
     ? 'Cannot reach Kiro · auto-retry failed'
+    : loginRequired
+      ? 'Codex is not signed in · run codex login, then retry'
     : isAuth
       ? 'Kiro session expired · please re-authenticate'
       : 'failed';
@@ -1654,7 +1741,7 @@ function ErrorTail({
             Run again
           </button>
         )}
-        {(isConnection || isAuth) && onTestConnection && (
+        {(isConnection || isAuth || loginRequired) && onTestConnection && (
           <button
             type="button"
             data-testid="error-tail-test-connection"
@@ -1790,6 +1877,8 @@ interface MessageBlockProps {
   onOpenBranch?: (childNodeId: string) => void;
   /** Lowercased context names for highlighting @mentions in user messages. */
   contextNames?: ReadonlySet<string>;
+  /** The line under a user message about why its tools ask, chosen by the list (turnTaintNoteAt). */
+  taintNote?: TurnTaintNote | null;
   /** Called when user clicks a mention chip in a user message. */
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void;
   /** Reports whether the visible typewriter is still catching up to raw text. */
@@ -1814,6 +1903,8 @@ interface MessageBlockProps {
   runContinues?: boolean;
   /** The pane's latest reply: on touch its actions show without a tap. */
   actionsAtRest?: boolean;
+  /** The follow-ups under this answer: its meta line ends in their toggle. */
+  followUpsToggle?: FollowUpsToggle;
   /** Hide the in-bubble pending dots because the pane's activity row already
    *  shows a labelled status (e.g. "Restoring original Claude session"). */
   hidePendingIndicator?: boolean;
@@ -1846,6 +1937,68 @@ function planResultCaption(plan: ThreadMessagePlanSource): string {
   return plan.step === 'synthesis' ? `Results from ${branches}` : `Late result${count === 1 ? '' : 's'} from ${branches}`;
 }
 
+/** "Today" in a source line: opens Today on the item the conversation was started for. */
+function TodayItemLink({ itemId }: { itemId: string }) {
+  return (
+    <button
+      type="button"
+      className="terminal-message-thread-link"
+      onClick={(event) => {
+        // Not a mention: the bubble's own handler would open it as one.
+        event.stopPropagation();
+        openCompanionPanel({ focusItem: itemId });
+      }}
+    >
+      Today
+    </button>
+  );
+}
+
+/** The chat that spawned this one, in its source line; it opens that chat. */
+function SpawnParentLink({ fromNodeId, fromTitle, onMentionClick }: {
+  fromNodeId: string;
+  fromTitle: string;
+  onMentionClick?: (name: string, kind: string, nodeId?: string) => void;
+}) {
+  const name = fromTitle || 'another thread';
+  if (!onMentionClick) return <>{name}</>;
+  return (
+    <button
+      type="button"
+      className="terminal-message-thread-link"
+      onClick={(event) => {
+        event.stopPropagation();
+        onMentionClick(name, 'node', fromNodeId);
+      }}
+    >
+      {name}
+    </button>
+  );
+}
+
+function systemInputLine(
+  message: ChatMessage,
+  ownBubble: boolean,
+  onMentionClick?: (name: string, kind: string, nodeId?: string) => void,
+): { icon: React.ReactNode; caption: React.ReactNode; title?: string } | undefined {
+  if (ownBubble || message.role !== 'user') return undefined;
+  const plan = message.threadMessage?.plan;
+  if (plan?.step === 'synthesis' || plan?.step === 'addendum' || plan?.step === 'deliver') {
+    return { icon: <ForkIcon />, caption: planResultCaption(plan), title: PLAN_SOURCE_TITLE };
+  }
+  if (message.threadMessage || message.companionSend) return undefined; // Their source links head the relayed text.
+  if (message.scheduledJobId) return { icon: <ClockIcon />, caption: 'Scheduled prompt' };
+  if (message.autoContinue) return { icon: <RetryIcon />, caption: `Automatic continuation ${message.autoContinue.n}/${message.autoContinue.of}` };
+  const from = message.startedFrom;
+  if (from?.kind === 'today' && from.auto) {
+    return { icon: <CompanionGlyph />, caption: <span>From <TodayItemLink itemId={from.itemId} /> · Automatic</span>, title: 'Michi started this for a Today item on its own' };
+  }
+  if (from?.kind === 'thread') {
+    return { icon: <SubagentIcon />, caption: <span>From <SpawnParentLink fromNodeId={from.fromNodeId} fromTitle={from.fromTitle} onMentionClick={onMentionClick} /></span> };
+  }
+  return { icon: <SubagentIcon />, caption: 'Michi started this turn' };
+}
+
 /**
  * " · Plan step 1 · Fork", " · Plan step 3 · Review 2/2": what a branch's
  * relayed prompt is, numbered as the card numbers its steps (the answer is
@@ -1861,7 +2014,7 @@ function planStepCaption(plan: ThreadMessagePlanSource, freshContext?: boolean):
   }
   if (plan.step === 'answer') {
     const context = freshContext ? 'fresh' : plan.context;
-    return ` · Plan step 1${context ? ` · ${context === 'fresh' ? 'Fresh' : 'Fork'}` : ''}`;
+    return ` · Plan step 1${context ? ` · ${context === 'fresh' ? 'Fresh' : 'With context'}` : ''}`;
   }
   const round = plan.round ?? 1;
   return ` · Plan step ${round + 1} · Review${plan.rounds === 2 ? ` ${round}/${plan.rounds}` : ''}`;
@@ -2005,6 +2158,7 @@ function MessageBlockInner({
   onOpenWorkflowRun,
   onOpenBranch,
   contextNames,
+  taintNote,
   onMentionClick,
   onVisibleSmoothingChange,
   editing,
@@ -2015,6 +2169,7 @@ function MessageBlockInner({
   continuesRun,
   runContinues,
   actionsAtRest,
+  followUpsToggle,
   hidePendingIndicator,
   highlight,
   fresh,
@@ -2043,13 +2198,34 @@ function MessageBlockInner({
     else focusPaneComposer(rootRef.current);
   }, [editing]);
   const isUser = m.role === 'user';
+  const personMessage = isPersonTranscriptMessage(m);
+  // What the user handed over from Today with ✦ (they read and sent its
+  // message) reads as theirs, under its source. The turn stays Michi's.
+  const handedOver = isUser && m.startedFrom?.kind === 'today' && !m.startedFrom.auto ? m.startedFrom : undefined;
+  const ownBubble = personMessage || !!handedOver;
+  // A Chinese, Japanese or Korean message says so on its container, which its
+  // streamed segments inherit: the CJK face and a screen reader's voice follow
+  // the whole message's text (UX-CT-07). Until a reply's answer starts, its
+  // shown thoughts decide, so the tag is there from the first line. A reply
+  // is read from its head, which holds contentLang's sample of prose: a
+  // stream only appends, so once the head is full, later frames keep the tag
+  // without reading the answer again.
+  const answerHead = isUser ? '' : assistantRawHead(m, 'answer', CONTENT_LANG_HEAD);
+  const thoughtHead = isUser || !showThoughts ? '' : assistantRawHead(m, 'thinking', CONTENT_LANG_HEAD);
+  const userText = isUser ? m.text : '';
+  const userMentions = isUser ? m.mentions : undefined;
+  const lang = useMemo(() => {
+    if (isUser) return contentLang(userText, userMentions?.map((x) => x.label));
+    const answer = answerVisibleText(answerHead);
+    return contentLang(answer.trim() || !showThoughts ? answer : thoughtHead);
+  }, [isUser, userText, userMentions, answerHead, thoughtHead, showThoughts]);
   const decorations = useMetaChatDecorations();
   // Line-chrome tool rows read recoveries across the whole turn and its clock.
   const agentTurn = useAgentTurnInfo(m.toolCalls, m.id);
   // Decided once: hydrated, lazily loaded and remounted messages render
   // settled. Every new user bubble fades in where it lands, whether it was
   // typed, drained from the queue, steered or picked from the follow-ups.
-  const [entrance] = useState(() => (fresh ? (isUser ? USER_ENTRANCE : ASSISTANT_ENTRANCE) : null));
+  const [entrance] = useState(() => (fresh ? (ownBubble ? USER_ENTRANCE : ASSISTANT_ENTRANCE) : null));
   // Sections that arrive later under it grow in only then (TR-36).
   const lateEnter = entrance !== null;
   const [motionScope] = useState<MessageMotionScope>(() => ({ mounted: { current: false } }));
@@ -2075,10 +2251,9 @@ function MessageBlockInner({
       m.mentions?.filter(x => x.kind === 'page').map(x => ({ label: x.label, pageId: x.refId })),
     ),
   );
-  const blockAnswerWords = isUser && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;
+  const blockAnswerWords = personMessage && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;
   const plan = isUser ? m.threadMessage?.plan : undefined;
-  // A synthesis, addendum or deliver wake reads as one line in the caller, not a bubble.
-  const planResult = plan?.step === 'synthesis' || plan?.step === 'addendum' || plan?.step === 'deliver' ? plan : undefined;
+  const systemLine = systemInputLine(m, ownBubble, onMentionClick);
   // A review prompt opens with its instruction paragraph; the peers' answers follow behind Show all.
   const reviewParagraphs = plan?.step === 'review' ? m.text.trim().split(/\n\s*\n/) : [];
   const reviewHead = reviewParagraphs.length > 1 ? reviewParagraphs[0] : undefined;
@@ -2107,7 +2282,7 @@ function MessageBlockInner({
         </div>
       )}
       {isUser ? (
-        editing ? (
+        editing && personMessage ? (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <div className="terminal-message-user-editing">
               <textarea
@@ -2167,6 +2342,7 @@ function MessageBlockInner({
             {answerOpen && (
               <div
                 className="terminal-message terminal-message-user"
+                lang={lang}
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
@@ -2174,11 +2350,11 @@ function MessageBlockInner({
               </div>
             )}
           </div>
-        ) : planResult ? (
-          <div className="mm-plan-result" title={PLAN_SOURCE_TITLE}>
+        ) : systemLine ? (
+          <div className="mm-plan-result" title={systemLine.title}>
             <div className="mm-plan-result__line">
-              <span className="ic"><ForkIcon /></span>
-              {planResultCaption(planResult)}
+              <span className="ic">{systemLine.icon}</span>
+              {systemLine.caption}
               <button
                 type="button"
                 className="t-hover-fg t-user-text-toggle"
@@ -2189,9 +2365,10 @@ function MessageBlockInner({
                 {planBodyOpen ? 'Hide' : 'Show'}
               </button>
             </div>
-            <Reveal show={planBodyOpen}>
+            <Reveal show={planBodyOpen} find={{ probe: (query) => query.text(m.text), reveal: () => setPlanBodyOpen(true) }}>
               <div
-                className="terminal-message terminal-message-user mm-plan-result__body"
+                className="terminal-message terminal-message-system mm-plan-result__body"
+                lang={lang}
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
@@ -2200,9 +2377,10 @@ function MessageBlockInner({
             </Reveal>
           </div>
         ) : (
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={ownBubble ? { display: 'flex', justifyContent: 'flex-end' } : undefined}>
           <div
-            className="terminal-message terminal-message-user"
+            className={`terminal-message ${ownBubble ? 'terminal-message-user' : 'terminal-message-system'}`}
+            lang={lang}
             data-density={density}
             onClick={onMentionClick ? (e) => {
               const chip = (e.target as HTMLElement).closest('[data-mention]');
@@ -2224,6 +2402,7 @@ function MessageBlockInner({
             }}
           >
             {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
+            {handedOver && <div className="terminal-message-thread-source">From <TodayItemLink itemId={handedOver.itemId} /></div>}
             {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
             {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
             {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
@@ -2270,6 +2449,7 @@ function MessageBlockInner({
       ) : emptyFailedReply ? null : (
         <div
           className="terminal-message terminal-message-assistant"
+          lang={lang}
           data-density={density}
           style={{
             // The pane's density scale (index.css); the user bubble's padding is CSS too.
@@ -2327,8 +2507,10 @@ function MessageBlockInner({
       {!isUser && <SteeringReports reports={m.steeringReports} />}
       {!isUser && <TurnReceipts tools={m.toolCalls} workspaceId={workspaceId} backendConnectionId={backendConnectionId} enter={lateEnter} />}
       {!isUser && <MultiModelReceipt tools={m.toolCalls} backendConnectionId={backendConnectionId} readOnly={readOnly} />}
+      {!isUser && <WorkflowScriptReceipt tools={m.toolCalls} backendConnectionId={backendConnectionId} readOnly={readOnly} />}
       {!isUser && <DelegationPolicyReceipt tools={m.toolCalls} backendConnectionId={backendConnectionId} readOnly={readOnly} />}
       {/* What the reply was based on: it reads its own store (only where PaneMessageList offers it), so this block's props stay as they are. */}
+      {!isUser && <MessageAgentRuns subagents={subagents} toolCalls={m.toolCalls} />}
       {!isUser && workflowRuns && workflowRuns.length > 0 && (
         <MessageWorkflowRuns runs={workflowRuns} onOpen={onOpenWorkflowRun} enter={lateEnter} />
       )}
@@ -2357,12 +2539,15 @@ function MessageBlockInner({
           // next line, instead of holding space (.t-user-msg-actions in
           // index.css). It takes pointers only while its buttons show, so its
           // box never swallows a click or tap meant for that line.
-          <div className="t-user-msg-actions" style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div className={ownBubble ? 't-user-msg-actions' : undefined} style={{ display: 'flex', justifyContent: ownBubble ? 'flex-end' : 'flex-start' }}>
             <MessageActions
+              message={m}
+              index={index}
+              contextNames={contextNames}
               time={formatMessageTime(m.createdAt)}
               copyText={copyText}
               onRetry={onRetry}
-              onEdit={onEdit}
+              onEdit={personMessage ? onEdit : undefined}
               editRef={editButtonRef}
               onBranch={onBranch}
               usageInfo={usageInfo}
@@ -2371,6 +2556,8 @@ function MessageBlockInner({
         ) : (
           // The answer's meta line. Edit belongs to the user's message.
           <MessageActions
+            message={m}
+            index={index}
             answer
             pinned={!!pinned && !decorations}
             restVisible={actionsAtRest}
@@ -2379,10 +2566,11 @@ function MessageBlockInner({
             onRetry={isErrorTail && turnErrorAction(errorKind) === 'inspect-existing-turn' ? undefined : onRetry}
             onBranch={onBranch}
             usageInfo={usageInfo}
+            followUps={followUpsToggle}
           />
         )
       )}
-      {decorations?.afterMessage ? decorations.afterMessage(m) : <CarriedTaintNote message={m} enter={lateEnter} />}
+      {decorations?.afterMessage ? decorations.afterMessage(m, { taintNote: taintNote ?? null }) : <CarriedTaintNote note={taintNote} enter={lateEnter} />}
     </>
   );
   // A user message is the containing block of its floating action row.
@@ -2496,6 +2684,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.onOpenWorkflowRun === next.onOpenWorkflowRun &&
   prev.onOpenBranch === next.onOpenBranch &&
   prev.contextNames === next.contextNames &&
+  (prev.taintNote ?? null) === (next.taintNote ?? null) &&
   prev.onMentionClick === next.onMentionClick &&
   prev.onVisibleSmoothingChange === next.onVisibleSmoothingChange &&
   sameSteers(prev.steers, next.steers) &&
@@ -2507,6 +2696,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   !!prev.readOnly === !!next.readOnly &&
   // A new reply moves "latest" off the previous one, whose `m` is unchanged.
   !!prev.actionsAtRest === !!next.actionsAtRest &&
+  prev.followUpsToggle === next.followUpsToggle &&
   prev.highlight === next.highlight,
   // `fresh` is left out on purpose: it is read on mount only and turns false
   // a second later, which must not re-render every recent message.

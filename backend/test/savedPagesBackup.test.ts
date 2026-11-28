@@ -98,6 +98,26 @@ test('v3 carries the notes of Artifacts\' pages, and an import puts them back on
   assert.equal(blocksOf(savedPageIdFor(bare.id)).length, 1);
 });
 
+test('pinned and done notes travel with their marks beside them, so a backend without the fields keeps the notes', async () => {
+  artifact('ctx-noted');
+  const anchor = { kind: 'text', exact: 'Check the totals' };
+  setBlocks(savedPageIdFor('ctx-noted'), [source('ctx-noted'), { ...note, anchor, resolved: true }, { id: 'note-2', rev: 1, type: 'markdown', text: 'Plain' }]);
+  const backup = await exported();
+  // The note blocks themselves are what an older backend reads, and takes.
+  assert.deepEqual(backup.workspaces[0]?.savedPageNotes?.['ctx-noted'],
+    [{ id: 'note-1', rev: 1, type: 'markdown', text: 'Check the totals' }, { id: 'note-2', rev: 1, type: 'markdown', text: 'Plain' }]);
+  assert.deepEqual(backup.workspaces[0]?.savedPageNoteMarks, { 'ctx-noted': { 'note-1': { anchor, resolved: true } } });
+
+  const restoredId = (result: Awaited<ReturnType<typeof imported>>) =>
+    listContexts(result.body.workspaceIds['ws-a']!).find((row) => row.name === 'ctx-noted')!.id;
+  const withMarks = blocksOf(savedPageIdFor(restoredId(await imported(backup))));
+  assert.deepEqual(withMarks[1], { id: 'note-1', rev: 1, type: 'markdown', text: 'Check the totals', anchor, resolved: true });
+  // As a backend that knows nothing of marks reads it: the notes come back, on the whole page.
+  const { savedPageNoteMarks: _marks, ...older } = backup.workspaces[0]!;
+  const withoutMarks = blocksOf(savedPageIdFor(restoredId(await imported({ ...backup, workspaces: [older] }))));
+  assert.deepEqual(withoutMarks.slice(1).map((block) => [block.id, block.anchor, block.resolved]), [['note-1', undefined, undefined], ['note-2', undefined, undefined]]);
+});
+
 test('without notes an export is still version 2, and a v2 import restores Artifacts as before', async () => {
   artifact('ctx-bare');
   const backup = await exported();

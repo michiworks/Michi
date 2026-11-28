@@ -20,7 +20,6 @@ import { log } from '../logger';
 import { evaluateProviderReadiness } from '../providerReadiness';
 import { getProviderApiKey, listProviderKeyPresence } from '../secrets';
 import { listUserProviderKeys } from '../userKeys';
-import type { GraphReadyRuntime } from './graph/graphPlan';
 import type { MultiModelModelChoice } from './types';
 
 export interface ReadyModelsDeps {
@@ -101,15 +100,94 @@ function modelOption(model: ModelInfo, defaultModelId: string | null): ReadyMode
   return option;
 }
 
-/** One ready runtime as list() reports it, plus what resolvePick needs and the DTO omits. */
-interface ReadyRuntime {
-  runtime: AgentRuntime;
+/** What resolving a pick needs of one ready runtime (resolveReadyPick). */
+export interface ReadyPickEntry {
   /** The DTO entry; its model lists are capped at MAX_MODELS. */
   option: ReadyRuntimeOption;
   /** Every listed model, by provider id ('' without providers): picks are checked against these. */
-  catalogs: Map<string, ReadyModelOption[]>;
+  catalogs: ReadonlyMap<string, readonly ReadyModelOption[]>;
   /** Provider runtimes: each ready provider's default model. */
-  providerDefaults: Map<string, string | null>;
+  providerDefaults: ReadonlyMap<string, string | null>;
+}
+
+/** One ready runtime as list() reports it, plus what resolvePick needs and the DTO omits. */
+interface ReadyRuntime extends ReadyPickEntry {
+  runtime: AgentRuntime;
+}
+
+/**
+ * One pick normalized and checked against the ready runtimes: its provider
+ * (the runtime's default when it names none), its model (the provider's or
+ * runtime's default when it names none) and labels. `defaultReasoning` is
+ * the reasoning of a pick that names none. Throws
+ * MultiModelError('model_unavailable', 409) with a readable message.
+ */
+export function resolveReadyPick(ready: readonly ReadyPickEntry[], pick: MultiModelModelPick,
+  defaultReasoning: (runtimeId: string) => string | null = () => null): MultiModelModelChoice {
+  const entry = ready.find((candidate) => candidate.option.runtimeId === pick.runtimeId);
+  if (!entry) {
+    const names = ready.map((candidate) => candidate.option.runtimeId).join(', ') || 'none';
+    throw new MultiModelError('model_unavailable', `Runtime "${pick.runtimeId}" is not ready. Ready runtimes: ${names}.`, 409);
+  }
+  const { option } = entry;
+  let providerId: string | null = null;
+  let models = entry.catalogs.get('') ?? [];
+  let defaultModelId = option.defaultModelId;
+  if (option.providers) {
+    providerId = pick.providerId ?? option.defaultProviderId;
+    const provider = option.providers.find((candidate) => candidate.providerId === providerId);
+    if (!provider || providerId === null) {
+      const names = option.providers.map((candidate) => candidate.providerId).join(', ');
+      throw new MultiModelError('model_unavailable',
+        `Provider "${pick.providerId ?? ''}" of ${option.label} is not ready. Ready providers: ${names}.`, 409);
+    }
+    models = entry.catalogs.get(providerId) ?? [];
+    defaultModelId = providerId === option.defaultProviderId ? option.defaultModelId : entry.providerDefaults.get(providerId) ?? null;
+  }
+  const modelId = pick.modelId ?? defaultModelId;
+  const model = models.find((candidate) => candidate.modelId === modelId);
+  // The default (configured, or the runtime's own when null) is always allowed, listed or not.
+  if (modelId !== null && modelId !== defaultModelId && models.length > 0 && !model) {
+    const names = models.slice(0, 12).map((candidate) => candidate.modelId).join(', ');
+    throw new MultiModelError('model_unavailable',
+      `Model "${modelId ?? ''}" is not available on ${option.label}. Ready models include: ${names}.`, 409);
+  }
+  return {
+    runtimeId: option.runtimeId,
+    providerId,
+    modelId,
+    reasoning: pick.reasoning ?? defaultReasoning(option.runtimeId),
+    runtimeLabel: option.label,
+    modelLabel: clampLabel(model?.label ?? modelId ?? 'Default model'),
+  };
+}
+
+/**
+ * The ready runtimes a list_ready_models result describes, for
+ * resolveReadyPick: the models it lists (the first MAX_MODELS of each), and
+ * as each provider's default the model it marks isDefault.
+ */
+export function listedPickEntries(dto: ReadyModelsDto): ReadyPickEntry[] {
+  return dto.runtimes.map((option) => ({
+    option,
+    catalogs: new Map(option.providers
+      ? option.providers.map((provider) => [provider.providerId, provider.models] as const)
+      : [['', option.models] as const]),
+    providerDefaults: new Map((option.providers ?? []).map((provider) => [
+      provider.providerId,
+      provider.models.find((model) => model.isDefault)?.modelId ?? null,
+    ] as const)),
+  }));
+}
+
+/** The ready runtimes in one line, with a few models each, for an error the agent corrects itself from. */
+export function readyListText(dto: ReadyModelsDto): string {
+  return dto.runtimes.map((runtime) => {
+    const models = runtime.providers
+      ? runtime.providers.map((provider) => `${provider.providerId}: ${provider.models.slice(0, 6).map((model) => model.modelId).join(', ') || runtime.defaultModelId || 'default'}`).join('; ')
+      : runtime.models.slice(0, 8).map((model) => model.modelId).join(', ') || runtime.defaultModelId || 'default';
+    return `${runtime.runtimeId} (${models})`;
+  }).join(' | ');
 }
 
 /** One probe of every runtime, reused by an operation that lists or resolves several picks. */
@@ -147,55 +225,7 @@ export class ReadyModelsService {
   async resolvePick(ownerUserId: string | null, pick: MultiModelModelPick, snapshot?: ReadySnapshot): Promise<MultiModelModelChoice> {
     const userId = configUserId(ownerUserId);
     const ready = (snapshot ?? await this.snapshot(ownerUserId)).runtimes;
-    const entry = ready.find((candidate) => candidate.runtime.id === pick.runtimeId);
-    if (!entry) {
-      const names = ready.map((candidate) => candidate.runtime.id).join(', ') || 'none';
-      throw new MultiModelError('model_unavailable', `Runtime "${pick.runtimeId}" is not ready. Ready runtimes: ${names}.`, 409);
-    }
-    const { option } = entry;
-    let providerId: string | null = null;
-    let models = entry.catalogs.get('') ?? [];
-    let defaultModelId = option.defaultModelId;
-    if (option.providers) {
-      providerId = pick.providerId ?? option.defaultProviderId;
-      const provider = option.providers.find((candidate) => candidate.providerId === providerId);
-      if (!provider || providerId === null) {
-        const names = option.providers.map((candidate) => candidate.providerId).join(', ');
-        throw new MultiModelError('model_unavailable',
-          `Provider "${pick.providerId ?? ''}" of ${option.label} is not ready. Ready providers: ${names}.`, 409);
-      }
-      models = entry.catalogs.get(providerId) ?? [];
-      defaultModelId = providerId === option.defaultProviderId ? option.defaultModelId : entry.providerDefaults.get(providerId) ?? null;
-    }
-    const modelId = pick.modelId ?? defaultModelId;
-    const model = models.find((candidate) => candidate.modelId === modelId);
-    // The default (configured, or the runtime's own when null) is always allowed, listed or not.
-    if (modelId !== null && modelId !== defaultModelId && models.length > 0 && !model) {
-      const names = models.slice(0, 12).map((candidate) => candidate.modelId).join(', ');
-      throw new MultiModelError('model_unavailable',
-        `Model "${modelId ?? ''}" is not available on ${option.label}. Ready models include: ${names}.`, 409);
-    }
-    return {
-      runtimeId: entry.runtime.id,
-      providerId,
-      modelId,
-      reasoning: pick.reasoning ?? resolveReasoning(entry.runtime.id, userId) ?? null,
-      runtimeLabel: option.label,
-      modelLabel: clampLabel(model?.label ?? modelId ?? 'Default model'),
-    };
-  }
-
-  /** The ready runtimes as a workflow plan's lanes may use them (graphPlan's `ready`). */
-  graphRuntimes(snapshot: ReadySnapshot): GraphReadyRuntime[] {
-    return snapshot.runtimes.map(({ runtime, option }) => ({
-      runtimeId: runtime.id, label: option.label, enabled: true, workflowLane: runtime.capabilities.workflowLane !== false,
-    }));
-  }
-
-  /** Whether a registered runtime can take a workflow lane now: its capabilities can change with its configuration (Kiro's agent). */
-  takesWorkflowLane(runtimeId: string): boolean {
-    const runtime = this.runtimes().find((candidate) => candidate.id === runtimeId);
-    return !!runtime && runtime.capabilities.workflowLane !== false;
+    return resolveReadyPick(ready, pick, (runtimeId) => resolveReasoning(runtimeId, userId) ?? null);
   }
 
   /** Labels for a runtime/model this backend knows, ready or not (the caller's own labels): the cached catalog's, else the ids. */

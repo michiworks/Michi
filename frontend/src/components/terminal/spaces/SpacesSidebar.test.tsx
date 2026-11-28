@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const data = vi.hoisted(() => ({
   firstRun: null as unknown,
@@ -11,8 +11,6 @@ const data = vi.hoisted(() => ({
   setHidden: vi.fn(async (..._args: unknown[]) => ({})),
   refreshFirstRun: vi.fn(async () => {}),
   info: null as unknown,
-  sections: null as unknown,
-  sectionReads: [] as string[],
   spaceReads: [] as string[],
   databaseReads: [] as string[],
   databases: {} as Record<string, unknown[]>,
@@ -35,7 +33,17 @@ const LOCAL_PROJECTS = [
 const projects = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; system?: boolean }> }));
 vi.mock('../../../state/chatStore', () => ({ useChatProjects: () => ({ projects: projects.list }) }));
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { workspaceOrder: [] } }) }));
-vi.mock('../../../config/backendConnections', () => ({ LOCAL_BACKEND_CONNECTION_ID: 'local', backendConnectionIdForWorkspace: (id: string) => (id.startsWith('remote:') ? 'box' : 'local') }));
+const machines = vi.hoisted(() => ({
+  offline: new Set<string>(),
+  known: [{ id: 'box', name: 'Devbox', transport: 'ssh', hasToken: false, createdAt: 1, updatedAt: 1 }],
+}));
+vi.mock('../../../config/backendConnections', () => ({
+  LOCAL_BACKEND_CONNECTION_ID: 'local',
+  backendConnectionIdForWorkspace: (id: string) => (id.startsWith('remote:') ? 'box' : 'local'),
+  getKnownBackendConnections: () => machines.known,
+  subscribeBackendConnections: () => () => {},
+}));
+vi.mock('../../../state/metaAgent/remoteSpaces', () => ({ useOfflineConnections: () => machines.offline }));
 vi.mock('../../../state/pages/useSpaces', () => ({ useSpaces: (connectionId: string) => { data.spaceReads.push(connectionId); return { spaces: data.spaces, status: 'ready', error: null, refresh: vi.fn() }; } }));
 vi.mock('../../../state/pages/useSpaceTree', () => ({ useSpaceTree: () => ({ pages: data.pages, status: data.treeStatus, error: null, refresh: vi.fn() }) }));
 vi.mock('../../../state/pages/pageEvents', () => ({ subscribePageChanges: () => () => {} }));
@@ -44,10 +52,6 @@ vi.mock('../../../services/api/pages', () => ({ listWorkspaceDatabases: (workspa
   data.databaseReads.push(workspaceId);
   return data.databasesPending ? new Promise(() => {}) : Promise.resolve(data.databases[workspaceId] ?? []);
 } }));
-vi.mock('./home/homeCounts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./home/homeCounts')>()),
-  useSpacesHomeSections: (connectionId: string) => { data.sectionReads.push(connectionId); return { data: data.sections, status: 'ready', error: null, stale: false, refresh: vi.fn() }; },
-}));
 vi.mock('../../../state/metaAgent/spacesFirstRun', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../state/metaAgent/spacesFirstRun')>()),
   useSpacesFirstRun: () => ({ load: 'ready', data: data.firstRun, error: null, unreachable: false, schedulerOff: false, justFinished: false }),
@@ -60,7 +64,7 @@ vi.mock('../../../state/metaAgent/useMetaAgent', async (importOriginal) => ({
 }));
 
 import { SpacesSidebar } from './SpacesSidebar';
-import { markWorkspaceHomeOpened, resetSpacesFirstRunStore } from '../../../state/metaAgent/spacesFirstRun';
+import { resetSpacesFirstRunStore } from '../../../state/metaAgent/spacesFirstRun';
 
 const INFO = {
   settings: { runtimeId: null, providerId: null, modelId: null, reasoning: null },
@@ -83,7 +87,7 @@ const status = (alpha: ReturnType<typeof run>, beta: ReturnType<typeof run>, sum
 
 function renderSidebar(overrides: Partial<React.ComponentProps<typeof SpacesSidebar>> = {}) {
   const props = {
-    current: { kind: 'home' as const }, waitingCount: 3, onOpenHome: vi.fn(), onOpenWorkspace: vi.fn(), onOpenPage: vi.fn(),
+    current: { kind: 'home' as const }, onOpenHome: vi.fn(), onOpenWorkspace: vi.fn(), onOpenPage: vi.fn(),
     onNewSpace: vi.fn(), ...overrides,
   };
   render(<SpacesSidebar {...props} />);
@@ -99,8 +103,6 @@ describe('SpacesSidebar', () => {
     expect(settings.getAttribute('aria-current')).toBe('page');
     fireEvent.click(settings);
     expect(props.onOpenSettings).toHaveBeenCalledOnce();
-    // The agent's History lives in its panel's menu now (DESIGN-v2 §1.4).
-    expect(screen.queryByRole('navigation', { name: 'Assistant conversations' })).toBeNull();
   });
   beforeEach(() => {
     localStorage.removeItem('michi.spaces-sidebar.expanded');
@@ -115,14 +117,13 @@ describe('SpacesSidebar', () => {
     data.spaces = [{ id: 'space-1', workspaceId: 'ws-a', parentId: null, position: 0, title: 'Release', pendingProposals: 1 }];
     data.setHidden.mockClear();
     data.refreshFirstRun.mockClear();
-    data.sections = null;
-    data.sectionReads = [];
     data.spaceReads = [];
     data.databaseReads = [];
     data.databases = { 'ws-a': [{ id: 'db-1', workspaceId: 'ws-a', title: 'Launch list', rowCount: 6, updatedAt: 1 }] };
     data.databasesPending = false;
     data.treeStatus = 'ready';
     projects.list = LOCAL_PROJECTS;
+    machines.offline = new Set();
   });
 
   it('says its lists are loading, or could not be read, rather than empty', () => {
@@ -131,8 +132,8 @@ describe('SpacesSidebar', () => {
     data.homesStatus = 'loading';
     data.databasesPending = true;
     const { unmount } = render(<SpacesSidebar current={{ kind: 'home' }} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()} onNewSpace={vi.fn()} />);
-    expect(screen.getByText('Loading pages…')).toBeTruthy();
-    expect(screen.getByText('Loading databases…')).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Loading pages…' })).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Loading databases…' })).toBeTruthy();
     expect(screen.queryByText('No pages yet.')).toBeNull();
     expect(screen.queryByText('No databases yet.')).toBeNull();
     unmount();
@@ -143,34 +144,50 @@ describe('SpacesSidebar', () => {
     expect(data.refreshHomes).toHaveBeenCalledOnce();
   });
 
-  it('lists a remote connection\'s pages from that connection, but not its databases', async () => {
-    projects.list = [...LOCAL_PROJECTS, { id: 'remote:box:ws-r', name: 'Far away' }];
+  it('lists a remote machine\'s pages and databases from that connection, under its name', async () => {
+    projects.list = [{ id: 'remote:box:ws-r', name: 'Far away' }, ...LOCAL_PROJECTS];
     data.spaces = [...data.spaces, { id: 'space-r', workspaceId: 'remote:box:ws-r', parentId: null, position: 0, title: 'Remote notes', pendingProposals: 0 }];
+    data.databases['remote:box:ws-r'] = [{ id: 'remote:box:db-r', workspaceId: 'remote:box:ws-r', title: 'Field notes', rowCount: 2, updatedAt: 1 }];
     const props = renderSidebar();
-    await act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
     expect(data.spaceReads).toContain('box');
+    // This computer's workspaces come first; the remote one follows its machine's name.
+    const rows = [...document.querySelectorAll('[data-workspace], .spaces-side__machine')].map((node) => node.textContent);
+    expect(rows).toEqual(['Alpha', 'Beta', 'Remote · Devbox', 'Far away']);
     fireEvent.click(screen.getByText('Far away'));
     expect(props.onOpenWorkspace).toHaveBeenCalledWith({ workspaceId: 'remote:box:ws-r', backendConnectionId: 'box' });
-    expect(data.sectionReads).not.toContain('box');
-    expect(data.databaseReads).not.toContain('remote:box:ws-r');
-    expect(screen.queryAllByText('No pages yet.')).toHaveLength(0);
+    expect(data.databaseReads).toContain('remote:box:ws-r');
+    const remoteDatabase = (await screen.findByText('Field notes')).closest('.area-side__row')!;
+    expect(remoteDatabase.querySelector('.area-side__sub')?.textContent).toBe('Devbox');
+    expect(screen.getByText('Launch list').closest('.area-side__row')!.querySelector('.area-side__sub')).toBeNull();
   });
 
-  it('starts with Home, then Spaces and Databases, with no Assistant row, All threads or search box', async () => {
+  it('lists an offline machine\'s workspaces dimmed, with nothing last read from it', async () => {
+    projects.list = [...LOCAL_PROJECTS, { id: 'remote:box:ws-r', name: 'Far away' }];
+    data.spaces = [...data.spaces, { id: 'space-r', workspaceId: 'remote:box:ws-r', parentId: null, position: 0, title: 'Remote notes', pendingProposals: 2 }];
+    data.databases['remote:box:ws-r'] = [{ id: 'remote:box:db-r', workspaceId: 'remote:box:ws-r', title: 'Field notes', rowCount: 2, updatedAt: 1 }];
+    machines.offline = new Set(['box']);
+    const props = renderSidebar();
+    expect(await screen.findByText('Launch list')).toBeTruthy();
+    expect(document.querySelector('.spaces-side__machine[data-offline]')?.textContent).toBe('Remote · DevboxOffline');
+    const row = screen.getByText('Far away').closest('.area-side__row')!;
+    expect(row.hasAttribute('data-offline')).toBe(true);
+    expect(within(row as HTMLElement).queryByRole('button', { name: /Expand/ })).toBeNull();
+    expect(screen.queryByText('Remote notes')).toBeNull();
+    expect(screen.queryByText('Field notes')).toBeNull();
+    expect(data.spaceReads).not.toContain('box');
+    expect(data.databaseReads).not.toContain('remote:box:ws-r');
+    fireEvent.click(screen.getByText('Far away'));
+    expect(props.onOpenWorkspace).toHaveBeenCalledWith({ workspaceId: 'remote:box:ws-r', backendConnectionId: 'box' });
+  });
+
+  it('starts with Home, then Spaces and Databases', async () => {
     renderSidebar();
     const home = screen.getByRole('button', { name: /^Home/ });
     expect(home.getAttribute('aria-current')).toBe('page');
     expect(home.textContent).toBe('Home');
-    expect(screen.queryByRole('button', { name: /All threads/ })).toBeNull();
-    // The agent is the shell's one panel, not a Pages row (DESIGN-v2 §1.4).
-    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
-    expect(screen.queryByText('Assistant')).toBeNull();
     expect(screen.getByText('Pages')).toBeTruthy();
     expect(screen.getByText('Databases')).toBeTruthy();
-    expect(screen.queryByRole('searchbox')).toBeNull();
-    expect(screen.queryByText('Assistant', { selector: '.area-side__main *' })).toBeNull();
     expect(await screen.findByText('Launch list')).toBeTruthy();
-    expect(document.querySelector('.spaces-side__footer [role="status"]')).toBeNull();
   });
 
   it('opens the workspace home on row click and only expands from the chevron, remembering it', () => {
@@ -192,11 +209,9 @@ describe('SpacesSidebar', () => {
     renderSidebar();
     const alpha = screen.getByRole('button', { name: 'Alpha' });
     expect(alpha.querySelector('[data-tone="calm"]')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Home' }).querySelector('.area-side__count')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Expand Alpha' }));
     expect(screen.getByRole('button', { name: 'Release' }).closest('.area-side__row')!.querySelector('.area-side__count')?.textContent).toBe('1');
     expect(screen.getByLabelText('1 suggestion to review')).toBeTruthy();
-    expect(screen.queryByLabelText(/waiting/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Beta' }).querySelector('[data-tone="calm"]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Assistant workspace' })).toBeNull();
     expect(document.querySelectorAll('[data-workspace]')).toHaveLength(2);
@@ -245,12 +260,7 @@ describe('SpacesSidebar', () => {
     }
   });
 
-  it('omits the Pages upkeep reminder beneath settings', () => {
-    renderSidebar();
-    expect(screen.queryByText(/checks new conversations every 60 s/)).toBeNull();
-  });
-
-  it('shows the first read on the rows: a spinner on Home, n/m while reading, Queued after it, and the total below', () => {
+  it('shows the first read on the rows: a spinner on Home, n/m while reading, Queued after it', () => {
     data.homes = null;
     data.firstRun = status(run('ws-a', 'reading', 12, 21), run('ws-b', 'queued', 0, 17));
     renderSidebar();
@@ -258,45 +268,22 @@ describe('SpacesSidebar', () => {
     expect(home.querySelector('.agent-spinner')).not.toBeNull();
     // Named after the agent, never "Meta agent" (DESIGN-v2 §1.5).
     expect(home.querySelector('.agent-spinner')!.getAttribute('aria-label')).toBe('Michi is reading');
-    expect(home.textContent).not.toContain('3');
     expect(screen.getByLabelText('Reading 12 of 21').textContent).toBe('12/21');
     const beta = document.querySelector('[data-workspace="ws-b"]')!;
     expect(beta.getAttribute('data-first-run')).toBe('queued');
     expect(beta.textContent).toContain('Queued');
     expect(beta.querySelector('[data-tone="pending"]')).not.toBeNull();
-    expect(screen.queryByText(/is reading 12\/38/)).toBeNull();
   });
 
-  it('after the first run, a later Spaces Home summary leaves Home and the bottom row ordinary', () => {
+  it('after the first run, a later Spaces Home summary leaves Home ordinary', () => {
     for (const summary of ['due', 'running']) {
       data.firstRun = { ...status(run('ws-a', 'done', 21, 21), run('ws-b', 'done', 17, 17), summary), closed: true };
-      const view = render(<SpacesSidebar current={{ kind: 'home' }} waitingCount={3} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()}
+      const view = render(<SpacesSidebar current={{ kind: 'home' }} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()}
  onNewSpace={vi.fn()} />);
       const home = screen.getByRole('button', { name: /^Home/ });
       expect(home.querySelector('.agent-spinner')).toBeNull();
-      expect(screen.queryByLabelText('3 waiting')).toBeNull();
-      expect(screen.queryByText(/checks new conversations every 60 s/)).toBeNull();
-      expect(screen.queryByText(/Pages upkeep is reading/)).toBeNull();
       view.unmount();
     }
-  });
-
-  it('leaves generated homes without New reminders before and after opening', () => {
-    data.firstRun = status(run('ws-a', 'done', 21, 21, 50), run('ws-b', 'done', 0, 0, 50), 'done');
-    renderSidebar();
-    expect(document.querySelector('[data-workspace="ws-a"]')!.textContent).not.toContain('New');
-    expect(document.querySelector('[data-workspace="ws-b"]')!.textContent).not.toContain('New');
-    act(() => markWorkspaceHomeOpened('local', 'ws-a', 50));
-    expect(document.querySelector('[data-workspace="ws-a"]')!.textContent).not.toContain('New');
-  });
-
-  it('does not colour workspace navigation for waiting or stalled conversations', () => {
-    data.spaces = [];
-    data.sections = { waiting: { items: [], total: 1 }, stalled: { items: [], total: 1 }, done: { items: [], total: 0 }, conversations: { available: true },
-      byWorkspace: { 'ws-a': { waiting: 0, stalled: 2 }, 'ws-b': { waiting: 1, stalled: 4 } } };
-    renderSidebar();
-    expect(screen.getByRole('button', { name: /^Alpha/ }).querySelector('[data-tone="calm"]')).not.toBeNull();
-    expect(screen.getByRole('button', { name: /^Beta/ }).querySelector('[data-tone="calm"]')).not.toBeNull();
   });
 
   it('hides empty homes, including a successful empty run, while preserving explicitly created pages', () => {

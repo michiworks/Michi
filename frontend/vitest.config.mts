@@ -1,6 +1,8 @@
 import { availableParallelism } from 'node:os';
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
 import viteConfig from './vite.config.mts';
+// Behind Codex's network proxy (an Agent Run on Linux), requests to the tests' own loopback servers go direct.
+import '../scripts/loopbackNoProxy.cjs';
 
 // Vitest keeps an inherited NODE_ENV, and agent shells here inherit
 // production from the Michi backend: React then loads its production build,
@@ -22,6 +24,7 @@ const domStateTests = [
 const nodeTests = [
   `src/state/!(${domStateTests.join('|')}).test.ts`,
   'src/lib/!(download|threadRowContextMenu|touchContextMenu).test.ts',
+  'src/services/api/backup.test.ts',
   'viteChunks.test.ts',
   'importCycles.test.ts',
 ];

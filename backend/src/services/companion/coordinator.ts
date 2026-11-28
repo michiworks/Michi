@@ -298,6 +298,8 @@ interface SourceRuntime {
   failures: number;
   /** Check now asked for it. */
   forced: boolean;
+  /** pollSoon asked while a poll was out, which may have looked before what it was asked about: the next poll is due as that one ends. */
+  soon: boolean;
   inflight: Promise<void> | null;
 }
 
@@ -410,6 +412,7 @@ class Coordinator implements CompanionCoordinator {
     this.runner = typeof runner === 'function' ? runner(this.notifier) : runner;
     this.service = {
       checkNow: (kinds) => this.checkNow(kinds),
+      pollSoon: (kinds) => this.pollSoon(kinds),
       onPresence: (input) => this.onPresence(input),
       requestWelcome: () => this.requestWelcome(),
       isBusy: () => this.isBusy(),
@@ -649,7 +652,7 @@ class Coordinator implements CompanionCoordinator {
   private runtime(kind: CompanionConfigurableSource): SourceRuntime {
     let runtime = this.runtimes.get(kind);
     if (!runtime) {
-      runtime = { state: null, detail: null, lastPolledAt: null, lastCompleteAt: null, nextPollAt: null, failures: 0, forced: false, inflight: null };
+      runtime = { state: null, detail: null, lastPolledAt: null, lastCompleteAt: null, nextPollAt: null, failures: 0, forced: false, soon: false, inflight: null };
       this.runtimes.set(kind, runtime);
     }
     return runtime;
@@ -909,6 +912,13 @@ class Coordinator implements CompanionCoordinator {
       this.sourceTrouble(kind, runtime, null, now);
     }
     runtime.lastPolledAt = now;
+    if (runtime.soon) {
+      runtime.soon = false;
+      if (!failed) {
+        runtime.nextPollAt = now;
+        this.scheduleTick();
+      }
+    }
     const parts = [
       trigger === 'check_now' ? 'Check now' : trigger === 'welcome' ? 'First look' : null,
       detail,
@@ -1489,6 +1499,21 @@ class Coordinator implements CompanionCoordinator {
     if (!this.holdsLease()) throw notOwner();
     const wanted = new Set<string>(kinds ?? COMPANION_CONFIGURABLE_SOURCES);
     for (const source of this.sources) if (wanted.has(source.kind)) this.runtime(source.kind as CompanionConfigurableSource).forced = true;
+    this.scheduleTick();
+  }
+
+  /**
+   * The next poll of these sources, now, as on their schedule: no Check now, so Activity does not say one was asked for.
+   * One already out polls again as it ends (SourceRuntime.soon).
+   */
+  pollSoon(kinds: readonly CompanionConfigurableSource[]): void {
+    if (!this.holdsLease()) throw notOwner();
+    const now = this.clock.now();
+    for (const kind of kinds) {
+      const runtime = this.runtime(kind);
+      if (runtime.inflight) runtime.soon = true;
+      if (runtime.nextPollAt === null || runtime.nextPollAt > now) runtime.nextPollAt = now;
+    }
     this.scheduleTick();
   }
 

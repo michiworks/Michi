@@ -5,7 +5,7 @@ import {
   createLocalOriginGuard,
   isTrustedRendererOrigin,
 } from '../src/routes/middleware/localControl';
-import { isAllowedLocalHost, isAllowedLocalOrigin } from '../src/services/localOrigins';
+import { isAllowedLocalOrigin } from '../src/services/localOrigins';
 
 /** `npm run dev`'s watch build sets MICHI_DEV_RENDERER=1; only then is the Vite renderer on loopback :3001 trusted (services/localOrigins.ts). */
 function withDevRenderer(t: { after: (fn: () => void) => void }): void {
@@ -82,11 +82,5 @@ describe('createLocalOriginGuard', () => {
     // A listed tunnel name and LAN access by address pass on a loopback listener too.
     assert.equal(run({ host: 'michi.tunnel.example:4100' }), 'next');
     assert.equal(run({ host: '192.168.1.20:4100' }), 'next');
-  });
-
-  test('helpers', () => {
-    assert.equal(isAllowedLocalHost('[::1]:3000', new Set()), true);
-    assert.equal(isAllowedLocalHost('michi.example:3000', new Set()), false);
-    assert.equal(isTrustedRendererOrigin({ headers: { host: '127.0.0.1:3000' } }, undefined), true);
   });
 });

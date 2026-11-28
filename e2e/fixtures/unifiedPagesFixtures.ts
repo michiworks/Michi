@@ -124,7 +124,7 @@ export async function installUnifiedPages(page: Page, options: { supported?: boo
       const path = url.pathname.replace(/^.*\/api/, '');
       if (path === '/persistence/capabilities') {
         return json(route, { protocolVersion: 2, authoritativeTurnPersistence: true, durableNodePrerequisite: true, explicitCommands: true,
-          backgroundWorkspaceSync: false, legacySyncAccepted: true, artifactTools: 'v1', artifactWriteAnswers: 'v1', ...(supported ? { unifiedPages: 'v1' } : {}) }).then(() => true);
+          backgroundWorkspaceSync: false, legacySyncAccepted: true, artifactTools: 'v1', artifactWriteAnswers: 'v1', ...(supported ? { unifiedPages: 'v1', pageNoteAnchors: 'v1' } : {}) }).then(() => true);
       }
       if (supported && /^\/workspaces\/[^/]+\/page-directory$/.test(path)) {
         mock.directoryRequests.push(url.search);

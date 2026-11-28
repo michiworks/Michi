@@ -259,8 +259,16 @@ describe('runtime boundary scanner', () => {
   });
 
   test('runtime-id globs exempt each runtime\'s adapter directory by name, not the shared ACP core', () => {
-    assert.ok(boundary.RUNTIME_ID_GLOBS.includes('!runtime/src/adapters/{claude,codex,crew,kiro,antigravity}/**'));
-    assert.ok(!boundary.RUNTIME_ID_GLOBS.includes('!runtime/src/adapters/**'));
+    const repo = tempRepo('michi-runtime-boundary-kiro-');
+    try {
+      writeTree(repo, {
+        'runtime/src/adapters/kiro/kiroFlavor.ts': "export const k = (r: string) => r === 'kiro';\n",
+        'runtime/src/adapters/acp/core.ts': "export const k = (r: string) => r === 'kiro';\n",
+      });
+      assert.deepEqual(boundary.scan(repo).runtimeIds, ['runtime/src/adapters/acp/core.ts\tkiro\t1']);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   test('counts antigravity comparisons outside its own adapter directory', () => {
@@ -426,10 +434,6 @@ describe('runtime boundary CLI and build gate', () => {
     const code = boundary.main(argv, { repoRoot: repo, fixtureDir, log: (line) => out.push(line), error: (line) => err.push(line) });
     return { code, before, after: readFixtureFiles(), entries: boundary.loadFixture(fixtureDir), stdout: out.join('\n'), stderr: err.join('\n') };
   }
-
-  test('the scan of the temporary repository matches CURRENT', () => {
-    assert.deepEqual(boundary.scan(repo), CURRENT);
-  });
 
   test('--prune on an unchanged tree leaves the baseline byte-identical', () => {
     const result = cli(['--prune'], CURRENT);

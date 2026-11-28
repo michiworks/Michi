@@ -5,7 +5,7 @@ import { SPACES_SUGGESTIONS } from '../../../../state/metaChat/suggestions';
 import type { MetaChatView } from '../../../../state/metaChat/turnContext';
 import { refreshMetaAgent } from '../../../../state/metaAgent/useMetaAgent';
 import { useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
-import { spacesSupportsConnection } from '../../../../state/metaAgent/remoteSpaces';
+import { companionReadsConnection } from '../../../../state/metaAgent/remoteSpaces';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
 import { firstRunOpensWindow, noteFirstRunOpenedWindow } from '../../../../state/metaChat/firstRunWindow';
 import { openCompanionPanel } from '../../../../state/companion/companionPanel';
@@ -37,9 +37,9 @@ export function SpacesMetaChat({ active, view, children }: {
     () => projects.filter((p) => !p.system && !p.deletedAt && !namesRemoteEntity(p.id)).map((p) => ({ id: p.id, name: p.name })),
     [projects],
   );
-  // Spaces doesn't support remote connections yet: the agent is told their names so it can say so when asked.
+  // The agent cannot read a remote connection's pages yet: it is told their names so it can say so when asked.
   const remoteWorkspaces = useMemo(
-    () => projects.filter((p) => !p.system && !p.deletedAt && !p.archivedAt && !spacesSupportsConnection(backendConnectionIdForWorkspace(p.id)))
+    () => projects.filter((p) => !p.system && !p.deletedAt && !p.archivedAt && !companionReadsConnection(backendConnectionIdForWorkspace(p.id)))
       .map((p) => ({ id: p.id, name: p.name })),
     [projects],
   );

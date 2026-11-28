@@ -1,4 +1,4 @@
-import type { ChatStreamPayloads, SpawnBranchTopic } from "michi-shared";
+import { imagePixelSize, type ChatStreamPayloads, type SpawnBranchTopic } from "michi-shared";
 import type { NormalizedEvent } from "../services/chatEvents";
 import { log } from "../services/logger";
 
@@ -136,7 +136,7 @@ const PAYLOADS: { [T in MichiHostEventType]: (p: Fields) => ChatStreamPayloads[T
     artifact_deleted: deletedArtifact,
     image: (p) => typeof p.path === "string" && isOptional(p.caption, "string")
         && typeof p.mimeType === "string" && typeof p.size === "number"
-        ? { path: p.path, caption: p.caption as string | undefined, mimeType: p.mimeType, size: p.size }
+        ? { path: p.path, caption: p.caption as string | undefined, mimeType: p.mimeType, size: p.size, ...imagePixelSize(p) }
         : null,
     blocks: (p) => Array.isArray(p.blocks) && p.blocks.length > 0 && p.blocks.every(isFields)
         && isOptional(p.title, "string") && typeof p.fallbackText === "string"

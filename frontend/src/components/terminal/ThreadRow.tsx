@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useChatActions, useChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
 import { Row, RowKebab } from './primitives';
@@ -9,8 +9,8 @@ import type { ChatNodeState, ProjectEdge, Tree } from '../../state/chatTypes';
 import type { MoveTargetWorkspace } from '../../state/moveTargets';
 import type { OpenState } from '../../state/sidebarSelectors';
 import { treeHasUnread, isNodeUnread, nodeAttention, subtreeAttention, type RowAttention } from '../../state/sidebarSelectors';
-import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
-import { buildBranchChildrenOf } from '../../state/tree';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
+import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
 import { rowGeom, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
 import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
@@ -23,6 +23,7 @@ import { InlineRenameInput } from '../ui/InlineRenameInput';
 import { formatMichiAge } from './content/michiFormat';
 import { PROVISIONAL_LABEL_STYLE, rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
+import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import { CheckIcon, FolderIcon, StarIcon } from './icons';
 
@@ -46,7 +47,7 @@ export const PIN_MARK_LEAD = 12;
 export function PinMark({ gutterLeft }: { gutterLeft?: string | number }) {
   return (
     <StarIcon
-      aria-label="pinned"
+      aria-label="Pinned"
       size={9}
       fill="currentColor"
       style={{
@@ -89,6 +90,8 @@ interface Props {
   onActivate: (e?: React.MouseEvent) => void;
   /** Click on the chevron — toggles expand (does not activate). */
   onToggleExpand: () => void;
+  /** Double-click on the row body: its root fills the pane strip (zoomRow). */
+  onZoom?: () => void;
   actions: Actions;
   /** Subtree open-state. The bar is painted only when the row is collapsed. */
   openState?: OpenState;
@@ -113,6 +116,7 @@ export default function ThreadRow({
   expanded,
   onActivate,
   onToggleExpand,
+  onZoom,
   actions,
   openState = 'none',
   moveTargets,
@@ -125,10 +129,8 @@ export default function ThreadRow({
   const selected = treeSelection.has(tree.id);
   const prefetchIntent = useTreePrefetchIntent(tree.rootNodeId);
   const projectEdges = projects.find((p) => p.id === projectId)?.edges ?? EMPTY_EDGES;
-  const branchChildrenOf = useMemo(
-    () => buildBranchChildrenOf(projectEdges),
-    [projectEdges],
-  );
+  // Shared by every row of the workspace (one table per edges array).
+  const branchChildrenOf = cachedBranchChildrenOf(projectEdges);
   const rootNodeId = tree.rootNodeId;
   const unreadSelector = useCallback(
     (nodes: Parameters<typeof treeHasUnread>[2]) =>
@@ -139,7 +141,7 @@ export default function ThreadRow({
   // What this thread needs from the user (R2): its root's own state while it is
   // expanded (each branch then speaks for itself), the strongest in its subtree
   // while it is collapsed — the rule its unread dot follows.
-  const questions = useServerQuestionNodeIds();
+  const questions = useWaitingOnYouNodeIds();
   const attentionSelector = useCallback(
     (nodes: Record<string, ChatNodeState>): RowAttention => {
       const now = Date.now();
@@ -255,6 +257,9 @@ export default function ThreadRow({
           if (renaming) return;
           onActivate(e);
         }}
+        onDoubleClick={(e) => {
+          if (!renaming && isRowBodyDoubleClick(e)) onZoom?.();
+        }}
         onKeyDown={(e) => {
           if (renaming) return;
           rowKeyDown(e, {
@@ -299,7 +304,7 @@ export default function ThreadRow({
           // material, so the selected row stops frosting and reads as a pasted-on
           // block. color-mix against `transparent` keeps the blur underneath.
           background: selected
-            ? (geom.isCard ? CARD_FILL_SELECT : 'var(--term-select-f)')
+            ? (geom.isCard ? CARD_FILL_SELECT : 'var(--term-accent-f)')
             : (isActive || menu)
               ? (geom.isCard ? CARD_FILL : 'var(--term-alt)')
               : 'transparent',
@@ -308,7 +313,7 @@ export default function ThreadRow({
             ? {}
             : {
                 borderLeft: selected
-                  ? '2px solid var(--term-select)'
+                  ? '2px solid var(--term-accent)'
                   : isActive ? '2px solid var(--term-accent)'
                   : '2px solid transparent',
               }),
@@ -404,7 +409,7 @@ export default function ThreadRow({
           </span>
         )}
         {selected && (
-          <CheckIcon size="sm" style={{ color: 'var(--term-select)', flexShrink: 0 }} />
+          <CheckIcon size="sm" style={{ color: 'var(--term-accent)', flexShrink: 0 }} />
         )}
         </div>
         {twoLine && (

@@ -239,7 +239,8 @@ describe('DrawerShell resize', () => {
     drag(1000, 900);
     expect(resize.set).toHaveBeenLastCalledWith(540);
     drag(1000, -2000);
-    expect(resize.set).toHaveBeenLastCalledWith(Math.round(window.innerWidth * 0.75));
+    // Three quarters of jsdom's 1024px window.
+    expect(resize.set).toHaveBeenLastCalledWith(768);
     drag(1000, 1400);
     expect(resize.set).toHaveBeenLastCalledWith(320);
     fireEvent.doubleClick(handleOf());

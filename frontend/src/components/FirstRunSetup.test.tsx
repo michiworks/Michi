@@ -40,9 +40,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('FirstRunSetup', () => {
-  it('starts without a recommendation or preselection and sorts available choices by name', () => {
+  it('starts without a preselection and sorts available choices by name', () => {
     render(<FirstRunSetup />);
-    expect(screen.queryByText(/recommended/i)).toBeNull();
     expect(screen.queryByText('Kiro')).toBeNull();
     const choices = screen.getAllByRole('radio', { checked: false });
     expect(choices.map(radio => (radio as HTMLInputElement).value)).toEqual(['claude', 'codex', 'pi']);

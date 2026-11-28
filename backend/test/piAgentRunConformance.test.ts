@@ -2,7 +2,8 @@
  * T09 — Pi Agent Run conformance tests.
  *
  * Runs the shared conformance suite against PiRuntime. Pi uses the `allowlist`
- * tool mode, `native` steering, and does NOT support native resume.
+ * tool mode, `native` steering, and resumes a Run's SDK transcript through a
+ * `pi-run:v1:<scope Attempt id>` token.
  */
 
 import test, { describe, afterEach } from 'node:test';
@@ -48,6 +49,10 @@ const historyStore = {
   getWorkspace: () => null,
   getWorkspaceInstructions: () => null,
 };
+
+function configureDeps(dataDir: string): void {
+  configureRuntimeDeps({ historyStore: historyStore as any, agentConfig, providerKeys: { getProviderApiKey: () => 'test-key' }, dataDir });
+}
 
 const bridge = {
   spawnBranches: async () => [],
@@ -97,8 +102,25 @@ function createPiHarness(): ConformanceHarness {
     acquireSession: (opts) => runtime.newSession({ ...opts, cwd: process.cwd(), toolProfile: makeConformanceToolProfile(),
       workspaceId: 'ws-conformance', bootstrapInstructions: 'Conformance test instructions.', replayHistory: [] }),
 
-    // Pi does NOT support native resume
-    resumeRunSession: undefined,
+    // The shared token names the transcript scope's Attempt; PiRuntime.loadSession wants it as an object.
+    async resumeRunSession(opts): Promise<ConformanceSession> {
+      const prefix = 'pi-run:v1:';
+      assert.ok(opts.nativeResumeToken.startsWith(prefix), 'Pi native tokens are pi-run:v1:<Attempt id>');
+      const session = await runtime.loadSession({
+        sessionId: attemptIdOf(opts.owner),
+        cwd: process.cwd(),
+        owner: opts.owner,
+        profileHash: opts.profileHash ?? null,
+        toolProfile: opts.toolProfile ?? makeConformanceToolProfile(),
+        permissionBroker: opts.permissionBroker,
+        workspaceId: 'ws-conformance',
+        ownerUserId: 'user-conformance',
+        bootstrapInstructions: 'Conformance test instructions.',
+        replayHistory: [],
+        nativeResumeToken: { v: 1, engine: 'pi-sdk', scopeAttemptId: opts.nativeResumeToken.slice(prefix.length), scopeProfileHash: opts.profileHash ?? null },
+      });
+      return { session, nativeSessionId: session.nativeSessionId ?? null };
+    },
 
     async releaseSession(sessionId, expectedOwner) {
       await runtime.releaseSession(sessionId, expectedOwner);
@@ -136,32 +158,17 @@ describe('Pi-specific conformance', () => {
     __resetRuntimeDeps();
   });
 
-  test('Pi adapter declares no native resume', () => {
-    const adapter = new PiRunAdapter();
-    assert.equal(adapter.supportsNativeResume, false,
-      'Pi must not claim native resume support');
-  });
-
-  test('Pi adapter declares allowlist tool mode', () => {
-    const adapter = new PiRunAdapter();
-    assert.equal(adapter.nativeToolMode, 'allowlist',
-      'Pi must use allowlist tool mode');
-  });
-
-  test('Pi session uses replay history instead of native resume', async () => {
-    const harness = createPiHarness();
-    try {
-      const { session } = await harness.createRunSession({
-        owner: RUN_OWNER,
-      });
-      // Pi returns the session directly from newSession, never from loadSession
-      assert.equal(session.id, CONFORMANCE_ATTEMPT_ID);
-      // nativeSessionId is null for Pi (no native transport identity)
-      assert.equal(session.nativeSessionId ?? null, null,
-        'Pi sessions should not have a native session id');
-    } finally {
-      await harness.cleanup();
-    }
+  test('a Pi Run session names its transcript scope, distinct from its Attempt id; a chat names none', async () => {
+    configureDeps('/tmp/michi-pi-conformance-token');
+    const runtime = new PiRuntime(bridge as any);
+    const run = await runtime.newSession({ sessionId: CONFORMANCE_ATTEMPT_ID, cwd: process.cwd(), owner: RUN_OWNER,
+      ownerUserId: 'user-conformance', profileHash: 'hash-a', bootstrapInstructions: 'test' });
+    assert.equal(run.nativeSessionId, `pi-run:v1:${CONFORMANCE_ATTEMPT_ID}`);
+    assert.notEqual(run.nativeSessionId, run.id);
+    assert.deepEqual(run.getNativeResumeToken?.(), { v: 1, engine: 'pi-sdk', scopeAttemptId: CONFORMANCE_ATTEMPT_ID, scopeProfileHash: 'hash-a' });
+    const chat = await runtime.newSession({ sessionId: 'chat-1', cwd: process.cwd(), ownerUserId: 'user-conformance' });
+    assert.equal(chat.nativeSessionId ?? null, null);
+    await runtime.shutdown();
   });
 
   test('Pi Run session does not query node history store', async () => {

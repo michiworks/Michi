@@ -475,7 +475,6 @@ describe('hidden turns', () => {
       'a raise is not a reason to write',
       'When there is nothing to move, raise or say, call nothing_to_do with no text before it.',
     ]) assert.ok(text.includes(rule), rule);
-    assert.doesNotMatch(text, /brief|publish/i, 'the morning brief is gone: the heartbeat does its job');
   });
 
   test('a first welcome: what Michi sees right now and how to introduce itself', () => {
@@ -688,11 +687,6 @@ describe('hidden turns', () => {
   test('a welcome without a name goes by the default name, Michi (Q4)', () => {
     const text = composeCompanionTurn({ kind: 'welcome', material: material({ displayName: '' }) });
     assert.ok(text.startsWith('[First welcome] Your name is Michi.'));
-  });
-
-  test('no note exists for a check-in kind that no longer runs (the brief and the catch-up, 2026-11-17)', () => {
-    assert.throws(() => composeCompanionTurn({ kind: 'catch_up', material: material() }), /no Companion note for a catch_up turn/);
-    assert.throws(() => composeCompanionTurn({ kind: 'brief', material: material() }), /no Companion note for a brief turn/);
   });
 
   test('material cannot pose as Michi\'s structure: fences, labels, sentinels and line breaks are defused', () => {

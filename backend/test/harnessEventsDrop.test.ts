@@ -13,9 +13,9 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import express from 'express';
 import { setupAdminRoutes } from '../src/routes/admin';
-import { closeAuditDb, closeDb, getDb, initDb, runInTransaction } from '../src/services/db';
+import { closeAuditDb, closeDb, getDb, initDb } from '../src/services/db';
 import {
-  deleteTree, deleteWorkspace, emptyWorkspaceTrash, purgeWorkspaceInTransaction, purgeWorkspaceNodes, runTombstoneGc,
+  deleteTree, deleteWorkspace, emptyWorkspaceTrash, purgeWorkspaceNodes, runTombstoneGc,
   saveNode, saveTree, saveWorkspace, TOMBSTONE_TTL_MS,
 } from '../src/services/dbRepository';
 import { createAuthUser } from './helpers/authUsers';
@@ -68,11 +68,6 @@ afterEach(() => {
 });
 
 describe('migration 0058 drops harness_events', () => {
-  test('a fresh database has neither the table nor its index', () => {
-    assert.deepEqual(schemaObjects(getDb()), []);
-    assert.equal(ledgerHasDrop(getDb()), true);
-  });
-
   test('an existing database loses the journal and keeps its other data', () => {
     seedWorkspace('ws-keep');
     seedNode('ws-keep', 'n-keep', { tree: true });
@@ -145,13 +140,6 @@ describe('deletion paths work without harness_events', () => {
     delete process.env.MICHI_CLOUD;
     seedNode('ws-keep', 'n-local', { tree: true });
     deleteTree('t-n-local');
-    assert.deepEqual(nodeIds(), ['n-keep']);
-  });
-
-  test('backup replace removes the replaced workspace', () => {
-    seedWorkspace('ws-replaced');
-    seedNode('ws-replaced', 'n-replaced', { tree: true });
-    runInTransaction(() => purgeWorkspaceInTransaction('ws-replaced'));
     assert.deepEqual(nodeIds(), ['n-keep']);
   });
 

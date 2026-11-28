@@ -1,14 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { firstUnreadTurn, resolvePaneRestore, type PaneScrollEntry } from './TPane';
-import type { ChatMessage } from '../../state/chatTypes';
-
-// resolvePaneRestore decides where a freshly-mounted idle pane lands:
-// first message newer than the saved lastSeen horizon ("unseen"), else the
-// message that topped the viewport when the pane was left mid-history
-// ("anchor"), else the bottom. The horizon deliberately comes from the
-// pane's own save cache rather than node.viewedAt — activateTree resets
-// viewedAt to Date.now() in the same click that opens the pane, so viewedAt
-// is always "just now" by the time the pane can read it.
+import { firstUnreadTurn, resolvePaneRestore, unreadBoundary, type PaneScrollEntry } from './TPane';
+import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
 
 const entry = (over: Partial<PaneScrollEntry> = {}): PaneScrollEntry => ({
   anchorId: 'm2',
@@ -35,9 +27,9 @@ describe('resolvePaneRestore', () => {
     expect(resolvePaneRestore(entry(), msgs)).toEqual({ kind: 'anchor', anchorId: 'm2', offset: -40 });
   });
 
-  it('messages newer than the horizon win over the saved anchor', () => {
+  it('a stale local timestamp does not override the saved reading position', () => {
     const got = resolvePaneRestore(entry(), [...msgs, { id: 'm4', createdAt: 1200 }]);
-    expect(got).toEqual({ kind: 'unseen', anchorId: 'm4', offset: 0 });
+    expect(got).toEqual({ kind: 'anchor', anchorId: 'm2', offset: -40 });
   });
 
   it('a pane left at the bottom, or whose anchor is gone, opens at the bottom', () => {
@@ -80,21 +72,24 @@ describe('firstUnreadTurn', () => {
   });
 });
 
-describe('resolvePaneRestore with server unread', () => {
-  const withTimes = turns.map((m, i) => ({ ...m, createdAt: 100 * (i + 1) }));
+describe('unreadBoundary', () => {
+  // An Agent Run wake's prompt is Michi's message, which the list leaves out.
+  const wake = (id: string, createdAt?: number): ChatMessage => ({
+    ...user(id), text: 'Background Agent work reached its Watch condition.', agentRunWake: { kind: 'end', runIds: ['run-1'] }, createdAt,
+  });
+  const node = (messages: ChatMessage[]) => ({
+    nodeId: 'n', kind: 'chat', chatId: null, projectId: 'p', status: 'idle', followUps: [], messagesLoaded: true, messages,
+  }) as ChatNodeState;
 
-  it('an unread reply wins over the saved horizon and anchor', () => {
-    const got = resolvePaneRestore(entry({ anchorId: 'u1', lastSeen: 100 }), withTimes, {
-      unread: { openerId: 'u3', replyId: 'a3' }, serverDecidesUnread: true,
-    });
-    expect(got).toEqual({ kind: 'unseen', anchorId: 'u3', replyId: 'a3', offset: 0 });
+  it('starts at the woken reply, not at the wake prompt before it', () => {
+    const messages = [user('u1'), reply('a1'), wake('w1'), reply('a2')];
+    expect(unreadBoundary(node(messages), { replies: 1 })).toEqual({ firstId: 'a2', pastPage: undefined });
+    const timed = messages.map((message, k) => ({ ...message, createdAt: k + 1 }));
+    expect(unreadBoundary(node(timed), { viewedAt: 2, replies: 1 })).toEqual({ firstId: 'a2', pastPage: false });
   });
 
-  it('with nothing unread the saved place wins: what is newer was seen elsewhere', () => {
-    const saved = entry({ anchorId: 'u1', lastSeen: 100 });
-    expect(resolvePaneRestore(saved, withTimes, { serverDecidesUnread: true })).toEqual({ kind: 'anchor', anchorId: 'u1', offset: -40 });
-    expect(resolvePaneRestore(entry({ atBottom: true, lastSeen: 100 }), withTimes, { serverDecidesUnread: true })?.kind).toBe('bottom');
-    // A backend without completion facts keeps the saved horizon.
-    expect(resolvePaneRestore(saved, withTimes)?.kind).toBe('unseen');
+  it('has no boundary while the wake prompt is all that is new', () => {
+    const messages = [{ ...user('u1'), createdAt: 1 }, { ...reply('a1'), createdAt: 2 }, wake('w1', 3)];
+    expect(unreadBoundary(node(messages), { viewedAt: 2, replies: 0 })).toBeUndefined();
   });
 });

@@ -77,7 +77,7 @@ test('Digest uses the Home editor, uploads files, selects an Agent/model and sen
   const { ensures, messages } = await bootDigest(page);
   const editor = page.locator(`${CONVERSATION_COMPOSER} ${COMPOSER_EDITOR}`);
 
-  await page.getByRole('button', { name: 'Mention context or node', exact: true }).click();
+  await page.getByRole('button', { name: 'Mention a chat or artifact', exact: true }).click();
   await expect(editor).toHaveText('@');
   await page.keyboard.press('Escape');
   await editor.fill('Explain the rollout');

@@ -61,9 +61,23 @@ export async function fetchTaskOrigin(options: PageApiOptions & { databaseId: st
   return body.origin ? { ...body.origin, by: taskCreatorFrom(body.origin.by) } : null;
 }
 
-/** Every task database on this computer, for All tasks. */
-export async function fetchAllTasks(signal?: AbortSignal): Promise<AllTasksDto> {
-  return answer<AllTasksDto>(await pagesFetch(`${backendApiBase(LOCAL_BACKEND_CONNECTION_ID)}/spaces-home/all-tasks`, init(signal)));
+/**
+ * Every task database on one connection's backend, for All tasks, with its
+ * database and workspace ids as this renderer names them. Row ids and the
+ * conversation ids cells hold stay the backend's own.
+ */
+export async function fetchAllTasks(connectionId: string, signal?: AbortSignal): Promise<AllTasksDto> {
+  const dto = await answer<AllTasksDto>(await pagesFetch(`${backendApiBase(connectionId)}/spaces-home/all-tasks`, init(signal)));
+  if (connectionId === LOCAL_BACKEND_CONNECTION_ID) return dto;
+  return {
+    ...dto,
+    sources: dto.sources.map((source) => ({
+      ...source,
+      databaseId: backendEntityId(connectionId, source.databaseId),
+      workspaceId: backendEntityId(connectionId, source.workspaceId),
+    })),
+    rows: dto.rows.map((entry) => ({ ...entry, databaseId: backendEntityId(connectionId, entry.databaseId) })),
+  };
 }
 
 /** Saves a change to the person's All tasks views; refused (409) when they changed since `revision`. */

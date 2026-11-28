@@ -94,4 +94,38 @@ describe("piMcpConfig", () => {
     });
 
 
+
+    describe('HTTP entries', () => {
+        const write = (entries: unknown[]) => fs.writeFileSync(configPath, JSON.stringify({ piMcpServers: entries }));
+        it('parses an http entry to transport http and preserves headersFromEnv', () => {
+            write([{ type: 'streamable-http', url: 'https://mcp.example.com/mcp', headers: { 'X-A': 'a', 'X-Bad': 5 }, headersFromEnv: { Authorization: 'MY_TOKEN' } }]);
+            assert.deepEqual(readPiMcpServers(), [{
+                serverName: 'mcp.example.com', transport: 'http', url: 'https://mcp.example.com/mcp',
+                headers: { 'X-A': 'a' }, headersFromEnv: { Authorization: 'MY_TOKEN' },
+            }]);
+        });
+        it('accepts transport http, an explicit serverName and loopback http', () => {
+            write([{ transport: 'http', serverName: 'dev', url: 'http://localhost:8080/mcp' }, { type: 'http', url: 'http://[::1]:1/mcp', serverName: 'v6' }]);
+            assert.deepEqual(readPiMcpServers().map(s => [s.serverName, s.transport]), [['dev', 'http'], ['v6', 'http']]);
+        });
+        it('rejects non-https remote URLs, userinfo URLs and non-URLs', () => {
+            write([
+                { type: 'http', url: 'http://mcp.example.com/mcp' },
+                { type: 'http', url: 'https://user:pw@mcp.example.com/mcp' },
+                { type: 'http', url: 'not a url' },
+                { type: 'http' },
+            ]);
+            assert.deepEqual(readPiMcpServers(), []);
+        });
+        it('skips an entry with both command and url', () => {
+            write([{ type: 'http', command: 'x-mcp', url: 'https://mcp.example.com/mcp' }, { command: 'y-mcp', url: 'https://mcp.example.com/mcp' }]);
+            assert.deepEqual(readPiMcpServers(), []);
+        });
+        it('keeps shorthand strings stdio-only', () => {
+            process.env.MICHI_PI_MCP_SERVERS = 'https://mcp.example.com/mcp';
+            const [server] = readPiMcpServers();
+            assert.equal(server.transport, undefined);
+            assert.equal(server.command, 'https://mcp.example.com/mcp');
+        });
+    });
 });

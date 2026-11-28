@@ -92,6 +92,21 @@ describe('replacing a cached copy with the remote\'s answer', () => {
     // A running turn reloads from its checkpoint instead.
     expect(running.nodes.a).toMatchObject({ messages: [], messagesLoaded: false, status: 'streaming' });
   });
+
+  it.each(['idle', 'error'] as const)('restores the restart receipt over a cached %s outcome for the same turn', (status) => {
+    const cached = { ...cachedA, status, errorKind: status === 'error' ? 'turn_outcome_unknown' : undefined };
+    const fresh = node('a', { status: 'error', errorKind: 'backend_restarted', errorTurnId: 'turn-1' });
+    const merged = mergeFreshOverCached(
+      { ...origin, nodes: new Map([['a', cached]]) },
+      { projects: [project()], nodes: { a: cached } },
+      { projects: [project()], nodes: { a: fresh } },
+    );
+    expect(merged.nodes.a).toMatchObject({
+      status: 'error', errorKind: 'backend_restarted', errorTurnId: 'turn-1', messagesLoaded: false,
+    });
+    expect(merged.nodes.a.messages).toBe(cached.messages);
+    expect(merged.rereadNodeIds).toEqual(new Set(['a']));
+  });
 });
 
 describe('a first page read beside the metadata', () => {

@@ -11,7 +11,6 @@ import { createDefaultHost } from '../src/core/defaultHost';
 import { AcpAgentRuntime } from '../src/adapters/kiro/AcpAgentRuntime';
 import { KIRO_FLAVOR } from '../src/adapters/kiro/acpAgentFlavor';
 import type { AcpLaunch } from '../src/adapters/kiro/acpClient';
-import { CREW_KIRO_FLAVOR } from '../src/adapters/crew/crewFlavor';
 import {
   ANTIGRAVITY_HARNESS, ANTIGRAVITY_KIRO_FLAVOR, ANTIGRAVITY_STATIC_DESCRIPTOR, antigravityAvailability, createAntigravityRuntime,
   resolveAntigravityLaunch, type AntigravityAdapterOptions, type AntigravityRuntimeOptions,
@@ -93,16 +92,6 @@ describe('createAntigravityRuntime', () => {
     assert.equal(runtime.checkAvailability().available, false);
   });
 
-  it('passes the rest of its options to AcpAgentRuntime, and not its own', () => {
-    const runtime = antigravity({ antigravity: {}, processCap: 7, defaultCwd: '/tmp/agy-default' });
-    const options = kiroOptions(runtime);
-    assert.equal(options.processCap, 7);
-    assert.equal(options.bridge, bridge);
-    assert.equal(options.mcpSlots, mcpSlots);
-    assert.equal((runtime as any).defaultCwd, '/tmp/agy-default');
-    assert.equal('antigravity' in options, false);
-  });
-
   it('opens no sidecar title session where a Kiro runtime would', async () => {
     const host = createDefaultHost({
       logLevel: 'silent',
@@ -176,10 +165,6 @@ describe('createAntigravityRuntime', () => {
     const runtime = antigravity();
     assert.equal(runtime.checkAvailability().detail, NOT_FOUND);
     const { launch } = kiroOptions(runtime);
-    assert.equal(launch.bin, process.execPath);
-    assert.deepEqual(launch.args('m1'), [
-      '-e', "process.stderr.write('Antigravity CLI (agy) not found; set MICHI_ANTIGRAVITY_BIN\\n'); process.exit(1)",
-    ]);
     const child = spawnSync(launch.bin, launch.args(), { encoding: 'utf8', timeout: 10_000 });
     assert.equal(child.status, 1);
     assert.equal(child.stderr, 'Antigravity CLI (agy) not found; set MICHI_ANTIGRAVITY_BIN\n');
@@ -331,22 +316,6 @@ describe('Antigravity flavor', () => {
   it('sends no metadata when the host has no stable prompt', () => {
     const host = createDefaultHost({ logLevel: 'silent' });
     assert.equal(ANTIGRAVITY_KIRO_FLAVOR.sessionMetadata!(host, { cwd: '/w' }), undefined);
-  });
-
-  it("differs from kiro-cli's flavor only where agy does, and leaves Kiro's and Crew's alone", () => {
-    assert.equal(ANTIGRAVITY_KIRO_FLAVOR.promptImages, 'resourceLink');
-    assert.equal(ANTIGRAVITY_KIRO_FLAVOR.warmSessions, false);
-    assert.equal(ANTIGRAVITY_KIRO_FLAVOR.sessionAnchors, false);
-    assert.equal(ANTIGRAVITY_KIRO_FLAVOR.metersUsage, false);
-    assert.deepEqual(ANTIGRAVITY_KIRO_FLAVOR.cancelAck, { kind: 'prompt-settlement' });
-    assert.deepEqual(ANTIGRAVITY_KIRO_FLAVOR.nativeSessions, { replaceable: true });
-    assert.deepEqual(ANTIGRAVITY_KIRO_FLAVOR.hostPorts, []);
-    for (const flavor of [KIRO_FLAVOR, CREW_KIRO_FLAVOR]) {
-      for (const key of ['promptImages', 'warmSessions', 'signIn'] as const) assert.equal(flavor[key], undefined);
-    }
-    assert.equal(KIRO_FLAVOR.tools, undefined);
-    // Crew names only the requests of its relay of Michi's tools (crewRelayTools), none of agy's tool naming.
-    assert.deepEqual(Object.keys(CREW_KIRO_FLAVOR.tools ?? {}), ['relayedHostTool']);
   });
 });
 

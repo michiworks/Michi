@@ -54,6 +54,3 @@ test('Codex maps all three modes to native turn approval and sandbox policies', 
   assert.equal(codexChatTurnPolicy('trust', '/workspace').sandboxPolicy.type, 'workspaceWrite');
   assert.deepEqual(codexChatTurnPolicy('yolo', '/workspace'), { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } });
 });
-
-for (const mode of ['ask', 'trust', 'yolo'] as const) {
-}

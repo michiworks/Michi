@@ -457,9 +457,6 @@ describe('workflow approvals', () => {
     const dispatch = (msg: Record<string, unknown>) => (client as any).dispatch(msg);
     dispatch({ jsonrpc: '2.0', method: '_kiro/workflow/run_start', params: { workflowId: 'wf_1', workflowName: 'edit', nodeTree: [{ nodeId: 'write', type: 'step' }], parentSessionId: 'parent' } });
     dispatch({ jsonrpc: '2.0', method: '_kiro/workflow/node_start', params: { workflowId: 'wf_1', nodeId: 'write', type: 'step', sessionId: 'step-1', parentSessionId: 'parent' } });
-    // Untagged step-session frames keep no per-session state in the client.
-    dispatch({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'step-1', update: { sessionUpdate: 'available_commands_update', availableCommands: [] } } });
-    assert.equal((client as any).snapshots.state('step-1').commands, undefined);
     dispatch({ jsonrpc: '2.0', id: 77, method: 'session/request_permission', params: {
       sessionId: 'step-1',
       toolCall: { title: 'Write File', rawInput: { path: 'out.txt' } },
@@ -820,7 +817,7 @@ describe('WorkflowRunHub persistence', () => {
     assert.equal(listed[1].name, 'done 59', 'then the newest finished');
   });
 
-  it('lets a stored finished run leave memory again after a late frame', () => {
+  it('commits nothing for a late frame that leaves a stored finished run unchanged', () => {
     const id = workflowRunId('owner-a', 'kiro', 'wf_done');
     const done: WorkflowRunDtoV1 = {
       version: 1, id, runtime: 'kiro', nativeId: 'wf_done', workspaceId: 'ws-a', nodeId: null, parentToolCallId: null,
@@ -829,9 +826,6 @@ describe('WorkflowRunHub persistence', () => {
     const hub = new WorkflowRunHub(memoryStore([{ ownerUserId: 'owner-a', run: done }]));
     const unchanged = hub.update(CONTEXT, 'kiro', 'wf_done', (run) => run);
     assert.equal(unchanged?.revision, 4, 'nothing changed, nothing committed');
-    const entry = (hub as any).live.get(id);
-    assert.ok(entry?.evictTimer, 'the reloaded run is scheduled to leave memory');
-    clearTimeout(entry.evictTimer);
   });
 });
 
@@ -989,7 +983,7 @@ describe('boundWorkflowRun', () => {
     assert.ok(bytes(sent) <= 2_000_000);
   });
 
-  it('sends a large finished run as its summary, and open, small, multi-model and workflow plan runs whole', () => {
+  it('sends a large finished run as its summary, and open, small and multi-model runs whole', () => {
     const result = JSON.stringify({ docs: Array.from({ length: 4 }, (_, i) => ({ file: `doc-${i}.md`, rules: i, notes: ['n'.repeat(2_000)] })) }, null, 2);
     const finished = big({
       id: 'wfr_done', status: 'completed', actions: [], approvals: undefined, result, definition: 'phase("write")',
@@ -1001,9 +995,8 @@ describe('boundWorkflowRun', () => {
     const open = big({ id: 'wfr_open', nodes: [], log: [] });
     const small = big({ id: 'wfr_small', status: 'completed', actions: [], approvals: undefined, nodes: [], log: [] });
     const multiModel = { ...finished, id: 'wfr_mm', multiModel: {} as NonNullable<WorkflowRunDtoV1['multiModel']> };
-    const plan = { ...finished, id: 'wfr_plan', multiModelGraph: {} as NonNullable<WorkflowRunDtoV1['multiModelGraph']> };
-    const [summary, ...rest] = snapshotRuns([finished, open, small, multiModel, plan]);
-    assert.deepEqual(rest, [open, small, multiModel, plan]);
+    const [summary, ...rest] = snapshotRuns([finished, open, small, multiModel]);
+    assert.deepEqual(rest, [open, small, multiModel]);
     assert.equal(summary.partial, true);
     assert.equal(parseWorkflowRunDto(summary)?.partial, true, 'the client reads it as partial');
     assert.deepEqual(summary.nodes, [

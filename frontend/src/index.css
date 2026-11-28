@@ -42,21 +42,17 @@
 /* Two-font system:
    - --ui-font     : every interface element (sidebar, tabs, dialogs, settings,
                      buttons, inputs, kbd hints, badges, code blocks, …).
-                     Driven by prefs.uiFont via prefs.tsx.
+                     Built below from --ui-face, which prefs.tsx sets from
+                     prefs.uiFont.
    - --message-*   : message body typography (assistant prose + user bubble).
                      Defined in the message-typography block below.
-   Both Tailwind --font-sans and Tailwind --font-mono inherit from --ui-font
-   so prose-class defaults (which read --tw-font-mono via prose) follow suit. */
+   Tailwind --font-sans is --ui-font; prefs.tsx writes --font-mono. */
 :root {
   /* Every line icon's stroke, in CSS px: STROKE_PX in components/terminal/icons.tsx. */
   --icon-stroke: 1.25px;
   /* Defaults match DEFAULT_PREFS (Geist) so first paint doesn't flash another
      face before prefs.tsx applies the user's choice. */
-  --ui-font: 'Geist', var(--cjk-alias), system-ui, -apple-system, sans-serif, var(--ui-cjk-font);
-  --ui-cjk-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-                 'Source Han Sans SC', 'Noto Sans CJK SC', sans-serif;
-  /* CJK glyphs right after the Latin web font, at full size (fonts.css). */
-  --cjk-alias: 'Michi CJK SC';
+  --ui-face: 'Geist';
 
   /* Interface type scale. Every chrome font-size resolves to one of these —
      no half pixels. Message bodies scale separately from --message-body-size. */
@@ -85,16 +81,36 @@
   --focus-ring: 2px solid var(--term-accent);
 }
 
-:root:lang(ja) {
+/* CJK faces by language: the root's lang follows the browser (index.tsx), a
+   message's follows its text (lib/contentLang.ts). Attribute selectors, not
+   :lang(), which every descendant of the root would match. */
+:root, [lang|=zh] {
+  --ui-cjk-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+                 'Source Han Sans SC', 'Noto Sans CJK SC', sans-serif;
+  /* CJK glyphs right after the Latin web font, at full size (fonts.css). */
+  --cjk-alias: 'Michi CJK SC';
+}
+
+[lang|=ja] {
   --ui-cjk-font: 'Hiragino Kaku Gothic ProN', 'Noto Sans JP',
                  'Yu Gothic', 'Meiryo', sans-serif;
   --cjk-alias: 'Michi CJK JP';
 }
 
-:root:lang(ko) {
+[lang|=ko] {
   --ui-cjk-font: 'Apple SD Gothic Neo', 'Noto Sans KR',
                  'Malgun Gothic', sans-serif;
   --cjk-alias: 'Michi CJK KR';
+}
+
+/* A var() inside a custom property resolves where it is declared, so every
+   element with a language declares the sans stacks again. The mono stacks
+   (prefs.tsx) keep the root's CJK face. */
+:root, [lang|=zh], [lang|=ja], [lang|=ko] {
+  --ui-font: var(--ui-face), var(--cjk-alias), system-ui, -apple-system, sans-serif, var(--ui-cjk-font);
+  --font-sans: var(--ui-font);
+  --message-latin-font: var(--ui-face), var(--cjk-alias), system-ui, -apple-system, sans-serif;
+  --message-cjk-font: var(--ui-cjk-font);
 }
 
 /* Tailwind 4 changed the default border color from gray-200 to currentColor.
@@ -212,12 +228,11 @@
    render identically.
    --------------------------------------------------------------------------- */
 :root {
-  --message-latin-font: 'Geist', var(--cjk-alias), system-ui, -apple-system, sans-serif;
-  --message-cjk-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-                      'Source Han Sans SC', 'Noto Sans CJK SC', sans-serif;
+  /* --message-latin-font and --message-cjk-font sit with the sans stacks
+     above, which each lang'd element declares again. */
   /* Font for code inside messages (inline + fenced blocks). Always monospace
      so ASCII art, box-drawing diagrams, tables, and indentation stay
-     column-aligned. Overridden by prefs.tsx per messageFont preset to pair
+     column-aligned. Overridden by prefs.tsx per interface font to pair
      with the prose typeface; the no-JS / SSR default below is a safe mono
      stack. */
   --message-code-font: 'Geist Mono', var(--cjk-alias), 'IBM Plex Mono', Menlo, ui-monospace, monospace;
@@ -227,10 +242,6 @@
   --message-body-leading: 1.5;
   --message-paragraph-spacing: 1.05em;
   --message-prose-flow: 0.75em;
-}
-
-:root:lang(ja) {
-  --message-cjk-font: 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic', sans-serif;
 }
 
 /* The transcript reads at a looser leading than the composer: its lines run
@@ -249,8 +260,8 @@
   font-feature-settings: "kern" 1, "liga" 1;
 }
 
-/* Assistant prose: same base, plus markdown-element rhythm. */
-:is(.terminal-message-assistant, .terminal-message-user) .prose {
+/* All transcript prose shares the reading font and leading. */
+.terminal-message .prose {
   font-family: var(--message-latin-font), var(--message-cjk-font);
   font-size: var(--message-body-size);
   font-weight: 400;
@@ -260,7 +271,7 @@
 }
 /* Feature components provide the outer block; their nested table/pre keeps
    its own internal layout rather than adding a second paragraph margin. */
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(.michi-code-block, .michi-table-feature) {
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(.michi-code-block, .michi-table-feature, .michi-mermaid-block) {
   margin-block: var(--message-prose-flow) 0;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose .michi-table-feature table {
@@ -269,7 +280,7 @@
 /* Use leading margins, including the previous semantic block across the
    display:contents roots used during streaming. Whitespace blocks are ignored
    by the splitter metadata, so completion does not change the rhythm. */
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature) {
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block) {
   margin-block: var(--message-prose-flow) 0;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol) {
@@ -323,11 +334,11 @@
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h5, h6) {
   font-size: 0.875em;
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='heading'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 0.667);
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol, dl) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol, dl) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='list'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 2);
 }
@@ -335,7 +346,7 @@
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='list'] > :is(h1, h2, h3, h4, h5, h6) {
   margin-block-start: calc(var(--message-prose-flow) * max(2, var(--message-heading-space)));
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(table, .michi-table-feature) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(table, .michi-table-feature) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='table'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 2);
 }
@@ -1006,6 +1017,45 @@
 }
 .michi-code-copy.is-copied { color: var(--ok, var(--term-accent, var(--accent))); }
 
+/* A drawn ```mermaid fence: the code block's frame, the diagram centred.
+   A wide one shrinks to fit only down to 3/4 of its drawn size, where its
+   words stay readable; past that it scrolls sideways inside the frame.
+   --mermaid-width is the drawn width (MarkdownMermaidBlock). */
+.michi-mermaid-block {
+  position: relative;
+  margin: var(--message-paragraph-spacing, 1em) 0;
+  border: 1px solid var(--term-line, var(--line));
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-bg, var(--app-bg)) 82%, var(--term-surface, var(--surface)));
+}
+.michi-mermaid-scroll {
+  overflow-x: auto;
+  padding: 16px;
+}
+.michi-mermaid-svg svg {
+  display: block;
+  width: 100%;
+  min-width: calc(var(--mermaid-width) * 0.75);
+  height: auto;
+  margin: 0 auto;
+}
+/* Fullscreen: up to 1.5× the drawn size, scrolling both ways past the screen. */
+.michi-mermaid-lightbox {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px;
+}
+.michi-mermaid-lightbox .michi-mermaid-svg svg {
+  max-width: calc(var(--mermaid-width) * 1.5) !important;
+}
+@media (hover: hover) {
+  .michi-mermaid-block:hover .michi-code-copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* 01 Hairline pane (quietest): no header bar, no fill; just a hairline
    border and a faint uppercase mono overline over the page background. */
 [data-code-block="hairline"] .michi-code-block {
@@ -1067,6 +1117,7 @@
 
 [data-terminal-palette="monokai"] .michi-code-token,
 [data-terminal-palette="gruvbox"] .michi-code-token,
+[data-terminal-palette="black"] .michi-code-token,
 .prose-invert .michi-code-token {
   color: var(--shiki-dark, var(--michi-code-token, inherit));
   background-color: var(--shiki-dark-bg, var(--michi-code-token-bg, transparent));
@@ -1541,14 +1592,14 @@ body {
 :root {
   --sb-card-hover: color-mix(in srgb, var(--term-fg) 6%, transparent);
   --sb-card-fill: color-mix(in srgb, var(--term-fg) 11%, transparent);
-  --sb-card-fill-select: color-mix(in srgb, var(--term-select) 22%, transparent);
+  --sb-card-fill-select: color-mix(in srgb, var(--term-accent) 22%, transparent);
 }
 /* Native vibrancy: the material is doing all the work and the web layer above
    it is very thin, so the same alphas read heavier here. Ease off. */
 html[data-vibrancy='on'] {
   --sb-card-hover: color-mix(in srgb, var(--term-fg) 4%, transparent);
   --sb-card-fill: color-mix(in srgb, var(--term-fg) 8%, transparent);
-  --sb-card-fill-select: color-mix(in srgb, var(--term-select) 16%, transparent);
+  --sb-card-fill-select: color-mix(in srgb, var(--term-accent) 16%, transparent);
 }
 
 /* The generic row hover lives in shared CSS that classic also uses, so it's
@@ -1910,9 +1961,7 @@ html[data-vibrancy="on"],
    scrollbars float over the rows and take no room, so scrollbar-gutter could
    not keep them off the running rail at each row's right edge (right 2–5px).
    The thumb is a 2px strip flush with the edge, beside the rail. Native bars
-   are hidden, so no gutter is reserved on any platform. It is a pointer
-   affordance: Sidebar.tsx sets data-scrollbars="quiet" while the pointer is
-   away. */
+   are hidden, so no gutter is reserved on any platform. */
 .sb-scroller {
   position: relative;
   flex: 1;
@@ -1939,7 +1988,7 @@ html[data-vibrancy="on"],
   transition: opacity var(--t-enter) ease;
 }
 .sb-scroller:not([data-overflow]) .sb-scroller__thumb { display: none; }
-.terminal-sidebar[data-scrollbars='visible'] .sb-scroller__thumb { opacity: 1; }
+.sb-scroller[data-scrolling] > .sb-scroller__thumb { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .sb-scroller__thumb { transition: none; }
 }
@@ -2045,6 +2094,27 @@ html[data-vibrancy="on"],
    (ST-05). */
 .topbar-icon-btn {
   color: var(--term-faint);
+}
+.topbar-background-work {
+  --work-glyph-color: var(--term-run);
+  gap: 4px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-fg);
+  -webkit-app-region: no-drag;
+}
+.topbar-background-work:is([data-state='completed'], [data-state='done'], [data-state='finished']) {
+  --work-glyph-color: var(--term-digest);
+  color: var(--term-muted);
+}
+.topbar-background-work[data-state='waiting'] { --work-glyph-color: var(--term-waiting-text); }
+.topbar-background-work[data-state='failed'] { --work-glyph-color: var(--term-danger-text); }
+.topbar-background-work[data-state='cancelled'] { --work-glyph-color: var(--term-muted); }
+.topbar-background-work__glyph {
+  display: inline-flex;
+  color: var(--work-glyph-color);
 }
 .topbar-temporary-chat {
   gap: 5px;
@@ -2286,6 +2356,23 @@ html[data-vibrancy="on"],
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--term-line);
+  /* A step under the answer's text, so the suggestions read as its tail. */
+  --followup-text-size: max(13px, calc(var(--message-body-size-base, 16px) - 2px));
+}
+/* The heading is the toggle at the end of the answer's meta line
+   (MessageActions): no heading line or rule of its own, the rows right under it. */
+.t-followups[data-heading='meta'] {
+  margin-top: 2px;
+  padding-top: 0;
+  border-top: 0;
+}
+/* Straight after the meta line, the pull takes back the message's 10px bottom
+   margin, so the rows start 2px under the line. After anything else (a diff
+   receipt, a roster) the plain 2px stays. Touch keeps clear of the meta
+   buttons' 7px overhang. */
+.terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -8px; }
+@media (hover: none) and (pointer: coarse) {
+  .terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -2px; }
 }
 .t-followups-heading {
   margin: 0 0 2px;
@@ -2331,6 +2418,34 @@ html[data-vibrancy="on"],
 .t-followups-chevron svg { transition: transform var(--t-soft) ease-out; }
 .t-followups-toggle[aria-expanded='false'] .t-followups-chevron svg { transform: rotate(-90deg); }
 .t-followups > [hidden] { display: none; }
+
+/* "Explore further 3 ⌄" at the end of the answer's meta line: a text button
+   pushed to the right edge. The count is the rows it opens. */
+.t-followups-meta-toggle {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--term-muted);
+}
+.t-followups-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.t-followups-meta-toggle svg { transition: transform var(--t-soft) ease-out; }
+.t-followups-meta-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+/* Touch: 40px tall like the meta line's icon buttons, in the same line height. */
+@media (hover: none) and (pointer: coarse) {
+  .t-followups-meta-toggle { min-height: 40px; margin-block: -7px; }
+}
 .t-followups-loading {
   display: flex;
   align-items: center;
@@ -2339,9 +2454,15 @@ html[data-vibrancy="on"],
   color: var(--term-mid);
   font-size: var(--fs-lg);
 }
+/* Loading older messages: in Load older's box, so the swap moves nothing, and
+   seen only once the read passes SPINNER_DELAY_MS (design/states.md ST-14). */
+.t-older-loading {
+  animation: fadeIn var(--t-enter) var(--t-ease) 200ms both;
+}
 
-/* Keep both actions on one surface; the right quarter is a full-height hit area.
-   Flex, not a 3fr/1fr grid: Safari kept the grid rows as tall as the text laid
+/* A row: the suggestion, which continues here, then a full-height Branch
+   area at the right edge. Its width is fixed, so the text keeps the rest of
+   the line. Flex, not a grid: Safari kept grid rows as tall as the text laid
    out one glyph per line when the follow-ups first appeared. */
 .t-followup-row {
   position: relative;
@@ -2355,9 +2476,16 @@ html[data-vibrancy="on"],
   letter-spacing: 0;
   --followup-final-opacity: 1;
   opacity: var(--followup-final-opacity);
+  --followup-branch-w: 96px;
   --followup-tint: 14%;
   --followup-mid-tint: 6%;
-  --followup-mid-stop: 86.25%;
+}
+/* Under an answer: one step quieter and tighter. :where() keeps it below
+   the Companion's and Meta agent window's own row rules. */
+:where(.t-followups) .t-followup-row {
+  min-height: 34px;
+  border-radius: 0;
+  font-size: var(--followup-text-size);
 }
 /* Settled unless the turn they follow ended on screen (FollowUpRow
    `arriving`, which also sets --followup-delay): restored, remounted and
@@ -2370,27 +2498,26 @@ html[data-vibrancy="on"],
 .t-followup-row + .t-followup-row {
   border-top: 1px solid color-mix(in srgb, var(--term-line) 55%, transparent);
 }
-.t-followup-row::before {
-  content: '';
+/* ↳ before the text, over the text button's left padding: a click on it is
+   the button's. It lines up with the first line of text. */
+.t-followup-lead {
   position: absolute;
-  inset: 8px auto 8px 0;
-  width: 2px;
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-accent);
-  opacity: 0;
+  left: 6px;
+  top: calc(8px + (1.45em - 14px) / 2);
+  display: inline-flex;
+  color: var(--term-faint);
   pointer-events: none;
-  transition: opacity var(--t-soft) ease-out;
 }
 .t-followup-row[data-disabled='true'] .t-followup-text,
 .t-followup-row[data-disabled='true'] .t-followup-branch {
   cursor: not-allowed;
 }
 .t-followup-text {
-  flex: 3 1 0;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 40px;
   text-align: left;
-  padding: 8px 16px;
+  padding: 8px 12px 8px 16px;
   border: none;
   background: transparent;
   color: var(--term-fg);
@@ -2400,25 +2527,35 @@ html[data-vibrancy="on"],
   text-wrap: pretty;
   cursor: pointer;
 }
+:where(.t-followups) .t-followup-text {
+  min-height: 34px;
+  color: var(--term-mid);
+  line-height: 1.45;
+}
+.t-followup-lead + .t-followup-text { padding-left: 28px; }
 .t-followup-text:focus-visible,
 .t-followup-branch:focus-visible,
 .t-followups-toggle:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
+/* Branch: the glyph at the right edge, "Branch" before it while the row is
+   hovered or holds keyboard focus (row-reverse keeps the glyph first in the
+   DOM). The whole area takes the click. */
 .t-followup-branch {
   display: flex;
+  flex-direction: row-reverse;
   align-items: center;
-  justify-content: center;
-  flex: 1 1 0;
-  gap: 8px;
+  justify-content: flex-start;
+  flex: 0 0 var(--followup-branch-w);
+  gap: 6px;
   min-width: 0;
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 34px;
+  padding: 0 20px 0 8px;
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--term-mid);
+  color: var(--term-muted);
   font: inherit;
   font-weight: 500;
   font-size: var(--fs-lg);
@@ -2427,9 +2564,9 @@ html[data-vibrancy="on"],
   cursor: pointer;
 }
 .t-followup-branch-label { white-space: nowrap; }
-/* Branched from here (phones): the row steps back a shade */
-.t-followup-row[data-branched='true'] .t-followup-text,
-.t-followup-row[data-branched='true'] .t-followup-branch { color: var(--term-muted); transition: color var(--t-decay) ease; }
+/* Branched from here (phones): the text steps back a shade, the check takes the accent. */
+.t-followup-row[data-branched='true'] .t-followup-text { color: var(--term-muted); transition: color var(--t-decay) ease; }
+.t-followup-row[data-branched='true'] .t-followup-branch { color: var(--term-accent-text); }
 .t-followup-branch:focus-visible {
   color: var(--term-accent-text);
 }
@@ -2444,25 +2581,39 @@ html[data-vibrancy="on"],
   line-height: 1;
 }
 @media (hover: hover) {
+  /* The label shows with the row's fill, in the same frame (MO-04). */
+  .t-followup-branch-label { opacity: 0; }
+  .t-followup-row:not([data-disabled='true']):hover .t-followup-branch-label,
+  .t-followup-row:has(:focus-visible) .t-followup-branch-label { opacity: 1; }
   .t-followup-row:not([data-disabled='true']):hover {
-    background: linear-gradient(90deg, transparent 75%, color-mix(in srgb, var(--term-accent) var(--followup-mid-tint), transparent) var(--followup-mid-stop), color-mix(in srgb, var(--term-accent) var(--followup-tint), transparent) 100%) var(--term-hover-bg, var(--term-alt));
+    background: linear-gradient(90deg,
+      transparent calc(100% - var(--followup-branch-w) - 40px),
+      color-mix(in srgb, var(--term-accent) var(--followup-mid-tint), transparent) calc(100% - var(--followup-branch-w) / 2),
+      color-mix(in srgb, var(--term-accent) var(--followup-tint), transparent) 100%) var(--term-hover-bg, var(--term-alt));
   }
-  .t-followup-row:not([data-disabled='true']):hover::before { opacity: 1; }
+  .t-followup-row:not([data-disabled='true']):hover .t-followup-text { color: var(--term-fg); }
+  .t-followup-row:not([data-disabled='true']):hover .t-followup-lead { color: var(--term-accent); }
+  .t-followup-row:not([data-disabled='true']):hover .t-followup-branch { color: var(--term-mid); }
   .t-followup-row:has(.t-followup-branch:not(:disabled):hover) {
     --followup-tint: 26%;
     --followup-mid-tint: 14%;
-    --followup-mid-stop: 83.75%;
   }
-  .t-followup-branch:not(:disabled):hover { color: var(--term-accent-text); }
+  .t-followup-row .t-followup-branch:not(:disabled):hover { color: var(--term-accent-text); }
 }
-/* Narrow: the glyph and "Branch" stay on one line inside the right quarter by
-   trimming its padding; below 300px only the glyph fits, and the button keeps
-   its accessible name. */
+/* Narrow panes and touch: the glyph alone, centred in a 56px area. Touch
+   rows are a finger tall (ST-21) and keep the pane's text size. */
 @container followups (max-width: 420px) {
-  .t-followup-text { padding-inline: 12px; }
-  .t-followup-branch { gap: 5px; padding-inline: 4px; }
+  .t-followup-row { --followup-branch-w: 56px; }
+  .t-followup-text { padding-right: 8px; }
+  .t-followup-branch { justify-content: center; padding: 0; }
+  .t-followup-branch-label { display: none; }
 }
-@container followups (max-width: 300px) {
+@media (hover: none) and (pointer: coarse) {
+  .t-followup-row { --followup-branch-w: 56px; }
+  :where(.t-followups) .t-followup-row { min-height: 44px; font-size: var(--branch-ui-text-size, 15.5px); }
+  :where(.t-followups) .t-followup-text { min-height: 44px; padding-block: 12px; }
+  .t-followup-lead { top: calc(12px + (1.45em - 14px) / 2); }
+  .t-followup-branch { justify-content: center; padding: 0; }
   .t-followup-branch-label { display: none; }
 }
 @keyframes t-followup-pop {
@@ -2732,8 +2883,7 @@ html[data-vibrancy="on"],
 /* The queue (.t-queue, PaneComposerPreBlocks.tsx) — what you sent while a
    reply runs, as lines already entered at the prompt: the prompt's column,
    glyph and type, with the glyph in the waiting hue. One caption says when
-   the queue goes and holds the one action that changes that (Steer now, or
-   Send now once it paused). A line is a button that takes its message back
+   the queue goes and offers Send now once it pauses. A line is a button that takes its message back
    into the composer, in front of what was typed since. */
 .t-queue {
   /* One line of the composer's own type. */
@@ -3349,6 +3499,139 @@ ol.t-ctx-list,
   overflow-wrap: anywhere;
 }
 
+/* ── Review drafts (ContextTray ReviewTrayChip, review/ReviewCardActions, review/ReviewSend) ──
+   Every action on a review card waits in the chat's tray until one Send. A
+   draft wears the tone of where it goes: review service the accent, Michi the comment
+   tone, local the digest tone. In the tray it is a chip like a comment's,
+   with nothing to open (its body is no button), and its × takes it back. */
+.t-ctx-chip.is-review { --tone: var(--term-accent); }
+.t-ctx-chip.is-review[data-tone='michi'] { --tone: var(--term-select); }
+.t-ctx-chip.is-review[data-tone='local'] { --tone: var(--term-digest); }
+@media (hover: hover) {
+  .t-ctx-chip.is-review:hover { border-color: var(--color-line, var(--term-line)); }
+}
+.t-ctx-chip.is-review:active { border-color: var(--color-line, var(--term-line)); }
+.t-ctx-chip.is-review[data-state='failed'] { border-color: color-mix(in srgb, var(--term-danger) 35%, var(--term-line)); }
+.t-ctx-chip.is-review[data-state='unknown'] { border-color: color-mix(in srgb, var(--term-waiting) 35%, var(--term-line)); }
+.t-ctx-chip.is-review[data-state='sending'] { cursor: progress; }
+.t-ctx-chip.is-review[data-state='sending'] .t-ctx-chip-body { opacity: 0.5; }
+.t-ctx-chip-body {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 5px 9px;
+  text-align: left;
+}
+.t-ctx-chip.is-review .t-ctx-chip-excerpt { font-family: var(--font-mono); }
+/* Sending or unconfirmed, its write may have landed: it stays until Send settles it. */
+.t-ctx-chip.is-review .t-ctx-chip-x[aria-disabled='true'],
+.t-rv-drow-x[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+/* The tray's Send sits at its end, out of the row's sideways scroll. */
+.t-ctx-tray.has-review-send { display: flex; align-items: center; gap: 8px; }
+.t-ctx-tray.has-review-send > .t-ctx-tray-row { flex: 1; min-width: 0; }
+.t-ctx-tray-send { flex-shrink: 0; }
+
+/* A card's actions: toggles that say, by their fill, that a draft waits. */
+.t-rv-card-drafts { display: flex; flex-direction: column; gap: 6px; }
+.t-rv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.t-rv-tog { --tone: var(--term-accent); }
+.t-rv-tog[data-tone='michi'] { --tone: var(--term-select); }
+.t-rv-tog[data-tone='local'] { --tone: var(--term-digest); }
+.t-rv-tog[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border-color: color-mix(in srgb, var(--tone) 35%, var(--term-line));
+}
+.t-rv-tog[aria-pressed='true'] svg { color: var(--tone); }
+/* A card's text drafts: square rows, so a bar in their tone may mark them. */
+.t-rv-drow {
+  --tone: var(--term-accent);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 0 0 8px;
+  border-left: 2px solid var(--tone);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+}
+.t-rv-drow[data-tone='michi'] { --tone: var(--term-select); }
+.t-rv-drow[data-tone='local'] { --tone: var(--term-digest); }
+.t-rv-drow[data-state='failed'] { border-left-color: var(--term-danger); }
+.t-rv-drow-mark { display: inline-flex; flex-shrink: 0; color: var(--tone); }
+.t-rv-drow-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-rv-drow-x { flex-shrink: 0; }
+.t-rv-reply {
+  min-height: 44px;
+  resize: vertical;
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+.t-rv-ask { width: 100%; box-sizing: border-box; }
+
+/* The Send dialog: the exact list, grouped by where it goes. */
+.t-rv-pub { max-height: min(50vh, 360px); overflow: auto; padding: 4px 0; }
+.t-rv-pub-group + .t-rv-pub-group { border-top: 1px solid var(--term-line); }
+.t-rv-pub-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 10px 16px 4px;
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+  color: var(--term-muted);
+}
+.t-rv-pub-head.is-warn { color: var(--term-waiting-text); }
+.t-rv-pub-cr { font-family: var(--font-mono); color: var(--term-fg); }
+.t-rv-pub-failed { display: inline-flex; color: var(--term-danger-text); }
+.t-rv-pub-aud { margin-left: auto; display: inline-flex; gap: 2px; cursor: default; }
+.t-rv-av {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-family: var(--ui-font);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+}
+.t-rv-pub-list { list-style: none; margin: 0; padding: 0; }
+.t-rv-pub-item {
+  --tone: var(--term-accent);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 16px;
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--term-fg);
+}
+.t-rv-pub-item[data-tone='michi'] { --tone: var(--term-select); }
+.t-rv-pub-item[data-tone='local'] { --tone: var(--term-digest); }
+.t-rv-pub-mark { display: inline-flex; align-self: center; flex-shrink: 0; color: var(--tone); }
+.t-rv-pub-where { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--term-mid); }
+.t-rv-pub-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-rv-pub-item[data-dropped] .t-rv-pub-text { color: var(--term-muted); text-decoration: line-through; }
+.t-rv-pub-drop { display: inline-flex; align-self: center; flex-shrink: 0; color: var(--term-waiting-text); }
+.t-rv-pub-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 0;
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  color: var(--term-danger-text);
+}
+.t-rv-pub-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px 16px; }
+
 @media (prefers-reduced-motion: reduce) {
   .t-ctx,
   .t-ctx-chip { animation: none; }
@@ -3437,16 +3720,16 @@ ol.t-ctx-list,
   font-variant-numeric: tabular-nums;
 }
 .t-branch-anchor-status,
-.t-branch-anchor-details { display: inline-flex; align-items: center; gap: 8px; }
+.t-branch-anchor-details { display: inline-flex; align-items: baseline; gap: 8px; }
 .t-branch-anchor-details { flex-wrap: wrap; }
 .t-branch-anchor-status { gap: 5px; white-space: nowrap; }
-.t-branch-anchor-status svg { flex-shrink: 0; }
+.t-branch-anchor-status svg { flex-shrink: 0; align-self: center; }
 .t-branch-anchor-status.is-streaming { color: var(--term-run); }
 .t-branch-anchor-status.is-error { color: var(--term-danger-text); }
 @container branch-anchors (max-width: 520px) {
   .t-branch-anchor-row { grid-template-columns: 18px minmax(0, 1fr); gap: 8px 10px; padding: 12px; }
   .t-branch-anchors-list > * + *::before { left: 40px; } /* 12 + 18 + 10 */
-  .t-branch-anchor-meta { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .t-branch-anchor-meta { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 }
 
 /* BranchQuoteUnderline: a dotted underline over a passage that branches
@@ -3880,6 +4163,12 @@ ol.t-ctx-list,
 .t-action-btn.is-outline:not(:disabled):not([aria-disabled="true"]):active {
   background: var(--term-hover-bg, var(--term-alt));
   color: var(--term-fg);
+}
+/* YOLO in effect: the permission chip in danger text, hover and press too (UX-IN-02, ST-16). */
+.t-permission-chip[data-mode="yolo"],
+.t-permission-chip[data-mode="yolo"]:not(:disabled):not([aria-disabled="true"]):active { color: var(--term-danger-text); }
+@media (hover: hover) {
+  .t-permission-chip[data-mode="yolo"]:not(:disabled):not([aria-disabled="true"]):hover { color: var(--term-danger-text); }
 }
 /* A chip whose menu is open (workspace, agent, model) stays pressed. */
 .t-toolbar-chip[aria-expanded="true"] {
@@ -4606,12 +4895,12 @@ ol.t-ctx-list,
   .mention-chip--enter::before { content: none; }
 }
 /* ── Shell notice corner ──────────────────────────────────────────────────────
-   ShellNotices: what waits on the user (an agent's question, tasks that
-   stopped before finishing) pinned under the topbar's right end, where toasts
+   ShellNotices: what waits on the user (the agents' questions and tool
+   approvals, one queue; tasks that stopped before finishing) pinned under the topbar's right end, where toasts
    appear and in their tab shape against the window edge. The card speaks the
    Background work cards' language (WorkflowWorkCard): an icon and semibold
    title, the run chip (Needs you, workflows/runChip.css), mid-grey prose, mono detail and
-   the .ui-btn buttons. Only the question is amber; interrupted work is the
+   the .ui-btn buttons. Only what waits on the user is amber; interrupted work is the
    muted tone it has in the status pills. Unlike a toast a notice stays until
    its state resolves; it can shrink to its tab (icon and count). While the
    user works in a region it would cover, the stack steps aside off the edge
@@ -4665,11 +4954,11 @@ ol.t-ctx-list,
   padding: 12px 14px 12px 16px;
   font-size: var(--fs-md);
 }
-.shell-notice--ask {
+.ask-notice-head {
   cursor: pointer;
 }
 @media (hover: hover) {
-  .shell-notice--ask:hover {
+  .shell-notice--ask:has(.ask-notice-head:hover) {
     background: color-mix(in srgb, var(--term-alt) 45%, var(--term-surface));
   }
 }
@@ -4712,6 +5001,34 @@ ol.t-ctx-list,
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
+/* A title that opens what the card is about: the title's own look, a link's underline on hover.
+   The button clips its own overflow, so its heading lets its ring out (ST-07). */
+.shell-notice-title:has(> .shell-notice-title-btn) { overflow: visible; }
+.shell-notice-title-btn {
+  display: block;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .shell-notice-title-btn:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+.shell-notice-title-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
 .shell-notice-text {
   margin: 6px 0 0;
   font-size: var(--fs-md);
@@ -4723,6 +5040,74 @@ ol.t-ctx-list,
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+/* An approval's command and folder, as its permission slot shows them (PermissionBanner). */
+.ask-notice-detail {
+  margin: 6px 0 0;
+  max-height: 96px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  padding: 6px 8px;
+  background: var(--term-bg);
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+/* The rest of the queue under the head: one row each, its age at the end. */
+.ask-notice-rest {
+  margin-top: 10px;
+  border-top: 1px solid var(--term-line);
+}
+/* A row's fill and ring reach 6px into the card's padding: the list holds them, so All N's scroll clips none of it. */
+.ask-notice-list {
+  list-style: none;
+  margin: 0 -6px;
+  padding: 4px 6px 0;
+}
+.ask-notice-list--all {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.ask-notice-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 6px;
+  margin-inline: -6px;
+  box-sizing: content-box;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--term-fg);
+  text-align: left;
+}
+.ask-notice-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-notice-row-kind {
+  flex-shrink: 0;
+  margin-left: -8px;
+  white-space: pre;
+  color: var(--term-muted);
+}
+.ask-notice-row-age {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--term-muted);
 }
 .shell-notice-foot {
   display: flex;
@@ -5066,6 +5451,16 @@ ol.t-ctx-list,
   background-color: var(--term-alt2);
   color: var(--term-muted);
 }
+.ui-btn.composer-steer {
+  height: var(--composer-chip-height, 30px);
+  padding-inline: 10px;
+  flex-shrink: 0;
+  position: relative;
+}
+.composer-steer-key { color: var(--term-muted); font-size: var(--fs-sm); }
+.ui-btn.composer-steer[data-phone] { width: var(--composer-chip-height, 30px); padding: 0; }
+.composer-steer-count { display: none; }
+
 /* BusyLabel (controls.tsx): the label and its in-flight form share one grid
    cell, so the control keeps the wider one's width as they swap. */
 .ui-busy-label { display: inline-grid; gap: inherit; }
@@ -5272,6 +5667,12 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   background: color-mix(in srgb, var(--term-select) 30%, transparent);
   color: inherit;
 }
+/* A CJK title that wraps between words (CjkWrap): at its <wbr>s and spaces,
+   and inside a word only when the word is longer than the line. */
+.cjk-wrap {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
 /* A pane side column's filter, in its 48px header. */
 .ui-search--compact {
   height: 29px;
@@ -5325,6 +5726,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
    empty backdrop → clear glass. This transparent, un-animated sibling lets the
    panel blur through to the app exactly like the drawer does. */
 .ui-modal-positioner {
+  --ui-modal-cap: min(70vh, 640px);
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
@@ -5333,9 +5735,11 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   justify-content: center;
   padding: 24px;
 }
+/* Launchers (⌘K, Pages): a panel at its height cap sits in the middle, and
+   its top edge stays there while results shrink, so the input never moves. */
 .ui-modal-positioner[data-anchor='top'] {
   align-items: flex-start;
-  padding-top: 80px;
+  padding-top: max(24px, calc((100vh - var(--ui-modal-cap)) / 2));
 }
 /* Full-height right-anchored drawer panel. Dimensions unified across Settings /
    Artifacts / Export (they used to disagree: 420/50vw vs 480/60vw vs bottom:22).
@@ -5361,7 +5765,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   position: relative;
   display: flex;
   flex-direction: column;
-  max-height: min(70vh, 640px);
+  max-height: var(--ui-modal-cap);
   border: 1px solid transparent;
   border-radius: var(--ui-radius);
   box-shadow: var(--term-overlay-cast);
@@ -5425,7 +5829,7 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
    the managed z ladder. Rich-colour variants tint toward the semantic tokens.
    :root prefix outranks sonner's [data-sonner-toaster][data-theme] blocks. */
 :root [data-sonner-toaster][data-theme] {
-  --normal-bg: var(--term-surface);
+  --normal-bg: var(--term-toast-bg);
   --normal-bg-hover: var(--term-alt);
   --normal-border: var(--term-line);
   --normal-border-hover: var(--term-line-s);
@@ -5472,6 +5876,99 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   outline-offset: 1px;
   box-shadow: none;
 }
+
+/* A toast floats: the raised --term-toast-bg with the shared floating
+   shadow, where --term-surface and sonner's 10% shadow all but vanished on a
+   dark page (owner, 2026-11-23). */
+:root [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+  box-shadow: var(--term-float-shadow);
+}
+.app-toaster-host { display: contents; }
+
+/* An Undo toast (state/undoStack.ts recordUndo): its mark, then one line,
+   what happened and then, muted and cut short, which item it was; a 2px line
+   along its foot runs out over the toast's life and stops while the stack is
+   hovered or touched, when sonner holds its timer too. [data-content] is not
+   positioned, so the line sits against the toast. */
+:root [data-sonner-toaster] .app-toast-undo [data-content] {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+:root [data-sonner-toaster] .app-toast-undo [data-title] {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* A toast with no description (toast: true) carries the item in its title,
+   so that title is the one cut short, or it runs under Undo. */
+:root [data-sonner-toaster] .app-toast-undo [data-title]:only-child {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root [data-sonner-toaster] .app-toast-undo [data-description] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-muted);
+}
+:root [data-sonner-toaster] .app-toast-undo [data-content]::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--term-digest) 70%, transparent);
+  transform-origin: left;
+  animation: app-toast-life var(--app-toast-life, 6s) linear forwards;
+  pointer-events: none;
+}
+:root [data-sonner-toaster] .app-toast-undo:has(.app-toast-mark[data-kind='later']) [data-content]::after {
+  background: color-mix(in srgb, var(--term-select) 70%, transparent);
+}
+:root [data-sonner-toaster] .app-toast-undo:has(.app-toast-mark[data-kind='muted']) [data-content]::after {
+  background: var(--term-line-s);
+}
+:root [data-sonner-toaster] .app-toast-undo[data-expanded='true'] [data-content]::after {
+  animation-play-state: paused;
+}
+@keyframes app-toast-life {
+  to { transform: scaleX(0); }
+}
+/* Under reduced motion the line would run out at once; the toast goes without it. */
+@media (prefers-reduced-motion: reduce) {
+  :root [data-sonner-toaster] .app-toast-undo [data-content]::after { display: none; }
+}
+:root[data-reduce-motion='on'] [data-sonner-toaster] .app-toast-undo [data-content]::after { display: none; }
+:root [data-sonner-toaster] [data-sonner-toast] .app-toast-icon {
+  width: 20px;
+  height: 20px;
+  margin: 0 2px 0 -2px;
+}
+.app-toast-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--term-digest);
+  color: var(--term-bg);
+}
+.app-toast-mark svg {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  stroke-width: 3;
+}
+.app-toast-mark[data-kind='later'] { background: var(--term-select); }
+.app-toast-mark[data-kind='muted'] { background: var(--term-alt); color: var(--term-muted); }
 
 /* Clickable notice card from services/notifications.ts (sonner custom toast,
    so none of sonner's own surface styling applies). */
@@ -5567,6 +6064,16 @@ html[data-page-hidden] .typing-dot {
 }
 .map-card--dim {
   opacity: var(--map-card-dim);
+}
+/* While chats are selected, a card a Merge with them would refuse recedes
+   (UX-RV-02). Not TK-27's 0.5: the card stays clickable, and at 0.5 its title
+   falls under 4.5:1 in every palette. It comes back while it holds keyboard
+   focus, so its ring stays full strength. */
+.map-card--blocked {
+  opacity: var(--map-card-dim);
+}
+.map-card--blocked:has(:focus-visible) {
+  opacity: 1;
 }
 @media (hover: hover) {
   .map-card:hover {
@@ -5708,7 +6215,9 @@ html[data-page-hidden] .typing-dot {
 
 /* The selection bar's actions (Map.tsx): surface plates on the inverted bar,
    filled on hover and press, ringed inside the plate, where --focus-ring
-   reaches 3:1, and faded while unavailable. */
+   reaches 3:1, and faded while unavailable. An unavailable action stays
+   focusable (UX-RV-02) and has no plate, so its ring takes the bar's own ink,
+   unfaded. */
 .map-selection__action {
   border: 1px solid color-mix(in srgb, var(--term-surface) 42%, transparent);
   background: var(--term-surface);
@@ -5720,15 +6229,20 @@ html[data-page-hidden] .typing-dot {
   transition: background var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
-  .map-selection__action:hover:not(:disabled) { background: var(--term-hover-bg, var(--term-alt)); }
+  .map-selection__action:hover:not(:disabled, [aria-disabled='true']) { background: var(--term-hover-bg, var(--term-alt)); }
 }
-.map-selection__action:not(:disabled):active { background: var(--term-hover-bg, var(--term-alt)); }
+.map-selection__action:not(:disabled, [aria-disabled='true']):active { background: var(--term-hover-bg, var(--term-alt)); }
 .map-selection__action:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-.map-selection__action:disabled {
+.map-selection__action:disabled,
+.map-selection__action[aria-disabled='true'] {
   background: transparent;
   color: var(--term-faint);
   opacity: 0.5;
   cursor: not-allowed;
+}
+.map-selection__action[aria-disabled='true']:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--term-surface);
 }
 
 /* The Graph / Timeline / Doc switcher's tabs (Map.tsx): the selected tab is

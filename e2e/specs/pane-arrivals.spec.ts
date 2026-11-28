@@ -36,7 +36,7 @@ async function branchInBackground(page: Page) {
   const composer = page.locator(PANE('root')).getByRole('textbox', { name: 'Message' });
   await composer.click();
   await composer.fill('A tangent');
-  await page.locator(PANE('root')).getByRole('button', { name: /^Branch/ }).click();
+  await page.locator(PANE('root')).getByRole('button', { name: /^Branch(?! from here)/ }).click();
   await expect(page.locator(NEW_PANE)).toHaveCount(1);
 }
 

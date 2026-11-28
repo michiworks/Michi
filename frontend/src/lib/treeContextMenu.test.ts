@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { buildTreeContextMenu, type TreeMenuActions } from './treeContextMenu';
+import { buildTreeContextMenu, mergeBlockReasons, type TreeMenuActions } from './treeContextMenu';
 import type { ChatNodeState, Project } from '../state/chatTypes';
 
 // treeContextMenu → chatStore → services/api. Only pure menu-building is
@@ -171,15 +171,18 @@ describe('buildTreeContextMenu — multi-select rules', () => {
   const item = (sections: ReturnType<typeof buildTreeContextMenu>, id: string) =>
     sections.flatMap((s) => s.items).find((i) => i.id === id)!;
 
-  it('keeps the store rules by default, so the sidebar can weave a streaming, cross-thread selection', () => {
+  it('keeps the store rules by default: a streaming selection may merge and digest, a cross-thread one only digest', () => {
     const sections = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
       selection: new Set(['b1', 'b2']), actions: makeActions(), digestEnabled: true });
-    expect(item(sections, 'weave').disabled).toBe(false);
-    expect(item(sections, 'weave').sublabel).toBeUndefined();
+    expect(item(sections, 'weave')).toMatchObject({ label: 'Merge 2 chats', disabled: true, sublabel: 'Merge needs chats from one thread.' });
     expect(item(sections, 'digest').disabled).toBe(false);
+    const same = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
+      selection: new Set(['r1', 'b1']), actions: makeActions(), digestEnabled: true });
+    expect(item(same, 'weave').disabled).toBe(false);
+    expect(item(same, 'weave').sublabel).toBeUndefined();
   });
 
-  it('refuses Weave and Digest while a selected chat streams, then across threads, when asked to', () => {
+  it('refuses Merge and Digest while a selected chat streams, then across threads, when asked to', () => {
     const rules = { requireIdle: true, requireSingleThread: true };
     const streaming = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes,
       selection: new Set(['b1', 'b2']), actions: makeActions(), rules, digestEnabled: true });
@@ -191,8 +194,8 @@ describe('buildTreeContextMenu — multi-select rules', () => {
     const idle = { ...nodes, b1: makeNode('b1') };
     const crossThread = buildTreeContextMenu({ targetId: 'b1', project: twoThreads(), nodes: idle,
       selection: new Set(['b1', 'b2']), actions: makeActions(), rules, digestEnabled: true });
-    expect(item(crossThread, 'weave')).toMatchObject({ disabled: true, sublabel: 'Merge requires nodes from a single thread.' });
-    expect(item(crossThread, 'digest')).toMatchObject({ disabled: true, sublabel: 'Digest requires nodes from a single thread.' });
+    expect(item(crossThread, 'weave')).toMatchObject({ disabled: true, sublabel: 'Merge needs chats from one thread.' });
+    expect(item(crossThread, 'digest')).toMatchObject({ disabled: true, sublabel: 'Digest needs chats from one thread.' });
   });
 
   it('exports the nodes it acts on', () => {
@@ -201,5 +204,32 @@ describe('buildTreeContextMenu — multi-select rules', () => {
       selection: new Set(['b1', 'b2']), actions });
     item(sections, 'export').run();
     expect(actions.openExportPanel).toHaveBeenCalledWith(['b1', 'b2']);
+  });
+
+  describe('mergeBlockReasons', () => {
+    const ids = ['r1', 'b1', 'r2', 'b2'];
+    const blocked = (selectedIds: string[], requireIdle?: boolean, over = nodes) =>
+      Object.fromEntries(mergeBlockReasons({ ids, selectedIds, project: twoThreads(), nodes: over, requireIdle }));
+
+    it('blocks nothing without a selection', () => {
+      expect(blocked([], true)).toEqual({});
+    });
+
+    it('names the other thread first, and streaming only where the surface waits for it', () => {
+      const streamingB2 = { ...nodes, b2: makeNode('b2', { status: 'streaming' }) };
+      expect(blocked(['r1'], true, streamingB2)).toEqual({
+        b1: 'Wait for streaming to finish before merging.',
+        r2: 'Merge needs chats from one thread.',
+        b2: 'Merge needs chats from one thread.',
+      });
+      expect(blocked(['r1'], false)).toEqual({
+        r2: 'Merge needs chats from one thread.',
+        b2: 'Merge needs chats from one thread.',
+      });
+    });
+
+    it('never blocks a selected chat, or one in a thread the selection already holds', () => {
+      expect(blocked(['b1', 'r2'], true)).toEqual({});
+    });
   });
 });

@@ -1,0 +1,212 @@
+/* DiffView (DiffView.tsx): one file's diff. Rows are grids: two line-number
+   gutters, a sign and the code in unified; number and code per side in split.
+   The tints are roles of their own, defined once here: translucent, so a
+   selection or a pane's recede shows through, and in the mark hue of the
+   digest, which the light palettes keep brighter than its text ink. */
+.diff-view {
+  --diff-add-bg: color-mix(in srgb, var(--term-digest-mark) 9%, transparent);
+  --diff-del-bg: color-mix(in srgb, var(--term-danger) 9%, transparent);
+  /* Their gutters, a step stronger, and the changed words inside a paired line. */
+  --diff-add-gutter: color-mix(in srgb, var(--term-digest-mark) 15%, transparent);
+  --diff-del-gutter: color-mix(in srgb, var(--term-danger) 14%, transparent);
+  --diff-add-mark: color-mix(in srgb, var(--term-digest-mark) 24%, transparent);
+  --diff-del-mark: color-mix(in srgb, var(--term-danger) 22%, transparent);
+  /* Selected lines: the waiting hue, as an accent (red on Bone) would read as removed. */
+  --diff-select-bg: color-mix(in srgb, var(--term-waiting) 9%, transparent);
+  --diff-select-gutter: color-mix(in srgb, var(--term-waiting) 26%, transparent);
+  /* The missing half of a split row and the fold bands: the neutral resting band. */
+  --diff-band: color-mix(in srgb, var(--term-fg) 4%, transparent);
+  /* Set from the line count and the scroller's width (DiffView.tsx). */
+  --diff-ln-digits: 3ch;
+  --diff-viewport: 100%;
+  --diff-ln-width: calc(var(--diff-ln-digits) + 14px);
+  --diff-ln-ink: var(--term-muted);
+  --diff-gutter-bg: transparent;
+  font-family: var(--message-code-font);
+  font-size: var(--fs-md);
+  line-height: calc(var(--fs-md) * 1.5);
+  font-variant-ligatures: none;
+  color: var(--term-fg);
+}
+/* Unwrapped, every row grows to the longest line so its tint runs under a horizontal scroll. */
+.diff-view[data-layout='unified'][data-wrap='off'] { min-width: max-content; }
+
+.diff-view__row { display: grid; position: relative; }
+.diff-view[data-layout='unified'] .diff-view__row {
+  grid-template-columns: var(--diff-ln-width) var(--diff-ln-width) 16px minmax(0, 1fr);
+}
+.diff-view[data-layout='split'] .diff-view__row {
+  grid-template-columns: var(--diff-ln-width) minmax(0, 1fr) var(--diff-ln-width) minmax(0, 1fr);
+}
+.diff-view__row[data-kind='add'] { background: var(--diff-add-bg); --diff-gutter-bg: var(--diff-add-gutter); --diff-ln-ink: var(--term-digest); }
+.diff-view__row[data-kind='del'] { background: var(--diff-del-bg); --diff-gutter-bg: var(--diff-del-gutter); --diff-ln-ink: var(--term-danger-text); }
+.diff-view__row[data-selected] {
+  --diff-gutter-bg: var(--diff-select-gutter);
+  --diff-ln-ink: var(--term-fg);
+  background-image: linear-gradient(var(--diff-select-bg), var(--diff-select-bg));
+}
+
+/* Line numbers: a button when lines can be picked. */
+.diff-view__ln {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 8px 0 4px;
+  border: 0;
+  background: var(--diff-gutter-bg);
+  color: var(--diff-ln-ink);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: inherit;
+  text-align: right;
+  user-select: none;
+}
+button.diff-view__ln { cursor: pointer; }
+@media (hover: hover) {
+  button.diff-view__ln:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+}
+button.diff-view__ln:active { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+button.diff-view__ln:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.diff-view__sign {
+  background: var(--diff-gutter-bg);
+  color: var(--diff-ln-ink);
+  text-align: center;
+  user-select: none;
+}
+.diff-view__sign[data-ws] { color: var(--term-muted); }
+
+.diff-view__code {
+  display: block;
+  min-width: 0;
+  padding: 0 16px 0 2px;
+  white-space: pre;
+  tab-size: 4;
+}
+.diff-view[data-wrap='on'] .diff-view__code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-view__mark { background: transparent; color: inherit; }
+.diff-view__code[data-cell='add'] .diff-view__mark { background: var(--diff-add-mark); }
+.diff-view__code[data-cell='del'] .diff-view__mark { background: var(--diff-del-mark); }
+
+/* Split: each half carries its own tint; unwrapped, a half scrolls its long line. */
+.diff-view__half, .diff-view__half-ln { min-width: 0; }
+.diff-view__half[data-cell='add'] { background: var(--diff-add-bg); }
+.diff-view__half[data-cell='del'] { background: var(--diff-del-bg); }
+.diff-view__half-ln[data-cell='add'] { --diff-gutter-bg: var(--diff-add-gutter); --diff-ln-ink: var(--term-digest); }
+.diff-view__half-ln[data-cell='del'] { --diff-gutter-bg: var(--diff-del-gutter); --diff-ln-ink: var(--term-danger-text); }
+.diff-view__half-ln[data-selected] { --diff-gutter-bg: var(--diff-select-gutter); --diff-ln-ink: var(--term-fg); }
+.diff-view__half[data-selected] { background-image: linear-gradient(var(--diff-select-bg), var(--diff-select-bg)); }
+.diff-view__row[data-split] > :nth-child(2) { border-right: 1px solid var(--term-line); }
+.diff-view__code[data-cell='empty'], .diff-view__ln[data-cell='empty'] { background: var(--diff-band); }
+.diff-view[data-layout='split'][data-wrap='off'] .diff-view__half { overflow-x: auto; scrollbar-width: none; }
+.diff-view[data-layout='split'][data-wrap='off'] .diff-view__half::-webkit-scrollbar { display: none; }
+
+/* A long line's unchanged stretch, folded. */
+.diff-view__fold {
+  margin: 0 2px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: var(--term-mid);
+  font: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) { .diff-view__fold:hover { color: var(--term-fg); } }
+.diff-view__fold:active { color: var(--term-fg); }
+.diff-view__fold:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+
+/* Folded unchanged lines, and the lines between hunks the diff does not hold. */
+.diff-view__gap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  border-block: 1px solid var(--term-line);
+  background: var(--diff-band);
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+}
+.diff-view__gap + .diff-view__gap { border-top: 0; }
+.diff-view__gap-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  align-self: stretch;
+  /* The gutters' width, so the scope starts over the code. */
+  width: calc(var(--diff-ln-width) * 2 + 16px);
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--term-line);
+  background: transparent;
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .diff-view__gap-btn:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+}
+.diff-view__gap-btn:active { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+.diff-view__gap-btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.diff-view__skip { flex: none; width: calc(var(--diff-ln-width) * 2 + 16px); color: var(--term-faint); text-align: center; }
+.diff-view__scope {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What renders under a line: threads, composers. Full width in both layouts: half a split view is too
+ * narrow to read a thread in. In split, a square rule over its half says which side the line is on. */
+.diff-view__slot { font-family: var(--ui-font); white-space: normal; }
+.diff-view[data-layout='split'] .diff-view__slot { position: relative; }
+.diff-view[data-layout='split'] .diff-view__slot::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 2px;
+  background: var(--term-line-s);
+  pointer-events: none;
+}
+.diff-view[data-layout='split'] .diff-view__slot[data-side='old']::before { left: 0; }
+.diff-view[data-layout='split'] .diff-view__slot[data-side='new']::before { right: 0; }
+/* Unwrapped rows scroll sideways under these; they keep to the scroller's width. */
+.diff-view[data-layout='unified'][data-wrap='off'] .diff-view__gap,
+.diff-view[data-layout='unified'][data-wrap='off'] .diff-view__slot {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--diff-viewport);
+}
+
+/* Folded, binary or empty files. */
+.diff-view__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+}
+.diff-view__tag {
+  padding: 1px 6px; /* the chip recipe */
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+}
+.diff-view__stat { font-family: var(--font-mono); }
+.diff-view__stat [data-kind='add'] { color: var(--term-digest); }
+.diff-view__stat [data-kind='del'] { color: var(--term-danger-text); }
+
+/* DiffViewControls: layout, ignore whitespace, wrap. */
+.diff-view-controls { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }

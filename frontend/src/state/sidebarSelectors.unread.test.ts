@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { branchSubtreeHasUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
+import { reduceNodes } from './chatReducers';
+import { branchSubtreeHasUnread, isNodeUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
 import type { ChatNodeState, Project, Tree, ProjectEdge } from './chatTypes';
 
 function n(over: Partial<ChatNodeState>): ChatNodeState {
@@ -152,5 +153,32 @@ describe('branchSubtreeHasUnread', () => {
     expect(branchSubtreeHasUnread([sub], nodes, null)).toBe(true);
     expect(branchSubtreeHasUnread([sub], nodes, 'c')).toBe(false);
     expect(branchSubtreeHasUnread([], nodes, null)).toBe(false);
+  });
+});
+
+describe('collaboration turns (shared collaborationTurn.ts)', () => {
+  /** A thread whose turn, started by another thread's message, just ended; `shown`: it called show_to_user. */
+  function answered(nodeId: string, shown: boolean, facts: Partial<ChatNodeState>): ChatNodeState {
+    const before = n({
+      nodeId, status: 'streaming', ...facts,
+      messages: [
+        { id: `u-${nodeId}`, role: 'user', text: 'Check the build', toolCalls: [], threadMessage: { fromNodeId: 'peer', hop: 1 } },
+        { id: `a-${nodeId}`, role: 'assistant', text: '', streaming: true, blocks: [{ id: 'b0', kind: 'answer', rawText: 'Green.', streaming: true }],
+          toolCalls: shown ? [{ id: 'show', title: 'mcp____michi_internal____show_to_user', status: 'completed', output: 'Shown to the user.' }] : [] },
+      ],
+    });
+    return reduceNodes({ [nodeId]: before }, { type: 'done', nodeId, assistantId: `a-${nodeId}`, turnId: `t-${nodeId}`, completedAt: 50 })[nodeId];
+  }
+
+  it('only a turn that showed the user something makes its thread unread, with server facts and without', () => {
+    const nodes = {
+      silent: answered('silent', false, { completionSeq: 1, seenCompletionSeq: 1 }),
+      shown: answered('shown', true, { completionSeq: 1, seenCompletionSeq: 1 }),
+      legacySilent: answered('legacySilent', false, { lastAssistantAt: 5, viewedAt: 9 }),
+      legacyShown: answered('legacyShown', true, { lastAssistantAt: 5, viewedAt: 9 }),
+    };
+    const projects = [p('p1', Object.keys(nodes).map((id) => t(`t-${id}`, id)))];
+    expect(Object.keys(nodes).filter((id) => isNodeUnread(nodes[id as keyof typeof nodes], null))).toEqual(['shown', 'legacyShown']);
+    expect(selectUnreadTotal(projects, nodes, null)).toBe(2);
   });
 });

@@ -58,6 +58,25 @@ export async function deleteBackendConnection(id: string): Promise<void> {
   }
 }
 
+/**
+ * Turns Sync settings on or off for a machine. Turning it on says whose
+ * settings both machines keep: `this` machine's or the `remote`'s. Throws the
+ * reason when the machine could not take part (unreachable, an older Michi).
+ */
+export async function setBackendConnectionSettingsSync(
+  id: string,
+  change: { enabled: true; source: 'this' | 'remote' } | { enabled: false },
+): Promise<BackendConnectionSummary> {
+  const res = await fetch(`${API_BASE_URL}/backend-connections/${encodeURIComponent(id)}/settings-sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(change),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Couldn’t change settings sync.');
+  return body.connection;
+}
+
 export type RemoteSetupResult =
   | { kind: 'install_required'; host: string }
   | { kind: 'connected'; connection: BackendConnectionSummary; home: string; runtimes: string[]; runtimeWarnings?: string[]; diagnostic?: RemoteConnectionDiagnostic };

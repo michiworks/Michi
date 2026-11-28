@@ -33,7 +33,7 @@ import { reduceProject } from './chatReducers';
 import { useContextActions } from './contextActions';
 import { retryRemoteWorkspace } from './remoteRecovery';
 import {
-  accumulateWorkspaceDirtyDelta, buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta, mergeWorkspaceDirtyDelta, useWorkspacePersistence,
+  buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta, mergeWorkspaceDirtyDelta, useWorkspacePersistence,
 } from './workspacePersistence';
 import {
   clearWorkspaceSyncNotice,
@@ -272,22 +272,6 @@ describe('installing a remote snapshot writes nothing back', () => {
 });
 
 describe('ordinary edits stay small', () => {
-  it('takes fresh but equal trees, edges, artifacts and folders as unchanged', () => {
-    const { project, nodes } = workspace('ws-1', 6);
-    const fresh: Project = {
-      ...project,
-      folders: project.folders!.map((folder) => ({ ...folder })),
-      trees: project.trees.map((tree) => ({ ...tree })),
-      edges: project.edges.map((edge) => ({ ...edge })),
-      artifacts: project.artifacts!.map((artifact) => ({ ...artifact })),
-    };
-    expect(accumulateWorkspaceDirtyDelta(project, fresh, nodes, nodes, emptyWorkspaceDirtyDelta())).toEqual(emptyWorkspaceDirtyDelta());
-    const renamed = { ...fresh, trees: fresh.trees.map((tree, i) => (i === 2 ? { ...tree, name: 'Renamed' } : tree)) };
-    const delta = accumulateWorkspaceDirtyDelta(project, renamed, nodes, nodes, emptyWorkspaceDirtyDelta());
-    expect([...delta.treeUpsertIds]).toEqual(['ws-1-t2']);
-    expect(delta.workspaceChanged).toBe(false);
-  });
-
   it('writes nothing when a snapshot replaces every tree, edge and artifact with an equal copy', async () => {
     const { result } = renderHook(() => useHarness(workspace('ws-1', 6)));
     await settle();
@@ -349,16 +333,12 @@ describe('artifact deletes and upserts: the later one wins', () => {
   it('a pending upsert and a newer delete: the delete is sent', () => {
     const { project, nodes } = workspace('ws-1', 1);
     const merged = mergeWorkspaceDirtyDelta(deltaOf('upsert', ctx), deltaOf('delete', ctx));
-    expect([...merged.contextUpsertIds]).toEqual([]);
-    expect([...merged.contextDeleteIds]).toEqual([ctx]);
     expect(contextCommands({ ...project, artifacts: [] }, nodes, merged)).toEqual([['context.delete', ctx]]);
   });
 
   it('a pending delete and a newer upsert (created again): the upsert is sent', () => {
     const { project, nodes } = workspace('ws-1', 1);
     const merged = mergeWorkspaceDirtyDelta(deltaOf('delete', ctx), deltaOf('upsert', ctx));
-    expect([...merged.contextUpsertIds]).toEqual([ctx]);
-    expect([...merged.contextDeleteIds]).toEqual([]);
     expect(contextCommands(project, nodes, merged)).toEqual([['context.upsert', ctx]]);
   });
 
@@ -1057,7 +1037,7 @@ describe('failed writes', () => {
       expect(getWorkspaceSyncNotices()).toEqual([]);
       await settle(26_000);
       expect(getWorkspaceSyncNotices()).toEqual([expect.objectContaining({
-        workspaceId: 'ws-1', kind: 'conflict', message: 'node parent and child must belong to the same tree',
+        workspaceId: 'ws-1', kind: 'conflict', status: 409, code: 'node_parent_tree_mismatch', message: 'node parent and child must belong to the same tree',
       })]);
       apiMocks.applyWorkspaceCommands.mockResolvedValue(undefined);
       await settle(62_000);
@@ -1077,7 +1057,7 @@ describe('failed writes', () => {
     await settle(2_000);
     expect(calls()).toHaveLength(1);
     expect(getWorkspaceSyncNotices()).toEqual([expect.objectContaining({
-      workspaceId: 'ws-1', workspaceName: 'First', kind: 'rejected', message: 'node.id must be a non-empty string <=160 chars',
+      workspaceId: 'ws-1', workspaceName: 'First', kind: 'rejected', status: 400, code: 'invalid_entity_id', message: 'node.id must be a non-empty string <=160 chars',
     })]);
     rename(result.current, 'Second');
     await settle(20_000);

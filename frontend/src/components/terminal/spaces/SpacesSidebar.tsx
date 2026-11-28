@@ -16,7 +16,9 @@ import { sortLiveProjects } from '../../../state/sidebarSelectors';
 import type { SpacesHomeTarget } from '../../../state/shellArea';
 import { firstRunActive, refreshSpacesFirstRun, useSpacesFirstRun } from '../../../state/metaAgent/spacesFirstRun';
 import { clearHeldWorkspaceHome } from '../../../state/pages/workspaceHomeNav';
-import { spacesSupportsConnection } from '../../../state/metaAgent/remoteSpaces';
+import { useOfflineConnections } from '../../../state/metaAgent/remoteSpaces';
+import { useBackendConnections } from '../../../state/useBackendConnections';
+import { remoteMachineName, WorkspaceLocation } from '../../WorkspaceLocation';
 import { useCompanionName } from '../../../state/companion/companionName';
 import type { OpenNativePageRoute } from './SpacesPage';
 import { WorkspaceFirstRunBadge } from './home/MetaAgentSidebarStatus';
@@ -27,6 +29,7 @@ import '../rail/rail.css';
 import './spacesSidebar.css';
 import { pageIsWithin, usePageActions } from './usePageActions';
 import { SidebarScroller } from '../SidebarScroller';
+import { SkeletonList } from '../../ui/Loading';
 
 export type SpacesSidebarCurrent = SpacesHomeTarget | ({ kind: 'page' } & OpenNativePageRoute);
 type WorkspaceTarget = { workspaceId: string; backendConnectionId: string };
@@ -87,13 +90,15 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
       const connectionId = backendConnectionIdForWorkspace(workspace.id);
       byConnection.set(connectionId, [...(byConnection.get(connectionId) ?? []), workspace]);
     }
-    return [...byConnection.entries()];
+    // This computer's workspaces first, then each remote machine's under its name.
+    return [...byConnection.entries()].sort(([a], [b]) => Number(a !== LOCAL_BACKEND_CONNECTION_ID) - Number(b !== LOCAL_BACKEND_CONNECTION_ID));
   }, [workspaces]);
-  // A remote connection's pages are listed, read from that connection; its
-  // databases and tasks stay out of Databases and All tasks for now.
-  const localGroups = useMemo(() => groups.filter(([connectionId]) => spacesSupportsConnection(connectionId)), [groups]);
-  const databases = useWorkspaceDatabases(localGroups);
-  // All tasks counts the tasks in every local workspace's task database.
+  // A remote connection's pages, homes and databases are read from that
+  // connection; an offline one's are not shown at all.
+  const offline = useOfflineConnections();
+  const onlineGroups = useMemo(() => groups.filter(([connectionId]) => !offline.has(connectionId)), [groups, offline]);
+  const databases = useWorkspaceDatabases(onlineGroups);
+  // All tasks counts the tasks in every reachable workspace's task database.
   const taskCount = databases.items.reduce((sum, database) => sum + (database.role === 'tasks' ? database.rowCount : 0), 0);
   const allTasksCurrent = current.kind === 'all-tasks' && !settingsOpen;
   const homeCurrent = current.kind === 'home' && !settingsOpen;
@@ -121,10 +126,10 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
         <div className="area-side__section">Pages
           <button type="button" className="area-side__section-btn" aria-label="New page" onClick={onNewSpace}><PlusIcon aria-hidden="true" /></button>
         </div>
-        {groups.map(([connectionId, list]) => (
-          <ConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} expanded={expanded}
-            onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />
-        ))}
+        {groups.map(([connectionId, list]) => offline.has(connectionId)
+          ? <OfflineConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} onOpenWorkspace={onOpenWorkspace} />
+          : <ConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} expanded={expanded}
+            onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />)}
         {groups.length === 0 && <div className="area-side__note">No pages yet.</div>}
         <div className="area-side__section">Databases</div>
         <DatabaseRows databases={databases} />
@@ -200,11 +205,12 @@ function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onT
   const status = spaces !== null && homesRead ? 'ready' : spacesStatus === 'error' || workspaceHomes.status === 'error' ? 'error' : 'loading';
   const retry = () => { refreshSpaces(); workspaceHomes.refresh(); };
   return <>
+    <MachineHeading connectionId={connectionId} />
     {shown.map((workspace) => row(workspace, false))}
-    {available.length === 0 && spacesSupportsConnection(connectionId) && (status === 'ready'
+    {available.length === 0 && (status === 'ready'
       ? <div className="area-side__note">No pages yet.</div>
       : status === 'loading'
-        ? <div className="area-side__note" role="status">Loading pages…</div>
+        ? <SkeletonList variant="side" label="Loading pages…" onRetry={retry} />
         : <div className="area-side__note" role="alert">Couldn’t read the pages. <Button variant="ghost" size="sm" onClick={retry}>Retry</Button></div>)}
     {hidden.length > 0 && <>
       <div className="area-side__row spaces-side__hidden" role="button" tabIndex={0} aria-expanded={showHidden} onClick={toggleHidden} onKeyDown={keys(toggleHidden)}>
@@ -214,6 +220,46 @@ function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onT
       </div>
       {showHidden && hidden.map((workspace) => row(workspace, true))}
     </>}
+  </>;
+}
+
+/** A remote machine's name over its workspaces; nothing for this computer's. */
+function MachineHeading({ connectionId, offline = false }: { connectionId: string; offline?: boolean }) {
+  if (connectionId === LOCAL_BACKEND_CONNECTION_ID) return null;
+  return (
+    <div className="spaces-side__machine" data-offline={offline || undefined}>
+      <WorkspaceLocation connectionId={connectionId} />
+      {offline && <span className="spaces-side__offline">Offline</span>}
+    </div>
+  );
+}
+
+/**
+ * An offline machine's workspaces: listed dimmed, each still opening its
+ * home (which says the machine is offline), with none of the pages, counts
+ * or first-run state last read from it. Nothing is read while it is offline.
+ */
+function OfflineConnectionWorkspaces({ connectionId, workspaces, current, onOpenWorkspace }: {
+  connectionId: string;
+  workspaces: Project[];
+  current: SpacesSidebarCurrent;
+  onOpenWorkspace: (target: WorkspaceTarget) => void;
+}) {
+  return <>
+    <MachineHeading connectionId={connectionId} offline />
+    {workspaces.map((workspace) => {
+      const isCurrent = current.kind === 'workspace' && current.workspaceId === workspace.id && current.backendConnectionId === connectionId;
+      return (
+        <div key={`${connectionId}:${workspace.id}`} className="area-side__row is-strong is-split" aria-current={isCurrent ? 'page' : undefined}
+          data-workspace={workspace.id} data-offline="">
+          <span className="area-side__twist" aria-hidden="true" />
+          <button type="button" className="area-side__main" onClick={() => onOpenWorkspace({ workspaceId: workspace.id, backendConnectionId: connectionId })}>
+            <span className="area-side__dot" aria-hidden="true" />
+            <span className="area-side__label">{workspace.name}</span>
+          </button>
+        </div>
+      );
+    })}
   </>;
 }
 
@@ -333,10 +379,13 @@ function WorkspacePages({ workspaceId, connectionId, spaces, current, onOpenPage
   </>;
 }
 
+/** A database and the connection it was read from. */
+type ListedDatabase = PageDatabaseSummary & { backendConnectionId: string };
+
 interface WorkspaceDatabases {
   /** Loading until the first read answers; error when no workspace's databases could be read. */
   status: 'loading' | 'ready' | 'error';
-  items: PageDatabaseSummary[];
+  items: ListedDatabase[];
   retry: () => void;
 }
 
@@ -355,7 +404,8 @@ function useWorkspaceDatabases(groups: ReadonlyArray<readonly [string, Project[]
   useEffect(() => {
     const controller = new AbortController();
     const requests = groups.flatMap(([backendConnectionId, list]) => list.map((workspace) =>
-      listWorkspaceDatabases(workspace.id, { backendConnectionId, workspaceId: workspace.id, signal: controller.signal })));
+      listWorkspaceDatabases(workspace.id, { backendConnectionId, workspaceId: workspace.id, signal: controller.signal })
+        .then((items) => items.map((database): ListedDatabase => ({ ...database, backendConnectionId })))));
     void Promise.allSettled(requests).then((results) => {
       if (controller.signal.aborted) return;
       const failedAll = results.length > 0 && results.every((result) => result.status === 'rejected');
@@ -371,18 +421,23 @@ function useWorkspaceDatabases(groups: ReadonlyArray<readonly [string, Project[]
 }
 
 function DatabaseRows({ databases }: { databases: WorkspaceDatabases }) {
+  const connections = useBackendConnections();
   // A workspace's task database is not listed: All tasks stands for them.
   const shown = databases.items.filter((database) => database.role !== 'tasks');
   if (shown.length === 0) {
-    if (databases.status === 'loading') return <div className="area-side__note" role="status">Loading databases…</div>;
+    if (databases.status === 'loading') return <SkeletonList variant="side" rows={2} label="Loading databases…" onRetry={databases.retry} />;
     if (databases.status === 'error') return <div className="area-side__note" role="alert">Couldn’t read the databases. <Button variant="ghost" size="sm" onClick={databases.retry}>Retry</Button></div>;
     return <div className="area-side__note">No databases yet.</div>;
   }
-  return <>{[...shown].sort((a, b) => a.title.localeCompare(b.title)).map((database) => (
-    <div key={`${database.workspaceId}:${database.id}`} className="area-side__row is-strong" aria-disabled="true">
-      <TableIcon aria-hidden="true" />
-      <span className="area-side__label">{database.title || 'Untitled database'}</span>
-      <span className="area-side__count">{database.rowCount}</span>
-    </div>
-  ))}</>;
+  return <>{[...shown].sort((a, b) => a.title.localeCompare(b.title)).map((database) => {
+    const machine = remoteMachineName(database.backendConnectionId, connections);
+    return (
+      <div key={`${database.backendConnectionId}:${database.workspaceId}:${database.id}`} className="area-side__row is-strong" aria-disabled="true">
+        <TableIcon aria-hidden="true" />
+        <span className="area-side__label">{database.title || 'Untitled database'}</span>
+        {machine && <span className="area-side__sub spaces-side__db-machine">{machine}</span>}
+        <span className="area-side__count">{database.rowCount}</span>
+      </div>
+    );
+  })}</>;
 }

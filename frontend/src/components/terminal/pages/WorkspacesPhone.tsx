@@ -20,6 +20,8 @@ import { useNodesSelector, useStructuralSelector } from '../../../state/chatStor
 import { isVisibleConversationNode } from '../../../state/conversationVisibility';
 import { useWaitingWorkflowNodeIds } from '../../../state/workflowDomain';
 import { useServerQuestionNodeIds } from '../../../state/attention/serverQuestions';
+import { useAgentRunParentNodeIds } from '../../../state/agentRunParents';
+import { useRunningWorkNodeIds } from '../../../state/runningWork';
 import { nodeAwaiting, nodeWaitingFor, progressStatusLine, threadTitle } from '../../../state/spaceConversations/liveStatus';
 import {
   buildWorkspaceRowContextMenu,
@@ -54,6 +56,11 @@ export interface WorkspaceLive { waiting: string | null; running: string | null 
 
 const NO_LIVE: WorkspaceLive = { waiting: null, running: null };
 
+/** A conversation's own turn is running: a visibly finished answer whose runtime is still cleaning up is not. */
+function turnRunning(node: ChatNodeState): boolean {
+  return node.status === 'streaming' && !node.visibleResponseComplete;
+}
+
 function newerTurn(nodes: Record<string, ChatNodeState>, current: string | null, candidate: string): string {
   if (!current) return candidate;
   return (nodes[candidate]?.streamingStartedAt ?? 0) > (nodes[current]?.streamingStartedAt ?? 0) ? candidate : current;
@@ -62,21 +69,23 @@ function newerTurn(nodes: Record<string, ChatNodeState>, current: string | null,
 /** Per workspace, its newest conversation waiting on the user and its newest
  *  one running, from the conversations a person sees (no page helpers or
  *  maintenance runs). `runApprovals`: conversations with a workflow run
- *  waiting on a tool approval (useWaitingWorkflowNodeIds), and `questions`:
- *  ones a backend holds a question open for (useServerQuestionNodeIds), such
- *  as a reply whose card waits on an answer; both wait on the user with no
- *  turn running. */
+ *  waiting on a tool approval (useWaitingWorkflowNodeIds) or an Agent Run
+ *  waiting on the person, and `questions`: ones a backend holds a question
+ *  open for (useServerQuestionNodeIds), such as a reply whose card waits on
+ *  an answer; both wait on the user with no turn running. `background`:
+ *  conversations whose work goes on after their turn ended
+ *  (useRunningWorkNodeIds), which run as a turn does. */
 export function selectWorkspaceLive(
   nodes: Record<string, ChatNodeState>,
   runApprovals?: ReadonlySet<string>,
   questions?: ReadonlySet<string>,
+  background?: ReadonlySet<string>,
 ): Map<string, WorkspaceLive> {
   const live = new Map<string, WorkspaceLive>();
   for (const node of Object.values(nodes)) {
     if (node.deletedAt || !isVisibleConversationNode(node)) continue;
     const waiting = nodeAwaiting(node) !== null || !!runApprovals?.has(node.nodeId) || !!questions?.has(node.nodeId);
-    // A visibly finished answer whose runtime is still cleaning up is not "running".
-    const running = !waiting && node.status === 'streaming' && !node.visibleResponseComplete;
+    const running = !waiting && (turnRunning(node) || !!background?.has(node.nodeId));
     if (!waiting && !running) continue;
     const entry = live.get(node.projectId) ?? { waiting: null, running: null };
     if (waiting) entry.waiting = newerTurn(nodes, entry.waiting, node.nodeId);
@@ -109,13 +118,14 @@ function rowState(card: WorkspaceCardData, live: WorkspaceLive): RowState {
 /** Its words come from structural fields (the request, the title), so a streaming reply leaves the row alone. */
 function WaitingLine({ nodeId }: { nodeId: string }) {
   const questions = useServerQuestionNodeIds();
+  const runAsks = useAgentRunParentNodeIds().asksYou;
   const label = useStructuralSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const node = nodes[nodeId];
     if (!node) return node;
     const awaiting = nodeAwaiting(node);
-    // No request of a running turn: a question the backend holds open (a reply's card) is an answer too.
-    return awaiting === 'question' || (!awaiting && questions.has(nodeId)) ? 'Needs your answer' : 'Needs approval';
-  }, [nodeId, questions]));
+    // No request of a running turn: a question the backend holds open (a reply's card) or an Agent Run's is an answer too.
+    return awaiting === 'question' || (!awaiting && (questions.has(nodeId) || runAsks.has(nodeId))) ? 'Needs your answer' : 'Needs approval';
+  }, [nodeId, questions, runAsks]));
   const detail = useStructuralSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const node = nodes[nodeId];
     return node && (nodeWaitingFor(node) ?? threadTitle(node));
@@ -131,11 +141,15 @@ function WaitingLine({ nodeId }: { nodeId: string }) {
   );
 }
 
-/** Follows the one running conversation's line through each tool call, and renders only when that line or the title changes. */
+/**
+ * Follows the one running conversation's line through each tool call, and
+ * renders only when that line or the title changes. With its turn over, its
+ * subagents, workflow or Agent Runs are what runs.
+ */
 function RunningLine({ nodeId }: { nodeId: string }) {
   const line = useNodesSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const node = nodes[nodeId];
-    return node && progressStatusLine(node);
+    return node && (turnRunning(node) ? progressStatusLine(node) : 'Working in the background…');
   }, [nodeId]), Object.is);
   const title = useStructuralSelector(React.useCallback((nodes: Record<string, ChatNodeState>) => threadTitle(nodes[nodeId]), [nodeId]));
   if (line === undefined) return null;
@@ -332,11 +346,18 @@ export default function PhoneWorkspaces({
   actions,
   onRename,
 }: Props) {
-  const runApprovals = useWaitingWorkflowNodeIds();
+  const workflowApprovals = useWaitingWorkflowNodeIds();
+  const agentRunsWaiting = useAgentRunParentNodeIds().needsYou;
+  const runApprovals = React.useMemo(() => {
+    if (agentRunsWaiting.size === 0) return workflowApprovals;
+    if (workflowApprovals.size === 0) return agentRunsWaiting;
+    return new Set([...workflowApprovals, ...agentRunsWaiting]);
+  }, [workflowApprovals, agentRunsWaiting]);
   const questions = useServerQuestionNodeIds();
+  const background = useRunningWorkNodeIds();
   const selectLive = React.useCallback(
-    (nodes: Record<string, ChatNodeState>) => selectWorkspaceLive(nodes, runApprovals, questions),
-    [runApprovals, questions],
+    (nodes: Record<string, ChatNodeState>) => selectWorkspaceLive(nodes, runApprovals, questions, background),
+    [runApprovals, questions, background],
   );
   const live = useNodesSelector(selectLive, sameLive);
   const liveOf = (id: string) => live.get(id) ?? NO_LIVE;

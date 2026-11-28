@@ -1,6 +1,7 @@
 import type { Prefs } from './prefs';
 import type { Tree, ChatNodeState, ProjectEdge, Project } from './chatTypes';
 import { buildBranchChildrenOf, isBranchEdge, type TreeNode } from './tree';
+import { cachedBranchChildrenOf, cachedBranchTargetsOf } from './branchChildrenCache';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isListedThread, isVisibleConversationNode } from './conversationVisibility';
 import { hasUnseenCompletion } from './completionFacts';
@@ -248,9 +249,9 @@ type AttentionFacts = Pick<
 /**
  * A node's RowAttention. Waiting holds while the request is open, focused
  * or not, as running does: a permission request or a question of its running
- * turn, or a question a backend holds open for it (`questions`,
- * serverQuestionNodeIds), as for a reply whose form, poll, choice or buttons
- * wait on an answer after its turn ended. Failed needs a failure time newer than the
+ * turn, or a question held open for it after its turn (`questions`,
+ * useWaitingOnYouNodeIds): a backend's, as for a reply whose form, poll,
+ * choice or buttons wait on an answer, or one of its Agent Runs'. Failed needs a failure time newer than the
  * user's last view of the node and inside FAILED_MARK_MS, and the node not
  * focused: looking at it clears it. Focus stamps viewedAt (chatStore), and so
  * does a pane on screen while the window is in front (useFailureSeen.ts). A turn
@@ -372,29 +373,6 @@ export function sortLiveProjects(
   return [...pinned, ...unknown, ...known];
 }
 
-export interface MergeReferenceGroup {
-  mergeNodeId: string;
-  sources: string[];
-}
-
-/**
- * One group per merge node in the project, newest-first by chatIds insertion
- * order. `sources` is the merge node's mergeSources array in original order.
- */
-export function mergeReferences(
-  project: Project,
-  nodes: Readonly<Record<string, ChatNodeState>>,
-): MergeReferenceGroup[] {
-  const groups: MergeReferenceGroup[] = [];
-  for (let i = project.chatIds.length - 1; i >= 0; i--) {
-    const id = project.chatIds[i];
-    const n = nodes[id];
-    if (!n || !n.mergeSources || n.mergeSources.length === 0) continue;
-    groups.push({ mergeNodeId: id, sources: [...n.mergeSources] });
-  }
-  return groups;
-}
-
 /**
  * A node is unread iff it has a completion the user has not seen: the
  * server's completion facts when the backend sends them, else its last
@@ -427,24 +405,120 @@ export function selectUnreadTotal(
   let count = 0;
   for (const project of projects) {
     if (project.deletedAt || project.archivedAt || isSystemWorkspace(project)) continue;
-    const childrenOf = buildBranchChildrenOf(project.edges);
-    const seen = new Set<string>();
-    for (const tree of project.trees) {
-      if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
-      const stack = [tree.rootNodeId];
-      while (stack.length > 0) {
-        const id = stack.pop()!;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const node = nodes[id];
-        // A deleted node's subtree leaves the list with it (buildTree's isAlive).
-        if (node?.deletedAt) continue;
-        if (node && isVisibleConversationNode(node) && isNodeUnread(node, focusedNodeId)) count++;
-        for (const child of childrenOf.get(id) ?? []) stack.push(child);
-      }
+    count += projectUnreadCount(project, nodes, focusedNodeId, buildBranchChildrenOf(project.edges));
+  }
+  return count;
+}
+
+/** What selectUnreadTotal counts in one workspace it lists. */
+function projectUnreadCount(
+  project: Pick<Project, 'trees'>,
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  childrenOf: ReadonlyMap<string, readonly string[]>,
+): number {
+  let count = 0;
+  const seen = new Set<string>();
+  for (const tree of project.trees) {
+    if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
+    const stack = [tree.rootNodeId];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = nodes[id];
+      // A deleted node's subtree leaves the list with it (buildTree's isAlive).
+      if (node?.deletedAt) continue;
+      if (node && isVisibleConversationNode(node) && isNodeUnread(node, focusedNodeId)) count++;
+      for (const child of childrenOf.get(id) ?? []) stack.push(child);
     }
   }
   return count;
+}
+
+/**
+ * A node every unread check above can find unread for some focus: a
+ * visible conversation, not a digest, with an unseen completion. Trashed
+ * ones too (a thread's own root counts in treeHasUnread). The node status
+ * index keeps these, so a workspace holding none of them skips the walk.
+ */
+export function isUnreadCandidate(node: ChatNodeState): boolean {
+  return node.kind !== 'digest' && isVisibleConversationNode(node) && hasUnseenCompletion(node);
+}
+
+/**
+ * Whether a walk of `project`'s threads can meet one of the `candidates`
+ * (isUnreadCandidate): one is a thread root or a branch edge's target. The
+ * walks visit nothing else, so false means none of them finds an unread node.
+ */
+function mayHaveUnread(
+  project: { trees: readonly Pick<Tree, 'rootNodeId'>[]; edges: readonly ProjectEdge[] },
+  candidates: ReadonlySet<string>,
+): boolean {
+  if (candidates.size === 0) return false;
+  for (const tree of project.trees) if (candidates.has(tree.rootNodeId)) return true;
+  const targets = cachedBranchTargetsOf(project.edges);
+  for (const id of candidates) if (targets.has(id)) return true;
+  return false;
+}
+
+/**
+ * {@link selectUnreadTotal}, skipping the workspaces that hold no unread
+ * candidate. `candidates` is the node status index's set (null: no index,
+ * count every workspace).
+ */
+export function countUnread(
+  projects: readonly Project[],
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  candidates: ReadonlySet<string> | null,
+): number {
+  if (!candidates) return selectUnreadTotal(projects, nodes, focusedNodeId);
+  if (candidates.size === 0) return 0;
+  let count = 0;
+  for (const project of projects) {
+    if (project.deletedAt || project.archivedAt || isSystemWorkspace(project)) continue;
+    if (!mayHaveUnread(project, candidates)) continue;
+    count += projectUnreadCount(project, nodes, focusedNodeId, cachedBranchChildrenOf(project.edges));
+  }
+  return count;
+}
+
+/** {@link workspaceHasUnread}, false without a walk when `project` holds none of the `candidates` (null: walk). */
+export function workspaceHasUnreadAmong(
+  project: Project,
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  candidates: ReadonlySet<string> | null,
+  childrenOf?: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  if (candidates && !mayHaveUnread(project, candidates)) return false;
+  return workspaceHasUnread(project, nodes, focusedNodeId, childrenOf);
+}
+
+/** {@link treeHasUnread}, false without a walk when the thread can reach none of the `candidates` (null: walk). */
+export function treeHasUnreadAmong(
+  tree: Pick<Tree, 'rootNodeId'>,
+  edges: readonly ProjectEdge[],
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  candidates: ReadonlySet<string> | null,
+  childrenOf?: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  if (candidates && !mayHaveUnread({ trees: [tree], edges }, candidates)) return false;
+  return treeHasUnread(tree, edges, nodes, focusedNodeId, childrenOf);
+}
+
+/** Equal node status maps (selectProjectNodeStatuses' output): same ids, same statuses. */
+export function nodeStatusesEqual(
+  a: Readonly<Record<string, ChatNodeState['status']>>,
+  b: Readonly<Record<string, ChatNodeState['status']>>,
+): boolean {
+  if (a === b) return true;
+  const ak = Object.keys(a);
+  if (ak.length !== Object.keys(b).length) return false;
+  for (const id of ak) if (a[id] !== b[id]) return false;
+  return true;
 }
 
 /**

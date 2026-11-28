@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { isCrewMemoryMode } from 'michi-shared';
 import { defaultCrewMemory, saveDefaultCrewMemory } from '../services/crewMemory';
 import { getNode, getWorkspace } from '../services/dbRepository';
-import { crewIntegrationStatus } from 'michi-runtime/internal/adapters/crew/crewLaunch';
+import { crewGatewayUrl, crewIntegrationStatus } from 'michi-runtime/internal/adapters/crew/crewLaunch';
+import { reconnectCrewApp } from 'michi-runtime/internal/adapters/crew/crewOwner';
 import { crewEnvOptions } from '../agents/michiKiroOptions';
 
 export function crewRoutes(): Router {
@@ -12,6 +13,19 @@ export function crewRoutes(): Router {
         next();
     });
     router.get('/crew/status', (_req, res) => res.json(crewIntegrationStatus(crewEnvOptions())));
+    // Records the Kiro Crew owner's enable of Michi's Crew App again (Kiro Crew 0.13).
+    // Only on this host's own request: a cloud user is not the Gateway's owner.
+    router.post('/crew/reconnect', async (_req, res) => {
+        if (process.env.MICHI_CLOUD === '1') return res.status(403).json({ error: 'Reconnect Crew from the machine that runs Kiro Crew' });
+        try {
+            await reconnectCrewApp({ ...crewEnvOptions(),
+                baseUrl: crewGatewayUrl({ gatewayUrl: process.env.CREW_GATEWAY_URL, port: process.env.KIROCREW_PORT }) });
+            return res.json({ ok: true, status: crewIntegrationStatus(crewEnvOptions()) });
+        } catch (error) {
+            const code = (error as { code?: unknown }).code;
+            return res.status(502).json({ error: (error as Error).message, ...(typeof code === 'string' ? { code } : {}) });
+        }
+    });
     router.get('/crew/memory', (req, res) => {
         const nodeId = req.query.nodeId;
         let mode = null;

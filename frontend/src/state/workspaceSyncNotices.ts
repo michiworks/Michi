@@ -11,6 +11,10 @@ export interface WorkspaceSyncNotice {
   workspaceName: string;
   /** What the backend said, as it said it. */
   message: string;
+  /** The HTTP status of the refusal: 409 for a conflict. */
+  status: number;
+  /** The backend's error code (node_not_found, invalid_entity_id…), when it gave one. */
+  code?: string;
   /** Rejected: no longer sent until Retry. Conflict: still retried in the background. */
   kind: 'rejected' | 'conflict';
   retry: () => void;

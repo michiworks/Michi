@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { CHAT_STREAM_EVENTS, encodeChatStreamEvent } from 'michi-shared';
+import { CHAT_SETTINGS_CHANGED_EVENT, CHAT_STREAM_EVENTS, encodeChatStreamEvent } from 'michi-shared';
 import { reattachTurnReplay, streamMessage, subscribeBackground, type TurnReplayReattach } from './api';
 
 function sseResponse(frames: string[]) {
@@ -27,6 +27,25 @@ describe('background SSE', () => {
     await vi.waitFor(() => expect(onTurnStart).toHaveBeenCalledTimes(1));
     expect(onTurnStart).toHaveBeenCalledWith(expect.objectContaining({ userText: 'from phone' }));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).includeForeground).toBe(true);
+  });
+
+  it("has this window read its prefs again when this backend's changed outside PUT /prefs, not another machine's", async () => {
+    const frame = `event: ${CHAT_SETTINGS_CHANGED_EVENT}\ndata: ${JSON.stringify({ key: 'prefs' })}\n\n`;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => sseResponse([frame])));
+    const told = vi.fn();
+    window.addEventListener(CHAT_SETTINGS_CHANGED_EVENT, told);
+    try {
+      const remoteDone = vi.fn();
+      const stopRemote = subscribeBackground(() => ({}), { onDisconnect: remoteDone }, 'devdesktop');
+      await vi.waitFor(() => expect(remoteDone).toHaveBeenCalledTimes(1));
+      stopRemote();
+      expect(told).not.toHaveBeenCalled();
+      const stopLocal = subscribeBackground(() => ({}));
+      await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+      stopLocal();
+    } finally {
+      window.removeEventListener(CHAT_SETTINGS_CHANGED_EVENT, told);
+    }
   });
 
   it('ignores its own foreground echo even before direct headers arrive and after cancellation', async () => {
@@ -176,6 +195,40 @@ describe('background SSE', () => {
       { onReplayGap: async () => ({ turnId: 'turn-a', seq: 20 }), onDisconnect });
     await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(1));
     expect(seqs).toEqual([13, undefined, 21]);
+  });
+
+  it('ends the subscription as a resync before a frame that follows a hole', async () => {
+    const envelope = { chatId: 'child', nodeId: 'child', turnId: 'turn-a', assistantId: 'a' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([[
+      encodeChatStreamEvent({ event: CHAT_STREAM_EVENTS.chunk, data: { ...envelope, seq: 1, text: 'next' } }),
+      encodeChatStreamEvent({ event: CHAT_STREAM_EVENTS.chunk, data: { ...envelope, seq: 5, text: 'after a hole' } }),
+      encodeChatStreamEvent({ event: CHAT_STREAM_EVENTS.chunk, data: { ...envelope, seq: 6, text: 'not read' } }),
+    ].join('')])));
+    const seqs: Array<number | undefined> = [];
+    const onDisconnect = vi.fn();
+    const onError = vi.fn();
+    subscribeBackground(() => ({ onEnvelope: (data) => { seqs.push(data.seq); } }),
+      { resyncFor: (frame) => frame.seq === 5, onDisconnect, onError });
+    await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(1));
+    expect(seqs).toEqual([1]);
+    expect(onDisconnect).toHaveBeenCalledWith({ retryable: true, resync: true });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('moves the cursor past a frame this build cannot read, unless it follows a hole', async () => {
+    const envelope = { chatId: 'chat', nodeId: 'chat', turnId: 'turn-a', assistantId: 'a' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse([
+      `event: a_future_event\ndata: ${JSON.stringify({ ...envelope, seq: 3, anything: 1 })}\n\n`,
+      `event: foreground_event\ndata: ${JSON.stringify({ event: 'another_future_event', data: { ...envelope, seq: 4 } })}\n\n`,
+      `event: a_future_event\ndata: ${JSON.stringify({ ...envelope, seq: 9 })}\n\n`,
+    ])));
+    const envelopes: unknown[] = [];
+    const onDisconnect = vi.fn();
+    subscribeBackground(() => ({ onEnvelope: (data) => { envelopes.push(data); } }),
+      { resyncFor: (frame) => frame.seq === 9, onDisconnect });
+    await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(1));
+    expect(envelopes).toEqual([{ ...envelope, seq: 3 }, { ...envelope, seq: 4 }]);
+    expect(onDisconnect).toHaveBeenCalledWith({ retryable: true, resync: true });
   });
 
   it('delivers scheduled run control frames without blocking chat events', async () => {

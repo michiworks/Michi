@@ -3,6 +3,7 @@ const api = vi.hoisted(() => ({ subscribeBackground: vi.fn() }));
 vi.mock('../services/api', () => api);
 import { createBackgroundTurnTransport } from './backgroundTurnTransport';
 import { BACKEND_CONNECTION_READY } from '../config/backendConnectionState';
+import { openRunningWorkFeed, resetRunningWorkStore, runningWorkEntries } from './runningWorkStore';
 
 describe('remote event replay after connection recovery', () => {
   beforeEach(() => { vi.useFakeTimers(); api.subscribeBackground.mockReset().mockReturnValue(vi.fn()); });
@@ -48,6 +49,53 @@ describe('remote event replay after connection recovery', () => {
     spy.mockRestore();
   });
 
+  it('reopens at once from fresh cursors for a resync, which is not a reconnect', async () => {
+    let seq = 1;
+    const onReconnect = vi.fn();
+    const resyncFor = vi.fn(() => false);
+    const stop = vi.fn();
+    api.subscribeBackground.mockReturnValue(stop);
+    const transport = createBackgroundTurnTransport({
+      connectionId: 'local', handlersForChat: () => ({}), onReconnect, resyncFor, random: () => 0.5,
+      cursorSnapshot: () => ({ chat: { turnId: 't', seq } }),
+    });
+    transport.start();
+    expect(api.subscribeBackground.mock.calls[0][1].resyncFor).toBe(resyncFor);
+    api.subscribeBackground.mock.calls[0][1].onOpen();
+    seq = 4;
+    // The window learned of chats the live subscription does not name.
+    transport.resync();
+    expect(stop).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.subscribeBackground).toHaveBeenCalledTimes(2);
+    expect(api.subscribeBackground.mock.calls[1][1].cursors.chat.seq).toBe(4);
+    api.subscribeBackground.mock.calls[1][1].onOpen();
+    // A frame past a hole ends the subscription itself.
+    api.subscribeBackground.mock.calls[1][1].onDisconnect({ retryable: true, resync: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.subscribeBackground).toHaveBeenCalledTimes(3);
+    api.subscribeBackground.mock.calls[2][1].onOpen();
+    expect(onReconnect).not.toHaveBeenCalled();
+    // A disconnect still is one.
+    api.subscribeBackground.mock.calls[2][1].onDisconnect({ retryable: true });
+    await vi.advanceTimersByTimeAsync(500);
+    api.subscribeBackground.mock.calls[3][1].onOpen();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    transport.stop();
+  });
+
+  it('leaves a feed that is down to its own reconnect on a resync', async () => {
+    const transport = createBackgroundTurnTransport({ handlersForChat: () => ({}), random: () => 0.5 });
+    transport.start();
+    api.subscribeBackground.mock.calls[0][1].onDisconnect({ retryable: true });
+    transport.resync();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.subscribeBackground).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(api.subscribeBackground).toHaveBeenCalledTimes(2);
+    transport.stop();
+  });
+
   it('says when the feed opens again after a disconnect (the backend may be another build), never at its first open', async () => {
     const onReconnect = vi.fn();
     const transport = createBackgroundTurnTransport({ connectionId: 'local', handlersForChat: () => ({}), onReconnect, random: () => 0.5 });
@@ -64,5 +112,20 @@ describe('remote event replay after connection recovery', () => {
     api.subscribeBackground.mock.calls[2][1].onOpen();
     expect(onReconnect).toHaveBeenCalledTimes(1);
     transport.stop();
+  });
+
+  it('forgets its connection\'s running-work list when it stops while waiting to reconnect', async () => {
+    resetRunningWorkStore();
+    const transport = createBackgroundTurnTransport({ connectionId: 'remote', handlersForChat: () => ({}), random: () => 0.5, reconnectDelayMs: 60_000 });
+    transport.start();
+    // The attempt the mocked subscribeBackground stands for delivered a list, then dropped.
+    const feed = openRunningWorkFeed('remote');
+    feed.frame('running_work', JSON.stringify({ protocol: 'v1', epoch: 'e1', seq: 0, type: 'snapshot', entries: [] }));
+    feed.close(false);
+    api.subscribeBackground.mock.calls[0][1].onDisconnect({ retryable: true });
+    expect(runningWorkEntries('remote')).toEqual([]);
+    transport.stop();
+    expect(runningWorkEntries('remote')).toBeNull();
+    resetRunningWorkStore();
   });
 });

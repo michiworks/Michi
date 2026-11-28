@@ -10,6 +10,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { applySubagentActivity, mergeSubagentRoster, SUBAGENT_SESSION_ENDED_ERROR, type SubagentInfo } from 'michi-shared';
 import { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
+import { CodexRpcError } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import { codexChildThreadInfo } from 'michi-runtime/internal/adapters/codex/codexChildThreads';
 import { BackgroundSubagentRegistry, type EndedBackgroundSubagents } from '../src/services/backgroundSubagentRegistry';
 import { subagentSink } from './helpers/hostSinks';
@@ -50,6 +51,7 @@ function replay(): NormalizedEvent[] {
   const events: NormalizedEvent[] = [];
   session.queue.dispose();
   session.queue = { push: (ev: NormalizedEvent) => events.push(ev), dispose: () => {} };
+  session.queueOwner = 'turn';
   session.nativeSettled = false;
   session.wireNotifications();
   session.markTranslatorTurnStart();
@@ -153,7 +155,7 @@ describe('Codex collaboration subagents', () => {
     session.queue = { push: (ev: NormalizedEvent) => events.push(ev), dispose: () => {} };
     session.wireNotifications();
     const parent = handlers.get('parent')!;
-    const beginTurn = () => { session.parentTurnSeq += 1; session.nativeSettled = false; session.markTranslatorTurnStart(); };
+    const beginTurn = () => { session.parentTurnSeq += 1; session.queueOwner = 'turn'; session.nativeSettled = false; session.markTranslatorTurnStart(); };
 
     beginTurn();
     parent('item/completed', { threadId: 'parent', turnId: 't1', item: {
@@ -212,6 +214,7 @@ describe('Codex collaboration subagents', () => {
       session.wireNotifications();
       const beginTurn = () => {
         session.parentTurnSeq += 1;
+        session.queueOwner = 'turn';
         session.nativeSettled = false;
         session.markTranslatorTurnStart();
         session.publishIdleChildCompletions();
@@ -274,6 +277,7 @@ describe('Codex collaboration subagents', () => {
       const events: NormalizedEvent[] = [];
       session.queue.dispose();
       session.queue = { push: (ev: NormalizedEvent) => events.push(ev), dispose: () => {} };
+      session.queueOwner = 'turn';
       session.nativeSettled = false;
       session.wireNotifications();
       session.markTranslatorTurnStart();
@@ -288,61 +292,70 @@ describe('Codex collaboration subagents', () => {
     });
   });
 
+  /**
+   * A CodexSession driven through send(), with per-thread notifications.
+   * It reports into its own recording registry: the process-wide one would
+   * look the node's workspace up in the real data directory's database.
+   */
+  function liveSession(opts: { holdTurnStart?: (n: number) => Promise<void>; failInterruptOf?: string; refuseCompactStart?: boolean } = {}) {
+    const registry = new BackgroundSubagentRegistry({ graceMs: 10, resolveWorkspace: () => 'ws-test' });
+    const reports: string[][] = [];
+    /** Of each report's ids, the ones the session says still run. */
+    const running: Array<string[] | undefined> = [];
+    const reporters: string[] = [];
+    const report = registry.report.bind(registry);
+    registry.report = (context, source, ids, runningIds) => {
+      reporters.push(`${context.ownerUserId}|${context.workspaceId}|${context.nodeId}|${source}`);
+      reports.push([...ids]);
+      running.push(runningIds ? [...runningIds] : undefined);
+      report(context, source, ids, runningIds);
+    };
+    const handlers = new Map<string, (method: string, params: Record<string, unknown>) => void>();
+    let turns = 0;
+    let globalHandler: ((method: string, params: Record<string, unknown>) => void) | undefined;
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const client = {
+      onNotification: (id: string, handler: (method: string, params: Record<string, unknown>) => void) => { handlers.set(id, handler); return () => handlers.delete(id); },
+      onGlobalNotification: (handler: (method: string, params: Record<string, unknown>) => void) => { globalHandler = handler; return () => {}; },
+      onExit: () => () => {},
+      request: async (method: string, params?: Record<string, unknown>) => {
+        requests.push({ method, params: params ?? {} });
+        if (method === 'turn/interrupt' && params?.threadId === opts.failInterruptOf) throw new Error('interrupt refused');
+        if (method === 'thread/compact/start' && opts.refuseCompactStart) throw new CodexRpcError(method, -32000, 'nothing to compact');
+        if (method !== 'turn/start') return {};
+        const n = ++turns;
+        await opts.holdTurnStart?.(n);
+        return { turn: { id: `t${n}` } };
+      },
+    };
+    const mcpRegistry = { create: () => ({ slotId: 'slot' }), dispose: async () => {}, get: () => undefined };
+    const session = new CodexSession({
+      nodeId: 'n', threadId: 'parent', cwd: '/tmp', workspaceId: null, client, mcpRegistry, bridge: {}, host: michiTestHost(), hostText: michiCodexHostText(), enableFollowUps: false,
+      backgroundSubagents: subagentSink(registry),
+    } as never) as unknown as Record<string, any>;
+    session.createMcpSlot();
+    session.wireNotifications();
+    const notify = (threadId: string, method: string, params: Record<string, unknown> = {}) =>
+      handlers.get(threadId)?.(method, { threadId, ...params });
+    /** One parent turn; `during` runs once turn/start was answered. */
+    const turn = async (text: string, during: (turnId: string) => void = () => {}) => {
+      const events: NormalizedEvent[] = [];
+      const done = (async () => { for await (const ev of session.send(text)) events.push(ev); })();
+      await new Promise((resolve) => setImmediate(resolve));
+      const turnId = `t${turns}`;
+      during(turnId);
+      notify('parent', 'turn/completed', { turn: { id: turnId, status: 'completed' } });
+      await done;
+      return events;
+    };
+    const afterGrace = () => new Promise((resolve) => setTimeout(resolve, 30));
+    // How the session said its children ended (no recorder: nothing is stored).
+    const ended: EndedBackgroundSubagents[] = [];
+    registry.subscribeEnded((update) => ended.push(update));
+    return { session, notify, notifyGlobal: (method: string, params: Record<string, unknown>) => globalHandler?.(method, params), turn, registry, reports, running, reporters, ended, afterGrace, requests };
+  }
+
   describe('a background child that finishes while the parent is idle', () => {
-    /**
-     * A CodexSession driven through send(), with per-thread notifications.
-     * It reports into its own recording registry: the process-wide one would
-     * look the node's workspace up in the real data directory's database.
-     */
-    function liveSession(opts: { holdTurnStart?: (n: number) => Promise<void> } = {}) {
-      const registry = new BackgroundSubagentRegistry({ graceMs: 10, resolveWorkspace: () => 'ws-test' });
-      const reports: string[][] = [];
-      const reporters: string[] = [];
-      const report = registry.report.bind(registry);
-      registry.report = (context, source, ids) => {
-        reporters.push(`${context.ownerUserId}|${context.workspaceId}|${context.nodeId}|${source}`);
-        reports.push([...ids]);
-        report(context, source, ids);
-      };
-      const handlers = new Map<string, (method: string, params: Record<string, unknown>) => void>();
-      let turns = 0;
-      const client = {
-        onNotification: (id: string, handler: (method: string, params: Record<string, unknown>) => void) => { handlers.set(id, handler); return () => handlers.delete(id); },
-        onGlobalNotification: () => () => {},
-        onExit: () => () => {},
-        request: async (method: string) => {
-          if (method !== 'turn/start') return {};
-          const n = ++turns;
-          await opts.holdTurnStart?.(n);
-          return { turn: { id: `t${n}` } };
-        },
-      };
-      const mcpRegistry = { create: () => ({ slotId: 'slot' }), dispose: async () => {}, get: () => undefined };
-      const session = new CodexSession({
-        nodeId: 'n', threadId: 'parent', cwd: '/tmp', workspaceId: null, client, mcpRegistry, bridge: {}, host: michiTestHost(), hostText: michiCodexHostText(), enableFollowUps: false,
-        backgroundSubagents: subagentSink(registry),
-      } as never) as unknown as Record<string, any>;
-      session.createMcpSlot();
-      session.wireNotifications();
-      const notify = (threadId: string, method: string, params: Record<string, unknown> = {}) =>
-        handlers.get(threadId)?.(method, { threadId, ...params });
-      /** One parent turn; `during` runs once turn/start was answered. */
-      const turn = async (text: string, during: (turnId: string) => void = () => {}) => {
-        const events: NormalizedEvent[] = [];
-        const done = (async () => { for await (const ev of session.send(text)) events.push(ev); })();
-        await new Promise((resolve) => setImmediate(resolve));
-        const turnId = `t${turns}`;
-        during(turnId);
-        notify('parent', 'turn/completed', { turn: { id: turnId, status: 'completed' } });
-        await done;
-        return events;
-      };
-      const afterGrace = () => new Promise((resolve) => setTimeout(resolve, 30));
-      // How the session said its children ended (no recorder: nothing is stored).
-      const ended: EndedBackgroundSubagents[] = [];
-      registry.subscribeEnded((update) => ended.push(update));
-      return { session, notify, turn, registry, reports, reporters, ended, afterGrace };
-    }
 
     const spawn = (notify: ReturnType<typeof liveSession>['notify']) => (turnId: string) => {
       notify('parent', 'item/completed', { turnId, item: {
@@ -382,6 +395,39 @@ describe('Codex collaboration subagents', () => {
 
       const turn3 = await turn('later');
       assert.deepEqual(childUpdates(turn3), [], 'reported once');
+    });
+
+    it('is still ended and reported when it finishes during an idle /compact', async () => {
+      const { session, notify, turn, reports, ended } = liveSession();
+      await turn('spawn', spawn(notify));
+      const compacting = session.compact();
+      await new Promise((resolve) => setImmediate(resolve));
+      notify('parent', 'turn/started', { turn: { id: 'cmp' } });
+      finishChild(notify);
+      notify('parent', 'turn/completed', { turn: { id: 'cmp', status: 'completed' } });
+      assert.equal((await compacting).completed, true);
+      assert.equal(ended.length, 1, 'its outcome is stored, not withdrawn');
+      assert.equal(ended[0].ends[0].sessionId, 'child-1');
+      assert.equal(ended[0].ends[0].outcome, 'completed');
+      assert.equal(ended[0].ends[0].result, 'Found 3 issues');
+      assert.deepEqual(reports, [['child-1'], []]);
+
+      const turn2 = await turn('next');
+      const [entry] = childUpdates(turn2);
+      assert.equal(entry?.outcome, 'completed');
+      assert.equal(entry?.result, 'Found 3 issues');
+      assert.equal(ended.length, 1, 'ended once');
+    });
+
+    it('reaches the next turn\'s events after an idle /compact whose start was refused', async () => {
+      const { session, notify, turn } = liveSession({ refuseCompactStart: true });
+      await turn('spawn', spawn(notify));
+      assert.deepEqual(await session.compact(), { started: false });
+
+      const turn2 = await turn('next', () => finishChild(notify));
+      const child = fold(turn2).find((entry) => entry.sessionId === 'child-1');
+      assert.equal(child?.outcome, 'completed', 'the frame goes to the open turn, not to the idle completions');
+      assert.equal(child?.result, 'Found 3 issues');
     });
 
     it('keeps it for the turn after one cancelled before its stream', async () => {
@@ -428,12 +474,13 @@ describe('Codex collaboration subagents', () => {
     // ── The background registry ───────────────────────────────────────────
 
     it('registers it when the parent turn ends and ends it when it finishes while the parent is idle', async () => {
-      const { session, notify, turn, registry, reports, reporters, ended, afterGrace } = liveSession();
+      const { session, notify, turn, registry, reports, running, reporters, ended, afterGrace } = liveSession();
       await turn('spawn', (turnId) => {
         spawn(notify)(turnId);
         assert.deepEqual(reports, [], 'a running child is not background work until its parent turn ends');
       });
       assert.deepEqual(reports, [['child-1']]);
+      assert.deepEqual(running, [['child-1']], 'it runs');
       // Owner defaults to the local user; the workspace is resolved from the node.
       assert.match(reporters[0], new RegExp(`^${LOCAL_AGENT_OWNER_ID}\\|null\\|n\\|codex:[0-9a-f-]{36}$`));
       assert.deepEqual(registry.snapshot(LOCAL_AGENT_OWNER_ID, 'ws-test'), { n: ['child-1'] });
@@ -572,17 +619,182 @@ describe('Codex collaboration subagents', () => {
     });
 
     it('waits for an outcome when the child thread goes idle before its turn completes', async () => {
-      const { session, notify, turn, reports, ended } = liveSession();
+      const { session, notify, turn, reports, running, ended } = liveSession();
       await turn('spawn', spawn(notify));
       // codex-cli 0.156 sends the child's idle status a frame before its turn/completed.
       notify('child-1', 'item/agentMessage/delta', { turnId: 'c1', delta: 'Found 3 issues' });
       session.handleChildThreadLifecycle('thread/status/changed', { threadId: 'child-1', status: { type: 'idle' } });
       assert.equal(ended.length, 0, 'no outcome yet: not ended as stopped');
-      assert.deepEqual(reports, [['child-1']]);
+      assert.deepEqual(reports, [['child-1'], ['child-1']], 'still tracked while it waits for its outcome');
+      assert.deepEqual(running, [['child-1'], []], 'no longer running');
       notify('child-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
       assert.equal(ended.length, 1);
       assert.equal(ended[0].ends[0].outcome, 'completed');
       assert.equal(ended[0].ends[0].result, 'Found 3 issues');
+    });
+  });
+
+  describe('Stop reaches the sub-agents', () => {
+    const spawnChild = (notify: (t: string, m: string, p?: Record<string, unknown>) => void, id: string) => (turnId: string) => {
+      notify('parent', 'item/completed', { turnId, item: {
+        type: 'collabAgentToolCall', id: `call_${id}`, tool: 'spawnAgent', status: 'completed', prompt: `Work ${id}`,
+        receiverThreadIds: [id], agentsStates: { [id]: { status: 'running', message: null } },
+      } });
+    };
+    const interrupts = (requests: Array<{ method: string; params: Record<string, unknown> }>) =>
+      requests.filter((r) => r.method === 'turn/interrupt').map((r) => `${r.params.threadId}:${r.params.turnId}`).sort();
+
+    it('interrupts each working child\'s current turn, a background child of an earlier turn included', async () => {
+      const { session, notify, turn, requests } = liveSession();
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      notify('child-1', 'turn/started', { turn: { id: 'c1' } });
+      await turn('again', (turnId) => {
+        spawnChild(notify, 'child-2')(turnId);
+        notify('child-2', 'turn/started', { turn: { id: 'c2' } });
+        notify('child-3', 'turn/started', { turn: { id: 'c3' } }); // not a child this session knows
+      });
+      // Stop on a third turn.
+      const events: NormalizedEvent[] = [];
+      const done = (async () => { for await (const ev of session.send('third')) events.push(ev); })();
+      await new Promise((resolve) => setImmediate(resolve));
+      const ack = await session.cancel();
+      assert.equal(ack.acknowledged, true);
+      assert.deepEqual(interrupts(requests).filter((r) => r.startsWith('child')), ['child-1:c1', 'child-2:c2']);
+      notify('parent', 'turn/completed', { turn: { id: 't3', status: 'completed' } });
+      await done;
+    });
+
+    it('stays acknowledged when only a child\'s interrupt fails', async () => {
+      const { session, notify, turn, requests } = liveSession({ failInterruptOf: 'child-1' });
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      notify('child-1', 'turn/started', { turn: { id: 'c1' } });
+      const done = (async () => { for await (const _ev of session.send('next')) { /* drain */ } })();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal((await session.cancel()).acknowledged, true);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(interrupts(requests).includes('child-1:c1'));
+      notify('parent', 'turn/completed', { turn: { id: 't2', status: 'completed' } });
+      await done;
+    });
+
+    it('interrupts a roster-tracked child whose turn started before it was tracked', async () => {
+      const { session, notify, turn, requests } = liveSession();
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      // No turn/started was seen for it: its turn id comes with its first frame.
+      notify('child-1', 'item/agentMessage/delta', { turnId: 'c1', delta: 'working' });
+      const done = (async () => { for await (const _ev of session.send('next')) { /* drain */ } })();
+      await new Promise((resolve) => setImmediate(resolve));
+      await session.cancel();
+      assert.deepEqual(interrupts(requests).filter((r) => r.startsWith('child')), ['child-1:c1']);
+      notify('parent', 'turn/completed', { turn: { id: 't2', status: 'completed' } });
+      await done;
+    });
+
+    it('does not interrupt a child turn that already completed', async () => {
+      const { session, notify, turn, requests } = liveSession();
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      notify('child-1', 'turn/started', { turn: { id: 'c1' } });
+      notify('child-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
+      notify('child-1', 'item/completed', { turnId: 'c1', item: { type: 'agentMessage', id: 'm', text: 'late' } });
+      const done = (async () => { for await (const _ev of session.send('next')) { /* drain */ } })();
+      await new Promise((resolve) => setImmediate(resolve));
+      await session.cancel();
+      assert.deepEqual(interrupts(requests).filter((r) => r.startsWith('child')), []);
+      notify('parent', 'turn/completed', { turn: { id: 't2', status: 'completed' } });
+      await done;
+    });
+
+    it('interrupts a child turn that starts after Stop, once', async () => {
+      const { session, notify, turn, requests } = liveSession();
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      const done = (async () => { for await (const _ev of session.send('next')) { /* drain */ } })();
+      await new Promise((resolve) => setImmediate(resolve));
+      await session.cancel();
+      assert.deepEqual(interrupts(requests).filter((r) => r.startsWith('child')), [], 'no child turn yet');
+      notify('child-1', 'turn/started', { turn: { id: 'c9' } });
+      notify('child-1', 'turn/started', { turn: { id: 'c9' } });
+      assert.deepEqual(interrupts(requests).filter((r) => r.startsWith('child')), ['child-1:c9']);
+      notify('parent', 'turn/completed', { turn: { id: 't2', status: 'completed' } });
+      await done;
+    });
+  });
+
+  describe('a sub-agent\'s approval, replayed from the wire', () => {
+    const APPROVAL_WIRE = path.join(__dirname, 'fixtures', 'subagents', 'codex-child-approval-wire.jsonl');
+
+    it('yields the labelled card and answers the child\'s own request', async () => {
+      const [head, ...frames] = fs.readFileSync(APPROVAL_WIRE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      const { session, notify, notifyGlobal } = liveSession();
+      const events: NormalizedEvent[] = [];
+      const done = (async () => { for await (const ev of session.send('go')) events.push(ev); })();
+      await new Promise((resolve) => setImmediate(resolve));
+      let response: Promise<unknown> | undefined;
+      for (const frame of frames) {
+        if (frame.dir === 'notification') {
+          notifyGlobal(frame.method, frame.params);
+          if (typeof frame.params.threadId === 'string') notify(frame.params.threadId, frame.method, frame.params);
+        } else response = new Promise((resolve) => { void session.askPermission(frame.method, frame.params, resolve); });
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      const card = events.find((ev) => ev.kind === 'permission_request');
+      assert.ok(card && card.kind === 'permission_request');
+      assert.equal(card.title, `Approve bash? (subagent ${head.childNickname})`);
+      session.respondToPermission(card.requestId, 'allow_once');
+      assert.deepEqual(await response, { decision: 'accept' });
+      notify('parent', 'turn/completed', { turn: { id: 't1', status: 'completed' } });
+      await done;
+    });
+  });
+
+  describe('who a sub-agent request is answered for', () => {
+    const spawnChild = (notify: (t: string, m: string, p?: Record<string, unknown>) => void, id: string) => (turnId: string) => {
+      notify('parent', 'item/completed', { turnId, item: {
+        type: 'collabAgentToolCall', id: `call_${id}`, tool: 'spawnAgent', status: 'completed', prompt: `Work ${id}`,
+        receiverThreadIds: [id], agentsStates: { [id]: { status: 'running', message: null } },
+      } });
+    };
+    const push = { method: 'item/commandExecution/requestApproval', params: { threadId: 'child-1', turnId: 'c1', command: 'git push origin HEAD:main' } };
+
+    it('always asks for a background child of an earlier turn, with a single-use card', async () => {
+      const { session, notify, turn } = liveSession();
+      await turn('spawn', spawnChild(notify, 'child-1'));
+      notify('child-1', 'turn/started', { turn: { id: 'c1' } });
+      const events: NormalizedEvent[] = [];
+      const done = (async () => { for await (const ev of session.send('next')) events.push(ev); })();
+      await new Promise((resolve) => setImmediate(resolve));
+      // Even a mode that allows everything does not answer for a child the earlier turn spawned.
+      session.permissionModeForTurn = 'trust';
+      let answered: unknown;
+      void session.askPermission(push.method, push.params, (result: unknown) => { answered = result; });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(answered, undefined, 'nothing is accepted without the user');
+      const card = events.find((ev) => ev.kind === 'permission_request');
+      assert.ok(card && card.kind === 'permission_request', 'the user is asked');
+      assert.deepEqual(card.options.map((o) => o.optionId), ['reject_once', 'allow_once']);
+      session.respondToPermission(card.requestId, 'allow_once');
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(answered, { decision: 'accept' });
+      notify('parent', 'turn/completed', { turn: { id: 't2', status: 'completed' } });
+      await done;
+    });
+
+    it('owns only children Codex named as its own, not ids a collab item mentions', async () => {
+      const { session, notify, notifyGlobal, turn } = liveSession();
+      await turn('spawn', (turnId) => {
+        spawnChild(notify, 'child-1')(turnId);
+        // The model's own wait arguments: another session's thread, and a made-up one.
+        notify('parent', 'item/completed', { turnId, item: {
+          type: 'collabAgentToolCall', id: 'call_w', tool: 'wait', status: 'completed',
+          receiverThreadIds: ['foreign-1'], agentsStates: { 'foreign-2': { status: 'running', message: null } },
+        } });
+        notifyGlobal('thread/started', { thread: { id: 'child-3', parentThreadId: 'parent' } });
+        notifyGlobal('thread/started', { thread: { id: 'child-4', parentThreadId: 'someone-else' } });
+      });
+      assert.equal(session.ownsChildThread('child-1'), true, 'a spawn item names it');
+      assert.equal(session.ownsChildThread('child-3'), true, 'thread/started names this thread as parent');
+      assert.equal(session.ownsChildThread('foreign-1'), false);
+      assert.equal(session.ownsChildThread('foreign-2'), false);
+      assert.equal(session.ownsChildThread('child-4'), false);
     });
   });
 });

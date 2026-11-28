@@ -3,7 +3,6 @@ import { clearRemoteRecoveryIssue, markRemoteRecoveryRetrying, reportRemoteRecov
 import { useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import {
   fetchAllWorkspacesMeta,
-  fetchTreeMessageSnapshot,
   fetchPersistenceCapabilities,
   fetchWorkspace,
   fetchWorkspaces,
@@ -55,6 +54,7 @@ import {
   classifyCommandFailure,
   commandRetryDelay,
   smallerCommandLimit,
+  type CommandFailure,
 } from './workspaceCommandBatches';
 import {
   clearWorkspaceSyncNotice,
@@ -77,7 +77,8 @@ import {
   whenBackendConnectionConfirmed,
 } from '../config/backendConnectionState';
 import type { TreeMessagePage } from '../services/api';
-import { fetchTreeFirstPage, opensOnFirstPage, type TreeMessageRequests } from './treeMessageRequests';
+import { fetchTreeFirstPage, treeFirstPage, type TreeMessageRequests } from './treeMessageRequests';
+import { isPhoneLayout } from '../hooks/usePhoneLayout';
 import {
   defaultRemoteSnapshotCache,
   type CachedRemoteConnection,
@@ -96,7 +97,6 @@ import {
   workspaceBackendApiBase,
   type BackendConnectionSummary,
 } from '../config/backendConnections';
-import { isPhoneLayout } from '../hooks/usePhoneLayout';
 
 // Note: the inbound load path for `Project.aiGlobalContext` lives in
 // `chatHydration.ts` (which actually maps backend workspace rows to Project
@@ -242,17 +242,6 @@ export function writeActiveProjectId(
   } catch {
     // Best effort: private browsing / quota errors should not break app state.
   }
-}
-
-export function mergeIndexProjectIds(diskIds: string[], memIds: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const id of [...diskIds, ...memIds]) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
 }
 
 const EMPTY_HYDRATED: HydratedState = { projects: [], activeProjectId: null, nodes: {} };
@@ -615,6 +604,8 @@ export function serializeMessageRowsForNode(
               ...(m.companionTurn ? { companionTurn: m.companionTurn } : {}),
               ...(m.companionRefs?.length ? { companionRefs: m.companionRefs } : {}),
               ...(m.blockAnswer ? { blockAnswer: m.blockAnswer } : {}),
+              // A write the fields above force keeps where Michi's conversation came from.
+              ...(m.startedFrom ? { startedFrom: m.startedFrom } : {}),
             }
           : null);
     return [{
@@ -1287,132 +1278,6 @@ export function accumulateWorkspaceDirtyDelta(
   }
 
   return d;
-}
-
-interface ScopedWriteArgs {
-  baseKey: string;
-  projects: Project[];
-  activeProjectId: string | null;
-  nodes: Record<string, ChatNodeState>;
-  /** Projects whose content changed (and removed-project ids, for cleanup). */
-  changedIds: Set<string>;
-  /** True when the project list or activeProjectId changed (index needs a rewrite). */
-  indexDirty: boolean;
-}
-
-/**
- * Write only the changed projects to per-project localStorage keys, plus a small
- * index. Invariants:
- *  - Seed-on-first-write: when no index exists yet, persist EVERY current project
- *    once (so the index never references a missing blob) and drop the legacy
- *    single-key blob. Subsequent writes are scoped to `changedIds`.
- *  - A changed id with no current project = a deleted project -> removeItem.
- *  - Each blob write is isolated; one quota failure does not abort the flush.
- *  - Blobs are written before the index within a single flush.
- */
-export function writeScopedLocalStorage({
-  baseKey,
-  projects,
-  activeProjectId,
-  nodes,
-  changedIds,
-  indexDirty,
-}: ScopedWriteArgs): void {
-  if (typeof window === 'undefined') return;
-  const ls = window.localStorage;
-  const indexKey = stateIndexKey(baseKey);
-  // If the index write below fails (e.g. quota), the next flush re-detects
-  // seeding=true and retries — intentional self-healing so a partial seed is
-  // always completed before delta writes begin.
-  const seeding = ls.getItem(indexKey) == null;
-
-  const remoteProjects = projects.filter(project => !isLocalProject(project));
-  projects = projects.filter(isLocalProject);
-  const projectById = new Map(projects.map((p) => [p.id, p]));
-  for (const project of remoteProjects) ls.removeItem(stateProjectKey(baseKey, project.id));
-  // First write seeds all projects; later writes only touch changed ones.
-  const idsToWrite = seeding ? new Set(projects.map((p) => p.id)) : changedIds;
-
-  for (const pid of idsToWrite) {
-    const project = projectById.get(pid);
-    if (!project) {
-      // Removed project — drop its blob.
-      try {
-        ls.removeItem(stateProjectKey(baseKey, pid));
-      } catch {
-        /* ignore */
-      }
-      continue;
-    }
-    const subset: Record<string, ChatNodeState> = {};
-    for (const nid of project.chatIds) {
-      const n = nodes[nid];
-      if (n) subset[nid] = n.digest?.generation
-        ? { ...n, digest: { ...n.digest, generation: undefined } }
-        : n;
-    }
-    try {
-      ls.setItem(stateProjectKey(baseKey, pid), JSON.stringify({ project, nodes: subset }));
-    } catch (err) {
-      // Isolated: a quota failure on one project does not abort the others.
-      console.warn(`persist project blob failed (${pid}):`, err);
-    }
-  }
-
-  // Rewrite the index when seeding, when the project set / active changed, or
-  // when any project blob was (re)written this flush.
-  // Also refresh the index whenever any blob was written, so its version stays current.
-  if (seeding || indexDirty || changedIds.size > 0) {
-    let diskIds: string[] = [];
-    try {
-      const rawPrev = ls.getItem(indexKey);
-      if (rawPrev) {
-        const prev = JSON.parse(rawPrev) as Partial<StateIndex>;
-        if (Array.isArray(prev.projectIds)) {
-          diskIds = prev.projectIds.filter((x): x is string => typeof x === 'string');
-        }
-      }
-    } catch {
-      // Malformed prior index: treat as empty and let this write reseed it.
-    }
-
-    const removedThisFlush = new Set<string>();
-    for (const pid of changedIds) {
-      if (!projectById.has(pid)) removedThisFlush.add(pid);
-    }
-    const projectIds = mergeIndexProjectIds(
-      diskIds,
-      projects.map((p) => p.id),
-    ).filter((id) => !removedThisFlush.has(id) && !remoteEntityIdentity(id)
-      && !remoteProjects.some(project => project.id === id));
-
-    const index: StateIndex = {
-      // The index carries the schema version, but per-project blobs are NOT
-      // re-written on a version bump (only changed ones are). A future
-      // STATE_SCHEMA_VERSION change must therefore force a full re-seed
-      // (e.g. bump the key prefix) rather than rely on this field alone.
-      version: STATE_SCHEMA_VERSION,
-      activeProjectId: projectById.has(activeProjectId ?? '') ? activeProjectId : null,
-      projectIds,
-    };
-    try {
-      ls.setItem(indexKey, JSON.stringify(index));
-    } catch (err) {
-      console.warn('persist index failed:', err);
-    }
-  }
-
-  // After a successful seed, reclaim the legacy single-key blob for this
-  // namespace. Hydration reads via readLocalStoragePayload, so the data is
-  // still reachable. LEGACY_STATE_KEY (if different) is left for the
-  // legacy-shared→per-user key migration sentinel and is cleared by signOut.
-  if (seeding) {
-    try {
-      ls.removeItem(baseKey);
-    } catch {
-      /* ignore */
-    }
-  }
 }
 
 /** The artifacts whose upserts a committed batch skipped (applyWorkspaceCommands); none from an older backend. */
@@ -2484,14 +2349,16 @@ export function useWorkspacePersistence({
     requestWorkspaceStructureRead({ connectionId: projectConnectionId(project), changes });
   };
 
-  const raiseNotice = (projectId: string, kind: 'rejected' | 'conflict', message: string) => {
+  const raiseNotice = (projectId: string, failure: Extract<CommandFailure, { kind: 'rejected' | 'conflict' }>) => {
     const project = projectsRef.current.find((candidate) => candidate.id === projectId);
     raisedNoticesRef.current.add(projectId);
     showWorkspaceSyncNotice({
       workspaceId: projectId,
       workspaceName: project?.name || 'Untitled workspace',
-      message,
-      kind,
+      message: failure.message,
+      kind: failure.kind,
+      status: failure.kind === 'conflict' ? 409 : failure.status,
+      ...(failure.code ? { code: failure.code } : {}),
       retry: () => retryWorkspaceSync(projectId),
       discard: () => discardWorkspaceChanges(projectId),
     });
@@ -2511,7 +2378,7 @@ export function useWorkspacePersistence({
     if (failure.kind === 'rejected') {
       state.blocked = failure.message;
       console.warn(`workspace ${projectId}: the backend refused its unsaved changes (HTTP ${failure.status}${failure.code ? ` ${failure.code}` : ''}): ${failure.message}`);
-      raiseNotice(projectId, 'rejected', failure.message);
+      raiseNotice(projectId, failure);
       return;
     }
     state.failures += 1;
@@ -2526,7 +2393,7 @@ export function useWorkspacePersistence({
         changes: [{ entity: 'workspace', op: 'renamed', workspaceId: projectId }],
       });
     }
-    if (now - state.conflictSince >= COMMAND_CONFLICT_NOTICE_AFTER_MS) raiseNotice(projectId, 'conflict', failure.message);
+    if (now - state.conflictSince >= COMMAND_CONFLICT_NOTICE_AFTER_MS) raiseNotice(projectId, failure);
   };
 
   // A notice's actions belong to this hook: they go with it.
@@ -3516,18 +3383,27 @@ export function useWorkspacePersistence({
                   if (claimBootRead(activeConnection, backendState)) markRemoteFirstPaint(activeConnection);
                   nodes = backendState.nodes;
                 } else {
-                  const rows = await Promise.race([
-                    opensOnFirstPage(activeProject, activeProject.activeTreeId, nodes, isPhoneLayout())
-                      ? fetchTreeFirstPage(activeProject.id, activeProject.activeTreeId, remoteActive ? activeConnection : activeProject.backendConnectionId)
-                      : fetchTreeMessageSnapshot(activeProject.id, activeProject.activeTreeId, activeProject.backendConnectionId),
-                    budget,
-                  ]);
-                  if (cancelled) return;
+                  const treeId = activeProject.activeTreeId;
+                  const controller = new AbortController();
+                  const read = fetchTreeFirstPage(activeProject.id, treeId,
+                    remoteActive ? activeConnection : activeProject.backendConnectionId, controller.signal,
+                    treeFirstPage(activeProject, isPhoneLayout()));
+                  void read.catch(() => {});
+                  const rows = await Promise.race([read, budget]);
+                  if (cancelled) { controller.abort(); return; }
                   if (rows !== null) {
                     const byNode = buildMessagesByNode(rows.messages);
                     nodes = applyTreeMessages(nodes, byNode, rows.pages, rows.turns);
                     if (remoteActive) markRemoteFirstPaint(activeConnection);
+                  } else if (treeRequestsRef.current) {
+                    // Still on its way: the lazy loader takes this read over
+                    // rather than reading the tree a second time. It began
+                    // after the metadata, so it cannot be behind the nodes;
+                    // what changes later is checked when it installs.
+                    treeRequestsRef.current.seed(activeProject.backendConnectionId, activeProject.id, treeId, read, controller, activeProject);
+                    console.info('active tree eager-load exceeded budget; handing the read to the lazy loader');
                   } else {
+                    controller.abort();
                     console.info('active tree eager-load exceeded budget; deferring to lazy loader');
                   }
                 }

@@ -32,6 +32,7 @@ vi.mock('../../services/attention/policy', async (importOriginal) => ({
 }));
 
 import * as api from '../../services/api';
+import * as persistenceApi from '../../services/api/persistence';
 import { streamMessage as actualStreamMessage } from '../../services/api/stream';
 import { configureStreamTransport } from '../../services/api/streamTransport';
 import { backendApiBase } from '../../config/backendConnections';
@@ -351,6 +352,34 @@ describe('the assistant workspace in the chat store', () => {
     expect(messages[original.length]).toMatchObject({ role: 'user', text: 'Resume the interrupted turn' });
     expect(messages).toHaveLength(original.length + 2);
     expect(result.current.nodes['n-restarted'].status).toBe('streaming');
+  });
+
+  it('keeps a newer turn found while loading history for a Resume click', async () => {
+    const { result } = await mountWithAssistant();
+    const nodeId = 'n-reopened';
+    act(() => { result.current.actions.installWorkspaceSnapshot({
+      ...SYSTEM,
+      workspace: { ...SYSTEM.workspace, id: 'sys-reopened' },
+      trees: [{ id: 'tree-reopened', root_node_id: nodeId, last_active_at: 1 }],
+      nodes: [{ id: nodeId, status: 'error', message_count: 2, last_applied_turn_id: 'old',
+        last_turn_id: 'old', last_turn_status: 'error', last_turn_error: 'backend_restarted' }],
+    }); });
+    expect(result.current.nodes[nodeId]).toMatchObject({ errorTurnId: 'old', messagesLoaded: false });
+    const page = vi.spyOn(persistenceApi, 'fetchTreeMessagePage').mockResolvedValue({
+      messages: [
+        { id: 'old-u', node_id: nodeId, role: 'user', content: 'First request', seq: 0 },
+        { id: 'old-a', node_id: nodeId, role: 'assistant', content: 'Partial', seq: 1 },
+        { id: 'new-u', node_id: nodeId, role: 'user', content: 'A newer request', seq: 2 },
+        { id: 'new-a', node_id: nodeId, role: 'assistant', content: 'Finished', seq: 3 },
+      ],
+      turns: [{ node_id: nodeId, turn_id: 'new', status: 'completed', last_seq: 4 }],
+      pages: [{ nodeId, total: 4, before: null }],
+    });
+    await act(async () => { await result.current.store.retryLastTurn(nodeId); });
+    expect(page).toHaveBeenCalled();
+    expect(result.current.nodes[nodeId]).toMatchObject({ status: 'idle', lastAppliedTurnId: 'new' });
+    expect(result.current.nodes[nodeId].messages.map(message => message.id)).toEqual(['old-u', 'old-a', 'new-u', 'new-a']);
+    expect(mockStream).not.toHaveBeenCalled();
   });
 
   it('does not guess an original identity or resend when it is unavailable', async () => {

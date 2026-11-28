@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createDurableTurn, applyTurnEvent, type ChatStreamEvent } from 'michi-shared';
 import { mapMessageRow, hydrateSavedState } from './chatHydration';
 import { assistantPersistenceContent, visibleMessageText, migrateAssistantToBlocks, projectAssistantStreamEvent } from './assistantBlocks';
-import { serializeMessageRowsForNode } from './workspacePersistence';
 import { createBackgroundTurnBinding } from './observeChatStream';
 import { dispatchChatStreamEvent } from '../services/chatStreamEvents';
 import { reduceNodes } from './chatReducers';
@@ -13,7 +12,7 @@ const marker = `[STEERING ${report.messageId}: ${report.text}]`;
 const node = (message: ChatMessage): ChatNodeState => ({ nodeId: 'n', kind: 'chat', projectId: 'w', chatId: 'n', messages: [message], status: 'streaming', followUps: [] });
 
 describe('steering reports', () => {
-  it('projects, persists, hydrates and replays separately from visible/copy content', () => {
+  it('projects, hydrates and replays separately from visible/copy content', () => {
     const event: ChatStreamEvent = { event: 'steering_report', data: { reports: [report], seq: 2 } };
     let turn = createDurableTurn({ turnId: 't', assistantId: 'a', nodeId: 'n', workspaceId: 'w', displayUserText: 'q', startedAt: 1 });
     turn = applyTurnEvent(turn, { event: 'chunk', data: { text: 'Answer', seq: 1 } });
@@ -25,17 +24,12 @@ describe('steering reports', () => {
     expect(assistantPersistenceContent(hydrated)).toBe('Answer');
     const projected = projectAssistantStreamEvent(hydrated, 'w', event);
     expect(projected.steeringReports).toEqual([report]);
-    const rows = serializeMessageRowsForNode({ n: node(projected) }, 'n');
-    expect(mapMessageRow(rows[0]).steeringReports).toEqual([report]);
-    expect(rows[0].content).toBe('Answer');
   });
 
   it('migrates legacy content and block-split markers, preserves thinking and tool placement', () => {
     const legacy = mapMessageRow({ role: 'assistant', content: `Answer\n${marker}\nAfter` });
     expect(visibleMessageText(legacy)).toBe('Answer\n\nAfter');
     expect(legacy.steeringReports).toEqual([report]);
-    const rows = serializeMessageRowsForNode({ n: node({ id: 'old', role: 'assistant', text: `Answer\n${marker}`, toolCalls: [] }) }, 'n');
-    expect(mapMessageRow(rows[0]).steeringReports).toEqual([report]);
     const message = migrateAssistantToBlocks({ id: 'a', role: 'assistant', text: '', toolCalls: [], blocks: [
       { id: 'b1', kind: 'answer', rawText: 'Answer\n[STEER' },
       { id: 'b2', kind: 'answer', rawText: marker.slice(6) },

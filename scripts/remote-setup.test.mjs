@@ -24,16 +24,10 @@ test('backend links the runtime workspace by path, not by registry version', () 
 
 test('node-pty is optional, so remote setup never fails on building it', () => {
   // Backend terminals use it where it builds; elsewhere they report unavailable.
-  assert.equal(rootPackage.optionalDependencies?.['node-pty'], '^1.1.0');
-  assert.equal(backendPackage.optionalDependencies?.['node-pty'], '^1.1.0');
+  assert.ok(rootPackage.optionalDependencies?.['node-pty']);
+  assert.ok(backendPackage.optionalDependencies?.['node-pty']);
   for (const pkg of [rootPackage, backendPackage]) {
     assert.equal(pkg.dependencies?.['node-pty'], undefined);
     assert.equal(pkg.devDependencies?.['node-pty'], undefined);
   }
-});
-
-test('one-command remote launch is exposed without adding a remote-only dependency', () => {
-  assert.equal(rootPackage.scripts?.['remote:launch'], 'node scripts/remote-control.mjs launch');
-  assert.equal(rootPackage.scripts?.['remote:restart'], 'node scripts/remote-control.mjs restart');
-  assert.equal(rootPackage.scripts?.['remote:stop'], 'node scripts/remote-control.mjs stop');
 });

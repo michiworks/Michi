@@ -4,7 +4,6 @@ import {
   cardLeafState,
   leafLabel,
   sharedModel,
-  splitToolLine,
   waitingNodeIds,
   workflowDisplayName,
 } from './workflowCardModel';
@@ -31,13 +30,6 @@ describe('workflow card labels', () => {
     expect(sharedModel([node('a', { model: 'm' }), node('b', { model: 'm' }), node('c')])).toBe('m');
     expect(sharedModel([node('a', { model: 'm' }), node('b', { model: 'n' })])).toBeUndefined();
     expect(sharedModel([node('a')])).toBeUndefined();
-  });
-
-  it('splits a now line into its tool and argument', () => {
-    expect(splitToolLine('Bash cd /tmp && ls -la')).toEqual({ tool: 'Bash', arg: 'cd /tmp && ls -la' });
-    expect(splitToolLine('mcp__michi__read_node abc')).toEqual({ tool: 'mcp__michi__read_node', arg: 'abc' });
-    expect(splitToolLine('Grep')).toEqual({ tool: 'Grep', arg: '' });
-    expect(splitToolLine('running the suite')).toEqual({ arg: 'running the suite' });
   });
 });
 

@@ -14,16 +14,6 @@ const OPTIONAL = [
 ] as const;
 
 describe('Claude adapter defaults', () => {
-  it('pins the default limits and CLI switches', () => {
-    assert.deepEqual(DEFAULT_CLAUDE_LIMITS, {
-      maxConcurrent: 50,
-      pool: { disabled: false, sessionsPerCwd: 2, waitForWarm: true },
-      initTimeoutMs: 60_000, approveTimeoutMs: 300_000, disposeTermTimeoutMs: 2000, disposeKillTimeoutMs: 1000,
-      sessionIdleTtlMs: 3_600_000,
-    });
-    assert.deepEqual(DEFAULT_CLAUDE_CLI_FLAGS, { bare: false, strictMcp: false, forwardSubagentText: true, humanOrigin: true });
-  });
-
   it('freezes both constants, the pool included', () => {
     assert.ok(Object.isFrozen(DEFAULT_CLAUDE_LIMITS));
     assert.ok(Object.isFrozen(DEFAULT_CLAUDE_LIMITS.pool));

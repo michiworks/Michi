@@ -90,17 +90,6 @@ describe('the Companion change feed', () => {
     release();
   });
 
-  it('a backend without a Companion answers the feed 404, and it stops there', async () => {
-    resetCompanionStoreForTests();
-    vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ __unmocked: '/companion' })));
-    const release = startCompanionFeed();
-    latest().onDisconnect?.(new SseHttpError(404));
-    vi.advanceTimersByTime(60_000);
-    expect(feed.subscriptions).toHaveLength(1);
-    release();
-  });
-
   it('retries the first connection within a few seconds, not 30; once connected, a later drop backs off as before (D20)', () => {
     vi.useFakeTimers();
     const release = startCompanionFeed();

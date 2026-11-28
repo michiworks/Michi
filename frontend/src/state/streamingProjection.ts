@@ -122,6 +122,33 @@ export function tailRunsFormAgentCluster(runs: readonly AssistantRun[]): boolean
   return false;
 }
 
+const answerTextShown = new WeakMap<AssistantBlock, boolean>();
+
+/**
+ * Whether an answer block puts text on screen. Whitespace (Claude opens a
+ * reply that starts with a tool with "\n\n") and a sentinel line still
+ * streaming ([TITLE: …) show nothing. Blocks are replaced, not mutated, as
+ * they grow, so the answer is kept per block.
+ */
+export function answerBlockShowsText(block: AssistantBlock): boolean {
+  if (block.kind !== 'answer' || !block.rawText.trim()) return false;
+  let shown = answerTextShown.get(block);
+  if (shown === undefined) {
+    shown = projectAnswerRun([block]).visibleText.trim().length > 0;
+    answerTextShown.set(block, shown);
+  }
+  return shown;
+}
+
+/**
+ * Nothing of a reply is on screen yet: it has only answer blocks that show no
+ * text. The pending dots (MessageBlock) show exactly then, and the activity
+ * row (deriveStreamActivity) leaves the turn to them.
+ */
+export function blocksShowNothing(blocks: readonly AssistantBlock[]): boolean {
+  return blocks.every((block) => block.kind === 'answer' && !answerBlockShowsText(block));
+}
+
 export function answerRunRawText(blocks: readonly AssistantBlock[]): string {
   return blocks.map((b) => (b.kind === 'answer' ? b.rawText : '')).join('');
 }

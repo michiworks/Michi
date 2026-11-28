@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useChatActions, useChatProjects } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
 import { getElectron } from '../../lib/electronBridge';
-import { webUrl, openExternalUrl } from '../../services/openUrl';
+import { webUrl, openExternalUrl, outlookMessageId } from '../../services/openUrl';
 import { workspaceBackendApiBase } from '../../config/backendConnections';
 import { backendFetch } from '../../services/api/backendRequest';
 import { connectionIdFromApiUrl } from '../../config/backendIdentity';
@@ -16,11 +16,22 @@ export function useLinkOpening() {
   current.current = { activeProject, openBrowserPane, target: prefs.linkOpenTarget };
 
   useEffect(() => {
-    const open = (value: unknown) => {
+    const open = async (value: unknown) => {
       const url = webUrl(value);
       if (!url) return;
       const state = current.current;
-      if (state.target !== 'external' && state.activeProject && getElectron()?.browserCreate) state.openBrowserPane(url);
+      const electron = getElectron();
+      if (electron?.openOutlookMessage) {
+        const itemId = outlookMessageId(url);
+        if (itemId) {
+          try {
+            if (await electron.openOutlookMessage(itemId)) return;
+          } catch { /* An unavailable desktop handler falls back to the original message link. */ }
+          if (current.current.activeProject?.id !== state.activeProject?.id
+            || current.current.activeProject?.activeTreeId !== state.activeProject?.activeTreeId) return;
+        }
+      }
+      if (state.target !== 'external' && state.activeProject && electron?.browserCreate) state.openBrowserPane(url);
       else openExternalUrl(url);
     };
     const onRequest = (event: Event) => {
@@ -44,7 +55,7 @@ export function useLinkOpening() {
     window.addEventListener('michi:open-url', onRequest);
     document.addEventListener('click', onClick, true);
     document.addEventListener('auxclick', onClick, true);
-    const off = getElectron()?.onOpenUrl?.(open);
+    const off = getElectron()?.onOpenUrl?.(value => { void open(value); });
     return () => {
       off?.();
       window.removeEventListener('michi:open-url', onRequest);

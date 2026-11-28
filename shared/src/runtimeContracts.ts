@@ -43,6 +43,15 @@ export interface AgentCapabilities {
    * Antigravity and a Kiro without a guarded agent report false.
    */
   workflowLane?: boolean;
+  /**
+   * How a workflow step on this runtime hands back a value that matches a
+   * JSON schema: 'native', the runtime's own structured output, which a
+   * headless session takes as RuntimeSessionBootstrapOptions.outputSchema
+   * and reports on turn_end (Claude's outputFormat, Codex's outputSchema);
+   * 'tool', the host's submit_result tool. Absent: not verified, and the
+   * host refuses those steps.
+   */
+  structuredOutput?: 'native' | 'tool';
 }
 
 export interface AgentProviderInfo extends ModelReasoningCapabilities {
@@ -58,14 +67,48 @@ export interface AgentProviderInfo extends ModelReasoningCapabilities {
   modelLocked?: boolean;
 }
 
-export interface AgentRuntimeOption {
+/**
+ * The value a runtime option field of each wire kind keeps: any string, any
+ * boolean, only `true` / only `false` (the other value is the default and
+ * stays off the wire), or a reasoning level.
+ */
+export interface RuntimeOptionFieldKinds { string: string; boolean: boolean; true: true; false: false; reasoning: RuntimeReasoning }
+
+/**
+ * AgentRuntimeOption's optional scalar fields and their wire kind. The option
+ * type, the status parser and shared/test/runtimeOptionFields.test.ts all read
+ * this table: a new per-runtime field is one entry here plus the Backend's
+ * value (backend/src/routes/agent.ts).
+ */
+export const RUNTIME_OPTION_FIELDS = {
+  unavailableReason: 'string',
+  requiresApiKey: 'boolean',
+  /** Chats on this runtime offer Approve for me (Ask plus the runtime's trust classifier). */
+  approveForMe: 'true',
+  /** This runtime lists session modes (the default runtime's `capabilities.modes`, per runtime). */
+  modes: 'boolean',
+  /** This runtime has no compact command at all (neither its static nor its live descriptor offers one); the / menu leaves /compact out. */
+  compactCommand: 'false',
+  /**
+   * The provider, model and effort status reports once this runtime is the
+   * default (Backend resolveProvider, resolveModel, resolveReasoning), so a
+   * client switching to it shows them before status does.
+   */
+  defaultProvider: 'string',
+  defaultModel: 'string',
+  defaultReasoning: 'reasoning',
+} as const satisfies Record<string, keyof RuntimeOptionFieldKinds>;
+
+export type RuntimeOptionFields = {
+  -readonly [K in keyof typeof RUNTIME_OPTION_FIELDS]?: RuntimeOptionFieldKinds[(typeof RUNTIME_OPTION_FIELDS)[K]];
+};
+
+export interface AgentRuntimeOption extends RuntimeOptionFields {
   id: RuntimeId;
   label: string;
   available: boolean;
-  unavailableReason?: string;
-  requiresApiKey?: boolean;
-  /** Chats on this runtime offer Approve for me (Ask plus the runtime's trust classifier). */
-  approveForMe?: boolean;
+  /** This runtime's own harness descriptor: a pane on it decides steer vs queue here, not from the default runtime's. */
+  harness?: CapabilityDescriptor;
 }
 
 export interface AgentModelInfo extends ModelReasoningCapabilities {
@@ -224,10 +267,24 @@ function provider(value: unknown): AgentProviderInfo | undefined {
   };
 }
 
+const runtimeOptionFieldGuards: { [K in keyof RuntimeOptionFieldKinds]: (value: unknown) => value is RuntimeOptionFieldKinds[K] } = {
+  string, boolean,
+  true: (value): value is true => value === true,
+  false: (value): value is false => value === false,
+  reasoning: isReasoningLevel,
+};
+
 function runtime(value: unknown): AgentRuntimeOption | undefined {
   const raw = object(value);
   if (!raw || !string(raw.id) || !raw.id || !string(raw.label)) return undefined;
-  return { id: raw.id, label: raw.label, available: raw.available === true, ...optional('unavailableReason', raw.unavailableReason, string), ...optional('requiresApiKey', raw.requiresApiKey, boolean), ...(raw.approveForMe === true ? { approveForMe: true } : {}) };
+  // A malformed harness is dropped: consumers read an absent one as "queue".
+  const harness = descriptor(raw.harness);
+  // Each table field is kept when its value has the field's kind; the guard per kind types it.
+  const fields: Record<string, unknown> = {};
+  for (const [key, kind] of Object.entries(RUNTIME_OPTION_FIELDS)) {
+    if (runtimeOptionFieldGuards[kind](raw[key])) fields[key] = raw[key];
+  }
+  return { id: raw.id, label: raw.label, available: raw.available === true, ...(fields as RuntimeOptionFields), ...(harness ? { harness } : {}) };
 }
 
 function webSearchProvider(value: unknown): WebSearchProviderInfo | undefined {

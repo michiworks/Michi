@@ -86,7 +86,6 @@ describe('AcpAgentSession permission brokering', () => {
 
     test('agent_run owner routes allow_always through broker without writing chat grant', async () => {
         const respondCalls: Array<{ requestId: number; optionId: string }> = [];
-        let grantWritten = false;
 
         const broker: RuntimePermissionBroker = {
             async requestPermission() { return 'allow_always'; },
@@ -130,9 +129,6 @@ describe('AcpAgentSession permission brokering', () => {
 
         // No permission_request event yielded — handled by broker.
         assert.ok(!events.some(e => e.kind === 'permission_request'));
-
-        // No grant was written (Runs are Attempt-scoped).
-        assert.equal(grantWritten, false);
     });
 
     test('agent_run owner surfaces ask decision as yielded permission_request', async () => {

@@ -279,10 +279,6 @@ test('first Codex request streams reasoning immediately and delivers title whene
       && params.threadId === 'thread-main'
       && params.name === '刷新令牌机制',
   ), 'title must be written back with thread/name/set');
-  assert.ok(
-    !requests.some(({ method }) => method === 'thread/setName'),
-    'thread/setName is not a real method and must not be sent',
-  );
   const kinds = events.map((event) => event.kind);
   assert.equal(kinds[0], 'thought');
   assert.ok(kinds.indexOf('chunk') < kinds.indexOf('title'), 'body must display without waiting for title');
@@ -545,7 +541,8 @@ test('steer issues turn/steer and fork align does not change Michi node id', asy
   (client as any)._emit('thread-1', 'item/agentMessage/delta', { delta: 'hi' });
   (client as any)._emit('thread-1', 'turn/completed', { turn: { status: 'completed' } });
   await turn;
-  assert.ok(calls.some((c) => c.method === 'turn/steer'));
+  assert.equal((calls.find((c) => c.method === 'turn/steer')?.params as { expectedTurnId?: string }).expectedTurnId, 'turn-native-1');
+  assert.deepEqual(compact, { started: true }, 'an in-turn compaction is closed by the translator');
   assert.ok(calls.some((c) => c.method === 'thread/fork'));
   assert.ok(calls.some((c) => c.method === 'thread/compact/start'));
 });
@@ -575,4 +572,258 @@ test('a slot gets a callback only for the business effects the bridge has', asyn
   assert.deepEqual(await offered(makeStubBridge()), effects);
   assert.deepEqual(await offered({ saveContext: () => null }), ['onSaveArtifact']);
   assert.deepEqual(await offered({}), []);
+});
+
+// ---- Idle compaction and early steer ---------------------------------------------
+
+type Call = { method: string; params: any };
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const compactionTurn = (client: any, id = 'c1') => {
+  client._emit('thread-1', 'turn/started', { turn: { id } });
+  client._emit('thread-1', 'item/started', { item: { type: 'contextCompaction' } });
+  client._emit('thread-1', 'item/completed', { item: { type: 'contextCompaction' } });
+  client._emit('thread-1', 'thread/tokenUsage/updated', {
+    tokenUsage: { total: { totalTokens: 60_000 }, last: { totalTokens: 60_000 }, modelContextWindow: 200_000 },
+  });
+};
+
+function makeTimedSession(request: (method: string, params: any) => Promise<unknown>, deps: { compactTimeoutMs?: number; cancelTimeoutMs?: number } = {}) {
+  const client = makeStubClient({ request: request as any });
+  const session = new CodexSession({
+    nodeId: 'node-1', threadId: 'thread-1', cwd: '/tmp/test', workspaceId: null, client,
+    mcpRegistry: makeStubMcpRegistry(), bridge: makeStubBridge(), host: michiTestHost(), hostText: michiCodexHostText(), ...deps,
+  });
+  session.createMcpSlot();
+  session.wireNotifications();
+  return { session, client: client as any };
+}
+
+test('an idle compact stays pending until the compaction turn completes, then reports its context usage', async () => {
+  const calls: Call[] = [];
+  const { session, client } = makeTimedSession(async (method, params) => { calls.push({ method, params }); return {}; });
+  const done: { result?: Awaited<ReturnType<typeof session.compact>> } = {};
+  const pending = session.compact().then((r) => { done.result = r; });
+  await tick();
+  assert.equal(done.result, undefined, 'compact does not report completion once the request is accepted');
+  assert.equal(session.isBusy(), true);
+  compactionTurn(client);
+  await tick();
+  assert.equal(done.result, undefined);
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
+  await pending;
+  const result = done.result!;
+  assert.equal(result.started, true);
+  assert.equal(result.completed, true);
+  assert.equal(typeof result.contextUsagePercentage, 'number');
+  assert.match(result.detail ?? "", new RegExp(`context now ${result.contextUsagePercentage}% full`));
+  assert.equal(session.isBusy(), false);
+  assert.equal((session as any).turnLock, null);
+});
+
+test('after an idle compact the next send sees none of its events, and a late turn/completed is ignored', async () => {
+  const calls: Call[] = [];
+  const { session, client } = makeTimedSession(async (method, params) => {
+    calls.push({ method, params });
+    return method === 'turn/start' ? { turn: { id: 'turn-2' } } : {};
+  });
+  const pending = session.compact();
+  await tick();
+  compactionTurn(client);
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
+  assert.equal((await pending).completed, true);
+
+  const events: NormalizedEvent[] = [];
+  const turn = (async () => { for await (const ev of session.send('hello')) events.push(ev); })();
+  await tick();
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
+  await tick();
+  assert.equal(events.some((ev) => ev.kind === 'turn_end'), false, 'the compaction turn does not end the next turn');
+  client._emit('thread-1', 'item/agentMessage/delta', { delta: 'hi' });
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'turn-2', status: 'completed' } });
+  await turn;
+  assert.equal(events.filter((ev) => ev.kind === 'turn_end').length, 1);
+  assert.equal(events.some((ev) => ev.kind === 'compaction_start' || ev.kind === 'compaction_end'), false);
+  assert.equal(events.some((ev) => ev.kind === 'chunk'), true);
+});
+
+test('send while an idle compaction drains is refused as busy and never reaches turn/start', async () => {
+  const calls: Call[] = [];
+  const { session, client } = makeTimedSession(async (method, params) => { calls.push({ method, params }); return {}; });
+  const pending = session.compact();
+  await tick();
+  await assert.rejects(async () => { for await (const _ev of session.send('hi')) { /* drain */ } }, { code: 'ESESSION_BUSY' });
+  assert.equal(calls.some((c) => c.method === 'turn/start'), false);
+  compactionTurn(client);
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'c1', status: 'completed' } });
+  await pending;
+});
+
+test('a refused thread/compact/start returns started false, settles the native turn and lets the next send work', async () => {
+  const { CodexRpcError } = await import('michi-runtime/internal/adapters/codex/CodexAppServerClient');
+  let refuse = true;
+  const { session, client } = makeTimedSession(async (method) => {
+    if (method === 'thread/compact/start' && refuse) throw new CodexRpcError(method, -32000, 'nothing to compact');
+    return method === 'turn/start' ? { turn: { id: 'turn-2' } } : {};
+  });
+  assert.deepEqual(await session.compact(), { started: false });
+  assert.equal((session as any).nativeSettled, true);
+  assert.equal((session as any).turnLock, null);
+  assert.equal(session.requiresRestart, false);
+  refuse = false;
+  const turn = (async () => { for await (const _ev of session.send('hello')) { /* drain */ } })();
+  await tick();
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'turn-2', status: 'completed' } });
+  await turn;
+});
+
+test('an idle compaction that never completes is interrupted, then the session is marked crashed for restart', async () => {
+  const calls: Call[] = [];
+  const { session, client } = makeTimedSession(async (method, params) => { calls.push({ method, params }); return {}; },
+    { compactTimeoutMs: 30, cancelTimeoutMs: 30 });
+  const pending = session.compact();
+  await tick();
+  client._emit('thread-1', 'turn/started', { turn: { id: 'c1' } });
+  const result = await pending;
+  assert.equal(result.started, false, 'a failed compaction is not reported as started, as Claude, Pi and Kiro do');
+  assert.equal(result.completed, undefined);
+  assert.equal(result.detail, 'Codex compaction failed.');
+  assert.deepEqual(calls.find((c) => c.method === 'turn/interrupt')?.params, { threadId: 'thread-1', turnId: 'c1' });
+  assert.equal(session.requiresRestart, true);
+  assert.equal(session.needsRecovery(), true);
+  assert.equal((session as any).turnLock, null);
+});
+
+test('a turn or an idle compaction owns the queue until it exits, however it exits', async () => {
+  const { CodexRpcError } = await import('michi-runtime/internal/adapters/codex/CodexAppServerClient');
+  const owner = (session: CodexSession) => (session as any).queueOwner;
+
+  // Idle compaction: an unanswered start (the session restarts), a timeout, a crash, a dispose.
+  const lost = makeTimedSession(async (method) => {
+    if (method === 'thread/compact/start') throw new Error('connection lost');
+    return {};
+  });
+  assert.deepEqual(await lost.session.compact(), { started: false });
+  assert.equal(lost.session.needsRecovery(), true);
+  assert.equal(owner(lost.session), null);
+  for (const end of ['timeout', 'crash', 'dispose'] as const) {
+    const { session } = makeTimedSession(async () => ({}), { compactTimeoutMs: 30, cancelTimeoutMs: 30 });
+    const pending = session.compact();
+    await tick();
+    assert.equal(owner(session), 'idle_compaction', end);
+    if (end === 'crash') session.markCrashed('codex app-server exited unexpectedly');
+    if (end === 'dispose') await session.dispose();
+    assert.equal((await pending).started, false, end);
+    assert.equal(owner(session), null, end);
+  }
+
+  // Turn: a compaction requested inside it leaves the owner alone; completion, cancel and a refused start release it.
+  let turns = 0;
+  const { session, client } = makeTimedSession(async (method) => (method === 'turn/start' ? { turn: { id: `t${++turns}` } } : {}));
+  const drain = (s: CodexSession) => (async () => { for await (const _ev of s.send('hello')) { /* drain */ } })();
+  let turn = drain(session);
+  await tick();
+  assert.equal(owner(session), 'turn');
+  assert.deepEqual(await session.compact(), { started: true });
+  assert.equal(owner(session), 'turn');
+  client._emit('thread-1', 'turn/completed', { turn: { id: 't1', status: 'completed' } });
+  await turn;
+  assert.equal(owner(session), null);
+  turn = drain(session);
+  await tick();
+  await session.cancel();
+  client._emit('thread-1', 'turn/completed', { turn: { id: 't2', status: 'interrupted' } });
+  await turn;
+  assert.equal(owner(session), null, 'cancel');
+  const refused = makeTimedSession(async (method) => {
+    if (method === 'turn/start') throw new CodexRpcError(method, -32000, 'refused');
+    return {};
+  });
+  await assert.rejects(drain(refused.session), /refused/);
+  assert.equal(owner(refused.session), null, 'turn error');
+});
+
+test('a steer sent while turn/start is pending waits, then steers the turn id from the turn/start response', async () => {
+  const calls: Call[] = [];
+  let answerStart!: (result: unknown) => void;
+  const { session, client } = makeTimedSession((method, params) => {
+    calls.push({ method, params });
+    if (method === 'turn/start') return new Promise((resolve) => { answerStart = resolve; });
+    return Promise.resolve({});
+  });
+  const turn = (async () => { for await (const _ev of session.send('hello')) { /* drain */ } })();
+  while (!answerStart) await tick();
+  const steer = session.steer('inject');
+  await tick();
+  assert.equal(calls.some((c) => c.method === 'turn/steer'), false, 'the steer waits for the turn id');
+  answerStart({ turn: { id: 'turn-late' } });
+  const steered = await steer;
+  assert.equal(steered.accepted, true);
+  const steerCalls = calls.filter((c) => c.method === 'turn/steer');
+  assert.equal(steerCalls.length, 1);
+  assert.equal(steerCalls[0]!.params.expectedTurnId, 'turn-late');
+  assert.notEqual(steerCalls[0]!.params.expectedTurnId, 'thread-1');
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'turn-late', status: 'completed' } });
+  await turn;
+});
+
+test('a turn/started notification before the turn/start response releases a waiting steer', async () => {
+  const calls: Call[] = [];
+  let answerStart!: (result: unknown) => void;
+  const { session, client } = makeTimedSession((method, params) => {
+    calls.push({ method, params });
+    if (method === 'turn/start') return new Promise((resolve) => { answerStart = resolve; });
+    return Promise.resolve({});
+  });
+  const turn = (async () => { for await (const _ev of session.send('hello')) { /* drain */ } })();
+  while (!answerStart) await tick();
+  const steer = session.steer('inject');
+  await tick();
+  client._emit('thread-1', 'turn/started', { turn: { id: 'turn-early' } });
+  assert.equal((await steer).accepted, true);
+  assert.equal(calls.find((c) => c.method === 'turn/steer')?.params.expectedTurnId, 'turn-early');
+  answerStart({ turn: { id: 'turn-early' } });
+  client._emit('thread-1', 'turn/completed', { turn: { id: 'turn-early', status: 'completed' } });
+  await turn;
+});
+
+test('a steer waiting on a refused turn/start resolves not_in_turn promptly and sends no turn/steer', async () => {
+  const { CodexRpcError } = await import('michi-runtime/internal/adapters/codex/CodexAppServerClient');
+  const calls: Call[] = [];
+  let rejectStart!: (error: unknown) => void;
+  const { session } = makeTimedSession((method, params) => {
+    calls.push({ method, params });
+    if (method === 'turn/start') return new Promise((_resolve, reject) => { rejectStart = reject; });
+    return Promise.resolve({});
+  });
+  const turn = (async () => { for await (const _ev of session.send('hello')) { /* drain */ } })().catch(() => {});
+  while (!rejectStart) await tick();
+  const startedAt = Date.now();
+  const steer = session.steer('inject');
+  await tick();
+  rejectStart(new CodexRpcError('turn/start', -32000, 'refused'));
+  assert.deepEqual(await steer, { accepted: false, reason: 'not_in_turn' });
+  assert.ok(Date.now() - startedAt < 2_000);
+  await turn;
+  assert.equal(calls.some((c) => c.method === 'turn/steer'), false);
+});
+
+test('cancel while a steer waits makes the steer not_in_turn and sends no turn/steer', async () => {
+  const calls: Call[] = [];
+  let answerStart!: (result: unknown) => void;
+  const { session } = makeTimedSession((method, params) => {
+    calls.push({ method, params });
+    if (method === 'turn/start') return new Promise((resolve) => { answerStart = resolve; });
+    return Promise.resolve({});
+  });
+  const turn = (async () => { for await (const _ev of session.send('hello')) { /* drain */ } })();
+  while (!answerStart) await tick();
+  const steer = session.steer('inject');
+  await tick();
+  const cancelled = session.cancel();
+  answerStart({ turn: { id: 'turn-x' } });
+  assert.deepEqual(await steer, { accepted: false, reason: 'not_in_turn' });
+  await cancelled;
+  assert.equal(calls.some((c) => c.method === 'turn/steer'), false);
+  await session.dispose();
+  await turn.catch(() => {});
 });

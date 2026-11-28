@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGENT_MICHI_ENV, BACKEND_ENV, agentSpawnEnv, cloudSubprocessEnv } from '../src/agents/agentSpawnEnv';
+import { AGENT_MICHI_ENV, agentSpawnEnv, cloudSubprocessEnv } from '../src/agents/agentSpawnEnv';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 
 const names = (env: Record<string, string | undefined>) => Object.keys(env).sort();
@@ -42,11 +42,6 @@ test("keeps only the Crew adapter's MICHI_* and drops the backend's own, PORT an
     'OPENAI_API_KEY', 'PATH', 'VITE_MICHI_FEATURE',
   ]);
   assert.equal(agentSpawnEnv(base).PATH, '/usr/bin');
-});
-
-test('the keep-list is what the Crew adapter reads; the other list is PORT and the cloud session secret', () => {
-  assert.deepEqual([...AGENT_MICHI_ENV].sort(), ['MICHI_CREW_AGENT', 'MICHI_CREW_APP', 'MICHI_CREW_MCP_DIR', 'MICHI_CREW_MEMORY_MODE']);
-  assert.deepEqual([...BACKEND_ENV].sort(), ['BETTER_AUTH_SECRET', 'PORT']);
 });
 
 test('only a production NODE_ENV is dropped', () => {

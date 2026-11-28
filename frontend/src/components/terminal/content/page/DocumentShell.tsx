@@ -1,4 +1,5 @@
 import React from 'react';
+import { CjkWrap } from '../../../ui/CjkWrap';
 import { BRANCHES_LAYOUT_CSS } from '../../pages/docLayout';
 import '../../rail/rail.css';
 import './michiPage.css';
@@ -101,7 +102,7 @@ export function DocumentHeader({
     <header id={id} className="michi-doc-header">
       <div className="michi-doc-caption michi-doc-caption--accent">{caption}</div>
       <div className="michi-doc-title-row">
-        <h1 className="michi-doc-title">{title}</h1>
+        <h1 className="michi-doc-title">{typeof title === 'string' ? <CjkWrap text={title} /> : title}</h1>
         {titleActions}
       </div>
       {(meta || metaEnd) && (

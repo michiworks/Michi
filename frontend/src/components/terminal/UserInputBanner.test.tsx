@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor, within, cleanup } from '@testing-library/react';
 import { vi, describe, it, expect, afterEach } from 'vitest';
 import UserInputBanner, { ResolvedUserInput, questionLayout } from './UserInputBanner';
 import type { UserInputRequest } from '../../state/chatTypes';
@@ -118,7 +118,7 @@ describe('UserInputBanner answering', () => {
     const onSkip = vi.fn();
     render(<UserInputBanner userInput={req()} onSubmit={onSubmit} onSkip={onSkip} />);
     fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     expect(document.querySelector('.ask-card')?.getAttribute('data-answering')).toBe('true');
     const cookies = screen.getByRole('radio', { name: /Cookies/ });
@@ -126,15 +126,16 @@ describe('UserInputBanner answering', () => {
     expect(cookies.hasAttribute('data-ask-fade')).toBe(false);
     expect(screen.getByRole('radio', { name: /JWT/ }).hasAttribute('data-ask-fade')).toBe(true);
     expect(document.querySelector('.ask-card-opt-other')?.hasAttribute('data-ask-fade')).toBe(true);
-    // The controls tell AT they are not taking input.
-    expect(screen.getByRole('button', { name: 'Submit' }).getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Submit' }).getAttribute('aria-busy')).toBe('true');
+    // The controls tell AT they are not taking input; the primary says it is sending (ST-13).
+    const sending = screen.getByRole('button', { name: 'Sending…' });
+    expect(sending.getAttribute('aria-disabled')).toBe('true');
+    expect(sending.getAttribute('aria-busy')).toBe('true');
     expect(screen.getByRole('button', { name: 'Skip' }).getAttribute('aria-disabled')).toBe('true');
     expect(cookies.getAttribute('aria-disabled')).toBe('true');
 
     // Until the receipt takes over, the card is settled on the sent answer.
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(sending);
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSkip).not.toHaveBeenCalled();
@@ -150,17 +151,17 @@ describe('UserInputBanner answering', () => {
     const card = () => document.querySelector('.ask-card') as HTMLElement;
     fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await flush();
     expect(card().hasAttribute('data-answering')).toBe(false);
-    expect(screen.getByRole('button', { name: 'Submit' }).hasAttribute('aria-disabled')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('aria-disabled')).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await flush();
     expect(card().hasAttribute('data-answering')).toBe(false);
 
     // Landed: stays answered while the receipt is on its way.
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await flush();
     expect(card().getAttribute('data-answering')).toBe('true');
     expect(onSubmit).toHaveBeenCalledTimes(3);
@@ -171,13 +172,13 @@ describe('UserInputBanner answering', () => {
     const onSubmit = vi.fn();
     render(<UserInputBanner userInput={req()} onSubmit={onSubmit} onSkip={() => {}} />);
     fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     act(() => { vi.advanceTimersByTime(2999); });
     expect(document.querySelector('.ask-card')?.getAttribute('data-answering')).toBe('true');
     act(() => { vi.advanceTimersByTime(1); });
     expect(document.querySelector('.ask-card')?.hasAttribute('data-answering')).toBe(false);
     expect(screen.getByRole('radio', { name: /JWT/ }).hasAttribute('data-ask-fade')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 
@@ -186,7 +187,7 @@ describe('UserInputBanner answering', () => {
     const ghosts = watchGhosts();
     render(<Swap userInput={req({ interactionId: 'turn:input:handoff' })} />);
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(document.querySelector('.ask-resolved')).toBeNull();
     await landAnswer();
 
@@ -224,7 +225,7 @@ describe('UserInputBanner answering', () => {
     try {
       render(<Swap userInput={req({ interactionId: 'turn:input:reduced' })} />);
       fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       await landAnswer();
       const receipt = document.querySelector('.ask-resolved') as HTMLElement;
       expect(ghosts).toHaveLength(0);
@@ -245,7 +246,7 @@ describe('UserInputBanner answering', () => {
     try {
       render(<Swap userInput={req({ interactionId: 'turn:input:commit' })} />);
       fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-      fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       expect(commitStyles).not.toHaveBeenCalled();
       await landAnswer();
       expect(commitStyles).toHaveBeenCalled();
@@ -274,7 +275,7 @@ describe('UserInputBanner answering', () => {
     const ghosts = watchGhosts();
     render(<Swap userInput={req({ interactionId: 'turn:input:twice' })} extraReceipts={1} />);
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await landAnswer();
     const receipts = document.querySelectorAll<HTMLElement>('.ask-resolved');
     expect(receipts).toHaveLength(2);
@@ -301,7 +302,7 @@ describe('UserInputBanner answering', () => {
     const ghosts = watchGhosts();
     render(<TwoPanes />);
     fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await landAnswer();
     // The other pane's receipt mounts first in the commit but has its own key.
     expect(ghosts).toHaveLength(1);
@@ -314,7 +315,7 @@ describe('UserInputBanner answering', () => {
     const userInput = req({ interactionId: 'turn:input:stale' });
     const live = render(<UserInputBanner userInput={userInput} onSubmit={() => {}} onSkip={() => {}} />);
     fireEvent.click(screen.getByRole('radio', { name: /Cookies/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     live.unmount(); // e.g. the pane closed before the answer landed
     const later = Date.now() + 1000;
     vi.spyOn(Date, 'now').mockReturnValue(later);
@@ -322,7 +323,35 @@ describe('UserInputBanner answering', () => {
     render(<ResolvedUserInput userInput={resolved} />);
     const receipt = document.querySelector('.ask-resolved') as HTMLElement;
     expect(receipt.getAttribute('style')).toBeNull();
-    expect(receipt.querySelector('[aria-hidden="true"]')).toBeNull();
+    // No frozen copy of the live card (its own marks are aria-hidden too, so look for the copy itself).
+    expect(receipt.querySelector('.ask-card-ghost')).toBeNull();
+  });
+
+  it('draws a resolved request as one row a question in one card: a check, the question → the answer; an unanswered one muted', () => {
+    const two = req({
+      resolved: true,
+      questions: [
+        { question: 'Which auth approach?', header: 'Auth', options: [], multiSelect: false },
+        { question: 'Ship it?', options: [], multiSelect: false },
+      ],
+      answers: [{ question: 'Which auth approach?', answer: 'Cookies' }, { question: 'Ship it?', answer: '' }],
+    });
+    render(<ResolvedUserInput userInput={two} />);
+    const receipt = document.querySelector('.ask-resolved') as HTMLElement;
+    const rows = receipt.querySelectorAll('.ask-qa-pair');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toBe('Auth→Cookies');
+    expect(rows[0].querySelector('.ask-qa-check')).toBeTruthy();
+    expect(rows[0].querySelector('.ask-qa-answer.skipped')).toBeNull();
+    expect(rows[1].textContent).toBe('Ship it?→(skipped)');
+    expect(rows[1].querySelector('.ask-qa-check')).toBeNull();
+    expect(rows[1].querySelector('.ask-qa-answer.skipped')).toBeTruthy();
+  });
+
+  it('waits on the person with the Needs you chip and no accent dot', () => {
+    const { container } = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
+    expect(container.querySelector('.ask-card .run-chip')?.textContent).toBe('Needs you');
+    expect(container.querySelector('.ask-card-qmark')).toBeNull();
   });
 
   it('plays the entrance only for a request that just arrived', () => {
@@ -355,7 +384,7 @@ describe('UserInputBanner', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Yes/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
     fireEvent.click(screen.getByRole('radio', { name: /No/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Submit all/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send all/ }));
     expect(onSubmit).toHaveBeenCalledWith([
       { id: 'first', question: 'Same question?', answer: 'Yes' },
       { id: 'second', question: 'Same question?', answer: 'No' },
@@ -378,7 +407,7 @@ describe('UserInputBanner', () => {
     fireEvent.change(screen.getByPlaceholderText(/Other/), { target: { value: 'custom' } });
     fireEvent.click(screen.getByRole('checkbox', { name: /Two/ }));
     expect((screen.getByPlaceholderText(/Other/) as HTMLInputElement).value).toBe('custom');
-    fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }));
     const answer = onSubmit.mock.calls[0][0][0].answer as string;
     expect(answer.split(', ').sort()).toEqual(['One', 'Two', 'custom'].sort());
   });
@@ -405,7 +434,7 @@ describe('UserInputBanner', () => {
     // Picking an option turns Other off but keeps what was typed.
     expect(other.value).toBe('Sessions');
     expect(document.querySelector('.ask-card-opt-other')?.classList.contains('selected')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }));
     expect(onSubmit.mock.calls[0][0][0].answer).toBe('JWT');
   });
 
@@ -418,7 +447,7 @@ describe('UserInputBanner', () => {
     fireEvent.click(other);
     expect(screen.getByRole('radio', { name: /JWT/ }).getAttribute('aria-checked')).toBe('false');
     expect(document.querySelector('.ask-card-opt-other')?.classList.contains('selected')).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send/ }));
     expect(onSubmit.mock.calls[0][0][0].answer).toBe('Sessions');
   });
 
@@ -551,14 +580,16 @@ describe('UserInputBanner', () => {
     ]);
   });
 
-  it('keeps questions without labelled facts, or with a blank line, as written', () => {
+  it('reads a question with a blank line as a question, not as facts or a message', () => {
     expect(questionLayout('Which auth approach?')).toBeNull();
     expect(questionLayout('Send this message to "A"?\n\nStatus: done\nNext: review')).toBeNull();
     expect(questionLayout('Pick one\nsee https://example.com/a:b')).toBeNull();
     const text = 'Send this message?\n\nStatus: done';
-    render(<UserInputBanner userInput={req({ questions: [{ question: text, options: [{ label: 'Send' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(document.querySelector('.ask-card-qtext')?.textContent).toBe(text);
+    render(<UserInputBanner userInput={req({ questions: [{ question: text, header: 'Send', options: [{ label: 'Send' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    const title = document.querySelector('.ask-card-qtitle');
+    expect([...title!.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['Send this message?', 'Status: done']);
     expect(document.querySelector('.ask-card-details')).toBeNull();
+    expect(document.querySelector('.ask-card-msg')).toBeNull();
   });
 
   it('renders a question snippet as code and copies its exact source', async () => {
@@ -632,5 +663,163 @@ describe('UserInputBanner', () => {
     expect(screen.queryByRole('radio')).toBeNull();
     // From history: settled, with no hand-off to play.
     expect(document.querySelector('.ask-resolved')?.getAttribute('style')).toBeNull();
+  });
+});
+
+describe('UserInputBanner v2 layout', () => {
+  const longQuestion = 'The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race in `useChatBlockAnswer` takes longer but stops it for good. Which should I do?';
+
+  it('puts the header in a top row with the Needs you chip, and leads with the ask over its context', () => {
+    const { container } = render(<UserInputBanner userInput={req({ questions: [{
+      question: longQuestion, header: 'Flaky test', options: [{ label: 'Fix the race' }, { label: 'Add a CI retry' }], multiSelect: false,
+    }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    const meta = container.querySelector('.ask-card-meta')!;
+    expect(meta.querySelector('.ask-card-kicker')?.textContent).toBe('Flaky test');
+    expect(meta.querySelector('.run-chip')?.textContent).toBe('Needs you');
+    expect(container.querySelector('.ask-card-qtitle')?.textContent).toBe('Which should I do?');
+    const context = container.querySelector('.t-q-context')!;
+    expect(context.textContent).toContain('fails about one run in twenty.');
+    expect(context.querySelector('code')?.textContent).toBe('useChatBlockAnswer');
+    expect(context.textContent).not.toContain('Which should I do?');
+    expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('Which should I do?');
+  });
+
+  it('calls a question without a header a Question, and draws inline code and bold in titles and options', () => {
+    const { container } = render(<UserInputBanner userInput={req({ questions: [{
+      question: 'Run `npm test` **now**?',
+      options: [{ label: 'Run `test:file`', description: 'Only **this** file.' }, { label: 'Skip it' }],
+      multiSelect: false,
+    }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    expect(container.querySelector('.ask-card-kicker')?.textContent).toBe('Question');
+    const title = container.querySelector('.ask-card-qtitle')!;
+    expect(title.querySelector('code')?.textContent).toBe('npm test');
+    expect(title.querySelector('strong')?.textContent).toBe('now');
+    const first = screen.getByRole('radio', { name: /Run test:file/ });
+    expect(first.querySelector('.ask-card-opt-name code')?.textContent).toBe('test:file');
+    expect(first.querySelector('.ask-card-opt-desc strong')?.textContent).toBe('this');
+    expect(first.textContent).not.toContain('`');
+  });
+
+  it('reads a long question with no ask as prose', () => {
+    const text = 'I merged the branch into dev, ran the focused tests and the typecheck, and pushed nothing; the release job is idle until you start it from the dashboard.';
+    const { container } = render(<UserInputBanner userInput={req({ questions: [{ question: text, options: [{ label: 'OK' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    expect(container.querySelector('.ask-card-qprose')?.textContent).toBe(text);
+    expect(container.querySelector('.ask-card-qtitle')).toBeNull();
+  });
+
+  it('shows the Recommended mark as a tag and still sends the label as written', async () => {
+    const onSubmit = vi.fn();
+    const userInput = req({ questions: [{
+      question: 'Which fix?',
+      options: [{ label: 'Fix the race (recommended)', description: 'About an hour.' }, { label: 'Add a CI retry', description: 'Five minutes.' }],
+      multiSelect: false,
+    }] });
+    const { container } = render(<UserInputBanner userInput={userInput} onSubmit={onSubmit} onSkip={() => {}} />);
+    const fix = screen.getByRole('radio', { name: /Fix the race/ });
+    expect(fix.querySelector('.ask-card-opt-name')?.textContent).toBe('Fix the raceRecommended');
+    expect(fix.querySelector('.ask-card-rec')?.textContent).toBe('Recommended');
+    expect(fix.textContent).not.toMatch(/\(recommended\)/i);
+    expect(container.querySelectorAll('.ask-card-rec')).toHaveLength(1);
+    fireEvent.click(fix);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSubmit).toHaveBeenCalledWith([{ question: 'Which fix?', answer: 'Fix the race (recommended)' }]);
+
+    // The receipt names the pick as the card showed it.
+    render(<ResolvedUserInput userInput={{ ...userInput, resolved: true, answers: [{ question: 'Which fix?', answer: 'Fix the race (recommended)' }] }} />);
+    expect(document.querySelector('.ask-resolved .ask-qa-answer')?.textContent).toBe('Fix the race');
+  });
+
+  it('lays short options out as a row at their own width, and longer ones in the card\'s columns with Other counted', () => {
+    const short = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
+    const row = short.container.querySelector('.ask-card-options') as HTMLElement;
+    expect(row.hasAttribute('data-flow')).toBe(true);
+    short.unmount();
+
+    const long = render(<UserInputBanner userInput={req({ questions: [{
+      question: 'Which layout?',
+      options: ['Groups', 'Two columns', 'Search first'].map((label) => ({ label, description: `${label}, and what it costs on a phone.` })),
+      multiSelect: false,
+    }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    const grid = long.container.querySelector('.ask-card-options') as HTMLElement;
+    expect(grid.hasAttribute('data-flow')).toBe(false);
+    // Three options and Other: 2 × 2 where two or three fit, one row of four where four fit.
+    expect(grid.style.getPropertyValue('--cb-at2')).toBe('2');
+    expect(grid.style.getPropertyValue('--cb-at3')).toBe('2');
+    expect(grid.style.getPropertyValue('--cb-at4')).toBe('4');
+    // Other is the list's last tile.
+    expect(grid.lastElementChild?.classList.contains('ask-card-opt-other')).toBe(true);
+  });
+
+  it('types Other in place in its own tile: solid once it has text, chosen while it is the answer', () => {
+    render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
+    const tile = () => document.querySelector('.ask-card-opt-other') as HTMLElement;
+    expect(tile().classList.contains('has-text')).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('Other — type your own…'), { target: { value: 'Sessions' } });
+    expect(tile().classList.contains('has-text')).toBe(true);
+    expect(tile().classList.contains('selected')).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
+    expect(tile().classList.contains('has-text')).toBe(true);
+    expect(tile().classList.contains('selected')).toBe(false);
+  });
+
+  it('shows Michi\'s own message approval whole in a box that names its recipient, never folded', () => {
+    const message = [
+      'The wake test passed on all three runtimes.',
+      '',
+      'Changes:',
+      '- Drop the SubAgent row',
+      '- Keep the run list',
+      '',
+      '```ts',
+      'const showSubagentRow = false;',
+      '```',
+      '',
+      ...Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the report, long enough to fold anywhere else.`),
+    ].join('\n');
+    const question = `Send this message to "Delegation wake test" in Michi?\nIt runs in Trust: its tools run without asking.\n\n${message}`;
+    const { container } = render(<UserInputBanner userInput={req({ questions: [{
+      question, header: 'Send msg', options: [{ label: 'Send' }, { label: "Don't send" }], multiSelect: false,
+    }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    expect(container.querySelector('.ask-card-kicker')?.textContent).toBe('Send msg');
+    expect(container.querySelector('.ask-card-qtitle')?.textContent).toBe('Send this message to "Delegation wake test" in Michi?');
+    expect(container.querySelector('.t-q-context')?.textContent).toBe('It runs in Trust: its tools run without asking.');
+    const box = container.querySelector('.ask-card-msg')!;
+    expect(box.querySelector('.ask-card-msg-to')?.textContent).toBe('To Delegation wake test in Michi');
+    const body = box.querySelector('.ask-card-msg-body')!;
+    expect(body.querySelector('pre code')?.textContent).toBe('const showSubagentRow = false;');
+    expect([...body.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Drop the SubAgent row', 'Keep the run list']);
+    expect(body.textContent).toContain('Line 12 of the report');
+    expect(body.querySelector('[data-folded], .is-clamped')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Show all/ })).toBeNull();
+    expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('Send this message to "Delegation wake test" in Michi?');
+
+    // The same words under another header are a question, not a message.
+    cleanup();
+    const other = render(<UserInputBanner userInput={req({ questions: [{ question, header: 'Relay', options: [{ label: 'Send' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
+    expect(other.container.querySelector('.ask-card-msg')).toBeNull();
+  });
+
+  it('keeps the step count left, Skip and the primary right, without glyphs, the primary at one width', () => {
+    const { container } = render(<UserInputBanner userInput={multiReq()} onSubmit={() => {}} onSkip={() => {}} />);
+    const footer = container.querySelector('.ask-card-footer')!;
+    expect(footer.firstElementChild?.classList.contains('ask-card-steps')).toBe(true);
+    const actions = footer.querySelector('.ask-card-actions')!;
+    expect([...actions.querySelectorAll('button')].map((button) => button.querySelector('[data-on]')?.textContent)).toEqual(['Skip all', 'Next']);
+    const primary = screen.getByRole('button', { name: 'Next' });
+    // Its other labels hold the width, unseen and unread.
+    expect([...primary.querySelectorAll('[aria-hidden="true"]')].map((label) => label.textContent)).toEqual(['Send all', 'Sending…']);
+    expect(footer.textContent).not.toMatch(/[✓→]/);
+    expect(footer.querySelector('svg')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Next question' }));
+    expect(screen.getByRole('button', { name: 'Send all' })).toBe(primary);
+  });
+
+  it('names a long receipt question by its ask when it has no header', () => {
+    render(<ResolvedUserInput userInput={req({
+      resolved: true,
+      questions: [{ question: longQuestion, options: [], multiSelect: false }],
+      answers: [{ question: longQuestion, answer: 'Fix the race' }],
+    })} />);
+    expect(document.querySelector('.ask-qa-question')?.textContent).toBe('Which should I do?');
   });
 });

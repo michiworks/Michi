@@ -121,6 +121,15 @@ describe('input projection', () => {
     for (const title of ['Bash', 'Workflow', 'Writer', 'rewrite', 'Task', '', undefined]) assert.equal(isParsedInputTool(title, 'tool'), false, String(title));
   });
 
+  test("passes show_to_user's message whole under every runtime's title: the window draws it after a folded turn", () => {
+    const message = JSON.stringify({ text: 'Retest on the device.\n'.repeat(180) });
+    assert.ok(message.length > TOOL_OUTPUT_TRANSPORT_LIMIT);
+    for (const title of ['mcp____michi_internal____show_to_user', 'show_to_user', '@michi/show_to_user', 'Running: @michi/show_to_user']) {
+      assert.equal(projectToolInput(message, [title], 'tool'), message, title);
+    }
+    assert.notEqual(projectToolInput(message, ['mcp__other__show_to_user_x'], 'tool'), message, 'not another tool');
+  });
+
   test("passes Crew's michi_call_tool input whole only when it wraps a parsed tool or does not name one", () => {
     const crew = 'mcp:michi-crew-runtime:michi_call_tool';
     const wraps = (tool: string) => JSON.stringify({ tool, arguments: { content: LONG_LOG } });
@@ -510,7 +519,10 @@ describe('HTTP writers', () => {
     const response = await fetch(`${base}/chats/background/subscribe`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ includeForeground: true, cursors: {} }), signal: controller.signal,
     });
-    const received = frames(await readUntil(response, 'end-of-test'));
+    const all = frames(await readUntil(response, 'end-of-test'));
+    // The owner's running-work snapshot opens the feed (services/runningWork); the hub's frames follow it.
+    assert.equal(all[0].event, 'running_work');
+    const received = all.filter((frame) => frame.event !== 'running_work');
     assert.deepEqual(sent, copies);
     const update = (i: number) => (received[i].event === 'foreground_event' ? received[i].data.data : received[i].data) as { output?: string };
     assert.equal(received[1].event, 'foreground_event');

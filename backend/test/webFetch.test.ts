@@ -13,7 +13,7 @@ import zlib from 'node:zlib';
 import { isBlockedAddress } from '../src/services/webFetch/addressPolicy';
 import { ContentCache } from '../src/services/webFetch/contentCache';
 import { htmlToText } from '../src/services/webFetch/htmlToText';
-import { checkFetchUrl, safeGet, WebFetchError, type ResolvedAddress } from '../src/services/webFetch/safeRequest';
+import { safeGet, WebFetchError, type ResolvedAddress } from '../src/services/webFetch/safeRequest';
 import { createWebFetcher, formatFetchContentForAgent, type WebFetcherOptions } from '../src/services/webFetch';
 import { closeDb, initDb } from '../src/services/db';
 import { updateAgentConfig } from '../src/services/agentConfig';
@@ -254,10 +254,6 @@ describe('SSRF guard', () => {
     } finally {
       await server.close();
     }
-  });
-
-  test('checkFetchUrl drops the fragment so a page has one cache key', () => {
-    assert.equal(checkFetchUrl(' https://Example.COM/a?b=1#frag ').href, 'https://example.com/a?b=1');
   });
 });
 

@@ -10,8 +10,10 @@ import type { ChatHub } from '../../agents/chatHub';
 import { chatHubAwaitingUser } from '../chatAwaitingUser';
 import { ownerMatchParams, ownerMatchSql } from '../agentOwner';
 import { getDb } from '../db';
+import { silentCollaborationTurnSql } from '../collaborationTurnSql';
 import { archiveGroupSql, liveConversationSql } from '../nodeLifecycleSql';
 import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql } from './chatBlockWait';
+import { pendingWakeSql } from '../wakes/wakeStore';
 import { homeHiddenJoin, pageShownOnHome } from './homeVisibility';
 import { spacesHomeSectionLimits, type EffectiveSectionLimit } from './layoutRules';
 
@@ -96,10 +98,39 @@ type ConversationRow = {
   reply_id: string | null; reply: string | null; replied: number; last_message_at: number | null; viewed_at: number | null;
   /** The reply shows a card, a form, poll, choice or buttons (show_blocks): chatBlockAsk says whether one waits on the user. */
   shows_card: number;
+  /** The turn is a silent collaboration turn (collaborationTurnSql.ts): nothing in it is for the user, its cards aside. */
+  silent: number;
+  /** Michi still owes the chat a wake (services/wakes/): its work goes on, so it is not Just done yet. */
+  wake_pending: number;
 };
 
 const TRAILING_QUESTION_SQL = "substr(rtrim(COALESCE(a.content,''),' '||char(9)||char(10)||char(13)),-1) IN ('?','？')";
 const SCHEDULED_SQL = "COALESCE(json_extract(CASE WHEN json_valid(um.metadata) THEN um.metadata ELSE '{}' END,'$.scheduledJobId'),'')";
+
+/** A conversation and its latest turn: what classifying one reads. Joins n (node), w (workspace), t (latest turn), a (its reply), um (its user message). */
+const CONVERSATION_COLUMNS = `t.turn_id,n.id AS node_id,n.workspace_id,n.title,n.created_at AS node_created_at,n.viewed_at,
+      CASE WHEN trim(COALESCE(n.title,''))='' THEN (SELECT f.content FROM messages f WHERE f.node_id=n.id AND f.role='user'
+        AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user,
+      w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
+      t.status AS turn_status,t.stop_reason,t.error,t.started_at,t.updated_at,t.completed_at,
+      a.id AS reply_id,a.content AS reply,${replyShowsCardSql('a')} AS shows_card,
+      ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
+      EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+      (SELECT MAX(m.created_at) FROM messages m WHERE m.node_id=n.id) AS last_message_at,
+      ${pendingWakeSql('n')} AS wake_pending`;
+
+/**
+ * The node's latest turn, by rowid: idx_turns_node_started (node_id,
+ * started_at, and so rowid) holds the order, so finding it reads the index
+ * alone and the turn is one rowid seek.
+ */
+const LATEST_TURN = 'LEFT JOIN turns t ON t.rowid=(SELECT l.rowid FROM turns l WHERE l.node_id=n.id ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)';
+const REPLY_JOIN = 'LEFT JOIN messages a ON a.id=t.assistant_message_id AND a.node_id=n.id';
+const INPUT_JOIN = 'LEFT JOIN messages um ON um.id=t.user_message_id AND um.node_id=n.id';
+const LATEST_TURN_JOIN = `${LATEST_TURN}
+    ${REPLY_JOIN}
+    ${INPUT_JOIN}`;
 
 /**
  * The conversations the Home may name, each with its latest turn. Left out:
@@ -107,32 +138,22 @@ const SCHEDULED_SQL = "COALESCE(json_extract(CASE WHEN json_valid(um.metadata) T
  * scheduled-job run, archived and trashed conversations, archived or trashed
  * workspaces and workspaces hidden from Spaces. Callers also drop the hidden
  * system workspaces (the Meta agent's and the assistant's) by their settings.
+ * Without `reply` there is no `a`: one row per conversation either way, as
+ * a reply's id is unique, so a count needs no read of the (large) reply rows.
  */
-
-/** A conversation and its latest turn: what classifying one reads. Joins n (node), w (workspace), t (latest turn), a (its reply). */
-const CONVERSATION_COLUMNS = `t.turn_id,n.id AS node_id,n.workspace_id,n.title,n.created_at AS node_created_at,n.viewed_at,
-      CASE WHEN trim(COALESCE(n.title,''))='' THEN (SELECT f.content FROM messages f WHERE f.node_id=n.id AND f.role='user'
-        AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user,
-      w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
-      t.status AS turn_status,t.stop_reason,t.error,t.started_at,t.updated_at,t.completed_at,
-      a.id AS reply_id,a.content AS reply,${replyShowsCardSql('a')} AS shows_card,
-      EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
-      (SELECT MAX(m.created_at) FROM messages m WHERE m.node_id=n.id) AS last_message_at`;
-
-const LATEST_TURN_JOIN = `LEFT JOIN turns t ON t.turn_id=(SELECT l.turn_id FROM turns l WHERE l.node_id=n.id ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
-    LEFT JOIN messages a ON a.id=t.assistant_message_id AND a.node_id=n.id`;
-
-const CONVERSATIONS_FROM = `FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
+function conversationsFrom(reply: boolean): string {
+  return `FROM nodes n JOIN workspaces w ON w.id=n.workspace_id
     LEFT JOIN trees tr ON tr.id=n.tree_id
     ${homeHiddenJoin('w')}
-    ${LATEST_TURN_JOIN}
-    LEFT JOIN messages um ON um.id=t.user_message_id AND um.node_id=n.id
+    ${LATEST_TURN}
+    ${reply ? REPLY_JOIN : ''}
+    ${INPUT_JOIN}
     WHERE n.kind='chat' AND ${liveConversationSql({ node: 'n', tree: 'tr' })} AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
       AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND hp.hidden_at IS NULL
       AND ${ownerMatchSql()}
       AND (t.turn_id IS NOT NULL OR EXISTS(SELECT 1 FROM messages e WHERE e.node_id=n.id))
       AND ${SCHEDULED_SQL}=''`;
+}
 
 const ownerParams = (ownerUserId: string): string[] => [ownerUserId, ...ownerMatchParams(ownerUserId)];
 
@@ -140,14 +161,16 @@ const ownerParams = (ownerUserId: string): string[] => [ownerUserId, ...ownerMat
  * With `candidatesSince`, only conversations that can be in a section: a
  * running turn, a failed one, a reply ending in a question or showing a card
  * younger than CHAT_BLOCK_WAIT_MAX_AGE_MS, or one that completed after that
- * time.
+ * time. SQLite tests these left to right and stops at the first that holds:
+ * the turn's own times first, the reply's blocks only for a recent turn, and
+ * its text last, for what neither time lets in.
  */
 function conversationRows(ownerUserId: string, candidatesSince: number | null, now: number): ConversationRow[] {
   const candidates = candidatesSince === null ? '' : `AND (t.status IN ('active','error')
-      OR (t.status='completed' AND (${TRAILING_QUESTION_SQL} OR t.completed_at>?
-        OR (${replyShowsCardSql('a')} AND COALESCE(t.completed_at,t.updated_at,t.started_at)>=?))))`;
+      OR (t.status='completed' AND (t.completed_at>?
+        OR (COALESCE(t.completed_at,t.updated_at,t.started_at)>=? AND ${replyShowsCardSql('a')}) OR ${TRAILING_QUESTION_SQL})))`;
   const sql = `SELECT ${CONVERSATION_COLUMNS}
-    ${CONVERSATIONS_FROM} ${candidates}`;
+    ${conversationsFrom(true)} ${candidates}`;
   const params: Array<string | number> = ownerParams(ownerUserId);
   if (candidatesSince !== null) params.push(candidatesSince, now - CHAT_BLOCK_WAIT_MAX_AGE_MS);
   return (getDb().prepare(sql).all(...params) as unknown as ConversationRow[])
@@ -209,6 +232,8 @@ function waitingFor(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId:
     const ask = chatBlockAsk(ownerUserId, row.node_id);
     if (ask) return ask.waiting ? { summary: chatBlockWaitSummary(ask.waiting), at } : null;
   }
+  // A silent collaboration turn's reply went to another thread: its question is not the user's.
+  if (row.silent) return null;
   const reply = row.reply ?? '';
   if (/[?？]$/.test(reply.trimEnd())) return { summary: `Asked: ${lastQuestion(reply)}`, at };
   return null;
@@ -241,7 +266,8 @@ function classify(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: s
   const wait = waitingFor(row, live, ownerUserId, now);
   if (wait && !failureSettled(row, wait.at, now)) return { state: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', item: conversationItem(row, wait.at, wait.summary) };
   // A message written after it completed, or having it on screen since, means the user was there since.
-  if (row.turn_status === 'completed' && !row.replied && row.completed_at !== null && row.completed_at > since
+  // A silent collaboration turn is no news (collaborationTurnSql.ts), and a chat still owed a wake is not done yet.
+  if (row.turn_status === 'completed' && !row.replied && !row.silent && !row.wake_pending && row.completed_at !== null && row.completed_at > since
     && !(row.viewed_at !== null && row.viewed_at >= row.completed_at)) {
     return { state: 'done', item: conversationItem(row, row.completed_at, stoppedNote(row) ?? firstLine(row.reply ?? '')) };
   }
@@ -400,7 +426,7 @@ function classified(input: HomeSectionsInput, every: boolean, includeHidden = fa
 
 /** How many conversations All threads lists. */
 export function conversationCount(ownerUserId: string): number {
-  const rows = getDb().prepare(`SELECT w.settings,COUNT(*) AS n ${CONVERSATIONS_FROM} GROUP BY w.id`)
+  const rows = getDb().prepare(`SELECT w.settings,COUNT(*) AS n ${conversationsFrom(false)} GROUP BY w.id`)
     .all(...ownerParams(ownerUserId)) as unknown as Array<{ settings: string | null; n: number }>;
   return rows.reduce((sum, row) => (isSystemWorkspaceSettings(row.settings) ? sum : sum + row.n), 0);
 }
@@ -414,7 +440,9 @@ export function conversationCount(ownerUserId: string): number {
  * done leaves out a conversation the user had on screen after it completed
  * (`nodes.viewed_at`), and Waiting and Stalled a failed one the same way, or
  * once it is a week old (failureSettled); the client also drops the ones
- * this window opened since its last read.
+ * this window opened since its last read. A latest turn that is a silent
+ * collaboration turn (collaborationTurnSql.ts) is not done, and its reply's
+ * question asks the user nothing; its cards still wait on the user.
  */
 export function homeSections(input: HomeSectionsInput): SpacesHomeSectionsDto {
   const { now, since, list } = classified(input, false);

@@ -15,13 +15,13 @@ export default function EmptyThreads() {
       }}
     >
       <div style={{ fontSize: 'var(--fs-3xl)', color: 'var(--term-fg)', marginBottom: 8 }}>
-        ▂ all threads archived
+        All threads archived
       </div>
       <div style={{ fontSize: 'var(--fs-md)', marginBottom: 16 }}>
         Start a new thread or unarchive one.
       </div>
       <Button variant="primary" onClick={() => window.dispatchEvent(new CustomEvent('michi:goto-home'))}>
-        + new thread ({kbd('mod', 'T')})
+        New thread ({kbd('mod', 'T')})
       </Button>
     </div>
   );

@@ -37,13 +37,12 @@ import { setupAssistantRoutes } from '../src/routes/assistant';
 import { createLocalOriginGuard } from '../src/routes/middleware/localControl';
 import { setupBackupRoutes } from '../src/routes/backup';
 import {
-  activateAssistantConversation, assistantCwd, assistantCwdFor, assistantPurposeOf, ensureAssistant, isAssistantNode, isAssistantWorkspace,
+  activateAssistantConversation, assistantCwd, assistantCwdFor, ensureAssistant, isAssistantNode, isAssistantWorkspace,
   resetAssistant, updateAssistantSettings,
 } from '../src/assistant/store';
 import { assistantPurposeKey } from '../src/assistant/identity';
-import { MAIN_TOOL_NAMES, assistantInstructionsFor } from '../src/assistant/policy';
+import { assistantInstructionsFor } from '../src/assistant/policy';
 import { makeCheckinNode } from './helpers/checkinNodes';
-import { createHash } from 'node:crypto';
 import { ChatHub, chatHub } from '../src/agents/chatHub';
 
 let captured: Array<NewAgentSessionOptions & { runtimeId: string }> = [];
@@ -376,22 +375,6 @@ describe('Michi assistant', () => {
       assert.equal((await get()).body.nodeId, current.nodeId);
       mocked.mock.restore();
     }
-  });
-
-  test('one conversation for every area (DESIGN-v2 §1.1): V binds main on the v3 hash, and the Scheduled window\'s routes are gone', async () => {
-    const v = (await get()).body as MichiAssistantInfo;
-    assert.equal(assistantPurposeOf(v.nodeId), 'main');
-    assert.equal((await fetch(`${base}/api/assistant/schedule`)).status, 404);
-    assert.equal((await fetch(`${base}/api/assistant/schedule/reset`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ nodeId: v.nodeId }),
-    })).status, 404);
-    const manager = new ChatManager(undefined, tmpDir);
-    const binding = (await manager.resolvePrimaryAgentBinding({ ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: v.workspaceId, nodeId: v.nodeId }))!;
-    assert.equal(primaryAgentSessionOptions(binding).bootstrapInstructions, MAIN_INSTRUCTIONS);
-    assert.equal(binding.profileHash, createHash('sha256').update(JSON.stringify({
-      assistant: 3, purpose: 'main', restricted: false, instructions: MAIN_INSTRUCTIONS, tools: MAIN_TOOL_NAMES,
-      runtimeProfile: binding.effectiveDefinition.runtimeProfile,
-    })).digest('hex'), 'a new hash: a session from before the merge starts over once');
   });
 
   test('a check-in\'s node is never the user\'s to pick for, switch to or start over (DESIGN-v2 §2.5)', async () => {

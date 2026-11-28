@@ -1,0 +1,11 @@
+/* BackgroundCommandsLine: an agent line (AgentLineBlocks.css) whose icon
+   column holds one breathing run dot per command, two at most. */
+.background-commands-line__dots { display: inline-flex; align-items: center; gap: 3px; }
+.background-commands-line__dots .term-dot-i { width: 6px; height: 6px; }
+.background-commands-line__check { color: var(--term-digest); }
+/* The elapsed time ticks in whole seconds; tabular figures keep it from jittering. */
+.background-commands-line__rest { font-variant-numeric: tabular-nums; }
+/* No duration column: the elapsed time follows the name in the sentence. */
+.background-commands-line .agent-line__meta { min-width: 0; }
+/* Right under the reply's meta line: the transcript's own gap is the space. */
+.background-commands-line { margin: 0 0 6px; }

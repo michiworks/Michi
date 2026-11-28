@@ -7,6 +7,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { LayoutGroupContext, motion, useReducedMotionConfig } from 'motion/react';
 import { PlusIcon } from '../../../icons';
+import { CjkWrap } from '../../../../ui/CjkWrap';
 import type { MichiDatabase, MichiDbColumn, MichiDbRow, DatabaseRowStatus } from 'michi-shared';
 import { isTaskDb } from 'michi-shared';
 import { ThreadStateDot } from '../../ThreadStateDot';
@@ -479,7 +480,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
       <DragOverlay dropAnimation={reduced ? null : DROP}>
         {drag && (
           <div className="michi-card michi-db-ghost" aria-hidden="true">
-            <span className="michi-card__title"><span>{rowTitle(db, drag.row)}</span></span>
+            <span className="michi-card__title"><span><CjkWrap text={rowTitle(db, drag.row)} /></span></span>
           </div>
         )}
       </DragOverlay>
@@ -589,10 +590,10 @@ const CardBody = memo(function CardBody({ db, row, facts, now, agentDone, titleI
     <>
       <span className="michi-card__title">
         {agentDone && <ThreadStateDot state="done" doneBy="agent" size={9} />}
-        <span id={titleId}>{rowTitle(db, row)}</span>
+        <span id={titleId}><CjkWrap text={rowTitle(db, row)} /></span>
       </span>
       {agentDone && <span className="michi-card__agent">Agent says done</span>}
-      {threads && line && <span className="michi-card__next">{line}</span>}
+      {threads && line && <span className="michi-card__next"><CjkWrap text={line} /></span>}
       {threads ? (
         <span className="michi-card__foot">
           <span className="michi-card__project">{project}</span>

@@ -119,3 +119,25 @@
   .skills-dialog .ui-input { min-height: 44px; }
   .skills-dialog footer .ui-btn { min-height: 44px; }
 }
+
+.skills-mono, .skills-raw, .skills-hint, .skills-path {
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0;
+}
+.skills-settings .settings-history__end { min-width: 0; }
+.skills-settings :is(.settings-history__card, .settings-history__empty) { margin-inline: 4px; }
+.terminal-settings[data-stacked] .skills-settings :is(.settings-history__card, .settings-history__empty) { margin-inline: 0; }
+.skills-settings .settings-history__error ul { padding: 0; list-style: none; }
+.skills-dialog .skills-field__error { color: var(--term-danger-text); }
+.skills-rendered h1 { font-size: var(--fs-3xl); }
+.skills-rendered h2 { font-size: var(--fs-xl); }
+.skills-location { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.terminal-settings-content:has(.skills-instructions), .skills-settings:has(.skills-instructions), .skills-settings .settings-history__detail:has(.skills-instructions) { flex: 1; display: flex; flex-direction: column; }
+.skills-settings .settings-history__detail-actions { margin-top: auto; }
+.skills-settings .settings-history__toolbar { flex-wrap: wrap; }
+.skills-settings .skills-problem { display: flex; gap: 6px; align-items: center; color: var(--term-waiting-text); }
+.skills-error, .skills-status { padding-left: 52px; }
+.skills-status::before { content: ''; width: 12px; height: 12px; border: 1px solid var(--term-line); border-top-color: var(--term-mid); border-radius: 50%; animation: skills-spin 1s linear infinite; }
+@keyframes skills-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .skills-status::before { animation: none; } }
+.terminal-settings .skills-settings :is(.ui-input, .ui-select), .skills-dialog .ui-input { background: var(--term-surface); border: 1px solid var(--term-line); }

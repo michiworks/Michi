@@ -8,23 +8,30 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { AttentionFeed } from '../src/services/attention/attentionFeed';
 import { AttentionService } from '../src/services/attention/attentionService';
 import { AttentionWakeFacts } from '../src/services/attention/attentionWakeFacts';
+import { turnViewOf } from '../src/services/collaborationTurn';
+import { oweWake, settleWake as settleOwedWake } from '../src/services/wakes/wakeStore';
 import { completeTurn, done, ev, manualClock, permission, records, turnStart } from './helpers/attentionHarness';
 
 // send_to_thread exchanges: only an exchange's end is a completion to call
 // the user to. Wake records are written here column by column, as
-// services/threadMessageWakeStore.ts writes them (migration 0065).
+// services/threadMessageWakeStore.ts writes them (migration 0065). A thread
+// message's or reply's turn is a collaboration turn (shared
+// collaborationTurn.ts): it counts as a completion only once it called
+// show_to_user (`shown`), and then these rules apply to it as to any turn.
 
 let dir: string;
 let previousData: string | undefined;
 let previousCloud: string | undefined;
 let stops: Array<() => void> = [];
 
-function setup() {
+function setup({ folded = false }: { folded?: boolean } = {}) {
   const clock = manualClock();
   const errors: unknown[] = [];
   const service = new AttentionService({
     presence: { isTargetVisibleInFocusedWindow: () => false }, feed: new AttentionFeed(), clock,
     onError: (_message, error) => errors.push(error),
+    // As server.ts wires it: what an agent showed the user from a folded turn notifies.
+    ...(folded ? { isFoldedTurn: (nodeId: string, turnId: string) => turnViewOf(nodeId, turnId) === 'folded' } : {}),
   });
   service.start();
   stops.push(() => {
@@ -48,11 +55,14 @@ const message = (fromNodeId: string): DurableMessageMetadata => ({ threadMessage
 const reply = (fromNodeId: string): DurableMessageMetadata => ({ threadMessage: { fromNodeId, fromTitle: 'Peer', kind: 'reply', hop: 2 } });
 
 /** One turn, observed and persisted the way ChatHub runs it. */
-function runTurn(service: AttentionService, nodeId: string, turnId: string, metadata?: DurableMessageMetadata): void {
+function runTurn(service: AttentionService, nodeId: string, turnId: string, metadata?: DurableMessageMetadata, options: { shown?: boolean } = {}): void {
   service.observeChatEvent(turnStart(nodeId, turnId, metadata));
-  completeTurn(nodeId, 'ws-a', turnId, metadata);
+  completeTurn(nodeId, 'ws-a', turnId, metadata, options);
   service.observeChatEvent(done(nodeId, turnId));
 }
+
+const shown = { shown: true };
+const completions = (nodeId: string) => (getDb().prepare('SELECT completion_seq FROM nodes WHERE id = ?').get(nodeId) as { completion_seq: number }).completion_seq;
 
 const finished = () => records().filter((row) => row.kind === 'finished').map((row) => [row.key, row.fact]);
 
@@ -89,19 +99,36 @@ describe('wake', () => {
     service.observeChatEvent(done('n-a', 'ta1'));
     clock.advance(1_000);
     assert.deepEqual(finished(), [], 'the sender handed the task on: its chain goes on');
-    completeTurn('n-b', 'ws-a', 'tb1', message('n-a'));
+    completeTurn('n-b', 'ws-a', 'tb1', message('n-a'), shown);
     service.observeChatEvent(done('n-b', 'tb1'));
     settleWake('tb1', 'delivering');
     clock.advance(1_000);
     assert.deepEqual(finished(), [], 'the target\'s answer goes back to the sender by itself');
     service.observeChatEvent(turnStart('n-a', replyTo('tb1'), reply('n-b')));
     settleWake('tb1', 'delivered');
-    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'));
+    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'), shown);
     service.observeChatEvent(done('n-a', replyTo('tb1')));
     clock.advance(1_000);
     assert.deepEqual(finished(), [['node:n-a', 'completion:2']], 'the reply that asks for nothing more ends the exchange');
     const target = getDb().prepare("SELECT completion_seq, seen_completion_seq FROM nodes WHERE id = 'n-b'").get() as Record<string, number>;
-    assert.deepEqual({ ...target }, { completion_seq: 1, seen_completion_seq: 0 }, 'the target\'s answer still counts as unread');
+    assert.deepEqual({ ...target }, { completion_seq: 1, seen_completion_seq: 0 }, 'the target\'s answer, shown to the user, still counts as unread');
+  });
+
+  test('what the target showed the user notifies even inside the exchange; its plain answers stay hand-offs', () => {
+    const { clock, service } = setup({ folded: true });
+    service.observeChatEvent(turnStart('n-a', 'ta1'));
+    wake('tb1', 'n-a', 'ta1', 'n-b');
+    service.observeChatEvent(turnStart('n-b', 'tb1', message('n-a')));
+    completeTurn('n-a', 'ws-a', 'ta1');
+    service.observeChatEvent(done('n-a', 'ta1'));
+    completeTurn('n-b', 'ws-a', 'tb1', message('n-a'), shown);
+    service.observeChatEvent(done('n-b', 'tb1'));
+    clock.advance(1_000);
+    assert.deepEqual(finished(), [['node:n-b', 'completion:1']], 'the target chose to tell the user: it notifies');
+    settleWake('tb1', 'delivered');
+    runTurn(service, 'n-a', replyTo('tb1'), reply('n-b'));
+    clock.advance(1_000);
+    assert.deepEqual(finished(), [['node:n-b', 'completion:1']], 'a reply that showed the user nothing adds nothing');
   });
 
   test('a reply that wakes again is a hand-off too: only the last reply notifies', () => {
@@ -115,13 +142,13 @@ describe('wake', () => {
     settleWake('tb1', 'delivered');
     service.observeChatEvent(turnStart('n-a', replyTo('tb1'), reply('n-b')));
     wake('tb2', 'n-a', replyTo('tb1'), 'n-b');
-    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'));
+    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'), shown);
     service.observeChatEvent(done('n-a', replyTo('tb1')));
     runTurn(service, 'n-b', 'tb2', message('n-a'));
     clock.advance(1_000);
     assert.deepEqual(finished(), [], 'two hand-offs on each side so far');
     settleWake('tb2', 'delivered');
-    runTurn(service, 'n-a', replyTo('tb2'), reply('n-b'));
+    runTurn(service, 'n-a', replyTo('tb2'), reply('n-b'), shown);
     clock.advance(1_000);
     assert.deepEqual(finished(), [['node:n-a', 'completion:3']]);
   });
@@ -140,12 +167,31 @@ describe('wake', () => {
     completeTurn('n-c', 'ws-a', 'tc1');
     service.observeChatEvent(done('n-c', 'tc1'));
     getDb().prepare("UPDATE nodes SET deleted_at = 5 WHERE id = 'n-c'").run();
-    completeTurn('n-b', 'ws-a', 'tb1', message('n-c'));
+    completeTurn('n-b', 'ws-a', 'tb1', message('n-c'), shown);
     service.observeChatEvent(done('n-b', 'tb1'));
     settleWake('tb1', 'undeliverable');
     clock.advance(1_000);
     assert.deepEqual(finished().sort(), [['node:n-a', 'completion:1'], ['node:n-b', 'completion:1']],
       'the abandoned sender\'s turn, and the answer that reaches nobody else');
+  });
+
+  test('turns that showed the user nothing neither count nor notify, wherever they are in the exchange', () => {
+    const { clock, service } = setup();
+    service.observeChatEvent(turnStart('n-a', 'ta1'));
+    wake('tb1', 'n-a', 'ta1', 'n-b');
+    completeTurn('n-a', 'ws-a', 'ta1');
+    service.observeChatEvent(done('n-a', 'ta1'));
+    runTurn(service, 'n-b', 'tb1', message('n-a'));
+    settleWake('tb1', 'delivered');
+    runTurn(service, 'n-a', replyTo('tb1'), reply('n-b'));
+    clock.advance(1_000);
+    assert.deepEqual(finished(), [], 'the exchange ended without telling the user anything');
+    assert.deepEqual([completions('n-a'), completions('n-b')], [1, 0], 'only the person\'s own turn left something to read');
+    // A message whose answer can reach nobody, and that showed nothing: still nothing (shown, it notifies: above).
+    wake('tb2', 'n-c', null, 'n-b', 'undeliverable');
+    runTurn(service, 'n-b', 'tb2', message('n-c'));
+    clock.advance(1_000);
+    assert.deepEqual([finished(), completions('n-b')], [[], 0]);
   });
 });
 
@@ -169,7 +215,7 @@ describe('wait', () => {
     // The wait timed out (or the sender never waited), and its turn ended first.
     completeTurn('n-a', 'ws-a', 'ta1');
     service.observeChatEvent(done('n-a', 'ta1'));
-    completeTurn('n-b', 'ws-a', 'tb1', message('n-a'));
+    completeTurn('n-b', 'ws-a', 'tb1', message('n-a'), shown);
     service.observeChatEvent(done('n-b', 'tb1'));
     clock.advance(1_000);
     assert.deepEqual(finished(), [['node:n-a', 'completion:1'], ['node:n-b', 'completion:1']]);
@@ -178,7 +224,7 @@ describe('wait', () => {
     service.observeChatEvent(turnStart('n-b', 'tb2', message('n-c')));
     service.observeChatEvent(ev('error', { nodeId: 'n-c', chatId: 'n-c', turnId: 'tc1', message: 'x', code: 'backend_restarted' }));
     service.observeChatEvent(turnStart('n-c', 'tc2'));
-    completeTurn('n-b', 'ws-a', 'tb2', message('n-c'));
+    completeTurn('n-b', 'ws-a', 'tb2', message('n-c'), shown);
     service.observeChatEvent(done('n-b', 'tb2'));
     clock.advance(1_000);
     assert.deepEqual(finished(), [['node:n-a', 'completion:1'], ['node:n-b', 'completion:1'], ['node:n-b', 'completion:2']]);
@@ -202,7 +248,7 @@ describe('scheduled chains', () => {
     assert.deepEqual(records().map((row) => [row.reason, row.status]), [['approval', 'active']],
       'the scheduler watches only its run\'s own turn, so this approval is ours to announce');
     service.observeChatEvent(ev('permission_resolved', { nodeId: 'n-a', chatId: 'n-a', turnId: replyTo('tb1'), requestId: 1 }));
-    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'));
+    completeTurn('n-a', 'ws-a', replyTo('tb1'), reply('n-b'), shown);
     service.observeChatEvent(done('n-a', replyTo('tb1')));
     clock.advance(1_000);
     assert.deepEqual(finished(), [], 'the scheduled run\'s thread relies on the scheduler\'s notices');
@@ -215,7 +261,7 @@ describe('scheduled chains', () => {
     runTurn(service, 'n-b', 'tb2', message('n-a'));
     clock.advance(1_000);
     settleWake('tb2', 'delivered');
-    runTurn(service, 'n-a', replyTo('tb2'), reply('n-b'));
+    runTurn(service, 'n-a', replyTo('tb2'), reply('n-b'), shown);
     clock.advance(1_000);
     assert.deepEqual(finished(), [['node:n-a', 'completion:4']]);
   });
@@ -231,5 +277,44 @@ describe('scheduled chains', () => {
     assert.equal(wakes.chainOrigin(replyTo('tc1')), null, 'a record that could not name its turn');
     assert.equal(wakes.registeredOpenWake('n-a', 'ta1'), false, 'delivered is no longer open');
     assert.equal(wakes.answersWake('tb2'), true);
+  });
+});
+
+// Wakes owed through the wakes table (services/wakes/wakeStore.ts): an Agent
+// Run's end the turn waits for carries its chain on until the wake begins.
+describe('wakes owed to a turn', () => {
+  const oweRunEnd = (id: string, nodeId: string, callerTurnId: string) => oweWake({
+    id, ownerUserId: 'alice', workspaceId: 'ws-a', targetNodeId: nodeId,
+    sourceKind: 'run_end', sourceRef: `watch-${id}`, callerTurnId,
+  });
+
+  test('a turn whose run_end wake is still pending does not notify finished; once it is settled, its completion does', () => {
+    const { clock, service } = setup();
+    service.observeChatEvent(turnStart('n-a', 'ta1'));
+    oweRunEnd('agent-watch-1', 'n-a', 'ta1');
+    completeTurn('n-a', 'ws-a', 'ta1', undefined, shown);
+    service.observeChatEvent(done('n-a', 'ta1'));
+    clock.advance(1_000);
+    assert.deepEqual(finished(), [], 'the wake carries the chat on');
+
+    service.observeChatEvent(turnStart('n-a', 'ta2'));
+    oweRunEnd('agent-watch-2', 'n-a', 'ta2');
+    assert.equal(settleOwedWake('agent-watch-2', 'undeliverable', 'watch_gone'), true);
+    completeTurn('n-a', 'ws-a', 'ta2', undefined, shown);
+    service.observeChatEvent(done('n-a', 'ta2'));
+    clock.advance(1_000);
+    assert.deepEqual(finished(), [['node:n-a', 'completion:2']], 'a settled wake carries nothing on');
+  });
+
+  test('a wake that ran out of attempts raises one failed record on its chat', () => {
+    const { clock, service } = setup();
+    service.wakeUndeliverable('n-a', 'agent-watch-1', 'session_unavailable');
+    clock.advance(1_000);
+    const rows = getDb().prepare("SELECT key, fact, kind, reason, title, body FROM attention_notifications WHERE kind = 'failed'").all()
+      .map((row) => ({ ...row }));
+    assert.deepEqual(rows, [{
+      key: 'node:n-a', fact: 'wake:agent-watch-1', kind: 'failed', reason: 'error',
+      title: 'Sender', body: "Michi couldn't continue this chat: session_unavailable",
+    }]);
   });
 });

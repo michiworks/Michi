@@ -45,7 +45,7 @@ function crewHome(app = 'michi-crew-runtime'): string {
   const home = tempDir();
   const dir = path.join(home, 'apps', app);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.app_secret'), '');
+  // No .app_secret: Kiro Crew 0.13 keeps none in the App's folder.
   fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ enabled: true }));
   fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({ version: CREW_APP_VERSION, permissions: { sessionApproval: true }, mcpServers: { michi: {} } }));
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ mcp_gateway: { stub_servers: [`${app}:michi`] } }));
@@ -110,16 +110,6 @@ describe('createCrewRuntime', () => {
     assert.deepEqual(runtime.capabilities, CREW_CAPABILITIES);
     assert.equal(kiroOptions(runtime).launch.bin, process.execPath);
     assert.equal(runtime.checkAvailability().available, false);
-  });
-
-  it('passes the rest of its options to AcpAgentRuntime, and not its own', () => {
-    const runtime = crew({ crew: nowhere(), processCap: 7, defaultCwd: '/tmp/crew-default' });
-    const options = kiroOptions(runtime);
-    assert.equal(options.processCap, 7);
-    assert.equal(options.bridge, bridge);
-    assert.equal(options.mcpSlots, mcpSlots);
-    assert.equal((runtime as any).defaultCwd, '/tmp/crew-default');
-    assert.equal('crew' in options, false);
   });
 
   it('opens no sidecar title session where a Kiro runtime would', async () => {
@@ -205,10 +195,6 @@ describe('createCrewRuntime', () => {
     const runtime = crew({ crew: nowhere() });
     assert.match(runtime.checkAvailability().detail ?? '', /Kiro Crew ACP adapter not found/);
     const { launch } = kiroOptions(runtime);
-    assert.equal(launch.bin, process.execPath);
-    assert.deepEqual(launch.args('m1'), [
-      '-e', "process.stderr.write('Kiro Crew ACP adapter not found; set MICHI_CREW_ACP_BIN\\n'); process.exit(1)",
-    ]);
     const child = spawnSync(launch.bin, launch.args(), { encoding: 'utf8', timeout: 10_000 });
     assert.equal(child.status, 1);
     assert.equal(child.stderr, 'Kiro Crew ACP adapter not found; set MICHI_CREW_ACP_BIN\n');

@@ -1,4 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
+// Behind Codex's network proxy (an Agent Run on Linux), the browser and the web server check reach localhost directly.
+import '../scripts/loopbackNoProxy.cjs';
 
 const e2ePort = Number(process.env.E2E_PORT ?? process.env.MICHI_E2E_PORT ?? 3001);
 const e2eBaseUrl = `http://127.0.0.1:${e2ePort}`;

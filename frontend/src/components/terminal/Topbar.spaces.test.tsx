@@ -49,8 +49,6 @@ describe('Spaces topbar', () => {
     expect(beside.textContent).toBe('Open beside chat');
     fireEvent.click(beside);
     expect(onOpenBeside).toHaveBeenCalled();
-    // The agent is the one Topbar button of every area, not a Pages toggle (DESIGN-v2 §1.2).
-    expect(screen.queryByRole('button', { name: 'Assistant' })).toBeNull();
   });
 
   it('reads Spaces › Home on Home, with Start a task but nothing to open beside the chat', () => {

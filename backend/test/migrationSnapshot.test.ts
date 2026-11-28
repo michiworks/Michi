@@ -152,6 +152,27 @@ test('no snapshot for a fresh database, nothing pending, or an in-memory databas
   assert.equal(fs.existsSync(backupsDir()), false, 'in-memory database');
 });
 
+test('the launcher can see the same startup task during the backup and its SQL migration', (t) => {
+  existingDbWithPendingMigration();
+  const file = path.join(dataDir, 'startup-task.json');
+  const records: Array<{ task: string; pid: number; startedAt: number }> = [];
+  const exec = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, 'exec', function (this: DatabaseSync, sql: string) {
+    if (sql === 'BEGIN IMMEDIATE' || sql.startsWith(`CREATE INDEX IF NOT EXISTS ${PENDING_INDEX}`)) {
+      records.push(JSON.parse(fs.readFileSync(file, 'utf8')));
+    }
+    return exec.call(this, sql);
+  });
+
+  initDb();
+
+  assert.equal(records.length, 2);
+  assert.equal(records[0].task, 'migration');
+  assert.equal(records[0].pid, process.pid);
+  assert.deepEqual(records[0], records[1]);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('the audit database is snapshotted before its pending migrations', () => {
   const audit = getAuditDb();
   audit.prepare("INSERT INTO audit_log (ts, action) VALUES (1, 'auth.sign_out')").run();
@@ -265,6 +286,7 @@ for (const { cause, message, arrange } of failures) {
     });
     t.mock.restoreAll();
 
+    assert.equal(fs.existsSync(path.join(dataDir, 'startup-task.json')), false);
     assert.equal(isDbOpen(), false, 'no half-initialized connection stays open');
     assert.equal(sha256(dbPath), before);
     withDb(dbPath, (db) => assert.equal(applied(db, PENDING), false));

@@ -53,7 +53,12 @@ export function pageKindOf(page: KindSource): PageKind {
 
 /** A saved page's notes: what people added after its file. A native page has none of its own. */
 export function savedPageNotesCount(page: KindSource): number {
-  return savedPageSource(page) ? Math.max(0, page.blocks.length - 1) : 0;
+  return savedPageSource(page) ? page.blocks.slice(1).filter((block) => !isResolvedNote(block)).length : 0;
+}
+
+/** A note marked done (noteAnchors.ts): it stays on the page but no longer counts. */
+export function isResolvedNote(block: { type?: unknown; resolved?: unknown }): boolean {
+  return block.type === 'markdown' && block.resolved === true;
 }
 
 /** One row of GET /workspaces/:workspaceId/page-directory: every page of the workspace, saved or native. */
@@ -81,4 +86,4 @@ export interface PageDirectoryResult {
 }
 
 /** Rows per directory request. */
-export const PAGE_DIRECTORY_LIMIT = 100;
+export const PAGE_DIRECTORY_LIMIT = 1_000;

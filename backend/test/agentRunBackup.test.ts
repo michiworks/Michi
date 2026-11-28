@@ -7,6 +7,7 @@ import {
   AgentRunCompletionMode,
   AgentRunEventType,
   AgentRunStatus,
+  parseAgentRunBackupFragmentV2,
   type CreateAgentDefinitionRequestV1,
   type EffectiveAgentDefinitionV1,
 } from 'michi-shared';
@@ -73,7 +74,7 @@ describe('Agent Run backup v2', () => {
       task: 'Back up this Run', contextManifest: { version: 1, entries: [{ kind: 'file', workspacePath: 'notes.md',
         snapshotPath: '/private/run/snapshot/notes.md', size: 4, sha256: hash }], assembledAt: 1, estimatedChars: 4 },
       expectedResult: null, executionEnvironment: { version: 1, kind: 'git_worktree', cwd: '/private/worktree',
-        sourceWorkspaceId: 'ws-source', baseCommit: 'abc123', snapshotHash: hash, createdAt: 1 }, expiresAt: null,
+        sourceWorkspaceId: 'ws-source', base: 'head', baseRef: 'feat/review', baseCommit: 'abc123', snapshotHash: hash, createdAt: 1 }, expiresAt: null,
       initialEvent: { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: null, to: AgentRunStatus.Queued } },
     });
     const attempt = runs.createAttempt({ operationId: 'attempt-op', ownerUserId: 'owner-a', runId: run.id,
@@ -103,6 +104,8 @@ describe('Agent Run backup v2', () => {
     assert.equal(importedRun.status, AgentRunStatus.Failed);
     assert.equal(importedRun.archivedAt, 100);
     assert.equal(importedRun.executionEnvironment.cwd, '.');
+    assert.equal(importedRun.executionEnvironment.base, 'head');
+    assert.equal(importedRun.executionEnvironment.baseRef, 'feat/review');
     assert.equal(importedRun.definitionId, null);
     const importedAttempts = new AgentRunsRepository().listAttempts('owner-b', importedRunId);
     assert.equal(importedAttempts[0].status, 'failed');
@@ -118,6 +121,42 @@ describe('Agent Run backup v2', () => {
     )!;
     assert.equal(importedDefinition.status, 'draft');
     assert.notEqual(importedDefinition.id, 'definition-2');
+  });
+
+  test('a chat\'s owed Run wake is exported for the record, a backup without wakes still parses, and import writes none', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-source', 'chat', 'idle', 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+        VALUES ('parent-turn', 'chat', 'parent-answer', 'completed', 1, 1);`);
+    const runs = new AgentRunsRepository({ now: () => 10, createId: (kind) => `${kind}-wake` });
+    const run = runs.createRun({
+      operationId: 'run-op', ownerUserId: 'owner-a', workspaceId: 'ws-source', definitionId: null,
+      definitionRevision: null, effectiveDefinition: effective(), invocationMode: 'manual',
+      completionMode: AgentRunCompletionMode.Detach, parentRunId: null, parentAttemptId: null,
+      parentNodeId: null, parentTurnId: null, parentMessageId: null, parentToolCallId: null,
+      task: 'Wake the chat', contextManifest: { version: 1, entries: [], assembledAt: 1, estimatedChars: 0 },
+      expectedResult: null, executionEnvironment: { version: 1, kind: 'shared_workspace', cwd: '/private/source',
+        sourceWorkspaceId: 'ws-source', snapshotHash: hash, createdAt: 1 }, expiresAt: null,
+      initialEvent: { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: null, to: AgentRunStatus.Queued } },
+    });
+    const watch = runs.createWatch('owner-a', 'ws-source', [run.id], { version: 1, kind: 'manual' }, 'wake',
+      { parentRunId: null, parentNodeId: 'chat', parentTurnId: 'parent-turn' }, 'watch-op');
+    assert.equal(runs.fireWatch('owner-a', watch.id).wakeId, watch.requestedTurnId);
+
+    const exported = exportAgentRunBackup('owner-a', 'ws-source');
+    assert.deepEqual(exported.wakes, [{ version: 1, id: watch.requestedTurnId, sourceKind: 'run_end', sourceRef: watch.id,
+      targetNodeId: 'chat', callerTurnId: 'parent-turn', state: 'pending', detail: null, attempts: 0, createdAt: 10 }]);
+    assert.deepEqual(exportAgentRunBackup('owner-b', null).wakes, [], 'another owner\'s backup lists none');
+    const { wakes: _wakes, ...older } = exported;
+    assert.deepEqual(parseAgentRunBackupFragmentV2(older), older, 'a backup from before wakes parses');
+    assert.throws(() => parseAgentRunBackupFragmentV2({ ...exported, wakes: [{ ...exported.wakes![0], sourceKind: 'thread_reply' }] }),
+      /wakes\[0\]\.sourceKind/);
+
+    const wakeCount = () => (getDb().prepare('SELECT COUNT(*) AS n FROM wakes').get() as { n: number }).n;
+    for (const fragment of [exported, older]) {
+      importAgentRunBackup({ ownerUserId: 'owner-b', fragment, workspaceIdMap: new Map([['ws-source', 'ws-dest']]), now: 100,
+        createId: (kind) => `imported-${kind}-${Math.random().toString(36).slice(2)}` });
+    }
+    assert.equal(wakeCount(), 1, 'import writes no wakes rows: every imported Watch is cancelled and undeliverable');
   });
 
   test('workspace export omits owner-global Definitions while preserving effective snapshots', () => {

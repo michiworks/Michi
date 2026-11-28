@@ -5,15 +5,19 @@
  */
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { act, render } from '@testing-library/react';
-import type { WorkflowRunDtoV1 } from 'michi-shared';
+import { act, render, screen } from '@testing-library/react';
+import { AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type WorkflowRunDtoV1 } from 'michi-shared';
 import TerminalTopbar from './Topbar';
 import { ChatNodeStoreContext } from '../../state/chatStore';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from '../../state/chatTypes';
 import { PrefsProvider } from '../../state/prefs';
 import { WorkflowDomainProvider, useOptionalWorkflowDomain, type WorkflowDomainApi } from '../../state/workflowDomain';
+import { AgentDomainProvider, type AgentDomainApi } from '../../state/agentDomain';
+import BackgroundWorkDrawer from './backgroundWork/BackgroundWorkDrawer';
 
 const panes = vi.hoisted(() => ({
+  focusedPane: 'n1',
+  tabPanes: undefined as string[] | undefined,
   openPanes: ['n1', 'web', 'd1', 'n2', 'n3', 'launcher'],
   paneItems: {
     web: { id: 'web', kind: 'browser', projectId: 'ws', treeId: 't1', title: 'Web', createdAt: 1, url: 'https://example.com' },
@@ -30,8 +34,9 @@ vi.mock('../../state/chatStore', async () => {
   const noop = () => {};
   return {
     ...actual,
-    useChatProjects: () => ({ activeProject: project, projects: [project], focusedNodeId: 'n1' }),
-    useChatPanes: () => ({ openPanes: panes.openPanes, focusedPane: 'n1', paneItems: panes.paneItems }),
+    useChatProjects: () => ({ activeProject: project, projects: [project], focusedNodeId: 'n1', agentStatus: { customAgentsEnabled: true } }),
+    useChatPanes: () => ({ openPanes: panes.tabPanes ? [panes.focusedPane] : panes.openPanes,
+      pagePane: panes.tabPanes ? panes.focusedPane : '', tabPanes: panes.tabPanes, focusedPane: panes.focusedPane, paneItems: panes.paneItems }),
     useChatActions: () => ({ focusPane: noop, closePane: noop, reorderPane: noop, setPaneWidth: noop }),
   };
 });
@@ -141,6 +146,134 @@ describe('Topbar background work badges', () => {
 });
 
 describe('Topbar background work button', () => {
+  function delegatedRun(patch: Partial<AgentRunDtoV1> = {}) {
+    return { backendConnectionId: 'local', value: {
+      id: 'r1', workspaceId: 'ws', parentNodeId: 'n1', parentMessageId: 'earlier-turn', parentRunId: null, invocationMode: AgentRunInvocationMode.Delegated,
+      task: 'Check the fixtures', title: 'Fixture review', status: AgentRunStatus.Queued, latestEventSeq: 0,
+      createdAt: 10, startedAt: null, completedAt: null, archivedAt: null, waitingReason: null, definitionId: null,
+      effectiveDefinition: { name: 'reviewer', runtimeProfile: { runtimeId: 'codex' } },
+      executionEnvironment: { kind: 'shared_workspace' },
+      ...patch,
+    } as AgentRunDtoV1 };
+  }
+
+  it.each([[AgentRunStatus.Failed, 'Failed'], [AgentRunStatus.Cancelled, 'Stopped']] as const)(
+    'discovers a %s Run’s historical denial from the topbar after the parent answered', async (status, label) => {
+      const store = nodeStore({ n1: node('n1') });
+      const resource = delegatedRun({ status, completedAt: 50, latestEventSeq: 1 });
+      const interaction: AgentRunInteractionDtoV1 = { version: 1, id: 'old', attemptId: null, runId: 'r1',
+        kind: 'permission', status: 'resolved', createdAt: 25, resolvedAt: 30, request: { title: 'Write file' },
+        response: { decision: 'deny', reason: 'Read-only directory.' } };
+      const events: AgentRunEventV1[] = [
+        { version: 1, runId: 'r1', seq: 0, attemptId: null, type: AgentRunEventType.InteractionResolved,
+          payload: { version: 1, interactionId: 'old', status: 'resolved' }, createdAt: 30 },
+        { version: 1, runId: 'r1', seq: 1, attemptId: null, type: AgentRunEventType.RunStatusChanged,
+          payload: { version: 1, from: 'running', to: status }, createdAt: 50 },
+      ];
+      let feed!: Parameters<AgentDomainApi['subscribe']>[1];
+      const api: AgentDomainApi = {
+        subscribe: (_ws, options) => { feed = options; return () => {}; },
+        listRuns: vi.fn(async () => [resource]),
+        getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: resource.value, events, interactions: [interaction], attempts: [], delegation: null } })),
+        getEvents: vi.fn(async () => []), spawnRun: vi.fn(), sendInput: vi.fn(), cancelRun: vi.fn(),
+      };
+      render(<PrefsProvider><ChatNodeStoreContext.Provider value={store.value}><AgentDomainProvider api={api}>
+        <TerminalTopbar page="dashboard" onNav={() => {}} sidebarCollapsed onToggleSidebar={() => {}} navigation={navigation} />
+      </AgentDomainProvider></ChatNodeStoreContext.Provider></PrefsProvider>);
+      await act(async () => feed.onOpen?.());
+      expect(await screen.findByRole('button', { name: `Background work · ${label} 1 · Restricted 1 · Write file · Read-only directory.` })).toBeTruthy();
+      expect(api.getDetail).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('updates from the Run feed alone, follows the focused chat, and keeps the last result available', async () => {
+    const store = nodeStore({ n1: node('n1'), n2: node('n2') });
+    const resource = delegatedRun();
+    let snapshot = resource.value;
+    const events: AgentRunEventV1[] = [];
+    const feeds: Array<Parameters<AgentDomainApi['subscribe']>[1]> = [];
+    const api: AgentDomainApi = {
+      subscribe: vi.fn((_ws, options) => { feeds.push(options); return () => {}; }),
+      listRuns: vi.fn(async () => [{ ...resource, value: { ...resource.value, id: 'foreign', workspaceId: 'elsewhere', title: 'Wrong workspace' } }]),
+      getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: snapshot, events: [...events], interactions: [], attempts: [], delegation: null } })),
+      getEvents: vi.fn(async () => []),
+      spawnRun: vi.fn(), sendInput: vi.fn(), cancelRun: vi.fn(),
+    };
+    const ui = (showDrawer: boolean, page: 'dashboard' | 'map' = 'dashboard') => (
+      <PrefsProvider><ChatNodeStoreContext.Provider value={store.value}><AgentDomainProvider api={api}>
+        <TerminalTopbar page={page} onNav={() => {}} sidebarCollapsed onToggleSidebar={() => {}} navigation={navigation} />
+        {showDrawer && <BackgroundWorkDrawer open onClose={() => {}} motion="instant" request={{ nodeId: 'n1' }} requestSeq={1} />}
+      </AgentDomainProvider></ChatNodeStoreContext.Provider></PrefsProvider>
+    );
+    const view = render(ui(false));
+    const send = async (seq: number, type: AgentRunEventType, payload: AgentRunEventV1['payload']) => {
+      const event = { version: 1 as const, runId: 'r1', seq, type, attemptId: null, payload, createdAt: 20 + seq };
+      events.push(event);
+      await act(async () => { await feeds[0].onEnvelope({ version: 1, event: 'agent_run_event', runId: 'r1', seq, eventData: event, gapAfterSeq: null, emittedAt: event.createdAt }); });
+    };
+    const button = () => screen.queryByTestId('topbar-background-work');
+    await act(async () => feeds[0].onOpen?.());
+    expect(button()).toBeNull();
+    await send(0, AgentRunEventType.RunStatusChanged, { from: null, to: 'queued' });
+    expect(button()?.getAttribute('aria-label')).toBe('Background work · Queued 1');
+    view.rerender(ui(true));
+    expect(screen.getByRole('button', { name: 'Fixture review, Queued' }).textContent).toContain('Queued');
+    await send(1, AgentRunEventType.RunStatusChanged, { from: 'queued', to: 'preparing' });
+    await send(2, AgentRunEventType.RunStatusChanged, { from: 'preparing', to: 'running' });
+    expect(button()?.textContent).toBe('Running1');
+    await send(3, AgentRunEventType.InteractionRequested, { interactionId: 'p', kind: 'permission' });
+    expect(button()?.getAttribute('aria-label')).toBe('Background work · Waiting 1');
+    expect(screen.getByRole('button', { name: 'Fixture review, Waiting' })).toBeTruthy();
+    expect(screen.queryByText(/Waiting for parent approval/)).toBeNull();
+    await send(4, AgentRunEventType.InteractionResolved, { interactionId: 'p', status: 'resolved' });
+    await send(5, AgentRunEventType.PermissionDenied, { version: 1, tool: 'Write', reason: 'Outside the worktree.' });
+    expect(button()?.getAttribute('aria-label')).toBe('Background work · Running 1 · Restricted 1 · Write · Outside the worktree.');
+    const row = screen.getByRole('button', { name: 'Fixture review, Running · Restricted' });
+    act(() => row.click());
+    expect(screen.getByRole('group', { name: 'Restricted' }).textContent).toContain('Outside the worktree.');
+    expect(screen.queryByRole('button', { name: /^(Allow|Deny)$/ })).toBeNull();
+    act(() => row.click());
+    await send(6, AgentRunEventType.InteractionRequested, { interactionId: 'i', kind: 'user_input' });
+    expect(button()?.getAttribute('aria-label')).toContain('Needs you 1 · Restricted 1');
+    expect(screen.getByRole('button', { name: 'Fixture review, Waiting · Restricted: Has a question for you' })).toBeTruthy();
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    try {
+      Element.prototype.scrollIntoView = vi.fn(); // jsdom does not lay out the selected tab.
+      panes.tabPanes = ['n1', 'n2'];
+      panes.focusedPane = 'n2';
+      view.rerender(ui(false));
+      expect(button()?.getAttribute('aria-label')).toContain('Needs you 1 · Restricted 1 · title-n1');
+      const opened = vi.fn();
+      window.addEventListener('michi:open-background-work', opened, { once: true });
+      act(() => button()!.click());
+      expect((opened.mock.calls[0][0] as CustomEvent).detail.nodeId).toBe('n1');
+      view.rerender(ui(false, 'map'));
+      // The foreign Run's own workspace is held live too; this one keeps its one feed.
+      expect(vi.mocked(api.subscribe).mock.calls.map(([workspaceId]) => workspaceId)).toEqual(['ws', 'elsewhere']);
+      await send(7, AgentRunEventType.InteractionResolved, { interactionId: 'i', status: 'resolved' });
+      snapshot = { ...resource.value, status: AgentRunStatus.Completed, latestEventSeq: 8, completedAt: 28,
+        resultBundle: { version: 1, status: 'completed', source: 'submitted', artifacts: [], resourceMutations: [], externalActions: [],
+          handoff: { conclusion: 'Checked the fixtures.', artifactsOrChanges: '', unresolvedIssues: '' },
+          permissionDenial: { tool: 'Write', reason: 'Read-only workspace.' } } };
+      await send(8, AgentRunEventType.RunStatusChanged, { from: 'running', to: 'completed' });
+      expect(button()?.getAttribute('aria-label')).toBe('Background work · Done 1 · Restricted 1 · title-n1 · Write · Read-only workspace.');
+      panes.focusedPane = 'n1';
+      view.rerender(ui(true));
+      expect(button()?.getAttribute('aria-label')).toBe('Background work · Done 1 · Restricted 1 · Write · Read-only workspace.');
+      // Every subagent finished before the drawer opened, so their band starts closed (79cb8d45f).
+      const band = screen.getByTestId('background-subagent-band');
+      expect(band.getAttribute('aria-expanded')).toBe('false');
+      act(() => band.click());
+      expect(screen.getByRole('button', { name: 'Fixture review, Done · Restricted' })).toBeTruthy();
+      expect(screen.queryByText('Wrong workspace')).toBeNull();
+    } finally {
+      if (scrollIntoView) Element.prototype.scrollIntoView = scrollIntoView;
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      panes.focusedPane = 'n1';
+      panes.tabPanes = undefined;
+    }
+  });
+
   function mount(nodes: Record<string, ChatNodeState>) {
     const store = nodeStore(nodes);
     const handlers: Array<Parameters<WorkflowDomainApi['subscribe']>[1]> = [];

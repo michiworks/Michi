@@ -8,9 +8,14 @@ import { threadMessageBody } from 'michi-shared';
 import { ChatHub, chatHub, type StartedRequestedSelfTurn } from '../src/agents/chatHub';
 import { registerRuntime } from '../src/agents/registry';
 import { clearAllSessions, dropSession } from '../src/agents/sessionRegistry';
-import { recoverThreadMessageWakes, sendToThreadTool, type ThreadMessagingDeps } from '../src/agents/threadMessageTool';
+import { sendToThreadTool, type ThreadMessagingDeps } from '../src/agents/threadMessageTool';
 import { settleStoppedThreadWakes, threadReplyTurnId } from '../src/agents/threadMessageWakes';
-import { getThreadWake } from '../src/services/threadMessageWakeStore';
+import { ParentSessionBusyError } from '../src/agents/requestedTurnStart';
+import { getThreadWake, threadReplyWake } from '../src/services/threadMessageWakeStore';
+import { reconcileWakesAtBoot } from '../src/services/wakes/wakeBoot';
+import type { WakeDispatcherDeps } from '../src/services/wakes/wakeDispatcher';
+import { getWake, oweWake } from '../src/services/wakes/wakeStore';
+import { threadReplyWakeHarness, type ThreadReplyWakeHarness } from './helpers/threadReplyWakes';
 import type { AgentRuntime, AgentSession, NewAgentSessionOptions } from '../src/agents/types';
 import { ChatManager } from '../src/services/chatManager';
 import { closeDb, getDb, initDb } from '../src/services/db';
@@ -26,6 +31,7 @@ let directory: string;
 let manager: ChatManager;
 let hub: ChatHub;
 let deps: ThreadMessagingDeps;
+let wakes: ThreadReplyWakeHarness;
 let loads: number;
 let fresh: number;
 let released: number;
@@ -86,8 +92,7 @@ beforeEach(() => {
   registerRuntime(runtime);
   manager = new ChatManager(undefined, directory);
   hub = new ChatHub({ retentionMs: 10, titleGenerator: null });
-  // As server.ts wires the process hub: a Stop ends the wake chain of its turn.
-  hub.onCancel(({ turnId }) => settleStoppedThreadWakes(turnId));
+  wire();
   let turn = 0;
   deps = {
     ensureSession: (input) => manager.ensureParentSession(input),
@@ -95,10 +100,37 @@ beforeEach(() => {
     acquireRestoreLock: acquireSessionRestoreLock,
     newTurnId: () => `message-${++turn}`,
     startWaitMs: 10,
+    scheduleWake: (id) => wakes.scheduleWake(id),
   };
 });
 
+/**
+ * As server.ts wires the process hub: the wake dispatcher delivers reply
+ * turns (recorded in `started`), and a Stop withdraws the wakes owed to its
+ * turn, then ends the wake chain of its turn.
+ */
+function wire(): void {
+  const current = hub;
+  const wakeHub: WakeDispatcherDeps['hub'] = {
+    startRequestedSelfTurn: (args) => { const start = current.startRequestedSelfTurn(args); started.push(start); return start; },
+    whenFree: (chatId, signal) => current.whenFree(chatId, signal),
+    isShuttingDown: () => current.isShuttingDown(),
+    requestedTurnStatus: (turnId) => current.requestedTurnStatus(turnId),
+    cancel: (chatId, turnId) => current.cancel(chatId, turnId),
+  };
+  wakes = threadReplyWakeHarness({
+    hub: wakeHub,
+    ensureSession: (input) => manager.ensureParentSession(input),
+    acquireRestoreLock: acquireSessionRestoreLock,
+    openAt: false,
+  });
+  current.onCancel(({ turnId }) => wakes.dispatcher.callerStopped(turnId));
+  current.onCancel(({ turnId }) => settleStoppedThreadWakes(turnId));
+  wakes.dispatcher.open(0);
+}
+
 afterEach(async () => {
+  wakes.dispatcher.stop();
   releaseForeground?.();
   releaseMessage?.();
   for (const start of started) await (await start.catch(() => ({ done: Promise.resolve() }))).done;
@@ -192,7 +224,7 @@ test('parent recovery cannot replace a session while runtime cleanup still owns 
   t.mock.method(chatHub, 'isActive', () => false);
   t.mock.method(chatHub, 'isOwnerTurnActive', () => true);
   await assert.rejects(manager.ensureParentSession({ ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'parent' }),
-    (error: unknown) => error instanceof Error && (error as any).cause?.message === 'Cannot reload an active parent turn');
+    (error: unknown) => error instanceof ParentSessionBusyError && (error as any).cause?.message === 'Cannot reload an active parent turn');
   assert.equal(loads, 0);
   assert.equal(fresh, 0);
   assert.equal(getNode('parent')!.acp_session_id, 'native-parent');
@@ -257,9 +289,13 @@ test('wake: the parent\'s reply becomes a turn in the child, queued behind the c
     assert.equal(payload.status, 'started');
     assert.equal(payload.wake, 'pending');
     await (await started[0]).done;
-    await until(() => getThreadWake(payload.turnId)?.state === 'delivering', 'the reply claimed');
+    await until(() => getThreadWake(payload.turnId)?.state === 'delivering', 'the wake fired');
     await until(() => hub.hasPendingSelfTurn('child'), 'the reply queued in the child');
     assert.equal(getThreadWake(payload.turnId)?.callerTurnId, 'child-turn');
+    // The reply is a wake owed to the child's running turn, still pending while it waits its turn.
+    const owed = getWake(threadReplyTurnId(payload.turnId));
+    assert.deepEqual(owed && [owed.state, owed.sourceKind, owed.sourceRef, owed.targetNodeId, owed.callerTurnId],
+      ['pending', 'thread_reply', payload.turnId, 'child', 'child-turn']);
     // A user send now gets 409 turn_active, as for any queued self-turn (routes/michi.ts).
     assert.equal(hub.hasPendingSelfTurn('child'), true);
     assert.equal(sends.length, 2, 'the child has not been sent the reply yet');
@@ -268,6 +304,8 @@ test('wake: the parent\'s reply becomes a turn in the child, queued behind the c
     await childTurn.done;
   }
   await until(() => getThreadWake(payload.turnId)?.state === 'delivered', 'the reply turn began');
+  assert.equal(getWake(threadReplyTurnId(payload.turnId)), null, 'begun, so its wakes row is gone');
+  assert.equal(getThreadWake(payload.turnId)?.detail, 'completed');
   await (await started[1]).done;
   assert.equal(sends[0], 'foreground');
   assert.match(sends[1], /Child finished; please review\./);
@@ -313,7 +351,9 @@ test('a Stop of the child\'s running turn withdraws the reply queued behind it',
   await until(() => getThreadWake(payload.turnId)?.state === 'delivering' && hub.hasPendingSelfTurn('child'), 'the reply queued in the child');
   // The user stops the child's turn, the one that asked for the wake.
   assert.equal(hub.cancel('child', 'child-turn'), true);
-  assert.equal(getThreadWake(payload.turnId)?.detail, 'caller_cancelled');
+  const withdrawn = getWake(threadReplyTurnId(payload.turnId));
+  assert.deepEqual(withdrawn && [withdrawn.state, withdrawn.detail], ['withdrawn', 'caller_stopped']);
+  assert.equal(getThreadWake(payload.turnId)?.detail, 'caller_cancelled', 'settled with the wakes row');
   releaseForeground!();
   await childTurn.done;
   await assert.rejects(started[1], /withdrawn before it started/);
@@ -333,23 +373,24 @@ test('after a restart, a wake whose reply turn already began is settled without 
   await (await started[1]).done;
   const sent = sends.length;
   const childMessages = listMessages('child').length;
-  // A crash between the reply turn's begin and its record's update.
+  // A crash between the reply turn's begin and the wake's markBegun: the wakes row is still owed.
   getDb().prepare("UPDATE thread_message_wakes SET state = 'delivering', delivered_at = NULL WHERE target_turn_id = ?").run(payload.turnId);
+  assert.equal(oweWake(threadReplyWake(getThreadWake(payload.turnId)!)), true);
 
-  // The next process: new hub, manager and sessions.
+  // The next process: new hub, manager, sessions and dispatcher; boot reconciles, then the gate opens.
+  wakes.dispatcher.stop();
   clearAllSessions();
   hub = new ChatHub({ retentionMs: 10, titleGenerator: null });
   manager = new ChatManager(undefined, directory);
-  const restarted: ThreadMessagingDeps = {
-    ...deps,
-    ensureSession: (input) => manager.ensureParentSession(input),
-    startTurn: (args) => { const start = hub.startRequestedSelfTurn(args); started.push(start); return start; },
-  };
-  assert.deepEqual(await recoverThreadMessageWakes(restarted), { delivered: 1, undeliverable: 0, open: 0, failed: 0 });
-  assert.equal(getThreadWake(payload.turnId)?.state, 'delivered');
+  const reconciliation = reconcileWakesAtBoot({ now: Date.now() });
+  assert.equal(reconciliation.pruned, 1, 'its turn exists: recorded begun and deleted');
+  assert.equal(getWake(threadReplyTurnId(payload.turnId)), null);
+  assert.deepEqual([getThreadWake(payload.turnId)?.state, getThreadWake(payload.turnId)?.detail], ['delivered', 'began']);
+  wire();
+  await new Promise((resolve) => setTimeout(resolve, 30));
   // Even a direct retry with the derived turn id returns that turn: ChatHub's own idempotency.
   const session = await manager.ensureParentSession({ ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'child' });
-  const retry = await restarted.startTurn({
+  const retry = await hub.startRequestedSelfTurn({
     chatId: 'child', nodeId: 'child', turnId: threadReplyTurnId(payload.turnId), text: 'again', displayText: 'again', session: session!,
   });
   assert.equal(retry.existing, true);

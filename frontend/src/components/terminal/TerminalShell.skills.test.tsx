@@ -43,9 +43,8 @@ describe('Skills in the shell', () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true }));
   });
 
-  it('has no Skills page: the palette’s Open Skills opens Settings on its Skills page', async () => {
+  it('the palette’s Open Skills opens Settings on its Skills page', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    expect(screen.queryByRole('button', { name: 'Skills' })).toBeNull();
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Open Skills' }));
     const settings = screen.getByRole('dialog', { name: 'Settings' });

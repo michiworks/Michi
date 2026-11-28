@@ -238,7 +238,6 @@ describe('memory_save', () => {
     runningTurn('n-a');
     const { json } = call('memory_save', { body: '用户的眼镜镜片：依视路钻晶A4，1.60 折射率。', kind: 'fact', userAsked: true, keywords: ['依视路', 'Essilor', '镜片'] });
     assert.equal(json.status, 'saved');
-    assert.equal(json.similarAutomatic, undefined);
     assert.match(json.note, /^Saved to Michi Memory\./);
     assert.doesNotMatch(json.note, /automatic/, 'the user\'s own');
   });

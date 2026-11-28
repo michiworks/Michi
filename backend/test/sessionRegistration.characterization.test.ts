@@ -10,7 +10,7 @@ import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeD
 import { getRuntime, listRuntimes, registerRuntime } from '../src/agents/registry';
 import {
   clearAllSessions, dropSession, ensureAncestorChainLoaded, evictHistoryStubs, getAncestors, getSession,
-  getRuntimeManager, getSessionForOwner, getSessionForUser, registerSession, sessionMatchesOwner,
+  getRuntimeManager, getSessionForOwner, getSessionForUser, registerSession,
   HISTORY_STUB_MAX_ENTRIES, HISTORY_STUB_TTL_MS,
 } from '../src/agents/sessionRegistry';
 import { subscribeSessionStates } from '../src/agents/sessionStateFeed';
@@ -114,7 +114,6 @@ test('new, load, fork, /clear, spawn and stub-to-live leave one live entry per i
   process.env.MICHI_CLOUD = '1';
   for (const [id, want] of expected) {
     assert.equal(getSession(id), want.session, id);
-    assert.equal(sessionMatchesOwner(id, want.owner), true, id);
     assert.equal(getSessionForOwner(id, want.owner, want.ownerUserId), want.session, id);
     assert.equal(getSessionForUser(id, want.ownerUserId), want.session, id);
     assert.equal(getSessionForUser(id, 'mallory'), null, id);

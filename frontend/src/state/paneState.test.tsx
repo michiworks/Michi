@@ -1,5 +1,5 @@
 /**
- * Exercises openPane/closePane/focusPane/setViewMode through the real
+ * Exercises openPane/closePane/focusPane through the real
  * ChatProvider so we don't re-implement the reducer.
  *
  * NOTE: @testing-library/react isn't installed in this workspace, so we
@@ -12,6 +12,7 @@ import React, { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { ChatProvider, useChatStore } from './chatStore';
 import { paneScopeKey, prunePaneMaps, singlePageVisiblePanes, usePaneState } from './paneState';
+import { boundReviewPaneId } from './boundReviewPanes';
 import { PrefsProvider } from './prefs';
 
 // Opt into React's concurrent-act environment so state updates dispatched
@@ -119,20 +120,6 @@ describe('pane state', () => {
     harness.unmount();
   });
 
-  it('opens an Agent Run in another workspace without requiring an active tree', async () => {
-    const harness = renderHook(() => useChatStore());
-    let targetId = '';
-    await act(async () => { targetId = await harness.result.current.createProject('Target'); });
-    await act(async () => { await harness.result.current.createProject('Other'); });
-    let paneId = '';
-    act(() => { paneId = harness.result.current.openAgentRunPane({ backendConnectionId: 'local', id: 'run-1' }, targetId); });
-    expect(harness.result.current.activeProject?.id).toBe(targetId);
-    expect(harness.result.current.activeProject?.activeTreeId).toBeNull();
-    expect(harness.result.current.openPanes).toEqual([paneId]);
-    expect(harness.result.current.focusedPane).toBe(paneId);
-    harness.unmount();
-  });
-
   it('opens a native Page in the active host slot while retaining owner identity', async () => {
     const harness = renderHook(() => useChatStore());
     await act(async () => { await harness.result.current.createProject('Host workspace'); });
@@ -189,15 +176,6 @@ describe('pane state', () => {
     harness.unmount();
   });
 
-  it('setViewMode updates the mode', () => {
-    const harness = renderHook(() => useChatStore());
-    act(() => {
-      harness.result.current.setViewMode('three');
-    });
-    expect(harness.result.current.viewMode).toBe('three');
-    harness.unmount();
-  });
-
   it('appends a background pane without stealing the existing focus', () => {
     const project = {
       id: 'p1', name: 'WS', chatIds: ['parent', 'child'], edges: [], artifacts: [],
@@ -238,6 +216,42 @@ describe('pane state', () => {
     // The zoom ended rather than moving on with focus.
     act(() => harness.result.current.focusPane('c'));
     expect(harness.result.current.zoomedPane).toBeNull();
+    harness.unmount();
+  });
+
+  it('keeps a bound Review beside its chat: it moves with it, closes with it, and closing it returns to the chat', () => {
+    const project = {
+      id: 'p1', name: 'WS', chatIds: ['a', 'b', 'c'], edges: [], artifacts: [],
+      trees: [{ id: 't1', rootNodeId: 'a', createdAt: 1, lastActiveAt: 1 }],
+      activeTreeId: 't1', createdAt: 1,
+    };
+    const review = boundReviewPaneId('b');
+    const harness = renderHook(() => usePaneState({ projects: [project], activeProjectId: 'p1' }));
+    const panes = () => harness.result.current;
+    act(() => { panes().openPane('a'); panes().openPane('b'); panes().openPane('c'); });
+    act(() => panes().openPane(review));
+    expect(panes().openPanes).toEqual(['a', 'b', review, 'c']);
+    expect(panes().focusedPane).toBe(review);
+
+    act(() => panes().reorderPane('b', 'c'));
+    expect(panes().openPanes).toEqual(['a', 'c', 'b', review]);
+
+    act(() => panes().closePane(review));
+    expect(panes().openPanes).toEqual(['a', 'c', 'b']);
+    expect(panes().focusedPane).toBe('b');
+
+    act(() => panes().openPane(review));
+    act(() => panes().closePane('b'));
+    expect(panes().openPanes).toEqual(['a', 'c']);
+    expect(panes().focusedPane).toBe('c');
+    // Reopening the chat does not bring the Review back.
+    act(() => panes().openPane('b'));
+    expect(panes().openPanes).toEqual(['a', 'c', 'b']);
+
+    act(() => panes().openPane(review));
+    act(() => panes().prunePaneIds(new Set(['b'])));
+    expect(panes().openPanes).toEqual(['a', 'c']);
+    expect(panes().focusedPane).toBe('c');
     harness.unmount();
   });
 

@@ -40,12 +40,12 @@ function fixtureRepo(t) {
   mkdirSync(path.join(repo, 'scripts'), { recursive: true });
   mkdirSync(bin);
 
-  for (const name of ['bench-startup-comparison.sh', 'bench-startup.sh', 'electron-dev-env.mjs']) {
+  for (const name of ['bench-startup-comparison.sh', 'bench-startup-series.sh', 'bench-startup.sh', 'electron-dev-env.mjs']) {
     copyFileSync(path.join(scriptsDir, name), path.join(repo, 'scripts', name));
   }
   writeFileSync(path.join(repo, 'scripts', 'kill-stale-dev.mjs'), '');
   writeFileSync(path.join(repo, 'scripts', 'analyze-startup.mjs'), '');
-  writeFileSync(path.join(repo, 'scripts', 'find-open-port.mjs'), 'console.log(3001);\n');
+  writeFileSync(path.join(repo, 'scripts', 'find-open-port.mjs'), 'console.log(process.argv[2]);\n');
   // The files the old comparison script stashed by name.
   for (const file of [
     'backend/src/services/dbRepository.ts',
@@ -94,7 +94,7 @@ function runScript(fx, script, args, extraEnv = {}) {
       ...process.env,
       HOME: fx.tmp,
       PATH: `${fx.bin}${path.delimiter}${process.env.PATH}`,
-      BENCH_DURATION: '0',
+      BENCH_DURATION: '1',
       MICHI_DATA_DIR: path.join(fx.tmp, 'data'),
       MICHI_CONFIG_DIR: '',
       MICHI_ELECTRON_USER_DATA_DIR: '',
@@ -149,6 +149,48 @@ test('startup benchmark launches with the electron:dev config dir and Electron p
   assert.ok(launch.includes(`config=${dataDir} `), launch);
   assert.match(launch, new RegExp(`userdata=${dataDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/electron-repo-[0-9a-f]{12}$`));
   assert.ok(existsSync(path.join(fx.repo, 'logs', 'startup-probe.jsonl')));
+});
+
+test('a series stores each report in its checkout and stops at the first failed capture', (t) => {
+  const fx = fixtureRepo(t);
+  const capture = path.join(fx.repo, 'scripts', 'bench-startup.sh');
+  writeFileSync(capture, [
+    '[[ -z ${ELECTRON_RUN_AS_NODE+x} ]] || exit 2',
+    '[[ "$1" != retry-2 ]] || exit 3',
+    'echo "STARTUP ANALYSIS $1 $MICHI_DATA_DIR"',
+    '',
+  ].join('\n'));
+  const results = path.join(fx.repo, 'docs/superpowers/electron45');
+  const result = runScript(fx, 'bench-startup-series.sh', ['retry', '3'], { ELECTRON_RUN_AS_NODE: '1' });
+  assert.notEqual(result.status, 0);
+  assert.equal(readFileSync(path.join(results, 'bench-retry-1.txt'), 'utf8').trim(),
+    `STARTUP ANALYSIS retry-1 ${path.join(results, 'data')}`);
+  assert.equal(existsSync(path.join(results, 'bench-retry-3.txt')), false);
+});
+
+test('a capture owns its child processes and uses a separate backend port', (t) => {
+  const fx = fixtureRepo(t);
+  const stale = path.join(fx.tmp, 'checkout-cleanup');
+  writeFileSync(path.join(fx.repo, 'scripts', 'kill-stale-dev.mjs'),
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(stale)}, 'called');\n`);
+  writeFileSync(path.join(fx.bin, 'npx'), [
+    '#!/usr/bin/env bash',
+    'echo "$MICHI_RENDERER_PORT $PORT $VITE_API_URL" > ports',
+    'sleep 60 &',
+    'child=$!',
+    'echo "$child" > child.pid',
+    'trap \'wait "$child" || true; exit 0\' TERM',
+    'wait "$child"',
+    '',
+  ].join('\n'));
+  const result = runScript(fx, 'bench-startup.sh', ['own-group'], {
+    MICHI_BACKEND_PORT: '3001', MICHI_RENDERER_PORT: '3001',
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(existsSync(stale), false);
+  assert.equal(readFileSync(path.join(fx.repo, 'ports'), 'utf8').trim(), '3001 3002 http://127.0.0.1:3002/api');
+  const child = Number(readFileSync(path.join(fx.repo, 'child.pid'), 'utf8'));
+  assert.throws(() => process.kill(child, 0), { code: 'ESRCH' });
 });
 
 test('comparison benchmark gives the base checkout its own stable Electron profile', (t) => {

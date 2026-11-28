@@ -92,7 +92,7 @@ describe('MultiModelModelPicker', () => {
 
   it('says it is loading, and offers Retry after a failure', () => {
     const { picker, onLoad, unmount } = renderPicker({ ready: { status: 'loading' } });
-    expect(within(picker).getByRole('status').textContent).toBe('Loading ready models…');
+    expect(within(picker).getByRole('status', { name: 'Loading ready models…' })).toBeTruthy();
     unmount();
     const failed = renderPicker({ ready: { status: 'error' }, onLoad });
     expect(within(failed.picker).getByRole('alert').textContent).toContain("Couldn't load the ready models");

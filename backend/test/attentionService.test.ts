@@ -27,7 +27,6 @@ import {
   AttentionService,
   DESKTOP_NOTIFIER_WINDOW_ID,
   type AttentionClock,
-  type AttentionPresence,
 } from '../src/services/attention/attentionService';
 import { subscribeNodeCompletionSeen } from '../src/services/attentionSignals';
 import { AgentRunWatchCoordinator } from '../src/agents/runs/agentRunWatchCoordinator';
@@ -103,15 +102,26 @@ function ev(name: ChatStreamEvent['event'], data: Record<string, unknown>): Chat
 }
 
 let turnSeq = 0;
-/** Persists a turn that completed with an answer, as ChatHub would before broadcasting `done`. */
-function completeTurn(nodeId: string, workspaceId: string, turnId: string, userMetadata?: Record<string, unknown>): void {
+/**
+ * Persists a turn that completed with an answer, as ChatHub would before
+ * broadcasting `done`. `shown`: it called show_to_user, which a collaboration
+ * turn (shared collaborationTurn.ts) needs to count.
+ */
+function completeTurn(nodeId: string, workspaceId: string, turnId: string, userMetadata?: Record<string, unknown>,
+  options: { shown?: boolean } = {}): void {
   let snapshot = createDurableTurn({
     turnId, assistantId: `a-${turnId}-${++turnSeq}`, nodeId, workspaceId, displayUserText: 'Go', startedAt: 1,
     ...(userMetadata ? { userMetadata } : {}),
   });
   beginTurn(snapshot);
-  snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: 1, text: 'All done.' }));
-  snapshot = applyTurnEvent(snapshot, ev('done', { seq: 2, stopReason: 'end_turn', completedAt: 5 }));
+  let seq = 0;
+  snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: ++seq, text: 'All done.' }));
+  if (options.shown) {
+    snapshot = applyTurnEvent(snapshot, ev('tool_call', {
+      seq: ++seq, toolCallId: `show-${turnId}`, title: 'mcp____michi_internal____show_to_user', status: 'completed',
+    }));
+  }
+  snapshot = applyTurnEvent(snapshot, ev('done', { seq: ++seq, stopReason: 'end_turn', completedAt: 5 }));
   finalizeTurn(snapshot);
 }
 
@@ -124,8 +134,6 @@ const question = (nodeId: string, turnId: string, requestId: number) =>
 
 function setup(options: {
   presence?: ReturnType<typeof visibility>;
-  /** Replaces the visibility helper's presence. */
-  presenceStub?: AttentionPresence;
   getRun?: (owner: string, id: string) => AgentRunDtoV1 | null;
   repository?: AttentionRepository;
   isHandOffTurn?: (turnId: string) => boolean;
@@ -138,7 +146,7 @@ function setup(options: {
   const shown = options.presence ?? visibility();
   const errors: unknown[] = [];
   const service = new AttentionService({
-    presence: options.presenceStub ?? shown.presence, feed, clock, getRun: options.getRun, repository: options.repository,
+    presence: shown.presence, feed, clock, getRun: options.getRun, repository: options.repository,
     isHandOffTurn: options.isHandOffTurn, assistantName: options.assistantName, agentPanelFocused: options.agentPanelFocused,
     level: options.level, onError: (_message, error) => errors.push(error),
   });
@@ -638,31 +646,6 @@ describe('questions and presence', () => {
   });
 });
 
-describe('presence changes', () => {
-  test('only what the changed window shows is checked', () => {
-    const asked: string[] = [];
-    let visible = false;
-    const presenceStub: AttentionPresence = {
-      isTargetVisibleInFocusedWindow: (_owner, target) => { asked.push(encodePaneId(target)); return visible; },
-    };
-    const { clock, service } = setup({ presenceStub });
-    service.observeChatEvent(permission('n-1', 't1', 1));
-    service.observeChatEvent(permission('n-2', 't2', 1));
-    clock.advance(1_000);
-    asked.length = 0;
-    visible = true;
-    service.presenceChanged(LOCAL, [
-      { kind: 'node', nodeId: 'n-2' }, { kind: 'node', nodeId: 'n-no-record' }, { kind: 'surface', registrationId: 'reg-1' },
-    ]);
-    assert.deepEqual(asked, [encodePaneId({ kind: 'node', nodeId: 'n-2' })], 'one check, for the one record shown');
-    assert.deepEqual(records().map((row) => [row.key, row.status]), [['node:n-1', 'active'], ['node:n-2', 'resolved']]);
-    service.presenceChanged(LOCAL, []);
-    service.presenceChanged('someone-else', [{ kind: 'node', nodeId: 'n-1' }]);
-    assert.equal(asked.length, 1, 'an unfocused window shows nothing; another owner\'s window is not looked at');
-    assert.equal(records()[0].status, 'active');
-  });
-});
-
 describe('claims and owners', () => {
   test('the first window to claim wins, once', () => {
     const { clock, feed, service } = setup();
@@ -757,7 +740,7 @@ describe("the agent's own conversation and Michi's posts into it", () => {
       ['n-v', 'Robin: needs your approval', 'Run npm test'],
       ['n-v', 'Robin: has a question', 'Which branch?'],
       ['n-v', 'Robin', 'Failed: boom'],
-      ['n-v', 'Michi replied', 'Streaming finished'],
+      ['n-v', 'Michi replied', 'All done.'],
       ['n-1', 'Tool approval needed', 'Run npm test'],
     ]);
   });
@@ -1070,9 +1053,9 @@ describe('Agent Run notifier', () => {
       getWatch: (_owner: string, id: string) => watches.get(id) ?? null,
       fireWatch: (_owner: string, id: string) => {
         const watch = watches.get(id);
-        if (!watch || watch.status !== 'active') return false;
+        if (!watch || watch.status !== 'active') return { fired: false, wakeId: null };
         watches.set(id, { ...watch, status: 'fired', firedAt: 2 });
-        return true;
+        return { fired: true, wakeId: null };
       },
       markWatchDelivery: (_owner: string, id: string, status: string) => { delivered.set(id, status); return true; },
     };
@@ -1197,5 +1180,77 @@ describe('workflow approvals', () => {
       [['approval', 'active', true], ['approval', 'active', true]], 'one record per approval, none for the mirror');
     hub.update(kiro, 'kiro', 'wf_1', (run) => ({ ...run, status: 'failed' }));
     assert.deepEqual(records().map((row) => [row.status, row.resolve_reason]), [['resolved', 'stale'], ['resolved', 'stale']]);
+  });
+
+  test("a script workflow's own asks notify for the chat that started it: a gate as a question, a spent budget as an approval", async () => {
+    const { clock, feed, service } = setup();
+    const window = collect(feed, LOCAL);
+    const hub = workflowHub(service, clock.now);
+    const caller = { ownerUserId: 'owner-a', workspaceId: 'ws-a', nodeId: 'n-1' };
+    hub.update(caller, 'michi', 'wfs_1', (run) => run);
+    hub.requestApproval('owner-a', 'michi', 'wfs_1', {
+      id: 'wfa_gate', kind: 'question', nodeId: 'q:-:1', title: 'Ship the change now?',
+      options: [{ optionId: 'o1', name: 'Ship it' }, { optionId: 'o2', name: 'Hold it' }],
+    }, () => {});
+    hub.requestApproval('owner-a', 'michi', 'wfs_1', {
+      id: 'wfa_budget', kind: 'budget', title: 'This run used its 40K tokens', options: [{ optionId: 'extend', name: '+50% and continue' }],
+    }, () => {});
+    clock.advance(1_000);
+    assert.deepEqual(records().map((row) => [row.reason, row.status, (row.key as string).startsWith('workflow:n-1:')]),
+      [['question', 'active', true], ['approval', 'active', true]]);
+    assert.deepEqual(window.of('attention_notification').map((notification) => [notification.title, notification.body]),
+      [['Workflow needs your answer', 'Ship the change now?'], ['Workflow needs you', 'This run used its 40K tokens']]);
+    const [run] = hub.list('owner-a', 'ws-a');
+    await hub.answerApproval('owner-a', run.id, 'wfa_gate', 'o1');
+    assert.deepEqual(records().map((row) => row.status), ['resolved', 'active'], 'answered on the card');
+  });
+});
+
+describe('collaboration turns (shared collaborationTurn.ts)', () => {
+  const message = { threadMessage: { fromNodeId: 'n-2', fromTitle: 'Peer', hop: 1 } };
+  const start = (nodeId: string, turnId: string, userMetadata?: Record<string, unknown>) =>
+    ev('turn_start', { nodeId, chatId: nodeId, turnId, assistantId: `a-${turnId}`, userText: 'Go', ...(userMetadata ? { userMetadata } : {}) });
+  const unread = (nodeId: string) => {
+    const row = getDb().prepare('SELECT completion_seq, seen_completion_seq FROM nodes WHERE id = ?').get(nodeId) as Record<string, number>;
+    return row.completion_seq > row.seen_completion_seq;
+  };
+
+  test('a thread message turn that showed nothing is not unread and notifies nobody; one that called show_to_user is a completion', () => {
+    const { clock, feed, service } = setup();
+    const window = collect(feed, LOCAL);
+    service.observeChatEvent(start('n-1', 't-silent', message));
+    completeTurn('n-1', 'ws-a', 't-silent', message);
+    service.observeChatEvent(done('n-1', 't-silent'));
+    clock.advance(1_000);
+    assert.deepEqual([records(), unread('n-1')], [[], false]);
+    service.observeChatEvent(start('n-1', 't-shown', message));
+    completeTurn('n-1', 'ws-a', 't-shown', message, { shown: true });
+    service.observeChatEvent(done('n-1', 't-shown'));
+    clock.advance(1_000);
+    assert.deepEqual(records().map((row) => [row.key, row.fact, row.kind, row.reason]), [['node:n-1', 'completion:1', 'finished', 'completed']]);
+    assert.equal(unread('n-1'), true);
+    assert.deepEqual(window.of('attention_notification').map((item: { kind: string }) => item.kind), ['finished']);
+    // A person's own turn is as before.
+    service.observeChatEvent(start('n-2', 't-person'));
+    completeTurn('n-2', 'ws-a', 't-person');
+    service.observeChatEvent(done('n-2', 't-person'));
+    clock.advance(1_000);
+    assert.deepEqual(records().map((row) => [row.key, row.fact]), [['node:n-1', 'completion:1'], ['node:n-2', 'completion:1']]);
+  });
+
+  test("a silent turn's approvals and questions still reach the user, and its failure is reported as any turn's", () => {
+    const { clock, service } = setup();
+    service.observeChatEvent(start('n-1', 't1', message));
+    service.observeChatEvent(permission('n-1', 't1', 1));
+    clock.advance(1_000);
+    service.observeChatEvent(start('n-2', 't2', message));
+    service.observeChatEvent(question('n-2', 't2', 1));
+    clock.advance(1_000);
+    assert.deepEqual(records().map((row) => [row.key, row.kind, row.reason, row.status]),
+      [['node:n-1', 'needs_input', 'approval', 'active'], ['node:n-2', 'needs_input', 'question', 'active']]);
+    service.observeChatEvent(ev('error', { nodeId: 'n-1', chatId: 'n-1', turnId: 't1', message: 'Model unavailable', code: 'generic' }));
+    clock.advance(1_000);
+    assert.deepEqual(records().filter((row) => row.status === 'active').map((row) => [row.key, row.kind, row.reason]),
+      [['node:n-2', 'needs_input', 'question'], ['node:n-1', 'failed', 'error']]);
   });
 });

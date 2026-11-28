@@ -179,7 +179,7 @@ test('Home is a root: opened with the topbar +, the edge swipe opens the drawer'
   const { context, page, cdp } = await phone(browser, baseURL);
   try {
     await boot(page);
-    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await page.getByRole('button', { name: 'New thread', exact: true }).click();
     await expect(page.locator('.mobile-pane-title')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
 
@@ -213,6 +213,19 @@ test('Back returns to the conversation a branch was opened from, by swipe, ‹ a
     const leftGap = back!.x - (sidebar!.x + sidebar!.width);
     const rightGap = plus!.x - (back!.x + back!.width);
     expect(Math.abs(leftGap - rightGap)).toBeLessThan(1);
+
+    for (const size of ['s', 'm', 'l']) {
+      await page.evaluate(size => { document.documentElement.dataset.phoneText = size; }, size);
+      for (const name of ['Go back', 'New thread']) {
+        const button = controls.getByRole('button', { name, exact: true });
+        const target = (await button.boundingBox())!;
+        const glyph = (await button.locator('path').boundingBox())!;
+        expect(target.width).toBeGreaterThanOrEqual(40);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(glyph.x + glyph.width / 2 - target.x - target.width / 2)).toBeLessThan(0.1);
+        expect(Math.abs(glyph.y + glyph.height / 2 - target.y - target.height / 2)).toBeLessThan(0.1);
+      }
+    }
 
     const touch = finger(cdp, page);
     await touch.down(4, 420);

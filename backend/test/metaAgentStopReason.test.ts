@@ -2,10 +2,10 @@ import { KiroSignedOutError } from '../src/agents/kiro/kiroAuth';
 import { KIRO_QUOTA_MARKERS } from 'michi-runtime/internal/adapters/kiro/kiroErrorMarkers';
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { classifyMetaAgentRunError, errorFirstLine, isSignInFailure } from '../src/services/metaAgent/stopReason';
+import { classifyMetaAgentRunError, errorFirstLine, isSignInFailure, isWorkspaceDataFailure } from '../src/services/metaAgent/stopReason';
 
 const classify = (error: string, runtimeId = 'claude') => {
-  const { reason, message } = classifyMetaAgentRunError(error, { runtimeId, workspaceName: 'rabbitholes' });
+  const { reason, message } = classifyMetaAgentRunError(error, { runtimeId, workspaceName: 'sample-notes' });
   return { reason, message };
 };
 
@@ -71,7 +71,24 @@ describe('Meta agent stop reasons', () => {
 
   test('a batch the reader cannot read needs attention', () => {
     assert.deepEqual(classify('A pending maintenance source is no longer readable; progress retained'),
-      { reason: 'needs-attention', message: 'A conversation in rabbitholes could not be read' });
+      { reason: 'needs-attention', message: 'A conversation in sample-notes could not be read' });
+  });
+
+  test('a write the workspace\'s stored conversations refuse is a workspace-data stop', () => {
+    assert.deepEqual(classify('active tree must belong to the same workspace. Paused after 5 failed runs in a row.'),
+      { reason: 'workspace-data', message: 'Conversation data in sample-notes is out of step' });
+    for (const error of [
+      'node parent and child must belong to the same tree',
+      'tree t-1 root must belong to the same workspace and tree',
+      'link edge endpoints must belong to the same tree',
+      'node n-1 was replayed with different graph identity',
+      'tree t-1 was replayed with a different root',
+      'edge e-1 belongs to a different workspace',
+      'graph prerequisite transaction did not materialize canonical rows',
+    ]) assert.equal(classify(error).reason, 'workspace-data', error);
+    assert.equal(isWorkspaceDataFailure('active tree must belong to the same workspace. Paused after 5 failed runs in a row.'), true);
+    assert.equal(isWorkspaceDataFailure('Claude AI usage limit reached|1761234567'), false);
+    assert.equal(isWorkspaceDataFailure(null), false);
   });
 
   test('anything else is reported by its first line, without the auto-pause suffix', () => {

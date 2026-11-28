@@ -9,11 +9,10 @@ vi.mock('./components/ComponentsSettings', () => {
 });
 
 // First: the settings load once per test file, so only the first render shows the loading line.
-it('shows Pages upkeep, by that name while it loads, never as the Meta agent', async () => {
+it('shows Pages upkeep, by that name while it loads', async () => {
   render(<SpacesSettings onBack={vi.fn()} />);
   expect(screen.getByRole('status').textContent).toBe('Loading Pages upkeep…');
   expect(await screen.findByText('Pages upkeep form')).toBeTruthy();
-  expect(document.body.textContent).not.toMatch(/meta agent/i);
 });
 
 it('keeps Pages settings navigation available while the component library is loading', async () => {

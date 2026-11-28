@@ -2,13 +2,18 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, LockIcon, MoreIcon, SearchIcon, type IconComponent } from '../../icons';
 import { Button } from '../../../ui/controls';
 import { fetchTreeMessagePage, fetchWorkspaceStructure } from '../../../../services/api';
+import { useCachedRead } from '../../../../state/cachedRead';
+import { findTreeIdForNode } from '../../../../state/tree';
 import { buildMessagesByNode } from '../../../../state/chatHydration';
 import { visibleMessageText } from '../../../../state/assistantBlocks';
-import type { ChatMessage, ChatNodeState } from '../../../../state/chatTypes';
+import type { ChatMessage, ChatNodeState, Project } from '../../../../state/chatTypes';
 import { SearchHighlight } from '../../../ui/SearchHighlight';
 import { plural } from 'michi-shared';
 import { useSettingsBack, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { isImeComposing } from '../../../../lib/ime';
+import { listPageTrash, type PageTrashEntry } from '../../../../services/api/pages';
+import { loadResource, readResource, resourceKey, subscribeResource, writeResource } from '../../../../state/pages/resourceCache';
+import { projectConnectionId } from '../../../../config/backendConnections';
 import './history.css';
 
 /**
@@ -242,58 +247,38 @@ export function HistoryContents({ title, items }: { title: string; items: Readon
 const PREVIEW_MESSAGES = 20;
 
 /**
- * A node's latest messages, without its workspace's other bodies: the
- * workspace structure names the node's thread, then one page of the node.
+ * A node's latest messages, without its workspace's other bodies: one page
+ * of the thread this window places it in, else the workspace structure names
+ * its thread first (one round trip more).
  */
-async function fetchLatestMessages(workspaceId: string, nodeId: string, signal: AbortSignal): Promise<{ messages: ChatMessage[]; total: number }> {
-  const gone = () => new Error('This thread is no longer available.');
-  const structure = await fetchWorkspaceStructure(workspaceId, signal);
-  const rows = (structure as { nodes?: Array<{ id?: unknown; tree_id?: unknown } | null> } | null)?.nodes;
-  const treeId = Array.isArray(rows) ? rows.find(row => row?.id === nodeId)?.tree_id : undefined;
-  if (typeof treeId !== 'string' || !treeId) throw gone();
-  const page = await fetchTreeMessagePage(workspaceId, treeId, undefined, signal, { nodeId, limit: PREVIEW_MESSAGES });
+async function fetchLatestMessages(project: Project, nodeId: string): Promise<{ messages: ChatMessage[]; total: number }> {
+  const readPage = (treeId: string) => fetchTreeMessagePage(project.id, treeId, project.backendConnectionId, undefined,
+    { nodeId, limit: PREVIEW_MESSAGES });
+  const hint = findTreeIdForNode(nodeId, project);
+  // A thread moved or gone from the tree this window knows is found through the structure.
+  let page = hint ? await readPage(hint).catch(() => null) : null;
+  if (!page || (page.pages && !page.pages.some(item => item.nodeId === nodeId))) {
+    const structure = await fetchWorkspaceStructure(project.id);
+    const rows = (structure as { nodes?: Array<{ id?: unknown; tree_id?: unknown } | null> } | null)?.nodes;
+    const treeId = Array.isArray(rows) ? rows.find(row => row?.id === nodeId)?.tree_id : undefined;
+    if (typeof treeId !== 'string' || !treeId) throw new Error('This thread is no longer available.');
+    page = await readPage(treeId);
+  }
   const bounds = page.pages?.find(item => item.nodeId === nodeId);
-  if (page.pages && !bounds) throw gone();
+  if (page.pages && !bounds) throw new Error('This thread is no longer available.');
   // A gateway without pages answers with every body of the thread.
   const messages = buildMessagesByNode(page.messages)[nodeId] ?? [];
   return { messages: messages.slice(-PREVIEW_MESSAGES), total: bounds?.total ?? messages.length };
 }
 
 /** The latest messages of a node, read from the store or fetched without touching it. */
-export function ConversationPreview({ node, messageCount }: { node: ChatNodeState; messageCount: number }) {
-  const [remote, setRemote] = useState<{ messages: ChatMessage[]; total: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const requestRef = useRef<{ key: string; controller: AbortController; abortTimer: ReturnType<typeof setTimeout> | null } | null>(null);
+export function ConversationPreview({ node, project, messageCount }: { node: ChatNodeState; project: Project; messageCount: number }) {
   const loaded = node.messagesLoaded === true;
-  useEffect(() => {
-    if (loaded) return;
-    const requestKey = `${node.projectId}:${node.nodeId}:${attempt}`;
-    const existing = requestRef.current;
-    if (existing?.key === requestKey && !existing.controller.signal.aborted) {
-      if (existing.abortTimer !== null) clearTimeout(existing.abortTimer);
-      existing.abortTimer = null;
-      return () => { existing.abortTimer = setTimeout(() => existing.controller.abort(), 0); };
-    }
-    const request = { key: requestKey, controller: new AbortController(), abortTimer: null as ReturnType<typeof setTimeout> | null };
-    requestRef.current = request;
-    setRemote(null);
-    setError(null);
-    // Read a detached snapshot: a preview never hydrates or writes back to the live store.
-    // Delaying cleanup by one task lets React StrictMode's immediate effect replay reuse
-    // this request; a real unmount leaves the timer in place and aborts the request.
-    void fetchLatestMessages(node.projectId, node.nodeId, request.controller.signal).then(latest => {
-      if (request.controller.signal.aborted || requestRef.current !== request) return;
-      setRemote(latest);
-    }).catch((reason: unknown) => {
-      if (!request.controller.signal.aborted && requestRef.current === request) setError(reason instanceof Error ? reason.message : 'Could not load conversation.');
-    });
-    return () => { request.abortTimer = setTimeout(() => request.controller.abort(), 0); };
-  }, [node.projectId, node.nodeId, loaded, attempt]);
+  const key = loaded ? null : resourceKey('conversation-preview', projectConnectionId(project), project.id, node.nodeId);
+  const { data: remote, error, refresh } = useCachedRead(key, () => fetchLatestMessages(project, node.nodeId));
   const messages = loaded ? node.messages : remote?.messages ?? null;
   let body: React.ReactNode;
-  if (error) body = <div className="settings-history__preview-error" role="alert"><p>{error}</p><Button size="sm" onClick={() => setAttempt(value => value + 1)}>Retry</Button></div>;
-  else if (!messages) body = <HistoryLoading label="Loading conversation" />;
+  if (!messages) body = error ? null : <HistoryLoading label="Loading conversation" />;
   else if (!messages.length) body = <p className="settings-history__preview-empty">No messages in this thread.</p>;
   else body = messages.slice(-PREVIEW_MESSAGES).map(message => <article className="settings-history__message" data-role={message.role} key={message.id}>
     <h4>{message.role === 'user' ? 'You' : 'Assistant'}</h4>
@@ -303,6 +288,48 @@ export function ConversationPreview({ node, messageCount }: { node: ChatNodeStat
   return <section className="settings-section">
     <div className="settings-section__head"><h3 className="settings-section__title">Conversation</h3>
       <span className="settings-section__aside">{total > PREVIEW_MESSAGES ? `Latest ${PREVIEW_MESSAGES} of ${plural(total, 'message')}` : plural(total, 'message')}</span></div>
-    <div className="settings-section__body settings-history__transcript">{body}</div>
+    <div className="settings-section__body settings-history__transcript">
+      {error && <div className="settings-history__preview-error" role="alert"><p>{error}</p><Button size="sm" onClick={refresh}>Retry</Button></div>}
+      {body}
+    </div>
   </section>;
+}
+
+export function usePageTrash(workspaces: readonly Project[]) {
+  type Groups = ReadonlyMap<string, PageTrashEntry[]>;
+  // Keyed by content, not array identity: a caller that rebuilds an equal list each
+  // render must not resubscribe, reload and set state again (an update loop).
+  const scopeKey = workspaces.filter(project => !project.deletedAt)
+    .map(project => `${project.id}\n${projectConnectionId(project)}`).join('\t');
+  const scopes = React.useMemo(() => (scopeKey ? scopeKey.split('\t') : []).map(entry => {
+    const [id, connectionId] = entry.split('\n');
+    return { id, connectionId, key: resourceKey('page-trash', connectionId, id) };
+  }), [scopeKey]);
+  const readGroups = React.useCallback((): Groups => {
+    const groups = new Map<string, PageTrashEntry[]>();
+    for (const { id, key } of scopes) {
+      const entries = readResource<PageTrashEntry[]>(key).data;
+      if (entries) groups.set(id, entries);
+    }
+    return groups;
+  }, [scopes]);
+  const [snapshot, setSnapshot] = useState(() => ({ scopes, groups: readGroups() }));
+  useEffect(() => {
+    const changed = () => setSnapshot({ scopes, groups: readGroups() });
+    const unsubscribe = scopes.map(({ id, connectionId, key }) => {
+      const stop = subscribeResource(key, changed);
+      void loadResource(key, () => listPageTrash(id, { backendConnectionId: connectionId, workspaceId: id }));
+      return stop;
+    });
+    changed();
+    return () => unsubscribe.forEach(stop => stop());
+  }, [scopes, readGroups]);
+  const setPageTrash = React.useCallback((update: React.SetStateAction<Groups>) => {
+    const current = readGroups();
+    const next = typeof update === 'function' ? update(current) : update;
+    for (const { id, key } of scopes) {
+      if (current.get(id) !== next.get(id) || (typeof update !== 'function' && !next.has(id))) writeResource(key, next.get(id) ?? []);
+    }
+  }, [readGroups, scopes]);
+  return { pageTrash: snapshot.scopes === scopes ? snapshot.groups : readGroups(), setPageTrash };
 }

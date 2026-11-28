@@ -1,7 +1,8 @@
 import { useId, useRef, useState } from 'react';
 import type { PendingComment } from '../../state/chatTypes';
 import { replyQuoteKey } from '../../state/replyQuotes';
-import { CommentGlyph, CtxExpandButton, oneLine, sourceMeta, useClipped } from './ContextItem';
+import { CtxExpandButton, oneLine, sourceMeta, useClipped } from './ContextItem';
+import { ChatIcon } from './icons';
 
 interface Props {
   comments: PendingComment[];
@@ -37,7 +38,7 @@ function CommentChip({ comment, replyKey }: { comment: PendingComment; replyKey?
 
   return (
     <li className={expanded ? 't-ctx is-comment is-expanded' : 't-ctx is-comment'} data-reply-key={replyKey}>
-      <span className="t-ctx-mark" aria-hidden><CommentGlyph /></span>
+      <span className="t-ctx-mark" aria-hidden><ChatIcon size="md" /></span>
       <div className="t-ctx-line" id={`${id}-quote`}>
         <span ref={excerptRef} data-testid="comment-quote" className="t-ctx-excerpt">
           {expanded ? comment.quotedText.trim() : oneLine(comment.quotedText)}

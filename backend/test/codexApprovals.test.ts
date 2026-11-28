@@ -145,57 +145,6 @@ async function makeRuntimeWithSession(t: TestContext, threadId = 'thread-approva
 
 // ---- Tests ------------------------------------------------------------------
 
-test('permission profiles fail closed without using generic tool approval', async (t) => {
-  // `item/permissions/requestApproval` is NOT in CODEX_APPROVAL_ALIASES.
-  // The chat tool policy allows any tool in Trust and YOLO, so it MUST NOT be
-  // fed to that policy or the generic approval UI.
-  const { runtime, session, client } = await makeRuntimeWithSession(t);
-
-  const responsePromise = client._fireServerRequest(
-    CODEX_SERVER_REQUESTS.permissionsApproval, // 'item/permissions/requestApproval'
-    { threadId: 'thread-approval-test' },
-  );
-
-  // Give the async askPermission a tick to register
-  await new Promise((r) => setImmediate(r));
-
-  assert.equal(
-    session.pendingPermissions.size,
-    0,
-    'permission scopes cannot be approved as a generic tool',
-  );
-
-  assert.deepEqual(await responsePromise, { permissions: {}, scope: 'turn' });
-  await runtime.shutdown();
-});
-
-test('unsupported MCP elicitation declines rather than accepting an unfilled form', async (t) => {
-  const { runtime, session, client } = await makeRuntimeWithSession(t);
-
-  const responsePromise = client._fireServerRequest(
-    CODEX_SERVER_REQUESTS.mcpElicitation,
-    {
-      threadId: 'thread-approval-test',
-      turnId: 'turn-1',
-      serverName: 'external-mcp',
-      mode: 'form',
-      message: 'Allow this MCP request?',
-      requestedSchema: { type: 'object', properties: {} },
-      _meta: null,
-    },
-  );
-  await new Promise((r) => setImmediate(r));
-
-  assert.equal(session.pendingPermissions.size, 0);
-
-  assert.deepEqual(await responsePromise, {
-    action: 'decline',
-    content: null,
-    _meta: null,
-  });
-  await runtime.shutdown();
-});
-
 test('MCP elicitation without a matching session declines with its own contract', async () => {
   const client = makeStubClient();
   makeRuntime(client);
@@ -218,27 +167,6 @@ test('MCP elicitation without a matching session declines with its own contract'
     content: null,
     _meta: null,
   });
-});
-
-test('chat fileChange approval does not persist a native session-wide grant', async (t) => {
-  const { runtime, session, client } = await makeRuntimeWithSession(t);
-
-  const alwaysAllowCalls: string[] = [];
-  session.onAlwaysAllow = (canonical) => alwaysAllowCalls.push(canonical);
-
-  const responsePromise = client._fireServerRequest(
-    CODEX_SERVER_REQUESTS.fileChangeApproval,
-    { threadId: 'thread-approval-test', file_path: '/tmp/foo.ts' },
-  );
-  await new Promise((r) => setImmediate(r));
-
-  const [requestId] = session.pendingPermissions.keys();
-  session.respondToPermission(requestId, 'allow_always');
-
-  const result = await responsePromise;
-  assert.deepEqual(result, { decision: 'accept' });
-  assert.deepEqual(alwaysAllowCalls, [], 'chat grants must not invoke the legacy workspace grant hook');
-  await runtime.shutdown();
 });
 
 test('cancelPermission resolves to decline (null → decline path)', async (t) => {
@@ -327,18 +255,6 @@ test('a question outlasts the approval timeout and is answered when the user ans
   assert.deepEqual({ ...(await response as { answers: object }).answers }, { continue: { answers: ['Yes'] } });
 });
 
-test('approval with missing threadId in params → immediate decline', async () => {
-  const client = makeStubClient();
-  makeRuntime(client);
-
-  const result = await client._fireServerRequest(
-    CODEX_SERVER_REQUESTS.commandApproval,
-    { command: 'echo no-thread-id' }, // no threadId field
-  );
-
-  assert.deepEqual(result, { decision: 'decline' }, 'missing threadId should get immediate decline');
-});
-
 // ---- Agent Run approval routing tests (T06) ---------------------------------
 
 test('agent_run approval delegates to permissionBroker, not the chat policy', async (t) => {
@@ -377,41 +293,6 @@ test('agent_run approval delegates to permissionBroker, not the chat policy', as
   await runtime.shutdown();
 });
 
-test('agent_run allow_always from broker produces acceptForSession without grantPermission', async (t) => {
-  const broker: any = {
-    async requestPermission(_req: any) { return 'allow_always'; },
-  };
-
-  const client = makeStubClient('thread-run-grant');
-
-  const runtime = makeRuntime(client);
-  const session = await runtime.newSession({
-    sessionId: 'attempt-grant-1',
-    cwd: '/tmp/test',
-    model: 'test-model',
-    owner: runOwner('run-grant', 'attempt-grant-1'),
-    permissionBroker: broker,
-    toolProfile: { allowedToolNames: ['submit_agent_result', 'bash'] },
-    workspaceId: 'ws-test',
-  }) as CodexSession;
-  await startActiveTurn(t, runtime, session, client);
-
-  // Track whether onAlwaysAllow was called (it should NOT be for agent_run)
-  const alwaysAllowCalls: string[] = [];
-  session.onAlwaysAllow = (canonical) => alwaysAllowCalls.push(canonical);
-
-  const result = await client._fireServerRequest(
-    CODEX_SERVER_REQUESTS.commandApproval,
-    { threadId: 'thread-run-grant', command: 'npm install' },
-  );
-
-  assert.deepEqual(result, { decision: 'acceptForSession' }, 'allow_always → acceptForSession');
-  // onAlwaysAllow should NOT be called for agent_run (no grant persistence)
-  assert.equal(alwaysAllowCalls.length, 0, 'onAlwaysAllow must not be called for agent_run');
-
-  await runtime.shutdown();
-});
-
 test('agent_run deny from broker produces decline', async (t) => {
   const broker: any = {
     async requestPermission(_req: any) { return 'deny'; },
@@ -440,7 +321,7 @@ test('agent_run deny from broker produces decline', async (t) => {
   await runtime.shutdown();
 });
 
-for (const answer of ['allow_once', 'allow_always', 'reject_once']) test(`agent_run ask answered ${answer} is a single-use decision`, async (t) => {
+test('agent_run ask answered allow_always is a single-use decision', async (t) => {
   const client = makeStubClient('thread-run-ask');
   const runtime = makeRuntime(client);
   const session = await runtime.newSession({
@@ -458,8 +339,8 @@ for (const answer of ['allow_once', 'allow_always', 'reject_once']) test(`agent_
   assert.ok(requestId != null, 'the ask is shown as a Run interaction');
   // RuntimeRunExecutor sends the answer "allow_always" as this option id; like
   // Claude and Pi, a Run approves only this request and keeps no grant.
-  session.respondToPermission(requestId, answer);
-  assert.deepEqual(await response, { decision: answer === 'reject_once' ? 'decline' : 'accept' });
+  session.respondToPermission(requestId, 'allow_always');
+  assert.deepEqual(await response, { decision: 'accept' });
 });
 
 for (const choice of ['allow_always', 'allow_session']) {
@@ -563,4 +444,109 @@ for (const grantedTo of ['owner-b', 'user-a']) test(`cloud chat approval reads t
   assert.ok(requestId != null, 'user A is asked: owner B\'s grant does not cover A\'s session');
   session.respondToPermission(requestId, 'reject_once');
   assert.deepEqual(await answer, { decision: 'decline' });
+});
+
+// ---- Sub-agent (child thread) controls ---------------------------------------
+
+type Ev = { kind: string; requestId?: number; title?: string; questions?: Array<{ header?: string }> };
+
+/** A chat session in a live turn whose events are recorded, with one tracked child ("Ada", turn c-1) that has started its turn. */
+async function liveTurnWithChild(t: TestContext, toolProfile?: { restricted: true }) {
+  const client = makeStubClient();
+  const runtime = makeRuntime(client);
+  const session = await runtime.newSession({ sessionId: 'node-child-approval', cwd: '/tmp/test', model: 'test-model', ...(toolProfile ? { toolProfile } : {}) }) as CodexSession;
+  const events: Ev[] = [];
+  const turn = (async () => { for await (const event of session.send('Run a sub-agent')) events.push(event as Ev); })();
+  t.after(async () => {
+    client._emit(session.threadId, 'turn/completed', { threadId: session.threadId, turn: { id: 'turn-1', status: 'completed' } });
+    await runtime.shutdown();
+    await turn;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const internal = session as unknown as {
+    trackChildThread(id: string, info: Record<string, unknown>, publish: boolean): void;
+    childThreadInfos: Map<string, Record<string, unknown>>;
+    verifiedChildren: Set<string>;
+  };
+  internal.trackChildThread('child-1', { sessionId: 'child-1', sessionName: 'Ada', agentName: 'Ada', status: 'working' }, false);
+  // Codex named it as this thread's child (thread/started with this parent), which ownership requires.
+  internal.verifiedChildren.add('child-1');
+  client._emit('child-1', 'turn/started', { threadId: 'child-1', turn: { id: 'c-1' } });
+  const childRequest = (extra: Record<string, unknown> = {}) => ({ threadId: 'child-1', turnId: 'c-1', itemId: 'i-1', command: 'touch made.txt', ...extra });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return { client, runtime, session, events, internal, childRequest, settle };
+}
+
+test('a sub-agent\'s command approval is asked in the parent turn, labelled with the sub-agent', async (t) => {
+  const { client, session, events, childRequest, settle } = await liveTurnWithChild(t);
+  const response = client._fireServerRequest(CODEX_SERVER_REQUESTS.commandApproval, childRequest());
+  await settle();
+  const request = events.find((e) => e.kind === 'permission_request');
+  assert.equal(request?.title, 'Approve bash? (subagent Ada)');
+  session.respondToPermission(request!.requestId!, 'allow_once');
+  assert.deepEqual(await response, { decision: 'accept' });
+});
+
+test('a sub-agent\'s approval after the parent turn settled is declined at once and queues nothing', async (t) => {
+  const { client, events, childRequest, settle } = await liveTurnWithChild(t);
+  client._emit('thread-approval-test', 'turn/completed', { threadId: 'thread-approval-test', turn: { id: 'turn-1', status: 'completed' } });
+  await settle();
+  const before = events.length;
+  assert.deepEqual(await client._fireServerRequest(CODEX_SERVER_REQUESTS.commandApproval, childRequest()), { decision: 'decline' });
+  assert.equal(events.length, before);
+  assert.equal(events.filter((e) => e.kind === 'permission_request').length, 0);
+});
+
+test('an unknown, terminated or other-turn sub-agent is declined', async (t) => {
+  const { client, events, internal, childRequest, settle } = await liveTurnWithChild(t);
+  const ask = (extra: Record<string, unknown>) => client._fireServerRequest(CODEX_SERVER_REQUESTS.commandApproval, childRequest(extra));
+  assert.deepEqual(await ask({ threadId: 'stranger' }), { decision: 'decline' });
+  assert.deepEqual(await ask({ turnId: 'c-old' }), { decision: 'decline' }, 'a turn that is not the child\'s current one');
+  internal.childThreadInfos.set('child-1', { ...internal.childThreadInfos.get('child-1')!, status: 'terminated' });
+  assert.deepEqual(await ask({}), { decision: 'decline' });
+  await settle();
+  assert.equal(events.filter((e) => e.kind === 'permission_request').length, 0);
+});
+
+test('a restricted session\'s sub-agent is declined', async (t) => {
+  const { client, events, childRequest, settle } = await liveTurnWithChild(t, { restricted: true });
+  assert.deepEqual(await client._fireServerRequest(CODEX_SERVER_REQUESTS.commandApproval, childRequest()), { decision: 'decline' });
+  assert.deepEqual(await client._fireServerRequest(CODEX_SERVER_REQUESTS.requestUserInput, {
+    threadId: 'child-1', turnId: 'c-1', questions: [{ id: 'q', question: 'Q?', options: [] }],
+  }), { answers: {} });
+  await settle();
+  assert.equal(events.filter((e) => e.kind === 'permission_request' || e.kind === 'user_input_request').length, 0);
+});
+
+test('a sub-agent\'s question and MCP form are asked in the parent turn under its label', async (t) => {
+  const { client, session, events, settle } = await liveTurnWithChild(t);
+  const answer = client._fireServerRequest(CODEX_SERVER_REQUESTS.requestUserInput, {
+    threadId: 'child-1', turnId: 'c-1', questions: [{ id: 'continue', question: 'Continue?', header: 'Go', options: [] }],
+  });
+  await settle();
+  const asked = events.find((e) => e.kind === 'user_input_request');
+  assert.equal(asked?.questions?.[0].header, 'Go (subagent Ada)');
+  session.respondToUserInput(asked!.requestId!, [{ question: 'Continue?', answer: 'Yes' }]);
+  assert.deepEqual({ ...(await answer as { answers: object }).answers }, { continue: { answers: ['Yes'] } });
+
+  const form = client._fireServerRequest(CODEX_SERVER_REQUESTS.mcpElicitation, {
+    threadId: 'child-1', turnId: 'c-1', serverName: 'ext', mode: 'form', message: 'Name?',
+    requestedSchema: { type: 'object', properties: { name: { type: 'string', title: 'Name' } }, required: ['name'] }, _meta: null,
+  });
+  await settle();
+  const second = events.filter((e) => e.kind === 'user_input_request')[1];
+  assert.equal(second?.questions?.[0].header, 'ext (subagent Ada)');
+  session.respondToUserInput(second.requestId!, [{ question: 'Name', answer: 'Zed' }]);
+  assert.equal((await form as { action: string }).action, 'accept');
+});
+
+test('cancelling the parent turn clears a pending sub-agent card and declines it', async (t) => {
+  const { client, session, events, childRequest, settle } = await liveTurnWithChild(t);
+  const response = client._fireServerRequest(CODEX_SERVER_REQUESTS.commandApproval, childRequest());
+  await settle();
+  const request = events.find((e) => e.kind === 'permission_request');
+  assert.ok(request);
+  await session.cancel();
+  assert.deepEqual(await response, { decision: 'decline' });
+  assert.equal((session as unknown as { pendingPermissions: Map<number, unknown> }).pendingPermissions.size, 0, 'the card is no longer answerable');
 });

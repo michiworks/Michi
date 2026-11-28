@@ -52,8 +52,6 @@ for (const palette of ['bone', 'monokai']) test(`Space settings and component pr
   } });
   await bootWithWorkspace(page, 'Release workspace');
   await openArea(page, 'spaces');
-  // Pages has no assistant window to put away (DESIGN-v2 §1.4).
-  await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);
   await page.locator('.spaces-side').getByRole('button', { name: 'New page', exact: true }).click();
   const create = page.locator('.spaces-modal');
   await create.getByLabel('Name').fill('Launch plan');

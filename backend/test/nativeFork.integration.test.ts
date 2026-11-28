@@ -19,6 +19,11 @@ import { tryForkChatSession } from '../src/services/nativeFork';
 import { chatHub } from '../src/agents/chatHub';
 import type { AgentRuntime, AgentSession, ForkAgentSessionOptions, NewAgentSessionOptions } from '../src/agents/types';
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
+import { PiRuntime } from '../src/agents/pi/PiRuntime';
+import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
+import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
+import { listMessages, getNode as getNodeRow, getWorkspace } from '../src/services/dbRepository';
+import { chatOwner } from './helpers/owners';
 
 const originalEnv = { ...process.env };
 let directory: string;
@@ -271,4 +276,128 @@ test('a blank child bound by a host command keeps its historical cut when native
   assert.equal(fresh[1].branchContext?.boundaryMessageId, 'parent-answer');
   assert.deepEqual(fresh[1].branchContext?.messages.map(message => message.content), ['Parent question', 'Parent answer']);
   assert.doesNotMatch(fresh[1].mergeContexts?.join('\n') ?? '', /Later answer must stay out/);
+});
+
+// --- Pi: the SDK transcript is branched, not replayed as text ---
+
+/** A real PiRuntime on a scripted provider: a tool call, then a text answer. */
+async function piHost(t: import('node:test').TestContext) {
+  const ai: any = await loadPiAi();
+  const { Type } = await loadPiTypebox();
+  const piAi = require('../src/agents/pi/piAi');
+  const piTools = require('../src/agents/pi/piTools');
+  const mcp = require('../src/services/piMcpConfig');
+  const originals = [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers];
+  const contexts: any[] = [];
+  configureRuntimeDeps({
+    dataDir: directory,
+    historyStore: { getNode: (id: string) => getNodeRow(id) as any, listMessages: (id: string) => listMessages(id) as any,
+      getWorkspace: (id: string) => getWorkspace(id) as any, getWorkspaceInstructions: () => null },
+    providerKeys: { getProviderApiKey: () => 'synthetic-host-key' },
+    agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider: 'openai', modelByRuntime: {}, reasoningByRuntime: {} }) as any,
+      resolveModel: () => 'gpt-4.1-mini', resolveReasoning: () => undefined },
+  });
+  mcp.readPiMcpServers = () => [];
+  piTools.buildPiTools = () => [{ name: 'probe', label: 'Probe', description: 'Host probe', parameters: Type.Object({}),
+    async execute() { return { content: [{ type: 'text', text: 'PI-FORK-TOOL-5521' }], details: {} }; } }];
+  piAi.loadPiAi = async () => ({ ...ai, streamSimple: (model: any, context: any) => {
+    contexts.push(context);
+    const toolCall = !JSON.stringify(context.messages).includes('toolResult') && contexts.length === 1;
+    const message: any = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+      content: toolCall ? [{ type: 'toolCall', id: 'call-1', name: 'probe', arguments: {} }] : [{ type: 'text', text: 'Pi answer' }],
+      usage: { input: 10, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 20, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: toolCall ? 'toolUse' : 'stop', timestamp: Date.now() };
+    const stream = ai.createAssistantMessageEventStream();
+    queueMicrotask(() => {
+      stream.push({ type: 'start', partial: message });
+      if (!toolCall) stream.push({ type: 'text_delta', delta: 'Pi answer', contentIndex: 0, partial: message });
+      stream.push({ type: 'done', reason: message.stopReason, message });
+    });
+    return stream;
+  } });
+  const pi = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  registerRuntime(pi);
+  updateAgentConfig({ runtime: 'pi', provider: 'openai', modelByRuntime: { pi: 'gpt-4.1-mini' } });
+  t.after(async () => {
+    await pi.shutdown(); clearAllSessions(); __resetRuntimeDeps();
+    [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;
+  });
+  // The parent ran one tool turn and settled, as ChatHub leaves it.
+  getDb().prepare("UPDATE nodes SET runtime_id='pi', acp_session_id='parent' WHERE id='parent'").run();
+  getDb().prepare("DELETE FROM messages WHERE node_id='parent'").run();
+  getDb().prepare("INSERT INTO messages (id,node_id,role,content,seq,created_at) VALUES ('parent-question','parent','user','Parent question',0,0)").run();
+  const parent = await pi.newSession({ sessionId: 'parent', owner: chatOwner('parent'), ownerUserId: null, workspaceId: 'ws', cwd: directory,
+    provider: 'openai', model: 'gpt-4.1-mini', enableFollowUps: false, toolProfile: { allowedToolNames: ['probe'] },
+    permissionBroker: { requestPermission: async () => 'allow_once' as const } });
+  for await (const event of parent.send('Parent question')) {
+    if (event.kind === 'turn_end') {
+      getDb().prepare("INSERT INTO messages (id,node_id,role,content,seq,created_at) VALUES ('parent-answer','parent','assistant','Pi answer',1,1)").run();
+      break;
+    }
+  }
+  contexts.length = 0;
+  return { pi, contexts };
+}
+
+/** What the model was told in the system messages of a request. */
+const systemText = (context: any) => JSON.stringify(context.messages.filter((message: any) => message.role === 'system'));
+
+test('a Pi branch at the parent tail resumes the parent SDK transcript, not a text replay', async (t) => {
+  const { contexts } = await piHost(t);
+  const result = await ensure();
+  assert.equal(result.resumeReason, 'native_fork');
+  const child = getSession('child')!;
+  for await (const event of child.send('Child question')) if (event.kind === 'turn_end') break;
+  const first = JSON.stringify(contexts[0].messages);
+  assert(first.includes('PI-FORK-TOOL-5521'), 'the parent\'s tool result reaches the child');
+  assert(first.includes('"toolCall"'), 'and so does its tool call');
+  assert.doesNotMatch(systemText(contexts[0]), /Previous conversation chain|Parent question/);
+  assert.match(systemText(contexts[0]), /branch of the thread/);
+  assert.equal(getNode('child')?.acp_session_id, 'child');
+});
+
+test('a rebuilt Pi fork child drops only the merge contexts the host inherited, keeping the caller\'s own', async (t) => {
+  const { pi } = await piHost(t);
+  const sdkSession = require('../src/agents/pi/PiSdkSession');
+  const original = sdkSession.createPiSession;
+  const deps: any[] = [];
+  t.mock.method(sdkSession, 'createPiSession', (id: string, sessionDeps: any) => { deps.push(sessionDeps); return original(id, sessionDeps); });
+  const rebuild = (id: string, inheritedMergeContexts?: number) => pi.newSession({
+    sessionId: id, owner: chatOwner(id), ownerUserId: null, workspaceId: 'ws', cwd: directory, parentChatId: 'parent',
+    provider: 'openai', model: 'gpt-4.1-mini', enableFollowUps: false,
+    replayHistory: [{ role: 'user', content: 'Parent question' }, { role: 'assistant', content: 'Pi answer' }],
+    mergeContexts: ['INHERITED-PARENT-TRANSCRIPT', 'LINKED-PEER-CONTEXT'],
+    ...(inheritedMergeContexts === undefined ? {} : { inheritedMergeContexts }),
+  });
+  await rebuild('rebuilt-child', 1);
+  assert.match(deps[0].nativeForkPreamble, /LINKED-PEER-CONTEXT/, 'the caller\'s own context stays');
+  assert.doesNotMatch(deps[0].nativeForkPreamble, /INHERITED-PARENT-TRANSCRIPT/, 'what the transcript already holds goes');
+  assert.match(deps[0].preamble, /INHERITED-PARENT-TRANSCRIPT/, 'a rebuilt transcript keeps both as text');
+  await rebuild('rebuilt-child-unknown');
+  assert.doesNotMatch(deps[1].nativeForkPreamble, /LINKED-PEER-CONTEXT|INHERITED-PARENT-TRANSCRIPT/, 'unknown: none are kept');
+});
+
+test('a Pi branch cut before the parent tail falls back to the exact text prefix', async (t) => {
+  await piHost(t);
+  getDb().prepare("INSERT INTO messages (id,node_id,role,content,seq,created_at) VALUES ('later-answer','parent','assistant','Later answer',2,2)").run();
+  saveEdge({ id: 'parent-child', workspace_id: 'ws', source_node_id: 'parent', target_node_id: 'child',
+    kind: 'branch', anchor_message_id: 'parent-answer', created_at: 1 });
+  const result = await ensure();
+  assert.equal(result.resumeReason, 'text_fallback');
+  assert.equal(getDb().prepare("SELECT fork_kind FROM edges WHERE id='parent-child'").get()!['fork_kind'], 'text');
+});
+
+test('the agent-core rollback never forks a Pi transcript', async (t) => {
+  process.env.MICHI_PI_SESSION_SDK = '0';
+  const { pi } = await piHost(t);
+  assert.equal(pi.forkByPublicId, false);
+  assert.equal(await tryForkChatSession(pi, { sessionId: 'child', cwd: directory, workspaceId: 'ws' }), null);
+  assert.notEqual((await ensure()).resumeReason, 'native_fork');
+});
+
+test('a runtime without forkByPublicId whose binding token is the node id is not forked', async () => {
+  assert.equal(runtime.forkByPublicId, undefined);
+  // A binding whose token is the node id itself is not a native token.
+  updateNodeResumeBinding('parent', { runtime_id: 'codex', acp_session_id: 'parent', model_id: 'test-model' });
+  assert.equal(await tryForkChatSession(runtime, { sessionId: 'child', cwd: directory, workspaceId: 'ws' }), null);
 });

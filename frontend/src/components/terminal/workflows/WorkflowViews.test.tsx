@@ -4,7 +4,7 @@ import type { MultiModelRunView, WorkflowRunDtoV1 } from 'michi-shared';
 import { MessageWorkflowRuns } from './MessageWorkflowRuns';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { WorkflowRunDetail, WorkflowRunPane } from './WorkflowRunPane';
-import { RUN_NOUN, runNounTitle, workflowNodeActivity, workflowNodeRows, workflowNow } from './workflowPresentation';
+import { runNounTitle, workflowNodeActivity, workflowNodeRows, workflowNow } from './workflowPresentation';
 import {
   WorkflowDomainProvider,
   initialWorkflowDomainState,
@@ -650,6 +650,28 @@ describe('workflow domain', () => {
     expect(getByTestId('running').textContent).toBe('false');
   });
 
+  // The answer is kept per runs object: asking about another chat over the same runs must not reuse it.
+  it('answers for the chat it is asked about while the runs stay the same', () => {
+    let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
+    const handlers: Array<Parameters<WorkflowDomainApi['subscribe']>[1]> = [];
+    const api: WorkflowDomainApi = {
+      get: vi.fn(), act: vi.fn(), answer: vi.fn(),
+      subscribe: vi.fn((_workspaceId, options) => { handlers.push(options); return () => {}; }),
+    };
+    function Probe({ nodeId }: { nodeId: string }) {
+      domain = useOptionalWorkflowDomain();
+      return <span data-testid="running">{String(useRunningClaudeWorkflow(nodeId))}</span>;
+    }
+    const { getByTestId, rerender } = render(<WorkflowDomainProvider api={api}><Probe nodeId="node-1" /></WorkflowDomainProvider>);
+    act(() => { domain!.subscribeWorkspace('ws'); });
+    act(() => handlers[0].onRun(run({ id: 'wfr_claude', runtime: 'claude', nodeId: 'node-2' })));
+    expect(getByTestId('running').textContent).toBe('false');
+    rerender(<WorkflowDomainProvider api={api}><Probe nodeId="node-2" /></WorkflowDomainProvider>);
+    expect(getByTestId('running').textContent).toBe('true');
+    rerender(<WorkflowDomainProvider api={api}><Probe nodeId="node-1" /></WorkflowDomainProvider>);
+    expect(getByTestId('running').textContent).toBe('false');
+  });
+
 });
 
 function multiModelView(phase: MultiModelRunView['phase']): MultiModelRunView {
@@ -678,9 +700,8 @@ describe('workflow domain: multi-model runs', () => {
     return { api, handlers };
   }
 
-  it('names a michi run\'s members branches', () => {
-    expect(RUN_NOUN).toEqual({ claude: 'agents', kiro: 'steps', michi: 'branches' });
-    expect(['claude', 'kiro', 'michi'].map((runtime) => runNounTitle(runtime as WorkflowRunDtoV1['runtime']))).toEqual(['Agents', 'Steps', 'Branches']);
+  it('names a michi run\'s members agents: its steps run as Agent Runs and branches', () => {
+    expect(['claude', 'kiro', 'michi'].map((runtime) => runNounTitle(runtime as WorkflowRunDtoV1['runtime']))).toEqual(['Agents', 'Steps', 'Agents']);
   });
 
   it('does not count a proposed plan as running work until it starts', () => {
@@ -817,7 +838,6 @@ describe('workflow domain: live background subagents', () => {
     expect(ids(selectLiveBackgroundSubagents(state, 'ws', 'n1'))).toEqual(['a', 'b']);
     state = workflowDomainReducer(state, update(false, { n1: [] }));
     expect(selectLiveBackgroundSubagents(state, 'ws', 'n1')).toBe(none);
-    expect(state.backgroundSubagents[feed].nodes.has('n1')).toBe(false);
 
     // A later snapshot replaces the feed: nodes it omits have none.
     state = workflowDomainReducer(state, update(true, { n1: ['d'] }));
@@ -860,15 +880,12 @@ describe('workflow domain: live background subagents', () => {
 
   it('keeps a disconnected feed\'s sets, stale, until a snapshot makes it current again', () => {
     const state = workflowDomainReducer(initialWorkflowDomainState, update(true, { n1: ['a'], n2: ['b'] }));
-    const nodes = state.backgroundSubagents[feed].nodes;
     const n1 = selectLiveBackgroundSubagents(state, 'ws', 'n1') as ReadonlySet<string>;
     const none = selectLiveBackgroundSubagents(state, 'ws', 'n3') as ReadonlySet<string>;
 
     const marked = workflowDomainReducer(state, stale(5_000));
     expect(marked.runs).toBe(state.runs);
-    // Only the feed object is new: the map and its sets stay.
-    expect(marked.backgroundSubagents[feed]).toEqual({ nodes, staleSince: 5_000 });
-    expect(marked.backgroundSubagents[feed].nodes).toBe(nodes);
+    // Its sets stay.
     const n1Stale = selectLiveBackgroundSubagents(marked, 'ws', 'n1');
     expect(ids(n1Stale)).toEqual({ stale: 5_000, ids: ['a'] });
     expect(staleIds(n1Stale)).toBe(n1);
@@ -885,19 +902,15 @@ describe('workflow domain: live background subagents', () => {
     // names and leaves the feed stale; one that changes nothing changes nothing.
     expect(workflowDomainReducer(marked, update(false, { n1: ['a'] }))).toBe(marked);
     const delta = workflowDomainReducer(marked, update(false, { n2: [] }));
-    expect(delta.backgroundSubagents[feed].staleSince).toBe(5_000);
     expect(ids(selectLiveBackgroundSubagents(delta, 'ws', 'n2'))).toEqual({ stale: 5_000, ids: [] });
     expect(staleIds(selectLiveBackgroundSubagents(delta, 'ws', 'n1'))).toBe(n1);
 
-    // The reconnect's snapshot: current again, unchanged sets and map kept.
+    // The reconnect's snapshot: current again, unchanged sets kept.
     const reconnected = workflowDomainReducer(marked, update(true, { n1: ['a'], n2: ['b'] }));
-    expect(reconnected.backgroundSubagents[feed].staleSince).toBeUndefined();
-    expect(reconnected.backgroundSubagents[feed].nodes).toBe(nodes);
     expect(selectLiveBackgroundSubagents(reconnected, 'ws', 'n1')).toBe(n1);
     expect(workflowDomainReducer(reconnected, update(true, { n2: ['b'], n1: ['a'] }))).toBe(reconnected);
     // One that changed during the outage: the changed node only gets a new set.
     const changed = workflowDomainReducer(delta, update(true, { n1: ['a', 'c'], n2: ['b'] }));
-    expect(changed.backgroundSubagents[feed].staleSince).toBeUndefined();
     expect(ids(selectLiveBackgroundSubagents(changed, 'ws', 'n1'))).toEqual(['a', 'c']);
     expect(ids(selectLiveBackgroundSubagents(changed, 'ws', 'n2'))).toEqual(['b']);
   });

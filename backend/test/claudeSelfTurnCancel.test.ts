@@ -196,6 +196,36 @@ test('a buffered result-only self-turn completes without retiring its healthy pr
   assert.equal(h.spawns.length, 1);
 });
 
+test('a self-turn whose consumer stops at its runtime_error keeps its healthy process and background work', async (t) => {
+  const h = harness(t);
+  const seen: NormalizedEvent[] = [];
+  let stopped!: Promise<void>;
+  (h.session as any).selfTurnCallback = ({ events }: { events: AsyncIterable<NormalizedEvent> }) => {
+    // ChatHub throws on runtime_error, which returns the generator at its yield.
+    stopped = (async () => {
+      for await (const event of events) { seen.push(event); if (event.kind === 'runtime_error') break; }
+    })();
+  };
+  await h.session.spawnFresh();
+  h.children[0].init();
+  h.children[0].chunk('background');
+  h.children[0].send({ type: 'assistant', error: 'rate_limit', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'API Error: 429' }] } });
+  h.children[0].send({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 429', usage: { input_tokens: 1, output_tokens: 1 } });
+  await tick();
+  await stopped;
+  await tick();
+  await tick();
+  assert.deepEqual(seen.map((event) => event.kind), ['chunk', 'usage_summary', 'runtime_error']);
+  assert.equal(h.session.getState(), 'idle');
+  assert.deepEqual(h.children[0].signals, []);
+  const next = drain(h.session.send('next'));
+  await tick();
+  assert.match(h.children[0].stdin.read().toString(), /next/);
+  h.children[0].result();
+  assert.deepEqual((await next).at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
+  assert.equal(h.spawns.length, 1);
+});
+
 test('a self turn starts in chatHub on the chat\'s node, mapped from its owner as the node-id turn named it', async (t) => {
   const { chatHub } = require('../src/agents/chatHub') as typeof import('../src/agents/chatHub');
   const { createMichiRuntimeHost } = require('../src/agents/michiRuntimeHost') as typeof import('../src/agents/michiRuntimeHost');

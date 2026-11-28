@@ -118,6 +118,3 @@ test('switching to a non-provider runtime does not pollute providerByRuntime', a
   assert.equal(getAgentConfig().providerByRuntime['plain-test'], undefined);
   assert.equal(getAgentConfig().providerByRuntime[runtime.id], 'enabled');
 });
-
-for (const runtimeId of ['codex', 'claude', 'kiro']) {
-}

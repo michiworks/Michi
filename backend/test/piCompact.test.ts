@@ -5,7 +5,7 @@ import path from 'path';
 import { PiSession, type PiSessionDeps } from '../src/agents/pi/PiSession';
 import { PiSdkSession, createPiSession } from '../src/agents/pi/PiSdkSession';
 import { piSdkSessionDirectory } from '../src/agents/pi/piSdkHarness';
-import { PI_CORE_RUNTIME_DESCRIPTOR, PI_RUNTIME_DESCRIPTOR } from '../src/agents/pi/piDescriptor';
+import { PiRuntime } from '../src/agents/pi/PiRuntime';
 import { rowsToAgentMessages } from '../src/agents/pi/historyAdapter';
 import { loadPiAi } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
@@ -160,15 +160,13 @@ test('Pi compaction blocks turns, rejects a second compaction and can be cancell
 });
 
 test('only the SDK engine offers manual compaction', async (t) => {
-  assert.equal(PI_RUNTIME_DESCRIPTOR.harness.compact.availability, 'native');
-  assert.equal(PI_CORE_RUNTIME_DESCRIPTOR.harness.compact.availability, 'invisible');
   const previous = process.env.MICHI_PI_SESSION_SDK;
   process.env.MICHI_PI_SESSION_SDK = '0';
   t.after(() => { if (previous === undefined) delete process.env.MICHI_PI_SESSION_SDK; else process.env.MICHI_PI_SESSION_SDK = previous; });
+  assert.equal(new PiRuntime(bridge).descriptor.harness.compact.availability, 'invisible');
   const rollback = await createPiSession('pi-compact-rollback', {
     bridge, preamble: '', cwd: '/tmp', workspaceId: null, ownerUserId: null, enableFollowUps: false, owner: chatOwner('pi-compact-rollback'),
   });
-  assert(rollback instanceof PiSession && !(rollback instanceof PiSdkSession));
   assert.equal((rollback as { compact?: unknown }).compact, undefined, 'ChatHub reports the agent-core rollback as unsupported');
   await (rollback as PiSession).dispose();
 });

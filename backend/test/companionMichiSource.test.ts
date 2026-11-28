@@ -32,6 +32,7 @@ import { CompanionEventBus } from '../src/services/companion/delivery';
 import { watchConversationWaiting } from '../src/services/companion/conversationWaiting';
 import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
 import type { ItemDraft, SourcePollResult } from '../src/services/companion/types';
+import { oweWake, settleWake } from '../src/services/wakes/wakeStore';
 import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 
 const MINUTE = 60_000;
@@ -178,6 +179,38 @@ describe('Companion Michi source', () => {
     });
     items = byNode((await poll(NOW + MINUTE)).drafts);
     assert.deepEqual([items.get(card)!.subtype, items.get(card)!.summary], ['michi_done', 'Before I plan:'], 'skipped: it finished');
+  });
+
+  test('a latest turn agents handed each other that showed the user nothing is neither done nor asking; its card and failure still count', async () => {
+    const message = { threadMessage: { fromNodeId: 'peer', fromTitle: 'Peer', hop: 1 } };
+    const form = { id: 'cb-form', type: 'form', title: 'Trip', prompt: 'Plan it', fields: [{ key: 'city', label: 'City', type: 'text' }] };
+    const replyBlocks = [{ id: 'b0', kind: 'answer', rawText: 'Before I plan:' }, { id: 'b1', kind: 'blocks', blocks: [form], fallbackText: 'Trip' }];
+    const silent = chat({ status: 'completed', reply: 'Handed back.', userMetadata: message, startedAt: NOW - 3 * HOUR });
+    const asking = chat({ status: 'completed', reply: 'Which branch?', userMetadata: message, startedAt: NOW - 3 * HOUR });
+    const carded = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks, userMetadata: message, startedAt: NOW - 2 * HOUR });
+    const shown = chat({ status: 'completed', reply: 'The peer says: done.', userMetadata: message, counted: true, startedAt: NOW - 2 * HOUR });
+    const failed = chat({ status: 'error', error: 'boom', userMetadata: message, startedAt: NOW - HOUR });
+    const items = byNode((await poll()).drafts);
+    assert.equal(items.has(silent), false);
+    assert.equal(items.has(asking), false);
+    assert.deepEqual([items.get(carded)?.subtype, items.get(shown)?.subtype, items.get(failed)?.subtype], ['michi_waiting', 'michi_done', 'michi_waiting']);
+  });
+
+  test('a chat Michi still owes a wake is not done; it is done once the wake has begun or settled', async () => {
+    const owed = chat({ status: 'completed', reply: 'Started two Runs.', startedAt: NOW - HOUR });
+    const begun = chat({ status: 'completed', reply: 'Both Runs finished.', startedAt: NOW - HOUR });
+    const owe = (id: string, nodeId: string) => oweWake({
+      id, ownerUserId: null, workspaceId: 'ws', targetNodeId: nodeId, sourceKind: 'run_end', sourceRef: `watch-${id}`, callerTurnId: null,
+    });
+    owe('agent-watch-1', owed);
+    // The wake's own turn is the chat's latest: it began, so nothing is owed any more.
+    owe(`${begun}-t0`, begun);
+    let items = byNode((await poll()).drafts);
+    assert.equal(items.has(owed), false);
+    assert.equal(items.get(begun)?.subtype, 'michi_done');
+    assert.equal(settleWake('agent-watch-1', 'undeliverable', 'watch_gone'), true);
+    items = byNode((await poll()).drafts);
+    assert.equal(items.get(owed)?.subtype, 'michi_done');
   });
 
   test('skipping a card clears its Today wait at once, though no turn follows; answering one of two leaves it', async () => {
@@ -407,6 +440,9 @@ describe('Companion Michi source', () => {
     chat({ status: 'completed', reply: 'ok', startedAt: NOW - 30 * MINUTE }, { nodeId: 'c-idle', title: 'Notes' });
     chat({ status: 'completed', reply: 'ok', startedAt: NOW - 4 * HOUR }, { nodeId: 'c-old', title: 'Old' });
     chat({ status: 'completed', reply: 'ok', startedAt: NOW - 5 * MINUTE }, { nodeId: 'c-private', workspaceId: 'ws-off' });
+    // Only Michi wrote here lately: an Agent Run wake's prompt is its turn's user message.
+    chat({ status: 'completed', reply: 'ok', startedAt: NOW - 2 * MINUTE,
+      userMetadata: { agentRunWake: { kind: 'end', runIds: ['run-1'] } } }, { nodeId: 'c-woken', title: 'Woken' });
     const focus = createMichiSource({ live }).focusSnapshot(NOW);
     assert.deepEqual(focus.map((entry) => [entry.nodeId, entry.state, entry.title, entry.workspaceName]), [
       ['c-running', 'running', 'Refactor', 'sample-project'],

@@ -98,3 +98,125 @@ test('PiRuntime default SDK send keeps host policy, attachments, display history
   assert.equal(extensionStarts, 2);
   assert.deepEqual(loaded.getHistory().slice(0, 2), [{ role: 'user', content: 'Displayed input' }, { role: 'assistant', content: 'HOST ANSWER' }]);
 });
+
+for (const [label, provider, modelId, visionless] of [
+  ['text-only model', 'cerebras', 'qwen-3.8-27b', true],
+  ['vision model', 'openai', 'gpt-4.1-mini', false],
+] as const) {
+  test(`Pi image attachments with a ${label}: ${visionless ? 'warns, and the image block stays in the message' : 'sends the image block without a warning'}`, async (t) => {
+    const ai: any = await loadPiAi();
+    const piAi = require('../src/agents/pi/piAi');
+    const piTools = require('../src/agents/pi/piTools');
+    const mcp = require('../src/services/piMcpConfig');
+    const originals = [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers];
+    const cwd = path.join(process.env.MICHI_DATA_DIR!, `image-modality-${provider}`);
+    fs.mkdirSync(cwd, { recursive: true });
+    const image = path.join(cwd, 'synthetic.png');
+    fs.writeFileSync(image, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII=', 'base64'));
+    let captured: any;
+    configureRuntimeDeps({
+      dataDir: cwd,
+      historyStore: { getNode: () => ({ id: 'modality', workspace_id: 'workspace' } as any), listMessages: () => [],
+        getWorkspace: () => null, getWorkspaceInstructions: () => '' },
+      providerKeys: { getProviderApiKey: () => 'synthetic-host-key' },
+      agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider, modelByRuntime: {}, reasoningByRuntime: {} }),
+        resolveModel: () => modelId, resolveReasoning: () => undefined },
+    });
+    mcp.readPiMcpServers = () => [];
+    piTools.buildPiTools = () => [];
+    piAi.loadPiAi = async () => ({ ...ai, streamSimple: (model: any, context: any) => {
+      captured = context;
+      const message: any = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+        content: [{ type: 'text', text: 'ok' }],
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: 'stop', timestamp: Date.now() };
+      const stream = ai.createAssistantMessageEventStream();
+      queueMicrotask(() => { stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: 'stop', message }); });
+      return stream;
+    } });
+    const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+    t.after(async () => {
+      await runtime.shutdown(); clearAllSessions(); __resetRuntimeDeps();
+      [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;
+    });
+    const session = await runtime.newSession({ sessionId: 'modality', owner: chatOwner('modality'), ownerUserId: 'user', workspaceId: 'workspace', cwd,
+      provider, model: modelId, enableFollowUps: false, permissionBroker: { requestPermission: async () => 'allow_once' as const } });
+    const events: any[] = [];
+    for await (const event of session.send('Look at this', { attachments: [{ name: 'synthetic.png', absPath: image }] })) {
+      events.push(event);
+      if (event.kind === 'turn_end') break;
+    }
+    const user = captured.messages.find((message: any) => message.role === 'user');
+    const blocks = Array.isArray(user.content) ? user.content : [{ type: 'text', text: user.content }];
+    const warning = events.find((event) => event.kind === 'warning' && event.code === 'PI_MODEL_NO_IMAGE_INPUT');
+    if (visionless) {
+      assert.ok(warning, JSON.stringify(events));
+      assert.ok(!warning.message.includes(image), 'no absolute path in the user-facing message');
+      assert.match(warning.message, /Choose a vision model/);
+      assert.ok(blocks.some((block: any) => block.type === 'image'), 'pi-ai downgrades it per request; a later vision model still sees it');
+      assert.ok(blocks.map((block: any) => block.text ?? '').join('\n').includes(image), 'the model is told the attachment path');
+      assert.ok(!JSON.stringify(captured.messages).includes('cannot view images'), 'no stale claim about the model');
+      assert.ok(!JSON.stringify(captured.messages).includes('will not show'), 'no claim that file reads fail');
+    } else {
+      assert.equal(warning, undefined);
+      assert.ok(blocks.some((block: any) => block.type === 'image'));
+    }
+  });
+}
+
+test('Pi free trial: images reach the vision-capable fallback when the text-only primary fails before output', async (t) => {
+  const ai: any = await loadPiAi();
+  const piAi = require('../src/agents/pi/piAi');
+  const piTools = require('../src/agents/pi/piTools');
+  const mcp = require('../src/services/piMcpConfig');
+  const originals = [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers];
+  const provider = 'openrouter-free';
+  const cwd = path.join(process.env.MICHI_DATA_DIR!, 'image-modality-free-trial');
+  fs.mkdirSync(cwd, { recursive: true });
+  const image = path.join(cwd, 'synthetic.png');
+  fs.writeFileSync(image, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9ZkAAAAASUVORK5CYII=', 'base64'));
+  const calls: Array<{ modelId: string; context: any }> = [];
+  configureRuntimeDeps({
+    dataDir: cwd,
+    historyStore: { getNode: () => ({ id: 'free', workspace_id: 'workspace' } as any), listMessages: () => [],
+      getWorkspace: () => null, getWorkspaceInstructions: () => '' },
+    providerKeys: { getProviderApiKey: () => 'synthetic-host-key' },
+    agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider, modelByRuntime: {}, reasoningByRuntime: {} }),
+      resolveModel: () => '', resolveReasoning: () => undefined },
+  });
+  mcp.readPiMcpServers = () => [];
+  piTools.buildPiTools = () => [];
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  piAi.loadPiAi = async () => ({ ...ai, streamSimple: (model: any, context: any) => {
+    calls.push({ modelId: model.id, context });
+    const failing = calls.length === 1;
+    const message: any = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+      content: failing ? [] : [{ type: 'text', text: 'ok' }], usage,
+      stopReason: failing ? 'error' : 'stop', ...(failing ? { errorMessage: '429 rate limited' } : {}), timestamp: Date.now() };
+    const stream = ai.createAssistantMessageEventStream();
+    queueMicrotask(() => {
+      if (failing) { stream.push({ type: 'error', reason: 'error', error: message }); return; }
+      stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: 'stop', message });
+    });
+    return stream;
+  } });
+  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  t.after(async () => {
+    await runtime.shutdown(); clearAllSessions(); __resetRuntimeDeps();
+    [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;
+  });
+  const session = await runtime.newSession({ sessionId: 'free', owner: chatOwner('free'), ownerUserId: 'user', workspaceId: 'workspace', cwd,
+    provider, enableFollowUps: false, permissionBroker: { requestPermission: async () => 'allow_once' as const } });
+  const events: any[] = [];
+  for await (const event of session.send('Look at this', { attachments: [{ name: 'synthetic.png', absPath: image }] })) {
+    events.push(event);
+    if (event.kind === 'turn_end') break;
+  }
+  assert.equal(calls.length, 2, JSON.stringify(events));
+  const hasImage = (call: { context: any }) => call.context.messages.some((message: any) =>
+    message.role === 'user' && Array.isArray(message.content) && message.content.some((block: any) => block.type === 'image'));
+  assert.ok(hasImage(calls[1]), 'the vision-capable fallback receives the image block');
+  assert.ok(!JSON.stringify(calls[1].context.messages).includes('cannot view images'));
+  const warning = events.find((event) => event.kind === 'warning' && event.code === 'PI_MODEL_NO_IMAGE_INPUT');
+  assert.ok(warning && !/Choose a vision model/.test(warning.message), 'a model-locked provider is not told to choose a model');
+});

@@ -10,7 +10,7 @@ import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PIN_MARK_LEAD, PinMark
 import { rowGeom, rowPadding, caretKebabClearance } from './sidebarRowStyle';
 import type { TreeNode } from '../../state/tree';
 import { branchSubtreeHasUnread, hiddenBranchAttention, isNodeUnread, maxAttention, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
-import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { BRANCH_TITLE_CHARS } from '../../state/branchAnchors';
 import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
@@ -22,6 +22,7 @@ import { InlineRenameInput } from '../ui/InlineRenameInput';
 import { isBranchEdge } from '../../state/tree';
 import { PROVISIONAL_LABEL_STYLE, rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
+import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { CheckIcon } from './icons';
 
 interface Props {
@@ -45,6 +46,8 @@ interface Props {
   onToggle: (nodeId: string) => void;
   /** Click on row body — `event` lets the handler branch on ⌘ / ⇧ modifiers. */
   onSelect: (nodeId: string, event: React.MouseEvent) => void;
+  /** Double-click on row body: the branch fills the pane strip (zoomRow). */
+  onZoom?: (nodeId: string) => void;
   /** Right-click — open context menu at cursor. */
   onContextMenu: (nodeId: string, event: React.MouseEvent) => void;
   /** The current row's openState, already resolved by the caller. */
@@ -120,6 +123,7 @@ export default function BranchRow({
   isMenuTarget,
   onToggle,
   onSelect,
+  onZoom,
   onContextMenu,
   openState,
   getOpenState,
@@ -165,7 +169,7 @@ export default function BranchRow({
   const unreadMark: UnreadMark = unread ? 'self' : hiddenUnread ? 'within' : 'none';
   // What this branch needs from the user (R2), plus — while it is collapsed —
   // what its own sub-branches need, as its unread ring does.
-  const questions = useServerQuestionNodeIds();
+  const questions = useWaitingOnYouNodeIds();
   const attentionSelector = useCallback((nodes: Record<string, ChatNodeState>): RowAttention => {
     const now = Date.now();
     const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
@@ -222,6 +226,8 @@ export default function BranchRow({
     // ⌘/⇧+click are pure selection ops — don't toggle the branch open.
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     if (!hasChildren) return;
+    // A double-click's second click: keep what the first one unfolded (the double-click zooms).
+    if (e.detail > 1) return;
     // Unified expand rule (see WorkspaceRow):
     //   collapsed → expand; expanded + already highlighted → collapse;
     //   expanded + not highlighted → keep open (just highlight).
@@ -251,6 +257,9 @@ export default function BranchRow({
         onClick={(e) => {
           if (renaming) return;
           activate(e);
+        }}
+        onDoubleClick={(e) => {
+          if (!renaming && isRowBodyDoubleClick(e)) onZoom?.(node.nodeId);
         }}
         onKeyDown={(e) => {
           if (renaming) return;
@@ -289,7 +298,7 @@ export default function BranchRow({
           // Translucent in card modes so a selected branch keeps the sidebar's
           // glass — see CARD_FILL in ThreadRow.
           background: selected
-            ? (geom.isCard ? CARD_FILL_SELECT : 'var(--term-select-f)')
+            ? (geom.isCard ? CARD_FILL_SELECT : 'var(--term-accent-f)')
             : (focused || menuOpen)
               ? (geom.isCard ? CARD_FILL : 'var(--term-alt)')
               : undefined,
@@ -297,7 +306,7 @@ export default function BranchRow({
             ? { borderRadius: 'var(--sb-radius, 0px)' }
             : {
                 borderLeft: selected
-                  ? '2px solid var(--term-select)'
+                  ? '2px solid var(--term-accent)'
                   : focused ? '2px solid var(--term-accent)'
                   : '2px solid transparent',
               }),
@@ -398,7 +407,7 @@ export default function BranchRow({
           </span>
         )}
         {selected && (
-          <CheckIcon size="sm" style={{ color: 'var(--term-select)', flexShrink: 0 }} />
+          <CheckIcon size="sm" style={{ color: 'var(--term-accent)', flexShrink: 0 }} />
         )}
         <RowKebab
           open={menuOpen}
@@ -429,6 +438,7 @@ export default function BranchRow({
             isMenuTarget={isMenuTarget}
             onToggle={onToggle}
             onSelect={onSelect}
+            onZoom={onZoom}
             onContextMenu={onContextMenu}
             openState={getOpenState(child.nodeId)}
             getOpenState={getOpenState}

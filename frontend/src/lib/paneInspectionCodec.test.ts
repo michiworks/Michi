@@ -292,11 +292,6 @@ describe('parsePaneTargetArgs: an executionRef and a locator complete each other
 });
 
 describe('Section<T> type-level contract', () => {
-  test('ready variant needs no reason', () => {
-    const ready: Section<number> = { status: 'ready', value: 1 };
-    expect(ready.status).toBe('ready');
-  });
-
   test('non-ready variants require a reason (type-level, compile-time enforced)', () => {
     const unknown: Section<number> = { status: 'unknown', reason: 'not yet computed' };
     expect(unknown).toMatchObject({ status: 'unknown' });

@@ -128,7 +128,10 @@ export async function completeClaudeStructured(
       const message = raw as unknown as ResultMessage;
       if (message.type !== 'result') continue;
       if (message.subtype !== 'success' || message.is_error) {
-        throw new Error(`Claude ended the structured answer with ${message.subtype ?? 'an error'}${message.result ? `: ${String(message.result).slice(0, 300)}` : ''}`);
+        const errors = Array.isArray(message.errors)
+          ? message.errors.filter((e): e is string => typeof e === 'string' && e.trim() !== '').join('\n') : '';
+        const detail = errors || (typeof message.result === 'string' ? message.result : '');
+        throw new Error(`Claude ended the structured answer with ${message.subtype ?? 'an error'}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
       }
       return { value: message.structured_output ?? null, text: typeof message.result === 'string' ? message.result : '', model, usage: usageOf(message) };
     }

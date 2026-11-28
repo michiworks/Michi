@@ -381,4 +381,60 @@ describe('codexEventTranslator', () => {
     const turnEnd = emitted.find((e) => e.kind === 'turn_end');
     assert.equal(turnEnd && 'stopReason' in turnEnd ? turnEnd.stopReason : '', 'cancelled');
   });
+
+  // ── Images ──────────────────────────────────────────────────────────────
+
+  test('imageView is a read chip named after the file', () => {
+    const { emitted, feed } = makeTranslator();
+    const item = { id: 'v1', type: 'imageView', path: '/work/shots/login.png' };
+    feed('item/started', { item });
+    feed('item/completed', { item });
+    assert.deepEqual(emitted.map((e) => e.kind), ['tool_call', 'tool_call_update']);
+    for (const ev of emitted as unknown as AnyEv[]) {
+      assert.equal(ev['kindType'], 'read');
+      assert.equal(ev['toolName'], 'view_image');
+      assert.equal(ev['title'], 'View image login.png');
+    }
+    assert.equal((emitted[0] as unknown as AnyEv)['status'], 'in_progress');
+    assert.equal((emitted[1] as unknown as AnyEv)['status'], 'completed');
+  });
+
+  test('imageGeneration chip never carries the image bytes, and fails on a failure', () => {
+    const { emitted, feed } = makeTranslator();
+    const result = 'QUJD'.repeat(50_000);
+    const item = { id: 'g1', type: 'imageGeneration', status: 'completed', result, revisedPrompt: 'a red fox', savedPath: '/h/generated_images/t/g1.png' };
+    feed('item/started', { item: { ...item, result: '' } });
+    feed('item/completed', { item });
+    feed('item/completed', { item: { ...item, id: 'g2', status: 'failed', failure: { message: 'blocked' } } });
+    const updates = emitted.filter((e) => e.kind === 'tool_call_update') as unknown as AnyEv[];
+    assert.equal(updates.length, 2);
+    for (const ev of emitted as unknown as AnyEv[]) {
+      assert.equal(ev['title'], 'Generate image');
+      assert.equal(ev['kindType'], 'tool');
+      assert.equal(ev['toolName'], 'image_gen');
+      assert.equal(ev['detail'], 'a red fox');
+      assert.ok(!String(ev['output'] ?? '').includes('QUJD'));
+      assert.ok(!String(ev['inputJson'] ?? '').includes('QUJD'));
+    }
+    assert.equal(updates[0]!['status'], 'completed');
+    assert.equal(updates[1]!['status'], 'failed');
+  });
+
+  // ── Plan ────────────────────────────────────────────────────────────────
+
+  test('turn/plan/updated becomes a plan, dropping empty steps; an empty list clears it', () => {
+    const { emitted, feed } = makeTranslator();
+    feed('turn/plan/updated', { explanation: 'x', plan: [
+      { step: 'Read', status: 'completed' }, { step: 'Edit', status: 'inProgress' }, { step: '  ', status: 'pending' }, { step: 'Test', status: 'pending' },
+    ] });
+    feed('turn/plan/updated', { plan: [] });
+    assert.deepEqual(emitted, [
+      { kind: 'plan', entries: [
+        { content: 'Read', status: 'completed', priority: 'medium' },
+        { content: 'Edit', status: 'in_progress', priority: 'medium' },
+        { content: 'Test', status: 'pending', priority: 'medium' },
+      ] },
+      { kind: 'plan', entries: [] },
+    ]);
+  });
 });

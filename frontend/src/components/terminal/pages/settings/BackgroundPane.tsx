@@ -1,3 +1,4 @@
+import { useDesktopLifetime } from '../../scheduled/useDesktopLifetime';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { shouldShowLifetimeRows } from './desktopLifetime';
 import React from 'react';
@@ -5,26 +6,26 @@ import type { ScheduledJobSettings } from 'michi-shared';
 import { getScheduledJobSettings, updateScheduledJobSettings } from '../../../../services/api/scheduledJobs';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { useBackgroundService } from '../../scheduled/useBackgroundService';
-import { useDesktopLifetime } from '../../scheduled/useDesktopLifetime';
-import { Button, Switch } from '../../../ui/controls';
+import { Switch } from '../../../ui/controls';
+import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import { Radio } from './controls';
-import { keepRunningShown } from './NotificationsPane';
-import { KEEP_RUNNING_LABEL, WINDOWS_CLOSED_TITLE } from './residencyCopy';
-import { SettingsRow, SettingsSection } from './SettingsSection';
+import { keepRunningShown } from './KeepRunningRow';
+import { KEEP_RUNNING_LABEL } from './residencyCopy';
+import { SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
 import { useOpenSettingsPage, useSettingsPhone } from './settingsPhone';
 
 /**
  * Settings › Scheduled jobs: the default thread of a new job, and where the
  * always-on backend is now. Its switch ("Keep Michi running after you
- * quit") moved to Settings › Notifications › When Michi’s windows are closed
- * (DESIGN-v2 §1.5); this page keeps a link to it.
+ * quit") is on Settings › Machines' Local row, since it decides whether this
+ * computer's backend outlives the app; this page keeps a link to it.
  */
 export function BackgroundPane({ onOpenScheduled }: { onOpenScheduled?: () => void }) {
   // The background service belongs to the desktop app; a phone only links to the jobs.
   const phone = useSettingsPhone();
   const openSettingsPage = useOpenSettingsPage();
   const name = useCompanionName();
-  // The link shows only where Settings › Notifications shows the switch it leads to.
+  // The link shows only where Settings › Machines shows the switch it leads to.
   const service = useBackgroundService();
   const lifetime = useDesktopLifetime();
   return (
@@ -32,13 +33,11 @@ export function BackgroundPane({ onOpenScheduled }: { onOpenScheduled?: () => vo
       <ScheduledJobDefaults />
       <LifetimeRows lifetime={lifetime} phone={phone} />
       {!phone && keepRunningShown(service) && (
-        <SettingsRow label={KEEP_RUNNING_LABEL}
-          description={`So scheduled jobs run on time, and ${name} can still notify you, after you quit. It is under Settings › Notifications › ${WINDOWS_CLOSED_TITLE}.`}
-          control={<Button size="sm" onClick={() => openSettingsPage('notifications', KEEP_RUNNING_LABEL)}>Open</Button>} />
+        <SettingsNavRow label={KEEP_RUNNING_LABEL} description={`Keeps jobs running and lets ${name} notify you after you quit.`}
+          tip="Settings › Machines › Local" onOpen={() => openSettingsPage('machines', KEEP_RUNNING_LABEL)} />
       )}
       {onOpenScheduled && (
-        <SettingsRow label="Manage scheduled jobs"
-          control={<Button size="sm" onClick={onOpenScheduled}>Open</Button>} />
+        <SettingsNavRow label="Manage scheduled jobs" onOpen={onOpenScheduled} />
       )}
     </SettingsSection>
   );
@@ -126,38 +125,44 @@ function ScheduledJobDefaults() {
   const [settings, setSettings] = React.useState<ScheduledJobSettings | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  const [failedPatch, setFailedPatch] = React.useState<Partial<ScheduledJobSettings> | null>(null);
   React.useEffect(() => {
+    setError(null);
     let active = true;
     getScheduledJobSettings().then((value) => { if (active) setSettings(value); })
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load defaults'); });
     return () => { active = false; };
-  }, []);
+  }, [attempt]);
   const save = async (patch: Partial<ScheduledJobSettings>) => {
     setSaving(true);
+    setFailedPatch(patch);
     setError(null);
     try { setSettings(await updateScheduledJobSettings(patch)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save default'); }
     finally { setSaving(false); }
   };
-  const status = !settings && !error && <p className="settings-row__note" role="status">Loading…</p>;
-  const failure = error && <p className="settings-row__note" role="alert">{error}</p>;
+  const failure = error && <SettingsErrorRow message={error} onRetry={() => {
+    if (failedPatch) void save(failedPatch);
+    else setAttempt((value) => value + 1);
+  }} />;
   return <>
     <SettingsRow label="Default scheduled job thread"
-      description="Applies to new scheduled jobs. You can change the thread mode for each job.">
+      description="Applies to new jobs.">
       {settings && <fieldset disabled={saving}>
         <Radio label="Default scheduled job thread" value={settings.sessionMode} onChange={(sessionMode) => void save({ sessionMode })} opts={[
           { value: 'persistent', label: 'One ongoing thread', description: 'Each job continues its own conversation across runs.' },
           { value: 'fresh', label: 'New thread each run', description: 'Each run starts a separate conversation.' },
         ]} />
       </fieldset>}
-      {status}
-      {failure}
+      {!settings && !error && <SettingsSkeleton rows={1} />}
+      {failedPatch?.requireCreateApproval === undefined && failure}
     </SettingsRow>
-    {settings && <SettingsRow label="Ask before agents create scheduled jobs"
-      description={settings.requireCreateApproval
-        ? 'An agent shows you each new job and saves it only after you approve.'
-        : 'An agent saves a new job right away, and the conversation shows what it scheduled. Changing, running or deleting a job always asks.'}
-      control={<Switch on={settings.requireCreateApproval} disabled={saving} aria-label="Ask before agents create scheduled jobs"
-        onChange={(requireCreateApproval) => { if (!saving) void save({ requireCreateApproval }); }} />} />}
+    <SettingsRow label="Ask before agents create scheduled jobs"
+      tip="When off, agents can save jobs immediately. Changing, running or deleting a job always asks."
+      disabled={!settings} control={<Switch on={settings?.requireCreateApproval ?? false} disabled={!settings || saving} aria-label="Ask before agents create scheduled jobs"
+        onChange={(requireCreateApproval) => { if (settings && !saving) void save({ requireCreateApproval }); }} />}>
+      {failedPatch?.requireCreateApproval !== undefined && failure}
+    </SettingsRow>
   </>;
 }

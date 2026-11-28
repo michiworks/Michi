@@ -22,7 +22,7 @@ it('enables the selected machine, renders a local QR and removes an expired sign
   mocks.link.mockResolvedValue({ url: connected.url + '/mobile-connect#fixture', expiresAt: Date.now() + 2000 });
   render(<MobileAccessPanel connections={connections} />); await act(async () => {});
   fireEvent.change(screen.getByLabelText('Machine'), { target: { value: 'box' } }); await act(async () => {});
-  fireEvent.click(screen.getByRole('button', { name: 'Enable phone access' })); await act(async () => {});
+  fireEvent.click(screen.getByRole('switch', { name: 'Phone access' })); await act(async () => {});
   expect(mocks.request).toHaveBeenCalledWith('box', 'start');
   fireEvent.click(screen.getByRole('button', { name: 'Connect phone' })); await act(async () => {});
   expect(mocks.link).toHaveBeenCalledWith('box');
@@ -48,7 +48,7 @@ it('keeps a reusable QR after the legacy deadline, copies the stable URL and rem
   expect(screen.queryByRole('button', { name: 'New sign-in link' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Copy phone link' })); await act(async () => {});
   expect(copy).toHaveBeenCalledWith(connected.url + '/');
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off' })); await act(async () => {});
+  fireEvent.click(screen.getByRole('switch', { name: 'Phone access' })); await act(async () => {});
   expect(screen.queryByRole('img')).toBeNull();
 });
 
@@ -74,10 +74,10 @@ it('an in-flight status poll cannot undo a completed stop', async () => {
   mocks.request.mockResolvedValueOnce(connected).mockImplementation((_id, action) => action === 'stop' ? Promise.resolve(off) : pending.promise);
   render(<MobileAccessPanel connections={connections} />); await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(3000));
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off' })); await act(async () => {});
+  fireEvent.click(screen.getByRole('switch', { name: 'Phone access' })); await act(async () => {});
   await act(async () => pending.resolve(connected));
   expect(screen.getByText('Off')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Connect phone' })).toBeNull();
+  expect((screen.getByText('Connect phone') as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('guides installation without enabling an unavailable Tailscale host', async () => {
@@ -85,7 +85,7 @@ it('guides installation without enabling an unavailable Tailscale host', async (
     tailscale: { state: 'not-installed', message: 'Install Tailscale on the machine running Michi.' } });
   render(<MobileAccessPanel connections={connections} />);
   const install = await screen.findByRole('button', { name: 'Install Tailscale on this machine' });
-  expect((screen.getByRole('button', { name: 'Enable phone access' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('switch', { name: 'Phone access' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(install);
   expect(mocks.open).toHaveBeenCalledWith('https://tailscale.com/download');
 });
@@ -145,11 +145,11 @@ it('asks before turning off the phone access this page was opened through, and s
   mocks.request.mockImplementation(async (_id, action) => action === 'stop' ? off : here);
   mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   render(<MobileAccessPanel connections={connections} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Turn off' })); await act(async () => {});
+  fireEvent.click(await screen.findByRole('switch', { name: 'Phone access' })); await act(async () => {});
   expect(mocks.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Turn off phone access?', confirmLabel: 'Turn off' }));
   expect(mocks.request).not.toHaveBeenCalledWith('local', 'stop');
   expect(screen.getByText('Connected')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off' })); await act(async () => {});
+  fireEvent.click(screen.getByRole('switch', { name: 'Phone access' })); await act(async () => {});
   expect(mocks.request).toHaveBeenCalledWith('local', 'stop');
   expect(screen.getByText('Off')).toBeTruthy();
 });
@@ -157,21 +157,24 @@ it('asks before turning off the phone access this page was opened through, and s
 it('turns off phone access opened elsewhere without asking', async () => {
   mocks.request.mockImplementation(async (_id, action) => action === 'stop' ? off : connected);
   render(<MobileAccessPanel connections={connections} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Turn off' })); await act(async () => {});
+  fireEvent.click(await screen.findByRole('switch', { name: 'Phone access' })); await act(async () => {});
   expect(mocks.confirm).not.toHaveBeenCalled();
   expect(mocks.request).toHaveBeenCalledWith('local', 'stop');
 });
 
-it('is one row: what it does on the left, the machine and the switch for it on the right', async () => {
+it('keeps the machine picker available when the status read fails and offers a retry under the switch', async () => {
   mocks.request.mockRejectedValue(new Error('Couldn’t reach Michi on this machine to check phone access. Check that it is running, then try again.'));
   render(<MobileAccessPanel connections={connections} />); await act(async () => {});
   const row = screen.getByText('Open on your phone').closest<HTMLElement>('.settings-row')!;
-  expect(row.querySelector('.settings-row__desc')!.textContent).toBe('Open this machine’s Michi on your phone.');
+  expect(row.querySelector('.settings-row__desc')).toBeNull();
   const control = row.querySelector<HTMLElement>('.settings-row__control')!;
-  expect(control.contains(screen.getByLabelText('Machine'))).toBe(true);
-  expect(control.contains(screen.getByRole('button', { name: 'Enable phone access' }))).toBe(true);
+  expect(control.contains(screen.getByLabelText('Machine'))).toBe(false);
+  expect(control.contains(screen.getByRole('switch', { name: 'Phone access' }))).toBe(true);
   // A request that never reached Michi reads as a sentence, under the row.
   expect(row.querySelector('[role="alert"]')!.textContent).toMatch(/^Couldn’t reach Michi on this machine/);
+  mocks.request.mockResolvedValue(off);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByText('Off');
 });
 
 it('turns on terminals from the phone only after confirming what that allows, and off without asking', async () => {
@@ -198,4 +201,16 @@ it('hides the Terminal row for a backend that predates it', async () => {
   mocks.request.mockResolvedValue(connected);
   render(<MobileAccessPanel connections={connections} />); await act(async () => {});
   expect(screen.queryByRole('switch', { name: 'Terminal on phone' })).toBeNull();
+});
+
+it('says this computer’s phone access stops on quit when Michi does not keep running, and says nothing for a remote machine', async () => {
+  mocks.request.mockResolvedValue(connected);
+  const view = render(<MobileAccessPanel connections={connections} localStopsOnQuit />); await act(async () => {});
+  const row = (await screen.findByText('Open on your phone')).closest('.settings-row') as HTMLElement;
+  expect(row.textContent).toContain('Stops when you quit Michi');
+  fireEvent.change(screen.getByRole('combobox', { name: 'Machine' }), { target: { value: 'box' } }); await act(async () => {});
+  expect(screen.queryByText('Stops when you quit Michi')).toBeNull();
+  view.rerender(<MobileAccessPanel connections={connections} />);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Machine' }), { target: { value: 'local' } }); await act(async () => {});
+  expect(screen.queryByText('Stops when you quit Michi')).toBeNull();
 });

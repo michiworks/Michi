@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
-import { useChatActions, useChatProjects, useStructuralSelector } from '../../state/chatStore';
+import { useChatActions, useChatProjects } from '../../state/chatStore';
+import { useTurnOutcomes } from '../../state/nodeStatusHooks';
 import {
   backendConnectionIdForWorkspace,
   LOCAL_BACKEND_CONNECTION_ID,
@@ -14,12 +15,7 @@ import {
   fetchInterruptedTurns,
   type InterruptedTurn,
 } from '../../services/api/interruptedTurns';
-import {
-  interruptedTurnKey,
-  interruptedTurnState,
-  selectTurnOutcomes,
-  turnOutcomesEqual,
-} from './interruptedTurnsModel';
+import { interruptedTurnKey, interruptedTurnState } from './interruptedTurnsModel';
 import { Button } from '../ui/controls';
 import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, useNoticeMinimized } from './shellNoticeParts';
 import { CloseIcon, PauseIcon } from './icons';
@@ -50,7 +46,7 @@ const RESUME_WAIT_MS = 10_000;
 export default function InterruptedTurnsNotice() {
   const { projects, focusedNodeId } = useChatProjects();
   const { revealNode, resumeLastTurn } = useChatActions();
-  const outcomes = useStructuralSelector(selectTurnOutcomes, turnOutcomesEqual);
+  const outcomes = useTurnOutcomes();
   const [items, setItems] = useState<InterruptedTurn[]>([]);
   /** Resumed or dismissed here, kept out until the backend's list catches up. */
   const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());

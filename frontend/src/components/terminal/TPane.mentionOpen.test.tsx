@@ -83,7 +83,8 @@ vi.mock('./PaneMessageList', async () => {
   };
 });
 vi.mock('./ComposerShell', () => ({ ComposerShell: React.forwardRef((p: any, _r: any) => p.input) }));
-vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null }));
+// No queued messages here, so nothing to steer.
+vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null, queueSteer: () => null }));
 vi.mock('./PaneComposerActions', () => ({ PaneComposerActions: () => null }));
 vi.mock('./PaneComposerToolbarLeft', () => ({ PaneComposerToolbarLeft: () => null }));
 vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: () => null }));

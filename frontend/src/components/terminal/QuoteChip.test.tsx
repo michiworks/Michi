@@ -35,16 +35,22 @@ describe('QuoteChip', () => {
     expect(queryByRole('button')).toBeNull();
   });
 
-  it('says it replies to a selection only when a selection is in the quote', () => {
-    const label = (container: HTMLElement) => container.querySelector('.t-ctx-label')!.textContent;
+  it('shows attached context as the composer’s chips, and a selection sent with it as the reply', () => {
+    const chips = (container: HTMLElement) => [...container.querySelectorAll('.assistant-attach')].map((chip) => chip.textContent);
+    const label = (container: HTMLElement) => container.querySelector('.t-ctx-label')?.textContent ?? null;
     // A reply to a selection.
     expect(label(render(<QuoteChip text="the passage" />).container)).toBe('Replying to selection');
-    // The ⌘J assistant's page line and chips alone: attached context.
-    const page = 'On screen: Home\n- thread: Fix CI (michi://node/t1) — Stalled';
-    expect(label(render(<QuoteChip text={page} source={ATTACHED_QUOTE_SOURCE} />).container)).toBe('Attached context');
+    // The ⌘J assistant's page line and chips alone: chips, not their wire lines.
+    const page = 'On screen: Home\n- companion_item: Email from issues@example.org (cmi-1) — Scan history failing';
+    const alone = render(<QuoteChip text={page} source={ATTACHED_QUOTE_SOURCE} />).container;
+    expect(chips(alone)).toEqual(['Home', 'Today · Email from issues@example.org']);
+    expect(alone.textContent).not.toContain('companion_item');
+    expect(label(alone)).toBeNull();
     // The context and a selection together: the selection is what it replies to.
-    expect(label(render(<QuoteChip text={`${page}\n\nthe passage`} source={ATTACHED_QUOTE_SOURCE} />).container))
-      .toBe('Replying to selection');
+    const both = render(<QuoteChip text={`${page}\n\nthe passage`} source={ATTACHED_QUOTE_SOURCE} />).container;
+    expect(chips(both)).toEqual(['Home', 'Today · Email from issues@example.org']);
+    expect(label(both)).toBe('Replying to selection');
+    expect(both.querySelector('[data-testid="quote-preview"]')!.textContent).toBe('the passage');
   });
 
   it('reads an assistant message’s context from the quote itself after a reload', () => {
@@ -53,7 +59,7 @@ describe('QuoteChip', () => {
         <QuoteChip text="On screen: Home" />
       </AssistantScopeContext.Provider>,
     );
-    expect(container.querySelector('.t-ctx-label')!.textContent).toBe('Attached context');
+    expect(container.querySelector('.assistant-attach')!.textContent).toBe('Home');
     // Outside the assistant, a quote is a selection, whatever it says.
     const other = render(<QuoteChip text="On screen: Home" />);
     expect(other.container.querySelector('.t-ctx-label')!.textContent).toBe('Replying to selection');

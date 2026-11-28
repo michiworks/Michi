@@ -3,8 +3,8 @@ import { mergeLegacyComposerDraft, mergeWindowComposerDraft } from 'michi-shared
 import { getDb, runAfterCommit, runInTransaction } from './db';
 import { DomainError, type DomainErrorDetails } from './domainErrors';
 import { log } from './logger';
-import { assertActiveTree, assertEdgePlacement, assertTreeRoot, resolveNodeTree } from './nodePlacement';
-import { nodePlacementRepository } from './nodePlacementRepository';
+import { assertEdgePlacement, assertTreeRoot, resolveNodeTree, settleActiveTree } from './nodePlacement';
+import { nodePlacementRepository, repointActiveTree } from './nodePlacementRepository';
 import { currentStructureOrigin, recordNodeRowChange } from './structureEvents';
 import { createTakeoverBridges, noteTakeoverBridges, takeoverBridged, type TakeoverBridges } from './takeoverBridges';
 import {
@@ -14,7 +14,6 @@ import {
   deleteTree,
   getNode,
   getWorkspace,
-  listTrees,
   markNodeCompletionSeen,
   markNodeViewed,
   saveContext,
@@ -693,7 +692,9 @@ export function applyWorkspaceCommands(
             .get(treeId) as { id: string; workspace_id: string; root_node_id: string } | undefined;
           if (tree) assertTreeRoot(workspaceId, tree, nodePlacementRepository);
         }
-        assertActiveTree(getWorkspace(workspaceId)?.active_tree_id, () => listTrees(workspaceId));
+        if (settleActiveTree(workspaceId, getWorkspace(workspaceId)?.active_tree_id, nodePlacementRepository, () => repointActiveTree(workspaceId))) {
+          log.warn('workspace', 'active tree no longer existed: landed on another', { workspaceId });
+        }
 
       // A client that derives trees differently from the backend is worth knowing about.
       if (treesSetFromParent > 0) log.warn('workspace', 'node trees set from their parents', { count: treesSetFromParent });

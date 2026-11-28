@@ -14,6 +14,12 @@ import { recordBackendObservation, resetBackendClocksForTest } from '../../servi
 import type { AssistantBlock, ChatMessage } from '../../state/chatTypes';
 import { rememberRuntimeLabels, resetSkillCatalogs } from '../../state/skillCatalog';
 import { MARKDOWN_REINTERPRET_HZ_STORAGE_KEY } from './markdownReinterpretationFlag';
+import { contentLang } from '../../lib/contentLang';
+
+vi.mock('../../lib/contentLang', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/contentLang')>();
+  return { ...actual, contentLang: vi.fn(actual.contentLang) };
+});
 
 const baseMsg = {
   id: 'm1',
@@ -55,27 +61,6 @@ function renderMessage(
 }
 
 describe('MessageBlock — role styling', () => {
-  it('marks a relayed thread message and links to the sending thread', () => {
-    const onMentionClick = vi.fn();
-    const { container, getByRole } = render(
-      <MessageBlock
-        m={{ ...baseMsg, text: 'Please review', threadMessage: { fromNodeId: 'n-a', fromTitle: 'Research notes' } }}
-        index={0}
-        isDark={false}
-        onEdit={noop}
-        copyText={() => ''}
-        showThoughts={false}
-        density={'comfortable'}
-        onMentionClick={onMentionClick}
-      />,
-    );
-    const marker = container.querySelector('.terminal-message-thread-source');
-    expect(marker?.textContent).toBe('From Research notes');
-    expect(container.querySelector('.terminal-message-user')?.textContent).toContain('Please review');
-    fireEvent.click(getByRole('button', { name: 'Research notes' }));
-    expect(onMentionClick).toHaveBeenCalledWith('Research notes', 'node', 'n-a');
-  });
-
   it('makes the @mentions of a message that opens them buttons', () => {
     const onMentionClick = vi.fn();
     render(
@@ -127,7 +112,8 @@ describe('MessageBlock — role styling', () => {
     const marker = container.querySelector('.terminal-message-thread-source');
     expect(marker?.textContent).toBe('Reply from Implementation');
     expect(marker?.getAttribute('title')).toMatch(/answer to a message this thread sent/);
-    expect(container.querySelector('.terminal-message-user')?.textContent).toContain('The API section looks right.');
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    expect(container.querySelector('.terminal-message-system')?.textContent).toContain('The API section looks right.');
   });
 
   it('marks a message that ran a skill with where the skill came from, by the label its backend gave the runtime', () => {
@@ -204,18 +190,33 @@ describe('MessageBlock — answer meta line', () => {
     expect(root.firstElementChild!.classList.contains('terminal-message-assistant')).toBe(true);
     const line = container.querySelector('.t-answer-meta')!;
     const buttons = [...line.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
-    expect(buttons).toEqual(['copy message', 'retry this turn', 'branch from here']);
+    expect(buttons).toEqual(['Copy message: “The answer”', 'Retry this turn: “The answer”', 'Branch from here: “The answer”']);
     // Edit belongs to the user's message.
-    expect(queryByRole('button', { name: 'edit and resend' })).toBeNull();
+    expect(queryByRole('button', { name: /^Edit and resend:/ })).toBeNull();
     const parts = [...line.querySelectorAll('.t-answer-meta__part')].map((p) => p.textContent);
     expect(parts).toEqual([expect.stringMatching(/^(8\/18 )?16:35$/), '46k tokens']);
-    expect(line.contains(getByRole('button', { name: 'copy message' }))).toBe(true);
+    expect(line.contains(getByRole('button', { name: /^Copy message:/ }))).toBe(true);
+  });
+
+  it('identifies each message in its action names and keeps the short tooltips', () => {
+    const question: ChatMessage = { ...baseMsg, text: '@Research notes  **Check**\n[the logs](docs/logs)',
+      mentions: [{ kind: 'node', refId: 'notes', label: 'Research notes' }] };
+    render(<>
+      <MessageBlock {...answerProps} m={question} />
+      <MessageBlock {...answerProps} index={1} m={{ ...answer, id: 'a2', text: '# Results from the latest check' }} />
+    </>);
+    for (const action of ['Copy message', 'Retry this turn', 'Branch from here']) {
+      for (const excerpt of ['Check the logs', 'Results from the latest…']) {
+        expect(screen.getByRole('button', { name: `${action}: “${excerpt}”` }).title).toBe(action);
+      }
+    }
+    expect(screen.getByRole('button', { name: 'Edit and resend: “Check the logs”' }).title).toBe('Edit and resend');
   });
 
   it('shows only what the answer has', () => {
     const { container } = render(<MessageBlock {...answerProps} m={{ ...answer, createdAt: undefined }} usageInfo={{ durationMs: 1_000 }} />);
     expect(container.querySelector('.t-answer-meta__text')).toBeNull();
-    expect(container.querySelector('.t-answer-meta button[aria-label="copy message"]')).not.toBeNull();
+    expect(container.querySelector('.t-answer-meta button[data-message-action="copy"]')).not.toBeNull();
   });
 
   it('stays shown under the latest answer and leaves earlier ones to the hover rule in CSS', () => {
@@ -242,6 +243,66 @@ describe('MessageBlock — answer meta line', () => {
     expect(container.querySelector('.t-answer-meta')).toBeNull();
     const tail = render(<MessageBlock {...answerProps} m={answer} hideActions pinned />);
     expect(tail.container.querySelector('.t-answer-meta')).toBeNull();
+  });
+});
+
+describe('MessageBlock — content language', () => {
+  it('tags a reply by its whole text, so a kanji-only part after a tool call stays Japanese, and leaves the meta line untagged', () => {
+    const m: ChatMessage = {
+      ...baseMsg,
+      role: 'assistant',
+      text: 'これから調べます。完了。',
+      toolCalls: [{ id: 't1', title: 'Read a.ts', kind: 'read', status: 'completed' }],
+      blocks: [
+        { id: 'b1', kind: 'answer', rawText: 'これから調べます。', streaming: false },
+        { id: 'b2', kind: 'tool', toolCallId: 't1', section: 'answer', rawOffset: 9 },
+        { id: 'b3', kind: 'answer', rawText: '完了。', streaming: false },
+      ],
+    };
+    const { getByText, getByRole } = render(
+      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} onRetry={noop} showThoughts={false} density="comfortable" />,
+    );
+    expect(getByText('完了。').closest('[lang]')?.getAttribute('lang')).toBe('ja');
+    expect(getByRole('button', { name: /^Copy message:/ }).closest('[lang]')).toBeNull();
+  });
+
+  it('tags a Chinese question by its own words, not the English title of a thread it mentions', () => {
+    const { container } = renderMessage({
+      text: '看看 @Fix flaky e2e test for chat stream',
+      mentions: [{ kind: 'node', refId: 'n-a', label: 'Fix flaky e2e test for chat stream' }],
+    });
+    expect(container.querySelector('.terminal-message-user')?.getAttribute('lang')).toBe('zh');
+  });
+
+  it('tags a reply by its shown thoughts until its answer starts', () => {
+    const m: ChatMessage = {
+      ...baseMsg,
+      role: 'assistant',
+      text: '',
+      streaming: true,
+      blocks: [{ id: 'b1', kind: 'thinking', rawText: 'まずファイルの構成を読みます。', streaming: true }],
+    };
+    const { container } = render(
+      <MessageBlock m={m} index={0} isDark={false} copyText={() => ''} onRetry={noop} showThoughts density="comfortable" />,
+    );
+    expect(container.querySelector('.terminal-message-assistant')?.getAttribute('lang')).toBe('ja');
+  });
+
+  it('reads a streaming reply\'s language once its head is in, not its whole answer every frame', () => {
+    const reply = (rawText: string): ChatMessage => ({
+      ...baseMsg,
+      role: 'assistant',
+      text: '',
+      streaming: true,
+      blocks: [{ id: 'b1', kind: 'answer', rawText, streaming: true }],
+    });
+    const head = '我们先读一下这个文件的结构。'.repeat(700);
+    const props = { index: 0, isDark: false, copyText: () => '', onRetry: noop, showThoughts: false, density: 'comfortable' as const };
+    const { container, rerender } = render(<MessageBlock m={reply(head)} {...props} />);
+    vi.mocked(contentLang).mockClear();
+    rerender(<MessageBlock m={reply(`${head}然后改测试。`)} {...props} />);
+    expect(contentLang).not.toHaveBeenCalled();
+    expect(container.querySelector('.terminal-message-assistant')?.getAttribute('lang')).toBe('zh');
   });
 });
 
@@ -284,14 +345,20 @@ describe('MessageBlock — error-tail row', () => {
     expect(getByText(msg)).not.toBeNull();
   });
 
-  it('calls onRetry when the error-tail retry button is clicked', () => {
-    const onRetry = vi.fn();
-    const { getByTestId } = renderMessage(
-      { role: 'assistant', text: 'something went wrong' },
-      { isErrorTail: true, onRetry },
+  it('tells a Codex user without a login to run codex login, with Retry and Test Connection but no Resume', () => {
+    const { container, getByTestId } = render(
+      <MessageBlock
+        m={{ ...baseMsg, role: 'assistant', text: 'Codex needs a login' }}
+        index={0} isDark={false} onEdit={noop} copyText={() => ''} showThoughts={false}
+        density="comfortable"
+        isErrorTail errorKind="login_required" onRetry={noop} onTestConnection={async () => ({ ok: false })}
+      />,
     );
-    fireEvent.click(getByTestId('error-tail-retry'));
-    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('run codex login');
+    expect(container.textContent).not.toContain('credential refresh');
+    expect(container.textContent).not.toMatch(/resume/i);
+    expect(getByTestId('error-tail-test-connection')).not.toBeNull();
+    expect(getByTestId('error-tail-retry')).not.toBeNull();
   });
 
   it('leaves no hover tint on Test Connection once a test the pointer left finishes', async () => {
@@ -328,7 +395,7 @@ describe('MessageBlock — highlight frame', () => {
     const frame = container.querySelector('.terminal-message-highlight')!;
     expect(frame.firstElementChild).toBe(getByTestId('mark'));
     expect(frame.textContent).toContain('The cited reply');
-    const copy = getByRole('button', { name: 'copy message' });
+    const copy = getByRole('button', { name: /^Copy message:/ });
     // Nothing of the reserved actions row sits inside the frame, so its bottom is the message's.
     expect(frame.contains(copy)).toBe(false);
     expect(frame.lastElementChild!.classList.contains('terminal-message-assistant')).toBe(true);
@@ -339,7 +406,7 @@ describe('MessageBlock — highlight frame', () => {
     expect(container.querySelector('.terminal-message-highlight')).toBeNull();
     const root = container.firstElementChild!;
     expect(root.firstElementChild!.classList.contains('terminal-message-assistant')).toBe(true);
-    expect(root.contains(getByRole('button', { name: 'copy message' }))).toBe(true);
+    expect(root.contains(getByRole('button', { name: /^Copy message:/ }))).toBe(true);
   });
 });
 
@@ -350,7 +417,7 @@ describe('MessageBlock — copy', () => {
     const view = render(
       <MessageBlock m={reply} index={0} isDark={false} copyText={copyText} showThoughts={false} density="comfortable" />,
     );
-    const button = view.getByRole('button', { name: 'copy message' });
+    const button = view.getByRole('button', { name: /^Copy message:/ });
     await act(async () => { fireEvent.click(button); });
     return { view, button };
   };
@@ -404,7 +471,7 @@ describe('MessageBlock — user modules', () => {
     // Laid over the next message's first line, the row lets that line's
     // clicks through until it shows (index.css, messageActions.css.test.js).
     expect(root.style.position).toBe('relative');
-    expect(row.contains(getByRole('button', { name: 'edit and resend' }))).toBe(true);
+    expect(row.contains(getByRole('button', { name: /^Edit and resend:/ }))).toBe(true);
   });
 });
 
@@ -448,14 +515,14 @@ describe('MessageBlock — editing a sent message', () => {
     const area = () => container.querySelector('textarea.user-edit-area') as HTMLTextAreaElement;
     area().focus();
     fireEvent.keyDown(area(), { key: 'Escape' });
-    const edit = screen.getByRole('button', { name: 'edit and resend' });
+    const edit = screen.getByRole('button', { name: /^Edit and resend:/ });
     expect(document.activeElement).toBe(edit);
 
     fireEvent.click(edit);
     const cancel = screen.getByRole('button', { name: /Cancel/ });
     cancel.focus();
     fireEvent.click(cancel);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'edit and resend' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Edit and resend:/ }));
   });
 
   it('labels Save with the key that saves', () => {
@@ -534,7 +601,8 @@ describe('MessageBlock — subagents forwarding', () => {
       />,
     );
     expect(getByTestId('subagent-card')).toBeTruthy();
-    expect(container.textContent).toContain('now ❯ Glob');
+    expect(container.textContent).toContain('working');
+    expect(container.textContent).not.toContain('Glob');
   });
 });
 

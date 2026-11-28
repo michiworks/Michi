@@ -104,8 +104,6 @@ describe('TerminalShell areas', () => {
 
     fireEvent.click(rail('scheduled'));
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
-    // Pages upkeep runs when conversations go quiet, not on a schedule: Scheduled does not list it (Q8).
-    expect(screen.queryByText('Michi · Pages upkeep')).toBeNull();
   });
 
   it('toggles the drawer with Cmd+, while preserving the page and its shortcuts underneath', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACCENT_HUES, DARK_PALETTES, PALETTES, cssVarsFor, dangerTextFor, waitingTextFor } from './tokens';
+import { ACCENT_HUES, DARK_PALETTES, PALETTES, cssVarsFor, dangerTextFor } from './tokens';
 import { MANAGE_LINK_TYPE, manageFileType } from './manage/tokens';
 
 /** A six-digit hex colour, or the sRGB channels (0–255) of a blend. */
@@ -37,19 +37,64 @@ describe('cssVarsFor — scrim', () => {
   });
 });
 
-describe('cssVarsFor — accent resolution', () => {
-  it('DARK_PALETTES contains exactly the dark palettes', () => {
-    expect(DARK_PALETTES.has('monokai')).toBe(true);
-    expect(DARK_PALETTES.has('gruvbox')).toBe(true);
-    expect(DARK_PALETTES.has('bone')).toBe(false);
-    expect(DARK_PALETTES.has('slate')).toBe(false);
-  });
-});
+type Vision = 'normal' | 'protan' | 'deutan' | 'tritan';
 
-function distance(a: string, b: string): number {
-  const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.replace('#', '').slice(i, i + 2), 16));
-  const [x, y] = [rgb(a), rgb(b)];
-  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+/** Machado, Oliveira and Fernandes (2009) dichromat matrices, severity 1, applied in linear sRGB. */
+const VISION: Record<Exclude<Vision, 'normal'>, number[]> = {
+  protan: [0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998],
+  deutan: [0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.01182, 0.04294, 0.968881],
+  tritan: [1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.3039],
+};
+
+/** Linear sRGB (0–1) of a six-digit hex colour as a person with this vision sees it. */
+function linearAs(hex: string, vision: Vision): number[] {
+  const linear = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  if (vision === 'normal') return linear;
+  const m = VISION[vision];
+  return [0, 1, 2].map((row) => Math.min(1, Math.max(0, m[row * 3] * linear[0] + m[row * 3 + 1] * linear[1] + m[row * 3 + 2] * linear[2])));
+}
+
+/** CIELAB (D65) of linear sRGB. */
+function lab([r, g, b]: number[]): number[] {
+  const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+  const [x, y, z] = [
+    f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047),
+    f(0.2126729 * r + 0.7151522 * g + 0.072175 * b),
+    f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883),
+  ];
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+/** CIEDE2000: how far apart two colours look. Under 5 they read as one; 8 or more tells them apart. */
+function deltaE2000(one: number[], two: number[]): number {
+  const [L1, a1, b1] = lab(one);
+  const [L2, a2, b2] = lab(two);
+  const rad = Math.PI / 180;
+  const cBar = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2;
+  const g = 0.5 * (1 - Math.sqrt(cBar ** 7 / (cBar ** 7 + 25 ** 7)));
+  const [a1p, a2p] = [a1 * (1 + g), a2 * (1 + g)];
+  const [c1, c2] = [Math.hypot(a1p, b1), Math.hypot(a2p, b2)];
+  const hue = (b: number, a: number) => (a === 0 && b === 0 ? 0 : (Math.atan2(b, a) / rad + 360) % 360);
+  const [h1, h2] = [hue(b1, a1p), hue(b2, a2p)];
+  let dh = c1 * c2 === 0 ? 0 : h2 - h1;
+  if (dh > 180) dh -= 360; else if (dh < -180) dh += 360;
+  const dH = 2 * Math.sqrt(c1 * c2) * Math.sin((dh * rad) / 2);
+  const lBar = (L1 + L2) / 2;
+  const cpBar = (c1 + c2) / 2;
+  let hBar = h1 + h2;
+  if (c1 * c2 !== 0) hBar = Math.abs(h1 - h2) > 180 ? (h1 + h2 < 360 ? (h1 + h2 + 360) / 2 : (h1 + h2 - 360) / 2) : (h1 + h2) / 2;
+  const t = 1 - 0.17 * Math.cos((hBar - 30) * rad) + 0.24 * Math.cos(2 * hBar * rad) + 0.32 * Math.cos((3 * hBar + 6) * rad) - 0.2 * Math.cos((4 * hBar - 63) * rad);
+  const sl = 1 + (0.015 * (lBar - 50) ** 2) / Math.sqrt(20 + (lBar - 50) ** 2);
+  const [sc, sh] = [1 + 0.045 * cpBar, 1 + 0.015 * cpBar * t];
+  const rt = -Math.sin(2 * 30 * Math.exp(-(((hBar - 275) / 25) ** 2)) * rad) * 2 * Math.sqrt(cpBar ** 7 / (cpBar ** 7 + 25 ** 7));
+  const [dl, dc] = [(L2 - L1) / sl, (c2 - c1) / sc];
+  return Math.sqrt(dl ** 2 + dc ** 2 + (dH / sh) ** 2 + rt * dc * (dH / sh));
+}
+
+/** The smallest CIEDE2000 between two hues across ordinary vision and the three dichromacies. */
+function apartForEveryone(a: string, b: string): number {
+  return Math.min(...(['normal', 'protan', 'deutan', 'tritan'] as const).map((vision) => deltaE2000(linearAs(a, vision), linearAs(b, vision))));
 }
 
 describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
@@ -73,11 +118,20 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     expect(on(p.muted) / on(p.faint)).toBeGreaterThan(1.2);
   });
 
-  it('keeps the accent visibly apart from the node hues it would otherwise impersonate', () => {
-    // select = waiting on you, digest = digests/success, mauve = tool calls.
-    for (const hue of [p.select, p.digest, p.mauve]) {
-      expect(distance(p.accent, hue)).toBeGreaterThan(60);
+  it('keeps the accent, waiting, done and failed apart for every common colour vision', () => {
+    // The four hues that carry state, compared as people with ordinary vision and
+    // with each dichromacy see them (Machado 2009), by CIEDE2000.
+    const hues = { accent: p.accent, waiting: p.select, done: p.digest, failed: p.danger };
+    const entries = Object.entries(hues);
+    for (const [i, [one, a]] of entries.entries()) {
+      for (const [other, b] of entries.slice(i + 1)) {
+        expect(apartForEveryone(a, b), `${one} vs ${other}`).toBeGreaterThanOrEqual(8);
+      }
     }
+  });
+
+  it('draws tool calls and merges in the quiet ink, not a hue of their own', () => {
+    expect(p.mauve).toBe(p.muted);
   });
 
   it('reads --on-accent (the canvas) on accent and digest fills', () => {
@@ -85,10 +139,11 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     expect(contrastRatio(p.bg, p.digest)).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('draws the unread rail at 3:1 on bg, surface and alt, lighter than running on the light palettes', () => {
+  it('draws the unread rail at 3:1 on bg, surface and alt, apart from running', () => {
     const mark = cssVarsFor(name as keyof typeof PALETTES, p.accent)['--term-digest-mark'];
     for (const g of [p.bg, p.surface, p.alt]) expect(contrastRatio(mark, g)).toBeGreaterThanOrEqual(3);
-    if (!DARK_PALETTES.has(name as keyof typeof PALETTES)) expect(contrastRatio(mark, p.run)).toBeGreaterThanOrEqual(1.5);
+    // Beside a running rail the unread rail must not read as another one, for any common colour vision.
+    expect(apartForEveryone(mark, p.run)).toBeGreaterThanOrEqual(8);
   });
 
   it('reads the primary button ink (the surface) on its accent fill', () => {
@@ -138,10 +193,10 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     }
   });
 
-  it('keeps running apart from waiting, done, failed and tool calls, and readable as text', () => {
-    for (const hue of [p.select, p.digest, p.danger, p.mauve]) {
-      expect(distance(p.run, hue)).toBeGreaterThan(60);
-    }
+  it('runs in the palette’s own accent, readable as text', () => {
+    // Running takes the accent; motion and a spinner tell it from the current item,
+    // and the accent test above keeps it apart from waiting, done and failed.
+    expect(p.run).toBe(p.accent);
     // Running labels sit on the page and on cards; on alt it marks dots and bars.
     expect(contrastRatio(p.run, p.bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(p.run, p.surface)).toBeGreaterThanOrEqual(4.5);
@@ -168,20 +223,13 @@ function mixSrgb(a: string, b: string, weightOfA: number): string {
   return `#${blend(a, b, weightOfA).map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
 }
 
+/** A `#hex`, or a `color-mix(in srgb, #a N%, #b)` of two as its hex colour. */
+function resolveMix(color: string): string {
+  const mix = color.match(/^color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, (#[0-9a-f]{6})\)$/i);
+  return mix ? mixSrgb(mix[1], mix[3], Number(mix[2]) / 100) : color;
+}
+
 describe('--term-danger-text', () => {
-  it('mixes danger toward fg on the dark palettes and is plain danger on the light ones', () => {
-    expect(dangerTextFor('monokai')).toBe(`color-mix(in srgb, ${PALETTES.monokai.danger} 55%, ${PALETTES.monokai.fg})`);
-    expect(dangerTextFor('gruvbox')).toBe(`color-mix(in srgb, ${PALETTES.gruvbox.danger} 55%, ${PALETTES.gruvbox.fg})`);
-    expect(dangerTextFor('bone')).toBe(PALETTES.bone.danger);
-    expect(dangerTextFor('slate')).toBe(PALETTES.slate.danger);
-  });
-
-  it('is emitted with the rest of the palette', () => {
-    for (const palette of ['monokai', 'gruvbox', 'bone', 'slate'] as const) {
-      expect(cssVarsFor(palette, PALETTES[palette].accent)['--term-danger-text']).toBe(dangerTextFor(palette));
-    }
-  });
-
   it('draws waiting on you in the select hue, whatever accent is picked', () => {
     for (const palette of ['monokai', 'gruvbox', 'bone', 'slate'] as const) {
       const vars = cssVarsFor(palette, '#ff2d95');
@@ -190,7 +238,7 @@ describe('--term-danger-text', () => {
   });
 
   it.each(Object.entries(PALETTES))('reads as text on every %s ground', (name, p) => {
-    const text = DARK_PALETTES.has(name as keyof typeof PALETTES) ? mixSrgb(p.danger, p.fg, 0.55) : p.danger;
+    const text = resolveMix(cssVarsFor(name as keyof typeof PALETTES, p.accent)['--term-danger-text']);
     for (const g of [p.bg, p.surface, p.alt]) {
       expect(contrastRatio(text, g)).toBeGreaterThanOrEqual(4.5);
     }
@@ -290,16 +338,8 @@ describe('the primary button', () => {
 });
 
 describe('--term-waiting-text', () => {
-  it('mixes amber toward fg on the light palettes, is plain amber on the dark ones, and is emitted', () => {
-    expect(waitingTextFor('bone')).toBe(`color-mix(in srgb, ${PALETTES.bone.select} 65%, ${PALETTES.bone.fg})`);
-    expect(waitingTextFor('monokai')).toBe(PALETTES.monokai.select);
-    for (const palette of ['monokai', 'gruvbox', 'bone', 'slate'] as const) {
-      expect(cssVarsFor(palette, PALETTES[palette].accent)['--term-waiting-text']).toBe(waitingTextFor(palette));
-    }
-  });
-
   it.each(Object.entries(PALETTES))('reads as text on every %s ground, its waiting fill included', (name, p) => {
-    const text = DARK_PALETTES.has(name as keyof typeof PALETTES) ? p.select : mixSrgb(p.select, p.fg, 0.65);
+    const text = resolveMix(cssVarsFor(name as keyof typeof PALETTES, p.accent)['--term-waiting-text']);
     for (const g of [p.bg, p.surface, p.alt, p.selectF]) {
       expect(contrastRatio(text, g)).toBeGreaterThanOrEqual(4.5);
     }
@@ -402,7 +442,7 @@ describe('chart series', () => {
   });
 
   it('leaves the hues alone for an accent none of them sits on, and steps the one that collides', () => {
-    expect(series(cssVarsFor('bone', PALETTES.bone.accent))).toEqual(['#1b6396', '#0f766e', '#6d4aa8', '#a16207', '#8c877c']);
+    expect(series(cssVarsFor('bone', PALETTES.bone.accent))).toEqual(['#2563eb', '#0f766e', '#6d4aa8', '#be185d', '#8c877c']);
     expect(series(cssVarsFor('gruvbox', PALETTES.gruvbox.accent)).every((hue) => hue.startsWith('#'))).toBe(true);
     // Violet is bone's own third hue; picking it steps that series toward the text until the two stand apart.
     const violet = series(cssVarsFor('bone', '#6d4aa8'));

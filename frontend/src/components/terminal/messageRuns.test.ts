@@ -17,6 +17,19 @@ describe('messageRunPositions', () => {
     ]);
   });
 
+  it('joins the reply an Agent Run wake started to the reply before it', () => {
+    const wake: ChatMessage = { ...msg('user'), id: 'wake', agentRunWake: { kind: 'end', runIds: ['run-1'] } };
+    const messages = [msg('user'), msg('assistant'), wake, msg('assistant'), msg('user'), msg('assistant')];
+    const positions = messageRunPositions(messages);
+    expect(positions[1]).toEqual({ continuesRun: false, runContinues: true, start: 1 });
+    expect(positions[3]).toEqual({ continuesRun: true, runContinues: false, start: 1 });
+    expect(positions[5]).toEqual({ continuesRun: false, runContinues: false, start: 5 });
+    // A wake with no reply yet leaves the reply before it whole.
+    expect(messageRunPositions(messages.slice(0, 3))[1].runContinues).toBe(false);
+    // The inherited-history divider still ends a run.
+    expect(messageRunPositions(messages, 2)[3]).toMatchObject({ continuesRun: false, start: 3 });
+  });
+
   it('does not join across the inherited-history divider', () => {
     const positions = messageRunPositions(['user', 'assistant', 'assistant'].map((r) => msg(r as 'user')), 2);
     expect(positions[1].runContinues).toBe(false);

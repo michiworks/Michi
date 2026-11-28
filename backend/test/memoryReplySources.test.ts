@@ -18,7 +18,7 @@ import { conversationRef, memoryRef } from '../src/services/memory/memoryRefs';
 import { createMemory, setConversationMemoryMode, setMemorySettings, type CreateMemoryInput } from '../src/services/memory/memoryService';
 import { hideConversationTurns, indexTurn, recallTurnMatch, recallTurnsMatching } from '../src/services/memory/recallIndex';
 import {
-  attributeTurn, attributeTurnInBackground, noteDelivered, noteSearched, replySourceGateCalls, resetReplySources, type AttributionTurn,
+  attributeTurn, attributeTurnInBackground, noteDelivered, noteSearched, resetReplySources, type AttributionTurn,
 } from '../src/services/memory/replySources';
 
 const ME = LOCAL_AGENT_OWNER_ID;
@@ -238,10 +238,9 @@ describe('the "used" rule', () => {
     const vague = memory('Likes good things.');
     const unrelated = memory('The user\'s passport expires in 2031.', { keywords: ['passport'] });
     deliver('n-chat', 't-1', [memoryItem(vague, 'related'), memoryItem(unrelated, 'related')], { framed: true });
-    const before = replySourceGateCalls();
     const result = finish('n-chat', 't-1', 'how was it?', 'That was a good one, I like it.')!;
     assert.deepEqual(result.used, []);
-    assert.equal(replySourceGateCalls() - before, 1, 'the vague note is searched; the passport note holds no term of the turn, so it is not');
+    assert.equal(result.evaluated, 1, 'the vague note is searched; the passport note holds no term of the turn, so it is not');
     const many = Array.from({ length: 16 }, (_, i) => memory(`Zephyrine note ${i}: the zephyrine valve ${i} is calibrated.`, { keywords: ['zephyrine'] }));
     deliver('n-chat', 't-2', many.map((record) => memoryItem(record, 'related')), { pinned: false });
     const busy = finish('n-chat', 't-2', 'status?', `All zephyrine valves are calibrated: ${many.map((_, i) => `valve ${i}`).join(', ')}.`)!;
@@ -341,11 +340,11 @@ describe('review fixes: what counts, cost', () => {
   test('a candidate whose words the reply cannot add is never searched; a large workspace checks fewer', () => {
     const notes = Array.from({ length: 4 }, (_, i) => memory(`Quillfeather note ${i}: the quillfeather valve ${i} is calibrated.`, { keywords: ['quillfeather'] }));
     deliver('n-chat', 't-1', notes.map((record) => memoryItem(record, 'related')), { framed: true });
-    const before = replySourceGateCalls();
     // The user wrote every word the reply holds: nothing to add, no search.
     const said = 'Quillfeather valves 0, 1, 2 and 3 are calibrated';
-    assert.deepEqual(finish('n-chat', 't-1', said, said)!.used, []);
-    assert.equal(replySourceGateCalls() - before, 0);
+    const quiet = finish('n-chat', 't-1', said, said)!;
+    assert.deepEqual(quiet.used, []);
+    assert.equal(quiet.evaluated, 0);
     // A workspace of more documents than LIMITS.evaluatedDocs allows one check per turn.
     const insert = getDb().prepare(`INSERT INTO memory_recall_docs (id, owner_user_id, workspace_id, doc_kind, ref_id, node_id, turn_id, at, title, snippet, keys, active, hidden)
       VALUES (?, ?, 'ws', 'turn', ?, NULL, NULL, 1, NULL, '', '', 1, 1)`);

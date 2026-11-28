@@ -764,6 +764,8 @@ export function readExtractionTurn(location: TurnLocation, ownerUserId: string):
     const { metadata } = parsed;
     const initial = row.id === location.userMessageId;
     if (row.role === 'user') {
+      // An Agent Run wake's prompt is Michi's, not the person's words.
+      if (metadata?.agentRunWake !== undefined) continue;
       if (row.head.trim()) user.push(row.head);
       if (initial) {
         userAt = row.created_at;

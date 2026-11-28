@@ -17,7 +17,7 @@ export function pageBlockName(block: PageBlockInput, max = 24): string {
       return clipPageName(first.replace(/^#{1,6}\s+/, '').replace(/^(?:[-*+>]|\d+[.)])\s+/, ''), max);
     }
     case 'callout': return clipPageName(block.title?.trim() || block.text, max);
-    case 'checklist': case 'next-steps': case 'timeline': return clipPageName(block.title ?? '', max);
+    case 'checklist': case 'next-steps': case 'timeline': case 'lanes': case 'topic-map': return clipPageName(block.title ?? '', max);
     case 'metrics': case 'database-ref': case 'page-link': case 'component': return '';
     default: return clipPageName(pageBlockTitle(block), max);
   }

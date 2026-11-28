@@ -1,5 +1,6 @@
 import type { StreamHandlers } from '../services/chatStreamEvents';
 import { settleCancellationObservation } from '../services/api/stream';
+import { rendererTimeOf } from '../services/backendClock';
 import type { ChatAction } from './chatTypes';
 import { subagentActivityAction, subagentListAction } from './subagentStreamActions';
 import { createTurnStreamEffects, doneOutcome } from './turnStreamEffects';
@@ -136,7 +137,7 @@ export function createBackgroundTurnBinding({
         if (assistantId) {
           dispatch({
             type: 'image-block', nodeId, assistantId,
-            path: data.path, caption: data.caption, mimeType: data.mimeType, size: data.size,
+            path: data.path, caption: data.caption, mimeType: data.mimeType, size: data.size, width: data.width, height: data.height,
           });
         }
       },
@@ -162,9 +163,9 @@ export function createBackgroundTurnBinding({
       onSessionState: (state) => dispatch({ type: 'session-state', nodeId, state }),
       onCommands: (commands) => dispatch({ type: 'set-commands', nodeId, commands }),
       onPermissionResolved: (data) => dispatch({ type: 'permission-resolved', nodeId, requestId: data.requestId }),
-      onPermissionRequest: (permission) => dispatch({ type: 'permission-request', nodeId, permission }),
+      onPermissionRequest: (permission) => dispatch({ type: 'permission-request', nodeId, permission: { ...permission, since: rendererTimeOf(permission.observedAt, permission.assistantId) } }),
       onUserInputRequest: (data) =>
-        dispatch({ type: 'user-input-request', nodeId, assistantId: data.assistantId, userInput: { requestId: data.requestId, interactionId: data.interactionId, questions: data.questions, answers: [] } }),
+        dispatch({ type: 'user-input-request', nodeId, assistantId: data.assistantId, userInput: { requestId: data.requestId, interactionId: data.interactionId, questions: data.questions, answers: [], since: rendererTimeOf(data.observedAt, data.assistantId) } }),
       onUserInputResolved: (data) => dispatch({ type: 'user-input-resolved', nodeId, requestId: data.requestId, interactionId: data.interactionId, answers: data.answers, outcome: data.outcome }),
       onSubagentListUpdate: (data) => {
         const env = data as typeof data & { assistantId?: string; turnId?: string };

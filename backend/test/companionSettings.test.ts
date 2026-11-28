@@ -99,7 +99,6 @@ describe('Companion settings', () => {
     settings.heartbeat.intervalMinutes = 240;
     assert.deepEqual(getCompanionSettings(), DEFAULT_COMPANION_SETTINGS, 'callers cannot reach the stored or default objects');
     assert.deepEqual(DEFAULT_COMPANION_SETTINGS.sources.pipeline.watch, []);
-    assert.equal(DEFAULT_COMPANION_SETTINGS.paused, true, 'Michi is off until the user turns it on: paused until resumed');
     assert.equal(stored(), undefined, 'reading writes nothing');
   });
 
@@ -122,7 +121,6 @@ describe('Companion settings', () => {
     assert.equal(again.heartbeat.intervalMinutes, 120, 'earlier patches stay');
     assert.equal(again.paused, true);
     assert.equal(again.displayName, 'Robin');
-    assert.equal('notifications' in again, false, 'Michi has no notification level of its own: Settings › Notifications is the one');
     assert.equal(again.pollMinutes, 10);
     assert.deepEqual(again.quietHours, { enabled: false, start: '22:00', end: '06:30' });
     assert.deepEqual(patchCompanionSettings({}), again, 'an empty patch changes nothing');
@@ -150,15 +148,12 @@ describe('Companion settings', () => {
     refused('enabled');
     refused(['enabled']);
     refused({ enabled: 'yes' }, /enabled must be true or false/);
-    refused({ brief: { time: '09:00' } }, /unknown setting: brief/);
     refused({ quietHours: { start: '24:00' } }, /HH:MM/);
     refused({ quietHours: { start: '08:00' } }, /must differ/, );
     refused({ heartbeat: { intervalMinutes: 45 } }, /30, 60, 120, 240/);
     refused({ pollMinutes: 1 }, /from 2 to 60/);
     refused({ pollMinutes: 61 });
     refused({ pollMinutes: 2.5 });
-    refused({ dailyTurnBudget: 30 }, /unknown setting: dailyTurnBudget/);
-    refused({ notifications: 'all' }, /unknown setting: notifications/);
     refused({ displayName: '' }, /1 to 40/);
     refused({ displayName: 'x'.repeat(41) }, /1 to 40/);
     refused({ displayName: 7 });
@@ -279,6 +274,99 @@ describe('Companion settings', () => {
     assert.deepEqual(sourcesWidened(before, after), ['pipeline']);
     assert.deepEqual(sourcesWidened(after, before), ['cr']);
     assert.deepEqual(sourcesWidened(before, before), []);
+  });
+
+  test('watches: a patch replaces the list, keeps who added each and when, and the pipeline list is their pipeline part', () => {
+    const T = Date.UTC(2026, 10, 5, 17, 0);
+    const first = patchCompanionSettings({ watches: [{ kind: 'cr.author', subject: ' @CaseyLee@example.org ', packages: ['ExampleCatalogService*'] }] }, T);
+    assert.deepEqual(first.watches, [{
+      id: 'cr.author:caseylee', kind: 'cr.author', subject: 'caseylee', packages: ['ExampleCatalogService*'], notify: 'digest', origin: 'user', note: null, addedAt: T,
+    }], 'an alias however it is written');
+    const withAgent = patchCompanionSettings({ watches: [...first.watches, { kind: 'cr.author', subject: 'robinkay', origin: 'agent', note: ' DEMO  Config ' }] }, T + 1);
+    assert.equal(withAgent.watches[1].note, 'DEMO Config');
+    const saved = patchCompanionSettings({ watches: withAgent.watches.map(({ origin: _origin, addedAt: _at, ...rest }) => ({ ...rest, notify: 'silent' as const })) }, T + 2);
+    assert.deepEqual(saved.watches.map((watch) => [watch.id, watch.origin, watch.addedAt, watch.notify]),
+      [['cr.author:caseylee', 'user', T, 'silent'], ['cr.author:robinkay', 'agent', T + 1, 'silent']], 'saved again without who added it: that stays');
+
+    const listed = patchCompanionSettings({ sources: { pipeline: { watch: ['Alpha', 'Beta'] } } }, T + 3);
+    assert.deepEqual(listed.watches.map((watch) => watch.id), ['cr.author:caseylee', 'cr.author:robinkay', 'pipeline:Alpha', 'pipeline:Beta'], 'the list is the pipeline watches');
+    const fewer = patchCompanionSettings({ watches: listed.watches.filter((watch) => watch.id !== 'pipeline:Alpha') }, T + 4);
+    assert.deepEqual(fewer.sources.pipeline.watch, ['Beta'], 'and the watches are the list');
+    assert.deepEqual(JSON.parse(stored()!.value).sources.pipeline.watch, ['Beta'], 'stored alongside, for a version that reads only the list');
+    assert.equal(patchCompanionSettings({ sources: { pipeline: { watch: ['Beta', 'Gamma'] } } }, T + 5).watches.find((watch) => watch.id === 'pipeline:Beta')!.addedAt, T + 3,
+      'a pipeline still listed keeps its watch');
+    assert.deepEqual(getCompanionSettings(), patchCompanionSettings({}));
+  });
+
+  test('watches are refused whole on one bad entry, and each kind has its limit', () => {
+    refused({ watches: [{ kind: 'cr.author', subject: 'not an alias' }] }, /watches\[0\]\.subject must be a user alias/);
+    refused({ watches: [{ kind: 'pipeline', subject: 'Foo', packages: ['X'] }] }, /takes no packages/);
+    refused({ watches: [{ kind: 'jira', subject: 'X' }] }, /kind must be one of: cr\.author, cr\.rule, pipeline/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a', colour: 'blue' }] }, /unknown setting: watches\[0\]\.colour/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a' }, { kind: 'cr.author', subject: 'A' }] }, /cr\.author:a is listed twice/);
+    refused({ watches: Array.from({ length: 11 }, (_, i) => ({ kind: 'cr.author', subject: `p${i}` })) }, /at most 10 cr\.author watches/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a', packages: ['*'] }] }, /not a package name/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a', id: 'cr.author:b' }] }, /id must be cr\.author:a/);
+    refused({ watches: [], sources: { pipeline: { watch: [] } } }, /not both at once/);
+    assert.equal(stored(), undefined, 'nothing written');
+  });
+
+  test('a cr.rule names authors, reviewers and packages; one person and no reviewers is their cr.author watch', () => {
+    const T = Date.UTC(2026, 10, 25, 10, 0);
+    const read = patchCompanionSettings({ watches: [
+      { kind: 'cr.rule', authors: ['team:demo-team', ' @AlexDemo '], reviewers: ['me'], packages: ['ExampleSuite*'] },
+      { kind: 'cr.rule', packages: ['ExamplePortal'], notify: 'silent' },
+      { kind: 'cr.rule', authors: ['caseylee'], packages: ['ExampleCatalogService'] },
+      { kind: 'cr.rule', authors: ['reports:MorganDemo'], reviewers: ['owners:ExamplePortal'] },
+    ] }, T).watches;
+    assert.deepEqual(read.map((watch) => [watch.kind, watch.authors ?? null, watch.reviewers ?? null, watch.packages]), [
+      ['cr.rule', ['team:demo-team', 'alexdemo'], ['me'], ['ExampleSuite*']],
+      ['cr.rule', [], [], ['ExamplePortal']],
+      ['cr.author', null, null, ['ExampleCatalogService']],
+      ['cr.rule', ['reports:morgandemo'], ['owners:ExamplePortal'], []],
+    ]);
+    assert.match(read[0].id, /^cr\.rule:r-[0-9a-f]{12}$/);
+    assert.equal(read[2].id, 'cr.author:caseylee');
+    // The same rule in another order and case is the same watch, and a stored one keeps its id.
+    const again = patchCompanionSettings({ watches: [
+      { kind: 'cr.rule', authors: ['alexdemo', 'team:demo-team'], reviewers: ['ME'], packages: ['examplesuite*'] },
+      read[1],
+    ] }, T + 1).watches;
+    assert.equal(again[0].id, read[0].id);
+    assert.deepEqual(again[1], read[1]);
+    refused({ watches: [{ kind: 'cr.rule', packages: ['ExampleSuite*'] }] }, /needs an author, a reviewer or a whole package name/);
+    refused({ watches: [{ kind: 'cr.rule' }] }, /needs an author, a reviewer or a whole package name/);
+    refused({ watches: [{ kind: 'cr.rule', authors: ['team:'] }] }, /is none of: me, an alias, team:/);
+    refused({ watches: [{ kind: 'cr.rule', authors: ['owners:ExampleSuite*'] }] }, /is none of/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a', reviewers: ['b'] }] }, /takes no authors or reviewers/);
+    refused({ watches: [{ ...read[0], subject: 'r-000000000000', id: undefined }] }, /subject must be r-/);
+    refused({ watches: [{ kind: 'cr.rule', authors: Array.from({ length: 11 }, (_, i) => `p${i}`) }] }, /at most 10 entries/);
+  });
+
+  test('stored settings from before watches read their pipeline list as pipeline watches; a bad stored entry is dropped alone', () => {
+    store({ sources: { pipeline: { watch: ['Alpha'] } } });
+    assert.deepEqual(getCompanionSettings().watches, [{ id: 'pipeline:Alpha', kind: 'pipeline', subject: 'Alpha', packages: [], notify: 'digest', origin: 'user', note: null, addedAt: 0 }]);
+    store({ sources: { pipeline: { watch: ['Alpha'] } }, watches: [{ kind: 'cr.author', subject: 'robinkay' }, { kind: 'cr.author', subject: 'bad alias' }, { kind: 'pipeline', subject: 'Beta' }] });
+    const read = getCompanionSettings();
+    assert.deepEqual(read.watches.map((watch) => watch.id), ['cr.author:robinkay', 'pipeline:Beta']);
+    assert.deepEqual(read.sources.pipeline.watch, ['Beta'], 'the watches win over the stored list');
+  });
+
+  test('a person added to the watches, or named with other packages, reopens the CR source\'s first look; one removed does not', () => {
+    const T = Date.UTC(2026, 10, 5, 17, 0);
+    const value = () => (getDb().prepare('SELECT value FROM meta WHERE key = ?').get(companionBaselineMetaKey('cr')) as { value: string } | undefined)?.value;
+    const mark = () => getDb().prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(companionBaselineMetaKey('cr'), '1');
+    mark();
+    patchCompanionSettings({ watches: [{ kind: 'cr.author', subject: 'robinkay' }] }, T);
+    assert.equal(value(), `open:${T}`);
+    mark();
+    patchCompanionSettings({ watches: [{ kind: 'cr.author', subject: 'robinkay', packages: ['ExampleCatalogService'] }] }, T + 1);
+    assert.equal(value(), `open:${T + 1}`, 'other packages');
+    mark();
+    patchCompanionSettings({ watches: [{ kind: 'cr.author', subject: 'robinkay', packages: ['ExampleCatalogService'], notify: 'now' }] }, T + 2);
+    assert.equal(value(), '1', 'a louder watch sees nothing new');
+    patchCompanionSettings({ watches: [] }, T + 3);
+    assert.equal(value(), '1', 'removed');
   });
 
   test('the CR source watching another account starts over: its baseline and its snapshots go (A5)', () => {
@@ -457,10 +545,10 @@ describe('Companion local clock', () => {
 
   test('the run time and the echo of a time read in this computer\'s zone (conv-2)', () => {
     const now = at(9, 12);
-    const offset = -new Date(now).getTimezoneOffset();
-    const expected = `${offset < 0 ? '-' : '+'}${String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0')}:${String(Math.abs(offset) % 60).padStart(2, '0')}`;
-    assert.equal(localUtcOffsetText(now), expected);
-    assert.equal(localIsoMinuteText(now), `2026-11-05T09:12${expected}`);
+    const offset = localUtcOffsetText(now);
+    assert.match(offset, /^[+-]\d{2}:\d{2}$/);
+    assert.equal(localIsoMinuteText(now), `2026-11-05T09:12${offset}`);
+    assert.equal(Date.parse(localIsoMinuteText(now)), now - 30_000, 'the offset is this computer\'s zone: the text names this very minute');
     assert.equal(localTimeEchoText(new Date(2026, 10, 6, 9, 0).getTime()), '2026-11-06 09:00 (Friday)');
   });
 

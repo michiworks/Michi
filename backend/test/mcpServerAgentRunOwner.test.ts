@@ -128,3 +128,15 @@ describe('T02: buildRunMcpSlotCallbacks', () => {
     void registry.dispose(slot.slotId);
   });
 });
+
+test('only broker-bound Run slots expose granted external tools', () => {
+  const registry = new McpSlotRegistry();
+  for (const owner of [RUN_OWNER, CHAT_OWNER]) {
+    const slot = registry.create('a', '/tmp', 'local-user', {
+      ...makeChatCallbacks(), owner, exposedToolNames: new Set(['external_list_tools']),
+      runPermissionBroker: { requestPermission: async () => 'allow_once' },
+    }, { workspaceId: 'w' });
+    assert.equal(!!getToolHandler(slot, 'external_list_tools'), owner === RUN_OWNER);
+    assert.equal(getToolHandler(slot, 'external_call_tool'), null);
+  }
+});

@@ -22,6 +22,7 @@ export type { SubagentToolInfo } from './toolCallGrouping/subagentTools';
 export {
   delegationToolInfo,
   filterSubagentRelayedTools,
+  isRedirected,
   subagentHeading,
   subagentStatusLabel,
   subagentTitleMatches,

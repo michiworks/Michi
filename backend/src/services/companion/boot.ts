@@ -23,6 +23,10 @@ import { systemCompanionClock } from './clock';
 import { createCompanionTurnRunner, type CompanionTurnChatHub, type CompanionTurnChatManager } from './conversation';
 import { createCheckinLane, type CheckinLane } from './checkinLane';
 import { startCompanion, type CompanionCoordinatorDeps } from './coordinator';
+import { getRuntime } from '../../agents/registry';
+import { resolveBackgroundRuntime } from '../metaAgent/settings';
+import type { CompanionWatchParseDto } from 'michi-shared';
+import { lookFirstEnabled } from './repository';
 import { getCompanionSettings } from './settings';
 import { createExternalSources, type CompanionExternalSources } from './sources';
 import { setCompanionToolDeps } from './tools';
@@ -101,6 +105,10 @@ export function bootCompanion(deps: CompanionBootDeps): RunningCompanion {
     deepReads: external.deepReads,
   });
   let stopping: Promise<void> | null = null;
+  const backgroundRuntime = () => {
+    const profile = resolveBackgroundRuntime(LOCAL_AGENT_OWNER_ID);
+    return { profile, runtime: getRuntime(profile.runtimeId) };
+  };
   return {
     service,
     checkinLane: createCheckinLane(coordinator, { workspaceId: () => findAssistantWorkspace()?.id ?? null, stopped: () => stopping !== null }),

@@ -6,16 +6,19 @@ import { ExperimentalPane } from './ExperimentalPane';
 const state = vi.hoisted(() => ({
   prefs: {} as Record<string, unknown>,
   saveServerPref: vi.fn(),
+  saveUiOnlyServerPref: vi.fn(),
   setPref: vi.fn(),
   refreshAgentStatus: vi.fn(),
   agentStatus: null as unknown,
 }));
 vi.mock('../../../../state/prefs', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../../state/prefs')>(),
-  usePrefs: () => ({ prefs: state.prefs, setPref: state.setPref, saveServerPref: state.saveServerPref }),
+  usePrefs: () => ({ prefs: state.prefs, setPref: state.setPref, saveServerPref: state.saveServerPref, saveUiOnlyServerPref: state.saveUiOnlyServerPref }),
 }));
 const invalidateUnifiedPages = vi.hoisted(() => vi.fn());
 vi.mock('../../../../state/unifiedPages', () => ({ invalidateUnifiedPages }));
+const refusal = vi.hoisted(() => ({ uiOnlyRefusalMessage: vi.fn(() => 'Only the Michi app can change this. Open Michi on the computer that runs this backend.') }));
+vi.mock('./uiOnlyRefusal', () => refusal);
 vi.mock('../../../../state/chatStore', () => ({
   useChatStore: () => ({ agentStatus: state.agentStatus, refreshAgentStatus: state.refreshAgentStatus }),
 }));
@@ -64,4 +67,40 @@ it('turns Digest on and off, a setting of this device moved here from Appearance
   fireEvent.click(digest);
   expect(state.setPref).toHaveBeenCalledWith('digestEnabled', !DEFAULT_PREFS.digestEnabled);
   expect(state.saveServerPref).not.toHaveBeenCalled();
+});
+
+it('keeps Workflows off until Agent Runs is on, then saves it through the backend pref', async () => {
+  const { rerender } = render(<ExperimentalPane />);
+  const workflows = screen.getByRole('switch', { name: 'Workflows' }) as HTMLButtonElement;
+  expect(workflows.disabled).toBe(true);
+  expect(screen.getByText('Needs Agent Runs.')).toBeTruthy();
+
+  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
+  state.saveUiOnlyServerPref.mockResolvedValue('saved');
+  rerender(<ExperimentalPane />);
+  expect(workflows.disabled).toBe(false);
+  expect(screen.queryByText('Needs Agent Runs.')).toBeNull();
+  fireEvent.click(workflows);
+  expect(state.saveUiOnlyServerPref).toHaveBeenCalledWith('enableScriptWorkflows', true);
+  await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
+  expect(state.saveServerPref).not.toHaveBeenCalled();
+});
+
+it('keeps the saved workflow preference while Agent Runs is off', () => {
+  state.prefs = { ...DEFAULT_PREFS, enableScriptWorkflows: true };
+  render(<ExperimentalPane />);
+  expect(screen.getByRole('switch', { name: 'Workflows' })).toHaveProperty('disabled', true);
+  expect(screen.getByRole('switch', { name: 'Workflows' }).getAttribute('aria-checked')).toBe('false');
+});
+
+it('says why the backend refused Workflows as not the Michi app’s, and a failed save as before', async () => {
+  state.prefs = { ...DEFAULT_PREFS, enableAgentRuns: true };
+  state.saveUiOnlyServerPref.mockResolvedValueOnce('refused').mockResolvedValueOnce('failed');
+  render(<ExperimentalPane />);
+  fireEvent.click(screen.getByRole('switch', { name: 'Workflows' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Only the Michi app can change this. Open Michi on the computer that runs this backend.');
+  fireEvent.click(screen.getByRole('switch', { name: 'Workflows' }));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not save.'));
+  expect(refusal.uiOnlyRefusalMessage).toHaveBeenCalledTimes(1);
+  expect(state.refreshAgentStatus).not.toHaveBeenCalled();
 });

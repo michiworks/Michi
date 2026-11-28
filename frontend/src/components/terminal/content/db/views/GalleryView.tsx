@@ -7,6 +7,7 @@ import { threadItemProps, type ThreadItemHandlers } from '../../threads/threadIt
 import { cellOf, cellText, coverColumn, isBlank, isThreadsDb, rowsInOrder, shownColumns, titleColumn } from '../dbModel';
 import { optionName } from '../dbLabels';
 import { RowFacts, rowTitle, } from './RowBits';
+import { CjkWrap } from '../../../../ui/CjkWrap';
 import type { DbViewProps } from './viewTypes';
 
 /** How much of a row's body a card reads: more than it can show, never a whole long page. */
@@ -75,7 +76,7 @@ function GalleryCard({
       )}
       <span className="michi-card__title">
         {state && <ThreadStateDot state={state} doneBy={thread?.doneBy} size={8} />}
-        <span>{rowTitle(db, row)}</span>
+        <span><CjkWrap text={rowTitle(db, row)} /></span>
       </span>
       <RowFacts db={db} row={row} columns={facts} thread={thread} now={now} />
 

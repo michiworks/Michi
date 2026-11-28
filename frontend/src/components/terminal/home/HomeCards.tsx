@@ -1,7 +1,8 @@
 import React from 'react';
 import type { HomeCardKind } from 'michi-shared';
 import { Button } from '../../ui/controls';
-import { BranchIcon, CalendarIcon, ChevronRightIcon, DocIcon, IdeaIcon, PauseIcon, RetryIcon } from '../icons';
+import { CjkWrap } from '../../ui/CjkWrap';
+import { BranchIcon, CalendarIcon, ChevronRightIcon, DiscoverIcon, DocIcon, IdeaIcon, PauseIcon, ShuffleIcon } from '../icons';
 import './homeCards.css';
 
 /** What a card shows; both stored cards and the new-user cards fit it. */
@@ -20,7 +21,7 @@ const KIND_LOOK: Record<HomeCardKind, { tone: string; icon: React.ReactNode }> =
   'from-space': { tone: 'select', icon: <DocIcon size="sm" /> },
   review: { tone: 'digest', icon: <CalendarIcon size="sm" /> },
   stalled: { tone: 'muted', icon: <PauseIcon size="sm" /> },
-  discover: { tone: 'muted', icon: <RetryIcon size="sm" /> },
+  discover: { tone: 'muted', icon: <DiscoverIcon size="sm" /> },
   tip: { tone: 'muted', icon: <IdeaIcon size="sm" /> },
 };
 
@@ -37,8 +38,8 @@ function HomeCardButton({ card, index, onPick }: { card: HomeCardView; index: nu
       onClick={() => onPick(card.id)}
     >
       <span className="home-card__kind">{look.icon}<span className="home-card__label">{card.label}</span></span>
-      <span className="home-card__title">{card.title}</span>
-      <span className="home-card__reason">{card.reason}</span>
+      <span className="home-card__title"><CjkWrap text={card.title} /></span>
+      <span className="home-card__reason"><CjkWrap text={card.reason} /></span>
       <span className="home-card__go">{card.buttonText}<ChevronRightIcon size="sm" /></span>
     </button>
   );
@@ -68,11 +69,11 @@ export function HomeCardGrid({
         <span className="home-cards__links">
           {canShuffle && (
             <Button variant="ghost" size="sm" className="home-cards__link" onClick={onShuffle}>
-              <RetryIcon size="sm" />Shuffle
+              <ShuffleIcon size="sm" />Shuffle
             </Button>
           )}
           <Button variant="ghost" size="sm" className="home-cards__link" onClick={onOpenSpacesHome}>
-            Full summary on Pages Home<ChevronRightIcon size="sm" />
+            Full summary in Pages<ChevronRightIcon size="sm" />
           </Button>
         </span>
       </div>

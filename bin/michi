@@ -67,6 +67,13 @@ remote_revision() {
   remote_control "$1" status 2>/dev/null | sed -n 's/^revision: //p' || true
 }
 
+# Updates reuse the existing connection. Older releases also print its token
+# at launch, so filter at the caller before writing the diagnostic log.
+remote_update_launch() {
+  remote_control "$1" launch --no-setup 2>&1 |
+    sed -e '/^MICHI_REMOTE_TOKEN=/d' -e '/^Copy this token into Michi Settings -> Connections:$/d'
+}
+
 # Same order as the desktop app's update (buildRemoteUpdateScript in
 # backend/src/services/remoteDesktopSetup.ts): build beside the running backend,
 # stop it from its own checkout, start the new build, and restore the old one
@@ -135,9 +142,9 @@ remote_update() {
     tail -n 20 "$log"
     remote_fail "Could not stop the backend running from $old_repo"
   fi
-  if ! remote_control "$repo" launch --no-setup >>"$log" 2>&1; then
+  if ! remote_update_launch "$repo" >>"$log"; then
     remote_control "$repo" stop >>"$log" 2>&1 || true
-    remote_control "$old_repo" launch --no-setup >>"$log" 2>&1 || true
+    remote_update_launch "$old_repo" >>"$log" || true
     tail -n 20 "$log"
     remote_fail "The new build did not start; restarted $old_repo"
   fi

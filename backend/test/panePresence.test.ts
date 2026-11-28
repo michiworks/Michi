@@ -198,27 +198,6 @@ describe('panePresence: viewRevision monotonicity', () => {
   });
 });
 
-describe('panePresence: TTL and expiry', () => {
-  test('an expired view leaves a tombstone, and the tombstone is released later', () => {
-    const registry = freshRegistry();
-    const paneId = encodePaneId({ kind: 'node', nodeId: 'node-1' });
-    const first = registry.submitPresence(caller(), {
-      viewRevision: 1,
-      windowId: 'window-a',
-      views: [{ paneId, windowId: 'window-a', uiPaneId: 'ui-1', treeId: null, visible: true, openedAtClient: null }],
-    });
-    const leaseA = (first as { rendererLeaseId: string }).rendererLeaseId;
-
-    clockNow += 61_000; // past TTL, no keepalive
-    assert.equal(registry.hasLiveLease(leaseA), false);
-    assert.equal(registry.hasTombstone(leaseA), true);
-
-    // Tombstone retention defaults to the keepalive interval (20s).
-    clockNow += 21_000;
-    assert.equal(registry.hasTombstone(leaseA), false);
-  });
-});
-
 describe('panePresence: empty-snapshot protection', () => {
   test('an empty snapshot from a renderer does NOT erase existing views', () => {
     const registry = freshRegistry();

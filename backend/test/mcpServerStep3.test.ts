@@ -1,7 +1,7 @@
 /**
  * Tests for Step 3 of Claude Code Runtime:
  *   - McpSlotRegistry (extended with transport ownership)
- *   - the follow-up tool; the removed approve tool stays gone
+ *   - the follow-up tool
  *
  * Uses node:test (Node 22+) + ts-node.
  * Run: cd backend && npm test -- --test-name-pattern mcpServerStep3
@@ -19,6 +19,7 @@ import {
     buildMcpServerForSlot,
 } from '../src/services/mcpServer';
 import * as paneInspectionTools from '../src/agents/paneInspectionTools';
+import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { runOwner } from './helpers/owners';
 
 // ---------------------------------------------------------------------------
@@ -138,24 +139,6 @@ describe('set_follow_ups MCP tool', () => {
     });
 });
 
-// ---------------------------------------------------------------------------
-// Suite: removed approve MCP tool
-// ---------------------------------------------------------------------------
-
-describe('approve MCP tool', () => {
-    test('no slot offers it: Claude gates tools through the Agent SDK canUseTool', () => {
-        const registry = new McpSlotRegistry();
-        const slot = registry.create('chat-no-approve', '/tmp', null, {
-            ...makeCallbacks(),
-            onAskUser: async () => ({}),
-            onApprove: async () => ({ behavior: 'allow' }),
-        } as never);
-        const tools = (buildMcpServerForSlot(slot) as any)._registeredTools;
-        assert.ok(tools.ask_user);
-        assert.equal(tools.approve, undefined);
-    });
-});
-
 test('save_artifact forwards a file path without requiring a Markdown body', async () => {
     const registry = new McpSlotRegistry();
     let received: unknown[] = [];
@@ -193,9 +176,8 @@ test('ask_user rejects blank questions and options as a tool error without askin
     assert.equal(asked, 0);
 });
 
-test('with workflow plans on, the pane tools keep workflowRunId, stepId and part through their schema to their handler', async (t) => {
-    const savedFlag = process.env.MICHI_WORKFLOW_PLANS;
-    process.env.MICHI_WORKFLOW_PLANS = '1';
+test('with Workflows on, the pane tools keep workflowRunId, stepId and part through their schema to their handler', async (t) => {
+    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
     const tools = paneInspectionTools as unknown as Record<string, unknown>;
     const originals = { inspectPaneTool: tools.inspectPaneTool, readPaneOutputTool: tools.readPaneOutputTool, waitPaneTool: tools.waitPaneTool };
     const seen: Record<string, Record<string, unknown>> = {};
@@ -207,8 +189,7 @@ test('with workflow plans on, the pane tools keep workflowRunId, stepId and part
     }
     t.after(() => {
         Object.assign(tools, originals);
-        if (savedFlag === undefined) delete process.env.MICHI_WORKFLOW_PLANS;
-        else process.env.MICHI_WORKFLOW_PLANS = savedFlag;
+        scriptWorkflowsFeature.apply(null);
     });
     const registered = (buildMcpServerForSlot(new McpSlotRegistry().create('chat-workflow', '/tmp', null, makeCallbacks())) as any)._registeredTools;
     // The SDK parses arguments with the registered schema first; a field it does not list is dropped there.

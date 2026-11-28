@@ -11,11 +11,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { ProductionParentTarget } from '../src/agents/agentRunAssembly';
 import { chatNodeUnavailable, chatTargetUnavailable, type ChatTargetUnavailable } from '../src/services/chatTarget';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { getNode } from '../src/services/dbRepository';
 import { callerUnavailable, childAvailable } from '../src/services/multiModel/childThreads';
+import { WakeDispatcher } from '../src/services/wakes/wakeDispatcher';
+import { WakeSourceRegistry } from '../src/services/wakes/wakeSources';
+import { getWake, oweWake } from '../src/services/wakes/wakeStore';
+import { recordingWakeHub } from './helpers/agentRunWakes';
 
 const WS = 'ws';
 
@@ -97,29 +100,34 @@ describe('chatTarget', () => {
       freshDatabase();
       mutate();
       const ensured: string[] = [];
-      const started: string[] = [];
       const locks: string[] = [];
       let locked = false;
-      const target = new ProductionParentTarget({
-        ensureParentSession: async (input: { nodeId: string }) => { ensured.push(input.nodeId); return { id: input.nodeId }; },
-      } as any, {
-        startRequestedSelfTurn: async (input: { turnId: string }) => {
+      const hub = recordingWakeHub();
+      const sources = new WakeSourceRegistry();
+      sources.register({ kind: 'run_end', enabled: () => true, withdrawOnCallerStop: false,
+        stillWanted: () => null, render: async () => ({ text: 'done' }) });
+      const dispatcher = new WakeDispatcher({
+        hub: { ...hub, startRequestedSelfTurn: (args) => {
           assert.equal(locked, true, `${label}: the turn registers under the restore lock`);
-          started.push(input.turnId);
-          return { turnId: input.turnId, assistantId: 'assistant', existing: false, done: Promise.resolve() };
-        },
-        requestedTurnStatus: () => 'completed',
-      } as any, {} as any, {
+          return hub.startRequestedSelfTurn(args);
+        } },
+        ensureSession: async (input) => { ensured.push(input.nodeId); return { id: input.nodeId } as never; },
         acquireRestoreLock: async (nodeId) => { locks.push(nodeId); locked = true; return () => { locked = false; }; },
         isLiveSession: (session) => session.id === 'n-chat',
+        targetUnavailable: (nodeId, workspaceId) => chatTargetUnavailable(getNode(nodeId), workspaceId),
+        sources,
+        notifyUndeliverable: () => assert.fail(`${label}: a refused target is settled silently`),
+        setTimer: () => () => {},
       });
-      const result = await target.continueParent({
-        deliveryId: 'delivery-1', requestedTurnId: 'requested-turn', ownerUserId: 'owner-1',
-        workspaceId: WS, parentRunId: null, parentNodeId: 'n-chat', parentTurnId: 'parent-turn',
-        runIds: ['run-1'], handoff: 'done',
-      });
-      assert.equal(result, expected === null ? 'delivered' : 'undeliverable', label);
-      assert.deepEqual([ensured.length, started.length], expected === null ? [1, 1] : [0, 0], `${label}: opens and starts nothing when refused`);
+      oweWake({ id: 'agent-watch-w1', ownerUserId: 'owner-1', workspaceId: WS, targetNodeId: 'n-chat',
+        sourceKind: 'run_end', sourceRef: 'w1', callerTurnId: 'parent-turn' });
+      dispatcher.open(Date.now());
+      for (let i = 0; i < 20 && getWake('agent-watch-w1')?.state === 'pending'; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      dispatcher.stop();
+      const wake = getWake('agent-watch-w1');
+      if (expected === null) assert.equal(wake, null, `${label}: delivered`);
+      else assert.deepEqual([wake?.state, wake?.detail], ['undeliverable', expected], label);
+      assert.deepEqual([ensured.length, hub.started.length], expected === null ? [1, 1] : [0, 0], `${label}: opens and starts nothing when refused`);
       assert.deepEqual(locks, expected === null ? ['n-chat'] : [], label);
       assert.equal(locked, false, `${label}: the lock is released`);
     }

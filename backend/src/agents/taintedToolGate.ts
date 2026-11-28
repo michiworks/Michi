@@ -27,13 +27,15 @@
  * (readOnlyRunRefusal).
  */
 
-import type { FormFieldValue } from 'michi-shared';
+import type { FormFieldValue, UserInputApproval } from 'michi-shared';
 import type { RuntimeSessionOwner } from './types';
 import { readOnlyRunOwner } from './ownerMapping';
+import { hasRunInteractionId } from './runs/addressedPermissionReply';
 import { activeTurnTrust } from '../services/turnTrust';
 import { isGuarded, turnGuard } from '../services/turnGuard';
 import { michiBareToolName, michiToolEffect, type MichiToolEffect } from '../assistant/toolEffects';
 import { log } from '../services/logger';
+import { approvalMark } from './singleUseApproval';
 
 /**
  * Michi tools that ask the user themselves where they must: a start outside a
@@ -128,8 +130,8 @@ function takeRuntimeToolApproval(nodeId: string, bare: string): boolean {
 
 /** What a read-only workflow step may not run: Michi's writes, other work it would start, its cards and what leaves the machine. */
 const LANE_REFUSED_EFFECTS: ReadonlySet<MichiToolEffect> = new Set(['michi_write', 'local_write', 'indirect', 'channel', 'egress']);
-/** Its question card, title and follow-ups, which touch only its own branch, and an Agent Run's Result Bundle. */
-const LANE_OWN_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'set_title', 'set_follow_ups', 'submit_agent_result']);
+/** Its question card, title and follow-ups, which touch only its own branch, an Agent Run's Result Bundle, and a workflow step's result. */
+const LANE_OWN_TOOLS: ReadonlySet<string> = new Set(['ask_user', 'set_title', 'set_follow_ups', 'submit_agent_result', 'submit_result']);
 
 /**
  * A read-only Agent Run's artifact tools, which its ArtifactWrite policy
@@ -204,12 +206,13 @@ const RUN: TaintedToolGate = Object.freeze({ kind: 'run' });
  * not already approve this call (one approval answers one call). A guard
  * that cannot be read counts as one (turnGuard fails closed).
  */
-export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string): TaintedToolGate {
+export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string, input?: unknown): TaintedToolGate {
   const bare = gatedName(toolName);
   if (!bare || typeof nodeId !== 'string' || !nodeId) return RUN;
   const guard = turnGuard(nodeId);
   if (!isGuarded(guard)) return RUN;
   if (guard.background) return { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL };
+  if (bare === 'send_agent_input' && hasRunInteractionId(input)) return { kind: 'refuse', reason: 'A Run tool permission cannot be answered by another agent.' };
   if (michiToolEffect(bare) === 'egress') return RUN;
   if (takeRuntimeToolApproval(nodeId, bare)) return RUN;
   return { kind: 'ask', reason: TAINTED_TOOL_ASK_REASON };
@@ -220,6 +223,7 @@ type AskUser = (questions: Array<{
   header?: string;
   options: Array<{ label: string; description?: string }>;
   multiSelect: boolean;
+  approval?: UserInputApproval;
 }>) => Promise<Record<string, FormFieldValue> | null>;
 
 type ToolTextResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
@@ -257,6 +261,7 @@ export async function askBeforeTaintedTool(askUser: AskUser | undefined, toolNam
       { label: DECLINE_LABEL, description: 'Nothing runs; the agent is told you declined.' },
     ],
     multiSelect: false,
+    approval: approvalMark(RUN_LABEL, DECLINE_LABEL, { verb: 'Run', subject: toolName, body: { text: preview(args), code: true }, note: reason }),
   }]);
   // A choice question: the answer is text.
   const given = answers ? answers[question] ?? Object.values(answers)[0] : null;

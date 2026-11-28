@@ -49,7 +49,6 @@ for (const palette of ['bone', 'gruvbox']) {
     await expect(page.getByTestId('workspace-table-row-local-project').getByText('Local', { exact: true })).toBeVisible();
     await expect(page.getByTestId(`workspace-table-row-${backendEntityId('direct', 'remote-build')}`).getByText('Remote - Build server', { exact: true })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Connection', exact: true })).toBeVisible();
-    for (const name of ['Threads', 'Nodes', '14 days']) await expect(page.getByRole('columnheader', { name, exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`workspaces-${palette}.png`) });
     const filter = page.getByRole('searchbox', { name: 'Filter workspaces' });
     await filter.fill('build+');

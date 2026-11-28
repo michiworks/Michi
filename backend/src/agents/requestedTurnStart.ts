@@ -1,11 +1,27 @@
+import { NativeResumeFailedError } from "michi-runtime/internal/contract/errors";
 import { peekLiveSession } from "./sessionRegistry";
 import type { AgentSession } from "./types";
 
-/** The thread's session was released or replaced after it was opened, before its turn started. */
+/**
+ * The thread's session was released or replaced after it was opened, before
+ * its turn started. Not a busy signal: a fresh open usually succeeds.
+ */
 export class SessionChangedError extends Error {
   constructor() {
     super("The thread's session changed before its turn could start; try again");
     this.name = "SessionChangedError";
+  }
+}
+
+/**
+ * ensureParentSession could not reload the session: the chat is not free
+ * (ChatHub.isFree). Busy, not a failure: wait for ChatHub.whenFree and try
+ * again. Still a NativeResumeFailedError, so a route answers it as before.
+ */
+export class ParentSessionBusyError extends NativeResumeFailedError {
+  constructor() {
+    super(new Error("Cannot reload an active parent turn"));
+    this.name = "ParentSessionBusyError";
   }
 }
 

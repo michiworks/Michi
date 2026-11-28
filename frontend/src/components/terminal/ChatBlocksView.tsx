@@ -124,10 +124,12 @@ function useEnters(id: string, live: boolean, drawn: DrawnBlockSets): boolean {
 const DISPLAY_CTX: MichiBlockCtx = { depth: 0 };
 
 /** One show_blocks call: its cards and display blocks in the reply's flow. Its title names the set; the agent's lead-in heads it. */
-const ShownBlockSet = memo(function ShownBlockSet({ shown, messageId, send, submissions, followUps, live, drawn }: {
+const ShownBlockSet = memo(function ShownBlockSet({ shown, messageId, nodeId, send, submissions, followUps, live, drawn }: {
   shown: ShownBlocks;
   /** The reply the blocks are in, which an answer names (BlockAnswerSource). */
   messageId?: string;
+  /** The thread the reply is in (where a card answered in the chat finds that message). */
+  nodeId?: string;
   send: ChatBlocksHost['send'];
   /** Null where the reply has no host to keep submissions under: its cards send unrecorded. */
   submissions: BlockSubmissions | null;
@@ -138,10 +140,10 @@ const ShownBlockSet = memo(function ShownBlockSet({ shown, messageId, send, subm
   const enters = useEnters(shown.id, live, drawn);
   const items = useMemo(() => itemsOf(shown.blocks.filter(isBlock)), [shown.blocks]);
   const host = useMemo<ChatCardHost>(() => ({
-    messageId, send, submissions,
+    messageId, nodeId, send, submissions,
     reply: messageId ? followUps?.replies.get(messageId) : undefined,
     streaming: followUps?.streaming ?? false,
-  }), [followUps, messageId, send, submissions]);
+  }), [followUps, messageId, nodeId, send, submissions]);
   if (items.length === 0) return null;
   const title = shown.title?.trim();
   return (
@@ -195,7 +197,7 @@ export function ChatBlocksView({ blocks, messageId, live = false, drawn }: {
   return (
     <>
       {blocks.filter((b): b is ShownBlocks => b.kind === 'blocks').map((shown) => (
-        <ShownBlockSet key={shown.id} shown={shown} messageId={messageId} send={host?.send} submissions={submissionHost ? submissions : null}
+        <ShownBlockSet key={shown.id} shown={shown} messageId={messageId} nodeId={host?.nodeId} send={host?.send} submissions={submissionHost ? submissions : null}
           followUps={host?.followUps} live={live} drawn={drawn ?? own} />
       ))}
     </>

@@ -67,6 +67,18 @@ export class EventQueue {
     }
   }
 
+  /**
+   * Remove the buffered events up to and including the first buffered
+   * turn_end, and return that turn_end. Non-blocking: with no turn_end
+   * buffered it returns null and leaves the buffer as it was.
+   */
+  takeBufferedThroughTurnEnd(): Extract<NormalizedEvent, { kind: 'turn_end' }> | null {
+    const at = this.buf.findIndex((ev) => ev !== null && ev.kind === 'turn_end');
+    if (at < 0) return null;
+    const [terminal] = this.buf.splice(0, at + 1).slice(-1);
+    return terminal as Extract<NormalizedEvent, { kind: 'turn_end' }>;
+  }
+
   /** Resolve any pending pull() with null without disposing the queue.
    *  Used by send() to kick the idle pump out of its blocking pull() so
    *  it can re-check the gate and yield control. */

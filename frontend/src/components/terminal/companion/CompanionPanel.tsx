@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import { AnimatePresence, motion, usePresence, type TargetAndTransition } from 'motion/react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useIsPresent, usePresence, type TargetAndTransition } from 'motion/react';
 import { CloseIcon, MoreIcon } from '../icons';
 import { toast } from 'sonner';
 import { companionStatusLine, type CompanionItemDto, type CompanionTab } from 'michi-shared';
@@ -43,7 +43,7 @@ import { ActionMenu } from '../../ui/ActionMenu';
 import { ensureCompanionTurnSource } from '../../../state/companion/companionTurnSource';
 import { DUR, EASE } from '../../../motion/tokens';
 import { prefersReducedMotion, useReducedMotion } from '../../../hooks/useReducedMotion';
-import { PANE_DOCK_RELEASE_EVENT, paneEntrance, PANE_EASE, PANE_ENTER_MS, PANE_EXIT_MS, SINGLE_PANE_EXIT } from '../paneMotion';
+import { PANE_DOCK_CLAIM_EVENT, PANE_DOCK_RELEASE_EVENT, type PaneDockReleaseDetail, paneEntrance, PANE_EASE, PANE_ENTER_MS, PANE_EXIT_MS } from '../paneMotion';
 import { companionWaitingItems } from '../../../state/companion/companionToday';
 import { MetaChatRevealPageContext } from '../spaces/metaChat/metaChatRevealPage';
 import { PAGE_HELPER_DRAFT_EVENT, type PageHelperDraftRequest } from '../../../state/pages/pageHelperDraft';
@@ -90,13 +90,13 @@ const PANEL_OUT: TargetAndTransition = { y: SINK_PX, opacity: 0, transition: { d
 /**
  * Docked, the panel is a track beside the page and moves as a pane does
  * (TR-20, TR-25): it takes its place, and the page its new width, in the
- * opening frame while what is in it rises (paneEntrance). It leaves as the
- * pane it stands for would: beside one page as a pane closing down to one
- * (fadePanel), beside two or more panes as the last of them (coverPanel).
- * Either way it first comes out of the row where it is, so what lies behind
- * it as it goes is the page column, as behind a closing pane, never the
- * shell (with Window glass, the see-through window). Under reduced motion
- * nothing moves, as for panes.
+ * opening frame (PANE_DOCK_CLAIM_EVENT) while what is in it rises
+ * (paneEntrance). It leaves as the last pane among several: it comes out of
+ * the row where it is, the page takes the room in that frame, and the panel,
+ * opaque, gives up what the page grows over (coverPanel beside two or more
+ * panes, uncoverPage beside one). What shows as it goes is the page, never
+ * the shell (with Window glass, the see-through window), and nothing of a
+ * page fades over another. Under reduced motion nothing moves, as for panes.
  */
 const DOCKED_IN: TargetAndTransition = { y: 0, opacity: 1, transition: { duration: PANE_ENTER_MS / 1000, ease: EASE.drawer } };
 const DOCKED_GONE: TargetAndTransition = { opacity: 0, transition: { duration: 0 } };
@@ -104,8 +104,8 @@ const DOCKED_GONE: TargetAndTransition = { opacity: 0, transition: { duration: 0
 /** The Dashboard's panes on screen, a zoom's hidden ones left out. */
 const SHOWN_PANES = '.terminal-dashboard > [data-node-id]:not([aria-hidden])';
 
-/** How a leaving panel goes: motion's exit or none at all, covered by the panes, or faded. */
-type Leave = 'motion' | 'cover' | 'fade';
+/** How a leaving panel goes: motion's exit or none at all, covered by the panes that move into its room, or by the page. */
+type Leave = 'motion' | 'cover' | 'uncover';
 
 /** Two or more panes beside it: the panel closes as the last pane among several does, without fading. */
 function besidePanes(): boolean {
@@ -135,11 +135,14 @@ function pinInPlace(panel: HTMLElement): () => void {
  * measure it at once and move their panes into it as for a pane close
  * (PANE_DOCK_RELEASE_EVENT, usePaneLayout). Returns what takes it back.
  */
-function releaseRoom(panel: HTMLElement, width: number): () => void {
+function releaseRoom(panel: HTMLElement, width: number, animate = true): () => void {
   const topbar = panel.closest('.terminal-shell')?.querySelector<HTMLElement>('.terminal-topbar');
   topbar?.style.removeProperty('--companion-dock-width');
-  window.dispatchEvent(new Event(PANE_DOCK_RELEASE_EVENT));
-  return () => topbar?.style.setProperty('--companion-dock-width', `${width}px`);
+  window.dispatchEvent(new CustomEvent<PaneDockReleaseDetail>(PANE_DOCK_RELEASE_EVENT, { detail: { animate } }));
+  return () => {
+    topbar?.style.setProperty('--companion-dock-width', `${width}px`);
+    window.dispatchEvent(new Event(PANE_DOCK_CLAIM_EVENT));
+  };
 }
 
 /**
@@ -180,79 +183,58 @@ function coverPanel(panel: HTMLElement, onGone: () => void): () => void {
   };
 }
 
-/**
- * What the page column holds keeps its width while the panel fades over the
- * room, so nothing reflows until the room is given back. Returns the release.
- */
-function holdPage(column: HTMLElement): () => void {
-  const held = [...column.children].filter((child): child is HTMLElement => child instanceof HTMLElement)
-    .map((child) => ({ child, width: child.getBoundingClientRect().width, style: [child.style.width, child.style.boxSizing] as const }));
-  for (const { child, width } of held) Object.assign(child.style, { width: `${width}px`, boxSizing: 'border-box' });
-  return () => { for (const { child, style: [width, boxSizing] } of held) Object.assign(child.style, { width, boxSizing }); };
-}
-
-/** The page widening after a docked close away from Dashboard; a panel that opens meanwhile stops it. */
-let pageReveal: Animation[] = [];
-
-function stopPageReveal(): void {
-  for (const animation of pageReveal) animation.cancel();
-  pageReveal = [];
-}
+/** Centred page content (Home) that moves when the column widens: it slides from where it stood. */
+const RECENTRED = '[data-recentres]';
 
 /**
- * A pane closing down to one (SINGLE_PANE_EXIT): over the page column that
- * already runs on under it, the panel fades; in the frame it has gone the
- * page takes the room, with no pause between. On Dashboard its pane and
- * caption expand as the pane a close leaves does (usePaneLayout); any other
- * page shows its new part from left to right with clip-path, so nothing
- * reflows per frame. Returns what brings it back from its current opacity,
- * when ⌘J catches it fading.
+ * Beside one page it closes as the last pane among several (coverPanel)
+ * does, with no pane to move: in the frame ⌘J lands the page takes the room
+ * under the panel, which stays opaque, so the one reflow happens at the key
+ * and nothing reflows while anything moves. The page then grows over the
+ * panel from its left edge (clip-path over PANE_EXIT_MS), centred content
+ * slides from where it stood, and the panel unmounts once none of it shows.
+ * Returns what puts it back in the row, whole, when ⌘J catches it leaving.
  */
-function fadePanel(panel: HTMLElement, onGone: () => void): () => void {
-  const width = panel.getBoundingClientRect().width;
+function uncoverPage(panel: HTMLElement, topbar: readonly (HTMLElement | null)[], onGone: () => void): () => void {
   const column = panel.closest('.terminal-shell')?.querySelector<HTMLElement>('.terminal-content-col') ?? null;
-  const unhold = column ? holdPage(column) : () => undefined;
+  const centred = column?.querySelector<HTMLElement>(RECENTRED) ?? null;
+  const centredFrom = centred?.getBoundingClientRect().left ?? 0;
+  const width = panel.getBoundingClientRect().width;
   const unpin = pinInPlace(panel);
+  // In this commit: the page's strips measure the room now, and take it without moving.
+  const takeBack = releaseRoom(panel, width, false);
   let gone = false;
-  const giveRoom = () => {
-    gone = true;
-    const before = column ? [...column.children].map((child) => [child, child.getBoundingClientRect().width] as const) : [];
-    unhold();
-    // Synchronously, so the strips start moving in this frame.
-    flushSync(() => { releaseRoom(panel, width); });
-    stopPageReveal();
-    if (!column?.querySelector('.terminal-dashboard')) {
-      pageReveal = before.flatMap(([child, was]) => {
-        const gained = child.getBoundingClientRect().width - was;
-        return gained > 0.5 && child instanceof HTMLElement && typeof child.animate === 'function'
-          ? [child.animate([{ clipPath: `inset(0px ${gained}px 0px 0px)` }, { clipPath: 'inset(0px)' }],
-            { duration: SINGLE_PANE_EXIT.exitLayout, easing: PANE_EASE })]
-          : [];
-      });
-    }
-    onGone();
-  };
   if (typeof panel.animate !== 'function') {
-    // Out of the commit, where flushSync cannot flush.
     let undone = false;
-    queueMicrotask(() => { if (!undone) giveRoom(); });
-    return () => {
-      undone = true;
-      if (gone) return;
-      unhold();
-      unpin();
-    };
+    queueMicrotask(() => { if (!undone) { gone = true; onGone(); } });
+    return () => { undone = true; if (!gone) { unpin(); takeBack(); } };
   }
-  const fade = panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SINGLE_PANE_EXIT.exit, easing: PANE_EASE, fill: 'forwards' });
-  fade.onfinish = giveRoom;
+  const shift = centred ? centredFrom - centred.getBoundingClientRect().left : 0;
+  const slide = centred && Math.abs(shift) > 0.5
+    ? centred.animate([{ transform: `translateX(${shift}px)` }, { transform: 'translateX(0px)' }], { duration: PANE_EXIT_MS, easing: PANE_EASE })
+    : null;
+  // From -1px, so the hairline it shares with the page stays until the page reaches it; its caption in the
+  // topbar goes the same way (its edge has already gone with the room, as beside two panes).
+  const covers = [panel, ...topbar].flatMap((element) => {
+    const box = element?.getBoundingClientRect();
+    return element && box && box.width > 1 && typeof element.animate === 'function'
+      ? [element.animate([{ clipPath: 'inset(0px 0px 0px -1px)' }, { clipPath: `inset(0px 0px 0px ${box.width}px)` }],
+        { duration: PANE_EXIT_MS, easing: PANE_EASE, fill: 'forwards' })]
+      : [];
+  });
+  covers[0].onfinish = () => { gone = true; onGone(); };
   return () => {
     if (gone) return;
-    const opacity = getComputedStyle(panel).opacity;
-    fade.cancel();
-    unhold();
+    slide?.cancel();
+    for (const cover of covers) cover.cancel();
     unpin();
-    panel.animate([{ opacity }, { opacity: 1 }], { duration: PANE_ENTER_MS, easing: PANE_EASE });
+    takeBack();
   };
+}
+
+/** The topbar's room over the docked panel (Topbar), where the header's name and status stand. */
+function findCaptionHost(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.terminal-topbar [data-companion-caption-host]');
 }
 
 const clampWidth = (width: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)));
@@ -299,11 +281,16 @@ function statusParts(text: string): [string, string | null] {
   return at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + ' · '.length)];
 }
 
-function CompanionHeader({ snapshot, tab, nodeId, compact, onClose, onHistory, onActivity, todayRef, moreRef }: {
+function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, captionRef, edgeRef, onClose, onHistory, onActivity, todayRef, moreRef }: {
   snapshot: CompanionSnapshot | null;
   tab: CompanionTab;
   nodeId: string | null;
   compact: boolean;
+  /** Docked under the topbar: where the name and status stand, over the panel's column (Topbar). */
+  captionHost: HTMLElement | null;
+  captionRef: React.RefObject<HTMLDivElement | null>;
+  /** The panel's left edge carried up beside the caption. */
+  edgeRef: React.RefObject<HTMLSpanElement | null>;
   onClose(): void;
   onHistory(): void;
   onActivity(): void;
@@ -313,6 +300,8 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, onClose, onHistory, o
 }) {
   const clock = useMinuteClock(true);
   const name = useCompanionName();
+  // The caption stands outside the panel, so it leaves with it on its own.
+  const present = useIsPresent();
   // One status line for the panel, the Topbar and the tray (DESIGN-v2 §3.8, §5.1): "Checking in… ·
   // Stop" for a check-in, "Saying hello…" without Stop for the welcome (F4), "Taking a first look…".
   const line = snapshot ? companionStatusLine(snapshot, clock) : null;
@@ -413,6 +402,32 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, onClose, onHistory, o
       </header>
     );
   }
+  if (captionHost) {
+    // The name and status take the topbar's room over the panel, so the panel starts at its tabs.
+    return (
+      <>
+        {createPortal(
+          <>
+            {/* Not in the caption: the caption rises as the panel opens, and its edge stands still as the panel's does. */}
+            <span ref={edgeRef} className="companion-caption-edge" aria-hidden="true" />
+            <div ref={captionRef} className="companion-caption" data-companion-caption="" inert={!present} aria-hidden={present ? undefined : true}>
+              <span className="companion-avatar" data-tone={line?.tone ?? 'off'} aria-hidden="true" />
+              <span className="companion-head__name" title={name}>{name}</span>
+              {status}
+            </div>
+          </>,
+          captionHost,
+        )}
+        <header className="companion-head" data-captioned="">
+          <div className="companion-head__bar">
+            {tabs}
+            {needsPill}
+            <span className="companion-head__actions">{actions}</span>
+          </div>
+        </header>
+      </>
+    );
+  }
   return (
     <header className="companion-head">
       <div className="companion-head__top">
@@ -444,7 +459,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   if (leaving.present !== present) {
     setLeaving({
       present,
-      leave: present || narrow || reduced ? 'motion' : page === 'dashboard' && besidePanes() ? 'cover' : 'fade',
+      leave: present || narrow || reduced ? 'motion' : page === 'dashboard' && besidePanes() ? 'cover' : 'uncover',
     });
   }
   const leave = present ? 'motion' : leaving.leave;
@@ -458,6 +473,11 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const todayRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const captionRef = useRef<HTMLDivElement>(null);
+  const edgeRef = useRef<HTMLSpanElement>(null);
+  // Found as it mounts, so the caption is in the topbar in its first frame and rises with the panel.
+  // The shell's topbar stays mounted, and its host with it.
+  const [captionHost] = useState(findCaptionHost);
   const [width, setWidth] = useState(readWidth);
   // Docked it opens and closes as a pane (DOCKED_IN): what is in it rises as it opens, and the
   // room it leaves is measured as it starts to fade, for the page to widen into once it has gone.
@@ -467,17 +487,19 @@ function CompanionPanel({ narrow, page, covered, settled }: {
     if (present) return undefined;
     // Otherwise the motion exit (or none) says when it has gone.
     if (leave === 'motion' || !root) { removeRef.current?.(); return undefined; }
+    // Not inert (Chromium restyles the whole subtree for it): what had focus in it lets go.
+    if (root.contains(document.activeElement)) (document.activeElement as HTMLElement | null)?.blur();
     const gone = () => removeRef.current?.();
-    return leave === 'cover' ? coverPanel(root, gone) : fadePanel(root, gone);
+    return leave === 'cover' ? coverPanel(root, gone) : uncoverPage(root, [captionRef.current, edgeRef.current], gone);
   }, [present, leave]);
   useLayoutEffect(() => {
-    stopPageReveal();
-    const surface = surfaceRef.current;
     const { frames, duration } = paneEntrance();
-    const rise = rises.current && surface && typeof surface.animate === 'function' && !prefersReducedMotion()
-      ? surface.animate(frames, { duration, easing: PANE_EASE })
-      : null;
-    return () => { rise?.cancel(); };
+    const rise = rises.current && !prefersReducedMotion()
+      ? [surfaceRef.current, captionRef.current].flatMap((element) => (element && typeof element.animate === 'function'
+        ? [element.animate(frames, { duration, easing: PANE_EASE })]
+        : []))
+      : [];
+    return () => { for (const animation of rise) animation.cancel(); };
   }, []);
   // History is panel state, so Settings can open it (openCompanionPanel({ history: true })).
   const historyOpen = panel.historyOpen;
@@ -510,13 +532,22 @@ function CompanionPanel({ narrow, page, covered, settled }: {
     const root = rootRef.current;
     const topbar = root?.closest('.terminal-shell')?.querySelector<HTMLElement>('.terminal-topbar');
     if (narrow || !root || !topbar) return undefined;
-    const sync = () => topbar.style.setProperty('--companion-dock-width', `${root.getBoundingClientRect().width}px`);
+    // The topbar's icons lie over the panel's column too: its caption stops before them.
+    const icons = topbar.querySelector<HTMLElement>('.terminal-topbar-right');
+    const sync = () => {
+      topbar.style.setProperty('--companion-dock-width', `${root.getBoundingClientRect().width}px`);
+      topbar.style.setProperty('--companion-caption-actions', `${icons?.getBoundingClientRect().width ?? 0}px`);
+    };
     sync();
+    // The pane strips take their new widths in this commit, not a frame later.
+    window.dispatchEvent(new Event(PANE_DOCK_CLAIM_EVENT));
     const observer = new ResizeObserver(sync);
     observer.observe(root);
+    if (icons) observer.observe(icons);
     return () => {
       observer.disconnect();
       topbar.style.removeProperty('--companion-dock-width');
+      topbar.style.removeProperty('--companion-caption-actions');
     };
   }, [narrow]);
 
@@ -646,7 +677,9 @@ function CompanionPanel({ narrow, page, covered, settled }: {
       initial={settled || !narrow ? false : PANEL_FROM}
       animate={narrow ? PANEL_IN : DOCKED_IN}
       exit={narrow ? PANEL_OUT : reduced ? DOCKED_GONE : undefined}
-      inert={!present}
+      // Docked, a leaving panel is not inert, which would restyle its whole conversation in the
+      // frame ⌘J lands; its shield takes the pointer instead (and focus has let go).
+      inert={narrow ? !present : undefined}
       aria-hidden={present ? undefined : true}
       // Under the open phone drawer nothing here takes a touch, as on the page beside it (TerminalShell's content column).
       style={narrow ? (covered ? { pointerEvents: 'none' } : undefined) : { '--companion-panel-width': `${width}px` } as React.CSSProperties}
@@ -657,8 +690,10 @@ function CompanionPanel({ narrow, page, covered, settled }: {
           title="Drag or click to resize · Double-click to reset" onPointerDown={startResize} onKeyDown={resizeByKey}
           onClick={edgeClicks.onClick} onDoubleClick={edgeClicks.onDoubleClick} />
       )}
+      {!present && !narrow && <div className="companion-panel__shield" aria-hidden="true" />}
       <div ref={surfaceRef} className="companion-panel__surface">
-        <CompanionHeader snapshot={snapshot} tab={panel.tab} nodeId={nodeId} compact={narrow} onClose={closeCompanionPanel}
+        <CompanionHeader snapshot={snapshot} tab={panel.tab} nodeId={nodeId} compact={narrow}
+          captionHost={narrow ? null : captionHost} captionRef={captionRef} edgeRef={edgeRef} onClose={closeCompanionPanel}
           onHistory={openHistory} onActivity={openActivity} todayRef={todayRef} moreRef={moreRef} />
         {historyOpen && (
           <div ref={blockRef} className="companion-history" data-escape-layer="" role="dialog" aria-label="History"

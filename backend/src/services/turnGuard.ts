@@ -32,8 +32,10 @@
  *   (permissionPolicy.backgroundRefusal); its closed toolset holds no such
  *   tool, and its name and settings tools refuse a turn that is not the
  *   user's (companion/tools.ts requireUserTurn).
- * - workflowStep: a step of a plan v2 run (services/multiModel/graph/): the
- *   turn id is one the run registered in multi_model_turns, never what a
+ * - workflowStep: a step of a plan v2 run (workflow plans, retired; a lane
+ *   turn registered before then still reads as one), or
+ *   a thread step of a script workflow (services/workflows/): the turn id is
+ *   one the run registered in multi_model_turns, never what a
  *   message's metadata claims, so a turn the user sent in a lane's branch
  *   has none. It carries the step's lane access and the run's autonomy
  *   snapshot, which permissionPolicy.workflowLaneDecision applies before
@@ -187,8 +189,9 @@ function sentByMichi(metadata: Record<string, unknown> | null): boolean {
 /**
  * A conversation Michi started and still follows, which the user has not
  * written in (its first message is Michi's; a second one without Michi's
- * metadata is the user's). Michi's automatic continuations are not the
- * user's: a continued turn keeps the rules of the turn it continues.
+ * metadata is the user's). Michi's automatic continuations and Agent Run
+ * wakes are not the user's: a continued turn keeps the rules of the turn it
+ * continues, and a wake turn those of the chat.
  */
 function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
   const followed = db.prepare("SELECT 1 FROM companion_delegations WHERE node_id = ? AND state = 'following' LIMIT 1").get(nodeId);
@@ -196,7 +199,7 @@ function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
   const human = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
       AND (metadata IS NULL OR NOT json_valid(metadata)
         OR (json_extract(metadata, '$.companionSend') IS NULL AND json_extract(metadata, '$.threadMessage') IS NULL
-          AND json_extract(metadata, '$.autoContinue') IS NULL))`)
+          AND json_extract(metadata, '$.autoContinue') IS NULL AND json_extract(metadata, '$.agentRunWake') IS NULL))`)
     .get(nodeId) as { n: number } | undefined;
   return Number(human?.n ?? 0) <= 1;
 }
@@ -219,6 +222,24 @@ function michiDriven(db: DatabaseSync, nodeId: string, turn: TurnRow | null): bo
   if (turn && notedStarts.get(nodeId) === turn.turn_id) return true;
   if (turn && sentByMichi(messageMetadata(db, nodeId, turn.user_message_id))) return true;
   return followedWorkConversation(db, nodeId);
+}
+
+/**
+ * Whether Michi, not the user, drove the chat's turn `turnId` (michiDriven
+ * above): a turn start_conversation noted, a message Michi sent, or a work
+ * conversation the user has not written in. True when it cannot be read
+ * (fail closed).
+ */
+export function isMichiDrivenTurn(nodeId: string, turnId: string): boolean {
+  const db = openDbOrNull();
+  if (!db || !nodeId || !turnId) return true;
+  try {
+    const row = db.prepare('SELECT turn_id, user_message_id FROM turns WHERE turn_id = ? AND node_id = ?')
+      .get(turnId, nodeId) as unknown as TurnRow | undefined;
+    return michiDriven(db, nodeId, row ?? { turn_id: turnId, user_message_id: null });
+  } catch {
+    return true;
+  }
 }
 
 /** A step Michi cannot read: it only reads, and asks in Ask. */
@@ -261,6 +282,7 @@ function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): Workf
   const stepId = row.thread_key;
   const plan = jsonRecord(row.plan_json);
   if (!plan) return unreadableStep(row.run_id, stepId);
+  if (plan.version === 3) return scriptThreadStepOf(db, nodeId, row.run_id, stepId, plan, jsonRecord(row.state_json));
   if (plan.version !== 2) return undefined;
   const state = jsonRecord(row.state_json);
   if (!state) return unreadableStep(row.run_id, stepId);
@@ -272,6 +294,33 @@ function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): Workf
     autonomy: isChatPermissionMode(autonomy) ? autonomy : 'ask',
     runId: row.run_id,
     stepId,
+  };
+}
+
+/**
+ * A script workflow's thread step (services/workflows/executors/threadExecutor.ts):
+ * the turn's thread_key is its role, whose access the run resolved
+ * (plan.roles; a nested workflow()'s `<template>/<role>` in
+ * state.nestedRoles, split at the first '/' as the runner's roleFor does);
+ * the branch's own permission mode, which the run seeded from the chat that
+ * started it, stands for the autonomy. A role that cannot be read, or says
+ * anything but `write`, only reads; a mode that cannot be read asks.
+ */
+function scriptThreadStepOf(db: DatabaseSync, nodeId: string, runId: string, role: string | null, plan: Record<string, unknown>,
+  state: Record<string, unknown> | null): WorkflowStepGuard {
+  const own = (value: unknown, key: string): unknown =>
+    value && typeof value === 'object' && !Array.isArray(value) && Object.prototype.hasOwnProperty.call(value, key) ? (value as Record<string, unknown>)[key] : undefined;
+  const slash = role === null ? -1 : role.indexOf('/');
+  const resolved = role === null ? undefined
+    : slash > 0 ? own(own(state?.nestedRoles, role.slice(0, slash)), role.slice(slash + 1))
+      : own(plan.roles, role);
+  const access = own(resolved, 'access');
+  const node = db.prepare('SELECT permission_mode FROM nodes WHERE id = ?').get(nodeId) as { permission_mode?: unknown } | undefined;
+  return {
+    access: access === 'write' ? 'write' : 'read-only',
+    autonomy: isChatPermissionMode(node?.permission_mode) ? node.permission_mode : 'ask',
+    runId,
+    stepId: role,
   };
 }
 

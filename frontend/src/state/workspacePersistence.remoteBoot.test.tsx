@@ -70,6 +70,17 @@ function page(count = 2, turn = 'turn-1') {
   };
 }
 
+function mockRemotePage(read: () => unknown) {
+  apiMocks.fetchTreeMessagePage.mockReset().mockImplementation((_workspaceId: string, _treeId: string, connectionId?: string) =>
+    connectionId === connection.id ? read() : Promise.resolve({
+      messages: [], pages: [{ nodeId: 'n1', total: 0, before: null }],
+    }));
+}
+
+function remotePageCalls() {
+  return apiMocks.fetchTreeMessagePage.mock.calls.filter((call) => call[2] === connection.id);
+}
+
 function useHarness(options: {
   userId?: string;
   cache?: RemoteSnapshotCache | null;
@@ -124,7 +135,7 @@ describe('boot on a remote workspace', () => {
     remoteMeta = deferred<unknown[]>();
     apiMocks.fetchPersistenceCapabilities.mockReset().mockResolvedValue({ protocolVersion: 2 });
     apiMocks.fetchAllWorkspacesMeta.mockReset().mockImplementation(async (id?: string) => (id === connection.id ? remoteMeta.promise : [localRow]));
-    apiMocks.fetchTreeMessagePage.mockReset().mockResolvedValue(page());
+    mockRemotePage(async () => page());
     apiMocks.applyWorkspaceCommands.mockReset().mockResolvedValue(undefined);
     apiMocks.listBackendConnections.mockReset().mockResolvedValue([connection]);
   });
@@ -136,7 +147,7 @@ describe('boot on a remote workspace', () => {
     const { result } = renderHook(() => useHarness({}));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     // Started before the remote's metadata answered.
-    expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledExactlyOnceWith(WS, TREE, connection.id, expect.any(AbortSignal), TREE_FIRST_PAGE);
+    expect(remotePageCalls()).toEqual([[WS, TREE, connection.id, expect.any(AbortSignal), TREE_FIRST_PAGE]]);
     expect(result.current.activeProjectId).toBe('ws-1');
     expect(remoteFirstPainted(connection.id)).toBe(false);
 
@@ -144,14 +155,14 @@ describe('boot on a remote workspace', () => {
     expect(result.current.activeProjectId).toBe(WS);
     expect(result.current.nodes[NODE]).toMatchObject({ messagesLoaded: true, messageCount: 2 });
     expect(result.current.nodes[NODE].messages.map((message) => message.id)).toEqual(['m0', 'm1']);
-    expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    expect(remotePageCalls()).toHaveLength(1);
     expect(remoteFirstPainted(connection.id)).toBe(true);
   });
 
   it('hands a read still on its way to the tree read pool instead of reading again', async () => {
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ [`${WS}::${TREE}`]: NODE }));
     const slow = deferred<ReturnType<typeof page>>();
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(slow.promise);
+    mockRemotePage(() => slow.promise);
     const requests = new TreeMessageRequests();
     const { result } = renderHook(() => useHarness({ requests }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -161,7 +172,7 @@ describe('boot on a remote workspace', () => {
     expect(result.current.nodes[NODE].messagesLoaded).toBe(false);
     const project = result.current.projects.find((candidate) => candidate.id === WS)!;
     const entry = requests.acquire(project, TREE, result.current.nodes, new AbortController().signal);
-    expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    expect(remotePageCalls()).toHaveLength(1);
     slow.resolve(page());
     await expect(entry!.promise).resolves.toEqual(page());
     requests.clear();
@@ -170,7 +181,7 @@ describe('boot on a remote workspace', () => {
   it('drops a read the metadata outran, so the loader reads the thread fresh', async () => {
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ [`${WS}::${TREE}`]: NODE }));
     const slow = deferred<ReturnType<typeof page>>();
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValueOnce(slow.promise).mockResolvedValue(page(3, 'turn-2'));
+    mockRemotePage(vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValue(page(3, 'turn-2')));
     const requests = new TreeMessageRequests();
     const { result } = renderHook(() => useHarness({ requests }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -184,7 +195,7 @@ describe('boot on a remote workspace', () => {
 
   it('opens on the cached copy read-only, holds its writes, and lets the answer replace it', async () => {
     const cache = await cachedCopy();
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(new Promise(() => {}));
+    mockRemotePage(() => new Promise(() => {}));
     const { result } = renderHook(() => useHarness({ userId: 'u1', cache }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     // No local flash: the remote workspace is on screen from the copy.
@@ -225,7 +236,7 @@ describe('boot on a remote workspace', () => {
 
   it('keeps the copy\'s messages and writes nothing when the remote answers what it showed', async () => {
     const cache = await cachedCopy('u1', revisionOf(connection), remoteRow());
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(new Promise(() => {}));
+    mockRemotePage(() => new Promise(() => {}));
     const { result } = renderHook(() => useHarness({ userId: 'u1', cache }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     await act(async () => { remoteMeta.resolve([remoteRow()]); await vi.advanceTimersByTimeAsync(10); });
@@ -250,7 +261,7 @@ describe('boot on a remote workspace', () => {
       await cache.writePage('u1', connection.id, revision, WS, TREE, pageWithFields('cached draft'));
       await cache.noteActiveTree('u1', connection.id, revision, WS, TREE);
       const read = deferred<ReturnType<typeof pageWithFields>>();
-      apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(read.promise);
+      mockRemotePage(() => read.promise);
       const harness = renderHook(() => useHarness({ userId: 'u1', cache }));
       await act(async () => { await vi.advanceTimersByTimeAsync(10); });
       expect(harness.result.current.nodes[NODE].composerDraft?.value).toBe('cached draft');
@@ -269,7 +280,7 @@ describe('boot on a remote workspace', () => {
       expect(node.composerDraft?.value).toBe('saved draft');
       expect(node.branchOverviewEntries?.map((entry) => entry.text)).toEqual(['Overview']);
       expect(node.deferredNodeFields).toBeUndefined();
-      expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+      expect(remotePageCalls()).toHaveLength(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
       expect(apiMocks.applyWorkspaceCommands).not.toHaveBeenCalled();
     });
@@ -292,7 +303,7 @@ describe('boot on a remote workspace', () => {
 
   it('makes a workspace mutation wait for the answer rather than act on the copy', async () => {
     const cache = await cachedCopy();
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(new Promise(() => {}));
+    mockRemotePage(() => new Promise(() => {}));
     const { result } = renderHook(() => useHarness({ userId: 'u1', cache }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     const mutation = vi.fn(async () => {});
@@ -307,7 +318,7 @@ describe('boot on a remote workspace', () => {
 
   it('keeps the remote shown read-only through an outage, and never sends what the copy holds', async () => {
     const cache = await cachedCopy();
-    apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(new Promise(() => {}));
+    mockRemotePage(() => new Promise(() => {}));
     const { result } = renderHook(() => useHarness({ userId: 'u1', cache }));
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     act(() => result.current.typeDraft(NODE, 'offline draft'));

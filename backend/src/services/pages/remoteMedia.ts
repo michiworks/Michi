@@ -55,7 +55,7 @@ const urls = (loads: readonly string[], links: readonly string[] = []): BlockRem
 const container = (...children: string[]): BlockRemoteRule => Object.freeze({ kind: 'container', children });
 
 export const BLOCK_REMOTE_RULES: { readonly [T in PageBlockType]: BlockRemoteRule } = Object.freeze({
-  heading: INERT, markdown: INERT, callout: INERT, checklist: INERT, metrics: INERT, 'next-steps': INERT, timeline: INERT,
+  heading: INERT, markdown: INERT, callout: INERT, checklist: INERT, metrics: INERT, 'next-steps': INERT, timeline: INERT, lanes: INERT, 'topic-map': INERT,
   'plan-actual': INERT, compare: INERT, conflict: INERT, table: INERT, criteria: INERT, chart: INERT,
   gallery: urls(['items[].url']),
   forgot: INERT, threads: INERT, 'database-ref': INERT, 'home-section': INERT, 'task-view': INERT, 'page-link': INERT,

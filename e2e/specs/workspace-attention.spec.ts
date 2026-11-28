@@ -94,7 +94,7 @@ test('approval arriving in another pane preserves the active composer and draft'
   await expect(draft).toBeFocused();
   await page.keyboard.type(' while approval waits');
   await expect(draft).toHaveText('Keep writing here while approval waits');
-  await expect(taskPane.getByRole('button', { name: /^Allow Once/ })).toBeVisible();
+  await expect(taskPane.getByRole('button', { name: /^Allow once/ })).toBeVisible();
   await screenshot(page, 'approval-preserves-other-composer');
 });
 

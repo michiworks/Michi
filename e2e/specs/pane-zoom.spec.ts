@@ -126,7 +126,7 @@ test.describe('pane zoom', () => {
 
     // The context menu offers it too; closing the zoomed pane leaves no zoom behind.
     await caption(page, 'second').getByText('second conversation').click({ button: 'right' });
-    await page.getByRole('menuitem', { name: /Zoom Pane/ }).click();
+    await page.getByRole('menuitem', { name: /Zoom pane/ }).click();
     await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'second');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await press(page, 'w');

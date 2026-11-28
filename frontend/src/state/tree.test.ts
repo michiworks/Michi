@@ -1,4 +1,4 @@
-import { activeTreeRootNodeId, descendants, findTreeIdForNode, resolveBranchParent, storedTreeIdForNode, type TreeEdge } from './tree';
+import { activeTreeRootNodeId, buildBranchChildrenOf, buildTree, descendants, findTreeIdForNode, resolveBranchParent, storedTreeIdForNode, type TreeEdge } from './tree';
 
 /** The lookup before it was indexed: a full rescan of trees and edges per call. */
 function referenceFindTreeIdForNode(nodeId: string, project: { trees: Array<{ id: string; rootNodeId: string }>; edges: readonly TreeEdge[] }): string | null {
@@ -24,6 +24,33 @@ function seeded(seed: number) {
   let s = seed >>> 0;
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
 }
+
+describe('buildTree over a shared branch table', () => {
+  const KINDS = [undefined, 'branch', 'merge', 'link', 'digest-source'] as const;
+
+  // The shared table has no liveness filter; walking it with isAlive must
+  // give the tree a table filtered by the same isAlive gives.
+  it('builds the tree a liveness-filtered table builds', () => {
+    const rand = seeded(7);
+    for (let round = 0; round < 300; round += 1) {
+      const ids = Array.from({ length: 2 + Math.floor(rand() * 10) }, (_, i) => `n${i}`);
+      const pick = () => ids[Math.floor(rand() * ids.length)];
+      // Random edges: any kind, cycles, self-loops and repeats included.
+      const edges: TreeEdge[] = Array.from({ length: Math.floor(rand() * 16) }, () => ({
+        source: pick(),
+        target: pick(),
+        kind: KINDS[Math.floor(rand() * KINDS.length)],
+      }));
+      const dead = new Set(ids.filter(() => rand() < 0.25));
+      const isAlive = (id: string) => !dead.has(id);
+      const shared = buildBranchChildrenOf(edges);
+      for (const root of ids) {
+        expect(buildTree(root, edges, isAlive, shared)).toEqual(buildTree(root, edges, isAlive));
+        expect(buildTree(root, edges, undefined, shared)).toEqual(buildTree(root, edges));
+      }
+    }
+  });
+});
 
 describe('findTreeIdForNode', () => {
   const trees = [{ id: 't1', rootNodeId: 'r1' }, { id: 't2', rootNodeId: 'r2' }];

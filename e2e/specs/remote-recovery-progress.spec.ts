@@ -29,9 +29,7 @@ test('recovery shows live stages and output before a concrete timeout error', as
     return false;
   } });
   await page.goto('/');
-  const notice = page.getByRole('region', { name: 'Remote connection issues' });
   await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
-  await expect(notice).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Remote connection details:/ })).toHaveCount(0);
   await page.clock.fastForward(5 * 60_000);
   await page.getByRole('button', { name: /Remote connection details:/ }).click();

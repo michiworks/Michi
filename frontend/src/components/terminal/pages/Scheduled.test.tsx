@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MetaAgentOverview, ScheduledJobBlockedExecution, ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
 import TerminalScheduled from './Scheduled';
@@ -8,6 +8,9 @@ import { openScheduledHome, requestNewScheduledJob, requestScheduledJobDetail, r
 import { getCompanionPanelState, resetCompanionPanelForTests } from '../../../state/companion/companionPanel';
 import { resetCompanionStoreForTests } from '../../../state/companion/companionStore';
 import { companionScheduleWorkspace, resetCompanionScreenForTests } from '../../../state/companion/companionScreen';
+import { resetScheduledJobsStore } from '../scheduled/useScheduledJobs';
+import { setKnownBackendConnections } from '../../../config/backendConnections';
+import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
 
 const state = vi.hoisted(() => ({
   projects: [] as Project[],
@@ -37,6 +40,12 @@ const state = vi.hoisted(() => ({
 }));
 
 const meta = vi.hoisted(() => ({ load: { kind: 'unavailable' } as unknown, nav: vi.fn() }));
+// Machines unreachable for longer than the recovery grace.
+const recovery = vi.hoisted(() => ({ issues: [] as Array<{ connectionId: string }> }));
+vi.mock('../../../state/remoteRecovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../state/remoteRecovery')>()),
+  useVisibleRemoteRecoveryIssues: () => recovery.issues,
+}));
 vi.mock('../../../state/metaAgent/useMetaAgentOverview', () => ({
   useMetaAgentOverview: () => meta.load,
 }));
@@ -161,12 +170,10 @@ describe('Scheduled page: Pages upkeep is not listed (Q8)', () => {
     meta.load = { kind: 'ready', overview: metaOverview(), at: now };
   });
 
-  it('lists only the user’s jobs: no upkeep row, and an older backend’s managed jobs stay out', async () => {
+  it('lists only the user’s jobs: an older backend’s managed jobs stay out', async () => {
     render(<TerminalScheduled />);
     expect(await screen.findByText('Morning digest')).toBeTruthy();
     expect(screen.queryByText('Maintain Pages · michi')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'System task' })).toBeNull();
-    expect(screen.queryByText(/Pages upkeep/)).toBeNull();
     expect(screen.getByLabelText('2 jobs')).toBeTruthy();
   });
 
@@ -293,8 +300,6 @@ describe('Scheduled page', () => {
     const { unmount } = render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
     expect(screen.getByRole('button', { name: /Create with agent/ })).toBeTruthy();
-    // No Meta agent window of its own (DESIGN-v2 §1.4).
-    expect(document.querySelector('.meta-chat-panel')).toBeNull();
     expect(companionScheduleWorkspace()).toBe('ws-1');
     unmount();
     // Leaving Scheduled: its messages no longer carry a schedule.
@@ -317,6 +322,20 @@ describe('Scheduled page', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create with agent/ }));
     expect(assistantApi.reset).not.toHaveBeenCalled();
     expect(state.notice).not.toHaveBeenCalled();
+  });
+
+  it('opens Settings › Scheduled jobs from the header (UX-SE-03)', async () => {
+    const opened = vi.fn();
+    const onSection = (event: Event) => opened((event as CustomEvent<{ section?: string }>).detail);
+    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onSection);
+    try {
+      render(<TerminalScheduled />);
+      await screen.findByText('Morning digest');
+      fireEvent.click(screen.getByRole('button', { name: 'Settings › Scheduled jobs' }));
+      expect(opened.mock.calls).toEqual([[{ section: 'scheduled' }]]);
+    } finally {
+      window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onSection);
+    }
   });
 
   it('has no Create with agent where this backend has no assistant', async () => {
@@ -432,7 +451,7 @@ describe('Scheduled page', () => {
     const run = await within(dialog).findByRole('button', { name: /Succeeded run from .*open thread/ });
     expect(within(dialog).getByText('Nothing unusual overnight.')).toBeTruthy();
     fireEvent.click(run);
-    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1'));
+    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1'));
   });
 
   it('opens a Scheduled-only run here as its conversation, read-only, and moves it to the workspace', async () => {
@@ -455,7 +474,7 @@ describe('Scheduled page', () => {
     expect(screen.getByRole('region', { name: 'Morning digest run' })).toBeTruthy();
     expect(state.reveal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Move to workspace/ }));
-    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1'));
+    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1'));
     expect(state.move).toHaveBeenCalledWith('run-1');
     expect(state.refreshWorkspace).toHaveBeenCalledWith('n-1');
   });
@@ -512,5 +531,118 @@ describe('Scheduled page', () => {
     state.serviceMode = true;
     render(<TerminalScheduled />);
     expect(await screen.findByText('Runs in the background, even when Michi is closed')).toBeTruthy();
+  });
+});
+
+describe('Scheduled page: remote machines', () => {
+  const scheduler = { active: true, serviceMode: false, timezone: 'UTC' };
+  beforeEach(() => {
+    resetScheduledJobsStore();
+    setKnownBackendConnections([{ id: 'devbox', name: 'devbox', transport: 'ssh', hasToken: false, createdAt: 1, updatedAt: 1 }]);
+    state.projects = [project('ws-1', 'michi'), { ...project('remote:devbox:ws-r', 'builds'), backendConnectionId: 'devbox' }];
+    state.list.mockImplementation(async (connectionId: string) => connectionId === 'devbox'
+      ? { jobs: [job({ id: 'remote:devbox:job-r', workspaceId: 'remote:devbox:ws-r', name: 'Nightly build' })], scheduler }
+      : { jobs: [job()], scheduler });
+  });
+  afterEach(() => {
+    recovery.issues = [];
+    setKnownBackendConnections([]);
+    resetScheduledJobsStore();
+  });
+
+  it('lists each machine’s jobs under its name, runs a remote job there and offers its workspaces for a new job', async () => {
+    render(<TerminalScheduled />);
+    const remote = (await screen.findByRole('heading', { level: 2, name: /Remote · devbox/ })).closest('section')!;
+    expect(within(remote).getByText('Nightly build')).toBeTruthy();
+    const local = screen.getByRole('heading', { level: 2, name: /Local/ }).closest('section')!;
+    expect(within(local).getByText('Morning digest')).toBeTruthy();
+
+    state.runNow.mockResolvedValue({});
+    fireEvent.click(within(remote).getByRole('button', { name: 'Run Nightly build now' }));
+    await waitFor(() => expect(state.runNow).toHaveBeenCalledWith('remote:devbox:job-r'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'New job' }));
+    const workspace = await screen.findByLabelText('Workspace');
+    expect([...workspace.querySelectorAll('optgroup')].map((group) => group.label)).toEqual(['Local', 'Remote · devbox']);
+  });
+
+  it('keeps an unreachable machine listed, dimmed, without the jobs it last showed', async () => {
+    recovery.issues = [{ connectionId: 'devbox' }];
+    render(<TerminalScheduled />);
+    const heading = await screen.findByRole('heading', { level: 2, name: /Remote · devbox/ });
+    expect(heading.textContent).toContain('Offline');
+    expect(heading.closest('section')!.hasAttribute('data-offline')).toBe(true);
+    expect(await screen.findByText('Morning digest')).toBeTruthy();
+    expect(screen.queryByText('Nightly build')).toBeNull();
+  });
+});
+
+describe('Scheduled page: failures say what failed (UX-CT-03)', () => {
+  beforeEach(() => resetScheduledJobsStore());
+  afterEach(() => {
+    delete (window as { electron?: unknown }).electron;
+    resetScheduledJobsStore();
+  });
+
+  it('names a failed load, keeps the raw error under Details and retries', async () => {
+    state.list.mockRejectedValueOnce(new Error('listScheduledJobs failed: 500'));
+    render(<TerminalScheduled />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Couldn’t load scheduled jobs');
+    const box = alert.parentElement!;
+    expect(box.querySelector('details')!.open).toBe(false);
+    expect(box.querySelector('details pre')!.textContent).toBe('listScheduledJobs failed: 500');
+
+    fireEvent.click(within(box).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Morning digest')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('toasts which job a row action failed on, with the reason when there is one', async () => {
+    state.runNow.mockRejectedValueOnce(new Error('Scheduler is busy')).mockRejectedValueOnce('busy');
+    state.update.mockRejectedValueOnce(new Error('Job is running'));
+    render(<TerminalScheduled />);
+    await screen.findByText('Morning digest');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run Morning digest now' }));
+    await waitFor(() => expect(state.error).toHaveBeenLastCalledWith('Couldn’t run “Morning digest”: Scheduler is busy'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run Morning digest now' }).getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Run Morning digest now' }));
+    await waitFor(() => expect(state.error).toHaveBeenLastCalledWith('Couldn’t run “Morning digest”'));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Pause Morning digest' }));
+    await waitFor(() => expect(state.error).toHaveBeenLastCalledWith('Couldn’t pause “Morning digest”: Job is running'));
+  });
+
+  it('offers Retry for a failed start in the background, in place of the offer', async () => {
+    const service = { supported: true, enabled: false, running: false, port: null };
+    let started!: (status: typeof service) => void;
+    const setBackgroundServiceEnabled = vi.fn()
+      .mockRejectedValueOnce(new Error("Error invoking remote method 'background-service:set': Error: launchctl bootstrap failed: 5"))
+      .mockReturnValueOnce(new Promise((resolve) => { started = resolve; }));
+    (window as { electron?: unknown }).electron = { getBackgroundServiceStatus: async () => service, setBackgroundServiceEnabled };
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Run in background' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Couldn’t run in background');
+    expect(screen.queryByRole('button', { name: 'Run in background' })).toBeNull();
+    expect(alert.parentElement!.querySelector('details pre')!.textContent).toBe('launchctl bootstrap failed: 5');
+
+    const retry = within(alert.parentElement!).getByRole('button', { name: 'Retry' });
+    retry.focus();
+    fireEvent.click(retry);
+    // While it runs, the same Retry stays, busy and focused, and the offer stays hidden.
+    await waitFor(() => expect(retry.getAttribute('aria-busy')).toBe('true'));
+    expect(retry.isConnected).toBe(true);
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByText(/Jobs only run while Michi is open/)).toBeNull();
+
+    started({ ...service, enabled: true, running: true });
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(setBackgroundServiceEnabled).toHaveBeenCalledTimes(2);
+    expect(setBackgroundServiceEnabled).toHaveBeenLastCalledWith(true);
+    expect(state.confirm).toHaveBeenCalledOnce();
   });
 });

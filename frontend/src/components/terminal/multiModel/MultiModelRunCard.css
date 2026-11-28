@@ -1,21 +1,20 @@
-/* The in-chat multi-model card (mock variant A′: the plan, then progress in
-   place). Its shell, press tint and hover lift are the workflow card's
-   (.workflow-run-card in WorkflowRunCard.css); rows a phone shows at rest
-   look the same on touch. */
+/* The in-chat multi-model card: the plan, then progress in place. The shell is
+   the shared card grammar (WorkflowRunCard.css .workflow-run-card: square, on
+   --term-surface, 12px 14px); the header, stepper, rows and footer are here, and
+   the delegation card (delegationCard.css) wears the same parts. */
 .mm-card {
   position: relative;
   margin: 4px 0 10px;
   color: var(--term-fg);
 }
+/* Needs you: a bar at the left edge, with the waiting chip at the header's right. */
 .mm-card.is-plan {
-  box-shadow: inset 2px 0 0 var(--term-select);
+  box-shadow: inset 2px 0 0 var(--term-waiting);
 }
 .mm-card button {
   font: inherit;
   color: inherit;
 }
-
-/* shared bits */
 .mm-card .dot {
   display: inline-block;
   width: 6px;
@@ -29,18 +28,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.mm-card .glyph,
-.mm-sysline .glyph {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--term-line-s);
-  font: 600 10px/1 var(--font-mono);
-  color: var(--term-mid);
-  background: var(--term-surface);
 }
 /* A card takes focus when Start or Cancel replaced the plan card it was pressed on. */
 .mm-card:focus-visible {
@@ -56,12 +43,6 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.mm-card .qbtn.pri {
-  border-color: transparent;
-  background: var(--term-fg);
-  color: var(--term-surface);
-  font-weight: 500;
-}
 .mm-card .qbtn.warn {
   border-color: transparent;
   background: var(--term-select);
@@ -74,23 +55,7 @@
 }
 @media (hover: hover) {
   .mm-card .qbtn:not(:disabled):hover { border-color: var(--term-muted); }
-  .mm-card .qbtn.pri:not(:disabled):hover,
   .mm-card .qbtn.warn:not(:disabled):hover { border-color: transparent; opacity: 0.9; }
-}
-.mm-card .ibtn {
-  border: 0;
-  background: transparent;
-  width: 24px;
-  height: 24px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--term-muted);
-  cursor: pointer;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-@media (hover: hover) {
-  .mm-card .ibtn:hover { color: var(--term-fg); background: var(--term-alt); }
 }
 .mm-card .linkbtn {
   border: 0;
@@ -111,37 +76,26 @@
 .mm-card .c-wait { color: var(--term-waiting-text); }
 .mm-card .c-fail { color: var(--term-danger-text); }
 
-/* card shell */
-.mm-card .top {
+/* header: [kind icon] Title … [status chip] */
+.mm-card .mm-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.mm-card .eb {
+.mm-card .mm-kind {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--term-muted);
-  font-size: var(--fs-xs);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.mm-card .eb .ic,
-.mm-sysline .ic {
-  display: inline-flex;
+  flex-shrink: 0;
   color: var(--term-mauve);
-  letter-spacing: 0;
 }
 .mm-card .title {
-  margin: 7px 0 0;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
   color: var(--term-fg);
   font-size: var(--fs-xl);
   font-weight: 600;
   line-height: 1.35;
-  overflow-wrap: anywhere;
 }
 .mm-card .status {
   display: flex;
@@ -159,126 +113,149 @@
   font-size: var(--fs-xs);
 }
 
-/* steps */
-.mm-card .steps {
+/* footer: meta at the left, actions at the right */
+.mm-card .mm-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--term-line);
+}
+.mm-card .mm-foot__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.mm-card .mm-foot__acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+/* stepper: a bar and a label row per step; a started step opens its rows */
+.mm-card .mm-stepper {
+  display: flex;
+  gap: 8px;
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
 }
-.mm-card .step {
-  position: relative;
-  padding: 0 0 12px 24px;
+.mm-card .mm-seg {
+  flex: 1 1 0;
+  min-width: 0;
 }
-.mm-card .step::before {
-  content: "";
-  position: absolute;
-  left: 7px;
-  top: 18px;
-  bottom: 0;
-  width: 1px;
-  background: var(--term-line);
-}
-.mm-card .step:last-child { padding-bottom: 2px; }
-.mm-card .step:last-child::before { display: none; }
-.mm-card .step .n {
-  position: absolute;
-  left: 0;
-  top: 1px;
-  width: 15px;
-  height: 15px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius-pill);
-  font: 500 9px/1 var(--font-mono);
-  color: var(--term-mid);
-  background: var(--workflow-card-bg);
-}
-.mm-card .step .n.ok {
-  background: var(--term-digest-f);
-  color: var(--term-digest);
-  border-color: color-mix(in srgb, var(--term-digest) 40%, transparent);
-}
-.mm-card .step .n.run {
-  border-color: var(--term-run);
-  color: var(--term-run);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--term-run) 18%, transparent);
-}
-.mm-card .step .n.fail {
-  color: var(--term-danger-text);
-}
-/* An intentional stop is not an error: a neutral mark. */
-.mm-card .step .n.stop {
-  color: var(--term-muted);
-}
-.mm-card .step.ok::before { background: color-mix(in srgb, var(--term-digest) 40%, var(--term-line)); }
-.mm-card .step.idle .sh { color: var(--term-mid); }
-.mm-card .step.idle .n { color: var(--term-faint); }
-.mm-card .sh {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+.mm-card .mm-seg .body {
+  display: block;
   width: 100%;
-  border: 0;
   padding: 0;
+  border: 0;
   background: transparent;
   text-align: left;
-  font-size: var(--fs-lg);
-  font-weight: 500;
-  color: var(--term-fg);
 }
-.mm-card .sh .sub {
+.mm-card .mm-seg button.body {
+  cursor: pointer;
+  /* A finger needs more than the bar and its label. */
+  padding-block: 4px;
+  margin-block: -4px;
+}
+.mm-card .mm-seg .bar {
+  position: relative;
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  background: var(--term-alt2);
+}
+.mm-card .mm-seg .fill {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: var(--term-digest);
+  transition: transform var(--t-enter) ease-out;
+}
+.mm-card .mm-seg[data-state='done'] .fill,
+.mm-card .mm-seg[data-state='fail'] .fill,
+.mm-card .mm-seg[data-state='stop'] .fill { transform: none; }
+.mm-card .mm-seg[data-state='fail'] .fill { background: var(--term-danger); }
+.mm-card .mm-seg[data-state='stop'] .fill { background: var(--term-muted); }
+/* A running step has no known length: a short fill slides along the track. */
+.mm-card .mm-seg .fill.is-sliding {
+  right: auto;
+  width: 40%;
+  transform: translateX(-100%);
+  background: var(--term-run);
+  animation: mm-seg-slide var(--t-loop) ease-in-out infinite;
+}
+@keyframes mm-seg-slide {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+/* Reduced motion: the fill rests at the start of the track, still. */
+@media (prefers-reduced-motion: reduce) {
+  .mm-card .mm-seg .fill.is-sliding { animation: none; transform: none; }
+}
+:root[data-reduce-motion='on'] .mm-card .mm-seg .fill.is-sliding { animation: none; transform: none; }
+.mm-card .mm-seg .label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 6px;
   font-size: var(--fs-sm);
-  font-weight: 400;
-  color: var(--term-muted);
+  line-height: 1.4;
 }
-.mm-card .sh.tog { cursor: pointer; }
-.mm-card .sh .chev {
-  display: inline-flex;
-  align-self: center;
+.mm-card .mm-seg .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-fg);
+  font-weight: 500;
+}
+.mm-card .mm-seg[data-state='idle'] .name { color: var(--term-mid); }
+.mm-card .mm-seg .label svg { flex-shrink: 0; }
+.mm-card .mm-seg .count {
   margin-left: auto;
+  padding-left: 4px;
+  flex-shrink: 0;
   color: var(--term-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.mm-card .sh .chev svg { transition: transform var(--t-soft) var(--t-ease); }
-.mm-card .sh[aria-expanded='true'] .chev svg { transform: rotate(90deg); }
 @media (hover: hover) {
-  .mm-card .sh.tog:hover .chev { color: var(--term-fg); }
+  .mm-card .mm-seg button.body:hover .name { text-decoration: underline; text-decoration-color: var(--term-line-s); text-underline-offset: 4px; }
 }
-.mm-card .sd {
-  margin: 3px 0 0;
+.mm-card .mm-seg button.body:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.mm-card .mm-seg[data-open] .name { text-decoration: underline; text-decoration-color: var(--term-fg); text-underline-offset: 4px; }
+
+/* the open step's rows */
+.mm-card .mm-rows { margin-top: 8px; }
+.mm-card .mm-synth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 10px 0 0;
+  color: var(--term-mid);
   font-size: var(--fs-md);
   line-height: 1.5;
-  color: var(--term-mid);
 }
-.mm-card .sd .linkbtn { font-size: inherit; }
-.mm-card .sd .glyph {
-  width: 15px;
-  height: 15px;
-  font-size: var(--fs-2xs);
-  vertical-align: -3px;
-  margin-right: 4px;
-}
-.mm-card .gstack {
-  display: inline-flex;
-  gap: 3px;
-  margin-left: 2px;
-}
-.mm-card .gstack .glyph {
-  width: 15px;
-  height: 15px;
-  font-size: var(--fs-2xs);
-}
+.mm-card .mm-synth .linkbtn { font-size: inherit; }
 
-/* plan rows */
-.mm-card .list2 { margin-top: 6px; }
-.mm-card .prow2 {
-  padding: 8px 0;
-  border-top: 1px solid var(--term-line);
-}
-.mm-card .prow2:first-child {
-  border-top: 0;
-  padding-top: 4px;
-}
 .mm-card .r1 {
   display: flex;
   align-items: center;
@@ -286,7 +263,6 @@
   min-width: 0;
 }
 .mm-card .who {
-  flex: 1;
   min-width: 0;
   font-size: var(--fs-md);
   color: var(--term-mid);
@@ -298,90 +274,8 @@
   color: var(--term-fg);
   font-weight: 500;
 }
-/* The dotted underline is a text decoration, not a border, so the touch
-   hit-area padding below cannot move it away from the word. */
-.mm-card .ctxq {
-  flex-shrink: 0;
-  border: 0;
-  text-decoration: underline dotted var(--term-line-s);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  padding: 0;
-  background: transparent;
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
-  cursor: help;
-  line-height: 1.3;
-}
-.mm-card .ctxx {
-  margin: 3px 0 0 26px;
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
-}
-.mm-card .acts2 {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-.mm-card .acts2 .ibtn { opacity: 0.6; }
-@media (hover: hover) {
-  .mm-card .acts2 .ibtn { opacity: 0.35; }
-  .mm-card .prow2:is(:hover, :has(:focus-visible)) .acts2 .ibtn { opacity: 1; }
-}
-/* Its picker floats outside the row (a portal): the toggle stays lit while it is open. */
-.mm-card .acts2 .ibtn[aria-expanded='true'] { opacity: 1; }
-.mm-card .pp2 {
-  margin: 3px 0 0 26px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--term-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  cursor: pointer;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.mm-card .pp2.open {
-  display: block;
-  color: var(--term-mid);
-}
-.mm-card .prow2.removed .who,
-.mm-card .prow2.removed .glyph {
-  opacity: 0.45;
-  text-decoration: line-through;
-}
-.mm-card .addlink {
-  margin: 2px 0 0 26px;
-  border: 0;
-  background: transparent;
-  padding: 2px 0;
-  font-size: var(--fs-md);
-  color: var(--term-muted);
-  cursor: pointer;
-}
-.mm-card .addlink:disabled {
-  color: var(--term-faint);
-  cursor: not-allowed;
-}
-@media (hover: hover) {
-  .mm-card .addlink:not(:disabled):hover { color: var(--term-fg); }
-}
-.mm-card .meta2 {
-  margin-top: 10px;
-  padding-top: 9px;
-  border-top: 1px solid var(--term-line);
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
-}
-.mm-card .btns {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-/* progress rows */
+.mm-card .who .model { color: var(--term-muted); }
+.mm-card .trow.r2row .who { flex: 1 1 auto; }
 .mm-card .trow.r2row {
   display: block;
   border-top: 1px solid var(--term-line);
@@ -392,7 +286,7 @@
   padding-top: 4px;
 }
 .mm-card .trow.opens { cursor: pointer; }
-.mm-card .trow button.r1 {
+.mm-card button.r1 {
   width: 100%;
   border: 0;
   padding: 0;
@@ -402,13 +296,17 @@
   text-align: left;
   cursor: pointer;
 }
+.mm-card button.r1:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
 @media (hover: hover) {
-  .mm-card .trow.opens:hover { background: color-mix(in srgb, var(--term-alt) 45%, transparent); }
+  .mm-card .trow.opens:hover { background: var(--term-hover-bg, var(--term-alt)); }
 }
 .mm-card .trow .st {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: var(--fs-xs);
   white-space: nowrap;
   flex-shrink: 0;
@@ -421,21 +319,27 @@
 .mm-card .trow .st.stop,
 .mm-card .trow .st.idle { color: var(--term-muted); }
 .mm-card .trow .t {
-  font: var(--fs-xs) var(--font-mono);
   color: var(--term-muted);
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   min-width: 42px;
   text-align: right;
 }
 .mm-card .trow .line {
-  margin: 3px 0 0 26px;
+  margin: 4px 0 0 30px;
   font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--term-mid);
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .mm-card .trow .line.now {
+  display: block;
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--term-muted);
@@ -444,20 +348,32 @@
 .mm-card .trow .line.err { color: var(--term-danger-text); }
 .mm-card .trow .line.quiet { color: var(--term-muted); }
 .mm-card .trow .line.wait { color: var(--term-waiting-text); }
+.mm-card .trow .line.fixl,
+.mm-card .trow .line.wait { display: block; }
 /* How the step went, though it did not fail (an approval the runtime denied after waiting). */
 .mm-card .trow .line.notice {
-  margin-top: 1px;
+  margin-top: 2px;
   font-size: var(--fs-xs);
   color: var(--term-waiting-text);
 }
 .mm-card .fixl { cursor: auto; }
 .mm-card .fixl .linkbtn { font-size: var(--fs-sm); }
+/* The compare skin's row whose line ends in its control (Stop, Replace model):
+   the text gives way to one line, the control stays whole. */
+.mm-card .trow .line.acts {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.mm-card .trow .line.acts > .ellip { flex: 0 1 auto; }
+.mm-card .trow .line.acts > :not(.ellip) { flex-shrink: 0; }
+.mm-card .trow .line.now .linkbtn { font-family: var(--ui-font); }
 .mm-card .apl {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  margin: 6px 0 2px 26px;
+  margin: 6px 0 2px 30px;
   padding: 6px 8px;
   border: 1px solid color-mix(in srgb, var(--term-select) 35%, var(--term-line));
   background: color-mix(in srgb, var(--term-select-f) 55%, transparent);
@@ -501,101 +417,243 @@
   font-size: var(--fs-xs);
   color: var(--term-muted);
 }
-.mm-card .foot2 {
+
+/* Once every branch has ended, the answers side by side (UX-VS-05): a column
+   each with the same parts (who, then the answer's opening) and no time,
+   tokens or bars, which the open step's rows keep. Space and a hairline over
+   each column set them apart, never a box (UX-VS-02, ST-26). Two from 400px,
+   so a phone, even a 440px one (about 380px of card), stays one column;
+   then a column is at least 176px: three from 560px, four from 752px. The
+   answers cap the count and, where three or four fit, leave no last row of
+   one (--cb-at2/3/4 from tileStyle, cardTiles.ts). Past a width the columns
+   change in one frame (TR-41). The head and the answer are the column's
+   button; what the branch's row shows once it ended follows outside it: the
+   step's notice, its Retry and Replace model, then the Runs it spawned
+   (StepRunChildren). */
+.mm-card .mm-cols {
+  container: mm-cols / inline-size;
+  margin-top: 8px;
+}
+.mm-card .mm-cols__grid {
+  --mm-cols: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--mm-cols), minmax(0, 1fr));
+  gap: 0 16px;
+}
+@container mm-cols (width >= 400px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at2); } }
+@container mm-cols (width >= 560px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at3); } }
+@container mm-cols (width >= 752px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at4); } }
+.mm-card .mm-col {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 9px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
   border-top: 1px solid var(--term-line);
+  padding: 8px 0;
+}
+.mm-card .mm-col__open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.mm-card button.mm-col__open { cursor: pointer; }
+.mm-card .mm-col .who { flex: 1 1 auto; }
+.mm-card .mm-col__text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.mm-card .mm-col__text.is-quiet { color: var(--term-muted); }
+.mm-card .mm-col__text.c-fail { color: var(--term-danger-text); }
+/* The step's notice, in the role its row gives it (.trow .line.notice). */
+.mm-card .mm-col__notice {
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--term-waiting-text);
+  overflow-wrap: anywhere;
+}
+.mm-card .mm-col__fix {
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  cursor: auto;
+}
+.mm-card .mm-col.opens { cursor: pointer; }
+.mm-card .mm-col.opens:active { background: var(--term-hover-bg, var(--term-alt)); }
+@media (hover: hover) {
+  .mm-card .mm-col.opens:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.mm-card button.mm-col__open:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* plan: one row per model, then the flow */
+.mm-card .mm-plan-list { margin-top: 8px; }
+.mm-card .mm-prow {
+  padding: 6px 0;
+  border-top: 1px solid var(--term-line);
+}
+.mm-card .mm-prow:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.mm-card .mm-prow .r1 { flex-wrap: wrap; row-gap: 4px; }
+.mm-card .mm-prow .who { flex: 0 1 auto; max-width: 40%; }
+.mm-card .mm-prow .prompt {
+  flex: 1 1 120px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+/* A small tag-sized control beside the prompt, not a full button (coarse pointers grow it below). */
+.mm-card .ctxq {
+  flex-shrink: 0;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: var(--fs-sm);
+  color: var(--term-mid);
+}
+.mm-card .ctxq[aria-expanded='true'] {
+  background: var(--term-hover-bg, var(--term-alt));
+  color: var(--term-fg);
+}
+.mm-card .ctxx {
+  margin: 2px 0 0 30px;
   font-size: var(--fs-xs);
   color: var(--term-muted);
 }
-/* Stop all and Side by side, at the right. */
-.mm-card .foot2 .fa {
-  margin-left: auto;
+.mm-card .acts2 {
   display: inline-flex;
-  align-items: center;
-  gap: 18px;
   flex-shrink: 0;
+  color: var(--term-muted);
 }
-.mm-card .foot2 .linkbtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  text-decoration: none;
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
+.mm-card .mm-prow.removed .who,
+.mm-card .mm-prow.removed .mm-avatar {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.mm-card .addlink {
+  margin: 2px 0 0 30px;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: var(--fs-md);
+  color: var(--term-muted);
+  cursor: pointer;
+}
+.mm-card .addlink:disabled {
+  color: var(--term-faint);
+  cursor: not-allowed;
 }
 @media (hover: hover) {
-  .mm-card .foot2 .linkbtn:hover { color: var(--term-fg); }
+  .mm-card .addlink:not(:disabled):hover { color: var(--term-fg); }
+}
+.mm-card .addlink:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.mm-card .mm-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.mm-card .mm-flow .arrow { color: var(--term-faint); }
+.mm-card .mm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-pill);
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
 }
 
-/* A cancelled proposal: one line. */
+/* The compare skin: its Synthesis is a row of its own, under the branches' rows
+   (a plan) or under the stepper (a run); a model that cannot run says so. */
+.mm-card .mm-plan-synth { margin-top: 12px; }
+.mm-card .mm-sublabel {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--term-fg);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.mm-card .mm-sublabel .sub {
+  color: var(--term-muted);
+  font-weight: 400;
+}
+.mm-card .mm-rows--synth {
+  margin-top: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--term-line);
+}
+.mm-card .mm-notice {
+  margin-top: 8px;
+  color: var(--term-waiting-text);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+/* A cancelled proposal, a replaced one, a run that did not load: one row. */
 .mm-card.is-compact {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-block: 8px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
 }
-.mm-card.is-compact .title {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-md);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.mm-card.is-compact .title { font-size: var(--fs-lg); }
 .mm-card.is-compact .gone {
   flex-shrink: 0;
   font-size: var(--fs-sm);
   color: var(--term-muted);
 }
-/* A run the receipt could not fetch (MultiModelReceipt). */
-.mm-card.is-compact .msg {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--fs-sm);
-  color: var(--term-muted);
-}
-/* A finger needs 40px: ⇄, ×, the Fork/Fresh tag and the text links grow
-   their hit area through padding, and a matching negative margin keeps the
-   row's layout (the .t-msg-actions pattern in index.css). */
+
+/* A finger needs 40px: the context tag, the step bars and the text links
+   grow their hit area through padding, and a matching negative margin keeps
+   the row's layout (the .t-msg-actions pattern in index.css). The row's
+   icon buttons always show there (.t-reveal), at the size of a tap. */
 @media (hover: none) and (pointer: coarse) {
-  .mm-card .acts2 .ibtn {
+  .mm-card .acts2 .t-icon-btn {
     min-width: 40px;
     min-height: 40px;
     margin: -8px;
   }
-  .mm-card .ctxq,
+  .mm-card .ctxq {
+    min-height: 40px;
+    margin-block: -8px;
+  }
   .mm-card .linkbtn,
   .mm-card .addlink {
     min-height: 40px;
     padding: 12px 8px;
     margin: -12px -8px;
   }
-  .mm-card .addlink { margin: -10px -8px -12px 18px; }
+  .mm-card .addlink { margin: -10px -8px -12px 22px; }
+  .mm-card .mm-seg button.body {
+    padding-block: 16px;
+    margin-block: -16px;
+  }
 }
 
-/* "Started the plan · 3 branches · 11:42", above the progress card. */
-.mm-sysline {
-  margin: 2px 0 6px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font: var(--fs-sm) var(--font-mono);
-  color: var(--term-muted);
-}
-
-/* Messages a plan relayed (MessageBlock): a synthesis or addendum wake is a
-   one-line row in the caller, not a user bubble. */
-.mm-plan-result {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
 /* Inside the body's Reveal, so the space opens and shuts with it. */
 .mm-plan-result__body { margin-top: 6px; }
 .mm-plan-result__line {

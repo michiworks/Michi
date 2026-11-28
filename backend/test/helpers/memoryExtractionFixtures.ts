@@ -154,7 +154,7 @@ function fixtureCase(value: unknown, where: string): ExtractionFixtureCase {
 }
 
 /** Validates one parsed fixture file; throws with the path of the first problem. */
-export function validateExtractionFixtures(value: unknown, source: string): ExtractionFixtureCase[] {
+function validateExtractionFixtures(value: unknown, source: string): ExtractionFixtureCase[] {
   const cases = array(value, source, { nonEmpty: true }).map((item, index) => fixtureCase(item, `${source}[${index}]`));
   const seen = new Set<string>();
   for (const item of cases) {

@@ -168,7 +168,7 @@ describe('Topbar thread-view toggles', () => {
     );
     // Before hydration there is no thread, so the controls are absent anyway.
     await screen.findByTestId('hydrated-t1');
-    for (const label of ['Overview', 'Map', 'Digest', 'Artifacts']) {
+    for (const label of ['Map', 'Digest', 'Artifacts']) {
       expect(screen.queryByLabelText(label)).toBeNull();
     }
   });

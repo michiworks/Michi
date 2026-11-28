@@ -11,6 +11,7 @@ import {
   deleteBackendConnection,
   listBackendConnections,
   saveBackendConnection,
+  setBackendConnectionSettingsSync,
   testBackendConnection,
 } from '../../../../services/api';
 import {
@@ -21,7 +22,9 @@ import {
 import { redactRemoteLog } from 'michi-shared';
 import { backendEntityId } from '../../../../config/backendIdentity';
 import type { Project } from '../../../../state/chatTypes';
-import { Button } from '../../../ui/controls';
+import { useCompanionName } from '../../../../state/companion/companionName';
+import { useBackgroundService } from '../../scheduled/useBackgroundService';
+import { Button, Switch } from '../../../ui/controls';
 import { ActionMenu, type ActionMenuEntry } from '../../../ui/ActionMenu';
 import { MenuPresence } from '../../../ContextMenu';
 import '../../../RemoteConnection.css';
@@ -29,9 +32,11 @@ import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { RemoteDesktopConnect } from '../../../RemoteDesktopConnect';
 import { RemoteUpdateNotice } from '../../../RemoteUpdateNotice';
 import { useRemoteWorkspaces, type RemoteWorkspacesState } from './useRemoteWorkspaces';
+import { KeepRunningRow, keepRunningShown, stopsOnQuit } from './KeepRunningRow';
 import { MobileAccessPanel } from './MobileAccessPanel';
 import { describeConnectionProblem, plainConnectionLog } from './connectionProblem';
-import { SettingsSection } from './SettingsSection';
+import { SettingsFormFooter, SettingsSection } from './SettingsSection';
+import { useSettingsPhone } from './settingsPhone';
 import { useFocusAfterChange } from './useFocusAfterChange';
 
 type ConnectionDraft = {
@@ -79,6 +84,11 @@ function draftInput(draft: ConnectionDraft) {
 
 /** Machines this Michi can create workspaces on, and phone access to one of them. */
 export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Project[]; onOpenWorkspace?: (projectId: string) => void }) {
+  // Keep Michi running after you quit belongs to Local: the desktop app's, so a phone leaves it out.
+  const phone = useSettingsPhone();
+  const name = useCompanionName();
+  const service = useBackgroundService();
+  const keepRunning = !phone && keepRunningShown(service);
   const [connections, setConnections] = useState<BackendConnectionSummary[]>([]);
   const [draft, setDraft] = useState<ConnectionDraft | null>(null);
   /** The draft's request in flight: its check, or its check and save. */
@@ -93,7 +103,10 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
   const panel = quickConnect ? 'quick' : draft ? 'draft' : null;
   useFocusAfterChange(panel, (now, before) => {
     if (now === 'quick') return quickRef.current?.querySelector('input');
-    if (now === 'draft') return nameRef.current;
+    if (now === 'draft') {
+      nameRef.current?.closest('section')?.scrollIntoView?.({ block: 'nearest' });
+      return nameRef.current;
+    }
     return before === 'quick' ? connectRef.current : manualRef.current;
   });
 
@@ -167,62 +180,11 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
     }
   };
 
-  return (<>
-    <SettingsSection className="remote-connections" title="Connected machines"
-      intro="Work locally or connect a remote machine. Choose a machine when creating a workspace.">
-      <ul className="remote-connections__list" aria-label="Machines">
-        <ConnectionRow connection={LOCAL_BACKEND_CONNECTION} local />
-        {connections.map(connection => (
-          <RemoteConnectionRow
-            key={JSON.stringify([connection.id, connection.updatedAt, connection.transport, connection.apiUrl,
-              connection.sshHost, connection.sshUser, connection.sshPort, connection.remotePort, connection.hasToken])}
-            connection={connection}
-            // Local hydration determines only whether navigation is safe, never remote membership.
-            canOpenWorkspace={id => projects.some(project => project.id === backendEntityId(connection.id, id)
-              && project.backendConnectionId === connection.id && !project.deletedAt && !project.archivedAt)}
-            onOpenWorkspace={onOpenWorkspace
-              ? id => onOpenWorkspace(backendEntityId(connection.id, id))
-              : undefined}
-            onEdit={() => {
-              setQuickConnect(false);
-              setDraft({
-                id: connection.id, name: connection.name, transport: connection.transport,
-                apiUrl: connection.apiUrl ?? '', sshHost: connection.sshHost ?? '',
-                sshUser: connection.sshUser ?? '',
-                sshPort: connection.sshPort ? String(connection.sshPort) : '',
-                remotePort: String(connection.remotePort ?? 3000), token: '',
-              });
-              setMessage(null);
-            }}
-            onRemove={count => remove(connection, count)}
-          />
-        ))}
-      </ul>
-
-      {!quickConnect && !draft && <>
-        <div className="remote-connections__actions">
-          <Button ref={connectRef} variant="primary" onClick={() => { setQuickConnect(true); setMessage(null); }}>
-            Connect remote
-          </Button>
-          <Button ref={manualRef} onClick={() => { setDraft({ ...EMPTY_DRAFT }); setMessage(null); }}>
-            Manual setup
-          </Button>
-        </div>
-        <p className="remote-connections__hint">Connect a Linux machine over SSH.</p>
-      </>}
-
-      {quickConnect && <section ref={quickRef} className="remote-connection-panel" aria-label="Connect remote">
-        <div className="remote-connection-panel__heading">
-          <h2>Connect remote</h2>
-          <Button variant="ghost" size="sm" onClick={() => setQuickConnect(false)}>Cancel</Button>
-        </div>
-        <RemoteDesktopConnect onConnected={() => {
-          void refresh().catch(err => setMessage({ kind: 'error', text: (err as Error).message }));
-          window.dispatchEvent(new CustomEvent('michi:backend-connections-changed'));
-        }} />
-      </section>}
-
-      {draft && <section className="remote-connection-panel" aria-label={draft.id ? 'Edit connection' : 'Manual connection'}>
+  const notice = message && <div role={message.kind === 'error' ? 'alert' : 'status'}
+        className="remote-connection-notice" data-tone={message.kind === 'ok' ? 'success' : 'error'}>
+        {message.text}
+      </div>;
+  const form = draft && <section className="remote-connection-panel" aria-label={draft.id ? 'Edit connection' : 'Manual connection'}>
         <div className="remote-connection-panel__heading">
           <h2>{draft.id ? 'Edit connection' : 'Manual connection'}</h2>
         </div>
@@ -275,29 +237,92 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
           <p className="remote-connection-form__hint">
             {draft.id ? 'Leave blank to keep the saved token.' : 'Use the token from your remote Michi server.'} Saved securely on this computer.
           </p>
-          <div className="remote-connection-form__actions">
+          {notice}
+          <SettingsFormFooter>
             <Button busy={busy === 'test'} busyLabel="Checking…" aria-disabled={busy === 'save' || undefined}
               onClick={() => { void runTest(); }}>Test connection</Button>
             <Button variant="primary" busy={busy === 'save'} busyLabel="Saving…" aria-disabled={busy === 'test' || undefined}
               onClick={() => { void save(); }}>Save</Button>
             <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={() => { if (!busy) setDraft(null); }}>Cancel</Button>
-          </div>
+          </SettingsFormFooter>
         </div>
+      </section>;
+
+  return (<>
+    <SettingsSection className="remote-connections" title="Connected machines"
+      intro="Work locally or connect a remote machine. Choose a machine when creating a workspace.">
+      <ul className="remote-connections__list" aria-label="Machines">
+        <ConnectionRow connection={LOCAL_BACKEND_CONNECTION} local>
+          {keepRunning && <KeepRunningRow service={service} name={name} />}
+        </ConnectionRow>
+        {connections.map(connection => (
+          <RemoteConnectionRow
+            key={JSON.stringify([connection.id, connection.updatedAt, connection.transport, connection.apiUrl,
+              connection.sshHost, connection.sshUser, connection.sshPort, connection.remotePort, connection.hasToken])}
+            connection={connection}
+            // Local hydration determines only whether navigation is safe, never remote membership.
+            canOpenWorkspace={id => projects.some(project => project.id === backendEntityId(connection.id, id)
+              && project.backendConnectionId === connection.id && !project.deletedAt && !project.archivedAt)}
+            onOpenWorkspace={onOpenWorkspace
+              ? id => onOpenWorkspace(backendEntityId(connection.id, id))
+              : undefined}
+            onEdit={() => {
+              setQuickConnect(false);
+              setDraft({
+                id: connection.id, name: connection.name, transport: connection.transport,
+                apiUrl: connection.apiUrl ?? '', sshHost: connection.sshHost ?? '',
+                sshUser: connection.sshUser ?? '',
+                sshPort: connection.sshPort ? String(connection.sshPort) : '',
+                remotePort: String(connection.remotePort ?? 3000), token: '',
+              });
+              setMessage(null);
+            }}
+            onRemove={count => remove(connection, count)}
+            onSyncChanged={next => {
+              setConnections(list => list.map(candidate => candidate.id === next.id ? { ...candidate, syncSettings: next.syncSettings } : candidate));
+              // Known connections too: Your instructions leaves a synced machine to the sync.
+              void refresh().catch(() => {});
+            }}>
+            {draft?.id === connection.id ? form : null}
+          </RemoteConnectionRow>
+        ))}
+      </ul>
+
+      {!quickConnect && !draft && <>
+        <div className="remote-connections__actions">
+          <Button ref={connectRef} variant="primary" onClick={() => { setQuickConnect(true); setMessage(null); }}>
+            Connect remote
+          </Button>
+          <Button ref={manualRef} onClick={() => { setDraft({ ...EMPTY_DRAFT }); setMessage(null); }}>
+            Manual setup
+          </Button>
+        </div>
+        <p className="remote-connections__hint">Connect a DevDesktop or any Linux machine over SSH.</p>
+      </>}
+
+      {quickConnect && <section ref={quickRef} className="remote-connection-panel" aria-label="Connect remote">
+        <div className="remote-connection-panel__heading">
+          <h2>Connect remote</h2>
+        </div>
+        <RemoteDesktopConnect onConnected={() => {
+          void refresh().catch(err => setMessage({ kind: 'error', text: (err as Error).message }));
+          window.dispatchEvent(new CustomEvent('michi:backend-connections-changed'));
+        }} />
+        <Button variant="ghost" onClick={() => setQuickConnect(false)}>Cancel</Button>
       </section>}
 
-      {message && <div role={message.kind === 'error' ? 'alert' : 'status'}
-        className="remote-connection-notice" data-tone={message.kind === 'ok' ? 'success' : 'error'}>
-        {message.text}
-      </div>}
+      {!draft?.id && form}
+
+      {!draft && notice}
     </SettingsSection>
 
-    <MobileAccessPanel connections={connections} />
-
+    <MobileAccessPanel connections={connections} localStopsOnQuit={!phone && stopsOnQuit(service)} />
   </>);
 }
 
 interface ConnectionRowProps {
   connection: BackendConnectionSummary;
+  children?: React.ReactNode;
   local?: boolean;
   workspaceState?: RemoteWorkspacesState;
   canOpenWorkspace?: (id: string) => boolean;
@@ -305,6 +330,7 @@ interface ConnectionRowProps {
   onRefresh?: () => void;
   onEdit?: () => void;
   onRemove?: () => void;
+  onSyncChanged?: (connection: BackendConnectionSummary) => void;
 }
 
 function RemoteConnectionRow({ onRemove, ...props }: Omit<ConnectionRowProps, 'local' | 'workspaceState' | 'onRefresh' | 'onRemove'> & {
@@ -329,6 +355,7 @@ const TUNNEL_STATUS = { connected: 'Connected', connecting: 'Connecting', error:
  */
 function ConnectionRow({
   connection,
+  children,
   local = false,
   workspaceState,
   canOpenWorkspace,
@@ -336,6 +363,7 @@ function ConnectionRow({
   onRefresh,
   onEdit,
   onRemove,
+  onSyncChanged,
 }: ConnectionRowProps) {
   const listId = useId();
   const [listOpen, setListOpen] = useState(false);
@@ -403,8 +431,67 @@ function ConnectionRow({
           </li>)}
         </ul>)}
       </div>}
+      {!local && onSyncChanged && <SyncSettingsControl connection={connection} onChanged={onSyncChanged} />}
+      {children}
     </li>
   );
+}
+
+/** How long a failure to turn Sync settings on or off stays on the row. */
+const SYNC_ERROR_MS = 8_000;
+
+/**
+ * A machine's Sync settings switch. Turning it on asks once whose settings
+ * both machines keep; the switch moves when the backend has synced them
+ * (ST-33), and a failure shows on the row for a moment.
+ */
+function SyncSettingsControl({ connection, onChanged }: { connection: BackendConnectionSummary; onChanged: (connection: BackendConnectionSummary) => void }) {
+  const on = connection.syncSettings === true;
+  const [choosing, setChoosing] = useState(false);
+  const [busy, setBusy] = useState<'this' | 'remote' | 'off' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const lineRef = useRef<HTMLDivElement>(null);
+  const firstChoiceRef = useRef<HTMLButtonElement>(null);
+  // The choice opens on its first option; closing it puts focus back on the switch.
+  useEffect(() => { if (choosing) firstChoiceRef.current?.focus(); }, [choosing]);
+  useFocusAfterChange(choosing, now => now ? null : lineRef.current?.querySelector<HTMLElement>('[role="switch"]'));
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(null), SYNC_ERROR_MS);
+    return () => clearTimeout(timer);
+  }, [error]);
+
+  const change = async (next: { enabled: true; source: 'this' | 'remote' } | { enabled: false }) => {
+    if (busy) return;
+    setBusy(next.enabled ? next.source : 'off');
+    setError(null);
+    try {
+      onChanged(await setBackendConnectionSettingsSync(connection.id, next));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+      setChoosing(false);
+    }
+  };
+
+  return <div ref={lineRef} className="remote-machine__sync">
+    <div className="remote-machine__sync-line">
+      {/* The switch carries the same name. */}
+      <span aria-hidden="true">Sync settings</span>
+      <Switch aria-label="Sync settings" on={on} busy={busy !== null}
+        onChange={value => { if (!value) void change({ enabled: false }); else { setError(null); setChoosing(true); } }} />
+    </div>
+    {choosing && <div className="remote-machine__sync-choice" role="group" aria-label={`Settings to keep for ${connection.name}`}
+      onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); setChoosing(false); } }}>
+      <Button ref={firstChoiceRef} size="sm" busy={busy === 'this'} busyLabel="Syncing…" aria-disabled={busy === 'remote' || undefined}
+        onClick={() => { void change({ enabled: true, source: 'this' }); }}>Use this machine’s settings</Button>
+      <Button size="sm" busy={busy === 'remote'} busyLabel="Syncing…" aria-disabled={busy === 'this' || undefined}
+        onClick={() => { void change({ enabled: true, source: 'remote' }); }}>Use {connection.name}’s settings</Button>
+      <Button size="sm" variant="ghost" aria-disabled={!!busy || undefined} onClick={() => { if (!busy) setChoosing(false); }}>Cancel</Button>
+    </div>}
+    {error && <p role="alert" className="remote-machine__sync-error">{error}</p>}
+  </div>;
 }
 
 /** A machine Michi cannot reach: what is wrong in one sentence, why when the log shows it, then the log itself. */

@@ -5,6 +5,7 @@ import {
   AgentRunStatus,
   AgentRunWaitingReason,
   isAgentRunTerminal,
+  type RunPermissionDenial,
   type AgentRunAttemptDtoV1,
   type AgentRunDtoV1,
   type AgentRunEventV1,
@@ -17,6 +18,7 @@ import type {
   PaneDescriptorV1,
 } from 'michi-shared';
 import { PANE_INSPECTION_LIMITS } from 'michi-shared';
+import { withPermissionDenial } from '../agents/runs/agentRunPermissionReview';
 import { compactResultHandoff } from '../agents/runs/resultBundle';
 import { truncateTailToCodePointUtf8 } from './paneInspectionProjection.chat';
 
@@ -32,6 +34,7 @@ export interface AgentRunCancellationEventsInput {
 
 export interface AgentRunProjectionInput {
   run: AgentRunDtoV1;
+  permissionDenial?: RunPermissionDenial | null;
   /** All attempts, ordered by attemptIndex. */
   attempts: AgentRunAttemptDtoV1[];
   /** Assistant events already filtered to the SELECTED attempt (the Run's activeAttemptId, or the
@@ -136,10 +139,12 @@ function buildLatestOutput(input: {
   run: AgentRunDtoV1;
   attempt: AgentRunAttemptDtoV1 | null;
   assistantEvents: readonly AgentRunEventV1[];
+  permissionDenial?: RunPermissionDenial | null;
 }): PaneDescriptorV1['latestOutput'] {
   const { run, attempt } = input;
-  if (isAgentRunTerminal(run.status) && run.resultBundle) {
-    const text = compactResultHandoff(run.resultBundle);
+  const denial = run.resultBundle?.permissionDenial ?? input.permissionDenial;
+  if (isAgentRunTerminal(run.status) && (run.resultBundle || (!attempt && denial))) {
+    const text = withPermissionDenial(run.resultBundle ? compactResultHandoff(run.resultBundle) : '', denial);
     const { text: bounded, truncated } = truncateUtf8(text, PANE_INSPECTION_LIMITS.outputPreviewBytes);
     const preview: OutputPreview = {
       outputId: `run-handoff:${run.id}`,
@@ -159,7 +164,7 @@ function buildLatestOutput(input: {
     return { status: 'ready', value: null };
   }
 
-  const rawText = assistantTextForAttempt(input.assistantEvents, attempt.id);
+  const rawText = withPermissionDenial(assistantTextForAttempt(input.assistantEvents, attempt.id), denial);
   if (!rawText) return { status: 'ready', value: null };
 
   const { text: bounded, truncated } = truncateUtf8(rawText, PANE_INSPECTION_LIMITS.outputPreviewBytes);
@@ -272,6 +277,6 @@ export function agentRunToDescriptor(input: AgentRunProjectionInput): PaneDescri
       reason: 'Run lineage resolution requires repository access; not available in a pure projection.',
     },
     runtime: buildRuntime(run),
-    latestOutput: buildLatestOutput({ run, attempt, assistantEvents }),
+    latestOutput: buildLatestOutput({ run, attempt, assistantEvents, permissionDenial: input.permissionDenial }),
   };
 }

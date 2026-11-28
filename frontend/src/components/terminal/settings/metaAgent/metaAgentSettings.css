@@ -15,9 +15,9 @@
 
 /* ── Guard failure ─────────────────────────────────────────────── */
 .meta-set__alert {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
   padding: 12px 14px;
   border: 1px solid color-mix(in srgb, var(--term-danger) 30%, var(--term-surface));
   border-radius: var(--ui-radius);
@@ -55,3 +55,8 @@
 .meta-set__alert-detail { margin-top: 2px; color: var(--term-muted); }
 /* In Settings the alert sits among the rows of Model. */
 .settings-section .meta-set__alert { margin: 12px 0 4px; }
+
+.meta-set__alert > :nth-child(n+3) { grid-column: 2; }
+.meta-set__alert + .settings-row { border-top: 0; }
+.settings-row__note.meta-set__warning { color: var(--term-waiting-text); }
+.terminal-settings:not([data-stacked]) select.meta-runtime-select { width: 220px; max-width: 100%; }

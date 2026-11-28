@@ -51,6 +51,8 @@ interface RunChatStreamOptions {
     companionRefs?: import('michi-shared').CompanionTurnRef[];
     /** It answers a block a reply showed (ChatMessage.blockAnswer). */
     blockAnswer?: import('michi-shared').BlockAnswerSource;
+    /** A retried Agent Run wake: the prompt stays Michi's (ChatMessage.agentRunWake). */
+    agentRunWake?: import('michi-shared').AgentRunWakeSource;
     /** The chats and artifacts it @-mentioned, so an edit or retry after a reload still attaches them. */
     mentions?: Array<{ kind: import('../lib/mentions').MentionKind; refId: string; label: string }>;
   };
@@ -329,6 +331,8 @@ export function runChatStream({
         caption: data.caption,
         mimeType: data.mimeType,
         size: data.size,
+        width: data.width,
+        height: data.height,
       });
     },
     onBlocks: (data) => {

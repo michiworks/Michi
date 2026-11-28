@@ -7,7 +7,7 @@ import { checkinSourceResolver, companionActorOf } from './checkinSources';
 import { checkinBlocksProblem, databaseRemoteProblem, titleRemoteProblem, type RemoteContentProblem } from './remoteMedia';
 import type { PagesWorkspace } from './core';
 import {
-  parsePageBlock, pageViewProblem, type PageBlock, type PageBlockInput,
+  parsePageBlock, pageViewProblem, pageChildBlockLists, type PageBlock, type PageBlockContent, type PageBlockInput,
   containsTaskView, databaseRoleProblem, TASK_DATABASE_ROLE, type PageDatabaseRole,
   taskThreadIds, TASK_COLUMN, TASK_LIMITS,
   applyPageDatabaseOps, parsePageDatabaseOps, type PageDatabase, type PageDatabaseRow,
@@ -464,7 +464,20 @@ export function validatePageReferences(workspaceId: string, ownerUserId: string,
       const target = accessiblePage(block.pageId, ownerUserId);
       if (target.workspace_id !== workspace.id) throw new PageWriteError(400, 'invalid', 'Page links must stay in the page workspace');
     }
+    // A card or tile may still name a page that went to the Trash, or left it, after it was written: that must not
+    // refuse every later write to the page. Only a page of another workspace is refused.
+    for (const pageId of linkedPageIds(block)) {
+      const target = db().prepare('SELECT workspace_id FROM pages WHERE id=? AND owner_user_id=?').get(pageId, ownerUserId) as { workspace_id: string } | undefined;
+      if (target && target.workspace_id !== workspace.id) throw new PageWriteError(400, 'invalid', 'Lane cards and topic tiles must open pages of the page workspace');
+    }
   }
+}
+
+/** The pages a lane card or topic tile opens, in this block and the containers inside it. */
+function linkedPageIds(block: PageBlockContent): string[] {
+  const own = block.type === 'lanes' ? block.lanes.flatMap((lane) => lane.items.flatMap((item) => (item.pageId ? [item.pageId] : [])))
+    : block.type === 'topic-map' ? block.topics.flatMap((topic) => (topic.pageId ? [topic.pageId] : [])) : [];
+  return [...own, ...pageChildBlockLists(block).flat().flatMap(linkedPageIds)];
 }
 
 /** The conversations a block names: thread cards, and the versions of a conflict. */
@@ -549,6 +562,26 @@ export function createPage(input: PageCreateInput): PageDto {
   if (input.parentId) invalidatePages([input.parentId], now, input.source ? 'agent' : 'user');
   return getPage(id, input.ownerUserId);
   });
+}
+
+/**
+ * Inserts an empty topic page, a top-level page of a workspace, for Pages
+ * upkeep's editor pass (metaAgent/homeEditTools.ts), which then moves blocks
+ * onto it with savePageContent. The caller owns the run's authority and the
+ * transaction.
+ */
+export function insertTopicPage(input: { ownerUserId: string; workspaceId: string; title: string; source: ChangeSource; now: number }): PageDto {
+  ownerRequired(input.ownerUserId);
+  assertTitle(input.title);
+  const now = pageTimestamp(input.now);
+  const workspace = requireContentWorkspace(input.workspaceId, input.ownerUserId);
+  const currentCount = db().prepare('SELECT COUNT(*) AS count FROM pages WHERE workspace_id=? AND collection IS NULL AND deleted_at IS NULL').get(workspace.id) as { count: number };
+  if (currentCount.count >= PAGE_LIMITS.pagesPerWorkspace) throw new PageWriteError(409, 'invalid', 'Workspace page limit reached');
+  const id = newPageId('pg');
+  db().prepare(`INSERT INTO pages(id,owner_user_id,workspace_id,parent_id,position,title,color,blocks,revision,view_version,updated_at,updated_by,created_at)
+    VALUES(?,?,?,NULL,?,?,NULL,'[]',1,1,?,'agent',?)`).run(id, input.ownerUserId, workspace.id, nextPosition(workspace.id, null), input.title, now, now);
+  saveRevision(getPage(id, input.ownerUserId), input.source, now);
+  return getPage(id, input.ownerUserId);
 }
 
 /**
@@ -790,10 +823,12 @@ export function pagesMadeBy(source: { nodeId: string; turnId: string }, ownerUse
   const rows = db().prepare(`SELECT r.page_id,r.snapshot,r.created_at FROM page_revisions r JOIN pages p ON p.id=r.page_id
     WHERE r.revision=1 AND p.owner_user_id=? AND json_extract(r.source,'$.nodeId')=? AND json_extract(r.source,'$.turnId')=?
     ORDER BY r.created_at,r.page_id`).all(ownerUserId, source.nodeId, source.turnId) as unknown as Array<{ page_id: string; snapshot: string; created_at: number }>;
-  return rows.map((row) => {
-    const snapshot = parseJson<{ title: string; color: string | null; parentId: string | null; blocks: PageBlock[] }>(row.snapshot);
-    return { id: row.page_id, createdAt: row.created_at, made: { title: snapshot.title, color: snapshot.color, parentId: snapshot.parentId, blocks: snapshot.blocks } };
-  });
+  return rows.map(madePage);
+}
+
+function madePage(row: { page_id: string; snapshot: string; created_at: number }): MadePage {
+  const snapshot = parseJson<{ title: string; color: string | null; parentId: string | null; blocks: PageBlock[] }>(row.snapshot);
+  return { id: row.page_id, createdAt: row.created_at, made: { title: snapshot.title, color: snapshot.color, parentId: snapshot.parentId, blocks: snapshot.blocks } };
 }
 
 /** Live pages under this one. */

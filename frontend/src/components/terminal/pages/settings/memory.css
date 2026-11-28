@@ -84,3 +84,12 @@ input.memory-field.ui-input { width: 200px; }
 .memory-guesses__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .memory-guesses__error { margin: 8px 0 0; color: var(--term-danger-text); font-size: var(--fs-md); line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) { .memory-guesses__toggle svg { transition: none; } }
+
+.memory-stopped { color: var(--term-waiting-text); }
+.memory-add input.memory-field { flex: 1; max-width: none; }
+.memory-add__buttons { justify-content: flex-end; }
+.terminal-settings[data-stacked] .memory-settings .settings-history__details .settings-row:has(.memory-field) { grid-template-columns: minmax(0,1fr); }
+.terminal-settings[data-stacked] .memory-settings .settings-history__details dd:has(.memory-field) { text-align: left; }
+.terminal-settings[data-stacked] .memory-guesses__actions { display: grid; grid-template-columns: auto auto; justify-content: start; }
+.terminal-settings[data-stacked] .memory-guesses__actions > :first-child { grid-column: 1 / -1; justify-self: start; }
+.terminal-settings[data-stacked] .memory-guesses__actions > :nth-child(2) { margin-inline-start: -8px; }

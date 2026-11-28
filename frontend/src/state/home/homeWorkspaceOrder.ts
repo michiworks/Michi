@@ -12,10 +12,10 @@ type UseProject = Pick<Project, 'id' | 'createdAt' | 'trees' | 'chatIds'>;
  */
 export function workspaceLastUsedAt(project: UseProject, nodes: Readonly<Record<string, UseNode | undefined>>): number {
   let latest = project.createdAt ?? 0;
-  for (const tree of project.trees) {
+  for (const tree of project.trees ?? []) {
     if (isListedThread(tree, nodes[tree.rootNodeId])) latest = Math.max(latest, tree.lastActiveAt ?? 0);
   }
-  for (const id of project.chatIds) {
+  for (const id of project.chatIds ?? []) {
     const node = nodes[id];
     if (node && !node.deletedAt) latest = Math.max(latest, node.viewedAt ?? 0);
   }

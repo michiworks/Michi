@@ -1,8 +1,11 @@
 import { backendFetch } from './backendRequest';
+import { isUiTokenRefusal, sendWithUiToken } from './uiToken';
 import { API_BASE_URL } from '../../config/env';
 import {
   COMPANION_CHAT_NOTIFICATION_LEVEL_PATH,
   isChatPermissionSettings,
+  isPrefsWriteResult,
+  type PrefsWrite,
   type ChatNotificationLevel,
   type ChatPermissionSettings,
   type CompanionChatNotificationLevelInput,
@@ -31,17 +34,44 @@ export async function fetchPrefs(): Promise<Record<string, unknown> | null> {
   }
 }
 
-/** Whether the backend saved them. Best-effort: localStorage is the fallback. */
-export async function savePrefs(prefs: Record<string, unknown>): Promise<boolean> {
+/** What a save of server prefs came to: the value the backend holds instead for each key it did not take (PrefsWriteResult). */
+export interface PrefsSave { conflicts: Record<string, unknown> }
+
+const putPrefs = (body: unknown) => fetch(`${API_BASE_URL}/prefs`, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** Saves server prefs (PrefsWrite); null when the backend did not. Best-effort: localStorage is the fallback. */
+export async function savePrefs(write: PrefsWrite): Promise<PrefsSave | null> {
   try {
-    const res = await fetch(`${API_BASE_URL}/prefs`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(prefs),
-    });
-    return res.ok;
+    const res = await putPrefs(write);
+    if (!res.ok) return null;
+    const result: unknown = await res.json().catch(() => null);
+    if (isPrefsWriteResult(result)) return { conflicts: result.conflicts };
+    // A backend from before PrefsWrite kept none of it (only pref keys): send the plain prefs.
+    return (await putPrefs({ ...write.seeds, ...write.auto, ...write.edits })).ok ? { conflicts: {} } : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/** What a save of prefs only the UI may change (UI_ONLY_SERVER_PREFS) came to; `refused`: the backend did not take it as the Michi app's. */
+export type UiOnlyPrefsWrite = 'saved' | 'refused' | 'failed';
+
+/** Saves prefs only the UI may change, with this window's UI token (services/api/uiToken.ts). */
+export async function saveUiOnlyPrefs(prefs: Record<string, unknown>): Promise<UiOnlyPrefsWrite> {
+  try {
+    const res = await sendWithUiToken((headers) => fetch(`${API_BASE_URL}/prefs`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(prefs),
+    }));
+    if (res.ok) return 'saved';
+    return await isUiTokenRefusal(res) ? 'refused' : 'failed';
+  } catch {
+    return 'failed';
   }
 }
 

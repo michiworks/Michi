@@ -6,6 +6,7 @@ import { companionActorName } from '../../content/db/taskActivity';
 import { formatMichiAgo } from '../../content/michiFormat';
 import { CompanionGlyph } from '../../companion/CompanionGlyph';
 import { AgentIcon, ChatIcon, EditIcon } from '../../icons';
+import { SkeletonList } from '../../../ui/Loading';
 
 export const SPACE_ACTIVITY_SHOWN = 7;
 
@@ -88,9 +89,9 @@ export function SpaceActivityList({ items, clock, onOpen }: {
       <div className="spaces-home-section__head">
         <span className="spaces-home-dot" aria-hidden="true" />
         <h2 id="spaces-home-activity" className="spaces-home-h2">Page activity</h2>
-        <span className="spaces-home-count">{items?.length ?? 0}</span>
+        {items !== null && <span className="spaces-home-count">{items.length}</span>}
       </div>
-      {items === null && <p className="spaces-home-muted" role="status">Loading…</p>}
+      {items === null && <SkeletonList label="Loading page activity…" slowAfterMs={false} />}
       {items !== null && shown.length === 0 && <p className="spaces-home-muted">No page changes or new conversations yet.</p>}
       {shown.length > 0 && <div className="spaces-home-feed">
         {shown.map((item) => (

@@ -1,9 +1,5 @@
-/**
- * How long Michi's latest line stays Home's greeting (Q45): check-ins come
- * at least hourly, so a line older than three of them says Michi has been
- * quiet a while.
- */
-const HOME_HEADLINE_FRESH_MS = 3 * 3_600_000;
+/** What a Today item says about when it last changed: a new version, or its resolution. */
+export interface HomeGreetingItem { changedAt: number; resolvedAt: number | null }
 
 /** "Good morning" until noon, "Good afternoon" until six, "Good evening" after and before five. */
 export function timeOfDayGreeting(now: number): string {
@@ -14,10 +10,13 @@ export function timeOfDayGreeting(now: number): string {
 }
 
 /**
- * Home's greeting (Q45): the line Michi wrote last, when it is on and the
- * line is fresh, else the time of day.
+ * Home's greeting: the line Michi wrote last, while it is on and what the
+ * line described still stands — no Today item has changed or been resolved
+ * since — else the time of day (owner, 2026-11-24, Q08: the greeting follows
+ * the current state, not a fixed window).
  */
-export function homeGreetingText(now: number, headline: { text: string; at: number } | null): string {
-  if (headline && headline.text.trim() && now - headline.at <= HOME_HEADLINE_FRESH_MS) return headline.text.trim();
+export function homeGreetingText(now: number, headline: { text: string; at: number } | null, items: readonly HomeGreetingItem[] = []): string {
+  const text = headline?.text.trim();
+  if (headline && text && !items.some((item) => item.changedAt > headline.at || (item.resolvedAt ?? 0) > headline.at)) return text;
   return timeOfDayGreeting(now);
 }

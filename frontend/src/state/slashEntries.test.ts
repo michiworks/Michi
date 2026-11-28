@@ -15,6 +15,18 @@ const catalog = (skills: SkillSummary[], commands: AgentCommand[] = []): SlashSk
 const rows = (entries: { name: string; source: string; tag?: string }[]) => entries.map((entry) => [entry.name, entry.source, entry.tag]);
 const LOCAL = ['agent', 'branch', 'btw', 'fanout', 'fan-out', 'explore', 'compact'];
 
+describe('buildSlashEntries without a compact command', () => {
+  const entries = buildSlashEntries({ compact: false, agentCommands: [{ name: 'compact', description: 'Theirs' }] });
+
+  it('keeps /compact resolvable but out of the menu, shadowing a live session command', () => {
+    expect(entries.filter((entry) => entry.name === 'compact')).toEqual([
+      expect.objectContaining({ source: 'local', runsCommand: true, menu: false }),
+    ]);
+    expect(resolveSlashRun('/compact', entries)).toEqual({ kind: 'command', name: 'compact' });
+    expect(buildSlashEntries({}).find((entry) => entry.name === 'compact')?.menu).toBeUndefined();
+  });
+});
+
 describe('buildSlashEntries', () => {
   it('lists Michi\'s commands, the catalog\'s and the session\'s commands, then library and runtime skills', () => {
     const entries = buildSlashEntries({

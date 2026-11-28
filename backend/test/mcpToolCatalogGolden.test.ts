@@ -41,7 +41,6 @@ const PINNED_ENV: Record<string, string | undefined> = {
     MICHI_SCHEDULED_JOBS: undefined,
     MICHI_WEB_SEARCH_ENABLED: '0',
     MICHI_DISABLE_MULTI_MODEL: undefined,
-    MICHI_WORKFLOW_PLANS: undefined,
     RAILWAY_PROJECT_ID: undefined,
     RAILWAY_ENVIRONMENT_ID: undefined,
     RAILWAY_SERVICE_ID: undefined,

@@ -7,9 +7,11 @@ import { Button } from '../../ui/controls';
 import { InfoTip } from '../../ui/InfoTip';
 import { ModalShell } from '../../ui/ModalShell';
 import { CheckIcon, CloseIcon, NoteIcon, TrashIcon } from '../icons';
-import { Segmented } from '../pages/settings/controls';
+import { Segmented } from '../../ui/Segmented';
 import { useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle } from '../pages/settings/settingsPhone';
 import { useEditedText } from './useEditedText';
+// Its heading and status line are the settings page's (terminal-settings-heading, settings-section__status).
+import '../pages/Settings.css';
 import './workingNotes.css';
 
 type View = 'list' | 'text';
@@ -42,6 +44,7 @@ function segmentStyle(groups: readonly NotesGroup[], group: NotesGroup, width: s
 /** How much of the notes' room each day takes, with a mark where Michi starts condensing them. */
 export function WorkingNotesMeter({ notes }: { notes: string }) {
   const groups = useMemo(() => notesGroups(notesLines(notes), new Date()), [notes]);
+  if (!notes.length) return null;
   const max = COMPANION_LIMITS.maxNotesChars;
   const soft = COMPANION_LIMITS.notesSoftChars;
   const level = notes.length > max * 0.95 ? 'full' : notes.length > soft ? 'long' : undefined;

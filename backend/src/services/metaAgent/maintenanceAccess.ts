@@ -1,15 +1,14 @@
-import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 /** Shared unattended access boundary: Michi state is writable; an external MCP
  * tool is usable only when backgroundToolPolicy finds it read-only. Nobody is
  * there to approve anything else, so nothing else is offered. Native shell/exec and delegation to unconstrained workers are
  * deliberately not an alternative call path. */
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { McpClientManager, type McpToolInfo, type McpServerConfig } from '../mcpClientManager';
-import { readPiMcpServers } from '../piMcpConfig';
+import { withExternalServer, externalServerNames, validateToolInput, UnavailableExternalTool, type ExternalGatewayDependencies } from '../externalToolGateway';
 import { assertMaintenanceAuthority } from '../pages/maintenanceRepository';
 import type { MaintenanceExecutionContext } from '../pages/maintenanceWriter';
 import { PAGE_TOOL_NAMES } from '../../agents/pageToolNames';
-import { canUseExternalTool, readBackgroundToolOverrides, type BackgroundToolOverrides, type ExternalToolFacts } from './backgroundToolPolicy';
+
+export { isExternalReadOnlyTool } from '../externalToolGateway';
 
 export const MAINTENANCE_ACCESS_TOOL_NAMES = ['maintenance_list_tools', 'maintenance_call_tool'] as const;
 
@@ -25,33 +24,18 @@ const INTERNAL_TOOLS = new Set<string>([
 ]);
 
 export function isMaintenanceInternalTool(name: string): boolean { return INTERNAL_TOOLS.has(name); }
-export function isExternalReadOnlyTool(server: string, tool: McpToolInfo, overrides: BackgroundToolOverrides): boolean {
-  return canUseExternalTool('maintenance', {
-    server, tool: tool.name, annotations: tool.annotations as ExternalToolFacts['annotations'], taskSupport: tool.execution?.taskSupport,
-  }, overrides);
-}
-
 export interface MaintenanceAccessEntry {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
   execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult>;
 }
-export interface MaintenanceAccessDependencies {
+export interface MaintenanceAccessDependencies extends ExternalGatewayDependencies {
   internalTools(context: MaintenanceExecutionContext): MaintenanceAccessEntry[];
-  servers?: () => McpServerConfig[];
-  overrides?: () => BackgroundToolOverrides;
-  manager?: () => Pick<McpClientManager, 'connect' | 'callTool' | 'dispose'>;
   assertAuthority?: (context: MaintenanceExecutionContext) => void;
 }
 const result = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
 const failure = (error: unknown): CallToolResult => ({ content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true });
-class UnavailableTool extends Error {}
-const validator = new AjvJsonSchemaValidator();
-function validateInput(schema: Record<string, unknown>, args: Record<string, unknown>): void {
-  const validation = validator.getValidator(schema)(args);
-  if (!validation.valid) throw new Error(`Invalid tool arguments: ${validation.errorMessage}`);
-}
 const textSchema = { type: 'string', minLength: 1, maxLength: 200 };
 const schema = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object' as const, properties, required, additionalProperties: false as const });
 
@@ -70,27 +54,12 @@ export function createMaintenanceAccessTools(
     return context;
   };
   const internal = (context: MaintenanceExecutionContext) => deps.internalTools(context).filter(t => isMaintenanceInternalTool(t.name));
-  const withServer = async <T>(name: string, context: MaintenanceExecutionContext, signal: AbortSignal | undefined,
-    action: (manager: Pick<McpClientManager, 'connect' | 'callTool' | 'dispose'>, readOnly: McpToolInfo[], config: McpServerConfig) => Promise<T>): Promise<T> => {
-    // Do not fall back to a host desktop configuration for a cloud principal.
-    if (process.env.MICHI_CLOUD === '1') throw new Error('Background external tools require a local backend');
-    const config = (deps.servers ?? readPiMcpServers)().find(s => s.serverName === name);
-    if (!config) throw new UnavailableTool('Unknown configured external server. Use maintenance_list_tools to find alternatives.');
-    const manager = deps.manager?.() ?? new McpClientManager({ ownerUserId: context.ownerUserId });
-    try {
-      const { tools } = await manager.connect(config, signal);
-      signal?.throwIfAborted();
-      check(context);
-      const overrides = (deps.overrides ?? readBackgroundToolOverrides)();
-      return await action(manager, tools.filter(t => isExternalReadOnlyTool(config.serverName, t, overrides)), config);
-    } finally { await manager.dispose(); }
-  };
   const execute = (fn: (args: Record<string, unknown>, context: MaintenanceExecutionContext, signal?: AbortSignal) => Promise<CallToolResult>) =>
     async (args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> => {
       try {
         signal?.throwIfAborted();
         return await fn(args, check(), signal);
-      } catch (error) { signal?.throwIfAborted(); return error instanceof UnavailableTool ? result({ status: 'unavailable', message: error.message }) : failure(error); }
+      } catch (error) { signal?.throwIfAborted(); return error instanceof UnavailableExternalTool ? result({ status: 'unavailable', message: error.message }) : failure(error); }
     };
   return [
     {
@@ -103,10 +72,13 @@ export function createMaintenanceAccessTools(
         let entries: Array<{ name: string; description?: string; inputSchema: Record<string, unknown> }>;
         let servers: string[] | undefined;
         if (typeof args.server === 'string') {
-          entries = await withServer(args.server, context, signal, async (_manager, readOnly) => readOnly);
+          entries = await withExternalServer(args.server, context.ownerUserId, deps, signal, async (tools, isReadOnly) => {
+            check(context);
+            return tools.filter(isReadOnly);
+          });
         } else {
           entries = internal(context);
-          servers = process.env.MICHI_CLOUD === '1' ? [] : (deps.servers ?? readPiMcpServers)().map(s => s.serverName);
+          servers = externalServerNames(deps);
         }
         const page = entries.slice(offset as number, (offset as number) + 10)
           .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
@@ -121,18 +93,19 @@ export function createMaintenanceAccessTools(
       execute: execute(async (args, context, signal) => {
         if (typeof args.tool !== 'string' || !args.arguments || typeof args.arguments !== 'object' || Array.isArray(args.arguments)) throw new Error('tool and arguments are required');
         const input = args.arguments as Record<string, unknown>;
-        if (typeof args.server === 'string') return withServer(args.server, context, signal, async (manager, readOnly) => {
+        if (typeof args.server === 'string') return withExternalServer(args.server, context.ownerUserId, deps, signal, async (tools, isReadOnly, call) => {
+          check(context);
+          const readOnly = tools.filter(isReadOnly);
           const tool = readOnly.find(t => t.name === args.tool);
           if (!tool) return result({ status: 'unavailable', message: 'Not a read-only tool of this server; it was not run.', alternatives: readOnly.map(t => t.name) });
           // Fresh discovery per call prevents a previous list from authorizing a changed catalog.
           check(context);
-          validateInput(tool.inputSchema, input);
-          return manager.callTool(args.server as string, tool.name, input, signal);
+          return call(tool, input);
         });
         const tool = internal(context).find(t => t.name === args.tool);
         if (!tool) return result({ status: 'unavailable', message: 'Tool is not an available Michi-state operation. Try a listed tool.', alternatives: internal(context).map(t => t.name) });
         check(context);
-        validateInput(tool.inputSchema, input);
+        validateToolInput(tool.inputSchema, input);
         return tool.execute(input, signal);
       }),
     },

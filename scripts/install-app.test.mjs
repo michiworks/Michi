@@ -73,13 +73,8 @@ test('a missing build fails without touching the installed bundle', (t) => {
 
 // install.sh and `michi update` build with `npm run electron:build`, whose
 // postelectron:build hook already installs the bundle.
-test('only scripts/install-app.mjs copies the bundle into ~/Applications', () => {
+test('electron:build and bin/michi install the bundle through scripts/install-app.mjs', () => {
   assert.equal(JSON.parse(read('package.json')).scripts['postelectron:build'], 'node scripts/install-app.mjs');
-  for (const file of ['install.sh', 'bin/michi']) {
-    const text = read(file);
-    assert.doesNotMatch(text, /cp -R[^\n]*\.app/, `${file} copies the bundle itself`);
-    assert.doesNotMatch(text, /rm -rf[^\n]*(?:APP_DST|\bdst\b)/, `${file} removes the installed bundle itself`);
-  }
   assert.match(read('bin/michi'), /^\s*node "\$INSTALL_DIR\/scripts\/install-app\.mjs" --if-newer$/m);
 });
 

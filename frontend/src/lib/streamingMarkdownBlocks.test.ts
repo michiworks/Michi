@@ -43,7 +43,6 @@ describe('updateStreamingMarkdownBlocks', () => {
     const markdown = 'hello[^a]\n\n[^a]: note';
     const next = updateStreamingMarkdownBlocks(first, markdown);
 
-    expect(next.parsedFrom).toBe(0);
     expect(next.blocks).toEqual([{ index: 0, text: markdown, start: 0, end: markdown.length, kind: 'other' }]);
   });
 

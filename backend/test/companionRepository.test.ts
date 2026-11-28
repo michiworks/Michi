@@ -705,9 +705,6 @@ describe('Companion repository', () => {
         [{ kind: 'goal.add', payload: {} }, 400, 'invalid_request'],
         [{ kind: 'goal.add', payload: 'x' }, 400, 'invalid_request'],
         [{ kind: 'goal.update', payload: { goalId: 'cmg-missing', text: 'x' } }, 404, 'not_found'],
-        // Gone in P3: there is no heartbeat, and no quiet hours. The brief went in 2026-11-17.
-        [{ kind: 'checkins.update', payload: { brief: { enabled: false } } }, 400, 'invalid_request'],
-        [{ kind: 'quiet_hours.update', payload: { enabled: false } }, 400, 'invalid_request'],
         [{ kind: 'source.update', payload: { source: 'system', enabled: true } }, 400, 'invalid_request'],
         [{ kind: 'source.update', payload: { source: 'email', enabled: 'no' } }, 400, 'invalid_request'],
         [{ kind: 'pipeline.watch', payload: {} }, 400, 'invalid_request'],
@@ -958,9 +955,7 @@ describe('Companion repository', () => {
       assert.deepEqual(empty.settings, getCompanionSettings());
       assert.deepEqual([empty.items, empty.cards, empty.goals, empty.activity, empty.notes, empty.revision],
         [[], [], [], [], '', 0]);
-      assert.deepEqual(['brief' in empty, 'catchUp' in empty], [false, false], 'the brief and its "Since you left" line went on 2026-11-17');
       assert.deepEqual([empty.notesRevision, empty.rules, empty.reminders, empty.demotedSubtypes], [0, '', [], []]);
-      assert.equal('quietMessageIds' in empty, false, 'retired in v2: nothing in the conversation is hidden');
       assert.deepEqual(empty.counts, { needsYou: 0, newItems: 0, unreadMessages: 0 });
       assert.deepEqual(empty.conversation, conversation);
       assert.deepEqual([empty.welcome, empty.delegations, empty.notesOrigin, empty.checkinChanges],
@@ -988,10 +983,6 @@ describe('Companion repository', () => {
       assert.equal('reportedAt' in full.cards[0], false, 'the DTO has no internal fields');
       assert.deepEqual(full.goals.map((g) => g.id), [goal.id]);
       assert.deepEqual([full.notes, full.notesRevision], ['Watch CR-1', 1]);
-      getDb().prepare("INSERT INTO workspaces(id,name,owner_user_id,created_at,updated_at) VALUES (?,'Michi assistant',NULL,1,1)").run(ASSISTANT.workspaceId);
-      seedConversation({ nodeId: ASSISTANT.nodeId, workspaceId: ASSISTANT.workspaceId, title: 'Companion' });
-      getDb().prepare("INSERT INTO messages(id,node_id,role,content,seq,created_at) VALUES ('m-quiet',?,'assistant','Let me check CR-1 first.',1,?)").run(ASSISTANT.nodeId, T0);
-      assert.equal('quietMessageIds' in snapshotDto({ now: T0 + MINUTE, conversation }), false, 'nothing in the conversation is hidden any more');
       assert.equal(full.activity.length, 20);
       assert.equal(full.activity[0].kind, 'wake', 'newest run first');
       assert.equal(full.activity.find((run) => run.id === spoke.id)?.postedMessageId, companionPostId(spoke.id), 'Activity links a run to its post');
@@ -1052,7 +1043,6 @@ describe('Companion repository', () => {
       assert.deepEqual(status.sources.map((s) => [s.kind, s.state]), COMPANION_CONFIGURABLE_SOURCES.map((kind) => [kind, 'pending']));
       assert.deepEqual(status.auth, { valid: null, expiresAt: null, checkedAt: null });
       assert.deepEqual([status.lastCheckAt, status.nextCheckAt, status.nextHeartbeatAt, status.turnsToday, status.working], [null, null, null, 0, false]);
-      assert.equal('nextBriefAt' in status, false, 'the morning brief and its time went on 2026-11-17');
       markCompanionWelcomeDone(new Date(2026, 10, 5, 10, 30).getTime());
       setCompanionMetaNumber('companion:last_heartbeat_at', noon - 10 * MINUTE);
       recordRun({ kind: 'heartbeat', trigger: 'schedule', startedAt: noon - 10 * MINUTE, outcome: 'spoke', finishedAt: noon - 9 * MINUTE });

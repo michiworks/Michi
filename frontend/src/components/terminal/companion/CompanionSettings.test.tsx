@@ -13,6 +13,7 @@ import { SettingsBackContext, SettingsLayoutContext, SettingsOpenContext } from 
 import { settingsSearchIndex } from '../rail/settingsSearch';
 import { resetMetaAgentOverviewStore } from '../../../state/metaAgent/useMetaAgentOverview';
 import CompanionSettings from './CompanionSettings';
+import { onMichiSendRequest } from '../../../state/chatDraftRequests';
 
 const mocks = vi.hoisted(() => ({
   patch: vi.fn(),
@@ -25,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   fetchMetaAgent: vi.fn(),
   fetchOverview: vi.fn(),
   fetchAgentStatus: vi.fn(),
+  parseWatch: vi.fn(),
+  watchTeams: vi.fn(),
 }));
 const catalog = vi.hoisted(() => ({
   value: {
@@ -39,6 +42,8 @@ vi.mock('../../../services/api/companion', async (importOriginal) => ({
   saveCompanionRules: mocks.saveRules,
   saveCompanionNotes: mocks.saveNotes,
   updateCompanionGoal: mocks.updateGoal,
+  parseCompanionWatch: mocks.parseWatch,
+  fetchCompanionWatchTeams: mocks.watchTeams,
 }));
 vi.mock('../../../services/api/memories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/memories')>()),
@@ -107,6 +112,7 @@ beforeEach(() => {
   resetMetaAgentOverviewStore();
   mocks.fetchMetaAgent.mockResolvedValue(META_INFO);
   mocks.fetchOverview.mockResolvedValue(OVERVIEW);
+  mocks.watchTeams.mockResolvedValue([]);
   mocks.fetchAgentStatus.mockResolvedValue({
     runtime: 'claude', model: 'claude-opus-5.5', reasoning: 'xhigh', availableRuntimes: [{ id: 'claude', label: 'Claude', available: true }],
   });
@@ -131,12 +137,6 @@ describe('Settings › <name>', () => {
     expect(document.body.textContent).not.toMatch(/meta agent/i);
     expect(document.body.textContent).not.toMatch(/\bCompanion\b/);
     expect((within(section('Robin')).getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Robin');
-    // Moved away (Q31): Activity and the followed conversations are in the panel's menu; New conversation and History were already there.
-    for (const gone of ['Activity', 'Conversation', 'Pause', 'Your rules', 'Working notes', 'Goals', 'Pages upkeep', 'When Michi’s windows are closed']) {
-      expect(screen.queryByRole('region', { name: gone }), gone).toBeNull();
-    }
-    // The Codex and Kiro trust note is in the built-in docs (permissions.md) now.
-    expect(document.body.textContent).not.toContain('allowedTools');
   });
 
   it('shows every setting Settings search names on this page, by the same name', async () => {
@@ -154,8 +154,7 @@ describe('Settings › <name>', () => {
     const robin = section('Robin');
     const power = within(robin).getByRole('switch', { name: 'Robin' });
     expect(power.getAttribute('aria-checked')).toBe('false');
-    expect(row('Robin').textContent).toContain('Off · its button and Ctrl+J are hidden. Settings apply when on.');
-    for (const gone of ['1 hour', 'Until tomorrow', 'Until I resume', 'Resume']) expect(screen.queryByRole('button', { name: gone }), gone).toBeNull();
+    expect(row('Robin').textContent).toContain("Off · changes below apply when it's on");
     // Off: nothing is greyed out or folded away.
     expect(screen.getByRole('switch', { name: 'Michi conversations' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('heading', { name: 'Instructions' })).toBeTruthy();
@@ -180,11 +179,11 @@ describe('Settings › <name>', () => {
   it('says what it is doing beside its name only while it is on', () => {
     resetCompanionStoreForTests({ snapshot: named({ settings: { ...base.settings, paused: false } }) });
     const view = render(<CompanionSettings />);
-    expect(section('Robin').querySelector('.settings-section__aside')?.textContent).toMatch(/^Watching · /);
+    expect(row('Robin').querySelector('.settings-row__status')?.textContent).toMatch(/^Watching · /);
     view.unmount();
     resetCompanionStoreForTests({ snapshot: named({ settings: { ...base.settings, paused: true } }) });
     render(<CompanionSettings />);
-    expect(section('Robin').querySelector('.settings-section__aside')).toBeNull();
+    expect(row('Robin').querySelector('.settings-row__status')?.textContent).toBe('Off');
   });
 
   it('turns Auto-continue your chats on with one row, off by default', () => {
@@ -230,7 +229,7 @@ describe('Settings › <name>', () => {
     render(<SettingsOpenContext.Provider value={open}><CompanionSettings /></SettingsOpenContext.Provider>);
     await flush();
     expect(row('Conversations').textContent).toContain('Claude · Opus 5.5');
-    fireEvent.click(within(row('Conversations')).getByRole('button', { name: 'Runtime & model' }));
+    fireEvent.click(within(row('Conversations')).getByRole('button', { name: 'Conversations' }));
     expect(open).toHaveBeenLastCalledWith('runtime');
     const work = within(section('Model')).getByRole('combobox', { name: 'Background work' }) as HTMLSelectElement;
     expect(work.value).toBe('same');
@@ -241,12 +240,12 @@ describe('Settings › <name>', () => {
     }
   });
 
-  it('previews the rules, the notes\' room and goals, and Edit opens the rules in place', async () => {
+  it('previews the rules, the notes\' room and goals, and Edit opens the rules in place until Save', async () => {
     resetCompanionStoreForTests({ snapshot: named({ rules: 'Skip merged CRs.\nNo email at night.', notes: '', goals: [] }) });
     mocks.saveRules.mockResolvedValueOnce('Skip pipelines.');
     render(<CompanionSettings />);
-    expect(row('Your rules').querySelector('.settings-row__desc')?.textContent).toBe('Skip merged CRs.');
-    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('0 / 4000');
+    expect(row('Your rules').querySelector('.settings-row__desc')?.textContent).toBe('Skip merged CRs. No email at night.');
+    expect(row('Working notes').querySelector('.settings-row__desc')?.textContent).toBe('None');
     expect(row('Goals').querySelector('.settings-row__desc')?.textContent).toBe('None');
     expect(screen.queryByRole('textbox', { name: 'Your rules' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit your rules' }));
@@ -254,8 +253,8 @@ describe('Settings › <name>', () => {
     fireEvent.click(within(row('Your rules')).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(getCompanionState().snapshot?.rules).toBe('Skip pipelines.'));
     expect(mocks.saveRules).toHaveBeenCalledWith('Skip pipelines.');
-    fireEvent.click(screen.getByRole('button', { name: 'Done editing your rules' }));
-    expect(screen.queryByRole('textbox', { name: 'Your rules' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Your rules' })).toBeNull());
+    expect(row('Your rules').querySelector('.settings-row__desc')?.textContent).toBe('Skip pipelines.');
   });
 
   it('opens the notes in a large window, and keeps what the user is typing there when a check-in saves its own', async () => {
@@ -341,7 +340,7 @@ describe('Settings › <name>', () => {
     const open = vi.fn();
     render(<SettingsOpenContext.Provider value={open}><CompanionSettings /></SettingsOpenContext.Provider>);
     await waitFor(() => expect(row('Memory').textContent).toContain('Learn from conversations: Off'));
-    fireEvent.click(within(row('Memory')).getByRole('button', { name: 'Settings › Memory' }));
+    fireEvent.click(within(row('Memory')).getByRole('button', { name: 'Memory' }));
     expect(open).toHaveBeenLastCalledWith('memory');
   });
 
@@ -363,20 +362,13 @@ describe('Settings › <name>', () => {
     expect(mocks.undoDemotion).toHaveBeenCalledWith('email_unread');
   });
 
-  it('has no notification level or windows-closed link of its own: Settings › Notifications has them', () => {
-    render(<CompanionSettings />);
-    expect(screen.queryByRole('region', { name: 'Notifications' })).toBeNull();
-    expect(screen.queryByRole('radiogroup', { name: 'Robin notifications' })).toBeNull();
-    expect(screen.queryByText(/windows are closed/)).toBeNull();
-  });
-
   it('still shows Background work and Pages on a backend without check-ins', async () => {
     resetCompanionStoreForTests({ availability: 'unavailable' });
     render(<CompanionSettings />);
     await flush();
     expect(screen.getByText('Michi’s check-ins aren’t available on this backend.')).toBeTruthy();
     expect(within(section('Model')).getByRole('combobox', { name: 'Background work' })).toBeTruthy();
-    expect(within(section('Pages')).getByRole('switch', { name: 'Keep workspace homes up to date' })).toBeTruthy();
+    expect(within(section('Pages')).getByRole('switch', { name: 'Keep workspace overviews up to date' })).toBeTruthy();
     // Home's recommendations, moved here from Appearance, are what Pages upkeep writes.
     fireEvent.click(within(section('Pages')).getByRole('switch', { name: 'Pages recommendations on Home' }));
     expect(prefsMock.setPref).toHaveBeenCalledWith('homeRecommendations', !DEFAULT_PREFS.homeRecommendations);

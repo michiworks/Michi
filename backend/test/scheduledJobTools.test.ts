@@ -25,7 +25,8 @@ import {
   type ScheduledJobToolDeps,
   type ScheduledJobToolName,
 } from '../src/agents/scheduledJobTools';
-import { CHAT_ONLY_BUILTIN_TOOLS, listEnabledBuiltinTools } from '../src/agents/builtinTools';
+import { CHAT_ONLY_BUILTIN_TOOLS, SCHEDULE_TIME_GUIDANCE, SCHEDULE_TIME_UPDATE_NOTE, listEnabledBuiltinTools } from '../src/agents/builtinTools';
+import { assistantTool } from '../src/assistant/tools';
 import { McpSlotRegistry, buildMcpServerForSlot } from '../src/services/mcpServer';
 import { buildPiTools } from '../src/agents/pi/piTools';
 import { buildPreamble } from '../src/agents/preamble';
@@ -142,13 +143,54 @@ describe('scheduled job agent tools', () => {
     assert.equal(asked[0].approveLabel, 'Create');
     const lines = asked[0].lines.join('\n');
     assert.match(lines, /Workspace: Research/);
-    assert.match(lines, /Schedule: Every 1 hour, first run Oct 16, 2026, 22:00 GMT\+9/);
+    assert.match(lines, /Schedule: Every 1 hour, first run Friday, Oct 16, 2026, 22:00 GMT\+9 \(in 1h\)/);
     assert.match(lines, /Permissions: Trust: tools run without asking/);
     assert.match(lines, /Prompt: “Summarize overnight changes\.”/);
     const [job] = scheduler.listJobs();
     assert.equal(job.workspaceId, 'ws-a');
     assert.equal(job.permissionMode, 'trust');
     assert.deepEqual(changes.map((change) => change.change), ['created']);
+  });
+
+  test('the card draws a create: a weekly time as a week strip, the rest as chips, the prompt folded', async () => {
+    parse(await call('create_scheduled_job', {
+      ...hourly, schedule: { kind: 'cron', expression: '30 18 * * 1-5', timezone: 'Asia/Tokyo' }, sessionMode: 'persistent', notify: true,
+    }));
+    const drawn = asked[0].presentation!;
+    assert.deepEqual([drawn.verb, drawn.subject, drawn.week], ['Create', 'Digest', { days: [1, 2, 3, 4, 5], time: '18:30', zone: 'GMT+9' }]);
+    // Friday 21:00 in Tokyo: the next weekday run is Monday's.
+    assert.match(drawn.facts!.find((fact) => fact.icon === 'time-limit')!.text, /^\d+ minutes?$/);
+    assert.deepEqual(drawn.facts!.filter((fact) => fact.icon !== 'time-limit'), [
+      { icon: 'next', text: 'First run Mon, Oct 19 · in 2d 21h' },
+      { icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' },
+      { icon: 'thread', text: 'One thread' },
+      { icon: 'notify', text: 'Notify' },
+      { icon: 'workspace', text: 'Research' },
+    ]);
+    assert.deepEqual(drawn.body, { text: 'Summarize overnight changes.' });
+    assert.equal(drawn.danger, undefined);
+
+    // A schedule the strip cannot draw is a chip, and the first run says its time.
+    parse(await call('create_scheduled_job', { ...hourly, name: 'Hourly' }));
+    assert.equal(asked[1].presentation!.week, undefined);
+    assert.deepEqual(asked[1].presentation!.facts!.slice(0, 2), [
+      { icon: 'schedule', text: 'Every 1 hour' },
+      { icon: 'next', text: 'First run today 22:00 · in 1h' },
+    ]);
+  });
+
+  test('run and delete draw their facts too; a delete is drawn as one, and a change keeps its before → after lines', async () => {
+    parse(await call('create_scheduled_job', { ...hourly, permissionMode: 'yolo' }));
+    const [job] = scheduler.listJobs();
+    parse(await call('run_scheduled_job', { jobId: job.id }));
+    assert.deepEqual(asked[1].presentation!.facts![0], { icon: 'permissions', strong: 'YOLO', text: 'full access, without asking', tone: 'danger' });
+    assert.deepEqual(asked[1].presentation!.body, { text: hourly.prompt });
+    parse(await call('update_scheduled_job', { jobId: job.id, name: 'Weekly' }));
+    assert.deepEqual(asked[2].presentation, { verb: 'Change', subject: 'Digest' });
+    parse(await call('delete_scheduled_job', { jobId: job.id }));
+    const removed = asked[3].presentation!;
+    assert.deepEqual([removed.danger, removed.verb, removed.subject], [true, 'Delete', 'Weekly']);
+    assert.deepEqual(removed.facts!.map((fact) => [fact.text, fact.tone]), [['The job', 'danger'], ['Its run history', 'danger'], ['Its threads stay', undefined]]);
   });
 
   test('a temporary chat creates no job and changes one only to pause it, asking no one', async () => {
@@ -223,6 +265,30 @@ describe('scheduled job agent tools', () => {
     assert.match(asked[0].lines.join('\n'), /Once at Oct 17, 2026, 09:00 GMT\+9/);
     assert.match(errorText(await call('create_scheduled_job', { ...hourly, schedule: { kind: 'at', at: 'tomorrow' } })),
       /schedule\.at must be an ISO 8601 date-time/);
+  });
+
+  test('after midnight the result and the card say when a "tomorrow" run fires: its weekday, local time and how far away', async () => {
+    // 01:12 on Thursday 26 Nov in Tokyo: "明天早上 9 点" is Thursday 09:00, 7h48m away; Friday's 09:00 is 31h48m away.
+    deps = { ...deps, clock: () => Date.parse('2026-11-25T16:12:00Z') };
+    const result = parse(await call('create_scheduled_job', { ...hourly, name: 'Look at the CR', schedule: { kind: 'at', at: '2026-11-26T09:00:00+09:00' } }));
+    assert.deepEqual(result.now, { at: '2026-11-25T16:12:00.000Z', local: 'Nov 26, 2026, 01:12 GMT+9', weekday: 'Thursday' });
+    assert.deepEqual(result.job.nextRun, { at: '2026-11-26T00:00:00.000Z', local: 'Nov 26, 2026, 09:00 GMT+9', weekday: 'Thursday', fromNow: 'in 7h48m' });
+    assert.match(asked[0].lines.join('\n'), /first run Thursday, Nov 26, 2026, 09:00 GMT\+9 \(in 7h48m\)/);
+    // Read a day late, the run is a day and a half away, and the result says so.
+    const late = parse(await call('create_scheduled_job', { ...hourly, name: 'Late', schedule: { kind: 'at', at: '2026-11-27T09:00:00+09:00' } }));
+    assert.deepEqual([late.job.nextRun.weekday, late.job.nextRun.fromNow], ['Friday', 'in 31h48m']);
+    // Moving it, the card and the result say the new run's day and distance.
+    const moved = parse(await call('update_scheduled_job', { jobId: late.job.jobId, schedule: { kind: 'at', at: '2026-11-26T09:00:00+09:00' } }));
+    assert.match(asked[2].lines.join('\n'),
+      /^Schedule: Once at Nov 27, 2026, 09:00 GMT\+9 → Once at Nov 26, 2026, 09:00 GMT\+9, next run Thursday, Nov 26, 2026, 09:00 GMT\+9 \(in 7h48m\)$/m);
+    assert.equal(moved.job.nextRun.fromNow, 'in 7h48m');
+    assert.equal(moved.now.weekday, 'Thursday');
+    // Two days or more read in days; the list has the local time now too.
+    const later = parse(await call('create_scheduled_job', { ...hourly, name: 'Later', schedule: { kind: 'at', at: '2026-11-29T05:12:00+09:00' } }));
+    assert.equal(later.job.nextRun.fromNow, 'in 3d 4h');
+    const list = parse(await call('list_scheduled_jobs', {}));
+    assert.deepEqual(list.now, result.now);
+    assert.deepEqual(list.jobs.map((job: any) => job.nextRun.fromNow), ['in 7h48m', 'in 7h48m', 'in 3d 4h']);
   });
 
   test('list says when another Michi instance schedules the jobs', async () => {
@@ -449,7 +515,10 @@ describe('scheduled job agent tools', () => {
       assert.equal(parse(await call('create_scheduled_job', { ...hourly, name: 'From Today' })).status, 'declined');
       turn('turn-next');
       assert.equal(parse(await call('create_scheduled_job', { ...hourly, name: 'Carried' })).status, 'declined', 'what its session took in earlier');
-      assert.deepEqual(asked.map((request) => request.lines.at(-1)), Array(3).fill('Michi asks because this conversation read content from outside it.'));
+      // The reason sits before the quoted prompt, which stays the card's last line.
+      assert.deepEqual(asked.map((request) => request.lines.at(-2)), Array(3).fill('Michi asks because this conversation read content from outside it.'));
+      assert.ok(asked.every((request) => request.lines.at(-1)!.startsWith('Prompt: “')));
+      assert.deepEqual(asked.map((request) => request.presentation?.note), Array(3).fill('This conversation read outside content'));
       assert.deepEqual(scheduler.listJobs().map((job) => job.name), ['Digest'], 'only the clean turn\'s job');
 
       // With the setting on it asks as it always did: no reason needed.
@@ -458,6 +527,7 @@ describe('scheduled job agent tools', () => {
       assert.equal(parse(await call('create_scheduled_job', { ...hourly, name: 'Asked' })).status, 'created');
       assert.equal(asked.length, 4);
       assert.equal(asked[3].lines.some((line) => line.startsWith('Michi asks because')), false);
+      assert.equal(asked[3].presentation?.note, undefined);
     });
 
     test('off: the assistant\'s conversation asks the same in such a turn', async () => {
@@ -586,6 +656,11 @@ describe('askUserScheduledJobApprover', () => {
     });
     assert.deepEqual(await approver('Create')(request), { approved: true });
     assert.equal(question, 'Create scheduled job “Digest”?\nSchedule: Every 1 hour\nPermissions: Trust');
+    let marked: unknown;
+    await askUserScheduledJobApprover(async (questions) => { marked = questions[0].approval; return null; })(
+      { ...request, presentation: { verb: 'Create', subject: 'Digest', facts: [{ icon: 'workspace', text: 'Research' }] } });
+    assert.deepEqual(marked, { approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'Digest', facts: [{ icon: 'workspace', text: 'Research' }] },
+      'the question names its choices for the card, and carries how to draw it');
     assert.deepEqual(await approver('Cancel')(request), { approved: false, reason: 'declined' });
     assert.deepEqual(await approver('make it daily')(request), { approved: false, reason: 'declined', note: 'make it daily' });
     assert.deepEqual(await approver(null)(request), { approved: false, reason: 'no_answer' });
@@ -613,7 +688,7 @@ describe('scheduled job tool registration', () => {
     return Object.keys((buildMcpServerForSlot(slot) as any)._registeredTools);
   }
 
-  function piToolNames(owner: unknown): string[] {
+  function piTools(owner: unknown): Array<{ name: string; description: string }> {
     configureRuntimeDeps({
       historyStore: { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null } as any,
       agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider: 'x', modelByRuntime: {}, reasoningByRuntime: {} }), resolveModel: () => '', resolveReasoning: () => undefined } as any,
@@ -624,11 +699,13 @@ describe('scheduled job tool registration', () => {
       return buildPiTools({
         bridge: {} as any, cwd: '/tmp', parentChatId: 'p', workspaceId: 'ws-a', enableFollowUps: true,
         imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type, owner,
-      } as any).map((tool: any) => tool.name);
+      } as any);
     } finally {
       __resetRuntimeDeps();
     }
   }
+
+  const piToolNames = (owner: unknown): string[] => piTools(owner).map((tool) => tool.name);
 
   const preamble = () => buildPreamble({ enableFollowUps: false, cwd: '/tmp/x' });
 
@@ -662,6 +739,23 @@ describe('scheduled job tool registration', () => {
 
     delete process.env.MICHI_CLOUD;
     assert.match(preamble(), /create_scheduled_job/);
+  });
+
+  test('every runtime and the Scheduled window read "tomorrow" said after midnight by the same words', () => {
+    delete process.env.MICHI_CLOUD;
+    delete process.env.MICHI_SCHEDULED_JOBS;
+    const slot = new McpSlotRegistry().create(`slot-${Math.random()}`, '/tmp', null, callbacks() as never);
+    const mcp = (buildMcpServerForSlot(slot) as any)._registeredTools;
+    const pi = piTools(chatOwner('n-a'));
+    const described = (name: ScheduledJobToolName) => [
+      mcp[name].description as string,
+      pi.find((tool) => tool.name === name)!.description,
+      assistantTool(name)!.description,
+    ];
+    assert.match(SCHEDULE_TIME_GUIDANCE, /Between 00:00 and 04:59 .*the same calendar day/);
+    for (const description of described('create_scheduled_job')) assert.ok(description.includes(SCHEDULE_TIME_GUIDANCE), description);
+    for (const description of described('update_scheduled_job')) assert.ok(description.includes(SCHEDULE_TIME_UPDATE_NOTE), description);
+    for (const description of described('list_scheduled_jobs')) assert.match(description, /the local time now/);
   });
 
   test('they are never offered as Agent capabilities', () => {

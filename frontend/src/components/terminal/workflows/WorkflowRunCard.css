@@ -1,16 +1,16 @@
-/* The chat's workflow card: same layout and status chip as the drawer's
-   run card (backgroundWork/WorkflowWorkCard.tsx), with the composer's
-   corners so the two stacked boxes match. The multi-model card
-   (MultiModelRunCard.css) wears the same shell. */
+/* The shell of every in-chat card (workflow, multi-model, delegation): square,
+   on --term-surface, a 1px --term-line border, 12px 14px of padding. The
+   header is [kind icon] Title … [status chip]; a card that needs you adds the
+   waiting bar at its left edge (MultiModelRunCard.css .is-plan). */
 .workflow-run-card {
-  --workflow-card-bg: color-mix(in srgb, var(--term-alt) 32%, var(--term-surface));
+  --workflow-card-bg: var(--term-surface);
   min-width: 0;
   border: 1px solid var(--term-line);
-  border-radius: var(--term-composer-radius);
+  border-radius: 0;
   background: var(--workflow-card-bg);
   font-family: var(--ui-font);
   transition: border-color var(--t-soft) var(--t-ease), background var(--t-quick) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
-  padding: 12px 14px 11px;
+  padding: 12px 14px;
 }
 
 /* The whole card opens the run; its › is the keyboard target. */
@@ -49,12 +49,29 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
+.workflow-run-card__icon-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+}
 .workflow-run-card__icon {
   flex-shrink: 0;
   color: var(--term-mauve);
 }
 
-/* The name wraps (two lines at most) instead of cutting to one on a phone. */
+/* The run card's name, in its header's row: one line, cut with an ellipsis (its full text is the open run). */
+.workflow-run-card__name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-fg);
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  line-height: 1.35;
+}
+/* The plan card's name wraps (two lines at most) instead of cutting to one on a phone. */
 .workflow-run-card__title {
   margin: 7px 0 0;
   color: var(--term-fg);
@@ -68,7 +85,7 @@
   overflow: hidden;
 }
 .workflow-run-card__description {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   color: var(--term-mid);
   font-size: var(--fs-md);
   line-height: 1.55;
@@ -99,8 +116,8 @@
 }
 .workflow-run-card__count {
   color: var(--term-muted);
-  font-family: var(--font-mono);
   font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .workflow-run-card__count b {
@@ -148,18 +165,20 @@
 
 .workflow-run-card__foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 12px;
   min-width: 0;
   color: var(--term-muted);
   font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 .workflow-run-card__sep {
   opacity: 0.6;
 }
 .workflow-run-card__mono {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 /* The › reads as a cue; its padding gives the keyboard target a usable box. */
 .workflow-run-card__open {
@@ -434,4 +453,22 @@ button.workflow-fold__row:active {
 }
 .workflow-pane-toggle[data-error] {
   color: var(--term-danger-text);
+}
+
+.workflow-step-runs {
+  margin-top: 4px;
+  cursor: default;
+}
+.workflow-step-runs > .workflow-run-card__step {
+  max-width: 100%;
+  font-size: var(--fs-sm);
+}
+.workflow-step-runs > ul {
+  margin: 0 0 0 16px;
+  padding: 0;
+  border-left: 1px solid var(--term-line);
+}
+.workflow-step-runs button.background-work-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }

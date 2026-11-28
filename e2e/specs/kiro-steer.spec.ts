@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
 import { KIRO_HARNESS } from '../../runtime/src/adapters/kiro/kiroDescriptor';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
+import { CAPABILITY_KEYS, invisibleSlot, slot } from '../../shared/src/harness';
 
 for (const accepted of [true, false]) {
   test(`Kiro native Steer ${accepted ? 'keeps accepted input as a Steered message' : 'retains rejected input'} without a second turn`, async ({ page }, info) => {
@@ -63,10 +64,11 @@ for (const accepted of [true, false]) {
     await expect(page.getByText('Kiro is working on the current turn.').first()).toBeVisible();
     await editor.fill('Please focus on the native fork behavior');
     await page.getByRole('button', { name: /^Send next/ }).click();
-    await expect(page.getByRole('button', { name: 'Steer now', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('kiro-steer-desktop.png'), animations: 'disabled' });
     await page.setViewportSize({ width: 390, height: 844 });
-    const button = page.getByRole('button', { name: 'Steer now', exact: true });
+    const button = page.getByRole('button', { name: 'Steer', exact: true });
+    await expect(button).toHaveText('1');
     const bounds = await button.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
@@ -168,3 +170,62 @@ for (const status of [200, 403, 409]) {
     expect(commandCount).toBe(0);
   });
 }
+
+test('a Claude chat steers while the default runtime cannot', async ({ page }) => {
+  const harness = (steer: 'native' | 'invisible') => Object.fromEntries(CAPABILITY_KEYS.map((key) =>
+    [key, key === 'steer' && steer === 'native' ? slot('native', 'native') : invisibleSlot()]));
+  const steers: string[] = [];
+  const workspace = {
+    workspace: { id: 'claude-ws', name: 'Claude steer', active_tree_id: 'claude-tree', created_at: 1 },
+    trees: [{ id: 'claude-tree', workspace_id: 'claude-ws', root_node_id: 'claude-node', name: 'Claude', created_at: 1, last_active_at: 1 }],
+    nodes: [{ id: 'claude-node', workspace_id: 'claude-ws', tree_id: 'claude-tree', kind: 'chat', title: 'Claude', runtime_id: 'claude', status: 'idle', created_at: 1 }],
+    edges: [], contexts: [], messages: [],
+  };
+  await installMockApi(page, { workspaces: [workspace], custom: async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/agent/status')) {
+      await route.fulfill({ json: { runtime: 'antigravity', label: 'Antigravity', hasRequiredKey: true,
+        capabilities: { modes: false, permissions: true, models: false, reasoning: false },
+        capabilityDescriptor: harness('invisible'),
+        availableRuntimes: [
+          { id: 'antigravity', label: 'Antigravity', available: true, modes: false, harness: harness('invisible') },
+          { id: 'claude', label: 'Claude', available: true, modes: true, harness: harness('native') },
+        ] } });
+      return true;
+    }
+    if (url.pathname.endsWith('/steer')) {
+      steers.push(route.request().postDataJSON().text);
+      await route.fulfill({ json: { accepted: false, reason: 'no_active_turn' } });
+      return true;
+    }
+    return false;
+  } });
+  await page.addInitScript(() => {
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false }));
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (/\/chats\/[^/]+\/message$/.test(url)) {
+        const encoder = new TextEncoder();
+        return new Response(new ReadableStream({ start(controller) {
+          controller.enqueue(encoder.encode('event: turn_start\ndata: {"turnId":"t1","assistantId":"a1","userText":"Start","seq":0}\n\n'));
+          controller.enqueue(encoder.encode('event: chunk\ndata: {"text":"Claude is working."}\n\n'));
+        } }), { headers: { 'content-type': 'text/event-stream' } });
+      }
+      return original(input, init);
+    };
+  });
+  await page.goto('/');
+  await page.locator('.terminal-sidebar [data-sidebar-row="claude-node"]').click();
+  const editor = page.locator(COMPOSER_EDITOR).first();
+  await editor.fill('Start');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(page.getByText('Claude is working.').first()).toBeVisible();
+  await editor.fill('Take the shorter path');
+  await page.getByRole('button', { name: /^Send next/ }).click();
+  const steer = page.getByRole('button', { name: 'Steer', exact: true });
+  await expect(steer).toBeVisible();
+  await steer.click();
+  await expect.poll(() => steers.length).toBe(1);
+  expect(steers[0]).toContain('Take the shorter path');
+});

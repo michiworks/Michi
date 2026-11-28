@@ -26,9 +26,11 @@ import {
   type CompanionTodayHealth,
   type CompanionTodayView,
 } from '../../../state/companion/companionToday';
-import { CompanionItemLine, CompanionItemRow } from './CompanionItemRow';
+import { CompanionItemLine, CompanionItemRow, companionLinesMix } from './CompanionItemRow';
 import { CompanionWorkProvider, type CompanionWorkActions } from './CompanionItemWork';
-import { useOptionalChatProjects } from '../../../state/chatStore';
+import { useOptionalChatProjects, useOptionalStructuralSelector } from '../../../state/chatStore';
+import type { ChatNodeState } from '../../../state/chatTypes';
+import { waitEndedHere } from '../../../state/endedWaits';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
 import { isLocalConnectionId } from '../../../config/backendIdentity';
@@ -110,7 +112,7 @@ function MovedOffRow({ change, name, settings }: { change: CompanionCheckinChang
       <span className="companion-moved__title" title={title}><CompanionVisibleText text={title} /></span>
       <p className="companion-moved__by" title={change.reason ?? undefined}>
         {MOVED_BY[change.action] ?? 'Changed'} by {name}
-        {change.reason && <> — <CompanionVisibleText text={change.reason} /></>}
+        {change.reason && <> — <CompanionVisibleText text={change.reason} wrap /></>}
       </p>
       <span className="companion-moved__acts">
         <button type="button" className="companion-link-btn" disabled={busy} aria-label={`Undo: ${title}`}
@@ -252,6 +254,26 @@ function foldsTo(view: CompanionTodayView, id: string): string[] {
   return [];
 }
 
+const NONE_ENDED = '';
+
+/**
+ * The snapshot's items without the conversations' waits this window saw
+ * answered since: their rows leave in the frame the permission slot and the
+ * Needs you notice let them go (UX-AT-07), not a snapshot later.
+ */
+function useItemsStillWaiting(items: readonly CompanionItemDto[]): readonly CompanionItemDto[] {
+  const select = React.useCallback((nodes: Record<string, ChatNodeState>) => {
+    const ended = items.filter((item) => waitEndedHere(item, nodes)).map((item) => item.id);
+    return ended.length > 0 ? ended.join('\n') : NONE_ENDED;
+  }, [items]);
+  const ended = useOptionalStructuralSelector(select);
+  return useMemo(() => {
+    if (ended === NONE_ENDED) return items;
+    const gone = new Set(ended.split('\n'));
+    return items.filter((item) => !gone.has(item.id));
+  }, [items, ended]);
+}
+
 /**
  * Today: what Michi cannot do, then how many things wait on the user and the
  * rows that are those things, then their own work and the rest, folded away
@@ -274,9 +296,10 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
   const clock = useMinuteClock(true);
   const work = useWorkActions(snapshot, onOpenWork);
   const panel = useCompanionPanel();
+  const items = useItemsStillWaiting(snapshot.items);
   const view = useMemo(
-    () => companionTodayView({ items: snapshot.items, groups: snapshot.groups, settings: snapshot.settings, activity: snapshot.activity }, clock),
-    [snapshot.items, snapshot.groups, snapshot.settings, snapshot.activity, clock],
+    () => companionTodayView({ items, groups: snapshot.groups, settings: snapshot.settings, activity: snapshot.activity }, clock),
+    [items, snapshot.groups, snapshot.settings, snapshot.activity, clock],
   );
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (key: string) => setOpen((current) => {
@@ -344,10 +367,14 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
       focused={entry.items.some((item) => item.id === highlight?.id)}
       restored={restored} onOpen={onOpenItem} onAsk={onAsk} />
   );
-  const line = (entry: CompanionTodayEntry) => (
-    <CompanionItemLine key={entry.key} entry={entry} clock={clock} open={open} onToggle={toggle} onOpen={onOpenItem} onAsk={onAsk}
-      focused={entry.items.some((item) => item.id === highlight?.id)} restored={restored} />
-  );
+  // Lines from more than one source carry their icons (companionLinesMix).
+  const lines = (entries: readonly CompanionTodayEntry[]) => {
+    const withIcon = companionLinesMix(entries);
+    return entries.map((entry) => (
+      <CompanionItemLine key={entry.key} entry={entry} clock={clock} open={open} onToggle={toggle} onOpen={onOpenItem} onAsk={onAsk}
+        focused={entry.items.some((item) => item.id === highlight?.id)} restored={restored} withIcon={withIcon} />
+    ));
+  };
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const disband = async (id: string, stop: boolean) => {
     setBusyGroup(id);
@@ -362,7 +389,7 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
   const foldOf = (fold: CompanionTodayFold) => (
     <Fold key={fold.key} id={fold.key} summary={fold.summary} meta={fold.group ? undefined : fold.meta} count={fold.count}
       icon={fold.group ? FolderIcon : FOLD_ICON[fold.key]} open={open.has(fold.key)} onToggle={toggle}>
-      {fold.entries.map(line)}
+      {lines(fold.entries)}
       {fold.group && <div className="companion-card__actions">
         <Button size="sm" variant="ghost" disabled={busyGroup === fold.key} onClick={() => { void disband(fold.key, false); }}>Disband group</Button>
         <Button size="sm" variant="ghost" disabled={busyGroup === fold.key} onClick={() => { void disband(fold.key, true); }}>Stop grouping by {fold.group.basis}</Button>
@@ -392,11 +419,11 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
         )}
       </div>
       {view.waiting.rows.length > 0 && (
-        <section className="companion-section companion-group" aria-label="Waiting on you">
+        <section className="companion-section companion-group" aria-label="Needs you">
           {view.waiting.rows.map(row)}
           {view.waiting.spill.length > 0 && (
             <Fold id={SPILL} className="companion-fold--spill" open={open.has(SPILL)} onToggle={toggle}
-              summary={`${view.waiting.spillCount} more waiting on you`}
+              summary={`${view.waiting.spillCount} more need you`}
               meta={view.waiting.spill.length === 1 ? '1 row' : `${view.waiting.spill.length} rows`}>
               {view.waiting.spill.map(row)}
             </Fold>
@@ -417,7 +444,7 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
           {view.aside.entries.length > 0 && (
             <Fold id={ASIDE} icon={DigestIcon} count={view.aside.count} open={open.has(ASIDE)} onToggle={toggle}
               summary={view.aside.entries.some(entry => entry.items.some(item => item.triage?.choice === 'digest')) ? 'Your digest' : 'Tucked away'}>
-              {view.aside.entries.map(line)}
+              {lines(view.aside.entries)}
             </Fold>
           )}
           {movedOff.length > 0 && (

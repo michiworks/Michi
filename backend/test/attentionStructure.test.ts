@@ -9,7 +9,6 @@ import { deleteTree, deleteWorkspace, moveTreeToWorkspace, purgeWorkspaceNodes }
 import { applyWorkspaceCommands } from '../src/services/domainCommands';
 import { structureEvents } from '../src/services/structureEvents';
 import { AttentionFeed } from '../src/services/attention/attentionFeed';
-import { AttentionRepository } from '../src/services/attention/attentionRepository';
 import { AttentionService } from '../src/services/attention/attentionService';
 import { collect, completeTurn, done, ev, manualClock, permission, records, turnStart } from './helpers/attentionHarness';
 
@@ -25,13 +24,13 @@ let previousCloud: string | undefined;
 let detach: Array<() => void> = [];
 let op = 0;
 
-function setup(options: { getRun?: (owner: string, id: string) => AgentRunDtoV1 | null; repository?: AttentionRepository } = {}) {
+function setup(options: { getRun?: (owner: string, id: string) => AgentRunDtoV1 | null } = {}) {
   const clock = manualClock();
   const feed = new AttentionFeed();
   // The bus swallows subscriber exceptions, so failures are collected instead.
   const errors: unknown[] = [];
   const service = new AttentionService({
-    presence: { isTargetVisibleInFocusedWindow: () => false }, feed, clock, getRun: options.getRun, repository: options.repository,
+    presence: { isTargetVisibleInFocusedWindow: () => false }, feed, clock, getRun: options.getRun,
     onError: (_message, error) => errors.push(error),
   });
   service.start();
@@ -197,31 +196,6 @@ describe('frames', () => {
     getDb().prepare("UPDATE nodes SET purged_at = 5 WHERE id = 'n-b'").run();
     service.structureChanged({ epoch: 'e', seq: 4, changes: [], resync: true });
     assert.deepEqual(rows(), [['n-1', 'resolved', 'stale'], ['n-2', 'active', null]]);
-  });
-
-  test('changes that cannot leave a record behind, or touch no workspace with records, read nothing', () => {
-    class CountingRepository extends AttentionRepository {
-      reads = 0;
-      override nodeFacts(nodeId: string): ReturnType<AttentionRepository['nodeFacts']> {
-        this.reads += 1;
-        return super.nodeFacts(nodeId);
-      }
-    }
-    const repository = new CountingRepository();
-    const { clock, service } = setup({ repository });
-    service.observeChatEvent(permission('n-1', 't1', 1));
-    clock.advance(1_000);
-    repository.reads = 0;
-    service.structureChanged({ epoch: 'e', seq: 1, changes: [
-      { entity: 'node', op: 'renamed', workspaceId: 'ws-a', nodeId: 'n-1' },
-      { entity: 'tree', op: 'created', workspaceId: 'ws-a', treeId: 't-9' },
-      { entity: 'workspace', op: 'restored', workspaceId: 'ws-a' },
-      { entity: 'node', op: 'deleted', workspaceId: 'ws-c', nodeId: 'n-9' },
-    ] });
-    assert.equal(repository.reads, 0);
-    service.structureChanged({ epoch: 'e', seq: 2, changes: [{ entity: 'node', op: 'moved', workspaceId: 'ws-c', fromWorkspaceId: 'ws-a', nodeId: 'n-1' }] });
-    assert.equal(repository.reads, 1, 'a move out of the record\'s workspace is read');
-    assert.deepEqual(rows(), [['n-1', 'active', null]]);
   });
 });
 

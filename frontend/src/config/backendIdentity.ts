@@ -19,6 +19,11 @@ export function remoteEntityIdentity(id: string): { connectionId: string; id: st
   return { connectionId, id: serverId };
 }
 
+/** The connection a renderer id belongs to: its `remote:` prefix's, else this machine's. */
+export function entityConnectionId(id: string): string {
+  return remoteEntityIdentity(id)?.connectionId ?? LOCAL_BACKEND_CONNECTION_ID;
+}
+
 /** Fail-closed: any `remote:` id, a malformed one included, is not this machine's. */
 export function namesRemoteEntity(id: string): boolean {
   return id.startsWith(PREFIX);
@@ -62,11 +67,12 @@ const entityArrays = new Set(['nodeIds', 'chatIds', 'treeIds', 'childrenIds', 'm
 const encodedFields = new Set(['blocks', 'digest', 'composer_draft', 'metadata', 'trim_snapshot']);
 const entityRoutes = new Set(['workspaces', 'trees', 'nodes', 'chats', 'files', 'artifacts']);
 /** Objects keyed by entity ID, e.g. the liveness feed's `backgroundSubagents.nodes` (node id → agent ids). */
-const entityKeyedContexts = new Set(['cursors', 'sourceFingerprints', 'backgroundSubagentNodes']);
+const entityKeyedContexts = new Set(['cursors', 'sourceFingerprints', 'backgroundSubagentNodes', 'backgroundTaskNodes']);
 
 function childContext(context: string, key: string): string {
   if (context === 'digest' && key === 'sources') return 'digestSources';
   if (context === 'backgroundSubagents' && key === 'nodes') return 'backgroundSubagentNodes';
+  if (context === 'backgroundTasks' && key === 'nodes') return 'backgroundTaskNodes';
   return key;
 }
 

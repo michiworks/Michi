@@ -7,8 +7,7 @@
  *
  * Parent types:
  *  - Parent Agent Run → uses the Parent Run's persisted effective policy.
- *  - Parent chat with a primary Agent → workspace policy ∩ primary-Agent policy.
- *  - Ordinary Parent chat → workspace effective policy.
+ *  - Parent chat → workspace effective policy.
  *  - Parentless manual Run → workspace effective policy.
  *
  * Exclusions (never copied into a snapshot):
@@ -19,7 +18,6 @@
  */
 
 import type { AgentPermissionPolicyV1 } from 'michi-shared';
-import { intersectPermissionPolicies } from './effectivePermissionPolicy';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -61,12 +59,10 @@ export interface ParentPermissionPort {
   getRunEffectivePolicy(ownerUserId: string, parentRunId: string): AgentPermissionPolicyV1 | null;
 
   /**
-   * Returns the effective permission ceiling for a Parent chat node. This is
-   * typically the workspace policy, optionally intersected with a conversation-
-   * scoped primary-Agent policy when one is active on the chat. Returns null
-   * when the workspace or chat is unavailable.
+   * Returns the Parent chat's spawn ceiling given the workspace snapshot
+   * resolved for this invocation. A null result uses that workspace snapshot.
    */
-  getChatEffectivePolicy?(ownerUserId: string, workspaceId: string, parentNodeId: string): AgentPermissionPolicyV1 | null;
+  getChatEffectivePolicy?(ownerUserId: string, workspaceId: string, parentNodeId: string, workspacePolicy: AgentPermissionPolicyV1): AgentPermissionPolicyV1 | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,8 +90,7 @@ export interface DeriveParentSnapshotInput {
  * Rules:
  *  1. If the spawn is delegated from a Parent Run, the Parent Run's persisted
  *     effective policy is the ceiling.
- *  2. If the spawn is delegated from a Parent chat, the chat's effective policy
- *     (workspace ∩ optional primary-Agent policy) is the ceiling.
+ *  2. A Parent chat supplies its workspace policy at spawn.
  *  3. If the spawn is manual or has no identifiable Parent, the workspace
  *     effective policy is used.
  *
@@ -133,7 +128,7 @@ export function deriveParentPermissionSnapshot(
   // Case 2: Delegated from a Parent chat
   if (input.invocationMode === 'delegated' && input.parentNodeId) {
     const chatPolicy = port.getChatEffectivePolicy?.(
-      input.ownerUserId, input.workspaceId, input.parentNodeId,
+      input.ownerUserId, input.workspaceId, input.parentNodeId, input.workspacePolicy,
     );
     // Fall back to workspace policy when the port doesn't support chat lookup
     // or the chat is unavailable. This keeps the spawn path robust against
@@ -149,34 +144,4 @@ export function deriveParentPermissionSnapshot(
     policy: input.workspacePolicy,
     source: { kind: 'workspace_default' },
   };
-}
-
-// ---------------------------------------------------------------------------
-// Full intersection with Parent snapshot
-// ---------------------------------------------------------------------------
-
-/**
- * Compute the final effective Run permission policy by intersecting all
- * contributing ceilings including the Parent snapshot.
- *
- * Order of precedence (all ceilings apply; the minimum decision wins):
- *   platform ∩ workspace ∩ parent ∩ definition ∩ spawn
- *
- * @returns A concrete `AgentPermissionPolicyV1` suitable for persisting in
- *   the effective definition. No live reference to any Parent remains.
- */
-export function computeEffectiveRunPermission(input: {
-  platform: AgentPermissionPolicyV1;
-  workspace: AgentPermissionPolicyV1;
-  parent: ParentPermissionSnapshot;
-  definition?: AgentPermissionPolicyV1 | null;
-  spawn?: AgentPermissionPolicyV1 | null;
-}): AgentPermissionPolicyV1 {
-  return intersectPermissionPolicies({
-    platform: input.platform,
-    workspace: input.workspace,
-    parent: input.parent.policy,
-    definition: input.definition,
-    spawn: input.spawn,
-  });
 }

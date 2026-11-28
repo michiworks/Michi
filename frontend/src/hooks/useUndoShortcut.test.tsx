@@ -33,13 +33,6 @@ describe('undoTarget', () => {
     expect(undoTarget({ inField: false, fieldEditedAt: null, newestUndoAt: null })).toBe('app');
     expect(undoTarget({ inField: true, fieldEditedAt: null, newestUndoAt: null })).toBe('field');
   });
-
-  it('gives ⌘Z in a field to whichever was done last', () => {
-    expect(undoTarget({ inField: true, fieldEditedAt: 5, newestUndoAt: 3 })).toBe('field');
-    expect(undoTarget({ inField: true, fieldEditedAt: 3, newestUndoAt: 5 })).toBe('app');
-    // A composer focused after a reply, never typed in.
-    expect(undoTarget({ inField: true, fieldEditedAt: null, newestUndoAt: 5 })).toBe('app');
-  });
 });
 
 describe('isUndoChord and textFieldOf', () => {

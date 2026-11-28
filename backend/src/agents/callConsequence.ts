@@ -1114,3 +1114,229 @@ function finish(verdicts: readonly CallVerdict[], text: string): CallVerdict {
   const { readsOnly: _readsOnly, ...rest } = result;
   return rest;
 }
+
+// ---------------------------------------------------------------------------
+// What a command line names (a read-only Agent Run's guard: runs/readOnlyRunReach.ts)
+// ---------------------------------------------------------------------------
+
+/** A word of a command line that may name a file it reads, as typed (quotes removed). */
+export interface ShellReadWord {
+  word: string;
+  /**
+   * The folders it may be relative to: null for the folder the call runs in,
+   * or a `cd` target typed before it (relative to that folder unless absolute).
+   */
+  from: ReadonlyArray<string | null>;
+  /** A recursive search (grep -r, rg, ag, diff -r) reads everything below it. */
+  recursive?: true;
+}
+
+export interface ShellReadTargets {
+  /** Operands, flag values (`--file=x`), redirections other than /dev/null and `cd` targets, nested scripts' too. */
+  words: ShellReadWord[];
+  /** Some word comes from an expansion (`$VAR`, `$(…)`, backticks), or a part Michi cannot parse. */
+  expands: boolean;
+}
+
+/** Commands that read every file below the folders they are given, and the flags that make grep and diff do so. */
+const RECURSIVE_SEARCHES = new Set(['rg', 'ag', 'ack', 'ripgrep']);
+const RECURSIVE_FLAG = /^(-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive|--directories=recurse)$/;
+/** grep and rg flags that give the pattern, so that every operand is a path. */
+const PATTERN_FLAG = /^(-[A-Za-z]*[ef]|--regexp(=.*)?|--file(=.*)?)$/;
+/** Folders a line's `cd`s may leave its later commands in; past this many Michi cannot follow them. */
+const MAX_CD_BASES = 16;
+
+/**
+ * The words a command line may read (CallVerdict says what it does; this,
+ * where): what a read-only Agent Run's broker checks against the folders it
+ * may read. Like shellConsequence it judges the line as typed: a script it
+ * runs, or a link the shell follows below a folder, is not seen.
+ */
+export function shellReadTargets(command: string | readonly string[]): ShellReadTargets {
+  const out: ShellReadTargets = { words: [], expands: false };
+  readTargets(command, [null], out, 0);
+  return out;
+}
+
+function readTargets(command: string | readonly string[], from: ReadonlyArray<string | null>, out: ShellReadTargets, depth: number): void {
+  if (depth > MAX_DEPTH) { out.expands = true; return; }
+  if (typeof command !== 'string') {
+    const [head, ...rest] = command;
+    if (head !== undefined && SHELLS.has(baseName(head)) && (rest[0] === '-c' || rest[0] === '-lc' || rest[0] === '-cl')) {
+      readTargets(rest[1] ?? '', from, out, depth + 1);
+      return;
+    }
+    segmentTargets({ words: [...command], redirects: [], expands: false, heredocs: [] }, from, out, depth);
+    return;
+  }
+  const parsed = parseShell(command.trim(), depth);
+  if (parsed.unreadable) out.expands = true;
+  let bases = from;
+  const walk = (tree: Parsed) => {
+    if (tree.unreadable) out.expands = true;
+    for (const segment of tree.segments) bases = segmentTargets(segment, bases, out, depth);
+    for (const inner of tree.inner) walk(inner);
+  };
+  walk(parsed);
+}
+
+/** One simple command's words; returns the folders later commands of the line may run in (a `cd` adds one). */
+function segmentTargets(segment: Segment, from: ReadonlyArray<string | null>, out: ShellReadTargets, depth: number): ReadonlyArray<string | null> {
+  if (segment.expands) out.expands = true;
+  const add = (word: string, recursive = false) => {
+    if (word) out.words.push({ word, from, ...(recursive ? { recursive: true as const } : {}) });
+  };
+  for (const target of segment.redirects) if (target !== '/dev/null') add(target);
+  const argv = commandWords(segment.words);
+  if (argv.length === 0) return from;
+  const cmd = baseName(argv[0]);
+  const args = argv.slice(1);
+  if (SHELLS.has(cmd)) {
+    const flag = args.findIndex((arg) => arg === '-c' || (/^-[a-z]*c[a-z]*$/.test(arg) && !arg.startsWith('--')));
+    if (flag >= 0) readTargets(args[flag + 1] ?? '', from, out, depth + 1);
+    else for (const arg of args) if (!arg.startsWith('-')) add(arg);
+    for (const body of segment.heredocs) readTargets(body, from, out, depth + 1);
+    return from;
+  }
+  if (cmd === 'eval') {
+    readTargets(args.join(' '), from, out, depth + 1);
+    return from;
+  }
+  const operands: string[] = [];
+  for (const arg of args) {
+    if (arg === '--') continue;
+    if (arg.startsWith('-')) {
+      const equals = arg.indexOf('=');
+      if (equals > 0) add(arg.slice(equals + 1));
+      continue;
+    }
+    operands.push(arg);
+    add(arg);
+  }
+  if (cmd === 'cd' || cmd === 'pushd') {
+    const target = operands[0] ?? '~';
+    if (!operands[0]) add(target);
+    // Later commands may run in the folder it moved to, or (a subshell, a failed cd) where they were.
+    const next = [...new Set([...from, ...from.map((base) => (base === null || /^[~/]/.test(target) ? target : `${base}/${target}`))])];
+    if (next.length <= MAX_CD_BASES) return next;
+    out.expands = true;
+    return from;
+  }
+  const recursive = RECURSIVE_SEARCHES.has(cmd)
+    || ((cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'diff') && args.some((arg) => RECURSIVE_FLAG.test(arg)));
+  if (recursive) {
+    // grep, rg and ag take the pattern first unless a flag gives it; diff compares its operands.
+    const searched = cmd === 'diff' || args.some((arg) => PATTERN_FLAG.test(arg)) ? operands : operands.slice(1);
+    if (searched.length === 0) add('.', true);
+    for (const operand of searched) add(operand, true);
+  }
+  return from;
+}
+
+/** Filters consume stdin only. Positional files, plugins and options that write or run programs need approval. */
+function awsPipelineFilter([filter, ...args]: string[]): boolean {
+  switch (filter) {
+    case 'jq': return args.length > 0 && args.slice(0, -1).every(arg => /^-[rcMs]+$/.test(arg))
+      && /^\.[\w.[\]" -]*$/.test(args[args.length - 1]);
+    case 'grep': return args.length > 0 && args.slice(0, -1).every(arg => /^-[iFExvncw]+$/.test(arg))
+      && !args[args.length - 1].startsWith('-');
+    case 'head': case 'tail': return args.length === 0 || /^-\d+$/.test(args.join(' ')) || /^-n \d+$/.test(args.join(' '));
+    case 'sort': return args.every(arg => /^-[nrufbV]+$/.test(arg));
+    case 'uniq': return args.every(arg => /^-[cdui]+$/.test(arg));
+    case 'wc': return args.every(arg => /^-[clmwL]+$/.test(arg));
+    case 'column': return args.every(arg => arg === '-t');
+    case 'cut': return /^-(?:[fbc] ?[\d,-]+)(?: -d ?.)?$/.test(args.join(' '));
+    default: return false;
+  }
+}
+
+/**
+ * Whether a command is shell-plain: single quotes are literal; double quotes
+ * may not expand ($, backticks, backslashes, history); outside quotes only
+ * words, spaces and single pipes. Rejects control operators, redirections,
+ * substitutions, globs and unterminated quotes.
+ */
+function plainShell(command: string): boolean {
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === '\r' || c === '\n') return false;
+    if (quote === "'") { if (c === "'") quote = null; continue; }
+    if (quote === '"') {
+      if (c === '"') quote = null;
+      else if ('$`\\!'.includes(c)) return false;
+      continue;
+    }
+    if (c === "'" || c === '"') { quote = c; continue; }
+    if (c === '|') { if (command[i + 1] === '|') return false; continue; }
+    if (';&<>`$(){}[]\\#*?!~'.includes(c)) return false;
+  }
+  return quote === null && !/^\s*\||\|\s*$|\|\s*\|/.test(command);
+}
+
+/** Global options that take a value; --profile names the profile the call reads with. */
+const AWS_VALUE_GLOBALS = new Set(['--profile', '--output', '--region', '--query', '--color', '--cli-read-timeout', '--cli-connect-timeout']);
+const AWS_FLAG_GLOBALS = new Set(['--no-cli-pager', '--no-paginate']);
+/** Options that change where the CLI connects, what it trusts or what it reads or writes locally. */
+const AWS_DENIED_OPTIONS = new Set(['--endpoint-url', '--cli-input-json', '--cli-input-yaml', '--ca-bundle', '--no-verify-ssl',
+  '--debug', '--generate-cli-skeleton', '--cli-binary-format', '--cli-auto-prompt', '--outfile']);
+/** No abbreviation may stand for one of these. */
+const AWS_SENSITIVE_OPTIONS = ['--profile', '--region', ...AWS_DENIED_OPTIONS];
+/** Reads that take a positional operand after the operation. */
+const AWS_POSITIONAL_READS = new Set(['s3 ls', 'logs tail']);
+
+/**
+ * Positive recognition for a Run to cross its network sandbox with an AWS
+ * profile: one `aws <service> <operation>` that only reads (awsConsequence),
+ * with exactly one `--profile`, operation options with plain values, and
+ * optionally a stdin-only filter pipeline. The profile it names, or null;
+ * whether a Run may read with that profile is runAwsProfiles.ts's to say.
+ */
+export function awsReadOnlyCallProfile(command: string): string | null {
+  if (!plainShell(command)) return null;
+  const parsed = parseShell(command);
+  const [first, ...filters] = parsed.segments;
+  if (parsed.unreadable || !first || first.words[0] !== 'aws' || !filters.every(stage => awsPipelineFilter(stage.words))) return null;
+  const args = first.words.slice(1);
+  if (args.some(arg => /fileb?:\/\//i.test(arg) || isCredentialPath(arg))) return null;
+  const operands: string[] = [];
+  let profile: string | undefined;
+  let afterOption = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('-')) {
+      // A word after an operation option is its value (lists take several).
+      if (!afterOption) operands.push(arg);
+      continue;
+    }
+    const option = /^(--[a-z0-9][a-z0-9-]*)(?:=(.*))?$/s.exec(arg);
+    if (!option) return null;
+    const [, name, inline] = option;
+    if (AWS_DENIED_OPTIONS.has(name) || AWS_SENSITIVE_OPTIONS.some(sensitive => sensitive !== name && sensitive.startsWith(name))) return null;
+    if (AWS_FLAG_GLOBALS.has(name)) {
+      if (inline !== undefined) return null;
+      afterOption = false;
+      continue;
+    }
+    if (AWS_VALUE_GLOBALS.has(name)) {
+      const value = inline ?? args[++i];
+      if (!value || value.startsWith('-')) return null;
+      if (name === '--profile') {
+        if (profile !== undefined) return null;
+        profile = value;
+      }
+      afterOption = false;
+      continue;
+    }
+    // An operation option: only after the service and operation.
+    if (operands.length < 2) return null;
+    afterOption = inline === undefined;
+  }
+  if (profile === undefined) return null;
+  const [service = '', operation = ''] = operands.map(operand => operand.toLowerCase());
+  const key = `${service} ${operation}`;
+  if (operands.length !== 2 && !(operands.length === 3 && AWS_POSITIONAL_READS.has(key))) return null;
+  // Downloads take an output path though their network consequence is a read; test-invoke runs the integration.
+  if (['get-object', 'get-object-torrent', 'cp', 'sync'].includes(operation) || operation.startsWith('test-invoke')) return null;
+  return awsConsequence(operands).consequence === 'network_read' ? profile : null;
+}

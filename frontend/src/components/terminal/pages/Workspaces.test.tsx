@@ -8,6 +8,9 @@ import { _resetForTest, getManageWorkspaceId } from '../../../state/manageRoute'
 import { setKnownBackendConnections } from '../../../config/backendConnections';
 import { installTouchContextMenu, LONG_PRESS_MS } from '../../../lib/touchContextMenu';
 import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../../services/serverAttentionStore';
+import { AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1 } from 'michi-shared';
+import { AgentDomainProvider, useOptionalAgentDomain, type AgentDomainApi } from '../../../state/agentDomain';
+import { locatedAgentResource } from '../../../state/agentIdentity';
 
 const base = { chatIds: [], edges: [], activeTreeId: null, artifacts: [] };
 const tree = (id: string, lastActiveAt: number) => ({ id, rootNodeId: `${id}-root`, createdAt: 0, lastActiveAt });
@@ -359,6 +362,44 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('reads a workspace whose workflow waits on a tool approval as waiting', () => {
     expect(selectWorkspaceLive(phoneNodes, new Set(['p-1'])).get('ws-p')).toEqual({ waiting: 'p-1', running: null });
+  });
+
+  it('reads a workspace whose conversation\'s work outlives its turn as running', () => {
+    expect(selectWorkspaceLive(phoneNodes, undefined, undefined, new Set(['p-1'])).get('ws-p')).toEqual({ waiting: null, running: 'p-1' });
+    store.nodes = {
+      ...phoneNodes,
+      'p-1': node('p-1', 'ws-p', 'Pinned thread', at(600), {
+        messages: [
+          { id: 'p-u', role: 'user', text: 'Pinned thread', toolCalls: [], createdAt: at(600) },
+          { id: 'p-a', role: 'assistant', text: 'Started it.', toolCalls: [], createdAt: at(600), subagents: [{
+            sessionId: 'bg', sessionName: '', agentName: '', initialQuery: '', status: 'terminated', background: true, group: '', dependsOn: [], startedAt: 1,
+          }] },
+        ],
+      }),
+    };
+    render(<TerminalWorkspaces onNav={vi.fn()} />);
+    expect(within(rowOf('ws-p')).getByText('Working in the background…')).toBeTruthy();
+    expect(within(rowOf('ws-p')).getByText('Pinned thread')).toBeTruthy();
+  });
+
+  it('reads a workspace whose Agent Run waits on you as waiting, for an answer or an approval', () => {
+    const api: AgentDomainApi = {
+      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      subscribe: vi.fn(() => () => {}),
+    };
+    let agents: ReturnType<typeof useOptionalAgentDomain> = null;
+    function Probe() { agents = useOptionalAgentDomain(); return null; }
+    const waitingRun = (id: string, parentNodeId: string, waitingReason: AgentRunWaitingReason) => locatedAgentResource('local', {
+      id, workspaceId: 'ws', parentRunId: null, parentNodeId, status: AgentRunStatus.Waiting, waitingReason, latestEventSeq: 0,
+    } as AgentRunDtoV1);
+    render(<AgentDomainProvider api={api}><Probe /><TerminalWorkspaces onNav={vi.fn()} /></AgentDomainProvider>);
+    act(() => agents!.dispatch({ type: 'upsert-runs', resources: [
+      waitingRun('r1', 'p-1', AgentRunWaitingReason.UserInput),
+      waitingRun('r2', 'f-err', AgentRunWaitingReason.Permission),
+    ] }));
+    expect(within(rowOf('ws-p')).getByText('Needs your answer')).toBeTruthy();
+    expect(within(rowOf('ws-f')).getByText('Needs approval')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /3 needs you/ })).toBeTruthy();
   });
 
   it('reads a workspace whose thread\'s card waits on an answer as needing your answer', () => {

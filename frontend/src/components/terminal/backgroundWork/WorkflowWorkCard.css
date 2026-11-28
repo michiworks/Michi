@@ -128,13 +128,31 @@ button.workflow-phase-band:focus-visible {
 }
 .wf-head-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   min-width: 0;
 }
-.wf-title {
+.wf-head-text {
   flex: 1;
   min-width: 0;
+}
+.wf-head-status {
+  display: flex;
+  margin-top: 6px;
+}
+/* Under the title the chip starts at the text edge; beside a title it sits at the end. */
+.wf-head-status > .run-chip {
+  margin-left: 0;
+}
+.wf-head-acts {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.wf-head-acts:empty {
+  display: none;
+}
+.wf-title {
   margin: 0;
   font-size: var(--fs-xl);
   font-weight: 600;
@@ -143,28 +161,29 @@ button.workflow-phase-band:focus-visible {
   overflow-wrap: anywhere;
 }
 .wf-description {
-  margin: 4px 0 0;
+  display: -webkit-box;
+  margin: 8px 0 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   font-size: var(--fs-md);
   line-height: 1.55;
   color: var(--term-mid);
 }
-.wf-head-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 24px;
-  margin-top: 6px;
+/* A closed card's plan recedes. */
+.wf-description[data-quiet] {
+  color: var(--term-muted);
 }
+/* In the open card's footer: what it runs on and what it used, a line of its own. */
 .wf-meta {
-  flex: 1;
+  flex-basis: 100%;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--term-muted);
+}
+.wf-meta-part {
+  white-space: nowrap;
 }
 .wf-status-detail {
   margin: 8px 0 0;
@@ -185,108 +204,130 @@ button.workflow-phase-band:focus-visible {
   color: var(--term-muted);
 }
 
-/* The stages: a mark and a name each, the current one filled while the card is open on it. */
-.wf-stages {
+/* The plan: one band per stage (Band in workCardParts.tsx), its number before its name. */
+.wf-stage-section {
+  border-top: 1px solid var(--term-line);
+}
+.wf-stage-n {
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt2);
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.wf-stage-n[data-state='done'] {
+  background: var(--term-digest);
+  color: var(--term-bg);
+}
+.wf-stage-n[data-state='failed'] {
+  background: var(--term-danger);
+  color: var(--term-bg);
+}
+.wf-stage-n[data-state='running'] {
+  background: color-mix(in srgb, var(--term-run) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--term-run);
+  color: var(--term-fg);
+}
+.wf-stage-n[data-state='waiting'] {
+  background: color-mix(in srgb, var(--term-select) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--term-waiting-text);
+  color: var(--term-waiting-text);
+}
+/* A stage that waits on something outside (a script's waitFor): outlined, not the waiting-on-you hue. */
+.wf-stage-n[data-state='watch'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--term-mid);
+  color: var(--term-mid);
+}
+
+/* The open stage: its counts, its outputs toggle and time, then its rows.
+   Their figures end under the band's count, 30px in: the chevron and its gap. */
+.wf-counts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  row-gap: 2px;
-  padding: 6px 12px;
-  border-top: 1px solid var(--term-line);
+  gap: 4px 14px;
+  margin: 0;
+  padding: 10px 30px 2px 8px;
+  font-size: var(--fs-sm);
+  color: var(--term-mid);
+  font-variant-numeric: tabular-nums;
 }
-.wf-stage {
+.wf-count {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
-  height: 28px;
-  padding: 0 4px;
+  gap: 6px;
+}
+.wf-count[data-state='failed'] {
+  color: var(--term-danger-text);
+}
+.wf-count[data-state='waiting'] {
+  color: var(--term-waiting-text);
+}
+.wf-count-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ui-radius-pill);
+  flex-shrink: 0;
+}
+.wf-count-n {
+  font-weight: 600;
+  color: var(--term-fg);
+}
+.wf-count[data-state='failed'] .wf-count-n {
+  color: var(--term-danger-text);
+}
+.wf-count-total {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.wf-stage-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0 30px 0 8px;
+}
+.wf-outputs-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
   border: 0;
-  border-radius: var(--ui-radius);
+  padding: 0;
   background: transparent;
   color: var(--term-muted);
   font: inherit;
-  font-size: var(--fs-md);
-  white-space: nowrap;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
-.wf-stage[data-current] {
-  color: var(--term-fg);
+/* A phone's tap target (ST-21): the row's height, its text where it was. */
+.wf-body[data-stacked] .wf-outputs-toggle {
+  min-height: 44px;
 }
-.wf-stage[aria-pressed='true'] {
-  background: var(--term-alt);
-}
-@media (hover: hover) {
-  .wf-stage:hover {
-    background: var(--term-hover-bg, var(--term-alt));
-  }
-}
-.wf-stage:active {
-  background: var(--term-hover-bg, var(--term-alt));
-}
-.wf-stage:focus-visible {
+.wf-outputs-toggle:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: -2px;
+  outline-offset: 1px;
+  border-radius: var(--ui-radius-sm);
 }
-.wf-stage-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.wf-stage-name[data-hidden] {
-  display: none;
-}
-.wf-stage-count {
+.wf-stage-time {
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--term-muted);
-}
-.wf-stage-failed {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--term-danger-text);
-}
-.wf-stage-link {
-  flex-shrink: 0;
-  width: 6px;
-  margin: 0 2px;
-  height: 1px;
-  background: var(--term-line-s);
-}
-.wf-stage-mark {
-  flex-shrink: 0;
-  fill: none;
-  stroke: var(--term-muted);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.wf-stage-mark[data-state='done'] {
-  stroke: var(--term-digest);
-}
-.wf-stage-mark[data-state='failed'] {
-  stroke: var(--term-danger-text);
-}
-.wf-stage-mark[data-state='running'] {
-  stroke: var(--term-fg);
-}
-.wf-stage-mark[data-state='waiting'] {
-  stroke: var(--term-waiting-text);
-}
-.wf-stage-mark-core {
-  fill: currentColor;
-  stroke: none;
-}
-.wf-stage-mark[data-state='running'] .wf-stage-mark-core {
-  fill: var(--term-fg);
-}
-.wf-stage-mark[data-state='waiting'] .wf-stage-mark-core {
-  fill: var(--term-waiting-text);
-}
-.wf-stage-mark[data-state='stopped'] .wf-stage-mark-core {
-  fill: var(--term-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-/* The open stage: a line about it, its share bar, its rows. */
+/* The open stage under its band. */
 .wf-body {
   padding: 0 8px 8px;
 }
@@ -305,11 +346,12 @@ button.workflow-phase-band:focus-visible {
 .wf-sub-note {
   color: var(--term-muted);
 }
+/* A stage of more agents than its band has segments for: each state as wide as its share. */
 .wf-share {
   display: flex;
   gap: 2px;
-  height: 3px;
-  margin: 6px 8px;
+  height: 4px;
+  min-width: 0;
 }
 .wf-share > span {
   border-radius: var(--ui-radius-sm);
@@ -324,12 +366,15 @@ button.workflow-phase-band:focus-visible {
   min-width: 0;
 }
 
-/* A row: name, what it does, then its time and its state at the end. */
+/* A row: name, what it does, then its time and its state at the end. Name,
+   what and the smaller mono time share a baseline; the line sits centred.
+   The mark's column is the band's chevron column, so a time ends under the band's count. */
 .wf-row {
   display: grid;
-  grid-template-columns: var(--wf-name, 12ch) minmax(0, 1fr) auto 12px;
+  grid-template-columns: var(--wf-name, 12ch) minmax(0, 1fr) auto 10px;
   column-gap: 12px;
-  align-items: center;
+  align-items: baseline;
+  align-content: center;
   width: 100%;
   min-width: 0;
   min-height: 28px;
@@ -341,7 +386,7 @@ button.workflow-phase-band:focus-visible {
 }
 .wf-row-name {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   min-width: 0;
   padding-left: calc(var(--indent, 0) * 20px);
   overflow: hidden;
@@ -349,6 +394,10 @@ button.workflow-phase-band:focus-visible {
   white-space: nowrap;
   font-size: var(--fs-md);
   color: var(--term-fg);
+}
+/* The name's text gives the row its baseline; a dot, wait mark or chevron beside it centres. */
+.wf-row-name > [aria-hidden] {
+  align-self: center;
 }
 .wf-row[data-state='completed'] .wf-row-name {
   color: var(--term-mid);
@@ -388,16 +437,17 @@ button.workflow-phase-band:focus-visible {
   color: var(--term-mid);
 }
 .wf-row-mark {
+  align-self: center;
   display: inline-flex;
   justify-content: center;
-  width: 12px;
+  width: 10px;
 }
 /* A phase's one agent named as the phase: the stage names it, the row is its line. */
 .wf-row[data-only] .wf-row-name {
   display: none;
 }
 .wf-row[data-only] {
-  grid-template-columns: minmax(0, 1fr) auto 12px;
+  grid-template-columns: minmax(0, 1fr) auto 10px;
 }
 .wf-row-group .wf-row-name {
   grid-column: 1 / 4;
@@ -416,7 +466,7 @@ button.workflow-phase-band:focus-visible {
 }
 .wf-row-line {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 12px;
   min-width: 0;
 }

@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../state/chatStore', () => ({
   useChatProjects: () => ({ activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' }, agentStatus: {} }),
   useChatPanes: () => ({ openPanes: ['n1', 'n2'], focusedPane: 'n1', paneItems: {} }),
-  useChatActions: () => ({ closePane: vi.fn(), setPaneWidth: vi.fn(), openAgentRunPane: vi.fn() }),
+  useChatActions: () => ({ closePane: vi.fn(), setPaneWidth: vi.fn() }),
+  useOptionalChatActions: () => null,
   useStructuralSelector: (selector: (nodes: Record<string, unknown>) => unknown) => selector({ n1: { kind: 'chat' }, n2: { kind: 'chat' } }),
   shallowArrayEqual: <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, index) => Object.is(value, b[index])),
 }));
 vi.mock('../../../state/agentDomain', () => ({
   useAgentDomain: () => ({ state: { runs: {}, eventsByRun: {}, interactionsByRun: {} }, loadRuns: vi.fn(async () => undefined), subscribeWorkspace: vi.fn(() => vi.fn()) }),
+  useOptionalAgentDomain: () => null,
 }));
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { singlePaneContentWidth: null, defaultPaneWidth: 480, paneWidthMode: 'adaptive' } }) }));
 vi.mock('../../../services/api', () => ({ getAgentRunDetail: vi.fn(), getWebUploadCwd: vi.fn(), importWorkspaceFileUpload: vi.fn(), respondAgentRunInteraction: vi.fn() }));

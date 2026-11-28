@@ -10,7 +10,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'node:crypto';
-import { createSpawnChild, spawnRefusal } from './services/spawnChild';
+import { branchRoleRefusal, createSpawnChild, spawnRefusal } from './services/spawnChild';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { setupSpaFallback } from './routes/spaFallback';
 import { setupMobileAccessRoutes } from './routes/mobileAccess';
@@ -25,6 +25,7 @@ import { isAssistantWorkspace } from './assistant/identity';
 import { currentAssistantNodeId, findAssistantWorkspace, migrateAssistantV2 } from './assistant/store';
 import { createCompanionRouter } from './routes/companion';
 import { bootCompanion, type RunningCompanion } from './services/companion/boot';
+import { CompanionError } from './services/companion/errors';
 import { createMichiSource } from './services/companion/sources/michi';
 import { BackgroundReader } from './services/backgroundReader';
 import { settleNewUserSourceDefaults, spacesVisitMayStartFirstRun } from './services/companion/getStarted';
@@ -51,6 +52,7 @@ import { setupMichiRoutes } from './routes/michi';
 import { setupDigestRoutes } from './routes/digests';
 import { setupPersistenceRoutes } from './routes/persistence';
 import { readPrefs } from './services/prefsConfig';
+import { setPrefsWrittenHandler } from './services/prefsApply';
 import { claudeSubagentDefaultsTracker } from './agents/claudeSubagentDefaults';
 import { setupPaneInspectionRoutes } from './routes/paneInspection';
 import { setupConversationUpdatesRoutes } from './routes/conversationUpdates';
@@ -68,26 +70,41 @@ import { setupBlockSubmissionRoutes } from './routes/blockSubmissions';
 import { setupPageMaintenanceRoutes } from './routes/pageMaintenance';
 import { configurePaneInspectionEventBus } from './services/paneInspectionSubscribe';
 import { setupBackupRoutes } from './routes/backup';
+import { setupProfileBundleRoutes } from './routes/profileBundle';
 import { setupSearchRoutes } from './routes/search';
 import { setupVersionRoutes } from './routes/version';
+import { setupReviewDraftRoutes } from './routes/reviewDrafts';
+import { setupReviewReadRoutes } from './routes/reviewReads';
 import { setupAdminRoutes } from './routes/admin';
 import { setupAgentRoutes } from './routes/agent';
 import { setupCustomAgentRoutes } from './routes/customAgents';
 import { setupDelegationPolicyRoutes } from './routes/delegationPolicies';
+import { setupWorkflowScriptRoutes, setupWorkflowScriptRunRoutes } from './routes/workflowScripts';
 import { setupAgentRunRoutes } from './routes/agentRuns';
 import { setupWorkflowRunRoutes } from './routes/workflowRuns';
+import { setupRunsFeedRoutes } from './routes/runsFeed';
+import { setupBackgroundTaskRoutes } from './routes/backgroundTasks';
 import { setupMultiModelRunRoutes } from './routes/multiModelRuns';
 import { configureMultiModelTools } from './agents/multiModelTool';
 import { multiModelToolsEnabled } from './agents/builtinTools';
 import { answerChatPermission } from './services/chatPermissionAnswers';
-import { createChildThread } from './services/multiModel/childThreads';
-import { graphRunReads } from './services/multiModel/graph/graphObservation';
+import { createChildThread, childAvailable } from './services/multiModel/childThreads';
+import { MultiModelApprovalMirror } from './services/multiModel/approvalsMirror';
+import { readNodePermissionSetting } from './services/chatPermissions';
+import { carryReplyTrust, carrySenderTrust } from './agents/threadMessageWakes';
+import { DEFAULT_PLATFORM_POLICY } from './agents/runs/effectivePermissionPolicy';
+import { CheckoutWriteLock } from './services/workflows/executors/checkoutLock';
+import { RunExecutor } from './services/workflows/executors/runExecutor';
+import { ThreadExecutor } from './services/workflows/executors/threadExecutor';
+import { structuredOutputOf, structuredRefusal } from './services/workflows/structuredResult';
 import { MultiModelOrchestrator } from './services/multiModel/orchestrator';
 import { ReadyModelsService } from './services/multiModel/readyModels';
 import { isMultiModelStepTurn, SqliteMultiModelStore } from './services/multiModel/store';
+import { turnViewOf } from './services/collaborationTurn';
 import { threadTurnReceipt } from './services/threadMessageWakeStore';
 import { workflowRunHub } from './services/workflowRunHub';
 import { backgroundSubagentRegistry } from './services/backgroundSubagentRegistry';
+import { backgroundTaskRegistry } from './services/backgroundTaskRegistry';
 import { endNodeBackgroundSubagents, endOrphanedBackgroundSubagents } from './services/backgroundSubagentEndsRepository';
 import { authModeOrigins, createAuthCors, installLocalAccessGuards } from './services/localOrigins';
 import { setupUploadsRoutes } from './routes/uploads';
@@ -95,7 +112,10 @@ import { setupFilesRoutes } from './routes/files';
 import { setupArtifactRoutes } from './routes/artifacts';
 import { closeAllArtifactWatchers } from './services/artifactWatcher';
 import { setupDiffRoutes } from './routes/diff';
+import { setupReviewRoutes } from './routes/review';
 import { setupBackendConnectionRoutes } from './routes/backendConnections';
+import { setupSettingsSyncRoutes } from './routes/settingsSync';
+import { SettingsSyncer } from './services/settingsSyncer';
 import { setupHostDirectoryRoutes } from './routes/hostDirectories';
 import { publicBuildInfo, runningBuild } from './services/buildInfo';
 import { ChatManager } from './services/chatManager';
@@ -104,10 +124,13 @@ import { resolveAccessPolicy } from './services/accessPolicy';
 import { createSessionAccessMiddleware } from './routes/middleware/sessionAccess';
 import { McpSlotRegistry, mountMcp } from './services/mcpServer';
 import { JSON_BODY_LIMIT_BYTES } from './services/requestBodyLimit';
-import { initDb, getDb, getDbPath, closeDb, closeAuditDb, openExistingAuditDb } from './services/db';
+import { initDb, getDbPath, closeDb, closeAuditDb, openExistingAuditDb } from './services/db';
+import { importRunHeaders } from './services/runs/runImporter';
+import { startRunLedgerShadow } from './services/runs/ledgerShadow';
 import { initDbWorker, shutdownDbWorker } from './services/dbWorkerClient';
 import { auditLogHealth, recordAudit } from './services/audit';
 import { installStartupSignalHandlers } from './services/startupSignals';
+import { clearBootFailure, recordBootFailure } from './services/bootFailure';
 import { shutdownWhenParentDisconnects } from './services/parentDisconnect';
 import { scanGraphIntegrity } from './services/graphIntegrity';
 import { getAgentConfig, loadAgentConfig, updateAgentConfig, reconcileRuntimeWithRegistered, resolveModel, resolveReasoning } from './services/agentConfig';
@@ -128,7 +151,7 @@ import { printEnvInfo } from './envDetect';
 import { startupMark } from './services/startupTrace';
 import { configureRuntimeDeps } from './agents/runtimeDeps';
 import { resolveChatPermissionMode, resolveChatApproveForMe, hasChatToolGrant, grantChatTool, chatPermissionResetToken } from './services/chatPermissions';
-import { contextPageId, getNode, getNodeSessionBinding, listMessages, getWorkspace, getWorkspaceInstructions, recoverInterruptedTurns, upsertAgentContextMetadata } from './services/dbRepository';
+import { contextPageId, getNode, getNodeLiveness, getNodeSessionBinding, listMessages, getWorkspace, getWorkspaceInstructions, recoverInterruptedTurns, upsertAgentContextMetadata } from './services/dbRepository';
 import { sessionPlanSnapshot } from './services/planSnapshot';
 import { getMichiDataDir } from './services/dataDir';
 import {
@@ -146,7 +169,7 @@ import { FileRuntimeCatalogCache } from './agents/runtimeModelCache';
 import { refreshRuntimeModelsInBackground } from './agents/runtimeModelRefresh';
 import { createAgentRunAssembly, type AgentRunAssembly } from './agents/agentRunAssembly';
 import { chatHub } from './agents/chatHub';
-import { configureThreadMessaging, recoverThreadMessageWakes } from './agents/threadMessageTool';
+import { configureThreadMessaging } from './agents/threadMessageTool';
 import { isRegisteredLiveSession } from './agents/requestedTurnStart';
 import { chatHubAwaitingUser } from './services/chatAwaitingUser';
 import { settleRetiredSenderWakes, settleStoppedThreadWakes } from './agents/threadMessageWakes';
@@ -176,11 +199,39 @@ import { ScheduledJobScheduler } from './services/scheduledJobs/scheduler';
 import { ChatScheduledJobExecutor, isSchedulableWorkspace } from './services/scheduledJobs/chatExecutor';
 import { scheduledJobEvents } from './services/scheduledJobs/events';
 import { structureEvents } from './services/structureEvents';
+import { connectRunningWorkIndex } from './services/runningWork/runningWorkIndex';
+import { runningWorkIndex } from './services/runningWork/runningWorkService';
 import { createDesktopAppLauncher } from './services/scheduledJobs/appLauncher';
 import { scheduledJobsFeatureEnabled } from './services/scheduledJobs/feature';
 import { configureScheduledJobTools } from './agents/scheduledJobTools';
 import { scheduledJobCreateNeedsApproval } from './services/scheduledJobs/settings';
 import { customAgentsFeature } from './services/customAgentsFeatureGate';
+import { scriptWorkflowsFeature } from './services/workflows/featureGate';
+import { ScriptWorkflowError, ScriptWorkflowService } from './services/workflows/service';
+import { WorkflowWaitScheduler } from './services/workflows/waits/scheduler';
+import { createTimeWaitSource } from './services/workflows/waits/sources/time';
+import { createReviewService } from './services/review/service';
+import { createReviewSendService } from './services/review/send';
+import { bootReviewReads, registerReviewReadSourceLoader } from './services/review/read/boot';
+import { createReviewReadSourceLoader } from './services/review/readSourceLoader';
+import { callerWorkflowRecipe, callerWorkflowTemplates } from './services/workflows/callerLibrary';
+import { createScriptRunEndWake } from './services/workflows/endWake';
+import { chatTargetUnavailable } from './services/chatTarget';
+import { reconcileWakesAtBoot } from './services/wakes/wakeBoot';
+import { WakeDispatcher } from './services/wakes/wakeDispatcher';
+import { WakeSourceRegistry } from './services/wakes/wakeSources';
+import { createThreadReplyWakeSource } from './services/wakes/threadReplyWakeSource';
+import { oweWake } from './services/wakes/wakeStore';
+import type { PlanTurnDeps } from './services/multiModel/turnRunner';
+import { workflowTurnOrigin } from './services/workflows/turnOrigin';
+import { convertWorkflowPresets } from './services/workflows/presetConversion';
+import { workflowApplyHook, workflowDiscardHook } from './services/agentRunActions';
+import { configureWorkflowScriptTools } from './agents/workflowScriptTool';
+import { configureScriptRunPanes } from './agents/paneInspectionScript';
+import { effectiveDelegationPolicyForChat } from './services/delegationPolicies';
+import { getNodeWorkspaceId } from './services/repository/ownership';
+import { chatWorkspaceIsGit } from './services/runs/callerContext';
+import { offerUiTokenToParent } from './services/uiToken';
 import { reconcileSavedPagesQuietly, unifiedPagesFeature } from './services/pages/savedPages';
 import { AttentionService } from './services/attention/attentionService';
 import { getNotificationLevel } from './services/attention/notificationLevel';
@@ -256,8 +307,20 @@ const port = process.env.PORT || 3000;
 // Until the graceful shutdown below is installed, SIGINT/SIGTERM wait instead
 // of killing startup mid-snapshot (services/startupSignals.ts).
 const releaseStartupSignals = installStartupSignalHandlers();
-// Initialize SQLite before anything that might need it
-initDb();
+// Initialize SQLite before anything that might need it. When that fails the
+// backend exits; the launcher shows the recorded reason.
+try {
+  initDb();
+} catch (error) {
+  recordBootFailure(getMichiDataDir(), error);
+  throw error;
+}
+clearBootFailure(getMichiDataDir());
+if (process.env.MICHI_DISABLE_RUNS_IMPORT !== '1') {
+  setImmediate(() => void importRunHeaders()
+    .then(counters => log.info('boot', 'unified run header import finished', counters))
+    .catch(error => log.warn('boot', 'unified run header import failed', { error: String(error) })));
+}
 openExistingAuditDb();
 if (process.env.MICHI_CLOUD !== '1') startMetaAgentMetrics();
 // Spin up the async database worker thread. It opens its own WAL connection
@@ -269,16 +332,27 @@ void initDbWorker(getDbPath()).catch((err) => {
 // Custom Agents / Agent Runs: Settings › Experimental turns them on and off
 // without a restart (onPrefsWritten below).
 customAgentsFeature.apply(readPrefs());
+// Script workflows use both preferences for tool exposure and check each run's own requirements.
+scriptWorkflowsFeature.apply(readPrefs());
+// The Michi app that forked this backend gets the UI token over the fork's IPC channel (services/uiToken.ts).
+offerUiTokenToParent();
 // Unified pages (services/pages/savedPages.ts): while Settings › Experimental
 // has them on, every Artifact is a page. Starting with them on repairs what
 // changed while they were off, before any route or agent writes one.
 if (unifiedPagesFeature.apply(readPrefs())) reconcileSavedPagesQuietly('boot');
-const pendingAgentDeliveryTurnIds = new Set((getDb().prepare(`SELECT requested_turn_id FROM agent_run_watches
-    WHERE delivery_status = 'pending' AND requested_turn_id IS NOT NULL`).all() as Array<{ requested_turn_id: string }>)
-  .map((row) => row.requested_turn_id));
-const interruptedTurns = recoverInterruptedTurns(Date.now(), pendingAgentDeliveryTurnIds);
+// Every turn a previous process left active ends as interrupted, wake turns
+// included: an Agent Run wake turn keeps its prompt as its user message, so
+// Resume carries it on, and nothing is run again. Then the owed wakes are
+// reconciled (services/wakes/wakeBoot.ts), synchronously and in the database
+// only; the wake dispatcher delivers them once it opens below.
+const bootAt = Date.now();
+const interruptedTurns = recoverInterruptedTurns(bootAt);
 if (interruptedTurns > 0) {
   log.warn('boot', 'recovered interrupted turns', { count: interruptedTurns });
+}
+const wakeReconciliation = reconcileWakesAtBoot({ now: bootAt });
+if (Object.values(wakeReconciliation).some((count) => count > 0)) {
+  log.info('boot', 'wakes reconciled', { ...wakeReconciliation });
 }
 // Server attention (services/attention/): decides notifications once, from
 // every turn the hub runs, presence (window focus and visible panes) and the
@@ -293,6 +367,8 @@ const attentionService = new AttentionService({
   getRun: (ownerUserId, runId) => attentionRuns.getRun(ownerUserId, runId),
   // A multi-model branch's answer or review notifies nobody; the synthesis does.
   isHandOffTurn: isMultiModelStepTurn,
+  // What an agent showed the user from a folded collaboration turn notifies, exchange or not.
+  isFoldedTurn: (nodeId, turnId) => turnViewOf(nodeId, turnId) === 'folded',
   // The agent's own conversation speaks under the name the user gave it.
   assistantName: () => getCompanionSettings().displayName,
   // Michi's posts are seen where its panel has focus.
@@ -355,6 +431,11 @@ configureRuntimeDeps({
   chatPermissions: { getMode: resolveChatPermissionMode, getApproveForMe: resolveChatApproveForMe, hasGrant: hasChatToolGrant, grant: grantChatTool, resetToken: chatPermissionResetToken },
   historyStore: { getNode, listMessages, getWorkspace, getWorkspaceInstructions, getPlanSnapshot: sessionPlanSnapshot },
   dataDir: getMichiDataDir(),
+  nativeStorage: {
+    chatNodeState: getNodeLiveness,
+    runAttemptState: (attemptId) => attentionRuns.getAttemptState(attemptId),
+    runState: (runId) => attentionRuns.getRunState(runId),
+  },
   providerKeys: { getProviderApiKey },
   globalContext: { listThreads, searchMessages, readNode, readNodeOverview },
   agentConfig: { getAgentConfig, resolveModel, resolveReasoning },
@@ -387,6 +468,7 @@ for (const factory of getEnabledFactories()) {
             isLiveSession: isRegisteredLiveSession,
         }),
         spawnRefusal,
+        branchRoleRefusal,
         persistContext: ({ chatId, ownerUserId, name, filePath, size }) => {
             const userId = ownerUserId ?? undefined;
             const binding = getNodeSessionBinding(chatId, userId);
@@ -406,6 +488,7 @@ for (const factory of getEnabledFactories()) {
             const pageId = id && unifiedPagesFeature.isEnabled() ? contextPageId(id) : null;
             return id && pageId ? { id, pageId } : id;
         },
+        agentRunToolsEnabled: () => customAgentsFeature.isEnabled(),
         agentRunToolsForSession: (binding) => {
             // Null while Custom Agents is off, so ordinary chats are not handed
             // spawn_agent & co. at all.
@@ -465,6 +548,20 @@ try {
 // kiroRuntime may be undefined in Pi-only / Claude-only deployments;
 // ChatManager guards its Kiro-specific methods accordingly.
 const chatManager = new ChatManager(kiroRuntime, defaultCwd);
+// The wakes Michi owes chats (services/wakes/): each source registers below,
+// before the dispatcher opens at the boot gate.
+const wakeSources = new WakeSourceRegistry();
+const wakeDispatcher = new WakeDispatcher({
+  hub: chatHub,
+  ensureSession: (input) => chatManager.ensureParentSession(input),
+  acquireRestoreLock: acquireSessionRestoreLock,
+  isLiveSession: isRegisteredLiveSession,
+  targetUnavailable: (nodeId, workspaceId) => chatTargetUnavailable(getNode(nodeId), workspaceId),
+  sources: wakeSources,
+  notifyUndeliverable: (wake, detail) => attentionService.wakeUndeliverable(wake.targetNodeId, wake.id, detail),
+});
+// A send_to_thread wake's reply, once its target turn ended.
+wakeSources.register(createThreadReplyWakeSource());
 configureThreadMessaging({
   ensureSession: (input) => chatManager.ensureParentSession(input),
   startTurn: (args) => chatHub.startRequestedSelfTurn(args),
@@ -474,13 +571,18 @@ configureThreadMessaging({
   startWaitMs: 3_000,
   awaitingUser: (chatId) => chatHubAwaitingUser(chatHub, chatId),
   isShuttingDown: () => chatHub.isShuttingDown(),
+  scheduleWake: (id) => wakeDispatcher.schedule(id),
 });
-// A Stop ends the send_to_thread wake chain the stopped turn is part of.
+// A Stop withdraws the wakes owed to the stopped turn (first, so a reply
+// committing its start is cancelled rather than settled), then ends the
+// send_to_thread wake chain the stopped turn is part of.
+chatHub.onCancel(({ turnId }) => wakeDispatcher.callerStopped(turnId));
 chatHub.onCancel(({ turnId }) => settleStoppedThreadWakes(turnId));
 // An archived or deleted chat (with its thread or workspace) takes no more
 // turns: its wakes settle and its live session goes (ChatManager.releaseRetiredSessions).
 structureEvents.subscribe({
   send: (frame) => {
+    wakeDispatcher.structureChanged(frame);
     settleRetiredSenderWakes(frame);
     void chatManager.releaseRetiredSessions(frame)
       .catch((error) => log.warn('chat', 'retired chat session sweep failed', { error: error instanceof Error ? error.message : String(error) }));
@@ -498,6 +600,7 @@ new AutoContinue({
 // Multi-model plans (services/multiModel/): proposed by a chat agent, run by
 // the backend once the user presses Start.
 const multiModelStore = new SqliteMultiModelStore();
+const multiModelReadyModels = new ReadyModelsService({ catalogCache: runtimeModelCache });
 const multiModel = new MultiModelOrchestrator({
   hub: workflowRunHub,
   store: multiModelStore,
@@ -510,17 +613,155 @@ const multiModel = new MultiModelOrchestrator({
   answerPermission: answerChatPermission,
   subscribePermissionAnswered,
   turnError: (turnId) => threadTurnReceipt(turnId)?.error ?? null,
-  readyModels: new ReadyModelsService({ catalogCache: runtimeModelCache }),
-  defaultCwd,
+  readyModels: multiModelReadyModels,
 });
 configureMultiModelTools({
   propose: (caller, args, opts) => multiModel.propose(caller, args, opts),
   listReadyModels: (caller) => multiModel.listReadyModels(caller),
-  // The pane tools' reads of a workflow plan's run: what the step drawer reads, and the hub's changes to wait on.
-  ...graphRunReads({ inspection: multiModel.inspection, hub: workflowRunHub }),
 });
 // A branch deleted, restored or archived after its run ended updates the run's rows (branchGone).
 structureEvents.subscribe({ send: (frame) => multiModel.structureChanged(frame) });
+const workflowWaits = new WorkflowWaitScheduler({
+  sources: { time: createTimeWaitSource() },
+  isLeaseHolder: () => (scheduledJobScheduler ? scheduledJobScheduler.status().active : true),
+});
+const reviewService = createReviewService();
+const reviewSend = createReviewSendService();
+// Michi's reads load their source and diffs through the same review service.
+registerReviewReadSourceLoader(createReviewReadSourceLoader(() => reviewService));
+// Script workflows (services/workflows/): proposed by a chat agent, run in the
+// QuickJS sandbox once the user presses Start. Off (the default), every tool,
+// route and run of them is refused or absent.
+// Their steps: agent() as an Agent Run, say() as a turn in the role's branch thread (executors/).
+const workflowCheckoutLock = new CheckoutWriteLock();
+const workflowRunExecutor = new RunExecutor({
+  agentRuns: () => agentRunAssembly?.workflowRuns() ?? null,
+  concurrency: (run) => Math.min(DEFAULT_PLATFORM_POLICY.maxConcurrentRuns,
+    effectiveDelegationPolicyForChat(run.ownerUserId, run.callerNodeId)?.limits?.maxConcurrentPerChat ?? Infinity),
+  writeLock: workflowCheckoutLock,
+});
+let workflowOpenQueue: Promise<unknown> = Promise.resolve();
+// The turns a script run's say() steps start in its branch threads (the run's end wakes its chat through the wake dispatcher).
+const workflowTurnDeps: PlanTurnDeps = {
+  startTurn: (args) => chatHub.startRequestedSelfTurn(args),
+  ensureSession: (input) => chatManager.ensureParentSession(input),
+  // Branches open one at a time, as a workflow plan's do.
+  serialOpen: (fn) => {
+    const next = workflowOpenQueue.catch(() => {}).then(fn);
+    workflowOpenQueue = next.catch(() => {});
+    return next;
+  },
+  hasLiveSession: (nodeId) => !!sessionRegistry.peekLiveSession(nodeId),
+  acquireRestoreLock: acquireSessionRestoreLock,
+  isLiveSession: isRegisteredLiveSession,
+  requestedTurnStatus: (turnId) => chatHub.requestedTurnStatus(turnId),
+  turnError: (turnId) => threadTurnReceipt(turnId)?.error ?? null,
+  turnErrorCategory: (turnId) => chatHub.turnErrorCategory(turnId),
+  whenFree: (nodeId, signal) => chatHub.whenFree(nodeId, signal),
+};
+// What a run's branch thread starts with: its caller chat's permission setting (also the plan and run cards' permission line).
+const workflowPermissionOf = (callerNodeId: string, ownerUserId: string) =>
+  readNodePermissionSetting(callerNodeId, process.env.MICHI_CLOUD === '1' ? ownerUserId : undefined);
+const workflowThreadExecutor: ThreadExecutor = new ThreadExecutor({
+  createChild: (input) => createChildThread(input, { defaultCwd, store: multiModelStore }),
+  turnDeps: workflowTurnDeps,
+  store: multiModelStore,
+  cancelTurn: (nodeId, turnId) => { chatHub.cancel(nodeId, turnId); },
+  isShuttingDown: () => chatHub.isShuttingDown(),
+  // A Compare branch given another model after Start keeps its old chat, and answers in a new one.
+  childAvailable: (nodeId) => childAvailable(nodeId) && !scriptWorkflows.retiredBranch(nodeId),
+  threadOf: (runId: string, role: string): string | null => scriptWorkflows.branchThreadOf(runId, role),
+  permissionOf: workflowPermissionOf,
+  titleOf: (nodeId) => getNode(nodeId)?.title ?? null,
+  runtimeLabel: (runtimeId) => getRuntime(runtimeId)?.label ?? runtimeId,
+  carryTrust: carrySenderTrust,
+  subscribeFrames: (listener) => chatHub.subscribeBackground({ includeForeground: true, send: (_chatId, event) => listener(event), close: () => {} }),
+  mirror: new MultiModelApprovalMirror({
+    hub: workflowRunHub,
+    getPendingPermission: (chatId) => chatHub.getPendingPermission(chatId),
+    answer: answerChatPermission,
+  }),
+  writeLock: workflowCheckoutLock,
+});
+// Plan §3.2 step 7: a run that completed or failed wakes the chat that started it with its result and Changes,
+// as a wake it owes with its end and the wake dispatcher delivers.
+const scriptRunEndWake = createScriptRunEndWake({
+  unavailable: (nodeId, workspaceId) => chatTargetUnavailable(getNode(nodeId), workspaceId),
+  effects: (runId) => scriptWorkflows.effects.list(runId),
+  carryTrust: carryReplyTrust,
+  titleOf: (nodeId) => getNode(nodeId)?.title ?? null,
+  storedRun: (ownerUserId, runId) => scriptWorkflows.store.get(ownerUserId, runId),
+  schedule: (id) => wakeDispatcher.schedule(id),
+  withdraw: (sourceRef, detail) => wakeDispatcher.withdrawSource('workflow_end', sourceRef, detail),
+});
+const scriptWorkflows: ScriptWorkflowService = new ScriptWorkflowService({
+  hub: workflowRunHub,
+  allowsRun: (requirements) => scriptWorkflowsFeature.allowsRun(requirements),
+  policyFor: effectiveDelegationPolicyForChat,
+  workspaceIsGit: chatWorkspaceIsGit,
+  runtimeCheck: (runtimeId, executor) => {
+    const runtime = listRuntimes().find((candidate) => candidate.id === runtimeId);
+    if (!runtime) return `Runtime "${runtimeId}" is not enabled here`;
+    if (executor === 'thread' && runtime.capabilities.workflowLane === false) return `Runtime "${runtimeId}" cannot run a thread role: nothing holds its read-only steps to reading`;
+    if (executor === 'run' && agentRunAssembly && !agentRunAssembly.runRuntimeIds().includes(runtimeId)) {
+      return `Runtime "${runtimeId}" cannot run an Agent Run step: give the role executor "thread", or another runtime`;
+    }
+    return null;
+  },
+  structuredRefusal: (role) => {
+    const runtime = getRuntime(role.profile.runtimeId);
+    const capable = listRuntimes().filter((candidate) => structuredOutputOf(candidate.capabilities)).map((candidate) => candidate.label);
+    return structuredRefusal(runtime?.label ?? role.profile.runtimeId, runtime?.capabilities, capable);
+  },
+  callerProfile: (nodeId) => {
+    const node = getNode(nodeId);
+    if (!node?.runtime_id) return null;
+    return { runtimeId: node.runtime_id, ...(node.model_id ? { modelId: node.model_id } : {}), ...(node.provider_id ? { providerId: node.provider_id } : {}) };
+  },
+  workspaceOfNode: (nodeId) => getNodeWorkspaceId(nodeId),
+  // A7: the writing steps' worktrees apply into the checkout together when the run ends; the card can discard them.
+  // workflow(name): the template that wins the name in the run's library, as /name finds it.
+  executors: {
+    agent: workflowRunExecutor, thread: workflowThreadExecutor, apply: workflowApplyHook(), discard: workflowDiscardHook(), wait: workflowWaits,
+    templates: callerWorkflowTemplates,
+  },
+  endWake: scriptRunEndWake.port,
+  // The plan card names each role's runtime and model as the multi-model cards do.
+  roleLabels: (runtimeId, providerId, modelId) => multiModelReadyModels.labelsFor(runtimeId, providerId, modelId),
+  // The Compare card's picks are checked against the models ready now, as propose_multi_model_plan's are.
+  readyModels: (ownerUserId) => multiModelReadyModels.list(ownerUserId),
+  permissionOf: workflowPermissionOf,
+  // run_workflow and /name: the template that wins the name in the chat's library, as the / menu lists it.
+  recipes: callerWorkflowRecipe,
+  // Design §9: a trusted recipe runs without its plan card only for a turn the user asked for themselves,
+  // with models that can run now.
+  turnOrigin: (caller) => (caller.nodeId ? workflowTurnOrigin(caller.nodeId, caller.turnId ?? null) : { kind: 'unknown' }),
+  unavailableRoles: async (ownerUserId, roles) => {
+    const snapshot = await multiModelReadyModels.snapshot(ownerUserId);
+    const out: string[] = [];
+    for (const [key, role] of Object.entries(roles)) {
+      const { runtimeId, providerId, modelId } = role.profile;
+      try {
+        await multiModelReadyModels.resolvePick(ownerUserId, { runtimeId, providerId: providerId ?? null, modelId: modelId ?? null }, snapshot);
+      } catch {
+        out.push(key);
+      }
+    }
+    return out;
+  },
+});
+wakeSources.register(scriptRunEndWake.source);
+configureWorkflowScriptTools({
+  propose: (caller, args) => scriptWorkflows.propose(caller, args),
+  run: (caller, args) => scriptWorkflows.runTemplate(caller, args),
+  refusal: (error) => error instanceof ScriptWorkflowError
+    ? { code: error.code, message: error.message, ...(error.problems ? { problems: error.problems } : {}) } : null,
+});
+configureScriptRunPanes({
+  isScriptRun: (ownerUserId, runId) => scriptWorkflows.isScriptRun(ownerUserId, runId),
+  describe: (ownerUserId, runId) => scriptWorkflows.describe(ownerUserId, runId),
+  subscribe: (listener) => workflowRunHub.subscribe((ownerUserId, run) => listener(ownerUserId, run)),
+});
 agentRunAssembly = createAgentRunAssembly({
   isEnabled: () => customAgentsFeature.isEnabled(),
   chatManager,
@@ -528,6 +769,16 @@ agentRunAssembly = createAgentRunAssembly({
   dataDir: getMichiDataDir(),
   // Watches in notify mode become attention records (finished/failed per Run).
   notifier: attentionService.agentRunNotifier,
+  // A fired chat Watch's wake (owed by fireWatch) and a waiting Run's question go through the wake dispatcher.
+  wakes: {
+    schedule: (id) => wakeDispatcher.schedule(id),
+    oweQuestion: (input) => oweWake({ ...input, sourceKind: 'run_question' }),
+    withdraw: (id, detail) => wakeDispatcher.withdraw(id, detail),
+  },
+});
+wakeSources.register(...agentRunAssembly.wakeSources());
+const stopRunLedgerShadow = startRunLedgerShadow({
+  agentEvents: agentRunAssembly.coordinator.events, workflowRuns: workflowRunHub,
 });
 
 const agentRunLifecycle = new AgentRunAdministrativeLifecycle({
@@ -568,15 +819,40 @@ retryAgentRunCleanup();
 const agentRunCleanupTimer = setInterval(retryAgentRunCleanup, 60_000);
 agentRunCleanupTimer.unref();
 
+// Native files nothing can read again (the transcripts of purged chats and finished Runs, retired
+// ones) are removed by the runtime that wrote them: once after boot, then daily. One pass at a time.
+let nativeStorageSweep: Promise<unknown> | null = null;
+const sweepNativeStorage = () => {
+  if (nativeStorageSweep) return;
+  nativeStorageSweep = Promise.allSettled(listRuntimes().map(async (runtime) => {
+    if (!runtime.sweepNativeStorage) return;
+    try {
+      const result = await runtime.sweepNativeStorage();
+      log.info('boot', 'native storage sweep complete', { runtime: runtime.id, result });
+    } catch (error) {
+      log.warn('boot', 'native storage sweep failed', { runtime: runtime.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  })).finally(() => { nativeStorageSweep = null; });
+};
+sweepNativeStorage();
+const nativeStorageSweepTimer = setInterval(sweepNativeStorage, 24 * 60 * 60 * 1000);
+nativeStorageSweepTimer.unref();
+
 // Idle Kiro and Claude chats give their live session back (ChatManager.releaseIdleSessions);
-// the next message resumes it. One pass at a time.
+// the next message resumes it. The Michi assistant's conversation is then
+// restored in the background (ChatManager.keepAssistantResident), once this
+// backend serves the Michi tools its process connects to. One pass at a time.
 let idleSessionPass: Promise<unknown> | null = null;
-const idleSessionTimer = setInterval(() => {
+let assistantResidentReady = false;
+const runIdleSessionPass = () => {
   if (idleSessionPass) return;
   idleSessionPass = chatManager.releaseIdleSessions()
     .catch((error) => log.warn('chat', 'idle session sweep failed', { error: error instanceof Error ? error.message : String(error) }))
+    .then(() => assistantResidentReady ? chatManager.keepAssistantResident() : false)
+    .catch((error) => log.warn('chat', 'assistant resident pass failed', { error: error instanceof Error ? error.message : String(error) }))
     .finally(() => { idleSessionPass = null; });
-}, 60_000);
+};
+const idleSessionTimer = setInterval(runIdleSessionPass, 60_000);
 idleSessionTimer.unref();
 
 const agentRunRecoveryPromise = agentRunAssembly.start()
@@ -585,11 +861,6 @@ const agentRunRecoveryPromise = agentRunAssembly.start()
       agentRunAssembly!.completeFeatureEnable();
       log.info('boot', 'Agent Run recovery audit complete', { ...summary });
     }
-    const remaining = recoverInterruptedTurns(Date.now(), new Set([
-      ...chatHub.activeDurableTurnIds(),
-      ...pendingAgentDeliveryTurnIds,
-    ]));
-    if (remaining > 0) log.warn('boot', 'recovered deferred interrupted turns', { count: remaining });
     return summary;
   });
 
@@ -730,19 +1001,12 @@ void listeningPromise
   });
 // What Claude Code, Codex and Kiro remember in their own files (read, never written) becomes Michi memories, and again as they change.
 void listeningPromise.then(() => startNativeMemoryImport());
-// Thread-message wakes the previous process left open (send_to_thread wake)
-// start their reply turns in the scheduler's order: after interrupted-turn
-// recovery, and once this process is reachable.
+// The boot gate for wakes: once this process is reachable (a woken agent's
+// Michi tools call it) and Agent Run recovery has run (it cancels the Run
+// questions a restart left), the dispatcher delivers the wakes owed at boot
+// and every one owed since. Nothing awaits a delivery.
 void Promise.all([agentRunRecoveryPromise.catch(() => undefined), listeningPromise])
-  .then(() => recoverThreadMessageWakes())
-  .then((summary) => {
-    if (summary.delivered || summary.undeliverable || summary.open || summary.failed) {
-      log.info('boot', 'thread message wakes recovered', { ...summary });
-    }
-  })
-  .catch((error) => {
-    log.warn('boot', 'thread message wake recovery failed', { error: error instanceof Error ? error.message : String(error) });
-  });
+  .then(() => wakeDispatcher.open(bootAt));
 
 async function warmConfiguredRuntime(): Promise<void> {
   if (remoteAccessEnabled()) {
@@ -1004,20 +1268,43 @@ app.use('/api', setupAgentRunRoutes({
   sse: agentRunAssembly.sse,
   isEnabled: customAgentsControl.isEnabled,
 }));
-app.use('/api', setupDelegationPolicyRoutes({ isEnabled: customAgentsControl.isEnabled }));
+app.use('/api', setupDelegationPolicyRoutes({ isEnabled: customAgentsControl.isEnabled, uiOnlyWrites: () => scriptWorkflowsFeature.isEnabled() }));
+// Workflow templates and their trust (Settings › Experimental › Workflows); trust and saves only from the UI.
+app.use('/api', setupWorkflowScriptRoutes({ isEnabled: () => scriptWorkflowsFeature.allowsRun({ source: null, usesAgentSteps: false }), runs: scriptWorkflows }));
 // Workflow runs are independent of custom agents: any Claude/Kiro chat can
 // launch one.
 // Runs a previous process left open lost their runtime with it. Michi's own
 // stay open until settleDeferred, which multiModel.start() calls with the
 // runs it re-attaches.
 workflowRunHub.recover();
+// Script runs re-attach first, so no settleDeferred below closes them.
+scriptWorkflows.resumeAtBoot();
 // The kill switch keeps none: they close as before, and start() still
 // re-attaches a proposed plan over its row.
 if (!multiModelToolsEnabled()) workflowRunHub.settleDeferred(new Set());
-// Multi-model runs re-attach (proposed) or settle (running).
+// Multi-model runs re-attach (proposed) or settle (running); workflow plans a run left open end.
 multiModel.start();
-app.use('/api', setupWorkflowRunRoutes({ hub: workflowRunHub, backgroundSubagents: backgroundSubagentRegistry }));
+// The owner's running-work list (background feed): its open runs are the
+// hub's live ones from here on, as recovery has closed the stored others.
+connectRunningWorkIndex(runningWorkIndex, {
+  registry: backgroundSubagentRegistry, tasks: backgroundTaskRegistry, hub: workflowRunHub, structure: structureEvents,
+});
+// Workflow presets become templates in the personal directory, once each, now that workflow plans are retired.
+try {
+  const presets = convertWorkflowPresets();
+  if (presets.converted.length > 0 || presets.skipped.length > 0) log.info('boot', 'workflow presets converted to workflow templates', { ...presets });
+} catch (error) {
+  log.warn('boot', 'workflow presets not converted', { error: error instanceof Error ? error.message : String(error) });
+}
+app.use('/api', setupWorkflowRunRoutes({
+  hub: workflowRunHub, backgroundSubagents: backgroundSubagentRegistry, backgroundTasks: backgroundTaskRegistry,
+  waitAction: (ownerUserId, runId, action, nodeId) => scriptWorkflows.waitAction(ownerUserId, runId, action, nodeId),
+}));
+app.use('/api', setupBackgroundTaskRoutes({ registry: backgroundTaskRegistry }));
 app.use('/api', setupMultiModelRunRoutes({ orchestrator: multiModel, hub: workflowRunHub }));
+// The unified run headers of a workspace (read-only, services/runs/): GET /runs/subscribe.
+app.use('/api', setupRunsFeedRoutes({ workspaces: workflowRunHub }));
+app.use('/api', setupWorkflowScriptRunRoutes({ service: scriptWorkflows }));
 const mobileAccessChoice = path.join(getMichiDataDir(), 'mobile-access.json');
 const mobileAccess = createMobileAccess({
   target: () => {
@@ -1073,9 +1360,12 @@ app.use('/api', setupSelfUpdateRoutes(new SelfUpdater({
   current: publicBuildInfo(runningBuild),
   remoteAccess: remoteAccessEnabled() && !REQUIRE_AUTH && process.env.MICHI_CLOUD !== '1',
 })));
+// Settings › Machines › Sync settings: the backend that holds a connection carries the shared prefs (docs/features/settings-sync.md).
+const settingsSyncer = !remoteAccessEnabled() && process.env.MICHI_CLOUD !== '1' ? new SettingsSyncer() : undefined;
+app.use('/api', setupSettingsSyncRoutes());
 // Saved credentials belong to the desktop gateway, not execution backends.
 if (!remoteAccessEnabled()) {
-  app.use('/api', setupBackendConnectionRoutes());
+  app.use('/api', setupBackendConnectionRoutes({ settingsSyncer }));
 } else if (process.env.MICHI_CLOUD !== '1') {
   // The desktop that connects to this remote browses its folders through the
   // tunnel. Requests reaching it already passed the bearer-token middleware.
@@ -1091,20 +1381,35 @@ app.use('/api', setupUploadsRoutes());
 app.use('/api', setupFilesRoutes());
 app.use('/api', setupArtifactRoutes());
 app.use('/api', setupDiffRoutes());
+app.use('/api', setupReviewRoutes({ service: () => reviewService }));
 app.use('/api', setupMichiRoutes(chatManager));
 app.use('/api', setupDigestRoutes(chatManager));
 const claudeSubagentDefaults = claudeSubagentDefaultsTracker();
-app.use('/api', setupPersistenceRoutes({
-  onPrefsWritten: async () => {
-    const prefs = readPrefs();
-    if (customAgentsFeature.apply(prefs)) await agentRunAssembly!.featureSwitched();
-    // Turned on: every Artifact saved, changed or deleted while it was off gets its page in line.
-    if (unifiedPagesFeature.apply(prefs)) reconcileSavedPagesQuietly('switched on');
-    reconcileRuntimeWithRegistered(listRuntimes().map((r) => r.id));
-    // A process reads Settings › Claude subagent defaults when it starts: new chats must not take a warm one started before.
-    if (claudeSubagentDefaults.changed(prefs)) for (const runtime of listRuntimes()) runtime.refreshWarmSessions?.();
-  },
-}));
+// What the backend acts on itself after prefs change: after PUT /prefs, and after prefs merged from another machine (prefsApply.ts).
+// Michi's reads of a change (services/review/read/); automatic reads only on this computer, off until Settings turns them on.
+const reviewReads = bootReviewReads({ automatic: process.env.MICHI_CLOUD !== '1' });
+reviewReads.applyPrefs(readPrefs());
+const onPrefsWritten = async () => {
+  const prefs = readPrefs();
+  reviewReads.applyPrefs(prefs);
+  if (customAgentsFeature.apply(prefs)) {
+    await agentRunAssembly!.featureSwitched();
+    // Agent Run wakes parked while Agent Runs were off are delivered now.
+    if (customAgentsFeature.isEnabled()) {
+      wakeDispatcher.resumeKind('run_end');
+      wakeDispatcher.resumeKind('run_question');
+    }
+  }
+  if (scriptWorkflowsFeature.apply(prefs)) scriptWorkflows.featureSwitched();
+  // Turned on: every Artifact saved, changed or deleted while it was off gets its page in line.
+  if (unifiedPagesFeature.apply(prefs)) reconcileSavedPagesQuietly('switched on');
+  reconcileRuntimeWithRegistered(listRuntimes().map((r) => r.id));
+  // A process reads Settings › Claude subagent defaults when it starts: new chats must not take a warm one started before.
+  if (claudeSubagentDefaults.changed(prefs)) for (const runtime of listRuntimes()) runtime.refreshWarmSessions?.();
+};
+setPrefsWrittenHandler(onPrefsWritten);
+app.use('/api', setupPersistenceRoutes({ onPrefsWritten }));
+app.use('/api', setupProfileBundleRoutes({ onPrefsWritten }));
 app.use('/api', setupAttentionRoutes(attentionService, {
   // The tray refreshes on the desktop feed (DESIGN-v2 §5.1): Electron main subscribes to nothing else.
   desktopFrames: (write) => companionEvents.subscribe({ changed: (event) => write(encodeCompanionChangedEvent(event)) }),
@@ -1116,6 +1421,7 @@ app.use('/api', setupConversationUpdatesRoutes());
 app.use('/api', setupPagesRoutes());
 app.use('/api', setupSpacesHomeRoutes({ liveWait: (nodeId) => chatHubLiveWait(chatHub, nodeId) }));
 app.use('/api', setupHomeCardsRoutes());
+app.use('/api', setupReviewReadRoutes({ service: () => reviewReads.service }));
 app.use('/api', setupPageHelperRoutes());
 app.use('/api', setupPageComponentRoutes());
 app.use('/api', setupBlockSubmissionRoutes());
@@ -1136,6 +1442,8 @@ if (process.env.MICHI_CLOUD !== '1') {
   app.use('/api', setupAssistantRoutes());
   app.use('/api', setupMetaAgentRoutes());
   app.use('/api', setupMetaAgentOverviewRoutes({ scheduler: scheduledJobScheduler }));
+  // The review tray and its Send, for its owner's window only.
+  app.use('/api', setupReviewDraftRoutes({ send: () => reviewSend }));
   // The Companion's storage and streams. The running engine's service once it
   // started (startCompanionEngine, after the listener and the scheduler);
   // until then, or when it does not run here, the no-op one stands in. Only
@@ -1166,6 +1474,7 @@ if (process.env.MICHI_CLOUD !== '1') {
     turnedOff: (nodeId) => stopConversationTurn(nodeId, null),
     // Get started's Start begins the Pages first run (D17), as opening Spaces did.
     ...(scheduledJobScheduler ? { startFirstRun: () => { startSpacesFirstRun(scheduledJobScheduler, LOCAL_AGENT_OWNER_ID); } } : {}),
+    // Settings' sentence for a CR rule: the running Companion's tool pool and background model.
   }));
   // Michi's Needs you, posts and finished delegations are attention records in its own workspace (DESIGN P4).
   setCompanionAttention({
@@ -1179,7 +1488,10 @@ if (process.env.MICHI_CLOUD !== '1') {
   });
   // A record decided while no desktop notifier has been connected for 30 s wakes the quit app (DESIGN-v2 §5.1).
   attentionService.configureDesktopWake({ launcher: appLauncher });
-  stopConversationWaiting = watchConversationWaiting({ hub: chatHub });
+  stopConversationWaiting = watchConversationWaiting({ hub: chatHub, pollWaits: () => {
+    if (scheduledJobScheduler && !scheduledJobScheduler.status().active) return; // Another Michi process runs the Companion.
+    companion?.service.pollSoon?.(['michi']);
+  } });
 }
 app.use('/api', setupScheduledJobRoutes({ scheduler: scheduledJobScheduler }));
 app.use('/api', setupMemoryRoutes());
@@ -1240,9 +1552,14 @@ const server = app.listen(Number(port), listenHost, (error?: Error) => {
     || (!servingFrontend && !devRenderer)
     ? null
     : { apiBase: selfBase, renderer: servingFrontend ? '' : devRenderer });
+  settingsSyncer?.start();
   if (process.env.MICHI_MOBILE_ACCESS === '1' || readMobileAccessChoice(mobileAccessChoice, defaultMobileAccessProvider())) void mobileAccess.start().catch(error => log.warn('boot', 'mobile access start failed', { error: (error as Error).message }));
   startupMark('express_listen_ready', { port: Number(port) });
   printEnvInfo(Number(port));
+  if (selfBase) {
+    assistantResidentReady = true;
+    runIdleSessionPass();
+  }
 
   // Auth schema migration — idempotent, runs only when MICHI_REQUIRE_AUTH
   // is set so dev/Electron mode never touches auth.sqlite. Fire-and-forget
@@ -1266,6 +1583,8 @@ const gracefulShutdown = async (): Promise<void> => {
   shuttingDown = true;
   stopEventLoopDiagnostics();
   log.info('boot', 'shutting down');
+  // Before anything closes: a settings exchange must not apply prefs during shutdown.
+  settingsSyncer?.stop();
   // First, so no poll or hidden turn starts any more; its MCP connections
   // close alongside the rest, and its last writes land before the DB closes.
   const companionStopped = companion?.stop().catch((error) => {
@@ -1275,10 +1594,13 @@ const gracefulShutdown = async (): Promise<void> => {
   stopConversationWaiting = null;
   setCompanionAttention(null);
   chatHub.prepareForShutdown();
+  // Pending wakes stay pending for the next boot; no retry starts any more.
+  wakeDispatcher.stop();
   // Decides pending notifications while the database is open; ignores teardown.
   attentionService.stop();
   streamTransport.close();
   clearInterval(agentRunCleanupTimer);
+  clearInterval(nativeStorageSweepTimer);
   clearInterval(idleSessionTimer);
   await agentRunCleanupPass;
   await idleSessionPass;
@@ -1300,6 +1622,10 @@ const gracefulShutdown = async (): Promise<void> => {
   terminalHost.dispose();
   sshTunnelManager.shutdown();
   closeAllArtifactWatchers();
+  await scriptWorkflows.close();
+  stopRunLedgerShadow();
+  await workflowWaits.close();
+  reviewReads.stop();
   // Coalesced workflow snapshots would otherwise lose their last revisions.
   workflowRunHub.flush();
   await stopMetaAgentMetrics();

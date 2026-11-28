@@ -1,10 +1,10 @@
 import React, { useEffect } from 'react';
-import { companionBadgeCount } from 'michi-shared';
 import { kbd } from '../../../lib/platform';
 import { HoverTip } from '../../ui/Popover';
 import { TOPBAR_TIP_DELAY_MS } from '../TopbarIconButton';
-import { companionIsOff, loadCompanionAssistant, useCompanion, useCompanionAssistant } from '../../../state/companion/companionStore';
+import { companionTopbarCount, companionTopbarShown, loadCompanionAssistant, useCompanion, useCompanionAssistant } from '../../../state/companion/companionStore';
 import { closeCompanionPanel, openCompanionPanel, useCompanionPanel } from '../../../state/companion/companionPanel';
+import { companionTodayNeedsReview } from '../../../state/companion/companionToday';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { CompanionGlyph } from './CompanionGlyph';
 import './companion.css';
@@ -26,8 +26,8 @@ export function CompanionTopbarButton() {
   const panel = useCompanionPanel();
   const name = useCompanionName();
   useEffect(() => { void loadCompanionAssistant(); }, []);
-  if (!assistant.info || companionIsOff(companion)) return null;
-  const count = companionBadgeCount(snapshot);
+  if (!companionTopbarShown(companion, assistant)) return null;
+  const count = companionTopbarCount(companion, assistant);
   const fresh = !panel.openedBefore;
   const label = count > 0 ? `${name}, ${count} new` : fresh ? `${name}, new` : name;
   return (
@@ -38,7 +38,11 @@ export function CompanionTopbarButton() {
         className={`t-icon-btn companion-topbar-btn${panel.open ? ' is-on' : ''}`}
         aria-label={label}
         aria-pressed={panel.open}
-        onClick={() => { if (panel.open) closeCompanionPanel(); else openCompanionPanel(); }}
+        onClick={() => {
+          if (panel.open) return closeCompanionPanel();
+          const needsReview = snapshot && companionTodayNeedsReview(snapshot.items, Date.now());
+          openCompanionPanel(needsReview ? { tab: 'today' } : undefined);
+        }}
         style={{
           minWidth: 26,
           height: 26,

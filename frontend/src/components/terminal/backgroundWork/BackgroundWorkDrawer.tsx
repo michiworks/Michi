@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import type { WorkflowRunDtoV1 } from 'michi-shared';
+import { isWorkflowScriptRun, type RunSummaryV1, type WorkflowRunDtoV1 } from 'michi-shared';
 import { ActionMenu } from '../../ui/ActionMenu';
 import { DrawerShell, type DrawerShellProps } from '../../ui/DrawerShell';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
@@ -14,6 +14,9 @@ import {
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { findTreeIdForNode } from '../../../state/tree';
 import {
+  backgroundWorkCount,
+  backgroundWorkNeedsYouCount,
+  hasNonRunningActiveRun,
   selectBackgroundWork,
   threadConversationIds,
   type BackgroundWork,
@@ -21,14 +24,15 @@ import {
 } from '../../../state/backgroundWork';
 import {
   useBackgroundSubagentLiveness,
+  useBackgroundTasks,
   useOptionalWorkflowDomain,
   useWorkflowRunsForNodes,
 } from '../../../state/workflowDomain';
+import { useOptionalRunsDomain, useRunIndex } from '../../../state/runsDomain';
 import type { BackgroundWorkFocus, OpenBackgroundWorkDetail } from './backgroundWorkEvents';
 import { MultiModelWorkCard } from './MultiModelWorkCard';
-import { GraphWorkCard } from '../multiModel/graph/GraphWorkCard';
-import { graphViewOf, isPausing } from '../multiModel/graph/graphPresentation';
 import { SubagentCard } from './SubagentCard';
+import { CommandCard } from './CommandCard';
 import { WorkflowWorkCard } from './WorkflowWorkCard';
 import { GLYPH_BOX, useFinishedFold, WORK_CARD } from './workCardParts';
 import { workflowDisplayName } from './workflowCardModel';
@@ -36,9 +40,15 @@ import { RUNTIME_LABEL } from '../workflows/workflowPresentation';
 import { CheckIcon } from '../icons';
 import { DisclosureChevron } from '../primitives';
 import './WorkflowWorkCard.css';
+import { SkeletonList } from '../../ui/Loading';
+import { useConversationAgentRunsLookup } from '../agentRuns/useConversationAgentRuns';
+import { agentRunIdentityOfSession, agentRunSessionId } from '../agentRuns/agentRunSubagent';
+import { RunChildren } from './RunChildren';
+import { runsNestedUnderCards, workflowCardDraws, type RunCard } from './runNesting';
 
 /**
- * Background work: what a conversation's subagents and workflows are doing,
+ * Background work: what a conversation's subagents, workflows and background
+ * commands (CommandCard) are doing,
  * in a right drawer. A workflow is a card (what it is, where it is, its
  * controls and approvals, then one line per agent, opened in place; a
  * multi-model run lists its steps with one row per branch); the
@@ -49,6 +59,9 @@ import './WorkflowWorkCard.css';
  * in-chat card); live while open. Which items it lists is
  * `selectBackgroundWork`; finished work it lists while other work runs
  * folds behind one line, or the subagents' Finished band (`foldedItems`).
+ * The Runs a card's Run started nest under that card (RunChildren, from the
+ * unified Run tree): an Agent Run whose card is above it in the tree is
+ * listed there, not again on its own.
  */
 
 type Scope = 'conversation' | 'thread';
@@ -60,7 +73,7 @@ const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOve
 const BODY: React.CSSProperties = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' };
 
 function itemKey(nodeId: string, focus: BackgroundWorkFocus): string {
-  return JSON.stringify([nodeId, focus.kind, focus.kind === 'subagent' ? focus.sessionId : focus.runKey]);
+  return JSON.stringify([nodeId, focus.kind, focus.kind === 'subagent' ? focus.sessionId : focus.kind === 'command' ? focus.taskId : focus.runKey]);
 }
 
 /** An item the drawer lists: its conversation and the item. */
@@ -74,6 +87,7 @@ function parseItemKey(key: string): ListedItem | null {
     const [nodeId, kind, id] = JSON.parse(key) as unknown[];
     if (typeof nodeId !== 'string' || typeof id !== 'string') return null;
     if (kind === 'subagent') return { nodeId, focus: { kind, sessionId: id } };
+    if (kind === 'command') return { nodeId, focus: { kind, taskId: id } };
     if (kind === 'workflow') return { nodeId, focus: { kind, runKey: id } };
   } catch {
     // Not an item key.
@@ -83,14 +97,15 @@ function parseItemKey(key: string): ListedItem | null {
 
 /** selectBackgroundWork's `keep`, per conversation. */
 function keepByNode(items: Iterable<ListedItem>): Map<string, BackgroundWorkKeep> {
-  const byNode = new Map<string, { subagentIds: Set<string>; runKeys: Set<string> }>();
+  const byNode = new Map<string, { subagentIds: Set<string>; runKeys: Set<string>; taskIds: Set<string> }>();
   for (const { nodeId, focus } of items) {
     let keep = byNode.get(nodeId);
     if (!keep) {
-      keep = { subagentIds: new Set(), runKeys: new Set() };
+      keep = { subagentIds: new Set(), runKeys: new Set(), taskIds: new Set() };
       byNode.set(nodeId, keep);
     }
     if (focus.kind === 'subagent') keep.subagentIds.add(focus.sessionId);
+    else if (focus.kind === 'command') keep.taskIds.add(focus.taskId);
     else keep.runKeys.add(focus.runKey);
   }
   return byNode;
@@ -103,6 +118,8 @@ interface StickyItems {
   items: Map<string, ListedItem>;
   /** Item keys `foldedItems` folded when they were first listed. */
   folded: Set<string>;
+  /** The card lists (bandKey) that have had something running, which `closedLists` keeps open. */
+  ran: Set<string>;
 }
 
 interface WorkGroupValue {
@@ -110,9 +127,34 @@ interface WorkGroupValue {
   title: string;
   loading: boolean;
   current: boolean;
+  /** What the group lists: `all`, less the Agent Runs nested under another card. */
   work: BackgroundWork;
+  /** Everything selectBackgroundWork keeps for the conversation; the header counts it. */
+  all: BackgroundWork;
   /** Item keys behind the section's fold line (foldedItems). */
   folded: ReadonlySet<string>;
+  /** The card lists whose band starts closed (closedLists). */
+  closedLists: ClosedLists;
+}
+
+type ListCard = 'subagents' | 'commands';
+type ClosedLists = Readonly<Record<ListCard, boolean>>;
+
+function bandKey(nodeId: string, card: ListCard): string {
+  return JSON.stringify([nodeId, card, 'ran']);
+}
+
+/**
+ * Which card lists start with their band closed: the subagents' and the
+ * commands' when nothing in them has run since the current request opened
+ * the drawer, all finished, failed ones too (the band counts those). One
+ * that ran while open stays open after it finishes, as `foldedItems` keeps
+ * what the user watched in view. Opening again decides afresh.
+ */
+function closedLists(nodeId: string, work: BackgroundWork, sticky: StickyItems | undefined): ClosedLists {
+  const closed = (card: ListCard, items: ReadonlyArray<{ active: boolean }>) =>
+    items.length > 0 && !items.some((item) => item.active) && !sticky?.ran.has(bandKey(nodeId, card));
+  return { subagents: closed('subagents', work.subagents), commands: closed('commands', work.commands) };
 }
 
 /**
@@ -138,11 +180,50 @@ function foldedItems(nodeId: string, work: BackgroundWork, sticky: StickyItems |
   for (const item of work.workflows) {
     decide(itemKey(nodeId, { kind: 'workflow', runKey: item.runKey }), item.active, workflowsRunning);
   }
+  const commandsRunning = work.commands.some((item) => item.active);
+  for (const item of work.commands) {
+    decide(itemKey(nodeId, { kind: 'command', taskId: item.task.taskId }), item.active, commandsRunning);
+  }
   return folded;
 }
 
 function runningCount(work: BackgroundWork): number {
-  return work.subagents.filter((item) => item.active).length + work.workflows.filter((item) => item.active).length;
+  return work.subagents.filter((item) => item.active).length + work.workflows.filter((item) => item.active).length
+    + work.commands.filter((item) => item.active).length;
+}
+
+/** The Agent Run a subagent item is, when it is one of this backend connection's. */
+function agentRunIdOf(item: BackgroundWork['subagents'][number], backendConnectionId: string): string | null {
+  const identity = agentRunIdentityOfSession(item.subagent.sessionId);
+  return identity?.backendConnectionId === backendConnectionId ? identity.id : null;
+}
+
+/** The drawer's items that stand for a Run of the runs feed's connection. */
+function runCards(works: readonly BackgroundWork[], backendConnectionId: string): RunCard[] {
+  const cards: RunCard[] = [];
+  for (const work of works) {
+    for (const item of work.workflows) {
+      if (item.run.backendConnectionId === backendConnectionId) cards.push({ id: item.run.value.id, kind: 'workflow' });
+    }
+    for (const item of work.subagents) {
+      const id = agentRunIdOf(item, backendConnectionId);
+      if (id) cards.push({ id, kind: 'agent' });
+    }
+  }
+  return cards;
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((id) => b.has(id));
+}
+
+/** What nests where: the runs feed's workspace and connection, and the Runs with a workflow card of their own. */
+interface RunNesting {
+  workspaceId: string;
+  backendConnectionId: string;
+  isWorkflowCard: (id: string) => boolean;
 }
 
 const rowButton: React.CSSProperties = {
@@ -264,13 +345,14 @@ function WorkSection<T extends { active: boolean }>({ noun, items, keyOf, isFail
 
 /**
  * What the open request names inside a run, with the request's requestSeq:
- * a multi-model run's row (a click on a row of its in-chat card), or a
- * workflow plan's step (a lane's Open plan).
+ * a multi-model run's row (a click on a row of its in-chat card).
  */
-type RowFocus = { key: string; seq: number } & ({ threadKey: string; step?: number } | { stepId: string });
+type RowFocus = { key: string; seq: number; threadKey: string; step?: number };
 
-function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetFold, rowFocus, onClose, onMenuOpenChange, focusKey, aboveFocus }: {
+function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetFold, rowFocus, onClose, onMenuOpenChange, focusKey, aboveFocus, nesting }: {
   group: WorkGroupValue;
+  /** Null without the runs feed: nothing nests. */
+  nesting: RunNesting | null;
   showHeader: boolean;
   expandedKey: string | null;
   /** The item the drawer opens on. */
@@ -287,7 +369,7 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
   onMenuOpenChange: (open: boolean) => void;
 }) {
   const { node, work, loading, folded } = group;
-  const empty = work.subagents.length === 0 && work.workflows.length === 0;
+  const empty = backgroundWorkCount(work) === 0;
   const focus = focusKey ? parseItemKey(focusKey) : null;
   // Its workflows mount at once when the item opened on is below them: in a
   // later group, or one of this group's subagents.
@@ -295,7 +377,21 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
   const subagentsFold = JSON.stringify([node.nodeId, 'subagents']);
   // The subagents' list band is open unless closed: what it records is the closing.
   const subagentsClosed = JSON.stringify([node.nodeId, 'subagents', 'closed']);
+  const subagentsOpened = JSON.stringify([node.nodeId, 'subagents', 'opened']);
   const workflowsFold = JSON.stringify([node.nodeId, 'workflows']);
+  const commandsFold = JSON.stringify([node.nodeId, 'commands']);
+  const commandsClosed = JSON.stringify([node.nodeId, 'commands', 'closed']);
+  const commandsOpened = JSON.stringify([node.nodeId, 'commands', 'opened']);
+  const nestingConnection = nesting?.backendConnectionId;
+  // A nested Agent Run expands as one of this conversation's subagents.
+  const nestedKeyOf = useCallback((run: RunSummaryV1) => itemKey(node.nodeId, {
+    kind: 'subagent', sessionId: agentRunSessionId({ backendConnectionId: nestingConnection ?? '', id: run.id }),
+  }), [node.nodeId, nestingConnection]);
+  const runChildren = (cardId: string, placement: 'card' | 'row', run?: WorkflowRunDtoV1) => nesting && (
+    <RunChildren cardId={cardId} workspaceId={nesting.workspaceId} backendConnectionId={nesting.backendConnectionId}
+      draws={run ? workflowCardDraws(run) : undefined} isWorkflowCard={nesting.isWorkflowCard} keyOf={nestedKeyOf}
+      expandedKey={expandedKey} onToggle={onToggle} onClose={onClose} placement={placement} />
+  );
   return (
     <section data-testid="background-work-group" data-node-id={node.nodeId} aria-label={showHeader ? group.title : undefined} style={{ paddingBottom: showHeader ? 18 : 6 }}>
       {showHeader && (
@@ -305,7 +401,7 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
         </div>
       )}
       {loading && empty && (
-        <div role="status" className="term-hydrating" style={{ padding: '4px 8px', fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>loading…</div>
+        <SkeletonList rows={2} label="Loading background work…" slowAfterMs={false} />
       )}
       {work.workflows.length > 0 && (
         <WorkSection
@@ -313,17 +409,20 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
           items={work.workflows}
           keyOf={(item) => itemKey(node.nodeId, { kind: 'workflow', runKey: item.runKey })}
           isFailed={(item) => item.run.value.status === 'failed'}
-          renderItem={(item, key, eager) => (graphViewOf(item.run.value)
-            ? <GraphWorkCard key={key} runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
-              focus={rowFocus?.key === key && !('threadKey' in rowFocus) ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
-            : item.run.value.runtime === 'michi'
-            ? <MultiModelWorkCard key={key} runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
-              focus={rowFocus?.key === key && 'threadKey' in rowFocus ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
-            : (
-              <LazyCard key={key} eager={eager || expandedKey === key} run={item.run.value}>
-                <WorkflowWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key} onToggle={onToggle} />
-              </LazyCard>
-            ))}
+          renderItem={(item, key, eager) => (
+            // One element whether or not Runs nest under it, so the card keeps its state when they arrive.
+            <div key={key} data-testid="background-run-family">
+              {item.run.value.runtime === 'michi' && item.run.value.multiModel && !isWorkflowScriptRun(item.run.value)
+                ? <MultiModelWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
+                  focus={rowFocus?.key === key ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
+                : (
+                  <LazyCard eager={eager || expandedKey === key} run={item.run.value}>
+                    <WorkflowWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key} onToggle={onToggle} />
+                  </LazyCard>
+                )}
+              {item.run.backendConnectionId === nestingConnection && runChildren(item.run.value.id, 'card', item.run.value)}
+            </div>
+          )}
           focusKey={focusKey}
           eagerAll={workflowsAboveFocus}
           folded={folded}
@@ -335,18 +434,43 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
           gap={12}
         />
       )}
-      {work.subagents.length > 0 && (
+      {work.commands.length > 0 && (
         <div style={work.workflows.length > 0 ? { marginTop: 12 } : undefined}>
+          <CommandCard
+            items={work.commands}
+            keyOf={(item) => itemKey(node.nodeId, { kind: 'command', taskId: item.task.taskId })}
+            folded={folded}
+            foldKey={commandsFold}
+            listKey={commandsClosed}
+            openedKey={commandsOpened}
+            closedByDefault={group.closedLists.commands}
+            openFolds={openFolds}
+            onSetFold={onSetFold}
+            expandedKey={expandedKey}
+            onToggle={onToggle}
+            workspaceId={node.projectId}
+            nodeId={node.nodeId}
+          />
+        </div>
+      )}
+      {work.subagents.length > 0 && (
+        <div style={work.workflows.length > 0 || work.commands.length > 0 ? { marginTop: 12 } : undefined}>
           <SubagentCard
             items={work.subagents}
             keyOf={(item) => itemKey(node.nodeId, { kind: 'subagent', sessionId: item.subagent.sessionId })}
             folded={folded}
             foldKey={subagentsFold}
             listKey={subagentsClosed}
+            openedKey={subagentsOpened}
+            closedByDefault={group.closedLists.subagents}
             openFolds={openFolds}
             onSetFold={onSetFold}
             expandedKey={expandedKey}
             onToggle={onToggle}
+            renderChildren={nestingConnection === undefined ? undefined : (item) => {
+              const id = agentRunIdOf(item, nestingConnection);
+              return id && runChildren(id, 'row');
+            }}
           />
         </div>
       )}
@@ -423,7 +547,7 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
   const focusKey = request.focus ? itemKey(request.nodeId, request.focus) : null;
   const [scope, setScope] = useState<Scope>('conversation');
   const [expandedKey, setExpandedKey] = useState<string | null>(focusKey);
-  // Fold lines and subagent bands the user (or an expanded item) opened, and the subagents' list band they closed.
+  // Fold lines and card bands the user (or an expanded item) opened, and the card list bands they closed.
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(NO_FOLDS);
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   // Item menus open now (a multi-model card's Replace model): Escape is theirs while any is.
@@ -453,8 +577,8 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
   // only to the conversations listed). A ref, not state: recording what was
   // listed must not re-render.
   const stickyToken = requestSeq;
-  const sticky = useRef<StickyItems>({ token: stickyToken, items: new Map(), folded: new Set() });
-  if (sticky.current.token !== stickyToken) sticky.current = { token: stickyToken, items: new Map(), folded: new Set() };
+  const sticky = useRef<StickyItems>({ token: stickyToken, items: new Map(), folded: new Set(), ran: new Set() });
+  if (sticky.current.token !== stickyToken) sticky.current = { token: stickyToken, items: new Map(), folded: new Set(), ran: new Set() };
 
   const requestNodeId = request.nodeId;
   // The thread of the requested conversation, whichever thread is active.
@@ -477,6 +601,8 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
   const runs = useWorkflowRunsForNodes(nodeIds);
   // Which background agents a live process still tracks (same feed).
   const liveness = useBackgroundSubagentLiveness();
+  const backgroundTasks = useBackgroundTasks();
+  const agentRuns = useConversationAgentRunsLookup();
 
   // Keep the workspace's workflow runs live while the drawer is open (the
   // subscription is shared with the dashboard's).
@@ -486,15 +612,21 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
     if (!open || !workspaceId || !subscribeWorkspace) return;
     return subscribeWorkspace(workspaceId);
   }, [open, workspaceId, subscribeWorkspace]);
+  // And its Run tree, which says what nests under which card.
+  const subscribeRunTree = useOptionalRunsDomain()?.subscribeWorkspace;
+  useEffect(() => {
+    if (!open || !workspaceId || !subscribeRunTree) return;
+    return subscribeRunTree(workspaceId);
+  }, [open, workspaceId, subscribeRunTree]);
+  const runIndex = useRunIndex(workspaceId);
 
   const requestFocus = request.focus;
   const requestSubagentIds = request.subagentIds;
   const rowFocus = useMemo<RowFocus | null>(() => {
     if (!focusKey || requestFocus?.kind !== 'workflow') return null;
-    if (requestFocus.threadKey !== undefined) return { key: focusKey, threadKey: requestFocus.threadKey, step: requestFocus.step, seq: requestSeq };
-    return requestFocus.stepId !== undefined ? { key: focusKey, stepId: requestFocus.stepId, seq: requestSeq } : null;
+    return requestFocus.threadKey !== undefined ? { key: focusKey, threadKey: requestFocus.threadKey, step: requestFocus.step, seq: requestSeq } : null;
   }, [focusKey, requestFocus, requestSeq]);
-  const groups = useMemo<WorkGroupValue[]>(() => {
+  const works = useMemo(() => {
     const listed = sticky.current.token === stickyToken ? sticky.current : undefined;
     const kept: ListedItem[] = listed ? [...listed.items.values()] : [];
     if (requestFocus) kept.push({ nodeId: requestNodeId, focus: requestFocus });
@@ -502,18 +634,51 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
     const expanded = expandedKey ? parseItemKey(expandedKey) : null;
     if (expanded) kept.push(expanded);
     const keep = keepByNode(kept);
-    return nodes.map((node) => {
-      const work = selectBackgroundWork(node, runs, keep.get(node.nodeId), liveness(node.projectId, node.nodeId));
+    return nodes.map((node) => selectBackgroundWork(node, runs, keep.get(node.nodeId), liveness(node.projectId, node.nodeId), backgroundTasks(node.projectId, node.nodeId), agentRuns(node)));
+  }, [nodes, runs, liveness, backgroundTasks, agentRuns, requestFocus, requestSubagentIds, requestNodeId, expandedKey, stickyToken]);
+  // What nests, as sets that keep their identity while only Runs' states change.
+  const nestCache = useRef<{ nested: ReadonlySet<string>; workflowCards: ReadonlySet<string> }>({ nested: NO_IDS, workflowCards: NO_IDS });
+  const { nested, workflowCards } = useMemo(() => {
+    const cached = nestCache.current;
+    const cards = runIndex ? runCards(works, runIndex.backendConnectionId) : [];
+    const nextNested = runIndex ? runsNestedUnderCards(cards, runIndex) : NO_IDS;
+    const nextCards = new Set(cards.filter((card) => card.kind === 'workflow').map((card) => card.id));
+    const value = {
+      nested: sameIds(nextNested, cached.nested) ? cached.nested : nextNested,
+      workflowCards: sameIds(nextCards, cached.workflowCards) ? cached.workflowCards : nextCards,
+    };
+    if (value.nested === cached.nested && value.workflowCards === cached.workflowCards) return cached;
+    nestCache.current = value;
+    return value;
+  }, [works, runIndex]);
+  const nestingConnection = runIndex?.backendConnectionId;
+  const nesting = useMemo<RunNesting | null>(() => (workspaceId && nestingConnection !== undefined
+    ? { workspaceId, backendConnectionId: nestingConnection, isWorkflowCard: (id) => workflowCards.has(id) }
+    : null), [workspaceId, nestingConnection, workflowCards]);
+  const groups = useMemo<WorkGroupValue[]>(() => {
+    const listed = sticky.current.token === stickyToken ? sticky.current : undefined;
+    return nodes.map((node, index) => {
+      const all = works[index];
+      const work = nested.size === 0 || nestingConnection === undefined ? all : {
+        ...all,
+        subagents: all.subagents.filter((item) => {
+          const id = agentRunIdOf(item, nestingConnection);
+          return id === null || !nested.has(id);
+        }),
+      };
       return {
         node,
         title: node.title || chatLabel(node),
-        loading: node.messagesLoaded === false,
+        // A partial page (historyBefore) is loaded: what it holds is what the drawer lists.
+        loading: node.messagesLoaded === false && !node.historyBefore,
         current: node.nodeId === requestNodeId,
         work,
+        all,
         folded: foldedItems(node.nodeId, work, listed),
+        closedLists: closedLists(node.nodeId, work, listed),
       };
     });
-  }, [nodes, runs, liveness, requestFocus, requestSubagentIds, requestNodeId, expandedKey, stickyToken]);
+  }, [nodes, works, nested, nestingConnection, requestNodeId, stickyToken]);
   useEffect(() => {
     const current = sticky.current;
     if (current.token !== stickyToken) return;
@@ -524,24 +689,24 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
       if (folded.has(key)) current.folded.add(key);
     };
     for (const { node, work, folded } of groups) {
+      if (work.subagents.some((item) => item.active)) current.ran.add(bandKey(node.nodeId, 'subagents'));
+      if (work.commands.some((item) => item.active)) current.ran.add(bandKey(node.nodeId, 'commands'));
       for (const item of work.subagents) record(node.nodeId, { kind: 'subagent', sessionId: item.subagent.sessionId }, folded);
       for (const item of work.workflows) record(node.nodeId, { kind: 'workflow', runKey: item.runKey }, folded);
+      for (const item of work.commands) record(node.nodeId, { kind: 'command', taskId: item.task.taskId }, folded);
     }
   }, [groups, stickyToken]);
   const shown = scope === 'thread'
-    ? groups.filter((group) => group.loading || group.work.subagents.length > 0 || group.work.workflows.length > 0)
+    ? groups.filter((group) => group.loading || backgroundWorkCount(group.work) > 0)
     : groups;
   const focusNodeId = focusKey ? parseItemKey(focusKey)?.nodeId : undefined;
   const focusGroup = focusNodeId ? shown.findIndex((group) => group.node.nodeId === focusNodeId) : -1;
-  const running = groups.reduce((sum, group) => sum + runningCount(group.work), 0);
-  // Runs that wait on the user: the header says these first. An approval; a workflow plan's pause, which holds the
-  // run also where it holds no step but the finish; or a plan's step the backend ranks among what needs the user
-  // (an approval or question, a pause, a failure Retry continues, a stall).
-  const waiting = groups.reduce((sum, group) => sum + group.work.workflows.filter(({ run: { value } }) => {
-    const view = graphViewOf(value);
-    return (value.approvals?.length ?? 0) > 0 || (!!view && isPausing(view)) || !!view?.steps.some((step) => step.needsYouRank !== undefined);
-  }).length, 0);
-  const nothing = shown.every((group) => !group.loading && group.work.subagents.length === 0 && group.work.workflows.length === 0);
+  // A nested Agent Run counts as it did on its own.
+  const running = groups.reduce((sum, group) => sum + runningCount(group.all), 0);
+  // Runs that wait on the user (an approval or a question): the header says these first.
+  const waiting = groups.reduce((sum, { all }) => sum + backgroundWorkNeedsYouCount(all), 0);
+  const countWord = groups.some(({ all }) => hasNonRunningActiveRun(all.subagents)) ? 'active' : 'running';
+  const nothing = shown.every((group) => !group.loading && backgroundWorkCount(group.work) === 0);
 
   const onToggle = useCallback((key: string) => setExpandedKey((current) => (current === key ? null : key)), []);
 
@@ -581,7 +746,7 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
           )}
           {running > 0 && (
             <span data-testid="background-work-running" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--term-muted)' }}>
-              {running} running
+              {running} {countWord}
             </span>
           )}
         </span>
@@ -601,7 +766,7 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
             </div>
           ) : shown.map((group, index) => (
             <WorkGroup key={group.node.nodeId} group={group} showHeader={scope === 'thread'} expandedKey={expandedKey} onToggle={onToggle} openFolds={openFolds} onSetFold={onSetFold}
-              rowFocus={rowFocus} onClose={closeAtOnce} onMenuOpenChange={onItemMenuOpenChange} focusKey={focusKey} aboveFocus={index < focusGroup} />
+              rowFocus={rowFocus} onClose={closeAtOnce} onMenuOpenChange={onItemMenuOpenChange} focusKey={focusKey} aboveFocus={index < focusGroup} nesting={nesting} />
           ))}
         </div>
       </div>

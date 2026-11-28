@@ -10,6 +10,8 @@ interface UseDigestOrchestrationArgs {
   nodesRef: MutableRefObject<Record<string, ChatNodeState>>;
   setProjects: Dispatch<SetStateAction<Project[]>>;
   setNodes: Dispatch<SetStateAction<Record<string, ChatNodeState>>>;
+  /** Moves the structure version: a node removed outside dispatch is a structural change. */
+  bumpStructureVersion?: () => void;
   sameTree: (a: string, b: string) => boolean;
   newNodeId: (projectId?: string) => string;
   ensureCompleteHistory?: (nodeIds: readonly string[]) => Promise<Record<string, ChatNodeState>>;
@@ -21,6 +23,7 @@ export function useDigestOrchestration({
   nodesRef,
   setProjects,
   setNodes,
+  bumpStructureVersion,
   sameTree,
   newNodeId,
   ensureCompleteHistory,
@@ -210,8 +213,9 @@ export function useDigestOrchestration({
       delete next[nodeId];
       nodesRef.current = next;
       setNodes(next);
+      bumpStructureVersion?.();
     },
-    [nodesRef, setNodes, setProjects],
+    [bumpStructureVersion, nodesRef, setNodes, setProjects],
   );
 
   return {

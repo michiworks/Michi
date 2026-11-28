@@ -16,6 +16,7 @@ import { fakeMcpRegistry } from './helpers/fakeMcpRegistry';
 import { codexTestOptions } from './helpers/codexTestOptions';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { toChatStreamEvent } from '../src/routes/chatStreamEvents';
+import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 import { baselineDir, manifest, schema, assertSchema, validator, discriminants, tsDiscriminants, variableStringLiterals } from './contracts/codex/schema';
 import { notifications, requests, items, consumedEnums, responseTypes, tsOnlyNotifications } from './contracts/codex/dispositions';
 import { activeWire, wireClient, tick, threadId, turnId, turnNotification } from './contracts/codex/wire';
@@ -240,8 +241,7 @@ contract('request identity', async (t) => {
 
 contract('resolved session controls', async (t) => {
   const wire = await activeWire(t, true);
-  let grants = 0;
-  wire.session.onAlwaysAllow = () => { grants++; };
+  const grant = t.mock.method(michiPermissionPolicy, 'grant', () => {});
   const method = 'item/commandExecution/requestApproval';
   for (const order of ['revoke-first', 'answer-first']) {
     const id = `revoke:${order}`;
@@ -255,7 +255,7 @@ contract('resolved session controls', async (t) => {
     await tick();
     assert.equal(wire.session.pendingPermissions.size, 0);
     assert.equal(wire.responses(id).length, 0);
-    assert.equal(grants, 0, 'revoked approvals must not persist local grants');
+    assert.equal(grant.mock.callCount(), 0, 'revoked approvals must not persist local grants');
   }
   wire.send({ id: 'revoked-input', method: 'item/tool/requestUserInput', params: inputParams }, 'ServerRequest');
   await tick();
@@ -409,7 +409,24 @@ contract('translator notifications', () => {
   feed('thread/tokenUsage/updated', { tokenUsage: { total: { ...usage, totalTokens: 999_999 }, last: usage, modelContextWindow: 120_000 } });
   feed('mcpServer/startupStatus/updated', { name: 'fixture-mcp', status: 'failed', error: 'Fixture MCP failure' });
   feed('error', { error: { message: 'Retryable' }, willRetry: true });
-  assert.deepEqual(events.map((event) => event.kind), ['chunk', 'thought', 'thought', 'tool_call_update', 'tool_call_update', 'tool_call_update', 'context_usage', 'mcp_server_error']);
+  feed('turn/plan/updated', { plan: [{ step: 'A', status: 'inProgress' }, { step: 'B', status: 'pending' }, { step: 'C', status: 'completed' }] });
+  for (const item of [
+    { id: 'img-1', type: 'imageGeneration', status: 'completed', result: 'AAAA', revisedPrompt: 'a cat', savedPath: '/tmp/generated_images/img-1.png' },
+    { id: 'img-2', type: 'imageView', path: '/tmp/shot.png' },
+  ]) {
+    const message = itemNotification('item/completed', item);
+    assertSchema('ServerNotification', message);
+    translator.feed(message.method, message.params);
+  }
+  assert.deepEqual(events.map((event) => event.kind), ['chunk', 'thought', 'thought', 'tool_call_update', 'tool_call_update', 'tool_call_update', 'context_usage', 'mcp_server_error', 'plan', 'tool_call_update', 'tool_call_update']);
+  const plan = events.find((event) => event.kind === 'plan')!;
+  assert.deepEqual(plan.kind === 'plan' && plan.entries, [
+    { content: 'A', status: 'in_progress', priority: 'medium' },
+    { content: 'B', status: 'pending', priority: 'medium' },
+    { content: 'C', status: 'completed', priority: 'medium' },
+  ]);
+  const imageChips = events.filter((event) => event.kind === 'tool_call_update').slice(-2);
+  assert.deepEqual(imageChips.map((event) => event.kind === 'tool_call_update' && event.toolName), ['image_gen', 'view_image']);
   const usageEvent = events.find((event) => event.kind === 'context_usage')!;
   assert.equal(usageEvent.contextUsagePercentage, (60_000 - 12_000) / (120_000 - 12_000) * 100);
 });

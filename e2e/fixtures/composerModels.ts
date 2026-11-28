@@ -20,7 +20,7 @@ const capabilities: AgentCapabilities = {
   warmSessions: false, saveContext: false, spawnBranches: false,
 };
 /** Claude alone offers Ultracode, as its runtime does. */
-const runtimeCapabilities = (runtime: string): AgentCapabilities => ({
+export const runtimeCapabilities = (runtime: string): AgentCapabilities => ({
   ...capabilities, providerModels: runtime === 'pi', ...(runtime === 'claude' ? { ultracode: true } : {}),
 });
 const providers = ['openrouter', 'openai', 'local'].map((id) => ({ id, label: id === 'openai' ? 'OpenAI' : id === 'local' ? 'Local' : 'OpenRouter', keyLabel: 'API key', envVars: [], defaultModel: 'provider/model-0', supportsReasoning: id !== 'local', hasKey: true }));

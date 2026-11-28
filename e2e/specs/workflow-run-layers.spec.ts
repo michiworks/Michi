@@ -188,3 +188,46 @@ test("a running run's progress arrives as patches against the run the feed sent,
   expect(fetched).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test("the drawer opened on a run keeps its header in view when the run's clipped result has yes/no fields", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // A long result whose yes/no fields carry screen-reader text, a box each:
+  // those boxes reach far below the clipped preview and the drawer's bottom.
+  const run: WorkflowRunDtoV1 = {
+    ...whole(0),
+    result: JSON.stringify({ gaps: Array.from({ length: 30 }, (_, i) => ({ id: `G${i}`, title: `Gap ${i} needs a fix`, priority: 1, feasible: true, impact: 'Any workflow step with a schema fails when its role runs on this runtime as an agent.', proposedFix: 'Declare structured output on the runtime and add a submit tool that checks the schema.' })) }),
+  };
+  const one = {
+    ...workspace,
+    messages: [workspace.messages[0], {
+      ...workspace.messages[1],
+      tool_calls: JSON.stringify([{ id: calls[0], title: 'Workflow', status: 'completed', kind: 'tool' }]),
+      blocks: JSON.stringify([{ id: 'b0', kind: 'tool', toolCallId: calls[0], section: 'answer', rawOffset: 0 }, { id: 'bz', kind: 'answer', rawText: 'Audited.' }]),
+    }],
+  };
+  await installMockApi(page, { workspaces: [one], custom: async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
+    if (path === '/workflow-runs/subscribe') {
+      await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: `event: workflow_run\ndata: ${JSON.stringify({ version: 1, event: 'workflow_run', run, emittedAt: 1 })}\n\n` });
+      return true;
+    }
+    if (/^\/workflow-runs\/wfr_\d+$/.test(path)) { await route.fulfill({ json: { run } }); return true; }
+    if (path === '/workflow-runs') { await route.fulfill({ json: { runs: [run] } }); return true; }
+    if (path === '/agent-runs') { await route.fulfill({ json: { runs: [] } }); return true; }
+    if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
+    return false;
+  } });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
+  await page.goto('/');
+  await openThreadFromSidebar(page, 'Audits');
+  await page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-card').click();
+  const drawer = page.getByRole('dialog', { name: 'Background work' });
+  const card = drawer.getByTestId('background-workflow-row');
+  await expect(card.getByRole('button', { name: 'Show full result' })).toBeVisible();
+  // Opening on the card scrolls the list to it; the panel itself stays put.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await drawer.evaluate((element) => element.scrollTop)).toBe(0);
+  const panel = await drawer.boundingBox();
+  const close = await drawer.getByRole('button', { name: 'Close' }).boundingBox();
+  expect(close!.y).toBeGreaterThanOrEqual(panel!.y);
+});

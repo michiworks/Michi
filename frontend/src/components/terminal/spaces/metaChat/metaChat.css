@@ -131,7 +131,10 @@
    Meta agent question's answers, without the "Explore further" heading or Branch. */
 .meta-chat-conversation:not([data-question]) .t-followups { display: none; }
 .meta-chat-conversation .t-followups-heading,
+.meta-chat-conversation .t-followups-meta-toggle,
+.meta-chat-conversation .t-followup-lead,
 .meta-chat-conversation .t-followup-branch { display: none; }
+.meta-chat-conversation .t-followup-lead + .t-followup-text { padding-left: 16px; }
 .meta-chat-conversation .t-followup-row { grid-template-columns: minmax(0, 1fr); }
 .meta-chat-conversation [data-testid='turn-usage'] { display: none; }
 
@@ -157,10 +160,10 @@
 .meta-chat-conversation .terminal-message-assistant .prose li > p { display: inline; }
 /* Copy / retry / time sit over the message's free corner instead of taking a row of their own. */
 .meta-chat-conversation .terminal-message-frame { position: relative; }
-.meta-chat-conversation div:has(> div > button[aria-label='copy message']) {
+.meta-chat-conversation div:has(> .t-msg-actions) {
   position: absolute; top: 0; right: var(--message-frame-bleed-end, 0); z-index: 2; margin: 0 !important;
 }
-.meta-chat-conversation .terminal-message-frame:has(.terminal-message-user) div:has(> div > button[aria-label='copy message']) {
+.meta-chat-conversation .terminal-message-frame:has(.terminal-message-user) div:has(> .t-msg-actions) {
   top: 6px; right: auto; left: var(--message-frame-bleed-start, 0);
 }
 /* The window labels its replies (the speaker line), so a pane's lead space

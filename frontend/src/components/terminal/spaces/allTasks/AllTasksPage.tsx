@@ -15,27 +15,43 @@ import { TaskActivityContext, type TaskActivityView } from '../../content/db/tas
 import type { DbEditOptions } from '../../content/db/views/viewTypes';
 import type { MichiNoticeTone } from '../../content/page/editorTypes';
 import { workspaceConversations } from '../taskConversations';
-import { useThreadStates } from '../useThreadStates';
+import { useThreadStatesAcross } from '../useThreadStates';
 import { allTasksBoard, conversationsInTaskWorkspaces, planAllTasksEdit, replaceSource, splitAllTasksRowId } from './allTasksDb';
-import { useAllTasks } from './useAllTasks';
+import { useAllTasks, type AllTasksRemote } from './useAllTasks';
 import '../home/home.css';
 import './allTasks.css';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
-
-/** All tasks reads this computer's task databases only. */
+import { remoteConnectionIdsOf } from '../../../../config/backendConnections';
+import { entityConnectionId } from '../../../../config/backendIdentity';
+import { useOptionalChatProjects } from '../../../../state/chatStore';
+import { useOfflineConnections } from '../../../../state/metaAgent/remoteSpaces';
+import { useBackendConnections } from '../../../../state/useBackendConnections';
+import { remoteMachineName } from '../../../WorkspaceLocation';
 
 /** A write All tasks made to one workspace's task database, for Undo. */
-interface WrittenBatch { batchId: string; workspaceId: string; databaseId: string }
+interface WrittenBatch { batchId: string; backendConnectionId: string; workspaceId: string; databaseId: string }
+
+/** The remote connections with workspaces listed here that are not offline, each with its machine's name. */
+function useReachableRemotes(): AllTasksRemote[] {
+  const projects = useOptionalChatProjects()?.projects;
+  const connections = useBackendConnections();
+  const offline = useOfflineConnections();
+  const key = JSON.stringify(remoteConnectionIdsOf((projects ?? []).filter((project) => !project.system && !project.deletedAt && !project.archivedAt))
+    .filter((connectionId) => !offline.has(connectionId))
+    .sort()
+    .map((connectionId) => ({ connectionId, machine: remoteMachineName(connectionId, connections) ?? connectionId })));
+  return useMemo(() => JSON.parse(key) as AllTasksRemote[], [key]);
+}
 
 /**
- * All tasks: the tasks of every workspace on this computer in one database,
- * with the full set of views (kept per person). A task stays in its own
- * workspace's Tasks database: a change made here is written there, and Undo
- * puts it back. Tasks are added, put in order and given columns on a
- * workspace's own board.
+ * All tasks: the tasks of every workspace, on this computer and on each
+ * reachable remote connection, in one database, with the full set of views
+ * (kept per person on this computer). A task stays in its own workspace's
+ * Tasks database: a change made here is written there, through its own
+ * connection, and Undo puts it back. Tasks are added, put in order and given
+ * columns on a workspace's own board.
  */
 export default function AllTasksPage() {
-  const { dto, error, refresh, replace } = useAllTasks();
+  const { dto, error, refresh, replace } = useAllTasks(useReachableRemotes());
   // The callbacks below read the latest answer without being made again each time it changes.
   const dtoRef = useRef(dto);
   dtoRef.current = dto;
@@ -44,14 +60,25 @@ export default function AllTasksPage() {
   // A save that failed says so as an alert; a refused edit says why as plain information.
   const [notice, setNotice] = useState<{ text: string; tone: MichiNoticeTone } | null>(null);
 
-  const linked = useMemo(() => (dto ? dto.rows.flatMap(({ row }) => taskThreadIds(row.values[TASK_COLUMN.threads])) : []), [dto]);
-  const states = useThreadStates(LOCAL_BACKEND_CONNECTION_ID, linked, !!dto);
-  const open = useCallback((item: ThreadCardItem) => openThreadCard(LOCAL_BACKEND_CONNECTION_ID, item, (card) => {
-    void openConversationFromSpaces({ backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId: card.workspaceId, nodeId: card.nodeId, messageId: card.messageId, focus: false });
-  }), []);
+  // Each task's cells hold its own backend's conversation ids, read from that connection.
+  const linked = useMemo(() => {
+    const byConnection = new Map<string, string[]>();
+    for (const { databaseId, row } of dto?.rows ?? []) {
+      const connection = entityConnectionId(databaseId);
+      byConnection.set(connection, [...(byConnection.get(connection) ?? []), ...taskThreadIds(row.values[TASK_COLUMN.threads])]);
+    }
+    return byConnection;
+  }, [dto]);
+  const states = useThreadStatesAcross(linked, !!dto);
+  const open = useCallback((item: ThreadCardItem) => {
+    const connection = entityConnectionId(item.workspaceId);
+    openThreadCard(connection, item, (card) => {
+      void openConversationFromSpaces({ backendConnectionId: connection, workspaceId: card.workspaceId, nodeId: card.nodeId, messageId: card.messageId, focus: false });
+    });
+  }, []);
   const loadConversations = useCallback((row?: MichiDbRow) => {
     const workspaceId = row?.values[ALL_TASKS_COLUMN.workspace];
-    return typeof workspaceId === 'string' && workspaceId ? workspaceConversations(LOCAL_BACKEND_CONNECTION_ID, workspaceId) : Promise.resolve([]);
+    return typeof workspaceId === 'string' && workspaceId ? workspaceConversations(entityConnectionId(workspaceId), workspaceId) : Promise.resolve([]);
   }, []);
   const { byNode: stateByNode, loaded: statesLoaded, failed: statesFailed } = states;
   const live = useMemo<LiveThreads | null>(() => (dto ? {
@@ -66,7 +93,7 @@ export default function AllTasksPage() {
     const at = splitAllTasksRowId(rowId);
     const source = at && dtoRef.current?.sources.find((item) => item.databaseId === at.databaseId);
     return at && source
-      ? fetchTaskOrigin({ backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId: source.workspaceId, databaseId: at.databaseId, rowId: at.rowId })
+      ? fetchTaskOrigin({ backendConnectionId: entityConnectionId(at.databaseId), workspaceId: source.workspaceId, databaseId: at.databaseId, rowId: at.rowId })
       : Promise.resolve(null);
   }, []);
   // All tasks says who made a task; the Meta agent's marks and suggestions stay on each workspace's board.
@@ -76,14 +103,22 @@ export default function AllTasksPage() {
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   const undoWritten = useCallback((batches: readonly WrittenBatch[]) => {
-    const revert = undoPageBatches(LOCAL_BACKEND_CONNECTION_ID, batches.map((batch) => ({
+    // Each connection puts back its own batches.
+    const byConnection = new Map<string, WrittenBatch[]>();
+    for (const batch of batches) byConnection.set(batch.backendConnectionId, [...(byConnection.get(batch.backendConnectionId) ?? []), batch]);
+    const reverts = [...byConnection].map(([backendConnectionId, list]) => undoPageBatches(backendConnectionId, list.map((batch) => ({
       batchId: batch.batchId,
       workspaceId: batch.workspaceId,
-      changed: [{ backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId: batch.workspaceId, databaseId: batch.databaseId }],
-    })), 'Change it back yourself.');
+      changed: [{ backendConnectionId, workspaceId: batch.workspaceId, databaseId: batch.databaseId }],
+    })), 'Change it back yourself.'));
     return async () => {
       try {
-        return await revert();
+        let outcome: true | string = true;
+        for (const revert of reverts) {
+          const result = await revert();
+          if (result !== true) outcome = result;
+        }
+        return outcome;
       } finally {
         refreshRef.current();
       }
@@ -122,7 +157,7 @@ export default function AllTasksPage() {
       // One write per workspace's task database, not one atomic write: Undo puts back each one written.
       for (const [databaseId, rowOps] of plan.rows) {
         const source = current.sources.find((item) => item.databaseId === databaseId)!;
-        const identity = { backendConnectionId: LOCAL_BACKEND_CONNECTION_ID, workspaceId: source.workspaceId };
+        const identity = { backendConnectionId: entityConnectionId(databaseId), workspaceId: source.workspaceId };
         const answer = await editPageDatabase(databaseId, { revision: source.revision, ops: rowOps }, identity);
         replace((next) => replaceSource(next, answer.database));
         const batchId = answer.changes.applied[0]?.batchId;

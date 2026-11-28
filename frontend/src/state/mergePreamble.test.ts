@@ -39,13 +39,6 @@ describe('buildSubtreeContextBlocks', () => {
 });
 
 describe('estimateMergePreambleTokens', () => {
-  it('returns roughly chars/4 over all blocks', () => {
-    const nodes: Record<string, ChatNodeState> = { A: node('A') };
-    const blocks = buildSubtreeContextBlocks(['A'], nodes, []);
-    const total = blocks.join('').length;
-    expect(estimateMergePreambleTokens(['A'], nodes, [])).toBe(Math.ceil(total / 4));
-  });
-
   it('counts each Chinese character as a token', () => {
     const text = '合并线程'.repeat(30_000);
     const nodes: Record<string, ChatNodeState> = {

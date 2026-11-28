@@ -12,11 +12,11 @@ import { RICH_BLOCK_CATALOG, richContentText } from './richCatalog';
 import {
   RICH_BLOCK_SCHEMAS, RICH_CHART_RULES, blockPath, briefJsonSchema, richBlockJsonSchema, richChartSchema, sentValue, zodBlockIssues, type RichBlockType,
 } from './richBlocks';
-import { HOME_SECTION_KEYS, HOME_SECTION_TITLES } from './home';
+import { HOME_SECTION_BLOCK_KEYS, HOME_SECTION_BLOCK_TITLES } from './home';
 import { PAGE_CONTAINER_LIMITS as CONTAINER, TOP_LEVEL_ONLY_BLOCK_TYPES } from './containers';
 import { PAGE_VIEW_PRESENTATIONS } from './viewInteractions';
 import {
-  BLOCK_TONES, CHART_KINDS, CRITERION_STATES, FORGOT_STATES, METRIC_TONES, NEXT_STEP_WHO, PAGE_BLOCK_LIMITS as LIMITS,
+  BLOCK_TONES, CHART_KINDS, CRITERION_STATES, FORGOT_STATES, LANE_WHO, METRIC_TONES, NEXT_STEP_WHO, PAGE_BLOCK_LIMITS as LIMITS,
   isPageDay, isTimelineAt, parsePageBlockInput, type CriterionState, type PageBlockInput, type PlanActualAmount, type PlanActualSpan,
 } from './blocks';
 
@@ -126,6 +126,9 @@ export const PAGE_BLOCK_CATALOG: { readonly [T in PageBlockType]: PageBlockCatal
     schema: block('markdown', 'Prose in Markdown, optionally with exact text anchors and native conversation sources for every segment in reading order.', {
       text: str(LIMITS.text),
       segmentSources: list(object({ text: str(LIMITS.text), sources: list(object({ nodeId: id, turnId: id, assistantId: id }, ['nodeId', 'turnId', 'assistantId']), 100) }, ['text', 'sources']), 100),
+      // A saved page's note: where it is pinned on the file, and whether it is done (noteAnchors.ts).
+      anchor: { type: 'object', properties: { kind: { type: 'string', enum: ['text', 'element', 'point'] } }, required: ['kind'] },
+      resolved: { const: true },
     }, ['text']),
     example: { type: 'markdown', text: '### A little context\nThe release is ready for a final review.\n\n- Installer checked\n- Release notes drafted\n- Launch date to confirm' },
     title: (b) => markdownTitle(b.text),
@@ -189,6 +192,46 @@ export const PAGE_BLOCK_CATALOG: { readonly [T in PageBlockType]: PageBlockCatal
     example: { type: 'timeline', title: 'Release progress', items: [{ title: 'Early access', at: '2026-10-25', detail: 'Invite the first group of testers' }, { title: 'Design reviewed', at: '2026-10-21', tone: 'success' }] },
     title: own,
     text: (b) => lines(b.title, ...b.items.map((item) => `${atText(item.at)} · ${item.title}${item.detail ? `: ${item.detail}` : ''}`)),
+  },
+  lanes: {
+    type: 'lanes', label: 'Lanes', category: 'time',
+    blurb: 'Who acts next, side by side: a column of short cards each.',
+    describe: 'Columns of short cards side by side, one per party who acts next (who: user, agent or other, e.g. "Waiting on you", "Agent working", "Waiting on others"). '
+      + 'Each card is one line (text), with an optional note, a short tag (a subject name), when (at) and the page it is about (pageId, a page of this workspace, opened from the card). tone colors a lane\'s header. Keep cards to a line.',
+    fields: '{title?, lanes: [{title, who?: user|agent|other, tone?: info|success|warn|danger, items: [{text, note?, tag?, at?: epoch ms or ISO 8601 date/date-time, pageId?}] (at most 20)}] (1-6)}',
+    schema: block('lanes', 'Columns of short cards side by side, one per party who acts next; a card is one line with an optional note, tag, date and page.', {
+      title, lanes: list(object({
+        title: { ...str(LIMITS.title), minLength: 1 }, who: { type: 'string', enum: [...LANE_WHO] }, tone: { type: 'string', enum: [...BLOCK_TONES] },
+        items: list(object({ text: { ...str(LIMITS.line), minLength: 1 }, note: str(LIMITS.title), tag: str(LIMITS.value), at, pageId: id }, ['text']), LIMITS.laneItems),
+      }, ['title', 'items']), LIMITS.lanes, 1),
+    }, ['lanes']),
+    example: { type: 'lanes', lanes: [
+      { title: 'You decide', who: 'user', tone: 'warn', items: [{ text: 'Pick the launch date', tag: 'Release', at: '2026-10-24' }] },
+      { title: 'Agent working', who: 'agent', tone: 'info', items: [{ text: 'Drafting the release notes', note: '3 of 5 sections' }] },
+      { title: 'Waiting on others', who: 'other', items: [{ text: 'Security review', tag: 'Release' }] },
+    ] },
+    title: own,
+    text: (b) => lines(b.title, ...b.lanes.flatMap((lane) => [`${lane.title} (${lane.items.length})`,
+      ...lane.items.map((item) => [item.text, item.note, item.tag].filter(Boolean).join(' · '))])),
+  },
+  'topic-map': {
+    type: 'topic-map', label: 'Topic map', category: 'references',
+    blurb: 'Tiles for a workspace\'s subjects: state, recent activity and their pages.',
+    describe: 'Tiles for the subjects of a workspace, most pressing first. Each topic has a title, its state in a few words with a tone (warn: waits on the person; danger: blocked; info: moving; success: done), '
+      + 'one line on where it stands, open (how many things wait on the person), activity (the days it moved, YYYY-MM-DD; the tile draws the last 14), at (last activity) and pageId (its topic page in this workspace, opened from the tile). A subject with no activity for a week shows dimmed.',
+    fields: '{title?, topics: [{title, state, tone?: info|success|warn|danger, line?, open?: integer 0..999, activity?: [YYYY-MM-DD] (at most 60, each once), at?: epoch ms or ISO 8601 date/date-time, pageId?}] (1-40)}',
+    schema: block('topic-map', 'Tiles for the subjects of a workspace: state with a tone, one line, open count, the days it moved and its topic page.', {
+      title, topics: list(object({
+        title: { ...str(LIMITS.title), minLength: 1 }, state: str(LIMITS.value), tone: { type: 'string', enum: [...BLOCK_TONES] }, line: str(LIMITS.line),
+        open: { type: 'integer', minimum: 0, maximum: LIMITS.topicOpen }, activity: { ...list(day, LIMITS.topicDays), uniqueItems: true }, at, pageId: id,
+      }, ['title', 'state']), LIMITS.topics, 1),
+    }, ['topics']),
+    example: { type: 'topic-map', topics: [
+      { title: 'Release', state: 'Waiting on you', tone: 'warn', line: 'The launch date is the last open question', open: 1, activity: ['2026-10-21', '2026-10-23'], at: '2026-10-23' },
+      { title: 'Design', state: 'Done', tone: 'success', line: 'Signed off on Oct 20', activity: ['2026-10-20'] },
+    ] },
+    title: own,
+    text: (b) => lines(b.title, ...b.topics.map((topic) => [topic.title, topic.state, topic.line, topic.open ? `${topic.open} open` : ''].filter(Boolean).join(' · '))),
   },
   'plan-actual': {
     type: 'plan-actual', label: 'Plan vs actual', category: 'data',
@@ -365,12 +408,12 @@ export const PAGE_BLOCK_CATALOG: { readonly [T in PageBlockType]: PageBlockCatal
   'home-section': {
     type: 'home-section', label: 'Attention list', category: 'conversations',
     blurb: 'Live reminders from your conversations and page suggestions.',
-    describe: 'A live Home section. Its content is computed from conversations; move or delete the block with ordinary page edits.',
-    fields: `{section: ${HOME_SECTION_KEYS.join(' | ')}}`,
-    schema: block('home-section', 'Live reminders from your conversations.', { section: { type: 'string', enum: [...HOME_SECTION_KEYS] } }, ['section']),
+    describe: 'A live Home section, computed by Michi: waiting, stalled or done on the Pages Home; pages on a workspace home, the cards of the workspace\'s pages with a New page card. Move or delete the block with ordinary page edits; do not add a second one.',
+    fields: `{section: ${HOME_SECTION_BLOCK_KEYS.join(' | ')}}`,
+    schema: block('home-section', 'A live Home section computed by Michi: reminders from your conversations, or a workspace home\'s pages.', { section: { type: 'string', enum: [...HOME_SECTION_BLOCK_KEYS] } }, ['section']),
     example: { type: 'home-section', section: 'waiting' },
-    title: b => HOME_SECTION_TITLES[b.section],
-    text: b => HOME_SECTION_TITLES[b.section],
+    title: b => HOME_SECTION_BLOCK_TITLES[b.section],
+    text: b => HOME_SECTION_BLOCK_TITLES[b.section],
   },
   'task-view': {
     type: 'task-view', label: 'Task board', category: 'references',

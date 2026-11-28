@@ -146,7 +146,7 @@ describe('ChangeCard inline source', () => {
     expect(fromText(first.container)).toBe('from 3 conversations');
     expect(first.queryByRole('button', { name: /conversation/ })).toBeNull();
     first.unmount();
-    expect(fromText(line(maintenance([], { kind: 'workspace-homes', count: 5 })).container)).toBe('from 5 workspace homes');
+    expect(fromText(line(maintenance([], { kind: 'workspace-homes', count: 5 })).container)).toBe('from 5 workspace overviews');
   });
 
   it('reads a block written before blocks named their sources as coming from every conversation that run read', () => {

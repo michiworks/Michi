@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
 import type {
-  HistoryStore, GlobalContextProvider, ProviderKeyStore, AgentConfigResolver,
+  HistoryStore, GlobalContextProvider, NativeStorageLookups, ProviderKeyStore, AgentConfigResolver,
 } from "./ports";
 import type { AgentSession } from "./types";
 import type { AgentSessionState, ChatPermissionMode } from 'michi-shared';
@@ -14,6 +14,7 @@ export interface RuntimeDeps {
   dataDir: string;
   /** Optional Pi ports. */
   globalContext?: GlobalContextProvider;
+  nativeStorage?: NativeStorageLookups;
   providerKeys: ProviderKeyStore;
   agentConfig: AgentConfigResolver;
   onSessionStateChanged?: (session: AgentSession, ownerUserId: string | null, state: AgentSessionState) => void;
@@ -34,6 +35,7 @@ export function configureRuntimeDeps(next: {
   historyStore: HistoryStore;
   dataDir?: string;
   globalContext?: GlobalContextProvider;
+  nativeStorage?: NativeStorageLookups;
   providerKeys?: ProviderKeyStore;
   agentConfig: AgentConfigResolver;
   chatPermissions?: RuntimeDeps['chatPermissions'];
@@ -43,6 +45,7 @@ export function configureRuntimeDeps(next: {
     historyStore: next.historyStore,
     dataDir: next.dataDir ?? (process.env.AGENT_RUNTIME_DATA_DIR || path.join(os.homedir(), ".agent-runtime")),
     globalContext: next.globalContext,
+    nativeStorage: next.nativeStorage,
     providerKeys: next.providerKeys ?? { getProviderApiKey: (p) => process.env[`${p.toUpperCase().replace(/-/g, "_")}_API_KEY`] ?? null },
     agentConfig: next.agentConfig,
     chatPermissions: next.chatPermissions,

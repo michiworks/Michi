@@ -66,9 +66,6 @@ async function inspect(script: string) {
   return JSON.parse(output.trim().slice('MICHI_SETUP_JSON:'.length));
 }
 
-for (const name of ['.michi-remote', '.michi'] as const) {
-}
-
 test('post-install verification stays in the selected directory despite another healthy service', async () => {
   const port = await healthServer('legacy-installation-token');
   const legacy = installation('.michi-remote', port, 'legacy-installation-token');
@@ -94,6 +91,3 @@ test('a changed identity during startup is not saved as a successful connection'
   assert.equal(calls, 2);
   assert.deepEqual(listBackendConnections(), []);
 });
-
-for (const name of ['.michi', '.michi-remote'] as const) {
-}

@@ -17,7 +17,14 @@ export type {
 // createAgentRunToolBridge, RunResultCollector) stay in the host.
 // ---------------------------------------------------------------------------
 
+export const RUN_EXTERNAL_TOOL_NAMES = ['external_list_tools', 'external_call_tool'] as const;
+export type RunExternalToolName = typeof RUN_EXTERNAL_TOOL_NAMES[number];
+export function isRunExternalTool(name: string): name is RunExternalToolName {
+  return name === 'external_list_tools' || name === 'external_call_tool';
+}
+
 export const AGENT_RUN_TOOL_NAMES = [
+  ...RUN_EXTERNAL_TOOL_NAMES,
   'list_agents',
   'spawn_agent',
   'check_agent',
@@ -31,8 +38,22 @@ export const AGENT_RUN_TOOL_NAMES = [
 ] as const;
 export type AgentRunToolName = typeof AGENT_RUN_TOOL_NAMES[number];
 
+/** What one Agent Run tool call carries besides its arguments, from the session that makes it. */
+export interface AgentRunToolCallMeta {
+  runtimeToolCallId?: string | null;
+  /**
+   * The calling session's spawn_branches effect (AgentToolBridge.spawnBranches
+   * with its own chat, cwd and follow-up setting), as its spawn_branches tool
+   * calls it: spawn_agent with surface "thread" opens its branches through it.
+   * Absent where the session may not branch.
+   */
+  spawnBranches?: (topics: BridgeSpawnBranchesArgs['topics']) => Promise<SpawnedBranch[]>;
+}
+
 export interface AgentRunToolInvoker {
-  invoke(name: AgentRunToolName, args: Record<string, unknown>, meta?: { runtimeToolCallId?: string | null }): Promise<Record<string, unknown>>;
+  /** Current catalog availability, independent of a warm session's eventual owner. */
+  isAvailable?(): boolean;
+  invoke(name: Exclude<AgentRunToolName, RunExternalToolName>, args: Record<string, unknown>, meta?: AgentRunToolCallMeta): Promise<Record<string, unknown>>;
 }
 
 export interface AgentRunToolSessionBinding {
@@ -77,7 +98,11 @@ export interface BridgeSpawnBranchesArgs {
   enableFollowUps: boolean;
   /** Cloud owner of the parent session, forwarded to durable graph lookup. */
   ownerUserId?: string | null;
-  topics: Array<{ title: string; prompt: string }>;
+  /**
+   * taskClass or profile (at most one): the branch runs on that delegation
+   * policy rule's or profile's runtime and model instead of the parent's.
+   */
+  topics: Array<{ title: string; prompt: string; taskClass?: string; profile?: string }>;
 }
 
 export interface BridgeSaveContextArgs {
@@ -129,6 +154,8 @@ export interface AgentToolBridge {
    * session identity. A factory avoids cross-session caller leakage when
    * several chats/Run Attempts execute concurrently. */
   agentRunToolsForSession?: AgentRunToolInvokerFactory;
+  /** Feature state independent of session binding; lets native catalogs refresh only when it changes. */
+  agentRunToolsEnabled?: () => boolean;
 }
 
 export function resolveAgentRunToolsForSession(

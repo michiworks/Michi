@@ -15,17 +15,18 @@ import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import ContextMenu, { MenuPresence, menuOpenKey } from '../ContextMenu';
 import { HoverTip } from '../ui/Popover';
 import { InlineRenameInput } from '../ui/InlineRenameInput';
-import { buildBranchChildrenOf, buildTree } from '../../state/tree';
+import { buildTree } from '../../state/tree';
+import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { buildWorkspaceRowContextMenu } from '../../lib/workspaceRowContextMenu';
 import type { Project, Tree, ProjectEdge, ChatNodeState } from '../../state/chatTypes';
 import { useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
+import { useProjectNodeStatuses, useUnreadSelector } from '../../state/nodeStatusHooks';
 import {
   nodeOpenState,
-  selectProjectNodeStatuses,
   subtreeOpenState,
   workspaceAttention,
-  workspaceHasUnread,
-  treeHasUnread,
+  workspaceHasUnreadAmong,
+  treeHasUnreadAmong,
   orderPinnedFirst,
   flattenBranches,
   type NodePinnedAt,
@@ -33,7 +34,7 @@ import {
   type RowAttention,
 } from '../../state/sidebarSelectors';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
-import { useServerQuestionNodeIds } from '../../state/attention/serverQuestions';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { getKnownBackendConnections } from '../../config/backendConnections';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
 import type { ThreadRowClick } from './sidebar/useSidebarTreeController';
@@ -72,6 +73,8 @@ interface Actions {
   selectBranch: (nodeId: string, event: React.MouseEvent) => void;
   /** Right-click on a branch row. */
   branchContextMenu: (nodeId: string, event: React.MouseEvent) => void;
+  /** Double-click on a thread or branch row (useSidebarTreeController's zoomRow). */
+  zoomRow: (nodeId: string) => void;
   /** Click on a thread row body (useSidebarTreeController's clickThreadRow). */
   clickThreadRow: (tree: Tree, project: Project, event: React.MouseEvent | undefined, row: ThreadRowClick) => void;
 }
@@ -131,7 +134,15 @@ interface Props {
   phoneDrawer?: boolean;
 }
 
-export default function WorkspaceRow({
+/**
+ * Memoized: WorkspaceTree re-renders for reasons its rows do not read (its
+ * parent, the merged section's state), often over a nodes map streamed
+ * tokens replaced, and hands every row props that keep their identity until
+ * something the row reads changes.
+ */
+export default React.memo(WorkspaceRow);
+
+function WorkspaceRow({
   project,
   workspaceExpanded,
   activeProjectId,
@@ -165,8 +176,12 @@ export default function WorkspaceRow({
   // Trees whose root is soft-deleted live in Trash, not in the sidebar — they
   // come back here when restoreDeletion clears the flag.
   const threadPreviewLimit = prefs.sidebarThreadLimit ?? THREAD_PREVIEW_LIMIT_FALLBACK;
-  const visibleTrees = sortedTrees.filter((t) => isNodeAlive(t.rootNodeId));
-  const liveTrees = visibleTrees.filter((t) => !t.archivedAt);
+  // Memoized so the filter-mode selector below keeps its identity (and the
+  // structure version's cache) across renders that change neither input.
+  const liveTrees = useMemo(
+    () => sortedTrees.filter((t) => isNodeAlive(t.rootNodeId)).filter((t) => !t.archivedAt),
+    [sortedTrees, isNodeAlive],
+  );
   const [threadVisibleLimit, setThreadVisibleLimit] = useState(threadPreviewLimit);
 
   // Reset visible limit when workspace is collapsed — re-opening starts fresh
@@ -210,41 +225,36 @@ export default function WorkspaceRow({
 
   const { projects } = useChatProjects();
   const { openPanes, focusedPane } = useChatPanes();
-  // Pre-build the branch-edge adjacency table ONCE per edges change.
-  // All per-tree selectors (treeHasUnread, subtreeOpenState) reuse this
-  // instead of each rebuilding it internally — the core of Fix #1.
-  const branchChildrenOf = useMemo(
-    () => buildBranchChildrenOf(edges),
-    [edges],
-  );
+  // The branch-edge adjacency table, built once per edges array and shared
+  // with the thread rows and WorkspaceTree's unread filter. All per-tree
+  // selectors (treeHasUnread, subtreeOpenState, buildTree) reuse it instead
+  // of each rebuilding it internally.
+  const branchChildrenOf = cachedBranchChildrenOf(edges);
   // An empty list hides the section entirely.
   const moveTargets = React.useMemo(() => moveTargetsFor(projects, project.id), [projects, project.id]);
-  const nodeStatusesSelector = useCallback(
-    (nodes: Record<string, ChatNodeState>) => selectProjectNodeStatuses(project.chatIds, nodes),
-    [project.chatIds],
+  const nodeStatuses = useProjectNodeStatuses(project.chatIds);
+  // Stable selectors: a new one runs again, and these walk every thread of
+  // the workspace, but only while it holds an unread candidate.
+  const wsUnreadSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) =>
+      workspaceHasUnreadAmong(project, nodes, focusedNodeId, candidates, branchChildrenOf),
+    [project, focusedNodeId, branchChildrenOf],
   );
-  const nodeStatuses = useStructuralSelector(
-    nodeStatusesSelector,
-    (a, b) => {
-      const ak = Object.keys(a);
-      if (ak.length !== Object.keys(b).length) return false;
-      for (const id of ak) if (a[id] !== b[id]) return false;
-      return true;
-    },
-  );
-  const wsUnread = useStructuralSelector(
-    (nodes) => workspaceHasUnread(project, nodes, focusedNodeId, branchChildrenOf),
-  );
+  const wsUnread = useUnreadSelector(wsUnreadSelector);
   // A workspace is never unread itself: while collapsed over an unread thread
   // it marks it (card modes: a green rail, like its threads; Classic: a ring
   // after the name), and nothing once open (its rows show their own).
   const wsUnreadMark = wsUnread && !(workspaceExpanded || forceExpand) ? 'within' : 'none';
   // When filter mode is on, compute which trees have unread so we can show only those.
-  const unreadTreeIds = useStructuralSelector(
-    (nodes) =>
+  const unreadTreeIdsSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) =>
       forceExpand
-        ? new Set(liveTrees.filter((t) => treeHasUnread(t, edges, nodes, focusedNodeId, branchChildrenOf)).map((t) => t.id))
+        ? new Set(liveTrees.filter((t) => treeHasUnreadAmong(t, edges, nodes, focusedNodeId, candidates, branchChildrenOf)).map((t) => t.id))
         : null,
+    [forceExpand, liveTrees, edges, focusedNodeId, branchChildrenOf],
+  );
+  const unreadTreeIds = useUnreadSelector(
+    unreadTreeIdsSelector,
     (a, b) => {
       if (a === null && b === null) return true;
       if (a === null || b === null) return false;
@@ -312,7 +322,7 @@ export default function WorkspaceRow({
   // Folded, the workspace says the strongest thing inside it needs (R2): a
   // thread waiting on you, else one whose last turn failed. Open, its rows say
   // it themselves.
-  const questions = useServerQuestionNodeIds();
+  const questions = useWaitingOnYouNodeIds();
   const wsAttentionSelector = useCallback(
     (nodes: Record<string, ChatNodeState>): RowAttention =>
       workspaceExpanded || forceExpand ? 'none' : workspaceAttention(project, nodes, focusedNodeId, Date.now(), branchChildrenOf, questions),
@@ -595,11 +605,11 @@ export default function WorkspaceRow({
                 <MoreIcon size="lg" />
               </button>
               </HoverTip>
-              <HoverTip label="New chat in this workspace">
+              <HoverTip label="New thread in this workspace">
               <button
                 type="button"
                 className="ws-action-btn"
-                aria-label="New chat in this workspace"
+                aria-label="New thread in this workspace"
                 onClick={(e) => {
                   e.stopPropagation();
                   actions.selectProject(project.id);
@@ -744,7 +754,7 @@ function renderThread(args: {
     onRenameEnd,
   } = args;
   const isActive = tree.id === activeTreeId && project.id === activeProjectId;
-  const rawRoot = buildTree(tree.rootNodeId, edges, isNodeAlive);
+  const rawRoot = buildTree(tree.rootNodeId, edges, isNodeAlive, cachedBranchChildrenOf(edges));
   const root = phoneDrawer
     ? flattenBranches(rawRoot, edges, nodePinnedAt)
     : nodePinnedAt ? orderPinnedFirst(rawRoot, nodePinnedAt) : rawRoot;
@@ -764,6 +774,7 @@ function renderThread(args: {
         onActivate={(e?: React.MouseEvent) =>
           actions.clickThreadRow(tree, project, e, { hasBranches, expanded: threadOpen, isActive, shownTreeIds })}
         onToggleExpand={() => actions.toggleThread(tree.id)}
+        onZoom={() => actions.zoomRow(tree.rootNodeId)}
         actions={{
           activateTree: actions.activateTree,
           archiveTree: actions.archiveTree,
@@ -792,6 +803,7 @@ function renderThread(args: {
               isMenuTarget={isBranchMenuTarget}
               onToggle={actions.toggleBranch}
               onSelect={actions.selectBranch}
+              onZoom={actions.zoomRow}
               onContextMenu={actions.branchContextMenu}
               openState={getNodeOpenState(child.nodeId)}
               getOpenState={getNodeOpenState}

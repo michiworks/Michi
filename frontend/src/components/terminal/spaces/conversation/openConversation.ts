@@ -27,6 +27,18 @@ function marked(nodeId: string): Element[] {
 }
 
 /**
+ * Where a question card takes its answer: the open question's first option,
+ * else its Other field or form field, else the card's first button. Never
+ * the context's Show all or a snippet's Copy, which come before the options.
+ */
+function answerControl(card: HTMLElement): HTMLElement {
+  const question = card.querySelector('.ask-question[data-active="true"]') ?? card;
+  return question.querySelector<HTMLElement>(
+    'button.ask-card-opt:not(:disabled), .ask-card-opt-other input:not(:disabled), .ask-card-field :is(input, textarea, button, [role="slider"]):not(:disabled)',
+  ) ?? card.querySelector<HTMLElement>('button:not(:disabled)') ?? card;
+}
+
+/**
  * Moves focus to the request a conversation's pane waits on once it renders:
  * the approval banner above its composer, or the question card in its
  * transcript. The pane owns both; this only finds them.
@@ -42,7 +54,7 @@ export function focusPendingRequest(nodeId: string, pending: ProgressCardAwaitin
     const request = marked(nodeId).map(find).find(Boolean);
     if (request) {
       request.scrollIntoView?.({ block: 'nearest' });
-      const focus = pending === 'question' ? request.querySelector<HTMLElement>('button:not(:disabled)') ?? request : request;
+      const focus = pending === 'question' ? answerControl(request) : request;
       focus.focus({ preventScroll: true });
       return;
     }

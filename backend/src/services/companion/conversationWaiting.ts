@@ -24,6 +24,20 @@ export interface ConversationWaitingDeps {
   resolveWaitingItem?: (nodeId: string) => boolean;
   /** A conversation Michi started for a Today item (itemWorkStore.ts): its turns move that item's row. */
   isItemWorkNode?: (nodeId: string) => boolean;
+  /**
+   * Another conversation may have started or stopped waiting on the user:
+   * the michi source reads the waits again soon (CompanionService.pollSoon),
+   * so Home and Today count it without waiting for the minute's poll.
+   */
+  pollWaits?: () => void;
+}
+
+function pollWaits(poll: () => void): void {
+  try {
+    poll();
+  } catch (error) {
+    log.warn('chat', 'conversation waiting poll failed', { err: error instanceof Error ? error.message : String(error) });
+  }
 }
 
 /** V's turns watched at once; the oldest goes first past it (a turn whose end this never saw). */
@@ -86,6 +100,14 @@ export function watchConversationWaiting(deps: ConversationWaitingDeps): () => v
           case CHAT_STREAM_EVENTS.done:
           case CHAT_STREAM_EVENTS.error:
             if (isItemWork(nodeId)) bus.emitChanged('items');
+        }
+        // A request starts a wait, and a turn's end starts one (it asked, failed or was stopped) or ends one.
+        switch (event.event) {
+          case CHAT_STREAM_EVENTS.permissionRequest:
+          case CHAT_STREAM_EVENTS.userInputRequest:
+          case CHAT_STREAM_EVENTS.done:
+          case CHAT_STREAM_EVENTS.error:
+            if (deps.pollWaits && !isV(nodeId)) pollWaits(deps.pollWaits);
         }
         switch (event.event) {
           case CHAT_STREAM_EVENTS.permissionRequest:

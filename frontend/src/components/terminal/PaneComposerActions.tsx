@@ -4,7 +4,8 @@ import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { kbd } from '../../lib/platform';
 import { DUR, EASE, SPRING } from '../../motion/tokens';
 import { ContextRing, type ContextRingProps } from './ContextRing';
-import { BranchIcon, RetryIcon, iconPx, strokeFor } from './icons';
+import { Button } from '../ui/controls';
+import { BranchIcon, CornerDownRightIcon, PlayIcon, RetryIcon, SendIcon, StopIcon, iconPx } from './icons';
 import { composerIconSize } from './PaneComposerToolbarLeft';
 
 export type PaneComposerSendMode = 'send' | 'stop' | 'retry';
@@ -18,27 +19,17 @@ export function composerGlyph(sendMode: PaneComposerSendMode, streaming: boolean
   return streaming ? 'send-next' : 'send';
 }
 
-/**
- * The plate's glyphs. Stop and Resume are solid, the send arrow drawn here so
- * Send next can dash the same shaft; Retry is RetryIcon.
- */
 function PlateGlyph({ glyph, px }: { glyph: PaneComposerGlyph; px: number }) {
-  if (glyph === 'retry') return <RetryIcon size={px} />;
-  const svg = { width: px, height: px, viewBox: '0 0 16 16', 'aria-hidden': true } as const;
   switch (glyph) {
+    case 'retry':
+      return <RetryIcon size={px} />;
     case 'stop':
-      return <svg {...svg} fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg>;
+      return <StopIcon size={px} filled />;
     case 'resume':
-      return <svg {...svg} fill="currentColor"><path d="M4.5 3.2v9.6a.6.6 0 0 0 .92.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.92.5z" /></svg>;
+      return <PlayIcon size={px} filled />;
     case 'send':
     case 'send-next':
-      // Send next dashes the shaft: it goes out after the current response.
-      return (
-        <svg {...svg} fill="none" stroke="currentColor" strokeWidth={strokeFor(px)} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M8 13V3" strokeDasharray={glyph === 'send-next' ? '1.6 2' : undefined} />
-          <path d="M3.5 7.5L8 3l4.5 4.5" />
-        </svg>
-      );
+      return <SendIcon size={px} queued={glyph === 'send-next'} />;
   }
 }
 
@@ -70,6 +61,7 @@ interface PaneComposerActionsProps {
   usageSummary?: ContextRingProps['usageSummary'];
   /** What Stop also ends (e.g. a running workflow); shown as its tooltip. */
   stopHint?: string;
+  steer?: { busy: boolean; count: number; onSteer: () => void };
 }
 
 export function PaneComposerActions({
@@ -88,6 +80,7 @@ export function PaneComposerActions({
   contextUsagePercentage,
   usageSummary,
   stopHint,
+  steer,
 }: PaneComposerActionsProps) {
   const phone = usePhoneLayout();
   // Send/Stop/Retry glyphs sit on the inset plate (index.css): 14px on its 26px, 16px on a phone's 32px.
@@ -110,6 +103,15 @@ export function PaneComposerActions({
         </button>
       )}
 
+      {steer && (
+        <Button className="composer-steer" data-phone={phone || undefined} busy={steer.busy}
+          busyLabel={phone ? undefined : 'Steering…'} aria-label={steer.busy ? 'Steering…' : 'Steer'}
+          aria-keyshortcuts="Alt+Enter" onClick={steer.onSteer}>
+          <CornerDownRightIcon size={composerIconSize(phone)} />
+          {phone ? <span className="composer-steer-count" aria-hidden="true">{steer.count}</span>
+            : <>Steer <span className="composer-steer-key" aria-hidden="true">{kbd('alt', 'enter')}</span></>}
+        </Button>
+      )}
       <button
         type="button"
         className={

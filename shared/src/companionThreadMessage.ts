@@ -18,7 +18,7 @@ import { THREAD_MESSAGE_BODY_MARKER } from './threadMessage';
  * conversation directly (via `checkin`), instead of proposing a session.send
  * card, only when the target's effective permission choice is exactly `ask`,
  * so every tool it then runs asks the user first. `approve` is not Ask here:
- * its classifier approves tools on its own. W3-G2 reads the target's choice
+ * it approves some tools on its own. W3-G2 reads the target's choice
  * (chatPermissionChoice of its mode and Approve for me) right before the
  * delivery; any other choice gets a card.
  */

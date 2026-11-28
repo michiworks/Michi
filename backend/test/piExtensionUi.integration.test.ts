@@ -310,9 +310,11 @@ describe('Pi extension UI bridge: real SDK extensions through ChatHub', () => {
     const confirm = await answer(session, 'Yes');
     assert.equal(confirm.questions[0].question, 'Delete the draft?\nThis cannot be undone.');
     assert.deepEqual(confirm.questions[0].options, [{ label: 'Yes' }, { label: 'No' }]);
+    assert.deepEqual(confirm.questions[0].approval, { approve: 'Yes', decline: 'No' }, 'a confirm is an approval: Yes and No answer at once');
     const input = await answer(session, 'v2.0.0');
     assert.equal(input.questions[0].question, 'Release name\ne.g. v1.2.3');
     assert.deepEqual(input.questions[0].options, [], 'a free-text question');
+    assert.equal(input.questions[0].approval, undefined);
     const editor = await answer(session, 'Final message');
     assert.equal(editor.questions[0].question, 'Commit message\nDraft message', 'the prefill is shown with the question');
     assert.deepEqual(editor.questions[0].options, []);

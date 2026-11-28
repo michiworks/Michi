@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import {
   companionIntentOf,
-  companionYourStep,
   type CompanionIntent,
   type CompanionItemDto,
   type CompanionItemWorkDto,
@@ -13,7 +12,14 @@ import { isImeComposing } from '../../../lib/ime';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { CompanionGlyph } from './CompanionGlyph';
 import { CompanionVisibleText } from './CompanionVisibleText';
-import { HandIcon, SpinnerIcon, WarningIcon } from '../icons';
+import { ChevronDownIcon, CloseIcon, FolderIcon, HandIcon, SpinnerIcon, WarningIcon } from '../icons';
+import { AnimatePresence } from 'motion/react';
+import { ComposerShell } from '../ComposerShell';
+import LazyMentionEditor from '../../LazyMentionEditor';
+import type { MentionEditorHandle } from '../../MentionEditor';
+import type { MentionRecord } from '../../../lib/mentions';
+import { ActionMenu } from '../../ui/ActionMenu';
+import '../spaces/conversation/conversation.css';
 
 /**
  * Handing a Today item to Michi (owner, 2026-11-23): what the rows share to
@@ -80,24 +86,36 @@ export function WorkLine({ item }: { item: CompanionItemDto }) {
 
 /**
  * The first message of an intent, which the user reads and may change
- * before it goes (Q4), with the workspace it starts in. ↵ starts it, ⇧↵ is
- * a new line, Esc leaves it.
+ * before it goes (Q4), in the composer "Start a task in [workspace]" uses
+ * (NewChatSheet): "<✦ Review> in [📁 Chats ⌄]", the message, Start. ↵ starts
+ * it, ⇧↵ is a new line, Esc or × leaves it.
  */
-export function IntentComposer({ item, intent, onDone, autoFocus = true }: {
+export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFocus = true, inSheet = false }: {
   item: CompanionItemDto;
   intent: CompanionIntent;
+  /** It started: the surface it sits in closes. */
   onDone(): void;
+  /** × or Esc: the message is left (in a phone's sheet, back to its steps). */
+  onCancel?: () => void;
   autoFocus?: boolean;
+  inSheet?: boolean;
 }) {
   const actions = useCompanionWork();
-  const [text, setText] = useState(intent.prompt);
+  const [draft, setDraft] = useState<{ value: string; mentions: MentionRecord[] }>({ value: intent.prompt, mentions: [] });
   const [workspaceId, setWorkspaceId] = useState<string | null>(() => actions?.defaultWorkspace(item) ?? null);
   const [busy, setBusy] = useState(false);
-  const yours = companionYourStep(item);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const editorRef = useRef<MentionEditorHandle>(null);
   const id = useId();
+  React.useEffect(() => {
+    if (!autoFocus) return undefined;
+    const timer = window.setTimeout(() => editorRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [autoFocus]);
   if (!actions) return null;
+  const text = draft.value.trim();
   const submit = async () => {
-    if (!text.trim() || busy) return;
+    if (!text || busy) return;
     setBusy(true);
     try {
       await actions.start(item, intent, text, workspaceId);
@@ -107,35 +125,58 @@ export function IntentComposer({ item, intent, onDone, autoFocus = true }: {
       setBusy(false);
     }
   };
-  const listed = actions.workspaces.some((workspace) => workspace.id === workspaceId);
+  const chosen = actions.workspaces.find((workspace) => workspace.id === workspaceId);
   return (
-    <form className="companion-intent" aria-labelledby={`${id}-title`} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <div className="companion-intent__head">
-        <CompanionGlyph size="sm" />
-        <span id={`${id}-title`} className="companion-intent__title">{intent.label}</span>
-        {actions.workspaces.length > 0 && (
-          <select className="ui-input companion-intent__where" aria-label="Workspace" value={workspaceId ?? ''}
-            onChange={(event) => setWorkspaceId(event.target.value || null)}>
-            {!listed && <option value={workspaceId ?? ''}>Default workspace</option>}
-            {actions.workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-          </select>
+    <section className="space-new-chat companion-intent" data-layout={inSheet ? 'sheet' : undefined} aria-labelledby={`${id}-title`}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || isImeComposing(event) || menuAnchor) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}>
+      <ComposerShell
+        position="static"
+        preBlocks={(
+          <div className="space-new-chat__head">
+            <CompanionGlyph size="sm" />
+            <b id={`${id}-title`}>{intent.label}</b>
+            {actions.workspaces.length > 0 && (
+              <>
+                <span>in</span>
+                <button type="button" className="space-new-chat__ws" aria-haspopup="menu" aria-expanded={Boolean(menuAnchor)}
+                  aria-label={`Workspace: ${chosen?.name ?? 'Default workspace'}`}
+                  onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}>
+                  <FolderIcon size="sm" aria-hidden="true" />
+                  <span>{chosen?.name ?? 'Default workspace'}</span>
+                  <ChevronDownIcon size="sm" aria-hidden="true" />
+                </button>
+              </>
+            )}
+            <span className="space-new-chat__spacer" />
+            <button type="button" className="t-icon-btn" aria-label="Close" onClick={onCancel}><CloseIcon aria-hidden="true" /></button>
+          </div>
         )}
-      </div>
-      <textarea className="ui-input companion-intent__text" value={text} aria-label="Message to Michi" rows={5} autoFocus={autoFocus}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (isImeComposing(event)) return;
-          if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submit(); }
-          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onDone(); }
-        }} />
-      <div className="companion-intent__foot">
-        {yours && <span className="companion-intent__yours"><HandIcon size="sm" aria-hidden="true" />{yours} stays yours</span>}
-        <Button size="sm" variant="ghost" onClick={onDone}>Cancel</Button>
-        <Button size="sm" variant="primary" type="submit" busy={busy} busyLabel="Starting…" disabled={!text.trim()}>Start</Button>
-      </div>
-    </form>
+        input={(
+          <LazyMentionEditor ref={editorRef} value={draft.value} mentions={draft.mentions} onChange={setDraft}
+            className="hide-sb space-new-chat__input"
+            artifacts={NO_ARTIFACTS} currentNodeId="__companion_intent__" enableSlash={false} onSubmit={() => { void submit(); }} />
+        )}
+        toolbarRight={<Button variant="primary" size="sm" busy={busy} busyLabel="Starting…" disabled={!text} onClick={() => { void submit(); }}>Start</Button>}
+      />
+      <AnimatePresence>{menuAnchor && (
+        <ActionMenu key="workspaces" anchor={menuAnchor} label="Start it in" onClose={() => setMenuAnchor(null)}
+          items={actions.workspaces.map((workspace) => ({
+            id: workspace.id,
+            label: workspace.name,
+            icon: <FolderIcon size="sm" aria-hidden="true" />,
+            onSelect: () => { setWorkspaceId(workspace.id); editorRef.current?.focus(); },
+          }))} />
+      )}</AnimatePresence>
+    </section>
   );
 }
+
+const NO_ARTIFACTS: never[] = [];
 
 /** Where a surface hung over a row goes: `place` gives its top-left from the row's box and its own size. */
 function useOverRow(anchor: HTMLElement | null, place: (rect: DOMRect, size: { width: number; height: number }) => { left: number; top: number }) {
@@ -166,32 +207,16 @@ function useOverRow(anchor: HTMLElement | null, place: (rect: DOMRect, size: { w
   return { ref, style: pos ? { left: pos.left, top: pos.top } : { visibility: 'hidden' as const, left: 0, top: 0 } };
 }
 
-/** How far the bar sits into the row it belongs to, so a pointer moving up from the row reaches it without leaving. */
-const BAR_OVERLAP = 9;
-
 /**
- * The bar a pointer brings up over a row (owner, 2026-11-23, Q1): it sits on
- * the row's top edge, over the row above, so the row's own words and time
- * stay in view. Portaled, so a card's clipped corners and the list's scroll
- * never cut it.
+ * The bar a pointer brings up over a row (owner, 2026-11-26, B): in the
+ * row's own trailing slot, over its time, as Gmail's row actions are. It
+ * sits in the row and CSS's :hover shows it (companion.css), so it comes up
+ * in the frame the row's fill does, with no script on the way. It takes the
+ * row's fill (lit: the row opens), its left edge fades into the words it
+ * runs over, and it stands as tall as the row's title and summary.
  */
-export function HoverBar({ anchor, onPointerEnter, onPointerLeave, children }: {
-  anchor: HTMLElement;
-  onPointerEnter(): void;
-  onPointerLeave(event: React.PointerEvent): void;
-  children: React.ReactNode;
-}) {
-  const { ref, style } = useOverRow(anchor, (rect, size) => ({
-    left: Math.max(8, rect.right - size.width - 8),
-    top: Math.max(4, rect.top - size.height + BAR_OVERLAP),
-  }));
-  return createPortal(
-    <div ref={ref} className="companion-bar" role="toolbar" aria-label="Actions" style={style}
-      onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
-      {children}
-    </div>,
-    document.body,
-  );
+export function HoverBar({ lit, children }: { lit: boolean; children: React.ReactNode }) {
+  return <div className="companion-bar" role="toolbar" aria-label="Actions" data-lit={lit ? '' : undefined}>{children}</div>;
 }
 
 /** How many intent messages are open under a row: while one is, no row brings up its bar. */

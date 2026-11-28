@@ -36,13 +36,11 @@ test.afterEach(async ({ page }, testInfo) => {
 
 /**
  * Spaces always opens on its Home; Spaces live in the sidebar under their
- * workspace. Pages has no assistant window of its own (DESIGN-v2 §1.4) and
- * the one panel stays closed until asked for.
+ * workspace. The one panel stays closed until asked for.
  */
 async function openSpaces(page: Page) {
   await openArea(page, 'spaces');
   await expect(page.locator('main.spaces-home').getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
-  await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);
   await expect(page.locator('aside[data-companion-panel]')).toHaveCount(0);
 }
 
@@ -393,20 +391,19 @@ test('block handles persist pointer sorting, cancel drags, and expose native blo
   await openSpaceFromSidebar(page, 'Block controls', 'Sortable notes');
   await expect(blocks.first()).toHaveAttribute('data-block-id', ids[1]!);
   await second.hover();
-  await expect(page.locator('.spaces-side__footer [role="status"]')).toHaveCount(0);
   const selectButton = second.getByRole('toolbar').getByRole('button', { name: 'Select', exact: true });
   await selectButton.hover();
   await expect(page.getByRole('tooltip')).toHaveText('Select');
   await page.screenshot({ path: testInfo.outputPath('block-toolbar-tooltip.png') });
   await second.getByRole('button', { name: 'Block menu' }).click();
   const menu = page.getByRole('menu', { name: /^Block menu/ });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Select', 'Ask', 'Sources', 'Ignore', 'Archive', 'Copy text']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Select', 'Ask', 'Sources', 'Ignore', 'Remove', 'Copy text']);
   await page.screenshot({ path: testInfo.outputPath('block-menu.png') });
   await menu.getByRole('menuitem', { name: 'Ignore', exact: true }).click();
   await expect.poll(() => Boolean(mock.pages.get('page-1')?.blocks.find(block => block.id === ids[1])?.edit)).toBe(true);
   await expect(second.locator('.page-change-line')).toHaveCount(0);
   await second.getByRole('button', { name: 'Block menu' }).click();
-  await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
   await expect(second).toHaveCount(0);
   expect(mock.pages.get('page-1')?.blocks.some(block => block.id === ids[1])).toBe(false);
   expect(errors).toEqual([]);

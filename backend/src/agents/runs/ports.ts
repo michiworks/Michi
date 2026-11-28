@@ -14,6 +14,7 @@ import type {
   AgentRunListQueryV1,
   AgentRunServiceTierV1,
   AgentRunWatchDtoV1,
+  AgentRunWaitingReason,
   EffectiveAgentDefinitionV1,
   EffectiveCapabilitySnapshotV1,
   ExecutionEnvironmentRequestV1,
@@ -21,6 +22,7 @@ import type {
   JsonValue,
   RecoveryEnvelopeV1,
   ResultBundleV1,
+  RunPermissionDenial,
   StructuredRunErrorV1,
   WatchConditionV1,
 } from 'michi-shared';
@@ -34,6 +36,8 @@ import type {
   ExecutionEnvironmentProvider,
 } from './executionEnvironment';
 import type { ParentPermissionPort } from './parentPermissionSnapshot';
+import type { InheritedPermissionSnapshot, InheritedRunPermissions } from './inheritedPermissions';
+import type { RunGitHandoff } from './runGitHandoff';
 
 export interface AgentRunClock {
   now(): number;
@@ -50,6 +54,7 @@ export const systemAgentRunClock: AgentRunClock = {
 export interface AgentRunRepositoryPort {
   createRun(input: CreateAgentRunInput): AgentRunDtoV1;
   getRun(ownerUserId: string, runId: string): AgentRunDtoV1 | null;
+  getInheritedPermissions?(ownerUserId: string, runId: string): InheritedPermissionSnapshot | null;
   listRuns(ownerUserId: string, query: AgentRunListQueryV1): AgentRunDtoV1[];
   listAttempts(ownerUserId: string, runId: string): Array<{ id: string; attemptIndex: number; profileIndex: number; status: AgentAttemptStatus }>;
   /** Private recovery metadata. Native resume tokens must never be exposed by
@@ -59,7 +64,9 @@ export interface AgentRunRepositoryPort {
     profileIndex: number;
     recoveryEnvelope: RecoveryEnvelopeV1 | null;
     nativeResumeToken: JsonValue | null;
+    restartNote?: string;
   } | null;
+  recoverWaitingRun(run: AgentRunDtoV1, now: number, atStartup?: boolean): AgentRunEventV1[];
   listEvents(ownerUserId: string, runId: string, afterSeq?: number, limit?: number): AgentRunEventV1[];
   claimRun(ownerUserId: string, runId: string, leaseOwner: string, leaseToken: string,
     leaseExpiresAt: number, expectedLatestSeq: number): AgentRunEventV1 | null;
@@ -90,6 +97,23 @@ export interface AgentRunRepositoryPort {
   cancelRunWithoutHandle(ownerUserId: string, runId: string, reason: string | null): AgentRunEventV1 | null;
   createInteraction(ownerUserId: string, runId: string, attemptId: string | null,
     kind: AgentInteractionKind, request: JsonValue, operationId: string): AgentRunInteractionDtoV1;
+  requestWaitingInteraction(ownerUserId: string, runId: string, attemptId: string | null,
+    kind: AgentInteractionKind, request: JsonValue, operationId: string, leaseToken: string | null, waitingReason?: AgentRunWaitingReason): AgentRunEventV1 | null;
+  resolveWaitingInteraction(ownerUserId: string, runId: string, interactionId: string, attemptId: string,
+    leaseToken: string, response: JsonValue, operationId: string): {
+      interaction: AgentRunInteractionDtoV1; event: AgentRunEventV1;
+    } | null;
+  /** Records a fallback denial before delivering it to the same leased runtime. */
+  recordDelegatedPermissionDenial(ownerUserId: string, runId: string, attemptId: string, leaseToken: string,
+    request: JsonValue, reason: string, operationId: string): { interaction: AgentRunInteractionDtoV1; event: AgentRunEventV1 } | null;
+  latestPermissionDenial(ownerUserId: string, runId: string, throughSeq: number): RunPermissionDenial | null;
+  markParentPermissionDelivered(ownerUserId: string, runId: string, interactionId: string, attemptId: string,
+    leaseToken: string): boolean;
+  getInterruptedParentPermission(ownerUserId: string, runId: string, attemptId: string): AgentRunInteractionDtoV1 | null;
+  /** Closes an interrupted parent permission and its Attempt. A missing handle may
+   * only close an unleased Run or one whose lease expired. */
+  failInterruptedParentPermission(ownerUserId: string, runId: string, permission: AgentRunInteractionDtoV1,
+    leaseToken: string | null, reason: string): AgentRunEventV1[];
   getInteraction(ownerUserId: string, interactionId: string): AgentRunInteractionDtoV1 | null;
   listInteractions?(ownerUserId: string, runId: string): AgentRunInteractionDtoV1[];
   resolveInteraction(ownerUserId: string, interactionId: string,
@@ -100,13 +124,20 @@ export interface AgentRunRepositoryPort {
     parent: { parentRunId: string | null; parentNodeId: string | null; parentTurnId: string | null },
     operationId: string): AgentRunWatchDtoV1;
   getWatch(ownerUserId: string, watchId: string): AgentRunWatchDtoV1 | null;
-  /** Startup-only cross-owner scans. Results are ordered by Watch id so the
+  /** Internal committed events identify their Run by its globally unique id. */
+  listActiveWatchesForRun(runId: string): Array<Pick<AgentRunWatchDtoV1, 'id' | 'ownerUserId'>>;
+  /** Cross-owner recovery scans. Results are ordered by Watch id so the
    * caller can recover in bounded pages without loading the full table. */
   listActiveWatchesForRecovery(afterId?: string | null, limit?: number): AgentRunWatchDtoV1[];
   listFiredWatchesPendingDelivery(afterId?: string | null, limit?: number): AgentRunWatchDtoV1[];
   addWatchMembers(ownerUserId: string, watchId: string, runIds: readonly string[]): number;
   updateWatchCondition?(ownerUserId: string, watchId: string, condition: WatchConditionV1): boolean;
-  fireWatch(ownerUserId: string, watchId: string): boolean;
+  /** The active -> fired claim; a Parent chat's wake Watch owes its run_end wake (wakeId) in the same transaction. */
+  fireWatch(ownerUserId: string, watchId: string): { fired: boolean; wakeId: string | null };
+  /** Fired wake Watches with neither Parent left settle undeliverable; the number settled. */
+  settleOrphanedWakeWatches?(): number;
+  /** A pending wake still renders this Run's result (retention keeps it). */
+  runHeldByPendingWake?(runId: string): boolean;
   markWatchDelivery(ownerUserId: string, watchId: string,
     status: 'pending' | 'delivered' | 'undeliverable'): boolean;
   listTtlCandidates(ownerUserId: string, workspaceId: string, now: number, limit?: number): AgentRunDtoV1[];
@@ -143,6 +174,8 @@ export interface RunContextSnapshotStore {
 }
 
 export interface AgentRunSpec {
+  /** Present only for direct delegated subagents, including legacy Runs with no persisted grants. */
+  inheritedPermissions?: InheritedRunPermissions;
   runId: string;
   attemptId: string;
   workspaceId: string;
@@ -153,8 +186,12 @@ export interface AgentRunSpec {
   expectedResult: ExpectedResultContractV1 | null;
   executionEnvironment: AgentRunDtoV1['executionEnvironment'];
   recoveryEnvelope: RecoveryEnvelopeV1 | null;
+  /** Supplemental guidance for the first turn after losing a waiting interaction. */
+  restartNote?: string;
   /** The tokens the Run's earlier Attempts used, which its policy's maxTokens counts; absent: none. */
   tokensUsed?: number;
+  /** The script workflow run whose step this Run is (agent_runs.workflow_run_id); absent for any other Run. */
+  workflowRunId?: string;
 }
 
 export interface AgentRunExecutionEvent {
@@ -204,6 +241,31 @@ export interface ParentContinuationSink {
   }): Promise<'delivered' | 'undeliverable'>;
 }
 
+/** A waiting Run's task question that a wake Watch's Parent chat is owed (a run_question wake). */
+export interface OweQuestionInput {
+  /** `agent-attention-<interactionId>`: one per interaction, so asking again owes nothing new. */
+  id: string;
+  ownerUserId: string;
+  workspaceId: string;
+  targetNodeId: string;
+  /** `<runId>:<interactionId>`. */
+  sourceRef: string;
+  callerTurnId: string | null;
+}
+
+/**
+ * The wakes the Watch coordinator owes Parent chats (services/wakes/, wired
+ * by server.ts): it never reaches the wakes table or the dispatcher directly.
+ */
+export interface WatchWakePort {
+  /** Delivers a pending wake (or joins its delivery). */
+  schedule(id: string): void;
+  /** Owes a run_question wake; true when this call wrote it. */
+  oweQuestion(input: OweQuestionInput): boolean;
+  /** The wake is no longer owed (its result was read, its question answered): withdrawn silently. */
+  withdraw(id: string, detail: string): boolean;
+}
+
 export interface AgentRunResourceCleaner {
   cleanup(runId: string): Promise<void>;
   cleanupResources?(runId: string, resources: AgentRunCleanupResources): Promise<void>;
@@ -227,6 +289,7 @@ export interface AgentRunCoordinatorPorts {
   capabilities: AgentCapabilityResolver;
   contexts: RunContextSnapshotStore;
   environments: ExecutionEnvironmentProvider;
+  settleWorktree?(run: AgentRunDtoV1): Promise<RunGitHandoff | null>;
   executor: AgentRunExecutor;
   workspaces: AgentRunWorkspaceResolver;
   notifier: AgentRunNotifier;
@@ -266,6 +329,10 @@ export interface SpawnCoordinatedRunInput {
   runTtlMs: number | null;
   /** What a delegation policy resolved for this spawn (spawn_agent's taskClass or profile). */
   delegation?: AgentRunDelegationV1 | null;
+  /** A script workflow's step (services/workflows/executors/runExecutor.ts): its run and effect key. */
+  workflow?: { runId: string; effectKey: string } | null;
+  /** A few words naming the work (spawn_agent's title). */
+  title?: string | null;
 }
 
 export type PreparedExecutionEnvironment = ExecutionEnvironmentLease;

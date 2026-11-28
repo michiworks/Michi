@@ -149,6 +149,24 @@ describe('PagePane', () => {
     expect(screen.queryByTestId('saved-page-view')).toBeNull();
   });
 
+  it('holds the pane\'s header and the page\'s bars while it loads, then offers Retry once it is slow', () => {
+    vi.useFakeTimers();
+    try {
+      mocks.page = null;
+      render(<PagePane item={{ ...item, title: 'Launch plan' }} />);
+      expect(screen.getByRole('region', { name: 'Launch plan' }).getAttribute('aria-busy')).toBe('true');
+      expect(screen.getByText('Launch plan', { selector: 'strong' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Open standalone' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(screen.getByText('Still loading…')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(mocks.refresh).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('loads using the owner identity, identifies a cross-workspace page, and opens standalone', () => {
     const onRoute = vi.fn();
     window.addEventListener('michi:open-native-page', onRoute);

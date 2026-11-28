@@ -1,18 +1,23 @@
 /**
  * Under a reply, a page it saved or added notes to (docs/features/unified-pages.md):
- * a card of the page itself, in place of the plain receipt row, on a backend
- * with unified pages. Its title, kind and note count come from the
- * workspace's page directory, and until that answers from the Artifact or
- * the receipt. The thumbnail draws once the card is on screen; only the
- * reply's first card may run an HTML page (`liveHtml`), the rest show its kind.
+ * one row for the page, as wide as the reply, in place of the plain receipt
+ * row, on a backend with unified pages. Its title is what the document calls
+ * itself: a title the page was given, else its file's heading (usePageHeading),
+ * else its @name. The second line carries the @name when the title is not it
+ * and what the reply did. Nothing is read until the card is on screen. An HTML
+ * page or an image shows small; one card per reply may run an HTML page
+ * (`liveHtml`), the rest show its kind.
  */
-import { useRef } from 'react';
+import { useId, useRef, useState } from 'react';
 import { fileKindForPath, type PageKind } from 'michi-shared';
 import { useOptionalChatActions } from '../../../state/chatStore';
-import { directoryEntrySource, PAGE_KIND_LABEL, pageWhere, usePageDirectory } from '../../../state/pages/pageDirectory';
+import { directoryEntrySource, pageWhere, usePageDirectory } from '../../../state/pages/pageDirectory';
 import { useSeenOnScreen } from '../../../hooks/useSeenOnScreen';
+import { CjkWrap } from '../../ui/CjkWrap';
+import { ArrowRightIcon } from '../icons';
 import { ResourceBody, type ResourceSource } from './ResourceBody';
 import { PageKindGlyph } from './PageKindGlyph';
+import { usePageHeading } from './usePageHeading';
 import './pageEntries.css';
 
 /** What a reply did to one saved page. */
@@ -21,6 +26,8 @@ export interface SavedPageResult {
   workspaceId: string;
   /** What to call it before the directory answers: the Artifact's @name or the receipt's title. */
   title: string;
+  /** Its @name, when this window holds the Artifact or the tool call named it. */
+  name: string | null;
   /** Its file or link as this window knows it (the ArtifactEntry), before the directory answers. */
   source: ResourceSource | null;
   /** save_artifact saved or registered it. */
@@ -34,10 +41,12 @@ export interface SavedPageResult {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-function verbOf(result: SavedPageResult): string {
-  if (result.saved) return result.notesAdded ? `Saved as a page, ${plural(result.notesAdded, 'note')} added` : 'Saved as a page';
-  if (result.notesAdded) return `Added ${plural(result.notesAdded, 'note')}`;
-  if (result.notesSuggested) return `Suggested ${plural(result.notesSuggested, 'note')}`;
+/** What the reply did to the page: a word, or a count of its notes. */
+function stateOf(result: SavedPageResult): string {
+  const added = result.notesAdded ? `+${plural(result.notesAdded, 'note')}` : null;
+  if (result.saved) return added ? `Saved · ${added}` : 'Saved';
+  if (added) return added;
+  if (result.notesSuggested) return `${plural(result.notesSuggested, 'note')} suggested`;
   return 'Updated';
 }
 
@@ -47,46 +56,53 @@ const kindOfSource = (source: ResourceSource | null): PageKind =>
 export function PageResultCard({ result, backendConnectionId, liveHtml }: {
   result: SavedPageResult;
   backendConnectionId: string;
-  /** This card may run its HTML page as a thumbnail (the reply's first card). */
+  /** This card may run its HTML page as a thumbnail (one card per reply: TurnReceipts picks it). */
   liveHtml: boolean;
 }) {
   const openPagePane = useOptionalChatActions()?.openPagePane;
   const cardRef = useRef<HTMLDivElement>(null);
+  const metaId = useId();
   const seen = useSeenOnScreen(cardRef, true);
   const directory = usePageDirectory({ backendConnectionId, workspaceId: result.workspaceId, enabled: seen });
   const entry = directory.entries?.find((candidate) => candidate.id === result.pageId) ?? null;
   const source = entry ? directoryEntrySource(entry) : result.source;
   const kind: PageKind = entry?.kind ?? kindOfSource(source);
-  const title = entry?.title || result.title;
-  const where = entry ? pageWhere(entry) : source ? pageWhere(source.kind === 'file' ? { path: source.path } : { url: source.url }) : '';
-  const notes = entry?.notesCount ?? 0;
-  const thumb = seen && source && (kind !== 'html' || liveHtml);
+  const name = entry?.aliases[0] ?? result.name;
+  const pageTitle = entry?.title || result.title;
+  // The heading is read at the page's last change, so it waits for the directory.
+  const heading = usePageHeading(result.workspaceId, entry && source?.kind === 'file' ? source.path : null, entry?.updatedAt ?? 0, seen);
+  const [shotGone, setShotGone] = useState(false);
+  // A saved page is titled by its @name until someone titles it; its file says it better.
+  const title = (pageTitle === name && heading.title) || pageTitle;
+  const where = source ? pageWhere(source.kind === 'file' ? { path: source.path } : { url: source.url }) : '';
+  // A link is known by its address and a plain file by its name, the rest by their @name; none is said twice.
+  const known = kind === 'link' || kind === 'file' ? where : name ? `@${name}` : '';
+  const ref = known !== title && known !== `@${title}` ? known : '';
+  const shot = seen && source?.kind === 'file' && (kind === 'image' || (kind === 'html' && liveHtml)) ? source : null;
   const open = () => {
     try {
-      openPagePane?.({ pageId: result.pageId, workspaceId: result.workspaceId, backendConnectionId, title });
+      openPagePane?.({ pageId: result.pageId, workspaceId: result.workspaceId, backendConnectionId, title: pageTitle });
     } catch (error) {
       console.warn('[pages] could not open the page', error);
     }
   };
   return (
     <div ref={cardRef} className="pg-card" data-kind={kind} data-receipt="page-card">
-      <span className="pg-card__thumb" aria-hidden="true">
-        {thumb
-          ? <ResourceBody workspaceId={result.workspaceId} source={source} mode="thumb" />
-          : <span className="pg-card__glyph"><PageKindGlyph kind={kind} size="lg" /></span>}
+      <span className="pg-card__thumb" data-shot={shot ? true : undefined} aria-hidden="true">
+        <span className="pg-card__glyph"><PageKindGlyph kind={kind} size="lg" /></span>
+        {shot && <span className="pg-card__shot"><ResourceBody key={shot.path} workspaceId={result.workspaceId} source={shot} mode="thumb" onMissing={setShotGone} /></span>}
       </span>
       <span className="pg-card__text">
-        <button type="button" className="pg-card__open" onClick={open} disabled={!openPagePane}>
-          <span className="pg-card__verb">{verbOf(result)}</span>
-          <span className="pg-card__title">{title}</span>
+        <button type="button" className="pg-card__open" onClick={open} disabled={!openPagePane} aria-describedby={metaId}>
+          <span className="pg-card__title"><CjkWrap text={title} /></span>
         </button>
-        <span className="pg-card__meta">
-          <span className="pg-kind" data-kind={kind}>{PAGE_KIND_LABEL[kind]}</span>
-          <span>{[where, notes ? plural(notes, 'note') : null].filter(Boolean).join(' · ')}</span>
+        <span className="pg-card__meta" id={metaId}>
+          {ref && <><span className="pg-card__ref">{ref}</span>{' '}</>}
+          <span className="pg-card__state">{heading.missing || (shot && shotGone) ? 'File missing' : stateOf(result)}</span>
         </span>
         {result.quote && (result.notesAdded > 0 || result.notesSuggested > 0) && <span className="pg-card__quote">{result.quote}</span>}
       </span>
-      <span className="pg-card__go" aria-hidden="true">Open</span>
+      <span className="pg-card__go" aria-hidden="true"><ArrowRightIcon size="md" /></span>
     </div>
   );
 }

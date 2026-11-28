@@ -1,8 +1,7 @@
-import { fetchTreeMessageSnapshot, fetchTreeMessagePage, type TreeMessagePage } from '../services/api';
+import { fetchTreeMessagePage, type TreeMessagePage } from '../services/api';
 import type { ChatNodeState, Project } from './chatTypes';
 import { findTreeIdForNode } from './tree';
 import { noteMessageRequest } from './messageLoadDiagnostics';
-import { nodeMessageCount } from './nodeMessageCount';
 import { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId } from '../config/backendConnections';
 import { isPhoneLayout } from '../hooks/usePhoneLayout';
 
@@ -11,10 +10,11 @@ export const TREE_PREFETCH_CONCURRENCY = 2;
 export const TREE_PREFETCH_TTL_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 /**
- * Messages per node on a tree's first page. Over a tunnel the bytes are the
- * wait (tool calls dominate them); on a phone it is mounting them. A pane
- * shows the last screenful first; older history pages in on scroll
- * (historyBefore) or when a send needs all of it (ensureCompleteHistory).
+ * Messages per node on a remote tree's first page, or any in the phone layout.
+ * Over a tunnel the bytes are the wait (tool calls dominate them); on a phone
+ * it is mounting them. A pane shows the last screenful first; older history
+ * pages in on scroll (historyBefore) or when a send needs all of it
+ * (ensureCompleteHistory).
  */
 export const TREE_FIRST_PAGE_LIMIT = 15;
 
@@ -33,34 +33,29 @@ export const TREE_FIRST_PAGE = { limit: TREE_FIRST_PAGE_LIMIT, maxBytes: 128 * 1
 export const TREE_PRELOAD_PAGE = { ...TREE_FIRST_PAGE, limit: 6 } as const;
 
 /**
- * A local tree holding more messages than this (its nodes' counts summed)
- * opens on its first page in a desktop window too. A smaller one is read
- * whole: one fast local read, and find, sends and export have its history
- * without reading again.
+ * A local desktop tree's first page: room for a whole ordinary thread (the
+ * server reads at most 200 messages a node). Bytes, not message counts, set
+ * what reading a tree costs: an 81-message tree was 25.6 MB whole. A node
+ * past the cap opens on its newest part, as on a remote tree; the rest come
+ * complete, so find, sends and scroll restore have their history at once.
  */
-export const LOCAL_FIRST_PAGE_MIN_MESSAGES = 300;
+export const LOCAL_TREE_FIRST_PAGE = { limit: 200, maxBytes: 2 * 1024 * 1024, leanToolCalls: true } as const;
+
+export type TreeFirstPage = typeof TREE_FIRST_PAGE | typeof LOCAL_TREE_FIRST_PAGE;
 
 /**
- * Whether opening `treeId` reads its first page (TREE_FIRST_PAGE) rather than
- * every message: a remote tree always; a local one in the phone layout
- * (`phone`: a phone through the mobile gateway counts as local), or when it
- * is long. Counts come from boot metadata for nodes not read yet.
+ * The first page opening a tree of `project` reads: TREE_FIRST_PAGE for a
+ * remote tree, or any in the phone layout (`phone`: a phone through the mobile
+ * gateway counts as local); LOCAL_TREE_FIRST_PAGE otherwise.
  */
-export function opensOnFirstPage(project: Project, treeId: string, nodes: Record<string, ChatNodeState>, phone: boolean): boolean {
-  if (phone || !isLocalConnectionId(projectConnectionId(project))) return true;
-  let total = 0;
-  for (const id of project.chatIds) {
-    const node = nodes[id];
-    if (!node || node.deletedAt || findTreeIdForNode(id, project) !== treeId) continue;
-    total += nodeMessageCount(node);
-    if (total > LOCAL_FIRST_PAGE_MIN_MESSAGES) return true;
-  }
-  return false;
+export function treeFirstPage(project: Project, phone: boolean): TreeFirstPage {
+  return phone || !isLocalConnectionId(projectConnectionId(project)) ? TREE_FIRST_PAGE : LOCAL_TREE_FIRST_PAGE;
 }
 
-/** A tree's first page (TREE_FIRST_PAGE); a local tree's `connectionId` is its workspace's (undefined). */
-export function fetchTreeFirstPage(workspaceId: string, treeId: string, connectionId: string | undefined, signal?: AbortSignal) {
-  return fetchTreeMessagePage(workspaceId, treeId, connectionId, signal, { ...TREE_FIRST_PAGE });
+/** A tree's first page (`page`); a local tree's `connectionId` is its workspace's (undefined). */
+export function fetchTreeFirstPage(workspaceId: string, treeId: string, connectionId: string | undefined,
+  signal?: AbortSignal, page: TreeFirstPage = TREE_FIRST_PAGE) {
+  return fetchTreeMessagePage(workspaceId, treeId, connectionId, signal, { ...page });
 }
 
 interface TreeRequest {
@@ -125,7 +120,7 @@ function requestKey(connectionId: string | undefined, projectId: string, treeId:
 export interface TreeMessageRequestsOptions {
   /** Every remote tree page this pool reads, as received (the remote snapshot cache keeps the recent ones). */
   onRemotePage?: (project: Project, treeId: string, page: TreeMessagePage) => void;
-  /** Whether the window has the phone layout as a read starts (opensOnFirstPage); isPhoneLayout by default. */
+  /** Whether the window has the phone layout as a read starts (treeFirstPage); isPhoneLayout by default. */
   phoneLayout?: () => boolean;
 }
 
@@ -192,15 +187,13 @@ export class TreeMessageRequests {
     entry.settle = noteMessageRequest(snapshot.keys(), foreground ? 'tree' : 'prefetch');
     const connectionId = projectConnectionId(project);
     const remote = !isLocalConnectionId(connectionId);
-    const firstPage = opensOnFirstPage(project, treeId, nodes, (this.options.phoneLayout ?? isPhoneLayout)());
+    const page = treeFirstPage(project, (this.options.phoneLayout ?? isPhoneLayout)());
     const pageConnectionId = remote ? connectionId : project.backendConnectionId;
     entry.promise = (async () => {
       try {
         const rows = preload
           ? await fetchTreeMessagePage(project.id, treeId, pageConnectionId, controller.signal, { ...TREE_PRELOAD_PAGE })
-          : firstPage
-            ? await fetchTreeFirstPage(project.id, treeId, pageConnectionId, controller.signal)
-            : await fetchTreeMessageSnapshot(project.id, treeId, project.backendConnectionId, controller.signal);
+          : await fetchTreeFirstPage(project.id, treeId, pageConnectionId, controller.signal, page);
         if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError');
         entry.settle?.(undefined, !entry.foreground && !entry.preload);
         if (remote && (entry.foreground || !entry.preload)) {
@@ -261,12 +254,18 @@ export class TreeMessageRequests {
    * Hand over a read begun before its nodes were in the store (boot reads the
    * visible thread alongside its metadata). The first caller for that tree
    * takes it as covering its waiting nodes as they are then, so the tree is
-   * not read twice; unclaimed, it expires like a speculative read.
+   * not read twice; unclaimed, it expires like a speculative read. With its
+   * `project`, a remote page goes to onRemotePage as the pool's own reads do.
    */
   seed(connectionId: string | undefined, projectId: string, treeId: string, promise: Promise<TreeMessagePage>,
-    controller = new AbortController()): void {
+    controller = new AbortController(), project?: Project): void {
     const key = requestKey(connectionId, projectId, treeId);
     if (this.entries.has(key)) return;
+    if (project && !isLocalConnectionId(projectConnectionId(project))) {
+      void promise.then((page) => {
+        try { this.options.onRemotePage?.(project, treeId, page); } catch { /* the cache is best effort */ }
+      }, () => {});
+    }
     const entry: TreeRequest = {
       controller, nodes: new Map(), expiresAt: Date.now() + TREE_PREFETCH_TTL_MS,
       pending: true, foreground: false, holders: 0, seeded: true, promise,

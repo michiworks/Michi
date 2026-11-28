@@ -43,6 +43,7 @@ function memory(){var m=new Map();return{getItem:function(k){k=String(k);return 
 /** The page's own doctype goes: ours must come first, ahead of the policy. */
 const LEADING_DOCTYPE = /^\uFEFF?\s*<!doctype[^>]*>/i;
 
-export function artifactPreviewSrcdoc(html: string): string {
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_PREVIEW_CSP}">${SHIMS}${html.replace(LEADING_DOCTYPE, '')}`;
+/** `extra`: a script of Michi's own that runs after the shims and before the page (a saved page's notes bridge, noteBridge.ts). */
+export function artifactPreviewSrcdoc(html: string, extra = ''): string {
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_PREVIEW_CSP}">${SHIMS}${extra}${html.replace(LEADING_DOCTYPE, '')}`;
 }

@@ -39,37 +39,123 @@
 .pv-bar__count { color: var(--term-muted); font-variant-numeric: tabular-nums; }
 .pv-notice { flex: none; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--term-line); font-size: var(--fs-xs); color: var(--term-muted); }
 .pv-notice[role='alert'] { color: var(--term-danger-text); }
-/* The notes dock beside the file in a wide pane, under it in a narrow one. */
-.pv-main { display: flex; flex: 1; min-height: 0; container-type: inline-size; }
-.pv-split { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.pv-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.pv-main { display: flex; flex: 1; min-height: 0; }
+.pv-body { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.pv-doc__text { position: relative; }
+.pv-bar__pin { display: inline-flex; align-items: center; gap: 4px; }
 
-/* ── Notes (PageNotes.tsx) ─────────────────────────────────────────────────── */
-.pv-notes { display: flex; flex-direction: column; flex: none; max-height: 48%; min-height: 0; border-top: 1px solid var(--term-line); background: var(--term-surface); }
-@container (min-width: 760px) {
-  .pv-split { flex-direction: row; }
-  .pv-notes { width: 320px; max-height: none; border-top: 0; border-left: 1px solid var(--term-line); }
+/* ── Notes list (PageNotes.tsx), over the file from the Notes button ─────── */
+.pv-listpop { display: flex; flex-direction: column; overflow: hidden; }
+.pv-list { display: flex; flex-direction: column; min-height: 0; font-family: var(--ui-font); color: var(--term-fg); }
+.pv-list__head { display: flex; align-items: center; gap: 6px; flex: none; height: 38px; padding: 0 6px 0 12px; }
+.pv-list__title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.pv-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--ui-radius-pill); background: var(--term-fg); color: var(--term-surface);
+  font-size: var(--fs-2xs); font-weight: 600; font-variant-numeric: tabular-nums; display: inline-grid; place-items: center; }
+.pv-count[data-zero] { background: var(--term-alt); color: var(--term-muted); }
+.pv-list__close { margin-left: auto; color: var(--term-muted); }
+.pv-list__add { flex: none; padding: 0 10px 8px; }
+.pv-list__body { flex: 1; min-height: 0; overflow: auto; padding: 2px 0 8px; }
+.pv-list__empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 18px; text-align: center; }
+.pv-list__empty > svg { color: var(--term-faint); stroke-width: 1.3; }
+.pv-list__empty p, .pv-list__none { margin: 0; font-size: var(--fs-sm); line-height: 1.6; color: var(--term-muted); }
+.pv-list__none { padding: 6px 12px; }
+
+/* A run of notes under one name, and its notes */
+.pv-run { padding: 6px 12px 4px; }
+.pv-run__meta { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; font-size: var(--fs-xs); color: var(--term-muted); }
+.pv-run__meta time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.pv-run__avatar { flex: none; width: 16px; height: 16px; border-radius: var(--ui-radius-pill); display: grid; place-items: center;
+  font-size: 9px; font-weight: 700; background: var(--term-alt); color: var(--term-mid); }
+.pv-run__avatar[data-agent] { background: color-mix(in srgb, var(--term-accent) 14%, var(--term-surface)); color: var(--term-accent-text); }
+.pv-run__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-fg); font-weight: 500; }
+.pv-note { position: relative; margin: 0 -12px; padding: 3px 12px 3px 34px; border-radius: 0; }
+.pv-note:focus-within { background: var(--term-hover-bg); }
+.pv-run[data-done] .pv-note__text { color: var(--term-muted); text-decoration: line-through; text-decoration-color: var(--term-faint); }
+.pv-note__actions { position: absolute; top: 1px; right: 6px; display: none; gap: 2px; padding-left: 14px;
+  background: linear-gradient(to right, transparent, var(--term-hover-bg) 12px); }
+.pv-note:focus-within .pv-note__actions { display: flex; }
+.pv-note__actions .t-icon-btn { color: var(--term-muted); }
+.pv-note[data-editing] { padding-left: 34px; }
+/* Where a pinned note sits; it takes you there. */
+.pv-where { display: block; max-width: 100%; margin-top: 2px; padding: 0; border: 0; background: none; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; font: inherit; font-size: var(--fs-xs); color: var(--term-muted); text-align: left; }
+button.pv-where { cursor: pointer; }
+.pv-where[data-lost] { text-decoration: line-through; text-decoration-color: var(--term-faint); }
+.pv-where__row { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 2px; }
+.pv-where__row .pv-where { margin-top: 0; min-width: 0; }
+.pv-repin { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; font: inherit;
+  font-size: var(--fs-xs); color: var(--term-accent-text); cursor: pointer; }
+/* On a phone the list, a thread and a new pin's note rise in a bottom sheet (BottomSheet.tsx). */
+.pv-list[data-sheet] .pv-list__body { overflow: visible; }
+.pv-sheet { display: flex; flex-direction: column; min-height: 0; }
+.pv-fold { display: flex; align-items: center; gap: 4px; width: calc(100% - 16px); margin: 4px 8px 0; padding: 5px 4px; border: 0; border-radius: var(--ui-radius-sm);
+  background: none; font: inherit; font-size: var(--fs-xs); color: var(--term-muted); text-align: left; cursor: pointer; }
+.pv-fold svg { transition: transform 260ms var(--ease-out, ease-out); }
+.pv-fold[aria-expanded='true'] svg { transform: rotate(90deg); }
+
+/* The field a note is written in (NoteItems.tsx) */
+.pv-field { position: relative; display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm); background: var(--term-surface); flex-wrap: wrap; }
+.pv-field:focus-within { border-color: var(--term-accent); }
+.pv-field__input { flex: 1; min-width: 0; max-height: 140px; padding: 2px 0; border: 0; outline: 0; resize: none; background: none;
+  font: inherit; font-size: var(--fs-sm); line-height: 20px; color: var(--term-fg); }
+.pv-field__input::placeholder { color: var(--term-muted); }
+.pv-field__send { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: var(--ui-radius-sm);
+  background: var(--term-alt); color: var(--term-muted); cursor: pointer; }
+.pv-field[data-has] .pv-field__send:not(:disabled) { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+.pv-field__send:disabled { cursor: default; }
+.pv-field__failure { flex-basis: 100%; margin: 2px 0 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--term-danger-text); }
+
+/* ── Pins on the file (NotePins.tsx) ─────────────────────────────────────── */
+.pv-pins { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.pv-pin { position: absolute; pointer-events: auto; min-width: 22px; height: 22px; padding: 0 6px; border: 2px solid var(--term-surface);
+  border-radius: 11px 11px 11px 2px; background: var(--term-fg); color: var(--term-surface); font: 600 var(--fs-2xs) / 1 var(--ui-font);
+  font-variant-numeric: tabular-nums; display: grid; place-items: center; cursor: pointer; box-shadow: var(--term-float-shadow);
+  transform: translate(-2px, calc(-100% + 2px)); transition: transform 60ms ease-out; }
+.pv-pin[data-agent] { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+.pv-pin[data-fit='changed'] { border-style: dashed; }
+.pv-pin[aria-pressed='true'] { transform: translate(-2px, calc(-100% + 2px)) scale(1.1); }
+.pv-pin[aria-pressed='true'] { outline: 2px solid color-mix(in srgb, var(--term-accent) 45%, transparent); outline-offset: 1px; }
+.pv-pin:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+/* A passage's pin sits in the margin beside its first line; pinnable Markdown keeps a wider right margin for it. */
+.pv-body[data-pins='markdown'] .pv-doc { padding-right: 44px; }
+.pv-pin[data-kind='text'] { border-radius: 11px; transform: translate(-50%, -50%); }
+.pv-pin[data-kind='text'][aria-pressed='true'] { transform: translate(-50%, -50%) scale(1.1); }
+::highlight(michi-note) { background-color: color-mix(in srgb, var(--term-accent) 16%, transparent); }
+::highlight(michi-note-active) { background-color: color-mix(in srgb, var(--term-accent) 32%, transparent); }
+.pv-body[data-picking] .pv-image img { cursor: crosshair; }
+.pv-pickhint { position: absolute; left: 50%; bottom: 14px; z-index: 3; display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 6px 4px 12px;
+  transform: translateX(-50%); border-radius: var(--ui-radius); background: var(--term-fg); color: var(--term-surface); font-size: var(--fs-xs);
+  white-space: nowrap; pointer-events: none; box-shadow: var(--term-float-shadow); }
+.pv-pickhint span { padding: 1px 5px; border-radius: var(--ui-radius-sm); background: color-mix(in srgb, var(--term-surface) 18%, transparent); font-family: var(--font-mono); }
+
+/* A spot's thread, and a new pin's first note */
+.pv-bubble { display: flex; flex-direction: column; overflow: hidden; font-family: var(--ui-font); }
+.pv-bubble__head { display: flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 4px 0 10px; color: var(--term-muted); }
+.pv-bubble__where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
+.pv-bubble__changed { flex: none; margin: 0; padding: 0 12px 4px; font-size: var(--fs-xs); color: var(--term-muted); }
+.pv-bubble__body { flex: 1; min-height: 0; overflow: auto; }
+.pv-bubble__add { flex: none; padding: 6px 10px 10px; }
+.pv-selnote { padding: 2px; }
+.pv-selnote__btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border: 0; border-radius: var(--ui-radius-sm);
+  background: none; font: inherit; font-size: var(--fs-sm); color: var(--term-fg); cursor: pointer; }
+
+/* Hover paints only for a real pointer (ST-02); touch shows the note actions through its own rule below. */
+@media (hover: hover) {
+  .pv-note:hover { background: var(--term-hover-bg); }
+  .pv-note:hover .pv-note__actions { display: flex; }
+  button.pv-where:hover { color: var(--term-accent-text); text-decoration: underline; }
+  .pv-repin:hover { text-decoration: underline; }
+  .pv-fold:hover { background: var(--term-hover-bg); color: var(--term-fg); }
+  .pv-pin:hover { transform: translate(-2px, calc(-100% + 2px)) scale(1.1); }
+  .pv-pin[data-kind='text']:hover { transform: translate(-50%, -50%) scale(1.1); }
+  .pv-selnote__btn:hover { background: var(--term-hover-bg); }
 }
-.pv-notes__head { display: flex; align-items: center; gap: 6px; flex: none; height: 34px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--term-line); }
-.pv-notes__title { margin: 0; font-size: var(--fs-lg); font-weight: 500; color: var(--term-fg); }
-.pv-notes__count { font-size: var(--fs-xs); color: var(--term-muted); font-variant-numeric: tabular-nums; }
-.pv-notes__close { margin-left: auto; color: var(--term-muted); }
-.pv-notes__list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
-.pv-note { padding: 10px 12px; border-bottom: 1px solid var(--term-line); }
-.pv-note__meta { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: var(--fs-xs); color: var(--term-muted); }
-.pv-note__author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Loaded with no notes: ST-15's empty state, sized for a side panel. */
-.pv-notes__empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; padding: 24px 16px; text-align: center; }
-.pv-notes__empty > svg { flex: none; color: var(--term-faint); stroke-width: 1.3; }
-.pv-notes__empty p { margin: 0; max-width: 260px; font-size: var(--fs-md); line-height: 1.6; color: var(--term-muted); }
-.pv-notes__add { display: flex; flex-direction: column; gap: 6px; flex: none; padding: 8px; border-top: 1px solid var(--term-line); }
-.pv-notes__field { resize: none; }
-.pv-notes__failure { margin: 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--term-danger-text); }
-.pv-notes__actions { display: flex; justify-content: flex-end; }
-
 /* Touch: bars and their buttons at ST-21's sizes. */
 @media (pointer: coarse) {
-  .pv-bar, .pv-notes__head { height: 44px; }
-  .pv-bar .t-text-btn, .pv-bar .t-icon-btn, .pv-notes__close { min-width: 40px; min-height: 40px; }
-  .pv-notes__actions .ui-btn { min-height: 40px; }
+  .pv-bar, .pv-list__head { height: 44px; }
+  .pv-bar .t-text-btn, .pv-bar .t-icon-btn, .pv-list__close { min-width: 40px; min-height: 40px; }
+  .pv-field__send { width: 36px; height: 36px; }
+  .pv-note__actions { display: flex; position: static; justify-content: flex-end; background: none; padding: 0; }
+  .pv-pin { min-width: 28px; height: 28px; border-radius: 14px 14px 14px 2px; }
 }

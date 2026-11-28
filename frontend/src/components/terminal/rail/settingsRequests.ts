@@ -44,8 +44,8 @@ if (typeof window !== 'undefined') window.addEventListener(OPEN_SETTINGS_SECTION
 
 /**
  * Opens Settings at `page` (a page, or one of the older sections), pointing
- * at `setting` there when given: e.g. requestSettings('notifications',
- * "When Michi's windows are closed").
+ * at `setting` there when given: e.g. requestSettings('machines',
+ * "Keep Michi running after you quit").
  */
 export function requestSettings(page: SettingsPage | SettingsAreaSection, setting?: string): void {
   const detail: SettingsRequestDetail = setting ? { section: page, setting } : { section: page };

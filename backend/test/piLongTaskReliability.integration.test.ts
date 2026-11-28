@@ -429,5 +429,4 @@ describe('Pi long tasks survive stops, restarts and compaction', () => {
   // tool_calls (title, status, short input; `interrupted` = outcome unknown),
   // kept out of the checkpoint hash input. It needs the rows' tool calls carried
   // through PiRuntime.restoreSession, the seed messages and collectSeed.
-  test.todo('a text-only restore tells the model which tool calls of an interrupted turn may have run');
 });

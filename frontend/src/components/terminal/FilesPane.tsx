@@ -15,6 +15,7 @@ import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
 import { filePreviewKind } from '../../lib/filePreviewKind';
 import { openUnpreviewableFile } from '../../services/openWorkspaceFile';
 import { toast } from 'sonner';
+import { LoadingNote } from '../ui/Loading';
 
 type DirectoryState =
   | { phase: 'loading'; entries: FileTreeEntry[] }
@@ -117,7 +118,7 @@ const TreeRow = memo(function TreeRow({
       </button>
       {isDirectory && isExpanded ? (
         <div>
-          {state?.phase === 'loading' ? <div style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>loading…</div> : null}
+          {state?.phase === 'loading' ? <LoadingNote style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, fontSize: 'var(--fs-xs)' }} label="Loading…" slowAfterMs={false} /> : null}
           {state?.phase === 'error' ? <div style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{state.message}</div> : null}
           {state?.entries.map((child) => (
             <TreeRow
@@ -192,7 +193,7 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
             </div>
           </div>
         ) : null}
-        {state.phase === 'loading' ? <div style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>loading {selection?.label}…</div> : null}
+        {state.phase === 'loading' ? <LoadingNote style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${selection?.label ?? 'file'}…`} resetKey={selection?.label} /> : null}
         {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>{state.message}</div> : null}
         {state.phase === 'loaded' && state.result.kind === 'pdf' && <FilePdfPreview title={selection?.label ?? 'PDF'} dataUrl={state.result.dataUrl} />}
         {state.phase === 'loaded' && state.result.kind === 'text' && isHtml && viewMode === 'rendered' && <FileHtmlPreview title={selection?.label ?? 'HTML'} content={state.result.content} />}
@@ -310,7 +311,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
                 </button>
                 {expanded.has(root) ? (
                   <div>
-                    {directories[root]?.phase === 'loading' ? <div style={{ padding: '5px 12px 5px 29px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>loading…</div> : null}
+                    {directories[root]?.phase === 'loading' ? <LoadingNote style={{ padding: '5px 12px 5px 29px', fontSize: 'var(--fs-xs)' }} label="Loading…" slowAfterMs={false} /> : null}
                     {directories[root]?.phase === 'error' ? <div style={{ padding: '5px 12px 5px 29px', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{(directories[root] as Extract<DirectoryState, { phase: 'error' }>).message}</div> : null}
                     {directories[root]?.entries.map((entry) => (
                       <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => selectFile({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />

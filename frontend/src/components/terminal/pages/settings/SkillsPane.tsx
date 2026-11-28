@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { ErrorIcon, PlusIcon, RetryIcon, SearchIcon, SkillIcon } from '../../icons';
 import { toast } from 'sonner';
 import { joinAnd, type SkillCatalogResponse, type SkillSummary } from 'michi-shared';
+import { commitResourceRead, failResourceRead, readResource, resourceKey, startResourceRead, useResource, writeResource } from '../../../../state/pages/resourceCache';
 import { useChatProjects } from '../../../../state/chatStore';
 import type { Project } from '../../../../state/chatTypes';
 import { isSystemWorkspace } from '../../../../state/assistant/systemWorkspace';
@@ -11,7 +12,8 @@ import { isSkillsUnavailable, listSkills, SKILLS_CHANGED_EVENT, SkillsApiError }
 import { Button } from '../../../ui/controls';
 import { TrashIconButton } from '../TrashControls';
 import { SearchHighlight } from '../../../ui/SearchHighlight';
-import { findRowButton, HistoryEmpty, HistoryGroup, HistoryLoading, HistoryRow, HistorySearch, HistoryToolbar } from './HistoryList';
+import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
+import { findRowButton, HistoryEmpty, HistoryGroup, HistoryRow, HistorySearch, HistoryToolbar } from './HistoryList';
 import { useSettingsHeaderAction } from './settingsPhone';
 import { SkillDetailLevel, type SkillPlace } from './SkillDetail';
 import { SkillForm } from './SkillForm';
@@ -65,7 +67,8 @@ function keepListed(fresh: SkillCatalogResponse, previous: SkillCatalogResponse 
  * read cancels the one before it.
  */
 function useSkillsListing(workspaceId: string | undefined, backendConnectionId: string) {
-  const key = `${backendConnectionId}\n${workspaceId ?? ''}`;
+  const key = resourceKey('skills-listing', backendConnectionId, workspaceId);
+  const cached = useResource<Answer>(key).data;
   const [state, setState] = useState<Listing>({ answer: null, loadingKey: null, error: null, unavailable: null, revision: 0 });
   const inflight = useRef<AbortController | null>(null);
   const retries = useRef(0);
@@ -77,20 +80,25 @@ function useSkillsListing(workspaceId: string | undefined, backendConnectionId: 
     inflight.current?.abort();
     const controller = new AbortController();
     inflight.current = controller;
-    retries.current = options.retry ? retries.current + 1 : 0;
+    const generation = startResourceRead(key);
+    const retryCount = options.retry ? retries.current + 1 : 0;
+    retries.current = retryCount;
     if (options.confirm) confirming.current = true;
     setState((current) => ({ ...current, loadingKey: key }));
     try {
       const fresh = await listSkills({ workspaceId, backendConnectionId, refresh: options.refresh, signal: controller.signal });
       if (controller.signal.aborted) return null;
       const waiting = (fresh.pending?.length ?? 0) > 0;
-      const stalled = waiting && retries.current >= PENDING_RETRIES;
+      const stalled = waiting && retryCount >= PENDING_RETRIES;
+      const answer = { key, backendConnectionId, catalog: keepListed(fresh, readResource<Answer>(key).data?.catalog ?? null), stalled };
+      const committed = commitResourceRead(key, generation, answer);
+      if (controller !== inflight.current) return null;
       if (confirming.current && (!waiting || stalled)) {
         confirming.current = false;
         if (!waiting && !fresh.errors.some((entry) => entry.failed || entry.stale)) toast.success('Runtime skills are up to date');
       }
       setState((current) => ({
-        answer: { key, backendConnectionId, catalog: keepListed(fresh, current.answer?.key === key ? current.answer.catalog : null), stalled },
+        answer: committed ? answer : readResource<Answer>(key).data,
         loadingKey: null,
         error: null,
         unavailable: null,
@@ -100,6 +108,8 @@ function useSkillsListing(workspaceId: string | undefined, backendConnectionId: 
       return fresh;
     } catch (error) {
       if (controller.signal.aborted) return null;
+      failResourceRead(key, generation, error);
+      if (controller !== inflight.current) return null;
       confirming.current = false;
       setState((current) => ({
         ...current,
@@ -115,7 +125,7 @@ function useSkillsListing(workspaceId: string | undefined, backendConnectionId: 
   useEffect(() => {
     void load();
     return () => {
-      inflight.current?.abort();
+      inflight.current = null;
       confirming.current = false;
     };
   }, [load]);
@@ -133,7 +143,7 @@ function useSkillsListing(workspaceId: string | undefined, backendConnectionId: 
       document.removeEventListener('visibilitychange', again);
     };
   }, [load]);
-  const { answer } = state;
+  const answer = cached ?? state.answer;
   const waiting = answer?.key === key && !answer.stalled && (answer.catalog.pending?.length ?? 0) > 0;
   useEffect(() => {
     if (!waiting) return;
@@ -143,10 +153,12 @@ function useSkillsListing(workspaceId: string | undefined, backendConnectionId: 
   }, [waiting, answer, load]);
   /** A write's answer, shown before the listing after it lands. */
   const update = useCallback((change: (skills: SkillSummary[]) => SkillSummary[]) => {
-    setState((current) => current.answer?.backendConnectionId === backendConnectionId
-      ? { ...current, answer: { ...current.answer, catalog: { ...current.answer.catalog, skills: change(current.answer.catalog.skills) } } }
-      : current);
-  }, [backendConnectionId]);
+    if (answer?.backendConnectionId !== backendConnectionId) return;
+    const previous = readResource<Answer>(answer.key).data ?? answer;
+    const updated = { ...previous, catalog: { ...previous.catalog, skills: change(previous.catalog.skills) } };
+    writeResource(answer.key, updated);
+    setState(current => ({ ...current, answer: updated }));
+  }, [answer, backendConnectionId]);
   return {
     key,
     /** The answer for this workspace; null until it lands. */
@@ -270,9 +282,7 @@ export function SkillsPane() {
       onEdit={(text) => setLevel({ kind: 'edit', skill: open, content: text })} />);
   }
 
-  const loadError = (text: string) => <div className="settings-history__error" role="alert">
-    <span>Couldn’t load skills: {text}.</span><Button size="sm" onClick={() => void load()}>Try again</Button>
-  </div>;
+  const loadError = (text: string) => <SettingsErrorRow message={`Couldn’t load skills: ${text}.`} retryLabel="Try again" onRetry={() => void load()} />;
 
   const shownSource = source === ALL || source === LIBRARY || (source === BUILTIN && builtins.length > 0) || shown.some((runtime) => runtime.id === source) ? source : ALL;
   // A failed read with nothing of its own on screen shows in the section it leaves empty; otherwise above both.
@@ -323,7 +333,7 @@ export function SkillsPane() {
       {unavailable.code === 'skills_unavailable' ? 'This Michi server keeps no skill library.' : 'This Michi backend doesn’t support Skills yet.'}
     </HistoryEmpty>;
   } else if (!libraryCatalog) {
-    libraryBody = error ? loadError(error) : <HistoryLoading label="Loading skills…" />;
+    libraryBody = error ? loadError(error) : <SettingsSkeleton />;
   } else if (!libraryAvailable) {
     libraryBody = <p className="settings-history__note">This Michi server keeps no skill library.</p>;
   } else if (library.length === 0) {
@@ -341,7 +351,7 @@ export function SkillsPane() {
       {folder && !unavailable && <span className="settings-section__aside skills-path">{folder}{machine ? ` on ${machine}` : ''}</span>}
     </div>
     {libraryBody}
-    {libraryProblems.map((entry, index) => <p key={index} className="settings-history__note skills-problem">{entry.message}</p>)}
+    {libraryProblems.map((entry, index) => <p key={index} className="settings-history__note skills-problem"><ErrorIcon aria-hidden="true" />{entry.message}</p>)}
   </section>;
 
   const builtinSection = showBuiltins && <section className="settings-section skills-section" aria-labelledby={builtinId}>
@@ -365,14 +375,14 @@ export function SkillsPane() {
   } else if (!workspace) {
     runtimeBody = <p className="settings-history__note skills-note">Runtime skills are listed for a workspace’s folder. Create a workspace to see them.</p>;
   } else if (!catalog) {
-    if (libraryCatalog) runtimeBody = error ? loadError(error) : <HistoryLoading label="Loading runtime skills…" />;
+    if (libraryCatalog) runtimeBody = error ? loadError(error) : <SettingsSkeleton />;
   } else {
     runtimeBody = <>
       <p className="settings-history__note skills-note">
         {`Read only. Personal and plugin skills${workspace.cwd ? `, plus the project skills in ${workspace.cwd}${where}` : ''}.`}
       </p>
       {groups.map(({ runtime, all, rows, failed, listing, notes, count }) => <HistoryGroup key={runtime.id} title={runtime.label} count={count}
-        footer={!searching && notes.map((entry, index) => <p key={index} className="settings-history__note">{entry.message}</p>)}>
+        footer={!searching && notes.map((entry, index) => <p key={index} className="settings-history__note skills-problem"><ErrorIcon aria-hidden="true" />{entry.message}</p>)}>
         {listing && <li className="skills-status">
           <span role="status">{stalled ? `${runtime.label} is still listing its skills.` : `Listing ${runtime.label} skills…`}</span>
           {stalled && <Button size="sm" onClick={() => void load()}>Try again</Button>}
@@ -396,21 +406,15 @@ export function SkillsPane() {
     </>;
   }
   // With nothing to show, the Workspace select stays where it was: another workspace may match.
-  const runtimeSection = shownSource !== LIBRARY && shownSource !== BUILTIN && (!nothing || !!workspace) && <section className="settings-section skills-section" aria-labelledby={runtimesId}>
+  const runtimeSection = shownSource !== LIBRARY && shownSource !== BUILTIN && !nothing && runtimeBody && <section className="settings-section skills-section" aria-labelledby={runtimesId}>
     <div className="settings-section__head">
       <h2 id={runtimesId} className="settings-section__title">Runtime skills</h2>
-      {workspace && <label className="skills-workspace"><span>Workspace</span>
-        <select className="ui-select" value={workspace.id} onChange={(event) => { setChosen(event.target.value); setExpanded(new Set()); }}>
-          {workspaces.map((project) => {
-            const remote = machineOf(backendConnectionIdForWorkspace(project.id));
-            return <option key={project.id} value={project.id}>{project.name || 'Untitled workspace'}{remote ? ` · ${remote}` : ''}</option>;
-          })}
-        </select>
-      </label>}
+
     </div>
-    {noMatch || runtimeBody}
+    {runtimeBody}
   </section>;
 
+  if (unavailable) return content(libraryBody);
   return content(<>
     <p className="settings-history__lede">Instructions agents load when a task fits, or that you run with / in a chat. Skills in your library reach every runtime.</p>
     <HistoryToolbar>
@@ -421,11 +425,19 @@ export function SkillsPane() {
         {builtins.length > 0 && <option value={BUILTIN}>Built-in · {builtins.length}</option>}
         {shown.map((runtime) => <option key={runtime.id} value={runtime.id}>{runtime.label}{catalog ? ` · ${countText(runtime.id)}` : ''}</option>)}
       </select>
+      {workspace && <label className="skills-workspace"><span>Workspace</span>
+        <select className="ui-select" value={workspace.id} onChange={(event) => { setChosen(event.target.value); setExpanded(new Set()); }}>
+          {workspaces.map((project) => {
+            const remote = machineOf(backendConnectionIdForWorkspace(project.id));
+            return <option key={project.id} value={project.id}>{project.name || 'Untitled workspace'}{remote ? ` · ${remote}` : ''}</option>;
+          })}
+        </select>
+      </label>}
       <TrashIconButton icon={RetryIcon} tooltip="Check the runtimes for new skills" aria-label="Check the runtimes for new skills"
         aria-busy={loading || undefined} aria-disabled={loading || undefined} onClick={() => { if (!loading) void load({ refresh: true, confirm: true }); }} />
     </HistoryToolbar>
     {error && !errorInSection && loadError(error)}
-    {nothing ? !runtimeSection && noMatch : <>{librarySection}{builtinSection}</>}
+    {nothing ? noMatch : <>{librarySection}{builtinSection}</>}
     {runtimeSection}
   </>);
 }

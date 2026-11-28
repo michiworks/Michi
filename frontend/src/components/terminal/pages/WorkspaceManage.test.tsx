@@ -258,7 +258,7 @@ describe('WorkspaceManage artifact open', () => {
   function openArtifactRow(name: string) {
     fireEvent.click(screen.getByRole('tab', { name: /Artifacts/i }));
     fireEvent.mouseEnter(screen.getByText(name));
-    fireEvent.click(screen.getByRole('button', { name: `preview ${name}` }));
+    fireEvent.click(screen.getByRole('button', { name: `Preview ${name}` }));
   }
 
   beforeEach(() => {

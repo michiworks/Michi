@@ -4,7 +4,7 @@
  * Pi catalog, the kill switch, and the permission and trust entries that let
  * both tools run without a native prompt.
  */
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -29,8 +29,7 @@ import { BUILTIN_TOOLS, CHAT_ONLY_BUILTIN_TOOLS, listEnabledBuiltinTools } from 
 import { resolveChatPolicy } from '../src/agents/permissionPolicy';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { buildPiTools } from '../src/agents/pi/piTools';
-import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
-import { GraphPlanRejected } from '../src/services/multiModel/graph/graphPlan';
+import { loadPiTypebox } from '../src/agents/pi/piAi';
 import { McpSlotRegistry, buildMcpServerForSlot } from '../src/services/mcpServer';
 import { classifyToolTrust, MICHI_TOOL_NAMES } from '../src/services/turnTrust';
 import { ensureAssistant } from '../src/assistant/store';
@@ -46,25 +45,6 @@ const PROPOSAL: MultiModelProposalResult = {
 const READY: ReadyModelsDto = {
   version: 1,
   runtimes: [{ runtimeId: 'codex', label: 'Codex', defaultModelId: 'gpt', defaultProviderId: null, models: [{ modelId: 'gpt', label: 'GPT' }] }],
-};
-
-/** A workflow plan with every kind of field, and one the schema does not list (plan.title). */
-const PLAN_ARGS = {
-  title: 'Cache review',
-  plan: {
-    title: 'Its own title',
-    task: 'Draft a cache design, have it reviewed, then revise it.',
-    lanes: [
-      { key: 'author', label: 'Author', runtime: 'claude', model: 'opus', effort: 'high', context: 'fork', access: 'write' },
-      { label: 'Reviewer', runtime: 'codex' },
-    ],
-    steps: [
-      { id: 'draft', lane: 'author', prompt: 'Draft it.' },
-      { id: 'review', lane: 'reviewer', prompt: 'Review it.', inputs: ['draft'], minInputs: 1, quorumWaitMin: 5, timeoutMin: 30 },
-    ],
-    finish: { kind: 'synthesize', from: ['review'] },
-    limits: { budgetTokens: 200_000 },
-  },
 };
 
 const CALLER: MultiModelToolCaller = {
@@ -89,36 +69,23 @@ function recordingPort(overrides: Partial<MultiModelToolPort> = {}): RecordingPo
       port.lists.push(caller);
       return overrides.listReadyModels ? overrides.listReadyModels(caller) : READY;
     },
-    inspectRun: unused,
-    readStepPart: unused,
-    waitRun: unused,
   };
   return port;
-}
-
-/** The pane tools' run reads, which these handlers never call. */
-function unused(): never {
-  throw new Error('not used by the multi-model plan tools');
 }
 
 const text = (result: { content: Array<{ text: string }> }) => result.content[0].text;
 
 afterEach(() => configureMultiModelTools(null));
 
-describe('handlers', () => {
-  test('propose returns the port\'s result as JSON and passes the caller, the arguments and the signal', async () => {
-    const port = recordingPort();
-    const signal = new AbortController().signal;
-    const args = { title: 'Compare', threads: [] };
-    const result = await proposeMultiModelPlanTool(CALLER, args, { signal }, port);
-    assert.equal(result.isError, undefined);
-    assert.deepEqual(JSON.parse(text(result)), PROPOSAL);
-    assert.equal(port.proposals.length, 1);
-    assert.equal(port.proposals[0].caller, CALLER);
-    assert.equal(port.proposals[0].args, args);
-    assert.equal(port.proposals[0].signal, signal);
-  });
+// These cover the multi-model run's port; compare.js, the default, is covered in workflowCompare.test.ts.
+const COMPARE_FLAG = process.env.MICHI_COMPARE_ON_WORKFLOW;
+before(() => { process.env.MICHI_COMPARE_ON_WORKFLOW = '0'; });
+after(() => {
+  if (COMPARE_FLAG === undefined) delete process.env.MICHI_COMPARE_ON_WORKFLOW;
+  else process.env.MICHI_COMPARE_ON_WORKFLOW = COMPARE_FLAG;
+});
 
+describe('handlers', () => {
   test('a MultiModelError becomes an error result with its code and message', async () => {
     const port = recordingPort({
       propose: async () => { throw new MultiModelError('limit', 'At most 5 threads.', 400); },
@@ -130,19 +97,6 @@ describe('handlers', () => {
     const listed = await listReadyModelsTool(CALLER, port);
     assert.equal(listed.isError, true);
     assert.deepEqual(JSON.parse(text(listed)), { status: 'error', code: 'refused', message: 'Not in a branch of a plan.' });
-  });
-
-  test('a refused workflow plan names the field and the fix of its first error of the code it reports', async () => {
-    const rejected = new GraphPlanRejected([
-      { code: 'plan_invalid', path: 'steps[1].inputs[0]', message: 'Step "review" reads "drfat", which the plan does not have', fix: 'Use one of the step ids: "draft"' },
-      { code: 'lane_runtime_refused', path: 'lanes[1].runtime', message: 'Runtime "gemini" is not enabled here', fix: 'Use one of: "claude", "codex"' },
-    ]);
-    const result = await proposeMultiModelPlanTool(CALLER, {}, {}, recordingPort({ propose: async () => { throw rejected; } }));
-    assert.equal(result.isError, true);
-    assert.deepEqual(JSON.parse(text(result)), {
-      status: 'error', code: 'lane_runtime_refused', message: rejected.message, path: 'lanes[1].runtime', fix: 'Use one of: "claude", "codex"',
-    });
-    assert.match(rejected.message, /^steps\[1\]\.inputs\[0\]: .*\nlanes\[1\]\.runtime: /);
   });
 
   test('any other failure goes to the generic error path', async () => {
@@ -211,35 +165,21 @@ describe('catalog entries', () => {
     assert.deepEqual(Object.keys(propose.parameters.object).sort(), ['reviewRounds', 'sharedContext', 'sharedPrompt', 'threads', 'title']);
   });
 
-  test('with workflow plans off the tool is today\'s, byte for byte; on, it takes threads, a plan, a preset or a preset draft; the kill switch removes it', () => {
+  test('the tool is today\'s, byte for byte (workflow plans, which changed it, were retired); the kill switch removes it', () => {
     const propose = () => listEnabledBuiltinTools().find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL);
     const today = BUILTIN_TOOLS.find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL)!;
-    // The definition from before workflow plans: while they are off, nothing an agent sees of the tool may change.
-    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), 'ff7c43fd9b1047ce3c903e8be4ce0de3ca0bf023d4971ab8d8cc1b57493b58eb');
-    for (const value of [undefined, 'off', '0']) {
-      setEnv('MICHI_WORKFLOW_PLANS', value);
-      assert.equal(propose(), today, String(value));
-    }
-    for (const value of ['on', '1']) {
-      setEnv('MICHI_WORKFLOW_PLANS', value);
-      const tool = propose()!;
-      assert.deepEqual(Object.keys(tool.parameters.object),
-        ['title', 'threads', 'reviewRounds', 'sharedPrompt', 'sharedContext', 'plan', 'preset', 'args', 'presetDraft']);
-      assert.deepEqual(['title', 'threads', 'plan', 'preset', 'args', 'presetDraft'].map((key) => tool.parameters.object[key].optional), [true, true, true, true, true, true]);
-      for (const words of ['exactly one of threads, plan, preset or presetDraft', 'at most 6', 'at most 12', 'call this again with the whole plan',
-        'inspect_pane { workflowRunId', "list_ready_models' presets", 'args.task', '{task}', 'slot:<key>', 'save card']) {
-        assert.ok(tool.description.includes(words), words);
-      }
-    }
+    // Pinned so a change to what an agent sees of the tool is deliberate (2026-11-26: branches answer independently, a synthesis compares them).
+    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), '6b48c9d65b9f58bdf6ac087a704ebd27c472e18f1c0de3224ecbe2c4151adb92');
+    assert.equal(propose(), today);
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     assert.equal(propose(), undefined);
   });
 
-  test('the kill switch removes both tools, on the fast path too', () => {
-    // Web search (Railway), scheduling and skills all on: the unfiltered fast path.
+  test('the kill switch removes both tools, with every other gate on too', () => {
+    // Web search (Railway), scheduling and skills all on: every built-in but the Workflows toggle's list_workflows.
     for (const key of ['MICHI_CLOUD', 'MICHI_SCHEDULED_JOBS', 'MICHI_WEB_SEARCH_ENABLED', 'MICHI_DISABLE_MULTI_MODEL']) setEnv(key, undefined);
     setEnv('RAILWAY_PROJECT_ID', 'test-project');
-    assert.equal(listEnabledBuiltinTools(), BUILTIN_TOOLS);
+    assert.deepEqual(listEnabledBuiltinTools(), BUILTIN_TOOLS.filter((tool) => tool.name !== 'list_workflows'));
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     const fast = listEnabledBuiltinTools().map((tool) => tool.name as string);
     for (const name of NAMES) assert.ok(!fast.includes(name), name);
@@ -409,40 +349,6 @@ describe('tool surfaces', () => {
       isAgentRun: false, assistant: false, maintenance: false,
     });
     assert.deepEqual(JSON.parse((await list.execute('call-2', {})).content[0].text), READY);
-  });
-
-  test('with workflow plans on, MCP and Pi pass a nested plan to the port whole', async (t) => {
-    const prior = process.env.MICHI_WORKFLOW_PLANS;
-    process.env.MICHI_WORKFLOW_PLANS = 'on';
-    t.after(() => { if (prior === undefined) delete process.env.MICHI_WORKFLOW_PLANS; else process.env.MICHI_WORKFLOW_PLANS = prior; });
-    const port = recordingPort();
-    configureMultiModelTools(port);
-    const { client } = await mcpTools(t, { nodeId: 'n-a', workspaceId: 'ws-a' }, { owner: chatOwner('n-a') });
-    const proposed: any = await client.callTool({ name: PROPOSE_MULTI_MODEL_PLAN_TOOL, arguments: PLAN_ARGS as never });
-    assert.equal(proposed.isError, undefined);
-    assert.deepEqual(port.proposals[0].args, PLAN_ARGS);
-
-    const propose = (await piTools(chatOwner('n-a'))).find((tool: any) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL);
-    const pi: any = await loadPiAi();
-    const args = { __tool_use_purpose: 'plan a review', ...PLAN_ARGS };
-    assert.deepEqual(pi.validateToolArguments(propose, { name: PROPOSE_MULTI_MODEL_PLAN_TOOL, arguments: args }), args);
-    await propose.execute('call-1', args);
-    assert.deepEqual(port.proposals[1].args, PLAN_ARGS);
-
-    // A preset's args and a draft's plan are open objects; neither registration drops their fields.
-    const presetArgs = { preset: 'review-loop', args: { task: 'The retry design', pr: '482' } };
-    const presetDraft = { presetDraft: {
-      fromRunId: 'wfr_1', name: 'review-loop', title: 'Review loop', whenToUse: 'A design needs reviews', updates: 'review-loop',
-      args: [{ name: 'task', hint: 'the design', required: true }],
-      slots: [{ key: 'reviewers', label: 'Reviewers', default: { runtime: 'codex', model: 'gpt', effort: 'high' } }],
-      plan: { ...PLAN_ARGS.plan, task: undefined, lanes: [PLAN_ARGS.plan.lanes[0], { label: 'Reviewer', runtime: 'slot:reviewers' }] },
-    } };
-    for (const value of [presetArgs, JSON.parse(JSON.stringify(presetDraft))]) {
-      await client.callTool({ name: PROPOSE_MULTI_MODEL_PLAN_TOOL, arguments: value });
-      assert.deepEqual(port.proposals.at(-1)!.args, value);
-      const piArgs = { __tool_use_purpose: 'save a preset', ...value };
-      assert.deepEqual(pi.validateToolArguments(propose, { name: PROPOSE_MULTI_MODEL_PLAN_TOOL, arguments: piArgs }), piArgs);
-    }
   });
 
   test('Pi Agent Runs, maintenance batches and the assistant profile get neither', async () => {

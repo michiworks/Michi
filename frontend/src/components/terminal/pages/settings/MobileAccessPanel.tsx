@@ -9,7 +9,9 @@ import { copyText } from '../../../../lib/clipboard';
 import { LOCAL_BACKEND_CONNECTION_ID, type BackendConnectionSummary } from '../../../../config/backendConnections';
 import { useNow } from '../../../../hooks/useNow';
 import { SettingsRow, SettingsSection } from './SettingsSection';
+import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
 import './mobileAccess.css';
+
 
 /** True when this page itself was opened through the phone access address. */
 function servedThrough(url: string | undefined): boolean {
@@ -17,15 +19,19 @@ function servedThrough(url: string | undefined): boolean {
   try { return new URL(url).origin === window.location.origin; } catch { return false; }
 }
 
-export function MobileAccessPanel({ connections }: { connections: BackendConnectionSummary[] }) {
+/**
+ * `localStopsOnQuit`: this computer's backend stops when the app quits (Keep
+ * Michi running after you quit is off), so its phone access goes with it.
+ */
+export function MobileAccessPanel({ connections, localStopsOnQuit = false }: { connections: BackendConnectionSummary[]; localStopsOnQuit?: boolean }) {
   const machineId = useId();
-  const providerId = useId();
   const [machine, setMachine] = useState(LOCAL_BACKEND_CONNECTION_ID);
   const [status, setStatus] = useState<MobileAccessStatus | null>(null);
   const [link, setLink] = useState<MobileAccessLink | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [readAttempt, retryRead] = useState(0);
   const generation = useRef(0);
   const mutation = useRef(0);
   const acting = useRef(false);
@@ -48,7 +54,7 @@ export function MobileAccessPanel({ connections }: { connections: BackendConnect
     };
     void refresh();
     return () => { ++generation.current; controller.abort(); clearTimeout(timer); };
-  }, [machine]);
+  }, [machine, readAttempt]);
   useEffect(() => {
     if (machine !== LOCAL_BACKEND_CONNECTION_ID && !connections.some(c => c.id === machine)) setMachine(LOCAL_BACKEND_CONNECTION_ID);
   }, [connections, machine]);
@@ -114,54 +120,50 @@ export function MobileAccessPanel({ connections }: { connections: BackendConnect
   const tailscale = status?.provider === 'tailscale';
   const setup = status?.tailscale;
   const ready = !tailscale || setup?.state === 'ready';
-  // One row: what phone access does, then which machine and the switch for it.
-  return <SettingsSection className="mobile-access" title="Phone access"
-    aside={status && <span role="status">{{ stopped: 'Off', starting: 'Connecting…', connected: 'Connected', reconnecting: 'Reconnecting…', error: 'Unavailable' }[status.state]}</span>}>
-    <SettingsRow label="Open on your phone"
-      description={tailscale ? 'Open this machine’s Michi on your phone through your private Tailscale network.' : 'Open this machine’s Michi on your phone.'}
-      control={<>
+  const connected = status?.state === 'connected';
+  const reason = !running && status && (!status.available || !ready)
+    ? status.error || setup?.message || 'Phone access is unavailable on this machine.' : undefined;
+  return <SettingsSection className="mobile-access" title="Phone access">
+    <SettingsRow label="Machine" labelFor={machineId} control={
         <select id={machineId} className="ui-select settings-row__select" aria-label="Machine" value={machine} onChange={event => setMachine(event.target.value)}>
           <option value="local">This machine</option>{connections.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <Button disabled={busy || !status || (!running && (!status.available || !ready))} variant={running ? 'secondary' : 'primary'} onClick={() => void act(running ? 'stop' : 'start')}>{running ? 'Turn off' : 'Enable phone access'}</Button>
-      </>}>
-      {/* The address it serves, under the switch that turns it on. */}
-      {status?.url && <a className="mobile-access__url" href={activeLink?.url ?? status.url} target="_blank" rel="noreferrer">{status.url}</a>}
-      {(error || status?.error) && <p role="alert" className="settings-row__note">{error || status?.error}</p>}
-    </SettingsRow>
-    {tailscale && <div className="mobile-access__setup">
-      <ol>
-        <li><strong>Connect this machine.</strong> {setup?.account ? <>Signed in as {setup.account}.</> : setup?.message || 'Checking Tailscale…'}</li>
-        <li><strong>Connect your phone.</strong> Install Tailscale on your phone, sign in with the same account and allow its VPN connection. <button type="button" className="mobile-access__text-link" onClick={() => openExternalUrl('https://tailscale.com/download')}>Get Tailscale</button></li>
-        <li><strong>Open Michi.</strong> {paired ? 'Scan with your phone’s Camera app to pair the web version. Scan again after restarting Michi or re-enabling phone access.' : 'Scan the code below inside Michi on your iPhone to connect the app. Your phone’s Camera app opens the web version, which you can bookmark or add to your home screen.'}</li>
-      </ol>
+        </select>} />
+    {tailscale && <SettingsRow label="Connect this machine" description={ready ? `✓ Connected${setup?.account ? ` as ${setup.account}` : ''}` : setup?.message} control={<>
       {setup?.state === 'not-installed' && <Button onClick={() => openExternalUrl('https://tailscale.com/download')}>Install Tailscale on this machine</Button>}
       {setup?.state === 'not-running' && setup.canOpenApp && <Button disabled={busy} onClick={() => void act('open-app')}>Open Tailscale</Button>}
       {setup?.state === 'needs-login' && <Button disabled={busy} onClick={() => void act('login')}>Connect Tailscale</Button>}
       {setup?.state === 'needs-approval' && !setup.actionUrl && <Button onClick={() => openExternalUrl('https://login.tailscale.com/admin/machines')}>Approve this machine</Button>}
       {setup?.actionUrl && <Button onClick={() => openExternalUrl(setup.actionUrl!)}>{setup.state === 'needs-login' ? 'Continue Tailscale sign-in' : 'Allow Tailscale HTTPS'}</Button>}
-      {setup?.state === 'not-running' && !setup.canOpenApp && <p>Start the Tailscale app or service on this computer, then connect it to your account.</p>}
-    </div>}
-    {/* Signing a phone in is a row of its own: its button on the right, the code under it. */}
-    {status?.state === 'connected' && <SettingsRow label={tailscale ? 'Pair your phone' : 'Sign in on a phone'}
-      description={tailscale ? 'Scan the code with your phone’s camera while Tailscale is connected on it.' : 'Shows a code to scan and a sign-in link, for a phone that isn’t signed in yet.'}
-      control={!activeLink?.reusable && <Button disabled={busy} onClick={() => void act('link')}>{activeLink ? 'New sign-in link' : 'Connect phone'}</Button>}>
+      </>}>
+      {setup?.state === 'not-running' && !setup.canOpenApp && <p>Start the Tailscale service on this machine.</p>}
+    </SettingsRow>}
+    {tailscale && !ready && <SettingsRow label="Connect your phone" description="Sign in to Tailscale with the same account and allow its VPN."
+      control={<Button onClick={() => openExternalUrl('https://tailscale.com/download')}>Get Tailscale</Button>} />}
+    {!status && !error && <SettingsSkeleton rows={1} />}
+    {(status || error) && <SettingsRow label="Open on your phone" description={tailscale ? "Connect through your private Tailscale network." : undefined}
+      reason={reason || (running && machine === LOCAL_BACKEND_CONNECTION_ID && localStopsOnQuit && 'Stops when you quit Michi')}
+      status={status && { stopped: 'Off', starting: 'Connecting…', connected: 'Connected', reconnecting: 'Reconnecting…', error: 'Unavailable' }[status.state]}
+      control={<Switch on={!!running} aria-label="Phone access" disabled={busy || !status || (!running && (!status.available || !ready))}
+        onChange={on => void act(on ? 'start' : 'stop')} />}>
+      {status?.url && <a className="mobile-access__url" href={tailscale ? activeLink?.url : status.url} target="_blank" rel="noreferrer">{status.url}</a>}
+      {(error || (status?.error && !reason)) && <SettingsErrorRow message={error || status?.error} onRetry={() => retryRead(value => value + 1)} />}
+    </SettingsRow>}
+    {status && typeof status.terminal === 'boolean' && <SettingsRow label="Terminal" disabled={!connected || !!error}
+      description="Open terminals on this machine from your phone."
+      control={<Switch on={status.terminal} disabled={busy || !connected || !!error} aria-label="Terminal on phone" onChange={next => void toggleTerminal(next)} />} />}
+    <SettingsRow label={tailscale ? 'Pair your phone' : 'Sign in on a phone'} disabled={!connected || !!error}
+      reason={!connected ? 'Needs phone access' : undefined}
+      control={!activeLink?.reusable && <Button disabled={busy || !connected || !!error} onClick={() => void act('link')}>{activeLink ? 'New sign-in link' : 'Connect phone'}</Button>}>
       {activeLink && qr && <div className="mobile-access__link">
         <svg role="img" aria-label="Scan to connect to Michi" viewBox={`-4 -4 ${qr.getModuleCount() + 8} ${qr.getModuleCount() + 8}`} width="192" height="192" shapeRendering="crispEdges">
           <rect x="-4" y="-4" width={qr.getModuleCount() + 8} height={qr.getModuleCount() + 8} fill="white" />
           <path fill="black" d={Array.from({ length: qr.getModuleCount() }, (_, r) => Array.from({ length: qr.getModuleCount() }, (_, c) => qr.isDark(r, c) ? `M${c} ${r}h1v1h-1z` : '').join('')).join('')} />
         </svg>
-        <div><p>{paired ? 'Keep Tailscale connected on your phone, then scan with your camera.' : 'Keep Tailscale connected on your phone, then scan inside Michi or with your camera.'}</p><p>{activeLink.reusable ? (paired ? 'This link pairs your phone for this run. Scan again after restarting Michi or re-enabling phone access.' : 'Reuse or bookmark this link while phone access is enabled.') : <>One use · expires in {Math.max(1, Math.ceil((activeLink.expiresAt - now) / 60_000))} min</>}</p>
-          <Button onClick={() => { const revision = generation.current; void copyText(activeLink.url).then((ok) => { if (revision !== generation.current) return; if (ok) setCopied(true); else setError('Could not copy. Scan the code to connect.'); }); }}>{copied ? 'Copied' : activeLink.reusable ? 'Copy phone link' : 'Copy sign-in link'}</Button>
+        <div><p>{tailscale ? 'Keep Tailscale connected on your phone, then scan with your camera.' : 'Scan with your camera to open Michi.'}</p><p>{activeLink.reusable ? (paired ? 'This link pairs your phone for this run. Restarting Michi or turning off phone access ends pairing.' : 'Reuse or bookmark this link while phone access is enabled.') : <>One use · expires in {Math.max(1, Math.ceil((activeLink.expiresAt - now) / 60_000))} min</>}</p>
+          <Button onClick={() => { const revision = generation.current; void copyText(activeLink.url).then((ok) => { if (revision !== generation.current) return; if (ok) setCopied(true); else setError('Couldn’t copy. Scan the code to connect.'); }); }}>{copied ? 'Copied' : activeLink.reusable ? 'Copy phone link' : 'Copy sign-in link'}</Button>
         </div>
       </div>}
       {link && !activeLink && <p className="settings-row__note">The sign-in link expired. Create a new one to connect.</p>}
-    </SettingsRow>}
-    {status && typeof status.terminal === 'boolean' && <SettingsRow label="Terminal"
-      description={status.terminal
-        ? 'On. Your phone can open terminals on this machine and use the ones open here. Turning this off disconnects the phone; the terminals keep running here.'
-        : 'Open terminals from your phone. They run on this machine, with your account.'}
-      control={<Switch on={status.terminal} disabled={busy} aria-label="Terminal on phone" onChange={next => void toggleTerminal(next)} />} />}
-    {tailscale && status?.state === 'connected' && <p>On iPhone, enable VPN On Demand in Tailscale to reconnect automatically. Another VPN may interrupt the connection. This machine must stay awake with Michi running.</p>}
+    </SettingsRow>
   </SettingsSection>;
 }

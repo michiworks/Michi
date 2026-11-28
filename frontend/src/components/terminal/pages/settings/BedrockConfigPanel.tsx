@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentProviderInfo, VerifyProviderKeyResult, BedrockCredentialSource, BedrockConfigSanitized, BedrockConfigInput } from '../../../../services/api';
 import { getBedrockConfig, saveBedrockConfig as saveBedrock, clearBedrockConfig, verifyBedrockConfig } from '../../../../services/api';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button } from '../../../ui/controls';
-import { CheckIcon, ErrorIcon } from '../../icons';
+import { SettingsRow, SettingsSection } from './SettingsSection';
+import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
+import { Radio } from './controls';
 
 const BEDROCK_REGIONS = [
   'us-east-1',
@@ -21,16 +23,6 @@ const BEDROCK_REGIONS = [
   'sa-east-1',
   'ca-central-1',
 ];
-
-const labelStyle: React.CSSProperties = {
-  fontSize: 'var(--fs-sm)',
-  color: 'var(--term-muted)',
-  marginBottom: 4,
-  fontFamily: 'var(--ui-font)',
-};
-
-/** The mark before the verify result, on the line of its text. */
-const STATUS_ICON: React.CSSProperties = { verticalAlign: -2, marginRight: 4 };
 
 export function BedrockConfigPanel({
   provider,
@@ -52,7 +44,12 @@ export function BedrockConfigPanel({
   const [verifyResult, setVerifyResult] = useState<VerifyProviderKeyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [loadError, setLoadError] = useState(false);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { feedback.current?.scrollIntoView?.({ block: 'nearest' }); }, [error, verifyResult]);
+
   const load = useCallback(async () => {
+    setLoadError(false);
     try {
       const cfg = await getBedrockConfig();
       setConfig(cfg);
@@ -62,7 +59,7 @@ export function BedrockConfigPanel({
       }
       // Don't populate secret fields from backend — they are never returned.
     } catch {
-      // Ignore load errors; defaults are fine.
+      setLoadError(true);
     }
   }, []);
 
@@ -141,198 +138,36 @@ export function BedrockConfigPanel({
 
   const envDetected = config?.envDetected ?? false;
 
-  return (
-    <div
-      style={{
-        fontFamily: 'var(--ui-font)',
-        fontSize: 'var(--fs-lg)',
-        color: 'var(--term-fg)',
-        marginTop: 18,
-        paddingTop: 14,
-        borderTop: '1px solid var(--term-line)',
-      }}
-    >
-      <div
-        style={{
-          fontSize: 'var(--fs-xs)',
-          color: 'var(--term-muted)',
-          letterSpacing: 'var(--ls-caps-wide)',
-          marginBottom: 12,
-          fontFamily: 'var(--ui-font)',
-        }}
-      >
-        ▸ AMAZON BEDROCK
-      </div>
-
-      {envDetected && (
-        <div
-          style={{
-            fontSize: 'var(--fs-sm)',
-            color: 'var(--term-accent-text)',
-            marginBottom: 14,
-            padding: '8px 10px',
-            background: 'var(--term-alt)',
-            lineHeight: 1.5,
-          }}
-        >
-          Using environment variables
-          {config?.envProfile ? ` (AWS_PROFILE=${config.envProfile})` : ''}
-          {config?.envRegion ? ` in ${config.envRegion}` : ''}
-          . Settings below are overridden by env.
-        </div>
-      )}
-
-      {/* Region */}
-      <div style={{ marginBottom: 14 }}>
-        <div style={labelStyle}>region</div>
-        <select
-          value={region}
-          onChange={(e) => setRegion(e.target.value)}
-          className="ui-select"
-          style={{ width: 'auto', minWidth: 320 }}
-        >
-          {BEDROCK_REGIONS.map((r) => (
-            <option key={r} value={r}>{r}</option>
-          ))}
-        </select>
-      </div>
-
-      {/* Credential source */}
-      <div style={{ marginBottom: 14 }}>
-        <div style={labelStyle}>credential source</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {(
-            [
-              { value: 'profile' as const, label: 'AWS Profile' },
-              { value: 'bearer-token' as const, label: 'Bearer Token' },
-              { value: 'access-keys' as const, label: 'Access Keys' },
-              { value: 'auto' as const, label: 'Auto (SDK default chain)' },
-            ] as const
-          ).map((opt) => (
-            <label
-              key={opt.value}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 8,
-                fontSize: 'var(--fs-md)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="radio"
-                name="bedrock-cred-source"
-                value={opt.value}
-                checked={credentialSource === opt.value}
-                onChange={() => setCredentialSource(opt.value)}
-                style={{ marginTop: 2 }}
-              />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                <span>{opt.label}</span>
-                {credentialSource === opt.value && opt.value === 'profile' && (
-                  <input
-                    type="text"
-                    value={profile}
-                    onChange={(e) => setProfile(e.target.value)}
-                    placeholder="Profile name (e.g. claude)"
-                    className="ui-input"
-                    style={{ width: 'auto', minWidth: 280 }}
-                  />
-                )}
-                {credentialSource === opt.value && opt.value === 'bearer-token' && (
-                  <input
-                    type="password"
-                    value={bearerToken}
-                    onChange={(e) => setBearerToken(e.target.value)}
-                    placeholder="Bearer token"
-                    className="ui-input"
-                    style={{ width: 'auto', minWidth: 280 }}
-                  />
-                )}
-                {credentialSource === opt.value && opt.value === 'access-keys' && (
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <input
-                      type="text"
-                      value={accessKeyId}
-                      onChange={(e) => setAccessKeyId(e.target.value)}
-                      placeholder="Access Key ID"
-                      className="ui-input"
-                      style={{ width: 'auto', minWidth: 180 }}
-                    />
-                    <input
-                      type="password"
-                      value={secretAccessKey}
-                      onChange={(e) => setSecretAccessKey(e.target.value)}
-                      placeholder="Secret Access Key"
-                      className="ui-input"
-                      style={{ width: 'auto', minWidth: 180 }}
-                    />
-                  </div>
-                )}
-                {credentialSource === opt.value && opt.value === 'auto' && (
-                  <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>
-                    Uses the AWS SDK default credential chain (IAM role, ~/.aws/credentials, etc.)
-                  </span>
-                )}
-              </div>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      {/* Auth refresh command */}
-      <div style={{ marginBottom: 14 }}>
-        <div style={labelStyle}>auto-refresh command (optional)</div>
-        <input
-          type="text"
-          value={authRefreshCommand}
-          onChange={(e) => setAuthRefreshCommand(e.target.value)}
-          placeholder="e.g. aws sso login --profile my-profile"
-          className="ui-input"
-          style={{ minWidth: 480, maxWidth: 600 }}
-        />
-        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', marginTop: 4, lineHeight: 1.5 }}>
-          Runs automatically when credentials expire. Similar to Claude Code's awsAuthRefresh.
-        </div>
-      </div>
-
-      {/* Action buttons */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button variant="primary" disabled={saving} onClick={() => void handleSave()}>
-          {saving ? 'Saving…' : 'Save'}
-        </Button>
-        <Button disabled={verifying} onClick={() => void handleVerify()}>
-          {verifying ? 'Verifying…' : 'Verify connection'}
-        </Button>
-        <Button variant="ghost" onClick={() => void handleClear()}>Clear</Button>
-      </div>
-
-      {/* Status */}
-      {verifyResult && (
-        <div
-          role={verifyResult.ok ? 'status' : 'alert'}
-          style={{
-            fontSize: 'var(--fs-sm)',
-            color: verifyResult.ok ? 'var(--term-accent)' : 'var(--term-danger-text)',
-            marginTop: 8,
-          }}
-        >
-          {verifyResult.ok
-            ? <><CheckIcon size="sm" style={{ ...STATUS_ICON, color: 'var(--term-digest)' }} />{`Verified${verifyResult.model ? ` — ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` in ${verifyResult.latencyMs}ms` : ''}`}</>
-            : <><ErrorIcon size="sm" style={STATUS_ICON} />{verifyResult.error ?? 'Verification failed'}</>}
-        </div>
-      )}
-      {error && (
-        <div role="alert" style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-danger-text)', marginTop: 6 }}>{error}</div>
-      )}
-      {config?.configured && !verifyResult && (
-        <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', marginTop: 8 }}>
-          {config.envDetected
-            ? 'Credentials detected from environment.'
-            : `Credentials saved (${config.credentialSource}).`}
-          {config.hasAuthRefresh ? ' Auto-refresh enabled.' : ''}
-        </div>
-      )}
-    </div>
-  );
+  return <SettingsSection title={provider.label}>
+    {loadError ? <SettingsErrorRow message="Couldn’t load Bedrock settings." onRetry={() => void load()} /> : !config ? <SettingsSkeleton rows={4} /> : <>
+      <SettingsRow label="Region" disabled={envDetected} reason={envDetected ? 'Settings are supplied by the environment.' : undefined}
+        control={<select aria-label="Region" className="ui-select settings-row__select" disabled={envDetected}
+          value={config.envRegion || region} onChange={(e) => setRegion(e.target.value)}>
+          {Array.from(new Set([...BEDROCK_REGIONS, config.envRegion || region])).map((r) => <option key={r}>{r}</option>)}
+        </select>} />
+      <SettingsRow label="Credentials" disabled={envDetected} status={envDetected ? config.envProfile || 'Environment' : undefined}
+        control={!envDetected && <Radio label="Credential source" value={credentialSource} onChange={setCredentialSource}
+          opts={[{ value: 'profile', label: 'AWS Profile' }, { value: 'bearer-token', label: 'Bearer Token' },
+            { value: 'access-keys', label: 'Access Keys' }, { value: 'auto', label: 'Auto (SDK default chain)' }]} />}>
+        {!envDetected && credentialSource === 'profile' && <input className="ui-input" aria-label="Profile name" placeholder="Profile name (e.g. claude)" value={profile} onChange={(e) => setProfile(e.target.value)} />}
+        {!envDetected && credentialSource === 'bearer-token' && <input className="ui-input" type="password" aria-label="Bearer token" placeholder="Bearer token" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />}
+        {!envDetected && credentialSource === 'access-keys' && <div className="settings-key-editor">
+          <input className="ui-input" aria-label="Access Key ID" placeholder="Access Key ID" value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} />
+          <input className="ui-input" type="password" aria-label="Secret Access Key" placeholder="Secret Access Key" value={secretAccessKey} onChange={(e) => setSecretAccessKey(e.target.value)} />
+        </div>}
+      </SettingsRow>
+      <SettingsRow label="Auto-refresh command" description="Runs when credentials expire." disabled={envDetected}
+        control={<input aria-label="Auto-refresh command" className="ui-input" disabled={envDetected} value={authRefreshCommand}
+          placeholder="aws sso login --profile my-profile" onChange={(e) => setAuthRefreshCommand(e.target.value)} />} />
+      <SettingsRow label="Connection" description={config.configured && !envDetected ? `Credentials saved (${config.credentialSource}).` : undefined}
+        control={<><Button variant="primary" busy={saving} disabled={envDetected} onClick={() => void handleSave()}>Save</Button>
+          <Button busy={verifying} onClick={() => void handleVerify()}>Verify connection</Button>
+          <Button variant="ghost" disabled={envDetected} onClick={() => void handleClear()}>Clear</Button></>}>
+        {verifyResult && <p ref={feedback} className="settings-row__note" role={verifyResult.ok ? 'status' : 'alert'}>
+          {verifyResult.ok ? `Verified${verifyResult.model ? ` — ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` in ${verifyResult.latencyMs}ms` : ''}` : verifyResult.error ?? 'Verification failed'}
+        </p>}
+        {error && <p ref={feedback} role="alert" className="settings-row__note">{error}</p>}
+      </SettingsRow>
+    </>}
+  </SettingsSection>;
 }

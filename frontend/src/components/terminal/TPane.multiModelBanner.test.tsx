@@ -6,11 +6,9 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { GraphAccess, WorkflowRunDtoV1 } from 'michi-shared';
+import { fireEvent, render, screen } from '@testing-library/react';
 import TPane from './TPane';
 import type { ChatNodeState } from '../../state/chatTypes';
-import { WorkflowDomainProvider, type WorkflowDomainApi } from '../../state/workflowDomain';
 import { OPEN_BACKGROUND_WORK_EVENT, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
 
 if (typeof CSS === 'undefined') {
@@ -149,25 +147,6 @@ describe('TPane branch banner', () => {
     }
     expect(state.retryLastTurn).not.toHaveBeenCalled();
     expect(details.map((detail) => detail.nodeId)).toEqual(['p0']);
-  });
-
-  it('says whether a workflow plan\'s lane only reads, or writes in the caller\'s checkout', async () => {
-    state.child = branch({ multiModelRunId: 'wfr_1' });
-    const plan = (access: GraphAccess): WorkflowRunDtoV1 => ({
-      version: 1, id: 'wfr_1', runtime: 'michi', nativeId: 'mm_1', workspaceId: 'p1', nodeId: 'p0', parentToolCallId: null, name: 'Review',
-      status: 'running', nodes: [], log: [], actions: [], startedAt: 1, updatedAt: 2, revision: 1,
-      multiModelGraph: {
-        version: 2, phase: 'running', title: 'Review', taskPreview: '', planRevision: 1, callerNodeId: 'p0', callerMessageId: null,
-        autonomyChoices: ['ask'], budget: { limitTokens: null, usedTokens: 0 }, startedAt: 1, finish: { kind: 'synthesize', status: 'pending' }, steps: [],
-        lanes: [{ key: 'ra', label: 'Reviewer A', runtimeId: 'codex', providerId: null, modelId: null, effort: null, runtimeLabel: 'Codex', modelLabel: 'GPT-6.1', context: 'fresh', access, childNodeId: 'n1' }],
-      },
-    });
-    for (const [access, text] of [['read-only', 'workflow lane · read-only review'], ['write', 'workflow lane · shares this checkout with the workflow']] as const) {
-      const api: WorkflowDomainApi = { get: vi.fn(async () => plan(access)), act: vi.fn(), answer: vi.fn(), subscribe: vi.fn(() => () => {}) };
-      const { unmount } = render(<WorkflowDomainProvider api={api}><TPane nodeId="n1" /></WorkflowDomainProvider>);
-      await waitFor(() => expect(screen.getByTestId('pane-spawn-banner').textContent).toBe(`${text}Open plan`));
-      unmount();
-    }
   });
 
   it('keeps "spawned by agent" for an agent\'s own branches', () => {

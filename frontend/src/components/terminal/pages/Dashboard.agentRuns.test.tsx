@@ -1,129 +1,134 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentRunStatus } from 'michi-shared';
-import type { AgentRunPaneProps } from '../agentRuns/AgentRunPane';
+import { AgentRunStatus, AgentRunWaitingReason } from 'michi-shared';
 import type { AgentDomainState } from '../../../state/agentDomain';
-import { agentRunPaneId } from '../../../state/paneItems';
+import { OPEN_BACKGROUND_WORK_EVENT, readOpenBackgroundWorkDetail } from '../backgroundWork/backgroundWorkEvents';
+import { backendEntityId } from '../../../config/backendIdentity';
 
 const mocks = vi.hoisted(() => ({
   customAgentsEnabled: true as boolean | undefined,
-  closePane: vi.fn(),
-  openAgentRunPane: vi.fn(),
+  revealNode: vi.fn(() => true),
   loadRuns: vi.fn(async () => undefined),
   subscribeWorkspace: vi.fn(() => vi.fn()),
-  getAgentRunDetail: vi.fn<(...args: unknown[]) => Promise<unknown>>(() => new Promise(() => undefined)),
-  respondAgentRunInteraction: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined),
-  dispatch: vi.fn(), sendInput: vi.fn(async () => undefined), cancel: vi.fn(async () => undefined),
   state: { runs: {}, eventsByRun: {}, interactionsByRun: {} } as Pick<AgentDomainState, 'runs' | 'eventsByRun' | 'interactionsByRun'>,
 }));
 
+// The conversation that started the Run, in this window's ids for its backend.
+const conversationId = backendEntityId('backend-a', 'node-1');
 const run = {
-  id: 'run-1', workspaceId: 'workspace-1', parentNodeId: 'node-1', activeAttemptId: null,
+  id: 'run-1', workspaceId: 'workspace-1', parentNodeId: 'node-1', parentRunId: null, activeAttemptId: null,
   effectiveDefinition: { name: 'Reviewer' }, status: AgentRunStatus.Running,
 };
-const paneId = agentRunPaneId('backend-a', 'run-1');
-const item = {
-  id: paneId, kind: 'agent-run' as const, projectId: 'workspace-1', treeId: null,
-  title: 'Reviewer', createdAt: 1, backendConnectionId: 'backend-a', runId: 'run-1',
-};
 
-vi.mock('../../../state/chatStore', () => ({
-  useChatProjects: () => ({
-    activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' },
-    agentStatus: { customAgentsEnabled: mocks.customAgentsEnabled },
-  }),
-  useChatPanes: () => ({
-    openPanes: [paneId], focusedPane: paneId, paneItems: { [paneId]: item },
-  }),
-  useChatActions: () => ({ closePane: mocks.closePane, setPaneWidth: vi.fn(), openAgentRunPane: mocks.openAgentRunPane }),
-  useStructuralSelector: (selector: (nodes: Record<string, never>) => unknown) => selector({}),
-  shallowArrayEqual: <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, index) => Object.is(value, b[index])),
-}));
-vi.mock('../../../state/agentDomain', () => ({
-  useAgentDomain: () => ({
-    state: mocks.state,
-    loadRuns: mocks.loadRuns, subscribeWorkspace: mocks.subscribeWorkspace,
-    dispatch: mocks.dispatch, sendInput: mocks.sendInput, cancel: mocks.cancel,
-  }),
-}));
+vi.mock('../../../state/chatStore', () => {
+  const actions = { closePane: vi.fn(), setPaneWidth: vi.fn(), focusPane: vi.fn(), revealNode: mocks.revealNode };
+  return {
+    useChatProjects: () => ({
+      activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' },
+      agentStatus: { customAgentsEnabled: mocks.customAgentsEnabled },
+    }),
+    useChatPanes: () => ({ openPanes: [conversationId], focusedPane: conversationId, paneItems: {} }),
+    useChatActions: () => actions,
+    useOptionalChatActions: () => actions,
+    useStructuralSelector: (selector: (nodes: Record<string, never>) => unknown) => selector({}),
+    shallowArrayEqual: <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, index) => Object.is(value, b[index])),
+  };
+});
+vi.mock('../../../state/agentDomain', () => {
+  const domain = () => ({ state: mocks.state, loadRuns: mocks.loadRuns, subscribeWorkspace: mocks.subscribeWorkspace });
+  return { useAgentDomain: domain, useOptionalAgentDomain: domain };
+});
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { singlePaneContentWidth: null, defaultPaneWidth: 480 } }) }));
-vi.mock('../../../services/api', () => ({
-  getAgentRunDetail: mocks.getAgentRunDetail,
-  getWebUploadCwd: vi.fn(), importWorkspaceFileUpload: vi.fn(), respondAgentRunInteraction: mocks.respondAgentRunInteraction,
-}));
+vi.mock('../../../services/api', () => ({ getWebUploadCwd: vi.fn(), importWorkspaceFileUpload: vi.fn() }));
 vi.mock('../../../services/attention/policy', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/attention/policy')>(),
   presentAttention: vi.fn(),
 }));
 vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => null }));
-vi.mock('../agentRuns/AgentRunPane', () => ({
-  AgentRunPane: ({ onClose, onRespondInteraction, run, attempts, busy }: AgentRunPaneProps) => <div>
-    <span>{run.value.id}</span><span>attempts: {attempts?.length ?? 0}</span>
-    <button onClick={() => onClose({ backendConnectionId: run.backendConnectionId, id: run.value.id })}>Run pane</button>
-    <button aria-disabled={busy || undefined} onClick={() => !busy && onRespondInteraction?.(
-      { backendConnectionId: run.backendConnectionId, id: run.value.id },
-      { id: 'interaction-1' } as Parameters<NonNullable<AgentRunPaneProps['onRespondInteraction']>>[1],
-      { decision: 'allow' },
-    )}>Respond</button>
-  </div>,
-}));
+vi.mock('../TPane', () => ({ default: ({ nodeId }: { nodeId: string }) => <div className="terminal-pane">chat {nodeId}</div> }));
+vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../ResizeHandle', () => ({ default: () => null }));
 
 import TerminalDashboard from './Dashboard';
-import AgentRunPaneSurface from '../agentRuns/AgentRunPaneSurface';
 import { presentAttention } from '../../../services/attention/policy';
 import { noteServerAttentionCapabilities, resetServerAttentionStore } from '../../../services/serverAttentionStore';
 import { setPanePresenceDashboardVisible } from '../../../state/panePresenceVisibility';
 
-function detail(id = 'run-1') {
-  return { backendConnectionId: 'backend-a', value: { run: { ...run, id }, attempts: [{ id: `attempt-${id}` }], events: [], interactions: [] } };
-}
-
-function deferred() {
-  let resolve!: (value: unknown) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
-
-describe('Dashboard Agent Run panes', () => {
+describe('Dashboard Agent Run notices', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.customAgentsEnabled = true;
-    mocks.getAgentRunDetail.mockReset().mockImplementation(() => new Promise(() => undefined));
-    mocks.respondAgentRunInteraction.mockReset().mockResolvedValue(undefined);
     mocks.state = { runs: { '["backend-a","run-1"]': { backendConnectionId: 'backend-a', value: run } as AgentDomainState['runs'][string] }, eventsByRun: {}, interactionsByRun: {} };
-    mocks.dispatch.mockImplementation((action) => {
-      if (action.type === 'replace-run-feed') mocks.state.runs[JSON.stringify([action.resource.backendConnectionId, action.resource.value.id])] = action.resource;
-    });
     HTMLElement.prototype.scrollTo = vi.fn();
   });
 
-  it('hands a Run transition to the attention policy, visible while its pane is on the Dashboard', () => {
+  it('hands a Run transition to the attention policy, visible while its conversation is, and opens it there', async () => {
+    vi.useFakeTimers();
+    const opened = vi.fn();
+    const listener = (event: Event) => opened(readOpenBackgroundWorkDetail(event));
+    window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
+    try {
+      const { rerender } = render(<TerminalDashboard />);
+      vi.mocked(presentAttention).mockClear();
+      const runKey = '["backend-a","run-1"]';
+      mocks.state = { ...mocks.state, runs: { [runKey]: { backendConnectionId: 'backend-a', value: { ...run, status: AgentRunStatus.Completed } } as AgentDomainState['runs'][string] } };
+      rerender(<TerminalDashboard />);
+      expect(presentAttention).toHaveBeenCalledTimes(1);
+      const intent = vi.mocked(presentAttention).mock.calls[0]![0];
+      expect(intent).toMatchObject({
+        key: `agent_run:${runKey}`, kind: 'finished', title: 'Reviewer completed',
+        target: { type: 'agent_run', runId: 'run-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-a' },
+      });
+      try {
+        setPanePresenceDashboardVisible(true);
+        expect(intent.isTargetVisible!()).toBe(true);
+      } finally {
+        setPanePresenceDashboardVisible(false);
+      }
+      expect(intent.isTargetVisible!()).toBe(false);
+      expect(intent.isStillCurrent!()).toBe(true);
+      // No Run pane: its conversation, with the drawer on it as that conversation's subagent.
+      act(() => { intent.onOpen!(); });
+      expect(mocks.revealNode).toHaveBeenCalledWith(conversationId, { workspaceId: 'workspace-1' });
+      act(() => { vi.runAllTimers(); });
+      expect(opened).toHaveBeenCalledWith(expect.objectContaining({
+        nodeId: conversationId,
+        focus: { kind: 'subagent', sessionId: 'agent-run:backend-a:run-1' },
+      }));
+      // Replaying the same snapshot raises nothing new.
+      rerender(<TerminalDashboard />);
+      expect(presentAttention).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
+      vi.useRealTimers();
+    }
+  });
+
+  it('raises no toast for a Run approval the Needs you notice holds, and keeps a workflow step’s and one whose request it has not read', () => {
+    const at = (id: string, extra: object) => ({
+      [`["backend-a","${id}"]`]: { backendConnectionId: 'backend-a', value: { ...run, id, ...extra } } as unknown as AgentDomainState['runs'][string],
+    });
+    const asking = { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission };
+    const pending = (runId: string) => ({
+      [`["backend-a","${runId}"]`]: [{ id: `ask-${runId}`, runId, kind: 'permission', status: 'pending' }] as unknown as AgentDomainState['interactionsByRun'][string],
+    });
+    mocks.state = { ...mocks.state, runs: { ...at('run-top', {}), ...at('run-unread', {}), ...at('run-step', { workflowRunId: 'wf-1' }) } };
     const { rerender } = render(<TerminalDashboard />);
     vi.mocked(presentAttention).mockClear();
-    const runKey = '["backend-a","run-1"]';
-    mocks.state = { ...mocks.state, runs: { [runKey]: { backendConnectionId: 'backend-a', value: { ...run, status: AgentRunStatus.Completed } } as AgentDomainState['runs'][string] } };
+    mocks.state = {
+      ...mocks.state,
+      runs: { ...at('run-top', asking), ...at('run-unread', asking), ...at('run-step', { workflowRunId: 'wf-1', ...asking }) },
+      interactionsByRun: { ...pending('run-top'), ...pending('run-step') },
+    };
     rerender(<TerminalDashboard />);
-    expect(presentAttention).toHaveBeenCalledTimes(1);
-    const intent = vi.mocked(presentAttention).mock.calls[0]![0];
-    expect(intent).toMatchObject({
-      key: `agent_run:${runKey}`, kind: 'finished', title: 'Reviewer completed',
-      target: { type: 'agent_run', runId: 'run-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-a' },
-    });
-    try {
-      setPanePresenceDashboardVisible(true);
-      expect(intent.isTargetVisible!()).toBe(true);
-    } finally {
-      setPanePresenceDashboardVisible(false);
-    }
-    expect(intent.isTargetVisible!()).toBe(false);
-    expect(intent.isStillCurrent!()).toBe(true);
-    intent.onOpen!();
-    expect(mocks.openAgentRunPane).toHaveBeenCalledWith({ backendConnectionId: 'backend-a', id: 'run-1' }, 'workspace-1', 'Reviewer');
-    // Replaying the same snapshot raises nothing new.
-    rerender(<TerminalDashboard />);
-    expect(presentAttention).toHaveBeenCalledTimes(1);
+    const toastFor = (runId: string) => {
+      const intent = vi.mocked(presentAttention).mock.calls.map(([call]) => call).find((call) => call.target?.type === 'agent_run' && call.target.runId === runId)!;
+      expect(intent.title).toBe('Reviewer needs permission');
+      return intent.showToast?.() ?? true;
+    };
+    expect(toastFor('run-top')).toBe(false);
+    expect(toastFor('run-unread')).toBe(true);
+    expect(toastFor('run-step')).toBe(true);
   });
 
   it('leaves the end of a notify-mode Run to a backend that announces it to every window', () => {
@@ -144,112 +149,4 @@ describe('Dashboard Agent Run panes', () => {
       resetServerAttentionStore();
     }
   });
-
-  it('renders and closes a Run pane without cancelling the backend Run', async () => {
-    render(<TerminalDashboard />);
-    const pane = await screen.findByRole('button', { name: 'Run pane' });
-    fireEvent.click(pane);
-    expect(mocks.closePane).toHaveBeenCalledWith(paneId);
-    expect(mocks.subscribeWorkspace).toHaveBeenCalledWith('workspace-1');
-  });
-  it('shows initial read failure, allows closing, and retries only the read', async () => {
-    mocks.state.runs = {};
-    mocks.getAgentRunDetail.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(detail());
-    render(<AgentRunPaneSurface item={item} />);
-    expect((await screen.findByRole('alert')).textContent).toContain('offline');
-    expect(screen.queryByRole('status')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Close Run Pane' }));
-    expect(mocks.closePane).toHaveBeenCalledWith(paneId);
-    fireEvent.click(screen.getByRole('button', { name: 'Check current status' }));
-    expect(await screen.findByRole('button', { name: 'Run pane' })).not.toBeNull();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(2);
-    expect(mocks.cancel).not.toHaveBeenCalled();
-    expect(mocks.sendInput).not.toHaveBeenCalled();
-    expect(mocks.respondAgentRunInteraction).not.toHaveBeenCalled();
-  });
-
-  it('keeps existing details visible when refreshing fails', async () => {
-    mocks.getAgentRunDetail.mockRejectedValueOnce(new Error('refresh unavailable'));
-    render(<AgentRunPaneSurface item={item} />);
-    expect((await screen.findByRole('alert')).textContent).toContain('refresh unavailable');
-    expect(screen.getByRole('button', { name: 'Run pane' })).not.toBeNull();
-    expect(screen.getByText('run-1')).not.toBeNull();
-  });
-
-  it('ignores a late read after switching Run identity', async () => {
-    mocks.state.runs = {};
-    const old = deferred();
-    mocks.getAgentRunDetail.mockReturnValueOnce(old.promise).mockResolvedValueOnce(detail('run-2'));
-    const { rerender } = render(<AgentRunPaneSurface item={item} />);
-    rerender(<AgentRunPaneSurface item={{ ...item, runId: 'run-2' }} />);
-    expect(await screen.findByText('run-2')).not.toBeNull();
-    await act(async () => old.resolve(detail()));
-    expect(mocks.dispatch).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('run-1')).toBeNull();
-    expect(screen.getByText('attempts: 1')).not.toBeNull();
-  });
-
-  it('ignores a late error from the previous backend with the same Run id', async () => {
-    const old = deferred();
-    mocks.getAgentRunDetail.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ ...detail(), backendConnectionId: 'backend-b' });
-    const { rerender } = render(<AgentRunPaneSurface item={item} />);
-    rerender(<AgentRunPaneSurface item={{ ...item, backendConnectionId: 'backend-b' }} />);
-    await waitFor(() => expect(mocks.dispatch).toHaveBeenCalledTimes(1));
-    await act(async () => old.reject(new Error('stale backend failure')));
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Run pane' })).not.toBeNull();
-  });
-
-  it('ignores detail completion after unmount', async () => {
-    const pending = deferred();
-    mocks.getAgentRunDetail.mockReturnValueOnce(pending.promise);
-    const { unmount } = render(<AgentRunPaneSurface item={item} />);
-    unmount();
-    await act(async () => pending.resolve(detail()));
-    expect(mocks.dispatch).not.toHaveBeenCalled();
-  });
-
-  it('shows an uncertain interaction response and checks status without resending', async () => {
-    mocks.getAgentRunDetail.mockResolvedValue(detail());
-    mocks.respondAgentRunInteraction.mockRejectedValueOnce(new Error('connection lost'));
-    render(<AgentRunPaneSurface item={item} />);
-    await waitFor(() => expect(mocks.dispatch).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Respond' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Interaction response could not be confirmed');
-    expect(screen.getByRole('button', { name: 'Respond' }).getAttribute('aria-disabled')).toBe('true');
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Check current status' }));
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(2);
-    expect(mocks.respondAgentRunInteraction).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not refresh the old identity after an interaction completes late', async () => {
-    const response = deferred();
-    mocks.respondAgentRunInteraction.mockReturnValueOnce(response.promise);
-    mocks.getAgentRunDetail.mockResolvedValueOnce(detail()).mockResolvedValueOnce(detail('run-2'));
-    const { rerender } = render(<AgentRunPaneSurface item={item} />);
-    await waitFor(() => expect(mocks.dispatch).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Respond' }));
-    rerender(<AgentRunPaneSurface item={{ ...item, runId: 'run-2' }} />);
-    expect(await screen.findByText('run-2')).not.toBeNull();
-    await act(async () => response.resolve(undefined));
-    expect(mocks.getAgentRunDetail).toHaveBeenCalledTimes(2);
-    expect(mocks.dispatch).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('keeps content after a successful response followed by a failed read', async () => {
-    mocks.getAgentRunDetail.mockResolvedValueOnce(detail()).mockRejectedValueOnce(new Error('read failed'));
-    render(<AgentRunPaneSurface item={item} />);
-    await waitFor(() => expect(mocks.dispatch).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('button', { name: 'Respond' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not load Agent Run details: read failed');
-    expect(screen.getByRole('button', { name: 'Run pane' })).not.toBeNull();
-    expect(screen.getByText('attempts: 1')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Respond' }).getAttribute('aria-disabled')).toBe('true');
-    expect(mocks.respondAgentRunInteraction).toHaveBeenCalledTimes(1);
-  });
-
 });

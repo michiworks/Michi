@@ -18,7 +18,7 @@ import {
   useCompanionPanelShownNodeIds,
 } from './companionPanel';
 import { resetCompanionStoreForTests } from './companionStore';
-import { assistantInfo } from '../../test/companionFixtures';
+import { assistantInfo, companionItem, companionSnapshot } from '../../test/companionFixtures';
 
 /** A stand-in panel root, so focus can be inside it or outside it. */
 function mountPanel(): { panel: HTMLElement; composer: HTMLElement; outside: HTMLElement } {
@@ -60,6 +60,37 @@ describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
     outside.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState()).toMatchObject({ open: false, tab: 'today' });
+  });
+
+  it('⌘J opens the closed panel on Today while something waiting there is unseen; the next ⌘J closes it', () => {
+    resetCompanionStoreForTests({
+      assistant: { status: 'ready', info: assistantInfo('v1') as never, error: null },
+      snapshot: companionSnapshot({ items: [companionItem('new'), companionItem('seen', { status: 'seen' })] }),
+    });
+    const { outside } = mountPanel();
+    outside.focus();
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today', panelFocusSeq: 1, composerFocusSeq: 0 });
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState().open).toBe(false);
+  });
+
+  it('⌘J opens on Chat when what waits in Today is all seen, and keeps an open Chat on Chat', () => {
+    resetCompanionStoreForTests({
+      assistant: { status: 'ready', info: assistantInfo('v1') as never, error: null },
+      snapshot: companionSnapshot({ items: [companionItem('seen', { status: 'seen' })] }),
+    });
+    const { outside } = mountPanel();
+    outside.focus();
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
+    resetCompanionStoreForTests({
+      assistant: { status: 'ready', info: assistantInfo('v1') as never, error: null },
+      snapshot: companionSnapshot({ items: [companionItem('new')] }),
+    });
+    outside.focus();
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 2 });
   });
 
   it('⇧⌘J: opens on Today, moving focus into the panel; on Today with focus in it, closes', () => {
@@ -132,12 +163,6 @@ describe('opening (DESIGN-v2 §1.3)', () => {
     openCompanionPanel({ draft: 'c' });
     closeCompanionPanel();
     expect(takeCompanionRequests()).toEqual([]);
-  });
-
-  it('is never open beside another panel: nothing else closes it', () => {
-    openCompanionPanel();
-    window.sessionStorage.setItem('michi:assistant-panel-open', '1');
-    expect(getCompanionPanelState().open).toBe(true);
   });
 });
 

@@ -50,7 +50,9 @@ const ACP_BUILTIN_TOOL_NAMES = new Set([
  * the aliases RuntimeRunExecutor applied itself before adapters sent
  * canonical names, and Read, which it never mapped. The snake_case file and
  * search tools are Antigravity's (agy 1.4.12), whose run_command is its
- * shell tool too. use_aws and every other name stay as they are.
+ * shell tool too; list_directory and file_search are Kiro v3's tool ids for
+ * listing a folder and finding a file by name (kiro-cli 3.5, 3.6). use_aws
+ * and every other name stay as they are.
  */
 const CANONICAL_NAMES = new Map([
     ['fs_read', 'read'],
@@ -74,6 +76,8 @@ const CANONICAL_NAMES = new Map([
     ['list_dir', 'ls'],
     ['find_by_name', 'find'],
     ['grep_search', 'grep'],
+    ['list_directory', 'ls'],
+    ['file_search', 'glob'],
 ]);
 
 /**
@@ -105,6 +109,11 @@ export function kiroBrokerToolName(toolCall: any, meta?: any, calledAs?: string,
     // Michi's own tools by their own names, as the other runtimes send them; grant keys keep `@michi/`.
     // A v3 tool id (`mcp_michi_<tool>`) names one only as hostToolRequestName reads it.
     const host = hostTool(name) ?? (name === kiroToolId(meta) ? hostTool(hostToolRequestName(toolCall, meta, calledAs)) : undefined);
+    // A Run's broker can admit a one-time reply only when this is the tool registered by Michi.
+    if (host === 'send_agent_input') {
+        const identity = kiroMcpIdentity(meta) ?? kiroMcpIdentity(toolCall?._meta);
+        return identity?.server === HOST_MCP_SERVER && identity.tool === host ? '@michi/send_agent_input' : host;
+    }
     return host ?? canonicalKiroToolName(name);
 }
 

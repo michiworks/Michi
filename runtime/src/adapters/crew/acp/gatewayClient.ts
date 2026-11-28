@@ -2,15 +2,17 @@
  * {@link CrewGateway} over the Kiro Crew Gateway's HTTP/SSE API.
  *
  * Wire contract mirrors the official kirocrew-client-py: an installed Crew app
- * exchanges its on-disk `.app_secret` for an app-scoped token, which the
- * Gateway reads only from the `mc_token_<port>` cookie (never `?token=`). The
- * token is valid for an hour; it is re-exchanged at 50 minutes and once when a
- * request is refused as unauthenticated.
+ * exchanges its secret for an app-scoped token, which the Gateway reads only
+ * from the `mc_token_<port>` cookie (never `?token=`). Kiro Crew 0.12 and older
+ * keep the secret in the App's folder; 0.13 hands it over only in an owner
+ * registration's answer (crewOwner.ts). The token is valid for an hour; it is
+ * re-exchanged at 50 minutes and once when a request is refused as
+ * unauthenticated.
  */
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { isLoopbackHostname } from '../../../core/loopback';
 import { crewAppSecretPath, crewIntegrationStatus } from '../crewLaunch';
+import { CREW_RECONNECT_REQUIRED, registerCrewApp } from '../crewOwner';
 import { sanitizeErrorMessage } from './crewFrames';
 import { CrewEventStream } from './gatewayEvents';
 import {
@@ -63,6 +65,8 @@ export class CrewGatewayClient implements CrewGateway {
     private readonly now: () => number;
     private readonly events: CrewEventStream;
     private token: CachedToken | undefined;
+    /** The App secret a registration returned; never written anywhere. */
+    private secret: string | undefined;
     private exchanging: Promise<string> | undefined;
     private readonly timeoutSignal: SignalFactory = () => AbortSignal.timeout(this.timeoutMs);
     /** Filing a session in a folder is optional, so it must not hold up the session for long. */
@@ -387,9 +391,39 @@ export class CrewGatewayClient implements CrewGateway {
         return this.exchanging;
     }
 
+    /**
+     * The App's secret as this process knows it, else the file an older Kiro
+     * Crew left in the App's folder; when the Gateway refuses that, the secret
+     * an owner registration returns. The registered secret stays in memory only.
+     */
     private async exchange(): Promise<string> {
         const issuedAt = this.now();
-        const secret = await this.readSecret();
+        const known = this.secret ?? await this.legacySecret();
+        if (known) {
+            const outcome = await this.tryExchange(known);
+            if ('token' in outcome) return this.keepToken(outcome.token, issuedAt);
+            if (!outcome.secretRefused) throw outcome.error;
+            this.secret = undefined;
+        }
+        this.secret = await registerCrewApp({ ...this.config, timeoutMs: this.timeoutMs });
+        const outcome = await this.tryExchange(this.secret);
+        if ('token' in outcome) return this.keepToken(outcome.token, issuedAt);
+        if (!outcome.secretRefused) throw outcome.error;
+        // Kiro Crew 0.13 also wants the owner's enable recorded again for an App enabled before it.
+        throw gatewayError(
+            `Kiro Crew needs you to reconnect the Crew app "${this.config.appName}" once: choose Reconnect Crew `
+                + `in the composer, or turn ${this.config.appName} off and on in Crew Apps.`,
+            403,
+            CREW_RECONNECT_REQUIRED,
+        );
+    }
+
+    private keepToken(token: string, issuedAt: number): string {
+        this.token = { value: token, issuedAt };
+        return token;
+    }
+
+    private async tryExchange(secret: string): Promise<{ token: string } | { secretRefused: boolean; error: CrewGatewayError }> {
         const route = `/api/apps/${encodeURIComponent(this.config.appName)}/token`;
         let res: Response;
         try {
@@ -403,36 +437,25 @@ export class CrewGatewayClient implements CrewGateway {
         }
         const text = await readText(res, 'POST', route);
         if (!res.ok) {
-            const { message, code } = parseErrorBody(text);
-            const detail = message ? `: ${message}` : '';
-            throw gatewayError(
-                `Crew app "${this.config.appName}" token exchange failed (HTTP ${res.status})${detail}; is the app enabled?`,
-                res.status,
-                code,
-            );
+            const { message, code, hint } = parseErrorBody(text);
+            const detail = `${message ? `: ${message}` : ''}${hint ? `. ${hint}` : ''}`;
+            return {
+                secretRefused: res.status === 403 && /invalid secret/i.test(message ?? ''),
+                error: gatewayError(`Crew app "${this.config.appName}" token exchange failed (HTTP ${res.status})${detail}`, res.status, code),
+            };
         }
         const token = parseToken(text);
         if (!token) throw gatewayError('Crew app token exchange returned no token', res.status);
-        this.token = { value: token, issuedAt };
-        return token;
+        return { token };
     }
 
-    /** Read on every exchange so a reinstalled app's new secret is picked up. */
-    private async readSecret(): Promise<string> {
-        const file = crewAppSecretPath(this.config);
-        let secret = '';
+    /** The folder file Kiro Crew 0.12 and older exchange; read each time so a reinstall is picked up. */
+    private async legacySecret(): Promise<string | undefined> {
         try {
-            secret = (await fs.readFile(file, 'utf8')).trim();
+            return (await fs.readFile(crewAppSecretPath(this.config), 'utf8')).trim() || undefined;
         } catch {
-            // Missing or unreadable: reported below without the path's contents.
+            return undefined;
         }
-        if (!secret) {
-            throw gatewayError(
-                `Crew app "${this.config.appName}" is not installed: no app secret under ${path.dirname(file)}. `
-                    + 'Install and enable the app in Kiro Crew first.',
-            );
-        }
-        return secret;
     }
 }
 
@@ -594,12 +617,12 @@ function parseToken(text: string): string | undefined {
     }
 }
 
-function parseErrorBody(text: string): { message?: string; code?: string } {
+function parseErrorBody(text: string): { message?: string; code?: string; hint?: string } {
     try {
         const body: unknown = JSON.parse(text);
         if (!isRecord(body)) return {};
         const error = isRecord(body.error) ? body.error.message : body.error;
-        return { message: nonEmpty(error), code: nonEmpty(body.code) };
+        return { message: nonEmpty(error), code: nonEmpty(body.code), hint: nonEmpty(body.hint) };
     } catch {
         return {};
     }

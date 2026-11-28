@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FormField } from 'michi-shared';
 import { CHAT_BLOCK_STRINGS as en } from './chatBlockLocale';
-import { chatAnswerOf, fieldProblem, fieldValueText, settledNumber, settledTime, typedTime } from './ChatFields';
+import { chatAnswerOf, fieldProblem, fieldValueText, rangeText, settledNumber, settledTime, sliderStops, typedTime } from './ChatFields';
 
 const nights: FormField = { key: 'n', label: 'Nights', type: 'number', min: 1, max: 14, unit: 'nights' };
 const time: FormField = { key: 't', label: 'Time', type: 'time' };
@@ -63,5 +63,31 @@ describe('fieldValueText', () => {
     const tags: FormField = { key: 'm', label: 'Tags', type: 'multiselect', options: ['红', '蓝'] };
     expect(fieldValueText(tags, ['红', '蓝'], en)).toBe('红, 蓝');
     expect(fieldValueText(tags, [], en)).toBe('—');
+  });
+});
+
+describe('sliderStops', () => {
+  const slider = (min: number, max: number, step?: number): FormField => ({ key: 's', label: 'Lines', type: 'slider', min, max, ...(step === undefined ? {} : { step }) });
+
+  it('lists up to five stops, for a segmented control', () => {
+    expect(sliderStops(slider(2, 6, 1))).toEqual([2, 3, 4, 5, 6]);
+    expect(sliderStops(slider(1, 3))).toEqual([1, 2, 3]);
+    expect(sliderStops(slider(0, 0.3, 0.1))).toEqual([0, 0.1, 0.2, 0.3]);
+  });
+
+  it('declines more stops, or a range its step does not divide', () => {
+    expect(sliderStops(slider(0, 100, 10))).toBeNull();
+    expect(sliderStops(slider(1, 6, 1))).toBeNull();
+    expect(sliderStops(slider(0, 5, 2))).toBeNull();
+    expect(sliderStops(nights)).toBeNull();
+  });
+});
+
+describe('rangeText', () => {
+  it('says a number box’s bounds, and nothing without them', () => {
+    expect(rangeText(nights)).toBe('1–14');
+    expect(rangeText({ key: 'n', label: 'N', type: 'number', min: 0 })).toBe('≥ 0');
+    expect(rangeText({ key: 'n', label: 'N', type: 'number', max: 10 })).toBe('≤ 10');
+    expect(rangeText({ key: 'n', label: 'N', type: 'number' })).toBeUndefined();
   });
 });

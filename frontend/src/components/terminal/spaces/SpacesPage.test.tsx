@@ -54,12 +54,6 @@ describe('Spaces main area', () => {
     expect(await screen.findByRole('button', { name: 'Home of remote-ws' })).toBeTruthy();
   });
 
-  it('lands on the global Home instead of a management table', async () => {
-    render(<SpacesPage target={{ kind: 'home' }} onOpenPage={vi.fn()} />);
-    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
-    expect(screen.queryByRole('table')).toBeNull();
-  });
-
   it('shows a workspace home that opens the workspace Spaces', async () => {
     const onOpenPage = vi.fn();
     render(<SpacesPage target={{ kind: 'workspace', workspaceId: 'ws-local', backendConnectionId: 'local' }} onOpenPage={onOpenPage} />);

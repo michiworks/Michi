@@ -24,7 +24,7 @@ test('MCP discovers read-only docs and reads them through validated, session-anc
     assert.ok(tools[0].inputSchema.required?.includes('session_id'));
     const read = await client.callTool({ name: 'michi_docs', arguments: { action: 'read', docId: 'permissions', session_id: 'session-a' } });
     assert.notEqual(read.isError, true);
-    assert.match(JSON.stringify(read), /Trust this tool/);
+    assert.match(JSON.stringify(read), /Always allow this tool/);
     for (const args of [
         { action: 'list', session_id: 'session-b' }, { action: 'list' },
         { action: 'write', session_id: 'session-a' },

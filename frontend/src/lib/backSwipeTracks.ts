@@ -1,7 +1,7 @@
 import type { BackSwipePanel } from './backStack';
 import { SWIPE_COMMIT_FRACTION, type SwipeTrack } from '../hooks/useEdgeSwipe';
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
-import { ICON_PX, strokeFor } from '../components/terminal/icons';
+import { BACK_SWIPE_CHEVRON_MARKUP } from '../components/terminal/icons';
 import { EASE } from '../motion/tokens';
 import './backSwipe.css';
 
@@ -18,8 +18,6 @@ export const EASE_OUT_CSS = `cubic-bezier(${EASE.out.join(', ')})`;
 /** The arrow's whole swipe: it arms at SWIPE_COMMIT_FRACTION of this (49px). */
 const ARROW_DISTANCE = 140;
 const ARROW_SIZE = 40;
-/** ChevronLeftIcon's drawing, as markup: the arrow is built outside React. */
-const ARROW_ICON = `<svg width="${ICON_PX.lg}" height="${ICON_PX.lg}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${strokeFor(ICON_PX.lg)}" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>`;
 
 /** The element follows the finger; see BackSwipePanel for how a commit leaves. */
 export function panelTrack(swipe: BackSwipePanel, back: () => void): SwipeTrack | null {
@@ -73,7 +71,7 @@ export function arrowTrack(back: () => void, y: number): SwipeTrack {
   const el = document.createElement('div');
   el.className = 'back-swipe-arrow';
   el.setAttribute('aria-hidden', 'true');
-  el.innerHTML = ARROW_ICON;
+  el.innerHTML = BACK_SWIPE_CHEVRON_MARKUP;
   el.style.top = `${Math.max(8, Math.min(window.innerHeight - ARROW_SIZE - 8, y - ARROW_SIZE / 2))}px`;
   host.appendChild(el);
   const leave = (state: 'done' | 'cancelled') => {

@@ -512,6 +512,26 @@ test('mandatory SDK hook denies auto-approved Run tools and canonicalizes intern
   assert.equal(hooks.allowedTools, undefined);
 });
 
+test('a Run whose allowlist names web_search and fetch_content gets WebSearch and WebFetch, through the broker as Browse', async (t) => {
+  const h = harness(t); const calls: any[] = [];
+  const session = h.session({ owner: runOwner('run', 'attempt'),
+    toolProfile: { allowedToolNames: ['read', 'web_search', 'fetch_content', 'submit_agent_result'] },
+    permissionBroker: { requestPermission: async (request: any) => { calls.push(request); return 'allow_once'; } } });
+  await session.spawnFresh(); const hooks = h.spawns[0]; const signal = new AbortController().signal;
+  assert.deepEqual(hooks.tools, ['ToolSearch', 'Read', 'WebSearch', 'WebFetch']);
+  assert.equal((await hooks.preToolUse('WebSearch', { query: 'x' }, 's', signal)).behavior, 'allow');
+  assert.equal((await hooks.preToolUse('WebFetch', { url: 'https://example.com', prompt: 'p' }, 'f', signal)).behavior, 'allow');
+  assert.deepEqual(calls.map((call) => call.toolName), ['WebSearch', 'WebFetch']);
+
+  const narrow = h.session({ owner: runOwner('run', 'attempt-2'),
+    toolProfile: { allowedToolNames: ['read', 'submit_agent_result'] },
+    permissionBroker: { requestPermission: async (request: any) => { calls.push(request); return 'allow_once'; } } });
+  await narrow.spawnFresh();
+  const before = calls.length;
+  assert.equal((await h.spawns[h.spawns.length - 1].preToolUse('WebSearch', { query: 'x' }, 's2', signal)).behavior, 'deny');
+  assert.equal(calls.length, before, 'a profile without web_search never reaches the broker');
+});
+
 test('native AskUserQuestion resolves through Michi interaction queue and cancellation cleans it', async (t) => {
   const h = harness(t), session = h.session(); await session.spawnFresh();
   const ac = new AbortController(); const args = h.spawns[0];

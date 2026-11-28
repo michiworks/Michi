@@ -6,12 +6,13 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { log } from '../services/logger';
 import { getDb, runInTransaction } from '../services/db';
-import { readSettingsPrefs, writePrefs } from '../services/prefsConfig';
+import { readSettingsPrefs, writePrefs, writePrefsChecked } from '../services/prefsConfig';
+import { isUiRequest, sendUiTokenRequired } from './middleware/uiToken';
 import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe } from '../services/chatPermissions';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
 import { writeDefaultChatServiceTier } from '../services/chatServiceTierPreferences';
 import { writeNodeUltracode } from '../services/chatUltracode';
-import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, isChatPermissionMode, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
+import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
 import { getNode } from '../services/dbRepository';
 import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
@@ -270,7 +271,9 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
       // Every Artifact is a page while Settings › Experimental › Unified pages
       // is on (services/pages/savedPages.ts): the page directory, saved pages,
       // pageId on artifact events. Absent, a frontend keeps the Artifacts drawer.
-      ...(unifiedPagesFeature.isEnabled() ? { unifiedPages: 'v1' as const } : {}),
+      // Its notes take an anchor and a done mark (shared/src/pages/noteAnchors.ts): absent, a frontend adds
+      // notes to the whole page only, as an older backend refuses those fields.
+      ...(unifiedPagesFeature.isEnabled() ? { unifiedPages: 'v1' as const, pageNoteAnchors: 'v1' as const } : {}),
     });
   });
 
@@ -847,7 +850,26 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
 
   router.put('/prefs', async (req, res) => {
     try {
-      writePrefs(req.body);
+      // Only the UI turns Workflows on or off (middleware/uiToken.ts): an agent's shell could otherwise
+      // switch it off, rewrite the delegation policy it then no longer guards, and switch it back on.
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      // A PrefsWrite says where each change came from; older windows send the plain prefs.
+      const write: PrefsWrite | null = isPrefsWrite(req.body) ? req.body : null;
+      const changes: Record<string, unknown> = write ? { ...write.seeds, ...write.auto, ...write.edits } : body;
+      const saved = readSettingsPrefs();
+      const changesUiOnly = UI_ONLY_SERVER_PREFS.some((key) => changes[key] !== undefined && changes[key] !== (saved[key] ?? SERVER_PREF_DEFAULTS[key]));
+      if (changesUiOnly && !isUiRequest(req, res)) {
+        sendUiTokenRequired(res);
+        return;
+      }
+      if (write) {
+        const { applied, conflicts, wrote } = writePrefsChecked(write);
+        if (wrote) await options.onPrefsWritten?.();
+        const result: PrefsWriteResult = { ok: true, applied, conflicts };
+        res.json(result);
+        return;
+      }
+      writePrefs(body);
       await options.onPrefsWritten?.();
       res.json({ ok: true });
     } catch (err) {

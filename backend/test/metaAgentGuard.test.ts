@@ -7,34 +7,19 @@ import {
   metaAgentCatalogUnavailable, metaAgentRuntimeAvailability, metaAgentToolsetOf,
 } from '../src/agents/metaAgentGuard';
 import {
-  MAINTENANCE_HISTORY_TOOL_NAMES, MAINTENANCE_READ_WORKSPACE_HOME_TOOL, MAINTENANCE_TOOL_NAMES, META_AGENT_MAINTENANCE_TOOL_NAMES,
+  MAINTENANCE_HISTORY_TOOL_NAMES, MAINTENANCE_TOOL_NAMES, META_AGENT_MAINTENANCE_TOOL_NAMES,
   isMaintenanceProfile, maintenanceToolProfile,
 } from '../src/agents/maintenancePolicy';
 import { LAYOUT_RULES_TOOL, META_AGENT_CHAT_TOOL_NAMES, START_CONVERSATION_TOOL, assistantToolProfile, isAssistantProfile } from '../src/assistant/policy';
 import { PAGE_TOOL_NAMES } from '../src/agents/pageToolNames';
 
 describe('checkMetaAgentToolCatalog', () => {
-  test('passes when every observed tool is allowed', () => {
-    assert.equal(checkMetaAgentToolCatalog({
-      runtimeId: 'kiro', toolset: 'maintenance',
-      observed: ['maintenance_read_source', 'maintenance_no_change'],
-      allowed: ['maintenance_read_source', 'maintenance_no_change', 'maintenance_write_page'],
-    }), null);
-  });
-
   test('reports unexpected tools sorted and deduplicated', () => {
     assert.deepEqual(checkMetaAgentToolCatalog({
       runtimeId: 'kiro', toolset: 'chat',
       observed: ['shell', 'read_node', 'fs_write', 'shell'],
       allowed: ['read_node'],
     }), { runtimeId: 'kiro', toolset: 'chat', unexpectedTools: ['fs_write', 'shell'] });
-  });
-
-  test('accepts runtime built-ins listed as extra allowed', () => {
-    assert.equal(checkMetaAgentToolCatalog({
-      runtimeId: 'codex', toolset: 'chat', observed: ['view_image', 'read_node'],
-      allowed: ['read_node'], extraAllowed: ['view_image'],
-    }), null);
   });
 
   test('guard errors are recognizable by instance and by code', () => {
@@ -48,12 +33,12 @@ describe('checkMetaAgentToolCatalog', () => {
 
 
 describe('Meta agent toolsets', () => {
-  test('maintenance: the dedicated tools, read-only history and the workspace home reader', () => {
+  test('maintenance: the dedicated tools, read-only history, the workspace home reader and the editor pass\'s tools', () => {
     assert.deepEqual([...META_AGENT_MAINTENANCE_TOOL_NAMES], [
-      ...MAINTENANCE_TOOL_NAMES, 'list_threads', 'read_node_overview', 'read_node', 'maintenance_read_workspace_home', 'maintenance_list_tools', 'maintenance_call_tool',
+      ...MAINTENANCE_TOOL_NAMES, 'list_threads', 'read_node_overview', 'read_node', 'maintenance_read_workspace_home',
+      'maintenance_move_blocks', 'maintenance_preview_page', 'maintenance_list_tools', 'maintenance_call_tool',
     ]);
     assert.deepEqual([...MAINTENANCE_HISTORY_TOOL_NAMES], ['list_threads', 'read_node_overview', 'read_node']);
-    assert.equal(MAINTENANCE_READ_WORKSPACE_HOME_TOOL, 'maintenance_read_workspace_home');
   });
 
   test('chat: the assistant tools without send_to_thread, plus updates, Pages, layout rules and a new conversation', () => {

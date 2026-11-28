@@ -26,9 +26,11 @@ import {
   listPrimaryAgentDefinitions,
   type PrimaryAgentDefinitionOption,
   type AgentReasoning,
+  type AgentStatus,
 } from '../../../services/api';
-import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
-import { resolveNodeBinding } from '../../../state/nodeBindingResolution';
+import { useRuntimeCatalog, useWarmRuntimeCatalogs } from '../../../hooks/useRuntimeCatalog';
+import { filterAvailableRuntimes } from '../../../lib/runtimeVisibility';
+import { resolveNodeBinding, type PendingNodeBindingOverride } from '../../../state/nodeBindingResolution';
 import { appendAttachmentsSentinel } from '../../../lib/composerAttachments';
 import { toast } from 'sonner';
 import { ComposerShell } from '../ComposerShell';
@@ -390,6 +392,94 @@ function ScopedManageComposer({
   // ManageComposer creates new threads — use global agentStatus as the binding
   // (no node exists yet). resolveNodeBinding(null, agentStatus) returns source: 'global'.
   const manageResolvedBinding = resolveNodeBinding(null, agentStatus);
+  // A runtime pick shows at once and saves behind it. Until agent status
+  // reports that runtime, and its catalog has something to show, only the
+  // picker and its trigger show the pick, from its own catalog read (warmed
+  // while the menu was open); the permission, slash and mode logic keep the
+  // status and catalog they have. A send waits for the save and sends what
+  // the picker shows.
+  const [picked, setPicked] = useState<{
+    pick: number;
+    override: PendingNodeBindingOverride & { runtime: string };
+    /** The status shown when the save landed: the next one is the saved state, whichever runtime it names. */
+    savedWith?: AgentStatus | null;
+  } | null>(null);
+  const runtimePicks = useRef(0);
+  // The newest pick's save: true once it is saved.
+  const runtimeSaves = useRef<Promise<boolean>>(Promise.resolve(true));
+  const statusRef = useRef(agentStatus);
+  statusRef.current = agentStatus;
+  const statusCatalogEmpty = modelsLoading && providerModels.length === 0;
+  // Dropped when status goes (another backend), or reports another runtime after the save.
+  const holdsPick = !!picked && !!agentStatus && (picked.override.runtime === agentStatus.runtime
+    ? statusCatalogEmpty : picked.savedWith === undefined || picked.savedWith === agentStatus);
+  const switching = holdsPick ? picked.override : null;
+  useEffect(() => {
+    if (picked && !holdsPick) setPicked(null);
+  }, [picked, holdsPick]);
+  // What status reports for a runtime once it is the default (backend
+  // resolveProvider, resolveModel, resolveReasoning), so neither the
+  // catalog read nor the chip changes when status lands. An older backend
+  // names only the provider memory, and Pi with none remembered picks one by
+  // its keys, whose catalog then loads.
+  const defaultsAfterSwitch = (runtime: string): PendingNodeBindingOverride & { runtime: string } => {
+    const option = agentStatus?.availableRuntimes.find(({ id }) => id === runtime);
+    return {
+      runtime,
+      provider: option?.defaultProvider ?? agentStatus?.providerByRuntime?.[runtime] ?? agentStatus?.provider,
+      ...(option?.defaultModel !== undefined && { model: option.defaultModel }),
+      ...(option?.defaultReasoning !== undefined && { reasoning: option.defaultReasoning }),
+    };
+  };
+  const switchingCatalog = useRuntimeCatalog({
+    enabled: !!switching,
+    pickerOpen: false,
+    connectionId: backendConnectionIdForWorkspace(workspaceId),
+    runtime: switching?.runtime,
+    provider: switching?.provider,
+  });
+  const picker = switching ? {
+    binding: resolveNodeBinding(null, agentStatus, switching,
+      switchingCatalog.providers.length > 0 ? switchingCatalog.providers : undefined),
+    capabilities: switchingCatalog.capabilities,
+    models: switchingCatalog.models,
+    providers: switchingCatalog.providers,
+    loading: switchingCatalog.loading,
+    error: switchingCatalog.error,
+    retry: switchingCatalog.retry,
+  } : {
+    binding: manageResolvedBinding, capabilities: null, models: providerModels, providers: agentStatus?.providers,
+    loading: modelsLoading, error: modelsError, retry: retryModels,
+  };
+  useWarmRuntimeCatalogs({
+    enabled: !!modelMenu,
+    connectionId: backendConnectionIdForWorkspace(workspaceId),
+    targets: modelMenu ? filterAvailableRuntimes(agentStatus?.availableRuntimes ?? [])
+      .filter(({ id }) => id !== picker.binding.runtime)
+      .map(({ id }) => ({ runtime: id, provider: defaultsAfterSwitch(id).provider })) : [],
+  });
+  const switchRuntime = (runtimeId: string) => {
+    const pick = ++runtimePicks.current;
+    setPicked({ pick, override: defaultsAfterSwitch(runtimeId) });
+    // In order, so the backend ends on the newest pick; only that one reloads
+    // status, or takes the pick back and says why.
+    const saved = runtimeSaves.current
+      .then(() => saveAgentOptions({ runtime: runtimeId }))
+      .then((result) => { if (!result.ok) throw new Error(result.error); });
+    runtimeSaves.current = saved.then(() => true, () => false);
+    void saved.then(
+      () => {
+        if (pick !== runtimePicks.current) return;
+        setPicked((current) => current?.pick === pick ? { ...current, savedWith: statusRef.current } : current);
+        refreshAgentStatus();
+      },
+      (error: unknown) => {
+        if (pick !== runtimePicks.current) return;
+        setPicked((current) => current?.pick === pick ? null : current);
+        refreshAgentStatus();
+        toast.error('Could not switch runtime', { description: (error as Error).message });
+      });
+  };
   const slashRuntimeId = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? agentStatus?.runtime;
   const skillWorkspaceId = project && !isSystemWorkspace(project) ? workspaceId : undefined;
   const { catalog, load: loadSlashCatalog } = useSkillCatalog(skillWorkspaceId, slashRuntimeId, draft.value.startsWith('/'));
@@ -400,15 +490,20 @@ function ScopedManageComposer({
   // Provider, model and effort picks are the global defaults of the runtime
   // this picker shows. The backend refuses them if its active runtime has
   // changed since; reload status either way so the picker shows what is saved.
+  // A runtime pick still saving lands first.
   const saveHomeDefault = async (patch: { provider?: string; model?: string; reasoning?: AgentReasoning }) => {
-    const result = await saveAgentOptions({ ...patch, expectedRuntime: agentStatus?.runtime });
+    await runtimeSaves.current;
+    const result = await saveAgentOptions({ ...patch, expectedRuntime: switching?.runtime ?? agentStatus?.runtime });
     refreshAgentStatus();
     if (!result.ok) throw new Error(result.error);
   };
   const permissionRuntime = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? manageResolvedBinding.runtime;
   const approveRuntimeIds = approveForMeRuntimeIds(agentStatus);
   const effectivePermissionMode = chatPermissionChoiceForRuntime(permissionMode, permissionRuntime, approveRuntimeIds.includes(permissionRuntime));
-  const composerEffort = resolveComposerReasoning(manageResolvedBinding, agentStatus, null, providerModels, agentStatus?.providers);
+  // What the picker shows, which a send follows.
+  const composerEffort = resolveComposerReasoning(picker.binding, agentStatus, picker.capabilities, picker.models, picker.providers);
+  const shownCapabilities = picker.capabilities
+    ?? (picker.binding.runtime === agentStatus?.runtime ? agentStatus.capabilities : null);
 
   const {
     pending: pendingAttachments,
@@ -523,6 +618,12 @@ function ScopedManageComposer({
 
     submittingRef.current = true;
     setSubmitting(true);
+    // A new thread runs on the saved default; a failed save has taken the pick back and said why.
+    if (switching && !await runtimeSaves.current) {
+      submittingRef.current = false;
+      setSubmitting(false);
+      return;
+    }
     const attachments = pendingAttachments.some(isFromOtherWorkspace)
       ? await copyAttachmentsHere(pendingAttachments)
       : pendingAttachments;
@@ -552,9 +653,9 @@ function ScopedManageComposer({
     // A digest follow-up has a parent session. Make the visible selection
     // explicit so that session's runtime/model cannot override the chips.
     const bindingMeta = parentNodeId && !pendingPrimaryAgent && agentStatus ? {
-      runtimeId: manageResolvedBinding.runtime,
-      providerId: manageResolvedBinding.provider,
-      modelId: manageResolvedBinding.model,
+      runtimeId: picker.binding.runtime,
+      providerId: picker.binding.provider,
+      modelId: picker.binding.model,
       reasoning: composerEffort.value ?? null,
     } : undefined;
     const slash = submitDraft.slash;
@@ -593,7 +694,7 @@ function ScopedManageComposer({
         }
         // Saved before the first message, whose spawn reads it. Not sent
         // when the runtime changed since the switch was turned on.
-        if (ultracode?.enabled && agentStatus?.capabilities.ultracode === true) {
+        if (ultracode?.enabled && shownCapabilities?.ultracode === true) {
           try {
             await setChatUltracode(nodeId, true);
           } catch (error) {
@@ -603,7 +704,7 @@ function ScopedManageComposer({
           }
         }
         // A model/runtime switch can leave a draft tier it no longer offers.
-        const tier = resolveComposerModel(manageResolvedBinding, agentStatus, providerModels, agentStatus?.providers)
+        const tier = resolveComposerModel(picker.binding, agentStatus, picker.models, picker.providers)
           ?.serviceTiers?.find((entry) => entry.id === serviceTier);
         if (serviceTierDraft !== undefined && serviceTier !== undefined && serviceTier !== defaultServiceTier
           && (serviceTier === null || tier)) {
@@ -687,10 +788,10 @@ function ScopedManageComposer({
     <ComposerModelTrigger
       toolbarTier={toolbarTier}
       agentStatus={agentStatus}
-      resolvedBinding={manageResolvedBinding}
-      catalogCapabilities={null}
-      providerModels={providerModels}
-      providers={agentStatus?.providers}
+      resolvedBinding={picker.binding}
+      catalogCapabilities={picker.capabilities}
+      providerModels={picker.models}
+      providers={picker.providers}
       isStreaming={submitting}
       modelMenuOpen={!!modelMenu}
       onOpenModelMenu={openModelMenu}
@@ -790,12 +891,12 @@ function ScopedManageComposer({
         onRetryAgentModes={retryAgentModes}
         currentModeId={currentModeId}
         agentStatus={agentStatus}
-        resolvedBinding={manageResolvedBinding}
-        catalogCapabilities={null}
-        providerModels={providerModels}
-        providers={agentStatus?.providers}
-        modelsLoading={modelsLoading}
-        modelsError={modelsError}
+        resolvedBinding={picker.binding}
+        catalogCapabilities={picker.capabilities}
+        providerModels={picker.models}
+        providers={picker.providers}
+        modelsLoading={picker.loading}
+        modelsError={picker.error}
         defaultModeId={defaultModeId}
         runtimeId={agentStatus?.runtime}
         onSwitchAgent={(modeId) => {
@@ -827,11 +928,7 @@ function ScopedManageComposer({
           setPendingModeId(undefined);
           setAgentMenu(null);
         }}
-        onSwitchRuntime={async (runtimeId) => {
-          const result = await saveAgentOptions({ runtime: runtimeId });
-          if (!result.ok) throw new Error(result.error);
-          refreshAgentStatus();
-        }}
+        onSwitchRuntime={switchRuntime}
         onSaveProvider={(provider) => saveHomeDefault({ provider })}
         onSaveModel={(model) => saveHomeDefault({ model })}
         onSaveReasoning={(reasoning) => saveHomeDefault({ reasoning: reasoning as AgentReasoning })}
@@ -839,7 +936,7 @@ function ScopedManageComposer({
         onSaveUltracode={ultracode ? setUltracodeDraft : undefined}
         serviceTier={serviceTier}
         onSaveServiceTier={serviceTier !== undefined ? setServiceTierDraft : undefined}
-        onRetryModels={retryModels}
+        onRetryModels={picker.retry}
         onCloseAgentMenu={() => setAgentMenu(null)}
         onCloseModelMenu={() => setModelMenu(null)}
       />

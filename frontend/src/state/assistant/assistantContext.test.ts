@@ -3,12 +3,12 @@ import type { MichiContextItem } from 'michi-shared';
 import {
   assistantPageCaption,
   assistantPageKey,
-  attachedQuoteHasSelection,
   attachmentChipLabel,
   CONTEXT_TEXT_LIMIT,
   formatAssistantContext,
   mergeAttachments,
   quoteSourceOf,
+  sentContextChips,
 } from './assistantContext';
 import { joinMessageParts } from '../../lib/commentFormat';
 
@@ -95,6 +95,23 @@ describe('mergeAttachments', () => {
   });
 });
 
+describe('sentContextChips', () => {
+  it('reads each line formatAssistantContext wrote back as the chip the composer showed, and keeps the selection after them', () => {
+    const titled: MichiContextItem = { kind: 'row', id: 'db1:r1', title: 'Fix (urgent)', projectId: 'p1', text: 'Due (soon) — today' };
+    const quote = `${formatAssistantContext({ kind: 'pane', nodeId: 'n1', title: 'Deploy notes' }, [thread, block, titled])}\n\nthe passage`;
+    expect(sentContextChips(quote)).toEqual({
+      chips: [
+        { kind: 'screen', label: 'Michi thread “Deploy notes”' },
+        { kind: 'thread', label: attachmentChipLabel(thread) },
+        { kind: 'block', label: attachmentChipLabel(block) },
+        { kind: 'row', label: attachmentChipLabel(titled) },
+      ],
+      selection: 'the passage',
+    });
+    expect(sentContextChips('On screen: Home').chips).toEqual([{ kind: 'screen', label: 'Home' }]);
+  });
+});
+
 describe('quoteSourceOf', () => {
   it('frames a replayed context quote as attached context, a selection as a selection', () => {
     expect(quoteSourceOf(formatAssistantContext({ kind: 'home' }, []))).toEqual({ type: 'attached' });
@@ -106,7 +123,7 @@ describe('quoteSourceOf', () => {
   it('knows a Today item handed over (Today’s Ask) as attached context too, after a reload (F1a-review #17)', () => {
     const item = { kind: 'companion_item' as const, id: 'i1', title: 'CR 1 needs a reviewer' };
     expect(quoteSourceOf(formatAssistantContext(null, [item]))).toEqual({ type: 'attached' });
-    expect(attachedQuoteHasSelection(formatAssistantContext(null, [item])!)).toBe(false);
+    expect(sentContextChips(formatAssistantContext(null, [item])!)).toEqual({ chips: [{ kind: 'companion_item', label: 'Today · CR 1 needs a reviewer' }], selection: '' });
   });
 
   it('names the attached source on the wire, still as source context', () => {

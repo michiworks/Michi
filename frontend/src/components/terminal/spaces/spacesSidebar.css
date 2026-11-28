@@ -19,3 +19,14 @@
 /* A row's suggestion count gives way to its menu (RowKebab), which takes the row's right end while it shows:
    under the menu's fade the count would sit against the ⋯. */
 .spaces-side .area-side__row.t-row-hover:is(:hover, :focus-visible, :has(:focus-visible), [data-menu-open], :has(> .row-kebab.is-open)) > .area-side__count { visibility: hidden; }
+/* A remote machine's name over its workspaces (the main sidebar's location label); "Offline" beside it while unreachable. */
+.spaces-side__machine {
+  display: flex; align-items: center; gap: var(--sb-icon-gap, 6px); min-width: 0;
+  padding: 8px var(--sb-area-right, 16px) 2px var(--sb-area-left, 20px);
+}
+.spaces-side__offline { flex: none; color: var(--term-muted); font-size: var(--sb-ts-fs, var(--fs-sm)); }
+/* An offline machine's workspaces read quieter, and nothing under them is listed. */
+.spaces-side .area-side__row[data-offline] { color: var(--term-muted); }
+.spaces-side__machine[data-offline] .workspace-location { color: var(--term-muted); }
+/* A remote database names its machine between its title and its row count. */
+.spaces-side__db-machine { max-width: 40%; margin-right: 8px; }

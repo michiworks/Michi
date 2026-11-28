@@ -2,17 +2,6 @@ import { test, expect, type Page } from '@playwright/test';
 import { installMockApi, type MockOverrides } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR, openThreadFromSidebar } from '../fixtures/shell';
 
-// Pane scroll restore behavior (TPane mount positioning):
-//   1. First open on a device (no saved anchor) → bottom.
-//   2. Already-read chat left mid-history → reopens where the reader left it.
-//   3. Chat with messages newer than the saved lastSeen horizon → first
-//      unseen message parked at ~30% of the viewport height.
-//   4. A backend that keeps completion facts decides unread instead: the
-//      question of the first unread reply is parked there, saved place or not.
-//
-// State is seeded through localStorage (michi:v1:state) exactly like the
-// pane-performance suite; every /api call is intercepted by mockApi.
-
 const STATE_SCHEMA_VERSION = 5;
 const PROJECT_ID = 'scroll-ws';
 const TURNS = 10;
@@ -186,31 +175,6 @@ test.describe('pane scroll restore', () => {
     expect(Math.abs(after.topMsgOffset - before.topMsgOffset)).toBeLessThan(24);
   });
 
-  test('unread chat opens with the first unseen message at ~30% viewport height', async ({ page }) => {
-    // Saved horizon: everything up to turn 6 has been seen. Turns 7..9
-    // (user msg u-nA-7 first) landed "while the pane was closed".
-    const lastSeen = BASE_T + 6 * 1_000 + 500;
-    await seed(page, [[
-      'nA',
-      { anchorId: 'u-nA-3', offset: -20, atBottom: false, lastSeen },
-    ]]);
-    await page.goto('/');
-
-    await openChat(page, 'Chat A', 'nA');
-    const p = await probe(page, 'nA');
-
-    // The first unseen message sits at upper-middle: ~30% of the viewport
-    // height from the top (allowing for the mount layout settling).
-    const unseenTop = await page.evaluate(() => {
-      const el = document.querySelector('[data-node-id="nA"] .term-scrollbar') as HTMLElement;
-      const msg = el.querySelector('[data-msg-id="u-nA-7"]') as HTMLElement;
-      return msg.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    });
-    expect(Math.abs(unseenTop - p.clientHeight * 0.3)).toBeLessThan(64);
-    // And we are neither at the bottom nor at the saved anchor.
-    expect(p.distFromBottom).toBeGreaterThan(200);
-  });
-
   test('read chat with a saved mid-history anchor opens at that anchor', async ({ page }) => {
     // lastSeen equals the newest message → nothing unseen → the anchor.
     const lastSeen = BASE_T + (TURNS - 1) * 1_000 + 500;
@@ -303,6 +267,12 @@ function topOf(page: Page, nodeId: string, messageId: string) {
   }, { nodeId, messageId });
 }
 
+async function expectUnreadStart(page: Page, nodeId: string, firstId: string) {
+  const top = await topOf(page, nodeId, firstId);
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top).toBeLessThan(100);
+}
+
 test.describe('pane scroll restore with server unread', () => {
   test('with no saved place on this device, an unread chat opens on its first unread reply', async ({ page }) => {
     // Turns 8 and 9 were answered after the reader last saw the chat.
@@ -310,7 +280,7 @@ test.describe('pane scroll restore with server unread', () => {
     await page.goto('/');
     await openRow(page, 'nA');
     const p = await probe(page, 'nA');
-    expect(Math.abs((await topOf(page, 'nA', 'u-nA-8')) - p.clientHeight * 0.3)).toBeLessThan(64);
+    await expectUnreadStart(page, 'nA', 'u-nA-8');
     expect(p.distFromBottom).toBeGreaterThan(200);
   });
 
@@ -320,8 +290,7 @@ test.describe('pane scroll restore with server unread', () => {
       [['nA', { anchorId: 'u-nA-3', offset: -20, atBottom: false, lastSeen }]]);
     await page.goto('/');
     await openRow(page, 'nA');
-    const p = await probe(page, 'nA');
-    expect(Math.abs((await topOf(page, 'nA', 'u-nA-9')) - p.clientHeight * 0.3)).toBeLessThan(64);
+    await expectUnreadStart(page, 'nA', 'u-nA-9');
   });
 
   test('with nothing unread a chat opens where the reader left it', async ({ page }) => {
@@ -336,7 +305,7 @@ test.describe('pane scroll restore with server unread', () => {
     expect(Math.abs(p.topMsgOffset - -20)).toBeLessThan(24);
   });
 
-  test('a reply that finished after the reader left opens on its question', async ({ page }) => {
+  test('a reply that finished after the reader left opens on the finished reply', async ({ page }) => {
     await seedUnread(page, { completionSeq: TURNS, seenCompletionSeq: TURNS }, undefined, slowReply(1500));
     await page.goto('/');
     await openRow(page, 'nA');
@@ -350,12 +319,12 @@ test.describe('pane scroll restore with server unread', () => {
     await page.waitForTimeout(2_500);
     await openRow(page, 'nA');
     const p = await probe(page, 'nA');
-    const questionId = (await question.getAttribute('data-msg-id'))!;
-    expect(Math.abs((await topOf(page, 'nA', questionId)) - p.clientHeight * 0.3)).toBeLessThan(64);
+    const replyId = await paneScroller(page, 'nA').locator('[data-role=assistant]').last().getAttribute('data-msg-id');
+    await expectUnreadStart(page, 'nA', replyId!);
     expect(p.distFromBottom).toBeGreaterThan(200);
   });
 
-  test('on a phone, switching back to a pane whose reply finished out of sight opens on its question', async ({ page }) => {
+  test('on a phone, switching back to a pane whose reply finished out of sight opens on the finished reply', async ({ page }) => {
     // A and its branch C are both open; a phone shows one, the other stays mounted out of sight.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
@@ -387,8 +356,8 @@ test.describe('pane scroll restore with server unread', () => {
     await expect(paneC).toBeVisible();
     await page.waitForTimeout(900);
     const p = await probe(page, 'nC');
-    const questionId = (await question.getAttribute('data-msg-id'))!;
-    expect(Math.abs((await topOf(page, 'nC', questionId)) - p.clientHeight * 0.3)).toBeLessThan(64);
+    const replyId = await paneC.locator('[data-role=assistant]').last().getAttribute('data-msg-id');
+    await expectUnreadStart(page, 'nC', replyId!);
     expect(p.distFromBottom).toBeGreaterThan(200);
   });
 });

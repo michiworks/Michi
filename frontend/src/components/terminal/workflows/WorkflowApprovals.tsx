@@ -1,13 +1,17 @@
 import React from 'react';
 import type { WorkflowApprovalDto, WorkflowRunDtoV1 } from 'michi-shared';
 import { workflowApprovalSource } from './workflowPresentation';
+import { RuntimeDot } from './RuntimeDot';
 import './WorkflowRunCard.css';
 
 /**
- * Tool approvals a workflow's steps wait on, answered in place. Mirrors the
- * chat permission card: a select-tinted rule, the request, its detail in
- * mono, and one button per option (allow first, reject quiet). Without a way
- * to answer, the request still shows, without its buttons.
+ * What a workflow waits on the user for, answered in place: a step's tool
+ * approval, or a script's own ask (a gate's question, a spent budget, a
+ * replay that went another way, U3 and U4), which names what asks instead of
+ * a step. Mirrors the chat permission card: a select-tinted rule, the
+ * request, its detail in mono, and one button per option (the first firm,
+ * reject quiet). Without a way to answer, the request still shows, without
+ * its buttons.
  */
 
 const MONO = 'var(--font-mono)';
@@ -28,13 +32,18 @@ function ApprovalRow({ run, approval, busy, onAnswer }: {
   return (
     <div
       role="group"
-      aria-label={`Approval needed: ${approval.title}`}
+      aria-label={`${approval.kind === 'question' ? 'Answer needed' : approval.kind && approval.kind !== 'tool' ? 'Decision needed' : 'Approval needed'}: ${approval.title}`}
+      data-kind={approval.kind ?? 'tool'}
       data-testid="workflow-approval"
       style={{ borderLeft: '2px solid var(--term-select)', background: 'var(--term-alt)', padding: '7px 10px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
         <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--term-fg)' }}>{approval.title}</span>
-        {source.label && <span title={source.title} style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>{source.label}</span>}
+        {source.label && (
+          <span title={source.title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
+            {source.runtime && <RuntimeDot runtimeId={source.runtime} />}{source.label}
+          </span>
+        )}
       </div>
       {approval.detail && (
         <pre className="term-scrollbar" style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, color: 'var(--term-mid)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>

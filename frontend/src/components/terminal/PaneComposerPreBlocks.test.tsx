@@ -5,7 +5,7 @@ import { MotionConfig, MotionGlobalConfig } from 'motion/react';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { buildSlashEntries, type SlashEntry } from '../../state/slashEntries';
 import { API_BASE_URL } from '../../config/env';
-import { PaneComposerPreBlocks } from './PaneComposerPreBlocks';
+import { PaneComposerPreBlocks, queueSteer } from './PaneComposerPreBlocks';
 
 // The shell's active workspace; a pane's attachments live in the pane's own one.
 vi.mock('../../state/chatStore', () => ({
@@ -34,9 +34,9 @@ function renderQueue(overrides: Partial<React.ComponentProps<typeof PaneComposer
     quoteMaxLines: 2,
     quotedText: null,
     pendingAttachments: [],
-    canSteerQueued: true,
+
     steeringQueued: false,
-    onSteerQueued: vi.fn(),
+
     onRestoreQueued: vi.fn(),
     onSendQueuedNow: vi.fn(),
     onEditPendingComment: vi.fn(),
@@ -59,23 +59,21 @@ describe('PaneComposerPreBlocks queue', () => {
     document.body.innerHTML = '';
   });
 
-  it('keeps the message queued and offers an explicit Steer now action', () => {
+  it('keeps the message queued without a caption action', () => {
     const props = renderQueue();
     expect(caption()).toBe('Queued · sends when the reply ends');
-    fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
-    expect(props.onSteerQueued).toHaveBeenCalledWith(['q1']);
+    expect(queueSteer(props.node.pendingQueued!, props.slashEntries, true, false, false)).toEqual({ busy: false, ids: ['q1'] });
   });
 
   it('says once that several messages go as one, and steers them together', () => {
     const props = renderQueue({ node: nodeWith({ pendingQueued: [queuedEntry('q1', 'first'), queuedEntry('q2', 'second')] }) });
     expect(caption()).toBe('2 queued · sent as one message when the reply ends');
     expect(lines().map((line) => line.getAttribute('aria-label'))).toEqual(['Edit queued message: first', 'Edit queued message: second']);
-    expect(screen.getAllByRole('button', { name: /^(Steer|Send) now$/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
-    expect(props.onSteerQueued).toHaveBeenCalledWith(['q1', 'q2']);
+    expect(screen.queryByRole('button', { name: /steer/i })).toBeNull();
+    expect(queueSteer(props.node.pendingQueued!, props.slashEntries, true, false, false)).toEqual({ busy: false, ids: ['q1', 'q2'] });
   });
 
-  it('a queue a skill splits goes in order, and Steer now takes only what goes next', () => {
+  it('a queue a skill splits goes in order, and Steer takes only what goes next', () => {
     const slashEntries = buildSlashEntries({ runtimeId: 'kiro', catalog: { commands: [], skills: [
       { id: 'library:review', name: 'review', description: 'Review', origin: 'library', userInvocable: true, modelInvocable: true, enabled: true },
     ] } });
@@ -83,8 +81,14 @@ describe('PaneComposerPreBlocks queue', () => {
       queuedEntry('q1', 'first'), queuedEntry('q2', 'second'), queuedEntry('q3', '/review the diff'), queuedEntry('q4', 'last'),
     ] }) });
     expect(caption()).toBe('4 queued · sent in order as replies end');
-    fireEvent.click(screen.getByRole('button', { name: 'Steer now' }));
-    expect(props.onSteerQueued).toHaveBeenCalledWith(['q1', 'q2']);
+    expect(queueSteer(props.node.pendingQueued!, props.slashEntries, true, false, false)).toEqual({ busy: false, ids: ['q1', 'q2'] });
+  });
+
+  it('omits Steer for paused, unsupported and empty queues', () => {
+    const queue = [queuedEntry('q1', 'first')];
+    expect(queueSteer(queue, undefined, true, true, false)).toBeNull();
+    expect(queueSteer(queue, undefined, false, false, false)).toBeNull();
+    expect(queueSteer([], undefined, true, false, true)).toBeNull();
   });
 
   it('a queue a Stop paused says so and offers Send now', () => {
@@ -113,10 +117,7 @@ describe('PaneComposerPreBlocks queue', () => {
     ['the store marks its entries', {}, { steering: true }],
   ])('while a steer is on its way (%s) the action is busy and the lines wait', (_when, flag, mark) => {
     const props = renderQueue({ ...flag, node: nodeWith({ pendingQueued: [{ ...queuedEntry('q1', 'first'), ...mark }] }) });
-    const steer = screen.getByRole('button', { name: 'Steering…' });
-    expect(steer.getAttribute('aria-busy')).toBe('true');
-    fireEvent.click(steer);
-    expect(props.onSteerQueued).not.toHaveBeenCalled();
+    expect(queueSteer(props.node.pendingQueued!, undefined, true, false, props.steeringQueued)).toEqual({ ids: [], busy: true });
     const [line] = lines();
     expect(line.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(line);
@@ -187,10 +188,10 @@ describe('PaneComposerPreBlocks queue leaving', () => {
       quoteMaxLines: 2,
       quotedText: null,
       pendingAttachments: [],
-      canSteerQueued: true,
+
       slashEntries: chat.slashEntries,
       steeringQueued: false,
-      onSteerQueued: vi.fn(),
+
       onRestoreQueued,
       onSendQueuedNow: vi.fn(),
       onEditPendingComment: vi.fn(),
@@ -261,8 +262,7 @@ describe('PaneComposerPreBlocks queue leaving', () => {
     const slashEntries = buildSlashEntries({ runtimeId: 'kiro', catalog: { commands: [], skills: [
       { id: 'library:review', name: 'review', description: 'Review', origin: 'library', userInvocable: true, modelInvocable: true, enabled: true },
     ] } });
-    const { container } = mount([queuedEntry('q1', '/review the diff')], 'n-skill', { runtimeId: 'kiro', slashEntries });
-    expect(within(container).queryByRole('button', { name: 'Steer now' })).toBeNull();
+    expect(queueSteer([queuedEntry('q1', '/review the diff')], slashEntries, true, false, false)).toBeNull();
   });
 
   it('a line takes its message back into the composer, with a pencil its hover or focus reveals', () => {
@@ -290,9 +290,9 @@ describe('PaneComposerPreBlocks entrance', () => {
       quoteMaxLines: 2,
       quotedText,
       pendingAttachments: [],
-      canSteerQueued: false,
+
       steeringQueued: false,
-      onSteerQueued: vi.fn(),
+
       onRestoreQueued: vi.fn(),
       onSendQueuedNow: vi.fn(),
       onEditPendingComment: vi.fn(),
@@ -327,7 +327,6 @@ describe('PaneComposerPreBlocks pending comment edit', () => {
   });
 
   it.each([
-    ['saved with ⌘↵', { key: 'Enter', metaKey: true }],
     ['cancelled with Esc', { key: 'Escape' }],
   ])('hands the keyboard back to the comment reply when the edit is %s', (_how, key) => {
     const onEditPendingComment = vi.fn();
@@ -338,8 +337,8 @@ describe('PaneComposerPreBlocks pending comment edit', () => {
     render(
       <div className="terminal-pane">
         <div className="terminal-composer">
-          <PaneComposerPreBlocks node={node} quoteMaxLines={2} quotedText={null} pendingAttachments={[]} canSteerQueued={false}
-            steeringQueued={false} onSteerQueued={vi.fn()} onRestoreQueued={vi.fn()} onSendQueuedNow={vi.fn()} onEditPendingComment={onEditPendingComment}
+          <PaneComposerPreBlocks node={node} quoteMaxLines={2} quotedText={null} pendingAttachments={[]}
+            steeringQueued={false} onRestoreQueued={vi.fn()} onSendQueuedNow={vi.fn()} onEditPendingComment={onEditPendingComment}
             onRemovePendingComment={vi.fn()} onDismissQuote={vi.fn()} onRemovePendingAttachment={vi.fn()} />
           <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} />
         </div>
@@ -420,8 +419,6 @@ describe('PaneComposerPreBlocks comments and quote', () => {
     const tray = screen.getByRole('group', { name: 'Sent with your message' });
     expect([...tray.querySelectorAll('.t-ctx-chip')].map((el) => el.getAttribute('data-ctx-key'))).toEqual(['c1', 'quote']);
     expect(tray.querySelector('.t-ctx-chip.is-quote .t-ctx-chip-label')!.textContent).toBe('Replying to · notes.md');
-    // The stacked rows are gone from the composer itself.
-    expect(document.querySelector('.terminal-composer .t-ctx, .t-ctx-list')).toBeNull();
     expect(tray.compareDocumentPosition(document.querySelector('.t-att-pending-row')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

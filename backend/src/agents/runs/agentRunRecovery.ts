@@ -1,4 +1,4 @@
-import { AgentRunStatus, isAgentRunTerminal, type AgentRunDtoV1, type RecoveryEnvelopeV1, type StructuredRunErrorV1 } from 'michi-shared';
+import type { AgentRunAttemptDtoV1, AgentRunDtoV1, AgentRunInteractionDtoV1, RecoveryEnvelopeV1, StructuredRunErrorV1 } from 'michi-shared';
 
 export interface RetryPlan {
   action: 'retry' | 'fallback' | 'wait' | 'fail';
@@ -37,10 +37,32 @@ export function planAgentRunRecovery(input: {
   return { action: 'retry', profileIndex: current, recoveryEnvelope: input.recoveryEnvelope };
 }
 
-export function startupRecoveryAction(run: AgentRunDtoV1): 'claim' | 'resume_waiting' | 'audit_terminal' | 'ignore' {
-  if (run.status === AgentRunStatus.Queued || run.status === AgentRunStatus.Recovering) return 'claim';
-  if (run.status === AgentRunStatus.Waiting) return 'resume_waiting';
-  if (isAgentRunTerminal(run.status)) return 'audit_terminal';
-  if (run.status === AgentRunStatus.Preparing || run.status === AgentRunStatus.Running) return 'claim';
-  return 'ignore';
+/** Losing a pending question invalidates its answer channel. The replacement Attempt gets a fresh prompt. */
+export function planWaitingRunRestart(run: AgentRunDtoV1, attempts: AgentRunAttemptDtoV1[], pending?: AgentRunInteractionDtoV1) {
+  const request = pending?.request;
+  const fields = request && typeof request === 'object' && !Array.isArray(request) ? request : {};
+  const question = Array.isArray(fields.questions) ? fields.questions[0] : null;
+  const firstQuestion = question && typeof question === 'object' && !Array.isArray(question) ? question : {};
+  const title = [fields.title, firstQuestion.header, fields.question, firstQuestion.question, fields.message, pending?.kind]
+    .find((text): text is string => typeof text === 'string' && !!text.trim());
+  const note = `Michi restarted while you were waiting for ${title?.trim().slice(0, 1200) ?? 'input'}. That request was cancelled; repeat the action if you still need it.`;
+  const error: StructuredRunErrorV1 = { version: 1, code: 'backend_restarted', category: 'transient', message: note, retryable: true };
+  const latest = attempts.at(-1);
+  const plan = planAgentRunRecovery({ run, attempts, error, recoveryEnvelope: latest?.recoveryEnvelope ?? null });
+  let failure: string | undefined;
+  if (!latest || !pending || latest.id !== run.activeAttemptId || pending.attemptId !== latest.id) {
+    failure = 'The waiting interaction or its Attempt is missing.';
+  } else if (fields.reason === 'unsafe_recovery' || plan.action === 'wait') {
+    failure = 'Replaying the interrupted action is unsafe.';
+  } else if (plan.action === 'fail') {
+    failure = 'The Run reached its attempt limit.';
+  } else if (latest.profileIndex > run.effectiveDefinition.fallbackChain.length) {
+    failure = 'The runtime profile for the interrupted Attempt is unavailable.';
+  }
+  if (failure) {
+    error.category = 'terminal';
+    error.retryable = false;
+    error.message = `Cannot recover the waiting Run after restart. ${failure}`;
+  }
+  return { note, error };
 }

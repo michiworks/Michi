@@ -13,9 +13,9 @@ async function phone(browser: Browser, baseURL: string | undefined) {
   return context.newPage();
 }
 
-async function boot(page: Page) {
+async function boot(page: Page, sidebarView: 'structure' | 'activity' = 'structure', focusedIndex = 0) {
   await installMockApi(page);
-  await page.addInitScript(() => {
+  await page.addInitScript(({ sidebarView, focusedIndex }) => {
     localStorage.clear(); sessionStorage.clear();
     const answer = Array(30).fill('A quiet workspace keeps each conversation and its reading position.').join('\n\n');
     const ids = Array.from({ length: 24 }, (_, i) => (i === 0 ? 'root' : `thread-${i}`));
@@ -25,15 +25,16 @@ async function boot(page: Page) {
     }]));
     localStorage.setItem('michi:migrated', '1');
     localStorage.setItem('michi:v1:state', JSON.stringify({ version: 6, activeProjectId: 'phone', nodes, projects: [{
-      id: 'phone', name: 'Mobile workspace', createdAt: 1, chatIds: ids, activeTreeId: 'tree-0',
+      id: 'phone', name: 'Mobile workspace', createdAt: 1, chatIds: ids, activeTreeId: `tree-${focusedIndex}`,
       trees: ids.map((id, i) => ({ id: `tree-${i}`, rootNodeId: id, name: i === 0 ? 'Root note' : `Thread ${i}`, createdAt: 1, lastActiveAt: 100 - i })),
       edges: [],
     }] }));
-    localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarView: 'structure', sidebarCollapsed: true, sidebarThreadLimit: 30,
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarView, sidebarCollapsed: true, sidebarThreadLimit: 30,
       sidebarExpanded: { workspaces: { phone: true }, threads: {}, branches: {} }, reduceMotion: true }));
-    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'phone::tree-0': ['root'] }));
-    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'phone::tree-0': 'root' }));
-  });
+    const slot = `phone::tree-${focusedIndex}`;
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ [slot]: [ids[focusedIndex]] }));
+    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ [slot]: ids[focusedIndex] }));
+  }, { sidebarView, focusedIndex });
   await page.goto('/');
 }
 
@@ -158,6 +159,36 @@ test('the sidebar is not one scrolling page: its list scrolls under the fixed ar
   await drag(cdp, sidebar.getByText('Thread 4', { exact: true }), -300);
   await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
 });
+
+for (const view of ['activity', 'structure'] as const) {
+  test(`${view}: the phone drawer starts at the top on Home and keeps the browsing position after picking a chat`, async ({ browser, baseURL }) => {
+    const page = await phone(browser, baseURL);
+    await boot(page, view, 19);
+    const list = page.locator('.terminal-sidebar .sb-scroller__view');
+    const open = page.getByRole('button', { name: 'Open sidebar', exact: true });
+    const openAt = async (offset: number) => {
+      await open.tap();
+      await list.getByText('Thread 19', { exact: true }).waitFor({ state: 'attached' });
+      // The focused-row reveal runs two frames after mount.
+      await list.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))));
+      expect(await list.evaluate(el => el.scrollTop)).toBe(offset);
+    };
+
+    await page.locator('.home-page').waitFor();
+    await openAt(0);
+    await list.evaluate(el => { el.scrollTop = 360; });
+    const choice = list.getByText('Thread 10', { exact: true });
+    await expect(choice).toBeInViewport();
+    await choice.tap();
+    await expect(page.locator('.terminal-pane[data-node-id="thread-10"]')).toBeVisible();
+    await openAt(360);
+
+    await page.getByRole('button', { name: 'New thread', exact: true }).tap();
+    await page.locator('.home-page').waitFor();
+    await openAt(0);
+  });
+}
 
 test('an open drawer holds the transcript under it still: drags on the scrim or past the list ends scroll nothing behind', async ({ browser, baseURL }) => {
   const page = await phone(browser, baseURL);

@@ -17,7 +17,9 @@ vi.mock('../services/api', () => ({
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));
 
-import { serializeWorkspaceForSync, useWorkspacePersistence } from './workspacePersistence';
+import {
+  serializeEdgeRow, serializeNodeRow, serializeTreeRow, serializeWorkspaceRow, useWorkspacePersistence,
+} from './workspacePersistence';
 import { reduceNodes } from './chatReducers';
 import { reconcileWorkspaceStructure, type StructureMergeResult } from './structureMerge';
 
@@ -95,10 +97,14 @@ const sentCommands = () => apiMocks.applyWorkspaceCommands.mock.calls.flatMap((c
 
 /** The workspace as the backend would read it back (structure only), with `patch` applied to its node rows. */
 function readBack(current: Project, nodes: Record<string, ChatNodeState>, patch: (row: Record<string, unknown>) => void = () => {}) {
-  const wire = serializeWorkspaceForSync(current, nodes);
-  const rows = (wire.nodes as Array<Record<string, unknown>>).map((row) => ({ ...row, message_count: 0 }));
+  const rows: Array<Record<string, unknown>> = current.chatIds
+    .flatMap((nodeId) => serializeNodeRow(current, nodes, nodeId) ?? [])
+    .map((row) => ({ ...row, message_count: 0 }));
   rows.forEach(patch);
-  return { workspace: wire.workspace, trees: wire.trees, nodes: rows, edges: wire.edges, messages: [], contexts: [] };
+  return {
+    workspace: serializeWorkspaceRow(current), trees: current.trees.map((tree) => serializeTreeRow(current, tree)),
+    nodes: rows, edges: current.edges.map((edge) => serializeEdgeRow(current, edge)), messages: [], contexts: [],
+  };
 }
 
 function reread(state: { projects: Project[]; nodes: Record<string, ChatNodeState> }, raw: unknown, readStartedAt: number,

@@ -1,8 +1,10 @@
 import express from 'express';
-import { boundWorkflowRun, diffWorkflowRun, isWorkflowAction, isWorkflowRunOpen, SSE_HEARTBEAT_MS, summarizeWorkflowRun, WORKFLOW_ACTIONS, type SubagentEnd, type WorkflowRunDtoV1, type WorkflowRunSseEnvelopeV1 } from 'michi-shared';
+import { boundWorkflowRun, diffWorkflowRun, isWorkflowAction, isWorkflowRunOpen, SSE_HEARTBEAT_MS, summarizeWorkflowRun, WORKFLOW_ACTIONS, type BackgroundTaskInfo, type SubagentEnd, type WorkflowRunDtoV1, type WorkflowRunSseEnvelopeV1 } from 'michi-shared';
 import { beginSse, SSE_REPLAY_BYTES } from '../services/httpSse';
 import type { BackgroundSubagentRegistry } from '../services/backgroundSubagentRegistry';
+import type { BackgroundTaskRegistry } from '../services/backgroundTaskRegistry';
 import { WorkflowActionError, type WorkflowRunHub } from '../services/workflowRunHub';
+import { isWorkflowWaitAction, WORKFLOW_WAIT_ACTIONS, type WorkflowWaitAction } from '../services/workflows/executors';
 import { workflowRunOwner, workflowWorkspaceScope } from './workflowRunScope';
 
 /**
@@ -12,6 +14,7 @@ import { workflowRunOwner, workflowWorkspaceScope } from './workflowRunScope';
  *   GET  /workflow-runs/subscribe?workspaceId=  SSE: current snapshots, then live
  *   GET  /workflow-runs/:id                  one run
  *   POST /workflow-runs/:id/actions          { action: stop|pause|resume|retry }
+ *                                            { action: check_wait|stop_wait, nodeId } (a script run's wait)
  *   POST /workflow-runs/:id/approvals/:approvalId  { optionId }
  *
  * Every lookup is owner-scoped; workspace reads also check the workspace
@@ -51,7 +54,7 @@ export function snapshotRuns(listed: WorkflowRunDtoV1[], totalBytes = SNAPSHOT_T
   const sizes: number[] = [];
   for (const run of listed) {
     const bytes = runBytes(run);
-    const summary = isWorkflowRunOpen(run) || run.multiModel || run.multiModelGraph || bytes <= SUMMARY_FROM_BYTES ? undefined : summarizeWorkflowRun(run);
+    const summary = isWorkflowRunOpen(run) || run.multiModel || bytes <= SUMMARY_FROM_BYTES ? undefined : summarizeWorkflowRun(run);
     runs.push(summary ?? run);
     sizes.push(summary ? runBytes(summary) : bytes);
   }
@@ -97,8 +100,15 @@ export interface WorkflowRunRouteDeps {
    * then new ones).
    */
   backgroundSubagents?: BackgroundSubagentRegistry;
+  /** When set, the feed also carries `background_tasks`: a snapshot first, then each changed node's list. */
+  backgroundTasks?: BackgroundTaskRegistry;
   heartbeatMs?: number;
   now?: () => number;
+  /**
+   * A script run's watch node controls (U5): `check_wait` and `stop_wait`
+   * with `{ nodeId }` (services/workflows/service.ts waitAction).
+   */
+  waitAction?: (ownerUserId: string, runId: string, action: WorkflowWaitAction, nodeId: string) => Promise<WorkflowRunDtoV1>;
 }
 
 function frame(envelope: WorkflowRunSseEnvelopeV1): string {
@@ -169,6 +179,16 @@ export function setupWorkflowRunRoutes(deps: WorkflowRunRouteDeps): express.Rout
       // before any history arrives.
       sendBackground(true, registry.snapshot(scope.ownerUserId, scope.workspaceId));
     }
+    const tasks = deps.backgroundTasks;
+    if (tasks) {
+      const sendTasks = (snapshot: boolean, nodes: Record<string, BackgroundTaskInfo[]>) =>
+        send({ version: 1, event: 'background_tasks', run: null, backgroundTasks: { snapshot, nodes }, emittedAt: now() });
+      // Subscribed before the snapshot is written, synchronously: no change falls between.
+      observer.addCleanup(tasks.subscribe((ownerUserId, workspaceId, nodes) => {
+        if (ownerUserId === scope.ownerUserId && workspaceId === scope.workspaceId) sendTasks(false, nodes);
+      }));
+      sendTasks(true, tasks.snapshot(scope.ownerUserId, scope.workspaceId));
+    }
     // The snapshot can be large; let the socket drain between runs instead
     // of tripping the buffer bound (which would loop on reconnect). Open
     // runs go first, so cards waiting on the user arrive before history
@@ -196,8 +216,29 @@ export function setupWorkflowRunRoutes(deps: WorkflowRunRouteDeps): express.Rout
     const ownerUserId = workflowRunOwner(req);
     if (!ownerUserId) { res.status(401).json({ error: 'unauthorized' }); return; }
     const action = req.body?.action;
+    if (deps.waitAction && isWorkflowWaitAction(action)) {
+      const nodeId = req.body?.nodeId;
+      if (typeof nodeId !== 'string' || !nodeId || nodeId.length > 200) {
+        res.status(400).json({ error: 'nodeId is required' });
+        return;
+      }
+      try {
+        const run = await deps.waitAction(ownerUserId, req.params.id, action, nodeId);
+        res.json({ run });
+      } catch (error) {
+        // ScriptWorkflowError: a 4xx with a code (not_found, not_waiting, not_owner, disabled).
+        const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+        if (error instanceof Error && typeof status === 'number' && status >= 400 && status < 500) {
+          res.status(status).json({ error: error.message, ...(typeof code === 'string' ? { code } : {}) });
+          return;
+        }
+        res.status(502).json({ error: error instanceof Error ? error.message : 'The workflow rejected the request' });
+      }
+      return;
+    }
     if (!isWorkflowAction(action)) {
-      res.status(400).json({ error: `action must be one of ${WORKFLOW_ACTIONS.join(', ')}` });
+      const actions = deps.waitAction ? [...WORKFLOW_ACTIONS, ...WORKFLOW_WAIT_ACTIONS] : WORKFLOW_ACTIONS;
+      res.status(400).json({ error: `action must be one of ${actions.join(', ')}` });
       return;
     }
     try {

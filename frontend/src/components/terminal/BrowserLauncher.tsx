@@ -6,7 +6,7 @@ import { navPageEvent } from '../../state/appEvents';
 import { getElectron } from '../../lib/electronBridge';
 import { HoverTip } from '../ui/Popover';
 import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
-import { ICON_PX, strokeFor } from './icons';
+import { GlobeIcon } from './icons';
 
 /** Open the browser directly, using the current pane's rendered width. */
 export default function BrowserLauncher() {
@@ -44,6 +44,6 @@ export default function BrowserLauncher() {
       }
     }}
     style={{ width: 26, height: 26, WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-    <svg width={ICON_PX.md} height={ICON_PX.md} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeFor(ICON_PX.md, 24)} aria-hidden><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></svg>
+    <GlobeIcon size="md" />
   </button></HoverTip>;
 }

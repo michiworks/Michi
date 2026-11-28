@@ -114,6 +114,8 @@ export interface WorkspaceHomeDto {
   firstRun: FirstRunProgressDto | null;
   /** The days the first read looked back over; null before one is queued, absent from older backends. */
   firstRunDays?: number | null;
+  /** The page holds the workspace's page list as a home-section block (section pages), so the frame draws none; absent from older backends. */
+  pagesBlock?: true;
   /**
    * How far incremental maintenance has read the workspace's finished
    * conversations (its completion cursor), and when an agent last changed
@@ -178,6 +180,14 @@ export type HomeSectionKey = typeof HOME_SECTION_KEYS[number];
 export const HOME_SECTION_TITLES: Readonly<Record<HomeSectionKey, string>> = { waiting: 'Waiting on you', stalled: 'Stalled', done: 'Just done' };
 /** The shorter names layout rules use for a section. */
 export const HOME_SECTION_SHORT_TITLES: Readonly<Record<HomeSectionKey, string>> = { waiting: 'Waiting', stalled: 'Stalled', done: 'Done' };
+/**
+ * What a home-section block may draw: one of the sections above (the Pages
+ * Home's attention line), or `pages`, a workspace home's list of the
+ * workspace's pages, placed, moved and removed like any other block.
+ */
+export const HOME_SECTION_BLOCK_KEYS = [...HOME_SECTION_KEYS, 'pages'] as const;
+export type HomeSectionBlockKey = typeof HOME_SECTION_BLOCK_KEYS[number];
+export const HOME_SECTION_BLOCK_TITLES: Readonly<Record<HomeSectionBlockKey, string>> = { ...HOME_SECTION_TITLES, pages: 'Pages in this workspace' };
 
 /** Most items a Home section lists; `total` counts the rest. */
 export const HOME_SECTION_LIMIT = 8;

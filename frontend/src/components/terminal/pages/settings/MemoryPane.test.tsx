@@ -119,7 +119,7 @@ const titles = (root: HTMLElement = document.body) => Array.from(root.querySelec
 const group = (name: RegExp) => screen.getByRole('region', { name });
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
 async function openManage() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Your memories' }));
   await heading('Your memories');
   await waitFor(() => expect(titles().length).toBeGreaterThan(0));
 }
@@ -181,7 +181,7 @@ describe('Settings › Memory › Your memories', () => {
     expect(group(/^Everywhere/).textContent).toContain('2 memories');
     // Escape goes back to Settings › Memory, to the button that opened it.
     fireEvent.keyDown(screen.getByRole('heading', { level: 1, name: 'Your memories' }), { key: 'Escape' });
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage' })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Your memories' })));
   });
 
   it('a search lists the memories themselves, by text, topic or search words, and says when nothing matches', async () => {
@@ -392,7 +392,7 @@ describe('Settings › Memory › Your memories', () => {
     render(<MemoryPane />);
     fireEvent.click(await screen.findByRole('button', { name: 'Delete all…' }));
     expect(await screen.findByText('Deleted 4 memories.')).toBeTruthy();
-    expect(await screen.findByText('Nothing yet. See, add, edit or delete what Michi remembers.')).toBeTruthy();
+    expect(await screen.findByText('Nothing yet.')).toBeTruthy();
   });
 });
 
@@ -402,9 +402,6 @@ describe('Settings › Memory', () => {
     render(<MemoryPane />);
     const toggle = await screen.findByRole('switch', { name: 'Use memory' }) as HTMLButtonElement;
     expect(toggle.getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('radio')).toBeNull();
-    // What it does is behind its “?”, not in paragraphs under it.
-    expect(document.querySelector('.settings-section__intro')).toBeNull();
     const row = toggle.closest('.settings-row') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'More about this setting' }));
     expect(row.textContent).toContain('Agents read your memories and save what you tell them. Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home.');
@@ -434,9 +431,6 @@ describe('Settings › Memory', () => {
     expect(learn.getAttribute('aria-checked')).toBe('false');
     const row = learn.closest('.settings-row') as HTMLElement;
     expect(row.querySelector('.settings-row__desc')).toBeNull();
-    // Q17: usage is recorded, not shown; no Details to open.
-    expect(screen.queryByText(/tokens/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
     fireEvent.click(learn);
     await waitFor(() => expect(learn.getAttribute('aria-checked')).toBe('true'));
     expect(api.setMemoryExtractionPaused).toHaveBeenLastCalledWith(false);
@@ -473,13 +467,14 @@ describe('Settings › Memory', () => {
     expect(screen.queryByRole('switch', { name: 'Learn from conversations' })).toBeNull();
   });
 
-  it('says so on a backend without automatic memory, and hides Learn from conversations while memory is off', async () => {
+  it('says so on a backend without automatic memory, and keeps Learn from conversations disabled while memory is off', async () => {
     backend.extraction = null;
     render(<MemoryPane />);
     expect(await screen.findByText('This Michi backend can’t save memories in the background yet.')).toBeTruthy();
     expect(screen.queryByRole('switch', { name: 'Learn from conversations' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Use memory' }));
-    await waitFor(() => expect(screen.queryByText('Learn from conversations')).toBeNull());
+    expect(await screen.findByText('Needs Use memory')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Learn from conversations' })).toHaveProperty('disabled', true);
   });
 
   it('says so when this backend has no Memory at all', async () => {

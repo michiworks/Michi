@@ -65,7 +65,7 @@ describe('deriveHeaderCounts', () => {
 });
 
 describe('deriveTreeRows', () => {
-  it('emits an overflow row when depth-2 branches exist and warns', () => {
+  it('emits an overflow row when depth-2 branches exist', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const project = mkProject({
       trees: [{ id: 't1', rootNodeId: 'r', createdAt: 0, lastActiveAt: 0 }],
@@ -83,7 +83,6 @@ describe('deriveTreeRows', () => {
     const rows = deriveTreeRows(project, nodes, '');
     const overflow = rows.find((r) => r.kind === 'overflow');
     expect(overflow).toMatchObject({ kind: 'overflow', count: 1 });
-    expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 

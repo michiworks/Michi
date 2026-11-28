@@ -118,11 +118,12 @@ export interface DesktopResidencySetting {
 
 /**
  * How Michi stays around when its windows are closed (DESIGN-v2 §5.1;
- * Settings › Notifications › "When Michi's windows are closed", W2-F2).
+ * Settings › Notifications › "Menu bar", W2-F2).
  * Electron main owns it: `tray` and `hideDock` live in
  * `userData/desktop-settings.json` (`{tray:{enabled, hideDockWhenNoWindows}}`),
  * `openAtLogin` is read from the OS each time. "Keep Michi running after you
- * quit" is the background service (BackgroundServiceStatus), not part of it.
+ * quit" is the background service (BackgroundServiceStatus), not part of it,
+ * and sits on Settings › Machines' Local row.
  * W1-D implements `desktop:getResidency` / `desktop:setResidency`.
  */
 export interface DesktopResidency {
@@ -165,6 +166,8 @@ export interface DesktopNotificationTarget {
 
 export interface DesktopBridge {
   openExternal(url: string): void;
+  /** True when macOS hands this message to Outlook. Other platforms return false. */
+  openOutlookMessage?(itemId: string): Promise<boolean>;
   /** Background service controls. Absent in browsers and older builds. */
   getBackgroundServiceStatus(): Promise<BackgroundServiceStatus>;
   setBackgroundServiceEnabled(enabled: boolean): Promise<BackgroundServiceStatus>;
@@ -219,6 +222,12 @@ export interface DesktopBridge {
   downloadUpdate(): Promise<AppUpdateState>;
   installUpdate(): Promise<AppUpdateState>;
   onAppUpdate(listener: (state: AppUpdateState) => void): () => void;
+  /**
+   * The UI token of the backend this app forked, which only the UI may send
+   * (UI_TOKEN_HEADER); null when the app attached to a backend it did not
+   * start. Absent in browsers and older builds.
+   */
+  uiToken?(): Promise<string | null>;
   /** Open a multi-select OS file picker, returns absolute paths. Optional — absent in older builds. */
   chooseFiles(): Promise<{ canceled: boolean; paths?: string[] }>;
   /** Stat a file by absolute path (size check without reading). Returns null on failure. Optional — absent in older builds. */
@@ -260,6 +269,7 @@ export interface BackdropRect { x: number; y: number; width: number; height: num
 
 /** Channel contract shared by preload invoke calls and main response handlers. */
 export interface DesktopInvokeContract {
+  'app:openOutlookMessage': { args: [itemId: string]; result: boolean };
   'app:getUpdateState': { args: []; result: AppUpdateState };
   'app:checkForUpdate': { args: []; result: AppUpdateState };
   'app:downloadUpdate': { args: []; result: AppUpdateState };
@@ -287,10 +297,19 @@ export interface DesktopInvokeContract {
   'remote-auth:create': { args: [surfaceId: string, target: RemoteAuthenticationTarget, cols: number, rows: number]; result: TerminalSurfaceSnapshot };
   'browser:create': { args: [surfaceId: string, projectId: string, url: string]; result: BrowserSurfaceState };
   'browser:navigate': { args: [surfaceId: string, url: string]; result: BrowserSurfaceState };
+  /** The UI token of the backend this app started (backend/src/services/uiToken.ts); null when it did not start one. App windows only. */
+  'desktop:uiToken': { args: []; result: string | null };
 }
 
 export type DesktopInvokeArgs<K extends keyof DesktopInvokeContract> = DesktopInvokeContract[K]['args'];
 export type DesktopInvokeResult<K extends keyof DesktopInvokeContract> = DesktopInvokeContract[K]['result'];
+
+/**
+ * The fork IPC message of the UI token (backend/src/services/uiToken.ts): a
+ * backend forked with an IPC channel sends `{ type, token }` to the app that
+ * forked it once, when it starts.
+ */
+export const UI_TOKEN_IPC_MESSAGE = 'michi:ui-token';
 
 export interface DesktopCommandContract {
   'app:openExternal': [url: string];

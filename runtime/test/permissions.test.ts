@@ -1,17 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import * as root from '../src';
 import {
   CHAT_APPROVAL_OPTION_IDS, decisionToOptionId, isPermissionOptionId, type HeadlessPermissionOptionId,
 } from '../src/contract/permissions';
 
 describe('permission vocabulary', () => {
-  it('the package root exports it', () => {
-    assert.equal(root.decisionToOptionId, decisionToOptionId);
-    assert.equal(root.isPermissionOptionId, isPermissionOptionId);
-    assert.equal(root.CHAT_APPROVAL_OPTION_IDS, CHAT_APPROVAL_OPTION_IDS);
-  });
-
   it('lists the four option ids in chat order', () => {
     assert.deepEqual([...CHAT_APPROVAL_OPTION_IDS], ['reject_once', 'allow_once', 'allow_always', 'allow_session']);
   });

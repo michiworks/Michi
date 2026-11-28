@@ -1,5 +1,6 @@
 import {
   AgentRunStatus,
+  agentRunEndNoticeBody,
   approvalAttentionCopy,
   attentionLevelAllows,
   CHAT_STREAM_EVENTS,
@@ -63,8 +64,10 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * backend restart), Agent Run watches in notify mode (agentRunNotifier), the
  * tool approvals workflow runs wait on (observeWorkflowRun): a Claude
  * workflow agent asking between turns, a Kiro workflow step. Those never
- * reach the chat as a permission request. A multi-model run's approvals are
- * copies of its branches' chat requests, which notify by themselves.
+ * reach the chat as a permission request. A multi-model run's tool approvals
+ * are copies of its branches' chat requests, which notify by themselves; a
+ * script workflow's own asks (a gate's question, a spent budget, a replay
+ * that went another way: workflows/gates.ts) are its alone, and notify here.
  * Scheduled Job runs (observeScheduledRun, from the scheduler's events): a
  * run that asks for an approval or input, and one that finished with its
  * job's Notify on, under `scheduled_run:<runId>`; the turns such a run sends,
@@ -105,6 +108,14 @@ import { AttentionWakeFacts } from './attentionWakeFacts';
  * questions and workflow approvals: their card can be off screen in a
  * visible pane, so windows decide, and only an answer or the turn ending
  * (for a workflow approval, its leaving every run) resolves one.
+ *
+ * Collaboration turns (shared collaborationTurn.ts): a turn a thread message
+ * or a thread reply started calls the user only when it called show_to_user.
+ * One that did not is silent: its finalize counted no completion
+ * (turnPersistence.core.ts), so its `done` proposes no completion record. Its approvals and questions (an ask_user, its chat
+ * blocks) are proposed as any turn's, and a failure as any turn's failure.
+ * One that called show_to_user is an ordinary completion, the exchange rules
+ * below included.
  *
  * send_to_thread exchanges. While agents hand a task back and forth, only
  * the exchange's end is a completion to call the user to. No completion is
@@ -172,6 +183,12 @@ export interface AttentionServiceOptions {
   getRun?: (ownerUserId: string, runId: string) => AgentRunDtoV1 | null;
   /** A turn whose completion notifies nobody: a multi-model branch's answer or review (its synthesis does). */
   isHandOffTurn?: (turnId: string) => boolean;
+  /**
+   * The turn is a collaboration turn the user's view folds (services/collaborationTurn turnViewOf).
+   * Counted, such a turn called show_to_user: the agent chose to tell the user, so no hand-off rule
+   * keeps its notification back.
+   */
+  isFoldedTurn?: (nodeId: string, turnId: string) => boolean;
   /** The agent's name, read at decision time (the Companion's displayName); DEFAULT_COMPANION_NAME without it. */
   assistantName?: () => string;
   /** The agent's panel is open and focused in some window: its conversation's updates are seen there. */
@@ -253,6 +270,11 @@ interface MessageSender {
   turnId: string;
 }
 
+/** An undeliverable wake's record, in failureAttentionCopy's form: the chat's title, then what went wrong. */
+function wakeUndeliverableCopy(threadTitle: string | null | undefined, detail: string): { title: string; body: string } {
+  return { title: threadTitle || 'Conversation', body: detail ? `Michi couldn't continue this chat: ${detail}` : "Michi couldn't continue this chat" };
+}
+
 function nodeKey(nodeId: string): string {
   return `node:${nodeId}`;
 }
@@ -265,6 +287,11 @@ const WORKFLOW_KEY_PREFIX = 'workflow:';
 
 function workflowApprovalKey(nodeId: string, approvalId: string): string {
   return `${WORKFLOW_KEY_PREFIX}${encodeURIComponent(nodeId)}:${encodeURIComponent(approvalId)}`;
+}
+
+/** A script workflow's own ask (workflows/gates.ts), not a tool approval. */
+function isScriptAsk(approval: WorkflowApprovalDto): boolean {
+  return approval.kind === 'question' || approval.kind === 'budget' || approval.kind === 'diverged';
 }
 
 function scheduledRunKey(runId: string): string {
@@ -358,6 +385,7 @@ export class AttentionService {
   private readonly wakes: AttentionWakeFacts;
   private readonly getRun?: (ownerUserId: string, runId: string) => AgentRunDtoV1 | null;
   private readonly isHandOffTurn?: (turnId: string) => boolean;
+  private readonly isFoldedTurn?: (nodeId: string, turnId: string) => boolean;
   private readonly assistantName?: () => string;
   private readonly agentPanelFocused?: () => boolean;
   private readonly level: () => AttentionLevel;
@@ -410,6 +438,7 @@ export class AttentionService {
     this.wakes = options.wakes ?? new AttentionWakeFacts();
     this.getRun = options.getRun;
     this.isHandOffTurn = options.isHandOffTurn;
+    this.isFoldedTurn = options.isFoldedTurn;
     this.assistantName = options.assistantName;
     this.agentPanelFocused = options.agentPanelFocused;
     this.level = options.level ?? (() => 'all');
@@ -547,22 +576,26 @@ export class AttentionService {
           return;
         }
         this.proposeNodeFact(nodeId, turnId, (facts) => {
-          // Only this turn's own completion counts.
-          if (facts.lastCompletedTurnId !== turnId) return null;
-          // Its chat blocks wait on the user: a question, seen or not, hand-off or not (see the header).
-          const asked = this.chatBlockQuestion(nodeId, facts);
+          // Only this turn's own completion counts. A silent collaboration turn counts none.
+          const counted = facts.lastCompletedTurnId === turnId;
+          // Its chat blocks wait on the user: a question, seen or not, hand-off or not, silent or
+          // not (see the header). Uncounted, the reply asking must be this turn's own.
+          const asked = this.chatBlockQuestion(nodeId, facts, counted ? undefined : turnId);
           if (asked) return asked;
+          if (!counted) return null;
           // A completion only until a focused window saw it.
           if (facts.seenCompletionSeq >= facts.completionSeq) return null;
-          // A hand-off within a send_to_thread exchange: the exchange's end notifies instead.
-          if (senderWaiting || this.isExchangeHandOff(nodeId, turnId) || this.isHandOffTurn?.(turnId)) return null;
+          // A hand-off within a send_to_thread exchange: the exchange's end notifies instead. What an
+          // agent showed the user from a folded turn (a counted one called show_to_user) always notifies.
+          const shownToUser = this.isFoldedTurn?.(nodeId, turnId) ?? false;
+          if (!shownToUser && (senderWaiting || this.isExchangeHandOff(nodeId, turnId) || this.isHandOffTurn?.(turnId))) return null;
           return {
             fact: `completion:${facts.completionSeq}`,
             kind: 'finished',
             reason: 'completed',
-            ...completionAttentionCopy(facts.assistant ? agentNoticeTitle(this.agentName(), 'reply') : facts.title),
+            ...completionAttentionCopy(facts.assistant ? agentNoticeTitle(this.agentName(), 'reply') : facts.title, facts.answerText),
           };
-        });
+        }, turnId);
         return;
       }
       case CHAT_STREAM_EVENTS.error: {
@@ -581,10 +614,14 @@ export class AttentionService {
     }
   }
 
-  /** The question a reply's chat blocks ask while one still waits on the user; null when none does. */
-  private chatBlockQuestion(nodeId: string, facts: NodeAttentionFacts): NodeFactSpec | null {
+  /**
+   * The question a reply's chat blocks ask while one still waits on the user;
+   * null when none does. With `ofTurn`, only that turn's reply asks.
+   */
+  private chatBlockQuestion(nodeId: string, facts: NodeAttentionFacts, ofTurn?: string): NodeFactSpec | null {
     const ask = this.repository.chatBlockAsk(facts.ownerUserId, nodeId);
     if (!ask?.waiting) return null;
+    if (ofTurn !== undefined && this.repository.turnReplyId(ofTurn) !== ask.messageId) return null;
     return {
       fact: blockWaitFact(ask.messageId),
       kind: 'needs_input',
@@ -601,6 +638,39 @@ export class AttentionService {
       reason: 'error',
       ...failureAttentionCopy(facts.assistant ? this.agentName() : facts.title, message),
     }));
+  }
+
+  /**
+   * A wake Michi owed the chat ran out of delivery attempts
+   * (services/wakes/wakeDispatcher.ts): the turn that should have carried the
+   * chat on never started. Unlike a turn's failure, no turn of the chat is
+   * named, so a later turn does not make it stale before it is decided.
+   */
+  wakeUndeliverable(nodeId: string, wakeId: string, detail: string): void {
+    if (this.stopped) return;
+    try {
+      const key = nodeKey(nodeId);
+      this.propose({
+        key,
+        settle: () => {},
+        build: () => {
+          const facts = this.repository.nodeFacts(nodeId);
+          if (!facts || facts.hidden) return null;
+          return {
+            ownerUserId: facts.ownerUserId,
+            key,
+            fact: `wake:${encodeURIComponent(wakeId)}`,
+            kind: 'failed',
+            reason: 'error',
+            ...wakeUndeliverableCopy(facts.assistant ? this.agentName() : facts.title, detail),
+            target: { type: 'node', nodeId, workspaceId: facts.workspaceId },
+            createdAt: this.clock.now(),
+          };
+        },
+      });
+    } catch (error) {
+      this.onError('attention could not record an undeliverable wake', error);
+    }
   }
 
   /** The agent's name for its own conversation's records; the default name when there is none to read. */
@@ -636,7 +706,7 @@ export class AttentionService {
             kind: completed ? 'finished' : 'failed',
             reason: completed ? 'run_completed' : 'run_failed',
             title: `${name} ${completed ? 'completed' : 'failed'}`,
-            body: current.resultBundle?.handoff.conclusion || current.task,
+            body: agentRunEndNoticeBody(current),
             target: { type: 'agent_run', runId: current.id, workspaceId: current.workspaceId },
             createdAt: this.clock.now(),
           };
@@ -662,10 +732,12 @@ export class AttentionService {
   }
 
   private handleWorkflowRun(run: WorkflowRunDtoV1): void {
-    const nodeId = run.runtime === 'michi' ? null : run.nodeId;
+    const nodeId = run.nodeId;
     const shown = new Set<string>();
     if (nodeId) {
       for (const approval of run.approvals ?? []) {
+        // A Michi run's tool approvals mirror its branches' chat requests, which notify by themselves.
+        if (run.runtime === 'michi' && !isScriptAsk(approval)) continue;
         const key = workflowApprovalKey(nodeId, approval.id);
         shown.add(key);
         const hosts = this.workflowApprovals.get(key);
@@ -696,13 +768,14 @@ export class AttentionService {
         if (this.workflowApprovals.get(key) !== hosts) return null;
         const facts = this.repository.nodeFacts(nodeId);
         if (!facts || facts.hidden) return null;
+        const question = approval.kind === 'question';
         return {
           ownerUserId: facts.ownerUserId,
           key,
           fact: `approval:${approval.requestedAt}`,
           kind: 'needs_input',
-          reason: 'approval',
-          title: 'Workflow approval needed',
+          reason: question ? 'question' : 'approval',
+          title: question ? 'Workflow needs your answer' : isScriptAsk(approval) ? 'Workflow needs you' : 'Workflow approval needed',
           body: approval.title || 'A workflow step is waiting for your approval',
           target: { type: 'node', nodeId, workspaceId: facts.workspaceId },
           createdAt: this.clock.now(),
@@ -1253,13 +1326,13 @@ export class AttentionService {
     if (active && facts.has(active.fact)) this.resolveRecord(active, 'stale');
   }
 
-  private proposeNodeFact(nodeId: string, turnId: string, describe: (facts: NodeAttentionFacts) => NodeFactSpec | null): void {
+  private proposeNodeFact(nodeId: string, turnId: string, describe: (facts: NodeAttentionFacts) => NodeFactSpec | null, completedTurnId?: string): void {
     const key = nodeKey(nodeId);
     this.propose({
       key,
       settle: () => {},
       build: () => {
-        const facts = this.repository.nodeFacts(nodeId);
+        const facts = this.repository.nodeFacts(nodeId, completedTurnId);
         if (!facts || facts.hidden) return null;
         const latest = this.latestTurn.get(nodeId);
         if (latest !== undefined && latest !== turnId) return null;

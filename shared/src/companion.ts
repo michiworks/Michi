@@ -109,6 +109,8 @@ export type CompanionItemSubtype =
   // CRs waiting on the user's review
   | 'cr_review_requested'
   | 'cr_review_stale'
+  // CRs by people the user watches (`cr.author` watches)
+  | 'cr_watched'
   // Pipelines
   | 'pipeline_blocked'
   | 'pipeline_recovered'
@@ -279,6 +281,151 @@ export function michiPauseEnd(pauseFor: MichiPauseFor, now: number): number {
   return end.getTime();
 }
 
+// ── Watches ─────────────────────────────────────────────────────────────────
+
+/**
+ * What a watch reads. Each kind is one fetcher in the backend source that
+ * owns it (backend services/companion/watchKinds.ts lists every kind with
+ * its rules): the reading stays code, what is watched is data the user and
+ * the agent edit.
+ * - `cr.author`: the open CRs one person authored (their review
+ *   from-user list), optionally only those touching some packages; the CR
+ *   source reads it (sources/cr.ts).
+ * - `cr.rule`: open CRs by some authors, for some reviewers, in some
+ *   packages, each part optional and each a list (CompanionRuleEntry): the
+ *   CR source reads whichever part is the fewest lists and filters by the
+ *   rest. One author and no reviewers is a `cr.author` watch instead.
+ * - `pipeline`: one pipeline's health; the pipeline source reads it
+ *   (sources/pipeline.ts). `sources.pipeline.watch` mirrors these.
+ * A new kind is a name here, its rules in watchKinds.ts and its reads in a
+ * source.
+ */
+export type CompanionWatchKind = 'cr.author' | 'cr.rule' | 'pipeline';
+
+export const COMPANION_WATCH_KINDS: readonly CompanionWatchKind[] = Object.freeze(['cr.author', 'cr.rule', 'pipeline']);
+
+/** The source whose polls read a kind. */
+export const COMPANION_WATCH_SOURCE: Readonly<Record<CompanionWatchKind, CompanionConfigurableSource>> = Object.freeze({
+  'cr.author': 'cr',
+  'cr.rule': 'cr',
+  pipeline: 'pipeline',
+});
+
+export interface CompanionWatch {
+  /** `<kind>:<subject>`: one watch per subject. */
+  id: string;
+  kind: CompanionWatchKind;
+  /** What it watches: an alias (`cr.author`), a pipeline name (`pipeline`), `r-<hash>` of its parts (`cr.rule`). */
+  subject: string;
+  /** `cr.author` and `cr.rule`: package names (`*` matches any run of characters, case-insensitive); empty: every CR. */
+  packages: string[];
+  /** `cr.rule` only: whose CRs (CompanionRuleEntry); empty: anyone's. */
+  authors?: string[];
+  /** `cr.rule` only: whose review they wait on (CompanionRuleEntry); empty: anyone's. */
+  reviewers?: string[];
+  /** `cr.author` and `cr.rule`: how its news reaches the user (pipelines keep their own: blocked in prod interrupts). */
+  notify: CompanionSeverity;
+  /** Who added it: the user (Settings) or the agent (its tool, or a card the user applied). */
+  origin: 'user' | 'agent';
+  /** Why it is there, one line; null for none. */
+  note: string | null;
+  addedAt: number;
+}
+
+export const companionWatchId = (kind: CompanionWatchKind, subject: string): string => `${kind}:${subject}`;
+
+/**
+ * One author or reviewer of a `cr.rule`: `me` (the Code reviews alias, as it
+ * is when read), an alias, or a team Michi looks up and refreshes daily:
+ * `team:<name>` an directory team, `reports:<alias>` a manager's direct
+ * reports (organization directory), `owners:<package>` the team owning a package's package catalog.
+ */
+export type CompanionRuleEntry = string;
+
+export type CompanionRuleEntryKind = 'me' | 'alias' | 'team' | 'reports' | 'owners';
+
+export function companionRuleEntryKind(entry: CompanionRuleEntry): CompanionRuleEntryKind {
+  if (entry === 'me') return 'me';
+  const colon = entry.indexOf(':');
+  const prefix = colon > 0 ? entry.slice(0, colon) : '';
+  return prefix === 'team' || prefix === 'reports' || prefix === 'owners' ? prefix : 'alias';
+}
+
+/** An entry in words: "you", "caseylee", "demo-team", "morgandemo’s reports", "ExamplePortal owners". */
+export function companionRuleEntryLabel(entry: CompanionRuleEntry): string {
+  const kind = companionRuleEntryKind(entry);
+  const value = entry.slice(entry.indexOf(':') + 1);
+  if (kind === 'me') return 'you';
+  if (kind === 'reports') return `${value}’s reports`;
+  if (kind === 'owners') return `${value} owners`;
+  return kind === 'team' ? value : entry;
+}
+
+/** A CR rule in words: "CRs by demo-team for alexdemo in ExampleSuite*", "CRs in ExamplePortal". */
+export function companionCrRuleText(rule: { authors?: readonly string[]; reviewers?: readonly string[]; packages?: readonly string[] }): string {
+  const list = (entries: readonly string[]) => entries.map(companionRuleEntryLabel).join(entries.length > 2 ? ', ' : ' or ');
+  const parts = ['CRs'];
+  if (rule.authors?.length) parts.push(`by ${list(rule.authors)}`);
+  if (rule.reviewers?.length) parts.push(`for ${list(rule.reviewers)}`);
+  if (rule.packages?.length) parts.push(`in ${rule.packages.join(', ')}`);
+  return parts.join(' ');
+}
+
+/**
+ * What the user's own scopes are, as entries of the same list (the agent's
+ * companion_edit_watch lists them first): the CRs they wrote, the reviews
+ * waiting on them, their favorite pipelines. Their switches stay where they
+ * were (`sources.cr.enabled`, `includeReviews`, `includeFavorites`); `cr.mine`
+ * is the Code reviews switch itself, so only the other two can be turned off
+ * on their own.
+ */
+export type CompanionPresetWatchId = 'cr.mine' | 'cr.review' | 'pipeline.favorites';
+
+export interface CompanionPresetWatch {
+  id: CompanionPresetWatchId;
+  label: string;
+  on: boolean;
+  /** Can be turned on and off by itself (not cr.mine, which is the source's switch). */
+  toggles: boolean;
+}
+
+export function companionPresetWatches(settings: Pick<CompanionSettings, 'sources'>): CompanionPresetWatch[] {
+  const { cr, pipeline } = settings.sources;
+  return [
+    { id: 'cr.mine', label: 'Your CRs', on: cr.enabled, toggles: false },
+    { id: 'cr.review', label: 'Reviews waiting on you', on: cr.enabled && cr.includeReviews, toggles: true },
+    { id: 'pipeline.favorites', label: 'Your favorite pipelines', on: pipeline.enabled && pipeline.includeFavorites, toggles: true },
+  ];
+}
+
+/** A watch as a card (watches.update: `{add?: CompanionWatchInput[], remove?: watch ids}`) or the tool adds it: the kind and subject (a `cr.rule` has none: its parts make it), and what may narrow or quiet it. */
+/** A team a CR rule names, as Michi last looked it up (Settings shows who is in it). */
+export interface CompanionWatchTeamDto {
+  /** The rule's entry: `team:…`, `reports:…` or `owners:…`. */
+  entry: string;
+  source: 'directory' | 'organization directory' | 'package catalog';
+  /** The directory team (for `owners:`, the one the package catalog names); null for a manager's reports. */
+  team: string | null;
+  members: number;
+  at: number;
+}
+
+/** POST /companion/watches/parse: a sentence as a rule, not saved yet, and the teams it names. */
+export interface CompanionWatchParseDto {
+  watch: CompanionWatch;
+  teams: CompanionWatchTeamDto[];
+}
+
+export interface CompanionWatchInput {
+  kind: CompanionWatchKind;
+  subject?: string;
+  packages?: string[];
+  authors?: string[];
+  reviewers?: string[];
+  notify?: CompanionSeverity;
+  note?: string | null;
+}
+
 export interface CompanionSettings {
   /**
    * Always true: whether Michi works is Pause Michi alone (`paused`). Kept so
@@ -303,16 +450,32 @@ export interface CompanionSettings {
       alias: string | null;
       /** Watch CRs waiting on the user's review. */
       includeReviews: boolean;
+      /** Michi starts reviewing a CR asked of the user, or by someone the user watches, by itself (backend itemWork.ts runCompanionPrework). */
+      prework: boolean;
     };
     pipeline: CompanionSourceSettings & {
-      /** Pipeline names to watch in addition to favorites. */
+      /**
+       * Pipeline names to watch in addition to favorites: the subjects of the
+       * `pipeline` watches, in order. Derived from `watches` when read (and
+       * stored alongside, for a version that reads only this); a patch of
+       * it replaces those watches.
+       */
       watch: string[];
       /** Watch the user's favorite pipelines from GetPipelinesRelevantToUser. */
       includeFavorites: boolean;
+      /** Michi starts finding why a watched pipeline fails by itself (backend itemWork.ts runCompanionPrework). */
+      prework: boolean;
     };
     email: CompanionSourceSettings;
     calendar: CompanionSourceSettings;
   };
+  /**
+   * What Michi watches besides the user's own scopes (companionPresetWatches),
+   * in the order added. A patch replaces the list. Stored settings from
+   * before watches existed read their pipeline watch list as `pipeline`
+   * watches.
+   */
+  watches: CompanionWatch[];
   /** The old Check every: no longer read; the polls run every COMPANION_POLL_MINUTES. Stays readable for a version. */
   pollMinutes: number;
   heartbeat: { enabled: boolean; intervalMinutes: CompanionHeartbeatMinutes };
@@ -366,11 +529,12 @@ export const DEFAULT_COMPANION_SETTINGS: CompanionSettings = Object.freeze({
   displayName: DEFAULT_COMPANION_NAME,
   sources: {
     michi: { enabled: true },
-    cr: { enabled: false, alias: null, includeReviews: true },
-    pipeline: { enabled: false, watch: [], includeFavorites: true },
+    cr: { enabled: false, alias: null, includeReviews: true, prework: false },
+    pipeline: { enabled: false, watch: [], includeFavorites: true, prework: false },
     email: { enabled: false },
     calendar: { enabled: false },
   },
+  watches: [],
   pollMinutes: 5,
   heartbeat: { enabled: true, intervalMinutes: 60 },
   quietHours: { enabled: true, start: '20:00', end: '08:00' },
@@ -426,6 +590,8 @@ export type CompanionCardKind =
   | 'conversation.start'
   | 'reminder.add'
   | 'watch.add'
+  /** Add, change or remove what Michi watches (CompanionWatchesUpdatePayload); `watch.add` is a reminder about one item. */
+  | 'watches.update'
   /** Replace the user's rules text; only ever applied by the user. */
   | 'rules.update'
   /**

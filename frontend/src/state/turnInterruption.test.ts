@@ -30,6 +30,18 @@ describe('buildResumePrompt', () => {
     expect(prompt.text.indexOf('[END INTERRUPTED TURN]')).toBeLessThan(prompt.text.indexOf('The user pressed Resume'));
   });
 
+  it('carries an interrupted Agent Run wake turn on from the prompt its message kept', () => {
+    const handoff = 'Background Agent work reached its Watch condition.\n\nRun IDs: run-1\n\nrun-1: Tests pass';
+    const prompt = buildResumePrompt([
+      user('u0', 'Delegate the tests'),
+      assistant('a0', 'Delegated; I will be woken.'),
+      user('u1', handoff, { agentRunWake: { kind: 'end', runIds: ['run-1'] } }),
+      assistant('a1', 'Merging the Run'),
+    ])!;
+    expect(prompt.text).toContain(`Interrupted request:\n${handoff}`);
+    expect(prompt.text).not.toContain('Delegate the tests');
+  });
+
   it('names expired credentials, not a restart, as what cut the turn off', () => {
     const turn = [user('u1', 'Deploy the stack'), assistant('a1', 'Synthesizing.')];
     expect(buildResumePrompt(turn)!.text).toContain('cut off when Michi restarted');

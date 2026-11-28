@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { backendNow, recordBackendObservation, resetBackendClocksForTest } from './backendClock';
+import { backendNow, recordBackendObservation, rendererTimeOf, resetBackendClocksForTest } from './backendClock';
 
 afterEach(() => resetBackendClocksForTest());
 
@@ -55,5 +55,17 @@ describe('backendNow', () => {
     expect(backendNow('remote', 62_000)).toBe(2_000);
     expect(backendNow('local', 62_000)).toBe(62_000);
     expect(backendNow(undefined, 62_000)).toBe(62_000);
+  });
+});
+
+describe('rendererTimeOf', () => {
+  it('is now without a time, and the backend moment moved by the confirmed offset, never in the future', () => {
+    expect(rendererTimeOf(undefined, 'a1', 50_000)).toBe(50_000);
+    expect(rendererTimeOf(40_000, 'a1', 50_000)).toBe(40_000);
+    // The renderer runs 60s ahead of the backend, confirmed by live frames.
+    recordBackendObservation('a1', 1_000, 61_010);
+    recordBackendObservation('a1', 2_000, 62_020);
+    expect(rendererTimeOf(1_500, 'a1', 63_000)).toBe(1_500 + 60_010);
+    expect(rendererTimeOf(9_000, 'a1', 63_000)).toBe(63_000);
   });
 });

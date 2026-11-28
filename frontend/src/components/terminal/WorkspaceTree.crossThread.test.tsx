@@ -28,64 +28,21 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-function StoreProbe({ outRef }: { outRef: { current: ReturnType<typeof useChatStore> | null } }) {
-  outRef.current = useChatStore();
-  return null;
-}
-
 function setupSeeded(seed: { projects: Project[]; nodes: Record<string, ChatNodeState> }) {
   localStorage.setItem(
     'michi:v1:state',
     JSON.stringify({ version: 2, projects: seed.projects, nodes: seed.nodes, activeProjectId: 'p1' }),
   );
   localStorage.setItem('michi:migrated', '1');
-  const storeRef: { current: ReturnType<typeof useChatStore> | null } = { current: null };
+  const ref: { current: SidebarProbeValue | null } = { current: null };
   render(
     <PrefsProvider>
       <ChatProvider>
-        <StoreProbe outRef={storeRef} />
+        <SidebarProbe outRef={ref} />
       </ChatProvider>
     </PrefsProvider>,
   );
-  return storeRef;
-}
-
-// Mirror WorkspaceTree.selectBranch's plain-click branch.
-function clickBranchAcrossThread(
-  store: ReturnType<typeof useChatStore>,
-  nodeId: string,
-) {
-  const owningProject = store.projects.find(
-    (p) => !p.deletedAt && p.chatIds.includes(nodeId),
-  );
-  if (!owningProject) throw new Error('owning project missing');
-  // Resolve owning tree by walking branch edges back to a root.
-  const parentOf = new Map<string, string>();
-  for (const e of owningProject.edges) {
-    if (e.kind !== undefined && e.kind !== 'branch') continue;
-    parentOf.set(e.target, e.source);
-  }
-  let cur: string | undefined = nodeId;
-  let owningTreeId: string | null = null;
-  while (cur) {
-    const matched = owningProject.trees.find((t) => t.rootNodeId === cur);
-    if (matched) { owningTreeId = matched.id; break; }
-    cur = parentOf.get(cur);
-  }
-  if (!owningTreeId) throw new Error('owning tree missing');
-  const crossesThread =
-    owningProject.id !== store.activeProjectId ||
-    owningTreeId !== owningProject.activeTreeId;
-  if (crossesThread) {
-    store.openPaneInTree(owningProject.id, owningTreeId, nodeId);
-    if (owningProject.id !== store.activeProjectId) store.selectProject(owningProject.id);
-    if (owningTreeId !== owningProject.activeTreeId) {
-      store.activateTree(owningTreeId, owningProject.id);
-    }
-  } else {
-    store.openPane(nodeId);
-  }
-  store.setFocusedNodeId(nodeId);
+  return ref;
 }
 
 function crossWorkspaceFixture() {
@@ -117,20 +74,20 @@ function crossWorkspaceFixture() {
 
 describe('cross-thread branch click', () => {
   it('cross workspace: clicks branchB in p2 → p2/tB activated, focus on branchB, pane = [branchB]', async () => {
-    const storeRef = setupSeeded(crossWorkspaceFixture());
-    await waitFor(() => expect(storeRef.current?.activeProject?.id).toBe('p1'));
+    const ref = setupSeeded(crossWorkspaceFixture());
+    await waitFor(() => expect(ref.current?.store.activeProject?.id).toBe('p1'));
 
     act(() => {
-      clickBranchAcrossThread(storeRef.current!, 'branchB');
+      ref.current!.sidebar.selectBranch('branchB', { metaKey: false, ctrlKey: false, shiftKey: false } as never);
     });
 
     await waitFor(() => {
-      expect(storeRef.current?.activeProject?.id).toBe('p2');
+      expect(ref.current?.store.activeProject?.id).toBe('p2');
     });
-    expect(storeRef.current?.activeProject?.activeTreeId).toBe('tB');
-    expect(storeRef.current?.focusedNodeId).toBe('branchB');
-    expect(storeRef.current?.openPanes).toEqual(['branchB']);
-    expect(storeRef.current?.focusedPane).toBe('branchB');
+    expect(ref.current?.store.activeProject?.activeTreeId).toBe('tB');
+    expect(ref.current?.store.focusedNodeId).toBe('branchB');
+    expect(ref.current?.store.openPanes).toEqual(['branchB']);
+    expect(ref.current?.store.focusedPane).toBe('branchB');
   });
 });
 

@@ -11,7 +11,7 @@ import ResizeHandle from '../ResizeHandle';
 import { useOverlayFocus } from '../ui/useOverlayFocus';
 import { rowGeom, rowPadding, spinePadding, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
 import './sidebar.css';
-import { AgentIcon, UserIcon } from './icons';
+import { UserIcon } from './icons';
 import {
   SidebarConnectionChip,
   SidebarViewPanel,
@@ -51,8 +51,6 @@ interface NarrowOverlayDrag {
   active: boolean;
 }
 
-/** Sidebar scrollbars appear on pointer/focus entry, then linger this long. */
-const SCROLLBAR_LINGER_MS = 700;
 /** Fallback settle if the width transitionend never fires (reduced motion,
  *  an interrupted transition, or a browser that skips the event). The
  *  authoritative clock is the transition itself (`--t-enter`, 180ms). */
@@ -77,7 +75,6 @@ const SIDEBAR_DENSITY: Record<
 export default function TerminalSidebar({
   activePage,
   workspaceReady = true,
-  customAgentsEnabled = false,
   onNav,
   onOpenPalette,
   areaContent,
@@ -90,7 +87,6 @@ export default function TerminalSidebar({
 }: {
   activePage: PageId;
   workspaceReady?: boolean;
-  customAgentsEnabled?: boolean;
   onNav: (p: PageId) => void;
   /** The narrow drawer's Search button (⌘K), placed beside the view tabs. Wide windows keep it in the Topbar. */
   onOpenPalette?: () => void;
@@ -108,28 +104,6 @@ export default function TerminalSidebar({
   const { prefs, setPref } = usePrefs();
   const asideRef = useRef<HTMLElement>(null);
   const [isResizing, setIsResizing] = useState(false);
-  // Scrollbars are a pointer affordance: quiet while the pointer is elsewhere,
-  // visible on entry, and held for a short linger after leaving so crossing the
-  // sidebar edge (or a portalled menu) does not make the bar blink.
-  const [scrollbarsQuiet, setScrollbarsQuiet] = useState(true);
-  const scrollbarTimer = useRef<number | undefined>(undefined);
-  const showScrollbars = useCallback(() => {
-    if (scrollbarTimer.current !== undefined) {
-      window.clearTimeout(scrollbarTimer.current);
-      scrollbarTimer.current = undefined;
-    }
-    setScrollbarsQuiet(false);
-  }, []);
-  const quietScrollbarsSoon = useCallback(() => {
-    if (scrollbarTimer.current !== undefined) window.clearTimeout(scrollbarTimer.current);
-    scrollbarTimer.current = window.setTimeout(() => {
-      scrollbarTimer.current = undefined;
-      setScrollbarsQuiet(true);
-    }, SCROLLBAR_LINGER_MS);
-  }, []);
-  useEffect(() => () => {
-    if (scrollbarTimer.current !== undefined) window.clearTimeout(scrollbarTimer.current);
-  }, []);
   // The shell passes fresh handlers on every render; the rows hold stable ones
   // so the memoised contents below are not rebuilt by a render that changed nothing.
   const openPaletteRef = useRef(onOpenPalette);
@@ -145,7 +119,6 @@ export default function TerminalSidebar({
         <SidebarContents
           activePage={activePage}
           workspaceReady={workspaceReady}
-          customAgentsEnabled={customAgentsEnabled}
           onNav={onNav}
           phoneDrawer={narrowMode}
           onOpenPalette={narrowMode && hasPalette ? openPalette : undefined}
@@ -153,7 +126,7 @@ export default function TerminalSidebar({
       )}
       <SidebarConnectionChip />
     </>,
-    [areaContent, activePage, workspaceReady, customAgentsEnabled, onNav, narrowMode, hasPalette, openPalette],
+    [areaContent, activePage, workspaceReady, onNav, narrowMode, hasPalette, openPalette],
   );
 
   // A drag keeps its width here and saves it to prefs once, on release: a pref
@@ -319,12 +292,6 @@ export default function TerminalSidebar({
         ? 'width var(--t-enter) cubic-bezier(.4,0,1,1)'
         : 'width var(--t-enter) cubic-bezier(0,0,.2,1)',
   };
-  const scrollbarHandlers = {
-    onPointerEnter: showScrollbars,
-    onPointerLeave: quietScrollbarsSoon,
-    onFocusCapture: showScrollbars,
-    onBlurCapture: quietScrollbarsSoon,
-  };
   const body = (
     <div
       className="terminal-sidebar-content"
@@ -355,9 +322,8 @@ export default function TerminalSidebar({
             key="overlay"
             asideRef={asideRef}
             rowStyle={geom.style}
-            scrollbars={scrollbarsQuiet ? 'quiet' : 'visible'}
             style={asideStyle}
-            handlers={{ ...scrollbarHandlers, onClickCapture: noteChoice, onKeyDownCapture: noteKeyChoice }}
+            handlers={{ onClickCapture: noteChoice, onKeyDownCapture: noteKeyChoice }}
             onClose={onCloseOverlay}
             drag={overlayDrag}
           >
@@ -373,10 +339,8 @@ export default function TerminalSidebar({
       ref={asideRef}
       className="terminal-sidebar"
       data-row-style={geom.style}
-      data-scrollbars={scrollbarsQuiet ? 'quiet' : 'visible'}
       data-collapsed={collapsed || undefined}
       style={asideStyle}
-      {...scrollbarHandlers}
     >
       {body}
       {!collapsed && (
@@ -459,7 +423,6 @@ function adjustsSelection(target: EventTarget | null): boolean {
 function NarrowSidebarOverlay({
   asideRef,
   rowStyle,
-  scrollbars,
   style,
   handlers,
   onClose,
@@ -468,9 +431,8 @@ function NarrowSidebarOverlay({
 }: {
   asideRef: React.RefObject<HTMLElement | null>;
   rowStyle: string;
-  scrollbars: 'quiet' | 'visible';
   style: React.CSSProperties;
-  handlers: Pick<React.HTMLAttributes<HTMLElement>, 'onPointerEnter' | 'onPointerLeave' | 'onFocusCapture' | 'onBlurCapture' | 'onClickCapture' | 'onKeyDownCapture'>;
+  handlers: Pick<React.HTMLAttributes<HTMLElement>, 'onClickCapture' | 'onKeyDownCapture'>;
   onClose?: () => void;
   drag?: NarrowOverlayDrag;
   children: React.ReactNode;
@@ -542,7 +504,6 @@ function NarrowSidebarOverlay({
         // The narrow overlay closes on any Esc: a layer under the ⌘J panel
         // ("shell"), which its Esc yields to when the page has focus.
         data-escape-layer={present ? 'shell' : undefined}
-        data-scrollbars={scrollbars}
         aria-hidden={present ? undefined : true}
         inert={!present}
         tabIndex={-1}
@@ -559,10 +520,9 @@ function NarrowSidebarOverlay({
   );
 }
 
-function SidebarContents({ activePage, workspaceReady, customAgentsEnabled, onNav, phoneDrawer, onOpenPalette }: {
+function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpenPalette }: {
   activePage: PageId;
   workspaceReady: boolean;
-  customAgentsEnabled: boolean;
   onNav: (p: PageId) => void;
   phoneDrawer: boolean;
   onOpenPalette?: () => void;
@@ -597,7 +557,7 @@ function SidebarContents({ activePage, workspaceReady, customAgentsEnabled, onNa
       )}
     </SidebarViewPanel>
     </>}
-    <BottomNav activePage={activePage} customAgentsEnabled={customAgentsEnabled} onNav={onNav} geom={geom} />
+    <BottomNav activePage={activePage} onNav={onNav} geom={geom} />
   </>;
 }
 
@@ -727,19 +687,17 @@ function BottomNavItem({
 
 function BottomNav({
   activePage,
-  customAgentsEnabled,
   onNav,
   geom,
 }: {
   activePage: PageId;
-  customAgentsEnabled: boolean;
   onNav: (p: PageId) => void;
   geom: RowGeom;
 }) {
   // Home is the logo, ⌘0 and New chat; Workspaces is By project's "All N ›"
   // and ⌘O. What is left here are the optional pages.
   const nav = { activePage, onNav, geom };
-  if (!customAgentsEnabled && !PROFILE_PAGE_ENABLED) return null;
+  if (!PROFILE_PAGE_ENABLED) return null;
 
   return (
     // The phone drawer draws a hairline over it and fades the list into it (sidebar.css).
@@ -750,12 +708,7 @@ function BottomNav({
         flexShrink: 0,
       }}
     >
-      {customAgentsEnabled && (
-        <BottomNavItem {...nav} id="agents" glyph={<AgentIcon />} label="Agents" />
-      )}
-      {PROFILE_PAGE_ENABLED && (
-        <BottomNavItem {...nav} id="profile" glyph={<UserIcon />} label="Profile" />
-      )}
+      <BottomNavItem {...nav} id="profile" glyph={<UserIcon />} label="Profile" />
     </div>
   );
 }

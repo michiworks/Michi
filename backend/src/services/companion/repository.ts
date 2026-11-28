@@ -295,7 +295,7 @@ interface ItemRow {
 const SUBTYPES: Record<CompanionItemSubtype, true> = {
   michi_waiting: true, michi_stalled: true, michi_done: true, michi_scheduled_failed: true,
   cr_needs_attention: true, cr_approved: true, cr_merged: true, cr_stale: true, cr_unpublished: true,
-  cr_review_requested: true, cr_review_stale: true,
+  cr_review_requested: true, cr_review_stale: true, cr_watched: true,
   pipeline_blocked: true, pipeline_recovered: true,
   email_unread: true, meeting_soon: true, calendar_conflict: true,
   system_auth: true, system_source_error: true,

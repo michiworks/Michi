@@ -43,6 +43,7 @@ describe('the undo of a user write', () => {
     expect(pageEditLabel([{ op: 'delete', id: 'b1' }], ' Plan ')).toBe('Deleted a block in “Plan”');
     expect(pageEditLabel([{ op: 'move', id: 'b1', after: null }])).toBe('Moved a block');
     expect(pageEditLabel([{ op: 'delete', id: 'b1' }, { op: 'delete', id: 'b2' }], 'Plan')).toBe('Changed blocks in “Plan”');
+    expect(pageEditLabel([{ op: 'delete', id: 'n1' }], 'card.html', 'note')).toBe('Deleted a note in “card.html”');
   });
 
   it('takes each batch a write made once', () => {

@@ -56,7 +56,7 @@ const permission: PermissionRequest = {
   title: 'Run npm test?',
   options: [
     { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
-    { optionId: 'once', kind: 'allow_once', name: 'Allow Once' },
+    { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
   ],
 };
 store.set(baseNode);
@@ -178,7 +178,7 @@ describe('TPane bottom slot: permission banner ↔ composer', () => {
     await waitFor(() => expect(banner()).toBeTruthy());
     expect(composerCard()).toBeNull();
     expect(transcript().style.paddingBottom).toMatch(/^calc\(12px \+ var\(/);
-    expect(screen.getByRole('button', { name: 'Allow Once' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
 
     act(() => store.set({ ...baseNode, pendingPermission: null }));
     // The answered banner can no longer be answered while it leaves.
@@ -335,7 +335,7 @@ describe('TPane read-only (a Scheduled-only run)', () => {
     expect(transcript().style.paddingBottom).toMatch(/^calc\(12px \+ var\(/);
     act(() => store.set({ ...baseNode, pendingPermission: permission }));
     await waitFor(() => expect(banner()).toBeTruthy());
-    expect(screen.getByRole('button', { name: 'Allow Once' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeTruthy();
     act(() => store.set({ ...baseNode, pendingPermission: null }));
     await waitFor(() => expect(document.querySelector('[aria-label="Permission request"]')).toBeNull());
     expect(composerCard()).toBeNull();

@@ -1,7 +1,9 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { activeTreeRootNodeId, shallowArrayEqual, useChatActions, useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
+import { useLiveNodeIds, usePaneStatuses } from '../../state/nodeStatusHooks';
+import type { ChatNodeState } from '../../state/chatTypes';
 import { buildTree, type TreeNode } from '../../state/tree';
 import { paneTitle } from '../../state/paneLabels';
 import { useCloseOtherPanes } from '../../state/closeOtherPanes';
@@ -9,7 +11,7 @@ import { DUR, EASE } from '../../motion/tokens';
 import ContextMenu, { MenuPresence, menuOpenKey } from '../ContextMenu';
 import { PopoverSurface } from '../ui/Popover';
 import { branchMotionAllowed, branchMotionReduced, isFreshBranch, playBranchFlight, pulseBranchTarget, type BranchFlightOrigin } from './branchMotion';
-import { BranchIcon, CloseIcon, strokeFor } from './icons';
+import { BranchIcon, CloseIcon, PaneSwitchIcon } from './icons';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import './mobile.css';
 
@@ -36,19 +38,29 @@ export function MobilePaneSwitcher() {
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
   const panes = tabPanes ?? openPanes;
-  const aliveIds = useStructuralSelector(nodes => Object.keys(nodes).filter(key => nodes[key].projectId === activeProject?.id && !nodes[key].deletedAt), shallowArrayEqual);
+  // The workspace's live nodes, from the node status index: one set until one is added, trashed or restored.
+  const alive = useLiveNodeIds(activeProject?.id);
   const rows = useMemo(() => {
     const root = activeProject && activeTreeRootNodeId(activeProject);
-    const alive = new Set(aliveIds);
     const result: { id: string; depth: number }[] = [];
     const add = (node: TreeNode) => { result.push({ id: node.nodeId, depth: node.depth }); node.children.forEach(add); };
     if (root && alive.has(root)) add(buildTree(root, activeProject!.edges, key => alive.has(key)));
     for (const paneId of panes) if (paneItems[paneId]?.kind !== 'browser' && !result.some(row => row.id === paneId)) result.push({ id: paneId, depth: 0 });
     return result;
-  }, [activeProject, aliveIds, panes, paneItems]);
-  const titles = useStructuralSelector(nodes => rows.map(row => paneTitle(nodes[row.id], paneItems[row.id]) || 'Untitled'), shallowArrayEqual);
-  const statuses = useStructuralSelector(nodes => rows.map(row => nodes[row.id]?.status === 'streaming' && !nodes[row.id]?.visibleResponseComplete ? 'streaming' : nodes[row.id]?.status === 'error' ? 'error' : 'idle'), shallowArrayEqual);
-  const temporaries = useStructuralSelector(nodes => rows.map(row => !paneItems[row.id] && nodes[row.id]?.temporary === true), shallowArrayEqual);
+  }, [activeProject, alive, panes, paneItems]);
+  const rowIds = useMemo(() => rows.map(row => row.id), [rows]);
+  // Stable selectors, so the structure version's cache holds between renders.
+  const titlesSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>) => rows.map(row => paneTitle(nodes[row.id], paneItems[row.id]) || 'Untitled'),
+    [rows, paneItems],
+  );
+  const titles = useStructuralSelector(titlesSelector, shallowArrayEqual);
+  const statuses = usePaneStatuses(rowIds);
+  const temporariesSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>) => rows.map(row => !paneItems[row.id] && nodes[row.id]?.temporary === true),
+    [rows, paneItems],
+  );
+  const temporaries = useStructuralSelector(temporariesSelector, shallowArrayEqual);
   const dismiss = (restore = true) => { setOpen(false); if (restore) trigger.current?.focus({ preventScroll: true }); };
   useEffect(() => { setOpen(false); }, [activeProject?.id, activeProject?.activeTreeId]);
   useEffect(() => { if (!open) setRowMenu(null); }, [open]);
@@ -114,7 +126,9 @@ export function MobilePaneSwitcher() {
   // doesn't read as the hamburger that opens a drawer. Sized by mobile.css.
   return <>
     <button ref={trigger} type="button" className="mobile-pane-trigger t-icon-btn" aria-label="Switch pane" aria-expanded={open} aria-controls={id} data-working={working ? 'true' : undefined}
-      onClick={() => setOpen(value => !value)}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeFor(20, 24)} strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M10 18h10" /><path className="mobile-pane-trigger__live" d="M10 12h10" /></svg></button>
+      onClick={() => setOpen(value => !value)}>
+      <PaneSwitchIcon size={20} liveLineClassName="mobile-pane-trigger__live" />
+    </button>
     <AnimatePresence>{open && <PopoverSurface key="list" ref={panel} role="navigation" aria-label="Branches and panes" right={12} top={52}
       width="min(300px, calc(100vw - 24px))" maxHeight="calc(100dvh - 76px)" className="mobile-pane-list" glass exit={LIST_EXIT}>
       <div id={id} onBlur={event => {
@@ -149,7 +163,7 @@ export function MobilePaneSwitcher() {
         { id: 'close', label: 'Close', run: () => closePane(rowMenu.id) },
         {
           id: 'close-others',
-          label: 'Close Others',
+          label: 'Close others',
           disabled: !canCloseOtherPanes(rowMenu.id),
           run: () => closeOtherPanes(rowMenu.id),
         },

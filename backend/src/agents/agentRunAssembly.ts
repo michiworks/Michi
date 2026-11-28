@@ -1,10 +1,12 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { RUN_EXTERNAL_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import path from 'node:path';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import {
+  AgentRunEventType,
   AgentRunStatus,
+  isDelegatedSubagentRun,
   MAX_RUN_TTL_MS,
+  type AgentRunEventV1,
   type AgentPermissionPolicyV1,
   type AgentRunDtoV1,
 } from 'michi-shared';
@@ -16,11 +18,14 @@ import {
   BuiltinAgentCapabilitySource,
 } from '../services/agentCapabilityCatalog';
 import { AgentRunsRepository } from '../services/agentRunsRepository';
+import { callerPermissionPort } from '../services/runs/callerContext';
+import { subscribeRunChanges } from '../services/runs/runEvents';
+import { readRunFeedHeader } from '../services/runs/runFeedReads';
+import { AgentRunActionsService, createRunGitHandoffResolver } from '../services/agentRunActions';
 import { effectiveDelegationPolicyForChat, proposeDelegationPolicy } from '../services/delegationPolicies';
 import { getDb, runInTransaction } from '../services/db';
 import { getMichiDataDir } from '../services/dataDir';
-import { chatTargetUnavailable } from '../services/chatTarget';
-import { getNode, getWorkspace, listWorkspaces } from '../services/dbRepository';
+import { getWorkspace, listWorkspaces } from '../services/dbRepository';
 import { workspaceOwnerMatches } from '../services/agentOwner';
 import { AgentRunApiService, type AgentRunRouteService } from '../routes/agentRuns';
 import type { AgentRunSseDeps } from '../routes/agentRunSse';
@@ -29,6 +34,7 @@ import { AgentRunWatchCoordinator } from './runs/agentRunWatchCoordinator';
 import { AgentRunRetention } from './runs/agentRunRetention';
 import { DefaultExecutionEnvironmentProvider } from './runs/executionEnvironment';
 import { GitWorktreeEnvironment } from './runs/gitWorktreeEnvironment';
+import type { ResolveRunGitHandoff } from './runs/runGitHandoff';
 import { isWithinRoot } from './tools/pathSandbox';
 import { FileRunContextSnapshotStore } from './runs/runContextSnapshotStore';
 import { RuntimeRunExecutor } from './runs/runtimeRunExecutor';
@@ -48,7 +54,9 @@ import {
   type AgentRunWorkspaceResolver,
   type ParentContinuationSink,
   type RunContextSnapshotStore,
+  type WatchWakePort,
 } from './runs/ports';
+import { createAgentRunWakeSources, parentContinuationPrompt, type AgentRunWakeSource } from './runs/agentRunWakeSources';
 import { getRuntime } from './registry';
 import { createAgentRunToolBridge, type AgentRunToolBridgeDeps, type AgentRunToolInvoker, type DelegationPolicyPort } from './runToolBridge';
 import type { ActiveTurnResolver, AgentRunCaller } from './agentRunInvocation';
@@ -59,16 +67,14 @@ import {
   type ParentDeliveryRecordStore,
 } from './agentRunParentDelivery';
 import type { ChatManager } from '../services/chatManager';
-import { chatHub as defaultChatHub, type ChatHub } from './chatHub';
-import { acquireSessionRestoreLock } from '../services/nativeResume';
-import { isRegisteredLiveSession, startUnderRestoreLock } from './requestedTurnStart';
-import type { ThreadMessagingDeps } from './threadMessageTool';
+import { chatHub as defaultChatHub, type ChatHub, type TurnFinalizedEvent } from './chatHub';
+import type { WorkflowAgentRunsPort } from '../services/workflows/executors/runExecutor';
 import { log } from '../services/logger';
+import { externalToolReadOnly } from '../services/externalToolGateway';
 
-const execFileAsync = promisify(execFile);
-
-/** The builtin tools a spawned Run gets when its definition names none: reads and the web, and edits and commands when it writes. */
-const RUN_READ_TOOLS = ['read', 'ls', 'grep', 'find', 'web_search', 'fetch_content'];
+/** The builtin tools a spawned Run gets when its definition names none: reads and the web, and edits and commands when it writes.
+ * A Claude Run's allowlist maps web_search and fetch_content to its WebSearch and WebFetch. */
+const RUN_READ_TOOLS = [...RUN_EXTERNAL_TOOL_NAMES, 'read', 'ls', 'grep', 'find', 'web_search', 'fetch_content'];
 const RUN_WRITE_TOOLS = ['write', 'edit', 'bash'];
 
 const DEFAULT_HEARTBEAT_MS = 10_000;
@@ -113,6 +119,12 @@ export interface AgentRunAssemblyDeps {
   contexts?: RunContextSnapshotStore;
   notifier?: AgentRunNotifier;
   parentSink?: ParentContinuationSink;
+  /**
+   * The wakes owed Parent chats (server.ts: wakeStore and the wake
+   * dispatcher): a fired chat Watch's run_end wake and a waiting Run's
+   * run_question wake. Absent: nothing schedules them in this process.
+   */
+  wakes?: WatchWakePort;
   resourceCleaner?: AgentRunResourceCleaner;
   workspaces?: AgentRunWorkspaceResolver;
   activeTurns?: ActiveTurnResolver;
@@ -219,62 +231,29 @@ class WatchDeliveryRecordStore implements ParentDeliveryRecordStore {
   }
 }
 
-export class ProductionParentTarget {
-  constructor(
-    private readonly chatManager: ChatManager,
-    private readonly hub: ChatHub,
-    private readonly coordinator: AgentRunCoordinator,
-    /** nativeResume.acquireSessionRestoreLock and isRegisteredLiveSession, as for send_to_thread. */
-    private readonly restore: Pick<ThreadMessagingDeps, 'acquireRestoreLock' | 'isLiveSession'>,
-  ) {}
+/**
+ * Continues a Parent Run when a wake Watch of it fires: the handoff goes in
+ * as the Parent's queued input. A Parent chat's wake is a run_end wake the
+ * wake dispatcher delivers (agents/runs/agentRunWakeSources.ts), never this.
+ */
+class ProductionParentTarget {
+  constructor(private readonly coordinator: AgentRunCoordinator) {}
 
   async continueParent(input: ParentContinuationDeliveryInput): Promise<'delivered' | 'undeliverable'> {
-    const prompt = [
-      'Background Agent work reached its Watch condition.',
-      `Run IDs: ${input.runIds.join(', ')}`,
-      input.handoff,
-      'Continue the Parent task using only this compact handoff. Do not assume access to worker transcripts.',
-    ].join('\n\n');
-    if (input.parentNodeId) {
-      // Archived, in the Trash or moved since the Watch was set: the wake has nowhere to run.
-      if (chatTargetUnavailable(getNode(input.parentNodeId), input.workspaceId)) return 'undeliverable';
-      const session = await this.chatManager.ensureParentSession({
-        ownerUserId: input.ownerUserId,
-        workspaceId: input.workspaceId,
-        nodeId: input.parentNodeId,
-      });
-      if (!session) return 'undeliverable';
-      const nodeId = input.parentNodeId;
-      const release = await this.restore.acquireRestoreLock(nodeId);
-      const turn = await startUnderRestoreLock(release, session, this.restore.isLiveSession, () => this.hub.startRequestedSelfTurn({
-        chatId: session.id,
-        nodeId,
-        ownerUserId: input.ownerUserId,
-        turnId: input.requestedTurnId,
-        text: prompt,
-        session,
-      }));
-      await turn.done;
-      return this.hub.requestedTurnStatus(input.requestedTurnId) === 'completed'
-        ? 'delivered'
-        : 'undeliverable';
+    if (input.parentNodeId || !input.parentRunId) return 'undeliverable';
+    const parent = this.coordinator.check(input.ownerUserId, input.parentRunId);
+    if (!parent?.activeAttemptId) return 'undeliverable';
+    try {
+      const accepted = await this.coordinator.input(input.ownerUserId, parent.id, {
+        version: 1,
+        text: parentContinuationPrompt(input.runIds, input.handoff),
+        mode: 'queued',
+        expectedAttemptId: parent.activeAttemptId,
+      }, input.deliveryId);
+      return accepted ? 'delivered' : 'undeliverable';
+    } catch {
+      return 'undeliverable';
     }
-    if (input.parentRunId) {
-      const parent = this.coordinator.check(input.ownerUserId, input.parentRunId);
-      if (!parent?.activeAttemptId) return 'undeliverable';
-      try {
-        const accepted = await this.coordinator.input(input.ownerUserId, parent.id, {
-          version: 1,
-          text: prompt,
-          mode: 'queued',
-          expectedAttemptId: parent.activeAttemptId,
-        }, input.deliveryId);
-        return accepted ? 'delivered' : 'undeliverable';
-      } catch {
-        return 'undeliverable';
-      }
-    }
-    return 'undeliverable';
   }
 }
 
@@ -296,12 +275,12 @@ class DefaultWorkspaceResolver implements AgentRunWorkspaceResolver {
 export class FileSystemRunCleaner implements AgentRunResourceCleaner {
   private readonly contextsRoot: string;
   private readonly worktreesRoot: string;
-  private readonly leasesRoot: string;
+  private readonly worktrees: GitWorktreeEnvironment;
 
   constructor(dataDir: string, private readonly contexts: RunContextSnapshotStore) {
     this.contextsRoot = path.resolve(dataDir, 'agent-runs', 'context-snapshots');
     this.worktreesRoot = path.resolve(dataDir, 'agent-runs', 'worktrees');
-    this.leasesRoot = path.resolve(dataDir, 'agent-runs', 'environment-leases');
+    this.worktrees = new GitWorktreeEnvironment({ dataRoot: dataDir });
   }
 
   async cleanup(runId: string): Promise<void> {
@@ -329,28 +308,7 @@ export class FileSystemRunCleaner implements AgentRunResourceCleaner {
     if (environment.kind !== 'git_worktree' || !environment.cwd) return;
     const worktree = path.resolve(environment.cwd);
     if (!isWithinRoot(worktree, this.worktreesRoot)) throw new Error('Run worktree escaped the Michi data directory');
-    for (const name of await readdir(this.leasesRoot).catch(() => [] as string[])) {
-      const directory = path.join(this.leasesRoot, name);
-      const markerPath = path.join(directory, 'lease.json');
-      let marker: { sourceRepositoryRoot?: string; worktreePath?: string };
-      try { marker = JSON.parse(await readFile(markerPath, 'utf8')); } catch { continue; }
-      if (path.resolve(marker.worktreePath ?? '') !== worktree || !marker.sourceRepositoryRoot) continue;
-      await execFileAsync('git', ['worktree', 'remove', '--force', worktree], {
-        cwd: marker.sourceRepositoryRoot,
-        timeout: 20_000,
-      }).catch((error) => { throw new Error(`Run worktree cleanup failed: ${(error as Error).message}`); });
-      await rm(worktree, { recursive: true, force: true });
-      await rm(directory, { recursive: true, force: true });
-      return;
-    }
-    if (await exists(worktree)) throw new Error('Run worktree ownership marker is missing');
-  }
-}
-
-async function exists(filePath: string): Promise<boolean> {
-  try { await readFile(path.join(filePath, '.git')); return true; }
-  catch {
-    try { return (await readdir(filePath)).length >= 0; } catch { return false; }
+    await this.worktrees.discardWorktree(worktree);
   }
 }
 
@@ -376,17 +334,19 @@ export class AgentRunAssembly {
   private readonly timerHandles = new Set<unknown>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly activeTurns: ActiveTurnResolver;
+  private readonly hub: ChatHub;
+  private readonly gitHandoff: ResolveRunGitHandoff;
   private readonly platformPolicy: AgentPermissionPolicyV1;
   private readonly delegation: DelegationPolicyPort;
   private readonly defaultCapabilities: NonNullable<AgentRunToolBridgeDeps['defaultCapabilities']>;
+  /** The folder a Run of this workspace starts from, as the coordinator resolves it: spawn_agent asks whether it is Git. */
+  private readonly workspaceCwd: NonNullable<AgentRunToolBridgeDeps['workspaceCwd']>;
   private watchSubscription: (() => void) | null = null;
   private startPromise: Promise<AgentRunRecoverySummary> | null = null;
   private started = false;
   private stopping = false;
   private accepting = true;
   private admissionOpen: boolean;
-  private watchEvaluationRunning = false;
-  private watchEvaluationDirty = false;
 
   constructor(deps: AgentRunAssemblyDeps) {
     const initialEnabled = deps.enabled ?? false;
@@ -419,9 +379,12 @@ export class AgentRunAssembly {
     };
     // An allowlist runtime (Claude, Pi) runs only the tools a definition names; the others keep their own.
     this.defaultCapabilities = (ownerUserId, workspaceId, runtimeId, writes) => {
-      if (registry.get(runtimeId)?.nativeToolMode !== 'allowlist') return { version: 1, entries: [] };
+      const adapter = registry.get(runtimeId);
+      if (!adapter) return { version: 1, entries: [] };
+      const defaults = adapter.nativeToolMode === 'allowlist'
+        ? [...RUN_READ_TOOLS, ...(writes ? RUN_WRITE_TOOLS : [])] : RUN_EXTERNAL_TOOL_NAMES;
       const available = new Set(catalog.list(ownerUserId, workspaceId).map((entry) => entry.id));
-      const toolRefs = [...RUN_READ_TOOLS, ...(writes ? RUN_WRITE_TOOLS : [])].filter((id) => available.has(id));
+      const toolRefs = defaults.filter((id) => available.has(id));
       return catalog.resolve({ ownerUserId, workspaceId, definitionScope: 'workspace', toolRefs, skillRefs: [], mcpServerRefs: [] });
     };
     this.definitionService = deps.definitionService ?? new AgentDefinitionService({
@@ -431,12 +394,16 @@ export class AgentRunAssembly {
     });
     this.repository = deps.repository ?? new AgentRunsRepository({ now: () => this.clock.now() });
     const workspaces = deps.workspaces ?? new DefaultWorkspaceResolver(defaultCwd, platformPolicy);
+    this.workspaceCwd = (ownerUserId, workspaceId) => workspaces.resolve(ownerUserId, workspaceId).cwd;
     const allowedRoots = [dataDir, ...listWorkspaces().flatMap((workspace) => workspace.cwd ? [workspace.cwd] : [])];
     const contexts = deps.contexts ?? new FileRunContextSnapshotStore({ dataDir, allowedSourceRoots: allowedRoots });
     const cleaner = deps.resourceCleaner ?? new FileSystemRunCleaner(dataDir, contexts);
     this.resourceCleaner = cleaner;
+    const worktrees = new GitWorktreeEnvironment({ dataRoot: dataDir, now: () => this.clock.now() });
+    const gitHandoff = createRunGitHandoffResolver(worktrees, workspaces);
+    this.gitHandoff = gitHandoff;
     const environments = new DefaultExecutionEnvironmentProvider({
-      worktrees: new GitWorktreeEnvironment({ dataRoot: dataDir, now: () => this.clock.now() }),
+      worktrees,
       now: () => this.clock.now(),
     });
     const notifier = deps.notifier ?? { notify: async () => {} };
@@ -447,9 +414,11 @@ export class AgentRunAssembly {
       capabilities: catalog,
       contexts,
       environments,
-      executor: deps.executor ?? new RuntimeRunExecutor({ registry }),
+      settleWorktree: (run) => gitHandoff(run, true),
+      executor: deps.executor ?? new RuntimeRunExecutor({ registry, externalToolReadOnly }),
       workspaces,
       notifier,
+      parentPermissions: callerPermissionPort(this.repository),
       parentSink: placeholderSink,
       resourceCleaner: cleaner,
       clock: this.clock,
@@ -458,15 +427,17 @@ export class AgentRunAssembly {
       maxRunTtlMs: MAX_RUN_TTL_MS,
     });
     const hub = deps.chatHub ?? defaultChatHub;
+    this.hub = hub;
     const productionParentSink = deps.parentSink ?? (deps.chatManager
-      ? new AgentRunParentDelivery(new WatchDeliveryRecordStore(), new ProductionParentTarget(deps.chatManager, hub, this.coordinator,
-        { acquireRestoreLock: acquireSessionRestoreLock, isLiveSession: isRegisteredLiveSession }))
+      ? new AgentRunParentDelivery(new WatchDeliveryRecordStore(), new ProductionParentTarget(this.coordinator))
       : placeholderSink);
-    this.watches = deps.watches ?? new AgentRunWatchCoordinator(this.repository, notifier, productionParentSink, this.clock);
+    this.watches = deps.watches ?? new AgentRunWatchCoordinator(this.repository, notifier, productionParentSink, this.clock,
+      this.gitHandoff, deps.wakes ?? null);
     const api = new AgentRunApiService(this.coordinator, this.repository, this.watches);
     this.routeService = this.guardedRouteService(api);
     this.sse = { source: this.repository, events: this.coordinator.events, now: () => this.clock.now() };
-    this.retention = deps.retention ?? new AgentRunRetention(this.repository, cleaner);
+    this.retention = deps.retention ?? new AgentRunRetention(this.repository, cleaner,
+      new AgentRunActionsService({ runs: this.repository, worktrees, definitions: this.definitionService }));
     this.recoverySource = deps.recoverySource ?? new SqliteRecoverySource(this.repository);
     this.activeTurns = deps.activeTurns ?? {
       resolve: (input) => hub.resolveActiveInvocationAnchor({
@@ -509,6 +480,38 @@ export class AgentRunAssembly {
     return this.enabled ? this.createToolInvoker(caller) : null;
   }
 
+  /**
+   * What a script workflow's agent() steps start their Runs through
+   * (services/workflows/executors/runExecutor.ts): spawns behind the same
+   * admission as spawn_agent, the coordinator's events, and the
+   * capabilities a Run gets by default. Null while Agent Runs are off.
+   */
+  workflowRuns(): WorkflowAgentRunsPort | null {
+    if (!this.enabled) return null;
+    return {
+      spawn: (input) => this.withSpawnAdmission(() => this.coordinator.spawn(input)),
+      start: (ownerUserId, runId) => { this.trackBackground(this.coordinator.start(ownerUserId, runId).catch(() => null)); },
+      get: (ownerUserId, runId) => this.coordinator.check(ownerUserId, runId),
+      cancel: (ownerUserId, runId, reason) => this.coordinator.cancel(ownerUserId, runId, reason),
+      subscribe: (runId, listener) => this.coordinator.events.subscribe(runId, listener),
+      stopReason: (ownerUserId, runId) => this.repository.listAttempts(ownerUserId, runId).at(-1)?.error?.message ?? null,
+      defaultCapabilities: (ownerUserId, workspaceId, runtimeId, writes) => this.defaultCapabilities(ownerUserId, workspaceId, runtimeId, writes),
+    };
+  }
+
+  /**
+   * The run_end and run_question wake sources (agents/runs/agentRunWakeSources.ts)
+   * server.ts registers with the wake dispatcher: they park while Agent Runs are off.
+   */
+  wakeSources(): AgentRunWakeSource[] {
+    return createAgentRunWakeSources({ enabled: () => this.enabled, repository: this.repository, gitHandoff: this.gitHandoff });
+  }
+
+  /** The runtimes an Agent Run can run on here: those with a Run adapter that are registered. */
+  runRuntimeIds(): readonly string[] {
+    return this.delegation.runtimeIds();
+  }
+
   createToolInvoker(caller: AgentRunCaller): AgentRunToolInvoker {
     const invoker = createAgentRunToolBridge({
       caller,
@@ -517,9 +520,12 @@ export class AgentRunAssembly {
       coordinator: this.coordinator,
       repository: this.repository,
       watches: this.watches,
+      gitHandoff: this.gitHandoff,
       maxConcurrentRuns: this.platformPolicy.maxConcurrentRuns,
       delegation: this.delegation,
       defaultCapabilities: this.defaultCapabilities,
+      workspaceCwd: this.workspaceCwd,
+      threadRuns: { get: readRunFeedHeader, subscribe: subscribeRunChanges },
     });
     return {
       invoke: (name, args, meta) => {
@@ -543,24 +549,38 @@ export class AgentRunAssembly {
       failures: [],
     };
     if (!this.enabled) return summary;
-    await this.recoverRunnableRuns(summary);
+    await this.recoverRunnableRuns(summary, true);
     const watchRecovery = await this.watches.recoverStartupWatches();
     summary.watchesEvaluated = watchRecovery.activeEvaluated;
     summary.deliveriesRetried = watchRecovery.deliveriesRetried;
     summary.failures.push(...watchRecovery.failures.map((failure) => ({ id: failure.watchId, message: failure.message })));
+    // Boot does not wait for the wakes: each waits until its Parent chat can take the turn.
+    this.logWatchDeliveryFailures(watchRecovery.deliveries);
     return summary;
   }
 
-  private async recoverRunnableRuns(summary: AgentRunRecoverySummary): Promise<void> {
+  private logWatchDeliveryFailures(deliveries: Promise<Array<{ watchId: string; message: string }>> | undefined): void {
+    if (!deliveries) return;
+    this.trackBackground(deliveries.then((failures) => {
+      for (const failure of failures) log.warn('boot', 'Agent Run watch delivery failed; will retry', failure);
+    }));
+  }
+
+  private async recoverRunnableRuns(summary: AgentRunRecoverySummary, atStartup = false): Promise<void> {
     let afterId: string | null = null;
     while (true) {
       const page = this.recoverySource.list(afterId, 100);
       if (!page.length) break;
       for (const record of page) {
         const run = record.run;
-        if (run.status === AgentRunStatus.Waiting) {
-          summary.waiting += 1;
-          continue;
+        if (run.status === AgentRunStatus.Waiting || run.status === AgentRunStatus.Recovering) {
+          const recovered = await this.coordinator.recoverWaitingRun(run, atStartup);
+          if (recovered !== 'skipped') summary.reclaimed += 1;
+          if (recovered === 'failed') continue;
+          if (run.status === AgentRunStatus.Waiting && recovered === 'skipped') {
+            summary.waiting += 1;
+            continue;
+          }
         }
         if (run.status === AgentRunStatus.Preparing || run.status === AgentRunStatus.Running) {
           if (record.leaseExpiresAt === null || record.leaseExpiresAt > this.clock.now()) continue;
@@ -580,6 +600,7 @@ export class AgentRunAssembly {
 
   async runMaintenance(): Promise<void> {
     if (!this.enabled || this.stopping) return;
+    const watchRecovery = this.trackBackground(this.watches.recoverStartupWatches());
     const recovery: AgentRunRecoverySummary = {
       launched: 0, reclaimed: 0, waiting: 0, watchesEvaluated: 0,
       deliveriesRetried: 0, failures: [],
@@ -588,11 +609,19 @@ export class AgentRunAssembly {
     for (const failure of recovery.failures) {
       log.warn('boot', 'Agent Run lease recovery failed; will retry', failure);
     }
+    // A chat purged after its Watch fired leaves that Watch with no Parent: nothing can deliver it.
+    const orphaned = this.repository.settleOrphanedWakeWatches();
+    if (orphaned > 0) log.info('boot', 'Agent Run watches without a Parent settled', { count: orphaned });
     const scopes = getDb().prepare('SELECT DISTINCT owner_user_id, workspace_id FROM agent_runs')
       .all() as Array<{ owner_user_id: string; workspace_id: string }>;
     for (const scope of scopes) {
       await this.retention.cleanupExpired(scope.owner_user_id, scope.workspace_id, this.clock.now());
     }
+    const swept = await watchRecovery;
+    for (const failure of swept.failures) {
+      log.warn('boot', 'Agent Run watch recovery failed; will retry', failure);
+    }
+    this.logWatchDeliveryFailures(swept.deliveries);
   }
 
   async start(): Promise<AgentRunRecoverySummary> {
@@ -602,7 +631,9 @@ export class AgentRunAssembly {
 
     const startPromise = (async () => {
       this.accepting = true;
-      const unsubscribe = this.coordinator.events.subscribeAll(() => this.scheduleWatchEvaluation());
+      const stopEvents = this.coordinator.events.subscribeAll((event) => this.scheduleWatchEvaluation(event));
+      const stopTurns = this.hub.onTurnFinalized((turn) => this.wakeWaitRunsAfter(turn));
+      const unsubscribe = () => { stopEvents(); stopTurns(); };
       try {
         const summary = await this.recoverStartup();
         if (!this.enabled || this.stopping) {
@@ -649,8 +680,6 @@ export class AgentRunAssembly {
     this.started = false;
   }
 
-  activeTimerCount(): number { return this.timerHandles.size; }
-
   private scheduleRecurring(callback: () => void, intervalMs: number): void {
     if (intervalMs <= 0 || this.stopping) return;
     const tick = () => {
@@ -664,6 +693,7 @@ export class AgentRunAssembly {
   }
 
   private trackBackground<T>(promise: Promise<T>): Promise<T> {
+    if (this.background.has(promise)) return promise;
     this.background.add(promise);
     void promise.then(
       () => this.background.delete(promise),
@@ -692,20 +722,49 @@ export class AgentRunAssembly {
     if (timer) clearTimeout(timer);
   }
 
-  private scheduleWatchEvaluation(): void {
-    if (!this.enabled || this.stopping) return;
-    if (this.watchEvaluationRunning) {
-      this.watchEvaluationDirty = true;
+  private scheduleWatchEvaluation(event: AgentRunEventV1): void {
+    const { runId, type, payload } = event;
+    if (this.stopping) return;
+    for (const watch of this.enabled ? this.repository.listActiveWatchesForRun(runId) : []) {
+      this.trackBackground(this.watches.evaluate(watch.ownerUserId, watch.id));
+    }
+    if (type === AgentRunEventType.InteractionResolved && payload && typeof payload === 'object' && !Array.isArray(payload)
+      && typeof payload.interactionId === 'string') {
+      // The question's wake is no longer owed; one already starting runs (its shouldStart re-checks).
+      this.watches.questionAnswered(payload.interactionId);
       return;
     }
-    this.watchEvaluationRunning = true;
-    const task = (async () => {
-      do {
-        this.watchEvaluationDirty = false;
-        await this.watches.recoverStartupWatches();
-      } while (this.watchEvaluationDirty && !this.stopping);
-    })().finally(() => { this.watchEvaluationRunning = false; });
-    this.trackBackground(task);
+    if (type !== AgentRunEventType.InteractionRequested || !payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+    if (payload.kind === 'permission') {
+      // An old or external producer can still have committed a pending permission. Reconcile it
+      // against its attempt and lease before returning. Never schedule a permission attention turn.
+      if (typeof payload.interactionId !== 'string') return;
+      const run = this.repository.getRunForCommittedEvent(event);
+      if (run?.status === AgentRunStatus.Waiting && run.activeAttemptId === event.attemptId && isDelegatedSubagentRun(run)) {
+        this.trackBackground(this.coordinator.start(run.ownerUserId, runId));
+      }
+      return;
+    }
+    if (this.enabled) this.trackBackground(this.watches.attendWaiting(runId));
+  }
+
+  /**
+   * A chat turn that ends while Runs it delegated with the default wait are
+   * still going did not wait them out, and nothing would tell the chat when
+   * they end. They become wake Runs, and the chat is woken as for any: once,
+   * with every result, and on a question meanwhile. A turn the user stopped
+   * leaves them as they are.
+   */
+  private wakeWaitRunsAfter(turn: TurnFinalizedEvent): void {
+    if (!this.enabled || this.stopping || turn.outcome === 'cancelled') return;
+    for (const { id, ownerUserId } of this.repository.listActiveWaitRunsForParentTurn(turn.nodeId, turn.turnId)) {
+      const run = this.repository.promoteWaitToWake(ownerUserId, id);
+      const watch = run ? this.watches.watchSpawnedRun(run) : null;
+      if (!watch) continue;
+      // It may have ended, or stopped for an answer, before it joined the Watch: no later event would say so.
+      this.trackBackground(this.watches.evaluate(ownerUserId, watch.id));
+      this.trackBackground(this.watches.attendWaiting(id));
+    }
   }
 
   private async withSpawnAdmission<T>(operation: () => Promise<T>): Promise<T> {

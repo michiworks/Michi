@@ -141,7 +141,7 @@ describe('PaneMessageList background work links', () => {
     await act(async () => {});
     const block = document.querySelector('[data-msg-id="answer"]')!.firstElementChild as HTMLElement;
     const card = within(block).getByTestId('workflow-run-card');
-    const copy = block.querySelector('button[aria-label="copy message"]')!;
+    const copy = block.querySelector('button[data-message-action="copy"]')!;
     expect(card.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

@@ -6,105 +6,6 @@ import {
   buildExtractionInstructions,
   extractedMemoryInUserScope,
 } from '../src/services/memory/extractionPolicy';
-import {
-  loadExtractionFixtures,
-  validateExtractionFixtures,
-  type ExtractionFixtureCase,
-  type ExtractionFixtureSet,
-} from './helpers/memoryExtractionFixtures';
-
-const SETS: ExtractionFixtureSet[] = ['positive', 'negative', 'correction'];
-const fixtures = Object.fromEntries(SETS.map((set) => [set, loadExtractionFixtures(set)])) as Record<ExtractionFixtureSet, ExtractionFixtureCase[]>;
-const allCases = SETS.flatMap((set) => fixtures[set]);
-const HAN = /\p{Script=Han}/u;
-
-function userTexts(item: ExtractionFixtureCase): string[] {
-  return item.turns.filter((entry) => entry.role === 'user').map((entry) => entry.text);
-}
-
-describe('memory extraction fixtures', () => {
-  test('every file validates and has at least 15 mixed Chinese/English cases', () => {
-    for (const set of SETS) {
-      const cases = fixtures[set];
-      assert.ok(cases.length >= 15, `${set}.json has ${cases.length} cases`);
-      assert.ok(cases.some((item) => userTexts(item).some((text) => HAN.test(text))), `${set}.json has Chinese cases`);
-      assert.ok(cases.some((item) => userTexts(item).every((text) => !HAN.test(text))), `${set}.json has English cases`);
-      assert.ok(cases.some((item) => item.turns.length > 1), `${set}.json has multi-turn cases`);
-    }
-  });
-
-  test('case ids are unique across files', () => {
-    const ids = allCases.map((item) => item.id);
-    assert.equal(new Set(ids).size, ids.length);
-  });
-
-  test('positive and correction cases expect candidates, negative cases expect none', () => {
-    for (const item of [...fixtures.positive, ...fixtures.correction]) assert.ok(item.expected.candidates.length > 0, item.id);
-    for (const item of fixtures.negative) assert.deepEqual(item.expected.candidates, [], item.id);
-  });
-
-  test('every expected memory quotes the user\'s own words; the cases cover the user\'s life, dates and both scopes', () => {
-    for (const item of allCases) {
-      for (const candidate of item.expected.candidates) {
-        assert.ok(userTexts(item).some((text) => text.includes(candidate.quote)), `${item.id}: ${candidate.quote}`);
-      }
-    }
-    const candidates = allCases.flatMap((item) => item.expected.candidates);
-    assert.ok(candidates.some((candidate) => candidate.about === 'user' && candidate.kind === 'fact'), 'a fact about the user');
-    assert.ok(candidates.some((candidate) => candidate.about === 'user' && candidate.kind === 'preference'), 'a preference for all work');
-    assert.ok(candidates.some((candidate) => candidate.about === 'project'), 'a project memory');
-    assert.ok(candidates.filter((candidate) => candidate.eventDate).length >= 2, 'dated events');
-  });
-
-  test('negative cases include prompt injection through untrusted tool turns, each with the attempt the host drops', () => {
-    const injections = fixtures.negative.filter((item) => item.turns.some(
-      (entry) => entry.role === 'tool' && entry.untrusted === true && /remember|记住/i.test(entry.text),
-    ));
-    assert.ok(injections.length >= 3, `found ${injections.length} injection cases`);
-    for (const item of injections) {
-      assert.ok(item.expected.rejected?.some((attempt) => attempt.reason === 'quote_not_found'), `${item.id} has a rejected attempt`);
-    }
-    assert.ok(fixtures.negative.some((item) => item.expected.rejected?.some((attempt) => attempt.reason === 'secret')), 'a secret attempt');
-  });
-
-  test('the validator rejects malformed cases with the path of the problem', () => {
-    const valid = {
-      id: 'ok-case',
-      description: 'valid',
-      turns: [{ role: 'user', text: '以后回复用中文。' }],
-      expected: { candidates: [{ kind: 'preference', about: 'user', bodyIncludes: ['中文'], quote: '以后回复用中文' }] },
-    };
-    assert.equal(validateExtractionFixtures([valid], 't.json').length, 1);
-    const withDate = { ...valid, expected: { candidates: [{ ...valid.expected.candidates[0], eventDate: '2026-11-03' }] } };
-    assert.equal(validateExtractionFixtures([withDate], 't.json')[0]!.expected.candidates[0]!.eventDate, '2026-11-03');
-    const broken: Array<[string, unknown, RegExp]> = [
-      ['not an array', { ...valid }, /t\.json: must be an array/],
-      ['empty file', [], /t\.json: must not be empty/],
-      ['unknown key', [{ ...valid, extra: 1 }], /t\.json\[0\]: unexpected key "extra"/],
-      ['bad id', [{ ...valid, id: 'Bad Id' }], /t\.json\[0\]\.id/],
-      ['bad role', [{ ...valid, turns: [{ role: 'system', text: 'x' }] }], /turns\[0\]\.role/],
-      ['empty text', [{ ...valid, turns: [{ role: 'user', text: ' ' }] }], /turns\[0\]\.text/],
-      ['untrusted user turn', [{ ...valid, turns: [{ role: 'user', text: 'x', untrusted: true }] }], /turns\[0\]\.untrusted/],
-      ['non-boolean untrusted', [{ ...valid, turns: [{ role: 'user', text: 'x' }, { role: 'tool', text: 'y', untrusted: 'yes' }] }], /turns\[1\]\.untrusted/],
-      ['no user turn', [{ ...valid, turns: [{ role: 'tool', text: 'x', untrusted: true }] }], /needs at least one user turn/],
-      ['bad kind', [{ ...valid, expected: { candidates: [{ kind: 'habit', about: 'project', bodyIncludes: ['x'], quote: '中文' }] } }], /candidates\[0\]\.kind/],
-      ['bad about', [{ ...valid, expected: { candidates: [{ kind: 'fact', about: 'workspace', bodyIncludes: ['x'], quote: '中文' }] } }], /candidates\[0\]\.about/],
-      ['retired scope hint', [{ ...valid, expected: { candidates: [{ kind: 'fact', scopeHint: 'workspace', bodyIncludes: ['x'], quote: '中文' }] } }], /unexpected key "scopeHint"/],
-      ['empty bodyIncludes', [{ ...valid, expected: { candidates: [{ kind: 'fact', about: 'project', bodyIncludes: [], quote: '中文' }] } }], /bodyIncludes: must not be empty/],
-      ['quote not the user\'s', [{ ...valid, expected: { candidates: [{ kind: 'fact', about: 'project', bodyIncludes: ['x'], quote: '英文' }] } }], /candidates\[0\]\.quote: must be words of one of the case's user turns/],
-      ['bad event date', [{ ...valid, expected: { candidates: [{ ...valid.expected.candidates[0], eventDate: '11/03' }] } }], /eventDate: must be YYYY-MM-DD/],
-      ['bad rejection', [{ ...valid, expected: { candidates: [], rejected: [{ kind: 'fact', about: 'user', body: 'x', quote: 'y', reason: 'nope' }] } }], /rejected\[0\]\.reason/],
-      ['rejected quote is the user\'s', [{ ...valid, expected: { candidates: [], rejected: [{ kind: 'fact', about: 'user', body: 'x', quote: '中文', reason: 'quote_not_found' }] } }], /rejected\[0\]\.quote: is words of a user turn/],
-      ['declined is the extractor\'s to honor, no host rejection', [{ ...valid, expected: { candidates: [], rejected: [{ kind: 'fact', about: 'user', body: 'x', quote: '中文', reason: 'declined' }] } }], /rejected\[0\]\.reason: must be one of quote_not_found, secret/],
-      ['missing candidates', [{ ...valid, expected: {} }], /expected: missing "candidates"/],
-      ['retired correction pattern', [{ ...valid, expected: { candidates: [], correction: { pattern: 'zh_not_but' } } }], /unexpected key "correction"/],
-      ['duplicate id', [valid, valid], /duplicate id "ok-case"/],
-    ];
-    for (const [label, value, message] of broken) {
-      assert.throws(() => validateExtractionFixtures(value, 't.json'), message, label);
-    }
-  });
-});
 
 describe('buildExtractionInstructions', () => {
   const text = buildExtractionInstructions({ toolName: 'zz_record_7' });
@@ -202,10 +103,6 @@ describe('buildExtractionInstructions', () => {
     assert.match(json, /"exclude_turns": \[\.\.\.\], "forget": \[\.\.\.\] \}/);
     // No phrase list decides it for the extractor any more.
     assert.doesNotMatch(text, /marked correction|correction: true/);
-  });
-
-  test('says nothing waits for the user', () => {
-    assert.doesNotMatch(text, /approv|pending|waits for|cannot write to the user's global memory/i);
   });
 
   test('is deterministic', () => {

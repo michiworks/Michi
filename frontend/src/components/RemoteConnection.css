@@ -179,6 +179,15 @@ button.remote-machine__more:focus-visible { outline: var(--focus-ring); outline-
 .remote-machine__workspace-archived { font-size: var(--fs-xs); color: var(--term-muted); }
 .remote-machine__workspace-path { display: block; color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 
+/* Sync settings: its switch at the row's end; turning it on asks, under it, whose settings to keep. */
+.remote-machine__sync { margin-top: 6px; min-width: 0; color: var(--term-mid); font-size: var(--fs-sm); }
+.remote-machine__sync-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+.remote-machine__sync-choice { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.remote-machine__sync-error { margin: 4px 0 0; color: var(--term-danger-text); }
+/* Local's Keep Michi running after you quit: a settings row (Settings links and search find it by name) at the size of Sync settings. */
+.remote-machine__keep.settings-row { margin-top: 6px; padding: 0; min-height: 24px; }
+.remote-machine__keep .settings-row__label { font-size: var(--fs-sm); font-weight: 400; color: var(--term-mid); }
+
 .remote-connections__actions,
 .remote-connection-form__actions {
   display: flex;
@@ -257,7 +266,7 @@ button.remote-machine__more:focus-visible { outline: var(--focus-ring); outline-
 .remote-connection-form .ui-select { min-width: 0; }
 .remote-connection-form__hint { margin: 0; }
 .remote-connection-form__actions { margin-top: 4px; }
-.remote-connection-form__actions .ui-btn:last-child { margin-left: auto; }
+.remote-connection-form :is(.ui-input, .ui-select) { background: var(--term-surface); }
 
 .remote-folder-picker { border-bottom: 1px solid var(--term-line); }
 .remote-folder-picker__entries { max-height: 180px; overflow-y: auto; margin: 12px 0; display: grid; gap: 2px; }
@@ -308,3 +317,15 @@ button.remote-machine__more:focus-visible { outline: var(--focus-ring); outline-
 .remote-update p:last-child { margin-bottom: 0; }
 .remote-update__heading { color: var(--term-fg); font-weight: 600; }
 .remote-update__versions { color: var(--term-muted); font-family: var(--font-mono); }
+
+.terminal-settings--drawer .remote-machine__sub { grid-column: 2 / -1; flex-wrap: wrap; }
+.terminal-settings--drawer .remote-machine__address { white-space: normal; overflow-wrap: anywhere; }
+.terminal-settings--drawer :is(.remote-machine__status, .remote-machine__more) { grid-row: 1; }
+
+.remote-connection-panel:has(> .remote-connect) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.remote-connection-panel > .remote-connect { display: contents; }
+.remote-connection-panel > .remote-connect > *, .remote-connection-panel:has(> .remote-connect) > h2,
+.remote-connection-panel:has(> .remote-connect) > .remote-connection-panel__heading { grid-column: 1 / -1; }
+.remote-connection-panel > .remote-connect > .remote-connect__entry { grid-column: 1; grid-row: 3; }
+.remote-connection-panel > .remote-connect + button { grid-column: 2; grid-row: 3; align-self: center; }
+.remote-connection-form .settings-form-footer { margin-inline: 0; }

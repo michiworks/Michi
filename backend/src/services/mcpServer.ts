@@ -1,3 +1,4 @@
+import { invokeRunExternalTool } from '../agents/runs/runWorkerTools';
 import { assertMaintenanceAuthority } from './pages/maintenanceRepository';
 import { createMaintenanceAccessTools } from './metaAgent/maintenanceAccess';
 import { openUrlTool } from '../agents/openUrlTool';
@@ -7,6 +8,10 @@ import { reportConversationNoChange } from './scheduledJobs/conversationBatch';
 import { chatSettingsTool } from './chatSettings';
 import { michiDocsTool } from './michiDocs';
 import { michiSkillsTool } from './skills/michiSkillsTool';
+import { listWorkflowsTool } from './workflows/listWorkflowsTool';
+import { scriptWorkflowsFeature } from './workflows/featureGate';
+import { isScriptRunBranch } from './workflows/store';
+import { SUBMIT_RESULT_DESCRIPTION, SUBMIT_RESULT_TOOL, runResultSlots, submitResultText, workflowStepFor } from './workflows/structuredResult';
 import { spawnBranchesOffered } from './spawnLimits';
 import { PAGE_TOOL_NAMES, type ActivePageTurnAttributionGetter, type PageToolName } from '../agents/pageToolNames';
 import { runPageTool } from '../agents/pageTools';
@@ -35,6 +40,7 @@ import {
 } from "michi-runtime/internal/mcp-host/index";
 import { mcpSlotProviderInternals } from "michi-runtime/internal/mcp-host/slotProviderInternals";
 import { ASK_USER_DESCRIPTION, ASK_USER_NOT_ANSWERED, ASK_USER_TOOL, parseAskUserQuestions } from "michi-runtime/internal/mcp-host/askUser";
+import { imageEventPayload } from "michi-runtime/internal/core/showImage";
 import { z } from "zod";
 import { FORM_FIELD_JSON_SCHEMA } from "michi-shared";
 import {
@@ -44,6 +50,7 @@ import { getNodeSessionBinding } from "./dbRepository";
 import {
     listEnabledBuiltinTools,
     AGENT_RUN_TOOL_DEFINITIONS,
+    agentRunToolDefinition,
     SUBMIT_AGENT_RESULT_DEFINITION,
     type BuiltinTool,
     type ParamField,
@@ -64,6 +71,7 @@ import {
     askUserThreadMessageApprover,
     sendToThreadTool,
 } from "../agents/threadMessageTool";
+import { SHOW_TO_USER_TOOL, showToUserTool } from "../agents/showToUser";
 import {
     LIST_READY_MODELS_TOOL,
     PROPOSE_MULTI_MODEL_PLAN_TOOL,
@@ -82,11 +90,14 @@ import { artifactResultText, artifactTool, type ArtifactApprovalRequest } from "
 import { askUserApprover } from "../agents/hostApproval";
 import {
     AGENT_RUN_TOOL_NAMES,
+    RUN_EXTERNAL_TOOL_NAMES, isRunExternalTool,
     SUBMIT_AGENT_RESULT_TOOL,
+    type AgentRunToolCallMeta,
     type AgentRunToolName,
     type AgentRunToolInvoker,
     type BridgeContextResult,
 } from "michi-runtime/internal/contract/tools";
+import { MAX_BRANCHES_PER_CALL } from "../agents/toolBridge";
 import type {
     McpHttpEndpoint,
     McpSlot as RuntimeMcpSlot,
@@ -105,6 +116,8 @@ import { log } from "./logger";
 import { JSON_BODY_LIMIT_BYTES } from "./requestBodyLimit";
 import { selfLoopbackBase } from "./remoteAccess";
 import { metadataDoneToolResult, SET_BRANCH_OVERVIEW_DESCRIPTION, SET_FOLLOW_UPS_DESCRIPTION } from "../agents/turnMetadataText";
+import { PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool, RUN_WORKFLOW_TOOL, runWorkflowTool } from "../agents/workflowScriptTool";
+import { LOCAL_AGENT_OWNER_ID } from "./agentOwner";
 
 function paramToZod(spec: ParamSpec): z.ZodTypeAny {
     if (spec === "string") return z.string();
@@ -351,6 +364,23 @@ function isToolExposed(slot: McpSlot, toolName: string): boolean {
     return slot.exposedToolNames.has(toolName);
 }
 
+/**
+ * Whether the slot takes submit_result: an Agent Run Attempt whose workflow
+ * step opened its result slot (agents/runs/runtimeRunExecutor.ts), or an
+ * ordinary chat that is a branch thread of a script workflow while
+ * Workflows is on. A chat session group's catalog (Kiro's shared v3
+ * catalog) lists it while Workflows is on, as any chat of the group may be
+ * such a branch; a call runs only for one that is. Nothing else lists it.
+ */
+function workflowStepTakesResult(slot: McpSlot, ordinary: boolean): boolean {
+    if (!isToolExposed(slot, SUBMIT_RESULT_TOOL)) return false;
+    if (isRunOwner(slot.owner)) return !!runResultSlots.get(slot.owner!.key);
+    if (!ordinary || !scriptWorkflowsFeature.isEnabled()) return false;
+    if (slot.sessionGroupCatalog) return true;
+    const nodeId = resolveSlotBinding(slot).nodeId;
+    return !!nodeId && isScriptRunBranch(nodeId);
+}
+
 /** Assistant catalogs follow the persisted workspace identity, independently
  * of native runtime restrictions. Restricted slots outside that home remain fenced.
  */
@@ -534,7 +564,7 @@ function showSlotImage(slot: McpSlot, sink: SessionToolSink | undefined, inputPa
     ReturnType<NonNullable<McpSlot["onShowImage"]>> | undefined {
     const result = slot.onShowImage?.(inputPath, caption);
     if (result && !("error" in result)) {
-        (sink ?? NO_HOST_EVENTS).emit({ type: "image", payload: { path: result.relPath, caption, mimeType: result.mimeType, size: result.size } });
+        (sink ?? NO_HOST_EVENTS).emit({ type: "image", payload: imageEventPayload(result, caption) });
     }
     return result;
 }
@@ -545,6 +575,7 @@ function artifactPayload(result: BridgeContextResult): Extract<MichiHostEvent, {
 }
 
 function allowedAgentRunToolNames(slot: McpSlot): AgentRunToolName[] {
+    if (slot.agentRuns?.isAvailable?.() === false) return [];
     const configured = slot.agentRunToolNames
         ?? (slot.exposedToolNames
             ? AGENT_RUN_TOOL_NAMES
@@ -593,7 +624,7 @@ function taintGated(slot: McpSlot, name: string, handler: ToolHandler): ToolHand
         const refusal = workflowLaneRefusal(nodeId, name) ?? readOnlyRunRefusal(slot.owner, name);
         if (refusal) return { content: [{ type: "text" as const, text: `REFUSED: ${refusal}` }], isError: true };
         if (!tainted) return handler(args, extra);
-        const gate = taintedMichiToolGate(nodeId, name);
+        const gate = taintedMichiToolGate(nodeId, name, args);
         if (gate.kind === "refuse") return { content: [{ type: "text" as const, text: `REFUSED: ${gate.reason}` }], isError: true };
         if (gate.kind === "ask") {
             const refused = await askBeforeTaintedTool(slot.onAskUser, name, args, gate.reason);
@@ -702,20 +733,27 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     }, async (args) => michiSkillsTool(args));
 
+    // The workflow templates this chat reaches, while Workflows is on (listEnabledBuiltinTools leaves it out otherwise).
+    const workflowsTool = listEnabledBuiltinTools().find(tool => tool.name === 'list_workflows');
+    if (workflowsTool && exposes(workflowsTool.name) && !isRunOwner(slot.owner)) registerTool(workflowsTool.name, {
+        description: workflowsTool.description,
+        inputSchema: builtinToZodShape(workflowsTool),
+        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    }, async () => listWorkflowsTool({ ownerUserId: slot.ownerUserId, workspaceId: resolveSlotBinding(slot).workspaceId }));
+
     // Side-effect tools that mutate the chat graph or filesystem. The
     // globalContext tools (list_threads / search_messages / read_node) are
     // registered separately below because they don't go through the slot
     // callback indirection.
     const SIDE_EFFECT_TOOL_NAMES = new Set(["open_url", "spawn_branches", "save_artifact", "update_artifact", "show_image", "show_blocks"]);
+    const canBranch = !!slot.onSpawnBranches && exposes("spawn_branches") && spawnBranchesOffered(resolveSlotBinding(slot).nodeId);
     for (const tool of listEnabledBuiltinTools()) {
         if (!SIDE_EFFECT_TOOL_NAMES.has(tool.name) || !exposes(tool.name)) continue;
         // A tool whose slot callback the host left out is not offered.
         if (tool.name === "show_image" && !slot.onShowImage) continue;
         // An Agent Run has no reply to draw blocks in, nor a user to answer them.
         if (tool.name === "show_blocks" && isRunOwner(slot.owner)) continue;
-        if (tool.name === "spawn_branches" && !slot.onSpawnBranches) continue;
-        // A chat too deep in agent-spawned branches is not offered it (the bridge refuses it too).
-        if (tool.name === "spawn_branches" && !spawnBranchesOffered(resolveSlotBinding(slot).nodeId)) continue;
+        if (tool.name === "spawn_branches" && !canBranch) continue;
         if (tool.name === "save_artifact" && !slot.onSaveArtifact) continue;
         if (tool.name === "update_artifact" && !slot.onUpdateArtifact) continue;
         registerTool(
@@ -727,11 +765,9 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 switch (tool.name) {
                     case "open_url": return openUrlTool({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args.url);
                     case "spawn_branches": {
-                        const topics = Array.isArray(args?.topics) ? args.topics : [];
-                        const trimmed = topics.slice(0, 5);
-                        if (!slot.onSpawnBranches) throw new Error("spawn_branches is unavailable");
-                        const result = await slot.onSpawnBranches(trimmed);
-                        report({ type: "spawn_branches", payload: { topics: result } });
+                        const spawn = slotSpawnBranches(slot, exposes, extra?.sink);
+                        if (!spawn) throw new Error("spawn_branches is unavailable");
+                        const result = await spawn(Array.isArray(args?.topics) ? args.topics : []);
                         const summary = result.map((r) => `- ${r.title} (chatId: ${r.chatId})`).join("\n");
                         return {
                             content: [{
@@ -784,7 +820,16 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
 
     if (slot.agentRuns && ordinary) {
         const allowedNames = allowedAgentRunToolNames(slot);
-        if (allowedNames.length > 0) registerAgentRunTools(registerTool, slot.agentRuns, allowedNames);
+        if (allowedNames.length > 0) registerAgentRunTools(registerTool, slot.agentRuns, allowedNames, canBranch && !isRunOwner(slot.owner) ? (sink) => slotSpawnBranches(slot, exposes, sink) : undefined);
+    }
+
+    if (isRunOwner(slot.owner) && slot.runPermissionBroker) {
+        for (const name of RUN_EXTERNAL_TOOL_NAMES) {
+            if (!slot.exposedToolNames?.has(name) || !isToolExposed(slot, name)) continue;
+            const def = AGENT_RUN_TOOL_DEFINITIONS[name];
+            registerTool(name, { description: def.description, inputSchema: paramObjectToZodShape(def.parameters) },
+                (args, extra) => invokeRunExternalTool(name, args, slot, extra?.signal));
+        }
     }
 
     // submit_agent_result is registered only for agent_run owners with a bound
@@ -807,6 +852,23 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 }
                 slot.onSubmitAgentResult(args ?? {});
                 return { content: [{ type: "text", text: "Agent result submitted." }] };
+            },
+        );
+    }
+
+    // submit_result exists only inside a workflow step (services/workflows/structuredResult.ts):
+    // an Agent Run Attempt whose step asks for a result through it, and a script workflow's branch thread.
+    if (workflowStepTakesResult(slot, ordinary)) {
+        registerTool(
+            SUBMIT_RESULT_TOOL,
+            {
+                description: SUBMIT_RESULT_DESCRIPTION,
+                inputSchema: { value: z.record(z.string(), z.unknown()).describe("The result: the JSON object the schema in your task asks for.") },
+            },
+            async (args) => {
+                const step = workflowStepFor(isRunOwner(slot.owner) ? { attemptKey: slot.owner!.key } : { nodeId: resolveSlotBinding(slot).nodeId ?? null });
+                const answer = submitResultText(step, args);
+                return { content: [{ type: "text", text: answer.text }], ...(answer.isError ? { isError: true } : {}) };
             },
         );
     }
@@ -1072,6 +1134,20 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         },
     );
 
+    // What the agent shows the user from a turn the user's view folds (a
+    // thread message or reply, a scheduled run). Chat slots only; the chat and
+    // its running turn come from the slot, and the handler refuses the call
+    // in a turn whose answer the user reads as it is.
+    const showToUserSpec = listEnabledBuiltinTools().find((tool) => tool.name === SHOW_TO_USER_TOOL);
+    if (showToUserSpec && !isRunOwner(slot.owner) && exposes(SHOW_TO_USER_TOOL)) registerTool(
+        SHOW_TO_USER_TOOL,
+        { description: showToUserSpec.description, inputSchema: builtinToZodShape(showToUserSpec) },
+        async (args) => showToUserTool({
+            nodeId: resolveSlotBinding(slot).nodeId,
+            turnId: slot.getActivePageTurnAttribution?.()?.turnId,
+        }, args),
+    );
+
     // Multi-model plans. Chat slots only: the caller is the slot's bound
     // node, and the handler refuses what the catalog cannot see at list time
     // (Kiro v3's shared session-group catalog, warm slots, a branch of a plan).
@@ -1093,6 +1169,25 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
             return name === LIST_READY_MODELS_TOOL
                 ? listReadyModelsTool(caller)
                 : proposeMultiModelPlanTool(caller, args, { signal: extra?.signal });
+        });
+    }
+
+    // Script workflows (Settings › Experimental › Workflows): chat slots only, like
+    // multi-model plans; listed only while the toggle is on. Proposing a script shows
+    // its plan card; running a saved template starts it when the user trusted it.
+    for (const [toolName, handler] of [[PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool], [RUN_WORKFLOW_TOOL, runWorkflowTool]] as const) {
+        const spec = listEnabledBuiltinTools().find((tool) => tool.name === toolName);
+        if (!spec || isRunOwner(slot.owner) || !exposes(toolName)) continue;
+        registerTool(toolName, {
+            description: spec.description,
+            inputSchema: builtinToZodShape(spec),
+            annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        }, async (args) => {
+            const binding = resolveSlotBinding(slot);
+            return handler({
+                ownerUserId: slot.ownerUserId ?? LOCAL_AGENT_OWNER_ID, workspaceId: binding.workspaceId, nodeId: binding.nodeId,
+                turnId: slot.getActivePageTurnAttribution?.()?.turnId ?? null, isAgentRun: isRunOwner(slot.owner),
+            }, args);
         });
     }
 
@@ -1229,13 +1324,31 @@ const ARTIFACT_TOOL_ANNOTATIONS: Record<ArtifactToolName, ToolAnnotations> = {
     delete_artifact: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 };
 
+/**
+ * The slot's spawn_branches effect, reporting the branches it opened to the
+ * session as spawn_branches does; undefined where the slot does not offer
+ * that tool. spawn_agent with surface "thread" opens its branches through it.
+ */
+function slotSpawnBranches(slot: McpSlot, exposes: (name: string) => boolean, sink: SessionToolSink | undefined): AgentRunToolCallMeta["spawnBranches"] {
+    const spawn = slot.onSpawnBranches;
+    if (!spawn || !exposes("spawn_branches")) return undefined;
+    return async (topics) => {
+        const created = await spawn(topics.slice(0, MAX_BRANCHES_PER_CALL));
+        (sink ?? NO_HOST_EVENTS).emit({ type: "spawn_branches", payload: { topics: created } });
+        // The bridge reports each branch's node; a slot typed without it names the chat, as the client reads it.
+        return created.map((branch) => ({ ...branch, nodeId: "nodeId" in branch && typeof branch.nodeId === "string" ? branch.nodeId : branch.chatId }));
+    };
+}
+
 function registerAgentRunTools(registerTool: AddTool, invoker: AgentRunToolInvoker,
-    allowedNames?: readonly AgentRunToolName[]): void {
+    allowedNames?: readonly AgentRunToolName[], spawnBranches?: (sink: SessionToolSink | undefined) => AgentRunToolCallMeta["spawnBranches"]): void {
     const allowed = allowedNames ? new Set(allowedNames) : null;
     for (const name of AGENT_RUN_TOOL_NAMES) {
-        if (allowed && !allowed.has(name)) continue;
-        registerTool(name, { description: AGENT_RUN_TOOL_DEFINITIONS[name].description, inputSchema: paramObjectToZodShape(AGENT_RUN_TOOL_DEFINITIONS[name].parameters) }, async (args, extra) => {
-            const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: extra?.toolCallId ?? null });
+        if (isRunExternalTool(name) || (allowed && !allowed.has(name))) continue;
+        const def = agentRunToolDefinition(name, !!spawnBranches);
+        registerTool(name, { description: def.description, inputSchema: paramObjectToZodShape(def.parameters) }, async (args, extra) => {
+            const threads = name === 'spawn_agent' && args?.surface === 'thread' ? spawnBranches?.(extra?.sink) : undefined;
+            const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: extra?.toolCallId ?? null, ...(threads ? { spawnBranches: threads } : {}) });
             return { content: [{ type: 'text', text: JSON.stringify(result) }] };
         });
     }

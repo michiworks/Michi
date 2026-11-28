@@ -2,7 +2,6 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { PiSession } from '../src/agents/pi/PiSession';
 import { streamSimpleWithFallback } from '../src/agents/pi/piStreamFallback';
-import { PiSdkSession } from '../src/agents/pi/PiSdkSession';
 import { McpClientManager } from '../src/services/mcpClientManager';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import type { NormalizedEvent } from '../src/services/chatEvents';
@@ -187,6 +186,22 @@ test('Pi cooperative cancellation preserves live history without an unavailable 
   assert.equal(session.describeNativeState().recoveryRequired, false);
 });
 
+test('Pi disposal reports cancellation when the provider rejects before the next event is read', async (t) => {
+  const gate = deferred();
+  const { session } = sessionFixture(t, async () => {
+    await gate.promise;
+    throw new DOMException('aborted', 'AbortError');
+  });
+  const events = session.send('A');
+  let partial = await events.next();
+  while (!partial.done && partial.value.kind !== 'chunk') partial = await events.next();
+  assert.deepEqual(partial.value, { kind: 'chunk', text: 'partial' });
+  const disposed = session.dispose();
+  gate.resolve();
+  await disposed;
+  assert.deepEqual((await drain(events)).at(-1), { kind: 'turn_end', stopReason: 'cancelled' });
+});
+
 test('a silent Pi turn reports a heartbeat each interval, and none after Stop', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
   const gate = deferred();
@@ -279,15 +294,6 @@ test('Pi rejects an unknown approval option, and allow_session from a run', () =
   assert.throws(() => run.respondToPermission(1, 'allow_session'), /Invalid permission option/);
   run.respondToPermission(1, 'allow_always');
   new PiSession('pi-node', sessionDeps).respondToPermission(1, 'allow_session');
-});
-
-test('Pi SDK class retains the recovery contract and reports its engine', () => {
-  const session = new PiSdkSession('pi-node', sessionDeps);
-  (session as any).markUnavailable('Injected cleanup failure.');
-  assert.equal(session.currentModelId, 'pi-model');
-  assert.equal(session.describeNativeState().kind, 'pi-sdk');
-  assert.equal(session.describeNativeState().status, 'unavailable');
-  session.destroy();
 });
 
 function sdkFixture(t: TestContext) {
@@ -509,4 +515,114 @@ test('cloud Pi never reads or spawns process-global desktop MCP configuration', 
   assert.ok(events.some((event) => event.kind === 'warning' && event.source === 'mcp' && event.category === 'setup'
     && event.code === 'MCP_CLOUD_CONFIG_UNAVAILABLE'));
   assert.ok(events.some((event) => event.kind === 'turn_end'));
+});
+
+test('a prompt rejection with no agent_end shows its real error, then turn_end error', async (t) => {
+  const { session } = sessionFixture(t, async () => { throw new Error('No API key found for deepseek'); });
+  const events = await drain(session.send('hi'));
+  const failure = events.findIndex((ev) => ev.kind === 'runtime_error');
+  assert.match((events[failure] as any).error, /No API key found/);
+  assert.deepEqual(events.slice(failure + 1), [{ kind: 'turn_end', stopReason: 'error' }]);
+  assert.equal(events.some((ev) => ev.kind === 'turn_end' && ev.stopReason === undefined), false);
+});
+
+test('a prompt rejection carrying a JSON provider body reads as its message', async (t) => {
+  const { session } = sessionFixture(t, async () => { throw new Error('429 {"error":{"message":"rate limited"}}'); });
+  const events = await drain(session.send('hi'));
+  assert.deepEqual(events.find((ev) => ev.kind === 'runtime_error'), { kind: 'runtime_error', error: '429: rate limited' });
+});
+
+test('an AbortError rejection without a Stop is a failure', async (t) => {
+  const { session } = sessionFixture(t, async () => { throw new DOMException('aborted', 'AbortError'); });
+  const events = await drain(session.send('hi'));
+  assert.ok(events.some((ev) => ev.kind === 'runtime_error'));
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'error' });
+});
+
+for (const [label, rejection] of [
+  ['AbortError', () => new DOMException('aborted', 'AbortError')],
+  ['plain Error', () => new Error('late failure after Stop')],
+] as const) {
+  test(`a ${label} rejection after Stop reports no error`, async (t) => {
+    const gate = deferred();
+    const { session } = sessionFixture(t, async () => { await gate.promise; throw rejection(); });
+    const turn = drain(session.send('A'));
+    await tick();
+    session.cancel();
+    gate.resolve();
+    const events = await turn;
+    assert.equal(events.some((ev) => ev.kind === 'runtime_error'), false);
+    assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'cancelled' });
+  });
+}
+
+test('fallback hooks: a model switch announces once and recovers on the first output', async () => {
+  const ai = await streamModule();
+  const calls: string[] = [];
+  let n = 0;
+  const stream = streamSimpleWithFallback({ ...ai, streamSimple() {
+    const inner = ai.createAssistantMessageEventStream();
+    inner.push(++n === 1
+      ? { type: 'error', reason: 'error', error: { stopReason: 'error' } }
+      : { type: 'done', reason: 'stop', message: { stopReason: 'stop' } });
+    return inner;
+  } }, 'test', [model, { id: 'second', name: 'Second' }], {}, {}, undefined, {
+    onRetry: (detail) => calls.push(`retry:${detail}`),
+    onRecovered: () => calls.push('recovered'),
+  });
+  assert.equal((await stream.result()).stopReason, 'stop');
+  assert.deepEqual(calls, ['retry:Switching to Second', 'recovered']);
+});
+
+test('fallback hooks: an auth error announces the credential refresh before refreshing', async () => {
+  const ai = await streamModule();
+  const calls: string[] = [];
+  let n = 0;
+  const stream = streamSimpleWithFallback({ ...ai, streamSimple() {
+    const inner = ai.createAssistantMessageEventStream();
+    inner.push(++n === 1
+      ? { type: 'error', reason: 'error', error: { stopReason: 'error' } }
+      : { type: 'done', reason: 'stop', message: { stopReason: 'stop' } });
+    return inner;
+  } }, 'test', [model], {}, {}, {
+    isAuthError: () => true,
+    refresh: async () => { calls.push('refresh'); return true; },
+  }, { onRetry: (detail) => calls.push(`retry:${detail}`), onRecovered: () => calls.push('recovered') });
+  assert.equal((await stream.result()).stopReason, 'stop');
+  assert.deepEqual(calls, ['retry:Refreshing AWS credentials', 'refresh', 'recovered']);
+});
+
+test('fallback hooks: a provider abort after an announced switch still ends the retry', async () => {
+  const ai = await streamModule();
+  const calls: string[] = [];
+  let n = 0;
+  const stream = streamSimpleWithFallback({ ...ai, streamSimple() {
+    const inner = ai.createAssistantMessageEventStream();
+    inner.push(++n === 1
+      ? { type: 'error', reason: 'error', error: { stopReason: 'error' } }
+      : { type: 'error', reason: 'aborted', error: { stopReason: 'aborted' } });
+    return inner;
+  } }, 'test', [model, { id: 'second', name: 'Second' }], {}, {}, undefined, {
+    onRetry: (detail) => calls.push(`retry:${detail}`),
+    onRecovered: () => calls.push('recovered'),
+  });
+  assert.equal((await stream.result()).stopReason, 'aborted');
+  assert.deepEqual(calls, ['retry:Switching to Second', 'recovered']);
+});
+
+test('fallback hooks never fire once the signal is aborted', async () => {
+  const ai = await streamModule();
+  const abort = new AbortController();
+  const calls: string[] = [];
+  const stream = streamSimpleWithFallback({
+    ...ai,
+    streamSimple: () => (async function* () {
+      abort.abort();
+      yield { type: 'error', reason: 'error', error: { stopReason: 'error' } };
+    })(),
+  }, 'test', [model, { id: 'fallback' }], {}, { signal: abort.signal }, undefined, {
+    onRetry: (detail) => calls.push(detail), onRecovered: () => calls.push('recovered'),
+  });
+  assert.equal((await stream.result()).stopReason, 'aborted');
+  assert.deepEqual(calls, []);
 });

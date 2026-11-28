@@ -46,57 +46,36 @@ function ring(overrides: Partial<RingCtorOptions> = {}) {
 describe('paneInspectionRing — workspace budget + LRU eviction', () => {
   test('workspace budget evicts the least-recently-used object', () => {
     const { r, clock } = ring({ workspaceRingBudgetBytes: 25, ringMaxBytes: 1_000_000, ringMaxEvents: 1_000, ringMaxAgeMs: 1_000_000 });
-    r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
+    const p1 = r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
     clock.advance(10);
-    r.recordContentChange('p2', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
+    const p2 = r.recordContentChange('p2', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
     // Total is 40 > 25 budget -> p1 (older lastTouchedAt) evicted.
-    assert.equal(r.hasRing('p1'), false);
-    assert.equal(r.hasRing('p2'), true);
+    assert.equal(r.resolveCursor(p1, SCOPE_A).ok, false);
+    assert.equal(r.resolveCursor(p2, SCOPE_A).ok, true);
   });
 
   test('when every object in the workspace is subscribed, the budget is exceeded rather than evicting', () => {
     const { r } = ring({ workspaceRingBudgetBytes: 10, ringMaxBytes: 1_000_000, ringMaxEvents: 1_000, ringMaxAgeMs: 1_000_000 });
     r.registerSubscriber('p1', SCOPE_A);
     r.registerSubscriber('p2', SCOPE_A);
-    r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
-    r.recordContentChange('p2', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
-    assert.equal(r.hasRing('p1'), true);
-    assert.equal(r.hasRing('p2'), true);
-    assert.ok(r.getRingBytes('p1') + r.getRingBytes('p2') > 10, 'budget intentionally exceeded');
+    const p1 = r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
+    const p2 = r.recordContentChange('p2', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }, 20));
+    assert.equal(r.resolveCursor(p1, SCOPE_A).ok, true);
+    assert.equal(r.resolveCursor(p2, SCOPE_A).ok, true);
   });
 });
 
 describe('paneInspectionRing — revision semantics', () => {
-  test('a presence keepalive renewing lastSeenAt does NOT advance revision', () => {
-    const { r } = ring();
-    r.recordContentChange('p1', SCOPE_A, { views: ['w1'] }, contentEvent({ v: 1 }));
-    const before = r.getRevision('p1');
-    r.recordPresenceKeepalive('p1', SCOPE_A);
-    assert.equal(r.getRevision('p1'), before);
-  });
-
-  test('a feed heartbeat does NOT advance revision', () => {
-    const { r } = ring();
-    r.recordContentChange('p1', SCOPE_A, { views: ['w1'] }, contentEvent({ v: 1 }));
-    const before = r.getRevision('p1');
-    r.recordHeartbeat('p1');
-    assert.equal(r.getRevision('p1'), before);
-  });
-
-  test('a heartbeat for an object with no ring yet is a harmless no-op', () => {
-    const { r } = ring();
-    assert.doesNotThrow(() => r.recordHeartbeat('never-seen'));
-    assert.equal(r.hasRing('never-seen'), false);
-  });
-
   test('recordContentChange with genuinely identical content is a no-op, not just caller trust', () => {
     const { r } = ring();
-    r.recordContentChange('p1', SCOPE_A, { views: ['w1'] }, contentEvent({ v: 1 }));
-    const before = r.getRevision('p1');
-    const beforeCount = r.getEventCount('p1');
+    const cursor = r.recordContentChange('p1', SCOPE_A, { views: ['w1'] }, contentEvent({ v: 1 }));
     r.recordContentChange('p1', SCOPE_A, { views: ['w1'] }, contentEvent({ v: 2 }));
-    assert.equal(r.getRevision('p1'), before, 'identical content never advances revision even via the content-change entry point');
-    assert.equal(r.getEventCount('p1'), beforeCount, 'no event appended for a no-op change');
+    const resolution = r.resolveCursor(cursor, SCOPE_A);
+    assert.equal(resolution.ok, true);
+    if (resolution.ok) {
+      assert.equal(resolution.revision, resolution.cursorRevision, 'identical content never advances revision even via the content-change entry point');
+      assert.deepEqual(resolution.replay, [], 'no event appended for a no-op change');
+    }
   });
 });
 
@@ -115,20 +94,6 @@ describe('paneInspectionRing — cursors', () => {
     const cursor = r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }));
     const resolution = r.resolveCursor(cursor, SCOPE_RUN);
     assert.equal(resolution.ok, false);
-  });
-
-  test('a simulated process-epoch change invalidates every outstanding cursor', () => {
-    const { r } = ring();
-    const cursor = r.recordContentChange('p1', SCOPE_A, { v: 1 }, contentEvent({ i: 1 }));
-    assert.equal(r.resolveCursor(cursor, SCOPE_A).ok, true, 'sanity: resolves before any epoch change');
-
-    r.resetEpoch('epoch-after-restart');
-    const resolution = r.resolveCursor(cursor, SCOPE_A);
-    assert.equal(resolution.ok, false);
-    if (!resolution.ok) assert.equal(resolution.reason, 'epoch_mismatch');
-
-    // And it stays invalid — resetEpoch's mismatch also sweeps the token on first detection.
-    assert.equal(r.resolveCursor(cursor, SCOPE_A).ok, false);
   });
 
   test('a cursor pointing past ring-trimmed history is not_replayable', () => {

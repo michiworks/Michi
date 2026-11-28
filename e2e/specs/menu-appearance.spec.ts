@@ -4,7 +4,10 @@ import { createPagesMockController, taskDatabaseFixture } from '../fixtures/page
 import { COMPOSER_EDITOR, leaveSettings, openArea, openSettings } from '../fixtures/shell';
 
 async function bootMenus(page: Page, palette: 'bone' | 'monokai', extraPrefs: Record<string, unknown> = {}) {
-  await installMockApi(page, { streamEvents: [
+  await installMockApi(page, { skills: [{
+    id: 'library:review', name: 'review', origin: 'library', description: 'Review a change',
+    userInvocable: true, modelInvocable: true, enabled: true,
+  }], streamEvents: [
     { event: 'chunk', data: { text: 'Menu checks complete.' } },
     { event: 'usage_summary', data: { contextUsagePercentage: 62, totalCredits: 0, turnDurationMs: 20,
       totalTokens: 79500, inputTokens: 60000, outputTokens: 19500, cachedInputTokens: 12000 } },
@@ -83,11 +86,9 @@ async function assertSurface(menu: Locator, width: number, viewportWidth: number
   await expect(menu).toHaveCSS('font-weight', '500');
   const isContext = await menu.getAttribute('data-menu') === 'context';
   if (isContext) {
-    await expect(menu).not.toHaveClass(/\bterm-glass\b/);
     await expect(menu).toHaveCSS('backdrop-filter', 'none');
   } else {
     // The palette's overlay frost (blur, highlight, cast shadow).
-    await expect(menu).toHaveClass(/\bterm-glass\b/);
     await expect(menu).toHaveCSS('backdrop-filter', 'blur(48px) saturate(1.1)');
     if (paletteMaterial) expect((await materialOf(menu)).boxShadow).toEqual(paletteMaterial.boxShadow);
   }
@@ -108,6 +109,36 @@ async function materialOf(surface: Locator) {
   });
 }
 
+async function expectComposerGap(menu: Locator, frame: Locator, side: 'above' | 'below') {
+  await expect(menu).toBeVisible();
+  await expect.poll(async () => {
+    const menuBox = (await menu.boundingBox())!;
+    const frameBox = (await frame.boundingBox())!;
+    return side === 'below' ? menuBox.y - (frameBox.y + frameBox.height)
+      : frameBox.y - (menuBox.y + menuBox.height);
+  }).toBeCloseTo(6, 0);
+}
+
+test('Home opens slash and mention suggestions below the composer and flips when space runs out', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await bootMenus(page, 'bone');
+  const frame = page.locator('.home-compose .terminal-composer');
+  const editor = frame.locator(COMPOSER_EDITOR);
+  const mentions = page.getByRole('listbox', { name: 'Mentions' });
+  await editor.fill('/');
+  await expectComposerGap(page.getByRole('listbox', { name: 'Slash commands' }), frame, 'below');
+  await editor.fill('@');
+  await expectComposerGap(mentions, frame, 'below');
+  await editor.fill('');
+  await frame.getByRole('button', { name: 'Mention a chat or artifact' }).click();
+  await expectComposerGap(mentions, frame, 'below');
+  await page.setViewportSize({ width: 1280, height: 360 });
+  await expectComposerGap(mentions, frame, 'above');
+  await expect(mentions.locator('.michi-menu-footer')).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expectComposerGap(mentions, frame, 'below');
+});
+
 test('autocomplete stays within a narrow viewport and reduced motion skips the blink', async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -123,6 +154,7 @@ test('autocomplete stays within a narrow viewport and reduced motion skips the b
     await editor.fill(query);
     const menu = page.getByRole('listbox', { name, exact: true });
     await assertSurface(menu, width, 390);
+    await expectComposerGap(menu, page.locator('.terminal-composer').filter({ has: editor }), 'above');
     await expect(menu).toHaveCSS('animation-name', 'none');
     await menu.screenshot({ path: info.outputPath(`${name.replaceAll(' ', '-')}-mobile.png`) });
     await page.screenshot({ path: info.outputPath(`${name.replaceAll(' ', '-')}-mobile-page.png`), fullPage: true });
@@ -147,8 +179,14 @@ test('glass menus keep the overlay frost whatever the sidebar glass, honour redu
   const workspace = page.getByRole('menu', { name: 'Workspaces', exact: true });
   await expect(workspace).toHaveCSS('backdrop-filter', 'blur(48px) saturate(1.1)');
   await expect.poll(() => workspace.evaluate((element) => element.getAnimations().filter((animation) => animation.playState === 'running').length)).toBe(0);
-  // One overlay material: same surface, blur and edge cues as the palette.
-  expect(await materialOf(workspace)).toEqual(paletteMaterial);
+  // One overlay material: same surface, blur and cast as the palette. Menus keep
+  // the inset top highlight that modals drop (tokens.md TK-24).
+  const { boxShadow: menuShadow, ...menuSurface } = await materialOf(workspace);
+  const { boxShadow: paletteShadow, ...paletteSurface } = paletteMaterial;
+  expect(menuSurface).toEqual(paletteSurface);
+  expect(paletteShadow).not.toContain('inset');
+  expect(menuShadow).toMatch(/ inset, /);
+  expect(menuShadow.endsWith(`, ${paletteShadow}`)).toBe(true);
   await workspace.screenshot({ path: info.outputPath('custom-glass.png') });
   await page.keyboard.press('Escape');
 
@@ -218,7 +256,7 @@ test('workspace list scrolls without losing search or New on small viewports', a
     const box = (await workspace.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(height - 8);
     await expect(workspace.getByRole('textbox')).toBeInViewport({ ratio: 1 });
-    await expect(workspace.getByRole('menuitem', { name: /new workspace/ })).toBeInViewport({ ratio: 1 });
+    await expect(workspace.getByRole('menuitem', { name: /New workspace/ })).toBeInViewport({ ratio: 1 });
     await workspace.screenshot({ path: info.outputPath(`workspace-${height}px.png`) });
   }
   const lastWorkspace = workspace.getByRole('menuitem', { name: 'Workspace 9', exact: true });

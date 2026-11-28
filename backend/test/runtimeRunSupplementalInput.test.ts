@@ -279,6 +279,7 @@ test('none steering adapter rejects supplemental input', async () => {
     supportsNativeResume: false,
     nativeToolMode: 'allowlist' as const,
     steering: 'none' as const,
+    readOnlyIsolation: 'host_guard' as const,
     assertCompatible: () => {},
   };
 

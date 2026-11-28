@@ -321,6 +321,92 @@ test('a queued self-turn (e.g. a cross-thread message) makes a new message wait 
   assert.equal(listMessages('cancel-node').filter((message) => message.role === 'user').length, 0);
 });
 
+test('a message refused while a thread message runs goes next, ahead of the thread messages queued behind it', async (t) => {
+  await ensure();
+  // Earlier tests leave refused sends nobody retries; the shared hub would hold A for them until they lapse.
+  (chatHub as any).waitingPeople.delete('cancel-node');
+  const session = getSession('cancel-node')!;
+  const sent: string[] = [];
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+  t.mock.method(session, 'send', async function* (text: string) {
+    sent.push(text);
+    if (text === 'from A') await holdA;
+    yield { kind: 'chunk' as const, text: `reply to ${text}` };
+    yield { kind: 'turn_end' as const, stopReason: 'end_turn' };
+  });
+  const message = (turnId: string, text: string) => chatHub.startRequestedSelfTurn({
+    chatId: 'cancel-node', nodeId: 'cancel-node', turnId, text, displayText: text, session,
+  });
+  const a = await message('msg-a', 'from A');
+  const b = message('msg-b', 'from B');
+  const c = message('msg-c', 'from C');
+  const body = { text: 'person', turnId: 'person-first' };
+
+  // Refused while A runs: the client retries the same request silently.
+  const refused = await post('/chats/cancel-node/message', body);
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json() as any).code, 'turn_active');
+  releaseA();
+  await a.done;
+  const deadline = Date.now() + 2_000;
+  while (!chatHub.admitsPersonTurn('cancel-node')) {
+    assert.ok(Date.now() < deadline, 'the queue holds for the refused message');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  const retry = await post('/chats/cancel-node/message', body);
+  assert.equal(retry.status, 200);
+  assert.match(await retry.text(), /reply to person/);
+  await (await b).done;
+  await (await c).done;
+
+  assert.equal(sent.length, 4);
+  assert.deepEqual([sent[0], sent[2], sent[3]], ['from A', 'from B', 'from C']);
+  assert.match(sent[1], /person/);
+  assert.deepEqual(listMessages('cancel-node').filter((entry) => entry.role === 'user').map((entry) => entry.content),
+    ['from A', 'person', 'from B', 'from C']);
+});
+
+test('a message the window queued while a thread message ran goes next on its first try, ahead of those queued behind it', async (t) => {
+  await ensure();
+  (chatHub as any).waitingPeople.delete('cancel-node');
+  const session = getSession('cancel-node')!;
+  const sent: string[] = [];
+  let releaseA!: () => void;
+  const holdA = new Promise<void>((resolve) => { releaseA = resolve; });
+  t.mock.method(session, 'send', async function* (text: string) {
+    sent.push(text);
+    if (text === 'from A') await holdA;
+    yield { kind: 'chunk' as const, text: `reply to ${text}` };
+    yield { kind: 'turn_end' as const, stopReason: 'end_turn' };
+  });
+  const message = (turnId: string, text: string) => chatHub.startRequestedSelfTurn({
+    chatId: 'cancel-node', nodeId: 'cancel-node', turnId, text, displayText: text, session,
+  });
+  const a = await message('msg-qa', 'from A');
+  const b = message('msg-qb', 'from B');
+
+  // The window's composer holds the person's message while A runs, and keeps its place.
+  assert.equal((await post('/chats/cancel-node/person-waiting', { key: 'win-1', waiting: true })).status, 204);
+  assert.equal((await post('/chats/cancel-node/person-waiting', { key: 'not a key', waiting: true })).status, 400);
+  assert.equal((await post('/chats/cancel-node/person-waiting', { key: 'win-1' })).status, 400);
+  releaseA();
+  await a.done;
+  const deadline = Date.now() + 2_000;
+  while (!chatHub.admitsPersonTurn('cancel-node')) {
+    assert.ok(Date.now() < deadline, 'the queue holds for the queued message');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  // A ended: the window sends what it queued, and it is not refused.
+  const sentNow = await post('/chats/cancel-node/message', { text: 'person', turnId: 'person-queued' });
+  assert.equal(sentNow.status, 200);
+  assert.match(await sentNow.text(), /reply to person/);
+  await (await b).done;
+  assert.deepEqual([sent[0], sent[2]], ['from A', 'from B']);
+  assert.match(sent[1], /person/);
+  assert.equal((await post('/chats/cancel-node/person-waiting', { key: 'win-1', waiting: false })).status, 204);
+});
+
 test('simultaneous starts produce one running task and a recoverable conflict', async () => {
   await ensure();
   const responses = await Promise.all([

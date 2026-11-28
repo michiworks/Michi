@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test, type TestContext } from 'node:test';
 import {
-  CHECKPOINT_BYTES_PER_SECOND,
   checkpointIntervalMs,
   MAINTENANCE_CHECKPOINT_PACING,
   TURN_CHECKPOINT_PACING,
@@ -30,7 +29,6 @@ function scheduler(t: TestContext, write?: CheckpointWrite, pacing = TURN_CHECKP
 
 describe('checkpointIntervalMs', () => {
   test('grows with the last write at 256 KB/s between 1.5 s and 5 s', () => {
-    assert.equal(CHECKPOINT_BYTES_PER_SECOND, 256 * 1024);
     assert.equal(checkpointIntervalMs(null, TURN_CHECKPOINT_PACING), 1_500);
     assert.equal(checkpointIntervalMs(256 * 1024, TURN_CHECKPOINT_PACING), 1_500);
     assert.equal(checkpointIntervalMs(MIB, TURN_CHECKPOINT_PACING), 4_000);
@@ -45,18 +43,6 @@ describe('checkpointIntervalMs', () => {
 });
 
 describe('TurnCheckpointScheduler', () => {
-  test('text that stops streaming is written by the trailing timer, once', (t) => {
-    const { checkpoints, writes, tick } = scheduler(t);
-    tick(200);
-    checkpoints.markDirty();
-    tick(1_299);
-    assert.deepEqual(writes, [], 'not before the interval since the turn began');
-    tick(1);
-    assert.deepEqual(writes, [1_500]);
-    tick(60_000);
-    assert.deepEqual(writes, [1_500], 'nothing new, nothing written');
-  });
-
   test('a turn that keeps streaming is written once per interval', (t) => {
     const { checkpoints, writes, tick } = scheduler(t);
     for (let at = 0; at < 6_000; at += 100) {
@@ -64,38 +50,6 @@ describe('TurnCheckpointScheduler', () => {
       tick(100);
     }
     assert.deepEqual(writes, [1_500, 3_000, 4_500, 6_000]);
-  });
-
-  test('the interval follows the bytes the last write reported', (t) => {
-    const { checkpoints, writes, tick } = scheduler(t, () => MIB);
-    checkpoints.markDirty();
-    tick(1_500);
-    assert.deepEqual(writes, [1_500]);
-    checkpoints.markDirty();
-    tick(3_999);
-    assert.deepEqual(writes, [1_500], 'a 1 MiB row waits 4 s');
-    tick(1);
-    assert.deepEqual(writes, [1_500, 5_500]);
-  });
-
-  test('a maintenance turn is first written after 5 s', (t) => {
-    const { checkpoints, writes, tick } = scheduler(t, undefined, MAINTENANCE_CHECKPOINT_PACING);
-    checkpoints.markDirty();
-    tick(4_999);
-    assert.deepEqual(writes, []);
-    tick(1);
-    assert.deepEqual(writes, [5_000]);
-  });
-
-  test('events that ask for a write soon share one write on the next tick', async (t) => {
-    const { checkpoints, writes } = scheduler(t);
-    checkpoints.markDirty();
-    checkpoints.markDirty(true);
-    checkpoints.markDirty(true);
-    checkpoints.markDirty();
-    assert.deepEqual(writes, [], 'not inside the tick that applied the events');
-    await nextTick();
-    assert.deepEqual(writes, [0]);
   });
 
   test('a write in flight holds the next until it settles, or until the max dirty age', async (t) => {

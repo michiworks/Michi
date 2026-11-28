@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import type { ChatMessage, ToolCallState } from '../chatTypes';
+import type { TurnTaintNote } from '../companion/turnTaintNote';
 
 /**
  * How one message's links render: the shape of components/markdownLinkRenderer
@@ -48,8 +49,11 @@ export interface MetaChatDecorations {
   workLine?: (tools: readonly ToolCallState[]) => string | null;
   /** Replaces a reply's page-write receipts with the window's cards (page changes, started conversations). */
   toolCards?: (tools: readonly ToolCallState[]) => ReactNode;
-  /** Rendered after a message, e.g. a "From here on: Kiro" divider. */
-  afterMessage?: (message: ChatMessage) => ReactNode;
+  /**
+   * Rendered after a message, e.g. a "From here on: Kiro" divider. `taintNote`
+   * is the line the list chose for it about why its tools ask (turnTaintNoteAt).
+   */
+  afterMessage?: (message: ChatMessage, context: { taintNote: TurnTaintNote | null }) => ReactNode;
   /**
    * Leaves a message out of the list. A hidden last message takes its live
    * activity row along. (The agent's conversation hides nothing since

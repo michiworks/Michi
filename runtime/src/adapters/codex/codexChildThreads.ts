@@ -99,3 +99,9 @@ export function isCodexChildThreadClosed(method: string, params: Record<string, 
   return method === 'thread/closed'
     || (typeof status === 'object' && status !== null && (status as Record<string, unknown>)['type'] === 'idle');
 }
+
+/** A child's control card title, with the sub-agent it comes from (as Kiro's cards do). */
+export function codexChildControlTitle(title: string, info: SubagentInfo): string {
+  const name = (info.sessionName ?? '').split(/\r?\n/)[0].trim().slice(0, 80) || info.sessionId.slice(0, 8);
+  return `${title ? `${title} ` : ''}(subagent ${name})`;
+}

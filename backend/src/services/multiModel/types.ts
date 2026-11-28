@@ -11,20 +11,10 @@
  * a durable turn id reused on another node.
  */
 import type {
-  ChatPermissionMode,
-  ErrorKind,
-  GraphInputReceipt,
-  GraphPhase,
-  GraphPresetDraftAnswer,
-  GraphPresetDraftStatus,
-  GraphSegment,
-  GraphStepStatus,
-  GraphTokens,
   MultiModelContext,
   MultiModelPermissionMode,
   MultiModelStepStatus,
   MultiModelSynthesisStatus,
-  PresetBody,
 } from 'michi-shared';
 
 export interface MultiModelModelChoice {
@@ -123,96 +113,4 @@ export interface MultiModelRunState {
   addenda: MultiModelAddendumState[];
   cancelRequested: boolean;
   statusDetail: string | null;
-}
-
-// ---- Plan v2 (workflow plans, shared/src/multiModelGraph.ts) -------------
-
-/**
- * State of a plan v2 run (state_json version 2). A paused run is stored with
- * status 'running' and phase 'paused', so the open-run queries keep it.
- * Turn ids: `mm-<uuid>-w-<lane>-g<generation>-<stepId>-a<attempt>` for steps,
- * `mm-<uuid>-fin-a<attempt>` for the finish; a turn's step is its row's
- * thread_key, never parsed from the id.
- */
-export interface RunStateV2 {
-  version: 2;
-  phase: GraphPhase;
-  pauseReason?: 'budget';
-  /** No new turns start; the run pauses once its running turns end. */
-  pauseRequested?: boolean;
-  /** Snapshot at Start; restore[] undoes what seeding the lanes changed. */
-  autonomy?: {
-    mode: ChatPermissionMode;
-    approveForMe: boolean;
-    confirmedAt: number;
-    restore: Array<{
-      nodeId: string;
-      prior: { mode: string | null; approveForMe: boolean };
-      seeded: { mode: string; approveForMe: boolean };
-      created: boolean;
-      done?: boolean;
-    }>;
-  };
-  budget: { limitTokens: number | null; usedTokens: number; extensions: number; unknownSteps: string[] };
-  lanes: Record<string, { childNodeId?: string; generation: number; previousChildNodeIds: string[] }>;
-  steps: Record<string, StepStateV2>;
-  /** `nonce`: its turn's, as a step keeps its own. */
-  finish: { status: GraphStepStatus; turnId?: string; attempt: number; startedAt?: number; endedAt?: number; error?: string; nonce?: string };
-  cancelRequested?: boolean;
-  statusDetail?: string;
-  /** A workflow preset the agent drafted from this run, for the user to save or discard. */
-  presetDraft?: PresetDraftState;
-}
-
-export interface PresetDraftState {
-  /** One more for each draft proposed from the run; Save and Discard name the one they answer. */
-  revision: number;
-  status: GraphPresetDraftStatus;
-  preset: PresetBody;
-  /** The preset of that name saving overwrites: its scope, and its revision when drafted. */
-  overwrites?: { workspaceId: string | null; revision: number };
-  /** What the save card calls each slot's runtime and model. */
-  slotLabels: Record<string, { runtimeLabel: string; modelLabel: string }>;
-  /** The run's drafts the user answered, this one too once answered, the latest last (at most GRAPH_LIMITS.presetAnswers). */
-  answered?: GraphPresetDraftAnswer[];
-}
-
-export interface StepStateV2 {
-  status: GraphStepStatus;
-  turnId?: string;
-  attempt: number;
-  /** At most GRAPH_LIMITS.attempts. */
-  attempts: Array<{
-    attempt: number;
-    turnId: string;
-    outcome: string;
-    errorKind?: ErrorKind;
-    error?: string;
-    startedAt?: number;
-    endedAt?: number;
-    tokens?: GraphTokens;
-  }>;
-  queuedAt?: number;
-  startedAt?: number;
-  endedAt?: number;
-  /** Time running, not waiting on the user and not paused; the timeout counts this. */
-  activeMs: number;
-  activeSince?: number;
-  waitingMs: number;
-  waitingSince?: number;
-  waitingReason?: { kind: 'approval'; title: string; approvalId: string } | { kind: 'question' };
-  /** When minInputs of its inputs had completed: quorumWaitMin counts from here. */
-  quorumReachedAt?: number;
-  inputsReceived?: GraphInputReceipt[];
-  /** The nonce of its turn's input blocks, so the prompt text can be rebuilt. */
-  nonce?: string;
-  excerpt?: string;
-  error?: string;
-  errorKind?: ErrorKind;
-  tokens?: GraphTokens;
-  notice?: string;
-  /** Set before the cancel, so the turn's settle does not overwrite the skip. */
-  skippedByUser?: boolean;
-  /** At most GRAPH_LIMITS.segments. */
-  segments: GraphSegment[];
 }

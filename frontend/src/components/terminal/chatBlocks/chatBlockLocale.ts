@@ -1,7 +1,7 @@
 import { relativeTime } from '../../../lib/relativeTime';
 
 /**
- * A chat card's own words (its chrome: Submit, Skip, Submitted…). They are
+ * A chat card's own words (its chrome: Send, Skip, Submitted…). They are
  * English like the rest of Michi's UI, whatever language the agent wrote the
  * card in (the owner's decision, 2026-11-18); only what the agent wrote,
  * the title, labels, options and prompt, follows the conversation.
@@ -19,6 +19,21 @@ export interface ChatBlockStrings {
   hide: string;
   skipped: string;
   answeredInChat: string;
+  /** The link a card answered by a message in the chat shows; it scrolls to that message. */
+  answeredInChatLink: string;
+  /** The waiting chip, at the header's right. */
+  needsYou: string;
+  /** An actions card's kicker (it has no title of its own), and the question its receipt answers. */
+  nextStep: string;
+  /** What kind of card it is, in its kicker: a poll of one pick, of several, a choice, a form and its fields. */
+  pollKicker: string;
+  pollAnyKicker: string;
+  choiceKicker: string;
+  formKicker: (fields: number) => string;
+  /** The tag on an option the agent marked "(Recommended)". */
+  recommended: string;
+  /** Under a card shown where it cannot be answered (a preview). */
+  cantAnswer: string;
   /** The stored answer did not go out; Send again sends it. */
   sendFailed: string;
   sendAgain: string;
@@ -42,6 +57,8 @@ export interface ChatBlockStrings {
   ownPlaceholder: string;
   /** What a select's own box says while empty: its entry already says Other. */
   ownBoxPlaceholder: string;
+  /** What a multiselect's own chip says while empty. */
+  ownChipPlaceholder: string;
   datePlaceholder: string;
   timePlaceholder: string;
   badNumber: string;
@@ -59,7 +76,7 @@ function agoEn(at: number, now: number): string {
 }
 
 export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
-  submit: 'Submit',
+  submit: 'Send',
   vote: 'Vote',
   skip: 'Skip',
   sending: 'Sending…',
@@ -70,6 +87,15 @@ export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
   hide: 'Hide',
   skipped: 'Skipped',
   answeredInChat: 'Answered in chat',
+  answeredInChatLink: 'Answered in chat ↓',
+  needsYou: 'Needs you',
+  nextStep: 'Next step',
+  pollKicker: 'Poll',
+  pollAnyKicker: 'Poll · pick any',
+  choiceKicker: 'Choice',
+  formKicker: (n) => `Form · ${n} field${n === 1 ? '' : 's'}`,
+  recommended: 'Recommended',
+  cantAnswer: 'Can’t answer here',
   sendFailed: 'Couldn’t send. Your answer is saved.',
   sendAgain: 'Send again',
   saveFailed: 'Couldn’t save your answer, so it wasn’t sent. Try again.',
@@ -85,6 +111,7 @@ export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
   ownLabel: 'Other',
   ownPlaceholder: 'Other — type your own…',
   ownBoxPlaceholder: 'Type your own…',
+  ownChipPlaceholder: 'Other…',
   datePlaceholder: 'YYYY-MM-DD',
   timePlaceholder: 'HH:mm',
   badNumber: 'Enter a number',

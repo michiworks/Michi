@@ -25,9 +25,17 @@ export interface AgentModesResult {
   availableModes: SessionMode[];
   /** The mode ACP assigns to a fresh session. Null when unavailable. */
   defaultModeId: string | null;
+  /** The runtime the catalog is for, echoed by a gateway that answers `?runtimeId=`. */
+  runtimeId?: string;
 }
 
-export async function listAgentModes(workspaceId?: string, signal?: AbortSignal): Promise<AgentModesResult> {
+/**
+ * The mode catalog of the default runtime, or, with `runtimeId`, of that
+ * runtime. A gateway that predates `?runtimeId=` answers with the default
+ * runtime's catalog and no echo, so a response that does not name the asked
+ * runtime is discarded rather than shown as that runtime's.
+ */
+export async function listAgentModes(workspaceId?: string, signal?: AbortSignal, runtimeId?: string): Promise<AgentModesResult> {
   const base = workspaceId ? workspaceBackendApiBase(workspaceId) : activeBackendApiBase();
   const route = workspaceId
     ? `/workspaces/${encodeURIComponent(serverEntityId(workspaceId))}/modes`
@@ -35,12 +43,15 @@ export async function listAgentModes(workspaceId?: string, signal?: AbortSignal)
   const connectionId = connectionIdFromApiUrl(base);
   if (!remoteFirstPainted(connectionId)) await whenRemoteFirstPaint(connectionId);
   if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-  const res = await backendFetch(`${base}${route}`, { signal });
+  const query = runtimeId ? `?runtimeId=${encodeURIComponent(runtimeId)}` : '';
+  const res = await backendFetch(`${base}${route}${query}`, { signal });
   if (!res.ok) throw await responseError(res, 'listAgentModes');
   const body = await res.json();
+  if (runtimeId && body.runtimeId !== runtimeId) return { availableModes: [], defaultModeId: null, runtimeId };
   return {
     availableModes: Array.isArray(body.availableModes) ? body.availableModes : [],
     defaultModeId: typeof body.defaultModeId === 'string' ? body.defaultModeId : null,
+    ...(runtimeId ? { runtimeId } : {}),
   };
 }
 
@@ -92,7 +103,7 @@ export async function warmCwd(cwd: string, connectionId?: string, signal?: Abort
  * `{ ok }` on success or `{ ok:false, detail }` with the backend's reason.
  */
 export async function checkRuntimeHealth(
-  target: { cwd?: string; workspaceId?: string },
+  target: { cwd?: string; workspaceId?: string; runtimeId?: string },
 ): Promise<{ ok: boolean; detail?: string }> {
   let res: Response;
   try {

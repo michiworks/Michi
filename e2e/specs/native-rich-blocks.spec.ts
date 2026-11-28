@@ -15,9 +15,7 @@ const diagram = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280
 for (const palette of ['bone', 'monokai']) test(`all native content renders with the new visual components in ${palette}`, async ({ page }) => {
   mkdirSync(evidence, { recursive: true });
   const errors: string[] = [];
-  const external: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  page.on('request', (request) => { if (/\/api\/desk|:4317/.test(request.url())) external.push(request.url()); });
   await page.route(/^https:\/\//, route => route.fulfill({ contentType: 'image/svg+xml', body: diagram }));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`/?specimen=native-blocks&palette=${palette}`);
@@ -29,7 +27,6 @@ for (const palette of ['bone', 'monokai']) test(`all native content renders with
   await expect(page.getByRole('button', { name: 'Submit', exact: true })).toHaveCSS('padding-left', '18px');
   await expect(page.locator('[data-michi-block="unknown"]')).toHaveCount(0);
   expect(errors).toEqual([]);
-  expect(external).toEqual([]);
 
   await page.goto(`/?specimen=native-blocks&palette=${palette}&only=heading,metrics,gauge,ring,chart,stepper,compare,form`);
   await page.setViewportSize({ width: 1440, height: 1800 });

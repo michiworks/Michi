@@ -2,11 +2,12 @@ import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
 
-// A local tree opens on its first page in the phone layout, which the phone
-// through the mobile gateway gets, and a long one in any window
-// (frontend/src/state/treeMessageRequests.ts opensOnFirstPage): reading and
-// mounting a whole long tree took a phone seconds. Older history pages in
-// as on a remote tree.
+// A local tree opens on its first page (frontend/src/state/treeMessageRequests.ts
+// treeFirstPage): its bytes, mostly tool details, do not follow its message
+// count, and an 81-message tree read whole was 25.6 MB. On a desktop the page
+// has room for an ordinary thread, which comes whole; in the phone layout,
+// which the phone through the mobile gateway gets, it is a screenful. Older
+// history pages in on scroll.
 
 async function openLocalTree(page: Page, length: number, node: Record<string, unknown> = {}) {
   const rows = Array.from({ length }, (_, seq) => ({ id: `m${seq}`, node_id: 'node', role: seq % 2 ? 'assistant' : 'user',
@@ -38,27 +39,37 @@ async function openLocalTree(page: Page, length: number, node: Record<string, un
   return { reads, errors };
 }
 
-for (const [layout, viewport, length] of [
-  ['the phone layout', { width: 390, height: 844 }, 120],
-  ['a desktop window, when the tree is long', { width: 1280, height: 850 }, 320],
+for (const [layout, viewport, length, limit] of [
+  ['the phone layout', { width: 390, height: 844 }, 120, 15],
+  ['a desktop window, when the tree is long', { width: 1280, height: 850 }, 320, 200],
 ] as const) {
   test(`a local tree opens on its last page in ${layout} and reads older pages when asked`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const { reads, errors } = await openLocalTree(page, length);
     expect(reads.length).toBeGreaterThan(0);
-    expect(reads.every(url => url.searchParams.get('limit') === '15' && !url.searchParams.has('nodeId'))).toBe(true);
-    await expect(page.getByText(`History item ${length - 16}`, { exact: true })).toHaveCount(0);
+    expect(reads.every(url => url.searchParams.get('limit') === String(limit) && !url.searchParams.has('nodeId'))).toBe(true);
+    await expect(page.getByText(`History item ${length - limit - 1}`, { exact: true })).toHaveCount(0);
 
     const transcript = page.locator('.terminal-pane__transcript:visible').first();
     await transcript.hover();
     await page.mouse.wheel(0, -100_000);
     await page.getByRole('button', { name: 'Load older messages', exact: true }).click();
-    await expect(page.getByText(`History item ${length - 16}`, { exact: true })).toBeAttached();
+    await expect(page.getByText(`History item ${length - limit - 1}`, { exact: true })).toBeAttached();
     expect(reads.at(-1)?.searchParams.get('nodeId')).toBe('node');
-    expect(reads.at(-1)?.searchParams.get('beforeSeq')).toBe(String(length - 15));
+    expect(reads.at(-1)?.searchParams.get('beforeSeq')).toBe(String(length - limit));
     expect(errors).toEqual([]);
   });
 }
+
+test('an ordinary local thread opens whole in a desktop window, in one bounded read', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const { reads, errors } = await openLocalTree(page, 81);
+  expect(reads.map(url => [url.searchParams.get('limit'), url.searchParams.get('maxBytes'), url.searchParams.get('toolCalls')]))
+    .toEqual([['200', String(2 * 1024 * 1024), 'lean']]);
+  await expect(page.getByText('History item 0', { exact: true })).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Load older messages', exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 
 test('a phone lands on the first unread reply when the unread replies reach past the first page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

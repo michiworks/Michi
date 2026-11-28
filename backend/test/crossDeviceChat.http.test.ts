@@ -45,7 +45,10 @@ test('background HTTP subscription negotiates foreground envelopes without chang
     assert.equal(done, false);
     body += new TextDecoder().decode(value);
   }
-  const frames = body.trim().split('\n\n');
+  const all = body.trim().split('\n\n');
+  // The owner's running-work snapshot opens the feed (services/runningWork); the hub's frames follow it unchanged.
+  assert.equal(all[0].split('\n')[0], 'event: running_work');
+  const frames = all.filter((frame) => !frame.startsWith('event: running_work\n'));
   assert.equal(frames[0].split('\n')[0], 'event: foreground_event');
   assert.deepEqual(JSON.parse(frames[0].split('\ndata: ')[1]), {
     event: 'turn_start', data: { chatId: 'n', nodeId: 'n', turnId: 'phone', assistantId: 'a-phone', seq: 0, userText: 'from phone' },

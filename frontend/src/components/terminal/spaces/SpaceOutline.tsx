@@ -6,6 +6,7 @@ import { pageBlockTitle, type PageBlock, type PageBlockType, type PageSummaryDto
 import { MichiMenu } from '../content/page/MichiMenu';
 import { RowKebab } from '../primitives';
 import { revealPageTarget } from '../../../state/pages/revealPageTarget';
+import { SkeletonList } from '../../ui/Loading';
 
 export interface SpaceOutlineProps {
   pages: PageSummaryDto[];
@@ -114,7 +115,7 @@ function SpaceOutline({ pages, activePageId, rootId, blocks, readOnly, loading, 
   return (
     <nav className="branches-directory space-outline" aria-label="Page outline">
       <div style={capStyle}>Pages</div>
-      {loading && !pages.length && <div className="space-outline__note" role="status">Loading pages…</div>}
+      {loading && !pages.length && <SkeletonList variant="line" label="Loading pages…" onRetry={onRetry} />}
       {error && !pages.length && (
         <div className="space-outline__note" role="alert">{error} {onRetry && <button type="button" className="michi-doc-link-btn" onClick={onRetry}>Retry</button>}</div>
       )}

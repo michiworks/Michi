@@ -50,6 +50,14 @@ export interface AgentRouteOptions {
   customAgents?: CustomAgentsFeatureControl;
 }
 
+/**
+ * A status runtime entry with every AgentRuntimeOption field named, undefined
+ * for one res.json leaves off the wire. The option's scalar fields come from
+ * the shared RUNTIME_OPTION_FIELDS table, so a field the table lacks does not
+ * compile here, and a table field without a value here does not either.
+ */
+type RuntimeOptionEntry = { [K in keyof Required<AgentRuntimeOption>]: AgentRuntimeOption[K] };
+
 /** Runtimes whose workflow feature needs an opt-in, as their descriptors say (Kiro CLI on the V3 engine). */
 function workflowCapableRuntimes(): string[] {
   return listRuntimes()
@@ -127,14 +135,38 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
         availability = { available: true };
         console.warn(`[agent/status] ${r.id} availability probe failed:`, (err as Error).message);
       }
-      return {
+      // Each runtime's own harness and modes: a pane decides steer and the mode
+      // chip from its runtime, not the default's. The live instance answers, since
+      // Kiro v3's getter recomputes its negotiated steer. A failing getter leaves
+      // both out, which clients read as "queue, no chip".
+      // `compactCommand: false` needs both descriptors to hide the compact slot: Kiro v3's
+      // live slot is invisible until a client connects, which must not hide /compact.
+      let live: { harness: ReturnType<typeof descriptorOf>["harness"]; noCompact: boolean } | undefined;
+      try {
+        const descriptor = descriptorOf(r);
+        const noCompact = staticRuntimeDescriptor(r.id).harness.compact.availability === "invisible"
+          && descriptor.harness.compact.availability === "invisible";
+        live = { harness: descriptor.harness, noCompact };
+      } catch (err) {
+        console.warn(`[agent/status] ${r.id} descriptor read failed:`, (err as Error).message);
+      }
+      const option: RuntimeOptionEntry = {
         id: r.id,
         label: r.label,
         available: availability.available,
-        ...(availability.available ? {} : { unavailableReason: availability.detail }),
+        unavailableReason: availability.available ? undefined : availability.detail,
         requiresApiKey: r.capabilities.apiKeys === true,
-        ...(r.approveForMe === true ? { approveForMe: true } : {}),
+        approveForMe: r.approveForMe === true ? true : undefined,
+        harness: live?.harness,
+        modes: live ? r.capabilities.modes === true : undefined,
+        compactCommand: live?.noCompact ? false : undefined,
+        // What status reports once this runtime is the default: a switch to
+        // it shows these at once, not a guess that changes when status lands.
+        defaultProvider: resolveProvider(r.id, userId),
+        defaultModel: resolveModel(r.id, userId),
+        defaultReasoning: resolveReasoning(r.id, userId),
       };
+      return option;
     });
 
     if (!active) {

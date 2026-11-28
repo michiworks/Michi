@@ -159,11 +159,6 @@ describe('classifyCommandFailure', () => {
     for (const status of [500, 502, 503, 408, 429]) expect(classifyCommandFailure(answered(status, 'busy'))).toEqual({ kind: 'retry' });
   });
 
-  it('takes a 409 as a conflict to rebase', () => {
-    expect(classifyCommandFailure(answered(409, 'node parent and child must belong to the same tree', 'node_parent_tree_mismatch')))
-      .toEqual({ kind: 'conflict', message: 'node parent and child must belong to the same tree' });
-  });
-
   it('recognizes an oversized batch from current and older backends', () => {
     expect(classifyCommandFailure(answered(400, 'too many', 'too_many_commands', 500))).toEqual({ kind: 'too_many', maxCommands: 500 });
     expect(classifyCommandFailure(answered(400, 'commands must be an array of at most 500 items')))
@@ -172,10 +167,9 @@ describe('classifyCommandFailure', () => {
       .toEqual({ kind: 'too_many', maxCommands: 500 });
   });
 
-  it('takes any other 4xx as a refusal, with the server message', () => {
-    expect(classifyCommandFailure(answered(400, 'node.id must be a non-empty string <=160 chars', 'invalid_entity_id')))
-      .toEqual({ kind: 'rejected', status: 400, code: 'invalid_entity_id', message: 'node.id must be a non-empty string <=160 chars' });
-    expect(classifyCommandFailure(answered(404, 'node not found'))).toEqual({ kind: 'rejected', status: 404, message: 'node not found' });
+  it('keeps the code of a conflict, for the notice to say why', () => {
+    expect(classifyCommandFailure(answered(409, 'mismatch', 'node_workspace_mismatch')))
+      .toEqual({ kind: 'conflict', code: 'node_workspace_mismatch', message: 'mismatch' });
   });
 });
 

@@ -2,7 +2,8 @@ import { useCallback } from 'react';
 import { shallowArrayEqual, useNodesSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { countActiveSubagents, type RunningWorkCounts } from '../../../state/backgroundWork';
-import { useActiveWorkflowCounts, useBackgroundSubagentLiveness, useWaitingWorkflowNodeIds } from '../../../state/workflowDomain';
+import { isBackgroundTaskRunning } from 'michi-shared';
+import { useActiveWorkflowCounts, useBackgroundSubagentLiveness, useBackgroundTasks, useWaitingWorkflowNodeIds } from '../../../state/workflowDomain';
 
 const IDLE: RunningWorkCounts = { subagents: 0, workflows: 0 };
 
@@ -30,13 +31,23 @@ export function usePaneBackgroundWorkCounts(
     [paneIds, paneItems, liveness],
   );
   const subagents: readonly number[] | undefined = useNodesSelector(selectSubagentCounts, shallowArrayEqual);
+  const tasks = useBackgroundTasks();
+  const selectCommandCounts = useCallback(
+    (nodes: Record<string, ChatNodeState>) => paneIds.map((id) => {
+      const node = nodes[id];
+      return paneItems[id] || node?.kind !== 'chat' ? 0 : tasks(node.projectId, node.nodeId).filter(isBackgroundTaskRunning).length;
+    }),
+    [paneIds, paneItems, tasks],
+  );
+  const commands: readonly number[] | undefined = useNodesSelector(selectCommandCounts, shallowArrayEqual);
   const workflows = useActiveWorkflowCounts(paneIds);
   const waiting = useWaitingWorkflowNodeIds();
   return useCallback((index: number) => {
     const id = paneIds[index];
     if (id === undefined || paneItems[id]) return IDLE;
-    const counts: RunningWorkCounts = { subagents: subagents?.[index] ?? 0, workflows: workflows[index] ?? 0 };
-    if (counts.subagents === 0 && counts.workflows === 0) return IDLE;
+    const running = commands?.[index] ?? 0;
+    const counts: RunningWorkCounts = { subagents: subagents?.[index] ?? 0, workflows: workflows[index] ?? 0, ...(running > 0 ? { commands: running } : {}) };
+    if (counts.subagents === 0 && counts.workflows === 0 && running === 0) return IDLE;
     return waiting.has(id) ? { ...counts, waiting: true } : counts;
-  }, [paneIds, paneItems, subagents, workflows, waiting]);
+  }, [paneIds, paneItems, subagents, workflows, commands, waiting]);
 }

@@ -68,3 +68,33 @@ describe('user input with form fields', () => {
     assert.deepEqual(resolved.data.answers, [{ question: 'Nights?', answer: '3 nights', value: 3 }, { question: 'Broken?', answer: 'x' }]);
   });
 });
+
+describe("user input that is one of Michi's own approvals", () => {
+  const options = [{ label: 'Create' }, { label: 'Cancel' }];
+  const parse = (question: Record<string, unknown>) => {
+    const request = parseChatStreamEvent('user_input_request', JSON.stringify({ requestId: 1, questions: [{ question: 'Create “Digest”?', options, multiSelect: false, ...question }] }));
+    assert.ok(request && request.event === 'user_input_request');
+    return request.data.questions[0].approval;
+  };
+
+  test('keeps an approval that names two of its options, and how to draw it', () => {
+    const approval = {
+      approve: 'Create', decline: 'Cancel', verb: 'Create', subject: 'Digest',
+      week: { days: [5, 1, 1, 9], time: '18:30', zone: 'GMT+9' },
+      facts: [{ icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' }, { icon: 'workspace', text: 'Research' }],
+      body: { text: 'Summarize.' }, note: 'This conversation read outside content',
+    };
+    assert.deepEqual(parse({ approval }), { ...approval, week: { days: [1, 5], time: '18:30', zone: 'GMT+9' } }, 'days deduplicated, in range, in order');
+    assert.deepEqual(parse({ approval: { approve: 'Create', decline: 'Cancel', danger: true } }), { approve: 'Create', decline: 'Cancel', danger: true });
+  });
+
+  test('drops one whose choices are not its options, and parts that do not parse', () => {
+    assert.equal(parse({ approval: { approve: 'Yes', decline: 'Cancel' } }), undefined);
+    assert.equal(parse({ approval: { approve: 'Create', decline: 'Create' } }), undefined);
+    assert.equal(parse({ approval: { approve: 'Create', decline: 'Cancel' }, multiSelect: true }), undefined, 'a multi-select question is never one');
+    assert.deepEqual(parse({ approval: {
+      approve: 'Create', decline: 'Cancel', verb: 'Create', danger: 'yes', week: { days: [], time: '18:30' },
+      facts: [{ icon: 'rocket', text: 'x' }, { icon: 'thread', text: '' }, { icon: 'thread', text: 'One thread', tone: 'loud' }], body: { text: ' ' },
+    } }), { approve: 'Create', decline: 'Cancel', facts: [{ icon: 'thread', text: 'One thread' }] }, 'a verb needs its subject; unknown icons and tones go');
+  });
+});

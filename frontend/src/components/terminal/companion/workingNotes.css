@@ -10,7 +10,7 @@
 .notes-meter__seg[data-kind='plans'], .notes-editor__day-bar i[data-kind='plans'], .notes-editor__dot[data-kind='plans'] { background: var(--term-waiting); }
 .notes-meter__seg[data-kind='other'], .notes-editor__day-bar i[data-kind='other'], .notes-editor__dot[data-kind='other'] { background: var(--term-faint); }
 .notes-meter__soft { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--term-line-s); }
-.notes-meter__count { flex: none; color: var(--term-muted); font-family: var(--message-code-font); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.notes-meter__count { flex: none; color: var(--term-muted); font-family: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .notes-meter[data-level='long'] .notes-meter__count { color: var(--term-waiting); }
 .notes-meter[data-level='full'] .notes-meter__count { color: var(--term-danger-text); }
 
@@ -51,7 +51,7 @@
 .notes-editor__group ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 
 .notes-entry { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: start; gap: 6px; }
-.notes-entry__time { padding-top: 6px; color: var(--term-muted); font-family: var(--message-code-font); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.notes-entry__time { padding-top: 6px; color: var(--term-muted); font-family: inherit; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .notes-entry__text { display: block; min-width: 0; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--ui-radius-sm); background: transparent; color: var(--term-fg); font: inherit; font-size: var(--fs-lg); line-height: 1.5; text-align: left; cursor: text; transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) { .notes-entry__text:hover { background: var(--term-hover-bg, var(--term-alt)); } }
 .notes-entry__text:active { background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg)); }
@@ -78,3 +78,5 @@
   .notes-entry { grid-template-columns: 40px minmax(0, 1fr) 34px; }
   .notes-entry__text { min-height: 40px; }
 }
+
+.notes-editor[data-layout='window']:has(.notes-editor__empty) { height: auto; max-height: min(calc(86vh - 48px), 812px); }

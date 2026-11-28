@@ -15,7 +15,7 @@ export interface CrewGatewayConfig {
     baseUrl: string;
     /** Installed Crew app whose secret authenticates the adapter. */
     appName: string;
-    /** Kiro Crew home; the secret lives at `<home>/apps/<appName>/.app_secret`. */
+    /** Kiro Crew home: the App's install record, and its secret on Kiro Crew 0.12 and older. */
     kirocrewHome: string;
     /** Optional agent name for new slots; Gateway default when absent. */
     agent?: string;

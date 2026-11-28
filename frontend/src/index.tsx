@@ -5,6 +5,7 @@ import './fonts.css';
 import { StandaloneMotionRoot } from './motion/MotionRoot';
 import { startFrameMetrics } from './services/frameMetrics';
 import { startupMark } from './services/startupTrace';
+import { pagePreviewRoute } from './lib/pagePreviewRoute';
 
 startupMark('renderer_script_start', {
   href: typeof window !== 'undefined' ? window.location.href : undefined,
@@ -30,7 +31,9 @@ window.addEventListener('unhandledrejection', (event) => {
   reportGlobalError('unhandledrejection', event.reason);
 });
 
-// Set <html lang> so CSS :lang() selectors pick the right CJK font stack.
+
+// Set <html lang> so index.css picks the CJK face for text no message tags
+// with its own language (lib/contentLang.ts).
 const navLang = navigator.language.toLowerCase();
 document.documentElement.lang =
   navLang.startsWith('ja') ? 'ja'
@@ -46,14 +49,12 @@ startupMark('react_render_start');
 const specimen = import.meta.env.DEV
   ? new URLSearchParams(window.location.search).get('specimen')
   : null;
-const previewParams = new URLSearchParams(window.location.search);
-const previewPageId = previewParams.get('pagePreview');
-const previewWorkspaceId = previewParams.get('workspace');
-if (previewPageId && previewWorkspaceId) {
+const preview = pagePreviewRoute(window.location.search);
+if (preview) {
   // An agent's read-only look at one Page, opened from a preview_page link
   // (backend/src/services/pages/pagePreview.ts); no app shell.
   void import('./components/terminal/spaces/PagePreview').then(({ default: PagePreview }) => {
-    root.render(<StandaloneMotionRoot><PagePreview pageId={previewPageId} workspaceId={previewWorkspaceId} palette={previewParams.get('palette')} /></StandaloneMotionRoot>);
+    root.render(<StandaloneMotionRoot><PagePreview pageId={preview.pageId} workspaceId={preview.workspaceId} palette={preview.palette} /></StandaloneMotionRoot>);
   });
 } else if (specimen === 'native-blocks') {
   void import('./components/terminal/content/page/NativeBlocksSpecimen').then(({ default: NativeBlocksSpecimen }) => {

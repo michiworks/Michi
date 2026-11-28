@@ -16,7 +16,9 @@ import type { MentionRecord } from '../lib/mentions';
  * re-emits the markers for bold/italic/strike/code and `draftToDoc` parses
  * them back into marks. The invariant that matters is wire stability: the
  * characters the user typed are the characters that get submitted, and
- * `docToDraft(draftToDoc(value, mentions)).value === value`. Mention offsets
+ * `docToDraft(draftToDoc(value, mentions)).value === value`, except that a
+ * value ending in a newline right after a block (a fence, list or quote)
+ * reads back without it: an empty last paragraph writes nothing. Mention offsets
  * are computed against the marker-bearing string in the same pass, so they
  * always index into the final `value`.
  *
@@ -251,7 +253,13 @@ export function docToDraft(doc: PMNode): { value: string; mentions: MentionRecor
     });
   };
 
-  for (const block of doc.content ?? []) serializeBlock(block, '', '');
+  // An empty paragraph at the end is where the caret lands on leaving a code
+  // block, list or quote (Enter, Shift+Enter, ↓); it holds nothing to send, so
+  // it writes nothing rather than a trailing `\n`.
+  const blocks = doc.content ?? [];
+  let end = blocks.length;
+  while (end > 0 && blocks[end - 1].type === 'paragraph' && !blocks[end - 1].content?.length) end -= 1;
+  for (const block of blocks.slice(0, end)) serializeBlock(block, '', '');
 
   return { value, mentions };
 }

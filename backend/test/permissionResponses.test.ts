@@ -33,7 +33,7 @@ test('HTTP permission responses reject stale, disabled, forged and foreign-chat 
     }, 'alice');
     let pending: any = { requestId: 10, title: 'shell', options: [
         { optionId: 'allow_once', kind: 'allow_once', name: 'Allow Once' },
-        { optionId: 'allow_always', kind: 'allow_always', name: 'Trust this tool', disabled: true },
+        { optionId: 'allow_always', kind: 'allow_always', name: 'Always allow this tool', disabled: true },
         { optionId: 'allow_session', kind: 'allow_session', name: 'Trust all tools for this session' },
     ] };
     t.mock.method(chatHub, 'getPendingPermission', () => pending);

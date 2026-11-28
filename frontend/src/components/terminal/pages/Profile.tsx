@@ -30,7 +30,7 @@ import {
 } from '../../../config/backendConnections';
 import { backendConnectionIdFromApiBase } from '../../../state/agentIdentity';
 import {
-  ArchiveIcon, ChartIcon, ChatIcon, DigestIcon, ExportIcon, KeyIcon, RetryIcon, SettingsIcon, TrashIcon, UserIcon, WorkspacesIcon,
+  ArchiveIcon, ChartIcon, ChatIcon, DigestIcon, EditIcon, ExportIcon, KeyIcon, SettingsIcon, TrashIcon, UserIcon, WorkspacesIcon,
 } from '../icons';
 
 /**
@@ -626,7 +626,7 @@ function KeyRow({
         {provider.hasKey && !editing && (
           <>
             <button type="button" className="icon-btn" aria-label="Replace" onClick={() => { setEditing(true); editor.reset(); }}>
-              <RetryIcon />
+              <EditIcon />
             </button>
             <button type="button" className="icon-btn icon-btn--danger" aria-label="Remove" onClick={() => void remove()} disabled={busy}>
               <TrashIcon />
@@ -642,7 +642,7 @@ function KeyRow({
 
 // Derived from the palette tokens so the preview can't drift from the real canvas/accent.
 const PALETTE_SWATCHES: Array<{ id: TerminalPalette; title: string; from: string; to: string }> = (
-  [['bone', 'Bone'], ['slate', 'Slate'], ['monokai', 'Monokai'], ['gruvbox', 'Gruvbox']] as const
+  [['bone', 'Bone'], ['slate', 'Slate'], ['white', 'White'], ['monokai', 'Monokai'], ['gruvbox', 'Gruvbox'], ['black', 'Black']] as const
 ).map(([id, title]) => ({ id, title, from: PALETTES[id].bg, to: PALETTES[id].accent }));
 
 function AccountSettings({

@@ -210,17 +210,6 @@ const TURN_DOC_SQL = `SELECT id, owner_user_id, workspace_id, title, snippet, ke
   WHERE doc_kind = 'turn' AND ref_id = ?`;
 const WORKSPACE_DOCS_SQL = 'SELECT count(*) AS n FROM memory_recall_docs WHERE workspace_id = ?';
 
-/** Calls of recall's gate made by attributeTurn (the prefilter saves them). */
-let gateCalls = 0;
-
-/**
- * How many times attributeTurn asked recall's gate (the prefilter saves them).
- * @testonly
- */
-export function replySourceGateCalls(): number {
-  return gateCalls;
-}
-
 function memoryQuery(record: MemoryRecord): string {
   return [record.body, ...(record.keywords ?? [])].join('\n');
 }
@@ -427,7 +416,6 @@ function* attribute(turn: AttributionTurn, snapshot?: NodeLedger | null): Genera
     if (!replyCouldAdd(query, atoms, replyTerms, userTerms)) continue;
     if (deferred) yield;
     evaluated += 1;
-    gateCalls += 1;
     // The reply's own turn does not make what it repeats look common (it holds every term it repeats).
     const matched = doc.workspace_id ? recallTurnMatch({ ownerUserId, workspaceId: doc.workspace_id, query, docId: doc.id, memo, excludeSelf: true }) : null;
     if (!matched || !replyAdds(matched, query, keys, replyTerms, userTerms)) continue;
@@ -454,5 +442,4 @@ function* attribute(turn: AttributionTurn, snapshot?: NodeLedger | null): Genera
  */
 export function resetReplySources(): void {
   ledgers.clear();
-  gateCalls = 0;
 }

@@ -151,7 +151,7 @@ export function EmptyState({ onNew }: { onNew: () => void }) {
         thinking. Make one for a project, a question, or whatever you keep coming back to.
       </p>
       <Button variant="primary" onClick={onNew} style={{ padding: '10px 18px' }}>
-        + new workspace
+        + New workspace
       </Button>
     </div>
   );

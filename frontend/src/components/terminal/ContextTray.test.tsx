@@ -1,6 +1,7 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReviewDraftRecord } from 'michi-shared';
 import type { PendingComment } from '../../state/chatTypes';
 import { ContextTray, type ContextTrayProps } from './ContextTray';
 
@@ -238,5 +239,91 @@ describe('ContextTray card', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
     rerender({ comments: [], quotedText: null });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('stays above an on-screen keyboard that covers the composer, wherever iOS pans the page', () => {
+    // jsdom's layout viewport is 768px tall; the keyboard shortens the visual one.
+    const viewport = Object.assign(new EventTarget(), { height: 768, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      mount();
+      const composer = document.querySelector('.terminal-composer') as HTMLElement;
+      composer.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 700, width: 360, height: 60 });
+      fireEvent.click(screen.getByRole('button', { name: 'Comment: and this' }));
+      const style = () => [card().style.bottom, card().style.maxHeight];
+      // No keyboard: on the composer.
+      expect(style()).toEqual(['76px', '684px']);
+      // The keyboard covers the bottom 400px and iOS has not panned.
+      scrolled.mockClear();
+      viewport.height = 368;
+      act(() => { viewport.dispatchEvent(new Event('resize')); });
+      expect(style()).toEqual(['408px', '352px']);
+      expect(scrolled.mock.contexts).toContain(card().querySelector('[data-ctx-key="c2"]'));
+      // iOS pans the page 150px up: the card follows what is still covered and stays below the visible top.
+      viewport.offsetTop = 150;
+      act(() => { viewport.dispatchEvent(new Event('scroll')); });
+      expect(style()).toEqual(['258px', '352px']);
+    } finally {
+      delete (window as { visualViewport?: unknown }).visualViewport;
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+});
+
+describe('ContextTray review drafts', () => {
+  const anchor = { path: 'PkgA/src/time.ts', side: 'new' as const, startLine: 42, endLine: 42, lineText: 'x', contextBefore: [], contextAfter: [] };
+  const reviewDraft = (id: string, kind: ReviewDraftRecord['kind'], patch: Partial<ReviewDraftRecord> = {}): ReviewDraftRecord => ({
+    id, kind, sourceKey: 'cr:CR-100:base..3', chatNodeId: 'chat', workspaceId: 'w', createdAt: 1, updatedAt: 1, state: 'pending', ...patch,
+  });
+
+  it('shows each draft as a chip in the tone of where it goes, before the comments', () => {
+    mount({
+      reviewDrafts: [
+        reviewDraft('r1', 'reply', { threadId: 'r2p6', anchor, text: 'Fixed in r3.' }),
+        reviewDraft('r2', 'fix', { threadId: 'r2p6', anchor }),
+        reviewDraft('r3', 'dismiss', { findingId: 'f1', anchor }),
+      ],
+      onRemoveReviewDraft: vi.fn(),
+      reviewSend: <button type="button">Send 3</button>,
+    });
+    const chips = [...tray().querySelectorAll('.t-ctx-chip')];
+    expect(chips.map((chip) => chip.getAttribute('data-ctx-key'))).toEqual(['r1', 'r2', 'r3', 'c1', 'c2']);
+    expect(chips.slice(0, 3).map((chip) => chip.getAttribute('data-tone'))).toEqual(['cr', 'michi', 'local']);
+    // Its kind's glyph, where it sits, its words; nothing to open.
+    expect(chips[0].querySelector('.t-ctx-chip-mark svg')).toBeTruthy();
+    expect(chips[0].querySelector('.t-ctx-chip-excerpt')!.textContent).toBe('time.ts:42');
+    expect(chips[0].querySelector('.t-ctx-chip-text')!.textContent).toBe('Fixed in r3.');
+    expect(chips[1].querySelector('.t-ctx-chip-text')!.textContent).toBe('Let Michi fix');
+    expect(chips[0].querySelector('.t-ctx-chip-open')).toBeNull();
+    expect(chips[0].getAttribute('title')).toContain('Fixed in r3.');
+    // The one Send sits at the tray's end.
+    expect(within(tray()).getByRole('button', { name: 'Send 3' }).closest('.t-ctx-tray-send')).toBeTruthy();
+  });
+
+  it('× takes a draft back and hands the keyboard to the next chip', () => {
+    const onRemoveReviewDraft = vi.fn();
+    const { rerender } = mount({ comments: [], reviewDrafts: [reviewDraft('r1', 'resolve', { threadId: 'r2p6' }), reviewDraft('r2', 'ask', { text: 'Why?' })], onRemoveReviewDraft });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Resolve' }));
+    expect(onRemoveReviewDraft).toHaveBeenCalledWith('r1');
+    rerender({ comments: [], reviewDrafts: [reviewDraft('r2', 'ask', { text: 'Why?' })], onRemoveReviewDraft });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove Ask Michi: Why?' }));
+  });
+
+  it('a draft whose write may have landed cannot be taken back', () => {
+    const onRemoveReviewDraft = vi.fn();
+    mount({ comments: [], reviewDrafts: [reviewDraft('r1', 'reply', { threadId: 'r2p6', text: 'Fixed.', state: 'unknown' })], onRemoveReviewDraft });
+    const x = screen.getByRole('button', { name: 'Remove Reply: Fixed.' });
+    expect(x.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(x);
+    expect(onRemoveReviewDraft).not.toHaveBeenCalled();
+    expect(tray().querySelector('.t-ctx-chip')!.getAttribute('title')).toContain('Not confirmed in review service yet');
+  });
+
+  it('no review drafts: no Send', () => {
+    mount({ reviewDrafts: [], reviewSend: <button type="button">Send 0</button> });
+    expect(screen.queryByRole('button', { name: 'Send 0' })).toBeNull();
+    expect(tray().classList.contains('has-review-send')).toBe(false);
   });
 });

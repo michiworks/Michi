@@ -1,8 +1,8 @@
 import type { ChatPermissionMode } from 'michi-shared';
 import type { HostTurnGuard } from '../../contract/host';
 
-const workspaceWrite = (cwd: string) => ({
-    type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false,
+const workspaceWrite = (cwd: string, writableRoots?: readonly string[]) => ({
+    type: 'workspaceWrite', writableRoots: writableRoots ?? [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false,
 });
 const readOnly = () => ({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } });
 
@@ -36,9 +36,12 @@ export function codexChatTurnPolicy(mode: ChatPermissionMode, cwd: string, guard
  * read-write access in its cwd with the network off, whatever the user's
  * config.toml says of workspace-write. Under `on-request` only an escalation
  * its permission broker approves leaves the sandbox. A turn whose access
- * the host did not give keeps its thread's sandbox.
+ * the host did not give keeps its thread's sandbox. A turn whose thread
+ * runs under the Run's permission profile (`profile`) sends no sandbox
+ * policy: Codex takes one or the other, and the thread keeps its profile.
  */
-export function codexRunTurnPolicy(access: 'read_only' | 'read_write' | undefined, cwd: string) {
-    if (access === 'read_only') return readOnly();
-    return access === 'read_write' ? { approvalPolicy: 'on-request', sandboxPolicy: workspaceWrite(cwd) } : {};
+export function codexRunTurnPolicy(access: 'read_only' | 'read_write' | undefined, cwd: string, profile = false, writableRoots?: readonly string[]) {
+    if (access === 'read_only') return profile ? { approvalPolicy: 'on-request' } : readOnly();
+    if (access !== 'read_write') return {};
+    return profile ? { approvalPolicy: 'on-request' } : { approvalPolicy: 'on-request', sandboxPolicy: workspaceWrite(cwd, writableRoots) };
 }

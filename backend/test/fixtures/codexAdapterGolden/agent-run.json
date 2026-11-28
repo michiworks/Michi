@@ -25,6 +25,7 @@
         "workspaceId": "ws-golden"
       },
       "callbacks": [
+        "askRunPermission",
         "getActivePageTurnAttribution",
         "onAskUser",
         "onSaveArtifact",
@@ -51,6 +52,7 @@
         "workspaceId": null
       },
       "callbacks": [
+        "askRunPermission",
         "getActivePageTurnAttribution",
         "onAskUser",
         "onSaveArtifact",

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
-import { PopoverSurface, MenuItem as MenuRow } from './ui/Popover';
+import { PopoverSurface, MenuItem as MenuRow, measureSurface } from './ui/Popover';
 import { useMenuConfirm } from './ui/useMenuConfirm';
 import { useMenuEscape } from './ui/useMenuEscape';
 import { pickMenuSide } from './ui/useAnchoredPosition';
@@ -8,6 +8,7 @@ import { PhoneContextMenu } from './ui/PhoneContextMenu';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { contextMenuAnchor } from '../lib/touchContextMenu';
 import { isImeComposing } from '../lib/ime';
+import { ChevronRightIcon } from './terminal/icons';
 
 export interface MenuItem {
   id: string;
@@ -20,6 +21,11 @@ export interface MenuItem {
   danger?: boolean;
   disabled?: boolean;
   run: () => void;
+  /**
+   * Entries that open beside this row, over the menu rather than in its place:
+   * on hover, a click, → or Enter. The row then runs nothing itself.
+   */
+  submenu?: MenuSection[];
 }
 
 export interface MenuSection {
@@ -176,9 +182,153 @@ export default function ContextMenu(props: ContextMenuProps) {
     return props.anchor ?? contextMenuAnchor(props.x, props.y);
   });
   if (anchor) {
-    return <PhoneContextMenu anchor={anchor} x={props.x} y={props.y} sections={props.sections} onClose={props.onClose} />;
+    return <PhoneContextMenu anchor={anchor} x={props.x} y={props.y} sections={inlineSubmenus(props.sections)} onClose={props.onClose} />;
   }
   return <DesktopContextMenu {...props} />;
+}
+
+/**
+ * A phone's menu has no room beside it: a submenu's entries follow in place
+ * of the row that opened it, under that row's name.
+ */
+function inlineSubmenus(sections: MenuSection[]): MenuSection[] {
+  if (!sections.some((section) => section.items.some((item) => item.submenu))) return sections;
+  const out: MenuSection[] = [];
+  for (const section of sections) {
+    let current: MenuSection = { ...section, items: [] };
+    out.push(current);
+    for (const item of section.items) {
+      if (!item.submenu) { current.items.push(item); continue; }
+      inlineSubmenus(item.submenu).forEach((inner, index) => out.push(index === 0 && !inner.label ? { ...inner, label: item.label } : inner));
+      current = { ...section, label: undefined, items: [] };
+      out.push(current);
+    }
+  }
+  return out.filter((section) => section.items.length > 0);
+}
+
+/** One open submenu: which row of the panel before it opened it, and whether its first row takes focus (a key opened it). */
+interface SubStep { id: string; row: HTMLElement; focus: boolean }
+type Point = { x: number; y: number };
+
+/** The sections the panel at `level` shows: the menu's own at 0, then each open submenu's in turn. */
+function sectionsAt(sections: MenuSection[], path: readonly SubStep[], level: number): MenuSection[] | null {
+  let current = sections;
+  for (let index = 0; index < level; index++) {
+    const step = path[index];
+    const item = step && current.flatMap((section) => section.items).find((candidate) => candidate.id === step.id);
+    if (!item?.submenu) return null;
+    current = item.submenu;
+  }
+  return current;
+}
+
+/** An entry anywhere in the menu, inside its submenus too. */
+function findItem(sections: readonly MenuSection[], id: string): MenuItem | undefined {
+  for (const section of sections) {
+    for (const item of section.items) {
+      if (item.id === id) return item;
+      const inner = item.submenu && findItem(item.submenu, id);
+      if (inner) return inner;
+    }
+  }
+  return undefined;
+}
+
+function insidePolygon(point: Point, polygon: readonly Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i];
+    const b = polygon[j];
+    if ((a.y > point.y) !== (b.y > point.y) && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** A hovered row opens its submenu after this long, so a pointer crossing it on the way elsewhere opens nothing. */
+const SUBMENU_OPEN_MS = 100;
+/**
+ * How long the pointer may travel from a row toward its open submenu over
+ * other rows before they take the hover back (Radix's pointer grace, Amazon's
+ * menu-aim): the diagonal to the submenu does not close it on the way.
+ */
+const SUBMENU_GRACE_MS = 300;
+/** How far a submenu tucks over the menu it opens from, as macOS's do. */
+const SUBMENU_OVERLAP = 4;
+const SUBMENU_EDGE = 8;
+
+/**
+ * A submenu beside the row that opened it, its first row level with that row,
+ * flipping to the other side when this one has no room. It registers itself
+ * while present, so a fading one is no longer the menu's.
+ */
+function SubmenuPanel({ level, label, trigger, parent, className, layer, autoFocus, register, children }: {
+  level: number;
+  label: string;
+  trigger: HTMLElement;
+  /** The panel at a level: 0 the menu, then each submenu. */
+  parent: (level: number) => HTMLElement | null;
+  className?: string;
+  layer: string;
+  autoFocus: boolean;
+  register(level: number, node: HTMLDivElement | null, previous?: HTMLDivElement): void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const present = useIsPresent();
+  const [place, setPlace] = useState<{ left?: number; right?: number; top: number } | null>(null);
+  const [focusFirst] = useState(autoFocus);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !present) return;
+    register(level, node);
+    return () => register(level, null, node);
+  }, [present, level, register]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const from = parent(level - 1);
+    if (!node || !from) return;
+    const { box, width, height, scaleY } = measureSurface(node);
+    const menu = from.getBoundingClientRect();
+    const row = trigger.getBoundingClientRect();
+    const first = node.querySelector('[role="menuitem"]');
+    const inset = first ? (first.getBoundingClientRect().top - box.top) / scaleY : 0;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const top = Math.max(SUBMENU_EDGE, Math.min(row.top - inset, vh - SUBMENU_EDGE - height));
+    const fitsRight = menu.right - SUBMENU_OVERLAP + width <= vw - SUBMENU_EDGE;
+    const fitsLeft = menu.left + SUBMENU_OVERLAP - width >= SUBMENU_EDGE;
+    const next = fitsRight || !fitsLeft
+      ? { left: Math.max(SUBMENU_EDGE, Math.min(menu.right - SUBMENU_OVERLAP, vw - SUBMENU_EDGE - width)), top }
+      : { right: vw - (menu.left + SUBMENU_OVERLAP), top };
+    setPlace((prev) => (prev && prev.left === next.left && prev.right === next.right && prev.top === next.top ? prev : next));
+  }, [parent, trigger, level]);
+  useLayoutEffect(() => {
+    if (place && focusFirst && present) enabledRows(ref.current)[0]?.focus({ preventScroll: true });
+    // Once, when it is first placed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place !== null]);
+  return (
+    <PopoverSurface
+      ref={ref}
+      menuKind="context"
+      className={className}
+      role="menu"
+      aria-label={label}
+      left={place ? place.left : -9999}
+      right={place?.right}
+      top={place?.top ?? 0}
+      width="max-content"
+      minWidth={200}
+      maxWidth="min(320px, calc(100vw - 16px))"
+      maxHeight="calc(100dvh - 16px)"
+      zIndex={`calc(${layer} + ${level})`}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', userSelect: 'none' }}
+    >
+      {children}
+    </PopoverSurface>
+  );
 }
 
 /**
@@ -203,7 +353,9 @@ function enabledRows(menu: HTMLElement | null): HTMLElement[] {
 /**
  * The desktop right-click menu. Positions itself at the cursor, flips
  * when it would overflow the viewport, closes on any outside click or
- * Escape. Visual shell (bg/border/radius/shadow) comes from
+ * Escape. A row with a submenu opens it beside the menu (SubmenuPanel):
+ * after a beat under the pointer, which may then cross other rows on its
+ * way there, or on a click, → or Enter; ← and Esc go back a level. Visual shell (bg/border/radius/shadow) comes from
  * PopoverSurface; rows render through the shared MenuRow so hover and
  * danger/disabled states stay consistent with every other popover in
  * the app.
@@ -244,6 +396,22 @@ function DesktopContextMenu({
   // Keyboard-navigable active index for searchable menus (-1 = nothing highlighted).
   const [activeIdx, setActiveIdx] = useState(-1);
   const { blinkingId, confirm, cancel } = useMenuConfirm();
+  // A choice blinking in a submenu keeps it open under a pointer that moves on.
+  const blinkingRef = useRef(blinkingId);
+  blinkingRef.current = blinkingId;
+
+  // The open submenus, outermost first; each panel registers while present.
+  const [subPath, setSubPathState] = useState<SubStep[]>([]);
+  const subPathRef = useRef<SubStep[]>([]);
+  const setSubPath = useCallback((next: SubStep[]) => { subPathRef.current = next; setSubPathState(next); }, []);
+  const subPanels = useRef<Array<HTMLDivElement | null>>([]);
+  const registerPanel = useCallback((level: number, node: HTMLDivElement | null, previous?: HTMLDivElement) => {
+    if (node || subPanels.current[level - 1] === previous) subPanels.current[level - 1] = node;
+  }, []);
+  const panelAt = useCallback((level: number) => (level === 0 ? ref.current : subPanels.current[level - 1] ?? null), []);
+  const openTimer = useRef<{ id: string; timer: number } | null>(null);
+  const grace = useRef<{ level: number; area: Point[]; timer: number } | null>(null);
+  const pointer = useRef<Point | null>(null);
 
   // --- Stable refs for values used inside the dismiss effect ---
   // React 18 flushes discrete-event state updates synchronously, which means
@@ -281,11 +449,12 @@ function DesktopContextMenu({
   // Guards against double-fire (ignores clicks while a blink is already in
   // flight) and honors prefers-reduced-motion by running immediately.
   const fireWithBlink = useCallback(
-    (item: MenuItem) => {
+    (item: MenuItem, level = 0) => {
       if (item.disabled) return;
       confirm(item.id, () => {
-        const current = sectionsRef.current.flatMap((section) => section.items).find((candidate) => candidate.id === item.id);
-        if (!current || current.disabled) return;
+        const current = sectionsAt(sectionsRef.current, subPathRef.current, level)?.flatMap((section) => section.items)
+          .find((candidate) => candidate.id === item.id) ?? findItem(sectionsRef.current, item.id);
+        if (!current || current.disabled || current.submenu) return;
         // First, so what the action opens or focuses starts from there.
         returnFocus();
         current.run();
@@ -294,6 +463,91 @@ function DesktopContextMenu({
     },
     [confirm, returnFocus],
   );
+
+  const cancelOpen = useCallback(() => {
+    if (openTimer.current) window.clearTimeout(openTimer.current.timer);
+    openTimer.current = null;
+  }, []);
+  const clearGrace = useCallback(() => {
+    if (grace.current) window.clearTimeout(grace.current.timer);
+    grace.current = null;
+  }, []);
+  /** Keeps the panels up to `level` (0: the menu alone) and closes those past it. */
+  const closeSubs = useCallback((level: number) => {
+    cancelOpen();
+    if (subPathRef.current.length > level) setSubPath(subPathRef.current.slice(0, level));
+  }, [cancelOpen, setSubPath]);
+  const openSub = useCallback((level: number, id: string, row: HTMLElement, focus: boolean) => {
+    cancelOpen();
+    clearGrace();
+    const path = subPathRef.current;
+    if (path[level]?.id === id) {
+      if (path.length > level + 1) setSubPath(path.slice(0, level + 1));
+      if (focus) enabledRows(subPanels.current[level] ?? null)[0]?.focus({ preventScroll: true });
+      return;
+    }
+    setSubPath([...path.slice(0, level), { id, row, focus }]);
+  }, [cancelOpen, clearGrace, setSubPath]);
+  /**
+   * The pointer is over a row of the panel at `level`: a row with a submenu
+   * opens it after a beat (the one open at that level closes at once); any
+   * other row closes what is open past its panel.
+   */
+  const hoverRow = useCallback((level: number, item: MenuItem, row: HTMLElement) => {
+    if (blinkingRef.current) return;
+    const path = subPathRef.current;
+    if (!item.submenu || item.disabled) { closeSubs(level); return; }
+    if (path[level]?.id === item.id) { closeSubs(level + 1); return; }
+    if (path.length > level) setSubPath(path.slice(0, level));
+    if (openTimer.current?.id === item.id) return;
+    cancelOpen();
+    openTimer.current = { id: item.id, timer: window.setTimeout(() => { openTimer.current = null; openSub(level, item.id, row, false); }, SUBMENU_OPEN_MS) };
+  }, [cancelOpen, closeSubs, openSub, setSubPath]);
+  /** The row under the pointer once its grace ends, as if it had just moved there. */
+  const hoverUnderPointer = useCallback(() => {
+    const at = pointer.current;
+    const row = at ? document.elementFromPoint?.(at.x, at.y)?.closest<HTMLElement>('[data-menu-item]') : null;
+    if (!row) return;
+    const panels = [ref.current, ...subPanels.current.slice(0, subPathRef.current.length)];
+    const level = panels.findIndex((panel) => panel?.contains(row));
+    const item = level < 0 ? undefined : sectionsAt(sectionsRef.current, subPathRef.current, level)
+      ?.flatMap((section) => section.items).find((candidate) => candidate.id === row.dataset.menuItem);
+    if (item) hoverRow(level, item, row);
+  }, [hoverRow]);
+  /** The pointer left a row whose submenu is open: the way to that submenu is its grace area for a moment. */
+  const startGrace = useCallback((level: number, from: Point) => {
+    const panel = subPanels.current[level];
+    if (!panel) return;
+    clearGrace();
+    const box = panel.getBoundingClientRect();
+    const right = box.left + box.width / 2 > from.x;
+    const near = right ? box.left : box.right;
+    const far = right ? box.right : box.left;
+    const area = [{ x: from.x + (right ? -5 : 5), y: from.y }, { x: near, y: box.top }, { x: far, y: box.top }, { x: far, y: box.bottom }, { x: near, y: box.bottom }];
+    grace.current = { level, area, timer: window.setTimeout(() => { grace.current = null; hoverUnderPointer(); }, SUBMENU_GRACE_MS) };
+  }, [clearGrace, hoverUnderPointer]);
+  useEffect(() => () => { cancelOpen(); clearGrace(); }, [cancelOpen, clearGrace]);
+
+  /** What a row does under a pointer: in a submenu's grace area, nothing; else it takes the hover. */
+  const rowPointer = (level: number, item: MenuItem) => ({
+    onPointerMove: (e: React.PointerEvent<HTMLLIElement>) => {
+      if (e.pointerType === 'touch' || !present) return;
+      const at = { x: e.clientX, y: e.clientY };
+      pointer.current = at;
+      const aim = grace.current;
+      if (aim && aim.level < level) clearGrace();
+      else if (aim && aim.level === level) {
+        if (insidePolygon(at, aim.area)) return;
+        clearGrace();
+      }
+      hoverRow(level, item, e.currentTarget);
+    },
+    onPointerLeave: (e: React.PointerEvent<HTMLLIElement>) => {
+      if (e.pointerType === 'touch' || !present) return;
+      if (openTimer.current?.id === item.id) cancelOpen();
+      if (item.submenu && subPathRef.current[level]?.id === item.id) startGrace(level, { x: e.clientX, y: e.clientY });
+    },
+  });
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -347,6 +601,7 @@ function DesktopContextMenu({
     const onDocDown = (e: MouseEvent) => {
       if (!ref.current) return;
       if (e.target instanceof Node && ref.current.contains(e.target)) return;
+      if (e.target instanceof Node && subPanels.current.some((panel) => panel?.contains(e.target as Node))) return;
       if (e.target instanceof Node && triggerRef.current?.contains(e.target)) return;
       dismiss();
     };
@@ -360,8 +615,30 @@ function DesktopContextMenu({
         return true;
       }
       if (showSearch) return false;
-      const rows = enabledRows(ref.current);
+      // The keys move in the panel that holds focus, else the innermost open one.
+      const path = subPathRef.current;
+      const panels = [ref.current, ...subPanels.current.slice(0, path.length)];
+      const held = panels.findIndex((panel) => panel?.contains(document.activeElement));
+      const level = held >= 0 ? held : panels.length - 1;
+      const rows = enabledRows(panels[level] ?? null);
       const at = rows.indexOf(document.activeElement as HTMLElement);
+      const focused = at >= 0 ? rows[at] : null;
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      const item = focused && sectionsAt(sectionsRef.current, path, level)?.flatMap((section) => section.items)
+        .find((candidate) => candidate.id === focused.dataset.menuItem);
+      // A row's submenu opens on →, Enter or Space with its first row focused; ← goes back to that row.
+      if (focused && item?.submenu && plain && (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        openSub(level, item.id, focused, true);
+        return true;
+      }
+      if (e.key === 'ArrowLeft' && level > 0 && plain) {
+        e.preventDefault();
+        const step = path[level - 1];
+        closeSubs(level - 1);
+        step.row.focus({ preventScroll: true });
+        return true;
+      }
       if (e.key === 'Enter' || e.key === ' ') {
         if (at < 0 || e.metaKey || e.ctrlKey || e.altKey) return false;
         e.preventDefault();
@@ -389,12 +666,16 @@ function DesktopContextMenu({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key.length !== 1) return;
       const k = e.key.toUpperCase();
-      for (const section of sectionsRef.current) {
+      // A letter belongs to the panel that holds focus.
+      const path = subPathRef.current;
+      const held = [ref.current, ...subPanels.current.slice(0, path.length)].findIndex((panel) => panel?.contains(document.activeElement));
+      const level = Math.max(0, held);
+      for (const section of sectionsAt(sectionsRef.current, path, level) ?? []) {
         for (const item of section.items) {
-          if (item.disabled || !item.keys) continue;
+          if (item.disabled || !item.keys || item.submenu) continue;
           if (item.keys.toUpperCase() === k) {
             e.preventDefault();
-            fireWithBlink(item);
+            fireWithBlink(item, level);
             return;
           }
         }
@@ -413,10 +694,22 @@ function DesktopContextMenu({
       document.removeEventListener('mousedown', onDocDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [present, showSearch, fireWithBlink, dismiss, closeReturningFocus]);
-  useMenuEscape(present, closeReturningFocus);
+  }, [present, showSearch, fireWithBlink, dismiss, closeReturningFocus, openSub, closeSubs]);
+  // Esc closes the innermost submenu first, back on the row that opened it (WAI-ARIA menu pattern).
+  const escape = useCallback(() => {
+    const path = subPathRef.current;
+    if (path.length === 0) { closeReturningFocus(); return; }
+    clearGrace();
+    closeSubs(path.length - 1);
+    path[path.length - 1].row.focus({ preventScroll: true });
+  }, [closeReturningFocus, clearGrace, closeSubs]);
+  useMenuEscape(present, escape);
 
-  const run = (item: MenuItem) => fireWithBlink(item);
+  /** A click chooses a row, or opens its submenu (focused when a key clicked it). */
+  const choose = (item: MenuItem, level: number, e: React.MouseEvent<HTMLLIElement>) => {
+    if (item.submenu) openSub(level, item.id, e.currentTarget, e.detail === 0);
+    else fireWithBlink(item, level);
+  };
 
   const hideDetail = useCallback(() => {
     window.clearTimeout(detailTimer.current);
@@ -514,11 +807,14 @@ function DesktopContextMenu({
       if (e.key === 'Enter') {
         e.preventDefault();
         const item = flatItems[activeIdx];
-        if (item) fireWithBlink(item);
+        if (item?.submenu) {
+          const row = ref.current?.querySelector<HTMLElement>('[data-active="true"]');
+          if (row) openSub(0, item.id, row, true);
+        } else if (item) fireWithBlink(item);
         return;
       }
     },
-    [flatItems, activeIdx, fireWithBlink, cancel, showDetailFor, hideDetail],
+    [flatItems, activeIdx, fireWithBlink, openSub, cancel, showDetailFor, hideDetail],
   );
 
   const detailItem = detail
@@ -527,6 +823,59 @@ function DesktopContextMenu({
   // Right-click menus sit above every other popover (eg the Contexts popover
   // hosts one internally); the button-opened pickers sit on the popover rung.
   const layer = menuKind === 'context' ? 'var(--z-context-menu)' : 'var(--z-popover)';
+
+  const rowBody = (item: MenuItem, trailing: boolean) => (
+    <>
+      {!trailing && item.glyph && (
+        <span className="michi-menu-glyph" aria-hidden="true">
+          {item.glyph}
+        </span>
+      )}
+      <span className="michi-menu-label">
+        <span>{item.label}</span>
+        {item.sublabel && (
+          <span className="michi-menu-caption michi-menu-sublabel">
+            {item.sublabel}
+          </span>
+        )}
+      </span>
+      {item.keys && !item.submenu && (
+        <span className="michi-menu-keys">
+          {item.keys}
+        </span>
+      )}
+      {trailing && item.glyph && (
+        <span className="michi-menu-glyph" aria-hidden="true">
+          {item.glyph}
+        </span>
+      )}
+      {item.submenu && (
+        <span className="michi-menu-chevron" aria-hidden="true">
+          <ChevronRightIcon size="sm" />
+        </span>
+      )}
+    </>
+  );
+  const rowProps = (item: MenuItem, level: number) => ({
+    role: 'menuitem',
+    tabIndex: -1,
+    'data-menu-item': item.id,
+    danger: item.danger,
+    disabled: item.disabled,
+    className: blinkingId === item.id ? 'ui-menu-blink' : undefined,
+    onClick: (e: React.MouseEvent<HTMLLIElement>) => choose(item, level, e),
+    ...(item.submenu ? { 'aria-haspopup': 'menu' as const, 'aria-expanded': subPath[level]?.id === item.id } : {}),
+    ...rowPointer(level, item),
+  });
+
+  // Each open submenu, from what the menu shows now: one whose row went goes too.
+  const openPanels: Array<{ level: number; step: SubStep; item: MenuItem }> = [];
+  for (const step of subPath) {
+    const shown = sectionsAt(sections, subPath, openPanels.length);
+    const item = shown?.flatMap((section) => section.items).find((candidate) => candidate.id === step.id);
+    if (!item?.submenu || !step.row.isConnected) break;
+    openPanels.push({ level: openPanels.length + 1, step, item });
+  }
 
   return (
     <>
@@ -596,42 +945,15 @@ function DesktopContextMenu({
                     return (
                       <MenuRow
                         key={item.id}
-                        role="menuitem"
-                        tabIndex={-1}
-                        onClick={() => run(item)}
-                        danger={item.danger}
-                        disabled={item.disabled}
+                        {...rowProps(item, 0)}
                         active={isActive}
-                        className={blinkingId === item.id ? 'ui-menu-blink' : undefined}
                         onMouseEnter={(e) => {
                           if (showSearch && myFlatIdx >= 0) setActiveIdx(myFlatIdx);
                           if (item.sublabel) showDetailFor(item.id, e.currentTarget);
                           else hideDetail();
                         }}
                       >
-                        {!trailing && item.glyph && (
-                          <span className="michi-menu-glyph" aria-hidden="true">
-                            {item.glyph}
-                          </span>
-                        )}
-                        <span className="michi-menu-label">
-                          <span>{item.label}</span>
-                          {item.sublabel && (
-                            <span className="michi-menu-caption michi-menu-sublabel">
-                              {item.sublabel}
-                            </span>
-                          )}
-                        </span>
-                        {item.keys && (
-                          <span className="michi-menu-keys">
-                            {item.keys}
-                          </span>
-                        )}
-                        {trailing && item.glyph && (
-                          <span className="michi-menu-glyph" aria-hidden="true">
-                            {item.glyph}
-                          </span>
-                        )}
+                        {rowBody(item, trailing)}
                       </MenuRow>
                     );
                   })}
@@ -657,38 +979,8 @@ function DesktopContextMenu({
                     </li>
                   )}
                   {section.items.map((item) => (
-                    <MenuRow
-                      key={item.id}
-                      role="menuitem"
-                      tabIndex={-1}
-                      onClick={() => run(item)}
-                      danger={item.danger}
-                      disabled={item.disabled}
-                      className={blinkingId === item.id ? 'ui-menu-blink' : undefined}
-                    >
-                      {!trailing && item.glyph && (
-                        <span className="michi-menu-glyph" aria-hidden="true">
-                          {item.glyph}
-                        </span>
-                      )}
-                      <span className="michi-menu-label">
-                        <span>{item.label}</span>
-                        {item.sublabel && (
-                          <span className="michi-menu-caption michi-menu-sublabel">
-                            {item.sublabel}
-                          </span>
-                        )}
-                      </span>
-                      {item.keys && (
-                        <span className="michi-menu-keys">
-                          {item.keys}
-                        </span>
-                      )}
-                      {trailing && item.glyph && (
-                        <span className="michi-menu-glyph" aria-hidden="true">
-                          {item.glyph}
-                        </span>
-                      )}
+                    <MenuRow key={item.id} {...rowProps(item, 0)}>
+                      {rowBody(item, trailing)}
                     </MenuRow>
                   ))}
                 </React.Fragment>
@@ -697,6 +989,38 @@ function DesktopContextMenu({
         </ul>
       )}
     </PopoverSurface>
+    <AnimatePresence>
+      {present && openPanels.map(({ level, step, item }) => (
+        <SubmenuPanel
+          key={`${level}:${item.id}`}
+          level={level}
+          label={item.label}
+          trigger={step.row}
+          parent={panelAt}
+          className={className}
+          layer={layer}
+          autoFocus={step.focus}
+          register={registerPanel}
+        >
+          <ul className="michi-menu-list" role="none">
+            {item.submenu!.map((section, si) => {
+              const trailing = section.trailingGlyph !== false;
+              return (
+                <React.Fragment key={si}>
+                  {si > 0 && <li aria-hidden="true" className="michi-menu-divider" />}
+                  {section.label && <li aria-hidden="true" className="michi-menu-section">{section.label}</li>}
+                  {section.items.map((inner) => (
+                    <MenuRow key={inner.id} {...rowProps(inner, level)} onMouseEnter={hideDetail}>
+                      {rowBody(inner, trailing)}
+                    </MenuRow>
+                  ))}
+                </React.Fragment>
+              );
+            })}
+          </ul>
+        </SubmenuPanel>
+      ))}
+    </AnimatePresence>
     {present && detail && detailItem?.sublabel && (
       <MenuDetailCard
         menuRef={ref}

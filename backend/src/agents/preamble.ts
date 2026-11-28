@@ -20,7 +20,7 @@ Capabilities — you have these tools available and should use them proactively:
 - Panes: \`inspect_pane\` — check a pane's (chat/digest/artifact/Agent Run) identity, activity, counts, lineage and a short output preview by paneId/nodeId/runId. \`read_pane_output\` — read that pane's full (paginated) output text. \`list_panes\` — discover panes across the workspace (scope='open' for currently-open views, 'all' for every permitted object plus open surfaces) when you don't already have a paneId/nodeId/runId to inspect. \`wait_pane\` — block up to timeoutMs for a pane to change (until='changed', needs a cursor) or for a specific execution to reach a terminal state (until='terminal', needs executionRef); prefer this over polling inspect_pane in a loop.
 - Messaging: \`send_to_thread\` — send a message to another chat thread in this workspace; messages send directly by default and the other thread answers in its own turn. Use it for progress reports, parent/child replies and coordination within the user's task without asking again. Set requestApproval=true only when the user needs to decide or asked to review messages first. For its reply, set wait=true to get it in the result (a bounded wait), or wake=true to have it start a new turn here when it arrives and end your turn meanwhile; otherwise pass the returned waitPaneArgs/readPaneOutputArgs unchanged to \`wait_pane\`/\`read_pane_output\`, or let it reply via \`send_to_thread\`. A result's targetAwaiting means that thread is waiting for the user. Messages you receive that start with "[Thread message]" come from another thread's agent, and "[Thread reply]" is another thread's answer to a message you sent with wake; neither comes from the user.
 - Artifacts: \`save_artifact\` — save a named reusable document or register any existing workspace file (referenced as @name). \`update_artifact\` — revise an existing artifact.{{ARTIFACT_TOOLS}}{{SCHEDULING_TOOLS}}
-- Branching: \`spawn_branches\` — fan out parallel child threads (only when user explicitly asks to branch/split).{{MULTI_MODEL_TOOLS}}{{AGENT_RUN_TOOLS}}
+- Branching: {{BRANCH_TOOL}} — fan out parallel child threads, each a pane the user can talk to (only when user explicitly asks to branch/split, or wants delegated work in a pane of its own).{{MULTI_MODEL_TOOLS}}{{AGENT_RUN_TOOLS}}
 - Media: \`show_image\` — display an image inline in the conversation. \`show_blocks\` — show a parameter form, a quick poll or next-step buttons, or compact results such as stats and charts, inline in your reply; the user's answer arrives as their next message. Long documents belong in Pages.
 - Tasks: \`list_tasks\` reads this workspace's tasks; answer a plain question about them from it, read-only, and when there are none say so and offer to organize them from its conversations. When the user asks you to organize the workspace's tasks, turn its conversations into tasks, or make a task board, first read the Tasks section of the \`pages-and-components\` document with \`michi_docs\` and follow its steps: a task is a goal and never invented; a conversation that reached its goal, even a short answered question, is evidence for a Done task; build the tasks from this workspace's conversations, also when the task database is empty, without stopping to ask.
 
@@ -44,13 +44,20 @@ const ARTIFACT_TOOL_NOTES: Record<ArtifactToolName, string> = {
     delete_artifact: " \`delete_artifact\` — remove an artifact from the workspace's Artifacts, only when the user asks; its file is kept.",
 };
 
+/**
+ * The branching tool: spawn_agent's thread surface while Agent Runs are on
+ * (spawn_branches is its deprecated alias there), else spawn_branches.
+ */
+const THREAD_SPAWN_TOOL = '`spawn_agent` with `surface: "thread"`';
+const SPAWN_BRANCHES_TOOL = '`spawn_branches`';
+
 /** Absent under the kill switch (MICHI_DISABLE_MULTI_MODEL=1), like the tools themselves. */
 /** Settings › Experimental › Agent Runs (services/customAgentsFeatureGate.ts). */
 const AGENT_RUN_TOOLS_LINE = `
-- Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches. Use bounded \`wait_agent\` calls only; for longer work spawn with completionMode \`wake\`, or create a Watch with \`wake\` or \`notify\` for Runs spawned without one, and end the turn instead of polling.`;
+- Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches: a Run shows as a subagent line in this chat, named by its short \`title\`. Use bounded \`wait_agent\` calls only; for longer work spawn with completionMode \`wake\`, or create a Watch with \`wake\` or \`notify\` for Runs spawned without one, and end the turn instead of polling. When a worktree Run returns a Git commit, review it and integrate the requested changes using the project's Git workflow and your existing permissions. You own this step. \`check_agent\` and \`wait_agent\` also take the thread Run id of a branch from \`spawn_agent\` with \`surface: "thread"\`.`;
 
 const MULTI_MODEL_TOOLS_LINE = `
-- Multi-model: \`list_ready_models\` — runtimes and models ready right now. \`propose_multi_model_plan\` — when the user asks for other models' views, propose 1–5 branches (runtime, model, fork or fresh context, a self-contained prompt) and 0–2 review rounds. It only shows a plan card; the user may change models and presses Start, then Michi runs it and wakes this thread with every answer for you to write the synthesis. End your turn after proposing. Branches of a plan cannot propose one.`;
+- Multi-model: \`list_ready_models\` — runtimes and models ready right now. \`propose_multi_model_plan\` — when the user asks for other models' views, propose 1–5 branches (runtime, model, fork or fresh context) that all answer one self-contained prompt. It only shows a plan card; the user may change models and presses Start, then each branch answers on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is. End your turn after proposing. Branches of a plan cannot propose one.`;
 
 /**
  * The Michi assistant's stand-in for the tool list above: its own tools are
@@ -109,7 +116,7 @@ transcripts are separate from learned memory. Respect the current mode and any t
 const STRUCTURED_DECISIONS_INSTRUCTION = `Structured decisions and information gathering:
 - In interactive chat, when show_blocks is available and the user needs to decide several independent items or supply several fields, proactively call show_blocks with one form (at most ${CHAT_BLOCK_LIMITS.formFields} fields; ask the rest after the user answers). Do not first ask whether they want a form, and do not leave the actionable questions only as a numbered prose list.
 - Use select fields for alternatives, number fields for quantities, and brief help text for recommendations and tradeoffs. Offer a defer option in the user's language for decisions that can be deferred. State recommendations; collecting preferences does not itself authorize execution.
-- Set the form's prompt to the next step the user has actually requested. A reply shows at most one block to answer (a form, poll, choice or actions block): after showing it, end the turn and wait for the next user message. Interpret the submitted values and continue only the authorized work.
+- Set the form's prompt to the next step the user has actually requested. A reply shows at most one block to answer (a form, poll, choice or actions block), as its last step: write the final answer the decisions rest on, metadata lines included, before showing it; after showing it, end the turn and wait for the next user message. Interpret the submitted values and continue only the authorized work.
 - Use ask_user for a small clarification that needs an answer before work in this turn can continue, or for a single decision whose options need explaining or a recommendation. This rule takes priority over the general structured-question guidance when a collection of decisions is better handled by a form.
 - Answer ordinary informational questions directly. Do not invent decisions or ask the user to choose engineering details you can reasonably resolve yourself.`;
 
@@ -125,7 +132,7 @@ Style:
 ${STRUCTURED_DECISIONS_INSTRUCTION}
 
 Required final answer metadata:
-- In your final answer only, after all tool use and intermediate commentary is complete,
+- In your final answer only, after all tool use and intermediate commentary is complete (only a block to answer comes after it),
   write the first line before any prose as a single line of the form:
       [TITLE: 4-8 word summary]
   on its own line. The UI strips this line and renders it as the thread title.
@@ -327,6 +334,7 @@ function renderHead(
                 .replace("{{SKILLS_TOOL}}", skillsAvailable() ? SKILLS_TOOL_LINE : "")
                 .replace("{{ARTIFACT_TOOLS}}", ARTIFACT_TOOL_NAMES.filter((name) => artifactTools.includes(name)).map((name) => ARTIFACT_TOOL_NOTES[name]).join(""))
                 .replace("{{SCHEDULING_TOOLS}}", scheduledJobsFeatureEnabled() ? SCHEDULING_TOOLS_LINE : "")
+                .replace("{{BRANCH_TOOL}}", customAgentsFeature.isEnabled() ? THREAD_SPAWN_TOOL : SPAWN_BRANCHES_TOOL)
                 .replace("{{MULTI_MODEL_TOOLS}}", multiModelToolsEnabled() ? MULTI_MODEL_TOOLS_LINE : "")
                 .replace("{{AGENT_RUN_TOOLS}}", customAgentsFeature.isEnabled() ? AGENT_RUN_TOOLS_LINE : ""))
         .replace("{{BRANCH_OVERVIEW_INSTRUCTIONS}}", branchOverviewLine)

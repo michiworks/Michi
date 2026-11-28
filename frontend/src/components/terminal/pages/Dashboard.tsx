@@ -5,17 +5,18 @@ import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo
 import { useChatActions, useChatPanes, useChatProjects, useStructuralSelector, shallowArrayEqual } from '../../../state/chatStore';
 import { paneScopeKey } from '../../../state/paneState';
 import type { ChatNodeState } from '../../../state/chatTypes';
-import type { AgentRunPaneItem } from '../../../state/paneItems';
 import type { PagePaneItem } from '../../../state/paneItems';
-import { agentRunPaneId } from '../../../state/paneItems';
 import { agentResourceKey, identityOf } from '../../../state/agentIdentity';
 import type { WorkflowRunPaneItem } from '../../../state/paneItems';
 import { useOptionalWorkflowDomain, useWorkflowRunDetail } from '../../../state/workflowDomain';
 import { useAgentDomain } from '../../../state/agentDomain';
 import {
-  createAgentRunNotificationTracker, isAgentRunNotificationCurrent, isAgentRunNotificationServerDecided,
+  createAgentRunNotificationTracker, isAgentRunNotificationCurrent, isAgentRunNotificationServerDecided, setAgentRunOpener,
 } from '../../../state/agentRunNotifications';
-import { isPaneShownInWindow } from '../../../state/attention/targetVisibility';
+import { isNodeShownInWindow } from '../../../state/attention/targetVisibility';
+import { agentRunConversationId } from '../agentRuns/agentRunSubagent';
+import { queuedRunPermission } from '../agentRuns/agentRunPermissionWaits';
+import { useAgentRunOpener } from '../agentRuns/useAgentRunOpener';
 import { usePrefs } from '../../../state/prefs';
 import EmptyThreads from '../../EmptyThreads';
 import ResizeHandle from '../../ResizeHandle';
@@ -37,9 +38,18 @@ import { paneEntrance, PANE_EASE } from '../paneMotion';
 import { isFreshBranch, playBranchPush } from '../branchMotion';
 import { PaneArrivalTabs, usePaneArrivals } from '../PaneArrivals';
 import { RetainedPaneContent, usePresentedPanes, usePresentedPaneFocus } from '../PanePresentation';
+import { LoadingNote } from '../../ui/Loading';
+import type { PaneItemKind, ReviewPaneItem } from '../../../state/paneItems';
+import { boundChatOfPane, boundReviewPaneId } from '../../../state/boundReviewPanes';
+import { reviewSheetIds, setReviewSheetIds, withoutCoveredWidths } from '../review/reviewSheets';
+import { ReviewChatContext } from '../review/reviewChat';
+import { useElementWidth } from '../review/useElementWidth';
 
 const PANE_ZOOM_FADE_MS = 180;
 const SCROLL_THUMB_LINGER_MS = 600;
+/** The narrowest either side of a chat and its Review goes when their seam moves. */
+const PAIR_PANE_MIN = 280;
+const NO_SHEETS: ReadonlySet<string> = new Set();
 
 const FilePane = lazy(() => import('../FilePane'));
 const TerminalPane = lazy(() => import('../TerminalPane'));
@@ -47,8 +57,13 @@ const PaneChooser = lazy(() => import('../PaneChooser'));
 const FilesPane = lazy(() => import('../FilesPane'));
 const ReviewPane = lazy(() => import('../ReviewPane'));
 const PagePane = lazy(() => import('../spaces/PagePane'));
-const AgentRunPaneSurface = lazy(() => import('../agentRuns/AgentRunPaneSurface'));
-const WorkflowRunPane = lazy(() => import('../multiModel/graph/graphRunPaneRouter').then((module) => ({ default: module.WorkflowRunPaneRouter })));
+
+/** What a pane's lazy chunk says if it is slow to arrive. */
+const PANE_CHUNK_LABEL: Record<PaneItemKind, string> = {
+  launcher: 'Loading…', files: 'Loading files…', review: 'Loading changes…', file: 'Loading file…', diff: 'Loading changes…',
+  terminal: 'Opening terminal…', browser: 'Loading…', page: 'Loading page…', 'workflow-run': 'Loading workflow run…',
+};
+const WorkflowRunPane = lazy(() => import('../workflows/WorkflowRunPane').then((module) => ({ default: module.WorkflowRunPane })));
 const notificationTracker = createAgentRunNotificationTracker();
 
 function WorkflowRunPaneSurface({ item }: { item: WorkflowRunPaneItem }) {
@@ -57,12 +72,14 @@ function WorkflowRunPaneSurface({ item }: { item: WorkflowRunPaneItem }) {
   const identity = useMemo(() => ({ backendConnectionId: item.backendConnectionId, id: item.runId }), [item.backendConnectionId, item.runId]);
   const { resource, pending, error, missing } = useWorkflowRunDetail(identity);
   if (!workflows || !resource) {
-    return <div style={{ padding: 16, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>{missing ? 'This workflow is no longer available.' : 'loading workflow…'}</div>;
+    if (!missing) return <LoadingNote label="Loading workflow…" inset="pane" resetKey={item.runId} />;
+    return <div style={{ padding: 16, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>This workflow is no longer available.</div>;
   }
   const parentNodeId = resource.value.nodeId;
   return (
     <WorkflowRunPane
       run={resource.value}
+      identity={identity}
       pending={pending}
       error={error}
       onClose={() => closePane(item.id)}
@@ -112,7 +129,7 @@ function insideChatPane(e: React.DragEvent): boolean {
 }
 
 export default function TerminalDashboard() {
-  const { activeProject, agentStatus } = useChatProjects();
+  const { activeProject } = useChatProjects();
   const { openPanes: activePanes, pagePane, focusedPane, zoomedPane, paneItems: activeItems = {} } = useChatPanes();
   const phone = usePhoneLayout();
   // A phone already shows one pane at a time.
@@ -121,10 +138,24 @@ export default function TerminalDashboard() {
   const paneScope = paneScopeKey(activeProject, pagePane);
   const { settleFocus } = usePresentedPaneFocus(focusedPane);
   const { paneIds: presentedPanes, paneItems, exitingIds: allExitingIds, holdExits, finishExit } = usePresentedPanes(activePanes, activeItems);
-  const openPanes = useMemo(() => presentedPanes.filter(id => paneItems[id]?.kind !== 'browser'), [presentedPanes, paneItems]);
+  const stripPanes = useMemo(() => presentedPanes.filter(id => paneItems[id]?.kind !== 'browser'), [presentedPanes, paneItems]);
+  const stripRef = useRef<HTMLDivElement>(null);
+  // Too narrow for a chat and its Review side by side, the Review covers its
+  // chat's slot as a sheet: no track of its own here or in the top bar's captions.
+  const stripWidth = useElementWidth(stripRef, !!activeProject && stripPanes.length > 0);
+  const sheetIds = useMemo(() => (phone ? NO_SHEETS : reviewSheetIds(stripPanes, stripWidth)), [phone, stripPanes, stripWidth]);
+  useLayoutEffect(() => { setReviewSheetIds(sheetIds); }, [sheetIds]);
+  useLayoutEffect(() => () => setReviewSheetIds(NO_SHEETS), []);
+  const openPanes = useMemo(() => (sheetIds.size ? stripPanes.filter(id => !sheetIds.has(id)) : stripPanes), [stripPanes, sheetIds]);
+  // A sheet that is closing goes at once: its chat's track does not move.
+  const sheetPanes = useMemo(() => stripPanes.filter(id => sheetIds.has(id) && !allExitingIds.has(id)), [stripPanes, sheetIds, allExitingIds]);
+  const coveredChats = useMemo(() => new Set(sheetPanes.map(id => boundChatOfPane(id)!)), [sheetPanes]);
   const exitingIds = useMemo(() => new Set([...allExitingIds].filter(id => openPanes.includes(id))), [allExitingIds, openPanes]);
   const browserItems = activePanes.flatMap(id => { const item = activeItems[id]; return item?.kind === 'browser' ? [item] : []; });
-  const { setPaneWidth, openAgentRunPane, focusPane } = useChatActions();
+  const { setPaneWidth, focusPane } = useChatActions();
+  // A Run opens in its conversation, as that conversation's subagent: here, and for the chat store's server notices.
+  const openAgentRun = useAgentRunOpener();
+  useEffect(() => setAgentRunOpener(openAgentRun), [openAgentRun]);
   const agentDomain = useAgentDomain();
   const workflowDomain = useOptionalWorkflowDomain();
   const subscribeWorkflows = workflowDomain?.subscribeWorkspace;
@@ -146,8 +177,11 @@ export default function TerminalDashboard() {
   // strip) and saves it once on release.
   const dragWidth = usePaneDragWidth();
   const dragWidthRef = useRef<PaneDragWidth>(null);
-  const widths = useMemo(() => withPaneDragWidth(savedWidths, openPanes, dragWidth), [savedWidths, openPanes, dragWidth]);
-  const stripRef = useRef<HTMLDivElement>(null);
+  const widths = useMemo(
+    () => withPaneDragWidth(withoutCoveredWidths(savedWidths, openPanes, sheetIds), openPanes, dragWidth),
+    [savedWidths, openPanes, dragWidth, sheetIds],
+  );
+  const pairTotalRef = useRef(0);
   const paneRefs = useRef<Record<string, HTMLDivElement | null>>({});
   // One stable store per pane wrapper (hooks/paneShown.ts), outside React
   // state, so hiding a pane or freezing one scrolled off the strip (MO-25)
@@ -174,10 +208,11 @@ export default function TerminalDashboard() {
   const zoomHiddenIds = layout.zoomHiddenIds;
   useLayoutEffect(() => {
     for (const [id, store] of paneShownRef.current) {
-      if (!openPanes.includes(id)) paneShownRef.current.delete(id);
+      // stripPanes: a Review shown as a sheet keeps its store too.
+      if (!stripPanes.includes(id)) paneShownRef.current.delete(id);
       else store.setHidden((phone && id !== visiblePhonePane) || zoomHiddenIds.has(id));
     }
-  }, [openPanes, phone, visiblePhonePane, zoomHiddenIds]);
+  }, [stripPanes, phone, visiblePhonePane, zoomHiddenIds]);
   const paneOnScreen = (id: string) => {
     const strip = stripRef.current;
     const index = openPanes.indexOf(id);
@@ -207,12 +242,6 @@ export default function TerminalDashboard() {
   // so it stays off the streaming render path. See index.css `.selecting`.
   const selectionSourceRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!activeProject?.id || !agentStatus?.customAgentsEnabled) return;
-    void agentDomain.loadRuns({ version: 1, workspaceId: activeProject.id }).catch(() => {});
-    return agentDomain.subscribeWorkspace(activeProject.id);
-  }, [activeProject?.id, agentStatus?.customAgentsEnabled, agentDomain.loadRuns, agentDomain.subscribeWorkspace]);
-
   // Workflow runs are independent of custom agents: any Claude or Kiro chat
   // can launch one.
   useEffect(() => {
@@ -223,6 +252,8 @@ export default function TerminalDashboard() {
   // Read when a notification is due, after the attention policy's delay.
   const latestRunsRef = useRef(agentDomain.state.runs);
   latestRunsRef.current = agentDomain.state.runs;
+  const latestInteractionsRef = useRef(agentDomain.state.interactionsByRun);
+  latestInteractionsRef.current = agentDomain.state.interactionsByRun;
   const latestPanesRef = useRef(activePanes);
   latestPanesRef.current = activePanes;
   useEffect(() => {
@@ -231,21 +262,29 @@ export default function TerminalDashboard() {
       // Its backend announces it to every window once (chatStore presents server notices).
       if (isAgentRunNotificationServerDecided(item)) continue;
       const identity = identityOf(item.run);
-      const { workspaceId, effectiveDefinition } = item.run.value;
+      const { workspaceId } = item.run.value;
       const target = { type: 'agent_run' as const, runId: identity.id, workspaceId, backendConnectionId: identity.backendConnectionId };
-      const paneId = agentRunPaneId(identity.backendConnectionId, identity.id);
       presentAttention({
         key: attentionTargetKey(target),
         kind: item.attention,
         title: item.title,
         body: item.body,
         target,
-        isTargetVisible: () => isPaneShownInWindow(paneId, latestPanesRef.current),
+        // Shown while the conversation that started it is.
+        isTargetVisible: () => {
+          const nodeId = agentRunConversationId(identity, latestRunsRef.current);
+          return nodeId !== null && isNodeShownInWindow(nodeId, latestPanesRef.current);
+        },
         isStillCurrent: () => isAgentRunNotificationCurrent(item, latestRunsRef.current),
-        onOpen: () => openAgentRunPane(identity, workspaceId, effectiveDefinition.name),
+        // The Needs you notice holds the request (AskUserNotice): no toast saying it again.
+        ...(item.kind === 'permission' ? { showToast: () => {
+          const current = latestRunsRef.current[agentResourceKey(identity)];
+          return !current || !queuedRunPermission(current, latestInteractionsRef.current);
+        } } : {}),
+        onOpen: () => openAgentRun(identity, workspaceId),
       });
     }
-  }, [activeProject?.id, agentDomain.state.runs, openAgentRunPane]);
+  }, [activeProject?.id, agentDomain.state.runs, openAgentRun]);
 
   const clearPaneSelectionIsolation = useCallback(() => {
     stripRef.current?.classList.remove('selecting');
@@ -412,7 +451,9 @@ export default function TerminalDashboard() {
     const previous = lastReveal.current;
     lastReveal.current = { scope, focused: focusedPane, zoomed: zoomedId, mode: phone ? 'phone' : prefs.paneWidthMode, ready: layout.ready, ids: activePanes, width: stripRef.current?.clientWidth ?? 0 };
     const strip = stripRef.current;
-    const revealPane = phone ? visiblePhonePane : focusedPane;
+    const shownPane = phone ? visiblePhonePane : focusedPane;
+    // A sheet shows in its chat's slot.
+    const revealPane = shownPane && sheetIds.has(shownPane) ? boundChatOfPane(shownPane) : shownPane;
     const index = revealPane ? openPanes.indexOf(revealPane) : -1;
     if (!strip || index < 0 || !layout.ready) return;
     // Leaving a zoom brings the pane that was zoomed back to the middle.
@@ -441,7 +482,7 @@ export default function TerminalDashboard() {
       strip.scrollTo({ left: target, behavior: 'instant' });
       mirror(strip.scrollLeft);
     }
-  }, [paneScope, focusedPane, zoomedId, openPanes, activePanes, prefs.paneWidthMode, phone, visiblePhonePane, layout]);
+  }, [paneScope, focusedPane, zoomedId, openPanes, activePanes, prefs.paneWidthMode, phone, visiblePhonePane, layout, sheetIds]);
 
   useLayoutEffect(() => () => { revealRef.current?.(); }, []);
 
@@ -553,7 +594,7 @@ export default function TerminalDashboard() {
           fontSize: 'var(--fs-lg)',
         }}
       >
-        — no workspace —
+        No workspace
       </div>
     );
   }
@@ -633,6 +674,11 @@ export default function TerminalDashboard() {
     >
       {openPanes.map((id, i) => {
         const zoomHidden = layout.zoomHiddenIds.has(id);
+        // Under its Review's sheet, a chat takes no focus or clicks until the sheet closes (TR-43).
+        const covered = coveredChats.has(id);
+        const pairedReview = openPanes[i + 1] === boundReviewPaneId(id) ? openPanes[i + 1] : null;
+        const pairWidth = () => (paneRefs.current[id]?.getBoundingClientRect().width ?? 0)
+          + (pairedReview ? paneRefs.current[pairedReview]?.getBoundingClientRect().width ?? 0 : 0);
         const wrapStyle: React.CSSProperties = {
           position: 'relative',
           minWidth: 0,
@@ -655,8 +701,8 @@ export default function TerminalDashboard() {
             ref={(el) => { paneRefs.current[id] = el; }}
             data-node-id={id}
             data-pane-exiting={exitingIds.has(id) ? '' : undefined}
-            aria-hidden={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden || undefined}
-            inert={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden}
+            aria-hidden={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden || covered || undefined}
+            inert={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden || covered}
             style={wrapStyle}
           >
             <div className="pane-entry-surface" style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
@@ -664,13 +710,12 @@ export default function TerminalDashboard() {
             <RetainedPaneContent exiting={exitingIds.has(id)}>
             <PaneErrorBoundary paneId={id}>
               {paneItems[id] ? (
-                <Suspense fallback={<div style={{ padding: 16, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>loading {paneItems[id].kind}…</div>}>
+                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL[paneItems[id].kind]} inset="pane" />}>
                   {paneItems[id].kind === 'launcher' ? <PaneChooser item={paneItems[id]} />
                     : paneItems[id].kind === 'files' ? <FilesPane item={paneItems[id]} />
-                    : paneItems[id].kind === 'review' ? <ReviewPane item={paneItems[id]} />
+                    : paneItems[id].kind === 'review' ? <ReviewPane item={paneItems[id]} presentation="track" />
                     : paneItems[id].kind === 'file' ? <FilePane item={paneItems[id]} />
                     : paneItems[id].kind === 'terminal' ? <TerminalPane item={paneItems[id]} />
-                    : paneItems[id].kind === 'agent-run' ? <AgentRunPaneSurface item={paneItems[id]} />
                     : paneItems[id].kind === 'page' ? <PagePane item={paneItems[id] as PagePaneItem} />
                     : paneItems[id].kind === 'workflow-run' ? <WorkflowRunPaneSurface item={paneItems[id]} />
                     : null}
@@ -678,7 +723,9 @@ export default function TerminalDashboard() {
               ) : paneKinds[i] === 'digest' ? (
                 <DigestPane nodeId={id} contentMaxWidth={effContentWidth} />
               ) : (
-                <TPane nodeId={id} contentMaxWidth={effContentWidth} />
+                <ReviewChatContext.Provider value={id}>
+                  <TPane nodeId={id} contentMaxWidth={effContentWidth} />
+                </ReviewChatContext.Provider>
               )}
             </PaneErrorBoundary>
             </RetainedPaneContent>
@@ -686,7 +733,31 @@ export default function TerminalDashboard() {
             </div>
             {/* A pane whose right side is the window's has no resize edge
                 there; one dragged onto it keeps its edge until release. */}
-            {!phone && !layout.zoomed && (id !== layout.edgePaneId || dragWidth?.id === id) && <ResizeHandle
+            {/* The edge between a chat and its Review is their seam: it moves
+                both, keeping the pair's width. */}
+            {!phone && !layout.zoomed && pairedReview && <ResizeHandle
+                paneRef={{ current: paneRefs.current[id] ?? null }}
+                label={`Resize pane ${i + 1} and its Review`}
+                max={() => Math.max(PAIR_PANE_MIN, pairWidth() - PAIR_PANE_MIN)}
+                onResizeStart={() => { pairTotalRef.current = pairWidth(); }}
+                onResize={(w) => {
+                  const total = pairTotalRef.current || pairWidth();
+                  const width = Math.max(PAIR_PANE_MIN, Math.min(w, total - PAIR_PANE_MIN));
+                  dragWidthRef.current = { id, width, pair: { id: pairedReview, width: Math.round(total - width) } };
+                  setPaneDragWidth(dragWidthRef.current);
+                }}
+                onResizeEnd={() => {
+                  const committed = dragWidthRef.current;
+                  dragWidthRef.current = null;
+                  if (committed) {
+                    setPaneWidth(committed.id, committed.width);
+                    if (committed.pair) setPaneWidth(committed.pair.id, committed.pair.width);
+                  }
+                  setPaneDragWidth(null);
+                }}
+                onReset={() => { setPaneWidth(id, undefined); setPaneWidth(pairedReview, undefined); }}
+              />}
+            {!phone && !layout.zoomed && !pairedReview && (id !== layout.edgePaneId || dragWidth?.id === id) && <ResizeHandle
                 paneRef={{ current: paneRefs.current[id] ?? null }}
                 label={`Resize pane ${i + 1}`}
                 onResize={(w) => { dragWidthRef.current = { id, width: w }; setPaneDragWidth(dragWidthRef.current); }}
@@ -700,6 +771,35 @@ export default function TerminalDashboard() {
                 }}
                 onReset={() => setPaneWidth(id, undefined)}
               />}
+          </div>
+        );
+      })}
+      {sheetPanes.map((id) => {
+        const item = paneItems[id];
+        const at = openPanes.indexOf(boundChatOfPane(id)!);
+        if (item?.kind !== 'review' || at < 0) return null;
+        const hidden = layout.zoomHiddenIds.has(openPanes[at]);
+        return (
+          // Over its chat's track, as wide; no data-node-id, so the strip's
+          // track bookkeeping (usePaneLayout) never counts it.
+          <div
+            key={`sheet:${id}`}
+            data-review-sheet={id}
+            aria-hidden={hidden || undefined}
+            inert={hidden}
+            style={{
+              position: 'absolute', left: layout.positions[at], width: layout.widths[at], top: layout.padding, bottom: layout.padding,
+              zIndex: 3, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'clip',
+              background: 'var(--term-pane-bg)', visibility: hidden ? 'hidden' : undefined,
+            }}
+          >
+            <PaneShownContext.Provider value={paneShownFor(id)}>
+              <PaneErrorBoundary paneId={id}>
+                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL.review} inset="pane" />}>
+                  <ReviewPane item={item as ReviewPaneItem} presentation="sheet" />
+                </Suspense>
+              </PaneErrorBoundary>
+            </PaneShownContext.Provider>
           </div>
         );
       })}

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import { reduceNodes } from './chatReducers';
-import { mergeCompletionFacts } from './completionFacts';
+import { isCountedReply, latestReplyIsSilentCollaboration, mergeCompletionFacts } from './completionFacts';
 import { isNodeUnread } from './sidebarSelectors';
 import { sameTreeMessageNode } from './treeMessageRequests';
 import { buildExplicitWorkspaceCommands, emptyWorkspaceDirtyDelta } from './workspacePersistence';
 import { noteServerAttentionCapabilities } from '../services/serverAttentionStore';
-import type { ChatNodeState, Project } from './chatTypes';
+import type { ChatMessage, ChatNodeState, Project } from './chatTypes';
 
 // Server completion facts (backend migration 0064) in the renderer: hydration,
 // the unread rule that prefers them, the reducers that keep them current, and
@@ -116,13 +116,13 @@ describe('reducers', () => {
   });
 
   it('what a seen view marks, a pane has yet to show; Read all and a plain view leave nothing', () => {
-    const unread = { n1: node({ completionSeq: 3, seenCompletionSeq: 1 }) };
+    const unread = { n1: node({ completionSeq: 3, seenCompletionSeq: 1, viewedAt: 1 }) };
     const opened = reduceNodes(unread, { type: 'node-viewed', nodeId: 'n1', viewedAt: 10, seen: true });
-    expect(opened.n1.unreadOnOpen).toBe(2);
+    expect(opened.n1.unreadOnOpen).toEqual({ viewedAt: 1, replies: 2 });
     // A second mark before a pane showed it adds the replies since.
     const more = reduceNodes({ n1: { ...opened.n1, completionSeq: 4 } }, { type: 'node-viewed', nodeId: 'n1', viewedAt: 11, seen: true });
-    expect(more.n1.unreadOnOpen).toBe(3);
-    expect(reduceNodes(more, { type: 'node-viewed', nodeId: 'n1', viewedAt: 12, seen: true }).n1.unreadOnOpen).toBe(3);
+    expect(more.n1.unreadOnOpen).toEqual({ viewedAt: 1, replies: 3 });
+    expect(reduceNodes(more, { type: 'node-viewed', nodeId: 'n1', viewedAt: 12, seen: true }).n1.unreadOnOpen).toEqual({ viewedAt: 1, replies: 3 });
     const shown = reduceNodes(more, { type: 'unread-on-open-shown', nodeId: 'n1' });
     expect('unreadOnOpen' in shown.n1).toBe(false);
     expect(reduceNodes(shown, { type: 'unread-on-open-shown', nodeId: 'n1' })).toBe(shown);
@@ -143,7 +143,7 @@ describe('reducers', () => {
 
   it('a pending tree read ignores the seen count like the view mark', () => {
     const before = node({ completionSeq: 2, seenCompletionSeq: 1, viewedAt: 1 });
-    expect(sameTreeMessageNode(before, { ...before, seenCompletionSeq: 2, viewedAt: 5, unreadOnOpen: 1 })).toBe(true);
+    expect(sameTreeMessageNode(before, { ...before, seenCompletionSeq: 2, viewedAt: 5, unreadOnOpen: { viewedAt: 1, replies: 1 } })).toBe(true);
     expect(sameTreeMessageNode(before, { ...before, completionSeq: 3 })).toBe(false);
   });
 });
@@ -266,5 +266,69 @@ describe('the view mark carries the seen count', () => {
   it('a node without facts (an older backend) sends the plain mark', () => {
     const legacy = { n1: node({ messages: [reply], viewedAt: 900, seenCompletionSeq: 3 }) };
     expect(viewPatches(legacy, 500, 0).commands).toEqual([{ type: 'node.patch', payload: { id: 'n1', viewed_at: 900 } }]);
+  });
+});
+
+describe('collaboration turns (shared collaborationTurn.ts)', () => {
+  const SHOW = { id: 'show-1', title: 'mcp____michi_internal____show_to_user', status: 'completed', output: 'Shown to the user.' };
+  const fromPeer: Partial<ChatMessage> = { threadMessage: { fromNodeId: 'peer', fromTitle: 'Peer', hop: 1 } };
+  const input = (over: Partial<ChatMessage> = {}): ChatMessage => ({ id: 'u1', role: 'user', text: 'Please check', toolCalls: [], ...over });
+  /** A node streaming the reply to `user`, with these tool calls. */
+  const replying = (user: ChatMessage[], toolCalls: ChatMessage['toolCalls'] = [], over: Partial<ChatNodeState> = {}) => {
+    const nodes = streaming(over);
+    nodes.n1 = { ...nodes.n1, messages: [...user, { ...nodes.n1.messages[0], toolCalls }] };
+    return nodes;
+  };
+  const done = { type: 'done' as const, nodeId: 'n1', assistantId: 'a1', turnId: 't1', completedAt: 1_234 };
+
+  it('a thread message turn that showed nothing counts no completion here either; one that called show_to_user does', () => {
+    const silent = reduceNodes(replying([input(fromPeer)], [], { completionSeq: 2, seenCompletionSeq: 2 }), done);
+    expect([silent.n1.completionSeq, isNodeUnread(silent.n1, null)]).toEqual([2, false]);
+    const shown = reduceNodes(replying([input(fromPeer)], [SHOW], { completionSeq: 2, seenCompletionSeq: 2 }), done);
+    expect([shown.n1.completionSeq, isNodeUnread(shown.n1, null)]).toEqual([3, true]);
+    const refused = { ...SHOW, output: 'INVALID_ARGUMENT: text is required' };
+    expect(reduceNodes(replying([input(fromPeer)], [refused], { completionSeq: 2, seenCompletionSeq: 2 }), done).n1.completionSeq).toBe(2);
+    const person = reduceNodes(replying([input()], [], { completionSeq: 2, seenCompletionSeq: 2 }), done);
+    expect(person.n1.completionSeq, 'a person\'s turn as before').toBe(3);
+  });
+
+  it('without server facts it is no last reply, so the reply-against-view rule leaves the thread read', () => {
+    const silent = reduceNodes(replying([input(fromPeer)], [], { lastAssistantAt: 10, viewedAt: 20 }), done);
+    expect([silent.n1.lastAssistantAt, isNodeUnread(silent.n1, null)]).toEqual([10, false]);
+    const shown = reduceNodes(replying([input(fromPeer)], [SHOW], { lastAssistantAt: 10, viewedAt: 20 }), done);
+    expect([shown.n1.lastAssistantAt, isNodeUnread(shown.n1, null)]).toEqual([1_234, true]);
+  });
+
+  it("the server's counts on the frame are final", () => {
+    const counted = reduceNodes(replying([input(fromPeer)], [], { completionSeq: 2, seenCompletionSeq: 2 }),
+      { ...done, completion: { completionSeq: 3, seenCompletionSeq: 2 } });
+    expect(counted.n1.completionSeq, 'it counted the turn: a person steered in, say').toBe(3);
+  });
+
+  it('classifies as the server does: scheduled runs, plan steps, Companion sends, steers and continuations', () => {
+    const at = (user: ChatMessage[], over: Partial<ChatNodeState> = {}, toolCalls: ChatMessage['toolCalls'] = []) =>
+      latestReplyIsSilentCollaboration(replying(user, toolCalls, over).n1);
+    expect(at([input({ scheduledJobId: 'job-1' })]), 'a scheduled run is read as it is').toBe(false);
+    expect(at([input({ scheduledJobId: 'job-1' })], { scheduledOnlyJobId: 'job-1' }), 'a Scheduled-only run').toBe(false);
+    expect(at([input({ threadMessage: { fromNodeId: 'n1', plan: { runId: 'mm_1', step: 'answer' } } })])).toBe(false);
+    expect(at([input({ ...fromPeer, companionSend: { runId: 'cs-1', via: 'card' } })])).toBe(false);
+    expect(at([input(fromPeer), input({ id: 'u2', steered: true })]), 'a person steered in').toBe(false);
+    expect(at([input(fromPeer), input({ id: 'u2', steered: true, ...fromPeer })]), 'Michi steered in').toBe(true);
+    const continued: ChatMessage[] = [
+      input(fromPeer), { id: 'a0', role: 'assistant', text: 'Half', toolCalls: [] },
+      input({ id: 'u2', autoContinue: { n: 1, of: 3, reason: 'max_tokens', fromTurnId: 't0' } }),
+    ];
+    expect(at(continued), 'a continuation of a thread message turn').toBe(true);
+    expect(at([input(), ...continued.slice(1)]), 'a continuation of a person\'s turn').toBe(false);
+  });
+
+  it('a pane counts back only replies the server counts, and the local notice skips a silent latest turn', () => {
+    const messages: ChatMessage[] = [
+      input({ id: 'u0' }), { id: 'a0', role: 'assistant', text: 'Mine', toolCalls: [] },
+      input(fromPeer), { id: 'a1', role: 'assistant', text: 'Handed back', toolCalls: [] },
+    ];
+    expect([isCountedReply(messages, 1), isCountedReply(messages, 3)]).toEqual([true, false]);
+    expect(latestReplyIsSilentCollaboration(node({ messages }))).toBe(true);
+    expect(latestReplyIsSilentCollaboration(node({ messages: messages.slice(0, 2) }))).toBe(false);
   });
 });

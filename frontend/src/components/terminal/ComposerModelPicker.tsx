@@ -15,6 +15,7 @@ import { modelDisplayLabel } from '../../lib/modelLabel';
 import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
 import { isImeComposing } from '../../lib/ime';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { isTextEntry, keyboardField } from '../../hooks/useKeyboardInset';
 
 type PickerPage = 'overview' | 'model' | 'runtime' | 'provider';
 type SelectionHandler<T> = (value: T) => void | Promise<void>;
@@ -147,6 +148,9 @@ export function ComposerModelPicker({
   const hasModels = !!(caps?.models || caps?.providerModels || resolvedBinding.model);
   // A phone's keyboard would cover the list it filters, so the list scrolls instead.
   const phone = usePhoneLayout();
+  // Opened while the phone's keyboard is up (its trigger kept the field's
+  // focus): picking leaves focus there, so the keyboard stays up.
+  const [typingField] = useState(() => phone ? keyboardField() : null);
   const searchable = !phone && page === 'model' && providerModels.length > 7;
   const effort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, providers);
   const serviceTiers = serviceTier !== undefined && onSaveServiceTier
@@ -161,9 +165,9 @@ export function ComposerModelPicker({
 
   const dismiss = useCallback((restoreFocus: boolean) => {
     cancel();
-    if (restoreFocus) anchor.trigger?.focus({ preventScroll: true });
+    if (restoreFocus && !typingField) anchor.trigger?.focus({ preventScroll: true });
     closeRef.current();
-  }, [anchor.trigger, cancel]);
+  }, [anchor.trigger, cancel, typingField]);
 
   const navigate = (next: PickerPage) => {
     cancel();
@@ -179,11 +183,12 @@ export function ComposerModelPicker({
   }, [page, query]);
 
   useLayoutEffect(() => {
+    if (typingField) return;
     const target = page === 'overview'
       ? bodyRef.current?.querySelector<HTMLButtonElement>(`[data-picker-page="${returnTarget.current}"]`)
       : searchRef.current ?? bodyRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
     (target ?? bodyRef.current?.querySelector<HTMLElement>(focusableSelector))?.focus({ preventScroll: true });
-  }, [page]);
+  }, [page, typingField]);
 
   useLayoutEffect(() => {
     if (saving) return;
@@ -199,7 +204,13 @@ export function ComposerModelPicker({
     }
   }, [effort.adjustable, page]);
 
-  useAnchoredPosition({ anchor: anchor.trigger ?? null, surfaceRef, dependencies: [anchor, page, searchable], measure: () => {
+  // Rows that come and go on a page (a catalog arriving, a runtime switch, a
+  // list pick's Saving… row) are measured before paint. Left to the
+  // ResizeObserver, one frame would show the new height at the old top.
+  const rows = JSON.stringify([resolvedBinding.runtime, !!caps, hasModels, providerModels.length, providers.length,
+    effort.adjustable && effort.levels.length, !!(caps?.ultracode && ultracode), serviceTiers.length,
+    modelsLoading, modelsWaiting, !!modelsError, listSaving, !!saveError]);
+  useAnchoredPosition({ anchor: anchor.trigger ?? null, surfaceRef, dependencies: [anchor, page, searchable, rows], measure: () => {
     const surface = surfaceRef.current;
     if (!surface) return;
     const trigger = anchor.trigger?.getBoundingClientRect();
@@ -266,6 +277,11 @@ export function ComposerModelPicker({
       if (!(event.target instanceof Node)) return;
       if (surfaceRef.current?.contains(event.target) || anchor.trigger?.contains(event.target)) return;
       dismiss(false);
+      // A tap elsewhere lowers the keyboard the picker kept up, unless it
+      // lands in the composer or on a field that takes the keyboard itself.
+      if (!typingField || (typingField.closest('.terminal-composer') ?? typingField).contains(event.target)) return;
+      const target = event.target instanceof Element ? event.target : event.target.parentElement;
+      if (!isTextEntry(target?.closest('input, textarea, [contenteditable]') ?? null)) typingField.blur();
     };
     const keyboard = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isImeComposing(event)) return;
@@ -280,7 +296,7 @@ export function ComposerModelPicker({
       document.removeEventListener('pointerdown', outside, true);
       window.removeEventListener('keydown', keyboard, true);
     };
-  }, [present, anchor.trigger, dismiss, stepBack]);
+  }, [present, anchor.trigger, dismiss, stepBack, typingField]);
 
   useLayoutEffect(() => { cancel(); }, [resolvedBinding.runtime, resolvedBinding.provider, resolvedBinding.model, cancel]);
 
@@ -371,7 +387,7 @@ export function ComposerModelPicker({
       <span>{modelsError || (modelsLoading ? modelsWaiting ? 'Still loading models…' : 'Loading models…' : 'No models available')}</span>
       {(modelsError || modelsWaiting || !modelsLoading) && (
         <button type="button" className="composer-picker-icon" title={modelsError ? 'Retry' : 'Reload models'} aria-label={modelsError ? 'Retry' : 'Reload models'} onClick={() => {
-          bodyRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus({ preventScroll: true });
+          if (!typingField) bodyRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus({ preventScroll: true });
           onRetryModels();
         }}>
           <RetryIcon />
@@ -403,7 +419,11 @@ export function ComposerModelPicker({
         overflow: 'hidden',
         // Reserve the search page height so filtering cannot move its navigation.
         height: searchable ? position.maxHeight : undefined,
-      }} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
+      }} onMouseDown={(event) => {
+        event.stopPropagation();
+        // A tap on a row or the effort slider leaves focus in the typing field.
+        if (typingField) event.preventDefault();
+      }} onClick={(event) => event.stopPropagation()}>
       <div ref={bodyRef} onKeyDown={onKeyDown} className="composer-picker-body" aria-busy={saving !== null}>
         {page !== 'overview' && (
           <div className="composer-picker-header">

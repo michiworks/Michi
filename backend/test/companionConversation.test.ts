@@ -747,7 +747,7 @@ describe('the agent\'s check-ins', () => {
     assert.equal(nodeRow(checkinNodeId(req.runId)), undefined);
   });
 
-  test('only while V is idle; a catch-up runs no model turn', async () => {
+  test('only while V is idle', async () => {
     const turns = runner();
     const v = ensureAssistant();
     for (const busy of [hub.active, hub.ownerTurns, hub.pending]) {
@@ -757,11 +757,6 @@ describe('the agent\'s check-ins', () => {
       assert.deepEqual(await turns.run(req), { outcome: 'skipped', detail: 'The conversation is busy' });
       assert.equal(getRun(req.runId)?.checkinNodeId, null, 'no S was made');
       busy.delete(v.nodeId);
-    }
-    assert.deepEqual([manager.opened, hub.starts], [[], []]);
-    for (const gone of ['catch_up', 'brief'] as const) {
-      const skipped = await turns.run(request(gone));
-      assert.deepEqual([skipped.outcome, skipped.detail], ['skipped', `A ${gone} check-in no longer runs`], gone);
     }
     assert.deepEqual([manager.opened, hub.starts], [[], []]);
   });

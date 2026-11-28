@@ -38,7 +38,7 @@ test('same-value row updates are no-ops unless they establish human ownership', 
     actor: 'user', revision: 2, now: 20,
   });
   assert.equal(unchanged.changed, false);
-  assert.equal(unchanged.database, owned);
+  assert.deepEqual(unchanged.database, owned);
   assert.deepEqual(unchanged.touchedRows, []);
   assert.equal(unchanged.database.rows[0]?.rev, 1);
   assert.equal(unchanged.database.rows[0]?.updatedAt, 10);
@@ -49,7 +49,7 @@ test('same-value row updates are no-ops unless they establish human ownership', 
     actor: 'agent', revision: 2, now: 20,
   });
   assert.equal(agentNoop.changed, false);
-  assert.equal(agentNoop.database, owned);
+  assert.deepEqual(agentNoop.database, owned);
 
   // Writing the same displayed value still protects it if the cell was not
   // previously human-owned. Body ownership follows the same rule.

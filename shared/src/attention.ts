@@ -306,8 +306,44 @@ export function questionAttentionCopy(question: string | null | undefined): Atte
   return { title: 'Agent needs your input', body: question || 'Please answer' };
 }
 
-export function completionAttentionCopy(threadTitle: string | null | undefined): AttentionCopy {
-  return { title: threadTitle || 'Branch complete', body: 'Streaming finished' };
+/**
+ * One Markdown line as the words it shows: links and images keep their text,
+ * emphasis and inline code their content, HTML tags go, and a heading, quote,
+ * list or task marker at its start is dropped.
+ */
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s{0,3}(#{1,6}\s+|>\s?)+/, '')
+    .replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])\*(?!\s)(.+?)\*(?!\w)/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s*\|\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * What a finished notice says (in the window and in the OS notification): the
+ * first line of the answer that shows words, as plain text, at most 80
+ * characters; "Done" when the answer has none. A code block's lines count as
+ * they are written.
+ */
+export function completionAttentionCopy(threadTitle: string | null | undefined, answerText?: string | null): AttentionCopy {
+  const title = threadTitle || 'Branch complete';
+  let fence: string | null = null;
+  for (const raw of (answerText ?? '').split('\n')) {
+    const marker = raw.trim().match(/^(`{3,}|~{3,})/)?.[1];
+    if (marker && (!fence || marker.startsWith(fence))) { fence = fence ? null : marker; continue; }
+    if (!fence && /^\s*([-*_]\s*){3,}$|^\s*\|?\s*:?-{3,}/.test(raw)) continue;
+    const line = fence ? raw.trim() : plainLine(raw);
+    if (!line) continue;
+    const characters = Array.from(line);
+    return { title, body: characters.length > 80 ? characters.slice(0, 79).join('').trimEnd() + '…' : line };
+  }
+  return { title, body: 'Done' };
 }
 
 export function failureAttentionCopy(threadTitle: string | null | undefined, message: string | null | undefined): AttentionCopy {

@@ -1,5 +1,7 @@
+import type { WorktreeBase } from './agentRuns';
 import { REASONING_LEVELS, type RuntimeReasoning } from './reasoning';
 import { isServiceTierId } from './runtimeContracts';
+import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './writableFolders';
 
 /**
  * Delegation policies: which work a chat agent hands to an Agent Run, on
@@ -10,7 +12,10 @@ import { isServiceTierId } from './runtimeContracts';
  * A policy belongs to one owner and one scope: the user (every workspace),
  * a workspace, or one chat. A chat follows the most specific policy that
  * exists, whole: its own, else its workspace's, else the user's. Profiles
- * and rules are not merged across scopes.
+ * and rules are not merged across scopes. A policy the user turned off
+ * (enabled: false) keeps its routes but applies as no policy, and still
+ * stands in for the scopes above it: a chat whose own policy is off does not
+ * delegate under its workspace's.
  *
  * Routes (under /api; bodies and answers are JSON):
  *   GET    /delegation-policies/effective?nodeId=   -> { policy: DelegationPolicyV1 | null }
@@ -20,6 +25,11 @@ import { isServiceTierId } from './runtimeContracts';
  *   PUT    same three paths, body PutDelegationPolicyRequestV1
  *          -> 200 { policy } | 400 { error: 'invalid_policy', problems } | 409 { error: 'policy_changed', current }
  *   DELETE same three paths, ?expectedRevision= optional -> 204 | 404 | 409 { error: 'policy_changed', current }
+ *   GET    /delegation-policies-usage/:scope[/:id]  -> { version: 1, days: 7, byTaskClass: Record<string, number[]> }
+ *          Counts Runs in rolling 24-hour windows, oldest first, using the delegation recorded at spawn.
+ *   GET    /delegation-policies-view/:scope[/:id]   -> { version: 1, policy, usage, inherited: { scope, policy, usage } | null }
+ *          Settings › Delegation in one read: the scope's policy and usage and, while it has no policy,
+ *          the nearest one it follows (a chat's workspace's, else the user's).
  *
  * The agent never writes a policy. Its tool propose_delegation_policy
  * stores a pending draft and returns DelegationPolicyProposalResultV1 (the
@@ -32,6 +42,14 @@ import { isServiceTierId } from './runtimeContracts';
  *   POST   /delegation-policy-drafts/:draftId/discard  -> 200 { draft } | 409 { error: 'draft_not_pending', draft }
  * A newer proposal from the same chat supersedes its pending ones.
  *
+ * While Settings › Experimental › Workflows is on, the writes above (PUT,
+ * DELETE, confirm, discard) need the UI. On the backend the Michi app forked,
+ * that is a request carrying the UI token (UI_TOKEN_HEADER) or a signed-in
+ * browser session; anything else, an agent's shell included, gets
+ * 403 { error: 'ui_token_required' }. A backend no app forked (a remote
+ * machine, the background service) takes the request's own authentication
+ * instead, a limit the user accepted (backend/src/routes/middleware/uiToken.ts).
+ *
  * spawn_agent then takes { taskClass, task } or { profile, task }: the
  * chat's effective policy picks the profile and access, and the Run keeps
  * what it resolved (AgentRunDelegationV1) whatever the policy says later.
@@ -40,9 +58,50 @@ import { isServiceTierId } from './runtimeContracts';
 export const DELEGATION_SCOPES = ['user', 'workspace', 'chat'] as const;
 export type DelegationScope = typeof DELEGATION_SCOPES[number];
 
-/** read_only: the workspace itself, read only. git_worktree: a worktree of it, whose changes the user applies. */
-export const DELEGATION_ACCESS = ['read_only', 'git_worktree'] as const;
+/**
+ * How far a rule lets its Runs go, lowest first: read reads the workspace;
+ * scoped_write also writes the folders the rule lists (writable); write
+ * changes the whole workspace. Where a Run works follows from its access and
+ * whether the workspace is a Git repository: read in the workspace folder,
+ * scoped_write in its own worktree (in place, those folders only, without
+ * Git), write in its own worktree only. A rule's access is a ceiling: a
+ * spawn may ask for less (delegationGrantWithin), never more.
+ */
+export const DELEGATION_ACCESS = ['read', 'scoped_write', 'write'] as const;
 export type DelegationAccess = typeof DELEGATION_ACCESS[number];
+
+/** Values policies and Runs recorded before the three tiers, read as these. */
+const LEGACY_DELEGATION_ACCESS: Readonly<Record<string, DelegationAccess>> = { read_only: 'read', git_worktree: 'write' };
+
+/** An access as written, a legacy value read as its tier; null when it is neither. */
+export function delegationAccessOf(value: unknown): DelegationAccess | null {
+  if (typeof value !== 'string') return null;
+  if ((DELEGATION_ACCESS as readonly string[]).includes(value)) return value as DelegationAccess;
+  return Object.prototype.hasOwnProperty.call(LEGACY_DELEGATION_ACCESS, value) ? LEGACY_DELEGATION_ACCESS[value] : null;
+}
+
+/** Whether Runs with this access write: scoped_write and write do. */
+export function delegationAccessWrites(access: DelegationAccess): boolean {
+  return access !== 'read';
+}
+
+/** An access with the folders a scoped_write one may write. */
+export interface DelegationGrant {
+  access: DelegationAccess;
+  /** Normalized folders; scoped_write only. */
+  writable?: readonly string[];
+}
+
+/**
+ * Whether `asked` is at most `ceiling`: read < scoped_write < write, and a
+ * scoped_write ceiling holds a scoped_write ask only when each folder asked
+ * is one of its folders or inside one.
+ */
+export function delegationGrantWithin(asked: DelegationGrant, ceiling: DelegationGrant): boolean {
+  if (asked.access === 'read' || ceiling.access === 'write') return true;
+  if (ceiling.access === 'read' || asked.access === 'write') return false;
+  return foldersWithin(asked.writable ?? [], ceiling.writable ?? []);
+}
 
 /** prompt: the agent is only told the policy. redirect: Michi also refuses the runtime's own subagent tool (Claude's Agent/Task) and points to spawn_agent. */
 export const NATIVE_SUBAGENT_MODES = ['prompt', 'redirect'] as const;
@@ -50,6 +109,7 @@ export type NativeSubagentMode = typeof NATIVE_SUBAGENT_MODES[number];
 
 export const DELEGATION_POLICY_LIMITS = {
   profiles: 8, rules: 16, name: 32, taskClass: 48, id: 256, when: 500, guidance: 2_000,
+  writableFolders: WRITABLE_FOLDER_LIMITS.folders, writableFolder: WRITABLE_FOLDER_LIMITS.length,
   maxConcurrentPerChat: 16, minWallTimeMs: 60_000, maxWallTimeMs: 24 * 60 * 60 * 1_000, maxAttempts: 8,
   minTokens: 1_000, maxTokens: 100_000_000,
 } as const;
@@ -68,7 +128,12 @@ export interface DelegationRuleV1 {
   taskClass: string;
   /** A key of the policy's profiles. */
   profile: string;
+  /** The most its Runs may do; a spawn may ask for less. */
   access: DelegationAccess;
+  /** scoped_write only, and required there: the folders its Runs may write, relative to the workspace and normalized. */
+  writable?: string[];
+  /** For scoped_write and write Runs that work in a worktree. */
+  worktreeBase?: WorktreeBase;
   /** When the work counts as this class, in the user's words, for the agent. */
   when?: string;
 }
@@ -82,6 +147,8 @@ export interface DelegationLimitsV1 {
 
 /** What a user or agent writes. */
 export interface DelegationPolicyBodyV1 {
+  /** false: turned off, routes kept; absent means on. */
+  enabled?: boolean;
   nativeSubagents: NativeSubagentMode;
   profiles: Record<string, DelegationProfileV1>;
   rules: DelegationRuleV1[];
@@ -146,7 +213,21 @@ export interface AgentRunDelegationV1 {
   taskClass: string | null;
   profileName: string;
   profile: DelegationProfileV1;
+  /** What this Run was given: the rule's access or less. */
   access: DelegationAccess;
+  /** scoped_write only: the folders this Run may write. */
+  writable?: string[];
+}
+
+/** A Run's recorded delegation with a legacy access read as its tier; null when it is unreadable. */
+export function readRunDelegation(value: unknown): AgentRunDelegationV1 | null {
+  const raw = record(value);
+  const access = raw ? delegationAccessOf(raw.access) : null;
+  if (!raw || !access) return null;
+  const { writable, ...rest } = raw as unknown as AgentRunDelegationV1;
+  const folders = access === 'scoped_write' ? readWritableFolders(writable) : null;
+  if (access === 'scoped_write' && !folders?.ok) return null;
+  return { ...rest, access, ...(folders?.ok ? { writable: folders.folders } : {}) };
 }
 
 /** A field of a policy that is wrong, and how to fix it. */
@@ -267,11 +348,30 @@ function readRules(read: Reader, value: unknown, profileNames: readonly string[]
     if (!profileNames.includes(profile)) {
       read.problem(`${path}.profile`, profile ? `Profile "${profile}" is not in profiles` : `${path}.profile is missing`, profileNames.length ? `Use one of: ${profileNames.join(', ')}` : 'Name a profile defined in profiles');
     }
-    if (!DELEGATION_ACCESS.includes(raw.access as DelegationAccess)) {
-      read.problem(`${path}.access`, `${path}.access must be ${DELEGATION_ACCESS.join(' or ')}`, 'Use read_only for research, git_worktree for work that changes files');
+    const access = delegationAccessOf(raw.access);
+    if (!access) {
+      read.problem(`${path}.access`, `${path}.access must be read, scoped_write or write`,
+        'Use read for research and review, scoped_write with writable folders for work that writes only there, write for work that changes the workspace');
+    }
+    let writable: string[] | undefined;
+    if (access === 'scoped_write') {
+      const folders = readWritableFolders(raw.writable);
+      if (folders.ok) writable = folders.folders;
+      else read.problem(`${path}.writable`, raw.writable === undefined ? 'scoped_write needs writable folders' : folders.message, folders.fix);
+    } else if (raw.writable !== undefined && raw.writable !== null) {
+      read.problem(`${path}.writable`, 'writable requires scoped_write access', 'Remove writable or choose scoped_write');
+    }
+    const base = raw.worktreeBase;
+    if (base !== undefined && access !== null && !delegationAccessWrites(access)) {
+      read.problem(`${path}.worktreeBase`, 'worktreeBase requires scoped_write or write access', 'Remove worktreeBase or choose an access that writes');
+    } else if (base !== undefined && base !== 'head' && base !== 'checkout') {
+      read.problem(`${path}.worktreeBase`, 'Unknown worktreeBase', 'Use head or checkout');
     }
     const when = read.text(raw, 'when', `${path}.when`, DELEGATION_POLICY_LIMITS.when, 'condition');
-    return [{ taskClass, profile, access: raw.access as DelegationAccess, ...(when ? { when } : {}) }];
+    return [{
+      taskClass, profile, access: access ?? 'read', ...(writable ? { writable } : {}),
+      ...(base === 'head' || base === 'checkout' ? { worktreeBase: base } : {}), ...(when ? { when } : {}),
+    }];
   });
 }
 
@@ -295,7 +395,7 @@ function readLimits(read: Reader, value: unknown): DelegationLimitsV1 | undefine
   return Object.keys(limits).length ? limits : undefined;
 }
 
-/** A policy body as a user or agent wrote it, with every problem found and how to fix it. nativeSubagents defaults to prompt. */
+/** A policy body as a user or agent wrote it, with every problem found and how to fix it. nativeSubagents defaults to prompt; enabled is kept only when false. */
 export function validateDelegationPolicyBody(value: unknown): ValidatedDelegationPolicyBody {
   const raw = record(value);
   if (!raw) return { ok: false, problems: [{ path: '', message: 'The policy must be an object', fix: 'Pass profiles and rules, and optionally nativeSubagents, limits and guidance' }] };
@@ -303,6 +403,9 @@ export function validateDelegationPolicyBody(value: unknown): ValidatedDelegatio
   const nativeSubagents = raw.nativeSubagents ?? 'prompt';
   if (!NATIVE_SUBAGENT_MODES.includes(nativeSubagents as NativeSubagentMode)) {
     read.problem('nativeSubagents', 'nativeSubagents must be prompt or redirect', 'Use redirect to refuse the runtime\'s own subagent tool and point the agent to spawn_agent, else prompt');
+  }
+  if (raw.enabled !== undefined && raw.enabled !== null && typeof raw.enabled !== 'boolean') {
+    read.problem('enabled', 'enabled must be true or false', 'Use false to turn the policy off and keep its routes, or leave it out');
   }
   const profileNames = record(raw.profiles) ? Object.keys(raw.profiles as object) : [];
   const profiles = readProfiles(read, raw.profiles);
@@ -313,17 +416,45 @@ export function validateDelegationPolicyBody(value: unknown): ValidatedDelegatio
   return {
     ok: true,
     policy: {
+      ...(raw.enabled === false ? { enabled: false } : {}),
       nativeSubagents: nativeSubagents as NativeSubagentMode, profiles, rules,
       ...(limits ? { limits } : {}), ...(guidance ? { guidance } : {}),
     },
   };
 }
 
-/** The policy that applies to a chat: its own, else its workspace's, else the user's. */
+/** The policy that applies to a chat: its own, else its workspace's, else the user's; none when that one is off. */
 export function effectiveDelegationPolicy(policies: {
   chat?: DelegationPolicyV1 | null;
   workspace?: DelegationPolicyV1 | null;
   user?: DelegationPolicyV1 | null;
 }): DelegationPolicyV1 | null {
-  return policies.chat ?? policies.workspace ?? policies.user ?? null;
+  const policy = policies.chat ?? policies.workspace ?? policies.user ?? null;
+  return policy?.enabled === false ? null : policy;
+}
+
+/** What a policy resolves a taskClass or a profile name to: the rule (taskClass only) and the profile. */
+export type ResolvedDelegationProfile =
+  | { ok: true; rule: DelegationRuleV1 | null; profileName: string; profile: DelegationProfileV1 }
+  | { ok: false; message: string; fix: string };
+
+/**
+ * A taskClass picks its rule and the rule's profile; a profile name picks
+ * that profile. What spawn_agent and a workflow role (resolveRole) both
+ * resolve through.
+ */
+export function resolveDelegationProfile(policy: DelegationPolicyV1, target: { taskClass: string } | { profile: string }): ResolvedDelegationProfile {
+  const scopeName = `the ${policy.scope} delegation policy`;
+  let rule: DelegationRuleV1 | null = null;
+  if ('taskClass' in target) {
+    rule = policy.rules.find((candidate) => candidate.taskClass === target.taskClass) ?? null;
+    if (!rule) {
+      return { ok: false, message: `${scopeName} has no rule for taskClass "${target.taskClass}"`, fix: `Use one of: ${policy.rules.map((candidate) => candidate.taskClass).join(', ')}` };
+    }
+  }
+  const profileName = rule ? rule.profile : (target as { profile: string }).profile;
+  if (!Object.prototype.hasOwnProperty.call(policy.profiles, profileName)) {
+    return { ok: false, message: `${scopeName} has no profile "${profileName}"`, fix: `Use one of: ${Object.keys(policy.profiles).join(', ')}` };
+  }
+  return { ok: true, rule, profileName, profile: policy.profiles[profileName] };
 }

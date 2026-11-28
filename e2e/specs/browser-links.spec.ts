@@ -38,8 +38,8 @@ test('links and agent requests follow the saved Browser preference', async ({ pa
   await expect(page.getByRole('textbox', { name: 'Browser address' })).toHaveValue('https://example.com/internal');
   await expect.poll(() => page.evaluate(() => (window as any).externalUrls)).toEqual([]);
   const settings = await openSettings(page, 'Links');
-  await expect(settings.getByRole('combobox', { name: 'Open links in' })).toHaveValue('internal');
-  await settings.getByRole('combobox', { name: 'Open links in' }).selectOption('external');
+  await expect(settings.getByRole('radio', { name: 'Michi Browser' })).toBeChecked();
+  await settings.getByRole('radio', { name: 'System browser' }).click();
   await leaveSettings(page);
   await clickLink('https://example.com/external');
   await expect.poll(() => page.evaluate(() => (window as any).externalUrls)).toEqual(['https://example.com/external']);

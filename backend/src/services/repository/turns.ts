@@ -89,11 +89,10 @@ export function getLatestTurn(nodeId: string, userId?: string, status?: TurnRow[
  * name, and readers of an error receipt (the hydration summary, the saved-turn
  * read) do not use it.
  */
-export function recoverInterruptedTurns(now = Date.now(), preserveTurnIds: ReadonlySet<string> = new Set()): number {
+export function recoverInterruptedTurns(now = Date.now()): number {
   return runInTransaction(() => {
-    const active = prepareCached("SELECT turn_id, node_id FROM turns WHERE status = 'active'")
+    const interrupted = prepareCached("SELECT turn_id, node_id FROM turns WHERE status = 'active'")
       .all() as Array<{ turn_id: string; node_id: string }>;
-    const interrupted = active.filter((turn) => !preserveTurnIds.has(turn.turn_id));
     if (interrupted.length === 0) return 0;
     const updateTurn = prepareCached(`UPDATE turns
       SET status = 'error', error = ?, completed_at = ?, updated_at = ?

@@ -114,8 +114,7 @@ export function standardInstallDirs(ctx: LookupContext = {}): string[] {
     dirs.push(path.join(appData, "npm"));
     return dirs;
   }
-  // AgentSpaces installs its Claude Code CLI here and leaves it off PATH.
-  dirs.push("/usr/local/bin", "/opt/homebrew/bin", "/agentspaces/cecelia/bin");
+  dirs.push("/usr/local/bin", "/opt/homebrew/bin");
   return dirs;
 }
 

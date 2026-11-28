@@ -42,7 +42,8 @@ describe('a follow-up the agent sent into a conversation it started (DESIGN-v2 Â
     const { source, container } = show(send);
     expect(source?.textContent).toBe('From Michi');
     expect(source?.getAttribute('title')).toBe('Sent by Michi');
-    expect(container.querySelector('.terminal-message-user')?.textContent).toContain('Please also update the changelog.');
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    expect(container.querySelector('.terminal-message-system')?.textContent).toContain('Please also update the changelog.');
   });
 
   it('names the agent by the name the user gave it now, not the one it had when it sent', () => {

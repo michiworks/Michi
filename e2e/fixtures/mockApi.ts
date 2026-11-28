@@ -10,13 +10,14 @@ import {
   AgentRunInvocationMode,
   AgentRunStatus,
   encodeChatStreamEvent,
+  encodeRunningWorkFrame,
   type AgentDefinitionDtoV1,
   type AgentRunAttemptDtoV1,
   type AgentRunDtoV1,
   type AgentRunEventV1,
-  type AgentRunInteractionDtoV1,
   type ChatStreamEvent,
-  type CreateAgentDefinitionRequestV1,
+  type RunningWorkFrameV1,
+  type RunSummaryV1,
 } from 'michi-shared';
 
 // ── SSE helpers ──────────────────────────────────────────────────────────────
@@ -37,6 +38,13 @@ export type SseEvent = ChatStreamEvent;
 export function sseBody(events: SseEvent[]): string {
   return events.map(encodeChatStreamEvent).join('');
 }
+
+/** One running_work frame of the background feed (shared/src/runningWork.ts), epoch `e2e`. */
+export function runningWorkFrame(frame: DistributiveOmit<RunningWorkFrameV1, 'protocol' | 'epoch'>): string {
+  return encodeRunningWorkFrame({ protocol: 'v1', epoch: 'e2e', ...frame } as RunningWorkFrameV1);
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export const defaultTurn: SseEvent[] = [
   { event: 'chunk', data: { text: 'Hello from mock kiro. ' } },
@@ -59,16 +67,32 @@ export interface MockOverrides {
   streamDelayMs?: number;
   /** Pre-seeded workspaces returned by GET /api/workspaces and /workspaces/all. */
   workspaces?: unknown[];
+  runs?: RunSummaryV1[];
   /** Server prefs GET /api/prefs returns besides onboardingCompletedAt (e.g. digestEnabled: true). */
   prefs?: Record<string, unknown>;
   /** Custom route handler. Called BEFORE built-ins — return true to short-circuit. */
   custom?: (route: Route) => Promise<boolean>;
+  /**
+   * Body of each POST /api/chats/background/subscribe connection, by its
+   * number (1-based). The mock cannot hold a stream open, so each body ends
+   * and the client reconnects. Default: a keepalive only, an older
+   * backend's feed (no running-work list: the window works running work
+   * out itself). A body that opens with runningWorkFrame's snapshot is a
+   * backend that keeps the list.
+   */
+  backgroundFeed?: (connection: number) => string | Promise<string>;
   /**
    * Skills GET /api/skills and /api/skills/catalog return (SkillSummary shapes).
    * Default: none, with the library available. The catalog returns the
    * enabled library skills and every skill of the requested runtime.
    */
   skills?: Array<Record<string, unknown>>;
+  /**
+   * Holds each matching request for `ms` before it is answered, as a remote
+   * machine's tunnel does (about 450 ms a round trip). `match` tests the path
+   * after /api; default: every request.
+   */
+  latency?: { ms: number; match?: RegExp };
 }
 
 const AGENT_HASH = 'a'.repeat(64);
@@ -172,7 +196,7 @@ export function createPanePresenceMockController(): PanePresenceMockController {
           windowId: string;
           views: Array<{ paneId: string }>;
         };
-        // A fresh rendererLeaseId per FIRST submission from a given renderer — this is the crux
+        // A fresh rendererLeaseId per FIRST submission from a given renderer — this is the remote
         // of the whole controller: two pages that never supplied a rendererLeaseId each get
         // their OWN distinct lease, exactly matching the real registry's first-PUT-allocates
         // contract (backend/src/services/panePresence.ts).
@@ -256,28 +280,40 @@ export function createPanePresenceMockController(): PanePresenceMockController {
 
 /** Stateful hermetic Custom Agents backend used by the release E2E. */
 export function createCustomAgentsMockController() {
-  let definition: AgentDefinitionDtoV1 | null = null;
-  let waitingResolved = false;
+  // An enabled workspace-independent Agent, as one saved before the session started.
+  const definition: AgentDefinitionDtoV1 = {
+    version: 1, id: 'agent-e2e', ownerUserId: 'local-user', scope: 'global', workspaceId: null,
+    name: 'E2E Implementer', description: 'Runs hermetic release checks.',
+    instructions: 'Complete the bounded task and report evidence.',
+    runtimeProfile: { version: 1, runtimeId: 'mock', providerId: 'mock', modelId: 'flash' },
+    fallbackChain: [], toolRefs: [], skillRefs: [], mcpServerRefs: [], permissionPolicy: null,
+    contextPolicy: { version: 1, includeWorkspaceInstructions: true, allowMessageContext: true,
+      allowFileContext: true, allowArtifactContext: true, maxEstimatedChars: 10_000 },
+    defaultRunTtlMs: null, status: AgentDefinitionStatus.Enabled, revision: 2, createdAt: 1, updatedAt: 2,
+  };
+  // The workspace the page lists Runs for: the one bootWithWorkspace created.
+  let workspaceId = 'workspace-e2e';
+  let restriction: { tool: string; reason: string } | undefined;
+  let finished = false;
   const ensureSessionBodies: Array<Record<string, unknown>> = [];
+  // The chat the Runs were spawned from, as the backend names it: the one whose session the page opened.
+  let parentNodeId = 'mock-parent-node';
   const continuedRunIds: string[] = [];
   const savedRunIds: string[] = [];
 
   const effective = () => ({
     version: 1 as const,
-    name: definition?.name ?? 'E2E Implementer',
-    description: definition?.description ?? 'Hermetic worker',
-    instructions: definition?.instructions ?? 'Complete the bounded task.',
-    runtimeProfile: definition?.runtimeProfile ?? { version: 1 as const, runtimeId: 'pi', providerId: 'mock', modelId: 'flash' },
-    fallbackChain: definition?.fallbackChain ?? [],
+    name: definition.name,
+    description: definition.description,
+    instructions: definition.instructions,
+    runtimeProfile: definition.runtimeProfile,
+    fallbackChain: definition.fallbackChain,
     capabilitySnapshot: { version: 1 as const, entries: [] },
-    permissionPolicy: definition?.permissionPolicy ?? {
+    permissionPolicy: {
       version: 1 as const, preset: 'build' as const, categories: {}, maxDelegationDepth: 1,
       maxConcurrentRuns: 2, maxWallTimeMs: 60_000, maxAttempts: 2,
     },
-    contextPolicy: definition?.contextPolicy ?? {
-      version: 1 as const, includeWorkspaceInstructions: true, allowMessageContext: true,
-      allowFileContext: true, allowArtifactContext: true, maxEstimatedChars: 10_000,
-    },
+    contextPolicy: definition.contextPolicy,
   });
 
   const result = (conclusion: string): NonNullable<AgentRunDtoV1['resultBundle']> => ({
@@ -286,12 +322,11 @@ export function createCustomAgentsMockController() {
     artifacts: [], resourceMutations: [], externalActions: [],
   });
 
-  const runs = (workspaceId: string): AgentRunDtoV1[] => {
-    if (!definition || definition.status !== AgentDefinitionStatus.Enabled) return [];
+  const runs = (): AgentRunDtoV1[] => {
     const common = {
       version: 1 as const, ownerUserId: 'local-user', workspaceId,
       effectiveDefinition: effective(), completionMode: AgentRunCompletionMode.Wake,
-      parentRunId: null, parentAttemptId: null, parentNodeId: 'mock-parent-node',
+      parentRunId: null, parentAttemptId: null, parentNodeId,
       parentTurnId: 'turn-e2e', parentMessageId: 'assistant-e2e', parentToolCallId: 'tool-e2e',
       contextManifest: { version: 1 as const, entries: [], assembledAt: 1, estimatedChars: 0 },
       expectedResult: null,
@@ -303,15 +338,15 @@ export function createCustomAgentsMockController() {
       ...common, id: 'run-saved', definitionId: definition.id, definitionRevision: definition.revision,
       invocationMode: AgentRunInvocationMode.Delegated, task: 'Saved Definition Run',
       status: AgentRunStatus.Completed, waitingReason: null, activeAttemptId: null,
-      resultBundle: result('Saved Agent completed'), completedAt: 5,
+      resultBundle: result('Saved Agent completed'), completedAt: 5, latestEventSeq: 0,
     };
     const ephemeral: AgentRunDtoV1 = {
       ...common, id: 'run-ephemeral', definitionId: null, definitionRevision: null,
       invocationMode: AgentRunInvocationMode.Delegated, task: 'Ephemeral fallback Run',
-      status: waitingResolved ? AgentRunStatus.Completed : AgentRunStatus.Waiting,
-      waitingReason: waitingResolved ? null : 'permission', activeAttemptId: waitingResolved ? null : 'attempt-ephemeral-2',
-      resultBundle: waitingResolved ? result('Ephemeral Agent completed after approval') : null,
-      completedAt: waitingResolved ? 8 : null,
+      status: finished ? AgentRunStatus.Completed : AgentRunStatus.Running,
+      waitingReason: null, activeAttemptId: finished ? null : 'attempt-ephemeral-2',
+      resultBundle: finished ? { ...result('Ephemeral Agent completed using the existing test results'), permissionDenial: restriction } : null,
+      completedAt: finished ? 8 : null, latestEventSeq: finished ? 4 : restriction ? 3 : 2,
     };
     return [saved, ephemeral];
   };
@@ -325,28 +360,28 @@ export function createCustomAgentsMockController() {
   }, {
     version: 1, id: 'attempt-ephemeral-2', runId, attemptIndex: 1, profileIndex: 1,
     runtimeProfile: { version: 1, runtimeId: 'pi', providerId: 'mock', modelId: 'flash' },
-    status: waitingResolved ? 'completed' : 'waiting', publicSessionId: 'public-2', recoveryEnvelope: null,
-    startedAt: 5, checkpointAt: 6, completedAt: waitingResolved ? 8 : null, error: null,
+    status: finished ? 'completed' : 'running', publicSessionId: 'public-2', recoveryEnvelope: null,
+    startedAt: 5, checkpointAt: 6, completedAt: finished ? 8 : null, error: null,
   }] : [{
     version: 1, id: 'attempt-saved-1', runId, attemptIndex: 0, profileIndex: 0,
     runtimeProfile: effective().runtimeProfile, status: 'completed', publicSessionId: 'public-saved',
     recoveryEnvelope: null, startedAt: 2, checkpointAt: 3, completedAt: 5, error: null,
   }];
 
-  const events = (runId: string): AgentRunEventV1[] => [{
-    version: 1, runId, seq: 0, attemptId: attempts(runId)[0]?.id ?? null,
-    type: AgentRunEventType.Assistant, payload: { version: 1, text: `${runId} transcript` }, createdAt: 3,
-  }, ...(runId === 'run-ephemeral' ? [{
-    version: 1 as const, runId, seq: 1, attemptId: 'attempt-ephemeral-2',
-    type: AgentRunEventType.RecoveryStarted,
-    payload: { version: 1, reason: 'fallback' }, createdAt: 5,
-  }] : [])];
-
-  const interactions = (runId: string): AgentRunInteractionDtoV1[] => runId === 'run-ephemeral' ? [{
-    version: 1, id: 'interaction-permission', runId, attemptId: 'attempt-ephemeral-2', kind: 'permission',
-    status: waitingResolved ? 'resolved' : 'pending', request: { tool: 'bash', command: 'npm test' },
-    response: waitingResolved ? { decision: 'allow' } : null, createdAt: 6, resolvedAt: waitingResolved ? 7 : null,
-  }] : [];
+  const events = (runId: string): AgentRunEventV1[] => {
+    const history: AgentRunEventV1[] = [{
+      version: 1, runId, seq: 0, attemptId: attempts(runId)[0]?.id ?? null,
+      type: AgentRunEventType.Assistant, payload: { version: 1, text: `${runId} transcript` }, createdAt: 3,
+    }];
+    if (runId === 'run-ephemeral') {
+      const attempt = { version: 1 as const, runId, attemptId: 'attempt-ephemeral-2' };
+      history.push({ ...attempt, seq: 1, type: AgentRunEventType.RecoveryStarted, payload: { version: 1, reason: 'fallback' }, createdAt: 5 },
+        { ...attempt, seq: 2, type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: 'recovering', to: 'running' }, createdAt: 6 });
+      if (restriction) history.push({ ...attempt, seq: 3, type: AgentRunEventType.PermissionDenied, payload: { version: 1, ...restriction }, createdAt: 7 });
+      if (finished) history.push({ ...attempt, seq: 4, type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: 'running', to: 'completed' }, createdAt: 8 });
+    }
+    return history;
+  };
 
   const json = (route: Route, data: unknown, status = 200) => route.fulfill({
     status, contentType: 'application/json', body: JSON.stringify(data),
@@ -356,7 +391,8 @@ export function createCustomAgentsMockController() {
     ensureSessionBodies,
     continuedRunIds,
     savedRunIds,
-    get definition() { return definition; },
+    denyWrite() { restriction = { tool: 'Write', reason: 'The file is outside this Run’s worktree.' }; },
+    complete() { finished = true; },
     async handle(route: Route): Promise<boolean> {
       const request = route.request();
       const url = new URL(request.url());
@@ -372,62 +408,43 @@ export function createCustomAgentsMockController() {
         });
         return true;
       }
-      if (method === 'POST' && /^\/nodes\/[^/]+\/ensure-session$/.test(apiPath)) {
+      const ensureSession = method === 'POST' ? /^\/nodes\/([^/]+)\/ensure-session$/.exec(apiPath) : null;
+      if (ensureSession) {
         ensureSessionBodies.push(request.postDataJSON() as Record<string, unknown>);
+        parentNodeId = decodeURIComponent(ensureSession[1]);
         return false;
       }
       if (apiPath === '/agents' && method === 'GET') {
         const enabledOnly = url.searchParams.get('discover') === 'enabled';
-        await json(route, { definitions: definition && (!enabledOnly || definition.status === AgentDefinitionStatus.Enabled) ? [definition] : [] });
+        await json(route, { definitions: !enabledOnly || definition.status === AgentDefinitionStatus.Enabled ? [definition] : [] });
         return true;
       }
-      if (apiPath === '/agent-capabilities' && method === 'GET') {
-        // Browse-time catalog for the editor's capability chips.
-        await json(route, { capabilities: [{
-          version: 1, id: 'web_search', kind: 'tool', ownerUserId: 'local-user', workspaceId: null,
-          revision: 'rev-1', readiness: 'ready', publicSchema: {}, publicConfig: {},
-          schemaHash: 'a'.repeat(64), contentHash: null, configHash: 'a'.repeat(64), credentialBindingIds: [],
-        }] });
-        return true;
-      }
-      if (apiPath === '/agents' && method === 'POST') {
-        const body = request.postDataJSON() as CreateAgentDefinitionRequestV1;
-        definition = { ...body, id: 'agent-e2e', ownerUserId: 'local-user', status: AgentDefinitionStatus.Draft,
-          revision: 1, createdAt: 1, updatedAt: 1 };
-        await json(route, { definition }); return true;
-      }
-      if (method === 'POST' && apiPath === '/agents/agent-e2e/enable' && definition) {
-        definition = { ...definition, status: AgentDefinitionStatus.Enabled, revision: 2, updatedAt: 2 };
-        await json(route, { definition }); return true;
-      }
-      if (method === 'GET' && apiPath === '/agents/agent-e2e' && definition) {
+      if (method === 'GET' && apiPath === '/agents/agent-e2e') {
         await json(route, { definition }); return true;
       }
       if (method === 'GET' && apiPath === '/agent-runs/subscribe') {
-        await route.fulfill({ status: 200, contentType: 'text/event-stream', body: `event: heartbeat\ndata: ${JSON.stringify({ version: 1, event: 'heartbeat', runId: null, seq: null, eventData: null, gapAfterSeq: null, emittedAt: 1 })}\n\n` });
+        const cursors: Record<string, number> = JSON.parse(url.searchParams.get('cursors') ?? '{}');
+        const replay = Object.entries(cursors).flatMap(([id, cursor]) => events(id).filter((event) => event.seq > cursor));
+        const body = replay.map((event) => `event: agent_run_event\ndata: ${JSON.stringify({ version: 1, event: 'agent_run_event', runId: event.runId, seq: event.seq, eventData: event, gapAfterSeq: null, emittedAt: event.createdAt })}\n\n`).join('');
+        await route.fulfill({ status: 200, contentType: 'text/event-stream', body: body || `event: heartbeat\ndata: ${JSON.stringify({ version: 1, event: 'heartbeat', runId: null, seq: null, eventData: null, gapAfterSeq: null, emittedAt: 1 })}\n\n` });
         return true;
       }
       if (method === 'GET' && apiPath === '/agent-runs') {
-        const workspaceId = url.searchParams.get('workspaceId') ?? 'workspace-e2e';
-        await json(route, { runs: runs(workspaceId) }); return true;
+        workspaceId = url.searchParams.get('workspaceId') ?? workspaceId;
+        await json(route, { runs: runs() }); return true;
       }
       const detail = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)$/);
       if (method === 'GET' && detail) {
-        const workspaceId = definition?.workspaceId ?? 'workspace-e2e';
-        const run = runs(workspaceId).find((candidate) => candidate.id === detail[1]);
-        await json(route, run ? { run, attempts: attempts(run.id), events: events(run.id), interactions: interactions(run.id) } : { error: 'not_found' }, run ? 200 : 404);
+        const run = runs().find((candidate) => candidate.id === detail[1]);
+        await json(route, run ? { run, attempts: attempts(run.id), events: events(run.id), interactions: [] } : { error: 'not_found' }, run ? 200 : 404);
         return true;
       }
       const eventList = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)\/events$/);
-      if (method === 'GET' && eventList) { await json(route, { events: events(eventList[1]) }); return true; }
-      if (method === 'POST' && apiPath === '/agent-runs/run-ephemeral/interactions/interaction-permission/respond') {
-        waitingResolved = true;
-        await json(route, { interaction: interactions('run-ephemeral')[0] }); return true;
-      }
+      if (method === 'GET' && eventList) { await json(route, { events: events(eventList[1]).filter((event) => event.seq > Number(url.searchParams.get('afterSeq') ?? -1)) }); return true; }
       const continuation = apiPath.match(/^\/agent-runs\/(run-saved|run-ephemeral)\/continue-as-branch$/);
       if (method === 'POST' && continuation) {
         continuedRunIds.push(continuation[1]);
-        await json(route, { version: 1, runId: continuation[1], workspaceId: definition?.workspaceId,
+        await json(route, { version: 1, runId: continuation[1], workspaceId,
           nodeId: 'continued-node', treeId: 'continued-tree', parentNodeId: 'mock-parent-node', mode: 'branch',
           imported: { task: true, result: true, transcript: false } }, 201);
         return true;
@@ -435,7 +452,7 @@ export function createCustomAgentsMockController() {
       const save = apiPath.match(/^\/agent-runs\/(run-ephemeral)\/save-as-agent$/);
       if (method === 'POST' && save) {
         savedRunIds.push(save[1]);
-        const saved: AgentDefinitionDtoV1 = { ...definition!, id: 'agent-from-run', name: 'Saved Ephemeral Agent',
+        const saved: AgentDefinitionDtoV1 = { ...definition, id: 'agent-from-run', name: 'Saved Ephemeral Agent',
           status: AgentDefinitionStatus.Draft, revision: 1, createdAt: 9, updatedAt: 9 };
         await json(route, { version: 1, runId: save[1], definition: saved }, 201); return true;
       }
@@ -470,7 +487,12 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
   // the app. Anchoring `/api/` to just after the host avoids that.
   // Block submissions (forms, polls, choices and chat buttons): kept for this page, first write wins.
   const blockSubmissions = new Map<string, { host: string; submission: Record<string, unknown> }>();
+  let backgroundConnections = 0;
   await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
+    const { latency } = overrides;
+    if (latency && (latency.match?.test(new URL(route.request().url()).pathname.replace(/^.*\/api/, '')) ?? true)) {
+      await new Promise((resolve) => setTimeout(resolve, latency.ms));
+    }
     if (overrides.custom && (await overrides.custom(route))) return;
 
     const url = new URL(route.request().url());
@@ -518,11 +540,22 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cursors: {} }) });
     }
     if (method === 'POST' && path === '/chats/background/subscribe') {
+      backgroundConnections += 1;
+      const feed = { status: 200, contentType: 'text/event-stream', headers: { 'cache-control': 'no-cache' } };
+      if (!overrides.backgroundFeed) return route.fulfill({ ...feed, body: ': keepalive\n\n' });
+      const body = await overrides.backgroundFeed(backgroundConnections);
+      // A body held past the test's end finds the page gone.
+      return route.fulfill({ ...feed, body }).catch(() => {});
+    }
+    // The unified runs feed (backend/src/routes/runsFeed.ts): a workspace with
+    // no Runs, unless a spec's custom handler sends a tree. The body ends, so
+    // the client reconnects with backoff, as from any mocked feed.
+    if (method === 'GET' && path === '/runs/subscribe') {
       return route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
         headers: { 'cache-control': 'no-cache' },
-        body: ': keepalive\n\n',
+        body: `event: snapshot\ndata: ${JSON.stringify({ runs: overrides.runs?.filter((run) => run.workspaceId === url.searchParams.get('workspaceId')) ?? [] })}\n\n`,
       });
     }
     if (method === 'GET' && /^\/chats\/[^/]+\/stream$/.test(path)) {
@@ -746,6 +779,12 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
     if (await memory.handle(route)) return;
     // The Companion: quiet (no items, no conversation), every route answered.
     if (await companion.handle(route)) return;
+
+    // The review workbench's reads: no git or review provider behind this suite, as a backend whose review provider
+    // is missing answers (424 unavailable), so a Review says it is not loaded.
+    if (method === 'GET' && (path === '/review/source' || path === '/review/file')) {
+      return route.fulfill({ status: 424, contentType: 'application/json', body: JSON.stringify({ error: 'review provider is not available', code: 'unavailable' }) });
+    }
 
     // Default: empty 200. Loud enough to find in traces if we missed something.
     return json({ __unmocked: path });

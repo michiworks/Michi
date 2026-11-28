@@ -34,6 +34,8 @@ export interface SlashEntry {
   runsCommand?: boolean;
   /** Set for source 'skill': what a `/name args` message runs. */
   skill?: SlashSkill;
+  /** False: resolvable (a typed `/name` still runs) but not listed in the / menu. */
+  menu?: false;
 }
 
 export interface SlashSkill {
@@ -211,15 +213,18 @@ export interface SlashEntrySources {
   runtimeId?: string;
   /** Its label, for the skills it provides; the id when unknown. */
   runtimeLabel?: string;
+  /** False where the runtime has no compact command: /compact stays typeable (it answers "unsupported") but leaves the menu. Default true. */
+  compact?: boolean;
 }
 
 /** Every / entry for a chat, in menu order. A runtime command named like one of Michi's is left out. */
-export function buildSlashEntries({ agentCommands = [], catalog, skills = true, runtimeId, runtimeLabel }: SlashEntrySources): SlashEntry[] {
+export function buildSlashEntries({ agentCommands = [], catalog, skills = true, runtimeId, runtimeLabel, compact = true }: SlashEntrySources): SlashEntry[] {
   const local = new Set(LOCAL_SLASH_COMMANDS.map((entry) => entry.name));
   const commands = runtimeCommandEntries(catalog?.commands ?? [], agentCommands)
     .filter((command) => !local.has(command.name.toLowerCase()));
   const skillRows = catalog && skills ? skillEntries(catalog, agentCommands, runtimeId, runtimeLabel ?? runtimeId ?? 'Runtime') : [];
-  return tagSharedNames([...LOCAL_SLASH_COMMANDS, ...commands, ...skillRows]);
+  const own = compact ? LOCAL_SLASH_COMMANDS : LOCAL_SLASH_COMMANDS.map((entry): SlashEntry => entry.name === 'compact' ? { ...entry, menu: false } : entry);
+  return tagSharedNames([...own, ...commands, ...skillRows]);
 }
 
 export type SlashRun =

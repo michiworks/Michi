@@ -404,6 +404,40 @@ export function portableNoteBlocks(blocks: readonly unknown[]): PageBlock[] {
   return kept;
 }
 
+/**
+ * A note's pin and done mark (shared/src/pages/noteAnchors.ts). A backup
+ * carries them beside the notes (savedPageNoteMarks) rather than in them, so a
+ * backend that does not know the fields still takes the note itself, as a
+ * note on the whole page, where it would refuse the block.
+ */
+export interface NoteMark { anchor?: unknown; resolved?: true }
+
+/** A backup's notes without their pins and done marks, and the marks by note id. */
+export function splitNoteMarks(notes: readonly PageBlock[]): { notes: PageBlock[]; marks: Record<string, NoteMark> } {
+  const marks: Record<string, NoteMark> = {};
+  const plain = notes.map((note) => {
+    if (note.type !== 'markdown' || (note.anchor === undefined && note.resolved === undefined)) return note;
+    const { anchor, resolved, ...rest } = note;
+    marks[note.id] = { ...(anchor === undefined ? {} : { anchor }), ...(resolved ? { resolved } : {}) };
+    return rest as PageBlock;
+  });
+  return { notes: plain, marks };
+}
+
+/** A backup's notes with their marks put back, by note id; marks that do not fit a note's shape are left for the parser to refuse. */
+export function withNoteMarks(notes: readonly unknown[], marks: unknown): unknown[] {
+  if (!marks || typeof marks !== 'object' || Array.isArray(marks)) return [...notes];
+  const byId = marks as Record<string, unknown>;
+  return notes.map((note) => {
+    if (!note || typeof note !== 'object') return note;
+    const id = (note as { id?: unknown }).id;
+    const mark = typeof id === 'string' ? byId[id] : undefined;
+    if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return note;
+    const { anchor, resolved } = mark as NoteMark;
+    return { ...note, ...(anchor === undefined ? {} : { anchor }), ...(resolved === undefined ? {} : { resolved }) };
+  });
+}
+
 /** Each live saved page with notes among these Artifacts: its notes, by context id (a backup's savedPageNotes). */
 export function savedPageNotesForBackup(workspaceId: string, contextIds: readonly string[]): Record<string, PageBlock[]> {
   const wanted = new Set(contextIds);

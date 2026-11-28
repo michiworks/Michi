@@ -150,6 +150,10 @@ test('michi update restarts the old build when the new one does not start', { ti
     const updated = fixture.michi('update');
     assert.notEqual(updated.status, 0);
     assert.match(updated.stderr, /did not start; restarted/);
+    assert.doesNotMatch(updated.stdout, /launcher-test-token|MICHI_REMOTE_TOKEN=/);
+    const remoteDir = path.dirname(currentLink(fixture.home));
+    const updateLog = readdirSync(remoteDir).find(name => /^update\..+\.log$/.test(name));
+    assert.doesNotMatch(readFileSync(path.join(remoteDir, updateLog), 'utf8'), /launcher-test-token|MICHI_REMOTE_TOKEN=/);
     assert.match(fixture.michi('status').stdout, new RegExp(`revision: ${fixture.first}`));
     assert.equal(readlinkSync(path.join(fixture.home, '.local/bin/michi')), path.join(fixture.old, 'bin/michi'));
     assert.equal(readlinkSync(currentLink(fixture.home)), fixture.old);

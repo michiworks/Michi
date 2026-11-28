@@ -13,6 +13,11 @@ export class CodexBinaryNotFoundError extends Error {
 }
 
 export class CodexAuthMissingError extends Error {
+  /**
+   * The chat's error code for a login problem (the host reads it generically). Not 'auth': that
+   * one means Kiro's expired session (credential refresh), and the pane would tell a Codex user to run it.
+   */
+  readonly acpErrorKind = 'login_required';
   constructor(message: string) {
     super(message);
     this.name = 'CodexAuthMissingError';

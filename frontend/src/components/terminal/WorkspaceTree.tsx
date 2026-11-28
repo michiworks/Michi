@@ -1,23 +1,26 @@
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
+import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects, useStructuralSnapshot } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
-import { isWorkspaceExpanded, sortTrees, sortLiveProjects, workspaceHasUnread, type NodePinnedAt } from '../../state/sidebarSelectors';
+import { isWorkspaceExpanded, sortTrees, sortLiveProjects, workspaceHasUnreadAmong, type NodePinnedAt } from '../../state/sidebarSelectors';
+import { useUnreadSelector } from '../../state/nodeStatusHooks';
 import { isListedThread, isVisibleConversationNode } from '../../state/conversationVisibility';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
 import WorkspaceRow, { type WorkspaceRowMove } from './WorkspaceRow';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { descendants } from '../../state/tree';
+import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { flattenBranchIds, useSidebarTreeController } from './sidebar/useSidebarTreeController';
 import { EARLIER_GROUP_KEY, splitEarlierWorkspaces } from '../../state/earlierWorkspaces';
 import { PROVISIONAL_LABEL_STYLE, rowLabel, type RowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
+import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { Row } from './primitives';
 import { Chevron } from './ThreadRow';
 import { rowGeom, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
-import type { Project, ChatNodeState } from '../../state/chatTypes';
+import type { Project, ChatNodeState, Tree } from '../../state/chatTypes';
 import { SidebarScroller } from './SidebarScroller';
-import { ICON_PX, strokeFor } from './icons';
+import { CheckCheckIcon } from './icons';
 
 const MERGED_PREVIEW_LIMIT = 5;
 const MERGED_PAGE_SIZE = 10;
@@ -28,6 +31,25 @@ interface MergeGroup {
   mergeNodeId: string;
   sources: string[];
   mergeTreeId: string;
+}
+
+type RowActions = React.ComponentProps<typeof WorkspaceRow>['actions'];
+type RowDnd = NonNullable<React.ComponentProps<typeof WorkspaceRow>['dnd']>;
+
+/*
+ * A workspace's thread rows in sidebar order, one array per trees array (and
+ * active tree), so its memoized row gets the same `sortedTrees` until its
+ * threads change. Trees arrays are replaced, never changed in place; the
+ * length check still catches a push (as tree.ts's lookups do).
+ */
+const sortedThreadTrees = new WeakMap<readonly Tree[], { length: number; activeTreeId: string | null; sorted: Tree[] }>();
+
+function sortedThreadTreesOf(project: Project): Tree[] {
+  const cached = sortedThreadTrees.get(project.trees);
+  if (cached && cached.length === project.trees.length && cached.activeTreeId === project.activeTreeId) return cached.sorted;
+  const sorted = sortTrees(project.trees.filter((t) => t.kind !== 'merge'), project.activeTreeId);
+  sortedThreadTrees.set(project.trees, { length: project.trees.length, activeTreeId: project.activeTreeId, sorted });
+  return sorted;
 }
 
 export default function WorkspaceTree({
@@ -43,7 +65,7 @@ export default function WorkspaceTree({
    *  active highlights so the sidebar doesn't claim something is open when
    *  the user has navigated away. The workspace row still gets a marker. */
   chatViewActive?: boolean;
-  /** The Projects header's "All N ›": opens the Workspaces page. Omit to hide it. */
+  /** The Workspaces header's "All N ›": opens the Workspaces page. Omit to hide it. */
   onOpenWorkspaces?: () => void;
   /** The Workspaces page is on screen: "All N ›" reads as current. */
   workspacesPageOpen?: boolean;
@@ -118,11 +140,27 @@ export default function WorkspaceTree({
     [liveProjects, prefs.workspaceOrder, setPref],
   );
   // The drag's order without dragging: past the neighbour in the row's own
-  // list. Pinned workspaces keep their pin order, so they get none.
-  const moveWithin = (group: readonly Project[], index: number): WorkspaceRowMove => ({
-    up: index > 0 ? () => commitWorkspaceReorder(group[index].id, group[index - 1].id, 'before') : undefined,
-    down: index < group.length - 1 ? () => commitWorkspaceReorder(group[index].id, group[index + 1].id, 'after') : undefined,
-  });
+  // list. Pinned workspaces keep their pin order, so they get none. One
+  // object per row and neighbours, so a row's `move` keeps its identity
+  // while its place in the list stays the same.
+  const moveWithin = useMemo(() => {
+    const byPlace = new Map<string, WorkspaceRowMove>();
+    return (group: readonly Project[], index: number): WorkspaceRowMove => {
+      const id = group[index].id;
+      const upId = index > 0 ? group[index - 1].id : null;
+      const downId = index < group.length - 1 ? group[index + 1].id : null;
+      const key = `${id}\u0000${upId ?? ''}\u0000${downId ?? ''}`;
+      let move = byPlace.get(key);
+      if (!move) {
+        move = {
+          up: upId !== null ? () => commitWorkspaceReorder(id, upId, 'before') : undefined,
+          down: downId !== null ? () => commitWorkspaceReorder(id, downId, 'after') : undefined,
+        };
+        byPlace.set(key, move);
+      }
+      return move;
+    };
+  }, [commitWorkspaceReorder]);
 
   const dndForProject = useCallback(
     (projectId: string) => ({
@@ -159,14 +197,29 @@ export default function WorkspaceTree({
     }),
     [dragSourceId, dropTargetId, commitWorkspaceReorder],
   );
+  // One per workspace until the drag state changes: a row's `dnd` keeps its identity.
+  const dndFor = useMemo(() => {
+    const byProject = new Map<string, RowDnd>();
+    return (projectId: string): RowDnd => {
+      let dnd = byProject.get(projectId);
+      if (!dnd) {
+        dnd = dndForProject(projectId);
+        byProject.set(projectId, dnd);
+      }
+      return dnd;
+    };
+  }, [dndForProject]);
 
+  // Liveness and pins are structural fields, so these keep their identity
+  // while tokens stream (and the memoized rows they go to stay put).
+  const structuralNodes = useStructuralSnapshot(nodesSnapshot);
   const isAlive = useCallback(
-    (id: string) => !nodesSnapshot[id]?.deletedAt && isVisibleConversationNode(nodesSnapshot[id]),
-    [nodesSnapshot],
+    (id: string) => !structuralNodes[id]?.deletedAt && isVisibleConversationNode(structuralNodes[id]),
+    [structuralNodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
-    (id) => nodesSnapshot[id]?.pinnedAt,
-    [nodesSnapshot],
+    (id) => structuralNodes[id]?.pinnedAt,
+    [structuralNodes],
   );
 
   const branchIdsForProject = useCallback(
@@ -184,6 +237,7 @@ export default function WorkspaceTree({
     clickThreadRow,
     selectBranch,
     focusNode,
+    zoomRow,
     isBranchSelected,
     menu,
     menuSections,
@@ -250,15 +304,76 @@ export default function WorkspaceTree({
     [activeProjectId, selectProjectStable, toggleWorkspace],
   );
 
-  const renderProject = (project: typeof projects[number], opts: { dnd?: ReturnType<typeof dndForProject>; move?: WorkspaceRowMove } = {}) => {
+  // A row's `actions` and `isThreadExpanded`, one per workspace (per active
+  // tree) until a handler they hold changes, so memoized rows keep them.
+  const actionsFor = useMemo(() => {
+    const byProject = new Map<string, RowActions>();
+    return (projectId: string): RowActions => {
+      let actions = byProject.get(projectId);
+      if (!actions) {
+        actions = {
+          toggleWorkspace,
+          toggleThread,
+          setThreadExpanded,
+          toggleBranch,
+          activateTree: (treeId) => activateTreeStable(treeId, projectId),
+          selectProject: selectProjectStable,
+          toggleWorkspaceExpand,
+          createThread: () => {
+            createThread();
+            onActivate?.();
+          },
+          archiveTree,
+          unarchiveTree,
+          pinTree,
+          unpinTree,
+          renameTree: (treeId, name) => renameTree(treeId, name, projectId),
+          deleteTree,
+          moveTreeToWorkspace: (treeId, targetProjectId) => {
+            // Fire-and-forget — the action is async but the menu invoker is
+            // synchronous; failures surface via toast inside the store.
+            void moveTreeToWorkspace(treeId, targetProjectId);
+          },
+          renameProject,
+          archiveProject,
+          unarchiveProject,
+          pinProject,
+          unpinProject,
+          deleteProject,
+          selectBranch,
+          branchContextMenu: openBranchMenu,
+          zoomRow,
+          clickThreadRow,
+        };
+        byProject.set(projectId, actions);
+      }
+      return actions;
+    };
+  }, [
+    toggleWorkspace, toggleThread, setThreadExpanded, toggleBranch, activateTreeStable, selectProjectStable,
+    toggleWorkspaceExpand, createThread, onActivate, archiveTree, unarchiveTree, pinTree, unpinTree, renameTree,
+    deleteTree, moveTreeToWorkspace, renameProject, archiveProject, unarchiveProject, pinProject, unpinProject,
+    deleteProject, selectBranch, openBranchMenu, zoomRow, clickThreadRow,
+  ]);
+  const threadExpandedFor = useMemo(() => {
+    const byActiveTree = new Map<string | null, (treeId: string) => boolean>();
+    return (ownerActiveTreeId: string | null) => {
+      let isExpanded = byActiveTree.get(ownerActiveTreeId);
+      if (!isExpanded) {
+        isExpanded = (treeId: string) => isThreadOpen(treeId, ownerActiveTreeId);
+        byActiveTree.set(ownerActiveTreeId, isExpanded);
+      }
+      return isExpanded;
+    };
+  }, [isThreadOpen]);
+
+  const renderProject = (project: typeof projects[number], opts: { dnd?: RowDnd; move?: WorkspaceRowMove } = {}) => {
     const wsExpanded = isWorkspaceExpanded(
       prefs.sidebarExpanded,
       project.id,
       activeProjectId,
     );
-    const normalTrees = project.trees.filter((t) => t.kind !== 'merge');
     const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isListedThread(t, nodesSnapshot[t.rootNodeId]));
-    const sortedTreesArr = sortTrees(normalTrees, project.activeTreeId);
     const isActive = project.id === activeProjectId;
     const mergeGroups = isActive
       ? sortTrees(mergeTrees, project.activeTreeId).map((t) => {
@@ -278,47 +393,15 @@ export default function WorkspaceTree({
           chatViewActive={chatViewActive}
           activeTreeId={chatViewActive ? project.activeTreeId : null}
           focusedNodeId={chatViewActive ? focusedNodeId : null}
-          isThreadExpanded={(treeId) => isThreadOpen(treeId, project.activeTreeId)}
+          isThreadExpanded={threadExpandedFor(project.activeTreeId)}
           isBranchExpanded={isBranchOpen}
           isBranchSelected={isBranchSelected}
           isBranchMenuTarget={isBranchMenuTarget}
           isNodeAlive={isAlive}
           nodePinnedAt={nodePinnedAt}
-          sortedTrees={sortedTreesArr}
+          sortedTrees={sortedThreadTreesOf(project)}
           edges={project.edges}
-          actions={{
-            toggleWorkspace,
-            toggleThread,
-            setThreadExpanded,
-            toggleBranch,
-            activateTree: (treeId) => activateTreeStable(treeId, project.id),
-            selectProject: selectProjectStable,
-            toggleWorkspaceExpand,
-            createThread: () => {
-              createThread();
-              onActivate?.();
-            },
-            archiveTree,
-            unarchiveTree,
-            pinTree,
-            unpinTree,
-            renameTree: (treeId, name) => renameTree(treeId, name, project.id),
-            deleteTree,
-            moveTreeToWorkspace: (treeId, targetProjectId) => {
-              // Fire-and-forget — the action is async but the menu invoker is
-              // synchronous; failures surface via toast inside the store.
-              void moveTreeToWorkspace(treeId, targetProjectId);
-            },
-            renameProject,
-            archiveProject,
-            unarchiveProject,
-            pinProject,
-            unpinProject,
-            deleteProject,
-            selectBranch,
-            branchContextMenu: openBranchMenu,
-            clickThreadRow,
-          }}
+          actions={actionsFor(project.id)}
           renamingNodeId={renamingNodeId}
           onRenameNode={renameNode}
           onRenameEnd={endRename}
@@ -336,6 +419,7 @@ export default function WorkspaceTree({
             isAlive={isAlive}
             onSelectMergeNode={focusNode}
             onSelectMergeSource={focusNode}
+            onZoom={zoomRow}
             onContextMenu={openBranchMenu}
           />
         )}
@@ -344,17 +428,22 @@ export default function WorkspaceTree({
   };
 
   // Subscribed, so reading a thread (or "Read all") updates the filtered list
-  // and the caught-up state without waiting for an unrelated re-render.
-  const projectsToRender = useStructuralSelector(
-    (nodes) => (unreadFilterOn
-      ? liveProjects.filter((p) => workspaceHasUnread(p, nodes, focusedNodeId))
+  // and the caught-up state without waiting for an unrelated re-render. A
+  // stable selector runs again only when the unread candidates move, only
+  // workspaces holding one are walked, and each workspace's shared branch
+  // table saves rebuilding it per filter pass.
+  const projectsToRenderSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) => (unreadFilterOn
+      ? liveProjects.filter((p) => workspaceHasUnreadAmong(p, nodes, focusedNodeId, candidates, cachedBranchChildrenOf(p.edges)))
       : liveProjects),
-    shallowArrayEqual,
+    [unreadFilterOn, liveProjects, focusedNodeId],
   );
+  const projectsToRender = useUnreadSelector(projectsToRenderSelector, shallowArrayEqual);
 
   return (
     <SidebarScroller
-      scrollKey="structure"
+      scrollKey={phoneDrawer ? 'phone-structure' : 'structure'}
+      restoreScroll={!phoneDrawer || (chatViewActive && openPanes.length > 0)}
       style={{
         // Horizontal gutter between tree content and the sidebar edges. The
         // scroll thumb still sits at the list's true right edge; only the rows
@@ -395,7 +484,7 @@ export default function WorkspaceTree({
               cursor: 'pointer',
             }}
           >
-            <ReadAllIcon />
+            <CheckCheckIcon size="md" />
             Read all
           </button>
         </div>
@@ -424,15 +513,15 @@ export default function WorkspaceTree({
               <>
                 <SectionLabel label="Pinned" action={allLink} />
                 <div className="sb-section-items">
-                  {pinned.map((p) => renderProject(p, { dnd: dndForProject(p.id) }))}
+                  {pinned.map((p) => renderProject(p, { dnd: dndFor(p.id) }))}
                 </div>
               </>
             )}
             {unpinned.length > 0 && (
               <>
-                <SectionLabel label="Projects" action={showPinnedSection ? null : allLink} />
+                <SectionLabel label="Workspaces" action={showPinnedSection ? null : allLink} />
                 <div className="sb-section-items">
-                  {recent.map((p, index) => renderProject(p, { dnd: dndForProject(p.id), move: moveWithin(recent, index) }))}
+                  {recent.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(recent, index) }))}
                   {earlier.length > 0 && (
                     <EarlierGroup
                       id={earlierGroupId}
@@ -444,7 +533,7 @@ export default function WorkspaceTree({
                         groups: { ...cur.groups, [EARLIER_GROUP_KEY]: !(cur.groups?.[EARLIER_GROUP_KEY] === true) },
                       }))}
                     >
-                      {earlier.map((p, index) => renderProject(p, { dnd: dndForProject(p.id), move: moveWithin(earlier, index) }))}
+                      {earlier.map((p, index) => renderProject(p, { dnd: dndFor(p.id), move: moveWithin(earlier, index) }))}
                     </EarlierGroup>
                   )}
                 </div>
@@ -578,6 +667,7 @@ function MergedGroupsSection({
   isAlive,
   onSelectMergeNode,
   onSelectMergeSource,
+  onZoom,
   onContextMenu,
 }: {
   project: Project;
@@ -589,6 +679,8 @@ function MergedGroupsSection({
   isAlive: (nodeId: string) => boolean;
   onSelectMergeNode: (nodeId: string) => void;
   onSelectMergeSource: (nodeId: string) => void;
+  /** Double-click on a row: its conversation fills the pane strip. */
+  onZoom: (nodeId: string) => void;
   onContextMenu: (nodeId: string, event: React.MouseEvent) => void;
 }) {
   const [mergedVisibleLimit, setMergedVisibleLimit] = useState(MERGED_PREVIEW_LIMIT);
@@ -652,6 +744,7 @@ function MergedGroupsSection({
                 label={mergedLabel}
                 current={isFocused}
                 onOpen={() => onSelectMergeNode(g.mergeNodeId)}
+                onZoom={() => onZoom(g.mergeNodeId)}
                 onMenu={(anchor) => onContextMenu(g.mergeNodeId, menuEventAt(anchor))}
                 expanded={hasChildren ? expanded : undefined}
                 onToggle={hasChildren ? toggle : undefined}
@@ -695,6 +788,7 @@ function MergedGroupsSection({
                       label={{ text: rowLabel(undefined, src).text, provisional: false }}
                       current={focused}
                       onOpen={() => onSelectMergeSource(sid)}
+                      onZoom={() => onZoom(sid)}
                       onMenu={(anchor) => onContextMenu(sid, menuEventAt(anchor))}
                     />
                   )}
@@ -732,6 +826,7 @@ function MergedGroupsSection({
                     label={rowLabel(undefined, child)}
                     current={focused}
                     onOpen={() => onSelectMergeSource(cid)}
+                    onZoom={() => onZoom(cid)}
                     onMenu={(anchor) => onContextMenu(cid, menuEventAt(anchor))}
                   />
                 </Row>
@@ -767,10 +862,11 @@ function menuEventAt(anchor: { x: number; y: number }): React.MouseEvent {
  * (sidebar.css), so the whole row opens it, keyed like the other sidebar
  * rows (rowKeyDown).
  */
-function MergedRowTitle({ label, current, onOpen, onMenu, expanded, onToggle }: {
+function MergedRowTitle({ label, current, onOpen, onZoom, onMenu, expanded, onToggle }: {
   label: RowLabel;
   current: boolean;
   onOpen: () => void;
+  onZoom: () => void;
   onMenu: (anchor: { x: number; y: number }) => void;
   expanded?: boolean;
   onToggle?: () => void;
@@ -781,6 +877,7 @@ function MergedRowTitle({ label, current, onOpen, onMenu, expanded, onToggle }: 
       className="sb-row-open"
       aria-current={current ? 'true' : undefined}
       onClick={onOpen}
+      onDoubleClick={(e) => { if (isRowBodyDoubleClick(e)) onZoom(); }}
       onKeyDown={(e) => rowKeyDown(e, { activate: onOpen, expanded, toggle: onToggle, openMenu: onMenu })}
     >
       <span
@@ -796,25 +893,5 @@ function MergedRowTitle({ label, current, onOpen, onMenu, expanded, onToggle }: 
         {label.text}
       </span>
     </button>
-  );
-}
-
-/** Double-check glyph — "mark all read". */
-function ReadAllIcon() {
-  return (
-    <svg
-      width={ICON_PX.md}
-      height={ICON_PX.md}
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeFor(ICON_PX.md)}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M1.5 8.5l3 3 6-6.5" />
-      <path d="M7 11l.7.7 6-6.7" />
-    </svg>
   );
 }

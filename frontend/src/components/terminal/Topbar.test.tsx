@@ -56,20 +56,30 @@ describe('TerminalTopbar', () => {
     expect(onNav).toHaveBeenCalledWith('home');
   });
 
-  it('steps through the shell history it is given', () => {
-    const navigation = { canBack: true, canForward: false, onBack: vi.fn(), onForward: vi.fn() };
-    render(
+  // Electron 45 inherits app-region and applies the boxes in tree order; with
+  // the sidebar closed Zone 2 lies under Zone 1, so a no-drag box must come last.
+  it('ends with a no-drag box over Zone 1 while the sidebar is closed', () => {
+    const { container } = render(
       <Wrap>
-        <TerminalTopbar {...baseProps} workspaceReady navigation={navigation} />
+        <TerminalTopbar {...baseProps} sidebarCollapsed sidebarRail />
       </Wrap>,
     );
-    const back = screen.getByLabelText('Navigate back') as HTMLButtonElement;
-    const forward = screen.getByLabelText('Navigate forward') as HTMLButtonElement;
-    expect(back.disabled).toBe(false);
-    expect(forward.disabled).toBe(true);
-    fireEvent.click(back);
-    expect(navigation.onBack).toHaveBeenCalledTimes(1);
-    expect(navigation.onForward).not.toHaveBeenCalled();
+    const bar = container.querySelector('.terminal-topbar')!;
+    const last = bar.lastElementChild as HTMLElement;
+    // jsdom drops -webkit-app-region; the attribute names the box that sets it.
+    expect(last.hasAttribute('data-zone1-no-drag')).toBe(true);
+    expect(last.style.left).toBe('0px');
+    expect(last.style.width).toBe((bar.querySelector('.terminal-topbar-controls') as HTMLElement).style.width);
+  });
+
+  it('leaves the phone controls uncovered', () => {
+    vi.stubGlobal('innerWidth', 390);
+    try {
+      const { container } = render(<Wrap><TerminalTopbar {...baseProps} sidebarCollapsed /></Wrap>);
+      expect(container.querySelector('[data-zone1-no-drag]')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('names its Artifacts toggle Pages where the backend keeps Artifacts as pages; both open what the shell picks', () => {

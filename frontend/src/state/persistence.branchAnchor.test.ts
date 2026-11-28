@@ -1,24 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { serializeWorkspaceForSync } from './workspacePersistence';
+import { serializeEdgeRow } from './workspacePersistence';
 import { hydrateBackendWorkspaces } from './chatHydration';
-import type { ChatNodeState, Project } from './chatTypes';
+import type { Project } from './chatTypes';
 
 // ---------------------------------------------------------------------------
 // Minimal fixture builders
 // ---------------------------------------------------------------------------
-
-function makeNode(nodeId: string, projectId: string, extras: Partial<ChatNodeState> = {}): ChatNodeState {
-  return {
-    nodeId,
-    kind: 'chat',
-    chatId: null,
-    projectId,
-    messages: [],
-    followUps: [],
-    status: 'idle',
-    ...extras,
-  } as unknown as ChatNodeState;
-}
 
 function makeProject(id: string, nodeIds: string[], extras: Partial<Project> = {}): Project {
   return {
@@ -78,9 +65,8 @@ describe('full round-trip (serialize wire shape → hydrate)', () => {
     const project = makeProject('ws1', ['n1'], {
       edges: [{ source: 'n1', target: 'n2', kind: 'branch', anchorMessageId: 'm1', createdAt: 1_716_800_000_000 }],
     });
-    const nodes = { n1: makeNode('n1', 'ws1') };
-
-    const wire = serializeWorkspaceForSync(project, nodes);
+    // The rows edge.upsert sends.
+    const wire = { edges: project.edges.map((e) => serializeEdgeRow(project, e)) };
     // Build a BackendFullWorkspace from the wire edge row
     const backendWs = {
       workspace: { id: 'ws1', name: 'Test', created_at: 1_716_800_000_000 },

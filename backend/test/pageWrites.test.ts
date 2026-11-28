@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { createPage, getPage } from '../src/services/pages/repository';
+import { createPage, deletePage, getPage } from '../src/services/pages/repository';
 import { applyAgentPageEdits, applyUserPageEdits, PageWriteError } from '../src/services/pages/pageWrites';
 import { getChange, getTargetHead, listRelevantChanges, setTargetHead } from '../src/services/pages/historyRepository';
 import { acceptProposal, revertBatch, redoBatch, revertChange, redoChange } from '../src/services/pages/pageChanges';
@@ -203,4 +203,28 @@ test('agent writes reject stale and duplicate existing targets independently and
   assert.equal(blockText(getPage(page.id, 'alice').blocks[1]), 'Agent');
   assert.throws(() => applyAgentPageEdits({ pageId: page.id, workspaceId: 'elsewhere', ownerUserId: 'alice', source, ops: [] }),
     (error: unknown) => error instanceof PageWriteError && error.status === 404);
+});
+
+test('a topic tile whose page went to the Trash does not refuse later writes, and a tile may not open another workspace', () => {
+  const home = makePage();
+  const topic = createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: 'Reader', now: 10 });
+  const map = applyUserPageEdits({ pageId: home.id, ownerUserId: 'alice', revision: home.revision, now: 20, ops: [
+    { op: 'insert', after: null, block: { type: 'topic-map', topics: [{ title: 'Reader', state: 'Moving', pageId: topic.id }] } },
+  ] });
+  deletePage(topic.id, 'alice', { now: 30 });
+  const written = applyUserPageEdits({ pageId: home.id, ownerUserId: 'alice', revision: map.revision, now: 40, ops: [
+    { op: 'insert', after: null, block: { type: 'markdown', text: 'Still writable' } },
+  ] });
+  assert.equal(written.revision, map.revision + 1);
+  // Once the Trash is emptied the row is gone; the tile names nothing it could open, and the page still takes writes.
+  getDb().prepare('DELETE FROM pages WHERE id=?').run(topic.id);
+  const after = applyUserPageEdits({ pageId: home.id, ownerUserId: 'alice', revision: written.revision, now: 50, ops: [
+    { op: 'insert', after: null, block: { type: 'markdown', text: 'And again' } },
+  ] });
+  assert.equal(after.revision, written.revision + 1);
+  getDb().prepare('INSERT INTO workspaces(id,name,owner_user_id,created_at,updated_at) VALUES (?,?,?,1,1)').run('ws-other', 'Other', 'alice');
+  const elsewhere = createPage({ workspaceId: 'ws-other', ownerUserId: 'alice', title: 'Elsewhere', now: 10 });
+  assert.throws(() => applyUserPageEdits({ pageId: home.id, ownerUserId: 'alice', revision: after.revision, now: 60, ops: [
+    { op: 'insert', after: null, block: { type: 'topic-map', topics: [{ title: 'Elsewhere', state: 'x', pageId: elsewhere.id }] } },
+  ] }), /must open pages of the page workspace/);
 });

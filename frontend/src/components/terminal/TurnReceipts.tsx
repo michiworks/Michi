@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { artifactNameKey } from 'michi-shared';
+import { artifactNameKey, fileKindForPath } from 'michi-shared';
 import type { ArtifactEntry, ToolCallState } from '../../state/chatTypes';
 import { useOptionalChatProjects } from '../../state/chatStore';
 import { useUnifiedPages } from '../../state/unifiedPages';
@@ -50,9 +50,9 @@ function WithArtifacts(props: TurnReceiptsProps) {
 }
 
 /** A saved page's card: the Artifact it is, when this window holds it, says what it is called and where its file is. */
-function savedResult(pageId: string, workspaceId: string, artifact: ArtifactEntry | undefined, title: string): SavedPageResult {
+function savedResult(pageId: string, workspaceId: string, artifact: ArtifactEntry | undefined, title: string, name: string | null): SavedPageResult {
   return {
-    pageId, workspaceId, title: artifact?.name ?? title,
+    pageId, workspaceId, title: artifact?.name ?? title, name: artifact?.name ?? name,
     source: artifact ? (artifact.url ? { kind: 'link', url: artifact.url } : artifact.filePath ? { kind: 'file', path: artifact.filePath } : null) : null,
     saved: false, notesAdded: 0, notesSuggested: 0, quote: null,
   };
@@ -79,19 +79,21 @@ function Receipts({ tools, workspaceId, backendConnectionId, enter = false, arti
     const pageWrites = new Map(cards ? [] : writes.map(({ id, receipt }) => [id, receipt]));
     const byResource = new Map<string, TurnPageReceipt[]>();
     const byPage = artifacts ? new Map(artifacts.flatMap((artifact) => (artifact.pageId ? [[artifact.pageId, artifact] as const] : []))) : null;
-    const savedResultFor = (toolId: string, pageId: string, pageWorkspaceId: string, artifact: ArtifactEntry | undefined, title: string) => {
+    const savedResultFor = (toolId: string, pageId: string, pageWorkspaceId: string, artifact: ArtifactEntry | undefined, title: string, name: string | null) => {
       let result = savedById.get(pageId);
       if (!result) {
-        result = savedResult(pageId, pageWorkspaceId, artifact, title);
+        result = savedResult(pageId, pageWorkspaceId, artifact, title, name);
         savedById.set(pageId, result);
         savedPages.push({ id: toolId, result });
       }
+      // A note on the page can come before the save that names it.
+      result.name ??= name;
       return result;
     };
     for (const tool of tools) {
       const receipt = pageWrites.get(tool.id);
       if (receipt && byPage && scope && receipt.resourceKind === 'page' && (byPage.has(receipt.resourceId) || isSavedPageId(receipt.resourceId))) {
-        const result = savedResultFor(tool.id, receipt.resourceId, receipt.workspaceId ?? scope.workspaceId, byPage.get(receipt.resourceId), receipt.title);
+        const result = savedResultFor(tool.id, receipt.resourceId, receipt.workspaceId ?? scope.workspaceId, byPage.get(receipt.resourceId), receipt.title, null);
         result.notesAdded += receipt.appliedCount;
         result.notesSuggested += receipt.proposedCount;
         result.quote ??= receipt.changes.find((change) => change.label)?.label ?? null;
@@ -115,7 +117,8 @@ function Receipts({ tools, workspaceId, backendConnectionId, enter = false, arti
         // The Artifact says which page it is; the tool's own pageId line covers one this window does not hold yet.
         const pageId = artifact?.pageId ?? artifactWrite.pageId;
         if (pageId) {
-          const result = savedResultFor(tool.id, pageId, scope.workspaceId, artifact?.pageId ? artifact : byPage?.get(pageId), artifact?.name ?? artifactWrite.name);
+          const name = artifact?.name ?? artifactWrite.name;
+          const result = savedResultFor(tool.id, pageId, scope.workspaceId, artifact?.pageId ? artifact : byPage?.get(pageId), name, name);
           if (artifactWrite.tool === 'save_artifact') result.saved = true;
         }
         continue;
@@ -131,11 +134,17 @@ function Receipts({ tools, workspaceId, backendConnectionId, enter = false, arti
     if (!scope) return [];
     return [{ key: item.id, node: <PageReceiptRow writes={item.writes} {...scope} boardPageId={taskBoardPageId(boards, item.writes[0]!.workspaceId)} /> }];
   }), [backendConnectionId, boards, items, scope]);
-  // One HTML page runs per reply: the first card's. The others show what kind of page they are.
-  const cardRows = useMemo(() => (scope ? saved.map(({ id, result }, index): RevealRow => ({
-    key: id,
-    node: <div role="listitem"><PageResultCard result={result} backendConnectionId={scope.backendConnectionId} liveHtml={index === 0} /></div>,
-  })) : []), [saved, scope]);
+  // One HTML page runs per reply: the first this window knows to be one, else the first card's (the
+  // directory may say it is). The others show what kind of page they are.
+  const cardRows = useMemo(() => {
+    if (!scope) return [];
+    const html = saved.findIndex(({ result }) => result.source?.kind === 'file' && fileKindForPath(result.source.path) === 'html');
+    const live = html < 0 ? 0 : html;
+    return saved.map(({ id, result }, index): RevealRow => ({
+      key: id,
+      node: <div role="listitem"><PageResultCard result={result} backendConnectionId={scope.backendConnectionId} liveHtml={index === live} /></div>,
+    }));
+  }, [saved, scope]);
 
   const ledger = (
     <>

@@ -30,7 +30,9 @@ import {
   buildAgentItems,
   type SlashItem,
 } from './slashItems';
-import { PopoverSurface, MenuItem } from './ui/Popover';
+import { PopoverSurface, MenuItem, type PopoverSurfaceProps } from './ui/Popover';
+import { pickMenuSide, useAnchoredPosition } from './ui/useAnchoredPosition';
+import { composerMenusOpenBelow } from './terminal/PaneComposerToolbarLeft';
 import { useMenuConfirm } from './ui/useMenuConfirm';
 import { docToDraft, draftToDoc } from './mentionDoc';
 import { MentionEnter, markMentionEnter } from './mentionEnter';
@@ -144,8 +146,8 @@ export interface MentionEditorProps {
   /** Enable `/` autocomplete. Default true. */
   enableSlash?: boolean;
 
-  /** Enter (no Shift) always submits; `branch` is true for Mod+Enter. Replaces TPane's onKeyDown. */
-  onSubmit?: (opts: { branch: boolean }) => void;
+  /** Enter (no Shift) submits, except in a code block (enterInCodeBlock); `branch` is true for Mod+Enter, `steer` for Alt+Enter. Replaces TPane's onKeyDown. */
+  onSubmit?: (opts: { branch: boolean; steer?: boolean }) => void;
   /** Native paste passthrough (image paste handling lives in the host). */
   onPaste?: (e: ClipboardEvent) => void;
 }
@@ -156,10 +158,12 @@ export interface MentionEditorProps {
 // re-emits the equivalent markdown on serialize, so the submitted value keeps
 // what the user typed while the composer renders it WYSIWYG.
 // horizontalRule stays off (nobody types `---` in chat; easy to mistrigger).
-// trailingNode stays off: it auto-appends an empty paragraph after a trailing
-// code block / list, which would leak a spurious `\n` into the wire value —
-// codeBlock's exitOnArrowDown covers the escape path (plain Enter submits, so
-// exitOnTripleEnter never fires; newlines inside the fence come from Shift+Enter).
+// trailingNode stays off: it would keep an empty paragraph after a trailing
+// code block / list at all times. A code block is left the way the user asks
+// instead: Enter on its empty last line (enterInCodeBlock), or codeBlock's
+// exitOnArrowDown; docToDraft writes the empty paragraph either leaves behind
+// as nothing, so no `\n` reaches the wire value. exitOnTripleEnter never fires:
+// handleKeyDown owns Enter in a code block before the extension's keymap.
 // Exported so tests can drive a real editor with the exact production config.
 //
 // Link replaces StarterKit's copy: TipTap makes the link mark inclusive while
@@ -181,10 +185,10 @@ export const composerStarterKit = StarterKit.extend({
 
 /**
  * Whether the selection sits inside a formatted block (code block, list item,
- * blockquote, heading). Plain Enter ALWAYS submits — chat convention — but
- * Shift+Enter inside one of these runs the block-native Enter instead of the
- * default hardBreak: next list item, newline in code, new paragraph in a
- * quote, body paragraph after a heading.
+ * blockquote, heading). Plain Enter submits from all of them but a code block
+ * (chat convention; see enterInCodeBlock), and Shift+Enter inside one runs the
+ * block-native Enter instead of the default hardBreak: next list item, newline
+ * in code, new paragraph in a quote, body paragraph after a heading.
  */
 export function enterContinuesBlock(state: EditorState): boolean {
   const { $from } = state.selection;
@@ -194,6 +198,35 @@ export function enterContinuesBlock(state: EditorState): boolean {
     if (name === 'codeBlock' || name === 'listItem' || name === 'blockquote') return true;
   }
   return false;
+}
+
+/**
+ * Plain Enter with the selection inside one code block: a new line, so a
+ * half-written snippet is not sent. On the block's empty last line Enter
+ * leaves it instead: that line goes and the caret moves to a new paragraph
+ * after the block, where the next Enter sends. A block that held nothing but
+ * that line turns back into a paragraph rather than staying behind empty.
+ * Shift+Enter and a touch screen's return keep adding lines (newlineInCode).
+ * False, changing nothing, when the selection is not inside a code block.
+ */
+export function enterInCodeBlock(editor: Editor): boolean {
+  const { $from, $to, empty } = editor.state.selection;
+  const block = $from.parent;
+  if (block.type.name !== 'codeBlock' || !$from.sameParent($to)) return false;
+  const text = block.textContent;
+  const onEmptyLastLine = empty && $from.parentOffset === block.content.size
+    && (text === '' || text.endsWith('\n'));
+  if (!onEmptyLastLine) return editor.commands.newlineInCode();
+  if (text.length <= 1) {
+    return editor.chain()
+      .command(({ tr }) => { tr.delete($from.start(), $from.end()); return true; })
+      .setParagraph()
+      .run();
+  }
+  return editor.chain()
+    .command(({ tr }) => { tr.delete($from.pos - 1, $from.pos); return true; })
+    .exitCode()
+    .run();
 }
 
 // Mention node extended to carry our MentionRecord fields (refId + kind) on top
@@ -241,11 +274,11 @@ const ROW_SETTLE = { duration: 160, easing: `cubic-bezier(${EASE.drawer.join(', 
  * / menus). The list holds the tallest it has been in this `session`, so the
  * menu keeps both edges: it sits on the composer, and a top edge that followed
  * the match count would jump on every key. The height is measured as rendered
- * (after the list's own cap and the room above the composer), before paint; a
+ * (after the list's own cap and the room beside the composer), before paint; a
  * new session starts from its natural height. Rows that stop matching leave;
  * the ones below ride up into their room instead of snapping there. Positions
  * are visual (scroll taken off), keyed by `keyOf`, and forgotten when the menu
- * closes. Returns the list's held min-height in px (0: none).
+ * closes. Returns the list's held content height in px (0: none).
  */
 function useFilterMotion<T>(
   listRef: RefObject<HTMLUListElement | null>,
@@ -287,6 +320,32 @@ function useFilterMotion<T>(
 
 const mentionItemKey = (it: AtMentionItem) => it.id;
 
+function ComposerSuggestionSurface({ anchor, ...props }: PopoverSurfaceProps & { anchor: HTMLElement }) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const frame = anchor.closest<HTMLElement>('[data-composer-tray="true"]')
+    ?? anchor.closest<HTMLElement>('.terminal-composer') ?? anchor;
+  useAnchoredPosition({ anchor: frame, surfaceRef, measure: () => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const rect = frame.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const top = viewportTop + 8;
+    const bottom = viewportTop + (viewport?.height ?? window.innerHeight) - 8;
+    const aboveEdge = Math.min(rect.top - 6, bottom);
+    const belowEdge = Math.max(rect.bottom + 6, top);
+    const aboveSpace = aboveEdge - top;
+    const belowSpace = bottom - belowEdge;
+    // Measure against the roomier side so a previously clipped list can flip
+    // back when scrolling or resizing restores room on its preferred side.
+    surface.style.maxHeight = `${Math.max(0, aboveSpace, belowSpace)}px`;
+    const height = surface.getBoundingClientRect().height;
+    const side = pickMenuSide({ aboveSpace, belowSpace, wanted: height, preferBelow: composerMenusOpenBelow(anchor) });
+    surface.style.top = `${side === 'below' ? belowEdge : aboveEdge - height}px`;
+  } });
+  return <PopoverSurface ref={surfaceRef} role="listbox" style={{ overflow: 'hidden' }} {...props} />;
+}
+
 function SuggestionPopup({
   state,
   selected,
@@ -310,32 +369,24 @@ function SuggestionPopup({
   // One session per `@`: filtering keeps it, a new `@` starts the next.
   const heldPx = useFilterMotion(listRef, state?.items ?? null, mentionItemKey, state?.session ?? -1);
 
-  if (!state || state.items.length === 0) return null;
+  if (!state || state.items.length === 0 || !anchor) return null;
   const { items, rect } = state;
   // Horizontal: anchor at the @ caret (the suggestion decoration's rect),
   // clamped so a near-right-edge @ doesn't push the popup off-screen.
-  // Vertical: above the composer card (same as the slash popup), via the host.
-  // PopoverSurface portals to <body>, so a transformed composer ancestor can't
-  // hijack the position:fixed containing block (the bug a plain inline div hit).
   const POPUP_MAX = 420;
-  const hostRect = anchor?.getBoundingClientRect();
-  const caretLeft = rect ? rect.left : hostRect?.left ?? 0;
+  const caretLeft = rect?.left ?? anchor.getBoundingClientRect().left;
   const left = Math.max(8, Math.min(caretLeft, window.innerWidth - POPUP_MAX - 8));
-  const anchorTop = hostRect ? hostRect.top : rect ? rect.top : window.innerHeight;
   return (
-    <PopoverSurface
+    <ComposerSuggestionSurface
+      anchor={anchor}
       menuKind="mentions"
       className="michi-menu-autocomplete"
       left={left}
-      bottom={window.innerHeight - anchorTop + 6}
       minWidth="min(280px, calc(100vw - 16px))"
       maxWidth={`min(${POPUP_MAX}px, calc(100vw - 16px))`}
-      maxHeight={`max(80px, ${anchorTop - 14}px)`}
-      role="listbox"
       aria-label="Mentions"
-      style={{ overflow: 'hidden' }}
     >
-      <ul ref={listRef} className="michi-menu-list" style={heldPx ? { minHeight: heldPx } : undefined}>
+      <ul ref={listRef} className="michi-menu-list" style={{ ['--held-list-height' as string]: `${heldPx}px` }}>
         {items.map((it, i) => (
           <MenuItem
             key={it.id}
@@ -364,7 +415,7 @@ function SuggestionPopup({
       <div className="michi-menu-footer">
         ↑↓ navigate · ↵/⇥ accept · esc cancel
       </div>
-    </PopoverSurface>
+    </ComposerSuggestionSurface>
   );
 }
 
@@ -474,22 +525,19 @@ function SlashCommandPopup({
   // A list with no panel beside it is as wide as its rows want.
   const width = phone || active ? Math.min(phone ? rect.width : SLASH_MENU_WIDTH, window.innerWidth - 16) : undefined;
   return (
-    <PopoverSurface
+    <ComposerSuggestionSurface
+      anchor={anchor}
       menuKind="slash"
       className={touch ? 'michi-menu-autocomplete michi-slash-touch' : 'michi-menu-autocomplete'}
       left={Math.max(8, Math.min(rect.left, window.innerWidth - (width ?? 480) - 8))}
-      bottom={window.innerHeight - rect.top + 6}
       {...(width !== undefined ? { width } : {
         minWidth: `min(${Math.max(320, Math.min(420, rect.width))}px, calc(100vw - 16px))`,
         maxWidth: 'min(480px, calc(100vw - 16px))',
       })}
-      maxHeight={`max(80px, ${rect.top - 14}px)`}
-      role="listbox"
       aria-label="Slash commands"
-      style={{ overflow: 'hidden' }}
     >
       <div className="michi-slash-body">
-        <ul ref={listRef} className="michi-menu-list" style={heldPx ? { minHeight: heldPx } : undefined}>
+        <ul ref={listRef} className="michi-menu-list" style={{ ['--held-list-height' as string]: `${heldPx}px` }}>
           {items.map((it, i) => {
             const name = <SlashName name={it.name} query={query} />;
             const tag = it.tag && <span className="michi-slash-tag">{it.tag}</span>;
@@ -538,7 +586,7 @@ function SlashCommandPopup({
       <div className="michi-menu-footer">
         ↑↓ navigate · ↵/⇥ accept · esc cancel
       </div>
-    </PopoverSurface>
+    </ComposerSuggestionSurface>
   );
 }
 
@@ -568,8 +616,8 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   } = props;
 
   const hostRef = useRef<HTMLDivElement | null>(null);
-  // Editor handle for the (mount-time) handleKeyDown closure — the Shift+Enter
-  // path needs editor.commands, but `editor` doesn't exist when useEditor's
+  // Editor handle for the (mount-time) handleKeyDown closure — the Enter
+  // paths need editor.commands, but `editor` doesn't exist when useEditor's
   // config object is built. Assigned right after useEditor returns.
   const editorRef = useRef<Editor | null>(null);
 
@@ -806,13 +854,22 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
             event.preventDefault();
             return true;
           }
-          if (event.shiftKey) {
+          const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+          // A touch screen's return key reads "return"/换行 and the composer
+          // has a Send button there, so it breaks the line like Shift+Enter.
+          const touchReturn = plain && isTouchScreen();
+          const ed = editorRef.current;
+          if (event.shiftKey || touchReturn) {
             // Shift+Enter inside a formatted block runs the block-native Enter
             // (next list item, newline in code, new paragraph in a quote) so
             // markdown drafting can continue; in a plain paragraph fall
-            // through to the default hardBreak soft newline.
-            if (!enterContinuesBlock(view.state)) return false;
-            const ed = editorRef.current;
+            // through to the default hardBreak soft newline. In a code block
+            // it only ever adds a line, even an empty last one.
+            if (!enterContinuesBlock(view.state)) {
+              if (!touchReturn || !ed) return false;
+              event.preventDefault();
+              return ed.commands.setHardBreak();
+            }
             if (!ed) return false;
             event.preventDefault();
             return ed.commands.first(({ commands }) => [
@@ -823,9 +880,16 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
               () => commands.splitBlock(),
             ]);
           }
+          // Plain Enter in a code block adds a line, or leaves the block from
+          // its empty last line; lists, quotes and headings still send.
+          // ⌘↵ / Ctrl+↵ (branch) and ⌥↵ (steer) send from inside one too.
+          if (plain && ed && enterInCodeBlock(ed)) {
+            event.preventDefault();
+            return true;
+          }
           const branch = event.metaKey || event.ctrlKey;
           event.preventDefault();
-          onSubmitRef.current?.({ branch });
+          onSubmitRef.current?.(event.altKey ? { branch, steer: true } : { branch });
           return true;
         }
         return false;

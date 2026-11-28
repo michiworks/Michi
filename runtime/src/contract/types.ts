@@ -274,8 +274,39 @@ export interface RuntimeSessionBootstrapOptions {
    * defaults. Interactive owners ignore it.
    */
   workspaceAccess?: 'read_only' | 'read_write';
+  /** Absolute directories a scoped read-write session may change. */
+  workspaceWritableRoots?: readonly string[];
+  /**
+   * With `read_write` access: the session's commands get a network of their
+   * own. They may listen on and connect to its loopback, and reach nothing
+   * else: not this machine's services, not the internet. Codex runs them
+   * behind its network proxy with no domain allowed, which on Linux gives
+   * the sandbox its own network namespace. Other runtimes ignore it.
+   */
+  workspacePrivateLoopback?: boolean;
+  /**
+   * Absolute paths, symlinks resolved, that nothing the session runs may
+   * read or write (Michi: credential stores and its own data), for a
+   * read-only session or one that writes where they may lie (in place, or
+   * only some folders).
+   * A runtime with a sandbox of its own (Codex) denies them there, and
+   * refuses to open the session when its sandbox does not confirm it holds
+   * them. Others leave them to the permission broker. Interactive owners
+   * ignore it.
+   */
+  readOnlyDeniedPaths?: readonly string[];
   /** False: a headless owner's session runs no native shell command or code at all. Absent: it may. */
   nativeShell?: false;
+  /** False: a headless owner's session runs no native web search or page fetch of the runtime's own (one no permission request reaches). Absent: it may. Interactive owners ignore it. */
+  nativeWebSearch?: false;
+  /**
+   * A headless owner's every turn ends with a JSON object matching this
+   * schema (Michi: a workflow step's Agent Run). A runtime whose
+   * capabilities.structuredOutput is 'native' holds its turns to it and
+   * reports the value on turn_end (structuredOutput); others ignore it.
+   * Interactive owners ignore it.
+   */
+  outputSchema?: Record<string, unknown>;
 }
 
 /** One parent message included in an inherited branch transcript. */
@@ -307,6 +338,13 @@ export interface NewAgentSessionOptions extends RuntimeSessionBootstrapOptions {
   /** Exact inherited prefix; suppresses the runtime's live ancestor-chain preamble. */
   branchContext?: BranchContext;
   mergeContexts?: string[];
+  /**
+   * How many leading mergeContexts the host inherited on a rebuild (the
+   * parent's stored transcript, a resume summary) rather than the caller
+   * supplied. A runtime whose native transcript already holds the parent's
+   * turns drops exactly those and keeps the rest. Absent: unknown.
+   */
+  inheritedMergeContexts?: number;
   extraContexts?: ExtraContext[];
   contextManifest?: ExtraContext[];
   /**
@@ -431,6 +469,11 @@ export interface AgentSession {
   onSessionState?(notify: () => void): () => void;
   /** Refresh idle retention when a caller acquires this live session. */
   touch?(): void;
+  /**
+   * False once the process behind this session has exited or been disposed:
+   * its next turn would start it again. Undefined when the runtime does not say.
+   */
+  isAlive?(): boolean;
   readonly nativeEngine?: string;
   getNativeResumeToken?(): JsonValue;
   /** The owner's key (Michi: the node id for chats, the Attempt id for Agent Runs). */
@@ -512,12 +555,15 @@ export interface CompactResult {
   started: boolean;
   /**
    * True when this call also observed compaction *finish* (Kiro's ACP command
-   * is a request that resolves on completion). Runtimes whose compaction
-   * completes asynchronously through the event stream (Codex emits a
-   * `contextCompaction` item) leave this unset and let the translator close
-   * the lifecycle, so the hub does not emit a premature `compaction_end`.
+   * is a request that resolves on completion; Codex's idle /compact drains its
+   * own compaction turn). False when it ended without compacting. Left unset
+   * when the runtime's translator closes the lifecycle through the event
+   * stream (an in-turn Codex compaction), so the hub does not emit a premature
+   * `compaction_end`.
    */
   completed?: boolean;
+  /** Context fill (percent) after a completed compaction, when the runtime reports it. */
+  contextUsagePercentage?: number;
   /** Human-readable summary the runtime returned, when it returns one. */
   detail?: string;
 }
@@ -564,6 +610,13 @@ export interface AgentRuntime {
   warm(cwd: string, opts?: { model?: string | null }): Promise<void>;
   newSession(opts: NewAgentSessionOptions): Promise<AgentSession>;
   forkSession?(opts: ForkAgentSessionOptions): Promise<AgentSession>;
+  /**
+   * Native state is keyed by the public session id (Pi's scoped transcripts),
+   * so a runtime has no native token to bind. The host then passes the parent
+   * node id as `sourceNativeSessionId` and accepts a child whose own id is the
+   * child node id. May be a getter, as the engine can change.
+   */
+  readonly forkByPublicId?: boolean;
   loadSession?(opts: LoadAgentSessionOptions): Promise<AgentSession>;
   /** Opt in only for failures where another native load is safe, never for ambiguous timeouts. */
   isNativeResumeRetryable?(error: unknown): boolean;
@@ -607,6 +660,14 @@ export interface AgentRuntime {
    * and W2-G1a's boot cleanup call it.
    */
   discardNativeSession?(input: NativeSessionDiscardInput): Promise<NativeSessionDiscardResult>;
+  /**
+   * Removes native files nothing can use again, whoever released them: the
+   * leftovers of purged chats and finished Runs, and transcripts past their
+   * retention. The host calls it once after boot and then daily, for every
+   * runtime that has it. Idempotent; never touches a session the runtime
+   * holds; the result is only for logs.
+   */
+  sweepNativeStorage?(): Promise<unknown> | unknown;
   listModes?(sessionId: string): Promise<SessionMode[]>;
   /**
    * The skills this runtime would load for a folder, without starting a
@@ -722,6 +783,10 @@ export interface GenerateTitleOptions {
   contextText?: string;
   /** Workspace folder of the chat that needs a title. Runtimes may ignore it. */
   cwd?: string | null;
+  /** The chat's owner, for a runtime that resolves keys and configuration per user. Others ignore it. */
+  ownerUserId?: string | null;
+  /** The chat's session id, for a runtime that titles with the session's own provider and model. Others ignore it. */
+  sessionId?: string;
   signal?: AbortSignal;
 }
 

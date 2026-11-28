@@ -27,7 +27,7 @@ export function changesState(tool: ToolCallState): boolean {
   return !!command && commandSegments(command).some((s) => STATE_SEGMENT.test(s));
 }
 
-export type OutcomeIcon = 'terminal' | 'file' | 'search' | 'edit' | 'merge' | 'push' | 'commit' | 'agent' | 'fail' | 'sparkle';
+export type OutcomeIcon = 'terminal' | 'file' | 'search' | 'edit' | 'merge' | 'push' | 'commit' | 'agent' | 'fail';
 
 /** The hanging icon for a call: git merge/push/commit get their own glyph, else its kind. */
 export function toolOutcomeIcon(tool: ToolCallState): OutcomeIcon {

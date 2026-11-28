@@ -1,0 +1,26 @@
+/* ErrorDetails.tsx: a failure's raw text in a native disclosure (UX-CT-03, TR-19), the recipe of .remote-problem__log. */
+.ui-error-details { min-width: 0; color: var(--term-muted); font-size: var(--fs-sm); }
+/* 16px line + 4px above and below: a 24px target (ST-21) that takes no extra room. */
+.ui-error-details > summary {
+  width: fit-content;
+  padding-block: 4px;
+  margin-block: -4px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.ui-error-details > summary:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.ui-error-details > pre {
+  max-height: 160px;
+  margin: 6px 0 0;
+  overflow: auto;
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 40px on touch (ST-21), still without moving the text around it. */
+@media (pointer: coarse) {
+  .ui-error-details > summary { padding-block: 12px; margin-block: -12px; }
+}

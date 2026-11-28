@@ -6,8 +6,8 @@ import { messageDensity } from '../../state/density';
 import { visibleMessageText } from '../../state/assistantBlocks';
 import { FollowUpRow } from '../FollowUpRow';
 import { DARK_PALETTES } from './tokens';
-import { MessageBlock, NodeUserInputContext, type TurnUsageInfo } from './MessageBlock';
-import { mergeRunUsage, messageRunPositions } from './messageRuns';
+import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type TurnUsageInfo } from './MessageBlock';
+import { isAgentRunWakeInput, mergeRunUsage, messageRunPositions } from './messageRuns';
 import { steerLayout, SteerSlotContext } from './steerPlacement';
 import { DiffReceipt } from './DiffReceipt';
 import { MessagesLoadingPlaceholder } from './MessagesLoadingPlaceholder';
@@ -18,18 +18,19 @@ import { countRender } from '../../services/renderCounters';
 import { shouldShowFollowUps } from '../../state/followUpsVisibility';
 import { usageIsUnverifiable, type RuntimeWarning } from 'michi-shared';
 import { useOptionalAgentDomain } from '../../state/agentDomain';
-import { useOptionalChatActions, useOptionalStructuralSelector } from '../../state/chatStore';
+import { useOptionalStructuralSelector } from '../../state/chatStore';
 import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
-import { AgentRunCardGroup } from './agentRuns/AgentRunCard';
 import { MessageSubagents } from './subagents/SubagentRoster';
 import { useWorkflowPlacementsForNode, workflowRunKey, type WorkflowPlacement } from '../../state/workflowDomain';
 import { latestAssistantMessageId, messageSubagentRoster, workflowMessageResolver } from '../../state/backgroundWork';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { inlineSubagentRoster } from './subagents/subagentPresentation';
 import { BackgroundWorkNodeContext, openWorkflowRunDrawer } from './backgroundWork/backgroundWorkEvents';
+import { BackgroundCommandsLine } from './backgroundWork/BackgroundCommandsLine';
 import { MichiLinkConnectionContext } from './assistant/linkConnection';
-import { groupParentRunCards, type LocatedAgentRun } from './agentRuns/agentRunSelectors';
-import { agentResourceKey, type AgentResourceIdentity } from '../../state/agentIdentity';
+import { agentRunRosterByMessage, selectConversationAgentRuns } from './agentRuns/agentRunSubagent';
+import type { AgentResourceIdentity } from '../../state/agentIdentity';
+import type { SubagentInfo } from '../../state/chatTypes';
 import { useSourceReference } from '../../state/sourceNav/sourceNav';
 import { SourceReferenceMark } from './source/SourceReferenceMark';
 import { isFresh } from '../../motion/useFresh';
@@ -40,8 +41,18 @@ import { unloadedOlderMessageCount } from '../../state/nodeMessageCount';
 import { ChatIcon, ChevronDownIcon, CloseIcon, SpinnerIcon, WarningIcon } from './icons';
 import { DeferredToolCallsScope } from '../../state/deferredToolCalls';
 import { useDeferredToolPrefetch } from './deferredToolPrefetch';
+import { turnTaintNoteAt } from '../../state/companion/turnTaintNote';
+import { AWAITING_CURRENT_STEP, AwaitingApprovalContext, LineCollabFold } from './AgentLineBlocks';
+import { collabFoldWords, planCollabFolds, type CollabFold } from './collabFold';
 
-const NO_RUNS: readonly LocatedAgentRun[] = [];
+
+const clockTime = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : undefined);
+
+/** What a collaboration turn sent the user (show_to_user), as a reply of its own. */
+function toldMessage(source: ChatMessage, text: string, n: number): ChatMessage {
+  const id = `${source.id}#told-${n}`;
+  return { ...source, id, clientKey: undefined, text, toolCalls: [], blocks: [{ id: `${id}-b`, kind: 'answer', rawText: text }], streaming: false, subagents: undefined, plan: undefined };
+}
 
 // The chrome under the messages, memoized: each takes only the fields it
 // shows, so streamed chunks skip it (MO-17).
@@ -84,11 +95,22 @@ function replyUsageInfo(node: ChatNodeState, i: number): TurnUsageInfo | undefin
   };
 }
 
-function useOptionalAgentRunUi() {
-  const domain = useOptionalAgentDomain();
-  const actions = useOptionalChatActions();
-  // PaneMessageList also supports provider-free render/perf unit tests.
-  return domain && actions ? { domain, actions } : null;
+/**
+ * A message's roster with its Agent Runs' entries after its own, the same
+ * array while neither part changes: MessageBlock compares its roster by
+ * identity, so a stream chunk keeps every finished message's render.
+ */
+function useRosterWithRuns(runRoster: ReadonlyMap<string, SubagentInfo[]>) {
+  const cache = React.useRef(new Map<string, { base: readonly SubagentInfo[] | undefined; runs: SubagentInfo[]; merged: readonly SubagentInfo[] }>());
+  return (messageId: string, base: readonly SubagentInfo[] | undefined): readonly SubagentInfo[] | undefined => {
+    const runs = runRoster.get(messageId);
+    if (!runs) { cache.current.delete(messageId); return base; }
+    const cached = cache.current.get(messageId);
+    if (cached && cached.base === base && cached.runs === runs) return cached.merged;
+    const merged = [...(base ?? []), ...runs];
+    cache.current.set(messageId, { base, runs, merged });
+    return merged;
+  };
 }
 
 interface PaneMessageListProps {
@@ -98,6 +120,8 @@ interface PaneMessageListProps {
    * come in later batches. 0, the default, mounts them all.
    */
   mountFrom?: number;
+  /** The first unread message: a collapsed fold holding it marks itself for the pane's landing. */
+  unreadFrom?: string;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
   mergeSourceLabels?: readonly string[];
@@ -149,6 +173,7 @@ interface PaneMessageListProps {
 function PaneMessageListInner({
   node,
   mountFrom = 0,
+  unreadFrom,
   loadingOlder = false,
   onLoadOlder,
   mergeSourceLabels,
@@ -175,7 +200,8 @@ function PaneMessageListInner({
   readOnly = false,
   planStep,
 }: PaneMessageListProps) {
-  const agentRunUi = useOptionalAgentRunUi();
+  // PaneMessageList also supports provider-free render/perf unit tests.
+  const agentDomain = useOptionalAgentDomain();
   const sourceReference = useSourceReference(node.nodeId);
   const referenceLabel = sourceReference?.label ?? null;
   const referenceMark = React.useMemo(() => <SourceReferenceMark label={referenceLabel} />, [referenceLabel]);
@@ -188,23 +214,17 @@ function PaneMessageListInner({
     openWorkflowRunDrawer(nodeId, workflowRunKey(identity));
   }, [nodeId]);
   const backendConnectionId = backendConnectionIdForWorkspace(node.projectId);
-  const projectId = node.projectId;
-  // Run cards by the message that started them, grouped once per change to
-  // the runs, never per streamed chunk; the open handlers keep their identity
-  // too, so the memoized card groups skip the chunks.
-  const agentRuns = agentRunUi?.domain.state.runs;
-  const agentRunActions = agentRunUi?.actions;
-  const runsByMessage = React.useMemo(
-    () => groupParentRunCards(agentRuns ? Object.values(agentRuns) : [], backendConnectionId),
-    [agentRuns, backendConnectionId],
+  // The Agent Runs this conversation started, as subagents of the messages
+  // whose turns started them: the spawn_agent call shows as the Run's
+  // subagent line. Rebuilt per change to the Runs, never per streamed chunk.
+  const agentRuns = agentDomain?.state.runs;
+  const agentRunEvents = agentDomain?.state.eventsByRun;
+  const agentRunInteractions = agentDomain?.state.interactionsByRun;
+  const runRoster = React.useMemo(
+    () => agentRunRosterByMessage(selectConversationAgentRuns(agentRuns, agentRunEvents, nodeId, backendConnectionId, agentRunInteractions)),
+    [agentRuns, agentRunEvents, nodeId, backendConnectionId, agentRunInteractions],
   );
-  const openRun = React.useCallback((identity: AgentResourceIdentity) => {
-    const resource = agentRuns?.[agentResourceKey(identity)];
-    agentRunActions?.openAgentRunPane(identity, projectId, resource?.value.effectiveDefinition.name);
-  }, [agentRuns, agentRunActions, projectId]);
-  const openRuns = React.useCallback((identities: AgentResourceIdentity[]) => {
-    for (const identity of identities) openRun(identity);
-  }, [openRun]);
+  const rosterWithRuns = useRosterWithRuns(runRoster);
   // Recomputes on every stream chunk (the reducer hands a fresh messages
   // array each chunk); the helper scans backward without copying.
   const tailAssistantId = React.useMemo(() => latestAssistantMessageId(node.messages), [node.messages]);
@@ -256,9 +276,23 @@ function PaneMessageListInner({
   const followUpsArrive = !!tailReplyKey
     && (streamedHereRef.current.has(tailReplyKey) || followUpsArriveForRef.current === tailReplyKey);
   const followUpsArrived = React.useCallback(() => { followUpsArriveForRef.current = null; }, []);
+  // A window may leave messages out (the Companion's quiet turns); a hidden
+  // last message takes its live activity row and reply space along. Its
+  // follow-ups are its own choices: all of them, open, with no toggle.
+  const decorations = useMetaChatDecorations();
+  const followUpLimit = decorations ? 3 : prefs.followUpCount;
   // Kept across turns: the section unmounts while a turn runs. A toggle ends
-  // the pop, so re-expanding never replays it.
-  const [followUpsCollapsed, setFollowUpsCollapsed] = React.useState(false);
+  // the pop, so re-expanding never replays it. A phone starts them folded
+  // unless Settings says otherwise; changing that, or crossing into or out of
+  // the phone layout, starts over from it.
+  const phone = usePhoneLayout();
+  const followUpsStartCollapsed = !decorations && phone && !prefs.expandFollowUpsOnPhone;
+  const [followUpsCollapsed, setFollowUpsCollapsed] = React.useState(followUpsStartCollapsed);
+  const [collapsedFrom, setCollapsedFrom] = React.useState(followUpsStartCollapsed);
+  if (collapsedFrom !== followUpsStartCollapsed) {
+    setCollapsedFrom(followUpsStartCollapsed);
+    setFollowUpsCollapsed(followUpsStartCollapsed);
+  }
   const toggleFollowUps = React.useCallback(() => {
     followUpsArriveForRef.current = null;
     setFollowUpsCollapsed((value) => !value);
@@ -299,6 +333,7 @@ function PaneMessageListInner({
   }
   const followUpsLeft = React.useCallback(() => setLeavingNode(null), []);
   const followUpsNode = showSection ? node : leavingNode;
+  const followUpsContentId = React.useId();
 
   countRender('PaneMessageList', node.nodeId, {
     status: node.status,
@@ -323,13 +358,12 @@ function PaneMessageListInner({
   // The failed plan step's turn: its user message and what follows it.
   const failedStepFrom = planStep && !readOnly ? node.messages.findLastIndex((message) => message.role === 'user') : -1;
 
+  // The step a permission request holds reads as waiting for you, not running (UX-AG-03).
+  const awaitingApproval = node.pendingPermission ? node.pendingPermission.toolCallId ?? AWAITING_CURRENT_STEP : null;
   const userInputCtx = React.useMemo(
     () => ({ userInput: node.pendingUserInput, nodeId: node.nodeId }),
     [node.pendingUserInput, node.nodeId],
   );
-  // A window may leave messages out (the Companion's quiet turns); a hidden
-  // last message takes its live activity row and reply space along.
-  const decorations = useMetaChatDecorations();
   const hideMessage = decorations?.hideMessage;
   // Finished turns whose calls came without their bodies: read when on screen.
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -337,15 +371,43 @@ function PaneMessageListInner({
     .filter((message) => message.role === 'assistant' && message.toolCalls.some((tool) => tool.deferred))
     .map((message) => message.id).join('\n'), [node.messages]);
   useDeferredToolPrefetch(listRef, node.nodeId, deferredSignature);
+  const collabFolds = React.useMemo(
+    () => planCollabFolds(node.messages, node.status === 'streaming'),
+    [node.messages, node.status],
+  );
   const tailHidden = !!hideMessage && !!tailMessage && hideMessage(tailMessage, node.messages.length - 1, node.messages);
+  // The follow-ups' heading is the toggle at the end of the answer's meta
+  // line, when the answer above them shows that line (finished, drained, not
+  // left out); otherwise the section keeps its own heading line. While they
+  // load, the line is still to come: the section draws none. A leaving
+  // section keeps what it had.
+  const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailMessage.streaming
+    && node.status !== 'streaming' && !tailAnswerSmoothing;
+  const followUpsHeadingInMetaNow = followUpsLoading(node)
+    ? tailMessage?.role === 'assistant' && !tailHidden
+    : tailShowsMeta;
+  const lastHeadingInMetaRef = React.useRef(followUpsHeadingInMetaNow);
+  React.useLayoutEffect(() => {
+    if (showSection) lastHeadingInMetaRef.current = followUpsHeadingInMetaNow;
+  });
+  const followUpsHeadingInMeta = showSection ? followUpsHeadingInMetaNow : lastHeadingInMetaRef.current;
+  const shownFollowUps = Math.min(node.followUps.length, followUpLimit);
+  const followUpsToggle = React.useMemo<FollowUpsToggle | undefined>(
+    () => (showSection && tailShowsMeta && shownFollowUps > 0
+      ? { count: shownFollowUps, collapsed: followUpsCollapsed, contentId: followUpsContentId, onToggle: toggleFollowUps }
+      : undefined),
+    [showSection, tailShowsMeta, shownFollowUps, followUpsCollapsed, followUpsContentId, toggleFollowUps],
+  );
   // The tail chrome below takes only the fields it shows, so chunk commits skip it.
   const activity = deriveStreamActivity(node, { showThoughts: prefs.showThoughts });
 
   // A steered message that a reply shows inside renders there, through
-  // SteerSlotContext, and is left out of the list (steerPlacement).
+  // SteerSlotContext, and is left out of the list (steerPlacement). An
+  // Agent Run wake's prompt is left out too (isAgentRunWakeInput).
+  const leftOut = (m: ChatMessage) => steers.inline.has(m.id) || isAgentRunWakeInput(m);
   const nextShownRole = (i: number) => {
     for (let k = i + 1; k < node.messages.length; k++) {
-      if (!steers.inline.has(node.messages[k].id)) return node.messages[k].role;
+      if (!leftOut(node.messages[k])) return node.messages[k].role;
     }
     return undefined;
   };
@@ -392,11 +454,11 @@ function PaneMessageListInner({
       ? node.messages.findIndex((msg) => msg.id === editingMessageId)
       : -1;
     const isDownstream = editingIdx >= 0 && i > editingIdx;
-    const parentRuns = isUser ? NO_RUNS : runsByMessage.get(m.id) ?? NO_RUNS;
     // The durable roster lives on the message that spawned the agents.
     // Messages saved before rosters were persisted fall back to the live
     // node roster, which only ever belongs to the tail turn.
-    const roster = messageSubagentRoster(node, m, tailAssistantId);
+    const ownRoster = messageSubagentRoster(node, m, tailAssistantId);
+    const roster = isUser ? ownRoster : rosterWithRuns(m.id, ownRoster);
     const rowKey = m.clientKey ?? m.id;
     const fresh = isFreshMessage(m.arrivedAt ?? m.createdAt, listMountedAt);
     const inFailedStep = failedStepFrom >= 0 && i >= failedStepFrom;
@@ -440,6 +502,7 @@ function PaneMessageListInner({
             workspaceId={node.projectId}
             backendConnectionId={backendConnectionId}
             index={i}
+            taintNote={isUser ? turnTaintNoteAt(node.messages, i) : null}
             isDark={isDark}
             editing={m.id === editingMessageId}
             // The meta line, like the follow-ups, waits for the typewriter to drain.
@@ -448,11 +511,12 @@ function PaneMessageListInner({
             continuesRun={run.continuesRun}
             runContinues={run.runContinues}
             actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
+            followUpsToggle={i === node.messages.length - 1 ? followUpsToggle : undefined}
             hidePendingIndicator={isStreamingTail && activity !== null}
             onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
             onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
             copyText={() => (runParts
-              ? runParts.map(visibleMessageText).filter(Boolean).join('\n\n')
+              ? runParts.filter((part) => part.role === 'assistant').map(visibleMessageText).filter(Boolean).join('\n\n')
               : visibleMessageText(m))}
             onRetry={
               readOnly || streaming || !retryText
@@ -521,11 +585,6 @@ function PaneMessageListInner({
               completions, legacy rosters): one roster, under the newest
               message that lists one. */}
           {inlineSubagents?.messageId === m.id && <MessageSubagents subagents={inlineSubagents.subagents} />}
-          {parentRuns.length > 0 && (
-            <div style={{ margin: '8px 0 2px' }}>
-              <AgentRunCardGroup runs={parentRuns} onOpen={openRun} onOpenAll={openRuns} />
-            </div>
-          )}
         </div>
       </React.Fragment>
     );
@@ -538,17 +597,26 @@ function PaneMessageListInner({
 
   return (
     <NodeUserInputContext.Provider value={userInputCtx}>
+    <AwaitingApprovalContext.Provider value={awaitingApproval}>
     <BackgroundWorkNodeContext.Provider value={nodeId}>
     {/* An agent on the thread's backend wrote its michi:// links in that backend's ids. */}
     <MichiLinkConnectionContext.Provider value={backendConnectionId}>
     <SteerSlotContext.Provider value={renderSteer}>
     <div style={contentStyle} ref={listRef}>
-      {node.historyBefore && onLoadOlder && mountFrom === 0 && (
-        <button type="button" disabled={loadingOlder} onClick={onLoadOlder}
-          className="mb-4 w-full rounded border border-line px-3 py-2 text-sm text-fg-subtle hover:bg-surface disabled:opacity-50">
-          {loadingOlder ? 'Loading older messages…' : 'Load older messages'}
+      {/* Older pages load as the reader nears them, or on their own when the
+          thread is too short to scroll; the button is for when neither ran,
+          as after a failed read. */}
+      {node.historyBefore && onLoadOlder && mountFrom === 0 && (loadingOlder ? (
+        <div role="status" className="t-older-loading mb-4 flex w-full items-center justify-center gap-2 border border-transparent px-3 py-2 text-sm text-fg-subtle">
+          <SpinnerIcon className="motion-safe:animate-spin" aria-hidden="true" />
+          Loading older messages…
+        </div>
+      ) : (
+        <button type="button" onClick={() => onLoadOlder()}
+          className="mb-4 w-full rounded border border-line px-3 py-2 text-sm text-fg-subtle hover:bg-surface">
+          Load older messages
         </button>
-      )}
+      ))}
       <MergeSourcesNotice mergeSources={node.mergeSources} parentNodeId={node.parentNodeId} sourceLabels={mergeSourceLabels} />
       {!node.historyBefore && !isPlaceholder && mountFrom === 0 && decorations?.leading}
 
@@ -556,9 +624,42 @@ function PaneMessageListInner({
         <MessagesLoadingPlaceholder key={node.nodeId} nodeId={node.nodeId} connectionId={backendConnectionId}
           reduceMotion={prefs.reduceMotion} />
       )}
-      {node.messages.map((m, i) => (
-        i < mountFrom || hideMessage?.(m, i, node.messages) || steers.inline.has(m.id) ? null : renderRow(m, i)
-      ))}
+      {(() => {
+        // Rows and collaboration folds in display order; a row before a fold
+        // keeps an answer's spacing, as a fold reads as a line in the flow.
+        type Entry = { kind: 'row'; m: ChatMessage; i: number } | { kind: 'fold'; fold: CollabFold };
+        const shown = (m: ChatMessage, i: number) => !(i < mountFrom || hideMessage?.(m, i, node.messages) || leftOut(m));
+        const entries: Entry[] = [];
+        for (let i = 0; i < node.messages.length; i++) {
+          const fold = collabFolds.get(i);
+          if (!fold) {
+            if (shown(node.messages[i], i)) entries.push({ kind: 'row', m: node.messages[i], i });
+            continue;
+          }
+          entries.push({ kind: 'fold', fold });
+          fold.told.forEach((told, n) => entries.push({ kind: 'row', m: toldMessage(node.messages[told.messageIndex], told.text, n), i: told.messageIndex }));
+          i = fold.end - 1;
+        }
+        return entries.map((entry, e) => {
+          const beforeFold = entries[e + 1]?.kind === 'fold';
+          if (entry.kind === 'row') return renderRow(entry.m, entry.i, beforeFold ? 'assistant' : undefined);
+          const { fold } = entry;
+          const inner: React.ReactNode[] = [];
+          for (let k = fold.start; k < fold.end; k++) {
+            if (shown(node.messages[k], k)) inner.push(renderRow(node.messages[k], k, k === fold.end - 1 ? 'assistant' : undefined));
+          }
+          const words = collabFoldWords(fold);
+          const folded = node.messages.slice(fold.start, fold.end);
+          const lastStart = folded.findLast((msg) => msg.role === 'user');
+          return (
+            <LineCollabFold key={`collab-${node.messages[fold.start].id}`} lead={words.lead} rest={words.rest}
+              at={fold.live ? undefined : clockTime(lastStart?.createdAt)} live={fold.live} find={(query) => folded.some(query.message)}
+              unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}>
+              {inner}
+            </LineCollabFold>
+          );
+        });
+      })()}
 
       {inheritedCount > 0 && inheritedCount === node.messages.length && (
         <div
@@ -574,13 +675,17 @@ function PaneMessageListInner({
         </div>
       )}
 
-      {!tailHidden && (
+      {/* A fold still replying spins on its own line. */}
+      {!tailHidden && ![...collabFolds.values()].some((fold) => fold.live) && (
         <StreamActivityIndicator
           label={activity?.label}
           detail={activity?.detail}
           streamingStartedAt={node.streamingStartedAt}
           live={node.status === 'streaming' && !node.visibleResponseComplete}
         />
+      )}
+      {node.kind === 'chat' && !tailHidden && (
+        <BackgroundCommandsLine workspaceId={node.projectId} nodeId={nodeId} streaming={node.status === 'streaming'} />
       )}
       <McpServerError error={node.mcpServerError} />
       <RuntimeWarningBanner nodeId={nodeId} />
@@ -598,6 +703,9 @@ function PaneMessageListInner({
           onArrived={followUpsArrived}
           collapsed={followUpsCollapsed}
           onToggleCollapsed={toggleFollowUps}
+          contentId={followUpsContentId}
+          headingInMeta={followUpsHeadingInMeta}
+          limit={followUpLimit}
           onContinueFollowUp={onContinueFollowUp}
           onBranchFollowUp={onBranchFollowUp}
           disabled={followUpsDisabled}
@@ -607,13 +715,16 @@ function PaneMessageListInner({
     </SteerSlotContext.Provider>
     </MichiLinkConnectionContext.Provider>
     </BackgroundWorkNodeContext.Provider>
+    </AwaitingApprovalContext.Provider>
     </NodeUserInputContext.Provider>
   );
 }
 
 export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   prev.node === next.node &&
+  prev.unreadFrom === next.unreadFrom &&
   (prev.mountFrom ?? 0) === (next.mountFrom ?? 0) &&
+  (prev.loadingOlder ?? false) === (next.loadingOlder ?? false) &&
   prev.mergeSourceLabels === next.mergeSourceLabels &&
   prev.prefs === next.prefs &&
   prev.contentStyle === next.contentStyle &&
@@ -797,6 +908,9 @@ function FollowUpsSectionInner({
   onArrived,
   collapsed,
   onToggleCollapsed,
+  contentId,
+  headingInMeta,
+  limit,
   onContinueFollowUp,
   onBranchFollowUp,
   disabled,
@@ -809,11 +923,17 @@ function FollowUpsSectionInner({
   onArrived: () => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  /** The rows' container, which the toggle controls. */
+  contentId: string;
+  /** The toggle sits in the answer's meta line (MessageActions), so the
+   *  section draws no heading line or rule of its own. */
+  headingInMeta: boolean;
+  /** How many suggestions show (Settings › Follow-up questions). */
+  limit: number;
   onContinueFollowUp: (question: string) => void;
   onBranchFollowUp: (question: string) => void;
   disabled: boolean;
 }) {
-  const contentId = React.useId();
   const present = !leaving;
   const sectionRef = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(() => {
@@ -841,13 +961,14 @@ function FollowUpsSectionInner({
     <section
       ref={sectionRef}
       className="t-followups"
-      aria-label="Suggested follow-ups"
+      data-heading={headingInMeta ? 'meta' : undefined}
+      aria-label="Explore further"
       aria-busy={loading}
       // A leaving section is no longer part of the page.
       aria-hidden={present ? undefined : true}
       inert={!present}
     >
-      <h3 className="t-followups-heading">
+      {!headingInMeta && <h3 className="t-followups-heading">
         <button
           type="button"
           className="t-followups-toggle"
@@ -858,14 +979,14 @@ function FollowUpsSectionInner({
           Explore further
           <span className="t-followups-chevron" aria-hidden><ChevronDownIcon /></span>
         </button>
-      </h3>
+      </h3>}
       <div id={contentId} hidden={collapsed}>
         {loading ? (
           <>
             <div className="t-followups-loading" role="status"><SpinnerIcon className="motion-safe:animate-spin" />Preparing next steps…</div>
-            <div aria-hidden>{[0, 1, 2].map(i => <div key={i} className="t-followup-skeleton" />)}</div>
+            <div aria-hidden>{Array.from({ length: limit }, (_, i) => <div key={i} className="t-followup-skeleton" />)}</div>
           </>
-        ) : followUps.slice(0, 3).map((q, i, shown) => (
+        ) : followUps.slice(0, limit).map((q, i, shown) => (
           <FollowUpRow
             key={i}
             index={i}

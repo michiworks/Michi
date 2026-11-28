@@ -2,7 +2,7 @@ import type {
   AttentionTargetV1, BackgroundServiceStatus, BrowserSurfaceState, CompanionChangedEvent,
   CompanionTarget as SharedCompanionTarget, CompanionTrayDto, DesktopCommandContract, DesktopEventContract, DesktopInvokeContract,
   DesktopBootstrapParam, DesktopInvokeArgs, DesktopInvokeResult, DesktopResidency, DesktopResidencyPatch, MichiBackendHealth,
-  ScheduledRunTarget, TerminalSurfaceSnapshot,
+  ScheduledRunTarget, TerminalSurfaceSnapshot, UI_TOKEN_IPC_MESSAGE,
 } from 'michi-shared';
 import { app, BrowserWindow, Menu, Tray, WebContentsView, ipcMain, dialog, shell, nativeImage, nativeTheme, powerSaveBlocker, powerMonitor, Notification as ElectronNotification } from 'electron';
 import type { NativeImage } from 'electron';
@@ -190,9 +190,31 @@ const SKELETON_HTML = `<!DOCTYPE html>
 <div style="opacity:0.6">loading…</div>
 </body></html>`;
 
+// Replaces the skeleton while the backend announces a long one-time startup
+// task (see startupTask), so the wait reads as work, not as a hang.
+const STARTUP_TASK_HTML = `<!DOCTYPE html>
+<html style="margin:0;height:100%">
+<head><meta charset="utf-8"><title>Michi</title>
+<style>
+.bar{width:120px;height:2px;border-radius:1px;background:rgba(139,126,116,.18);overflow:hidden}
+.bar i{display:block;width:40%;height:100%;border-radius:1px;background:#8B7E74;animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;transform:translateX(75%)}}
+</style></head>
+<body style="margin:0;height:100%;display:flex;align-items:center;justify-content:center;
+  font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  background:${windowGlass ? 'transparent' : '#F5F2EE'};color:#8B7E74;font-size:13px">
+<div style="display:flex;flex-direction:column;align-items:center;gap:12px">
+<div class="bar"><i></i></div>
+<div>Optimizing the database</div>
+<div style="opacity:0.6;font-size:12px">one time</div>
+</div>
+</body></html>`;
+
 // Replaces the skeleton once the backend has missed its first health
 // deadline (see BackendBoot). A window on this page still loads the UI if the
-// backend answers later, so the text promises nothing more than that.
+// backend answers later, so the text promises nothing more than that; a forked
+// backend that exited will not, so its page gives the reason instead.
 function backendFailedHtml(): string {
   const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   return `<!DOCTYPE html>
@@ -203,7 +225,10 @@ function backendFailedHtml(): string {
   background:${VIBRANCY_ENABLED ? 'transparent' : '#F5F2EE'};color:#8B7E74;font-size:13px;line-height:1.5">
 <div style="max-width:440px;padding:24px">
 <p style="margin:0 0 6px;font-weight:600">${backendMode === 'service' ? 'Michi is waiting for the background service.' : "Michi's backend did not start."}</p>
-<p style="margin:0">If it starts later, Michi opens here. The logs are in ${escapeHtml(LOG_DIR)}.</p>
+${backendBootExit
+    ? `<p style="margin:0 0 6px">${escapeHtml(backendBootExit.reason ?? 'It stopped while starting.')}</p>
+<p style="margin:0">The logs are in ${escapeHtml(LOG_DIR)}.</p>`
+    : `<p style="margin:0">If it starts later, Michi opens here. The logs are in ${escapeHtml(LOG_DIR)}.</p>`}
 </div>
 </body></html>`;
 }
@@ -263,6 +288,13 @@ const windowSlots = new WeakMap<BrowserWindow, number>();
 let nextWindowSlot = 0;
 let backendChild: ChildProcess | null = null;
 let resolvedBackendPort: number | null = null;
+/**
+ * The UI token of the backend this app forked (backend/src/services/uiToken.ts),
+ * which it sends over the fork's IPC channel; null for a backend it attached to.
+ * UI_TOKEN_IPC_MESSAGE in shared/src/desktopContracts.ts: main imports only shared types.
+ */
+const UI_TOKEN_MESSAGE: typeof UI_TOKEN_IPC_MESSAGE = 'michi:ui-token';
+let backendUiToken: { child: ChildProcess; token: string } | null = null;
 /** child: forked with the app. service: launchd LaunchAgent. external: dev server. */
 let backendMode: 'child' | 'service' | 'external' = 'child';
 
@@ -270,7 +302,8 @@ let backendMode: 'child' | 'service' | 'external' = 'child';
  * The backend's boot, as windows see it. `starting` until the backend has a
  * port and first answers /api/health (dev and unbundled launches have no
  * health to wait for); then `ready`. `failed` when startup threw, or when
- * that first answer missed its deadline; watchBackendBoot then keeps
+ * that first answer missed its deadline, or when the forked backend exited
+ * before it (backendBootExit); watchBackendBoot then keeps
  * checking, so a slow backend can still make it `ready`. Only
  * setBackendBoot changes it, along BACKEND_BOOT_MOVES. A production window
  * shows the skeleton, then the failure page, and loads the UI only once
@@ -284,6 +317,8 @@ const BACKEND_BOOT_MOVES: Record<BackendBoot, readonly BackendBoot[]> = {
   ready: [],
 };
 let backendBoot: BackendBoot = 'starting';
+/** Set when the forked backend exited while boot was `starting`, with the reason it recorded. */
+let backendBootExit: { reason: string | null } | null = null;
 const backendBootListeners = new Set<() => void>();
 
 function setBackendBoot(next: BackendBoot): void {
@@ -817,6 +852,66 @@ async function waitForBackend(port: number, timeoutMs = 15_000): Promise<void> {
 }
 
 /**
+ * The long one-time task the backend announces in its data directory before
+ * it can answer (backend/src/services/databaseStartupTask.ts),
+ * while the process that wrote it lives; null otherwise.
+ */
+function startupTask(): string | null {
+  try {
+    const { task, pid } = JSON.parse(fs.readFileSync(startupTaskFile(), 'utf8')) as { task?: unknown; pid?: unknown };
+    if (typeof task !== 'string' || typeof pid !== 'number') return null;
+    process.kill(pid, 0);
+    return task;
+  } catch {
+    return null;
+  }
+}
+
+let backendDataDirPath: string | null = null;
+
+/** Until boot leaves `starting`, a skeleton window turns into the startup-task page once the backend announces one. */
+async function whileStartingShowStartupTask(win: BrowserWindow): Promise<void> {
+  let shown = false;
+  const check = () => {
+    if (shown || win.isDestroyed() || backendBoot !== 'starting' || !startupTask()) return;
+    shown = true;
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTUP_TASK_HTML)}`).catch(() => { /* superseded by the UI */ });
+  };
+  const timer = setInterval(check, 500);
+  check();
+  try {
+    await whenBackendBoot(['ready', 'failed']);
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/** The backend's data directory, which ~/.michi/.env can move as it can for the service. */
+function backendDataDir(): string {
+  if (backendDataDirPath) return backendDataDirPath;
+  const env = { ...readDotenvFile(michiDotenvPath()), ...process.env };
+  backendDataDirPath = env.MICHI_DATA_DIR || path.join(os.homedir(), '.michi');
+  return backendDataDirPath;
+}
+
+function startupTaskFile(): string {
+  return path.join(backendDataDir(), 'startup-task.json');
+}
+
+/**
+ * Why the backend process `pid` could not start, as it recorded before exiting
+ * (backend/src/services/bootFailure.ts); null when it recorded nothing.
+ */
+function backendStartupError(pid: number | undefined): string | null {
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(backendDataDir(), 'startup-error.json'), 'utf8')) as { message?: unknown; pid?: unknown };
+    return typeof record.message === 'string' && record.pid === pid ? record.message : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Boot's wait for the backend's first answer: `ready` when it comes in time,
  * `failed` at the deadline. A slow first start (a long migration, a cold
  * disk) can still finish after that, so it keeps checking once a second
@@ -824,17 +919,26 @@ async function waitForBackend(port: number, timeoutMs = 15_000): Promise<void> {
  */
 async function watchBackendBoot(port: number): Promise<void> {
   startupMark('backend_health_wait_start', { port });
-  try {
-    if (backendMode === 'service') await waitForVerifiedService(port, BOOT_HEALTH_TIMEOUT_MS);
-    else await waitForBackend(port, BOOT_HEALTH_TIMEOUT_MS);
-    elog('INFO', 'boot', 'backend ready', { port });
-    startupMark('backend_health_ready', { port });
-    setBackendBoot('ready');
-    return;
-  } catch (err) {
-    elog('ERROR', 'boot', 'backend did not become ready', { port, err: (err as Error).message });
-    startupMark('backend_health_failed', { port, error: (err as Error).message });
-    setBackendBoot('failed');
+  for (;;) {
+    try {
+      if (backendMode === 'service') await waitForVerifiedService(port, BOOT_HEALTH_TIMEOUT_MS);
+      else await waitForBackend(port, BOOT_HEALTH_TIMEOUT_MS);
+      elog('INFO', 'boot', 'backend ready', { port });
+      startupMark('backend_health_ready', { port });
+      setBackendBoot('ready');
+      return;
+    } catch (err) {
+      // A backend still on an announced startup task gets another deadline.
+      const task = appQuitting ? null : startupTask();
+      if (task) {
+        elog('INFO', 'boot', 'backend is still on a startup task; waiting another deadline', { port, task });
+        continue;
+      }
+      elog('ERROR', 'boot', 'backend did not become ready', { port, err: (err as Error).message });
+      startupMark('backend_health_failed', { port, error: (err as Error).message });
+      setBackendBoot('failed');
+      break;
+    }
   }
   let retryDelay = 1000;
   const waitingSince = Date.now();
@@ -899,9 +1003,24 @@ async function forkBackend(): Promise<number | null> {
     silent: false,
     stdio: 'inherit',
   });
+  // The backend's UI token arrives on the fork's channel, before it listens; only this app's windows get it.
+  const child = backendChild;
+  child.on('message', (message: unknown) => {
+    const sent = message as { type?: unknown; token?: unknown } | null;
+    if (sent?.type === UI_TOKEN_MESSAGE && typeof sent.token === 'string') backendUiToken = { child, token: sent.token };
+  });
   backendChild.on('exit', (code, signal) => {
     elog('WARN', 'boot', 'backend child exited', { code, signal });
+    // stopBackend lets go of a child before stopping it, so only an unexpected exit is still ours.
+    const unexpected = backendChild === child;
     backendChild = null;
+    if (backendUiToken?.child === child) backendUiToken = null;
+    // Nothing restarts it, so boot fails now instead of at the health deadline, with the reason it recorded.
+    if (unexpected && backendBoot === 'starting' && !appQuitting) {
+      backendBootExit = { reason: backendStartupError(child.pid) };
+      elog('ERROR', 'boot', 'backend exited before it answered', { code, signal, reason: backendBootExit.reason });
+      setBackendBoot('failed');
+    }
   });
   return port;
 }
@@ -1479,6 +1598,20 @@ handleDesktopInvoke('desktop:getResidency', () => currentResidency());
 
 handleDesktopInvoke('desktop:setResidency', (_ev, patch: unknown) => setResidency(patch));
 
+// The UI token, to the top frame of an app window showing the forked backend's UI only: never to a
+// Browser pane (no preload), an embedded frame, or a page the window navigated to.
+handleDesktopInvoke('desktop:uiToken', (event) => {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  const frame = event.senderFrame;
+  if (!owner || !windows.has(owner) || !frame || frame !== event.sender.mainFrame || !backendUiToken
+    || backendUiToken.child !== backendChild || !resolvedBackendPort) return null;
+  try {
+    return new URL(frame.url).origin === `http://127.0.0.1:${resolvedBackendPort}` ? backendUiToken.token : null;
+  } catch {
+    return null;
+  }
+});
+
 handleDesktopInvoke('service:getStatus', () => backgroundServiceStatus());
 
 handleDesktopInvoke('service:setEnabled', (_ev, enabled: unknown) => {
@@ -1843,7 +1976,7 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
   win.webContents.on('render-process-gone', companionDocumentGone);
   win.webContents.once('destroyed', () => companionRenderers.forget(ownerWebContentsId));
 
-  win.webContents.on('console-message', (_event, _level, message) => {
+  win.webContents.on('console-message', ({ message }) => {
     if (isStartupTraceLine(message)) {
       process.stdout.write(`${message}\n`);
     }
@@ -1919,7 +2052,7 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
       startupMark('skeleton_load_start', { slot });
       await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SKELETON_HTML)}`);
       startupMark('skeleton_load_done', { slot });
-      await whenBackendBoot(['ready', 'failed']);
+      await whileStartingShowStartupTask(win);
     }
     if (backendBoot === 'failed') {
       if (win.isDestroyed()) return;
@@ -1953,6 +2086,23 @@ onDesktopCommand('app:openExternal', (_ev, url: string) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
     void shell.openExternal(url);
   }
+});
+
+handleDesktopInvoke('app:openOutlookMessage', async (event, itemId) => {
+  if (process.platform !== 'darwin' || !BrowserWindow.fromWebContents(event.sender)
+    || typeof itemId !== 'string' || !/^[A-Za-z0-9+/_=-]{1,512}$/.test(itemId)) return false;
+  const validAccount = (value: unknown): value is string =>
+    typeof value === 'string' && value.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  try {
+    const account = process.env.OUTLOOK_MCP_UPN?.trim();
+    if (!validAccount(account)) return false;
+    // Outlook for Mac uses the REST spelling of the Exchange item ID in a path segment.
+    const restId = itemId.replace(/\//g, '-').replace(/\+/g, '_');
+    const link = `ms-outlook://emails/message/${encodeURIComponent(restId)}?account=${encodeURIComponent(account)}`;
+    return await new Promise<boolean>(resolve => {
+      execFile('/usr/bin/open', ['-b', 'com.microsoft.Outlook', link], { timeout: 5000 }, error => resolve(!error));
+    });
+  } catch { return false; }
 });
 
 handleDesktopInvoke('app:chooseFolder', async () => {
@@ -2250,7 +2400,7 @@ async function installDevExtensions(): Promise<void> {
 // Chromium features must be switched off before the app is ready. Merge with
 // any --disable-features Michi was launched with: a second switch would
 // replace the first. See chromiumFeatures.ts for why each one is off.
-const disabledFeatures = michiDisabledFeatures(process.platform, process.env, windowGlass);
+const disabledFeatures = michiDisabledFeatures(process.platform, process.env);
 if (disabledFeatures.length > 0) {
   const value = mergeFeatureList(app.commandLine.getSwitchValue('disable-features'), disabledFeatures);
   app.commandLine.appendSwitch('disable-features', value);

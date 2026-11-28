@@ -1,8 +1,9 @@
 /**
- * initDb and the oldest schema it opens, v14: it no longer upgrades a data.db
- * below that (the in-process V1..V14 steps were retired), refusing one with
- * UnsupportedSchemaError before writing anything. It creates a fresh database
- * at v14 and opens one at v14 or later, with or without the SQL ledger.
+ * initDb and the oldest schema it opens, v11: it upgrades a v11..v13 data.db to
+ * v14 with the retired steps V12..V14, and refuses one below v11 (V1..V11 were
+ * retired) with UnsupportedSchemaError before writing anything. It creates a
+ * fresh database at v14 and opens one at v14 or later, with or without the SQL
+ * ledger.
  *
  * Uses node:test (built-in, Node 22+) + node:sqlite (built-in).
  * MICHI_DATA_DIR is set to a unique tmp path per test so the singleton
@@ -17,7 +18,6 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { initDb, closeDb, getDb, isDbOpen, UnsupportedSchemaError } from '../src/services/db';
-import { getWorkspaceBackend } from '../src/services/dbRepository';
 
 let tmpDir: string;
 
@@ -53,12 +53,7 @@ function schemaVersion(db: DatabaseSync): string | undefined {
 
 describe('the oldest schema initDb opens', () => {
 
-  test('getWorkspaceBackend returns null for non-existent workspace', () => {
-    initDb();
-    assert.equal(getWorkspaceBackend('does-not-exist'), null);
-  });
-
-  test('a database below v14 is refused and left as it was', () => {
+  test('a database below v11 is refused and left as it was', () => {
     // A v8 database (Michi before 2026-05-19), reduced to the tables read here.
     withRawDb((raw) => {
       raw.exec('PRAGMA journal_mode = WAL');
@@ -97,8 +92,8 @@ describe('the oldest schema initDb opens', () => {
       assert.equal(err.code, 'unsupported_schema');
       assert.equal(err.schemaVersion, 8);
       assert.equal(err.dbPath, dbPath());
-      assert.match(err.message, /predates schema v14/);
-      assert.match(err.message, /Open it once with an older Michi release to upgrade it, then retry\./);
+      assert.match(err.message, /predates schema v11/);
+      assert.match(err.message, /Open it once with a Michi release from before 2026-11-08 to upgrade it, then retry\./);
       return true;
     });
     assert.equal(isDbOpen(), false, 'no half-initialized connection stays open');
@@ -110,6 +105,35 @@ describe('the oldest schema initDb opens', () => {
       assert.equal(row.acp_session_id, 'kiro-sid-123');
     });
     assert.equal(fs.existsSync(path.join(tmpDir, 'backups')), false, 'no pre-migration snapshot of a refused database');
+  });
+
+  test('a v11 database gets the V12..V14 steps after a snapshot, then every SQL file, and keeps its rows', () => {
+    // As Michi left it from 2026-05-21, before messages.blocks, user_provider_keys and trees.pinned_at.
+    withRawDb((raw) => {
+      raw.exec(fs.readFileSync(path.join(migrationsDir, '0000_baseline.sql'), 'utf8'));
+      raw.exec(`
+        ALTER TABLE messages DROP COLUMN blocks;
+        DROP TABLE user_provider_keys;
+        ALTER TABLE trees DROP COLUMN pinned_at;
+        INSERT INTO meta (key, value) VALUES ('schema_version', '11');
+      `);
+      raw.prepare('INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+        .run('ws-v11', 'V11', 1, 1);
+    });
+
+    const db = initDb();
+
+    assert.equal(schemaVersion(db), '14');
+    const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+    assert.ok(columns('messages').includes('blocks'));
+    assert.ok(columns('trees').includes('pinned_at'));
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_provider_keys'").get());
+    const expected = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).map((f) => f.replace(/\.sql$/, '')).sort();
+    const applied = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>)
+      .map((r) => r.version);
+    assert.deepEqual(applied, expected);
+    assert.ok(db.prepare("SELECT 1 FROM workspaces WHERE id = 'ws-v11'").get());
+    assert.equal(fs.readdirSync(path.join(tmpDir, 'backups')).length, 1, 'one pre-migration snapshot');
   });
 
   test('a fresh database is created at v14 and opens again', () => {

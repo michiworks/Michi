@@ -64,8 +64,7 @@ test('Pages opens on its Home, a workspace home opens from the sidebar, and ⌘J
   await expect(workspaceHome.getByRole('heading', { name: 'Release work', level: 1 })).toBeVisible();
 
 
-  // Pages has no window of its own (DESIGN-v2 §1.4); ⌘J opens the one panel beside the page.
-  await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);
+  // ⌘J opens the one panel beside the page.
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+j');

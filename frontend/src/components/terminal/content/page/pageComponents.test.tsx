@@ -237,13 +237,12 @@ describe('status', () => {
 });
 
 describe('next steps', () => {
-  it('says who acts in a quiet word on the row, not in a tag', () => {
+  it('says who acts in a quiet word on the row', () => {
     const { container } = draw({ type: 'next-steps', items: [
       { who: 'user', text: 'Choose the launch date', unblocks: 'Invitations' },
       { who: 'agent', text: 'Prepare the release notes' },
     ] });
     const [mine, agents] = [...container.querySelectorAll('.michi-doc-steps__item')];
-    expect(container.querySelector('.michi-tag')).toBeNull();
     expect(mine.querySelector('.michi-doc-steps__who')?.textContent).toBe('You');
     expect(agents.querySelector('.michi-doc-steps__who')?.textContent).toBe('Agent');
     // Everyone reads what a step unblocks; no glyph stands in for the word.

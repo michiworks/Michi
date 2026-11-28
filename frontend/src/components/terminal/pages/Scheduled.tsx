@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ClockIcon, CloseIcon, FolderIcon, MoreIcon, PlayIcon, PlusIcon, SearchIcon, SpinnerIcon, StopIcon } from '../icons';
+import { ClockIcon, CloseIcon, FolderIcon, MoreIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon, SpinnerIcon, StopIcon } from '../icons';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { toast } from 'sonner';
 import { AnimatePresence } from 'motion/react';
@@ -15,7 +15,10 @@ import { workspaceAccent } from '../workspaceAccent';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { confirmDialog } from '../../ui/ConfirmDialog';
 import { Button, Switch } from '../../ui/controls';
+import { ErrorDetails } from '../../ui/ErrorDetails';
 import { TrashIconButton } from './TrashControls';
+import { requestSettings } from '../rail/settingsRequests';
+import { SETTINGS_PAGES } from '../rail/settingsPages';
 import { SearchHighlight } from '../../ui/SearchHighlight';
 import {
   getScheduledJobSettings,
@@ -24,6 +27,7 @@ import {
   runScheduledJobNow,
   updateScheduledJob,
 } from '../../../services/api/scheduledJobs';
+import { entityConnectionId } from '../../../config/backendIdentity';
 import { useScheduledJobs } from '../scheduled/useScheduledJobs';
 import { useBackgroundService } from '../scheduled/useBackgroundService';
 import { ScheduledJobEditor, formValueFromJob, type JobFormValue } from '../scheduled/ScheduledJobEditor';
@@ -44,13 +48,22 @@ import { RunSwap, SwapGlyph } from './ScheduledRunSwap';
 import './Trash.css';
 import './Scheduled.css';
 import '../rail/rail.css';
-import { isLocalProject } from '../../../config/backendConnections';
+import { backendConnectionIdForWorkspace, isLocalConnectionId, isLocalProject, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId, remoteConnectionIdsOf } from '../../../config/backendConnections';
+import { useVisibleRemoteRecoveryIssues } from '../../../state/remoteRecovery';
+import { WorkspaceLocation } from '../../WorkspaceLocation';
 
 type EditorState = { job: ScheduledJobDto | null; initial?: JobFormValue } | null;
 
 /** "Create with agent": New job's conversational twin, in the agent's panel. */
 export const CREATE_WITH_AGENT_LABEL = 'Create with agent';
+// Scheduled's settings have one home, in Settings: this page links there, never a copy (UX-SE-03).
+const SETTINGS_LINK_LABEL = `Settings › ${SETTINGS_PAGES.scheduled.label}`;
 const NO_JOB_IDS: readonly string[] = [];
+
+/** The ": reason" ending of a `Couldn’t <verb> <object>` toast (ST-17), or nothing when the failure gave none. */
+function failureReason(reason: unknown): string {
+  return reason instanceof Error && reason.message ? `: ${reason.message}` : '';
+}
 
 function nextRunText(job: ScheduledJobDto, now: number, workspaceArchived: boolean): { text: string; tone?: 'danger' | 'active' } {
   if (job.activeRunId) return { text: 'Running now', tone: 'active' };
@@ -66,15 +79,20 @@ function nextRunText(job: ScheduledJobDto, now: number, workspaceArchived: boole
 export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) => void } = {}) {
   const { projects, activeProject, hydrated } = useChatProjects();
   const { revealBackendNode } = useChatActions();
-  const { jobs: allJobs, scheduler, loading, error, unavailable, refresh, upsert, remove } = useScheduledJobs();
+  // Each machine runs its own jobs: this computer's and every remote connection's are listed.
+  const remoteConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
+  const { jobs: allJobs, machines, scheduler, loading, error, unavailable, refresh, upsert, remove } = useScheduledJobs(remoteConnectionIds);
+  // An unreachable machine stays listed, dimmed, without what it last showed.
+  const recoveryIssues = useVisibleRemoteRecoveryIssues();
+  const offline = useMemo(() => new Set(recoveryIssues.map((issue) => issue.connectionId)), [recoveryIssues]);
   // Pages upkeep runs when conversations go quiet, not on a schedule, so it is not listed here (Q8). The backend
   // excludes its maintenance jobs; keep the ID filter for older backends.
   const metaAgent = useMetaAgentOverview();
   const managedIds = (metaAgent.kind === 'ready' ? metaAgent.overview.managedJobIds : null) ?? NO_JOB_IDS;
   const jobs = useMemo(() => {
     const managed = new Set(managedIds);
-    return allJobs.filter((job) => !managed.has(job.id));
-  }, [allJobs, managedIds]);
+    return allJobs.filter((job) => !managed.has(job.id) && !offline.has(entityConnectionId(job.id)));
+  }, [allJobs, managedIds, offline]);
   const service = useBackgroundService();
   const [query, setQuery] = useState('');
   const [openingEditor, setOpeningEditor] = useState(false);
@@ -88,13 +106,23 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   const search = useRef<HTMLInputElement>(null);
 
   // The ⌘J assistant's hidden workspace is not a place to schedule work.
-  const localProjects = useMemo(
-    () => projects.filter((project) => !project.deletedAt && !project.archivedAt && isLocalProject(project)
-      && !isSystemWorkspace(project)),
+  const liveProjects = useMemo(
+    () => projects.filter((project) => !project.deletedAt && !project.archivedAt && !isSystemWorkspace(project)),
     [projects],
   );
+  const localProjects = useMemo(() => liveProjects.filter(isLocalProject), [liveProjects]);
+  // A new job can go in any workspace whose machine answered with a scheduler.
+  const schedulable = useMemo(() => {
+    const ready = new Set(machines.filter((machine) => !machine.loading && !machine.unavailable && !offline.has(machine.connectionId))
+      .map((machine) => machine.connectionId));
+    return liveProjects.filter((project) => isLocalProject(project) ? !unavailable : ready.has(projectConnectionId(project)));
+  }, [liveProjects, machines, offline, unavailable]);
   const projectById = useMemo(() => new Map(projects.map((project) => [project.id, project] as const)), [projects]);
-  const defaultWorkspaceId = activeProject && localProjects.some((project) => project.id === activeProject.id)
+  const defaultWorkspaceId = activeProject && schedulable.some((project) => project.id === activeProject.id)
+    ? activeProject.id
+    : (unavailable ? undefined : localProjects[0]?.id) ?? schedulable[0]?.id ?? '';
+  // ⌘J's agent makes jobs on this computer only.
+  const agentWorkspaceId = activeProject && localProjects.some((project) => project.id === activeProject.id)
     ? activeProject.id
     : localProjects[0]?.id ?? '';
 
@@ -104,17 +132,30 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
     return jobs.filter((job) => job.name.toLocaleLowerCase().includes(needle) || job.prompt.toLocaleLowerCase().includes(needle));
   }, [jobs, needle]);
   const companionName = useCompanionName();
-  const groups = useMemo(() => {
+  // Machine by machine (this computer first), then workspace by workspace.
+  const sections = useMemo(() => {
     const byWorkspace = new Map<string, ScheduledJobDto[]>();
     for (const job of filtered) {
       const list = byWorkspace.get(job.workspaceId) ?? [];
       list.push(job);
       byWorkspace.set(job.workspaceId, list);
     }
-    return [...byWorkspace.entries()]
+    const groups = [...byWorkspace.entries()]
       .map(([workspaceId, list]) => ({ workspaceId, project: projectById.get(workspaceId) ?? null, jobs: list }))
       .sort((a, b) => (a.project?.name ?? '~').localeCompare(b.project?.name ?? '~'));
-  }, [filtered, projectById]);
+    return machines.map((machine) => ({
+      connectionId: machine.connectionId,
+      offline: offline.has(machine.connectionId),
+      groups: groups.filter((group) => entityConnectionId(group.jobs[0].id) === machine.connectionId),
+    })).filter((section) => section.groups.length > 0 || (section.offline && !needle));
+  }, [filtered, projectById, machines, offline, needle]);
+  // Machines are named once another machine's jobs are listed too.
+  const showMachines = sections.some((section) => !isLocalConnectionId(section.connectionId));
+  const GroupHeading = showMachines ? 'h3' : 'h2';
+  const blockedMachines = useMemo(() => new Set(machines.filter((machine) => machine.scheduler?.blockedExecutions?.length)
+    .map((machine) => machine.connectionId)), [machines]);
+  const blockedExecutions = useMemo(() => machines.flatMap((machine) => offline.has(machine.connectionId)
+    ? [] : machine.scheduler?.blockedExecutions ?? []), [machines, offline]);
 
   const detailJob = detailId ? jobs.find((job) => job.id === detailId) ?? null : null;
   // A request for a maintenance job's details (an older notification) shows Pages, where upkeep reports how it goes.
@@ -126,23 +167,23 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   }, [detailId, managedIds]);
   const menuJob = menu ? jobs.find((job) => job.id === menu.jobId) ?? null : null;
 
-  const withBusy = async (jobId: string, action: () => Promise<void>) => {
-    setBusyJobs((current) => new Set(current).add(jobId));
+  const withBusy = async (job: ScheduledJobDto, verb: string, action: () => Promise<void>) => {
+    setBusyJobs((current) => new Set(current).add(job.id));
     try {
       await action();
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : 'Something went wrong');
+      toast.error(`Couldn’t ${verb} “${job.name}”${failureReason(reason)}`);
     } finally {
-      setBusyJobs((current) => { const next = new Set(current); next.delete(jobId); return next; });
+      setBusyJobs((current) => { const next = new Set(current); next.delete(job.id); return next; });
       void refresh();
     }
   };
-  const runNow = (job: ScheduledJobDto) => withBusy(job.id, async () => {
+  const runNow = (job: ScheduledJobDto) => withBusy(job, 'run', async () => {
     await runScheduledJobNow(job.id);
     toast.success(`Started “${job.name}”`);
   });
-  const stop = (job: ScheduledJobDto) => withBusy(job.id, async () => { await cancelScheduledJobRun(job.id); });
-  const setEnabled = (job: ScheduledJobDto, enabled: boolean) => withBusy(job.id, async () => {
+  const stop = (job: ScheduledJobDto) => withBusy(job, 'stop', async () => { await cancelScheduledJobRun(job.id); });
+  const setEnabled = (job: ScheduledJobDto, enabled: boolean) => withBusy(job, enabled ? 'resume' : 'pause', async () => {
     upsert(await updateScheduledJob(job.id, { enabled }));
   });
   const removeJob = async (job: ScheduledJobDto) => {
@@ -156,7 +197,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
       confirmLabel: 'Delete job',
     });
     if (!confirmed) return;
-    await withBusy(job.id, async () => {
+    await withBusy(job, 'delete', async () => {
       await deleteScheduledJob(job.id);
       remove(job.id);
       if (detailId === job.id) openScheduledHome();
@@ -165,10 +206,10 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   const createJob = async () => {
     setOpeningEditor(true);
     try {
-      const defaults = await getScheduledJobSettings();
+      const defaults = await getScheduledJobSettings(backendConnectionIdForWorkspace(defaultWorkspaceId));
       setEditor({ job: null, initial: formValueFromJob(null, { workspaceId: defaultWorkspaceId, sessionMode: defaults.sessionMode }) });
     } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : 'Could not load scheduled job defaults');
+      toast.error(`Couldn’t open a new job${failureReason(reason)}`);
     } finally {
       setOpeningEditor(false);
     }
@@ -177,7 +218,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   // before it did; with nowhere to put a job, the request lapses.
   const createJobRef = useRef(createJob);
   createJobRef.current = createJob;
-  const canCreateJob = !unavailable && localProjects.length > 0;
+  const canCreateJob = schedulable.length > 0;
   const listSettled = hydrated && !loading;
   useEffect(() => {
     if (!listSettled) return;
@@ -198,7 +239,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
       requestScheduledRun(run.jobId, run.id);
       return;
     }
-    const opened = await revealBackendNode(run.workspaceId, run.nodeId);
+    const opened = await revealBackendNode(run.workspaceId, run.nodeId, run.treeId);
     if (!opened) toast.error('That thread is no longer available');
     else openScheduledHome();
   };
@@ -210,10 +251,19 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
     });
     if (confirmed) await service.setEnabled(true);
   };
+  // setEnabled clears service.error before it starts, so the failure being
+  // retried is kept here: its block, and focus on Retry, stay while it runs.
+  const [retryingServiceError, setRetryingServiceError] = useState<string | null>(null);
+  const retryService = async () => {
+    setRetryingServiceError(service.error);
+    try { await service.setEnabled(true); } finally { setRetryingServiceError(null); }
+  };
+  const retryingService = service.busy && retryingServiceError !== null;
+  const serviceError = service.error ?? (retryingService ? retryingServiceError : null);
 
   const serviceRunning = !!service.status?.running || !!scheduler?.serviceMode;
   const total = jobs.length;
-  const runsBlocked = !!scheduler?.blockedExecutions?.length;
+  const localTotal = useMemo(() => jobs.filter((job) => entityConnectionId(job.id) === LOCAL_BACKEND_CONNECTION_ID).length, [jobs]);
   const subtitle = serviceRunning
     ? 'Runs in the background, even when Michi is closed'
     : service.available ? 'Runs while Michi is open' : 'Runs while the Michi server is running';
@@ -226,7 +276,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   // Off (Q29), the agent's panel does not open: New job stays.
   const off = useCompanionOff();
   const agentAvailable = hydrated && !loading && !unavailable && localProjects.length > 0 && assistant.status !== 'unsupported' && !off;
-  const scheduleWorkspaceId = agentAvailable ? defaultWorkspaceId || null : null;
+  const scheduleWorkspaceId = agentAvailable ? agentWorkspaceId || null : null;
   useEffect(() => {
     publishCompanionScheduleWorkspace(scheduleWorkspaceId);
     return () => publishCompanionScheduleWorkspace(undefined);
@@ -249,11 +299,15 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
       <div className="terminal-scheduled term-scrollbar" style={{ background: pageBackground('scheduled') }} aria-busy={loading || !hydrated}>
         <div className="sched-content">
           <header className="sched-heading">
-            <div>
+            <div className="sched-heading-text">
               <div className="sched-heading-title"><h1>Scheduled</h1>{total > 0 && <span aria-label={plural(total, 'job')}>{total}</span>}</div>
               <p className="sched-subtitle"><ClockIcon aria-hidden="true" />{subtitle}</p>
             </div>
             <div className="sched-heading-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {!unavailable && (
+                <TrashIconButton icon={SettingsIcon} tooltip={SETTINGS_LINK_LABEL} aria-label={SETTINGS_LINK_LABEL}
+                  onClick={() => requestSettings('scheduled')} />
+              )}
               {agentAvailable && (
                 <Button size="sm" onClick={createWithAgent}
                   title={`Describe a job to ${companionName}: what to do, where, and when`}>
@@ -261,17 +315,18 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
                 </Button>
               )}
               {(total > 0 || loading || !hydrated || unavailable) && (
-                <Button variant="primary" size="sm" disabled={unavailable || localProjects.length === 0 || openingEditor} onClick={() => void createJob()}>
+                <Button variant="primary" size="sm" disabled={!canCreateJob || openingEditor} onClick={() => void createJob()}>
                   <PlusIcon aria-hidden="true" />New job
                 </Button>
               )}
             </div>
           </header>
 
-          <ScheduledBlockedExecutions executions={scheduler?.blockedExecutions ?? []} jobs={jobs}
+          <ScheduledBlockedExecutions executions={blockedExecutions} jobs={jobs}
             workspaceName={(workspaceId) => projectById.get(workspaceId)?.name ?? 'Unavailable workspace'} now={now} onReleased={refresh} />
 
-          {service.available && service.status?.supported && !service.status.running && total > 0 && (
+          {/* A failed start offers its own Retry (UX-CT-03), in place of this offer. */}
+          {!serviceError && service.available && service.status?.supported && !service.status.running && localTotal > 0 && (
             <div className="sched-banner" role="note">
               <span>Jobs only run while Michi is open. Keep Michi running in the background so they run on schedule.</span>
               <Button size="sm" disabled={service.busy} onClick={() => { void enableService(); }}>
@@ -279,7 +334,14 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
               </Button>
             </div>
           )}
-          {service.error && <div className="sched-error" role="alert"><span>{service.error}</span></div>}
+          {serviceError && (
+            <div className="sched-error">
+              {/* A new alert element after each failed Retry, so it is announced again. */}
+              <span key={retryingService ? 'retrying' : 'failed'} role={retryingService ? undefined : 'alert'}>Couldn’t run in background</span>
+              <Button size="sm" variant="ghost" busy={retryingService} busyLabel="Retrying…" onClick={() => { void retryService(); }}>Retry</Button>
+              <ErrorDetails text={serviceError} />
+            </div>
+          )}
 
           {total > 0 && (
             <div className="sched-toolbar">
@@ -292,8 +354,13 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
             </div>
           )}
 
-          {error && <div className="sched-error" role="alert"><span>Could not load scheduled jobs: {error}</span>
-            <Button size="sm" variant="ghost" onClick={() => { void refresh(); }}>Retry</Button></div>}
+          {error && (
+            <div className="sched-error">
+              <span role="alert">Couldn’t load scheduled jobs</span>
+              <Button size="sm" variant="ghost" onClick={() => { void refresh(); }}>Retry</Button>
+              <ErrorDetails text={error} />
+            </div>
+          )}
 
           {loading || !hydrated ? (
             <div className="sched-loading" role="status" aria-label="Loading scheduled jobs"><span /><span /><span /></div>
@@ -309,7 +376,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
               <ClockIcon size={30} aria-hidden="true" />
               <h2>No scheduled jobs</h2>
               <p>Run a prompt on a schedule. Results appear in the job’s conversation, and Michi lets you know when it finishes.</p>
-              {localProjects.length > 0
+              {canCreateJob
                 ? <Button variant="primary" size="sm" disabled={openingEditor} onClick={() => void createJob()}><PlusIcon aria-hidden="true" />New job</Button>
                 : <Button size="sm" variant="ghost" onClick={() => onNav?.('workspaces')}>Create a workspace first</Button>}
             </div>
@@ -319,27 +386,40 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
               <h2>No matching jobs</h2>
               <p>Nothing matches “{query.trim()}”.</p>
             </div>
-          ) : groups.map((group) => (
-            <section className="trash-group" key={group.workspaceId}>
-              <h2 className="trash-group-heading">
-                <FolderIcon aria-hidden="true" style={{ color: group.project ? workspaceAccent(group.project.id) : undefined }} />
-                <span className="trash-group-name">{group.project?.name ?? 'Unavailable workspace'}</span>
-                <span className="trash-group-count">{group.jobs.length}</span>
-              </h2>
-              <div className="trash-group-rows">
-                {group.jobs.map((job) => (
-                  <JobRow key={job.id} job={job} now={now} query={query} busy={busyJobs.has(job.id)} runBlocked={runsBlocked}
-                    workspaceArchived={!!group.project?.archivedAt}
-                    menuOpen={menu?.jobId === job.id}
-                    onOpen={() => requestScheduledJobDetail(job.id)}
-                    onRunNow={() => { void runNow(job); }}
-                    onStop={() => { void stop(job); }}
-                    onToggle={(enabled) => { void setEnabled(job, enabled); }}
-                    onMenu={(anchor) => setMenu((current) => current?.jobId === job.id ? null : { jobId: job.id, anchor })} />
-                ))}
-              </div>
-            </section>
-          ))}
+          ) : null}
+          {sections.map((section) => {
+            const groups = section.groups.map((group) => (
+              <section className="trash-group" key={group.workspaceId}>
+                <GroupHeading className="trash-group-heading">
+                  <FolderIcon aria-hidden="true" style={{ color: group.project ? workspaceAccent(group.project.id) : undefined }} />
+                  <span className="trash-group-name">{group.project?.name ?? 'Unavailable workspace'}</span>
+                  <span className="trash-group-count">{group.jobs.length}</span>
+                </GroupHeading>
+                <div className="trash-group-rows">
+                  {group.jobs.map((job) => (
+                    <JobRow key={job.id} job={job} now={now} query={query} busy={busyJobs.has(job.id)} runBlocked={blockedMachines.has(section.connectionId)}
+                      workspaceArchived={!!group.project?.archivedAt}
+                      menuOpen={menu?.jobId === job.id}
+                      onOpen={() => requestScheduledJobDetail(job.id)}
+                      onRunNow={() => { void runNow(job); }}
+                      onStop={() => { void stop(job); }}
+                      onToggle={(enabled) => { void setEnabled(job, enabled); }}
+                      onMenu={(anchor) => setMenu((current) => current?.jobId === job.id ? null : { jobId: job.id, anchor })} />
+                  ))}
+                </div>
+              </section>
+            ));
+            if (!showMachines) return <React.Fragment key={section.connectionId}>{groups}</React.Fragment>;
+            return (
+              <section className="sched-machine" key={section.connectionId} data-offline={section.offline || undefined}>
+                <h2 className="sched-machine-heading">
+                  <WorkspaceLocation connectionId={section.connectionId} />
+                  {section.offline && <span className="sched-machine-state">Offline</span>}
+                </h2>
+                {groups}
+              </section>
+            );
+          })}
           </>}
         </div>
 
@@ -356,7 +436,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
             Edit hands the detail over to the editor in one cross-fade. */}
         <AnimatePresence>
           {detailJob && !editor && !detailRunId && (
-            <ScheduledJobDetail key="detail" job={detailJob} now={now} busy={busyJobs.has(detailJob.id)} runBlocked={runsBlocked}
+            <ScheduledJobDetail key="detail" job={detailJob} now={now} busy={busyJobs.has(detailJob.id)} runBlocked={blockedMachines.has(entityConnectionId(detailJob.id))}
               workspaceName={projectById.get(detailJob.workspaceId)?.name ?? 'Unavailable workspace'}
               workspaceArchived={!!projectById.get(detailJob.workspaceId)?.archivedAt}
               onClose={() => openScheduledHome()}
@@ -369,7 +449,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
         </AnimatePresence>
         <AnimatePresence>
           {editor && (
-            <ScheduledJobEditor key="editor" job={editor.job} initial={editor.initial} projects={editorProjects(localProjects, editor.job, projectById)}
+            <ScheduledJobEditor key="editor" job={editor.job} initial={editor.initial} projects={editorProjects(schedulable, editor.job, projectById)}
               defaultWorkspaceId={defaultWorkspaceId}
               onClose={() => setEditor(null)}
               onSaved={(saved) => {
@@ -385,11 +465,14 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   );
 }
 
-/** Keep an edited job's (now archived) workspace selectable. */
-function editorProjects(local: Project[], job: ScheduledJobDto | null, byId: Map<string, Project>): Project[] {
-  if (!job || local.some((project) => project.id === job.workspaceId)) return local;
+/** A new job's workspace on any machine; an edited job's on its own machine, its (now archived) workspace kept selectable. */
+function editorProjects(choices: Project[], job: ScheduledJobDto | null, byId: Map<string, Project>): Project[] {
+  if (!job) return choices;
+  const machine = entityConnectionId(job.id);
+  const same = choices.filter((project) => projectConnectionId(project) === machine);
+  if (same.some((project) => project.id === job.workspaceId)) return same;
   const current = byId.get(job.workspaceId);
-  return current ? [current, ...local] : local;
+  return current ? [current, ...same] : same;
 }
 
 function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen, onOpen, onRunNow, onStop, onToggle, onMenu }: {

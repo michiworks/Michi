@@ -3,6 +3,8 @@ import { COMPONENT_SANDBOX_IFRAME, COMPONENT_SANDBOX_METHODS, COMPONENT_SANDBOX_
 import { backendApiBase } from '../../../../config/backendConnections';
 import { Button } from '../../../ui/controls';
 import './components.css';
+import { SkeletonBlock } from '../../../ui/Loading';
+import { componentFrameHeight } from './componentFrameHeight';
 
 export interface SandboxFrameProps {
   connectionId: string;
@@ -99,7 +101,8 @@ function StableSandboxFrame(input: SandboxFrameProps) {
     </div>,
   );
   return <div className="page-component-stable">
-    {!displayed && !failure && <div className="page-component-loading" role="status">Loading component…</div>}
+    {/* The frame's own height, so the component lands in the space its bar held. */}
+    {!displayed && !failure && <SkeletonBlock className="page-component-loading" label="Loading component…" height={componentFrameHeight(input)} />}
     {candidates}
     {failure && <div className="page-component-error" role="status">
       <p>{displayed ? 'The update could not be displayed. The previous view is kept.' : 'The component could not be displayed.'} {failure}</p>
@@ -130,7 +133,7 @@ function SandboxRunner({ connectionId, name, code, versionKey, props, data, prev
   const pending = useRef(0);
   const [showCode, setShowCode] = useState(false);
   const [stopped, setStopped] = useState(false);
-  const [height, setHeight] = useState(Math.max(minHeight, Math.min(maxHeight, initialHeight ?? minHeight)));
+  const [height, setHeight] = useState(() => componentFrameHeight({ initialHeight, minHeight, maxHeight }));
   const [failure, setFailure] = useState<string | null>(null);
   const src = componentSandboxUrl(backendApiBase(connectionId), window.location.href);
   const signature = JSON.stringify([props, data]);

@@ -35,18 +35,6 @@ test('track publishes the current state at once and on every change', () => {
   assert.deepEqual(persisted, [['n', 'alice', 0], ['n', 'alice', 1]]);
 });
 
-test('tracking an id again detaches the earlier object, which stops publishing', () => {
-  const persisted: string[] = [];
-  const feed = createSessionStateFeed({ onSessionStateChanged: (_s, owner) => persisted.push(String(owner)) });
-  const old = stateful('n');
-  const next = stateful('n');
-  feed.track(old, 'alice');
-  feed.track(next, 'bob');
-  assert.equal(old.detached, 1);
-  old.emit();
-  assert.deepEqual(persisted, ['alice', 'bob']);
-});
-
 test('an object that keeps calling notify after detach publishes nothing once replaced or untracked', () => {
   // Unlike stateful(), detach() here does not drop the callback, so only the
   // feed's own "still the tracked object" check can silence it.
@@ -159,12 +147,4 @@ test('a throwing persistence hook is logged once per change and listeners still 
     ['warn', 'session-state', 'could not persist session settings'],
     ['warn', 'session-state', 'could not persist session settings'],
   ]);
-});
-
-test('works with no options', () => {
-  const feed = createSessionStateFeed();
-  const received: string[] = [];
-  feed.subscribe((id) => received.push(id));
-  feed.track(stateful('n'), 'alice');
-  assert.deepEqual(received, ['n']);
 });

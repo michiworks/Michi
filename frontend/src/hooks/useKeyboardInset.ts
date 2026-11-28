@@ -31,6 +31,19 @@ export function onScreenKeyboardUp(): boolean {
   return !!viewport && Math.abs(viewport.scale - 1) <= 0.01 && keyboardHeightOf(viewport) >= KEYBOARD_UP_PX;
 }
 
+/** Whether `el` takes typing, so the on-screen keyboard comes up for it. */
+export function isTextEntry(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(el.type);
+}
+
+/** The focused field an on-screen keyboard is up for, if there is one. */
+export function keyboardField(): HTMLElement | null {
+  const el = typeof document !== 'undefined' ? document.activeElement : null;
+  return isTextEntry(el) && onScreenKeyboardUp() ? el : null;
+}
+
 /**
  * How much of the layout viewport's bottom an on-screen keyboard covers, in
  * CSS px. Mobile Safari does not resize the layout viewport for the keyboard,

@@ -35,11 +35,6 @@ vi.mock('../../../state/chatStore', async (importOriginal) => ({
 
 const first = companionSnapshot({ items: [companionItem('old', { title: 'Already there' })], revision: 1 });
 
-function next(overrides: Parameters<typeof companionSnapshot>[0]) {
-  const current = getCompanionState().snapshot!;
-  act(() => adoptCompanionSnapshot({ ...current, ...overrides, revision: current.revision + 1 }));
-}
-
 /**
  * Every target Michi's records open (services/companion/notices.ts), and
  * where a click must land: a Needs you item opens Today at it; a conversation
@@ -98,11 +93,6 @@ describe('where a click on one of Michi\'s notifications lands', () => {
     expect(mocks.openUrl).not.toHaveBeenCalled();
   });
 
-  it('never makes a notice of its own from the snapshot: new urgent items and unread messages alone stay quiet', () => {
-    render(<CompanionNotifications />);
-    next({ items: [companionItem('a', { severity: 'now' }), ...first.items] });
-  });
-
   it('opens no panel while the agent is off (Q29): a notice from before leads nowhere; a conversation still opens', async () => {
     const off = companionSnapshot({ settings: { ...companionSnapshot().settings, paused: true } });
     resetCompanionStoreForTests({ snapshot: off });
@@ -133,13 +123,6 @@ describe('clicks on Electron main\'s banners', () => {
     };
     return handlers;
   }
-
-  it('opens what a banner click points at', () => {
-    const handlers = electron();
-    render(<CompanionNotifications />);
-    act(() => handlers.open!({ kind: 'companion', tab: 'chat' }));
-    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
-  });
 
   it('lands a banner click where this window\'s own click lands, for every shape', async () => {
     const handlers = electron();
@@ -197,10 +180,21 @@ describe('the Topbar button (DESIGN-v2 §1.2)', () => {
     expect(button.textContent).toBe('2');
     expect(button.querySelector('[data-companion-glyph]')).toBeTruthy();
     fireEvent.click(button);
-    expect(getCompanionPanelState().open).toBe(true);
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
     expect(button.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(button);
     expect(getCompanionPanelState().open).toBe(false);
+  });
+
+  it.each(['chat', 'today'] as const)('reopens %s when only a seen item and an unread chat message remain', (tab) => {
+    resetCompanionPanelForTests({ tab });
+    resetCompanionStoreForTests({ assistant: ready, snapshot: companionSnapshot({
+      items: [companionItem('seen', { status: 'seen' })],
+      counts: { needsYou: 1, newItems: 0, unreadMessages: 1 },
+    }) });
+    render(<CompanionTopbarButton />);
+    fireEvent.click(screen.getByRole('button', { name: 'Michi, 1 new' }));
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab });
   });
 
   it('caps the badge at 9+, and shows a New dot before the first open', () => {

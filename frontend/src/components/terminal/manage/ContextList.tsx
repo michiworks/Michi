@@ -320,7 +320,7 @@ function RowActions({
       }}
     >
       <IconBtn
-        ariaLabel={`preview ${contextName}`}
+        ariaLabel={`Preview ${contextName}`}
         title="Open or download file"
         onClick={onPreview}
       >
@@ -337,7 +337,7 @@ function RowActions({
         <StarIcon fill={favorite ? 'currentColor' : 'none'} />
       </IconBtn>
       <IconBtn
-        ariaLabel={`delete ${contextName}`}
+        ariaLabel={`Delete ${contextName}`}
         title="Delete"
         danger
         onClick={onDelete}

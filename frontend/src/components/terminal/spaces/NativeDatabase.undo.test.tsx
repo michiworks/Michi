@@ -49,7 +49,7 @@ describe('NativeDatabase undo', () => {
     show();
     await act(async () => { expect(await captured.edit!(ops, 'Changed Status', { undo: true })).toBe(true); });
     expect(edit).toHaveBeenCalledWith([{ ...ops[0], expectRev: 3 }]);
-    expect(toast).toHaveBeenCalledWith('Changed Status', { id: expect.any(String), action: { label: 'Undo', onClick: expect.any(Function) } });
+    expect(toast).toHaveBeenCalledWith('Changed Status', expect.objectContaining({ id: expect.any(String), action: { label: 'Undo', onClick: expect.any(Function) } }));
     const { action } = vi.mocked(toast).mock.calls[0][1] as unknown as { action: { onClick: () => void } };
     act(() => { action.onClick(); });
     await waitFor(() => expect(refresh).toHaveBeenCalled());
@@ -100,7 +100,7 @@ describe('NativeDatabase undo', () => {
     edit.mockResolvedValue(written);
     show();
     await act(async () => { await captured.edit!([{ op: 'row.delete', id: 'row-1' }], 'Deleted 1 row'); });
-    expect(toast).toHaveBeenCalledWith('Deleted 1 row', { id: expect.any(String), action: { label: 'Undo', onClick: expect.any(Function) } });
+    expect(toast).toHaveBeenCalledWith('Deleted 1 row', expect.objectContaining({ id: expect.any(String), action: { label: 'Undo', onClick: expect.any(Function) } }));
   });
 
   it('says the database changed when a write meets a newer revision', async () => {

@@ -258,21 +258,6 @@ test('connected runtime warnings return a saved diagnostic and preserve a succes
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-const runtimeScenarios: { name: string; detected: string[]; current: string; available: string[]; expected?: string;
-  hasKey?: boolean; expectedDetected?: string[]; unavailable?: boolean; failStatus?: boolean; failOptions?: boolean }[] = [
-  { name: 'Codex only without Kiro', detected: ['codex'], current: 'kiro', available: ['codex'], expected: 'codex' },
-  { name: 'Claude only without Kiro', detected: ['claude'], current: 'kiro', available: ['claude'], expected: 'claude' },
-  { name: 'multiple runtimes keep existing choice', detected: ['claude', 'codex'], current: 'codex', available: ['claude', 'codex'] },
-  { name: 'no agent still connects', detected: [], current: 'kiro', available: [] },
-  { name: 'configured Pi detected from backend', detected: [], current: 'pi', available: ['pi'], hasKey: true, expectedDetected: ['pi'] },
-  { name: 'unconfigured Pi is not preselected', detected: ['codex'], current: 'pi', available: ['pi', 'codex'], expected: 'codex' },
-  { name: 'unavailable installed agent reports warning', detected: ['codex'], current: 'kiro', available: [], unavailable: true },
-  { name: 'old status failure is advisory', detected: ['codex'], current: 'kiro', available: [], failStatus: true },
-  { name: 'preselection failure is advisory', detected: ['codex'], current: 'kiro', available: ['codex'], expected: 'codex', failOptions: true },
-];
-for (const scenario of runtimeScenarios) {
-}
-
 test('cancelling runtime discovery does not save the connection or preselect a runtime', async () => {
   const controller = new AbortController();
   let optionsCalls = 0;

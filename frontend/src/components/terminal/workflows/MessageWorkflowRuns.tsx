@@ -9,7 +9,7 @@ import {
   type WorkflowPlacement,
 } from '../../../state/workflowDomain';
 import { FadeOnChange, Reveal, RevealList, RevealOnShow, type RevealRow } from '../agentBlockMotion';
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CircleStopIcon, ErrorIcon, WorkflowIcon } from '../icons';
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ErrorIcon, StopIcon, WorkflowIcon } from '../icons';
 import { WORKFLOW_CHIP, WORKFLOW_STATUS_LABEL, workflowElapsedLabel } from './workflowPresentation';
 import { WorkflowRunCard } from './WorkflowRunCard';
 
@@ -47,7 +47,7 @@ const FOLD_AT = 2;
 /** Counts read done, failed, stopped. The open list shows those groups in reverse. */
 const FOLD_STATUSES = ['completed', 'failed', 'cancelled'] as const;
 type FoldStatus = typeof FOLD_STATUSES[number];
-const FOLD_ICON = { completed: CheckIcon, failed: ErrorIcon, cancelled: CircleStopIcon };
+const FOLD_ICON = { completed: CheckIcon, failed: ErrorIcon, cancelled: StopIcon };
 
 function FoldOutcome({ status, children }: { status: FoldStatus; children: React.ReactNode }) {
   const Icon = FOLD_ICON[status];

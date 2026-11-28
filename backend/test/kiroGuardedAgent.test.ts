@@ -19,8 +19,8 @@ import type { ChatPermissionMode } from 'michi-shared';
 import type { HostTurnGuard } from 'michi-runtime';
 import { kiroGuardedFallbacks } from 'michi-runtime/internal/adapters/kiro/kiroGuardedFallbacks';
 import {
-  ensureKiroGuardedAgent, isKiroGuardedAgent, kiroAgentPreApproves, kiroGuardedAgentBase, kiroGuardedAgentConfig, kiroGuardedAgentName,
-  prepareKiroGuardedAgents,
+  ensureKiroGuardedAgent, ensureKiroReadOnlyAgent, isKiroGuardedAgent, kiroAgentPreApproves, kiroGuardedAgentBase, kiroGuardedAgentConfig,
+  kiroGuardedAgentName, kiroReadOnlyAgentConfig, prepareKiroGuardedAgents,
 } from '../src/agents/kiro/kiroGuardedAgent';
 import { michiTestHost } from './helpers/michiTestHost';
 import { chatOwner } from './helpers/owners';
@@ -158,6 +158,47 @@ describe('Kiro guarded agent copies', () => {
     assert.ok(files().includes('michi-guarded--sample-builder.json'));
     assert.equal(read('michi-guarded--other').stale, undefined, 'refreshed from its base');
     prepareKiroGuardedAgents(cwd, path.join(root, 'missing', 'agents'));
+  });
+
+  it('a read-only Run\'s copy pre-approves no tool that reads files and no approving rule; its stand-in neither (A2)', () => {
+    assert.equal(kiroGuardedAgentName('sample-builder', true), 'michi-guarded-ro--sample-builder');
+    assert.equal(isKiroGuardedAgent('michi-guarded-ro--sample-builder'), true);
+    assert.equal(isKiroGuardedAgent('michi-guarded-ro'), true);
+    assert.equal(kiroGuardedAgentBase('michi-guarded-ro--sample-builder'), 'sample-builder');
+    assert.equal(kiroGuardedAgentBase('michi-guarded-ro'), null);
+    const copy = kiroReadOnlyAgentConfig({ ...PRE_APPROVING, allowedTools: [...PRE_APPROVING.allowedTools, 'todo_list', '@builtin/thinking', 'code', 'introspect'] },
+      'michi-guarded-ro--sample-builder', 'sample-builder');
+    assert.deepEqual(copy.allowedTools, ['todo_list', '@builtin/thinking'], 'not introspect: v3 reads files with it');
+    assert.deepEqual((copy.permissions as { rules: unknown[] }).rules, [{ capability: 'shell', effect: 'deny', match: ['git push.*'] }]);
+    assert.deepEqual(copy.toolsSettings, { shell: { deniedCommands: ['rm -rf .*'] }, fs_write: {} });
+    for (const key of ['prompt', 'tools', 'mcpServers', 'resources', 'hooks'] as const) assert.deepEqual(copy[key], PRE_APPROVING[key], key);
+
+    fs.writeFileSync(path.join(agentsDir, 'sample-builder.json'), JSON.stringify(PRE_APPROVING));
+    fs.writeFileSync(path.join(agentsDir, 'reader.json'), JSON.stringify(READS_ONLY));
+    assert.deepEqual(ensureKiroReadOnlyAgent('sample-builder', cwd, agentsDir), ['michi-guarded-ro--sample-builder', 'michi-guarded-ro']);
+    assert.deepEqual(ensureKiroReadOnlyAgent('reader', cwd, agentsDir), ['michi-guarded-ro--reader', 'michi-guarded-ro'],
+      'an agent that pre-approves only reads gets a copy too');
+    assert.deepEqual(read('michi-guarded-ro--reader').allowedTools, []);
+    assert.deepEqual(read('michi-guarded-ro--reader').permissions, { rules: [] }, 'v3 lists only an agent with permissions');
+    for (const builtin of ['vibe', 'kiro_default', 'projected-agent']) {
+      assert.deepEqual(ensureKiroReadOnlyAgent(builtin, cwd, agentsDir), ['michi-guarded-ro'], builtin);
+    }
+    const standIn = read('michi-guarded-ro');
+    assert.deepEqual(standIn.tools, ['*']);
+    assert.ok((standIn.allowedTools as string[]).every((tool) => ['todo_list', 'thinking'].includes(tool)));
+    assert.deepEqual(standIn.permissions, { rules: [] });
+    fs.writeFileSync(path.join(agentsDir, 'broken.json'), '{ not json');
+    assert.throws(() => ensureKiroReadOnlyAgent('broken', cwd, agentsDir));
+  });
+
+  it('prepare writes the read-only stand-in and the default agent\'s read-only copy before kiro-cli starts', () => {
+    fs.mkdirSync(path.join(agentsDir, '..', 'settings'), { recursive: true });
+    fs.writeFileSync(path.join(agentsDir, '..', 'settings', 'cli.json'), JSON.stringify({ 'chat.defaultAgent': 'sample-builder' }));
+    fs.writeFileSync(path.join(agentsDir, 'sample-builder.json'), JSON.stringify(PRE_APPROVING));
+    prepareKiroGuardedAgents(cwd, agentsDir);
+    assert.ok(files().includes('michi-guarded-ro.json'));
+    assert.ok(files().includes('michi-guarded-ro--sample-builder.json'));
+    assert.deepEqual(read('michi-guarded-ro--sample-builder').allowedTools, []);
   });
 });
 

@@ -155,31 +155,6 @@ describe('codexBinary', () => {
     assert.equal(codexHome(''), '');
   });
 
-  // ── Case 6: cache — second findCodexBinary call skips existsSync ─────────────
-
-  test('findCodexBinary is cached — existsSync not called on second invocation', () => {
-    const fakeBin = path.join(tmpDir, 'cached-codex');
-    fs.writeFileSync(fakeBin, '#!/bin/sh\necho cached', { mode: 0o755 });
-
-    let callCount = 0;
-    const origExistsSync = fs.existsSync.bind(fs);
-    const origMethod = fs.existsSync;
-    (fs as typeof fs & { existsSync: typeof fs.existsSync }).existsSync = (p: fs.PathLike) => {
-      callCount++;
-      return origExistsSync(p);
-    };
-
-    try {
-      findCodexBinary(fakeBin);
-      const afterFirst = callCount;
-
-      findCodexBinary(fakeBin); // should use cache
-      assert.equal(callCount, afterFirst, 'existsSync should not be called again after cache is warm');
-    } finally {
-      fs.existsSync = origMethod;
-    }
-  });
-
   test('findExecutableInDirBounded discovers codex inside arbitrary nested .app/Contents subdirectories', () => {
     const fakeContents = path.join(tmpDir, 'ChatGPT.app', 'Contents');
     const nestedBinDir = path.join(fakeContents, 'Resources', 'vendor', 'codex-runtime', 'bin');

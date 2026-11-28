@@ -7,9 +7,5 @@
 .mobile-access__link > div { flex: 1; min-width: 160px; }
 .mobile-access__url { display: block; overflow-wrap: anywhere; color: var(--term-accent-text); font-size: var(--fs-md); }
 .mobile-access__install code { font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.mobile-access__setup { margin-top: 12px; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.6; }
-.mobile-access__setup ol { margin: 0 0 12px; padding-left: 20px; list-style: decimal; }
-.mobile-access__setup li + li { margin-top: 8px; }
-.mobile-access__setup strong { color: var(--term-fg); font-weight: 500; }
-.mobile-access__setup > button + button { margin-left: 8px; }
-.mobile-access__text-link { padding: 0; border: 0; background: none; color: var(--term-accent-text); cursor: pointer; font: inherit; text-decoration: underline; }
+.mobile-access .settings-row__select { max-width: 200px; text-overflow: ellipsis; }
+.mobile-access__install pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--term-alt); padding: 8px; }

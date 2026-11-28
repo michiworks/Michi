@@ -320,7 +320,9 @@ table agent_runs
   | completed_at INTEGER,
   | archived_at INTEGER,
   | expires_at INTEGER, service_tier TEXT CHECK (service_tier IS NULL OR json_valid(service_tier)), delegation TEXT
-  | CHECK (delegation IS NULL OR (json_valid(delegation) AND json_extract(delegation, '$.version') = 1)),
+  | CHECK (delegation IS NULL OR (json_valid(delegation) AND json_extract(delegation, '$.version') = 1)), workflow_run_id TEXT REFERENCES multi_model_runs(id) ON DELETE SET NULL, workflow_effect_key TEXT, apply_status TEXT
+  | CHECK (apply_status IS NULL OR apply_status IN ('pending','applied','discarded','conflict')), apply_json TEXT CHECK (apply_json IS NULL OR json_valid(apply_json)), title TEXT CHECK (title IS NULL OR length(title) <= 120), inherited_permissions TEXT
+  | CHECK (inherited_permissions IS NULL OR json_valid(inherited_permissions)),
   | CHECK (
   | (lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL) OR
   | (lease_token IS NOT NULL AND lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
@@ -370,14 +372,21 @@ table agent_runs
   column 37 expires_at INTEGER
   column 38 service_tier TEXT
   column 39 delegation TEXT
-  foreign key 0.0 active_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 1.0 parent_message_id -> messages(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 2.0 parent_turn_id -> turns(turn_id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 3.0 parent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 4.0 parent_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 5.0 parent_run_id -> agent_runs(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 6.0 definition_id -> agent_definitions(id); on update NO ACTION; on delete SET NULL; match NONE
-  foreign key 7.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+  column 40 workflow_run_id TEXT
+  column 41 workflow_effect_key TEXT
+  column 42 apply_status TEXT
+  column 43 apply_json TEXT
+  column 44 title TEXT
+  column 45 inherited_permissions TEXT
+  foreign key 0.0 workflow_run_id -> multi_model_runs(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 1.0 active_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 2.0 parent_message_id -> messages(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 3.0 parent_turn_id -> turns(turn_id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 4.0 parent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 5.0 parent_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 6.0 parent_run_id -> agent_runs(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 7.0 definition_id -> agent_definitions(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 8.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_agent_runs_agent_name_search on agent_runs; origin c (agent_name_snapshot)
   | CREATE INDEX idx_agent_runs_agent_name_search
   | ON agent_runs (agent_name_snapshot)
@@ -414,6 +423,8 @@ index idx_agent_runs_status_lease on agent_runs; origin c (status, lease_expires
 index idx_agent_runs_task_search on agent_runs; origin c (task_search_text)
   | CREATE INDEX idx_agent_runs_task_search
   | ON agent_runs (task_search_text)
+index idx_agent_runs_workflow on agent_runs; origin c; partial (workflow_run_id)
+  | CREATE INDEX idx_agent_runs_workflow ON agent_runs (workflow_run_id) WHERE workflow_run_id IS NOT NULL
 index idx_agent_runs_workspace on agent_runs; origin c (workspace_id)
   | CREATE INDEX idx_agent_runs_workspace
   | ON agent_runs (workspace_id)
@@ -1969,9 +1980,9 @@ table meta_agent_first_run_reads
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_meta_agent_first_run_reads_1 on meta_agent_first_run_reads; unique; origin pk (workspace_id, owner_user_id, node_id)
 table meta_agent_home_runs
-  | CREATE TABLE meta_agent_home_runs (
+  | CREATE TABLE "meta_agent_home_runs" (
   | id TEXT PRIMARY KEY,
-  | kind TEXT NOT NULL CHECK(kind IN ('first-run','home-summary')),
+  | kind TEXT NOT NULL CHECK(kind IN ('first-run','home-summary','home-edit')),
   | owner_user_id TEXT NOT NULL,
   | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   | job_id TEXT NOT NULL,
@@ -1983,7 +1994,8 @@ table meta_agent_home_runs
   | result_json TEXT,
   | error TEXT,
   | created_at INTEGER NOT NULL,
-  | updated_at INTEGER NOT NULL, rewrote_blocks_json TEXT,
+  | updated_at INTEGER NOT NULL,
+  | rewrote_blocks_json TEXT,
   | UNIQUE(job_id, run_id)
   | )
   column 0 id TEXT; pk 1
@@ -2515,6 +2527,9 @@ index idx_page_changes_database_pending on page_changes; origin c; partial (data
   | CREATE INDEX idx_page_changes_database_pending ON page_changes(database_id, seq) WHERE proposal_state='pending'
 index idx_page_changes_database_source on page_changes; origin c (database_id, source_node_id)
   | CREATE INDEX idx_page_changes_database_source ON page_changes(database_id, source_node_id)
+index idx_page_changes_maintenance_run on page_changes; origin c; partial ((expression), seq)
+  | CREATE INDEX idx_page_changes_maintenance_run ON page_changes(json_extract(source,'$.runId'), seq)
+  | WHERE json_extract(source,'$.kind')='maintenance'
 index idx_page_changes_page on page_changes; origin c (page_id, seq)
   | CREATE INDEX idx_page_changes_page ON page_changes(page_id, seq)
 index idx_page_changes_page_created on page_changes; origin c (page_id, created_at)
@@ -3279,6 +3294,215 @@ trigger home_summary_page_update on pages
   | UPDATE home_summary_discovery SET input_version=input_version+1
   | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id);
   | END
+table review_drafts
+  | CREATE TABLE review_drafts (
+  | id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),
+  | owner_user_id TEXT NOT NULL DEFAULT 'local-user',
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | chat_node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | kind TEXT NOT NULL CHECK (kind IN ('reply','resolve','reopen','comment','post','desc','fix','ask','apply','dismiss')),
+  | source_key TEXT NOT NULL CHECK (length(source_key) BETWEEN 1 AND 512),
+  | thread_id TEXT CHECK (thread_id IS NULL OR length(thread_id) <= 128),
+  | finding_id TEXT CHECK (finding_id IS NULL OR length(finding_id) <= 128),
+  | anchor_json TEXT CHECK (anchor_json IS NULL OR length(anchor_json) <= 32768),
+  | text TEXT CHECK (text IS NULL OR length(text) <= 20000),
+  | from_michi_draft INTEGER NOT NULL DEFAULT 0 CHECK (from_michi_draft IN (0, 1)),
+  | state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','sending','sent','unknown','failed')),
+  | remote_state TEXT CHECK (remote_state IS NULL OR remote_state IN ('drafted','published')),
+  | remote_ref TEXT CHECK (remote_ref IS NULL OR length(remote_ref) <= 32),
+  | remote_revision INTEGER,
+  | outcome TEXT CHECK (outcome IS NULL OR length(outcome) <= 32),
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL,
+  | sent_at INTEGER
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null; default 'local-user'
+  column 2 workspace_id TEXT; not null
+  column 3 chat_node_id TEXT; not null
+  column 4 kind TEXT; not null
+  column 5 source_key TEXT; not null
+  column 6 thread_id TEXT
+  column 7 finding_id TEXT
+  column 8 anchor_json TEXT
+  column 9 text TEXT
+  column 10 from_michi_draft INTEGER; not null; default 0
+  column 11 state TEXT; not null; default 'pending'
+  column 12 remote_state TEXT
+  column 13 remote_ref TEXT
+  column 14 remote_revision INTEGER
+  column 15 outcome TEXT
+  column 16 created_at INTEGER; not null
+  column 17 updated_at INTEGER; not null
+  column 18 sent_at INTEGER
+  foreign key 0.0 chat_node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_review_drafts_chat on review_drafts; origin c (owner_user_id, chat_node_id, created_at)
+  | CREATE INDEX idx_review_drafts_chat ON review_drafts(owner_user_id, chat_node_id, created_at)
+index idx_review_drafts_live on review_drafts; origin c; partial (owner_user_id, state)
+  | CREATE INDEX idx_review_drafts_live ON review_drafts(owner_user_id, state) WHERE state <> 'sent'
+index sqlite_autoindex_review_drafts_1 on review_drafts; unique; origin pk (id)
+table review_reads
+  | CREATE TABLE review_reads (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  | source_key TEXT NOT NULL CHECK (length(source_key) <= 400),
+  | revision INTEGER,
+  | mode TEXT NOT NULL CHECK (mode IN ('full', 'interdiff')),
+  | origin TEXT NOT NULL CHECK (origin IN ('open', 'auto')),
+  | read_json TEXT NOT NULL CHECK (length(read_json) <= 262144),
+  | created_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT
+  column 3 source_key TEXT; not null
+  column 4 revision INTEGER
+  column 5 mode TEXT; not null
+  column 6 origin TEXT; not null
+  column 7 read_json TEXT; not null
+  column 8 created_at INTEGER; not null
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_review_reads_auto on review_reads; origin c; partial (owner_user_id, created_at)
+  | CREATE INDEX idx_review_reads_auto ON review_reads(owner_user_id, created_at) WHERE origin = 'auto'
+index idx_review_reads_source on review_reads; origin c (owner_user_id, source_key, created_at)
+  | CREATE INDEX idx_review_reads_source ON review_reads(owner_user_id, source_key, created_at DESC)
+index idx_review_reads_workspace on review_reads; origin c; partial (workspace_id)
+  | CREATE INDEX idx_review_reads_workspace ON review_reads(workspace_id) WHERE workspace_id IS NOT NULL
+index sqlite_autoindex_review_reads_1 on review_reads; unique; origin pk (id)
+table run_admissions
+  | CREATE TABLE run_admissions (
+  | run_id TEXT NOT NULL,
+  | task_key TEXT NOT NULL,
+  | attempt_id TEXT NOT NULL,
+  | root_run_id TEXT NOT NULL REFERENCES run_budgets(root_run_id),
+  | chat_scope TEXT,
+  | state TEXT NOT NULL CHECK (state IN ('reserved', 'active', 'released')),
+  | ordinal INTEGER NOT NULL CHECK (ordinal >= 1),
+  | created_at INTEGER NOT NULL,
+  | released_at INTEGER,
+  | UNIQUE (run_id, task_key, attempt_id),
+  | CHECK ((state = 'released') = (released_at IS NOT NULL))
+  | )
+  column 0 run_id TEXT; not null
+  column 1 task_key TEXT; not null
+  column 2 attempt_id TEXT; not null
+  column 3 root_run_id TEXT; not null
+  column 4 chat_scope TEXT
+  column 5 state TEXT; not null
+  column 6 ordinal INTEGER; not null
+  column 7 created_at INTEGER; not null
+  column 8 released_at INTEGER
+  foreign key 0.0 root_run_id -> run_budgets(root_run_id); on update NO ACTION; on delete NO ACTION; match NONE
+index idx_run_admissions_chat_state on run_admissions; origin c (chat_scope, state)
+  | CREATE INDEX idx_run_admissions_chat_state ON run_admissions(chat_scope, state)
+index idx_run_admissions_root_state on run_admissions; origin c (root_run_id, state)
+  | CREATE INDEX idx_run_admissions_root_state ON run_admissions(root_run_id, state)
+index sqlite_autoindex_run_admissions_1 on run_admissions; unique; origin u (run_id, task_key, attempt_id)
+table run_budgets
+  | CREATE TABLE run_budgets (
+  | root_run_id TEXT PRIMARY KEY NOT NULL,
+  | limits_json TEXT NOT NULL CHECK (json_valid(limits_json)),
+  | started_at INTEGER NOT NULL
+  | )
+  column 0 root_run_id TEXT; not null; pk 1
+  column 1 limits_json TEXT; not null
+  column 2 started_at INTEGER; not null
+index sqlite_autoindex_run_budgets_1 on run_budgets; unique; origin pk (root_run_id)
+table run_usage
+  | CREATE TABLE run_usage (
+  | run_id TEXT NOT NULL,
+  | attempt_id TEXT NOT NULL,
+  | source_key TEXT NOT NULL,
+  | tokens INTEGER NOT NULL CHECK (typeof(tokens) = 'integer' AND tokens >= 0),
+  | spend_micros INTEGER NOT NULL CHECK (typeof(spend_micros) = 'integer' AND spend_micros >= 0),
+  | recorded_at INTEGER NOT NULL,
+  | PRIMARY KEY (run_id, attempt_id, source_key)
+  | )
+  column 0 run_id TEXT; not null; pk 1
+  column 1 attempt_id TEXT; not null; pk 2
+  column 2 source_key TEXT; not null; pk 3
+  column 3 tokens INTEGER; not null
+  column 4 spend_micros INTEGER; not null
+  column 5 recorded_at INTEGER; not null
+index sqlite_autoindex_run_usage_1 on run_usage; unique; origin pk (run_id, attempt_id, source_key)
+table runs
+  | CREATE TABLE "runs" (
+  | id TEXT PRIMARY KEY NOT NULL,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  | parent_run_id TEXT,
+  | parent_attempt_id TEXT,
+  | root_run_id TEXT NOT NULL,
+  | executor TEXT NOT NULL CHECK (executor IN ('headless', 'thread', 'script', 'observed')),
+  | skin TEXT NOT NULL CHECK (skin IN ('task', 'workflow', 'compare')),
+  | driver TEXT NOT NULL CHECK (driver IN ('agent_run', 'multi_model_v1', 'workflow_v3', 'observed_hub', 'history', 'chat_branch')),
+  | node_id TEXT,
+  | caller_node_id TEXT,
+  | caller_turn_id TEXT,
+  | caller_message_id TEXT,
+  | caller_tool_call_id TEXT,
+  | runtime TEXT,
+  | native_id TEXT,
+  | title TEXT,
+  | status TEXT NOT NULL CHECK (status IN (
+  | 'proposed', 'queued', 'preparing', 'running', 'waiting', 'paused', 'idle', 'recovering',
+  | 'completed', 'failed', 'cancelled', 'interrupted'
+  | )),
+  | waiting_reason TEXT,
+  | active_attempt_id TEXT,
+  | revision INTEGER NOT NULL CHECK (revision >= 0),
+  | latest_event_seq INTEGER NOT NULL DEFAULT -1 CHECK (latest_event_seq >= -1),
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL,
+  | started_at INTEGER,
+  | ended_at INTEGER,
+  | expires_at INTEGER,
+  | CHECK ((parent_run_id IS NULL) = (root_run_id = id)),
+  | CHECK (parent_run_id IS NULL OR parent_run_id <> id),
+  | CHECK ((ended_at IS NOT NULL) = (status IN ('completed', 'failed', 'cancelled', 'interrupted'))),
+  | CHECK (executor <> 'observed' OR (runtime IS NOT NULL AND native_id IS NOT NULL))
+  | )
+  column 0 id TEXT; not null; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT; not null
+  column 3 parent_run_id TEXT
+  column 4 parent_attempt_id TEXT
+  column 5 root_run_id TEXT; not null
+  column 6 executor TEXT; not null
+  column 7 skin TEXT; not null
+  column 8 driver TEXT; not null
+  column 9 node_id TEXT
+  column 10 caller_node_id TEXT
+  column 11 caller_turn_id TEXT
+  column 12 caller_message_id TEXT
+  column 13 caller_tool_call_id TEXT
+  column 14 runtime TEXT
+  column 15 native_id TEXT
+  column 16 title TEXT
+  column 17 status TEXT; not null
+  column 18 waiting_reason TEXT
+  column 19 active_attempt_id TEXT
+  column 20 revision INTEGER; not null
+  column 21 latest_event_seq INTEGER; not null; default -1
+  column 22 created_at INTEGER; not null
+  column 23 updated_at INTEGER; not null
+  column 24 started_at INTEGER
+  column 25 ended_at INTEGER
+  column 26 expires_at INTEGER
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_runs_caller_node on runs; origin c (caller_node_id)
+  | CREATE INDEX idx_runs_caller_node ON runs(caller_node_id)
+index idx_runs_observed_native on runs; unique; origin c; partial (owner_user_id, runtime, native_id)
+  | CREATE UNIQUE INDEX idx_runs_observed_native ON runs(owner_user_id, runtime, native_id) WHERE executor = 'observed'
+index idx_runs_parent on runs; origin c (parent_run_id)
+  | CREATE INDEX idx_runs_parent ON runs(parent_run_id)
+index idx_runs_root on runs; origin c (root_run_id)
+  | CREATE INDEX idx_runs_root ON runs(root_run_id)
+index idx_runs_workspace on runs; origin c (owner_user_id, workspace_id, updated_at, id)
+  | CREATE INDEX idx_runs_workspace ON runs(owner_user_id, workspace_id, updated_at DESC, id DESC)
+index sqlite_autoindex_runs_1 on runs; unique; origin pk (id)
 table scheduled_job_runs
   | CREATE TABLE scheduled_job_runs (
   | id TEXT PRIMARY KEY,
@@ -3522,6 +3746,17 @@ table trees
 index idx_trees_workspace on trees; origin c (workspace_id)
   | CREATE INDEX idx_trees_workspace ON trees(workspace_id)
 index sqlite_autoindex_trees_1 on trees; unique; origin pk (id)
+trigger trees_delete_repoint_active_tree on trees
+  | CREATE TRIGGER trees_delete_repoint_active_tree AFTER DELETE ON trees BEGIN
+  | UPDATE workspaces SET active_tree_id = (
+  | SELECT t.id FROM trees t JOIN nodes n ON n.id = t.root_node_id
+  | WHERE t.workspace_id = workspaces.id AND t.archived_at IS NULL
+  | AND n.deleted_at IS NULL AND n.purged_at IS NULL
+  | AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
+  | ORDER BY t.last_active_at DESC, t.id LIMIT 1
+  | )
+  | WHERE active_tree_id = OLD.id;
+  | END
 table turn_trust
   | CREATE TABLE turn_trust (
   | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -3583,6 +3818,8 @@ index idx_turns_node on turns; origin c (node_id)
 index idx_turns_node_completion on turns; origin c; partial (node_id, completion_seq)
   | CREATE INDEX idx_turns_node_completion ON turns(node_id, completion_seq)
   | WHERE completion_seq IS NOT NULL
+index idx_turns_node_started on turns; origin c (node_id, started_at)
+  | CREATE INDEX idx_turns_node_started ON turns(node_id, started_at)
 index idx_turns_recent_errors on turns; origin c; partial ((expression), turn_id)
   | CREATE INDEX idx_turns_recent_errors ON turns(COALESCE(completed_at, updated_at) DESC, turn_id) WHERE status='error'
 index sqlite_autoindex_turns_1 on turns; unique; origin pk (turn_id)
@@ -3626,6 +3863,50 @@ table user_provider_keys
 index idx_user_provider_keys_user on user_provider_keys; origin c (user_id)
   | CREATE INDEX idx_user_provider_keys_user ON user_provider_keys(user_id)
 index sqlite_autoindex_user_provider_keys_1 on user_provider_keys; unique; origin pk (user_id, provider)
+table wakes
+  | CREATE TABLE wakes (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT,
+  | workspace_id TEXT NOT NULL,
+  | target_node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | source_kind TEXT NOT NULL,
+  | source_ref TEXT NOT NULL,
+  | caller_turn_id TEXT,
+  | state TEXT NOT NULL DEFAULT 'pending'
+  | CHECK (state IN ('pending', 'withdrawn', 'undeliverable')),
+  | detail TEXT,
+  | attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  | not_before INTEGER,
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT
+  column 2 workspace_id TEXT; not null
+  column 3 target_node_id TEXT; not null
+  column 4 source_kind TEXT; not null
+  column 5 source_ref TEXT; not null
+  column 6 caller_turn_id TEXT
+  column 7 state TEXT; not null; default 'pending'
+  column 8 detail TEXT
+  column 9 attempts INTEGER; not null; default 0
+  column 10 not_before INTEGER
+  column 11 created_at INTEGER; not null
+  column 12 updated_at INTEGER; not null
+  foreign key 0.0 target_node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_wakes_caller_turn on wakes; origin c; partial (caller_turn_id)
+  | CREATE INDEX idx_wakes_caller_turn
+  | ON wakes (caller_turn_id) WHERE caller_turn_id IS NOT NULL
+index idx_wakes_pending on wakes; origin c; partial (created_at, id)
+  | CREATE INDEX idx_wakes_pending
+  | ON wakes (created_at, id) WHERE state = 'pending'
+index idx_wakes_source on wakes; origin c (source_kind, source_ref)
+  | CREATE INDEX idx_wakes_source
+  | ON wakes (source_kind, source_ref)
+index idx_wakes_target on wakes; origin c (target_node_id, state)
+  | CREATE INDEX idx_wakes_target
+  | ON wakes (target_node_id, state)
+index sqlite_autoindex_wakes_1 on wakes; unique; origin pk (id)
 table work_conversation_worktrees
   | CREATE TABLE work_conversation_worktrees (
   | node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
@@ -3645,6 +3926,53 @@ table work_conversation_worktrees
   column 6 created_at INTEGER; not null
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_work_conversation_worktrees_1 on work_conversation_worktrees; unique; origin pk (node_id)
+table workflow_effects
+  | CREATE TABLE workflow_effects (
+  | run_id TEXT NOT NULL REFERENCES multi_model_runs(id) ON DELETE CASCADE,
+  | seq INTEGER NOT NULL, -- completion order
+  | key TEXT NOT NULL, -- kind|role|args hash|occurrence
+  | kind TEXT NOT NULL CHECK (kind IN ('agent','say','gate','wait','now','random','workflow')),
+  | role TEXT,
+  | phase TEXT, -- title of a meta.phases entry
+  | node_id TEXT NOT NULL, -- the run card node
+  | parent_node_id TEXT, -- its loop, parallel or group node
+  | status TEXT NOT NULL CHECK (status IN ('pending','running','waiting','completed','failed','skipped','cancelled')),
+  | agent_run_id TEXT REFERENCES agent_runs(id) ON DELETE SET NULL,
+  | thread_node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+  | turn_id TEXT,
+  | request_json TEXT NOT NULL CHECK (json_valid(request_json)), -- the whole prompt, schema and options
+  | result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
+  | error TEXT,
+  | usage_json TEXT CHECK (usage_json IS NULL OR json_valid(usage_json)),
+  | started_at INTEGER, ended_at INTEGER,
+  | PRIMARY KEY (run_id, seq),
+  | UNIQUE (run_id, key)
+  | )
+  column 0 run_id TEXT; not null; pk 1
+  column 1 seq INTEGER; not null; pk 2
+  column 2 key TEXT; not null
+  column 3 kind TEXT; not null
+  column 4 role TEXT
+  column 5 phase TEXT
+  column 6 node_id TEXT; not null
+  column 7 parent_node_id TEXT
+  column 8 status TEXT; not null
+  column 9 agent_run_id TEXT
+  column 10 thread_node_id TEXT
+  column 11 turn_id TEXT
+  column 12 request_json TEXT; not null
+  column 13 result_json TEXT
+  column 14 error TEXT
+  column 15 usage_json TEXT
+  column 16 started_at INTEGER
+  column 17 ended_at INTEGER
+  foreign key 0.0 thread_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 1.0 agent_run_id -> agent_runs(id); on update NO ACTION; on delete SET NULL; match NONE
+  foreign key 2.0 run_id -> multi_model_runs(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_workflow_effects_agent_run on workflow_effects; origin c; partial (agent_run_id)
+  | CREATE INDEX idx_workflow_effects_agent_run ON workflow_effects (agent_run_id) WHERE agent_run_id IS NOT NULL
+index sqlite_autoindex_workflow_effects_1 on workflow_effects; unique; origin pk (run_id, seq)
+index sqlite_autoindex_workflow_effects_2 on workflow_effects; unique; origin u (run_id, key)
 table workflow_presets
   | CREATE TABLE workflow_presets (
   | id TEXT PRIMARY KEY,
@@ -3698,6 +4026,76 @@ index idx_workflow_runs_workspace on workflow_runs; origin c (owner_user_id, wor
   | CREATE INDEX idx_workflow_runs_workspace ON workflow_runs(owner_user_id, workspace_id, updated_at DESC)
 index sqlite_autoindex_workflow_runs_1 on workflow_runs; unique; origin pk (id)
 index sqlite_autoindex_workflow_runs_2 on workflow_runs; unique; origin u (owner_user_id, runtime, native_id)
+table workflow_snapshots
+  | CREATE TABLE workflow_snapshots (
+  | run_id TEXT PRIMARY KEY REFERENCES multi_model_runs(id) ON DELETE CASCADE,
+  | runner_version TEXT NOT NULL, -- sha256 of the wasm and the prelude version
+  | effect_seq INTEGER NOT NULL, -- effects completed when it was taken
+  | bytes BLOB NOT NULL, -- the gzipped VM snapshot
+  | created_at INTEGER NOT NULL
+  | )
+  column 0 run_id TEXT; pk 1
+  column 1 runner_version TEXT; not null
+  column 2 effect_seq INTEGER; not null
+  column 3 bytes BLOB; not null
+  column 4 created_at INTEGER; not null
+  foreign key 0.0 run_id -> multi_model_runs(id); on update NO ACTION; on delete CASCADE; match NONE
+index sqlite_autoindex_workflow_snapshots_1 on workflow_snapshots; unique; origin pk (run_id)
+table workflow_trust
+  | CREATE TABLE workflow_trust (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE, -- NULL for personal and builtin templates
+  | source TEXT NOT NULL CHECK (source IN ('repo','personal','builtin')),
+  | name TEXT NOT NULL,
+  | rel_path TEXT NOT NULL, -- relative to its source directory
+  | sha256 TEXT NOT NULL,
+  | trusted_at INTEGER NOT NULL
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT
+  column 3 source TEXT; not null
+  column 4 name TEXT; not null
+  column 5 rel_path TEXT; not null
+  column 6 sha256 TEXT; not null
+  column 7 trusted_at INTEGER; not null
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_workflow_trust on workflow_trust; unique; origin c (owner_user_id, (expression), source, name)
+  | CREATE UNIQUE INDEX idx_workflow_trust ON workflow_trust (owner_user_id, IFNULL(workspace_id,''), source, name)
+index sqlite_autoindex_workflow_trust_1 on workflow_trust; unique; origin pk (id)
+table workflow_waits
+  | CREATE TABLE workflow_waits (
+  | run_id TEXT NOT NULL REFERENCES multi_model_runs(id) ON DELETE CASCADE,
+  | effect_key TEXT NOT NULL,
+  | source TEXT NOT NULL CHECK (source IN ('cr','pipeline','time')),
+  | query_json TEXT NOT NULL CHECK (json_valid(query_json)), -- CR and condition, pipeline and stage
+  | label TEXT NOT NULL, -- what the card says it waits for
+  | link TEXT,
+  | next_check_at INTEGER NOT NULL,
+  | give_up_at INTEGER,
+  | last_check_at INTEGER, last_outcome TEXT, polls INTEGER NOT NULL DEFAULT 0,
+  | paused_since INTEGER, -- set while Authentication is expired: give_up_at moves on by the pause
+  | done_at INTEGER,
+  | PRIMARY KEY (run_id, effect_key)
+  | )
+  column 0 run_id TEXT; not null; pk 1
+  column 1 effect_key TEXT; not null; pk 2
+  column 2 source TEXT; not null
+  column 3 query_json TEXT; not null
+  column 4 label TEXT; not null
+  column 5 link TEXT
+  column 6 next_check_at INTEGER; not null
+  column 7 give_up_at INTEGER
+  column 8 last_check_at INTEGER
+  column 9 last_outcome TEXT
+  column 10 polls INTEGER; not null; default 0
+  column 11 paused_since INTEGER
+  column 12 done_at INTEGER
+  foreign key 0.0 run_id -> multi_model_runs(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_workflow_waits_due on workflow_waits; origin c; partial (next_check_at)
+  | CREATE INDEX idx_workflow_waits_due ON workflow_waits (next_check_at) WHERE done_at IS NULL
+index sqlite_autoindex_workflow_waits_1 on workflow_waits; unique; origin pk (run_id, effect_key)
 table workspace_permission_grants
   | CREATE TABLE workspace_permission_grants (
   | workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,

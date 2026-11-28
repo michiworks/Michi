@@ -54,22 +54,35 @@ export function ev(name: ChatStreamEvent['event'], data: Record<string, unknown>
 }
 
 let turnSeq = 0;
-/** Persists a turn that completed with an answer, as ChatHub would before broadcasting `done`. */
-export function completeTurn(nodeId: string, workspaceId: string, turnId: string, userMetadata?: DurableMessageMetadata): void {
+/**
+ * Persists a turn that completed with an answer, as ChatHub would before
+ * broadcasting `done`. `shown`: it called show_to_user, which a collaboration
+ * turn (a thread message's or reply's, a scheduled run's) needs to count.
+ */
+export function completeTurn(nodeId: string, workspaceId: string, turnId: string, userMetadata?: DurableMessageMetadata,
+  options: { shown?: boolean } = {}): void {
   let snapshot = createDurableTurn({
     turnId, assistantId: `a-${turnId}-${++turnSeq}`, nodeId, workspaceId, displayUserText: 'Go', startedAt: 1,
     ...(userMetadata ? { userMetadata } : {}),
   });
   beginTurn(snapshot);
-  snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: 1, text: 'All done.' }));
-  snapshot = applyTurnEvent(snapshot, ev('done', { seq: 2, stopReason: 'end_turn', completedAt: 5 }));
+  let seq = 0;
+  snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: ++seq, text: 'All done.' }));
+  if (options.shown) {
+    snapshot = applyTurnEvent(snapshot, ev('tool_call', {
+      seq: ++seq, toolCallId: `show-${turnId}`, title: 'mcp____michi_internal____show_to_user', status: 'completed',
+    }));
+  }
+  snapshot = applyTurnEvent(snapshot, ev('done', { seq: ++seq, stopReason: 'end_turn', completedAt: 5 }));
   finalizeTurn(snapshot);
 }
 
 /** Persists a turn whose reply shows these chat blocks (one show_blocks call) after a lead-in; returns the reply's id. */
-export function completeTurnShowingBlocks(nodeId: string, workspaceId: string, turnId: string, blocks: unknown[]): string {
+export function completeTurnShowingBlocks(nodeId: string, workspaceId: string, turnId: string, blocks: unknown[],
+  userMetadata?: DurableMessageMetadata): string {
   const assistantId = `a-${turnId}-${++turnSeq}`;
-  let snapshot = createDurableTurn({ turnId, assistantId, nodeId, workspaceId, displayUserText: 'Plan my trip', startedAt: 1 });
+  let snapshot = createDurableTurn({ turnId, assistantId, nodeId, workspaceId, displayUserText: 'Plan my trip', startedAt: 1,
+    ...(userMetadata ? { userMetadata } : {}) });
   beginTurn(snapshot);
   snapshot = applyTurnEvent(snapshot, ev('chunk', { seq: 1, text: 'Before I plan, a few details:' }));
   snapshot = applyTurnEvent(snapshot, ev('blocks', { seq: 2, blocks, fallbackText: 'Trip details' }));

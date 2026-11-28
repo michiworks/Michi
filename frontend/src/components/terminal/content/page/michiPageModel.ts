@@ -98,7 +98,7 @@ const TYPE_LABELS = new Map<string, string>([
   ['diff', 'Diff'], ['math', 'Formula'], ['mermaid', 'Diagram'], ['keyvalue', 'Details'], ['tags', 'Tags'], ['status', 'Status'],
   ['metrics', 'Metrics'], ['stat', 'Stat'], ['progress', 'Progress'], ['ring', 'Progress rings'], ['gauge', 'Gauge'],
   ['plan-actual', 'Plan vs actual'], ['leaderboard', 'Leaderboard'], ['rating', 'Rating'], ['compare', 'Compare'],
-  ['pros-cons', 'Pros and cons'], ['checklist', 'Checklist'], ['next-steps', 'Next steps'], ['choice', 'Choice'], ['table', 'Table'],
+  ['pros-cons', 'Pros and cons'], ['checklist', 'Checklist'], ['next-steps', 'Next steps'], ['lanes', 'Lanes'], ['topic-map', 'Topic map'], ['choice', 'Choice'], ['table', 'Table'],
   ['chart', 'Chart'], ['timeline', 'Timeline'], ['milestones', 'Milestones'], ['stepper', 'Steps'],
   ['agenda', 'Agenda'], ['calendar', 'Calendar'], ['gantt', 'Gantt'], ['countdown', 'Countdown'], ['clocks', 'Clocks'],
   ['image', 'Image'], ['gallery', 'Gallery'], ['before-after', 'Before and after'], ['carousel', 'Carousel'],

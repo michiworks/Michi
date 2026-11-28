@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { Options, PermissionResult, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { ElicitationRequest, ElicitationResult, Options, PermissionResult, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { claudeChildEnv, claudeConfigRoot, findClaudeBinary, preflightClaudeAuth, type SpawnClaudeArgs } from './claudeBinary';
 import { resolveClaudeCliModelId } from './claudeModelCatalog';
 import { spawnAgentProcess, killProcessTree } from '../../core/processTree';
@@ -67,6 +67,12 @@ export interface ClaudeSdkTransportOptions extends SpawnClaudeArgs {
   onStderr(text: string): void;
   authorize(toolName: string, input: Record<string, unknown>, toolUseId: string, signal: AbortSignal): Promise<PermissionResult>;
   /**
+   * An MCP server's request for user input. Without it the SDK declines every
+   * request. A rejection answers 'cancel': null would mean the reply went out
+   * of band.
+   */
+  elicit?(request: ElicitationRequest, signal: AbortSignal): Promise<ElicitationResult>;
+  /**
    * Mandatory host policy, evaluated even when CLI settings auto-approve:
    * the session's PreToolUse hook. Undefined leaves the call to the CLI's own
    * permission flow; `ask` sends it to canUseTool (authorize) even where an
@@ -102,6 +108,12 @@ export interface ClaudeSdkTransportOptions extends SpawnClaudeArgs {
    * CLAUDE_CODE_ENABLE_TELEMETRY).
    */
   quietTelemetry?: boolean;
+  /**
+   * The CLI's outputFormat (json_schema): every turn ends on its
+   * StructuredOutput tool, whose value the result envelope carries
+   * (structured_output). A headless owner's only.
+   */
+  outputSchema?: Record<string, unknown>;
   /** The host's log (RuntimeObservability.log). */
   log: RuntimeObservability['log'];
   /** Test seam for exercising SDK callbacks without starting a real agent. */
@@ -115,6 +127,9 @@ export interface ClaudeSdkTransport {
   send(message: SDKUserMessage): void;
   close(): void;
 }
+
+/** The tool the CLI adds for an outputFormat: the turn's structured output is its input. */
+export const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 
 /** Bare mode disables programmatic hooks. Restricted profiles keep only the
  * provider/auth configuration while excluding user/project tools and hooks;
@@ -210,6 +225,7 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
     allowDangerouslySkipPermissions: !restricted,
     tools: args.tools ?? { type: 'preset', preset: 'claude_code' },
     ...(args.disallowedTools?.length ? { disallowedTools: args.disallowedTools } : {}),
+    ...(args.outputSchema ? { outputFormat: { type: 'json_schema', schema: args.outputSchema } } : {}),
     additionalDirectories: args.addDirs,
     env: (() => {
       const env = claudeChildEnv({ ...args.spawnEnv, ...settingsEnv }, args.configDir, args.env);
@@ -218,6 +234,7 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
     extraArgs: { ...(args.bare && !restricted ? { bare: null } : {}), ...(args.includeHookEvents ? { 'include-hook-events': null } : {}),
       ...(args.restrictedMode ? { restricted: null } : {}) },
     canUseTool: (name, toolInput, context) => args.authorize(name, toolInput, context.toolUseID, context.signal),
+    ...(args.elicit ? { onElicitation: (req, { signal }) => args.elicit!(req, signal).catch(() => ({ action: 'cancel' as const })) } : {}),
     hooks: { PreToolUse: [{ hooks: [async (hook, id, context) => {
       if (hook.hook_event_name !== 'PreToolUse') return {};
       const result = await args.preToolUse(hook.tool_name, hook.tool_input as Record<string, unknown>, id ?? hook.tool_use_id, context.signal);

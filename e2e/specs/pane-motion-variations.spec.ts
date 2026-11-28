@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { leaveSettings, openSettings } from '../fixtures/shell';
 
 const variants = [
   // The content rises 4px over the track's 220ms.
@@ -49,7 +48,7 @@ async function settled(page: Page, count: number) {
 test.use({viewport:{width:1480,height:1000}});
 
 for (const [motion,label,duration,entryX,entryY] of variants) {
-  test(`${label}: frozen message layout, coordinated reveal and settings`,async ({page},info) => {
+  test(`${label}: frozen message layout and coordinated reveal`,async ({page},info) => {
     const errors: string[] = [];
     page.on('pageerror',error => errors.push(error.message));
     await boot(page);
@@ -165,15 +164,6 @@ for (const [motion,label,duration,entryX,entryY] of variants) {
       await settled(page,id === 'third' ? 2 : 1);
     }
 
-    const settings = await openSettings(page, 'Appearance');
-    await settings.getByRole('button', { name: /Advanced/i }).click();
-    await expect(page.getByRole('combobox',{name:'Pane animation',exact:true})).toHaveCount(0);
-    await expect.poll(async () => {
-      const box = (await settings.boundingBox())!;
-      return box.x + box.width;
-    }).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
-    await page.screenshot({path:info.outputPath(`${motion}-settings.png`)});
-    await leaveSettings(page);
     await page.getByRole('complementary').getByText('second conversation',{exact:true}).first().click();
     await settled(page,2);
     await page.screenshot({path:info.outputPath(`${motion}-panes.png`)});

@@ -61,6 +61,7 @@ const NOOP_ACTIONS = {
   deleteProject: vi.fn(),
   selectBranch: vi.fn(),
   branchContextMenu: vi.fn(),
+  zoomRow: vi.fn(),
   clickThreadRow: vi.fn(),
 };
 

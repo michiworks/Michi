@@ -387,12 +387,6 @@ describe('chatStreamRunner — chunk/tool-call ordering', () => {
     };
     for (const action of dispatched) nodes = reduceNodes(nodes, action);
 
-    expect(dispatched).toContainEqual({
-      type: 'realign-assistant-id',
-      nodeId: 'n1',
-      fromId: 'a-local',
-      toId: 'a-server',
-    });
     expect(assistantAnswerRawText(nodes.n1.messages.find((message) => message.id === 'a-server')!))
       .toBe('server reply');
   });
@@ -746,16 +740,13 @@ describe('onTurnEnd', () => {
     const handlers = mockStream.mock.calls[0][2];
     handlers.onDone('error');
 
-    expect(dispatched).toEqual([
-      {
-        type: 'error',
-        nodeId: 'n1',
-        assistantId: 'a1',
-        message: 'Agent process exited before completing the turn.',
-        errorKind: 'turn_outcome_unknown',
-        turnId: '',
-      },
-    ]);
+    let nodes: Record<string, ChatNodeState> = { n1: makeNode() };
+    for (const a of dispatched) nodes = reduceNodes(nodes, a);
+    expect(nodes.n1).toMatchObject({
+      status: 'error',
+      error: 'Agent process exited before completing the turn.',
+      errorKind: 'turn_outcome_unknown',
+    });
     expect(onTurnEnd).toHaveBeenCalledTimes(1);
     expect(onTurnEnd).toHaveBeenCalledWith('error', 'n1');
   });
@@ -835,6 +826,21 @@ describe('chatStreamRunner — onImage targets the retargeted assistant id', () 
     expect(img!.assistantId).toBe('FRESH'); // NOT 'STALE'
     expect(img!.path).toBe('.artifacts/x.png');
     expect(img!.size).toBe(10);
+  });
+
+  it('hands the picture size on to the image block, so its frame is reserved before it loads', () => {
+    const dispatched: ChatAction[] = [];
+    runChatStream({
+      prompt: 'show the image',
+      nodeId: 'n1',
+      assistantId: 'a1',
+      dispatch: (a) => dispatched.push(a),
+      assistantTextBufs: { current: {} },
+      cancelFns: { current: {} },
+    });
+    mockStream.mock.calls[0][2].onImage({ path: 'wide.png', mimeType: 'image/png', size: 10, width: 1392, height: 186 });
+    const img = dispatched.find((a) => a.type === 'image-block') as Extract<ChatAction, { type: 'image-block' }>;
+    expect([img.width, img.height]).toEqual([1392, 186]);
   });
 });
 

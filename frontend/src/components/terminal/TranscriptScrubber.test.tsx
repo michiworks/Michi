@@ -24,8 +24,8 @@ function Harness({ messages, hasOlder = false, onScrub }: { messages: ChatMessag
   );
 }
 
-function setup(questions = TOPS.length, hasOlder = false) {
-  const messages = Array.from({ length: questions }, (_, i) => [user(i), reply(i)]).flat();
+function setup(questions = TOPS.length, hasOlder = false, after: ChatMessage[] = []) {
+  const messages = [...Array.from({ length: questions }, (_, i) => [user(i), reply(i)]).flat(), ...after];
   const onScrub = vi.fn();
   const view = render(<Harness messages={messages} hasOlder={hasOlder} onScrub={onScrub} />);
   const scroller = view.getByTestId('scroller');
@@ -101,5 +101,17 @@ describe('TranscriptScrubber', () => {
     expect(bubble.hasAttribute('data-shown')).toBe(false);
     act(() => { vi.advanceTimersByTime(1000); });
     expect(scroller.querySelector('[data-scrub-target]')).toBeNull();
+  });
+
+  it('does not count an Agent Run wake as a question', () => {
+    const wake: ChatMessage = {
+      id: 'w0', role: 'user', text: 'Background Agent work reached its Watch condition.', toolCalls: [],
+      agentRunWake: { kind: 'end', runIds: ['run-1'] },
+    };
+    const { bubble, pointer, readerScroll } = setup(TOPS.length, false, [wake, reply(9)]);
+    readerScroll(0);
+    pointer('pointerdown', TRACK_TOP + 21);
+    expect(bubble.textContent).toContain('1 / 5');
+    expect(bubble.textContent).not.toContain('/ 6');
   });
 });

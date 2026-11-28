@@ -66,6 +66,7 @@ describe('AcpAgentRuntime warm session handoff', () => {
     await runtime.newSession({ cwd: '/tmp/a', sessionId: 'node-a', workspaceId: 'ws-a', ownerUserId: 'owner-a' });
     assert.ok(slot.agentRuns);
     assert.deepEqual(slot.owner, { mode: 'interactive', key: 'node-a' });
+    await slot.agentRuns.invoke('list_agents', {});
     assert.deepEqual(bindings, [{
       runtimeId: 'kiro', sessionId: 'kiro-session-a', owner: chatOwner('node-a'),
       ownerUserId: 'owner-a', workspaceId: 'ws-a', nodeId: 'node-a',
@@ -365,7 +366,13 @@ describe('AcpAgentRuntime host sessions port', () => {
     t.mock.method(AcpClient.prototype, 'initialize', async () => {});
     t.mock.method(AcpClient.prototype, 'cancel', async () => false);
     rt.pool.set('/tmp/a', { needsSessionRecovery: () => true, hasHealthyWork: () => false, shutdown: async () => {} });
+    // The replacement process opens the thread in Default; Plan is put back before the client is used.
+    const modeSets: string[] = [];
+    t.mock.method(AcpClient.prototype, 'setMode', async (sid: string, mode: string) => { modeSets.push(`${sid}:${mode}`); });
+    rt.sessionCurrentMode.set(child.nativeSessionId!, 'plan');
+    rt.loadAcpSession = async ({ sessionId }: { sessionId: string }) => ({ sid: sessionId, modes: { currentModeId: 'default' } });
     assert.ok(await runtime.recoverCancelledSession(child.nativeSessionId!, '/tmp/a') instanceof AcpClient);
+    assert.deepEqual(modeSets, [`${child.nativeSessionId}:plan`]);
     await runtime.releaseSession('port-child');
     for (const id of ['port-parent', 'port-child']) assert.equal(sessionRegistry.getSession(id), undefined, id);
     assert.deepEqual(calls, [
@@ -400,4 +407,40 @@ test('AcpAgentRuntime refuses the old positional arguments with a TypeError', as
   const runtime = new AcpAgentRuntime({ host, bridge, defaultCwd: '/tmp/default' });
   assert.deepEqual(runtime.descriptor.topology.toolDelivery, []);
   await runtime.shutdown();
+});
+
+describe('AcpAgentRuntime recovery keeps the session mode', () => {
+  function recoverable(loadedMode: string, setMode: (sid: string, mode: string) => Promise<void>) {
+    const runtime = new AcpAgentRuntime({ bridge, mcpSlots: fakeMcpRegistry(), defaultCwd: '/tmp/default', host: michiTestHost() });
+    const rt = runtime as any;
+    rt.sessionCurrentMode.set('sid-1', 'plan');
+    rt.sessionCwd.set('sid-1', '/tmp/a');
+    const calls: string[] = [];
+    // The respawn purges the session's mode, as the real one does.
+    rt.forceRespawn = async () => { rt.sessionCurrentMode.delete('sid-1'); };
+    rt.ensureClient = async () => ({ setMode: async (sid: string, mode: string) => { calls.push(`${sid}:${mode}`); await setMode(sid, mode); } });
+    rt.loadAcpSession = async ({ sessionId }: { sessionId: string }) => {
+      rt.sessionCurrentMode.set(sessionId, loadedMode);
+      return { sid: sessionId, modes: { currentModeId: loadedMode } };
+    };
+    return { runtime, rt, calls };
+  }
+
+  test('recoverSession puts the previous mode back on the reloaded session', async () => {
+    const { runtime, rt, calls } = recoverable('default', async () => {});
+    assert.equal(await runtime.recoverSession('sid-1', '/tmp/a'), true);
+    assert.deepEqual(calls, ['sid-1:plan']);
+    assert.equal(rt.sessionCurrentMode.get('sid-1'), 'plan');
+  });
+
+  test('recoverSession sets nothing when the reload already holds the mode', async () => {
+    const { runtime, calls } = recoverable('plan', async () => {});
+    assert.equal(await runtime.recoverSession('sid-1', '/tmp/a'), true);
+    assert.deepEqual(calls, []);
+  });
+
+  test('recoverSession fails, so the prompt is not resent, when the mode cannot be put back', async () => {
+    const { runtime } = recoverable('default', async () => { throw new Error('set_mode refused'); });
+    assert.equal(await runtime.recoverSession('sid-1', '/tmp/a'), false);
+  });
 });

@@ -8,8 +8,8 @@ const POLICY: DelegationPolicyV1 = {
   version: 1, scope: 'workspace', scopeId: 'ws-1', revision: 1, updatedAt: 1, nativeSubagents: 'redirect',
   profiles: { 'codex-quick': { runtimeId: 'codex' } },
   rules: [
-    { taskClass: 'simple_research', profile: 'codex-quick', access: 'read_only', when: 'one question' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'git_worktree' },
+    { taskClass: 'simple_research', profile: 'codex-quick', access: 'read', when: 'one question' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'write' },
   ],
 };
 
@@ -19,9 +19,9 @@ describe('Claude\'s own subagents under the delegation policy', () => {
     const policyFor = createNativeSubagentPolicy({ isEnabled: () => true, policyFor: (owner, nodeId) => { seen.push(`${owner}/${nodeId}`); return POLICY; } });
     assert.deepEqual(policyFor(chatOwner('n-1'), null), {
       mode: 'redirect',
-      message: 'Your own subagent tool is off in this chat: its delegation policy (the workspace setting) hands this work to Michi\'s Agent Runs. '
-        + 'Call spawn_agent {"taskClass":"simple_research","task":"<a self-contained task>"} instead, with one of these task classes: '
-        + 'simple_research (one question); simple_exec. Do work no class covers yourself.',
+      message: 'Your own subagent tool is off in this chat: its delegation policy (the workspace setting) uses Michi\'s Agent Runs. '
+        + 'For long or parallel work, call spawn_agent {"taskClass":"simple_research","task":"<a self-contained task>"} instead, with one of these task classes: '
+        + 'simple_research (one question); simple_exec. Handle quick tasks, unclassified work and tasks needing this session’s access yourself.',
     });
     assert.deepEqual(seen, ['local-user/n-1']);
   });

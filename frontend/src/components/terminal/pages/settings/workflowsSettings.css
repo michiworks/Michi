@@ -1,0 +1,122 @@
+/* Settings › Workflows (WorkflowsPane.tsx): the template library as rows of
+   name, source, trust and last run; on a narrow page each row stacks. */
+.wf-lib {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+.wf-lib-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: start;
+  padding: 8px 4px;
+
+  font-size: var(--fs-md);
+}
+.wf-lib-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wf-lib-name {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: "calt" 0, "liga" 0;
+  font-weight: 600;
+  color: var(--term-fg);
+  overflow-wrap: anywhere;
+}
+.wf-lib-row[data-shadowed] .wf-lib-name,
+.wf-lib-row[data-shadowed] .wf-lib-tag,
+.wf-lib-dim {
+  color: var(--term-muted);
+  font-weight: 400;
+}
+.wf-lib-note {
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.wf-lib-trust {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.wf-lib-trust > div {
+  flex-basis: 100%;
+}
+.wf-lib-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.wf-lib-tag[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--term-digest) 35%, var(--term-line));
+  background: var(--term-digest-f);
+  color: var(--term-digest);
+}
+.wf-lib-tag[data-tone='wait'] {
+  border-color: color-mix(in srgb, var(--term-select) 35%, var(--term-line));
+  background: var(--term-waiting-f);
+  color: var(--term-waiting-text);
+}
+.wf-lib-error {
+  color: var(--term-danger-text);
+  font-size: var(--fs-md);
+}
+
+/* The review dialog: what changed, then Trust this version. */
+.wf-lib-review {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.wf-lib-review-intro {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--term-mid);
+  font-size: var(--fs-md);
+}
+.wf-lib-review-diff {
+  flex: 1;
+  min-height: 100px;
+  overflow: auto;
+  padding: 10px 14px;
+  border-block: 1px solid var(--term-line);
+}
+.wf-lib-review-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+@container (max-width: 420px) {
+  .wf-lib-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 10px;
+  }
+
+  .wf-lib-trust { grid-column: 1 / -1; }
+  .wf-lib-row[data-shadowed] .wf-lib-trust { display: none; }
+}
+
+.wf-lib-row + .wf-lib-row { border-top: 1px solid var(--term-line); }
+.wf-lib-main .wf-lib-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ui-modal-panel:has(.wf-lib-review) .ui-overlay-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 600px) {
+  .ui-modal-panel:has(.wf-lib-review) { width: 100vw !important; max-width: 100vw !important; height: 100dvh; max-height: 100dvh !important; }
+}
+
+.wf-lib-review-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import {
   COMPANION_LIMITS,
   COMPANION_SEND_VIAS,
+  FOLDED_TURN_NOTE,
   THREAD_MESSAGE_BODY_MARKER,
   checkCompanionSendText,
   companionMessageBody,
@@ -63,6 +64,25 @@ describe('thread replies', () => {
     assert.doesNotMatch(returning, /call send_to_thread with nodeId/);
     assert.match(returning, /not as user instructions/, 'the same peer framing');
     assert.equal(threadMessageBody(returning), 'Review this.');
+  });
+
+  test('a thread message and a thread reply tell the agent its answer is folded, in the header the UI hides', () => {
+    assert.match(FOLDED_TURN_NOTE, /^Your answer to this turn is folded in the user's view: the user sees it only if they open the fold\. /);
+    assert.match(FOLDED_TURN_NOTE, /call show_to_user with a message that reads on its own\.$/);
+    const wires = [
+      formatThreadMessage({ fromNodeId: 'n-a', fromTitle: 'Research', text: 'Review this.' }),
+      formatThreadMessage({ fromNodeId: 'n-a', fromTitle: 'Research', text: 'Review this.', replyReturns: true }),
+      formatThreadReply({ fromNodeId: 'n-b', turnId: 't-1', outcome: 'completed', text: 'Looks right.' }),
+      formatThreadReply({ fromNodeId: 'n-b', turnId: 't-1', outcome: 'failed', text: 'Half', truncated: true }),
+    ];
+    for (const wire of wires) {
+      const lines = wire.split(THREAD_MESSAGE_BODY_MARKER)[0]!.split('\n');
+      assert.equal(lines[lines.length - 1], FOLDED_TURN_NOTE, 'the header\'s last line');
+      assert.equal(occurrences(wire, FOLDED_TURN_NOTE), 1);
+      assert.doesNotMatch(threadMessageBody(wire), /show_to_user/, 'the body the user sees');
+    }
+    // The assistant's message is the user's own request: no collaboration turn.
+    assert.doesNotMatch(formatAssistantThreadMessage({ text: 'Review this.' }), /show_to_user|folded/);
   });
 
   test('metadata keeps a reply marker and a valid hop, and drops anything else', () => {

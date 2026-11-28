@@ -17,11 +17,15 @@ import {
 } from "./dbRepository";
 import { AgentDefinitionService } from "./agentDefinitionService";
 import { getDb } from "./db";
-import { acquireSessionRestoreLock, loadNativeSession, NativeResumeFailedError, nativeResumeIdFor } from './nativeResume';
+import { acquireSessionRestoreLock, loadNativeSession, nativeResumeIdFor } from './nativeResume';
 import { buildCompatibleResumeContext, chooseResumeStrategy, normalizeResumeSignature } from './resumeStrategy';
 import { rebuildInheritance } from './sessionRestore';
 import { chatHub } from '../agents/chatHub';
+import { ParentSessionBusyError } from '../agents/requestedTurnStart';
 import { AssistantBindingError, resolveAssistantBindingForSession, type AssistantSessionBinding } from '../assistant/binding';
+import { currentAssistantNodeId } from '../assistant/store';
+import { LOCAL_AGENT_OWNER_ID } from './agentOwner';
+import { michiPause } from './michiPause';
 import { getCompanionSettings } from './companion/settings';
 import { sessionReplayHistory, sessionReplayTranscript } from '../agents/sessionReplayView';
 import { chatOwner } from '../agents/ownerMapping';
@@ -176,9 +180,20 @@ export function primaryAgentSessionOptions(binding: PrimaryAgentBinding | null):
  * (where Kiro isn't registered) can still construct a ChatManager — the
  * Kiro-specific getModeCatalog then returns an empty catalog.
  */
+/**
+ * ChatManager.keepAssistantResident's backoff: the wait after a first
+ * restore, the most it grows to, and how long a restored process must keep
+ * running for the next restore to count as a first one again.
+ */
+const RESIDENT_RETRY_MS = 60_000;
+const RESIDENT_RETRY_MAX_MS = 60 * 60_000;
+const RESIDENT_STABLE_MS = 10 * 60_000;
+
 export class ChatManager {
     /** The check-in sessions this process opened: what their discard needs, as they were opened. */
     private readonly ephemeralOpened = new Map<string, { cwd: string; profileHash: string | null }>();
+    /** keepAssistantResident's restores since one last stayed running, when the next may start, and when the last succeeded. */
+    private readonly resident = { attempts: 0, retryAt: 0, restoredAt: 0 };
 
     constructor(
         private readonly runtime: AcpAgentRuntime | undefined,
@@ -407,6 +422,63 @@ export class ChatManager {
             }
         }
         return released;
+    }
+
+    /**
+     * Keep the Michi assistant's conversation restored, so a message to it
+     * does not wait for its runtime process to start: a cold Claude resume
+     * takes 2-4 s to its first output, a started one under 0.1 s. The idle
+     * sweep still releases it like any chat, which replaces a long-lived
+     * process with one that reads the current settings; this then restores
+     * it in the background, as it does after a restart or once its process
+     * has exited. Only a conversation that resumes natively is restored: a
+     * new one starts from the runtime's warm processes anyway. Nothing
+     * starts while Michi is paused. Restores that fail, or whose process
+     * stops within ten minutes, back off, doubling up to an hour apart.
+     * True when it restored the conversation.
+     */
+    async keepAssistantResident(now: () => number = Date.now): Promise<boolean> {
+        if (process.env.MICHI_CLOUD === "1" || chatHub.isShuttingDown()) return false;
+        const nodeId = currentAssistantNodeId();
+        const node = nodeId ? getNode(nodeId) : null;
+        if (!nodeId || !node) return false;
+        const live = sessionRegistry.peekLiveSession(nodeId);
+        if (live && live.isAlive?.() !== false) {
+            if (now() - this.resident.restoredAt >= RESIDENT_STABLE_MS) Object.assign(this.resident, { attempts: 0, retryAt: 0 });
+            return false;
+        }
+        if (now() < this.resident.retryAt || chatHub.isBusy(nodeId) || michiPause(LOCAL_AGENT_OWNER_ID, now()).paused) return false;
+        const runtime = getRuntime(node.runtime_id ?? "");
+        if (!runtime?.loadSession || !runtime.capabilities.nativeResume || !nativeResumeIdFor(runtime, node)
+            || !isNativeResumeEnabled(runtime.id)) return false;
+        this.resident.attempts += 1;
+        this.resident.retryAt = now() + Math.min(RESIDENT_RETRY_MAX_MS, RESIDENT_RETRY_MS * 2 ** (this.resident.attempts - 1));
+        try {
+            if (live) await this.releaseExitedSession(nodeId, live);
+            const session = await this.ensureParentSession({ ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: node.workspace_id, nodeId });
+            if (session) {
+                this.resident.restoredAt = now();
+                log.info('chat', 'assistant conversation restored in the background', { nodeId, runtimeId: session.runtimeId, attempt: this.resident.attempts });
+            }
+            return !!session;
+        } catch (error) {
+            log.warn('chat', 'assistant conversation background restore failed', {
+                nodeId, attempt: this.resident.attempts, error: error instanceof Error ? error.message : String(error),
+            });
+            return false;
+        }
+    }
+
+    /** Drop a session whose process has exited, under the node's restore lock, unless a turn or another restore took it meanwhile. */
+    private async releaseExitedSession(nodeId: string, session: AgentSession): Promise<void> {
+        const unlock = await acquireSessionRestoreLock(nodeId);
+        try {
+            if (sessionRegistry.peekLiveSession(nodeId) !== session || chatHub.isBusy(nodeId)) return;
+            await getRuntime(session.runtimeId)?.releaseSession(session.id, session.owner ?? chatOwner(nodeId));
+            if (sessionRegistry.peekLiveSession(nodeId) === session) sessionRegistry.dropSession(session.id);
+        } finally {
+            unlock();
+        }
     }
 
     /**
@@ -735,9 +807,10 @@ export class ChatManager {
         if (input.maintenance && live && (live.runtimeProfileHash ?? null) !== maintenanceHash) {
             throw new Error('A different runtime profile is already bound to this scheduled maintenance node');
         }
-        if (chatHub.holdsSession(input.nodeId)) {
-            throw new NativeResumeFailedError(new Error('Cannot reload an active parent turn'));
-        }
+        // Not only a turn holding the session: a person's turn claiming the chat
+        // before its begin commits, or a queued self-turn that captured this
+        // session, would lose it to the reload too.
+        if (!chatHub.isFree(input.nodeId)) throw new ParentSessionBusyError();
         if (live) {
             await getRuntime(live.runtimeId)?.releaseSession(live.id);
             sessionRegistry.dropSession(live.id);

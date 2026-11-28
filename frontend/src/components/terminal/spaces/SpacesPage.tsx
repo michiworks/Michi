@@ -15,6 +15,7 @@ import { Button } from '../../ui/controls';
 import { homeDateLabel } from './home/homeFormat';
 import './spaces.css';
 import '../rail/rail.css';
+import { LoadingNote } from '../../ui/Loading';
 
 export type NativePageRoute = SpaceRoute;
 export { OPEN_NATIVE_PAGE_EVENT, openNativePageRoute, type OpenNativePageRoute } from '../../../state/pages/nativePageRoute';
@@ -110,7 +111,7 @@ export function SpacesHome({ now }: { now?: Date }) {
           <span className="spaces-home__date">{homeDateLabel(now ?? new Date())}</span>
         </div>
       </header>
-      <p className="space-doc__status" role="status">Loading Home…</p>
+      <LoadingNote className="space-doc__status" label="Loading Home…" />
     </div>
   </main>;
   return <React.Suspense fallback={loading}><SpacesHomeView now={now} /></React.Suspense>;

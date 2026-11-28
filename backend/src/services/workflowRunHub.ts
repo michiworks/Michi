@@ -244,6 +244,15 @@ export class WorkflowRunHub {
     return () => { this.listeners.delete(listener); };
   }
 
+  /**
+   * The runs live in this process now, with their owners. Once recover()
+   * and settleDeferred() have run (startup), every open run is among them:
+   * the stored ones an earlier process left open are closed by then.
+   */
+  liveRuns(): Array<{ ownerUserId: string; run: WorkflowRunDtoV1 }> {
+    return [...this.live.values()].map((entry) => ({ ownerUserId: entry.ownerUserId, run: entry.run }));
+  }
+
   /** Write pending snapshots now (shutdown, tests). */
   flush(): void {
     for (const entry of this.live.values()) {

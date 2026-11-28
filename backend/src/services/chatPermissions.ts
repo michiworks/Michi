@@ -41,7 +41,8 @@ export function readChatPermissionSettings(userId?: string | null): ChatPermissi
   // native sandboxes. Migrate it to global Trust, once, in the durable store.
   const bypass = process.env.MICHI_CLOUD !== '1' && readPrefs()?.bypassPermissions === true;
   const settings: ChatPermissionSettings = bypass ? { global: true, mode: 'trust' } : { ...DEFAULT_CHAT_PERMISSION_SETTINGS };
-  writeChatPermissionSettings(settings, userId);
+  // Initializing the stored default is a read. Only an explicit settings change revokes grants.
+  getDb().prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(settingsKey(userId), JSON.stringify(settings));
   return settings;
 }
 

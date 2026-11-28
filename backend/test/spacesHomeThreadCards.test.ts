@@ -91,8 +91,6 @@ test('the thread cards route takes the page workspace and a bounded nodeIds list
     assert.equal((await fetch(`${base}?workspaceId=ws&nodeIds=asked,,quiet`)).status, 400);
     assert.equal((await fetch(`${base}?nodeIds=asked`)).status, 400);
     assert.equal((await fetch(`${base}?workspaceId=ws&nodeIds=asked&state=done`)).status, 400);
-    // The All threads list no longer takes nodeIds.
-    assert.equal((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/spaces-home/conversations?nodeIds=asked`)).status, 400);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

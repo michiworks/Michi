@@ -1,6 +1,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isRegisteredLiveSession, SessionChangedError, startUnderRestoreLock } from '../src/agents/requestedTurnStart';
+import { isRegisteredLiveSession, ParentSessionBusyError, SessionChangedError, startUnderRestoreLock } from '../src/agents/requestedTurnStart';
+import { NativeResumeFailedError } from '../src/services/nativeResume';
 import { clearAllSessions, dropSession, registerSession } from '../src/agents/sessionRegistry';
 import type { AgentSession } from '../src/agents/types';
 
@@ -29,4 +30,12 @@ test('starts nothing on a session that is no longer the live one', async () => {
   registerSession(session('chat'), null);
   await assert.rejects(startUnderRestoreLock(() => {}, opened, isRegisteredLiveSession, start), SessionChangedError);
   assert.equal(starts, 0);
+});
+
+test('a busy parent is still a failed restore to its routes, with the same cause', () => {
+  const error = new ParentSessionBusyError();
+  assert.ok(error instanceof NativeResumeFailedError);
+  assert.equal(error.name, 'ParentSessionBusyError');
+  assert.equal((error.cause as Error).message, 'Cannot reload an active parent turn');
+  assert.equal(new SessionChangedError() instanceof NativeResumeFailedError, false, 'a changed session is not busy');
 });

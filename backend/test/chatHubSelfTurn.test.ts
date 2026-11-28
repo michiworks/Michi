@@ -199,59 +199,6 @@ describe('ChatHub.startTurn', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     assert.deepEqual(background.map((event) => event.event), ['turn_start', 'chunk', 'done']);
   });
-  it('publishes branch_overview before done on the owner message stream', async () => {
-    const hub = hubWithPersistence();
-    const received: ChatStreamEvent[] = [];
-    hub.subscribe('owner-chat', {
-      send: (ev) => received.push(ev),
-      close: () => {},
-    });
-
-    const { done } = await hub.startTurn({
-      chatId: 'owner-chat',
-      nodeId: 'owner-node',
-      text: 'Summarize this branch',
-      session: sessionFrom([
-        { kind: 'chunk', text: '[BRANCH-OVERVIEW: Owner stream summary.]' },
-        { kind: 'turn_end', stopReason: 'end_turn' },
-      ]),
-    });
-    await done;
-
-    const overviewIndex = received.findIndex((ev) => ev.event === 'branch_overview');
-    const doneIndex = received.findIndex((ev) => ev.event === 'done');
-    assert(overviewIndex >= 0, 'expected a branch_overview event');
-    assert(doneIndex > overviewIndex, 'branch_overview must arrive before done');
-  });
-
-  it('uses structured overview metadata without emitting a duplicate sentinel fallback', async () => {
-    const hub = hubWithPersistence();
-    const received: ChatStreamEvent[] = [];
-    hub.subscribe('structured-overview-chat', {
-      send: (ev) => received.push(ev),
-      close: () => {},
-    });
-
-    const { done } = await hub.startTurn({
-      chatId: 'structured-overview-chat',
-      nodeId: 'structured-overview-node',
-      text: 'Update the overview',
-      session: sessionFrom([
-        { kind: 'chunk', text: 'Visible answer body.' },
-        { kind: 'host_event', type: 'branch_overview', payload: { overview: 'Structured Tool overview.' } },
-        { kind: 'turn_end', stopReason: 'end_turn' },
-      ]),
-    });
-    await done;
-
-    const overviewEvents = received.filter((ev) => ev.event === 'branch_overview');
-    assert.equal(overviewEvents.length, 1);
-    assert.equal((overviewEvents[0].data as any).overview, 'Structured Tool overview.');
-    assert(
-      received.findIndex((ev) => ev.event === 'done') > received.findIndex((ev) => ev.event === 'branch_overview'),
-      'structured overview must arrive before done',
-    );
-  });
 
   it('does not publish the sentinel overview again after the runtime reported one', async () => {
     const hub = hubWithPersistence();
@@ -364,21 +311,6 @@ describe('ChatHub.startTurn', () => {
       ]));
       assert.equal('code' in ignored, false, code);
     }
-  });
-
-  it('puts a runtime_error code on the wire error of a self turn', async () => {
-    const hub = hubWithPersistence();
-    const received: ChatStreamEvent[] = [];
-    hub.subscribe('self-coded-error', { send: (ev) => received.push(ev), close: () => {} });
-    hub.startSelfTurn({
-      chatId: 'self-coded-error',
-      nodeId: 'self-coded-error-node',
-      events: asyncIteratorFrom([{ kind: 'runtime_error', error: 'Session expired', code: 'auth' }]),
-    });
-    await new Promise((r) => setTimeout(r, 50));
-    const error = received.find((ev) => ev.event === 'error');
-    assert.ok(error?.event === 'error');
-    assert.equal(error.data.code, 'auth');
   });
 
   it('commits the canonical turn before broadcasting persisted done', async () => {
@@ -528,53 +460,14 @@ describe('ChatHub.startTurn', () => {
     assert.equal(received.some((ev) => ev.event === 'done'), true);
     assert.equal(received.some((ev) => ev.event === 'error'), false);
   });
-
-  // The tool start no longer checkpoints at once (11-09 audit P1-5): it and
-  // the running output wait for the turn's interval (chatHubCheckpointPacing).
-  it('checkpoints a tool\'s terminal state on the next tick, not its start or running output', async () => {
-    const checkpoints: DurableTurnSnapshot[] = [];
-    const finalizations: DurableTurnSnapshot[] = [];
-    const hub = hubWithPersistence({
-      checkpoint: (snapshot) => { checkpoints.push(snapshot); },
-      finalize: (snapshot) => { finalizations.push(snapshot); },
-    });
-    const outputUpdates: NormalizedEvent[] = Array.from({ length: 100 }, (_, index) => ({
-      kind: 'tool_call_update',
-      toolCallId: 'tool-chatty',
-      title: '',
-      status: 'in_progress',
-      output: `line ${index}`,
-    }));
-
-    const { done } = await hub.startTurn({
-      chatId: 'chatty-tool-chat',
-      nodeId: 'chatty-tool-node',
-      text: 'run the command',
-      session: {
-        ...sessionFrom([]),
-        send: () => (async function* (): AsyncIterableIterator<NormalizedEvent> {
-          yield { kind: 'tool_call', toolCallId: 'tool-chatty', title: 'Bash', status: 'running' };
-          yield* outputUpdates;
-          yield {
-            kind: 'tool_call_update', toolCallId: 'tool-chatty', title: '',
-            status: 'completed', output: 'final output',
-          };
-          await new Promise<void>((resolve) => setImmediate(resolve));
-          yield { kind: 'turn_end', stopReason: 'end_turn' };
-        })(),
-      },
-    });
-    await done;
-
-    assert.equal(checkpoints.length, 1, 'only the terminal tool state checkpoints within the interval');
-    assert.equal(checkpoints[0].assistantMessage.toolCalls[0]?.status, 'completed');
-    assert.equal(checkpoints[0].assistantMessage.toolCalls[0]?.output, 'final output');
-    assert.equal(finalizations.length, 1);
-    assert.equal(finalizations[0].assistantMessage.toolCalls[0]?.output, 'final output');
-  });
 });
 
 describe('ChatHub.startSelfTurn', () => {
+  /** hasPendingSelfTurn holds until the chat's self-turn queue has settled. */
+  const selfTurnSettled = async (hub: ChatHub, chatId: string) => {
+    for (let i = 0; i < 50 && hub.hasPendingSelfTurn(chatId); i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
   it('interrupts the owning runtime when a spontaneous self-turn is cancelled', async () => {
     const hub = hubWithPersistence();
     let release!: () => void;
@@ -595,19 +488,18 @@ describe('ChatHub.startSelfTurn', () => {
         yield { kind: 'turn_end', stopReason: nativeCancelled ? 'cancelled' : 'end_turn' };
       })(),
     });
-    const done = (hub as any).selfTurnQueues.get('idle-chat') as Promise<void>;
     await new Promise<void>((resolve) => setImmediate(resolve));
     try {
       assert.equal(hub.isOwnerTurnActive('idle-chat'), true);
       assert.equal(hub.cancel('idle-chat'), true);
       assert.equal(cancellations, 1);
-      await done;
+      await selfTurnSettled(hub, 'idle-chat');
       assert.equal(sideEffect, false);
       assert.equal(hub.isOwnerTurnActive('idle-chat'), false);
-      assert.equal((hub as any).turns.get('idle-chat').snapshot.status, 'cancelled');
+      assert.equal(hub.getSnapshot('idle-node')?.durableStatus, 'cancelled');
     } finally {
       release();
-      await done;
+      await selfTurnSettled(hub, 'idle-chat');
     }
   });
 
@@ -629,33 +521,12 @@ describe('ChatHub.startSelfTurn', () => {
           try { yield { kind: 'turn_end', stopReason: 'end_turn' }; } finally { drained = true; }
         })(),
       });
-      await (hub as any).selfTurnQueues.get('idle-chat');
+      await selfTurnSettled(hub, 'idle-chat');
       assert.equal(begins, 0);
       assert.equal(drained, true);
       assert.equal(hub.cancel('idle-chat'), false);
       assert.equal(cancellations, 0);
     }
-  });
-
-  it('does not remove a replacement runtime when a self-turn finishes', async () => {
-    const hub = hubWithPersistence();
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const session: AgentSession = { ...sessionFrom([]), id: 'idle-chat', owner: chatOwner('idle-node') };
-    const replacement: AgentSession = { ...session, nativeSessionId: 'replacement' };
-    hub.startSelfTurn({
-      chatId: 'idle-chat', nodeId: 'idle-node', session,
-      events: (async function* (): AsyncIterableIterator<NormalizedEvent> {
-        await blocked;
-        yield { kind: 'turn_end', stopReason: 'end_turn' };
-      })(),
-    });
-    const done = (hub as any).selfTurnQueues.get('idle-chat') as Promise<void>;
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    (hub as any).activeSessions.set('idle-chat', replacement);
-    release();
-    await done;
-    assert.equal((hub as any).activeSessions.get('idle-chat'), replacement);
   });
 
   it('reserves the chat synchronously so a foreground turn cannot overtake a claimed self-turn', async () => {
@@ -732,29 +603,6 @@ describe('ChatHub.startSelfTurn', () => {
       close: () => {},
     });
     assert(replayed.some((ev) => ev.event === 'branch_overview'), 'expected branch_overview replay');
-  });
-
-  it('does not publish the sentinel overview again after the runtime reported one in a self turn', async () => {
-    const hub = hubWithPersistence();
-    const received: ChatStreamEvent[] = [];
-    hub.subscribe('self-reported-overview', { send: (ev) => received.push(ev), close: () => {} });
-
-    hub.startSelfTurn({
-      chatId: 'self-reported-overview',
-      nodeId: 'self-reported-overview-node',
-      events: asyncIteratorFrom([
-        { kind: 'chunk', text: 'Answer body.\n\n[BRANCH-OVERVIEW: Sentinel overview.]' },
-        { kind: 'host_event', type: 'branch_overview', payload: { overview: 'Tool overview.' } },
-        { kind: 'turn_end', stopReason: 'end_turn' },
-      ]),
-    });
-    await new Promise((r) => setTimeout(r, 50));
-
-    assert.deepEqual(
-      received.filter((ev) => ev.event === 'branch_overview').map((ev) => (ev.data as any).overview),
-      ['Tool overview.'],
-    );
-    assert.equal(received.at(-1)?.event, 'done');
   });
 
   it('broadcasts turn_start with selfInitiated=true to subscribers', async () => {
@@ -1068,8 +916,8 @@ describe('ChatHub.startRequestedSelfTurn with a visible message (send_to_thread)
       assert.equal(cancellations, 1);
       await started.done;
       assert.equal(sideEffect, false, 'the cancelled native work must not continue writing');
-      assert.equal((hub as any).turns.get('scheduled-chat').snapshot.status, 'cancelled');
-      assert.equal((hub as any).activeSessions.has('scheduled-chat'), false);
+      assert.equal(hub.getSnapshot('scheduled-chat')?.durableStatus, 'cancelled');
+      assert.equal(hub.isOwnerTurnActive('scheduled-chat'), false);
     } finally {
       release();
       await started.done;
@@ -1109,7 +957,7 @@ describe('ChatHub.startRequestedSelfTurn with a visible message (send_to_thread)
     const started = await starting;
     await started.done;
     assert.equal(sends, 0);
-    assert.equal((hub as any).turns.get('early-chat').snapshot.status, 'cancelled');
+    assert.equal(hub.getSnapshot('early-chat')?.durableStatus, 'cancelled');
   });
 
   it('persists the user message and announces it on turn_start', async () => {

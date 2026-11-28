@@ -1,4 +1,6 @@
 import { sessionModeCatalog } from '../../state/sessionModeCatalog';
+import { runtimeCompactCommand, runtimeHarnessFor, runtimeModesSupported } from '../../state/runtimeOptions';
+import { usePaneModeCatalog } from '../../hooks/usePaneModeCatalog';
 import { turnErrorAction } from '../../state/turnErrorRecovery';
 import { ChatCommandResult } from './ChatCommandResult';
 import { effectiveChatPermissionChoice, usePermissionPreferences } from '../../hooks/usePermissionPreferences';
@@ -44,20 +46,26 @@ import { adoptCompanionAssistant, getCompanionAssistant } from '../../state/comp
 import { appendAttachmentsSentinel } from '../../lib/composerAttachments';
 import { checkRuntimeHealth } from '../../services/api';
 import { companionPostRunId, shouldSteerInsteadOfQueue, type BlockAnswerSource } from 'michi-shared';
-import { useRuntimeCatalog } from '../../hooks/useRuntimeCatalog';
+import { useRuntimeCatalog, useWarmRuntimeCatalogs } from '../../hooks/useRuntimeCatalog';
+import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
 import { resolveNodeBinding, type PendingNodeBindingOverride } from '../../state/nodeBindingResolution';
 import { useRuntimeLabel, useSkillCatalog } from '../../state/skillCatalog';
 import { buildSlashEntries, keepsSlashPick, liveSlashCommands, pickedSlashEntry, resolveSlashRun, type SlashPick } from '../../state/slashEntries';
 import type { ChatMessage, CreateChildChatOptions, PendingComment, SendBindingMeta, UserSendMeta } from '../../state/chatTypes';
+import { isUnreadCandidate } from '../../state/sidebarSelectors';
 import { isCountedReply } from '../../state/completionFacts';
 import { appendComposerLine, mergeComposerDraft, prependToDraft } from '../../state/composerDraft';
 import { composeQueuedBatch } from '../../state/queueFlush';
 import UploadProgressBar from '../UploadProgressBar';
 import PermissionBanner from './PermissionBanner';
+import { useAgentRunPermission } from './agentRuns/AgentRunControls';
+import { permissionCopy, permissionTool } from './permissionCopy';
+import { markAskAnsweredInChat } from './askAnsweredInChat';
 import MergeBanner from './MergeBanner';
 import PaneFind from './PaneFind';
 import { useProgressiveMount } from './progressiveMount';
 import { flashMatchOverlay } from './paneFindMatches';
+import { FindQueryContext, usePaneFindFolds } from './findFolds';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
 import { isPhoneLayout, usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { closeCompanionPanel } from '../../state/companion/companionPanel';
@@ -65,13 +73,15 @@ import { navPageEvent } from '../../state/appEvents';
 import { useHoldScrollOnKeyboard } from '../../hooks/useHoldScrollOnKeyboard';
 import { blurWithin, useDismissKeyboardOnDrag } from '../../hooks/useDismissKeyboardOnDrag';
 import { PaneMessageList } from './PaneMessageList';
+import { isAgentRunWakeInput, isPersonTranscriptMessage } from './messageRuns';
+import { ToolPathRootsContext } from './AgentLineBlocks';
 import { ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { ChatBlocksHostContext, type ChatBlocksHost } from './ChatBlocksView';
 import { chatBlockFollowUps, sameChatBlockFollowUps } from './chatBlocks/chatBlockFollowUps';
 import type { ChatBlockSend } from './chatBlocks/useChatBlockAnswer';
 import { failedPlanStep, useMultiModelBranch } from './multiModelBranch';
 import { TranscriptScrubber } from './TranscriptScrubber';
-import { PaneComposerPreBlocks, type PanePendingAttachment } from './PaneComposerPreBlocks';
+import { PaneComposerPreBlocks, queueSteer, type PanePendingAttachment } from './PaneComposerPreBlocks';
 import { PaneComposerActions, type PaneComposerSendMode } from './PaneComposerActions';
 import { PaneComposerToolbarLeft, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
 import { ComposerModelTrigger } from './ComposerModelTrigger';
@@ -81,6 +91,7 @@ import { FileDropOverlay, PaneDropIndicator } from './PaneDragOverlays';
 import { nextFollowScrollTop } from './scrollPinning';
 import { readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
 import { glideToTail } from './sendScroll';
+import { DISCLOSURE_HOLD_SETTLE_MS, holdColumn, relaxColumnHold } from './disclosureHold';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { claimSourceJump, requestMessageJump, useSourceJump } from '../../state/sourceNav/sourceNav';
 import { useRunningClaudeWorkflow } from '../../state/workflowDomain';
@@ -124,21 +135,25 @@ const USER_CLICK_LAYOUT_WINDOW_MS = 300;
 /** How long tail-following outlasts a stream, while the finished answer settles. */
 const TAIL_SETTLE_MS = 400;
 
-/** The transcript and the clicked message as they were when a click landed. */
+/** The transcript, the clicked message and what the clicked control opens, as they were when a click landed. */
 interface UserClickLayout {
   scrollHeight: number;
   block: HTMLElement | null;
   blockHeight: number;
+  /** The clicked control's `aria-controls` target: Explore further sits in the answer's meta line, its rows after the answer. */
+  controlled: HTMLElement | null;
+  controlledHeight: number;
 }
 
 /**
  * A click changed the layout when the message it landed in changed height
- * (or it landed outside one). Output streaming into another message within
- * the click's window is still output to follow: a Copy during a reply keeps
- * the pane tailing it.
+ * (or it landed outside one), or what the clicked control opens did. Output
+ * streaming into another message within the click's window is still output
+ * to follow: a Copy during a reply keeps the pane tailing it.
  */
 function clickChangedLayout(click: UserClickLayout): boolean {
   if (!click.block || !click.block.isConnected) return true;
+  if (click.controlled && click.controlled.offsetHeight !== click.controlledHeight) return true;
   return click.block.offsetHeight !== click.blockHeight;
 }
 
@@ -172,45 +187,19 @@ export interface PaneScrollEntry {
   offset: number;
   /** Pane was left pinned within 24px of the bottom (and not mid-stream). */
   atBottom: boolean;
-  /**
-   * Max message createdAt present when the pane was left. Messages newer
-   * than this landed after the user last had the pane open — the unread
-   * horizon. Deliberately independent of node.viewedAt, which activateTree
-   * resets to Date.now() in the same click that opens the pane, before the
-   * pane can read it.
-   */
+  /** Newest timestamp at save, retained for older clients reading the cache. */
   lastSeen: number;
 }
 
-/**
- * Where the first unseen message sits after an unread restore, as a fraction
- * of the viewport height from the top — upper-middle, so what the reader
- * missed starts high enough to read on from.
- */
-const UNSEEN_TOP_FRACTION = 0.3;
-/** However long the question above it, an unread reply starts no lower than this fraction of the viewport. */
-const UNREAD_REPLY_MAX_FRACTION = 0.5;
+type OpenUnread = ChatNodeState['unreadOnOpen'];
 
 export interface PaneRestoreTarget {
-  /**
-   * unseen — anchorId is the first message the reader has not seen: the
-   *          question of the first unread reply (replyId) when the backend
-   *          keeps completion facts, else the first message newer than the
-   *          saved lastSeen horizon; park it at UNSEEN_TOP_FRACTION of the
-   *          viewport height (offset is unused and 0).
-   * anchor — anchorId is the message that topped the viewport when the pane
-   *          was left mid-history; put its top back at the saved offset.
-   * bottom — pin to the bottom (first visit on this device, left at the
-   *          bottom, or the saved anchor message is gone).
-   */
   kind: 'unseen' | 'anchor' | 'bottom';
   anchorId?: string;
-  /** unseen only: the unread reply anchorId's question opens, kept in view below it. */
-  replyId?: string;
   offset: number;
+  unread?: { firstId: string; pastPage?: boolean };
 }
 
-/** The first reply the reader has not seen, and the question its turn opens on. */
 export interface UnreadTurn {
   /** The user message(s) just before the reply, else the reply itself. */
   openerId: string;
@@ -235,7 +224,7 @@ export function firstUnreadTurn(
   let reply = -1;
   let counted = 0;
   for (let i = messages.length - 1; i >= 0 && counted < unread; i--) {
-    if (isCountedReply(messages[i])) {
+    if (isCountedReply(messages, i)) {
       reply = i;
       counted += 1;
     }
@@ -247,29 +236,12 @@ export function firstUnreadTurn(
   return { openerId: messages[opener].id, replyId: messages[reply].id };
 }
 
-/**
- * Decide where a freshly-mounted idle pane should land, from the anchor
- * entry saved when it was last left and the node's current messages.
- * Returns null when there is nothing to position over (no messages).
- *
- * In order: unseen (replies the reader has not seen → park at the first
- * one's question; without server completion facts, messages that arrived
- * after the user last saw this pane), anchor (left mid-history → back where
- * they were reading), bottom (everything else). When the server decides
- * unread, nothing unread means the saved place: messages newer than the
- * horizon were seen elsewhere.
- */
+/** Restore the saved reading position when the opening has no unread boundary. */
 export function resolvePaneRestore(
   saved: PaneScrollEntry | undefined,
-  messages: readonly { id: string; createdAt?: number }[],
-  { unread = null, serverDecidesUnread = false }: { unread?: UnreadTurn | null; serverDecidesUnread?: boolean } = {},
+  messages: readonly Pick<ChatMessage, 'id' | 'createdAt'>[],
 ): PaneRestoreTarget | null {
   if (messages.length === 0) return null;
-  if (unread) return { kind: 'unseen', anchorId: unread.openerId, replyId: unread.replyId, offset: 0 };
-  if (!serverDecidesUnread && saved && saved.lastSeen > 0) {
-    const firstUnseen = messages.find((m) => (m.createdAt ?? 0) > saved.lastSeen);
-    if (firstUnseen) return { kind: 'unseen', anchorId: firstUnseen.id, offset: 0 };
-  }
   if (saved && !saved.atBottom && saved.anchorId) {
     const { anchorId, offset } = saved;
     if (messages.some((m) => m.id === anchorId)) return { kind: 'anchor', anchorId, offset };
@@ -329,19 +301,49 @@ const paneScrollCache = (() => {
  * Replies a pane showing `node` now has to show: those marked seen as its
  * thread opened (unreadOnOpen) and those not marked yet.
  */
-function unreadToShow(node: ChatNodeState): number {
-  const unmarked = node.completionSeq === undefined ? 0 : Math.max(0, node.completionSeq - (node.seenCompletionSeq ?? 0));
-  return (node.unreadOnOpen ?? 0) + unmarked;
+function unreadToShow(node: ChatNodeState): OpenUnread {
+  if (!node.unreadOnOpen && !isUnreadCandidate(node)) return undefined;
+  const unmarked = (node.completionSeq ?? 0) - (node.seenCompletionSeq ?? 0);
+  return {
+    viewedAt: node.unreadOnOpen ? node.unreadOnOpen.viewedAt : node.viewedAt,
+    replies: (node.unreadOnOpen?.replies ?? 0) + Math.max(0, unmarked),
+  };
 }
 
-/** Where a pane showing `node` lands; a live one only on an unread reply, follow mode keeps the rest. */
-function paneRestoreFor(nodeId: string, node: ChatNodeState, unread: number, live: boolean): PaneRestoreTarget | null {
-  const turn = firstUnreadTurn(node.messages, unread, !!node.historyBefore);
-  if (live && !turn) return null;
-  return resolvePaneRestore(paneScrollCache.get(nodeId), node.messages, {
-    unread: turn,
-    serverDecidesUnread: node.completionSeq !== undefined,
-  });
+/**
+ * Where a pane opened on unread replies starts, on a message the list shows:
+ * an Agent Run wake's prompt is left out (isAgentRunWakeInput), so a boundary
+ * there moves to the message after it.
+ */
+export function unreadBoundary(node: ChatNodeState, unread: OpenUnread): PaneRestoreTarget['unread'] {
+  if (!unread) return undefined;
+  const { messages, historyBefore } = node;
+  // Without server counts a never-viewed thread starts with its first message.
+  const since = unread.viewedAt ?? (unread.replies === 0 ? 0 : undefined);
+  if (since !== undefined) {
+    const newer = messages.filter(message => (message.createdAt ?? 0) > since);
+    const shown = newer.filter(message => !isAgentRunWakeInput(message));
+    if (newer.length) {
+      return shown.length
+        ? { firstId: shown[0].id, pastPage: !!historyBefore && newer.length === messages.length }
+        : undefined;
+    }
+  }
+  // A reply can finish in a placeholder created before the reader left.
+  // Older server rows can also carry completion counts without a view timestamp.
+  const turn = firstUnreadTurn(messages, unread.replies || 1, !!historyBefore);
+  if (!turn) return undefined;
+  const firstId = since !== undefined && !turn.pastPage ? turn.replyId : turn.openerId;
+  const at = messages.findIndex(message => message.id === firstId);
+  const first = at < 0 ? -1 : messages.findIndex((message, k) => k >= at && !isAgentRunWakeInput(message));
+  if (first < 0) return undefined;
+  return { firstId: messages[first].id, pastPage: turn.pastPage };
+}
+
+function paneRestoreFor(nodeId: string, node: ChatNodeState, unread: OpenUnread, live: boolean): PaneRestoreTarget | null {
+  const boundary = unreadBoundary(node, unread);
+  if (boundary) return { kind: 'unseen', anchorId: boundary.firstId, offset: PANE_TOP_FADE, unread: boundary };
+  return live ? null : resolvePaneRestore(paneScrollCache.get(nodeId), node.messages);
 }
 const PANE_PERF_SLOW_COMMIT_MS = 16;
 // The floating composer card is pinned this far above the pane's bottom edge
@@ -484,6 +486,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     queueMessage,
     steerMessage,
     dequeueMessage,
+    skipUserInputRequest,
     sendQueuedNow,
     setComposerDraft,
     reorderPane,
@@ -539,7 +542,6 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const assistantInfo = assistantSource ? assistantSource.info : globalAssistantInfo;
   const assistantSourceRef = useRef(assistantSource);
   assistantSourceRef.current = assistantSource;
-  const availableModes = sessionModeCatalog(n?.sessionState, defaultAvailableModes, agentStatus?.runtime);
   const permissionPreferences = usePermissionPreferences(n ? workspaceBackendApiBase(n.projectId) : undefined);
   // Latest node state for callbacks that outlive their render closure — the
   // unmount-time scroll save reads messages through this.
@@ -722,8 +724,39 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     provider: requestedBinding.provider,
     revalidateKey: modelMenuOpen,
   });
+  // The runtimes the open picker can switch to, each with the provider the
+  // switch (a pending { runtime } override) asks for. The assistant's switch
+  // is a save that closes the picker, so it shows nothing from memory.
+  const warmRuntimes = modelMenuOpen && !currentAssistant;
+  useWarmRuntimeCatalogs({
+    enabled: warmRuntimes,
+    connectionId: n ? backendConnectionIdForWorkspace(n.projectId) : undefined,
+    targets: warmRuntimes ? filterAvailableRuntimes(agentStatus?.availableRuntimes ?? [])
+      .filter(({ id }) => id !== requestedBinding.runtime)
+      .map(({ id }) => ({ runtime: id, provider: resolveNodeBinding(n, agentStatus, { runtime: id }).provider })) : [],
+  });
   const resolvedBinding = assistantBinding ?? resolveNodeBinding(n, agentStatus, pendingBindingOverride,
     catalogProviders.length > 0 ? catalogProviders : undefined);
+  // The runtime this chat runs on: the live session's, else the node's, else the default's.
+  // Not resolvedBinding's, which is the next send's once a chip override is pending.
+  const paneRuntime = assistantBinding?.runtime ?? n?.sessionState?.runtimeId ?? n?.runtimeId ?? agentStatus?.runtime;
+  const paneRuntimeIsDefault = paneRuntime === agentStatus?.runtime;
+  const paneHasModes = runtimeModesSupported(agentStatus, paneRuntime,
+    requestedBinding.runtime === paneRuntime ? catalogCapabilities?.modes : undefined);
+  // Another runtime's agents come from its own session, else from its own catalog (Codex has no session state).
+  const paneModes = usePaneModeCatalog(n?.projectId ?? null, paneRuntime,
+    !paneRuntimeIsDefault && paneHasModes === true && !n?.sessionState?.availableModes);
+  const availableModes = sessionModeCatalog(n?.sessionState, paneRuntimeIsDefault ? defaultAvailableModes : paneModes.availableModes,
+    paneRuntime, paneRuntime);
+  // A gateway that does not say whether another runtime lists modes is taken at the word of its live catalog.
+  const modesSupported = paneHasModes ?? (paneRuntimeIsDefault ? undefined : availableModes.length > 0);
+  const modesLoading = paneRuntimeIsDefault ? agentModesLoading : paneModes.loading;
+  const modesError = paneRuntimeIsDefault ? agentModesError : paneModes.error;
+  const retryModes = paneRuntimeIsDefault ? retryAgentModes : paneModes.retry;
+  // The steer-or-queue decision follows that runtime's own harness; an unknown one queues.
+  const steersRunningTurn = (node: ChatNodeState | undefined) =>
+    node?.status === 'streaming' && shouldSteerInsteadOfQueue(runtimeHarnessFor(agentStatus,
+      assistantBinding?.runtime ?? node.sessionState?.runtimeId ?? node.runtimeId ?? agentStatus?.runtime));
   const providerModels = requestedBinding.runtime === n?.runtimeId && n?.sessionState?.availableModels?.length
     ? n.sessionState.availableModels : catalogModels;
   // Ultracode is an ordinary chat's: never the assistant's or a maintenance
@@ -770,10 +803,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     n && !readOnly ? n.projectId : undefined, slashRuntimeId, focusedPane === nodeId);
   const slashRuntimeLabel = useRuntimeLabel(n?.projectId, slashRuntimeId);
   const liveCommands = liveSlashCommands(n, slashRuntimeId);
+  const slashCompact = runtimeCompactCommand(agentStatus, slashRuntimeId);
   const slashEntries = useMemo(
     () => buildSlashEntries({ agentCommands: liveCommands, catalog: skillCatalog, skills: !isAssistantConversation,
-      runtimeId: slashRuntimeId, runtimeLabel: slashRuntimeLabel }),
-    [liveCommands, skillCatalog, isAssistantConversation, slashRuntimeId, slashRuntimeLabel],
+      runtimeId: slashRuntimeId, runtimeLabel: slashRuntimeLabel, compact: slashCompact }),
+    [liveCommands, skillCatalog, isAssistantConversation, slashRuntimeId, slashRuntimeLabel, slashCompact],
   );
   // NB: do NOT call this `pending` — `onSubmit` already has a local
   // `const pending = n.pendingComments ?? []`.
@@ -822,10 +856,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // runtime and probe reachability. Desktop sends the workspace cwd; cloud
   // sends the workspaceId (backend derives the sandbox cwd).
   const handleTestConnection = useCallback(async () => {
-    if (activeProject?.cwd) return checkRuntimeHealth({ cwd: activeProject.cwd });
-    if (activeProject?.id) return checkRuntimeHealth({ workspaceId: activeProject.id });
+    const runtimeId = resolvedBinding.runtime || undefined;
+    if (activeProject?.cwd) return checkRuntimeHealth({ cwd: activeProject.cwd, runtimeId });
+    if (activeProject?.id) return checkRuntimeHealth({ workspaceId: activeProject.id, runtimeId });
     return { ok: false, detail: 'no active workspace' };
-  }, [activeProject?.cwd, activeProject?.id]);
+  }, [activeProject?.cwd, activeProject?.id, resolvedBinding.runtime]);
 
   const handleDrop = useCallback(async (e: React.DragEvent) => {
     if (!isFileDrag(e)) return;
@@ -848,11 +883,15 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const olderAnchorRef = useRef<{ id: string; at: number } | null>(null);
   // Scroll events arrive faster than the loading state re-renders.
   const loadingOlderRef = useRef(false);
-  const loadOlder = useCallback(async () => {
+  // A fill (fillShortHistory) reads for a pane the reader cannot scroll, with
+  // no restore under way: it leaves follow mode as it is.
+  const loadOlder = useCallback(async (options?: { fill?: boolean }) => {
     if (loadingOlder || loadingOlderRef.current) return;
     loadingOlderRef.current = true;
-    cancelScrollRestoreRef.current?.();
-    followRef.current = false;
+    if (!options?.fill) {
+      cancelScrollRestoreRef.current?.();
+      followRef.current = false;
+    }
     const el = scrollRef.current;
     const anchor = el?.querySelector<HTMLElement>('[data-msg-id]');
     if (el && anchor?.dataset.msgId) {
@@ -978,13 +1017,18 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // without the guard it poisons the entry the second mount restores from
   // (read chats snapped to the bottom, unread chats lost their horizon).
   const restoreInFlightRef = useRef(false);
+  // The backfill of a pane too short to scroll waits for a restore, which
+  // places the view and may be reading older pages itself; it checks again
+  // when the restore ends (fillShortHistory below).
+  const fillShortHistoryRef = useRef<() => void>(() => {});
   // Tracks whether the mount-time restore (or its lazy-load retry below)
   // successfully positioned the viewport. When mount fires with no messages
   // (lazy-loaded tree), this stays false so the retry effect can run.
   const didRestoreRef = useRef(false);
   // The unread replies this pane opened on (unreadToShow at mount), kept for
   // a history that only arrives after it; null before the pane has mounted.
-  const openUnreadRef = useRef<number | null>(null);
+  const openUnreadRef = useRef<OpenUnread>(undefined);
+  const [unreadStart, setUnreadStart] = useState<PaneRestoreTarget['unread']>();
   // A long transcript mounts its newest messages first and the rest in idle
   // batches above them (progressiveMount): the first window reaches the
   // message the restore below lands on.
@@ -1006,6 +1050,38 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     following: () => followRef.current,
     adjustScroll: adjustMountScroll,
   });
+  // A conversation too short to scroll cannot be read upward, so nothing
+  // would ask for its older pages: they come in on their own until it fills
+  // the pane or runs out, the way a chat timeline backfills (Element's
+  // ScrollPanel, checkFillState). One read per cursor: a failed or stalled
+  // read leaves Load older to the reader.
+  const fillTriedRef = useRef<string | null>(null);
+  const mountFrom = mount.from;
+  const mountMore = mount.mountMore;
+  const fillShortHistory = useCallback(() => {
+    const el = scrollRef.current;
+    const before = nLatestRef.current?.historyBefore;
+    if (!el || !before || loadingOlderRef.current || restoreInFlightRef.current || el.clientHeight === 0) return;
+    if (el.scrollHeight - el.clientHeight > 1) return;
+    if (mountFrom > 0) { mountMore(); return; }
+    const cursor = `${before.id}:${before.seq}`;
+    if (fillTriedRef.current === cursor) return;
+    fillTriedRef.current = cursor;
+    void loadOlder({ fill: true });
+  }, [loadOlder, mountFrom, mountMore]);
+  useLayoutEffect(() => { fillShortHistoryRef.current = fillShortHistory; }, [fillShortHistory]);
+  // After each commit that can change the content's height or the cursor.
+  useLayoutEffect(() => { fillShortHistory(); }, [fillShortHistory, n?.historyBefore, n?.messages.length, loadingOlder]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    // The pane's height and the content's, which settles after the first
+    // commits (composer room, measured rows).
+    const ro = new ResizeObserver(() => fillShortHistory());
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [fillShortHistory]);
   // What the reader sees, taken as the view moves, so a change of the
   // transcript's width (a branch opening beside the pane) leaves it in place
   // (readingPosition.ts). A pass that owns the scroll keeps it instead.
@@ -1029,6 +1105,34 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     }
     readingPositionRef.current = readReadingPosition(el) ?? position;
   }, [releaseMountHold]);
+  // A disclosure click holds the content column so a close at the end
+  // scrolls nothing (disclosureHold.ts); every layout pass, scroll and frame
+  // of the click's settle window gives back what the view no longer needs.
+  const holdFrameRef = useRef<number | null>(null);
+  const relaxDisclosureHold = useCallback(() => {
+    const el = scrollRef.current;
+    const column = el?.firstElementChild;
+    if (!el || !(column instanceof HTMLElement)) return;
+    if (relaxColumnHold(el, column)) {
+      programmaticScrollUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_WINDOW_MS;
+      prevScrollTopRef.current = el.scrollTop;
+    }
+  }, []);
+  const holdForDisclosure = useCallback(() => {
+    const column = scrollRef.current?.firstElementChild;
+    if (!(column instanceof HTMLElement)) return;
+    holdColumn(column);
+    if (holdFrameRef.current !== null) cancelAnimationFrame(holdFrameRef.current);
+    const until = performance.now() + DISCLOSURE_HOLD_SETTLE_MS;
+    const settle = () => {
+      relaxDisclosureHold();
+      holdFrameRef.current = performance.now() < until ? requestAnimationFrame(settle) : null;
+    };
+    holdFrameRef.current = requestAnimationFrame(settle);
+  }, [relaxDisclosureHold]);
+  useEffect(() => () => {
+    if (holdFrameRef.current !== null) cancelAnimationFrame(holdFrameRef.current);
+  }, []);
   // Capture where the user is in this pane as a message anchor plus the
   // newest message timestamp (see PaneScrollEntry). Runs on unmount,
   // debounced while scrolling, and on beforeunload so a refresh keeps it
@@ -1093,17 +1197,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     };
     const targetFor = (): number => {
       if (restore.kind !== 'bottom' && restore.anchorId) {
-        const delta = topOf(restore.anchorId);
-        if (delta !== null) {
-          const wanted = restore.kind === 'unseen'
-            ? el.clientHeight * UNSEEN_TOP_FRACTION
-            : restore.offset;
-          let target = el.scrollTop + delta - wanted;
-          // However long the question, the unread reply below it starts in view.
-          const replyDelta = restore.replyId && restore.replyId !== restore.anchorId ? topOf(restore.replyId) : null;
-          if (replyDelta !== null) target = Math.max(target, el.scrollTop + replyDelta - el.clientHeight * UNREAD_REPLY_MAX_FRACTION);
-          return Math.max(0, target);
-        }
+        // A first unread message inside a collapsed fold is not mounted: land on the fold.
+        const fold = restore.kind === 'unseen' ? el.querySelector<HTMLElement>('[data-unread-from]') : null;
+        const delta = fold && fold.dataset.unreadFrom === restore.anchorId ? fold.getBoundingClientRect().top - el.getBoundingClientRect().top : topOf(restore.anchorId);
+        if (delta !== null) return Math.max(0, el.scrollTop + delta - restore.offset);
         // Anchor message gone (deleted/trimmed) — fall through to bottom.
       }
       return el.scrollHeight - el.clientHeight;
@@ -1117,6 +1214,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       if (done) return;
       done = true;
       restoreInFlightRef.current = false;
+      // A frame later: a pane that is unmounting has no transcript by then.
+      requestAnimationFrame(() => fillShortHistoryRef.current());
       ro?.disconnect();
       if (quietTimer != null) clearTimeout(quietTimer);
       if (capTimer != null) clearTimeout(capTimer);
@@ -1163,16 +1262,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // Land an opening pane on `restore`. When its unread replies reach past
   // the loaded page (pastPage), the view holds on the oldest loaded message
   // while older pages are read, UNREAD_HISTORY_PAGES at most, until the
-  // first unread reply is there; then it lands on that reply's question.
+  // first unread message is there, then it lands on its divider.
   // Whatever else moves the view first ends the read and keeps its place:
   // the reader's input on the transcript, or anything that cancels the
   // restore (a jump, a scrub, Load older, another landing).
   const unreadReadRef = useRef<AbortController | null>(null);
   const ensureMountedFor = mount.ensure;
-  const landPane = useCallback((el: HTMLDivElement, restore: PaneRestoreTarget, unread: number) => {
+  const landPane = useCallback((el: HTMLDivElement, restore: PaneRestoreTarget, unread: OpenUnread) => {
     const node = nLatestRef.current;
-    const pastPage = (current: ChatNodeState) => !!firstUnreadTurn(current.messages, unread, !!current.historyBefore)?.pastPage;
-    if (restore.kind !== 'unseen' || !node || !pastPage(node)) {
+    setUnreadStart(restore.unread);
+    const pastPage = (current: ChatNodeState) => unreadBoundary(current, unread)?.pastPage;
+    if (restore.kind !== 'unseen' || !node || !restore.unread?.pastPage) {
       holdPaneRestore(el, restore);
       return;
     }
@@ -1201,6 +1301,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         : null;
       if (next?.kind !== 'unseen' || !next.anchorId) { reading.abort(); return; }
       const anchorId = next.anchorId;
+      setUnreadStart(next.unread);
       ensureMountedFor(anchorId);
       let tries = 0;
       // What the read brought mounts with a later commit; a reply that never
@@ -1223,14 +1324,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
 
   // Position the viewport on mount. Streaming panes are handled by follow
   // mode unless they have unread replies; idle panes land on the target
-  // picked by resolvePaneRestore() (unread reply → saved anchor → bottom),
+  // picked by paneRestoreFor() (unread divider → saved anchor → bottom),
   // held by holdPaneRestore.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     let liveTrustRaf: number | null = null;
     const live = n?.status === 'streaming' || !!n?.followUpsGenerating;
-    openUnreadRef.current = n ? unreadToShow(n) : 0;
+    openUnreadRef.current = n ? unreadToShow(n) : undefined;
     if (n?.unreadOnOpen !== undefined) dispatch({ type: 'unread-on-open-shown', nodeId });
     const restore = n ? paneRestoreFor(nodeId, n, openUnreadRef.current, live) : null;
     if (restore) {
@@ -1293,8 +1394,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const el = scrollRef.current;
     if (!el) return;
     const live = n.status === 'streaming' || !!n.followUpsGenerating;
-    const restore = paneRestoreFor(nodeId, n, openUnreadRef.current ?? 0, live);
-    if (restore) landPane(el, restore, openUnreadRef.current ?? 0);
+    const restore = paneRestoreFor(nodeId, n, openUnreadRef.current ?? unreadToShow(n), live);
+    if (restore) landPane(el, restore, openUnreadRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messagesLoaded, messagesLen]);
 
@@ -1308,9 +1409,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // node arrives) and then held: a banner that was pending at mount keeps
   // its 12px clearance while it leaves. Mocked shells that drop the ref keep
   // the guess.
+  // A request one of its Agent Runs waits on takes the same slot as the chat's own.
+  const runPermission = useAgentRunPermission(nodeId, n ? backendConnectionIdForWorkspace(n.projectId) : undefined);
   const [composerAttached, setComposerAttached] = useState<boolean | null>(null);
   const composerGuessRef = useRef<boolean | null>(null);
-  if (composerGuessRef.current === null && n) composerGuessRef.current = !n.pendingPermission;
+  if (composerGuessRef.current === null && n) composerGuessRef.current = !n.pendingPermission && !runPermission;
   const composerMounted = readOnly ? false : composerAttached ?? composerGuessRef.current ?? true;
   const composerHandleRef = useCallback((handle: ComposerShellHandle | null) => {
     composerHandle.current = handle;
@@ -1350,9 +1453,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // 2 = hide the agent chip; model settings remain reachable.
   const [toolbarTier, setToolbarTier] = useState<0 | 1 | 2>(0);
   const [findOpen, setFindOpen] = useState(false);
-  // Find walks the DOM: every message is mounted while it is open.
+  // Find walks the DOM: every message is mounted while it is open, and shut
+  // blocks mount what they hide when it may hold the query (findFolds).
   const mountAllMessages = mount.mountAll;
   useEffect(() => { if (findOpen) mountAllMessages(); }, [findOpen, mountAllMessages]);
+  const findFolds = usePaneFindFolds(findOpen);
   const [findFocusNonce, setFindFocusNonce] = useState(0);
   const isFocused = focusedPane === nodeId;
   // When another pane is being dragged over us, show a drop indicator on the
@@ -1640,12 +1745,18 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         if (shownNode.messages[i].role === 'user') { latestUser = shownNode.messages[i]; break; }
       }
     }
-    if (latestUser && sentMessageKey(latestUser) !== prevSentMsgIdRef.current) {
-      prevSentMsgIdRef.current = sentMessageKey(latestUser);
+    const newUser = latestUser && sentMessageKey(latestUser) !== prevSentMsgIdRef.current ? latestUser : undefined;
+    if (newUser) prevSentMsgIdRef.current = sentMessageKey(newUser);
+    // Only a person's send re-engages follow mode and glides to their bubble.
+    if (newUser && isPersonTranscriptMessage(newUser)) {
       followRef.current = true;
       sendGlideRef.current?.();
       // A send takes the reader to the tail; an unread landing still reading must not pull the view back up.
       unreadReadRef.current?.abort();
+      if (unreadStart) {
+        cancelScrollRestoreRef.current?.();
+        setUnreadStart(undefined);
+      }
       // Follow-pinning waits for the glide; the cap only matters if the glide
       // never ends (a background tab pauses its frames).
       userMsgPinUntilRef.current = performance.now() + 1500;
@@ -1748,6 +1859,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       requestAnimationFrame(pinFollow);
     }
   }, [
+    unreadStart,
     shownNode?.messages.length,
     shownNode?.status,
     shownNode?.followUpsGenerating,
@@ -1782,6 +1894,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const pin = () => {
       // Synchronous pin — ResizeObserver already fires after layout/before paint,
       // so this scrollTop write takes effect within the same frame.
+      relaxDisclosureHold();
       keepReadingPosition();
       pinFnRef.current?.();
     };
@@ -1806,7 +1919,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       ro.disconnect();
       animationEndCallbacks.delete(pinDeferred);
     };
-  }, [keepReadingPosition]);
+  }, [keepReadingPosition, relaxDisclosureHold]);
 
   // Auto-focus the composer textarea when the user's intent is clearly to
   // type into this pane: the pane just became the focused pane, the agent
@@ -1838,7 +1951,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // thread refuses before it lands goes back to its card (`onRejected`), never
   // into the composer.
   const sendBesideComposer = (prompt: string, selectionQuote: string | null, queue = false, blockAnswer?: BlockAnswerSource,
-    onRejected?: () => void): void => {
+    onRejected?: () => void, sendAfter?: Promise<boolean>): void => {
     const text = prompt.trim();
     if (!text) return;
     const context = pendingAssistantContext(nodeId);
@@ -1864,7 +1977,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     sendMessage(nodeId, joinMessageParts(null, quote, text, quoteSource), {
       ...(quote ? { quotedText: quote } : {}),
       ...(quote && quoteSource ? { quoteSource } : {}),
-      ...(blockAnswer ? { blockAnswer, rejectedDraft: EMPTY_COMPOSER_DRAFT, ...(onRejected ? { onRejected } : {}) } : {}),
+      ...(blockAnswer ? { blockAnswer, rejectedDraft: EMPTY_COMPOSER_DRAFT, ...(onRejected ? { onRejected } : {}), ...(sendAfter ? { sendAfter } : {}) } : {}),
       displayText: text,
       // Not the composer's send: its draft stays as the user left it.
       keepDraft: true,
@@ -1877,6 +1990,13 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // message, through the same send as a follow-up. A thread that cannot take
   // one (read-only, archived, its composer disabled) draws them as previews.
   const nodeProject = useMemo(() => projects?.find((project) => project.id === nodeProjectId), [projects, nodeProjectId]);
+  // Tool lines name a path by the workspace folder it is in (ToolPathRootsContext).
+  const nodeCwd = nodeProject?.cwd;
+  const nodeFolders = nodeProject?.folders;
+  const toolPathRoots = useMemo(
+    () => [...new Set([nodeCwd, ...(nodeFolders ?? []).map((folder) => folder.path)].filter((root): root is string => !!root))],
+    [nodeCwd, nodeFolders],
+  );
   const nodeArchived = useMemo(() => {
     if (!nodeProject) return false;
     if (nodeProject.archivedAt) return true;
@@ -1888,11 +2008,16 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // send, which is this thread's. Never another's: a pane shown for another node since refuses it.
   const paneNodeRef = useRef(nodeId);
   paneNodeRef.current = nodeId;
-  const sendBlockAnswer = useCallback<ChatBlockSend>((text, answer, onRejected) => {
+  const sendBlockAnswer = useCallback<ChatBlockSend>((text, answer, onRejected, sendAfter) => {
     if (!text.trim() || paneNodeRef.current !== nodeId) return false;
-    sendBesideComposerRef.current(text, null, false, answer, onRejected);
+    // An answer to a thread that is answering is queued once it is stored, as the thread is then; a send waits for the store itself.
+    if (sendAfter && (readNode?.(nodeId) ?? nLatestRef.current)?.status === 'streaming') {
+      void sendAfter.then((go) => { if (go) sendBesideComposerRef.current(text, null, false, answer, onRejected); }, () => {});
+    } else {
+      sendBesideComposerRef.current(text, null, false, answer, onRejected, sendAfter);
+    }
     return true;
-  }, [nodeId]);
+  }, [nodeId, readNode]);
   // What followed each reply that showed blocks: a card whose reply the person wrote after was answered in the chat. Streamed
   // chunks leave message roles, who sent each one, answers and the queue as they are, so this stays off the per-chunk path.
   const blockFollowUps = useStructuralSelector(
@@ -1950,25 +2075,26 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     programmaticScrollUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_WINDOW_MS;
   });
   useDismissKeyboardOnDrag(scrollRef, phone, () => composerHandle.current?.el);
-  // On a phone every open pane stays mounted and only the focused one shows:
-  // switching to one is its opening, so it lands on its unread replies.
-  const shownOnPhone = phone && isFocused;
-  const wasShownOnPhoneRef = useRef(shownOnPhone);
+  const wasFocusedRef = useRef(isFocused);
   const ensureMountedForUnread = mount.ensure;
   useLayoutEffect(() => {
-    const was = wasShownOnPhoneRef.current;
-    wasShownOnPhoneRef.current = shownOnPhone;
+    const was = wasFocusedRef.current;
+    wasFocusedRef.current = isFocused;
     const el = scrollRef.current;
     const node = nLatestRef.current;
-    if (!shownOnPhone || was || !el || !node) return;
+    if (!isFocused || was || !el || !node) return;
     const live = node.status === 'streaming' || !!node.followUpsGenerating;
     const unread = unreadToShow(node);
     const restore = paneRestoreFor(nodeId, node, unread, live);
-    if (restore?.kind !== 'unseen' || !restore.replyId || !restore.anchorId) return;
+    openUnreadRef.current = unread;
+    if (restore?.kind !== 'unseen' || !restore.anchorId) {
+      setUnreadStart(undefined);
+      return;
+    }
     ensureMountedForUnread(restore.anchorId);
     cancelScrollRestoreRef.current?.();
     landPane(el, restore, unread);
-  }, [shownOnPhone, nodeId, landPane, ensureMountedForUnread]);
+  }, [isFocused, nodeId, landPane, ensureMountedForUnread]);
   // A pane on screen shows what is marked seen as it lands: nothing is left
   // for its next opening to land on.
   const unreadOnOpen = n?.unreadOnOpen;
@@ -2522,8 +2648,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       !slashBranched &&
       (text || attachmentsForSend.length > 0 || pending.length > 0)
     ) {
+      const queueId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       queueMessage(nodeId, {
-        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: queueId,
         value: submitDraft.value,           // literal text (chip labels intact)
         mentions: [...submitDraft.mentions],
         attachments: attachmentsForSend.map(a => ({ ...a })),
@@ -2537,6 +2664,21 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       // Comments were folded into the queue entry — clear them off the node
       // so they don't double-fire when the next idle send runs.
       if (pending.length > 0) clearPendingComments(nodeId);
+      // A message written while a question waits answers it in the chat: the
+      // question is skipped (its card says Answered in chat) and, where the
+      // runtime takes a message mid-turn, the message goes now instead of
+      // after the reply (owner, 2026-11-24, Q02).
+      const asking = nLatestRef.current?.pendingUserInput;
+      if (asking && !asking.resolved) {
+        markAskAnsweredInChat(nodeId, asking.requestId);
+        void skipUserInputRequest(nodeId).then((skipped) => {
+          const node = nLatestRef.current;
+          if (!skipped || !steersRunningTurn(node)) return;
+          window.setTimeout(() => {
+            if (nLatestRef.current?.pendingQueued?.some((queued) => queued.id === queueId && !queued.steering)) void steerQueued([queueId]);
+          }, 0);
+        });
+      }
       return;
     }
 
@@ -2591,6 +2733,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const planStep = multiModelBranch && failedPlanStep(n) ? multiModelBranch : undefined;
   // composerEmpty mirrors the same predicate used in the onSubmit early-return above.
   const composerEmpty = sendDisabledBase;
+  const pendingQueued = n.pendingQueued ?? [];
+  const steerTarget = queueSteer(pendingQueued, slashEntries,
+    steersRunningTurn(n),
+    !!n.queueErrored, steeringQueued);
   const sendMode: PaneComposerSendMode =
     composerEmpty && streaming ? 'stop'
     : composerEmpty && isError ? 'retry'
@@ -2676,9 +2822,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           <BranchIcon size="sm" style={{ flexShrink: 0 }} />
           <span style={{ letterSpacing: 'var(--ls-wide)', flex: 1, minWidth: 0 }}>
             {n.multiModelRunId
-              ? multiModelBranch?.laneAccess
-                ? `workflow lane · ${multiModelBranch.laneAccess === 'write' ? 'shares this checkout with the workflow' : 'read-only review'}`
-                : n.freshContext ? 'multi-model branch · fresh context, prompt only' : `multi-model branch${parentTitle ? ` · inherits ${parentTitle}` : ''}`
+              ? n.freshContext ? 'multi-model branch · fresh context, prompt only' : `multi-model branch${parentTitle ? ` · inherits ${parentTitle}` : ''}`
               : `spawned by agent${parentTitle ? ` · inherits ${parentTitle}` : ''}`}
           </span>
           {n.multiModelRunId && multiModelBranch && (
@@ -2755,12 +2899,19 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         onClickCapture={(e) => {
           // Capture runs before the toggle's own handler (which may stop
           // propagation), so this is the height before the click's change.
-          const block = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-msg-id]') : null;
+          const target = e.target instanceof Element ? e.target : null;
+          const block = target?.closest<HTMLElement>('[data-msg-id]') ?? null;
+          const controlsId = target?.closest('[aria-controls]')?.getAttribute('aria-controls');
+          const controlled = controlsId ? document.getElementById(controlsId) : null;
           const record: UserClickLayout = {
             scrollHeight: e.currentTarget.scrollHeight,
             block,
             blockHeight: block?.offsetHeight ?? 0,
+            controlled,
+            controlledHeight: controlled?.offsetHeight ?? 0,
           };
+          const disclosure = target?.closest('[aria-expanded]');
+          if (disclosure && e.currentTarget.contains(disclosure)) holdForDisclosure();
           userClickLayoutRef.current = record;
           window.setTimeout(() => {
             if (userClickLayoutRef.current === record) userClickLayoutRef.current = null;
@@ -2772,6 +2923,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // unmount) still restores to the latest position.
           schedulePaneScrollSave();
           const el = e.currentTarget;
+          relaxDisclosureHold();
           // The width changed under the reader: the layout moved the view
           // (a clamp, a rewrap), not the reader, and the resize observer
           // puts it back (keepReadingPosition).
@@ -2835,8 +2987,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       >
         <ChatBlocksHostContext.Provider value={chatBlocksHost}>
         <ReplyQuoteEditContext.Provider value={replyQuoteEdit}>
+        <ToolPathRootsContext.Provider value={toolPathRoots}>
+        <FindQueryContext.Provider value={findFolds.query}>
         <PaneMessageList
           node={shownNode ?? n}
+          unreadFrom={unreadStart?.firstId}
           mountFrom={mount.from}
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
@@ -2864,6 +3019,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           readOnly={readOnly}
           planStep={planStep}
         />
+        </FindQueryContext.Provider>
+        </ToolPathRootsContext.Provider>
         </ReplyQuoteEditContext.Provider>
         </ChatBlocksHostContext.Provider>
       </div>
@@ -2883,8 +3040,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         <PermissionSlot key="permission" room={composerHeight + 12} onLeave={recordSlotSwap}>
           <PermissionBanner
             permission={n.pendingPermission}
+            copy={permissionCopy(n.pendingPermission, permissionTool(n.messages, n.pendingPermission.toolCallId), activeProject?.cwd)}
             onRespond={(optionId) => resolvePermission(nodeId, optionId)}
           />
+        </PermissionSlot>
+      ) : runPermission ? (
+        <PermissionSlot key="permission" room={composerHeight + 12} onLeave={recordSlotSwap}>
+          <PermissionBanner key={runPermission.key} permission={runPermission.permission} onRespond={runPermission.respond} />
+          {runPermission.error && <div role="alert" className="agent-run-changes__note agent-run-changes__note--error" style={{ padding: '0 14px 12px', background: 'var(--term-alt)' }}>{runPermission.error}</div>}
         </PermissionSlot>
       ) : readOnly ? null : (
       <ComposerSlot key="composer">
@@ -2959,10 +3122,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               quotedText={quotedText}
               pendingAttachments={pendingAttachments}
               workspaceId={activeProject?.id}
-              canSteerQueued={n.status === 'streaming' && shouldSteerInsteadOfQueue(agentStatus?.capabilityDescriptor)}
               slashEntries={slashEntries}
               steeringQueued={steeringQueued}
-              onSteerQueued={(queueIds) => { void steerQueued(queueIds); }}
               onSendQueuedNow={() => sendQueuedNow(nodeId)}
               onRestoreQueued={(queueId) => {
                 // Restore the entry to the composer so the user can edit or
@@ -3015,7 +3176,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               availableModes={availableModes}
               currentModeId={n.currentModeId}
               onSwitchAgent={(modeId) => switchAgent(nodeId, modeId).catch(() => {})}
-              onSubmit={({ branch }) => void onSubmit(branch)}
+              onSubmit={({ branch, steer }) => {
+                if (steer && composerEmpty && steerTarget && !steerTarget.busy) void steerQueued(steerTarget.ids);
+                else void onSubmit(branch);
+              }}
               onPaste={(e) => { void handlePaste(e as unknown as React.ClipboardEvent<HTMLTextAreaElement>); }}
             />
           </div>
@@ -3030,6 +3194,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             currentMode={currentMode}
             currentModeId={n.currentModeId ?? undefined}
             availableModesCount={availableModes.length}
+            modesSupported={modesSupported}
             agentStatus={agentStatus}
             onPickFile={() => void onPickFile()}
             onInsertMentionTrigger={insertMentionTrigger}
@@ -3061,6 +3226,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             serviceTier={serviceTier}
           />
           <PaneComposerActions
+            steer={steerTarget ? {
+              busy: steerTarget.busy, count: pendingQueued.length, onSteer: () => void steerQueued(steerTarget.ids),
+            } : undefined}
             allowBranch={!branchesOff}
             draftHasText={draftHasText}
             sendMode={sendMode}
@@ -3093,6 +3261,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         onClose={() => setFindOpen(false)}
         olderHistory={findOlder}
         onLoadOlder={readOlderForFind}
+        onSearch={findFolds.onSearch}
+        searched={findFolds.searched}
         onVisitMatch={(range) => jumpToMessage(
           range.startContainer.parentElement?.closest('[data-msg-id]')?.getAttribute('data-msg-id') ?? null,
           { flash: { range } },
@@ -3109,9 +3279,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         modelMenu={modelMenu}
         disabled={streaming || savingAssistantModel}
         availableModes={availableModes}
-        agentModesLoading={agentModesLoading}
-        agentModesError={agentModesError}
-        onRetryAgentModes={retryAgentModes}
+        agentModesLoading={modesLoading}
+        agentModesError={modesError}
+        onRetryAgentModes={retryModes}
+        modesSupported={modesSupported}
         currentModeId={n.currentModeId ?? undefined}
         agentStatus={currentAssistant && agentStatus ? { ...agentStatus, availableRuntimes: agentStatus.availableRuntimes?.filter(runtime => assistantInfo?.supportedRuntimes.includes(runtime.id)) } : agentStatus}
         resolvedBinding={resolvedBinding}

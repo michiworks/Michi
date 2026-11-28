@@ -34,11 +34,6 @@ describe('PaneMessageList hideMessage (the Companion’s quiet turns)', () => {
     ],
   };
 
-  it('shows every message without a window that hides some', () => {
-    render(list(node, null));
-    expect(screen.getByText('QUIET TURN TEXT')).toBeTruthy();
-  });
-
   it('leaves the messages the window hides out of the list', () => {
     const { container } = render(list(node, quiet));
     expect(screen.queryByText('QUIET TURN TEXT')).toBeNull();

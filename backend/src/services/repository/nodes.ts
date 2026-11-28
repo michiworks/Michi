@@ -114,6 +114,15 @@ export function getNode(id: string): NodeRow | null {
   );
 }
 
+/**
+ * Whether a node's chat can still come back: a trashed row (deleted_at) can be
+ * restored, so it is live; only a purged tombstone or a missing row is gone.
+ */
+export function getNodeLiveness(id: string): 'live' | 'gone' {
+  const row = getDb().prepare('SELECT purged_at FROM nodes WHERE id = ?').get(id) as { purged_at: number | null } | undefined;
+  return row && row.purged_at == null ? 'live' : 'gone';
+}
+
 /** Read the replay watermark without loading the node's potentially large UI fields. */
 export function getNodeAppliedCursor(id: string): Pick<NodeRow, 'last_applied_turn_id' | 'last_applied_seq'> | null {
   return (

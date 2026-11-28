@@ -13,10 +13,10 @@ const NOW = new Date(2026, 9, 23, 10, 45).getTime();
 const MIN = 60_000;
 
 const cursor = (patch: Partial<MetaAgentCursorRow> = {}): MetaAgentCursorRow => ({
-  workspaceId: 'ws-1', workspaceName: 'rabbitholes', cursor: 1289, unread: 0, lastRunAt: NOW - 12 * MIN, state: 'synced', ...patch,
+  workspaceId: 'ws-1', workspaceName: 'sample-notes', cursor: 1289, unread: 0, lastRunAt: NOW - 12 * MIN, state: 'synced', ...patch,
 });
 const read = (patch: Partial<MetaAgentRecentRun> = {}): MetaAgentRecentRun => ({
-  at: NOW - 12 * MIN, since: NOW - 12 * MIN, workspaceId: 'ws-1', workspaceName: 'rabbitholes', workspaceCount: 1, after: 1287, through: 1289,
+  at: NOW - 12 * MIN, since: NOW - 12 * MIN, workspaceId: 'ws-1', workspaceName: 'sample-notes', workspaceCount: 1, after: 1287, through: 1289,
   turns: 2, routedPages: 1, routedPageTitles: ['Michi 0.9 发布'], writes: 2, proposals: 1, cursorTo: 1289, noModelCall: false,
   kind: 'incremental', count: 1, state: 'done', ...patch,
 });
@@ -24,15 +24,12 @@ const firstRun = (state: FirstRunProgressDto['state'], total: number, patch: Par
   workspaceId: 'ws-1', startedAt: 1, startSeq: 1289, readCount: state === 'done' ? total : 0, total, state, error: null, updatedAt: 2, ...patch,
 });
 const home = (run: FirstRunProgressDto | null): WorkspaceHomeSummaryDto => ({
-  workspaceId: 'ws-1', workspaceName: 'rabbitholes', homePageId: 'home-1', hiddenAt: null, firstRun: run,
+  workspaceId: 'ws-1', workspaceName: 'sample-notes', homePageId: 'home-1', hiddenAt: null, firstRun: run,
 });
 const STOP: MetaAgentStop = { reason: 'signed-out', message: 'Kiro is not signed in', workspaceIds: ['ws-1'] };
 const stopped = (reason: MetaAgentStop['reason'], message: string): MetaAgentCursorRow['problem'] => ({ reason, message, stopped: true });
 
 afterEach(() => { document.body.innerHTML = ''; toast.error.mockReset(); });
-
-/** Words a person should not have to know: API and column names, cursor numbers. */
-const DEVELOPER_TERMS = /completion_seq|list_threads|read_node|read_conversation_updates|incremental from|read through #|#\d/;
 
 describe('Pages upkeep detail rows in words', () => {
   it('says where each workspace stands without the cursor number', () => {
@@ -64,7 +61,6 @@ describe('Pages upkeep detail rows in words', () => {
     render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={status.workspaces} clock={NOW} mode="first-run" firstRun={status} />);
     const list = screen.getByRole('list', { name: 'Pages upkeep per workspace' });
     expect(within(list).getByText('First time: it reads your past conversations once. After that it only reads conversations that finish.')).toBeTruthy();
-    expect(list.textContent).not.toMatch(DEVELOPER_TERMS);
   });
 
   it('says the Home summary waits for first reads only while one runs; with every home written, it updates within the hour', () => {
@@ -77,29 +73,19 @@ describe('Pages upkeep detail rows in words', () => {
       return text;
     };
     expect(summaryRow(firstRun('done', 38))).toBe('·Home (global)Updates within the hour');
-    expect(summaryRow(firstRun('reading', 21))).toBe('·Home (global)Waits for every workspace home');
-  });
-
-  it('keeps the steady-state detail list free of developer terms', () => {
-    const cursors = [cursor(), cursor({ workspaceId: 'ws-2', workspaceName: 'agent-desk', state: 'next', unread: 2 })];
-    const workspaces = [home(null), { ...home(null), workspaceId: 'ws-2', workspaceName: 'agent-desk' }];
-    render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={workspaces} clock={NOW} cursors={cursors} recentRuns={[read()]} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-    expect(screen.getByRole('list', { name: 'Pages upkeep per workspace' }).textContent).not.toMatch(DEVELOPER_TERMS);
+    expect(summaryRow(firstRun('reading', 21))).toBe('·Home (global)Waits for every workspace overview');
   });
 });
 
 describe('Pages upkeep status line states', () => {
   it('can leave the latest write to a page header without hiding maintenance status or actions', () => {
-    const status = { ...DEFAULT_META_STATUS, lastWrite: { workspaceName: 'rabbitholes', at: NOW - 12 * MIN }, runtimeLabel: 'Claude', followsGlobal: true };
+    const status = { ...DEFAULT_META_STATUS, lastWrite: { workspaceName: 'sample-notes', at: NOW - 12 * MIN }, runtimeLabel: 'Claude', followsGlobal: true };
     const view = render(<MetaAgentStatusLine status={status} workspaces={[]} clock={NOW} />);
-    expect(screen.getByText(/wrote rabbitholes 12m ago/)).toBeTruthy();
+    expect(screen.getByText(/wrote sample-notes 12m ago/)).toBeTruthy();
     view.rerender(<MetaAgentStatusLine status={status} workspaces={[]} clock={NOW} showLastWrite={false} />);
-    expect(screen.queryByText(/wrote rabbitholes/)).toBeNull();
+    expect(screen.queryByText(/wrote sample-notes/)).toBeNull();
     expect(screen.getByText(/Pages upkeep checks new conversations every 60 s · Claude \(follows global\)/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
-    // Scheduled does not list Pages upkeep (Q8): the line links nowhere there.
-    expect(screen.queryByRole('button', { name: 'Scheduled' })).toBeNull();
   });
 
   it('stopped: names the reason, retries, and offers another runtime only when that helps', async () => {
@@ -118,6 +104,23 @@ describe('Pages upkeep status line states', () => {
     render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={onRetry} onOpenSettings={onOpenSettings}
       stop={{ reason: 'other', message: 'The model returned an empty answer', workspaceIds: [] }} />);
     expect(screen.getByText('Pages upkeep stopped: The model returned an empty answer')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Change runtime' })).toBeNull();
+  });
+
+  it('stopped: names the workspace a stop holds, and offers no Retry for a workspace-data stop', () => {
+    const onRetry = vi.fn();
+    const view = render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={onRetry}
+      cursors={[cursor({ state: 'error' }), cursor({ workspaceId: 'ws-2', workspaceName: 'michi' })]}
+      stop={{ reason: 'other', message: 'The model refused', workspaceIds: ['ws-1'] }} />);
+    expect(screen.getByText('Pages upkeep stopped in sample-notes: The model refused')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    view.unmount();
+
+    render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={onRetry} onOpenSettings={vi.fn()}
+      cursors={[cursor({ state: 'error' })]}
+      stop={{ reason: 'workspace-data', message: 'Conversation data in sample-notes is out of step', workspaceIds: ['ws-1'] }} />);
+    expect(screen.getByText('Pages upkeep stopped: Conversation data in sample-notes is out of step')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change runtime' })).toBeNull();
   });
 

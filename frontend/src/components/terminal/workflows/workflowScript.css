@@ -1,0 +1,238 @@
+/* What script workflows add to the workflow cards (WorkflowRunCard,
+   WorkflowWorkCard, WorkflowRunPane): runtime dots (U1), the override line
+   (U19), worktree changes (U12) and the save row (U13). */
+
+/* A runtime's dot: its colour comes in --wf-rt (RuntimeDot.tsx). */
+.wf-rt-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--wf-rt);
+}
+.wf-rt-names {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.wf-rt-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+/* A row's or the now line's model with its dot. */
+.wf-rt-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* How this run differs from its recipe (U19): one quiet line, no interruption. */
+.wf-notice {
+  color: var(--term-mid);
+}
+
+/* The chat card's ◷ for a wait, not the run colour. */
+.workflow-run-card__now[data-wait] .workflow-run-card__caret {
+  color: var(--term-muted);
+}
+
+/* A wait's link (the CR, the pipeline) inside its row. */
+.wf-watch-link {
+  color: var(--term-accent-text);
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .wf-watch-link:hover { text-decoration: underline; }
+}
+
+/* A card's go button: Apply, Save, Retry, Refresh Authentication. */
+.workflow-card-btn[data-variant='go'] {
+  border-color: var(--term-digest);
+  background: color-mix(in srgb, var(--term-digest) 16%, transparent);
+  color: var(--term-fg);
+  font-weight: 600;
+}
+
+/* Worktree changes (U12). */
+.wf-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--term-line);
+  border-radius: min(6px, var(--term-composer-radius));
+  background: var(--term-surface);
+  font-size: var(--fs-md);
+}
+.wf-changes-head {
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.wf-changes-files,
+.wf-changes-conflicts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.wf-changes-files li,
+.wf-changes-conflicts li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-changes-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-mid);
+}
+.wf-changes-more { color: var(--term-muted); }
+.wf-changes-add { color: var(--term-digest); }
+.wf-changes-del { color: var(--term-danger-text); }
+.wf-changes-conflict-step {
+  flex-shrink: 0;
+  color: var(--term-danger-text);
+}
+.wf-changes-conflict-files {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-mid);
+}
+.wf-changes-note {
+  margin: 0;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+.wf-changes-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* The save row (U13), after the preset save card. */
+.wf-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--term-line);
+  border-radius: min(6px, var(--term-composer-radius));
+  background: var(--term-surface);
+  font-size: var(--fs-md);
+}
+.wf-save-label { color: var(--term-muted); }
+.wf-save-name {
+  font-family: var(--font-mono);
+  color: var(--term-fg);
+}
+.wf-save-name--box {
+  padding: 0 6px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+}
+.wf-save-done { color: var(--term-mid); }
+.wf-save-spacer { flex: 1; }
+.wf-save-error {
+  flex-basis: 100%;
+  color: var(--term-danger-text);
+  font-size: var(--fs-xs);
+}
+/* Where it saves: two radios drawn as one segmented control. */
+.wf-seg {
+  display: inline-flex;
+  border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius);
+  overflow: hidden;
+}
+.wf-seg label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.wf-seg label + label { border-left: 1px solid var(--term-line-s); }
+.wf-seg label[data-on] {
+  background: var(--term-alt);
+  color: var(--term-fg);
+}
+.wf-seg label[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The radio stays a native one for the keyboard, under its label. */
+.wf-seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.wf-seg label:has(input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.wf-seg label:not([data-on]):not([data-disabled]):active {
+  background: var(--term-hover-bg, var(--term-alt));
+}
+@media (hover: hover) {
+  .wf-seg label:not([data-on]):not([data-disabled]):hover {
+    background: var(--term-hover-bg, var(--term-alt));
+  }
+}
+
+/* A step's own conversation, and a wait's controls, under its detail (U2, U5, U16). */
+.wf-detail-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.wf-detail-note {
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+
+@media (pointer: coarse) {
+  .wf-seg label { min-height: 40px; padding: 0 12px; }
+  .wf-changes-actions .workflow-card-btn,
+  .wf-save .workflow-card-btn,
+  .wf-detail-acts .workflow-card-btn { height: 40px; }
+}
+
+/* A script run's card under the reply that made it (WorkflowScriptReceipt.tsx). */
+.wf-receipt-card {
+  margin: 10px 0 6px;
+}
+/* A row's runtime dot or wait mark, before its name. */
+.wf-row-name .wf-rt-dot {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.wf-row-glyph {
+  margin-right: 6px;
+}

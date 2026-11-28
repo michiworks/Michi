@@ -202,10 +202,7 @@ describe('ArtifactsDrawer list', () => {
     const today = screen.getByRole('region', { name: 'Today' });
     expect(within(today).getByText('user-bubble-mock')).toBeTruthy();
     expect(within(today).getByText('HTML · from Bubble redesign')).toBeTruthy();
-    expect(screen.queryByText('Documents')).toBeNull();
     expect(screen.getByText('october-plan').closest('section')?.getAttribute('aria-label')).not.toBe('Today');
-    // No marker for agent-created rows: every row here is agent-created.
-    expect(screen.queryByTitle('agent-created')).toBeNull();
   });
 
   it('names a row by its page title once the head is read, keeping the @name on hover', async () => {

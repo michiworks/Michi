@@ -18,14 +18,14 @@ import {
   type ResultBundleV1,
   type SpawnAgentRunRequestV1,
 } from 'michi-shared';
-import { createAgentRunAssembly, ProductionParentTarget, type AgentRunAssembly } from '../src/agents/agentRunAssembly';
+import { createAgentRunAssembly, type AgentRunAssembly } from '../src/agents/agentRunAssembly';
+import { agentRunWakeHarness, recordingWakeHub } from './helpers/agentRunWakes';
 import type {
   AgentRunExecutionEvent,
   AgentRunExecutionOutcome,
   AgentRunExecutor,
   AgentRunHandle,
   AgentRunSpec,
-  ParentContinuationSink,
 } from '../src/agents/runs/ports';
 import { AgentCapabilityCatalog } from '../src/services/agentCapabilityCatalog';
 import { AgentDefinitionService } from '../src/services/agentDefinitionService';
@@ -273,10 +273,9 @@ describe('Custom Agents real-database lifecycle', () => {
     assert.equal(definitions.get(OTHER_OWNER, draft.id), null);
     assert.deepEqual(definitions.discoverEnabled(OTHER_OWNER, OTHER_WORKSPACE), []);
 
-    const deliveries: Parameters<ParentContinuationSink['deliver']>[0][] = [];
-    const parentSink: ParentContinuationSink = {
-      deliver: async (input) => { deliveries.push(input); return 'delivered'; },
-    };
+    // The Parent chat's wake goes through the wake dispatcher, as server.ts wires it.
+    const hub = recordingWakeHub();
+    const wakes = agentRunWakeHarness({ hub, ensureSession: async () => ({ id: 'parent-node' }) as never });
     const executor = new LifecycleExecutor();
     assembly = createAgentRunAssembly({
       enabled: true,
@@ -284,11 +283,12 @@ describe('Custom Agents real-database lifecycle', () => {
       defaultCwd: repositoryCwd,
       definitionService: definitions,
       executor,
-      parentSink,
+      wakes: wakes.port,
       platformPermissionPolicy: buildPolicy,
       heartbeatIntervalMs: 0,
       maintenanceIntervalMs: 0,
     });
+    wakes.connect(assembly);
     await assembly.start();
 
     const run = await assembly.routeService.spawn(OWNER, spawnRequest(enabled!.id, 'Create agent-output.txt'), 'spawn-first');
@@ -320,16 +320,21 @@ describe('Custom Agents real-database lifecycle', () => {
       const current = assembly!.repository.getRun(OWNER, run.id);
       return current?.status === AgentRunStatus.Completed ? current : null;
     }, 'first Run completion');
-    await waitFor(() => deliveries.length === 1 ? deliveries[0] : null, 'Parent Watch delivery');
+    const woken = await waitFor(() => hub.started.length === 1 ? hub.started[0] : null, 'Parent Watch delivery');
+    wakes.dispatcher.stop();
 
     assert.equal(completed.executionEnvironment.kind, 'git_worktree');
     assert.ok(completed.resultBundle?.changeSet?.changedFiles.includes('agent-output.txt'));
     assert.equal(fs.readFileSync(path.join(completed.executionEnvironment.cwd, 'agent-output.txt'), 'utf8'), 'Created the requested file\n');
     assert.equal(fs.existsSync(path.join(repositoryCwd, 'agent-output.txt')), false);
-    assert.match(deliveries[0].handoff, /Created the requested file/);
-    assert.match(deliveries[0].handoff, /agent-output\.txt created in the isolated worktree/);
-    assert.doesNotMatch(deliveries[0].handoff, /verbose worker transcript/);
-    assert.deepEqual(deliveries[0].runIds, [run.id]);
+    assert.equal(woken.turnId, watch.requestedTurnId);
+    assert.match(woken.text, /Created the requested file/);
+    assert.match(woken.text, /agent-output\.txt created in the isolated worktree/);
+    assert.doesNotMatch(woken.text, /verbose worker transcript/);
+    // The wake turn keeps its prompt as its user message, marked as Michi's (spec D1).
+    assert.equal(woken.displayText, woken.text);
+    assert.deepEqual(woken.userMetadata, { agentRunWake: { kind: 'end', runIds: [run.id] } });
+    assert.equal(getDb().prepare('SELECT delivery_status FROM agent_run_watches WHERE id = ?').get(watch.id)?.delivery_status, 'delivered');
     assert.equal(assembly.repository.getWatch(OWNER, watch.id)?.status, 'fired');
 
     const interrupted = await assembly.routeService.spawn(OWNER, spawnRequest(enabled!.id, 'Recover this Run'), 'spawn-restart');
@@ -350,7 +355,6 @@ describe('Custom Agents real-database lifecycle', () => {
         runtimeReadiness: { validate: () => {} },
       }),
       executor: restartedExecutor,
-      parentSink,
       platformPermissionPolicy: buildPolicy,
       heartbeatIntervalMs: 0,
       maintenanceIntervalMs: 0,
@@ -381,14 +385,9 @@ describe('Custom Agents real-database lifecycle', () => {
     });
     const draft = await definitions.create(OWNER, definitionRequest(), 'create-definition');
     const agentId = (await definitions.enable(OWNER, draft.id, 'enable-definition'))!.id;
-    const woken: Array<{ turnId: string; text: string }> = [];
-    const target = new ProductionParentTarget({ ensureParentSession: async () => ({ id: 'parent-node' }) } as any, {
-      startRequestedSelfTurn: async ({ turnId, text }: { turnId: string; text: string }) => {
-        woken.push({ turnId, text });
-        return { turnId, assistantId: 'woken-answer', existing: false, done: Promise.resolve() };
-      },
-      requestedTurnStatus: () => 'completed',
-    } as any, {} as any, { acquireRestoreLock: async () => () => {}, isLiveSession: () => true });
+    const hub = recordingWakeHub();
+    const woken = hub.started;
+    const wakes = agentRunWakeHarness({ hub, ensureSession: async () => ({ id: 'parent-node' }) as never });
     const executor = new SettledExecutor();
     assembly = createAgentRunAssembly({
       enabled: true,
@@ -396,12 +395,13 @@ describe('Custom Agents real-database lifecycle', () => {
       defaultCwd: repositoryCwd,
       definitionService: definitions,
       executor,
-      parentSink: { deliver: (input) => target.continueParent(input) },
+      wakes: wakes.port,
       activeTurns: { resolve: () => ({ turnId: 'parent-turn', messageId: 'parent-message', toolCallId: null }) },
       platformPermissionPolicy: buildPolicy,
       heartbeatIntervalMs: 0,
       maintenanceIntervalMs: 0,
     });
+    wakes.connect(assembly);
     await assembly.start();
     const tools = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: OWNER, workspaceId: WORKSPACE, parentNodeId: 'parent-node' });
     const spawn = async (task: string) => {
@@ -437,5 +437,6 @@ describe('Custom Agents real-database lifecycle', () => {
     late.settle(done('Late answer'));
     await waitFor(() => deliveryOf(late.watchId) === 'undeliverable' || null, 'the archived Parent to refuse the wake');
     assert.equal(woken.length, 1);
+    wakes.dispatcher.stop();
   });
 });

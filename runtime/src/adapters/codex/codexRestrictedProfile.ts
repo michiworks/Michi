@@ -52,13 +52,18 @@ export const CODEX_SHELL_FEATURES_OFF: Readonly<Record<string, false>> = Object.
  */
 export const CODEX_PLUGIN_FEATURES_OFF: Readonly<Record<string, false>> = Object.freeze({ plugins: false, apps: false });
 
+/** The thread config key that turns Codex's own web search off. */
+export const CODEX_WEB_SEARCH_OFF: Readonly<Record<string, string>> = Object.freeze({ web_search: 'disabled' });
+
 /**
  * What an Agent Run's threads run with off: plugins and apps, and the tools
  * that act outside the sandbox with no approval reaching the host (keys as
  * codex 0.169 lists them, on by default): the browser and computer tools,
  * which can drive the user's own browser, the in-app browser and local
  * automation, image generation, installing a skill's MCP dependencies, and
- * copying files between environments.
+ * copying files between environments. Codex's web search, which is outside
+ * every host gate too, goes off per Run when its Browse policy does not allow
+ * it (CODEX_WEB_SEARCH_OFF; a top-level key, not a feature).
  */
 export const CODEX_RUN_FEATURES_OFF: Readonly<Record<string, false>> = Object.freeze({
   ...CODEX_PLUGIN_FEATURES_OFF,
@@ -162,7 +167,7 @@ export function codexRestrictedThreadConfig(
     ...base,
     features: { ...baseFeatures, ...CODEX_RESTRICTED_FEATURES_OFF },
     tools: { ...baseTools, ...CODEX_RESTRICTED_TOOLS_OFF },
-    web_search: 'disabled',
+    ...CODEX_WEB_SEARCH_OFF,
     mcp_servers: codexDisableMcpServers({ mcp_servers: baseServers }, configuredMcpServers).mcp_servers,
   };
 }

@@ -31,24 +31,33 @@ import type {
 } from "../types";
 import { imageMimeType, prepareAttachments, type ResolvedAttachment } from "../attachments";
 import type { NormalizedEvent, PermissionOption } from "../../services/chatEvents";
-import type { PlanEntry } from "michi-shared";
+import type { AgentSessionState, PlanEntry } from "michi-shared";
 import type { AgentToolBridge } from "../toolBridge";
+import { isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import { resolveAgentRunToolsForSession } from "../toolBridge";
+import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { getRuntimeDeps } from "../runtimeDeps";
 import { getProviderInfo, providerUsesAwsCredentials } from "./piProviders";
 import { getModelAttemptIds, getUpstreamProviderId, resolvePiModel } from "./piProviders";
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from "./piAi";
 import { isGeminiArgon, isOpenRouterArgon } from './geminiArgonModel';
-import { buildPiTools, piToolResultErrorOverride } from "./piTools";
+import { buildPiTools, buildPiAgentRunTools, piSpawnBranches, piToolResultErrorOverride } from "./piTools";
 import { PiTodoList } from "./piTodoTool";
 import { PI_ASK_USER_INSTRUCTION, PI_ASK_USER_TOOL } from "./piAskUser";
 import { interruptedToolResult } from "./piToolInterruption";
 import type { PiExtensionUiHost } from "./piExtensionUi";
-import { mapAgentEvent, type MapperContext } from "./eventMapper";
+import { formatPiTurnFailure, mapAgentEvent, type MapperContext } from "./eventMapper";
 import { streamSimpleWithFallback } from "./piStreamFallback";
 import type { MinimalAgentMessage } from "./historyAdapter";
 import { makeTurnImageQuota, type TurnImageQuota } from "../tools/read";
-import { chatPermissionMode } from "../permissionPolicy";
+import { chatApproveForMe, chatPermissionMode, permissionNodeId, planModeCallDecision } from "../permissionPolicy";
+import { turnGuard } from "../../services/turnGuard";
+import { piApproveForMeAllows } from "./piApproveForMe";
+import { log } from "../../services/logger";
+import {
+    isPiWorkMode, NOT_IN_PLAN_MODE, PI_EXIT_PLAN_TOOL, PI_MODES, PI_PLAN_REVIEW_OPTIONS, PLAN_APPROVED, PLAN_MODE_BLOCKED,
+    PLAN_REJECTED, planModeTurnNote, type PiWorkMode,
+} from "./piModes";
 import { approveTimeoutMs } from "../approveTimeout";
 import { isAssistantProfile, piAssistantToolDecision } from "../../assistant/policy";
 import { isMaintenanceProfile, META_AGENT_MAINTENANCE_TOOL_NAMES, maintenancePromptPrefix } from '../maintenancePolicy';
@@ -86,6 +95,19 @@ function buildPiImageBlocks(
         }
     }
     return blocks;
+}
+
+/**
+ * Model-only note naming image attachments no model of this turn can view.
+ * It stays in the agent's history, so it makes no claim about the current model
+ * or about file reads: a later vision model reads it as plain provenance.
+ */
+function textOnlyModelImageNote(images: ResolvedAttachment[], modelText: string): string {
+    const lines = images.filter((img) => !modelText.includes(img.absPath))
+        .map((img) => `- ${img.name || path.basename(img.absPath)} → ${img.absPath}`);
+    return ["", "[Attached images]",
+        "The user attached these image files; a text-only model receives only a placeholder for them:",
+        ...lines].join("\n");
 }
 
 export interface PiSessionDeps {
@@ -129,6 +151,17 @@ export interface PiSessionDeps {
     sdkExtensionFactories?: Array<(pi: any) => void | Promise<void>>;
     /** Allow native recovery only with the host-provided history replay. */
     restoreNative?: boolean;
+    /**
+     * A Run Attempt that resumes the native transcript of an earlier one: the
+     * scope (Attempt id and profile hash) that transcript was written under.
+     */
+    runScope?: { attemptId: string; profileHash: string | null };
+    /**
+     * `preamble` without the text of the parent chat's turns. A transcript
+     * that began as a branch of its parent already holds them natively, so a
+     * resumed one uses this; a rebuilt one keeps `preamble`.
+     */
+    nativeForkPreamble?: string;
     /** Persisted plan the todo list starts from (own latest, else the branch parent's at the cut). */
     initialPlan?: PlanEntry[] | null;
 }
@@ -176,6 +209,14 @@ function describeCompaction(result: { tokensBefore?: unknown; estimatedTokensAft
         : 'Compaction completed.';
 }
 
+// Session-state versions keep rising across sessions and backend restarts,
+// so a renderer never takes a newer session's state for an older one.
+let lastStateVersion = Date.now();
+function nextStateVersion(): number {
+    lastStateVersion = Math.max(Date.now(), lastStateVersion + 1);
+    return lastStateVersion;
+}
+
 /**
  * AgentSession backed by pi-agent-core's Agent.
  *
@@ -220,6 +261,8 @@ export class PiSession implements AgentSession {
     private readonly skillDirs = new Set<string>();
     private readonly permissionBroker: RuntimePermissionBroker | undefined;
     private readonly requestedProvider: string | null;
+    /** The provider this chat was opened with; null when it follows the configured one. */
+    get provider(): string | null { return this.requestedProvider; }
     private readonly requestedModel: string | null;
     private readonly requestedReasoning: AgentReasoning | null;
     private readonly history: ChatMessage[] = [];
@@ -305,6 +348,16 @@ export class PiSession implements AgentSession {
     private compaction: { controller: AbortController; work: Promise<unknown> } | undefined;
     private readonly approvals = new ChatApprovalState();
     private turnPermissionMode: import('michi-shared').ChatPermissionMode | undefined;
+    /** The work mode (piModes.ts); beforeToolCall reads it on every call, so a switch holds mid-turn. */
+    private workMode: PiWorkMode = 'default';
+    /**
+     * Once a turn of this live session held outside content (a web page, an MCP
+     * result, passed-in material), the session's context still holds it in later
+     * turns, so Approve for me stays off until the session is rebuilt.
+     */
+    private heldOutsideContent = false;
+    private readonly stateListeners = new Set<() => void>();
+    private stateVersion = nextStateVersion();
 
     constructor(id: string, deps: PiSessionDeps) {
         this.id = id;
@@ -342,8 +395,103 @@ export class PiSession implements AgentSession {
 
     getOwnerUserId(): string | null { return this.ownerUserId; }
 
-    get currentModeId(): string | null {
-        return null;
+    /** The work mode of a chat that has modes; null otherwise. */
+    get currentModeId(): PiWorkMode | null {
+        return this.supportsModes() ? this.workMode : null;
+    }
+
+    /**
+     * Approve for me, as a deterministic tier (piApproveForMe.ts). Only an interactive chat in Ask, with the
+     * chat's switch on at this very call; a turn Michi drives, a workflow step or one that holds outside
+     * content never has it. Anything unreadable means no.
+     */
+    private approveForMeAllows(toolName: string, args: unknown): boolean {
+        try {
+            if (this.turnPermissionMode !== 'ask' || this.toolProfile || this.permissionBroker || !this.supportsModes()) return false;
+            if (!chatApproveForMe(this.owner, this.ownerUserId)) return false;
+            this.noteOutsideContent();
+            if (this.heldOutsideContent) return false;
+            return piApproveForMeAllows(toolName, args, this.cwd);
+        } catch {
+            return false;
+        }
+    }
+
+    /** Records that the running turn holds outside content; a failure to tell counts as holding it. */
+    private noteOutsideContent(): void {
+        try {
+            const guard = turnGuard(permissionNodeId(this.owner));
+            if (guard.outsideContent || guard.outsideSourced) this.heldOutsideContent = true;
+        } catch {
+            this.heldOutsideContent = true;
+        }
+    }
+
+    /** Chats have modes; Agent Runs, Run brokers and restricted sessions do not. */
+    private supportsModes(): boolean {
+        return !isRunOwner(this.owner) && !this.permissionBroker && this.toolProfile?.restricted !== true
+            && !isAssistantProfile(this.toolProfile) && !isMetaAgentProfile(this.toolProfile)
+            && !isMaintenanceProfile(this.toolProfile);
+    }
+
+    /**
+     * Switch the work mode. Plan is a chat feature: an Agent Run (or a
+     * restricted session) accepts only Default. It also works during a turn:
+     * the next tool call is judged under the new mode.
+     */
+    async setMode(modeId: string): Promise<void> {
+        if (!isPiWorkMode(modeId)) throw new Error(`Unknown Pi mode: ${modeId}`);
+        if (!this.supportsModes()) {
+            if (modeId === 'default') return;
+            throw new Error('Plan mode is available only in Pi chats, not in Agent Runs or restricted sessions');
+        }
+        if (this.destroyed) throw new Error('Cannot switch mode on a disposed session');
+        if (modeId === this.workMode) return;
+        this.workMode = modeId;
+        this.publishSessionState();
+    }
+
+    /** Only mode fields: model and reasoning stay with the node (sessionStatePersistence writes what is present). */
+    getSessionState(): AgentSessionState {
+        const modes = this.supportsModes();
+        return {
+            runtimeId: this.runtimeId, version: this.stateVersion, currentModeId: this.currentModeId,
+            availableModes: modes ? PI_MODES.map(({ id, label, description }) => ({ id, name: label, description })) : [],
+        };
+    }
+
+    onSessionState(notify: () => void): () => void {
+        this.stateListeners.add(notify);
+        return () => { this.stateListeners.delete(notify); };
+    }
+
+    /** A changed mode reaches the running turn's stream and every state listener. */
+    private publishSessionState(): void {
+        this.stateVersion = nextStateVersion();
+        // Outside a turn the listeners carry it; a pushed event would have no stream.
+        if (this.activePush && this.turnAbort && !this.turnAbort.signal.aborted) {
+            this.activePush({ kind: 'session_state', state: this.getSessionState() });
+        }
+        for (const notify of [...this.stateListeners]) {
+            try { notify(); } catch { /* a listener's failure is its own */ }
+        }
+    }
+
+    /**
+     * exit_plan_mode: the user reviews the plan in every approval mode (the
+     * card is forced, so no grant or YOLO answers it). Approval ends Plan
+     * mode; anything else, a timeout or Stop included, keeps planning.
+     */
+    private async exitPlanMode(plan: string, signal?: AbortSignal): Promise<string> {
+        if (this.workMode !== 'plan') return NOT_IN_PLAN_MODE;
+        const answer = await this.requestPermission(PI_EXIT_PLAN_TOOL, { plan }, signal, undefined,
+            { title: 'Approve the plan?', detail: plan, options: PI_PLAN_REVIEW_OPTIONS });
+        if (answer !== 'allow_once') return PLAN_REJECTED;
+        if (this.workMode === 'plan') {
+            this.workMode = 'default';
+            this.publishSessionState();
+        }
+        return PLAN_APPROVED;
     }
 
     getHistory(): ChatMessage[] {
@@ -440,7 +588,7 @@ export class PiSession implements AgentSession {
      * reasoning and tools, building the Agent on first use. Turns run it before
      * prompting; manual compaction runs it between turns. Yields setup warnings.
      */
-    private async *prepareTurn(signal: AbortSignal): AsyncGenerator<NormalizedEvent, { model: any }> {
+    private async *prepareTurn(signal: AbortSignal): AsyncGenerator<NormalizedEvent, { model: any; modelAttempts: any[]; provider: string }> {
         // Runtime ownership is required for durable Agent Runs even on local
         // desktop installs (where the synthetic owner is "local-user"). Do
         // not confuse that audit identity with a cloud BYOK credential owner:
@@ -500,7 +648,10 @@ export class PiSession implements AgentSession {
             // bearer token or inherit a prior provider's headers/environment.
             const { apiKey: _sdkKey, headers: _sdkHeaders, env: _sdkEnv, ...options } = o ?? {};
             return streamSimpleWithFallback(piMod, upstreamProvider, modelAttempts, c,
-                { ...options, ...(apiKey ? { apiKey } : {}), ...bedrock?.streamOptions }, bedrock?.authRetry);
+                { ...options, ...(apiKey ? { apiKey } : {}), ...bedrock?.streamOptions }, bedrock?.authRetry, {
+                onRetry: (detail) => this.activePush?.({ kind: 'retry_start', detail }),
+                onRecovered: () => this.activePush?.({ kind: 'retry_end' }),
+            });
         };
 
         // Reset the per-turn image budget before each LLM-driven loop.
@@ -512,8 +663,22 @@ export class PiSession implements AgentSession {
         signal.throwIfAborted();
         for (const warning of this.mcpWarnings.splice(0)) yield warning;
         if (this.agent) {
+            const invoker = resolveAgentRunToolsForSession(this.bridge, {
+                runtimeId: this.runtimeId, sessionId: this.id, owner: this.owner,
+                ownerUserId: this.ownerUserId, workspaceId: this.workspaceId,
+                nodeId: chatNodeOf(this.owner) ?? null,
+            });
+            const runTools = invoker && !isMetaAgentProfile(this.toolProfile) && !isMaintenanceProfile(this.toolProfile)
+                && !isAssistantProfile(this.toolProfile)
+                ? buildPiAgentRunTools(invoker, Type, isRunOwner(this.owner), piSpawnBranches({
+                    bridge: this.bridge, cwd: this.cwd, parentChatId: this.id, enableFollowUps: this.enableFollowUps,
+                    ownerUserId: this.ownerUserId, toolProfile: this.toolProfile, owner: this.owner,
+                })).filter(tool => this.isToolAllowed(tool.name))
+                : [];
             const tools = [
-                ...this.hostTools.filter((tool: { name: string }) => !tool.name.startsWith('mcp__')),
+                ...this.hostTools.filter((tool: { name: string }) => !tool.name.startsWith('mcp__')
+                    && !AGENT_RUN_TOOL_NAMES.some(name => name === tool.name)),
+                ...runTools,
                 ...mcpTools.filter((tool) => this.isToolAllowed(tool.name)),
             ];
             this.hostTools = tools;
@@ -541,6 +706,9 @@ export class PiSession implements AgentSession {
                 // each turn. show_image routes its inline image through here.
                 emitImage: (ev) => this.activePush?.(ev),
                 requestUserInput: (questions, signal) => this.requestUserInput(questions, signal),
+                ...(this.supportsModes() ? { exitPlanMode: (plan: string, signal?: AbortSignal) => this.exitPlanMode(plan, signal) } : {}),
+                runPermissionBroker: this.permissionBroker,
+                askRunPermission: async (name, input, signal) => (await this.requestPermission(name, input, signal)) === 'allow_once',
                 agentRunTools: resolveAgentRunToolsForSession(this.bridge, {
                     runtimeId: this.runtimeId,
                     sessionId: this.id,
@@ -641,6 +809,7 @@ export class PiSession implements AgentSession {
                     // Only declares already-registered, already-filtered tools;
                     // each loaded tool's own call still goes through the policy.
                     if (bcCtx.toolCall.name === PI_TOOL_SEARCH_TOOL_NAME && this.mcpToolSearch) return undefined;
+                    if (this.permissionBroker && isRunExternalTool(bcCtx.toolCall.name)) return undefined; // Brokered at gateway dispatch.
                     if (this.permissionBroker) {
                         const permission = this.permissionBroker.requestPermission({
                             owner: this.owner,
@@ -659,6 +828,14 @@ export class PiSession implements AgentSession {
                             ? undefined
                             : { block: true, reason: "denied by Run permission policy" };
                     }
+                    // Reviewing the plan is the user's decision: its own execute asks, and no policy, grant or YOLO answers it.
+                    if (bcCtx.toolCall.name === PI_EXIT_PLAN_TOOL && this.supportsModes()) return undefined;
+                    // Plan mode is read-only. The rule is the read-only lane's (readOnlyCallDecision), so Michi's own
+                    // writes (save_artifact, spawn_agent, Pages) are refused while ask_user, set_title and todo run.
+                    // What it allows or asks goes on to the approval policy below, which adds no asks of its own.
+                    if (this.workMode === 'plan' && planModeCallDecision(bcCtx.toolCall.name, bcCtx.args) === 'deny') {
+                        return { block: true, reason: PLAN_MODE_BLOCKED };
+                    }
                     // Michi's user channel, like send_to_thread: no permission card in front of a question.
                     if (bcCtx.toolCall.name === PI_ASK_USER_TOOL) return undefined;
                     const call = { input: bcCtx.args };
@@ -666,6 +843,12 @@ export class PiSession implements AgentSession {
                     if (policy === "allow") return undefined;
                     if (policy === "deny") return { block: true, reason: "denied by policy" };
                     const forced = this.approvals.forcedAsk(this.owner, this.ownerUserId, bcCtx.toolCall.name, false, undefined, call);
+                    // Approve for me (deterministic): Pi's own writes and edits inside the workspace run without a card.
+                    // Checked per call, so a turn Michi drives or one holding outside content loses it at once; a forced ask stays.
+                    if (forced === null && this.approveForMeAllows(bcCtx.toolCall.name, bcCtx.args)) {
+                        log.debug('chat', 'Pi call approved by Approve for me', { tool: bcCtx.toolCall.name, chatId: this.id });
+                        return undefined;
+                    }
                     const decision = await this.requestPermission(bcCtx.toolCall.name, bcCtx.args, signal, forced?.reason);
                     signal?.throwIfAborted();
                     if (!this.approvals.accept(decision, this.owner, bcCtx.toolCall.name, this.ownerUserId)) {
@@ -679,8 +862,11 @@ export class PiSession implements AgentSession {
                 // A call cut off by Stop tells the model its outcome is unknown.
                 // dispose() marks the session destroyed before it aborts, so a
                 // restart or release is not reported as the user's Stop.
-                afterToolCall: (context: { result: unknown; isError: boolean }, signal?: AbortSignal) =>
-                    interruptedToolResult(context, signal, this.destroyed ? 'session' : 'user') ?? piToolResultErrorOverride(context),
+                afterToolCall: (context: { result: unknown; isError: boolean }, signal?: AbortSignal) => {
+                    // A read that brought outside content in (web, MCP) ends Approve for me for this session.
+                    this.noteOutsideContent();
+                    return interruptedToolResult(context, signal, this.destroyed ? 'session' : 'user') ?? piToolResultErrorOverride(context);
+                },
             }, { projectContext, skillPaths });
         }
 
@@ -690,11 +876,11 @@ export class PiSession implements AgentSession {
         this.agent.state.thinkingLevel = thinkingLevel;
         this.agent.streamFunction = turnStreamFn;
         if (this.agent.configureAuth) await this.agent.configureAuth(model.provider, apiKey);
-        return { model };
+        return { model, modelAttempts, provider };
     }
 
     private async *runTurn(rawText: string, signal: AbortSignal, input?: AgentTurnInput): AsyncIterableIterator<NormalizedEvent> {
-        const { model } = yield* this.prepareTurn(signal);
+        const { model, modelAttempts, provider } = yield* this.prepareTurn(signal);
 
         // A skill turn opens the person's text with Pi's own skill block, the
         // way Pi expands /skill:name; Michi's context still goes ahead of it.
@@ -769,10 +955,29 @@ export class PiSession implements AgentSession {
         // native blocks; everything else is named by path so the agent can open
         // it with Michi's read tool.
         const { images, promptNote } = prepareAttachments(input?.attachments, promptText);
+        // pi-ai swaps image blocks for placeholder text per attempt, by that
+        // attempt's own model. So the blocks always stay in the message (history
+        // and fallback attempts keep them); this only decides whether to warn.
+        // A missing `input` fails open.
+        const attemptSeesImages = (m: any) => !Array.isArray(m?.input) || m.input.includes('image');
+        const anyAttemptSeesImages = modelAttempts.some(attemptSeesImages);
+        const primarySeesImages = attemptSeesImages(model);
+        const imagesUnseen = images.length > 0 && !anyAttemptSeesImages;
         const imageBlocks = buildPiImageBlocks(images);
-        const textWithReminder =
-            turnContextPrefix(maintenancePromptPrefix(input?.maintenanceContext), input)
-            + promptText + promptNote + (skill ? SKILL_TURN_NOTE : followUpReminder(userTurnCount, this.enableFollowUps));
+        if (images.length > 0 && !primarySeesImages) {
+            const modelName = (model as any).name ?? (model as any).id;
+            const count = `${images.length} attached image${images.length === 1 ? '' : 's'}`;
+            const modelLocked = getProviderInfo(provider)?.modelLocked === true;
+            push({
+                kind: 'warning', source: 'pi', category: 'configuration', code: 'PI_MODEL_NO_IMAGE_INPUT',
+                message: anyAttemptSeesImages
+                    ? `${modelName} does not accept images; ${count} will only be shown to the fallback model if it is used.`
+                    : `${modelName} does not accept images; ${count} ${images.length === 1 ? 'was' : 'were'} not shown to it.${modelLocked ? '' : ' Choose a vision model to include them.'}`,
+            });
+        }
+        const textWithReminder = (this.workMode === 'plan' ? planModeTurnNote() : '')
+            + turnContextPrefix(maintenancePromptPrefix(input?.maintenanceContext), input)
+            + promptText + promptNote + (imagesUnseen ? textOnlyModelImageNote(images, promptText) : '') + (skill ? SKILL_TURN_NOTE : followUpReminder(userTurnCount, this.enableFollowUps));
 
         // Kick off the prompt; don't await it here — yield events as they arrive.
         signal.throwIfAborted();
@@ -786,9 +991,20 @@ export class PiSession implements AgentSession {
         }).catch((err: unknown) => {
             // If agent_end already finished the turn, drop late rejections.
             if (terminated) return;
-            // Provider/runtime threw before agent_end could fire. Surface as turn_end:error.
-            const aborted = (err as any)?.name === "AbortError";
-            push({ kind: "turn_end", stopReason: aborted ? undefined : "error" });
+            // User Stop or dispose: end quietly. The reader drains the queue and
+            // send() reports the cancellation; a bare turn_end here would look
+            // like agent_end. Anything else, AbortError included, is a failure.
+            if (signal.aborted) {
+                finish();
+                return;
+            }
+            const code = (err as { code?: unknown } | null)?.code;
+            push({
+                kind: "runtime_error",
+                error: ctx.terminalError ?? formatPiTurnFailure(err),
+                ...(typeof code === "string" && code ? { code } : {}),
+            });
+            push({ kind: "turn_end", stopReason: "error" });
             finish();
         });
         this.inFlightPrompt = promptPromise;
@@ -847,6 +1063,7 @@ export class PiSession implements AgentSession {
             finish();
             dump.close();
             signal.removeEventListener('abort', onAbort);
+            this.noteOutsideContent();
             if (this.activePush === push) this.activePush = undefined;
             try {
                 await withDeadline(promptPromise, 5_000, 'Pi task did not stop in time');
@@ -881,6 +1098,8 @@ export class PiSession implements AgentSession {
     }
 
     private isToolAllowed(toolName: string): boolean {
+        // A chat with modes can always leave Plan mode, whatever its tool list.
+        if (toolName === PI_EXIT_PLAN_TOOL && this.supportsModes()) return true;
         const allowed = this.toolProfile?.allowedToolNames;
         return !allowed || allowed.includes(toolName);
     }
@@ -906,18 +1125,20 @@ export class PiSession implements AgentSession {
         args: unknown,
         signal: AbortSignal | undefined,
         forcedReason?: string,
+        /** The plan review's own card (exit_plan_mode): forced, so no grant or other answer covers it. */
+        review?: { title: string; detail: string; options: PermissionOption[] },
     ): Promise<string | null> {
         // The turn the request is pushed on, so its resolution reaches that turn.
         const push = this.activePush;
         if (!push || signal?.aborted) return null;
         const requestId = nextInteractionRequestId();
-        const options: PermissionOption[] = forcedReason !== undefined ? forcedApprovalOptions()
+        const options: PermissionOption[] = review ? review.options : forcedReason !== undefined ? forcedApprovalOptions()
             : !isRunOwner(this.owner) ? chatApprovalOptions(toolName) : [
                 { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
                 { optionId: "reject_once", name: "Deny", kind: "reject_once" },
             ];
-        const title = formatPermissionTitle(toolName, args);
-        const formatted = permissionDetail(toolName, args);
+        const title = review ? review.title : formatPermissionTitle(toolName, args);
+        const formatted = review ? review.detail : permissionDetail(toolName, args);
         const detail = forcedReason !== undefined ? [forcedReason, formatted].filter(Boolean).join("\n\n") : formatted;
 
         return new Promise<string | null>((resolve) => {
@@ -928,7 +1149,7 @@ export class PiSession implements AgentSession {
                 push({ kind: "permission_resolved", requestId });
                 resolve(null);
             }, approveTimeoutMs());
-            this.pendingPermissions.set(requestId, { resolve, timer, toolName, ...(forcedReason !== undefined ? { forced: true } : {}) });
+            this.pendingPermissions.set(requestId, { resolve, timer, toolName, ...(forcedReason !== undefined || review ? { forced: true } : {}) });
 
             signal?.addEventListener(
                 "abort",
@@ -1254,7 +1475,7 @@ export class PiSession implements AgentSession {
                 signal.throwIfAborted();
                 if (manager.connectedServers().includes(cfg.serverName)) continue;
                 try {
-                    await abortable(manager.connect({ ...cfg, cwd: cfg.cwd ?? this.cwd }, signal), signal);
+                    await abortable(manager.connect(cfg.transport === 'http' ? cfg : { ...cfg, cwd: cfg.cwd ?? this.cwd }, signal), signal);
                 } catch (err) {
                     signal.throwIfAborted();
                     if ((err as { code?: string }).code === 'MCP_CLEANUP_TIMEOUT') throw err;

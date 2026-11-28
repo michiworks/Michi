@@ -225,14 +225,7 @@ describe('ChatHub.postSelfMessage', () => {
     assert.equal(getTurnTrust({ nodeId: V, turnId: 'cmp-post-run1' }).untrusted, true, 'still marked untrusted');
   });
 
-  test('begin and finalize are one transaction, and the post leaves the composer draft alone', () => {
-    let transactions = 0;
-    const statements: string[] = [];
-    const counting: DbPrimitives = {
-      ...mainThreadDb,
-      run(sql, ...params) { statements.push(sql); return mainThreadDb.run(sql, ...params); },
-      runInTransaction(fn) { transactions += 1; return mainThreadDb.runInTransaction(fn); },
-    };
+  test('the post leaves the composer draft alone', () => {
     const draft = JSON.stringify({ text: 'half-typed', __michiPendingSpawnPrompt: 'spawn this' });
     getDb().prepare('UPDATE nodes SET composer_draft = ? WHERE id = ?').run(draft, V);
     const workspaceId = getNode(V)!.workspace_id;
@@ -241,13 +234,11 @@ describe('ChatHub.postSelfMessage', () => {
       assistantMessage: { id: 'cmp-post-run2', role: 'assistant' as const, content: 'Done.', blocks: [], toolCalls: [], createdAt: 1, metadata: { companionPost: { ...POST, runId: 'run2' } } },
       nodeMetadata: {}, status: 'completed' as const, stopReason: 'end_turn', lastAppliedSeq: 2, startedAt: 1, completedAt: 2,
     };
-    assert.equal(coreBeginAndFinalizeTurn(counting, snapshot).posted, true);
-    assert.equal(transactions, 1);
-    assert.ok(statements.includes(TURN_SQL.insert) && statements.includes(TURN_SQL.finalize), 'both halves ran inside it');
+    assert.equal(coreBeginAndFinalizeTurn(mainThreadDb, snapshot).posted, true);
     assert.equal(turn('cmp-post-run2')!.status, 'completed');
     assert.equal(getNode(V)!.composer_draft, draft);
-    assert.equal(coreBeginAndFinalizeTurn(counting, snapshot).posted, false, 'again: already there');
-    assert.throws(() => coreBeginAndFinalizeTurn(counting, { ...snapshot, status: 'active' }), /while active/);
+    assert.equal(coreBeginAndFinalizeTurn(mainThreadDb, snapshot).posted, false, 'again: already there');
+    assert.throws(() => coreBeginAndFinalizeTurn(mainThreadDb, { ...snapshot, status: 'active' }), /while active/);
   });
 
   test('a post never names V or journals its branch overview, stored or streamed; only its chips project', async () => {

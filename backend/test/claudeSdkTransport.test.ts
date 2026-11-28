@@ -94,6 +94,23 @@ test('SDK permission callbacks carry the native tool ID and abort signal', async
   assert.equal(result.behavior, 'deny');
 });
 
+test('an MCP elicitation handler reaches the SDK, and a failing one cancels', async t => {
+  const without = harness(t);
+  await without.create();
+  assert.equal(without.options.onElicitation, undefined, 'with no handler the SDK declines on its own');
+
+  const h = harness(t);
+  const seen: unknown[] = [];
+  let reply: Promise<unknown> = Promise.resolve({ action: 'accept', content: { a: 1 } });
+  await h.create({ elicit: async (req, signal) => { seen.push([req.serverName, signal.aborted]); return reply as never; } });
+  const signal = new AbortController().signal;
+  const request = { serverName: 'docs', message: 'Which?', mode: 'form' as const };
+  assert.deepEqual(await h.options.onElicitation(request, { signal }), { action: 'accept', content: { a: 1 } });
+  assert.deepEqual(seen, [['docs', false]]);
+  reply = Promise.reject(new Error('boom'));
+  assert.deepEqual(await h.options.onElicitation(request, { signal }), { action: 'cancel' });
+});
+
 test('child tool activity retains the native agent identity without changing the permission verdict', async t => {
   const h = harness(t);
   const activity: unknown[][] = [];

@@ -54,7 +54,7 @@ test('v3 defaults to shared warm sessions with a stable MCP definition and per-t
         await runtime.warm(dir);
         const warmSid = runtime.listWarmedSessions()[0]?.sid;
         assert.ok(warmSid);
-        assert.equal(registry.getSessionGroupCatalog(group)?.agentRuns, undefined,
+        assert.equal(registry.getSessionGroupCatalog(group)?.agentRuns?.isAvailable?.(), false,
             'a present factory must not advertise disabled Custom Agents');
         const a = await runtime.newSession({ sessionId: 'node-a', cwd: dir });
         const b = await runtime.newSession({ sessionId: 'node-b', cwd: dir });

@@ -1,17 +1,12 @@
-import { useStructuralSelector } from './chatStore';
 import type { ChatNodeState } from './chatTypes';
+import { readStreaming, sameIdSet, STREAMING, useIndexed } from './nodeStatusHooks';
 
-/** Two id sets with the same members. */
-function sameIdSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  if (a === b) return true;
-  if (a.size !== b.size) return false;
-  for (const id of a) if (!b.has(id)) return false;
-  return true;
-}
-
-// Module-level: a selector made per render clears useStructuralSelector's
-// cache, so every render would return a new set.
-function selectStreamingNodeIds(nodes: Record<string, ChatNodeState>): ReadonlySet<string> {
+/**
+ * The nodes whose status is 'streaming': the whole-map scan the node status
+ * index's streaming slice replaces, kept as its reference and for stores
+ * without an index. Module-level, so useStructuralSelector's cache holds.
+ */
+export function selectStreamingNodeIds(nodes: Record<string, ChatNodeState>): ReadonlySet<string> {
   const out = new Set<string>();
   for (const [id, node] of Object.entries(nodes)) {
     if (node.status === 'streaming') out.add(id);
@@ -21,5 +16,5 @@ function selectStreamingNodeIds(nodes: Record<string, ChatNodeState>): ReadonlyS
 
 /** The nodes whose status is 'streaming', as one set until that changes. */
 export function useStreamingNodeIds(): ReadonlySet<string> {
-  return useStructuralSelector(selectStreamingNodeIds, sameIdSet);
+  return useIndexed(STREAMING, readStreaming, selectStreamingNodeIds, sameIdSet);
 }

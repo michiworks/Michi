@@ -15,6 +15,8 @@ import {
   type CompanionSnapshotDto,
   type CompanionStatusDto,
   type CompanionTodayGroup,
+  type CompanionWatchParseDto,
+  type CompanionWatchTeamDto,
 } from '../../shared/src/companion';
 
 /**
@@ -55,6 +57,10 @@ export interface CompanionMockOptions {
   offNoticeAt?: number | null;
   /** The check-ins' changes to Today items and goals, newest first (DESIGN-v2 §2.7, snapshot.checkinChanges). */
   checkinChanges?: CompanionCheckinChangeDto[];
+  /** GET /companion/watches/teams: the teams the CR rules name, as last looked up. */
+  watchTeams?: CompanionWatchTeamDto[];
+  /** POST /companion/watches/parse: a sentence as a rule, or why not (a string answers 400 watch_unclear; `{status, code, error}` that answer). */
+  parseWatch?: (text: string) => CompanionWatchParseDto | string | { status: number; code: string; error: string };
 }
 
 export interface CompanionMockController {
@@ -205,6 +211,14 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
       return true;
     }
     if (method === 'POST' && path === '/companion/check') { await json(route, { queued: true }, 202); return true; }
+    if (method === 'GET' && path === '/companion/watches/teams') { await json(route, { teams: options.watchTeams ?? [] }); return true; }
+    if (method === 'POST' && path === '/companion/watches/parse') {
+      const parsed = options.parseWatch?.(String(body().text ?? '')) ?? 'Michi could not read that as a rule';
+      if (typeof parsed === 'string') await json(route, { error: parsed, code: 'watch_unclear' }, 400);
+      else if ('status' in parsed) await json(route, { error: parsed.error, code: parsed.code }, parsed.status);
+      else await json(route, parsed);
+      return true;
+    }
     if (method === 'POST' && path === '/companion/off-notice') {
       if (state.offNoticeAt === null) state.offNoticeAt = Date.now();
       await noContent(route);

@@ -4,6 +4,39 @@ import reactHooks from 'eslint-plugin-react-hooks';
 // Michi's block renderers that started as a copy of Agent Desk's (see its README.md).
 const VENDOR_BLOCKS = 'src/components/terminal/content/page/vendor-blocks';
 
+// Inline SVG belongs in the icon library, status marks, brand logos, data drawings, art and vendored blocks.
+const INLINE_SVG_FILES = [
+  'src/components/terminal/icons.tsx',
+  'src/components/terminal/companion/CompanionGlyph.tsx',
+  'src/components/terminal/content/ThreadStateDot.tsx',
+  'src/components/terminal/content/db/TaskStatusGlyph.tsx',
+  'src/components/terminal/backgroundWork/WorkflowWorkCard.tsx',
+  'src/components/terminal/ContextRing.tsx',
+  'src/components/terminal/pages/Map.tsx',
+  'src/components/terminal/content/page/blocks/chart.tsx',
+  'src/components/terminal/content/page/blocks/data.tsx',
+  'src/components/MarkdownMermaidBlock.tsx',
+  'src/components/terminal/pages/settings/MobileAccessPanel.tsx',
+  'src/components/LandingPage.tsx',
+  'src/components/terminal/pages/Profile.tsx',
+  `${VENDOR_BLOCKS}/**`,
+];
+
+const noInlineSvg = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: { inlineSvg: 'Import the icon from components/terminal/icons.tsx. Add its drawing there if needed.' },
+  },
+  create(context) {
+    return {
+      'JSXOpeningElement[name.type="JSXIdentifier"][name.name="svg"]'(node) {
+        context.report({ node, messageId: 'inlineSvg' });
+      },
+    };
+  },
+};
+
 export default tseslint.config(
   {
     ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
@@ -111,5 +144,11 @@ export default tseslint.config(
         paths: [{ name: 'lucide-react', message: 'Import icons from components/terminal/icons.tsx (add a fromLucide export there if one is missing).' }],
       }],
     },
+  },
+  {
+    files: ['src/**/*.tsx'],
+    ignores: ['src/**/*.{test,spec}.tsx', 'src/**/__tests__/**', ...INLINE_SVG_FILES],
+    plugins: { michi: { rules: { 'no-inline-svg': noInlineSvg } } },
+    rules: { 'michi/no-inline-svg': 'error' },
   },
 );

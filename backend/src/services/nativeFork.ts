@@ -41,8 +41,10 @@ export async function tryForkChatSession(
   if (!workspace || workspace.deleted_at || workspace.archived_at
     || !workspaceOwnerMatches(workspace.owner_user_id ?? null, opts.ownerUserId ?? LOCAL_AGENT_OWNER_ID)
     || normalizeWorkspaceCwd(workspace.cwd ?? process.cwd()) !== normalizeWorkspaceCwd(opts.cwd)) return null;
-  const nativeId = nativeResumeIdFor(runtime, parent);
-  if (!nativeId || nativeId === parent.id || parent.status === 'streaming'
+  // A runtime keyed by public id has no native token: its parent node id is the source.
+  const byPublicId = runtime.forkByPublicId === true;
+  const nativeId = byPublicId ? parent.id : nativeResumeIdFor(runtime, parent);
+  if (!nativeId || (!byPublicId && nativeId === parent.id) || parent.status === 'streaming'
     || chatHub.isBusy(parent.id)) return null;
   const live = getSessionForOwner(parent.id, chatOwner(parent.id), opts.ownerUserId ?? null);
   if (live?.getPendingAssistant() !== undefined) return null;
@@ -69,7 +71,8 @@ export async function tryForkChatSession(
       sourceNativeSessionId: nativeId,
       ...(anchorMessageId === undefined ? {} : { anchorMessageId }),
     });
-    if (session.id !== child.id || !session.nativeSessionId || session.nativeSessionId === nativeId) {
+    const childNative = byPublicId ? session.id : session.nativeSessionId;
+    if (session.id !== child.id || !childNative || childNative === nativeId) {
       if (session.id === child.id) await runtime.releaseSession(session.id);
       throw new Error('Native fork did not create an independent child session');
     }

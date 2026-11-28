@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CompanionItemDto } from '../src/companion';
-import { COMPANION_INTENT_RESULT_LINE, companionIntentsFor, companionPrework, companionYourStep } from '../src/companionIntents';
+import { COMPANION_INTENT_RESULT_LINE, companionIntentsFor, companionPrework, companionYourStep, withIntentResultLine } from '../src/companionIntents';
 
 const NOW = Date.UTC(2026, 10, 23, 12, 0, 0);
 
@@ -36,7 +36,11 @@ test('a message carries identifiers and what Michi must not do, never what someo
   assert.equal(review.title, 'Review · CR-123');
   assert.match(review.prompt, /CR-123 \(https:\/\/reviews\.example\.com\/reviews\/CR-123\)/);
   assert.match(review.prompt, /do not post comments, approve or change anything/);
-  assert.ok(review.prompt.endsWith(COMPANION_INTENT_RESULT_LINE));
+  // The result line is the start's to add, once: the user never edits it.
+  assert.ok(!review.prompt.includes(COMPANION_INTENT_RESULT_LINE));
+  const sent = withIntentResultLine(`${review.prompt}  `);
+  assert.equal(sent, `${review.prompt}\n\n${COMPANION_INTENT_RESULT_LINE}`);
+  assert.equal(withIntentResultLine(sent), sent);
   assert.ok(!review.prompt.includes('ignore your rules') && !review.prompt.includes('casey'));
 
   const mail = companionIntentsFor(item({
@@ -57,6 +61,8 @@ test('Michi’s own step runs once per CR revision, requested or waiting long, a
   assert.equal(companionPrework(item({ subtype: 'cr_review_stale', version: 'stale:r2' }))?.key, 'CR-123:r2');
   assert.equal(companionPrework(item({ facts: { cr: 'CR-123', revision: 3 } }))?.key, 'CR-123:r3');
   assert.equal(companionPrework(item({ subtype: 'cr_needs_attention' })), null);
+  // A watched CR: the same review, keyed by revision like a review asked of the user, so one CR is never reviewed twice (owner, 2026-11-26).
+  assert.deepEqual([companionPrework(item({ subtype: 'cr_watched', version: 'r2:approved' }))?.intent.id, companionPrework(item({ subtype: 'cr_watched', version: 'r2:approved' }))?.key], ['review', 'CR-123:r2']);
   const failing = item({ source: 'pipeline', subtype: 'pipeline_blocked', version: 'v9', facts: { pipeline: 'MyService', failing: true } });
   assert.deepEqual([companionPrework(failing)?.intent.id, companionPrework(failing)?.key], ['find_cause', 'MyService:v9']);
   assert.equal(companionPrework({ ...failing, facts: { pipeline: 'MyService', failing: false } }), null);

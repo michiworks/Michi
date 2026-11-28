@@ -5,7 +5,7 @@ import {
   AgentPolicyDecision,
   type AgentPermissionPolicyV1,
 } from 'michi-shared';
-import { computeEffectiveRunPermission } from '../src/agents/runs/parentPermissionSnapshot';
+import { intersectPermissionPolicies } from '../src/agents/runs/effectivePermissionPolicy';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -31,21 +31,17 @@ function policy(preset: AgentPermissionPolicyV1['preset'] = 'custom',
 }
 
 // ---------------------------------------------------------------------------
-// Tests: computeEffectiveRunPermission
+// Tests: intersectPermissionPolicies
 // ---------------------------------------------------------------------------
 
-describe('computeEffectiveRunPermission', () => {
+describe('intersectPermissionPolicies', () => {
   test('delegated Run cannot exceed Parent budget limits', () => {
     const platform = policy('custom', {}, { maxTokens: 1_000_000 });
     const workspace = policy('custom', {}, { maxTokens: 500_000 });
-    const parentPolicy = policy('custom', {}, { maxTokens: 100_000, maxSpendMicros: 50_000 });
-    const parent = {
-      policy: parentPolicy,
-      source: { kind: 'parent_run' as const, parentRunId: 'p1', parentAttemptId: 'a1' },
-    };
+    const parent = policy('custom', {}, { maxTokens: 100_000, maxSpendMicros: 50_000 });
     const definition = policy('custom', {}, { maxTokens: 200_000, maxSpendMicros: 100_000 });
 
-    const result = computeEffectiveRunPermission({
+    const result = intersectPermissionPolicies({
       platform, workspace, parent, definition, spawn: null,
     });
 

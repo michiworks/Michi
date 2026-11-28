@@ -12,7 +12,7 @@ declare global {
 }
 const options: PermissionOption[] = [
   { optionId: 'provider-allow-once', name: 'Allow once', kind: 'allow_once' },
-  { optionId: 'provider-allow-always', name: 'Trust this tool', kind: 'allow_always' },
+  { optionId: 'provider-allow-always', name: 'Always allow this tool', kind: 'allow_always' },
   { optionId: 'allow_session', name: 'Trust all tools for this session', kind: 'allow_session' },
   { optionId: 'provider-deny', name: 'Deny', kind: 'reject_once' },
 ];
@@ -135,7 +135,7 @@ for (const source of ['acp_permission', 'claude_prompt_tool', 'codex_approval', 
     await expect.poll(() => state.responses).toEqual([{ requestId: 401, optionId: 'provider-deny' }]);
   });
 }
-for (const [button, optionId] of [['Allow Once', 'provider-allow-once'], ['Trust this tool', 'provider-allow-always'], ['Trust all tools for this session', 'allow_session']]) {
+for (const [button, optionId] of [['Allow once', 'provider-allow-once'], ['Always allow this tool', 'provider-allow-always'], ['Trust all tools for this session', 'allow_session']]) {
   test(`manual ${button} preserves the provider option ID`, async ({ page }) => {
     const state = await fixture(page); await send(page);
     await requestPermission(page, 'michi_policy');
@@ -251,7 +251,7 @@ test('a YOLO draft becomes Trust when switched to Pi and sends the displayed mod
   const state = await fixture(page, undefined, 'codex', ['codex', 'pi']);
   await selectMode(page, 'YOLO');
   const settings = await openSettings(page);
-  await settings.getByRole('combobox').selectOption('pi');
+  await settings.getByRole('combobox', { name: 'Runtime' }).selectOption('pi');
   await expect.poll(() => state.runtimeId).toBe('pi');
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: Trust', exact: true })).toBeVisible();
@@ -268,7 +268,7 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
   await send(page);
   await finishTurn(page);
   const settings = await openSettings(page);
-  await settings.getByRole('combobox').selectOption('pi');
+  await settings.getByRole('combobox', { name: 'Runtime' }).selectOption('pi');
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: YOLO', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Permissions: YOLO', exact: true }).click();

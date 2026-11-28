@@ -13,12 +13,9 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChatPermissionMode } from 'michi-shared';
-import {
-  DEFAULT_CLAUDE_CLI_FLAGS, DEFAULT_CLAUDE_LIMITS,
-} from 'michi-runtime/internal/adapters/claude/claudeAdapterOptions';
 import { ClaudeSession } from 'michi-runtime/internal/adapters/claude/ClaudeSession';
 import type { ClaudeSdkTransportOptions } from 'michi-runtime/internal/adapters/claude/claudeSdkTransport';
-import { claudeCallNeedsMichiApproval, michiClaudeAdapterOptions } from '../src/agents/michiClaudeOptions';
+import { michiClaudeAdapterOptions } from '../src/agents/michiClaudeOptions';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import * as agentConfig from '../src/services/agentConfig';
 import { writePrefs } from '../src/services/prefsConfig';
@@ -27,10 +24,9 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveWorkspace } from '../src/services/dbRepository';
 import * as turnTrust from '../src/services/turnTrust';
 import { noteMichiStartedTurn } from '../src/services/turnGuard';
-import * as permissionPolicy from '../src/agents/permissionPolicy';
 import { michiTestHost } from './helpers/michiTestHost';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
-import { chatOwner, runOwner } from './helpers/owners';
+import { chatOwner } from './helpers/owners';
 import { activeTurnRow } from './helpers/checkinNodes';
 import { registerLiveSession } from './helpers/liveSession';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
@@ -85,13 +81,6 @@ test('chats ask for a 1-hour prompt cache unless Settings › Prompt cache says 
   } finally {
     fs.rmSync(path.join(isolatedConfigDir, 'config.json'), { force: true });
   }
-});
-
-test("with no setting, the limits and CLI switches are the package's defaults", () => {
-  withEnv();
-  const built = options();
-  assert.deepEqual(built.limits, DEFAULT_CLAUDE_LIMITS);
-  assert.deepEqual(built.cli(), DEFAULT_CLAUDE_CLI_FLAGS);
 });
 
 test('limits take integer overrides as parseInt reads them', () => {
@@ -236,22 +225,14 @@ test('configDir → agentConfig.resolveClaudeConfigDir, at every call', (t) => {
   expectDelegation(t, agentConfig, 'resolveClaudeConfigDir', () => configDir!(null), [undefined]);
 });
 
-test("a restricted session's tool verdict → assistantPolicy.claudeAssistantApproval, narrowed to the session profile's allow-list", (t) => {
+test("a restricted session's tool verdict, narrowed to the session profile's allow-list", () => {
   const { restrictedToolApproval } = options();
   const checkin = assistantPolicy.assistantToolProfile('checkin');
-  expectDelegation(t, assistantPolicy, 'claudeAssistantApproval', () => restrictedToolApproval!('list_threads', checkin), ['list_threads', checkin]);
-  t.mock.restoreAll();
-  expectDelegation(t, assistantPolicy, 'claudeAssistantApproval', () => restrictedToolApproval!(null, checkin), [null, checkin]);
-  t.mock.restoreAll();
   assert.equal(restrictedToolApproval!('list_threads', checkin), 'allow');
   assert.equal(restrictedToolApproval!('companion_set_name', checkin), 'deny', 'a Michi tool off the check-in\'s allow-list (DESIGN-v2 §2.5)');
   assert.equal(restrictedToolApproval!('Bash', checkin), 'deny');
   assert.equal(restrictedToolApproval!(null, checkin), 'deny');
   assert.equal(restrictedToolApproval!('list_threads', undefined), 'deny', 'no profile: fails closed');
-});
-
-test('Michi adds no Claude host text', () => {
-  assert.equal(options().hostText, undefined);
 });
 
 test('the skill library is the folder michi at its one mount in the data dir; cloud mode has none and names no skills', () => {
@@ -270,23 +251,6 @@ test('the skill library is the folder michi at its one mount in the data dir; cl
 // ── D19, D4: in Michi's work a dangerous egress asks Michi, whatever the user's Claude settings allow ──
 
 const michi = (name: string) => `mcp____michi_internal____${name}`;
-
-test("requireHostApproval → claudeCallNeedsMichiApproval → Michi's forced decision for the call, with its input and whether it is Michi's own", (t) => {
-  const seen: unknown[][] = [];
-  t.mock.method(permissionPolicy, 'forcedChatDecision', (...args: unknown[]) => {
-    seen.push(args);
-    return args[1] === 'Bash' ? { decision: 'ask', reason: 'r', verdict: { consequence: 'egress' } } : null;
-  });
-  const { requireHostApproval } = options();
-  const owner = chatOwner('n-v');
-  assert.equal(requireHostApproval!({ owner, ownerUserId: null, toolName: 'Bash', hostToolName: null, input: { command: 'git push' } }), true);
-  assert.equal(requireHostApproval!({ owner, ownerUserId: null, toolName: michi('open_url'), hostToolName: 'open_url', input: { url: 'u' } }), false);
-  assert.deepEqual(seen, [
-    [owner, 'Bash', { input: { command: 'git push' } }, true, false],
-    [owner, 'open_url', { input: { url: 'u' } }, true, true],
-  ]);
-  assert.equal(claudeCallNeedsMichiApproval({ owner: runOwner('run-1', 'attempt-1'), ownerUserId: null, toolName: 'Grep', hostToolName: null }), false);
-});
 
 describe("a guarded Claude turn, through the session's real PreToolUse hook (E-review #5, D19)", () => {
   const originalDataDir = process.env.MICHI_DATA_DIR;

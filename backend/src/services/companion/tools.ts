@@ -87,7 +87,11 @@ import {
   COMPANION_CONFIGURABLE_SOURCES,
   COMPANION_LIMITS,
   COMPANION_SOURCE_KINDS,
+  COMPANION_WATCH_KINDS,
+  COMPANION_WATCH_SOURCE,
+  COMPANION_POLL_MINUTES,
   DEFAULT_COMPANION_NAME,
+  companionPresetWatches,
   companionCardButtonLabel,
   companionCheckinTurnRunId,
   companionItemRaise,
@@ -173,7 +177,8 @@ import {
   deliverCompanionMessage,
   type CompanionSendResult,
 } from './sessionSend';
-import { COMPANION_NAME_MAX_CHARS, companionSourcesOff, getCompanionSettings, patchCompanionSettings } from './settings';
+import { COMPANION_NAME_MAX_CHARS, companionSourcesOff, getCompanionSettings, patchCompanionSettings, type CompanionSettingsPatch } from './settings';
+import { COMPANION_WATCH_KIND_SPECS, describeWatch, parseWatchInput, updatedWatches } from './watchKinds';
 import type { CompanionClock, CompanionDeepReads, CompanionEventRecord, CompanionTurnKind } from './types';
 
 
@@ -184,12 +189,18 @@ export const COMPANION_MAX_CARDS_PER_TURN = 2;
  * source's poll fits in it (H#2: at 20 s the tool gave up 1.5 s before the
  * polls finished), and it stays under a runtime's minute-long tool timeout.
  */
-export const COMPANION_CHECK_NOW_WAIT_MS = 50_000;
+const COMPANION_CHECK_NOW_WAIT_MS = 50_000;
+/**
+ * Deep reads (companion_cr_detail, companion_pipeline_detail,
+ * companion_email_search together) one turn may make (H#3): each one queues
+ * on the few MCP servers the polls use, and every one makes the turn longer.
+ */
+const COMPANION_MAX_DEEP_READS_PER_TURN = 3;
 /**
  * Today items one check-in may change (D5: snooze, dismiss or restore); a
  * call about another item past it is refused. Undo all still reverses them.
  */
-export const COMPANION_CHECKIN_MAX_ITEM_CHANGES = 10;
+const COMPANION_CHECKIN_MAX_ITEM_CHANGES = 10;
 /**
  * Cards only the user's own message may lead to (R2.15, rule 9): material
  * never makes the Companion propose a rule, a reminder, a watch or a
@@ -225,8 +236,6 @@ export interface CompanionToolDeps {
   events?: Pick<CompanionEventBus, 'emitChanged'>;
   /** How long companion_check_now waits (default COMPANION_CHECK_NOW_WAIT_MS). */
   checkWaitMs?: number;
-  /** How long a deep read holds off for its turn's check (default COMPANION_DEEP_READ_HOLD_MS). */
-  deepReadHoldMs?: number;
 }
 
 let toolDeps: CompanionToolDeps = {};
@@ -427,6 +436,10 @@ const arg = {
       if (entry !== undefined) parsed[key] = entry;
     }
     return parsed as { [K in keyof S]: ReturnType<S[K]> };
+  },
+  boolean: (): Arg<boolean> => (value) => {
+    if (value === undefined) return badArgument('is required');
+    return typeof value === 'boolean' ? value : badArgument('must be true or false');
   },
   optional: <T>(parseValue: Arg<T>): Arg<T | undefined> => (value) => (value === undefined ? undefined : parseValue(value)),
   nullable: <T>(parseValue: Arg<T>): Arg<T | null> => (value) => (value === null ? null : parseValue(value)),
@@ -1130,6 +1143,129 @@ const editGoalTool = companionTool({
   },
 });
 
+// ── What the agent watches ──────────────────────────────────────────────────
+
+const WATCH_ACTIONS = ['list', 'add', 'remove', 'preset'] as const;
+const WATCH_NOTIFY = ['now', 'digest', 'silent'] as const;
+/** The user's own scopes the tool turns on and off; cr.mine is the Code reviews switch (a source.update card). */
+const PRESET_SWITCHES = ['cr.review', 'pipeline.favorites'] as const;
+const SOURCE_NAMES: Readonly<Record<CompanionConfigurableSource, string>> = Object.freeze({
+  michi: 'Michi conversations', cr: 'Code reviews', pipeline: 'Pipelines', email: 'Email', calendar: 'Calendar',
+});
+
+/** What is watched, for the agent: the presets, then each watch with its id, who added it and what stops it. */
+function watchListText(): string {
+  const settings = getCompanionSettings();
+  const off = new Set(companionSourcesOff(settings));
+  const lines = ["[PRESETS — the user's own scopes]"];
+  for (const preset of companionPresetWatches(settings)) {
+    lines.push(`- ${preset.id}: ${preset.label} · ${preset.on ? 'on' : 'off'}${preset.toggles ? '' : ' (the Code reviews switch: a source.update card)'}`);
+  }
+  lines.push('[WATCHES — ids for remove and watches.update cards]');
+  if (settings.watches.length === 0) lines.push('- none');
+  for (const watch of settings.watches) {
+    const source = COMPANION_WATCH_SOURCE[watch.kind];
+    const parts = [describeWatch(watch)];
+    if (COMPANION_WATCH_KIND_SPECS[watch.kind].notify) parts.push(`notify ${watch.notify}`);
+    parts.push(watch.origin === 'agent' ? 'added by you' : 'added by the user');
+    if (off.has(source)) parts.push(`${SOURCE_NAMES[source]} is off in settings, so it is not read`);
+    lines.push(`- ${watch.id}: ${parts.join(' · ')}${watch.note ? ` (why: ${materialLine(watch.note, 200)})` : ''}`);
+  }
+  const counts = COMPANION_WATCH_KINDS.map((kind) => `${settings.watches.filter((watch) => watch.kind === kind).length} of ${COMPANION_WATCH_KIND_SPECS[kind].max} ${kind}`);
+  lines.push(`Room: ${counts.join(', ')}.`);
+  return lines.join('\n');
+}
+
+/** When a change to what `source` reads takes effect, and what stops it. */
+function watchTakesEffect(source: CompanionConfigurableSource): string {
+  const settings = getCompanionSettings();
+  if (!settings.sources[source].enabled) {
+    return `${SOURCE_NAMES[source]} are off in settings, so nothing is read until they are on: propose a source.update card if the user wants that.`;
+  }
+  const minutes = source === 'pipeline' ? COMPANION_POLL_MINUTES * 2 : COMPANION_POLL_MINUTES;
+  return `Michi reads it at its next check, within about ${minutes} minutes${settings.paused ? ' once Michi is on again' : ''}; what it finds open then shows in Today without a notification, and news starts with the next change.`;
+}
+
+const editWatchTool = companionTool({
+  name: 'companion_edit_watch',
+  label: () => `Change what ${agentName()} watches`,
+  description: fill('tool.companion_edit_watch', {
+    maxAuthors: COMPANION_LIMITS.maxCrAuthorWatches, maxRules: COMPANION_LIMITS.maxCrRuleWatches, maxEntries: COMPANION_LIMITS.maxRuleEntries,
+    maxReads: COMPANION_LIMITS.maxCrRuleReads, maxPipelines: COMPANION_LIMITS.maxPipelineWatch, maxPackages: COMPANION_LIMITS.maxWatchPackages,
+  }),
+  parameters: { object: {
+    action: f('string', { enum: WATCH_ACTIONS }),
+    kind: f('string', { enum: COMPANION_WATCH_KINDS, optional: true, description: 'add: cr.author (a person\'s CRs), cr.rule (CRs by authors, for reviewers, in packages) or pipeline.' }),
+    subject: f('string', { optional: true, description: 'add: an alias (cr.author) or a pipeline name; a cr.rule has none.' }),
+    authors: f({ array: 'string' }, { optional: true, description: 'add, cr.rule: whose CRs: me, an alias, team:<directory team>, reports:<manager alias>, owners:<package>.' }),
+    reviewers: f({ array: 'string' }, { optional: true, description: 'add, cr.rule: whose review they wait on, the same kinds of entry as authors.' }),
+    packages: f({ array: 'string' }, { optional: true, description: 'add, cr.author or cr.rule: only CRs touching these packages; * matches any run of characters.' }),
+    notify: f('string', { enum: WATCH_NOTIFY, optional: true, description: 'add, cr.author or cr.rule: now, digest (default) or silent.' }),
+    note: f('string', { optional: true, description: 'add: one line on why, which the user sees.' }),
+    id: f('string', { optional: true, description: 'remove: a watch id from list; preset: cr.review or pipeline.favorites.' }),
+    on: f('boolean', { optional: true, description: 'preset: turn it on or off.' }),
+  } },
+  sequential: true,
+  acts: true,
+  run: (call) => {
+    // A check-in proposes a watches.update card instead (companion_propose).
+    if (call.purpose !== 'main') refuse(fill('result.hiddenTurn', { tool: 'companion_edit_watch' }));
+    const input = parse(arg.object({
+      action: arg.oneOf(WATCH_ACTIONS),
+      kind: arg.optional(arg.oneOf(COMPANION_WATCH_KINDS)),
+      subject: arg.optional(arg.string({ trim: true, min: 1, max: 160 })),
+      authors: arg.optional(arg.list(arg.string({ trim: true, min: 1, max: 160 }), { max: COMPANION_LIMITS.maxRuleEntries })),
+      reviewers: arg.optional(arg.list(arg.string({ trim: true, min: 1, max: 160 }), { max: COMPANION_LIMITS.maxRuleEntries })),
+      packages: arg.optional(arg.list(arg.string({ trim: true, min: 1, max: 128 }), { max: COMPANION_LIMITS.maxWatchPackages })),
+      notify: arg.optional(arg.oneOf(WATCH_NOTIFY)),
+      note: arg.optional(arg.string({ max: 1000 })),
+      id: arg.optional(ID_ARG),
+      on: arg.optional(arg.boolean()),
+    }), call.args);
+    const extra = (allowed: readonly string[]) => (Object.keys(input) as Array<keyof typeof input>)
+      .find((key) => key !== 'action' && !allowed.includes(key));
+    const stray = extra(input.action === 'add' ? ['kind', 'subject', 'authors', 'reviewers', 'packages', 'notify', 'note'] : input.action === 'list' ? [] : input.action === 'remove' ? ['id'] : ['id', 'on']);
+    if (stray !== undefined) refuse(`INVALID_ARGUMENT: ${stray}: ${input.action} takes no ${stray}`);
+    if (input.action === 'list') return watchListText();
+
+    const turn = call.turn();
+    requireUserTurn(turn, 'companion_edit_watch');
+    // What the turn read from outside Michi may not widen what Michi reads (§2.8 T5): that goes on a card.
+    const tainted = !call.ctx.nodeId || !turn.turnId || turnTainted(call.ctx.nodeId, turn.turnId);
+    const before = getCompanionSettings(call.now);
+    let what: string;
+    let source: CompanionConfigurableSource;
+    if (input.action === 'add') {
+      return refuse('External Companion sources are unavailable in this build');
+    } else if (input.action === 'remove') {
+      if (input.id === undefined) refuse('INVALID_ARGUMENT: id: remove needs a watch id from list');
+      const watch = before.watches.find((entry) => entry.id === input.id);
+      if (!watch) throw notFound(`Nothing is watched as ${input.id}; list shows the ids`);
+      patchCompanionSettings({ watches: updatedWatches(before.watches, [], [watch.id], 'agent', call.now) }, call.now);
+      emit('settings');
+      return fill('result.watchesEdited', { what: `stopped watching ${describeWatch(watch)}`, next: 'Its items leave Today after the next checks.' });
+    } else {
+      if (input.id === undefined || input.on === undefined) return refuse('INVALID_ARGUMENT: preset needs id and on');
+      if (input.id === 'cr.mine') refuse('REFUSED: cr.mine is the Code reviews switch itself; propose a source.update card for cr instead.');
+      if (!(PRESET_SWITCHES as readonly string[]).includes(input.id)) refuse(`INVALID_ARGUMENT: id: preset is one of: ${PRESET_SWITCHES.join(', ')}`);
+      if (input.on && tainted) refuse(fill('result.watchTainted'));
+      const preset = companionPresetWatches(before).find((entry) => entry.id === input.id)!;
+      const patch: CompanionSettingsPatch = input.id === 'cr.review'
+        ? { sources: { cr: { includeReviews: input.on } } }
+        : { sources: { pipeline: { includeFavorites: input.on } } };
+      patchCompanionSettings(patch, call.now);
+      what = `turned ${input.on ? 'on' : 'off'} ${preset.label.toLowerCase()}`;
+      source = input.id === 'cr.review' ? 'cr' : 'pipeline';
+      if (!input.on) {
+        emit('settings');
+        return fill('result.watchesEdited', { what, next: 'Its items leave Today after the next checks.' });
+      }
+    }
+    emit('settings');
+    return fill('result.watchesEdited', { what, next: watchTakesEffect(source) });
+  },
+});
+
 const setNameTool = companionTool({
   name: 'companion_set_name',
   label: () => `Rename ${agentName()}`,
@@ -1457,6 +1593,7 @@ export const COMPANION_OWN_TOOLS: readonly AssistantTool[] = Object.freeze([
   saveNotesTool,
   goalProgressTool,
   editGoalTool,
+  editWatchTool,
   proposeTool,
   setNameTool,
   setNotificationsTool,

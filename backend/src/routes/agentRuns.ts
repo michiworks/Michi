@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import {
+  AgentRunWaitingReason,
   IDEMPOTENCY_KEY_HEADER,
   parseAgentRunInputRequestV1,
   parseAgentRunListQueryV1,
@@ -8,6 +9,7 @@ import {
   parseRespondAgentRunInteractionRequestV1,
   parseSpawnAgentRunRequestV1,
   parseUpdateAgentRunWatchRequestV1,
+  isDelegatedSubagentRun,
   type AgentRunDetailV1,
   type AgentRunDtoV1,
   type AgentRunEventV1,
@@ -23,6 +25,7 @@ import {
 } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
 import { AgentRunCoordinator } from '../agents/runs/agentRunCoordinator';
+import { permissionAnswer } from '../agents/runs/agentRunInteractions';
 import { AgentRunWatchCoordinator } from '../agents/runs/agentRunWatchCoordinator';
 import { AgentRunsRepository } from '../services/agentRunsRepository';
 import { createAgentRunSseHandler, type AgentRunSseDeps } from './agentRunSse';
@@ -35,6 +38,8 @@ import {
   requireAgentRunWatchOwner,
 } from './middleware/agentOwnership';
 import type { NextFunction } from 'express';
+
+const DELEGATED_PERMISSION = 'Delegated tool permissions are decided automatically.';
 
 export interface AgentRunRouteService {
   spawn(ownerUserId: string, request: SpawnAgentRunRequestV1, operationId: string): Promise<AgentRunDtoV1>;
@@ -78,6 +83,7 @@ export class AgentRunApiService implements AgentRunRouteService {
       parentToolCallId: request.parentToolCallId, task: request.task,
       contextManifest: request.contextManifest, permissionRestriction: request.permissionRestriction,
       environment: request.environment, expectedResult: request.expectedResult, runTtlMs: request.runTtlMs,
+      ...(request.title ? { title: request.title } : {}),
     });
     this.watches.watchSpawnedRun(run);
     void this.coordinator.start(ownerUserId, run.id).catch(() => undefined);
@@ -93,9 +99,28 @@ export class AgentRunApiService implements AgentRunRouteService {
   events(ownerUserId: string, runId: string, afterSeq: number): AgentRunEventV1[] | null {
     return this.repository.getRun(ownerUserId, runId) ? this.repository.listEvents(ownerUserId, runId, afterSeq, 1_000) : null;
   }
-  input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string): Promise<boolean> { return this.coordinator.input(ownerUserId, runId, request, operationId); }
+  async input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string): Promise<boolean> {
+    const run = this.repository.getRun(ownerUserId, runId);
+    if (!run) return false;
+    const delegated = isDelegatedSubagentRun(run);
+    if (delegated && permissionAnswer(request.text) && (run.waitingReason === AgentRunWaitingReason.Permission
+      || (run.waitingReason === AgentRunWaitingReason.ParentInput && this.repository.listInteractions(ownerUserId, runId)
+        .some((i) => i.kind === 'permission' && i.attemptId === run.activeAttemptId && i.status === 'pending')))) {
+      throw new Error(DELEGATED_PERMISSION);
+    }
+    return this.coordinator.input(ownerUserId, runId, request, operationId, !delegated);
+  }
   cancel(ownerUserId: string, runId: string, request: CancelAgentRunRequestV1, operationId: string): Promise<boolean> { return this.coordinator.cancel(ownerUserId, runId, request.reason, request.expectedAttemptId, operationId); }
-  respond(ownerUserId: string, runId: string, interactionId: string, request: RespondAgentRunInteractionRequestV1, operationId: string): Promise<AgentRunInteractionDtoV1 | null> { return this.coordinator.respondInteraction(ownerUserId, runId, interactionId, request.response, operationId); }
+  async respond(ownerUserId: string, runId: string, interactionId: string, request: RespondAgentRunInteractionRequestV1, operationId: string): Promise<AgentRunInteractionDtoV1 | null> {
+    const interaction = this.repository.getInteraction(ownerUserId, interactionId);
+    if (!interaction || interaction.runId !== runId || interaction.status !== 'pending') return null;
+    if (interaction.kind === 'permission') {
+      const run = this.repository.getRun(ownerUserId, runId);
+      if (!run) return null;
+      if (isDelegatedSubagentRun(run)) throw new Error(DELEGATED_PERMISSION);
+    }
+    return this.coordinator.respondInteraction(ownerUserId, runId, interactionId, request.response, operationId);
+  }
   createWatch(ownerUserId: string, request: CreateAgentRunWatchRequestV1, operationId: string): AgentRunWatchDtoV1 {
     return this.watches.create(ownerUserId, request.workspaceId, request.runIds, request.condition, request.completionMode, {
       parentRunId: request.parentRunId, parentNodeId: request.parentNodeId, parentTurnId: request.parentTurnId,

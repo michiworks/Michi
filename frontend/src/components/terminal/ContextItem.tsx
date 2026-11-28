@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import type { AnyQuoteSource } from '../../lib/quoteFormat';
+import { ChevronDownIcon, CloseIcon } from './icons';
 
 /**
  * Shared pieces of the comment and quote rows (.t-ctx in index.css): the
@@ -54,68 +55,11 @@ export function useClipped(
   return isClipped;
 }
 
-const glyph = {
-  width: 14,
-  height: 14,
-  viewBox: '0 0 16 16',
-  fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 1.6,
-  strokeLinecap: 'round',
-  strokeLinejoin: 'round',
-  'aria-hidden': true,
-} as const;
-
-/** A comment's mark: the speech bubble on the selection toolbar's Comment button. */
-export function CommentGlyph() {
-  return (
-    <svg {...glyph}>
-      <path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5.5a1.5 1.5 0 0 1-1.5 1.5H7.5L4.5 14v-2.5h-1A1.5 1.5 0 0 1 2 10V4.5A1.5 1.5 0 0 1 3.5 3z" />
-    </svg>
-  );
-}
-
-/** A quote's mark: the reply arrow, curving from the passage into the message. */
-export function ReplyGlyph() {
-  return (
-    <svg {...glyph}>
-      <path d="M3.5 3v4a3 3 0 0 0 3 3H13" />
-      <path d="M10 7l3 3-3 3" />
-    </svg>
-  );
-}
-
-/** Attached context's mark: what was on screen, stacked. */
-export function ContextGlyph() {
-  return (
-    <svg {...glyph}>
-      <path d="M8 2.5l5.5 3L8 8.5l-5.5-3z" />
-      <path d="M2.5 9L8 12l5.5-3" />
-    </svg>
-  );
-}
-
-function CloseGlyph() {
-  return (
-    <svg {...glyph} width={12} height={12}>
-      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-    </svg>
-  );
-}
-
-function ChevronGlyph() {
-  return (
-    <svg {...glyph} width={12} height={12}>
-      <path d="M4 6l4 4 4-4" />
-    </svg>
-  );
-}
-
 /** The composer row's remove action; its row's hover brings it out. */
 export function CtxRemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button type="button" aria-label={label} className="t-ctx-btn t-reveal" onClick={onClick}>
-      <CloseGlyph />
+      <CloseIcon size="sm" />
     </button>
   );
 }
@@ -137,7 +81,7 @@ export function CtxExpandButton({ label, expanded, controls, onToggle }: {
       className="t-ctx-btn t-ctx-toggle"
       onClick={onToggle}
     >
-      <ChevronGlyph />
+      <ChevronDownIcon size="sm" />
     </button>
   );
 }

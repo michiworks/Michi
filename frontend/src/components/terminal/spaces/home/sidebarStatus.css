@@ -23,8 +23,6 @@
   font: 500 var(--fs-xs)/1 var(--font-mono);
 }
 .area-side__row[data-first-run='queued'] .area-side__label { color: var(--term-faint); }
-/* A remote connection's workspace: nothing runs for it in this version. */
-.area-side__row[data-remote] .area-side__label { color: var(--term-faint); }
 .area-side__main .agent-spinner,
 .area-side__row > .agent-spinner { width: 11px; height: 11px; }
 .area-side__main .agent-spinner + .spaces-side-progress { margin-left: -3px; }

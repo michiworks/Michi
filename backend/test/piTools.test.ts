@@ -5,10 +5,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { configureRuntimeDeps, __resetRuntimeDeps } from "../src/agents/runtimeDeps";
-import { buildPiTools, piToolResultErrorOverride } from "../src/agents/pi/piTools";
+import { buildPiAgentRunTools, buildPiTools, piSpawnBranches, piToolResultErrorOverride } from "../src/agents/pi/piTools";
+import { loadPiTypebox } from "../src/agents/pi/piAi";
+import { mapAgentEvent } from "../src/agents/pi/eventMapper";
 import { SUBMIT_AGENT_RESULT_TOOL } from "../src/agents/runs/runWorkerTools";
 import * as paneInspectionTools from "../src/agents/paneInspectionTools";
 import { chatOwner, runOwner } from "./helpers/owners";
+import * as workflowStore from "../src/services/workflows/store";
+import { scriptWorkflowsFeature } from "../src/services/workflows/featureGate";
+import { SUBMIT_RESULT_TOOL, checkStepSchema, openStepResult, runResultSlots, threadResultSlots } from "../src/services/workflows/structuredResult";
+import { assistantToolProfile } from "../src/assistant/policy";
 
 const baseCfg = { getAgentConfig: () => ({ runtime: "pi", provider: "x", modelByRuntime: {}, reasoningByRuntime: {} }), resolveModel: () => "", resolveReasoning: () => undefined };
 const store = { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null };
@@ -27,7 +33,7 @@ test('Pi provides the same offline Michi docs without a global context provider'
   const index = await tool.execute('docs-list', {});
   assert.ok(JSON.parse(index.content[0].text).documents.some((doc: any) => doc.id === 'permissions'));
   const read = await tool.execute('docs-read', { action: 'read', docId: 'permissions' });
-  assert.match(read.content[0].text, /Trust this tool/);
+  assert.match(read.content[0].text, /Always allow this tool/);
   assert.equal((await tool.execute('docs-invalid', { action: 'read', docId: '../config.json' })).isError, true);
 });
 
@@ -53,6 +59,43 @@ describe("buildPiTools bridge gating", () => {
     assert.deepEqual(offered({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }), effects);
     assert.deepEqual(offered({ saveContext: () => null }), ["save_artifact"]);
     assert.deepEqual(offered({}), []);
+  });
+});
+
+describe("spawn_agent with surface thread on Pi", () => {
+  test("opens its branches through the session's spawn_branches effect, and its details carry them to the host event", async () => {
+    const calls: unknown[] = [];
+    const bridge = { spawnBranches: async (args: any) => {
+      calls.push(args);
+      return args.topics.map((topic: any, index: number) => ({ title: topic.title, prompt: topic.prompt, chatId: `c-${index}`, nodeId: `n-${index}` }));
+    } };
+    const invoker = { invoke: async (_name: string, args: Record<string, unknown>, meta?: any) =>
+      meta?.spawnBranches ? { runs: await meta.spawnBranches(args.topics) } : { run: "headless" } };
+    const spawner = piSpawnBranches({ bridge, cwd: "/tmp/w", parentChatId: "p", enableFollowUps: false, ownerUserId: "u" } as any);
+    const { Type: schemaType } = await loadPiTypebox();
+    const spawnTool = (run: boolean, branches?: typeof spawner) =>
+      buildPiAgentRunTools(invoker, schemaType, run, branches).find((t) => t.name === 'spawn_agent');
+    const tool = spawnTool(false, spawner);
+    assert.ok(tool.parameters.properties.topics);
+    for (const headless of [spawnTool(true, spawner), spawnTool(false)]) {
+      assert.deepEqual(headless.parameters.properties.surface.anyOf.map((choice: { const: string }) => choice.const), ['headless']);
+      assert.equal(headless.parameters.properties.topics, undefined);
+      assert.deepEqual(headless.parameters.required, ['task']);
+    }
+    const topics = [{ title: "A", prompt: "a" }];
+    const result = await tool.execute("call-1", { surface: "thread", topics });
+    assert.deepEqual(calls, [{ parentChatId: "p", cwd: "/tmp/w", enableFollowUps: false, ownerUserId: "u", topics }]);
+    assert.deepEqual(result.details.created, [{ title: "A", prompt: "a", chatId: "c-0", nodeId: "n-0" }]);
+    const mapped = [...mapAgentEvent({ type: "tool_execution_end", toolCallId: "call-1", toolName: "spawn_agent", result, isError: false },
+      { cumulative: { inputTokens: 0, outputTokens: 0, totalCost: 0 }, contextWindow: 1000, runStartMs: 0 })];
+    assert.deepEqual(mapped.filter((event) => event.kind === "host_event"),
+      [{ kind: "host_event", type: "spawn_branches", payload: { topics: result.details.created } }]);
+    const headless = await tool.execute("call-2", { agentId: "a", task: "t" });
+    assert.deepEqual(headless.details, { run: "headless" }, "a headless spawn gets no spawn_branches effect");
+    assert.equal(calls.length, 1);
+    // Where the session may not branch, there is no effect to hand over.
+    assert.equal(piSpawnBranches({ bridge, cwd: "/", parentChatId: "p", enableFollowUps: true, toolProfile: { allowedToolNames: ["spawn_agent"] } } as any), undefined);
+    assert.equal(piSpawnBranches({ bridge: {}, cwd: "/", parentChatId: "p", enableFollowUps: true } as any), undefined);
   });
 });
 
@@ -115,6 +158,97 @@ describe("Pi session-bound Agent tools", () => {
     assert.equal(chatTools.some((tool: any) => tool.name === SUBMIT_AGENT_RESULT_TOOL), false);
     await submit.execute("tool-call-a", { version: 1, status: "completed" });
     assert.deepEqual(submissions, [[owner, { version: 1, status: "completed" }]]);
+  });
+});
+
+describe("Pi submit_result", () => {
+  const SCHEMA = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] };
+  const submitOf = (extra: Record<string, unknown>) =>
+    buildPiTools({ ...opts(), ...extra } as any).find((tool: any) => tool.name === SUBMIT_RESULT_TOOL);
+  const open = (slots: typeof runResultSlots, key: string) => {
+    const checked = checkStepSchema(SCHEMA);
+    assert.ok(checked.ok);
+    const step = openStepResult(checked.schema, checked.validate, "tool");
+    slots.open(key, step);
+    return step;
+  };
+  const branches = new Set<string>();
+  const patched = workflowStore as unknown as { isScriptRunBranch: (nodeId: string) => boolean };
+  const original = patched.isScriptRunBranch;
+
+  afterEach(() => {
+    __resetRuntimeDeps();
+    scriptWorkflowsFeature.apply(null);
+    patched.isScriptRunBranch = original;
+    branches.clear();
+  });
+  const setup = () => {
+    configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: "/tmp/agent-runtime-test" });
+    patched.isScriptRunBranch = (nodeId) => branches.has(nodeId);
+  };
+
+  test("a Run offers it only when its allow-list has it, and the step is looked up per call", async () => {
+    setup();
+    const owner = runOwner("run-s", "attempt-s");
+    assert.equal(submitOf({ owner, toolProfile: { allowedToolNames: [SUBMIT_AGENT_RESULT_TOOL] } }), undefined);
+    const tool = submitOf({ owner, toolProfile: { allowedToolNames: [SUBMIT_RESULT_TOOL] } });
+    assert.ok(tool);
+    assert.equal(tool.name, SUBMIT_RESULT_TOOL);
+
+    const none = await tool.execute("c0", { value: { verdict: "ok" } });
+    assert.equal(none.isError, true);
+    assert.match(none.content[0].text, /No workflow step here/);
+
+    const step = open(runResultSlots, owner.key);
+    try {
+      const bad = await tool.execute("c1", { value: { verdict: 1 } });
+      assert.equal(bad.isError, true);
+      assert.match(bad.content[0].text, /does not match the schema/);
+      assert.equal(step.done, false);
+      const good = await tool.execute("c2", { value: { verdict: "APPROVED" } });
+      assert.equal(good.isError, undefined);
+      assert.match(good.content[0].text, /Result accepted/);
+      assert.deepEqual(good.details, { accepted: true });
+      assert.equal(step.done, true);
+      assert.deepEqual(step.value, { verdict: "APPROVED" });
+    } finally {
+      runResultSlots.close(owner.key, step);
+    }
+  });
+
+  test("a script workflow's branch chat offers it with the feature on; the slot is checked per call", async () => {
+    setup();
+    branches.add("branch-1");
+    const owner = chatOwner("branch-1");
+    assert.equal(submitOf({ owner }), undefined, "the feature is off");
+    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    const tool = submitOf({ owner });
+    assert.ok(tool);
+    assert.equal(submitOf({ owner: chatOwner("plain-chat") }), undefined);
+    assert.equal(submitOf({}), undefined);
+
+    const none = await tool.execute("c0", { value: { verdict: "ok" } });
+    assert.equal(none.isError, true);
+    assert.match(none.content[0].text, /No workflow step here is asking for a result now/);
+
+    const step = open(threadResultSlots, "branch-1");
+    try {
+      assert.match((await tool.execute("c1", { value: { verdict: "ok" } })).content[0].text, /Result accepted/);
+      assert.equal(step.done, true);
+    } finally {
+      threadResultSlots.close("branch-1", step);
+    }
+  });
+
+  test("the assistant and maintenance catalogs never carry it", () => {
+    setup();
+    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    branches.add("branch-1");
+    const owner = chatOwner("branch-1");
+    assert.equal(submitOf({ owner, toolProfile: assistantToolProfile("main") }), undefined);
+    assert.equal(submitOf({ owner, toolProfile: assistantToolProfile("checkin") }), undefined);
+    assert.equal(submitOf({ owner, toolProfile: { maintenance: true } }), undefined);
+    assert.equal(submitOf({ owner: runOwner("run-m", "attempt-m"), toolProfile: { maintenance: true, allowedToolNames: [SUBMIT_RESULT_TOOL] } }), undefined);
   });
 });
 

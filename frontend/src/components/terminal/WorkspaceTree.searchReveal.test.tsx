@@ -13,8 +13,9 @@
 import { vi } from 'vitest';
 import { render, act, waitFor } from '@testing-library/react';
 
-vi.mock('../../services/api', () => ({
-  __esModule: true,
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../services/api')>(),
+  fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
   allocateNodeIdsLocal: (() => { let i = 0; return (count = 1) => Array.from({ length: count }, () => `n-test-${++i}`); })(),
   listAgentModes: () => Promise.resolve({ availableModes: [], defaultModeId: null }),
   fetchAgentStatus: () => Promise.resolve(null),

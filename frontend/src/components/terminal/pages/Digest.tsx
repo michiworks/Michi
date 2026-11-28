@@ -218,7 +218,7 @@ export default function TerminalDigest({
           fontSize: 'var(--fs-lg)',
         }}
       >
-        — no workspace —
+        No workspace
       </div>
     );
   }
@@ -548,7 +548,9 @@ export default function TerminalDigest({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                    {/* Number and title share a baseline; the tag and the buttons centre. */}
                     <span style={{
+                      alignSelf: 'baseline',
                       fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                       fontSize: 'var(--fs-4xl)',
                       fontWeight: 500,
@@ -560,6 +562,7 @@ export default function TerminalDigest({
                     </span>
                     <span
                       style={{
+                        alignSelf: 'baseline',
                         fontFamily: 'var(--ui-font)',
                         fontSize: 'var(--fs-3xl)',
                         fontWeight: 600,
@@ -772,7 +775,7 @@ export default function TerminalDigest({
                   color: activeOutlineIdx === i ? 'var(--term-fg)' : 'var(--term-mid)',
                   fontFamily: 'var(--ui-font)',
                   display: 'flex',
-                  alignItems: 'center',
+                  alignItems: 'baseline',
                   gap: 8,
                   cursor: 'pointer',
                   background: activeOutlineIdx === i ? OUTLINE_ACTIVE_FILL : 'transparent',

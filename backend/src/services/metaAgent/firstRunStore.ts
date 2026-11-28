@@ -5,7 +5,11 @@ import { notifyHomeSummaryChange } from './homeSummaryChanges';
 
 export const HOME_RUN_ID_PREFIX = 'mhr-';
 
-export type HomeRunKind = 'first-run' | 'home-summary';
+/** `home-edit`: the editor pass that tidies one page as a whole, a workspace home or a topic page upkeep made (homeEdit.ts). */
+export type HomeRunKind = 'first-run' | 'home-summary' | 'home-edit';
+
+/** A first run and an editor pass belong to one workspace; the Spaces Home summary spans the owner. */
+const perWorkspace = (kind: HomeRunKind): boolean => kind !== 'home-summary';
 export type HomeRunState = 'active' | 'written' | 'no_change' | 'failed' | 'superseded';
 
 export interface HomeRunRecord {
@@ -86,9 +90,9 @@ const LIVE_RUN = `EXISTS (SELECT 1 FROM scheduled_job_runs r WHERE r.id=h.run_id
 
 /** Supersedes earlier active runs of the same scope whose scheduler run has ended (a restart or a timeout). */
 function supersedeStale(kind: HomeRunKind, ownerUserId: string, workspaceId: string, now: number): void {
-  const scope = kind === 'first-run' ? 'AND h.workspace_id=?' : '';
+  const scope = perWorkspace(kind) ? 'AND h.workspace_id=?' : '';
   db().prepare(`UPDATE meta_agent_home_runs AS h SET state='superseded',updated_at=? WHERE h.kind=? AND h.owner_user_id=? ${scope}
-    AND h.state='active' AND NOT ${LIVE_RUN}`).run(now, kind, ownerUserId, ...(kind === 'first-run' ? [workspaceId] : []));
+    AND h.state='active' AND NOT ${LIVE_RUN}`).run(now, kind, ownerUserId, ...(perWorkspace(kind) ? [workspaceId] : []));
 }
 
 /** A run whose scheduler run is still going, whether or not it has recorded its decision yet. */
@@ -107,7 +111,7 @@ export interface CreateHomeRunInput {
 /** Returns null when another live run of the same scope already owns the work. */
 export function createHomeRun(input: CreateHomeRunInput): HomeRunRecord | null {
   supersedeStale(input.kind, input.ownerUserId, input.workspaceId, input.now);
-  if (liveHomeRun(input.kind, input.ownerUserId, input.kind === 'first-run' ? input.workspaceId : undefined)) return null;
+  if (liveHomeRun(input.kind, input.ownerUserId, perWorkspace(input.kind) ? input.workspaceId : undefined)) return null;
   const id = `${HOME_RUN_ID_PREFIX}${randomUUID()}`;
   db().prepare(`INSERT INTO meta_agent_home_runs(id,kind,owner_user_id,workspace_id,job_id,run_id,target_page_id,fingerprint,state,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,'active',?,?)`).run(id, input.kind, input.ownerUserId, input.workspaceId, input.jobId, input.runId,
@@ -125,6 +129,19 @@ export function finishedSummaryRun(ownerUserId: string, fingerprint: string): bo
   const latest = db().prepare(`SELECT fingerprint FROM meta_agent_home_runs WHERE kind='home-summary' AND owner_user_id=?
     AND state IN ('written','no_change') ORDER BY updated_at DESC, rowid DESC LIMIT 1`).get(ownerUserId) as { fingerprint: string | null } | undefined;
   return latest?.fingerprint === fingerprint;
+}
+
+/** The newest editor pass of a workspace, or of one of its pages, that ended, whatever its outcome; null when none ran. */
+export function lastHomeEdit(workspaceId: string, ownerUserId: string, targetPageId?: string): HomeRunRecord | null {
+  const row = db().prepare(`SELECT * FROM meta_agent_home_runs WHERE kind='home-edit' AND owner_user_id=? AND workspace_id=?
+    AND (? IS NULL OR target_page_id=?) AND state IN ('written','no_change','failed') ORDER BY updated_at DESC, rowid DESC LIMIT 1`)
+    .get(ownerUserId, workspaceId, targetPageId ?? null, targetPageId ?? null) as RunRow | undefined;
+  return row ? runDto(row) : null;
+}
+
+/** An editor pass records the page revision it left, so the next one is due only after the page changes again. */
+export function setHomeRunFingerprint(id: string, fingerprint: string, now: number): void {
+  db().prepare('UPDATE meta_agent_home_runs SET fingerprint=?,updated_at=? WHERE id=?').run(fingerprint, now, id);
 }
 
 /** Records a run's final decision; only an active run moves, so a receipt is written once. */

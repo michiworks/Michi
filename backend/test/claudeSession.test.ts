@@ -184,11 +184,11 @@ function isHostEvent(ev: any, type: string): boolean {
 /** A registry that records every report a session makes. */
 function recordingRegistry(graceMs = 10) {
   const registry = new BackgroundSubagentRegistry({ graceMs, resolveWorkspace: () => 'ws-test' });
-  const reports: Array<{ ownerUserId: string; nodeId: string; source: string; ids: string[] }> = [];
+  const reports: Array<{ ownerUserId: string; nodeId: string; source: string; ids: string[]; running?: string[] }> = [];
   const report = registry.report.bind(registry);
-  registry.report = (context, source, ids) => {
-    reports.push({ ownerUserId: context.ownerUserId, nodeId: context.nodeId, source, ids: [...ids] });
-    report(context, source, ids);
+  registry.report = (context, source, ids, runningIds) => {
+    reports.push({ ownerUserId: context.ownerUserId, nodeId: context.nodeId, source, ids: [...ids], ...(runningIds ? { running: [...runningIds] } : {}) });
+    report(context, source, ids, runningIds);
   };
   const afterGrace = () => new Promise((resolve) => setTimeout(resolve, graceMs * 3));
   // How the session said its background agents ended (no recorder: nothing is stored).
@@ -246,66 +246,6 @@ describe('ClaudeSession', () => {
     restoreSpawnClaude();
     restoreDbRepository();
     mock.restoreAll();
-  });
-
-  // ── Case 1: spawnFresh persists external_session_id before queue ─────────────
-  // SKIPPED: behavior moved. claude in stream-json input mode does NOT emit
-  // system/init until the first user envelope arrives on stdin (verified
-  // empirically with claude 2.1.138). So spawnFresh no longer awaits or captures
-  // init — both happen during the first send() turn. Smoke test
-  // (backend/test/claudeRuntimeSmoke.test.ts) covers end-to-end persistence.
-
-  test.skip('spawnFresh: persists external_session_id via dbRepository on first system/init envelope', async () => {
-    const child = new MockClaudeChild();
-    stubSpawnClaude(() => child);
-
-    const { ClaudeSession } = freshClaudeSession();
-    const deps = makeSessionDeps({ nodeId: 'node-persist' });
-    const session = new ClaudeSession('session-persist', deps as any);
-
-    const dbRepoMod = require('../src/services/dbRepository');
-    // Emit init slightly after spawn
-    setTimeout(() => child.emitInit('ext-persist-123'), 30);
-
-    await session.spawnFresh();
-
-    assert.ok(
-      dbRepoMod._setNodeCalls.some(([nid, sid]: [string, string]) => nid === 'node-persist' && sid === 'ext-persist-123'),
-      `setNodeExternalSessionId should have been called with ('node-persist', 'ext-persist-123'), got: ${JSON.stringify(dbRepoMod._setNodeCalls)}`,
-    );
-
-    await session.dispose();
-  });
-
-  // ── Case 2: spawnFresh rejects with ClaudeInitTimeoutError on no init ─────────
-  // SKIPPED: behavior removed. See Case 1's comment. spawnFresh no longer
-  // awaits init, so it cannot reject with a spawn-init timeout. Timeout
-  // semantics if claude is hung during a send() turn are covered by the
-  // turn-level heartbeat path (a different test).
-
-  test.skip('spawnFresh: rejects with ClaudeInitTimeoutError when no init envelope arrives', async () => {
-    // Child that never emits init and exits after a short time
-    const child = new MockClaudeChild();
-    stubSpawnClaude(() => child);
-    // Simulate process exit without emitting init
-    setTimeout(() => child.emit('exit', 1, null), 100);
-
-    const { ClaudeSession } = freshClaudeSession();
-    const { ClaudeInitTimeoutError } = require('michi-runtime/internal/adapters/claude/claudeBinary');
-
-    const deps = makeSessionDeps();
-    const session = new ClaudeSession('session-timeout', deps as any);
-
-    await assert.rejects(
-      () => session.spawnFresh(),
-      (err: unknown) => {
-        assert.ok(
-          err instanceof ClaudeInitTimeoutError,
-          `expected ClaudeInitTimeoutError, got ${(err as Error).constructor.name}: ${(err as Error).message}`,
-        );
-        return true;
-      },
-    );
   });
 
   // ── warmInit ────────────────────────────────────────────────────────────────
@@ -581,16 +521,20 @@ describe('ClaudeSession', () => {
       assert.match(reports[0].source, /^claude:/);
       assert.deepEqual(registry.snapshot(LOCAL_AGENT_OWNER_ID, 'ws-test'), { 'node-001': ['toolu_bg'] });
 
-      // Finished while idle: still tracked, nothing new reported.
+      assert.deepEqual(reports[0].running, ['toolu_bg']);
+
+      // Finished while idle: still tracked, no longer running.
       child.send({ type: 'system', subtype: 'task_notification', task_id: 'task-bg', tool_use_id: 'toolu_bg', status: 'completed', summary: 'Found 3 issues' });
       await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.equal(reports.length, 1);
+      assert.deepEqual(reports.map((r) => r.ids), [['toolu_bg'], ['toolu_bg']]);
+      assert.deepEqual(reports[1].running, []);
+      assert.deepEqual(registry.snapshot(LOCAL_AGENT_OWNER_ID, 'ws-test'), { 'node-001': ['toolu_bg'] }, 'the workspace feed still lists it');
 
       // The CLI's own follow-up turn publishes the outcome and withdraws it.
       child.send({ type: 'system', subtype: 'init', session_id: 'ext-bg-report' });
       child.emitResult('success');
       await selfTurnDone;
-      assert.deepEqual(reports.map((r) => r.ids), [['toolu_bg'], []]);
+      assert.deepEqual(reports.map((r) => r.ids), [['toolu_bg'], ['toolu_bg'], []]);
       assert.equal(new Set(reports.map((r) => r.source)).size, 1, 'one source per session');
       await afterGrace();
       assert.deepEqual(registry.snapshot(LOCAL_AGENT_OWNER_ID, 'ws-test'), {});
@@ -674,6 +618,7 @@ describe('ClaudeSession', () => {
       await turn;
       assert.equal(ack.source, 'native');
       assert.equal(events.at(-1)?.stopReason, 'cancelled');
+      assert.equal(events.some((event) => event.kind === 'runtime_error'), false, 'Stop is not an error');
       assert.equal(child.killed, false);
       assert.equal(session.hasBackgroundWork(), true, 'the agent runs on in the kept process');
       assert.deepEqual(reports.map((r) => r.ids), [['toolu_bg']]);
@@ -791,95 +736,6 @@ describe('ClaudeSession', () => {
     await selfTurnDone;
     await session.dispose();
     assert.deepEqual(ended, []);
-  });
-
-  // ── Case 7: after cancel(), next send() re-spawns via resume ─────────────────
-
-  test('after cancel(), next send() respawns via spawnResume with externalSessionId', async () => {
-    let spawnCallCount = 0;
-    const children: MockClaudeChild[] = [];
-    stubSpawnClaude(() => {
-      spawnCallCount++;
-      const child = new MockClaudeChild();
-      children.push(child);
-      return child;
-    });
-
-    // Emit init on first spawn
-    const firstInitDelay = 20;
-    setTimeout(() => {
-      if (children[0]) children[0].emitInit('ext-resume-001');
-    }, firstInitDelay);
-
-    const { ClaudeSession } = freshClaudeSession();
-    const session = new ClaudeSession('session-resume', makeSessionDeps() as any);
-    await session.spawnFresh();
-
-    assert.equal(spawnCallCount, 1, 'should have spawned once for fresh');
-
-    // Force crashed state with externalSessionId set
-    (session as any).state = 'crashed';
-    (session as any).externalSessionId = 'ext-resume-001';
-    (session as any).exitPromise = Promise.resolve();
-
-    // On next spawnResume call, emit init for the second child
-    setTimeout(() => {
-      if (children[1]) children[1].emitInit('ext-resume-001');
-    }, 30);
-
-    // Emit result shortly after for the send to complete
-    setTimeout(() => {
-      if (children[1]) children[1].emitResult('success');
-    }, 80);
-
-    const events = [];
-    for await (const ev of session.send('post-cancel message')) {
-      events.push(ev);
-    }
-
-    assert.equal(spawnCallCount, 2, 'should have spawned again on send after crash');
-
-    await session.dispose();
-  });
-
-  // ── Case 9: heartbeat event emitted when queue is idle ───────────────────────
-
-  test('heartbeat event is queued within heartbeat interval when session is idle', async () => {
-    const child = new MockClaudeChild();
-    stubSpawnClaude(() => child);
-    setTimeout(() => child.emitInit('ext-hb-001'), 20);
-
-    const { ClaudeSession } = freshClaudeSession();
-    const session = new ClaudeSession('session-hb', makeSessionDeps() as any);
-    await session.spawnFresh();
-
-    // Directly call the heartbeat callback to simulate timer firing
-    // The EventQueue's onHeartbeat is called from setInterval — we can trigger
-    // it by accessing the queue's internal callback.
-    const queue = (session as any).queue;
-    assert.ok(queue, 'queue should be accessible');
-
-    // Pull one event with a short race to confirm heartbeat arrives
-    let heartbeatReceived = false;
-    const pullPromise = queue.pull().then((ev: any) => {
-      if (ev && ev.kind === 'heartbeat') heartbeatReceived = true;
-      return ev;
-    });
-
-    // Directly invoke the heartbeat callback (simulating the interval firing)
-    // by calling into queue's onHeartbeat handler
-    const queueAny = queue as any;
-    if (typeof queueAny.onHeartbeat === 'function') {
-      queueAny.onHeartbeat(10001);
-    } else {
-      // Fallback: push a synthetic heartbeat to verify the EventQueue accepts it
-      queue.push({ kind: 'heartbeat', idleMs: 10001 });
-    }
-
-    const ev = await pullPromise;
-    assert.ok(ev && ev.kind === 'heartbeat', `expected heartbeat event, got: ${JSON.stringify(ev)}`);
-
-    await session.dispose();
   });
 
   // ── Case 10: JSONL tail repair truncates malformed final line ────────────────
@@ -1065,28 +921,6 @@ describe('ClaudeSession', () => {
       policyMod.resolveChatPolicy = origResolve;
       await session.dispose();
     }
-  });
-
-  test('session trust approves later Claude tools in the same turn without a native grant', async () => {
-    const child = new MockClaudeChild();
-    stubSpawnClaude(() => child);
-    setTimeout(() => child.emitInit('session-trust'), 20);
-    const { ClaudeSession } = freshClaudeSession();
-    const mcpReg = makeMcpRegistry() as any;
-    const session = new ClaudeSession('session-trust', makeSessionDeps({ mcpRegistry: mcpReg }) as any);
-    await session.spawnFresh();
-    const onApprove: Function = (session as any).makeOnApprove();
-    try {
-      let event: any;
-      mock.method((session as any).queue, 'push', (value: any) => { event = value; });
-      const pending = onApprove!({ toolName: 'Bash', input: { command: 'echo test' }, toolUseId: 'one' });
-      assert.equal(event.options.length, 4);
-      session.respondToPermission(event.requestId, 'allow_session');
-      assert.equal((await pending).behavior, 'allow');
-      const next = await onApprove!({ toolName: 'Edit', input: {}, toolUseId: 'two' });
-      assert.equal(next.behavior, 'allow');
-      assert.equal((session as any).pendingPermissions.size, 0);
-    } finally { await session.dispose(); }
   });
 
   test('an unanswered permission times out as permission_resolved, and a later answer is a no-op', async () => {

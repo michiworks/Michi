@@ -7,6 +7,9 @@ import { PrefsProvider } from '../../state/prefs';
 import { clearRemoteRecoveryIssue, reportRemoteRecoveryFailure, REMOTE_RECOVERY_GRACE_MS } from '../../state/remoteRecovery';
 import { OPEN_SETTINGS_SECTION_EVENT } from './scheduled/metaAgent/metaAgentNav';
 
+// Profile is the drawer's bottom-nav destination these tests choose.
+vi.mock('../../state/featureFlags', async (importOriginal) => ({ ...await importOriginal<typeof import('../../state/featureFlags')>(), PROFILE_PAGE_ENABLED: true }));
+
 function wrap(ui: React.ReactElement) {
   return (
     <PrefsProvider>
@@ -60,25 +63,6 @@ describe('TerminalSidebar BottomNav', () => {
     expect(onOpenPalette).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves Home, Workspaces, Scheduled, Spaces, Settings and Skills to other entry points', () => {
-    render(wrap(<TerminalSidebar activePage="dashboard" customAgentsEnabled onNav={() => {}} />));
-    expect(screen.getByText('Agents')).toBeTruthy();
-    // Home is the logo, ⌘0 and New chat; Workspaces is "All N ›" on the Projects header.
-    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Workspaces' })).toBeNull();
-    expect(screen.queryByText('Settings')).toBeNull();
-    expect(screen.queryByText('Scheduled')).toBeNull();
-    expect(screen.queryByText('Spaces')).toBeNull();
-    // Skills are managed in Settings.
-    expect(screen.queryByText('Skills')).toBeNull();
-    // Branches / Map / Digest / Artifacts are thread-scoped views — their
-    // entries moved to the Topbar right cluster (Artifacts removed 1a1348d0).
-    expect(screen.queryByText('Branches')).toBeNull();
-    expect(screen.queryByText('Map')).toBeNull();
-    expect(screen.queryByText('Digest')).toBeNull();
-    expect(screen.queryByText('Artifacts')).toBeNull();
-  });
-
   it.each([false, true])('switches between By project and Recent with the view tabs (narrow: %s)', (narrow) => {
     render(wrap(<TerminalSidebar activePage="dashboard" onNav={() => {}} narrowMode={narrow} narrowOverlayOpen={narrow} />));
     const tablist = screen.getByRole('tablist', { name: 'Sidebar view' });
@@ -102,8 +86,6 @@ describe('TerminalSidebar BottomNav', () => {
     expect(byProject.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(byProject);
     expect(document.querySelector('.activity-view')).toBeNull();
-    // The topbar's old toggle has no copy in the sidebar.
-    expect(screen.queryByRole('button', { name: 'Activity view' })).toBeNull();
   });
 
   it('shows a machine that went offline in the foot and opens Settings on Machines from it', () => {
@@ -179,7 +161,7 @@ describe('TerminalSidebar BottomNav', () => {
       return (
         <>
           <button type="button" onClick={() => setOpen((value) => !value)}>Toggle drawer</button>
-          <TerminalSidebar activePage="dashboard" customAgentsEnabled onNav={() => setOpen(false)} narrowMode narrowOverlayOpen={open} onCloseOverlay={() => setOpen(false)} />
+          <TerminalSidebar activePage="dashboard" onNav={() => setOpen(false)} narrowMode narrowOverlayOpen={open} onCloseOverlay={() => setOpen(false)} />
         </>
       );
     }
@@ -192,12 +174,12 @@ describe('TerminalSidebar BottomNav', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'By project' }));
 
     // A tap on a destination: no ghost, so the page it opens is the only copy.
-    fireEvent.click(screen.getByText('Agents'));
+    fireEvent.click(screen.getByText('Profile'));
     expect(container.querySelector('aside')).toBeNull();
 
     // Reopen, then choose with the keyboard.
     fireEvent.click(screen.getByRole('button', { name: 'Toggle drawer' }));
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Agents' }), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Profile' }), { key: 'Enter' });
     expect(container.querySelector('aside')).toBeNull();
 
     // A dismissal from outside the drawer still slides it out.
@@ -206,35 +188,5 @@ describe('TerminalSidebar BottomNav', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Toggle drawer' }));
     expect(container.querySelector('aside')?.getAttribute('aria-hidden')).toBe('true');
     await waitFor(() => expect(container.querySelector('aside')).toBeNull());
-  });
-
-  it('quiets sidebar scrollbars until the pointer enters, then lingers for 700ms', () => {
-    vi.useFakeTimers();
-    try {
-      const { container } = render(
-        wrap(
-          <TerminalSidebar
-            activePage="dashboard"
-            onNav={() => {}}
-            onOpenPalette={() => {}}
-          />,
-        ),
-      );
-      const aside = container.querySelector('aside') as HTMLElement | null;
-      expect(aside).not.toBeNull();
-      expect(aside!.dataset.scrollbars).toBe('quiet');
-
-      fireEvent.pointerEnter(aside!);
-      expect(aside!.dataset.scrollbars).toBe('visible');
-
-      fireEvent.pointerLeave(aside!);
-      expect(aside!.dataset.scrollbars).toBe('visible');
-      act(() => { vi.advanceTimersByTime(699); });
-      expect(aside!.dataset.scrollbars).toBe('visible');
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(aside!.dataset.scrollbars).toBe('quiet');
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

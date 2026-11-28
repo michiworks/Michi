@@ -27,6 +27,7 @@ import {
   THREAD_MESSAGE_MAX_CHARS,
   type MichiConversationStart,
   type ProgressCardDto,
+  type StartedFromSource,
 } from 'michi-shared';
 import type { AgentSession } from '../../agents/types';
 import type { StartedRequestedSelfTurn } from '../../agents/chatHub';
@@ -71,6 +72,8 @@ export interface StartConversationOptions {
    * result on the item's row instead.
    */
   follow?: boolean;
+  /** Where it came from, on its first message (a Today item's work): windows name it there. */
+  startedFrom?: StartedFromSource;
 }
 
 export interface StartConversationArgs {
@@ -278,6 +281,7 @@ export async function startConversationTool(
   }
   const start = startUnderRestoreLock(await deps.acquireRestoreLock(nodeId), opened, deps.isLiveSession, () => deps.startTurn({
     chatId: opened.id, nodeId, ownerUserId, turnId, text: request.text, displayText: request.text, session: opened,
+    ...(options.startedFrom ? { userMetadata: { startedFrom: options.startedFrom } } : {}),
   }));
   start.then((started) => { void started.done.catch(() => {}); }, (error) => {
     log.warn('chat', 'Meta agent conversation failed to begin', { nodeId, turnId, error: error instanceof Error ? error.message : String(error) });

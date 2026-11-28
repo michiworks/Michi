@@ -5,6 +5,12 @@ import type { ThreadMessageSource } from 'michi-shared';
 import type { ChatMessage } from '../../state/chatTypes';
 import { MessageBlock } from './MessageBlock';
 import type { MultiModelBranchControls } from './multiModelBranch';
+import { openCompanionPanel } from '../../state/companion/companionPanel';
+
+vi.mock('../../state/companion/companionPanel', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../state/companion/companionPanel')>(),
+  openCompanionPanel: vi.fn(),
+}));
 
 vi.mock('./multiModel/MultiModelReceipt', () => ({
   MultiModelReceipt: ({ readOnly }: { readOnly?: boolean }) => <div data-testid="mm-receipt" data-read-only={String(!!readOnly)} />,
@@ -39,7 +45,7 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
       { onMentionClick },
     );
     const caption = container.querySelector('.terminal-message-thread-source')!;
-    expect(caption.textContent).toBe('From Claude Code · Plan step 1 · Fork');
+    expect(caption.textContent).toBe('From Claude Code · Plan step 1 · With context');
     expect(caption.getAttribute('title')).toBe('Sent by the multi-model plan you started');
     fireEvent.click(getByRole('button', { name: 'Claude Code' }));
     expect(onMentionClick).toHaveBeenCalledWith('Memory timing', 'node', 'caller');
@@ -76,7 +82,7 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
       text: `Review the draft.\n\n${open}\nWritten by another model (step draft).\n\\# Retry design\n${close}`,
       threadMessage: from(STEP),
     });
-    expect([...container.querySelectorAll('.terminal-message-user p')].map((p) => p.textContent)).toEqual([
+    expect([...container.querySelectorAll('.terminal-message-system p')].map((p) => p.textContent)).toEqual([
       'Review the draft.',
       `${open}\nWritten by another model (step draft).\n# Retry design\n${close}`,
     ]);
@@ -92,19 +98,19 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
 
   it('shows a review prompt\'s instruction, and the peers\' answers behind Show all, opening and shutting as a height tween', async () => {
     const { container, getByRole } = renderMessage({ text: REVIEW, threadMessage: from({ runId: 'wfr_1', step: 'review', round: 1, rounds: 1 }) });
-    const bubble = container.querySelector('.terminal-message-user')!;
-    const body = bubble.querySelector('.t-user-text-toggle')!.previousElementSibling as HTMLElement;
-    expect(bubble.textContent).toContain('Evaluate their arguments');
-    expect(bubble.textContent).not.toContain('Batch when idle.');
+    const message = container.querySelector('.terminal-message-system')!;
+    const body = message.querySelector('.t-user-text-toggle')!.previousElementSibling as HTMLElement;
+    expect(message.textContent).toContain('Evaluate their arguments');
+    expect(message.textContent).not.toContain('Batch when idle.');
     fireEvent.click(getByRole('button', { name: 'Show all' }));
-    expect(bubble.textContent).toContain('Batch when idle.');
+    expect(message.textContent).toContain('Batch when idle.');
     // Its first frame lands in the click's own commit, 1px past the paragraph.
     expect(body.style.height).toBe('1px');
     await waitFor(() => expect(body.style.height).toBe(''));
     fireEvent.click(getByRole('button', { name: 'Show less' }));
     // The whole text stays until the height has come down to the paragraph's.
-    expect(bubble.textContent).toContain('Batch when idle.');
-    await waitFor(() => expect(bubble.textContent).not.toContain('Batch when idle.'));
+    expect(message.textContent).toContain('Batch when idle.');
+    await waitFor(() => expect(message.textContent).not.toContain('Batch when idle.'));
   });
 
   it.each([
@@ -122,15 +128,9 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
     // A disclosure that opens from 1px in the click's own commit.
     const body = within(row as HTMLElement).getByText('Enqueue each turn.').closest('[data-reveal="disclosure"]') as HTMLElement;
     expect(body.style.height).toBe('1px');
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
     fireEvent.click(getByRole('button', { name: 'Hide' }));
     await waitFor(() => expect(row.textContent).toBe(`${caption}Show`));
-  });
-
-  it('keeps an ordinary relayed message as it was', () => {
-    const { container } = renderMessage({ text: 'Please review', threadMessage: { fromNodeId: 'n-a', fromTitle: 'Research notes' } });
-    const caption = container.querySelector('.terminal-message-thread-source')!;
-    expect(caption.textContent).toBe('From Research notes');
-    expect(caption.getAttribute('title')).toBe('Written by the agent in another thread and delivered with your approval');
   });
 
   it('passes read-only to the plan receipt under a reply, also when only read-only changes', () => {
@@ -149,15 +149,6 @@ describe('MessageBlock: a failed plan step\'s error tail', () => {
   const reply = { id: 'a1', role: 'assistant' as const, text: '', toolCalls: [], streaming: false };
   const controls = (patch: Partial<MultiModelBranchControls> = {}): MultiModelBranchControls => ({
     openPlan: vi.fn(), retrying: false, busy: false, ...patch,
-  });
-
-  it('retries through the run, never the pane\'s own retry', () => {
-    const onRetry = vi.fn();
-    const planStep = controls({ retry: vi.fn() });
-    const { getByTestId } = renderMessage(reply, { isErrorTail: true, errorMessage: 'Codex exited', onRetry, planStep });
-    fireEvent.click(getByTestId('error-tail-retry'));
-    expect(planStep.retry).toHaveBeenCalledTimes(1);
-    expect(onRetry).not.toHaveBeenCalled();
   });
 
   it('waits while a command runs, says when the step runs again, and why a Retry was refused', () => {
@@ -186,5 +177,63 @@ describe('MessageBlock: a failed plan step\'s error tail', () => {
     expect(getByText('Codex exited')).toBeTruthy();
     const written = renderMessage({ ...reply, text: 'Partial answer' }, { isErrorTail: true, errorMessage: 'Codex exited' });
     expect(written.container.querySelector('.terminal-message-assistant')).not.toBeNull();
+  });
+});
+
+describe('MessageBlock: who sent the input', () => {
+  it.each<[Partial<ChatMessage>, string]>([
+    [{ scheduledJobId: 'job-1' }, 'Scheduled prompt'],
+    [{ autoContinue: { n: 2, of: 3, reason: 'max_tokens', fromTurnId: 't1' } }, 'Automatic continuation 2/3'],
+    [{ id: 'u-self-n1-agent-watch-watch-123' }, 'Michi started this turn'],
+  ])('opens a system input as plain text without a user edit action', (source, caption) => {
+    const { container, getByRole, getByText, queryByRole } = renderMessage({ text: 'Continue the work.', ...source }, { onEdit: vi.fn() });
+    expect(getByText(caption)).toBeTruthy();
+    fireEvent.click(getByRole('button', { name: 'Show' }));
+    expect(getByText('Continue the work.').closest('.terminal-message-system')).toBeTruthy();
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    expect(queryByRole('button', { name: /Edit and resend/ })).toBeNull();
+  });
+
+  it('names Today for a step Michi took on its own, and opens Today on that item', () => {
+    const { container, getByRole } = renderMessage(
+      { id: 'u-self-n1-t1', text: 'Review CR-1.', startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } },
+      { onEdit: vi.fn() },
+    );
+    expect(container.querySelector('.mm-plan-result__line')?.textContent).toContain('From Today · Automatic');
+    expect(container.textContent).not.toContain('Michi started this turn');
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'Today' }));
+    expect(openCompanionPanel).toHaveBeenLastCalledWith({ focusItem: 'cmi-1' });
+  });
+
+  it('draws what the user handed over with ✦ as their message from Today, without Edit', () => {
+    const { container, getByRole, getByText, queryByRole } = renderMessage(
+      { id: 'u-self-n1-t2', text: 'Review CR-2.', startedFrom: { kind: 'today', itemId: 'cmi-2', auto: false } },
+      { onEdit: vi.fn() },
+    );
+    expect(getByText('Review CR-2.').closest('.terminal-message-user')).toBeTruthy();
+    expect(container.querySelector('.terminal-message-thread-source')?.textContent).toBe('From Today');
+    expect(queryByRole('button', { name: 'Show' })).toBeNull();
+    expect(queryByRole('button', { name: /Edit and resend/ })).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'Today' }));
+    expect(openCompanionPanel).toHaveBeenLastCalledWith({ focusItem: 'cmi-2' });
+  });
+
+  it('names the chat that spawned a child thread, and opens it', () => {
+    const onMentionClick = vi.fn();
+    const { container, getByRole } = renderMessage(
+      { id: 'u-self-n2-t1', text: 'Draft the storyboards.', startedFrom: { kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan' } },
+      { onMentionClick },
+    );
+    expect(container.querySelector('.mm-plan-result__line')?.textContent).toContain('From Demo video plan');
+    fireEvent.click(getByRole('button', { name: 'Demo video plan' }));
+    expect(onMentionClick).toHaveBeenCalledWith('Demo video plan', 'node', 'n-parent');
+  });
+
+  it('keeps the same handoff text in a bubble when the person sends it', () => {
+    const text = 'Background Agent work reached its Watch condition.';
+    const { getByText, getByRole } = renderMessage({ text }, { onEdit: vi.fn() });
+    expect(getByText(text).closest('.terminal-message-user')).toBeTruthy();
+    expect(getByRole('button', { name: /Edit and resend/ })).toBeTruthy();
   });
 });

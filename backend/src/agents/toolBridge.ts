@@ -46,13 +46,22 @@ export interface AgentToolBridgeDeps {
         title: string;
         /** The child's first turn, which the backend starts. */
         prompt: string;
+        /** A delegation policy taskClass or profile whose runtime and model the child runs on. */
+        role?: { taskClass?: string; profile?: string };
     }) => Promise<{ chatId: string; nodeId: string }>;
+    /**
+     * Why a topic's taskClass or profile cannot pick the child's runtime
+     * under the spawning chat's delegation policy (services/spawnChild.ts
+     * branchRoleRefusal), or null. Checked for every topic before any child
+     * is made, so a bad name refuses the whole call with its fix.
+     */
+    branchRoleRefusal?: (args: { parentChatId: string; ownerUserId?: string | null; role: { taskClass?: string; profile?: string } }) => string | null;
     /**
      * Why the spawning chat may not have `requested` more children now
      * (services/spawnChild.ts spawnRefusal), or null. Every runtime's
-     * spawn_branches reaches this bridge, so a tool list a runtime cached
-     * before the chat was too deep cannot get past it. Absent in isolated
-     * tests: only the five per call apply.
+     * spawn_branches, and spawn_agent with surface "thread", reaches this
+     * bridge, so a tool list a runtime cached before the chat was too deep
+     * cannot get past it. Absent in isolated tests: only the five per call apply.
      */
     spawnRefusal?: (args: { parentChatId: string; ownerUserId?: string | null; requested: number }) => string | null;
     /**
@@ -69,6 +78,7 @@ export interface AgentToolBridgeDeps {
     }) => string | { id: string; pageId?: string } | false | null | void;
     agentRuns?: AgentRunToolInvoker;
     agentRunToolsForSession?: AgentRunToolInvokerFactory;
+    agentRunToolsEnabled?: () => boolean;
 }
 
 function isValidContextName(name: unknown): name is string {
@@ -95,6 +105,9 @@ function writeContextFile(cwd: string, filePath: string, body: string, create: b
     try { fs.writeFileSync(fd, body, "utf-8"); } finally { fs.closeSync(fd); }
     return true;
 }
+
+/** Branches one spawn_branches call (or spawn_agent with surface "thread") opens at most; later topics are left out. */
+export const MAX_BRANCHES_PER_CALL = 5;
 
 /** Michi's bridge has every business effect, so every adapter offers all of their tools. */
 export type MichiAgentToolBridge = AgentToolBridge
@@ -124,8 +137,11 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
     return {
         ...(deps.agentRuns ? { agentRuns: deps.agentRuns } : {}),
         ...(deps.agentRunToolsForSession ? { agentRunToolsForSession: deps.agentRunToolsForSession } : {}),
+        ...(deps.agentRunToolsEnabled ? { agentRunToolsEnabled: deps.agentRunToolsEnabled } : {}),
+        // The one implementation of branch chats: spawn_branches, and spawn_agent with
+        // surface "thread", whose session hands this to the Agent Run tools (runToolBridge.ts).
         async spawnBranches(args: BridgeSpawnBranchesArgs): Promise<SpawnedBranch[]> {
-            const capped = args.topics.slice(0, 5);
+            const capped = args.topics.slice(0, MAX_BRANCHES_PER_CALL);
             const refusal = (requested: number) => deps.spawnRefusal?.({
                 parentChatId: args.parentChatId,
                 ...(args.ownerUserId !== undefined ? { ownerUserId: args.ownerUserId } : {}),
@@ -133,6 +149,19 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
             }) ?? null;
             const refused = refusal(capped.filter((t) => t?.title && t?.prompt).length);
             if (refused) throw new Error(refused);
+            const roleOf = (t: (typeof capped)[number]) => {
+                const taskClass = typeof t?.taskClass === "string" && t.taskClass.trim() ? t.taskClass.trim() : undefined;
+                const profile = typeof t?.profile === "string" && t.profile.trim() ? t.profile.trim() : undefined;
+                return taskClass || profile ? { ...(taskClass ? { taskClass } : {}), ...(profile ? { profile } : {}) } : undefined;
+            };
+            for (const t of capped) {
+                const role = t?.title && t?.prompt ? roleOf(t) : undefined;
+                if (!role) continue;
+                const roleRefused = deps.branchRoleRefusal
+                    ? deps.branchRoleRefusal({ parentChatId: args.parentChatId, ...(args.ownerUserId !== undefined ? { ownerUserId: args.ownerUserId } : {}), role })
+                    : "spawn_branches: taskClass and profile are unavailable here. Fix: leave them out";
+                if (roleRefused) throw new Error(roleRefused);
+            }
             const result: SpawnedBranch[] = [];
             let attempted = 0;
             for (const t of capped) {
@@ -151,6 +180,7 @@ export function createAgentToolBridge(deps: AgentToolBridgeDeps): MichiAgentTool
                         ...(args.ownerUserId !== undefined ? { ownerUserId: args.ownerUserId } : {}),
                         title: t.title,
                         prompt: t.prompt,
+                        ...(roleOf(t) ? { role: roleOf(t) } : {}),
                     });
                     result.push({ title: t.title, prompt: t.prompt, chatId: child.chatId, nodeId: child.nodeId });
                     log.info("bridge", "branch child created", { parentChatId: args.parentChatId, childChatId: child.chatId, nodeId: child.nodeId, title: t.title });

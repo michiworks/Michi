@@ -46,15 +46,24 @@ export {
 export type { TokenCounts } from './contract/events';
 
 // Types reachable through the session and workflow contracts.
-export { GRAPH_BLOCKED_KINDS, GRAPH_ERROR_KINDS, GRAPH_PHASES, MULTI_MODEL_PHASES, MULTI_MODEL_STEP_STATUSES, MULTI_MODEL_SYNTHESIS_STATUSES } from 'michi-shared';
+export { MULTI_MODEL_PHASES, MULTI_MODEL_STEP_STATUSES, MULTI_MODEL_SYNTHESIS_STATUSES } from 'michi-shared';
 export type {
-  BlockedBy, BlockedKind, ChatPermissionChoice, ErrorKind, GraphAccess, GraphInputReceipt,
-  GraphPhase, GraphPresetDraftAnswer, GraphPresetDraftStatus, GraphSegment,
-  GraphSegmentKind, GraphStepStatus, MultiModelGraphFinishView, MultiModelGraphLaneView,
-  MultiModelGraphPresetDraftView, MultiModelGraphStepView, MultiModelGraphStub,
-  MultiModelGraphView, PresetArg,
+  ChatPermissionChoice, GraphAccess, PresetArg,
   ModelServiceTier, MultiModelContext, MultiModelPermissionMode, MultiModelPhase, MultiModelRunView,
   MultiModelStepKind, MultiModelStepStatus, MultiModelStepView, MultiModelSynthesisStatus,
   MultiModelSynthesisView, MultiModelThreadView, SessionUltracodeState,
   WorkflowLoopDto, WorkflowNodeRoundDto, WorkflowOmittedLeaves, WorkflowWatchDto,
+} from 'michi-shared';
+
+// Types and values reachable through the public runtime declarations.
+export { RUNTIME_OPTION_FIELDS, USER_INPUT_APPROVAL_ICONS, WORKFLOW_ROLE_ACCESS, WORKFLOW_ROLE_CONTEXTS, WORKFLOW_ROLE_EXECUTORS, WORKFLOW_SCRIPT_CARDS, WORKFLOW_SCRIPT_SOURCES } from 'michi-shared';
+export type {
+  RunPermissionDenial, BackgroundTaskInfo, BackgroundTaskKind, BackgroundTaskOutput, BackgroundTaskStatus,
+  RuntimeOptionFieldKinds, RuntimeOptionFields, UserInputApproval, UserInputApprovalFact,
+  UserInputApprovalIcon, WorkflowApprovalKind, WorkflowChangeConflictDto,
+  WorkflowChangedFileDto, WorkflowChangesDto, WorkflowNodeOpenDto, WorkflowRoleAccess,
+  WorkflowRoleContext, WorkflowRoleExecutor, WorkflowSaveDto, WorkflowScriptCard,
+  WorkflowScriptPermissionV1, WorkflowScriptPhaseV1, WorkflowScriptPlanViewV1,
+  WorkflowScriptRoleViewV1, WorkflowScriptSource, WorkflowScriptTemplateRefV1,
+  WorkflowStartedByDto,
 } from 'michi-shared';

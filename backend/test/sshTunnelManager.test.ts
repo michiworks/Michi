@@ -115,6 +115,37 @@ describe('SshTunnelManager', () => {
     } finally { manager.shutdown(); }
   });
 
+  test('connectedApiUrl names only a connected tunnel to the same target, and onConnected fires once it connects', async () => {
+    let spawned = 0;
+    const manager = new SshTunnelManager({
+      allocatePort: async () => 42001,
+      spawnSsh: () => { spawned += 1; return createFakeChild(); },
+      waitUntilReady: async () => undefined,
+    });
+    const connection = sshConnection();
+    const connected: string[] = [];
+    const unsubscribe = manager.onConnected((id) => connected.push(id));
+    assert.equal(manager.connectedApiUrl(connection), null);
+    assert.equal(spawned, 0, 'asking does not start one');
+    assert.equal(await manager.apiUrl(connection), 'http://127.0.0.1:42001/api');
+    assert.equal(manager.connectedApiUrl(connection), 'http://127.0.0.1:42001/api');
+    assert.equal(manager.connectedApiUrl(sshConnection({ sshHost: 'another-box' })), null, 'an edited target is not this tunnel');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(connected, ['remote-1']);
+    manager.stop('remote-1');
+    assert.equal(manager.connectedApiUrl(connection), null);
+    await manager.apiUrl(connection);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(connected, ['remote-1', 'remote-1'], 'each connect, again too');
+    unsubscribe();
+    manager.stop('remote-1');
+    await manager.apiUrl(connection);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(connected.length, 2);
+    assert.equal(spawned, 3);
+    manager.shutdown();
+  });
+
   test('deduplicates concurrent starts for one connection', async () => {
     const child = createFakeChild();
     let spawnCount = 0;

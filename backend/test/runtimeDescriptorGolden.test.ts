@@ -157,13 +157,17 @@ describe('runtime capability descriptor golden', () => {
 
     // Fields a runtime descriptor can affect, in response order, plus the key
     // list so a moved or dropped field also shows up. Model, provider and
-    // key readiness come from per-machine configuration and stay out.
+    // key readiness come from per-machine configuration and stay out, also
+    // each runtime's.
     const DESCRIPTOR_FIELDS = new Set(['runtime', 'label', 'capabilities', 'capabilityDescriptor', 'availableRuntimes', 'workflowRuntimes']);
+    const CONFIGURED_RUNTIME_FIELDS = new Set(['defaultProvider', 'defaultModel', 'defaultReasoning']);
     async function status(runtime: string): Promise<Record<string, unknown>> {
       updateAgentConfig({ runtime });
       const response = await fetch(`${base}/agent/status`);
       assert.equal(response.status, 200);
       const body = await response.json() as Record<string, unknown>;
+      body.availableRuntimes = (body.availableRuntimes as Record<string, unknown>[]).map((option) =>
+        Object.fromEntries(Object.entries(option).filter(([key]) => !CONFIGURED_RUNTIME_FIELDS.has(key))));
       return {
         keys: Object.keys(body),
         ...Object.fromEntries(Object.entries(body).filter(([key]) => DESCRIPTOR_FIELDS.has(key))),

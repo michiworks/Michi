@@ -15,7 +15,7 @@ import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections'
  * Pages upkeep did the reading ("<name> · Pages upkeep finished: …").
  */
 export function firstRunFinishedNotice(written: number, failed: number, summaryWritten: boolean, name: string): string {
-  const homes = `${written} workspace ${written === 1 ? 'home' : 'homes'}${summaryWritten ? ' + the Pages Home' : ''}`;
+  const homes = `${written} workspace ${written === 1 ? 'overview' : 'overviews'}${summaryWritten ? ' + the summary in Pages' : ''}`;
   return `${pagesUpkeepTitle(name)} finished: ${homes}${failed ? ` (${failed} not written)` : ''}; from now on it reads only new conversations`;
 }
 

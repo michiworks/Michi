@@ -7,7 +7,6 @@ import {
   declareArtifactWatchPaths,
   subscribeArtifactWatch,
   closeAllArtifactWatchers,
-  _activeWatcherCount,
   type ArtifactWatchEvent,
 } from "../src/services/artifactWatcher";
 
@@ -110,17 +109,24 @@ describe("artifactWatcher", () => {
     assert.ok(rejected.includes("/etc/passwd"));
   });
 
-  test("refcount lifecycle: last unsubscribe drops the watcher entry", async () => {
+  test("refcount lifecycle: a remaining subscriber keeps receiving changes", async () => {
     const cwd = mkTmp();
-    fs.writeFileSync(path.join(cwd, "x.md"), "1");
-    const unsub1 = subscribeArtifactWatch(cwd, () => {});
-    const unsub2 = subscribeArtifactWatch(cwd, () => {});
+    const file = path.join(cwd, "x.md");
+    fs.writeFileSync(file, "1");
+    const first: ArtifactWatchEvent[] = [];
+    const second: ArtifactWatchEvent[] = [];
+    const unsub1 = subscribeArtifactWatch(cwd, (e) => first.push(e));
+    const unsub2 = subscribeArtifactWatch(cwd, (e) => second.push(e));
     declareArtifactWatchPaths(cwd, ["x.md"]);
-    assert.equal(_activeWatcherCount(), 1);
 
     unsub1();
-    assert.equal(_activeWatcherCount(), 1, "still one subscriber → entry stays");
+    const deadline = Date.now() + 3000;
+    while (second.length === 0 && Date.now() < deadline) {
+      fs.appendFileSync(file, ".");
+      await sleep(100);
+    }
+    assert.ok(second.length > 0, "still one subscriber → its watcher stays");
+    assert.equal(first.length, 0, "an unsubscribed callback gets nothing");
     unsub2();
-    assert.equal(_activeWatcherCount(), 0, "no subscribers, no regs → entry dropped");
   });
 });

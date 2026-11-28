@@ -6,14 +6,15 @@
   color: var(--term-fg);
 }
 .composer-model-trigger-effort { color: var(--term-muted); flex-shrink: 0; }
+.composer-model-mark { display: inline-flex; flex-shrink: 0; color: var(--term-mid); }
+.composer-model-trigger.is-icon .composer-model-mark { color: inherit; }
 .composer-model-chevron { flex-shrink: 0; transform: rotate(90deg); color: var(--term-muted); }
 .composer-model-trigger[aria-expanded='true'] .composer-model-chevron { transform: rotate(-90deg); }
 .composer-model-trigger[data-compact='true'] { max-width: 160px; }
 .composer-model-trigger[data-compact='true'] .composer-model-trigger-effort { display: none; }
 /* Unavailable while a turn streams, or locked: words and marks go faint, without a fade. */
 .composer-model-trigger:disabled { color: var(--term-faint); cursor: not-allowed; }
-.composer-model-trigger:disabled > *,
-.composer-model-trigger.is-icon:disabled .composer-model-trigger-effort { color: inherit; }
+.composer-model-trigger:disabled > * { color: inherit; }
 .composer-model-trigger:focus-visible,
 .composer-picker button:focus-visible,
 .composer-picker-range:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }

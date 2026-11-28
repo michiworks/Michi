@@ -1,0 +1,48 @@
+/* A model's avatar (ModelAvatar.tsx): the multi-model and delegation cards and
+   the model picker. --avatar is the runtime glyph's colour. */
+.mm-avatar {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--avatar) 16%, var(--term-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--avatar) 35%, transparent);
+  color: var(--avatar);
+  font: 600 var(--fs-sm)/1 var(--ui-font);
+}
+.mm-avatar--sm {
+  width: 18px;
+  height: 18px;
+  font-size: var(--fs-xs);
+}
+.mm-avatar__badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ui-radius-pill);
+  box-shadow: 0 0 0 1px var(--term-surface);
+  color: var(--term-surface);
+}
+.mm-avatar__badge[data-badge='ok'] { background: var(--term-digest); }
+.mm-avatar__badge[data-badge='fail'] { background: var(--term-danger-text); }
+.mm-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.mm-avatars > .mm-avatar { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--avatar) 35%, transparent), 0 0 0 2px var(--term-surface); }
+.mm-avatars > .mm-avatar + .mm-avatar { margin-left: 4px; }
+/* Each avatar sits under the one before it, so a badge at its corner is not covered by its neighbour. */
+.mm-avatars > .mm-avatar:nth-child(1) { z-index: 6; }
+.mm-avatars > .mm-avatar:nth-child(2) { z-index: 5; }
+.mm-avatars > .mm-avatar:nth-child(3) { z-index: 4; }
+.mm-avatars > .mm-avatar:nth-child(4) { z-index: 3; }
+.mm-avatars > .mm-avatar:nth-child(5) { z-index: 2; }
+.mm-avatars > .mm-avatar:nth-child(n + 6) { z-index: 1; }

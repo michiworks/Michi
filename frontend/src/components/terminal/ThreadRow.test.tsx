@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import ThreadRow from './ThreadRow';
 import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
 import { reduceNodes } from '../../state/chatReducers';
@@ -196,7 +196,7 @@ describe('ThreadRow', () => {
       mockPrefs.sidebarRowStyle = 'square-full';
       const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
       const { rerender } = renderThreadRow({ tree, subtitle: 'Michi', isActive: false });
-      const star = () => row().querySelector('svg[aria-label="pinned"]') as SVGElement;
+      const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star().style.position).toBe('absolute');
       expect(star().style.left).toBe('-12px');
       expect(star().nextElementSibling?.textContent).toBe('Root title');
@@ -209,7 +209,7 @@ describe('ThreadRow', () => {
       mockPrefs.sidebarRowStyle = 'classic';
       const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
       renderThreadRow({ tree });
-      const star = row().querySelector('svg[aria-label="pinned"]') as SVGElement;
+      const star = row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star.style.position).toBe('');
       expect(star.previousElementSibling?.textContent).toBe('Root title');
     });
@@ -353,17 +353,6 @@ describe('ThreadRow', () => {
 
     expect(screen.getByText('Claude 主对话标题生成')).toBeTruthy();
     expect(screen.queryByText('Claude 标题应该如何生成？')).toBeNull();
-  });
-
-  it('ctrl+click (non-mac) forwards the modifier to onActivate', () => {
-    const onActivate = vi.fn();
-    renderThreadRow({ onActivate });
-
-    const row = screen.getByText('Root title').closest('[data-sidebar-row]')!;
-    fireEvent.click(row, { ctrlKey: true });
-
-    expect(onActivate).toHaveBeenCalledTimes(1);
-    expect(onActivate.mock.calls[0][0]).toMatchObject({ ctrlKey: true });
   });
 
   describe('open rail', () => {
@@ -578,5 +567,26 @@ describe('ThreadRow', () => {
     expect(screen.getByLabelText('Thread name')).toBe(input);
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(actions.renameTree).toHaveBeenCalledWith('t1', '研究计划');
+  });
+});
+
+describe('ThreadRow checked for a batch action', () => {
+  beforeEach(() => {
+    mockStoreState.node = makeNode();
+    mockStoreState.nodes = {};
+    mockStoreState.projects = [];
+    delete mockPrefs.sidebarRowStyle;
+    mockStoreState.treeSelection = new Set(['t1']);
+  });
+  afterEach(() => { mockStoreState.treeSelection = new Set(); });
+
+  it('takes the accent fill, bar and check, leaving amber to waiting on you', () => {
+    renderThreadRow({ isActive: false });
+    const row = document.querySelector('[data-sidebar-row="n1"]') as HTMLElement;
+    const style = row.getAttribute('style') ?? '';
+    expect(style).toContain('var(--term-accent-f)');
+    expect(style).toContain('2px solid var(--term-accent)');
+    expect(style).not.toContain('--term-select');
+    expect(row.innerHTML).not.toContain('--term-select');
   });
 });

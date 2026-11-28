@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { ChatPermissionChoice, ChatPermissionMode } from 'michi-shared';
-import { useCrewIntegration } from './CrewIntegrationStatus';
+import { CrewReconnectChip, useCrewIntegration } from './CrewIntegrationStatus';
 import { activeBackendApiBase } from '../../config/backendConnections';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { CheckIcon, ShieldIcon, ShieldOffIcon } from './icons';
+import { BoltIcon, CheckIcon, ShieldAskIcon, ShieldIcon, ShieldOffIcon } from './icons';
 import { composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
 import { toast } from 'sonner';
 import { supportsChatYolo } from '../../lib/chatPermissionModes';
@@ -15,15 +15,26 @@ export const PERMISSION_CHOICES: ReadonlyArray<{ mode: ChatPermissionMode; label
   { mode: 'yolo', label: 'YOLO', description: 'Approve tools automatically and use full access where the runtime supports it.' },
 ];
 
-/** Kiro V3's own approval on top of Ask; listed after Ask where a runtime supports it. */
+/** Approve for me on top of Ask (Kiro V3, Pi); listed after Ask where a runtime supports it. */
 export const APPROVE_FOR_ME_CHOICE = {
   mode: 'approve' as const, label: 'Approve for me',
-  description: 'Kiro approves routine work, blocks risky actions and asks when unsure. Workspace edits and read-only shell run automatically.',
+  description: 'Edits inside the workspace run automatically; anything else asks. On Kiro V3, read-only shell commands do too, and its classifier approves routine work.',
 };
 
 const ALL_CHOICES: ReadonlyArray<{ mode: ChatPermissionChoice; label: string; description: string }> = [
   PERMISSION_CHOICES[0], APPROVE_FOR_ME_CHOICE, ...PERMISSION_CHOICES.slice(1),
 ];
+
+/**
+ * One mark per mode, so the four read apart even icon-only (UX-IN-02): Ask a
+ * shield that asks, Approve for me a shield that approves, Trust the shield
+ * struck through, YOLO a bolt (in the danger hue on the chip, ST-16).
+ */
+const MODE_ICON: Record<ChatPermissionChoice, typeof ShieldIcon> = { ask: ShieldAskIcon, approve: ShieldIcon, trust: ShieldOffIcon, yolo: BoltIcon };
+export function PermissionModeIcon({ mode }: { mode: ChatPermissionChoice }) {
+  const Icon = MODE_ICON[mode] ?? ShieldAskIcon;
+  return <Icon />;
+}
 
 /** Same chip, anchor and ContextMenu used by the Composer agent picker. */
 export function ComposerPermissionControl({ mode, runtimeIds, approveForMeRuntimeIds = [], onChange, disabled = false, compact = false, scope = 'chat', apiBase = activeBackendApiBase(), yoloRestartHint }: {
@@ -47,6 +58,7 @@ export function ComposerPermissionControl({ mode, runtimeIds, approveForMeRuntim
   const [saving, setSaving] = useState(false);
   const crewOnly = runtimeIds.length === 1 && runtimeIds[0] === 'crew';
   const crewStatus = useCrewIntegration(apiBase, crewOnly);
+  if (crewOnly && crewStatus?.reconnectRequired && !crewStatus.updateRequired) return <CrewReconnectChip apiBase={apiBase} />;
   if (crewOnly && (!crewStatus?.approvals || !crewStatus.mcpDeclared || !crewStatus.mcpRouted || crewStatus.updateRequired)) {
     const label = !crewStatus ? 'Checking Crew setup…' : crewStatus.unavailable ? 'Crew setup unavailable' : crewStatus.updateRequired ? 'Sync Crew App' : 'Crew setup required';
     const detail = !crewStatus ? 'Checking required Michi MCP and approval setup.' : crewStatus.unavailable
@@ -69,7 +81,7 @@ export function ComposerPermissionControl({ mode, runtimeIds, approveForMeRuntim
     {/* Every label here is a short word, and "A…" says less than the shield
         alone, so this chip keeps its width and a crowded toolbar takes the
         space from the model name instead. Callers switch it to icon-only. */}
-    <button type="button" className="t-toolbar-chip" data-icononly={compact || undefined} style={{ flexShrink: 0 }}
+    <button type="button" className="t-toolbar-chip t-permission-chip" data-mode={displayedMode} data-icononly={compact || undefined} style={{ flexShrink: 0 }}
       aria-label={`Permissions: ${label}`} title={yoloRestartHint && supportsYolo ? `${baseTitle}. ${yoloRestartHint}` : baseTitle}
       aria-haspopup="menu" aria-expanded={!!anchor} disabled={disabled}
       // While a choice saves the chip only refuses clicks, so keyboard focus stays on it.
@@ -86,7 +98,7 @@ export function ComposerPermissionControl({ mode, runtimeIds, approveForMeRuntim
           if (!anchor) event.currentTarget.click();
         }
       }}>
-      {displayedMode === 'ask' || displayedMode === 'approve' ? <ShieldIcon /> : <ShieldOffIcon />}
+      <PermissionModeIcon mode={displayedMode} />
       <span className="t-chip-label">{saving ? 'Saving…' : label}</span>
     </button>
     <AnimatePresence>{anchor && !disabled && <ContextMenu key={menuOpenKey(anchor)} {...anchor} menuKind="agents" width={300}

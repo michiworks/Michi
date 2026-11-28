@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { companionItem, companionSnapshot } from '../../test/companionFixtures';
+import { companionItem } from '../../test/companionFixtures';
 import {
-  companionAgo,
   companionItemTime,
   companionPipelineWatchLine,
   companionSnoozeTimes,
-  companionStatusLine,
 } from './companionView';
 
 /** Thursday 5 November 2026, 14:30 local time. */
@@ -52,31 +50,6 @@ describe('what Settings › Pipelines says is watched', () => {
 
 
 describe('the Companion header line', () => {
-  const base = companionSnapshot();
-  const withStatus = (status: Partial<typeof base.status>, settings: Partial<typeof base.settings> = {}) => (
-    companionSnapshot({ status: { ...base.status, ...status }, settings: { ...base.settings, ...settings } })
-  );
-
-  it('says what the Companion is doing, the strongest state first', () => {
-    expect(companionStatusLine(withStatus({ lastCheckAt: NOW - 2 * 60_000 }), NOW)).toEqual({ text: 'Watching · checked 2m ago', tone: 'ok' });
-    expect(companionStatusLine(withStatus({ lastCheckAt: NOW - 10_000 }), NOW).text).toBe('Watching · checked just now');
-    expect(companionStatusLine(withStatus({ lastCheckAt: null }), NOW).text).toBe('Watching · not checked yet');
-    expect(companionStatusLine(withStatus({ state: 'degraded', lastCheckAt: NOW - 60_000 }), NOW).tone).toBe('warn');
-    expect(companionStatusLine(withStatus({ working: true }), NOW)).toEqual({ text: 'Working…', tone: 'working' });
-    expect(companionStatusLine(withStatus({ state: 'quiet_hours' }), NOW).text).toBe(`Quiet hours until ${base.settings.quietHours.end}`);
-    expect(companionStatusLine(withStatus({ auth: { valid: false, expiresAt: null, checkedAt: null } }), NOW).text).toBe('Auth expired — refresh your credentials');
-    expect(companionStatusLine(withStatus({ turnsToday: 500, lastCheckAt: null }), NOW).text, 'no daily turn budget').toBe('Watching · not checked yet');
-    expect(companionStatusLine(withStatus({ working: true }, { paused: true }), NOW).text).toBe('Off');
-    expect(companionStatusLine(withStatus({ state: 'off' }), NOW).text).toBe('Off');
-    expect(companionStatusLine(withStatus({}, { paused: true, pausedUntil: NOW + 3_600_000 }), NOW).text).toMatch(/^Paused until (tomorrow )?\d\d:\d\d$/);
-  });
-
-  it('words ages for people', () => {
-    expect(companionAgo(NOW - 45_000, NOW)).toBe('just now');
-    expect(companionAgo(NOW - 3 * 3_600_000, NOW)).toBe('3h ago');
-    expect(companionAgo(NOW - 30 * 3_600_000, NOW)).toBe('yesterday');
-  });
-
   it('snoozes for an hour, or until 9:00 tomorrow in local time', () => {
     const { hour, tomorrow } = companionSnoozeTimes(NOW);
     expect(hour).toBe(NOW + 3_600_000);

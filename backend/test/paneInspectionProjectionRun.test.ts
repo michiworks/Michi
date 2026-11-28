@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, type AgentRunAttemptDtoV1, type AgentRunDtoV1, type AgentRunEventV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
+import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunAttemptDtoV1, type AgentRunDtoV1, type AgentRunEventV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
 import { agentRunToDescriptor, type AgentRunProjectionInput } from '../src/services/paneInspectionProjection.run';
 
 const hash = 'a'.repeat(64);
@@ -148,6 +148,29 @@ function baseInput(overrides: Partial<AgentRunProjectionInput> = {}): AgentRunPr
     ...overrides,
   };
 }
+
+test('inspection offers no parent approval on a legacy permission wait while preserving the execution reason', () => {
+  const run = baseRun({ invocationMode: AgentRunInvocationMode.Delegated, parentRunId: 'parent', parentAttemptId: 'attempt',
+    status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission });
+  const descriptor = agentRunToDescriptor(baseInput({ run }));
+  assert.equal(descriptor.title, 'Worker Agent');
+  assert.equal(descriptor.activity, 'waiting');
+  assert.ok(descriptor.execution.status === 'ready');
+  assert.equal(descriptor.execution.value?.waitingReason, 'permission');
+  assert.equal(agentRunToDescriptor(baseInput({ run: { ...run, workflowRunId: 'script' } })).title, 'Worker Agent');
+});
+
+test('the latest output includes the tool and reason on a failed attempt and a completed bundle', () => {
+  const denial = { tool: 'bash', reason: 'Command requires more access' };
+  for (const status of [AgentRunStatus.Failed, AgentRunStatus.Completed]) {
+    const run = baseRun({ invocationMode: AgentRunInvocationMode.Delegated, parentNodeId: 'chat', status,
+      completedAt: 5000, resultBundle: status === AgentRunStatus.Completed ? resultBundle({ permissionDenial: denial }) : null });
+    const output = agentRunToDescriptor(baseInput({ run, attempts: [baseAttempt()],
+      permissionDenial: run.resultBundle ? undefined : denial })).latestOutput;
+    assert.ok(output.status === 'ready' && output.value);
+    assert.match(output.value.text, /Permission denied: bash — Command requires more access/);
+  }
+});
 
 describe('agentRunToDescriptor — cancellation', () => {
   test('past 15s with no terminal status -> CANCEL_TIMEOUT error, activity still cancelling', () => {

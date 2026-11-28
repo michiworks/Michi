@@ -14,6 +14,7 @@
  * no focus or active-tree change, no file reads (COMMON.md decision 10 / brief §6).
  */
 
+import { lastDeniedRunPermission } from '../agents/runs/agentRunPermissionReview';
 import {
   AgentPolicyCategory,
   AgentPolicyDecision,
@@ -645,6 +646,7 @@ function inspectAgentRun(
   const descriptor = agentRunToDescriptor({
     run,
     attempts,
+    permissionDenial: lastDeniedRunPermission(run, runsRepository),
     assistantEvents,
     cancellation,
     presence,

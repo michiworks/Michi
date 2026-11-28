@@ -88,24 +88,6 @@ describe('usePanePresenceIntegration', () => {
     expect(req.views).toEqual([expect.objectContaining({ paneId: 'node:root-1' })]);
   });
 
-  it('navigation away from Dashboard keeps panes open but reports them invisible', async () => {
-    vi.spyOn(persistenceApi, 'fetchPersistenceCapabilities').mockResolvedValue(capabilities('v1'));
-    const submit = vi.spyOn(panePresenceApi.panePresenceTransport, 'submit')
-      .mockResolvedValue({ ok: true, rendererLeaseId: 'lease-visible', accepted: 1, rejectedTargets: [] });
-    const project = makeProject();
-    const projects = [project];
-    const openPanesMap = { [`${project.id}::tree-1`]: ['root-1'] };
-    const paneItems = {};
-    const hook = renderHook(() => usePanePresenceIntegration({ windowId: WINDOW_ID, hydrated: true, projects,
-      activeProjectId: project.id, activeBackendConnectionId: CONN, openPanesMap, paneItems }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(submit.mock.calls.at(-1)![2].views[0].visible).toBe(true);
-    await act(async () => { setPanePresenceDashboardVisible(false); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(submit.mock.calls.at(-1)![2].views).toEqual([expect.objectContaining({ paneId: 'node:root-1', visible: false })]);
-    hook.unmount();
-  });
-
   it('reallocates a surface when its kind changes without changing its UI pane id', async () => {
     vi.spyOn(persistenceApi, 'fetchPersistenceCapabilities').mockResolvedValue(capabilities('v1'));
     const allocate = vi.spyOn(panePresenceApi, 'allocateSurfaceRegistration')
@@ -174,34 +156,20 @@ describe('usePanePresenceIntegration', () => {
     expect(submitSpy).not.toHaveBeenCalled();
   });
 
-  it('resolves a bare chat id to node:{nodeId} and an agent-run PaneItem to run:{runId}', async () => {
+  it('resolves a bare chat id to node:{nodeId}', async () => {
     vi.spyOn(persistenceApi, 'fetchPersistenceCapabilities').mockResolvedValue(capabilities('v1'));
     const submitSpy = vi.spyOn(panePresenceApi.panePresenceTransport, 'submit')
-      .mockResolvedValue({ ok: true, rendererLeaseId: 'lease-1', accepted: 2, rejectedTargets: [] });
+      .mockResolvedValue({ ok: true, rendererLeaseId: 'lease-1', accepted: 1, rejectedTargets: [] });
 
     const project = makeProject();
-    const runPaneId = 'pane:agent-run:local:run-42';
-    const paneItems: Record<string, PaneItem> = {
-      [runPaneId]: {
-        id: runPaneId,
-        kind: 'agent-run',
-        projectId: project.id,
-        treeId: null,
-        title: 'Agent Run',
-        createdAt: 0,
-        backendConnectionId: CONN,
-        runId: 'run-42',
-      },
-    };
-
     renderHook(() => usePanePresenceIntegration({
       windowId: WINDOW_ID,
       hydrated: true,
       projects: [project],
       activeProjectId: project.id,
       activeBackendConnectionId: CONN,
-      openPanesMap: { [`${project.id}::tree-1`]: ['root-1', runPaneId] },
-      paneItems,
+      openPanesMap: { [`${project.id}::tree-1`]: ['root-1'] },
+      paneItems: {},
     }));
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -210,8 +178,7 @@ describe('usePanePresenceIntegration', () => {
 
     expect(submitSpy).toHaveBeenCalledTimes(1);
     const [, , req] = submitSpy.mock.calls[0];
-    const paneIds = req.views.map((v) => v.paneId).sort();
-    expect(paneIds).toEqual(['node:root-1', 'run:run-42']);
+    expect(req.views.map((v) => v.paneId)).toEqual(['node:root-1']);
   });
 
   it('does not allocate or report runtime presence for a native Page pane', async () => {
@@ -498,6 +465,7 @@ describe('usePanePresenceIntegration', () => {
     // Fire the keepalive interval — it returns NOT_FOUND once, which must invoke
     // onLeaseInvalidated (clearing the reg-1 mapping) BEFORE the reporter's own reacquire
     // dispatch fires with a fresh (initially empty) view set.
+    const submitsBeforeInvalidation = submitSpy.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     await act(async () => { await Promise.resolve(); });
     expect(keepaliveSpy).toHaveBeenCalledTimes(1);
@@ -513,7 +481,7 @@ describe('usePanePresenceIntegration', () => {
     const finalViews = submitSpy.mock.calls.at(-1)![2].views;
     expect(finalViews).toEqual([expect.objectContaining({ paneId: 'surface:reg-2' })]);
     // reg-1 must never appear again after invalidation.
-    expect(submitSpy.mock.calls.every((call) => !call[2].views.some((v) => v.paneId === 'surface:reg-1'))).toBe(false);
+    expect(submitSpy.mock.calls.slice(submitsBeforeInvalidation).some((call) => call[2].views.some((v) => v.paneId === 'surface:reg-1'))).toBe(false);
   });
 
   it('switching the active project removes the previous project lease via the reporter empty-backends cleanup', async () => {

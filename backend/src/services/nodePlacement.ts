@@ -68,9 +68,42 @@ export function assertTreeRoot(
   }
 }
 
-/** The workspace's active tree, when it names one, is one of its own trees. */
-export function assertActiveTree(activeTreeId: string | null | undefined, workspaceTrees: () => Array<{ id?: unknown }>): void {
-  if (activeTreeId && !workspaceTrees().some((tree) => tree.id === activeTreeId)) {
+/**
+ * The tree a workspace lands on when its active tree leaves it, correlated on
+ * `workspaces.id`: the most recently active unarchived tree whose root is live
+ * and no page helper, Meta agent maintenance run or Scheduled-only run, ties by
+ * id. The renderer picks the same (pickLandingTreeId; the fixture
+ * landingTree/cases.json holds both to it), and migration 0119's trigger keeps
+ * a frozen copy for deleted trees.
+ */
+export const LANDING_TREE_SQL = `SELECT t.id FROM trees t JOIN nodes n ON n.id = t.root_node_id
+  WHERE t.workspace_id = workspaces.id AND t.archived_at IS NULL
+    AND n.deleted_at IS NULL AND n.purged_at IS NULL
+    AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
+  ORDER BY t.last_active_at DESC, t.id LIMIT 1`;
+
+/** Points workspace `?` at its landing tree, or none. */
+export const REPOINT_ACTIVE_TREE_SQL = `UPDATE workspaces SET active_tree_id = (${LANDING_TREE_SQL}) WHERE id = ?`;
+
+/**
+ * The workspace's active tree, when it names one, is one of its own trees. A
+ * tree of another workspace is refused. A tree no workspace has any more (it
+ * was deleted while a window or a stored row still named it) is no claim on
+ * another workspace, so `repoint` gives the workspace its landing tree instead
+ * of failing the write. Answers whether it did.
+ */
+export function settleActiveTree(
+  workspaceId: string,
+  activeTreeId: string | null | undefined,
+  lookup: Pick<NodePlacementLookup, 'getTree'>,
+  repoint: () => void,
+): boolean {
+  if (!activeTreeId) return false;
+  const holder = lookup.getTree(activeTreeId)?.workspace_id;
+  if (holder === workspaceId) return false;
+  if (holder !== undefined && holder !== null) {
     throw new DomainError('conflict', 'active_tree_workspace_mismatch', 'active tree must belong to the same workspace');
   }
+  repoint();
+  return true;
 }

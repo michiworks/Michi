@@ -168,7 +168,7 @@ it('takes the level Michi set on the backend when told, and on focus; a change m
   await act(async () => { noteNotificationLevelChanged(); });
   expect(screen.getByRole('status').textContent).toBe('off');
   await advance(500);
-  expect(api.savePrefs).toHaveBeenLastCalledWith({ notifications: 'off' });
+  expect(api.savePrefs).toHaveBeenLastCalledWith({ edits: { notifications: 'off' }, base: { notifications: 'all' } });
 });
 
 it('sends nothing for a stored level that is not one', async () => {

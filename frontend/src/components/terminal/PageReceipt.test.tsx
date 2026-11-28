@@ -59,19 +59,19 @@ describe('page rows under a reply', () => {
     expect(revealPageTarget).toHaveBeenCalledWith({ targetId: 'row-1', databaseId: 'db-t', pane: { pageId: 'pg-home', workspaceId: 'ws-r', backendConnectionId: 'local' } }, { land: 'instant' });
   });
 
-  it('counts the places a write changed', () => {
+  it('counts the changes a write made', () => {
     const edit = write('t3', 'edit_page', { resourceKind: 'page', resourceId: 'pg-r', title: 'sample-project', appliedCount: 2, proposedCount: 0, affectedTargetIds: ['b1'] });
     render(<TurnReceipts tools={[edit]} workspaceId="ws-r" backendConnectionId="local" />);
-    expect(rows()).toEqual(['Updated sample-project 2 places View']);
+    expect(rows()).toEqual(['Updated sample-project 2 changes View']);
   });
 
   it('reads a database made and filled in by the same reply as one row, with no View while no page shows it', () => {
     const made = write('t5', 'create_database', { resourceKind: 'database', resourceId: 'db-f', title: '外部跟进', created: true, appliedCount: 0, proposedCount: 0, affectedTargetIds: [] });
     const filled = write('t6', 'edit_database', { resourceKind: 'database', resourceId: 'db-f', title: '外部跟进', appliedCount: 2, proposedCount: 0, affectedTargetIds: ['r1', 'r2'] });
-    const page = write('t7', 'edit_page', { resourceKind: 'page', resourceId: 'pg-c', title: 'FMH Config 进度', appliedCount: 1, proposedCount: 0, affectedTargetIds: ['b1'] });
+    const page = write('t7', 'edit_page', { resourceKind: 'page', resourceId: 'pg-c', title: 'DEMO Config 进度', appliedCount: 1, proposedCount: 0, affectedTargetIds: ['b1'] });
     render(<TurnReceipts tools={[made, page, filled]} workspaceId="ws-r" backendConnectionId="local" />);
     expect(screen.getAllByRole('list')).toHaveLength(1);
-    expect(rows()).toEqual(['Created 外部跟进 Database · 2 edits', 'Updated FMH Config 进度 1 place View']);
+    expect(rows()).toEqual(['Created 外部跟进 Database · 2 edits', 'Updated DEMO Config 进度 1 change View']);
   });
 
   it.each([

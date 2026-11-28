@@ -1,6 +1,6 @@
 import type { MenuSection } from '../components/ContextMenu';
 import type { ChatNodeState, Project } from '../state/chatStore';
-import { findTreeIdForNode } from '../state/tree';
+import { findTreeIdForNode, MERGE_ONE_THREAD } from '../state/tree';
 
 import { requestDigest } from './digestPrompt';
 
@@ -37,28 +37,31 @@ export interface TreeMenuActions {
   unpinNode?: (id: string) => void;
 }
 
-/** Rules a surface adds to the store's for Weave and Digest. The Map applies
- *  both; the sidebar's cross-thread selection keeps the store's rules. */
+/** Rules a surface adds to the store's for Merge and Digest. The Map applies
+ *  both; the sidebar's cross-thread selection keeps the store's rules. Merge
+ *  takes chats of one thread wherever it is offered (owner, 2026-11-24). */
 export interface SelectionRules {
   /** Refuse while a selected chat is streaming. */
   requireIdle?: boolean;
-  /** Refuse when the selected chats span threads. */
+  /** Refuse Digest when the selected chats span threads (Merge always does). */
   requireSingleThread?: boolean;
 }
+
+const MERGE_WAIT_STREAMING = 'Wait for streaming to finish before merging.';
 
 export interface SelectionActionState {
   chatIds: string[];
   hasStreaming: boolean;
   spansThreads: boolean;
   canWeave: boolean;
-  /** Why Weave is refused; absent when it is allowed. */
+  /** Why Merge is refused; absent when it is allowed. */
   weaveReason?: string;
   canDigest: boolean;
   /** Why Digest is refused; absent when it is allowed. */
   digestReason?: string;
 }
 
-/** Which of `ids` Weave and Digest act on, and whether they may. */
+/** Which of `ids` Merge and Digest act on, and whether they may. */
 export function selectionActionState({
   ids,
   project,
@@ -74,22 +77,18 @@ export function selectionActionState({
   const hasStreaming = chatIds.some((id) => nodes[id]?.status === 'streaming');
   const treeIds = chatIds.map((id) => findTreeIdForNode(id, project));
   const spansThreads = treeIds.some((id) => !id) || new Set(treeIds).size > 1;
-  const blocked = requireIdle && hasStreaming
-    ? 'streaming'
-    : requireSingleThread && spansThreads
-      ? 'threads'
-      : null;
-  const weaveReason = blocked === 'streaming'
-    ? 'Wait for streaming to finish before merging.'
-    : blocked === 'threads'
-      ? 'Merge requires nodes from a single thread.'
+  const streamingBlocks = requireIdle && hasStreaming;
+  const weaveReason = streamingBlocks
+    ? MERGE_WAIT_STREAMING
+    : spansThreads
+      ? MERGE_ONE_THREAD
       : chatIds.length < 2
-        ? 'Select at least two nodes to merge.'
+        ? 'Select at least two chats to merge.'
         : undefined;
-  const digestReason = blocked === 'streaming'
+  const digestReason = streamingBlocks
     ? 'Wait for streaming to finish before creating a digest.'
-    : blocked === 'threads'
-      ? 'Digest requires nodes from a single thread.'
+    : requireSingleThread && spansThreads
+      ? 'Digest needs chats from one thread.'
       : chatIds.length < 1
         ? 'Select at least one chat to digest.'
         : undefined;
@@ -102,6 +101,43 @@ export function selectionActionState({
     canDigest: !digestReason,
     digestReason,
   };
+}
+
+/**
+ * Why each unselected chat of `ids` could not join a Merge with the selected
+ * ones, keyed by id; a chat that could has no entry, and an empty selection
+ * blocks nothing (UX-RV-02). A chat outside the selection's threads names the
+ * thread, which no wait fixes, even where the bar would name streaming first.
+ * A selection that already spans threads blocks only chats outside them: the
+ * bar carries that refusal.
+ */
+export function mergeBlockReasons({
+  ids,
+  selectedIds,
+  project,
+  nodes,
+  requireIdle = false,
+}: {
+  ids: readonly string[];
+  selectedIds: readonly string[];
+  project: Project;
+  nodes: Record<string, ChatNodeState>;
+} & SelectionRules): Map<string, string> {
+  const reasons = new Map<string, string>();
+  const selected = new Set(selectedIds);
+  const threads = new Set<string>();
+  for (const id of selectedIds) {
+    const treeId = nodes[id]?.kind === 'chat' ? findTreeIdForNode(id, project) : null;
+    if (treeId) threads.add(treeId);
+  }
+  if (threads.size === 0) return reasons;
+  for (const id of ids) {
+    if (selected.has(id) || nodes[id]?.kind !== 'chat') continue;
+    const treeId = findTreeIdForNode(id, project);
+    if (!treeId || !threads.has(treeId)) reasons.set(id, MERGE_ONE_THREAD);
+    else if (requireIdle && nodes[id].status === 'streaming') reasons.set(id, MERGE_WAIT_STREAMING);
+  }
+  return reasons;
 }
 
 /**
@@ -155,9 +191,9 @@ export function buildTreeContextMenu({
         items: [
           {
             id: 'weave',
-            label: `Weave ${chatScope.length} chats`,
+            label: `Merge ${chatScope.length} chats`,
             sublabel: state.weaveReason,
-            keys: 'W',
+            keys: 'M',
             disabled: !state.canWeave,
             run: () => {
               void actions.createMergedChat(chatScope).then((newId) => {
@@ -233,7 +269,7 @@ export function buildTreeContextMenu({
             id: 'delete',
             label: anyRoot
               ? `Delete ${scope.length} (root excluded)`
-              : `Delete ${scope.length} nodes`,
+              : `Delete ${scope.length} chats`,
             danger: true,
             keys: 'D',
             run: () => {

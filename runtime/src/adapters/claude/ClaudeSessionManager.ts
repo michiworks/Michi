@@ -60,6 +60,8 @@ export interface CreateClaudeSessionOptions {
   reasoning?: AgentReasoning | null;
   /** NewAgentSessionOptions.ephemeral: never a warm process, never persisted (ClaudeSessionDeps.ephemeral). */
   ephemeral?: boolean;
+  /** RuntimeSessionBootstrapOptions.outputSchema of a headless owner (ClaudeSessionDeps.outputSchema). */
+  outputSchema?: Record<string, unknown>;
 }
 
 export interface LoadClaudeSessionOptions {
@@ -78,6 +80,7 @@ export interface LoadClaudeSessionOptions {
   profileHash?: string | null;
   reasoning?: AgentReasoning | null;
   enableFollowUps?: boolean;
+  outputSchema?: Record<string, unknown>;
 }
 
 export interface ClaudeSessionManagerStats {
@@ -256,6 +259,7 @@ export class ClaudeSessionManager {
           permissionBroker: opts.permissionBroker,
           reasoning: opts.reasoning ?? null,
           ...(opts.ephemeral ? { ephemeral: true } : {}),
+          ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
         });
         releasePending = this.trackPendingSession(session);
         await session.spawnFresh(opts.forkFromNativeSessionId);
@@ -313,6 +317,7 @@ export class ClaudeSessionManager {
       toolProfile: opts.toolProfile,
       permissionBroker: opts.permissionBroker,
       reasoning: opts.reasoning ?? null,
+      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
     });
     const releasePending = this.trackPendingSession(session);
 

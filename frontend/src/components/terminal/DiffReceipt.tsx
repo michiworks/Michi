@@ -1,10 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useContext, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, PresenceContext, motion } from 'motion/react';
 import type { ChatMessage } from '../../state/chatTypes';
 import { deriveDiffReceipt } from '../../lib/turnDiffReceipt';
 import { EASE } from '../../motion/tokens';
 import { Reveal } from './agentBlockMotion';
 import { DiffModal } from './DiffModal';
+import { ReviewChatContext, useBoundReviewOpener } from './review/reviewChat';
 
 export interface DiffReceiptProps {
   /** The turn's final assistant message (tool calls live here). */
@@ -42,6 +43,13 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
   const [diffPath, setDiffPath] = useState<string | null>(null);
   // Decided once, so the element tree never changes under the receipt.
   const [grows] = useState(enter);
+  // In a chat on the strip a file opens in the chat's Review, on this turn; elsewhere in the diff dialog.
+  const chatNodeId = useContext(ReviewChatContext);
+  const openReview = useBoundReviewOpener();
+  const openFile = (path: string) => {
+    if (chatNodeId && openReview?.({ kind: 'turn', workspaceId, nodeId: chatNodeId, turnId: message.id }, { file: path })) return;
+    setDiffPath(path);
+  };
 
   if (!receipt) return null;
 
@@ -99,14 +107,15 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
       </button>
 
       {/* The file list opens and closes as a height disclosure (260/160ms). */}
-      <Reveal show={expanded} scrollOnOpen={openedByClickRef}>
+      <Reveal show={expanded} scrollOnOpen={openedByClickRef}
+        find={{ probe: (query) => files.some((f) => query.text(f.path)), reveal: () => setExpanded(true) }}>
         <div style={{ marginTop: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
           {files.map((f) => (
             <button
               key={f.path}
               type="button"
               data-testid="diff-receipt-file"
-              onClick={() => setDiffPath(f.path)}
+              onClick={() => openFile(f.path)}
               className="t-hover-fg"
               title={`show diff for ${f.path}`}
               style={{

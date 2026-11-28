@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { StatementSync } from 'node:sqlite';
 import { setupPersistenceRoutes } from '../src/routes/persistence';
 
 import { closeDb, getDb, initDb } from '../src/services/db';
@@ -173,6 +174,35 @@ describe('lazy-load repository', () => {
     assert.deepEqual(pages.flat(), all);
     for (const page of pages.slice(1)) assert.ok(page[0].startsWith('r-') && Number(page[0].slice(2)) % 2 === 1, page.join());
     assert.equal(pages[0][0], 'lead');
+  });
+
+  test('a turn page whose budget its newest rows fill reads only about those rows', () => {
+    seedNode('n-big', 'ws-1', 'tree-A');
+    for (let seq = 0; seq < 120; seq++) {
+      saveMessage({ id: `b-${String(seq).padStart(3, '0')}`, node_id: 'n-big', role: seq % 2 === 0 ? 'user' : 'assistant',
+        content: seq % 2 === 0 ? 'q' : 'w'.repeat(4000), blocks: null, tool_calls: null, metadata: null, seq, created_at: seq });
+    }
+    const all = StatementSync.prototype.all;
+    let rowsRead = 0;
+    StatementSync.prototype.all = function (this: StatementSync, ...args: unknown[]) {
+      const rows = (all as (...params: unknown[]) => unknown[]).apply(this, args);
+      if (/FROM messages WHERE node_id = \? (AND|ORDER)/.test(this.sourceSQL)) rowsRead += rows.length;
+      return rows;
+    } as StatementSync['all'];
+    try {
+      const page = loadTreeMessagePage('ws-1', 'tree-A', { limit: 200, nodeId: 'n-big', maxBytes: 16 * 1024 });
+      assert.deepEqual(page.messages.map(row => row.id), ['b-112', 'b-113', 'b-114', 'b-115', 'b-116', 'b-117', 'b-118', 'b-119']);
+      assert.deepEqual(page.pages[0].before, { seq: 112, id: 'b-112' });
+      // Eight rows fill it; the first read is 16, not the 200 the limit allows.
+      assert.ok(rowsRead <= 16, `read ${rowsRead} rows`);
+      rowsRead = 0;
+      const whole = loadTreeMessagePage('ws-1', 'tree-A', { limit: 200, nodeId: 'n-big', maxBytes: 1_000_000 });
+      assert.equal(whole.messages.length, 120);
+      assert.equal(whole.pages[0].before, null);
+      assert.equal(rowsRead, 120);
+    } finally {
+      StatementSync.prototype.all = all;
+    }
   });
 
   test('a newest turn longer than the page cap is cut at the cap', () => {

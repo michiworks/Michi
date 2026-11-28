@@ -15,7 +15,7 @@
 import { runCrewAcpServer } from './acpServer';
 import { createCrewGateway } from './gatewayClient';
 import type { CrewGatewayConfig, CrewMemoryMode } from './gatewayTypes';
-import { DEFAULT_CREW_APP, crewAppName, crewHomeDir } from '../crewLaunch';
+import { DEFAULT_CREW_APP, crewAppName, crewGatewayUrl, crewHomeDir } from '../crewLaunch';
 
 export { DEFAULT_CREW_APP };
 
@@ -39,7 +39,6 @@ export function parseCrewAcpConfig(argv: readonly string[], env: NodeJS.ProcessE
             i += 1;
         }
     }
-    const port = env.KIROCREW_PORT?.trim() || '5476';
     const agent = env.MICHI_CREW_AGENT?.trim();
     const memoryMode = env.MICHI_CREW_MEMORY_MODE?.trim();
     if (memoryMode && !['persistent', 'incognito', 'temporary'].includes(memoryMode)) {
@@ -47,7 +46,7 @@ export function parseCrewAcpConfig(argv: readonly string[], env: NodeJS.ProcessE
     }
     return {
         gateway: {
-            baseUrl: env.CREW_GATEWAY_URL?.trim() || `http://127.0.0.1:${port}`,
+            baseUrl: crewGatewayUrl({ gatewayUrl: env.CREW_GATEWAY_URL, port: env.KIROCREW_PORT }),
             appName: crewAppName({ appName: env.MICHI_CREW_APP }),
             kirocrewHome: crewHomeDir({ kirocrewHome: env.KIROCREW_HOME }),
             ...(agent ? { agent } : {}),

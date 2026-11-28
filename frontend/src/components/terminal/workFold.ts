@@ -1,4 +1,4 @@
-import { projectAnswerRun } from '../../state/streamingProjection';
+import { answerBlockShowsText } from '../../state/streamingProjection';
 import type { AssistantBlock, ToolCallState } from '../../state/chatTypes';
 import { isHiddenInternalTool, isRunningStatus } from './toolCallGrouping';
 
@@ -20,8 +20,6 @@ export interface FinishedTurnSplit {
 }
 
 const isLifted = (block: AssistantBlock) => block.kind === 'image' || block.kind === 'blocks' || block.kind === 'user-input';
-const hasVisibleProse = (block: AssistantBlock) =>
-  block.kind === 'answer' && projectAnswerRun([block]).visibleText.trim().length > 0;
 
 /**
  * Null when the turn should stay as it is: it did no work, it has no final
@@ -44,7 +42,7 @@ export function splitFinishedTurn(
   if (last < 0) return null;
   const head = blocks.slice(0, last + 1);
   const tail = blocks.slice(last + 1);
-  if (!tail.some(hasVisibleProse)) return null;
+  if (!tail.some(answerBlockShowsText)) return null;
   if (tail.some((block) => {
     const tool = block.kind === 'tool' ? byId.get(block.toolCallId) : undefined;
     return !!tool && isRunningStatus(tool.status);
@@ -57,7 +55,7 @@ export function splitFinishedTurn(
   let inActivity = false;
   for (const block of work) {
     if (block.kind === 'answer') {
-      if (hasVisibleProse(block)) {
+      if (answerBlockShowsText(block)) {
         items += 1;
         notes += 1;
         inActivity = false;

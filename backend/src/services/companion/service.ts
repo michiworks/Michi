@@ -9,6 +9,7 @@
  * (startCompanionDelegation, given to cards.ts by server.ts).
  */
 
+import type { StartedFromSource } from 'michi-shared';
 import { currentAssistantNodeId, ensureAssistant } from '../../assistant/store';
 import { startConversationTool } from '../metaAgent/startConversation';
 import type { CompanionStartedConversation } from './cards';
@@ -69,11 +70,11 @@ export async function startCompanionDelegation(input: { workspaceId: string; tit
  * except that the agent does not follow it: the item's row shows how it
  * stands, so nothing reports back into V.
  */
-export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string }): Promise<CompanionStartedConversation> {
+export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }): Promise<CompanionStartedConversation> {
   return startAsMichi(input, false);
 }
 
-async function startAsMichi(input: { workspaceId: string; title: string; text: string }, follow: boolean): Promise<CompanionStartedConversation> {
+async function startAsMichi(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }, follow: boolean): Promise<CompanionStartedConversation> {
   const agent = ensureAssistant();
   const result = await startConversationTool(
     { ownerUserId: null, workspaceId: agent.workspaceId, nodeId: agent.nodeId },
@@ -81,7 +82,7 @@ async function startAsMichi(input: { workspaceId: string; title: string; text: s
     async () => ({ approved: true }),
     undefined,
     undefined,
-    { follow },
+    { follow, ...(input.startedFrom ? { startedFrom: input.startedFrom } : {}) },
   );
   const text = result.content.map((part) => part.text).join('\n');
   if (result.isError) throw new Error(refusalMessage(text));

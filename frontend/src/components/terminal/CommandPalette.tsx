@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useChatStore, useChatNodesSnapshot, selectAllChats } from '../../state/chatStore';
+import { selectionActionState } from '../../lib/treeContextMenu';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
 import { threadDisplayTitle } from '../../state/displayTitle';
-import { buildCommands, filterCommands, matchRange, selectRecentThreads, startNewCompanionConversation, Command, CommandGroup, PageId, type CompanionCommands } from '../../state/commands';
+import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThreads, startNewCompanionConversation, Command, CommandGroup, PageId, type CompanionCommands, type MatchRange } from '../../state/commands';
 import { addToHomeDraft } from '../../state/homeDraft';
+import { workspacesByRecentUse } from '../../state/home/homeWorkspaceOrder';
 import { useNodeSearch } from '../../state/useNodeSearch';
 import { type NodeGroupedResult, type NodeGroupedSnippet } from '../../services/api';
 import { relativeTime } from '../../lib/relativeTime';
@@ -44,6 +46,21 @@ function renderSnippetWithMark(text: string, range: [number, number]) {
       {text.slice(e)}
     </>
   );
+}
+
+/** `text` with the ranges marked; overlapping ranges make one mark. */
+function Marked({ text, ranges }: { text: string; ranges: MatchRange[] }) {
+  if (ranges.length === 0) return <>{text}</>;
+  const marked = new Array<boolean>(text.length).fill(false);
+  for (const [start, end] of ranges) marked.fill(true, start, end);
+  const parts: React.ReactNode[] = [];
+  for (let i = 0; i < text.length;) {
+    let end = i;
+    while (end < text.length && marked[end] === marked[i]) end++;
+    parts.push(marked[i] ? <mark key={i} className="palette-match">{text.slice(i, end)}</mark> : text.slice(i, end));
+    i = end;
+  }
+  return <>{parts}</>;
 }
 
 function PaletteSearchGlyph() {
@@ -198,7 +215,7 @@ export function openWorkspaceFromPalette(
   actions.onClose();
 }
 
-const OPENING_ROWS = new Set(['agents.open', 'companion.ask']);
+const OPENING_ROWS = new Set(['companion.ask']);
 
 export default function CommandPalette({
   onClose,
@@ -212,7 +229,6 @@ export default function CommandPalette({
   const {
     activeProject,
     projects,
-    agentStatus,
     selection,
     clearSelection,
     openPane,
@@ -294,12 +310,16 @@ export default function CommandPalette({
   // Live workspaces offered as direct jump targets — exclude deleted/archived
   // and the currently-active one (jumping to where you already are is a no-op).
   const connections = useBackendConnections();
+  // Most recently used first, the order Home's workspace chip uses; taken once,
+  // when the palette opens, so the list holds still while it is open (UX-IA-06).
+  const [workspaceRank] = useState(() => new Map(workspacesByRecentUse(userProjects, nodesSnapshot, null).map((p, i) => [p.id, i])));
   const workspaces = useMemo(
     () =>
       userProjects
         .filter((p) => !p.deletedAt && !p.archivedAt && p.id !== activeProject?.id)
+        .sort((a, b) => (workspaceRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (workspaceRank.get(b.id) ?? Number.MAX_SAFE_INTEGER))
         .map((p) => ({ id: p.id, name: p.name, remoteNote: workspaceRemoteNote(p.backendConnectionId, connections) })),
-    [userProjects, activeProject, connections],
+    [userProjects, activeProject, connections, workspaceRank],
   );
   // The agent's rows (DESIGN-v2 §1.2). Chat needs only the conversation, not
   // the Companion's state: a backend without an assistant has none. Check-ins
@@ -392,6 +412,7 @@ export default function CommandPalette({
         switchWorkspace,
         hasActiveProject: !!activeProject,
         setPage: (p) => { setPage(p); onClose(); },
+        canMergeSelection: !!activeProject && selectionActionState({ ids: Array.from(selection), project: activeProject, nodes: nodesSnapshot }).canWeave,
         fanoutFromSelection: () => {
           if (selection.size < 2) return;
           void createMergedChat(Array.from(selection)).then((nodeId) => {
@@ -427,17 +448,17 @@ export default function CommandPalette({
         activeTreeId: threadProject?.activeTreeId ?? null,
         liveTrees,
         archivedTrees,
-        customAgentsEnabled: agentStatus?.customAgentsEnabled === true,
         openAllTasks: () => { requestAllTasks(); onClose(); },
         companion,
       }),
-    [activePage, selection, allChats, revealNode, selectProject, activeProject, threadProject?.activeTreeId, agentStatus?.customAgentsEnabled, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion],
+    [activePage, selection, nodesSnapshot, allChats, revealNode, selectProject, activeProject, threadProject?.activeTreeId, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion],
   );
   // In the order the rows show, section by section: the highlight, ↑/↓, the
   // ⌘1–9 numbers and Enter all index this list.
   const matched = useMemo(() => {
     const q = query.trim();
-    const base = q ? filterCommands(cmds, query) : cmds;
+    // Best first, so each section below lists its rows best first.
+    const base = q ? rankCommands(cmds, query) : cmds;
     const shown = base.filter((c) => {
       // Suppress "Switch to thread ▸ …" rows — they overlap visually with chat rows
       // whose titles match the tree name. Tree navigation already lives in the sidebar.
@@ -489,24 +510,38 @@ export default function CommandPalette({
     return () => clearTimeout(timer);
   }, [prefetchNodeId, prefetchTree]);
 
-  // Reset the active highlight whenever the query changes so the user can
-  // type a filter term and immediately press Enter to run the top match.
-  // When the results include a workspace match, auto-focus it so Enter
-  // switches workspaces without extra arrow-key navigation.
+  // Reset the active highlight whenever the query changes, onto the best
+  // match, so the user can type a filter term and immediately press Enter to
+  // run it. Each section lists its rows best first, so the best is one of the
+  // sections' first rows. A workspace wins a tie, so Enter switches
+  // workspaces without extra arrow-key navigation.
   // Keyed on the index, not on `visible`: a reply streaming in any pane gives
   // `visible` a new identity many times a second, and resetting on each one
   // put the highlight (and the list's scroll) back on the first row.
-  const workspaceIdx = useMemo(() => visible.findIndex((c) => c.group === 'workspace'), [visible]);
-  // The empty palette opens on the newest Recent thread; with none, on Open
-  // Agent Library or Ask <name>, as it did when they came first in the
-  // list. Any other row starts at the top.
+  const bestIdx = useMemo(() => {
+    if (showRecents) return -1;
+    let best = 0;
+    let bestScore = -1;
+    visible.forEach((c, i) => {
+      if (i > 0 && visible[i - 1].group === c.group) return;
+      const score = commandScore(c, query) ?? -1;
+      if (score > bestScore || (score === bestScore && c.group === 'workspace')) {
+        best = i;
+        bestScore = score;
+      }
+    });
+    return best;
+  }, [showRecents, visible, query]);
+  // The empty palette opens on the newest Recent thread; with none, on Ask
+  // <name>, as it did when it came first in the list. Any other row starts
+  // at the top.
   const openingIdx = useMemo(
     () => (showRecents && visible[0]?.group !== 'recent' ? Math.max(0, visible.findIndex((c) => OPENING_ROWS.has(c.id))) : 0),
     [showRecents, visible],
   );
   useEffect(() => {
-    setActive(workspaceIdx >= 0 ? workspaceIdx : openingIdx);
-  }, [query, workspaceIdx, openingIdx]);
+    setActive(bestIdx >= 0 ? bestIdx : openingIdx);
+  }, [query, bestIdx, openingIdx]);
 
   const retryRow = searchFailed ? totalRows : -1;
   const rowCount = totalRows + (searchFailed ? 1 : 0);
@@ -652,7 +687,7 @@ export default function CommandPalette({
                   // the workspace it lives in, or what it is.
                   const where = c.where ?? (g === 'workspace' ? 'workspace' : undefined);
                   // A fallback row quotes the words; it did not match them.
-                  const hit = showRecents || g === 'fallback' ? null : matchRange(c.label, query);
+                  const hits = showRecents || g === 'fallback' ? [] : matchRanges(c.label, query, [c.meta, c.where].filter((text): text is string => !!text));
                   return (
                     <MenuItem
                       key={c.id}
@@ -662,7 +697,7 @@ export default function CommandPalette({
                     >
                       <span className="michi-menu-glyph" aria-hidden="true"><CommandIconGlyph name={c.icon} /></span>
                       <span className="michi-menu-label">
-                        {hit ? <>{c.label.slice(0, hit[0])}<mark className="palette-match">{c.label.slice(hit[0], hit[1])}</mark>{c.label.slice(hit[1])}</> : c.label}
+                        <Marked text={c.label} ranges={hits} />
                         {c.meta ? <span className="michi-menu-caption michi-menu-sublabel">{c.meta}</span> : null}
                       </span>
                       {where ? <span className="michi-menu-caption michi-menu-where">{where}</span> : null}
@@ -686,7 +721,7 @@ export default function CommandPalette({
                 const overflow = nr.totalMatches - nr.snippets.length;
                 const crumbs = nr.breadcrumb.length > 0 ? nr.breadcrumb : [nr.nodeTitle ?? 'Untitled'];
                 const title = crumbs[crumbs.length - 1];
-                const hit = matchRange(title, query);
+                const hits = matchRanges(title, query);
                 return (
                   <React.Fragment key={nr.nodeId}>
                     <MenuItem
@@ -700,7 +735,7 @@ export default function CommandPalette({
                         {crumbs.slice(0, -1).map((seg, si) => (
                           <span key={si} className="palette-crumb">{seg} / </span>
                         ))}
-                        {hit ? <>{title.slice(0, hit[0])}<mark className="palette-match">{title.slice(hit[0], hit[1])}</mark>{title.slice(hit[1])}</> : title}
+                        <Marked text={title} ranges={hits} />
                       </span>
                       <span className="michi-menu-caption michi-menu-where">{nr.workspaceName}</span>
                       <span className="michi-menu-keys palette-time">{relativeTime(nr.lastMessageAt)}</span>

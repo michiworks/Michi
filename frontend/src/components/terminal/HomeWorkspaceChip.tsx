@@ -1,10 +1,10 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import ContextMenu, { menuOpenKey, type MenuSection } from '../ContextMenu';
 import { workspaceRemoteNote } from '../WorkspaceLocation';
 import { useRemoteRecoveryIssues } from '../../state/remoteRecovery';
 import { useBackendConnections } from '../../state/useBackendConnections';
-import { CheckIcon, FolderIcon, ICON_PX, strokeFor } from './icons';
+import { CheckIcon, CloseIcon, FolderIcon } from './icons';
 import { composerMenuBelowEdge, composerMenusOpenBelow } from './PaneComposerToolbarLeft';
 
 interface MinimalProject {
@@ -25,21 +25,6 @@ export interface HomeWorkspaceChipProps {
 }
 
 const CLEAR_LABEL = 'Chat without a workspace';
-
-/** Filled circle with a knocked-out ×. The mask cuts the × through to
- *  whatever is behind the chip, so no background colour is assumed. */
-function ClearGlyph() {
-  const maskId = `home-ws-clear-${useId().replace(/:/g, '')}`;
-  return (
-    <svg width={ICON_PX.md} height={ICON_PX.md} viewBox="0 0 16 16" aria-hidden="true">
-      <mask id={maskId}>
-        <circle cx="8" cy="8" r="7" fill="white" />
-        <path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="black" strokeWidth={strokeFor(ICON_PX.md)} strokeLinecap="round" />
-      </mask>
-      <circle cx="8" cy="8" r="7" fill="currentColor" mask={`url(#${maskId})`} />
-    </svg>
-  );
-}
 
 export function HomeWorkspaceChip({
   active,
@@ -81,12 +66,12 @@ export function HomeWorkspaceChip({
       items: [
         {
           id: 'new-workspace',
-          label: 'new workspace',
+          label: 'New workspace',
           glyph: '+',
           run: () => onNewWorkspace(),
         },
         ...(canClear
-          ? [{ id: 'no-workspace', label: 'no workspace', glyph: '×', run: () => onClear!() }]
+          ? [{ id: 'no-workspace', label: 'No workspace', glyph: '×', run: () => onClear!() }]
           : []),
       ],
     },
@@ -121,7 +106,7 @@ export function HomeWorkspaceChip({
           <FolderIcon />
         </span>
         <span className="t-chip-label home-workspace-chip__label">
-          <span>{active?.name ?? 'no workspace'}</span>
+          <span>{active?.name ?? 'No workspace'}</span>
           <span className="home-workspace-chip__status" role="status">
             {activeOffline ? 'Offline' : ''}
           </span>
@@ -141,7 +126,7 @@ export function HomeWorkspaceChip({
             onClear!();
           }}
         >
-          <ClearGlyph />
+          <CloseIcon size="md" filled />
         </button>
       )}
       <AnimatePresence>

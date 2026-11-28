@@ -14,7 +14,7 @@
  * runtime level.
  */
 
-import { askUserSingleUseApproval, type AskUser, type SingleUseApprovalResult } from "./singleUseApproval";
+import { askUserSingleUseApproval, type ApprovalPresentation, type AskUser, type SingleUseApprovalResult } from "./singleUseApproval";
 
 export interface HostApprovalRequest {
   /** The tool asking. */
@@ -24,6 +24,8 @@ export interface HostApprovalRequest {
   lines: string[];
   /** Label of the approving choice ("Delete", "Run now"…). */
   approveLabel: string;
+  /** How the card draws it: the action and its subject, the facts as chips; `danger` for a delete. */
+  presentation?: ApprovalPresentation;
 }
 
 export type HostApprovalResult = SingleUseApprovalResult;
@@ -44,5 +46,6 @@ export function askUserApprover<Request extends HostApprovalRequest>(askUser: As
     // The labels say what each choice does; the card needs no notes under them.
     approve: { label: request.approveLabel },
     decline: { label: DECLINE_LABEL },
+    ...(request.presentation ? { presentation: request.presentation } : {}),
   });
 }

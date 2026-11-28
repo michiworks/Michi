@@ -1,5 +1,6 @@
-/* A run's status chip, on the chat's workflow and multi-model cards and on
-   their Background work cards; each gives it the status's colour and fill. */
+/* A run's status chip, on the chat's workflow, multi-model and delegation cards
+   and on their Background work cards; each gives it the status's colour and
+   fill. Its time is the UI font's tabular figures (mono is for code and ids). */
 .run-chip {
   margin-left: auto;
   display: inline-flex;
@@ -18,7 +19,6 @@
   opacity: 1;
 }
 .run-chip__time {
-  font-family: var(--font-mono);
   font-size: var(--fs-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;

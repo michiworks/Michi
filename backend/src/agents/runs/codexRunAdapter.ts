@@ -1,6 +1,6 @@
 import type { AgentRuntime } from '../types';
 import { CODEX_RUN } from 'michi-runtime/internal/adapters/codex/codexDescriptor';
-import type { NativeToolMode, RuntimeRunAdapter, SteeringStrategy } from './runtimeRunAdapter';
+import type { NativeToolMode, ReadOnlyIsolation, RuntimeRunAdapter, SteeringStrategy } from './runtimeRunAdapter';
 
 /**
  * Codex Run adapter. The values come from the Codex descriptor's run facet.
@@ -16,6 +16,12 @@ import type { NativeToolMode, RuntimeRunAdapter, SteeringStrategy } from './runt
  *
  * - **supportsNativeResume `true`**: Codex can resume from a persisted
  *   app-server thread id.
+ *
+ * - **readOnlyIsolation `runtime_sandbox`**: a read-only Run's thread runs
+ *   under Codex's own permission profile, which denies the credential
+ *   stores and Michi's data (`readOnlyDeniedPaths`); CodexRuntime refuses
+ *   the thread when Codex does not report that profile active. Its
+ *   escalations still reach the Run's broker.
  */
 export class CodexRunAdapter implements RuntimeRunAdapter {
   readonly runtimeId = 'codex';
@@ -23,6 +29,7 @@ export class CodexRunAdapter implements RuntimeRunAdapter {
   readonly nativeToolMode: NativeToolMode = CODEX_RUN.toolMode;
   readonly steering: SteeringStrategy = CODEX_RUN.steering;
   readonly immediateSteering = CODEX_RUN.immediateSteering;
+  readonly readOnlyIsolation: ReadOnlyIsolation = 'runtime_sandbox';
 
   assertCompatible(runtime: AgentRuntime): void {
     if (runtime.id !== this.runtimeId) {

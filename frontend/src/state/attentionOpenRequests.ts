@@ -29,7 +29,7 @@ export function onOpenCompanionTargetRequest(handler: (target: CompanionTarget) 
   return listen(OPEN_COMPANION_TARGET_EVENT, handler);
 }
 
-/** Open a Scheduled Job's run, wherever its thread shows (ids of the local backend). */
+/** Open a Scheduled Job's run, wherever its thread shows (renderer ids: a remote run's are scoped to its connection). */
 export function requestOpenScheduledRun(target: ScheduledRunTarget): void {
   window.dispatchEvent(new CustomEvent<ScheduledRunTarget>(OPEN_SCHEDULED_RUN_EVENT, { detail: target }));
 }

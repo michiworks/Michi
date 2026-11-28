@@ -72,13 +72,11 @@ import {
   abandonThreadWake,
   carryReplyTrust,
   carrySenderTrust,
-  recoverThreadMessageWakes as recoverWakes,
   registerThreadWake,
   watchThreadWake,
-  type ThreadWakeRecovery,
 } from "./threadMessageWakes";
 import type { AgentSession } from "./types";
-import { approvalAnswer, askUserSingleUseApproval, declinedApprovalNext, type AskUser, type SingleUseApprovalResult } from "./singleUseApproval";
+import { approvalAnswer, approvalMark, askUserSingleUseApproval, declinedApprovalNext, type AskUser, type SingleUseApprovalResult } from "./singleUseApproval";
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from "./tools/types";
 import { startUnderRestoreLock } from "./requestedTurnStart";
 
@@ -146,8 +144,10 @@ export interface ThreadMessagingDeps {
   startWaitMs: number;
   /** The unresolved approval or question of a chat's current turn (services/chatAwaitingUser.ts); absent: none is reported. */
   awaitingUser?(chatId: string): ChatAwaitingUser | null;
-  /** This process is shutting down (ChatHub.isShuttingDown): a wake's delivery is left for the next startup. */
+  /** This process is shutting down (ChatHub.isShuttingDown): a reply owed now is not scheduled, and the next boot delivers it. */
   isShuttingDown?(): boolean;
+  /** WakeDispatcher.schedule: delivers a fired wake's reply turn. Absent: the dispatcher delivers it at the next boot. */
+  scheduleWake?(wakeId: string): void;
 }
 
 let configuredDeps: ThreadMessagingDeps | null = null;
@@ -160,14 +160,6 @@ export function configureThreadMessaging(deps: ThreadMessagingDeps | null): void
 /** The boot wiring, for other tools that open a thread's session and start its turn the same way. */
 export function threadMessagingDeps(): ThreadMessagingDeps | null {
   return configuredDeps;
-}
-
-/** Startup (server.ts): delivers the wakes a previous process left open, with the boot wiring. */
-export function recoverThreadMessageWakes(
-  deps: ThreadMessagingDeps | null = configuredDeps,
-  opts: { staggerMs?: number } = {},
-): Promise<ThreadWakeRecovery> {
-  return recoverWakes(deps, opts);
 }
 
 export interface SendToThreadArgs {
@@ -584,7 +576,7 @@ async function deliverMessage({ caller, request, chain, current, targetTitle, de
   const turnId = deps.newTurnId();
 
   // Recorded before the message goes out, so a crash from here on still
-  // wakes the sender (startup recovery).
+  // wakes the sender (boot reconciliation).
   if (request.wake) {
     try {
       registerThreadWake({
@@ -829,7 +821,9 @@ export function askUserThreadMessageApprover(askUser: AskUser | undefined): Thre
       : `Send this message to "${request.targetTitle}"${where}?${notes} “${previewText(request.text)}”`;
     const approve = { label: APPROVE_LABEL, description: "Deliver this one message. The other thread will answer it in its own turn." };
     const decline = { label: DECLINE_LABEL, description: "Nothing is sent; the agent is told you declined." };
-    if (!request.offerStopAsking) return askUserSingleUseApproval(askUser, { question, header: "Send msg", approve, decline });
+    // The card keeps the message's own layout; the receipt names the thread.
+    const presentation = { verb: "Send to", subject: request.targetTitle };
+    if (!request.offerStopAsking) return askUserSingleUseApproval(askUser, { question, header: "Send msg", approve, decline, presentation });
     // A follow-up's approval has a third answer: send, and stop asking (askUserSingleUseApproval's rule otherwise).
     if (!askUser) return { approved: false, reason: "unavailable" };
     const answers = await askUser([{
@@ -841,6 +835,7 @@ export function askUserThreadMessageApprover(askUser: AskUser | undefined): Thre
         decline,
       ],
       multiSelect: false,
+      approval: approvalMark(APPROVE_LABEL, DECLINE_LABEL, presentation),
     }]);
     if (!answers) return { approved: false, reason: "no_answer" };
     const answer = approvalAnswer(answers, question);

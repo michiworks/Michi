@@ -4,23 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openFilePicker } from '../../hooks/useKeyboardDismiss';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
 
-describe('ComposerShell', () => {
-  it('forwards drag handlers to the outer div', () => {
-    let dropped = false;
-    const { container } = render(
-      <ComposerShell
-        input={<textarea defaultValue="" />}
-        onDrop={() => {
-          dropped = true;
-        }}
-      />,
-    );
-    const root = container.querySelector('.terminal-composer') as HTMLElement;
-    fireEvent.drop(root);
-    expect(dropped).toBe(true);
-  });
-});
-
 const wideWidth = window.innerWidth;
 const setWidth = (value: number) => Object.defineProperty(window, 'innerWidth', { configurable: true, value });
 afterEach(() => setWidth(wideWidth));

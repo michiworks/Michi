@@ -1,9 +1,9 @@
 // Loads the built Electron main process (electron/dist, `npm run
 // electron:build-main`) in plain Node with an in-memory Electron, node-pty and
-// child_process.fork, so scripts/electron-main-lifecycle.test.mjs can drive
-// its lifecycle without a display, a real backend, launchd, PTYs or user
-// files. Every module under electron/dist gets the doubles, so the tests keep
-// working when main.ts is split into modules.
+// child_process.fork, so scripts/electron-main-lifecycle.test.mjs and
+// scripts/electron-tray.test.mjs can drive its lifecycle without a display, a
+// real backend, launchd, PTYs or user files. Every module under electron/dist
+// gets the doubles, so the tests keep working when main.ts is split into modules.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -52,6 +52,7 @@ function createBackend() {
   const streams = new Set();
   const servers = new Map();
   let healthy = true;
+  let companionTray = null;
   /** Whether the desktop notifier wins the claims it makes. */
   const claims = { won: true };
   const handler = (req, res) => {
@@ -59,6 +60,10 @@ function createBackend() {
     if (req.method === 'GET' && req.url === '/api/health') {
       res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ status: 'healthy', service: 'michi-backend' }));
+    } else if (req.method === 'GET' && req.url === '/api/companion/tray' && companionTray) {
+      // The tray's data (setCompanionTray); a backend that is not healthy does not give it.
+      res.writeHead(healthy ? 200 : 503, { 'content-type': 'application/json' });
+      res.end(healthy ? JSON.stringify(companionTray) : '{}');
     } else if (req.method === 'GET' && req.url === '/api/attention/desktop/stream') {
       // Electron main's one subscription (attentionNotifications.ts).
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -79,6 +84,8 @@ function createBackend() {
     requests,
     streams,
     setHealthy(value) { healthy = value; },
+    /** What GET /api/companion/tray answers (a CompanionTrayDto); null, the default: 404, as a backend without it. */
+    setCompanionTray(body) { companionTray = body; },
     /** Starts answering on `port` (0 picks one) unless it already does; resolves the port. */
     async listen(port = 0) {
       if (servers.has(port)) return port;
@@ -99,6 +106,10 @@ function createBackend() {
     /** A record that is no longer active. */
     pushResolved(id) {
       for (const res of streams) res.write(`event: attention_resolved\ndata: ${JSON.stringify({ id, reason: 'answered' })}\n\n`);
+    },
+    /** The agent's data changed (companion_changed on the desktop feed). */
+    pushChanged(revision, reason = 'items') {
+      for (const res of streams) res.write(`event: companion_changed\ndata: ${JSON.stringify({ type: 'companion_changed', revision, reason })}\n\n`);
     },
     async close() {
       const closing = [...servers.values()];
@@ -122,6 +133,9 @@ function createFakes(state, options) {
       this.url = '';
       this.destroyed = false;
       this.reloads = 0;
+      // The top frame, as an IPC event's senderFrame names it.
+      const contents = this;
+      this.mainFrame = { get url() { return contents.url; } };
     }
     send(channel, ...args) { this.sent.push([channel, ...args]); }
     getURL() { return this.url; }
@@ -165,6 +179,8 @@ function createFakes(state, options) {
     getNormalBounds() { return { ...this.normalBounds }; }
     getContentSize() { return [this.normalBounds.width, this.normalBounds.height]; }
     show() { this.shown = true; }
+    hide() { this.shown = false; }
+    isVisible() { return this.shown; }
     setSkipTaskbar(value) { this.skipTaskbar = value; }
     focus() { state.focused = this; }
     isMinimized() { return false; }
@@ -196,6 +212,38 @@ function createFakes(state, options) {
     close() { this.closed = true; this.emit('close'); }
   }
 
+  // The menu-bar / notification-area icon (the `tray` option): what main does
+  // with it. A method named in state.trayFailing ('new': the constructor)
+  // throws, as when the OS refuses the icon.
+  const trayCall = (name) => {
+    if (state.trayFailing.has(name)) throw new Error(`Tray ${name} failed`);
+  };
+  class Tray extends EventEmitter {
+    constructor(image, guid) {
+      super();
+      trayCall('new');
+      this.guid = guid;
+      /** Icon file names, the first one it came up with. */
+      this.images = [image.file];
+      this.tooltips = [];
+      /** The menus popped up, as templates. */
+      this.popUps = [];
+      this.contextMenus = [];
+      this.destroyed = false;
+      state.trays.push(this);
+    }
+    setImage(image) { trayCall('setImage'); this.images.push(image.file); }
+    setToolTip(text) { trayCall('setToolTip'); this.tooltips.push(text); }
+    popUpContextMenu(menu) { trayCall('popUpContextMenu'); this.popUps.push(menu.template); }
+    setContextMenu(menu) { this.contextMenus.push(menu); }
+    destroy() {
+      state.log.push('tray.destroy');
+      trayCall('destroy');
+      this.destroyed = true;
+    }
+    isDestroyed() { trayCall('isDestroyed'); return this.destroyed; }
+  }
+
   // A Browser pane's view: enough of it for browser:create, without a page.
   class WebContentsView {
     constructor() {
@@ -220,7 +268,10 @@ function createFakes(state, options) {
   const app = Object.assign(new EventEmitter(), {
     name: 'michi',
     isPackaged: options.mode === 'packaged',
-    dock: undefined,
+    // Only macOS has a Dock (the `platform` option 'darwin').
+    dock: options.platform === 'darwin'
+      ? { hide() { state.log.push('dock.hide'); }, async show() { state.log.push('dock.show'); }, setIcon() {} }
+      : undefined,
     commandLine: {
       switches: state.switches,
       getSwitchValue(name) { return state.switches.get(name) ?? ''; },
@@ -232,12 +283,25 @@ function createFakes(state, options) {
     getVersion() { return '0.0.0-test'; },
     requestSingleInstanceLock() { return options.singleInstance !== false; },
     // Windows only: the toast id and the "Open Michi at login" item.
-    setAppUserModelId() {},
+    setAppUserModelId(id) { state.appUserModelId = id; },
     getLoginItemSettings() { return { openAtLogin: false, wasOpenedAtLogin: false }; },
     setLoginItemSettings() {},
-    whenReady() { return state.ready; },
+    whenReady() {
+      if (!options.forkError) return state.ready;
+      // Startup is to fail (forkError): its rejection is kept in bootError instead of going unhandled.
+      return {
+        then(onReady, onFailed) {
+          const boot = state.ready.then(onReady, onFailed);
+          boot.catch((error) => { state.bootError = error; });
+          return boot;
+        },
+      };
+    },
     exit(code) { state.log.push(`app.exit:${code}`); },
-    relaunch() { state.log.push('app.relaunch'); },
+    relaunch(relaunchOptions) {
+      state.log.push('app.relaunch');
+      state.relaunches.push(relaunchOptions);
+    },
     focus() {},
     // Electron's order (docs/api/app.md): before-quit, then every window is
     // asked to close; one that refuses cancels the quit; once all have closed,
@@ -290,10 +354,17 @@ function createFakes(state, options) {
     },
     // Main listens for 'updated' (the Windows tray icon follows the taskbar theme).
     nativeTheme: Object.assign(new EventEmitter(), { shouldUseDarkColors: false, shouldUseDarkColorsForSystemIntegratedUI: false, themeSource: 'system' }),
-    // Every image is empty, as for an icon file missing from the package, so
-    // no Tray is ever made and closing the last window works as without the
-    // icon. scripts/electron-tray.test.mjs and the tray smoke cover the icon.
-    nativeImage: { createFromPath() { return { isEmpty: () => true }; } },
+    // Without the `tray` option every image is empty, as for an icon file
+    // missing from the package, so no Tray is ever made and closing the last
+    // window works as without the icon. With it, a file that exists loads,
+    // unless its name is in tray.missing.
+    nativeImage: {
+      createFromPath(file) {
+        const shows = !!options.tray && fs.existsSync(file) && !(options.tray.missing ?? []).includes(path.basename(file));
+        return { file: path.basename(file), isEmpty: () => !shows, setTemplateImage() {} };
+      },
+    },
+    ...(options.tray ? { Tray } : {}),
     powerSaveBlocker: {
       start(type) { state.log.push(`powerSaveBlocker.start:${type}`); return 7; },
       stop(id) { state.log.push(`powerSaveBlocker.stop:${id}`); },
@@ -327,7 +398,14 @@ function createFakes(state, options) {
 
   const childProcess = {
     ...realChildProcess,
+    execFile(file, ...args) {
+      if (file !== '/usr/bin/open') return realChildProcess.execFile(file, ...args);
+      state.log.push(`open:${JSON.stringify(args[0])}`);
+      args.at(-1)(options.openError ?? null);
+    },
     fork(entry, args, forkOptions) {
+      // A backend that cannot be started: Node throws some spawn errors at once.
+      if (options.forkError) throw options.forkError;
       const child = Object.assign(new EventEmitter(), {
         entry, args, options: forkOptions, signals: [],
         kill(signal) {
@@ -373,6 +451,14 @@ function writeFiles(base, files = {}) {
  * - 'dev': ELECTRON_DEV=1, the external Vite renderer and dev backend.
  * The process environment is replaced for the test's duration (no MICHI_*,
  * HOME in a temporary directory); `t.after` restores it and quits the app.
+ * Opt-in, each off by default:
+ * - `platform`: main runs as on 'darwin' or 'win32' (process.platform, and
+ *   on 'darwin' a Dock whose hide/show go to the log);
+ * - `tray`: true, or `{ failing, missing }`: icon files load, and `trays`
+ *   lists the Tray doubles main made. `failing` names Tray methods that
+ *   throw ('new': the constructor); `missing`, icon files that load empty;
+ * - `forkError`: the backend fork throws it, so startup fails; `bootError`
+ *   is then the error startup ended with.
  */
 export async function startMain(t, options = {}) {
   assert(!active, 'one main process at a time');
@@ -404,6 +490,11 @@ export async function startMain(t, options = {}) {
     menu: null,
     powerMonitor: new EventEmitter(),
     backend: createBackend(),
+    trays: [],
+    trayFailing: new Set(options.tray?.failing ?? []),
+    relaunches: [],
+    appUserModelId: undefined,
+    bootError: undefined,
   };
   fs.mkdirSync(state.home, { recursive: true });
   fs.mkdirSync(state.userData, { recursive: true });
@@ -426,13 +517,25 @@ export async function startMain(t, options = {}) {
     ...(mode === 'dev' ? { ELECTRON_DEV: '1' } : {}),
     ...(typeof options.env === 'function' ? options.env(state) : options.env),
   });
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  if (options.platform) Object.defineProperty(process, 'platform', { ...savedPlatform, value: options.platform });
 
-  const timers = new Set();
+  // The timeouts that have neither run nor been cleared, with their delays (runTimers).
+  const timers = new Map();
   const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = function trackedSetTimeout(...args) {
-    const timer = realSetTimeout(...args);
-    timers.add(timer);
+  const realClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = function trackedSetTimeout(callback, delay, ...args) {
+    if (typeof callback !== 'function') return realSetTimeout(callback, delay, ...args);
+    const timer = realSetTimeout(function runTimer() {
+      timers.delete(timer);
+      return callback.apply(this, args);
+    }, delay);
+    timers.set(timer, { delay, run: () => callback(...args) });
     return timer;
+  };
+  globalThis.clearTimeout = function trackedClearTimeout(timer) {
+    timers.delete(timer);
+    return realClearTimeout(timer);
   };
   const writes = { stdout: process.stdout.write, stderr: process.stderr.write };
   for (const stream of ['stdout', 'stderr']) {
@@ -445,6 +548,11 @@ export async function startMain(t, options = {}) {
   const fakes = createFakes(state, { ...options, mode });
   active = fakes;
   let disposed = false;
+  const invokeFrom = async (channel, ipcEvent, ...args) => {
+    const handler = state.handlers.get(channel);
+    assert(handler, `no handler for ${channel}`);
+    return handler(ipcEvent, ...args);
+  };
   const ctx = {
     /** Mutable test state: focused, notificationsSupported, messageBoxResponse. */
     state,
@@ -466,13 +574,29 @@ export async function startMain(t, options = {}) {
     appPath: state.appPath,
     logDir: state.logDir,
     get menu() { return state.menu; },
+    /** The Tray doubles main made (the `tray` option), oldest first. */
+    trays: state.trays,
+    /** The options of each app.relaunch(). */
+    relaunches: state.relaunches,
+    get appUserModelId() { return state.appUserModelId; },
+    get bootError() { return state.bootError; },
     /** Resolves app.whenReady(); the boot sequence then runs. */
     ready() { markReady(); },
-    async invoke(channel, sender, ...args) {
-      const handler = state.handlers.get(channel);
-      assert(handler, `no handler for ${channel}`);
-      return handler({ sender }, ...args);
+    /** Runs now the pending timeouts set for `delayMs`, as if that long had passed; returns how many ran. */
+    runTimers(delayMs) {
+      const due = [...timers].filter(([, timer]) => timer.delay === delayMs);
+      for (const [handle, timer] of due) {
+        timers.delete(handle);
+        realClearTimeout(handle);
+        timer.run();
+      }
+      return due.length;
     },
+    async invoke(channel, sender, ...args) {
+      return invokeFrom(channel, { sender, senderFrame: sender?.mainFrame }, ...args);
+    },
+    /** invoke with the whole event, e.g. a sender frame that is not the top one. */
+    invokeFrom,
     send(channel, sender, ...args) {
       const listener = state.listeners.get(channel);
       assert(listener, `no listener for ${channel}`);
@@ -494,13 +618,15 @@ export async function startMain(t, options = {}) {
         }, 'the app to quit');
       } finally {
         await state.backend.close();
-        for (const timer of timers) clearTimeout(timer);
+        for (const timer of timers.keys()) realClearTimeout(timer);
         globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
         process.stdout.write = writes.stdout;
         process.stderr.write = writes.stderr;
         for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
         Object.assign(process.env, savedEnv);
         process.argv.splice(0, process.argv.length, ...savedArgv);
+        Object.defineProperty(process, 'platform', savedPlatform);
         active = null;
         fs.rmSync(dir, { recursive: true, force: true });
       }

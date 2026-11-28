@@ -11,10 +11,14 @@ const PERMISSIONS = { globalPermissions: false, permissionMode: 'ask', permissio
 
 let current: Prefs | undefined;
 let setPref: ReturnType<typeof usePrefs>['setPref'];
+let saveServerPref: ReturnType<typeof usePrefs>['saveServerPref'];
+let saveServerText: ReturnType<typeof usePrefs>['saveServerText'];
 function Probe() {
   const context = usePrefs();
   current = context.prefs;
   setPref = context.setPref;
+  saveServerPref = context.saveServerPref;
+  saveServerText = context.saveServerText;
   return null;
 }
 const mount = () => render(<PrefsProvider><Probe /></PrefsProvider>);
@@ -26,7 +30,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   current = undefined;
-  api.savePrefs.mockResolvedValue(true);
+  api.savePrefs.mockResolvedValue({ conflicts: {} });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -66,7 +70,7 @@ describe("a browser without its own prefs (a new port, the phone's tunnel)", () 
     await act(async () => { answer({ trashTTLDays: 0, cornerRadius: 8, ...PERMISSIONS }); });
     await debounce();
     expect(current).toMatchObject({ trashTTLDays: 90, cornerRadius: 8 });
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }]]);
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 0 } }]]);
   });
 
   it('sends no defaults when the backend cannot be read, and keeps no copy, so the next load reads it again', async () => {
@@ -93,7 +97,7 @@ describe("a browser without its own prefs (a new port, the phone's tunnel)", () 
     await answered();
     act(() => setPref('trashTTLDays', 90));
     await debounce();
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }]]);
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }]]);
     expect(JSON.parse(stored()!).trashTTLDays).toBe(90);
   });
 });
@@ -118,8 +122,20 @@ describe("a browser with its own prefs, which only caches the backend's", () => 
     mount();
     await answered();
     await debounce();
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 0, paneWidthMode: 'fixed' }]]);
+    // Seeds: written only while the backend still lacks them.
+    expect(api.savePrefs.mock.calls).toEqual([[{ seeds: { trashTTLDays: 0, paneWidthMode: 'fixed' } }]]);
     expect(current).toMatchObject({ trashTTLDays: 0, paneWidthMode: 'fixed', terminalPalette: 'monokai' });
+  });
+
+  it('sends a cached value changed here before it went to the backend as the change it is', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...DEFAULT_PREFS, trashTTLDays: 0 }));
+    api.fetchPrefs.mockResolvedValue({ ...PERMISSIONS });
+    mount();
+    await answered();
+    act(() => setPref('trashTTLDays', 90));
+    await debounce();
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }]]);
   });
 
   it('keeps a change made before the backend answers, and sends it', async () => {
@@ -132,7 +148,7 @@ describe("a browser with its own prefs, which only caches the backend's", () => 
     await act(async () => { answer({ trashTTLDays: 0, terminalPalette: 'monokai', ...PERMISSIONS }); });
     await debounce();
     expect(current).toMatchObject({ trashTTLDays: 90, terminalPalette: 'monokai' });
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }]]);
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 0 } }]]);
   });
 
   it('keeps using its copy when the backend cannot be read', async () => {
@@ -151,21 +167,96 @@ describe('saving to the backend', () => {
     await answered();
     act(() => { setPref('trashTTLDays', 90); setPref('sidebarCollapsed', true); });
     await debounce();
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }]]);
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 0 } }]]);
     expect(JSON.parse(stored()!)).toMatchObject({ trashTTLDays: 90, sidebarCollapsed: true, terminalPalette: 'bone' });
   });
 
-  it('sends a change again with the next one when its save failed', async () => {
+  it('sends a change again with the next one when its save failed, as an automatic resend', async () => {
     vi.useFakeTimers();
     api.fetchPrefs.mockResolvedValue({ ...PERMISSIONS });
-    api.savePrefs.mockResolvedValueOnce(false);
+    api.savePrefs.mockResolvedValueOnce(null);
     mount();
     await answered();
     act(() => setPref('trashTTLDays', 90));
     await debounce();
     act(() => setPref('cornerRadius', 8));
     await debounce();
-    expect(api.savePrefs.mock.calls).toEqual([[{ trashTTLDays: 90 }], [{ trashTTLDays: 90, cornerRadius: 8 }]]);
+    expect(api.savePrefs.mock.calls).toEqual([
+      [{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }],
+      [{ edits: { cornerRadius: 8 }, auto: { trashTTLDays: 90 }, base: { trashTTLDays: 30, cornerRadius: 4 } }],
+    ]);
+  });
+
+  it('shows what the backend holds when a resend or a seed was not taken, and does not send it again', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...DEFAULT_PREFS, paneWidthMode: 'fixed' }));
+    api.fetchPrefs.mockResolvedValue({ ...PERMISSIONS });
+    api.savePrefs.mockResolvedValueOnce(null);
+    mount();
+    await answered();
+    act(() => setPref('trashTTLDays', 90));
+    await debounce();
+    // Meanwhile another window set both.
+    api.savePrefs.mockResolvedValueOnce({ conflicts: { trashTTLDays: 7, paneWidthMode: 'half' } });
+    act(() => setPref('cornerRadius', 8));
+    await debounce();
+    expect(api.savePrefs.mock.calls[1]).toEqual([
+      { edits: { cornerRadius: 8 }, auto: { trashTTLDays: 90 }, seeds: { paneWidthMode: 'fixed' }, base: { trashTTLDays: 30, cornerRadius: 4 } },
+    ]);
+    expect(current).toMatchObject({ trashTTLDays: 7, paneWidthMode: 'half', cornerRadius: 8 });
+    await debounce();
+    expect(api.savePrefs).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a change made here after a save that was not taken', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ ...PERMISSIONS });
+    let answer!: (outcome: unknown) => void;
+    api.savePrefs.mockResolvedValueOnce(null).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    mount();
+    await answered();
+    act(() => setPref('trashTTLDays', 90));
+    await debounce();
+    act(() => setPref('cornerRadius', 8));
+    await debounce();
+    act(() => setPref('trashTTLDays', 60));
+    await act(async () => { answer({ conflicts: { trashTTLDays: 7 } }); });
+    expect(current?.trashTTLDays).toBe(60);
+    await debounce();
+    expect(api.savePrefs.mock.calls[2]).toEqual([{ edits: { trashTTLDays: 60 }, base: { trashTTLDays: 7 } }]);
+  });
+
+  it('shows a pref saved at once only after the backend took it, and does not send it again', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ ...PERMISSIONS });
+    mount();
+    await answered();
+    api.savePrefs.mockResolvedValueOnce(null);
+    await act(async () => { expect(await saveServerPref('enableAgentRuns', true)).toBe(false); });
+    expect(current?.enableAgentRuns).toBe(false);
+    await act(async () => { expect(await saveServerPref('enableAgentRuns', true)).toBe(true); });
+    expect(current?.enableAgentRuns).toBe(true);
+    await debounce();
+    const write = { edits: { enableAgentRuns: true }, base: { enableAgentRuns: false } };
+    expect(api.savePrefs.mock.calls).toEqual([[write], [write]]);
+  });
+
+  it('shows a text saved elsewhere instead of overwriting it, and replaces it on the next save', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ userInstructions: 'Reply in Chinese.', ...PERMISSIONS });
+    mount();
+    await answered();
+    api.savePrefs.mockResolvedValueOnce({ conflicts: { userInstructions: 'Lead with the conclusion.' } });
+    await act(async () => { expect(await saveServerText('userInstructions', 'Be brief.')).toBe('changed'); });
+    expect(current?.userInstructions).toBe('Lead with the conclusion.');
+    await act(async () => { expect(await saveServerText('userInstructions', 'Be brief.')).toBe('saved'); });
+    expect(current?.userInstructions).toBe('Be brief.');
+    expect(api.savePrefs.mock.calls).toEqual([
+      [{ edits: { userInstructions: 'Be brief.' }, base: { userInstructions: 'Reply in Chinese.' } }],
+      [{ edits: { userInstructions: 'Be brief.' }, base: { userInstructions: 'Lead with the conclusion.' } }],
+    ]);
+    await debounce();
+    expect(api.savePrefs).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -184,7 +275,7 @@ it('applies an agent text-size change in an open window and keeps a pending manu
   await act(async () => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
   expect(current?.messageFontSize).toBe(14);
   await debounce();
-  expect(api.savePrefs).toHaveBeenCalledWith({ messageFontSize: 14 });
+  expect(api.savePrefs).toHaveBeenCalledWith({ edits: { messageFontSize: 14 }, base: { messageFontSize: 15 } });
 });
 
 it('re-reads an agent change delivered while initial preference hydration was pending', async () => {
@@ -196,4 +287,68 @@ it('re-reads an agent change delivered while initial preference hydration was pe
   await act(async () => { firstAnswer({ messageFontSize: 16, ...PERMISSIONS }); });
   expect(current?.messageFontSize).toBe(18);
   expect(api.savePrefs).not.toHaveBeenCalled();
+});
+
+describe('server prefs changed outside this window (another machine\'s settings merged in)', () => {
+  const told = () => act(async () => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+
+  it('takes every one this window has not changed, and sends none back', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'slate', userInstructions: 'Reply in Chinese.', cornerRadius: 8, ...PERMISSIONS });
+    mount();
+    await answered();
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', cornerRadius: 8, ...PERMISSIONS });
+    await told();
+    expect(current).toMatchObject({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', cornerRadius: 8 });
+    expect(document.documentElement.getAttribute('data-terminal-palette')).toBe('bone');
+    await debounce();
+    expect(api.savePrefs).not.toHaveBeenCalled();
+  });
+
+  it('keeps a change made here and not saved yet, and sends it over the value now held', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'slate', userInstructions: 'Reply in Chinese.', ...PERMISSIONS });
+    mount();
+    await answered();
+    act(() => setPref('terminalPalette', 'monokai'));
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', ...PERMISSIONS });
+    await told();
+    expect(current).toMatchObject({ terminalPalette: 'monokai', userInstructions: 'Lead with the conclusion.' });
+    await debounce();
+    expect(api.savePrefs.mock.calls).toEqual([[{ edits: { terminalPalette: 'monokai' }, base: { terminalPalette: 'bone' } }]]);
+  });
+
+  it('takes the held value over one whose save did not get through, and does not send that again', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ cornerRadius: 4, ...PERMISSIONS });
+    api.savePrefs.mockResolvedValueOnce(null);
+    mount();
+    await answered();
+    act(() => setPref('cornerRadius', 8));
+    await debounce();
+    api.fetchPrefs.mockResolvedValue({ cornerRadius: 12, ...PERMISSIONS });
+    await told();
+    expect(current?.cornerRadius).toBe(12);
+    act(() => setPref('trashTTLDays', 90));
+    await debounce();
+    expect(api.savePrefs.mock.calls[1]).toEqual([{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }]);
+  });
+
+  it('reads again when a save of this window settled while it was reading', async () => {
+    vi.useFakeTimers();
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'slate', ...PERMISSIONS });
+    mount();
+    await answered();
+    let answer!: (prefs: Record<string, unknown>) => void;
+    api.fetchPrefs.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    act(() => setPref('terminalPalette', 'bone'));
+    act(() => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+    await debounce();
+    expect(api.savePrefs).toHaveBeenCalledTimes(1);
+    // The answer from before the save landed, then what the backend holds now.
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'bone', ...PERMISSIONS });
+    await act(async () => { answer({ terminalPalette: 'slate', ...PERMISSIONS }); });
+    expect(current?.terminalPalette).toBe('bone');
+    expect(api.fetchPrefs).toHaveBeenCalledTimes(3);
+  });
 });

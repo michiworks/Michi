@@ -22,7 +22,6 @@ import { MICHI_ASSISTANT_MARKER } from 'michi-shared';
 import {
   ASSISTANT_CHANNEL_TOOL_NAMES,
   CLAUDE_ASSISTANT_DISALLOWED_TOOLS,
-  CODEX_ASSISTANT_TURN_POLICY,
   CODEX_MICHI_MCP_SERVER,
   CODEX_META_AGENT_UNREMOVABLE_TOOLS,
   CHECKIN_TOOL_NAMES,
@@ -35,7 +34,6 @@ import {
   assistantToolProfile,
   claudeAssistantApproval,
   claudeSpawnPolicy,
-  codexAssistantApproval,
   codexAssistantMcpCheck,
   codexAssistantThreadConfig,
   codexMetaAgentCatalog,
@@ -140,7 +138,6 @@ describe('policy decisions', () => {
     const closed = restrictedChatProfile();
     assert.equal(claudeAssistantApproval('list_workspaces', closed), 'allow');
     assert.equal(claudeAssistantApproval('read_page', closed), 'allow');
-    assert.equal(claudeAssistantApproval('desk_archive_threads', closed), 'deny', 'the Michi tools are gone');
     assert.equal(claudeAssistantApproval('save_artifact', closed), 'deny');
     assert.equal(claudeAssistantApproval(null, closed), 'deny', 'native tools are never approved for the assistant');
     assert.equal(claudeAssistantApproval('list_workspaces'), 'deny', 'only the session profile\'s allow-list passes (DESIGN-v2 §2.5)');
@@ -197,8 +194,6 @@ describe('policy decisions', () => {
     for (const [label, envelope] of widened) assert.notDeepEqual(violations(envelope), [], label);
     assert.deepEqual(violations({ ...init, tools: [...(init.tools as string[]), `${MICHI_MCP_TOOL_PREFIX}send_to_thread`] }), ['send_to_thread'],
       'the chat toolset no longer has send_to_thread');
-    assert.deepEqual(violations(RECORDED_ASSISTANT_INIT.init), [...LEGACY_DESK_TOOLS, 'approve', 'send_to_thread'].sort(),
-      'the init as recorded, with the Michi tools, now fails the check');
   });
 
   test('Claude: an install without --restricted is recognised from its stderr', () => {
@@ -213,13 +208,6 @@ describe('policy decisions', () => {
     assert.ok(claudeLacksToolsFlag('Error: Unknown option --tools'));
     assert.ok(!claudeLacksToolsFlag("error: unknown option '--toolsets'"));
     assert.ok(!claudeLacksToolsFlag('Using --tools ""'));
-  });
-
-  test('Codex: read-only, offline turns; read-only threads; every approval declined', () => {
-    assert.deepEqual(CODEX_ASSISTANT_TURN_POLICY, { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } });
-    assert.equal(codexThreadSandbox(restrictedChatProfile()), 'read-only');
-    assert.equal(codexThreadSandbox(undefined), 'workspace-write');
-    assert.equal(codexAssistantApproval(), 'decline');
   });
 
   test('Codex: the thread config turns off shell, plugins and every MCP server but Michi\'s', () => {
@@ -287,13 +275,11 @@ describe('policy decisions', () => {
     for (const name of ['read_conversation_updates', 'read_page', 'edit_page', 'create_page', 'layout_rules', 'start_conversation', 'list_threads', 'ask_user']) {
       assert.ok(META_AGENT_CHAT_TOOL_NAMES.includes(name), name);
     }
-    for (const name of LEGACY_DESK_TOOLS) assert.ok(!META_AGENT_CHAT_TOOL_NAMES.includes(name), `${name} reads or writes Agent Desk`);
     for (const name of TURN_METADATA_TOOL_NAMES) assert.ok(!META_AGENT_CHAT_TOOL_NAMES.includes(name), `${name} belongs to ordinary chats`);
     for (const name of ['bash', 'shell', 'write', 'fs_write', 'web_search', 'save_artifact', 'create_scheduled_job']) {
       assert.ok(!META_AGENT_CHAT_TOOL_NAMES.includes(name), name);
     }
     assert.equal(claudeAssistantApproval('send_to_thread', restrictedChatProfile()), 'deny');
-    assert.deepEqual(restrictedChatProfile(), { allowedToolNames: META_AGENT_CHAT_TOOL_NAMES, assistant: true, restricted: true, metaAgentToolset: 'chat' });
   });
 });
 
@@ -320,17 +306,6 @@ describe('Pi assistant session tools', () => {
       owner: chatOwner(nodeId), toolProfile: restrictedChatProfile(),
     }).map((tool: any) => tool.name);
   }
-
-  test('interactive Assistant retains native tools alongside its cross-workspace Page tools', () => {
-    const info = ensureAssistant();
-    const Type: any = new Proxy({}, { get: () => (..._a: any[]) => ({}) });
-    const names = buildPiTools({ bridge, cwd: '/tmp', parentChatId: info.nodeId, workspaceId: info.workspaceId,
-      enableFollowUps: false, imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set(), Type,
-      owner: chatOwner(info.nodeId), toolProfile: assistantToolProfile(),
-    }).map((tool: any) => tool.name);
-    for (const name of ['bash', 'read', 'write', 'edit', 'list_workspaces', 'edit_page', 'start_conversation']) assert.ok(names.includes(name), name);
-    assert.equal(new Set(names).size, names.length);
-  });
 
   test('V has the same Michi tools on Pi as on the MCP runtimes, apart from PI_MAIN_EXTRA', () => {
     const Type: any = new Proxy({}, { get: () => (..._a: any[]) => ({}) });
@@ -503,9 +478,12 @@ describe('Claude assistant session', () => {
   test('interactive Assistant starts Claude with native tools and user settings', async () => {
     const { session } = await spawn('n-unrestricted', assistantToolProfile());
     try {
-      assert.equal((session as any).sdkBuiltinTools(), undefined);
-      assert.equal((session as any).isToolAllowed('Bash'), true);
-      assert.equal((session as any).isToolAllowed('mcp__user_server__tool'), true);
+      assert.equal(spawned[0].tools, undefined);
+      assert.equal(spawned[0].isolateSettings, undefined);
+      const signal = new AbortController().signal;
+      for (const toolName of ['Bash', 'mcp__user_server__tool']) {
+        assert.equal(await spawned[0].preToolUse(toolName, {}, 'h', signal), undefined, toolName);
+      }
     } finally { await session.dispose(); }
   });
 
@@ -579,7 +557,8 @@ describe('Claude assistant session', () => {
     const assistantPrompt = String(spawned[spawned.length - 1].systemPromptAppend);
     await firstClaudeMessage('n-plain-prompt', {});
     const plainPrompt = String(spawned[spawned.length - 1].systemPromptAppend);
-    for (const pattern of [/save_artifact/, /spawn_branches/, /_scheduled_job/, /spawn_agent/, /Use AskUserQuestion or the Michi ask_user tool/]) {
+    // With Agent Runs on, branching is spawn_agent's thread surface.
+    for (const pattern of [/save_artifact/, /surface: "thread"/, /_scheduled_job/, /spawn_agent/, /Use AskUserQuestion or the Michi ask_user tool/]) {
       assert.doesNotMatch(assistantPrompt, pattern);
       assert.match(plainPrompt, pattern, 'ordinary chats keep their guidance');
     }
@@ -616,7 +595,6 @@ describe('Claude assistant session', () => {
       assert.equal(allow.behavior, 'allow');
       const denied = ['Bash', 'Write', 'Edit', 'Read', 'ToolSearch', 'Task', 'Skill', 'list_workspaces',
         `${MICHI_MCP_TOOL_PREFIX}save_artifact`, `${MICHI_MCP_TOOL_PREFIX}spawn_branches`, `${MICHI_MCP_TOOL_PREFIX}send_to_thread`,
-        ...LEGACY_DESK_TOOLS.map((name) => `${MICHI_MCP_TOOL_PREFIX}${name}`),
         ...SCHEDULED_JOB_TOOL_NAMES.map((name) => `${MICHI_MCP_TOOL_PREFIX}${name}`),
         'mcp__slack__post_message', 'mcp__other__list_workspaces'];
       for (const toolName of denied) {
@@ -645,17 +623,6 @@ describe('Claude assistant session', () => {
     } finally {
       await plain.session.dispose();
       await assistant.session.dispose();
-    }
-  });
-
-  test('the assistant keeps running when Claude reports only its Michi tools', async () => {
-    const { session } = await spawn('n-assistant', restrictedChatProfile());
-    try {
-      await settle();
-      assert.notEqual((session as any).state, 'crashed');
-      assert.equal(children[0].killed, false);
-    } finally {
-      await session.dispose();
     }
   });
 
@@ -829,7 +796,7 @@ describe('Claude assistant session', () => {
     const { session } = await spawn('n-plain');
     try {
       await settle();
-      assert.notEqual((session as any).state, 'crashed');
+      assert.equal(children[0].killed, false);
     } finally {
       await session.dispose();
     }
@@ -981,10 +948,12 @@ describe('Codex assistant session', () => {
   }
 
   test('interactive Assistant leaves native and user MCP tools enabled in Codex', async (t) => {
-    const { session } = await start(t, 'thread-unrestricted', assistantToolProfile(), { configured: ['user-server'] });
-    assert.equal(session.isAssistant, false, 'this legacy runtime flag means restricted, not Assistant identity');
-    assert.deepEqual(session.metaAgentToolProfile, assistantToolProfile(), 'resume retains Assistant identity without restricting tools');
-    assert.equal(session.enableFollowUps, false);
+    const { client } = await start(t, 'thread-unrestricted', assistantToolProfile(), { configured: ['user-server'] });
+    const threadStart = client.requests.find((r: any) => r.method === 'thread/start' && !r.params.ephemeral);
+    assert.equal(threadStart.params.sandbox, 'workspace-write');
+    const turnStart = client.requests.find((r: any) => r.method === 'turn/start' && r.params.threadId === 'thread-unrestricted');
+    assert.equal(turnStart.params.sandboxPolicy.type, 'dangerFullAccess');
+    assert.doesNotMatch(String(threadStart.params.developerInstructions), /\[FOLLOW-UP|set_follow_ups/);
   });
 
   test("an assistant conversation's first message opens with the marker, ahead of any context Michi adds", async (t) => {

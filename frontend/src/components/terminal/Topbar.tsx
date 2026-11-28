@@ -31,12 +31,11 @@ import BrowserLauncher from './BrowserLauncher';
 import { TOPBAR_BUTTON_W, TOPBAR_TIP_DELAY_MS, TopbarIconButton } from './TopbarIconButton';
 import { confirmDialog } from '../ui/ConfirmDialog';
 import { findTreeIdForNode } from '../../state/tree';
-import { activeBackendApiBase, getKnownBackendConnections } from '../../config/backendConnections';
-import { backendConnectionIdFromApiBase } from '../../state/agentIdentity';
-import { useManageAgentRoute } from '../../state/manageRoute';
 import { usePaneLayout } from './usePaneLayout';
 import { usePaneDragWidth, withPaneDragWidth } from './paneDragWidth';
 import { usePresentedPanes, usePresentedPaneFocus } from './PanePresentation';
+import { useReviewSheetIds, withoutCoveredWidths } from './review/reviewSheets';
+import { ChatReviewToggle } from './review/ChatReviewToggle';
 
 import type { PageId } from '../../state/commands';
 import { kbd } from '../../lib/platform';
@@ -50,6 +49,7 @@ import { toast } from 'sonner';
 import './spaces/conversation/conversation.css';
 import { usePaneBackgroundWorkCounts } from './backgroundWork/usePaneBackgroundWork';
 import BackgroundWorkButton from './backgroundWork/BackgroundWorkButton';
+import { WorkspaceAgentRunSubscription } from './agentRuns/useConversationAgentRuns';
 import { CompanionTopbarButton } from './companion/CompanionTopbarButton';
 import { isSystemWorkspace } from '../../state/assistant/systemWorkspace';
 import { useCompanionName } from '../../state/companion/companionName';
@@ -80,7 +80,7 @@ const TRAFFIC_LIGHT_PAD = 96;
 // (pos 16 + 6 radius). Horizontal rhythm intentionally differs from the dots.
 const ZONE1_BUTTON_W = TOPBAR_BUTTON_W;
 const ZONE1_BUTTON_GAP = 4;
-// toggle + back + forward, then New chat + Search (a phone shows only its +).
+// toggle + back + forward, then New thread + Search (a phone shows only its +).
 const ZONE1_BASE_BUTTONS = 3;
 const ZONE1_ENTRY_BUTTONS = 2;
 const ZONE1_RIGHT_PAD = 8;
@@ -138,13 +138,19 @@ export default function TerminalTopbar({
 }) {
   const {
     activeProject,
+    agentStatus,
   } = useChatProjects();
   const { openPanes: activePanes, tabPanes, pagePane, focusedPane, zoomedPane, paneItems: activeItems = {} } = useChatPanes();
   const phone = usePhoneLayout();
   const paneScope = paneScopeKey(activeProject, pagePane);
   const { focusedPane: visualFocus } = usePresentedPaneFocus(focusedPane);
   const { paneIds: presentedPanes, paneItems, exitingIds: allExitingIds } = usePresentedPanes(activePanes, activeItems);
-  const openPanes = useMemo(() => presentedPanes.filter(id => paneItems[id]?.kind !== 'browser'), [presentedPanes, paneItems]);
+  // A Review shown as a sheet over its chat has no track of its own in the strip (Dashboard), so no caption cell.
+  const reviewSheets = useReviewSheetIds();
+  const openPanes = useMemo(
+    () => presentedPanes.filter(id => paneItems[id]?.kind !== 'browser' && !reviewSheets.has(id)),
+    [presentedPanes, paneItems, reviewSheets],
+  );
   const exitingIds = useMemo(() => new Set([...allExitingIds].filter(id => openPanes.includes(id))), [allExitingIds, openPanes]);
   const {
     focusPane,
@@ -153,7 +159,6 @@ export default function TerminalTopbar({
     reorderPane,
   } = useChatActions();
   const { prefs } = usePrefs();
-  const manageAgentRoute = useManageAgentRoute();
 
   // A phone has no pane captions; its title is the pane's, and a long press
   // on it offers what a caption's menu would.
@@ -202,8 +207,8 @@ export default function TerminalTopbar({
   // While a pane edge is dragged its live width comes from the drag, not the store.
   const paneDragWidth = usePaneDragWidth();
   const paneWidths = useMemo(
-    () => withPaneDragWidth(savedPaneWidths, openPanes, paneDragWidth),
-    [savedPaneWidths, openPanes, paneDragWidth],
+    () => withPaneDragWidth(withoutCoveredWidths(savedPaneWidths, openPanes, reviewSheets), openPanes, paneDragWidth),
+    [savedPaneWidths, openPanes, paneDragWidth, reviewSheets],
   );
 
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -356,7 +361,7 @@ export default function TerminalTopbar({
   const threadPage = page === 'map' || page === 'digest';
   // A phone's ‹ beside ≡ while there is a page to go back to, unless the
   // breadcrumb already offers its own ‹ (a thread page, an editor).
-  const showPhoneBack = phone && !!phoneBack && !threadPage && page !== 'workspace-manage' && page !== 'agent-manage';
+  const showPhoneBack = phone && !!phoneBack && !threadPage && page !== 'workspace-manage';
   // Dashboard reuses Home once the shared presentation layer has finished
   // removing the last pane; this mirrors Dashboard's condition (no presented
   // chat pane and no browser pane).
@@ -376,6 +381,12 @@ export default function TerminalTopbar({
   useEffect(() => { if (!showsHome) resetTemporaryChatDraft(); }, [showsHome]);
   // The pane a phone's title names.
   const phoneTitlePane = Math.max(0, openPanes.indexOf(focusedPane ?? ''));
+  // In layouts that show one conversation, the button follows the pane on
+  // screen, including the first pane shown before focus has been restored.
+  const visibleWorkPane = phone
+    ? (activePanes.includes(focusedPane ?? '') && activeItems[focusedPane ?? '']?.kind !== 'browser'
+      ? focusedPane : activePanes.find((id) => activeItems[id]?.kind !== 'browser'))
+    : zoomedPane ?? pagePane;
   // Michi pages are global, not thread-scoped: All threads is a bare label, a
   // workspace document gets a ‹ back crumb plus the Michi project's title
   // (MichiProjectCrumb, the only part of the topbar that follows Michi data).
@@ -410,7 +421,7 @@ export default function TerminalTopbar({
 
   const showWorkspaceTitle =
     page === 'workspaces' || page === 'scheduled' ||
-    page === 'workspace-manage' || page === 'agents' || page === 'agent-manage' ||
+    page === 'workspace-manage' ||
     page === 'threads' || page === 'spaces' || page === 'space' || page === 'settings' ||
     (!!activeProject && threadPage);
   // Without a docked sidebar, the topbar follows the page background. Docked
@@ -426,18 +437,13 @@ export default function TerminalTopbar({
     : page === 'workspaces' ? 'WORKSPACES'
     : page === 'scheduled' ? 'SCHEDULED'
     : page === 'settings' ? 'SETTINGS'
-    : page === 'agents' ? 'AGENTS'
     : page === 'threads' ? 'ALL THREADS'
     : page === 'spaces' || page === 'space' ? 'PAGES'
     : '';
-  const agentBackendConnectionId = page === 'agent-manage' && manageAgentRoute
-    ? manageAgentRoute.backendConnectionId
-    : backendConnectionIdFromApiBase(activeBackendApiBase());
-  const agentBackendName = getKnownBackendConnections().find((connection) => connection.id === agentBackendConnectionId)?.name ?? agentBackendConnectionId;
   const showBrowserBrand = getElectron() === null;
-  // New chat and Search stay in the cluster whether the sidebar is open or
+  // New thread and Search stay in the cluster whether the sidebar is open or
   // closed, so they never move. A phone hides Search in mobile.css; its
-  // drawer has its own New chat + Search row (Sidebar).
+  // drawer has its own New thread + Search row (Sidebar).
   const showNewChat = !!onNewThread;
   const showSearch = !!onOpenPalette;
   const zone1Width = zone1WidthFor(
@@ -540,6 +546,9 @@ export default function TerminalTopbar({
         WebkitAppRegion: 'drag',
       } as React.CSSProperties}
     >
+      {workspaceReady && activeProject && agentStatus?.customAgentsEnabled && (
+        <WorkspaceAgentRunSubscription workspaceId={activeProject.id} />
+      )}
       {/* Zone 1: chrome region. The icon strip (toggle, new-chat, search) is
           always absolutely positioned over the topbar's left edge so it can
           stay visually fixed regardless of sidebar state. A separate in-flow
@@ -604,7 +613,7 @@ export default function TerminalTopbar({
         )}
         {showPhoneBack && (
           <TopbarIconButton onClick={phoneBack} tooltip="Back" label="Go back">
-            <ChevronLeftIcon />
+            <ChevronLeftIcon viewBox="0.5 1 14 14" />
           </TopbarIconButton>
         )}
         <TopbarIconButton
@@ -627,7 +636,7 @@ export default function TerminalTopbar({
         </TopbarIconButton>
         {/* After back/forward, in the same place with the sidebar open or closed. */}
         {showNewChat && (
-          <TopbarIconButton onClick={onNewThread!} tooltip="new chat" tooltipKbd={kbd('mod', 'T')} label="New chat" className="topbar-new-chat">
+          <TopbarIconButton onClick={onNewThread!} tooltip="New thread" tooltipKbd={kbd('mod', 'T')} label="New thread" className="topbar-new-chat">
             <PlusIcon bold={phone} />
           </TopbarIconButton>
         )}
@@ -644,7 +653,8 @@ export default function TerminalTopbar({
         className="terminal-topbar-main"
         data-pane-caption-viewport={showPaneCells ? '' : undefined}
         style={{
-          marginRight: page === 'dashboard' ? 'calc(var(--browser-dock-width, 0px) + var(--companion-dock-width, 0px))' : 0,
+          // Every page leaves the docked Michi panel's column to its caption.
+          marginRight: page === 'dashboard' ? 'calc(var(--browser-dock-width, 0px) + var(--companion-dock-width, 0px))' : 'var(--companion-dock-width, 0px)',
           flex: 1,
           // Docked layouts share one chrome surface across the entire topbar.
           // Narrow/profile layouts retain the page's own background.
@@ -685,7 +695,7 @@ export default function TerminalTopbar({
               sections={[{
                 items: [
                   { id: 'close', label: 'Close', run: () => closePane(paneId) },
-                  { id: 'close-others', label: 'Close Others', disabled: !canCloseOtherPanes(paneId), run: () => closeOtherPanes(paneId) },
+                  { id: 'close-others', label: 'Close others', disabled: !canCloseOtherPanes(paneId), run: () => closeOtherPanes(paneId) },
                 ],
               }]}
             />
@@ -830,6 +840,7 @@ export default function TerminalTopbar({
                           canZoom={zoomablePanes > 1}
                           hiddenPanes={zoomedCaption === id ? zoomHiddenPanes : undefined}
                           onZoom={zoomPane}
+                          extra={(paneKinds[i] as string) === 'chat' ? <ChatReviewToggle chatNodeId={id} /> : undefined}
                         />
                       </div>
                     );
@@ -884,7 +895,7 @@ export default function TerminalTopbar({
                 ‹ back
               </BreadcrumbBackButton>
             )}
-            {page !== 'workspace-manage' && page !== 'agent-manage' && (
+            {page !== 'workspace-manage' && (
               areaCrumb && onAreaHome ? <BreadcrumbBackButton onClick={onAreaHome} title="Back to Scheduled">{pageLabel}</BreadcrumbBackButton> : <span
                 style={{
                   fontSize: 'var(--fs-xs)',
@@ -895,24 +906,16 @@ export default function TerminalTopbar({
                 {pageLabel}
               </span>
             )}
-            {page !== 'workspace-manage' && page !== 'agent-manage' && page !== 'workspaces'
+            {page !== 'workspace-manage' && page !== 'workspaces'
               && page !== 'threads' && page !== 'spaces' && page !== 'space'
               && page !== 'scheduled' && page !== 'settings' && (
               <span aria-hidden="true" style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>›</span>
             )}
-            {page === 'agent-manage' ? (
-              <BreadcrumbBackButton onClick={() => _onNav('agents')}>
-                ‹ Agent Library
-              </BreadcrumbBackButton>
-            ) : page === 'workspace-manage' ? (
+            {page === 'workspace-manage' ? (
               <BreadcrumbBackButton onClick={() => _onNav('workspaces')}>
                 ‹ all workspaces
               </BreadcrumbBackButton>
-            ) : page === 'workspaces' ? null : page === 'agents' ? (
-              <span style={{ fontSize: 'var(--fs-md)', color: 'var(--term-mid)', whiteSpace: 'nowrap' }}>
-                control plane · {agentBackendName}
-              </span>
-            ) : page === 'scheduled' || page === 'settings' ? (
+            ) : page === 'workspaces' ? null : page === 'scheduled' || page === 'settings' ? (
               areaCrumb ? <CrumbTitle title={areaCrumb} /> : null
             ) : page === 'spaces' ? (
               spacesCrumb ? <CrumbTitle title={spacesCrumb} /> : null
@@ -932,6 +935,13 @@ export default function TerminalTopbar({
         width: 'var(--browser-dock-width, 0px)', overflow: 'hidden',
         display: 'flex', alignItems: 'stretch', background: 'var(--term-pane-bg)',
       }} />}
+      {/* Over the docked Michi panel's column, where its header's name and status stand (CompanionPanel).
+          Its clip reaches 1px left, for the panel's edge on the pixel it shares with the page. */}
+      <div data-companion-caption-host style={{
+        position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
+        width: 'var(--companion-dock-width, 0px)', clipPath: 'inset(0px 0px 0px -1px)',
+        display: 'flex', alignItems: 'stretch',
+      }} />
 
       {/* Right cluster: Update banner (when available) + thread-view toggles
           (Branches / Map / Digest) + Artifacts drawer trigger. Absolutely
@@ -998,7 +1008,8 @@ export default function TerminalTopbar({
           )}
           {(page === 'space' || page === 'spaces') && <SpaceTopbarActions page={page} />}
           {showWorkspaceControls && workspaceReady && !!activeProject && !inAssistant && (
-            <BackgroundWorkButton paneIds={activePanes} paneItems={activeItems} focusedId={focusedPane} />
+            <BackgroundWorkButton paneIds={tabPanes ?? activePanes} paneItems={activeItems}
+              focusedId={visibleWorkPane || focusedPane || activePanes[0]} workspaceId={activeProject.id} />
           )}
           {showWorkspaceControls && <ResponsiveToolbar>
           {showWorkspaceControls && workspaceReady && !!activeProject && !inAssistant && (
@@ -1059,6 +1070,22 @@ export default function TerminalTopbar({
           <CompanionTopbarButton />
           {phone && workspaceReady && page === 'dashboard' && <MobilePaneSwitcher />}
       </div>
+      {/* Since Chromium 156 (Electron 45) app-region is inherited, so every box
+          under the topbar is a drag box, and Electron applies the boxes in tree
+          order. With the sidebar closed Zone 2 lies under Zone 1 and comes after
+          it; this last box keeps Zone 1's buttons clickable. Zone 1 covers it. */}
+      {!phone && <div
+        aria-hidden
+        data-zone1-no-drag
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: zone1Width,
+          WebkitAppRegion: 'no-drag',
+        } as React.CSSProperties}
+      />}
     </div>
   );
 }

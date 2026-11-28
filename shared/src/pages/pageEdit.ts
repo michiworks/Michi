@@ -187,8 +187,12 @@ export function applyPageOps(
     }
     if (op.op === 'update') {
       const parsedContent = parsePageBlockInput(op.block);
-      const content = parsedContent && (actor.actor === 'user' ? retainUserPageSegmentSources(parsedContent, current) : parsedContent);
+      let content = parsedContent && (actor.actor === 'user' ? retainUserPageSegmentSources(parsedContent, current) : parsedContent);
       if (!content || content.type !== current.type) { rejectOrThrow(opIndex, 'invalid', 'Updated content must be valid and retain the block type'); return; }
+      // An agent rewording a pinned note leaves it where the person pinned it (noteAnchors.ts).
+      if (actor.actor === 'agent' && content.type === 'markdown' && current.type === 'markdown' && current.anchor && content.anchor === undefined) {
+        content = { ...content, anchor: current.anchor };
+      }
       const currentContent = Object.fromEntries(Object.entries(current).filter(([key]) => !['id', 'rev', 'sources', 'edit'].includes(key)));
       if (stableEqual(currentContent, content) && (actor.actor === 'agent'
         ? !!source && addSource(current.sources, source) === current.sources

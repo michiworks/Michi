@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, motion, useIsPresent, usePresenceData, useReducedMotionConfig, type TargetAndTransition, type Transition } from 'motion/react';
 import { DUR, EASE, LINE_MOTION, SPRING, cssBezier } from '../../motion/tokens';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
+import { FindHiddenContext, useFindFold, useFindReveal, type FindProbe } from './findFolds';
 
 /**
  * Motion for the agent blocks: tool-call lines, subagent lines, agent-run and
@@ -140,23 +141,45 @@ function RevealBody({ preset, settled = false, style = FLOW_ROOT, scrollOnOpen, 
   );
 }
 
+/** What a shut disclosure gives find (findFolds): whether its body may show the query, and how to open it. */
+interface RevealFind {
+  probe: FindProbe;
+  reveal: () => void;
+}
+
 /**
  * Shows/hides `children` with a height + opacity disclosure. Present on the
  * first render: shown settled. `exitTransition`, read as it hides, replaces
  * the preset's closing timing. A body a click opened (`scrollOnOpen`) is
  * scrolled into view; closing scrolls nothing back.
+ *
+ * With `find`, a shut body that may show find's query mounts hidden beside
+ * it; a visited match there opens it at once, settled (TR-41: a pick that
+ * navigates), and find scrolls to the match.
  */
-export function Reveal({ show, preset = 'disclosure', exitTransition, scrollOnOpen, children }: {
+export function Reveal({ show, preset = 'disclosure', exitTransition, scrollOnOpen, find, children }: {
   show: boolean;
   preset?: RevealPreset;
   exitTransition?: Transition;
   scrollOnOpen?: ScrollOnOpen;
+  find?: RevealFind;
   children: React.ReactNode;
 }) {
+  const found = useFindFold(!show, find?.probe);
+  const hiddenRef = useRef<HTMLDivElement>(null);
+  const [openedByFind, setOpenedByFind] = useState(false);
+  if (!show && openedByFind) setOpenedByFind(false);
+  useFindReveal(hiddenRef, found, () => {
+    setOpenedByFind(true);
+    find?.reveal();
+  });
   return (
-    <AnimatePresence initial={false} custom={exitTransition}>
-      {show && <RevealBody key="reveal" preset={preset} scrollOnOpen={scrollOnOpen}>{children}</RevealBody>}
-    </AnimatePresence>
+    <>
+      <AnimatePresence initial={false} custom={exitTransition}>
+        {show && <RevealBody key="reveal" preset={preset} settled={openedByFind} scrollOnOpen={scrollOnOpen}>{children}</RevealBody>}
+      </AnimatePresence>
+      {found && <div ref={hiddenRef} hidden><FindHiddenContext.Provider value>{children}</FindHiddenContext.Provider></div>}
+    </>
   );
 }
 
@@ -505,6 +528,8 @@ export interface LineDrawer {
   /** While closing, the body is an absolutely positioned, inert ghost at this top. */
   ghostTop: number | null;
   toggle: () => void;
+  /** Opens it at once, settled and without scrolling: find visited a match inside (findFolds). */
+  reveal: () => void;
   bodyRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -520,7 +545,8 @@ export interface LineDrawer {
  */
 export function useLineDrawer(): LineDrawer {
   const reduce = !!useReducedMotionConfig();
-  const [state, setState] = useState<{ open: boolean; ghostTop: number | null }>({ open: false, ghostTop: null });
+  /** `quiet`: find opened it (reveal), and find scrolls to its match. */
+  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>({ open: false, ghostTop: null });
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const snapRef = useRef<DrawerSnapshot | null>(null);
   const animsRef = useRef<Animation[]>([]);
@@ -548,6 +574,12 @@ export function useLineDrawer(): LineDrawer {
       ? { open: false, ghostTop: snap && !snap.reduce ? snap.bodyTop : null }
       : { open: true, ghostTop: null }));
   }, [reduce]);
+
+  // No snapshot: nothing slides, and a closing ghost is cut short.
+  const reveal = useCallback(() => {
+    snapRef.current = null;
+    setState((s) => (s.open ? s : { open: true, ghostTop: null, quiet: true }));
+  }, []);
 
   useLayoutEffect(() => {
     if (!mountedRef.current) {
@@ -589,41 +621,53 @@ export function useLineDrawer(): LineDrawer {
     animsRef.current = anims;
     slide.onfinish = () => {
       body.style.clipPath = '';
-      animsRef.current = [];
       if (open) {
+        animsRef.current = [];
         slide.cancel();
         fade.cancel();
       } else {
-        // The ghost leaves with its fill still on: it never shows again.
+        // The ghost leaves with its fill still on: it never shows again. A
+        // body find keeps mounted stays hidden with it, and the next open
+        // cancels it with the rest of animsRef.
         setState((s) => (s.open || s.ghostTop === null ? s : { ...s, ghostTop: null }));
       }
     };
   }, [state.open]);
 
-  // After the slide's reads, so an instant scroll cannot skew them.
+  // After the slide's reads, so an instant scroll cannot skew them. Find
+  // scrolls to its match itself.
   const shownRef = useRef(state.open);
   useLayoutEffect(() => {
     const opened = state.open && !shownRef.current;
     shownRef.current = state.open;
     const body = bodyRef.current;
-    if (opened && body) revealOpened(body, !reduce && !MotionGlobalConfig.skipAnimations);
-  }, [state.open, reduce]);
+    if (opened && body && !state.quiet) revealOpened(body, !reduce && !MotionGlobalConfig.skipAnimations);
+  }, [state.open, state.quiet, reduce]);
 
   useEffect(() => () => { for (const a of animsRef.current) a.cancel(); }, []);
 
-  return { open: state.open, ghostTop: state.ghostTop, toggle, bodyRef };
+  return { open: state.open, ghostTop: state.ghostTop, toggle, reveal, bodyRef };
 }
 
-/** The body a useLineDrawer controls. Its children mount only while open or leaving. */
-export function LineDrawerBody({ drawer, id, className, innerClassName, children }: {
+/**
+ * The body a useLineDrawer controls. Its children mount only while open or
+ * leaving, or, shut, while find searches for what `find` says it may show:
+ * then they mount hidden, and a visited match inside opens the drawer in
+ * place (findFolds), so the match find holds stays the same text.
+ */
+export function LineDrawerBody({ drawer, id, className, innerClassName, find, children }: {
   drawer: LineDrawer;
   id: string;
   className?: string;
   innerClassName?: string;
+  find?: FindProbe;
   children: React.ReactNode;
 }) {
   const ghost = !drawer.open && drawer.ghostTop !== null;
   const mounted = drawer.open || ghost;
+  const found = useFindFold(!mounted, find);
+  useFindReveal(drawer.bodyRef, found, drawer.reveal);
+  const hiddenAbove = useContext(FindHiddenContext);
   return (
     <div
       id={id}
@@ -635,7 +679,11 @@ export function LineDrawerBody({ drawer, id, className, innerClassName, children
       data-leaving={ghost ? '' : undefined}
       style={ghost ? { position: 'absolute', left: 0, right: 0, top: drawer.ghostTop ?? 0, pointerEvents: 'none' } : undefined}
     >
-      {mounted ? <div className={innerClassName}>{children}</div> : null}
+      {mounted || found ? (
+        <div className={innerClassName}>
+          <FindHiddenContext.Provider value={hiddenAbove || !mounted}>{children}</FindHiddenContext.Provider>
+        </div>
+      ) : null}
     </div>
   );
 }

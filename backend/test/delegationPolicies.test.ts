@@ -4,7 +4,7 @@ import express from 'express';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import type { DelegationPolicyBodyV1 } from 'michi-shared';
+import type { AgentRunDelegationV1, DelegationPolicyBodyV1 } from 'michi-shared';
 import { ensureAssistant } from '../src/assistant/store';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import {
@@ -18,6 +18,7 @@ import {
   writeDelegationPolicy,
 } from '../src/services/delegationPolicies';
 import { setupDelegationPolicyRoutes } from '../src/routes/delegationPolicies';
+import { offerUiTokenToParent } from '../src/services/uiToken';
 
 // isolateUserDirs (the test preload) points MICHI_DATA_DIR at a temporary directory for this file.
 
@@ -25,7 +26,7 @@ const LOCAL = 'local-user';
 const BODY: DelegationPolicyBodyV1 = {
   nativeSubagents: 'redirect',
   profiles: { 'codex-quick': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'xhigh', serviceTier: 'ultrafast' } },
-  rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'read_only' }],
+  rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'read' }],
 };
 const withGuidance = (guidance: string): DelegationPolicyBodyV1 => ({ ...BODY, guidance });
 
@@ -77,6 +78,16 @@ describe('delegation policy storage', () => {
     assert.deepEqual(readDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }), {
       version: 1, scope: 'chat', scopeId: 'n-a1', ...withGuidance('chat'), revision: 1, updatedAt: 12,
     });
+  });
+
+  test('a policy turned off keeps its routes and applies as none, even over its workspace\'s', () => {
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, withGuidance('workspace'), null, 11).ok, true);
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, { ...withGuidance('chat'), enabled: false }, null, 12).ok, true);
+    assert.equal(readDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' })?.enabled, false);
+    assert.equal(effectiveDelegationPolicyForChat(LOCAL, 'n-a1'), null);
+    assert.equal(effectiveDelegationPolicyForChat(LOCAL, 'n-a2')?.guidance, 'workspace');
+    assert.equal(writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, withGuidance('chat'), 1, 13).ok, true);
+    assert.equal(effectiveDelegationPolicyForChat(LOCAL, 'n-a1')?.guidance, 'chat');
   });
 
   test('the assistant\'s conversations follow no policy, nor propose one', () => {
@@ -155,30 +166,117 @@ describe('delegation policy routes', () => {
   let server: Server | null = null;
   let base = '';
   let enabled = true;
+  let uiOnly = false;
+  let uiToken = '';
 
+  // This file's backend is one no app forked until the test that offers the token (as the app's fork would) runs.
   before(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/api', setupDelegationPolicyRoutes({ isEnabled: () => enabled }));
+    // Stand-ins for what server.ts's own middleware sets: the remote-access bearer check and a session.
+    app.use((req, res, next) => {
+      if (req.headers['x-test-bearer'] === 'ok') res.locals.remoteAccessAuthenticated = true;
+      if (req.headers['x-test-session'] === 'ok') req.authUser = { id: 'user-s', email: 's@example.com' };
+      if (process.env.MICHI_CLOUD === '1') req.user = req.authUser;
+      next();
+    });
+    app.use('/api', setupDelegationPolicyRoutes({ isEnabled: () => enabled, uiOnlyWrites: () => uiOnly }));
     server = app.listen(0, '127.0.0.1');
     await once(server, 'listening');
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   });
-  afterEach(() => { enabled = true; });
+  afterEach(() => {
+    enabled = true; uiOnly = false;
+    delete process.env.MICHI_REMOTE_ACCESS;
+  });
   after(async () => {
     await new Promise<void>((resolve) => server!.close(() => resolve()));
   });
 
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`${base}${path}`, {
-      method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      method, headers: { 'content-type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: await response.json().catch(() => null) as any };
   };
 
   test('answer 404 while Agent Runs are off', async () => {
     enabled = false;
+    assert.deepEqual(await call('GET', '/delegation-policies-view/user'), { status: 404, body: { error: 'custom_agents_disabled' } });
     assert.deepEqual(await call('GET', '/delegation-policies/user'), { status: 404, body: { error: 'custom_agents_disabled' } });
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/user'), { status: 404, body: { error: 'custom_agents_disabled' } });
+  });
+
+  test('usage applies the policy GET scope, target ownership and authentication checks', async () => {
+    const missing = { status: 404, body: { error: 'not_found' } };
+    for (const path of ['unknown', 'chat', 'workspace', 'user/extra', 'workspace/ws-missing', 'chat/n-missing']) {
+      assert.deepEqual(await call('GET', `/delegation-policies-usage/${path}`), missing, path);
+    }
+    process.env.MICHI_CLOUD = '1';
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/user'), { status: 401, body: { error: 'unauthenticated' } });
+    for (const path of ['workspace/ws-cloud', 'chat/n-cloud']) {
+      assert.deepEqual(await call('GET', `/delegation-policies-usage/${path}`, undefined, { 'x-test-session': 'ok' }), missing);
+    }
+  });
+
+  test('usage counts only matching recorded delegations in seven half-open 24-hour buckets', async (t) => {
+    const day = 86_400_000;
+    const now = Date.UTC(2026, 0, 10, 15, 24);
+    t.mock.method(Date, 'now', () => now);
+    const start = now - 7 * day;
+    const insert = getDb().prepare(`INSERT INTO agent_runs
+      (id, owner_user_id, workspace_id, effective_definition, invocation_mode, completion_mode,
+       task, context_manifest, execution_environment, created_at, updated_at, delegation)
+      VALUES (lower(hex(randomblob(16))), ?, 'ws-a', '{"version":1}', 'delegated', 'detach',
+              'task', '{"version":1}', '{"version":1}', ?, ?, ?)`);
+    const seedRun = (createdAt: number, scope: AgentRunDelegationV1['scope'], scopeId: string, taskClass: string | null, owner = LOCAL) => {
+      const delegation: AgentRunDelegationV1 = { version: 1, scope, scopeId, taskClass, revision: 1,
+        profileName: 'quick', profile: { runtimeId: 'codex' }, access: 'read' };
+      insert.run(owner, createdAt, now, JSON.stringify(delegation));
+    };
+    seedRun(start - 1, 'user', LOCAL, 'expired');
+    seedRun(start, 'user', LOCAL, 'research');
+    seedRun(start + day - 1, 'user', LOCAL, 'research');
+    seedRun(start + day, 'user', LOCAL, 'research');
+    seedRun(now - day, 'user', LOCAL, 'research');
+    seedRun(now - 1, 'user', LOCAL, 'constructor');
+    seedRun(now, 'user', LOCAL, 'future');
+    seedRun(now - 1, 'user', LOCAL, null);
+    seedRun(now - 1, 'user', LOCAL, 'other_owner', 'user-c');
+    seedRun(now - 1, 'user', 'user-c', 'other_scope_id');
+
+    // A workspace and a node can share an id. Both the recorded scope and its id must match.
+    getDb().prepare("INSERT INTO nodes (id, workspace_id) VALUES ('ws-a', 'ws-a')").run();
+    seedRun(start + 2 * day, 'workspace', 'ws-a', 'review');
+    seedRun(start + 3 * day, 'chat', 'ws-a', 'review');
+    seedRun(start + 4 * day, 'chat', 'n-a1', 'design');
+
+    const usage = (byTaskClass: Record<string, number[]>) => ({ status: 200, body: { version: 1, days: 7, byTaskClass } });
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/user'), usage({
+      research: [2, 1, 0, 0, 0, 0, 1], constructor: [0, 0, 0, 0, 0, 0, 1],
+    }));
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/workspace/ws-a'), usage({ review: [0, 0, 1, 0, 0, 0, 0] }));
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/chat/ws-a'), usage({ review: [0, 0, 0, 1, 0, 0, 0] }));
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/chat/n-a1'), usage({ design: [0, 0, 0, 0, 1, 0, 0] }));
+    assert.deepEqual(await call('GET', '/delegation-policies-usage/workspace/ws-b'), usage({}));
+  });
+
+  test('the view reads a scope with its usage and, while it has no policy, the nearest one it follows', async () => {
+    const none = { version: 1, days: 7, byTaskClass: {} };
+    const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+    assert.deepEqual(await call('GET', '/delegation-policies-view/chat/n-a1'), { status: 200, body: { version: 1, policy: null, usage: none, inherited: null } });
+    const user = writeDelegationPolicy(LOCAL, { scope: 'user' }, BODY, null);
+    const workspace = writeDelegationPolicy(LOCAL, { scope: 'workspace', workspaceId: 'ws-a' }, withGuidance('Here'), null);
+    assert.ok(user.ok && workspace.ok);
+    assert.deepEqual((await call('GET', '/delegation-policies-view/chat/n-a1')).body.inherited, { scope: 'workspace', policy: json(workspace.policy), usage: none });
+    assert.deepEqual((await call('GET', '/delegation-policies-view/chat/n-b')).body.inherited, { scope: 'user', policy: json(user.policy), usage: none });
+    assert.equal((await call('GET', '/delegation-policies-view/user')).body.inherited, null);
+    const own = writeDelegationPolicy(LOCAL, { scope: 'chat', nodeId: 'n-a1' }, BODY, null);
+    assert.ok(own.ok);
+    assert.deepEqual((await call('GET', '/delegation-policies-view/chat/n-a1')).body, { version: 1, policy: json(own.policy), usage: none, inherited: null });
+    for (const path of ['unknown', 'chat', 'user/extra', 'workspace/ws-missing', 'chat/n-missing']) {
+      assert.deepEqual(await call('GET', `/delegation-policies-view/${path}`), { status: 404, body: { error: 'not_found' } }, path);
+    }
   });
 
   test('a workspace policy is written, read, refused when stale or invalid, and deleted', async () => {
@@ -209,5 +307,55 @@ describe('delegation policy routes', () => {
     const discarded = await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/discard`);
     assert.equal(discarded.status, 409);
     assert.equal(discarded.body.error, 'draft_not_pending');
+  });
+
+  test('while Workflows is on, a backend no app forked takes the request\'s own authentication: a remote one its bearer token (accepted limit)', async () => {
+    uiOnly = true;
+    const put = { policy: BODY, expectedRevision: null };
+    // The background service, or a backend started from a terminal: what it lets in (the tool approval route's bar).
+    assert.equal((await call('PUT', '/delegation-policies/user', put)).status, 200);
+    assert.equal((await call('DELETE', '/delegation-policies/user?expectedRevision=1')).status, 204);
+    // A remote machine: what the desktop proxy and the phone gateway send, the bearer token; without it (an internal route's caller) no.
+    process.env.MICHI_REMOTE_ACCESS = '1';
+    assert.equal((await call('PUT', '/delegation-policies/user', put)).status, 403);
+    assert.equal((await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok' })).status, 200);
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', BODY);
+    assert.ok(proposed.ok);
+    assert.equal((await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`, undefined, { 'x-test-bearer': 'ok' })).status, 200);
+  });
+
+  test('while Workflows is on, the backend the app forked takes only its UI token: an agent\'s shell is refused whatever it sends, and reads stay open', async () => {
+    offerUiTokenToParent({ send: (message) => { uiToken = (message as { token: string }).token; return true; } });
+    uiOnly = true;
+    const refused = { status: 403, body: { error: 'ui_token_required', message: 'Only the Michi app can make this change' } };
+    const put = { policy: BODY, expectedRevision: null };
+    const asAgent = { origin: base.replace(/\/api$/, '') };
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put), refused);
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, asAgent), refused);
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-michi-ui-token': 'guessed' }), refused);
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-michi-ui-proxy': '1' }), refused);
+    // The remote-access bearer token is in remote.env, where an agent's shell reads it: it counts for nothing here.
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok' }), refused);
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok', 'x-michi-ui-proxy': '1' }), refused);
+    process.env.MICHI_REMOTE_ACCESS = '1';
+    assert.deepEqual(await call('PUT', '/delegation-policies/user', put, { 'x-test-bearer': 'ok' }), refused, 'not even with remote access on');
+    delete process.env.MICHI_REMOTE_ACCESS;
+    const proposed = proposeDelegationPolicy(LOCAL, 'n-b', 'chat', BODY);
+    assert.ok(proposed.ok);
+    assert.deepEqual(await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`), refused);
+    assert.deepEqual(await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/discard`), refused);
+    assert.equal(readDelegationPolicy(LOCAL, { scope: 'user' }), null);
+    assert.equal(readDelegationDraft(LOCAL, proposed.result.draftId)?.draft.status, 'pending');
+    assert.equal((await call('GET', '/delegation-policies/user')).status, 200);
+
+    assert.equal((await call('PUT', '/delegation-policies/user', put, { 'x-michi-ui-token': uiToken })).status, 200);
+    assert.equal((await call('DELETE', '/delegation-policies/user?expectedRevision=1', undefined, asAgent)).status, 403);
+    assert.equal((await call('DELETE', '/delegation-policies/user?expectedRevision=1', undefined, { 'x-test-bearer': 'ok', 'x-michi-ui-proxy': '1' })).status, 403);
+    assert.equal((await call('DELETE', '/delegation-policies/user?expectedRevision=1', undefined, { 'x-michi-ui-token': uiToken })).status, 204);
+    assert.equal((await call('POST', `/delegation-policy-drafts/${proposed.result.draftId}/confirm`, undefined, { 'x-test-session': 'ok' })).status, 200);
+  });
+
+  test('while Workflows is off, writes keep their old rule', async () => {
+    assert.equal((await call('PUT', '/delegation-policies/user', { policy: BODY, expectedRevision: null })).status, 200);
   });
 });

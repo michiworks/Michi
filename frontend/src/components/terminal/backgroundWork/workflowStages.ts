@@ -1,4 +1,4 @@
-import { isWorkflowContainerNode, isWorkflowWorkNode, omittedLeafCounts, type WorkflowNodeDto, type WorkflowRunDtoV1 } from 'michi-shared';
+import { isWorkflowContainerNode, isWorkflowScriptRun, isWorkflowWorkNode, omittedLeafCounts, type WorkflowNodeDto, type WorkflowRunDtoV1 } from 'michi-shared';
 import { firstPlainLine } from '../subagents/subagentPresentation';
 import { workflowNodeRows } from '../workflows/workflowPresentation';
 import { cardLeafState, type CardLeafState } from './workflowCardModel';
@@ -49,6 +49,11 @@ function workOf(tree: NodeTree, node: Node): Node[] {
 /** Agents and steps under a node (itself when it is one): what a stage counts. */
 function stepsOf(tree: NodeTree, node: Node): Node[] {
   return workOf(tree, node).filter(isWorkflowWorkNode);
+}
+
+/** The waits under a node (a script's waitFor, U5): shown among a stage's rows, never counted as its work. */
+function waitsOf(tree: NodeTree, node: Node): Node[] {
+  return workOf(tree, node).filter((item) => item.kind === 'watch');
 }
 
 /** A loop that gates on a check, tried a few times, counts attempts; every other loop counts rounds. */
@@ -118,7 +123,8 @@ export function nodeStateIn(tree: NodeTree, node: Node, waiting: ReadonlySet<str
   return isWorkflowContainerNode(node) ? containerState(tree, node, waiting) : leafStateIn(tree, node, waiting);
 }
 
-export type StageState = 'done' | 'failed' | 'running' | 'waiting' | 'queued' | 'stopped';
+/** watch: nothing is at work and the stage waits on something outside (a CR, a pipeline, a time). */
+export type StageState = 'done' | 'failed' | 'running' | 'waiting' | 'watch' | 'queued' | 'stopped';
 
 export interface CardStage {
   key: string;
@@ -128,11 +134,17 @@ export interface CardStage {
   state: StageState;
   /** The agents and steps it counts. */
   leaves: Node[];
+  /** A script stage's waits (U5): listed after a phase's work, never counted. Claude and Kiro stages have none. */
+  waits?: Node[];
+  /** Its step's number in the plan (a script's phaseIndex), so the plan's step 2 is the card's stage 2. */
+  n?: number;
 }
 
-function stageStateOf(tree: NodeTree, node: Node | undefined, leaves: readonly Node[], waiting: ReadonlySet<string>): StageState {
+function stageStateOf(tree: NodeTree, node: Node | undefined, leaves: readonly Node[], waits: readonly Node[], waiting: ReadonlySet<string>): StageState {
   const states = leaves.map((leaf) => leafStateIn(tree, leaf, waiting));
   if (states.includes('waiting') || node?.needsInput) return 'waiting';
+  const watching = node !== undefined && node.status === 'running' && waits.some((wait) => wait.status === 'running');
+  if (watching && !states.some((state) => OPEN.has(state))) return 'watch';
   if (node && (node.status === 'running' || node.status === 'paused')) return node.status === 'paused' ? 'waiting' : 'running';
   if (states.some((state) => OPEN.has(state))) return 'running';
   if (leaves.length === 0) {
@@ -147,16 +159,22 @@ function stageStateOf(tree: NodeTree, node: Node | undefined, leaves: readonly N
 }
 
 /** The run's stages: its phases, else its top-level nodes; a run of loose agents is one stage. */
-export function cardStages(run: Pick<WorkflowRunDtoV1, 'runtime'>, tree: NodeTree, waiting: ReadonlySet<string>, listTitle: string): CardStage[] {
+export function cardStages(run: Pick<WorkflowRunDtoV1, 'runtime' | 'scriptPlan'>, tree: NodeTree, waiting: ReadonlySet<string>, listTitle: string): CardStage[] {
   const phased = tree.top.length > 0 && tree.top.every((node) => node.kind === 'phase');
   const loose = !phased && tree.top.every((node) => !isWorkflowContainerNode(node));
   if (!phased && loose && run.runtime === 'claude') {
     const leaves = tree.top.filter(isWorkflowWorkNode);
-    return leaves.length === 0 ? [] : [{ key: 'all', title: listTitle, leaves, state: stageStateOf(tree, undefined, leaves, waiting) }];
+    return leaves.length === 0 ? [] : [{ key: 'all', title: listTitle, leaves, state: stageStateOf(tree, undefined, leaves, [], waiting) }];
   }
+  // Only a script's waits mark a stage and list among its rows; a Kiro run's watch reads as it always has.
+  const script = isWorkflowScriptRun(run);
   return tree.top.filter((node) => node.kind !== 'watch' || tree.top.length === 1).map((node) => {
     const leaves = stepsOf(tree, node);
-    return { key: node.id, node, title: node.title, leaves, state: stageStateOf(tree, node, leaves, waiting) };
+    const waits = script ? waitsOf(tree, node) : [];
+    return {
+      key: node.id, node, title: node.title, leaves, state: stageStateOf(tree, node, leaves, waits, waiting),
+      ...(waits.length > 0 ? { waits } : {}), ...(node.phaseIndex !== undefined ? { n: node.phaseIndex } : {}),
+    };
   });
 }
 
@@ -164,6 +182,7 @@ export function cardStages(run: Pick<WorkflowRunDtoV1, 'runtime'>, tree: NodeTre
 export function defaultStage(stages: readonly CardStage[]): CardStage | undefined {
   return stages.find((stage) => stage.state === 'waiting')
     ?? stages.find((stage) => stage.state === 'running')
+    ?? stages.find((stage) => stage.state === 'watch')
     ?? stages.find((stage) => stage.state === 'failed')
     ?? [...stages].reverse().find((stage) => stage.state !== 'queued')
     ?? stages[0];
@@ -179,7 +198,7 @@ export function stageCount(run: Pick<WorkflowRunDtoV1, 'omittedLeaves'>, tree: N
     const round = loopRound(tree, node);
     const max = node.loop?.maxIterations;
     if (stage.state === 'queued' || round === 0) return { failed: 0 };
-    if (stage.state === 'running' || stage.state === 'waiting') return { text: max ? `${round}/${max}` : `${loopNoun(node)} ${round}`, failed: 0 };
+    if (stage.state === 'running' || stage.state === 'waiting' || stage.state === 'watch') return { text: max ? `${round}/${max}` : `${loopNoun(node)} ${round}`, failed: 0 };
     return { text: round > 1 ? `×${round}` : undefined, failed };
   }
   if (node && !isWorkflowContainerNode(node)) return { failed: 0 };
@@ -187,6 +206,31 @@ export function stageCount(run: Pick<WorkflowRunDtoV1, 'omittedLeaves'>, tree: N
   const done = states.filter((state) => state === 'completed').length + (omitted.completed ?? 0);
   if (stage.state === 'running' || stage.state === 'waiting') return { text: `${done}/${total}`, failed };
   return { failed };
+}
+
+/** How a stage's agents and steps stand: the open stage's counts, and its band's segments. */
+export interface StageTally {
+  total: number;
+  done: number;
+  running: number;
+  waiting: number;
+  failed: number;
+  queued: number;
+  /** Per agent or step, in order, then the ones the snapshot left out. */
+  states: CardLeafState[];
+}
+
+export function stageTally(run: Pick<WorkflowRunDtoV1, 'omittedLeaves'>, tree: NodeTree, stage: CardStage, waiting: ReadonlySet<string>): StageTally {
+  const omitted = stage.node ? omittedLeafCounts(run, stage.node.id) : omittedLeafCounts(run);
+  const states: CardLeafState[] = [
+    ...stage.leaves.map((leaf) => leafStateIn(tree, leaf, waiting)),
+    ...Object.entries(omitted).flatMap(([status, count]) => Array<CardLeafState>(count ?? 0).fill(status as CardLeafState)),
+  ];
+  const count = (...of: CardLeafState[]) => states.filter((state) => of.includes(state)).length;
+  return {
+    total: states.length, done: count('completed'), running: count('running', 'paused'), waiting: count('waiting'),
+    failed: count('failed'), queued: count('queued'), states,
+  };
 }
 
 /** The line under a selected loop stage: which attempt this is and why the last one did not pass. */
@@ -285,7 +329,7 @@ export function stageRows(tree: NodeTree, stage: CardStage, options: RowOptions)
   const node = stage.node;
   if (!node) return listRows(tree, stage.leaves, 0, stage.key, options);
   if (node.kind === 'loop') return roundRows(tree, tree.kids(node), 0, options);
-  if (node.kind === 'phase') return listRows(tree, stage.leaves, 0, stage.key, options);
+  if (node.kind === 'phase') return listRows(tree, [...stage.leaves, ...(stage.waits ?? [])], 0, stage.key, options);
   if (isWorkflowContainerNode(node)) return listRows(tree, melt(tree, node), 0, stage.key, options);
   return [{ kind: 'leaf', key: node.id, node, state: leafStateIn(tree, node, options.waiting), indent: 0 }];
 }

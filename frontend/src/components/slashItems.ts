@@ -76,9 +76,9 @@ export function buildAgentItems(
  * library skills, then the runtime's).
  */
 export function buildSlashItems(entries: readonly SlashEntry[] | undefined, query: string): SlashItem[] {
-  const all = entries ?? LOCAL_ONLY;
+  const all = (entries ?? LOCAL_ONLY).filter((entry) => entry.menu !== false);
   const q = query.toLowerCase();
-  if (!q) return [...all];
+  if (!q) return all;
   const exact: SlashItem[] = [];
   const groups = { command: { prefix: [] as SlashItem[], rest: [] as SlashItem[] }, skill: { prefix: [] as SlashItem[], rest: [] as SlashItem[] } };
   for (const it of all) {

@@ -2,31 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mergeFeatureList, michiDisabledFeatures } from '../electron/dist/chromiumFeatures.js';
 
-// Chromium 146 (Electron 41) and Chromium 152 names of the same feature.
-const VSYNC = ['VSyncAlignedPresent', 'VSyncAlignedPresentationForScrolling'];
-// ANGLE's Metal backend and Skia Graphite, which runs only on Metal.
-const METAL = ['DefaultANGLEMetal', 'SkiaGraphite'];
+// Chromium 156 (Electron 45) names of vsync-aligned presentation.
+const VSYNC = ['VSyncAlignedPresentation', 'VSyncAlignedPresentationForScrolling'];
 
-test('turns off vsync-aligned presentation and the Metal backend on macOS only', () => {
-  assert.deepEqual(michiDisabledFeatures('darwin', {}), [...VSYNC, ...METAL]);
+test('turns off vsync-aligned presentation on macOS only', () => {
+  assert.deepEqual(michiDisabledFeatures('darwin', {}), VSYNC);
   assert.deepEqual(michiDisabledFeatures('win32', {}), []);
   assert.deepEqual(michiDisabledFeatures('linux', {}), []);
 });
 
 test('MICHI_KEEP_VSYNC_PRESENTATION=1 keeps Chromium default for comparison', () => {
-  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_VSYNC_PRESENTATION: '1' }), METAL);
-  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_VSYNC_PRESENTATION: '0' }), [...VSYNC, ...METAL]);
+  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_VSYNC_PRESENTATION: '1' }), []);
+  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_VSYNC_PRESENTATION: '0' }), VSYNC);
 });
 
-test('keeps the Metal backend without vibrancy, or when MICHI_KEEP_ANGLE_METAL=1', () => {
-  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_NO_VIBRANCY: '1' }), VSYNC);
-  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_ANGLE_METAL: '1' }), VSYNC);
-  assert.deepEqual(michiDisabledFeatures('darwin', { MICHI_KEEP_ANGLE_METAL: '0' }), [...VSYNC, ...METAL]);
-});
-
-test('keeps the Metal backend when windows open with window glass off', () => {
-  assert.deepEqual(michiDisabledFeatures('darwin', {}, false), VSYNC);
-  assert.deepEqual(michiDisabledFeatures('darwin', {}, true), [...VSYNC, ...METAL]);
+// Chromium 156 removed ANGLE's OpenGL backend on macOS: turning off Skia
+// Graphite there crashes the GPU process until GPU acceleration is disabled.
+test('never turns off Skia Graphite or the ANGLE Metal backend', () => {
+  for (const env of [{}, { MICHI_NO_VIBRANCY: '1' }, { MICHI_KEEP_ANGLE_METAL: '0' }]) {
+    const features = michiDisabledFeatures('darwin', env);
+    assert.ok(!features.includes('SkiaGraphite'), JSON.stringify(env));
+    assert.ok(!features.includes('DefaultANGLEMetal'), JSON.stringify(env));
+  }
 });
 
 test('merges into an existing --disable-features value without duplicates', () => {

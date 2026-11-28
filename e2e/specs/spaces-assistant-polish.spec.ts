@@ -67,15 +67,12 @@ for (const palette of ['bone', 'monokai']) test(`Pages and the Michi panel stay 
   await expect(page.locator('.home-page')).toBeVisible();
   await openArea(page, 'spaces');
   const sidebar = page.locator('.spaces-side');
-  await expect(sidebar.getByRole('button', { name: /^All threads/ })).toHaveCount(0);
   await expect(sidebar.locator('[data-workspace="ws-empty"]')).toHaveCount(0);
   await sidebar.getByRole('button', { name: /^Release work/ }).click();
   const home = page.getByRole('main', { name: 'Release work', exact: true });
   await expect(home.getByText('The release is ready for review. Desktop acceptance checks and release notes are the next steps.')).toBeVisible();
-  // Pages has no launcher or window of its own (DESIGN-v2 §1.4): the page keeps the full width.
-  await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);
+  // With the panel closed, the page keeps the full width.
   await expect(home.getByText('Agent updated', { exact: true })).toHaveCount(0);
-  await expect(home.getByText('Agent maintained', { exact: true })).toHaveCount(0);
   // The loading skeleton fades out as an inert copy of the column; measure once it has gone.
   await expect(home.locator('.spaces-arrival-ghost')).toHaveCount(0);
   const column = home.locator('.area-settings__doc');

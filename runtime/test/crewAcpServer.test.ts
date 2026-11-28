@@ -337,6 +337,36 @@ describe('Crew ACP server: sessions', () => {
     });
 });
 
+describe('Crew ACP server: file attachments', () => {
+    async function sentText(prompt: unknown[]): Promise<string> {
+        const gw = new FakeGateway();
+        gw.streams.push(scripted([]));
+        const s = startServer(gw);
+        const sessionId = await s.newSession();
+        const reply = await s.request('session/prompt', { sessionId, prompt });
+        assert.deepEqual(reply.result, { stopReason: 'end_turn' });
+        await s.close();
+        return gw.callsTo('streamChat')[0][1] as string;
+    }
+    const link = { type: 'resource_link', uri: 'file:///tmp/red.png', name: 'red.png', mimeType: 'image/png' };
+
+    test('a file link whose path the text already names is dropped', async () => {
+        const text = await sentText([{ type: 'text', text: 'look at /tmp/red.png' }, link]);
+        assert.doesNotMatch(text, /omitted/);
+        assert.equal(text.split('/tmp/red.png').length - 1, 1);
+    });
+
+    test('a file link whose path the text lacks becomes an attached-file line', async () => {
+        const text = await sentText([{ type: 'text', text: 'look' }, link]);
+        assert.equal(text, 'look\n[Attached file: red.png \u2192 /tmp/red.png]');
+    });
+
+    test('a link that is not a file keeps the omission marker', async () => {
+        const text = await sentText([{ type: 'text', text: 'look' }, { type: 'resource_link', uri: 'https://example.com/a.png', name: 'a.png' }]);
+        assert.equal(text, 'look\n[resource_link attachment omitted]');
+    });
+});
+
 describe('Crew ACP server: cancel', () => {
     test('cancel answers cancelled within the grace even when stop never resolves', async () => {
         const gw = new FakeGateway();
@@ -395,11 +425,66 @@ describe('Crew ACP server: frames', () => {
         return s.updates(sessionId);
     }
 
-    test('an error frame becomes a Crew error chunk', async () => {
-        const updates = await runFrames([frame('error', 'model refused')]);
-        assert.deepEqual(updates, [
-            { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\n**Crew error:** model refused\n' } },
+    async function runFailing(events: CrewChatEvent[]) {
+        const gw = new FakeGateway();
+        gw.streams.push(scripted(events));
+        const s = startServer(gw);
+        const sessionId = await s.newSession();
+        const reply = await s.prompt(sessionId, 'go');
+        await s.close();
+        return { reply, updates: s.updates(sessionId) };
+    }
+
+    test('an error frame rejects the prompt instead of becoming answer text', async () => {
+        const { reply, updates } = await runFailing([frame('error', 'model refused')]);
+        assert.equal(reply.result, undefined);
+        assert.equal(reply.error.code, -32603);
+        assert.match(reply.error.message, /model refused/);
+        assert.deepEqual(reply.error.data, { code: 'prompt_submitted' });
+        assert.deepEqual(updates.filter((u) => u.sessionUpdate === 'agent_message_chunk'), []);
+    });
+
+    test('a partial answer stays visible, then the prompt is rejected and the projection finishes failed', async () => {
+        const { reply, updates } = await runFailing([
+            frame('tool', 'Read file src/a.ts'),
+            frame('chunk', 'partial'),
+            frame('error', 'model refused'),
+            frame('done'),
         ]);
+        assert.equal(reply.error.code, -32603);
+        assert.deepEqual(updates.filter((u) => u.sessionUpdate === 'agent_message_chunk'), [
+            { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial' } },
+        ]);
+        const card = updates.filter((u) => u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update').pop();
+        assert.equal(card?.status, 'failed');
+        assert.equal(updates.some((u) => u.sessionUpdate === 'usage_summary' || u.sessionUpdate === 'session_info_update'), false);
+    });
+
+    test('several error frames are joined, and the rejection never carries a connection marker', async () => {
+        const { reply } = await runFailing([
+            frame('error', 'request timed out'),
+            frame('error', 'bad response stream'),
+        ]);
+        assert.match(reply.error.message, /request took too long; bad reply stream/);
+        assert.doesNotMatch(reply.error.message, /timed out|response stream/);
+    });
+
+    test('an error frame on a turn cancelled mid-stream still answers cancelled', async () => {
+        const gw = new FakeGateway();
+        const sent = deferred();
+        gw.streams.push(async function* (_slot, _message, signal) {
+            yield frame('chunk', 'working');
+            sent.resolve();
+            await new Promise<void>((res) => signal.addEventListener('abort', () => res(), { once: true }));
+            yield frame('error', 'aborted by stop');
+        });
+        const s = startServer(gw);
+        const sessionId = await s.newSession();
+        const pending = s.prompt(sessionId, 'long task');
+        await sent.promise;
+        s.notify('session/cancel', { sessionId });
+        assert.deepEqual((await pending).result, { stopReason: 'cancelled' });
+        await s.close();
     });
 
     test('compacting, notice and non-string content map as specified', async () => {

@@ -36,6 +36,16 @@ describe('buildSlashItems', () => {
   });
 });
 
+describe('buildSlashItems without a compact command', () => {
+  it('leaves the /compact row out of the empty and the typed menu, and lists it by default', () => {
+    const entries = buildSlashEntries({ compact: false });
+    expect(buildSlashItems(entries, '').map((item) => item.name)).not.toContain('compact');
+    expect(buildSlashItems(entries, 'comp').map((item) => item.name)).toEqual([]);
+    expect(buildSlashItems(buildSlashEntries({}), '').map((item) => item.name)).toContain('compact');
+    expect(buildSlashItems(buildSlashEntries({}), 'comp').map((item) => item.name)).toEqual(['compact']);
+  });
+});
+
 describe('matchSlashContext', () => {
   it('matches /agent with trailing space (empty query)', () => {
     expect(matchSlashContext('/agent ', 7)).toEqual({ query: '', command: 'agent' });

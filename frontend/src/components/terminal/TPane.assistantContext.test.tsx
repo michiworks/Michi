@@ -136,7 +136,9 @@ describe('TPane — the assistant context', () => {
     expect(sent.text).toBe('What is left?');
     expect(sent.quotedText).toBe('On screen: Home\n- thread: S7 · move MCP config (michi://node/t7) — Stalled 4 days');
     expect(getAssistantComposer(nodeId).attachments).toEqual([]);
-    expect(screen.queryByText('Thread · S7 · move MCP config')).toBeNull();
+    // The composer's chip is gone; the sent bubble shows the same chip, as the composer did.
+    await waitFor(() => expect(document.querySelector('.assistant-attachments:not(.is-msg)')).toBeNull());
+    expect(document.querySelector('.assistant-attachments.is-msg')?.textContent).toContain('Thread · S7 · move MCP config');
   });
 
   it('an embedded pane does not open itself as a pane on click', async () => {
@@ -175,14 +177,14 @@ describe('TPane — the assistant context', () => {
   it('leaves attach and mention out of the assistant’s composer, keeping them on a worker’s', async () => {
     embeddedNodeId = null;
     const nodeId = await mount();
-    expect(await screen.findByRole('button', { name: 'Mention context or node' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Mention a chat or artifact' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Attach file' })).toBeTruthy();
     act(() => { store.closePane(nodeId); });
     await waitFor(() => expect(panes.openPanes).not.toContain(nodeId));
     embeddedNodeId = nodeId;
     act(() => store.setComposerDraft(nodeId, { value: 'x', mentions: [] }));
     await screen.findByTestId('composer');
-    expect(screen.queryByRole('button', { name: 'Mention context or node' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mention a chat or artifact' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Attach file' })).toBeNull();
     embeddedNodeId = null;
   });

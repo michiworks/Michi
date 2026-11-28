@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 /** Bursts of transcript changes (a streaming reply) re-collect at most this often. */
 const RECOLLECT_MS = 100;
@@ -43,24 +43,31 @@ function collectFindRanges(root: Element, q: string): Range[] {
  * The pane find's one match list for `query` in the transcript under
  * `rootRef`: what its counter counts, its highlight paints and Enter visits.
  * Re-collected as the transcript changes, so a streaming reply's new text
- * is found too.
+ * is found too. Hidden bodies of shut blocks that find mounted (findFolds)
+ * are read like the rest. `recollect` reads the list again at once, for a
+ * visit that has just opened one.
  */
-export function usePaneFindMatches(rootRef: RefObject<HTMLElement | null>, query: string): Range[] {
+export function usePaneFindMatches(rootRef: RefObject<HTMLElement | null>, query: string): [Range[], () => Range[]] {
   const [matches, setMatches] = useState<Range[]>(NO_MATCHES);
-  useEffect(() => {
+  const recollect = useCallback(() => {
     const root = rootRef.current;
     const q = query.trim().toLowerCase();
-    if (!root || !q) {
+    const next = root && q ? collectFindRanges(root, q) : NO_MATCHES;
+    setMatches(next);
+    return next;
+  }, [rootRef, query]);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !query.trim()) {
       setMatches(NO_MATCHES);
       return;
     }
-    const collect = () => setMatches(collectFindRanges(root, q));
-    collect();
+    recollect();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new MutationObserver(() => {
       timer ??= setTimeout(() => {
         timer = undefined;
-        collect();
+        recollect();
       }, RECOLLECT_MS);
     });
     observer.observe(root, { childList: true, subtree: true, characterData: true });
@@ -68,8 +75,8 @@ export function usePaneFindMatches(rootRef: RefObject<HTMLElement | null>, query
       observer.disconnect();
       clearTimeout(timer);
     };
-  }, [rootRef, query]);
-  return matches;
+  }, [rootRef, query, recollect]);
+  return [matches, recollect];
 }
 
 // Briefly flash a DOM Range by overlaying an absolutely-positioned, fading box

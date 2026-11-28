@@ -26,5 +26,16 @@ test('a single-use approval through ask_user: only the approve label approves, a
     assert.deepEqual(await ask(null), { approved: false, reason: 'no_answer' }, 'skipped or timed out');
   }
   assert.deepEqual(await askUserScheduledJobApprover(undefined)(job), { approved: false, reason: 'unavailable' });
+  // The card answers with one press: each question names its approving and declining choice.
+  const marks: unknown[] = [];
+  const capture = async (questions: Array<{ approval?: unknown }>) => { marks.push(questions[0].approval); return null; };
+  await askUserScheduledJobApprover(capture)(job);
+  await askUserThreadMessageApprover(capture)(message);
+  await askUserThreadMessageApprover(capture)({ ...message, offerStopAsking: true });
+  assert.deepEqual(marks, [
+    { approve: 'Delete', decline: 'Cancel' },
+    { approve: 'Send', decline: "Don't send", verb: 'Send to', subject: 'Implementation' },
+    { approve: 'Send', decline: "Don't send", verb: 'Send to', subject: 'Implementation' },
+  ]);
   assert.deepEqual(await askUserThreadMessageApprover(undefined)(message), { approved: false, reason: 'unavailable' });
 });

@@ -1,36 +1,152 @@
-/* Agent-run controls are Button, .t-text-btn and .t-icon-btn; these two need more. */
+/* The parts of an Agent Run's Background work detail only a Run has
+   (approvals, runtime chips, changes, Stop). Its line in the transcript is
+   the subagent line (AgentLineBlocks.css); controls are Button. */
 
-/* The run's name is the pane's title, a text button that opens its metadata. */
-.t-text-btn.agent-run-name {
-  color: var(--term-fg);
-  font-size: var(--fs-lg);
-  font-weight: 700;
-  text-decoration: underline dotted var(--term-line-s);
-  text-underline-offset: 3px;
-}
-.t-text-btn.agent-run-name[aria-expanded='true'] {
-  background: var(--term-hover-bg, var(--term-alt));
+.agent-run-approvals {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 
-/* The Activity view's fold of agent runs: a header row, muted while nothing in it is recent. */
-.agent-runs-fold {
-  color: var(--term-fg);
-  cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
+/* What the run asked for: the permission prompt's parts (PermissionBanner) as a card in the flow. */
+.agent-run-ask {
+  --workflow-card-bg: color-mix(in srgb, var(--term-alt) 32%, var(--term-surface));
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--term-composer-radius);
+  background: var(--workflow-card-bg);
 }
-.agent-runs-fold[data-empty] {
+.agent-run-ask[data-state='pending'] {
+  border-color: var(--term-line-s);
+  background: var(--term-alt);
+}
+.agent-run-ask__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-run-ask__title {
+  flex: 1;
+  min-width: 0;
+  color: var(--term-fg);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.agent-run-ask__answer {
+  flex-shrink: 0;
   color: var(--term-muted);
+  font-size: var(--fs-sm);
 }
-@media (hover: hover) {
-  .agent-runs-fold:hover {
-    background: var(--term-hover-bg, var(--term-alt));
-    color: var(--term-fg);
-  }
+.agent-run-ask__source {
+  margin-top: -4px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
 }
-.agent-runs-fold:active {
-  background: var(--term-hover-bg, var(--term-alt));
+.agent-run-ask__detail {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--term-bg);
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
-.agent-runs-fold:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
+.agent-run-ask__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
+
+/* ── A worktree Run's changes ───────────────────────────────────────────── */
+.agent-run-changes {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-run-changes__note {
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agent-run-changes__note--error { color: var(--term-danger-text); }
+.agent-run-changes__counts {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.agent-run-changes__add { color: var(--term-digest); }
+.agent-run-changes__del { color: var(--term-danger-text); }
+.agent-run-changes__files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  overflow: hidden;
+}
+.agent-run-changes__files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 4px 10px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--term-mid);
+}
+.agent-run-changes__files li + li { border-top: 1px solid var(--term-line); }
+.agent-run-changes__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-ligatures: none;
+}
+
+/* ── In the Background work detail ──────────────────────────────────────── */
+.agent-run-detail-head {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 2px;
+}
+.agent-run-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.agent-run-chip {
+  padding: 0 6px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.agent-run-detail-foot {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 12px;
+}
+.agent-run-detail-foot__bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.agent-run-detail-foot__bar:empty { display: none; }

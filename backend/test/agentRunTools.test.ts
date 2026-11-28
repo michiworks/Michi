@@ -14,6 +14,7 @@ import {
   type AgentRunDtoV1,
   type AgentRunInteractionDtoV1,
   type AgentRunWatchDtoV1,
+  type RunSummaryV1,
 } from 'michi-shared';
 import { createAgentRunToolBridge } from '../src/agents/runToolBridge';
 
@@ -100,6 +101,10 @@ const permissionRequest = (runId: string): AgentRunInteractionDtoV1 => ({
   response: null, createdAt: 2, resolvedAt: null,
 });
 
+const localPermission = (runId: string): AgentRunInteractionDtoV1 => ({ ...permissionRequest(runId),
+  request: { title: 'Approve bash?', detail: 'npm test', approval: { version: 1, approver: 'parent', consequence: 'local',
+    toolName: 'bash', input: { command: 'npm test' } } } });
+
 function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', workspaceId: 'ws-a', parentNodeId: 'node-a' }) {
   const runs = new Map<string, AgentRunDtoV1>();
   const watches = new Map<string, AgentRunWatchDtoV1>();
@@ -109,6 +114,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
   const answers: any[] = [];
   const interactions = new Map<string, AgentRunInteractionDtoV1[]>();
   const cancels: any[] = [];
+  const consumed: string[] = [];
   const emitter = new EventEmitter();
   let spawned = 0;
   const coordinator = {
@@ -154,6 +160,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
     listRuns: (_owner: string, query: { statuses?: AgentRunStatus[] }) => [...runs.values()]
       .filter((item) => !query.statuses || query.statuses.includes(item.status)),
     getWatch: (_owner: string, id: string) => watches.get(id) ?? null,
+    latestPermissionDenial: () => null,
     listInteractions: (_owner: string, runId: string) => interactions.get(runId) ?? [],
     updateWatchCondition: (_owner: string, id: string, condition: any) => {
       const current = watches.get(id);
@@ -184,6 +191,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
         : null;
     },
     spawnWatchHolding: () => null,
+    consumed(_owner: string, id: string) { consumed.push(id); },
     async evaluate(_owner: string, id: string) {
       const current = watches.get(id);
       if (!current || !current.runIds.length) return false;
@@ -202,7 +210,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
     watches: watchCoordinator as any,
     maxWaitMs: 25,
   });
-  return { bridge, runs, watches, interactions, spawnInputs, waits, inputs, answers, cancels, emitter, definitions, coordinator, repository, watchCoordinator };
+  return { bridge, runs, watches, interactions, spawnInputs, waits, inputs, answers, cancels, consumed, emitter, definitions, coordinator, repository, watchCoordinator };
 }
 
 describe('generic Agent Run tools', () => {
@@ -256,6 +264,15 @@ describe('generic Agent Run tools', () => {
     assert.equal(h.spawnInputs.length, 1);
   });
 
+  test('spawn_agent gives the Run its title, on one line and within the limit', async () => {
+    const h = harness();
+    await h.bridge.invoke('spawn_agent', { agentId: 'agent-ready', title: '  Steer\n button   redesign ', task: 'Move Steer' });
+    await h.bridge.invoke('spawn_agent', { agentId: 'agent-ready', title: 'x'.repeat(200), task: 'Long title' });
+    await h.bridge.invoke('spawn_agent', { agentId: 'agent-ready', task: 'No title' });
+    assert.deepEqual(h.spawnInputs.map((input: { title?: string }) => input.title?.length ?? null), [21, 120, null]);
+    assert.equal((h.spawnInputs[0] as { title?: string }).title, 'Steer button redesign');
+  });
+
   test('Run results show the tier asked for and, once an Attempt starts, the one it runs at', async () => {
     const h = harness();
     const asked = run('asked', { status: AgentRunStatus.Queued, startedAt: null, activeAttemptId: null });
@@ -268,11 +285,9 @@ describe('generic Agent Run tools', () => {
 
   test('check_agent and wait_agent say why a cancelled Run stopped', async () => {
     const h = harness();
-    h.runs.set('timed-out', run('timed-out', { status: AgentRunStatus.Cancelled, completedAt: 2 }));
-    h.runs.set('running', run('running'));
-    (h.repository as any).listAttempts = () => [{ error: { version: 1, code: 'wall_time_exceeded', category: 'terminal',
-      message: 'Wall time limit reached: 30 min', retryable: false } }];
     const stopReason = { code: 'wall_time_exceeded', message: 'Wall time limit reached: 30 min' };
+    h.runs.set('timed-out', run('timed-out', { status: AgentRunStatus.Cancelled, completedAt: 2, stopReason }));
+    h.runs.set('running', run('running'));
     assert.deepEqual(((await h.bridge.invoke('check_agent', { runId: 'timed-out' })).run as any).stopReason, stopReason);
     assert.deepEqual(((await h.bridge.invoke('wait_agent', { runId: 'timed-out' })).run as any).stopReason, stopReason);
     assert.equal(((await h.bridge.invoke('check_agent', { runId: 'running' })).run as any).stopReason, undefined);
@@ -323,31 +338,74 @@ describe('generic Agent Run tools', () => {
     assert.equal(h.inputs[1][2].mode, 'immediate');
   });
 
-  test('input to a Run waiting for a permission reports whether it answered or waits as steering', async () => {
+  for (const waitingReason of [AgentRunWaitingReason.Permission, AgentRunWaitingReason.ParentInput]) {
+    test(`a legacy delegated ${waitingReason} permission offers no approval through the parent tools`, async () => {
+      const h = harness();
+      h.runs.set('asking', run('asking', { status: AgentRunStatus.Waiting, waitingReason }));
+      h.interactions.set('asking', [localPermission('asking')]);
+      for (const tool of ['check_agent', 'wait_agent'] as const) {
+        const view = (await h.bridge.invoke(tool, { runId: 'asking' })).run as object;
+        assert.equal('pendingPermission' in view, false);
+        assert.equal('permissionInstructions' in view, false);
+      }
+      for (const text of ['allow', 'deny', 'allow_always']) {
+        await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text }), /cannot answer/);
+        await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text, interactionId: 'perm-1' }), /cannot answer/);
+      }
+      assert.deepEqual([h.answers, h.inputs], [[], []]);
+    });
+  }
+
+  test('check and wait still describe pre-upgrade denials stored on an interaction only', async () => {
     const h = harness();
-    h.runs.set('asking', run('asking', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission }));
-    h.interactions.set('asking', [permissionRequest('asking')]);
-    const answered = await h.bridge.invoke('send_agent_input', { runId: 'asking', text: 'yes', interactionId: 'perm-1' });
-    assert.deepEqual([answered.delivery, answered.accepted], ['answer', true]);
-    assert.deepEqual(h.answers[0].slice(1, 4), ['asking', 'perm-1',
-      { version: 1, text: 'yes', decision: 'allow', answeredBy: { kind: 'parent_agent', nodeId: 'node-a' } }]);
-    assert.equal((await h.bridge.invoke('send_agent_input', { runId: 'asking', text: 'Use the cached copy' })).delivery, 'held_until_permission_answered');
-    assert.equal(h.inputs[0][4], false, 'steering never answers a permission');
+    const child = run('child', { status: AgentRunStatus.Failed });
+    h.runs.set(child.id, child);
+    h.interactions.set(child.id, [{ ...localPermission(child.id), status: 'resolved', resolvedAt: 5,
+      response: { decision: 'deny', reason: 'Access could not be verified' } }]);
+    for (const tool of ['check_agent', 'wait_agent'] as const) {
+      const view = (await h.bridge.invoke(tool, { runId: child.id })).run as { lastDeniedPermission: { tool: string; reason: string } };
+      assert.equal(view.lastDeniedPermission.tool, 'bash');
+      assert.match(view.lastDeniedPermission.reason, /npm test.*Access could not be verified/);
+    }
   });
 
-  test('a permission is answered only by the Run\'s parent, naming the request it read', async () => {
+  test('an addressed call cannot become steering or an answer to a different interaction', async () => {
     const h = harness();
-    h.runs.set('asking', run('asking', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission }));
-    h.interactions.set('asking', [permissionRequest('asking')]);
-    assert.deepEqual(((await h.bridge.invoke('check_agent', { runId: 'asking' })).run as { pendingPermission?: unknown }).pendingPermission,
-      { interactionId: 'perm-1', title: 'Approve bash?', detail: 'curl -X PUT http://127.0.0.1:3000/api' });
-    await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text: 'allow' }), /perm-1:\nApprove bash\?\ncurl -X PUT[^]*interactionId "perm-1"/);
-    await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text: 'allow', interactionId: 'perm-0' }), /interactionId "perm-1"/);
-    const sibling = harness({ kind: 'conversation', ownerUserId: 'owner-a', workspaceId: 'ws-a', parentNodeId: 'node-b' });
-    sibling.runs.set('asking', h.runs.get('asking')!);
-    sibling.interactions.set('asking', h.interactions.get('asking')!);
-    await assert.rejects(sibling.bridge.invoke('send_agent_input', { runId: 'asking', text: 'allow', interactionId: 'perm-1' }), /only the chat or Run that spawned/);
-    assert.deepEqual([h.answers.length, sibling.answers.length], [0, 0]);
+    const child = run('child', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission });
+    h.runs.set(child.id, child);
+    const pending = permissionRequest(child.id);
+    h.interactions.set(child.id, [pending]);
+    const reply = { runId: child.id, interactionId: pending.id, text: 'deny' };
+    for (const invalid of [{ text: 'allow and restart' }, { text: '' }, { interactionId: '' }, { interactionId: null },
+      { interactionId: ' perm-1 ' }, { interactionId: 'old' }, { expectedAttemptId: 'old' }]) {
+      await assert.rejects(h.bridge.invoke('send_agent_input', { ...reply, ...invalid }));
+    }
+    h.interactions.set(child.id, [{ ...pending, attemptId: 'previous-attempt' }]);
+    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    h.interactions.set(child.id, [{ ...pending, status: 'resolved', resolvedAt: 3 }]);
+    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    child.status = AgentRunStatus.Running;
+    child.waitingReason = null;
+    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    child.status = AgentRunStatus.Waiting;
+    child.waitingReason = AgentRunWaitingReason.UserInput;
+    h.interactions.set(child.id, [{ ...pending, kind: 'user_input' }]);
+    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    assert.deepEqual([h.answers, h.inputs], [[], []]);
+    assert.equal((await h.bridge.invoke('send_agent_input', { runId: child.id, text: 'no' })).delivery, 'answer');
+  });
+
+  test('manual and scripted workflow permissions stay with the user even when the proposing chat is the stored parent', async () => {
+    const h = harness();
+    const child = run('child', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.Permission });
+    h.interactions.set(child.id, [permissionRequest(child.id)]);
+    for (const change of [{ invocationMode: AgentRunInvocationMode.Manual }, { workflowRunId: 'script' }]) {
+      h.runs.set(child.id, { ...child, ...change });
+      const view = await h.bridge.invoke('check_agent', { runId: child.id });
+      assert.equal(Object.hasOwn(view.run as object, 'permissionInstructions'), false);
+      await assert.rejects(h.bridge.invoke('send_agent_input', { runId: child.id, interactionId: 'perm-1', text: 'allow' }), /cannot answer/);
+    }
+    assert.deepEqual([h.answers, h.inputs], [[], []]);
   });
 
   test('created Watch is evaluated from committed Run events without Parent polling', async () => {
@@ -384,6 +442,24 @@ describe('generic Agent Run tools', () => {
     assert.equal(h.cancels.length, 0);
   });
 
+  test('wait_agent that returns a fired wake Watch to the turn it wakes withdraws the wake; another turn\'s wait does not', async () => {
+    for (const [parentTurnId, expected] of [['turn-a', ['watch-w']], ['turn-earlier', []]] as const) {
+      const h = harness();
+      h.runs.set('done', run('done', { status: AgentRunStatus.Completed, completedAt: 2 }));
+      h.watches.set('watch-w', {
+        version: 1, id: 'watch-w', ownerUserId: 'owner-a', workspaceId: 'ws-a', runIds: ['done'],
+        condition: { version: 1, kind: 'all' }, completionMode: 'wake', status: 'active', deliveryId: 'delivery-w',
+        requestedTurnId: 'agent-watch-watch-w', parentRunId: null, parentNodeId: 'node-a', parentTurnId, createdAt: 1, firedAt: null,
+      });
+      const result = await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-1' });
+      assert.equal((result.watch as AgentRunWatchDtoV1).status, 'fired');
+      assert.deepEqual(h.consumed, expected, parentTurnId);
+      // Waiting on it again from the same turn finds it fired already and asks again (a withdrawal is a CAS).
+      await h.bridge.invoke('wait_agent', { watchId: 'watch-w', timeoutMs: 25 }, { runtimeToolCallId: 'wait-2' });
+      assert.deepEqual(h.consumed, expected.length ? ['watch-w', 'watch-w'] : [], parentTurnId);
+    }
+  });
+
   test('empty historical Watch is inert and non-fireable', async () => {
     const h = harness();
     h.watches.set('empty', {
@@ -412,5 +488,239 @@ describe('generic Agent Run tools', () => {
     assert.match(text, /Done/);
     assert.equal(text.includes('transcript'), false);
     assert.equal(text.includes('events'), false);
+  });
+});
+
+const branchHeader = (nodeId: string, title: string, overrides: Partial<RunSummaryV1> = {}): RunSummaryV1 => ({
+  version: 1, id: `chat-branch:${nodeId}`, workspaceId: 'ws-a', executor: 'thread', skin: 'task', parentRunId: null,
+  rootRunId: `chat-branch:${nodeId}`, nodeId, caller: { nodeId: 'node-a', turnId: null, messageId: null, toolCallId: null },
+  title, runtime: 'codex', status: 'queued', waitingReason: null, activeAttemptId: null, revision: 0, latestEventSeq: -1,
+  createdAt: 1, startedAt: null, updatedAt: 1, endedAt: null, ...overrides,
+});
+
+type Topic = { title: string; prompt: string; taskClass?: string; profile?: string };
+
+/**
+ * The Agent Run tools with thread Run headers, and a session's spawn_branches
+ * effect that opens n-1, n-2, ... Thread spawns are remembered by operation
+ * id for the process, so each test uses tool call ids of its own.
+ */
+function threadHarness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', workspaceId: 'ws-a', parentNodeId: 'node-a' }) {
+  const h = harness(caller);
+  const headers = new Map<string, RunSummaryV1>();
+  const changes = new EventEmitter();
+  const spawned: Topic[][] = [];
+  const failing = new Set<string>();
+  const state = { refusal: null as string | null, nextNode: 0, gate: null as Promise<void> | null };
+  const spawnBranches = async (topics: Topic[]) => {
+    spawned.push(topics);
+    if (state.gate) await state.gate;
+    if (state.refusal) throw new Error(state.refusal);
+    return topics.filter((topic) => !failing.has(topic.title)).map((topic) => {
+      const nodeId = `n-${++state.nextNode}`;
+      headers.set(`chat-branch:${nodeId}`, branchHeader(nodeId, topic.title));
+      return { title: topic.title, prompt: topic.prompt, chatId: nodeId, nodeId };
+    });
+  };
+  const bridge = createAgentRunToolBridge({
+    caller,
+    activeTurns: { resolve: ({ runtimeToolCallId }: any) => ({ turnId: 'turn-a', messageId: 'message-a', toolCallId: runtimeToolCallId }) },
+    definitions: h.definitions, coordinator: h.coordinator as any, repository: h.repository as any, watches: h.watchCoordinator as any,
+    maxWaitMs: 200,
+    threadRuns: {
+      get: (owner, workspaceId, id) => {
+        const header = headers.get(id);
+        return owner === 'owner-a' && header?.workspaceId === workspaceId ? header : null;
+      },
+      subscribe: (listener) => {
+        changes.on('change', listener);
+        return () => { changes.off('change', listener); };
+      },
+    },
+  });
+  const change = (nodeId: string, overrides: Partial<RunSummaryV1>) => {
+    const id = `chat-branch:${nodeId}`;
+    headers.set(id, { ...headers.get(id)!, ...overrides });
+    changes.emit('change', { ownerUserId: 'owner-a', workspaceId: 'ws-a', runId: id });
+  };
+  return { ...h, bridge, headers, spawned, failing, state, spawnBranches, change };
+}
+
+describe('spawn_agent with surface thread', () => {
+  test('opens spawn_branches\' children through the session\'s effect and returns each one\'s thread Run, node and chat link', async () => {
+    const t = threadHarness();
+    const topics = [{ title: 'Auth', prompt: 'Review auth' }, { title: 'Docs', prompt: 'Fix the docs', taskClass: 'simple_research' }];
+    const result = await t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, { runtimeToolCallId: 'thread-open', spawnBranches: t.spawnBranches });
+    assert.deepEqual(t.spawned, [topics]);
+    assert.equal(t.spawnInputs.length, 0, 'no Agent Run');
+    const runs = result.runs as Array<Record<string, unknown>>;
+    assert.deepEqual(runs.map(({ operationId: _operationId, ...rest }) => rest), [
+      { id: 'chat-branch:n-1', title: 'Auth', nodeId: 'n-1', chatId: 'n-1', link: 'michi://node/n-1', status: 'queued' },
+      { id: 'chat-branch:n-2', title: 'Docs', nodeId: 'n-2', chatId: 'n-2', link: 'michi://node/n-2', status: 'queued' },
+    ]);
+    assert.match(String(runs[0].operationId), /^agent-tool-/);
+    assert.notEqual(runs[0].operationId, runs[1].operationId);
+    assert.equal(result.surface, 'thread');
+    assert.equal('notCreated' in result, false);
+  });
+
+  test('a retried call gets its branches back, also while the first is still opening them; another call opens new ones', async () => {
+    const t = threadHarness();
+    const args = { surface: 'thread', topics: [{ title: 'Auth', prompt: 'Review auth' }] };
+    const meta = { runtimeToolCallId: 'thread-retry', spawnBranches: t.spawnBranches };
+    let open!: () => void;
+    t.state.gate = new Promise<void>((resolve) => { open = resolve; });
+    const first = t.bridge.invoke('spawn_agent', args, meta);
+    const second = t.bridge.invoke('spawn_agent', args, meta);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    open();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual(b.runs, a.runs);
+    const again = await t.bridge.invoke('spawn_agent', args, meta);
+    assert.deepEqual(again.runs, a.runs);
+    assert.equal(t.spawned.length, 1);
+    const other = await t.bridge.invoke('spawn_agent', args, { ...meta, runtimeToolCallId: 'thread-retry-other' });
+    assert.equal((other.runs as any[])[0].nodeId, 'n-2');
+    assert.equal(t.spawned.length, 2);
+  });
+
+  test('title and task make one branch, with its taskClass or profile', async () => {
+    const t = threadHarness();
+    await t.bridge.invoke('spawn_agent', { surface: 'thread', title: ' Auth ', task: ' Review auth ', profile: 'codex-quick' },
+      { runtimeToolCallId: 'thread-single', spawnBranches: t.spawnBranches });
+    assert.deepEqual(t.spawned, [[{ title: 'Auth', prompt: 'Review auth', profile: 'codex-quick' }]]);
+  });
+
+  test('keeps spawn_branches\' partial results, says which topics opened no branch, and retries only those', async () => {
+    const t = threadHarness();
+    t.failing.add('Docs');
+    const topics = [{ title: 'Auth', prompt: 'a' }, { title: 'Docs', prompt: 'b' }, { title: 'No prompt' },
+      { title: 'D', prompt: 'd' }, { title: 'E', prompt: 'e' }, { title: 'Sixth', prompt: 'f' }];
+    const meta = { runtimeToolCallId: 'thread-partial', spawnBranches: t.spawnBranches };
+    const result = await t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, meta);
+    assert.deepEqual(t.spawned, [[topics[0], topics[1], topics[3], topics[4]]], 'the first five, those with a title and a prompt');
+    assert.deepEqual((result.runs as any[]).map((run) => run.title), ['Auth', 'D', 'E']);
+    assert.deepEqual((result.notCreated as any[]).map(({ index, title, reason }) => [index, title, reason]), [
+      [1, 'Docs', 'it did not open: the branch limit was reached, or opening it failed'],
+      [2, 'No prompt', 'a topic needs a title and a prompt'],
+      [5, 'Sixth', 'at most 5 branches open per call'],
+    ]);
+    t.failing.clear();
+    const retried = await t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, meta);
+    assert.deepEqual(t.spawned.at(-1), [topics[1]]);
+    assert.deepEqual((retried.runs as any[]).map((run) => run.title), ['Auth', 'Docs', 'D', 'E']);
+  });
+
+  test('refuses what a branch does not take, names spawn_agent in the shared refusals, and remembers no refused call', async () => {
+    const t = threadHarness();
+    const meta = { runtimeToolCallId: 'thread-refused', spawnBranches: t.spawnBranches };
+    const topics = [{ title: 'Auth', prompt: 'a' }];
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', topics, completionMode: 'wake' }, meta),
+      /^Error: spawn_agent: surface "thread" does not take completionMode\. Fix: Leave it out/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', topics, task: 'x' }, meta), /topics and task were both given/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', task: 'x' }, meta), /one branch needs a title and a task/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', topics: [] }, meta), /Give at least one topic/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, { runtimeToolCallId: 'thread-refused' }),
+      /this session cannot open branch chats/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { topics, task: 'x' }, meta), /topics are branch chats\. Fix: Add surface "thread"/);
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'pane', task: 'x', agentId: 'agent-ready' }, meta), /surface must be "headless" or "thread"/);
+    assert.deepEqual(t.spawned, []);
+    t.state.refusal = 'spawn_branches refused: this thread has reached the branch depth limit (2 levels of agent-spawned branches).';
+    await assert.rejects(t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, meta), /^Error: spawn_agent refused: this thread has reached the branch depth limit/);
+    t.state.refusal = null;
+    const opened = await t.bridge.invoke('spawn_agent', { surface: 'thread', topics }, meta);
+    assert.equal((opened.runs as any[]).length, 1, 'the refused call left nothing behind');
+    const run = threadHarness({ kind: 'agent_run', ownerUserId: 'owner-a', workspaceId: 'ws-a', parentRunId: 'parent', parentAttemptId: 'attempt-a' });
+    await assert.rejects(run.bridge.invoke('spawn_agent', { surface: 'thread', topics }, { spawnBranches: run.spawnBranches }), /an Agent Run has none\. Fix: Use surface "headless"/);
+  });
+
+  test('surface headless is the default said aloud', async () => {
+    const t = threadHarness();
+    await t.bridge.invoke('spawn_agent', { surface: 'headless', agentId: 'agent-ready', task: 'Research' }, { spawnBranches: t.spawnBranches });
+    assert.equal(t.spawnInputs.length, 1);
+    assert.deepEqual(t.spawned, []);
+  });
+});
+
+describe('check_agent, wait_agent and cancel_agent on a thread Run', () => {
+  test('check_agent shows its status, title and chat link, and once it ended where to read its answer', async () => {
+    const t = threadHarness();
+    t.headers.set('chat-branch:n-7', branchHeader('n-7', 'Auth', { status: 'running', startedAt: 2 }));
+    const running = (await t.bridge.invoke('check_agent', { runId: 'chat-branch:n-7' })).run as Record<string, unknown>;
+    assert.deepEqual(running, { id: 'chat-branch:n-7', surface: 'thread', skin: 'task', title: 'Auth', status: 'running', waitingReason: null,
+      runtime: 'codex', nodeId: 'n-7', link: 'michi://node/n-7', createdAt: 1, startedAt: 2, endedAt: null });
+    t.headers.set('chat-branch:n-7', branchHeader('n-7', 'Auth', { status: 'completed', startedAt: 2, endedAt: 3 }));
+    assert.deepEqual(((await t.bridge.invoke('check_agent', { runId: 'chat-branch:n-7' })).run as any).readResult,
+      { tool: 'read_pane_output', arguments: { nodeId: 'n-7', selection: 'last_completed' } });
+    t.headers.set('chat-branch:n-7', branchHeader('n-7', 'Auth', { status: 'failed', endedAt: 3 }));
+    assert.equal(((await t.bridge.invoke('check_agent', { runId: 'chat-branch:n-7' })).run as any).readResult.arguments.selection, 'latest');
+  });
+
+  test('only a thread header of the caller\'s workspace is found', async () => {
+    const t = threadHarness();
+    t.headers.set('chat-branch:elsewhere', branchHeader('elsewhere', 'Other', { workspaceId: 'ws-b' }));
+    t.headers.set('headless-header', { ...branchHeader('x', 'Run'), id: 'headless-header', executor: 'headless' });
+    for (const runId of ['chat-branch:elsewhere', 'headless-header', 'chat-branch:missing']) {
+      for (const tool of ['check_agent', 'wait_agent', 'cancel_agent'] as const) {
+        await assert.rejects(t.bridge.invoke(tool, { runId, timeoutMs: 0 }), /Run not found/, `${tool} ${runId}`);
+      }
+    }
+  });
+
+  test('wait_agent returns at its next change, or with untilTerminal once it ends; a timeout leaves it running', async () => {
+    const t = threadHarness();
+    t.headers.set('chat-branch:n-8', branchHeader('n-8', 'Auth'));
+    const next = t.bridge.invoke('wait_agent', { runId: 'chat-branch:n-8', timeoutMs: 5_000 });
+    setImmediate(() => t.change('n-8', { status: 'running', startedAt: 2 }));
+    const changed = await next;
+    assert.deepEqual([(changed.run as any).status, changed.stillRunning, changed.resultBundle], ['running', true, null]);
+
+    const terminal = t.bridge.invoke('wait_agent', { runId: 'chat-branch:n-8', timeoutMs: 5_000, untilTerminal: true });
+    setImmediate(() => {
+      t.change('n-8', { revision: 1, updatedAt: 3 });
+      setImmediate(() => t.change('n-8', { status: 'completed', endedAt: 4 }));
+    });
+    const ended = await terminal;
+    assert.deepEqual([(ended.run as any).status, ended.stillRunning], ['completed', false]);
+    assert.equal((ended.run as any).readResult.arguments.nodeId, 'n-8');
+
+    t.headers.set('chat-branch:n-9', branchHeader('n-9', 'Slow', { status: 'running' }));
+    const timedOut = await t.bridge.invoke('wait_agent', { runId: 'chat-branch:n-9', timeoutMs: 20 });
+    assert.deepEqual([(timedOut.run as any).status, timedOut.stillRunning], ['running', true]);
+  });
+
+  test('thread input and mixed watch membership name the chat tools without sending or changing a watch', async () => {
+    const t = threadHarness();
+    const runId = 'chat-branch:n-5';
+    t.headers.set(runId, branchHeader('n-5', 'Auth'));
+    t.runs.set('first', run('first'));
+    t.runs.set('second', run('second'));
+    const { watch } = await t.bridge.invoke('watch_agent_runs', { runIds: ['first'], condition: { kind: 'all' } });
+    const watchId = (watch as AgentRunWatchDtoV1).id;
+    for (const [tool, args, message] of [
+      ['send_agent_input', { runId, text: 'Next step' }, /send_to_thread/],
+      ['watch_agent_runs', { runIds: ['second', runId], condition: { kind: 'all' } }, /check_agent.*wait_agent/],
+      ['update_agent_watch', { watchId, addRunIds: ['second', runId] }, /check_agent.*wait_agent/],
+    ] as const) {
+      const result = await t.bridge.invoke(tool, args);
+      const unsupported = result.unsupported as { code: string; message: string; nodeId: string; link: string };
+      assert.deepEqual([result.accepted, result.runId, unsupported.code, unsupported.nodeId, unsupported.link],
+        [false, runId, 'unsupported_for_thread_runs', 'n-5', 'michi://node/n-5']);
+      assert.match(unsupported.message, message);
+    }
+    assert.deepEqual(t.inputs, []);
+    assert.deepEqual([...t.watches.values()], [watch]);
+  });
+
+  test('cancel_agent answers that a thread Run is stopped in its chat, and cancels nothing', async () => {
+    const t = threadHarness();
+    t.headers.set('chat-branch:n-5', branchHeader('n-5', 'Auth', { status: 'running' }));
+    const result = await t.bridge.invoke('cancel_agent', { runId: 'chat-branch:n-5' });
+    assert.deepEqual(result, { version: 1, runId: 'chat-branch:n-5', accepted: false, unsupported: {
+      code: 'unsupported_for_thread_runs',
+      message: 'cancel_agent stops only headless Agent Runs. A thread Run is a chat: open it to stop its turn there.',
+      nodeId: 'n-5', link: 'michi://node/n-5',
+    } });
+    assert.deepEqual(t.cancels, []);
   });
 });

@@ -11,7 +11,7 @@ export function HomeRecommendationsRow() {
   const { prefs, setPref } = usePrefs();
   return (
     <SettingsRow label="Recommendations on Home"
-      description="Pages recommendations, or your custom Home page, with the composer. Off shows only the composer."
+      description="Off shows only the composer, even with a custom Home page."
       control={<Switch on={prefs.homeRecommendations} aria-label="Pages recommendations on Home" onChange={(value) => setPref('homeRecommendations', value)} />} />
   );
 }

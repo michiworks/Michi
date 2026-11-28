@@ -5,6 +5,8 @@ import { resolveBedrockCredentials } from '../../services/bedrockCredentials';
 import { getRuntimeDeps } from '../runtimeDeps';
 import { abortable } from '../runtimeLifecycle';
 import { loadPiAi } from './piAi';
+import { TITLE_INSTRUCTIONS, buildTitleInput, cleanGeneratedTitle } from '../../services/titleGeneration';
+import { log } from '../../services/logger';
 import { getProviderInfo, providerUsesAwsCredentials, resolvePiModel } from './piProviders';
 
 /**
@@ -19,9 +21,23 @@ import { getProviderInfo, providerUsesAwsCredentials, resolvePiModel } from './p
 const RUNTIME_ID = 'pi';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT_TOKENS = 16_000;
+const TITLE_MAX_TOKENS = 256;
 const JSON_ONLY = 'Answer with the JSON object alone: no Markdown fences, no other text.';
 
-export async function completePiStructured(opts: StructuredCompletionOptions): Promise<StructuredCompletion> {
+interface PiTextOptions {
+  system: string;
+  prompt: string;
+  provider?: string | null;
+  model?: string | null;
+  ownerUserId?: string | null;
+  reasoning?: string | null;
+  maxTokens: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/** One tool-less request: credentials, model and the stream loop; the reply text as the model wrote it. */
+async function completePiText(opts: PiTextOptions): Promise<{ text: string; model: string | null; usage: StructuredCompletion['usage'] }> {
   opts.signal?.throwIfAborted();
   // As for a Pi turn: a local backend uses the desktop's own configuration and keys.
   const ownerUserId = process.env.MICHI_CLOUD === '1' ? opts.ownerUserId ?? undefined : undefined;
@@ -31,7 +47,7 @@ export async function completePiStructured(opts: StructuredCompletionOptions): P
   const controller = new AbortController();
   const stop = () => controller.abort();
   opts.signal?.addEventListener('abort', stop, { once: true });
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = opts.timeoutMs;
   const timer = setTimeout(stop, timeoutMs);
   timer.unref?.();
   try {
@@ -56,12 +72,12 @@ export async function completePiStructured(opts: StructuredCompletionOptions): P
     const model = await abortable(resolvePiModel(provider, modelId), controller.signal);
     const reasoning = getProviderInfo(provider)?.supportsReasoning === false ? 'off' : piMod.clampThinkingLevel(model, opts.reasoning ?? 'low');
     const context = {
-      systemPrompt: `${opts.system}\n\n${JSON_ONLY}`,
+      systemPrompt: opts.system,
       messages: [{ role: 'user', content: [{ type: 'text', text: opts.prompt }], timestamp: Date.now() }],
       tools: [],
     };
     for await (const event of piMod.streamSimple(model, context, {
-      ...credentials, reasoning, maxTokens: MAX_OUTPUT_TOKENS, maxRetries: 1, timeoutMs, signal: controller.signal,
+      ...credentials, reasoning, maxTokens: opts.maxTokens, maxRetries: 1, timeoutMs, signal: controller.signal,
     })) {
       if (event.type === 'error') {
         throw new Error(event.reason === 'aborted' ? 'The structured answer was cancelled or timed out' : event.error?.errorMessage || 'The provider returned an error');
@@ -71,7 +87,6 @@ export async function completePiStructured(opts: StructuredCompletionOptions): P
       const text = (message?.content ?? []).filter((part: any) => part?.type === 'text').map((part: any) => String(part.text ?? '')).join('');
       const usage = message?.usage;
       return {
-        value: parseJsonAnswer(text),
         text,
         model: typeof message?.model === 'string' ? message.model : (model?.id ?? modelId ?? null),
         usage: usage ? {
@@ -84,5 +99,52 @@ export async function completePiStructured(opts: StructuredCompletionOptions): P
   } finally {
     clearTimeout(timer);
     opts.signal?.removeEventListener('abort', stop);
+  }
+}
+
+export async function completePiStructured(opts: StructuredCompletionOptions): Promise<StructuredCompletion> {
+  const { text, model, usage } = await completePiText({
+    system: `${opts.system}\n\n${JSON_ONLY}`,
+    prompt: opts.prompt,
+    provider: opts.provider,
+    model: opts.model,
+    ownerUserId: opts.ownerUserId,
+    reasoning: opts.reasoning,
+    maxTokens: MAX_OUTPUT_TOKENS,
+    timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    signal: opts.signal,
+  });
+  return { value: parseJsonAnswer(text), text, model, usage };
+}
+
+export interface PiTitleOptions {
+  userText: string;
+  contextText?: string;
+  provider?: string | null;
+  model?: string | null;
+  ownerUserId?: string | null;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/** A sidebar title from one cheap request. Null when the model gave none or the request failed; a failure is logged, never thrown. */
+export async function generatePiTitle(opts: PiTitleOptions): Promise<string | null> {
+  try {
+    const { text } = await completePiText({
+      system: TITLE_INSTRUCTIONS,
+      prompt: buildTitleInput(opts.userText, opts.contextText),
+      provider: opts.provider,
+      model: opts.model,
+      ownerUserId: opts.ownerUserId,
+      // Off where the model allows it: reasoning shares the output cap on some APIs and would leave no title.
+      reasoning: 'off',
+      maxTokens: TITLE_MAX_TOKENS,
+      timeoutMs: opts.timeoutMs,
+      signal: opts.signal,
+    });
+    return cleanGeneratedTitle(text) || null;
+  } catch (err) {
+    log.warn('chat', 'Pi sidecar title generation failed', { error: err instanceof Error ? err.message : String(err) });
+    return null;
   }
 }

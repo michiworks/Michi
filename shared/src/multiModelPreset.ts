@@ -1,11 +1,12 @@
 /**
- * Workflow presets: a workflow plan (plan v2) saved from a run that worked,
- * run again with `/<name> <task>`. The agent drafts one from a finished run
- * and the user confirms it on a save card; the backend keeps it in SQLite
- * (services/multiModel/graph/presetStore.ts) and expands it into a plan each
- * time it runs (presets.ts). A step's prompt names an argument as `{name}`,
- * `{task}` being the user's request; a lane's runtime names a slot as
- * `slot:<key>`, whose default is the runtime and model the lane runs on.
+ * Workflow presets: a workflow plan (plan v2) saved from a run that worked.
+ * Workflow plans were retired, and with them saving and running presets;
+ * the presets in SQLite (workflow_presets, read-only now) are read here once
+ * more, when the backend converts each into a workflow template in the
+ * personal directory (services/workflows/presetConversion.ts). A step's
+ * prompt names an argument as `{name}`, `{task}` being the user's request; a
+ * lane's runtime names a slot as `slot:<key>`, whose default is the runtime
+ * and model the lane runs on.
  */
 import { GRAPH_LIMITS, isGraphLaneKey, type PlanV2 } from './multiModelGraph';
 
@@ -47,13 +48,6 @@ export interface PresetBody {
   args: PresetArg[];
   slots: PresetSlot[];
   plan: PresetPlan;
-}
-
-export interface PresetV1 extends PresetBody {
-  version: 1;
-  /** 1, and one more each time the preset is overwritten. */
-  revision: number;
-  updatedAt: number;
 }
 
 /** A field of a preset that is wrong, and how to fix it. */
@@ -202,23 +196,4 @@ export function validatePresetBody(value: unknown): ValidatedPresetBody {
   const slots = readSlots(read, raw);
   const plan = readPlan(read, raw, slots);
   return read.problems.length > 0 ? { ok: false, problems: read.problems } : { ok: true, preset: { name, title, whenToUse, args, slots, plan } };
-}
-
-/**
- * propose_multi_model_plan's result for a preset draft, as the receipt reads
- * it: the run whose state keeps the draft, and the draft's revision there.
- */
-export interface PresetDraftProposalResult {
-  status: 'preset_proposed';
-  runId: string;
-  draftRevision: number;
-}
-
-/** Null unless the value is a preset draft's result: a `wfr_` run id and a revision from 1. */
-export function parsePresetDraftResult(value: unknown): PresetDraftProposalResult | null {
-  const raw = record(value);
-  const runId = raw?.runId;
-  if (raw?.status !== 'preset_proposed' || typeof runId !== 'string' || !runId.startsWith('wfr_')
-    || !Number.isSafeInteger(raw.draftRevision) || (raw.draftRevision as number) < 1) return null;
-  return { status: 'preset_proposed', runId, draftRevision: raw.draftRevision as number };
 }

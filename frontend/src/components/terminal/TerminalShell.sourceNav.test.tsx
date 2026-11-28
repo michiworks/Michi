@@ -69,7 +69,6 @@ vi.mock('../../state/chatStore', async () => {
 });
 
 const rail = (name: string) => screen.getByRole('navigation', { name: 'Areas' }).querySelector<HTMLButtonElement>(`[data-area="${name}"]`)!;
-const backBar = () => screen.queryByRole('navigation', { name: 'Back to Pages' });
 
 /**
  * Opens the Space page and waits until its title has reached the shell (the
@@ -92,7 +91,7 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
     });
   });
 
-  it('opens the source popover, continues in Conversations without a banner and preserves the source return location', async () => {
+  it('opens the source popover, continues in Conversations and preserves the source return location', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await openSpacePage();
     fireEvent.click(await screen.findByRole('button', { name: 'from “排查公证失败”' }));
@@ -101,17 +100,14 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
 
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(reveal).toHaveBeenCalledWith('ws-1', 'n1');
-    expect(backBar()).toBeNull();
 
     fireEvent.click(rail('scheduled'));
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
     fireEvent.click(rail('conversations'));
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
-    expect(backBar()).toBeNull();
 
     act(() => { returnToSourceOrigin(); });
     expect(await screen.findByText('Space view')).toBeTruthy();
-    expect(backBar()).toBeNull();
   });
 
   it('going back to Spaces by the rail clears the source return location', async () => {
@@ -121,18 +117,18 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
     const popover = await screen.findByRole('dialog', { name: 'Source: 排查公证失败' });
     fireEvent.click(within(popover).getByRole('button', { name: 'Open full chat' }));
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
-    expect(backBar()).toBeNull();
+    expect(getSourceNavState().back).not.toBeNull();
     fireEvent.click(rail('spaces'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
     fireEvent.keyDown(window, { key: '1', metaKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
-    expect(backBar()).toBeNull();
+    expect(getSourceNavState().back).toBeNull();
   });
 
   it.each([
     ['Open full chat', false],
     ['Continue chatting', true],
-  ])('%s on a progress card opens a banner-free chat and retains the scrolled source location', async (label, composer) => {
+  ])('%s on a progress card opens the chat and retains the scrolled source location', async (label, composer) => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await openSpacePage();
     const doc = await screen.findByTestId('space-doc');
@@ -141,12 +137,10 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
 
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(reveal).toHaveBeenCalledWith('ws-1', 'n-live');
-    expect(backBar()).toBeNull();
     expect(getSourceNavState().focus?.nodeId ?? null).toBe(composer ? 'n-live' : null);
 
     act(() => { returnToSourceOrigin(); });
     const back = await screen.findByTestId('space-doc');
     await waitFor(() => expect(back.scrollTop).toBe(420));
-    expect(backBar()).toBeNull();
   });
 });

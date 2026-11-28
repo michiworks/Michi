@@ -3,7 +3,7 @@ import { bootWithWorkspace, createCustomAgentsMockController, installMockApi } f
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 test.describe('Custom Agents release flow', () => {
-  test('definition → primary Agent → durable Runs → conversion actions', async ({ page }) => {
+  test('saved Agent → primary Agent → durable Runs → conversion actions', async ({ page }) => {
     test.setTimeout(60_000);
     const agents = createCustomAgentsMockController();
     await installMockApi(page, {
@@ -16,22 +16,7 @@ test.describe('Custom Agents release flow', () => {
     });
     await bootWithWorkspace(page, 'Custom Agents E2E');
 
-    await page.keyboard.press('Meta+K');
-    await page.getByText('Open Agent Library', { exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Agent Library' })).toBeVisible();
-    await page.getByRole('button', { name: '+ workspace agent' }).click();
-    await page.getByLabel('agent name').fill('E2E Implementer');
-    await page.getByLabel('agent description').fill('Runs hermetic release checks.');
-    await page.getByLabel('runtime runtime').selectOption('mock');
-    await page.getByLabel('runtime provider').fill('mock');
-    await page.getByLabel('runtime model').fill('flash');
-    await page.getByLabel('agent instructions').fill('Complete the bounded task and report evidence.');
-    await page.getByRole('button', { name: 'Enable' }).click();
-    await expect(page.getByText('enabled', { exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: 'close' }).click();
-    await page.keyboard.press('Meta+K');
-    await page.getByText('Go to home', { exact: true }).click();
+    // The mock backend already has an enabled Agent; Home's composer offers it.
     const switchAgent = page.locator('[title*="Switch agent"]').first();
     await switchAgent.click();
     await page.getByText('E2E Implementer', { exact: true }).click();
@@ -43,29 +28,55 @@ test.describe('Custom Agents release flow', () => {
     await expect(page.getByText('I delegated two durable Agent Runs.')).toBeVisible({ timeout: 5_000 });
     await expect.poll(() => agents.ensureSessionBodies.some((body) => body.agentDefinitionId === 'agent-e2e')).toBe(true);
 
-    const savedCard = page.getByTestId('agent-run-card').filter({ hasText: 'Saved Definition Run' });
-    const ephemeralCard = page.getByTestId('agent-run-card').filter({ hasText: 'Ephemeral fallback Run' });
-    await expect(savedCard).toBeVisible();
-    await expect(savedCard.getByText('Saved Agent completed')).toBeVisible();
-    await expect(ephemeralCard).toBeVisible();
-    await ephemeralCard.getByRole('button', { name: 'Open →' }).click();
+    // Each Run is a subagent line in the reply that started it: no card, no Run pane.
+    const lines = page.getByTestId('subagent-card');
+    await expect(lines).toHaveCount(2);
+    await expect(page.getByTestId('agent-run-card')).toHaveCount(0);
+    const saved = lines.filter({ hasText: 'Saved Agent completed' });
+    await expect(saved).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Permission request' })).toHaveCount(0);
+    const background = page.getByTestId('topbar-background-work');
+    await expect(background).toHaveAccessibleName('Background work · Running 1');
+    agents.denyWrite();
+    const reason = 'The file is outside this Run’s worktree.';
+    await expect(background).toHaveAccessibleName(`Background work · Running 1 · Restricted 1 · Write · ${reason}`);
+    await expect(page.getByText(/Waiting for parent approval|Parent agent · \d+:/)).toHaveCount(0);
+    await expect(page.getByTestId('pending-interaction-actions')).toHaveCount(0);
+    await expect(background.getByText('Restricted')).toBeVisible();
+    const desktop = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(background.getByText('Restricted')).toBeHidden();
+    await expect(background.locator('svg').last()).toBeVisible();
+    const target = await background.boundingBox();
+    expect(target?.width).toBeGreaterThanOrEqual(40);
+    expect(target?.height).toBeGreaterThanOrEqual(40);
+    await background.click();
+    const drawer = page.getByRole('dialog', { name: 'Background work' });
+    await drawer.getByRole('button', { name: 'Ephemeral fallback Run, Running · Restricted' }).click();
+    await expect(drawer.getByRole('group', { name: 'Restricted' })).toContainText(reason);
+    await expect(drawer.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: /^(Allow|Deny)$/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await page.setViewportSize(desktop);
+    await page.screenshot({ path: test.info().outputPath('agent-run-lines.png'), animations: 'disabled' });
+    agents.complete();
+    const done = lines.filter({ hasText: 'Ephemeral Agent completed using the existing test results' });
+    await expect(done).toBeVisible();
+    await expect(background).toHaveAccessibleName(`Background work · Done 2 · Restricted 1 · Write · ${reason}`);
+    await expect(background.getByText('Done')).toBeVisible();
 
-    await expect(page.getByTestId('agent-run-pane')).toBeVisible();
-    await expect(page.getByText('mock capacity fallback')).toBeVisible();
-    await expect(page.getByTestId('pending-interaction-actions')).toBeVisible();
-    await page.getByRole('button', { name: 'Allow' }).click();
-    await expect(page.getByTestId('run-result').getByText('Ephemeral Agent completed after approval')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Close Run Pane' }).click();
+    // The line opens the Background work drawer on the Run, with what only a Run has.
+    await done.locator('button[data-subagent-id]').click();
+    const detail = page.getByTestId('subagent-detail').filter({ has: page.getByTestId('agent-run-detail-head') });
+    await expect(detail).toBeVisible();
+    await expect(detail.getByTestId('agent-run-detail-head')).toContainText('Git worktree');
+    const denied = detail.getByRole('group', { name: 'Restricted' });
+    await expect(denied).toContainText('Write');
+    await expect(denied).toContainText(reason);
+    await page.screenshot({ path: test.info().outputPath('agent-run-drawer.png'), animations: 'disabled' });
     await expect(page.getByTestId('agent-run-pane')).toHaveCount(0);
-    await ephemeralCard.getByRole('button', { name: 'Open →' }).click();
-    await expect(page.getByTestId('run-result').getByText('Ephemeral Agent completed after approval')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Continue as Branch' }).click();
-    await expect(page.getByText('Branch created: continued-node')).toBeVisible();
-    await page.getByRole('button', { name: 'Save as Custom Agent' }).click();
-    await expect(page.getByText('Draft saved: Saved Ephemeral Agent')).toBeVisible();
-    expect(agents.continuedRunIds).toEqual(['run-ephemeral']);
-    expect(agents.savedRunIds).toEqual(['run-ephemeral']);
+    await detail.getByRole('button', { name: 'Continue as branch' }).click();
+    await expect.poll(() => agents.continuedRunIds).toEqual(['run-ephemeral']);
   });
 });

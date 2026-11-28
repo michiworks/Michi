@@ -794,7 +794,7 @@ textarea.michi-db-input {
 }
 .michi-db-group {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   min-width: 0;
   color: var(--term-fg);
@@ -802,6 +802,7 @@ textarea.michi-db-input {
 }
 .michi-db-group__dot {
   display: inline-flex;
+  align-self: center;
 }
 .michi-db-group__count,
 .michi-db-group__sum {

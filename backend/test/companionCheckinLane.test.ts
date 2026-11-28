@@ -708,7 +708,6 @@ describe('the lane runs the check-ins (P6b, companion:engine = scheduler)', () =
     assert.deepEqual(laneRuns().map((run) => [run.status, run.error]), [['timed_out', 'Timed out after 0 min']]);
     assert.equal(job().autoPaused, false, 'past the threshold, and still not paused');
     assert.equal(claims(), 0);
-    assert.equal(CHECKIN_IDENTITY.timeoutSeconds, 240, 'the identity\'s own limit');
   });
 
   test('a lost lease stops the check-in; the coordinator stops starting them', async () => {

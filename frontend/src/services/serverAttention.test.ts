@@ -18,7 +18,7 @@ const NOW = 1_000_000;
 
 function record(overrides: Partial<AttentionNotificationV1> = {}): AttentionNotificationV1 {
   return {
-    id: 'attn-1', key: 'node:n1', kind: 'finished', reason: 'completed', title: 'Fix the build', body: 'Streaming finished',
+    id: 'attn-1', key: 'node:n1', kind: 'finished', reason: 'completed', title: 'Fix the build', body: 'The build passed.',
     target: { type: 'node', nodeId: 'n1', workspaceId: 'ws-1' }, createdAt: NOW, claimedByWindowId: null, claimedAt: null,
     ...overrides,
   };
@@ -76,7 +76,7 @@ describe('presenting server attention', () => {
     expect(claim).toHaveBeenCalledWith('local', 'attn-1', 'this-window');
     expect(shown).toEqual([{
       intent: {
-        key: 'server:local:node:n1', kind: 'finished', reason: 'completed', title: 'Fix the build', body: 'Streaming finished', serverId: 'attn-1',
+        key: 'server:local:node:n1', kind: 'finished', reason: 'completed', title: 'Fix the build', body: 'The build passed.', serverId: 'attn-1',
         target: { type: 'node', nodeId: 'n1', workspaceId: 'ws-1', backendConnectionId: 'local' },
       },
       presentation: { claimed: true, windowFocused: true, replay: false },

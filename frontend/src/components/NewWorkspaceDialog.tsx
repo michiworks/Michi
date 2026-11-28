@@ -5,7 +5,7 @@ import { getElectron } from '../lib/electronBridge';
 import { appendFolders, FOLDER_OVERLAP_MESSAGE, folderConflict, MAX_WORKSPACE_FOLDERS, pathBasename } from '../lib/workspaceFolders';
 import type { FolderEntry } from '../state/chatTypes';
 import { ModalShell } from './ui/ModalShell';
-import { CheckIcon, ChevronDownIcon, CloseIcon, PlusIcon, strokeFor } from './terminal/icons';
+import { CheckIcon, ChevronDownIcon, CloseIcon, FolderPlusIcon, PlusIcon } from './terminal/icons';
 import { Button } from './ui/controls';
 import { remoteRuntimeNames, RemoteRuntimeSummary } from './RemoteRuntimeSummary';
 import { ActionMenu, type ActionMenuEntry } from './ui/ActionMenu';
@@ -281,6 +281,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
   // A window, so its machine menu opens over it.
   return (
     <ModalShell open={open} onClose={onClose} title="New workspace" titleGlyph="▸" width={480} layer="window">
+      <div className="new-workspace-body term-scrollbar">
       <div className={`${ROW} ${FRAME}`}>
         <span className="new-workspace-glyph" aria-hidden>›_</span>
         <label className="new-workspace-label" htmlFor={nameId}>name</label>
@@ -376,7 +377,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
               className="new-workspace-add-folders"
               aria-describedby={foldersHintId}
             >
-              <FolderPlusIcon />
+              <FolderPlusIcon size="lg" />
               Add folders the agent can read and edit
             </button>
             <p className="new-workspace-hint" id={foldersHintId}>Optional. Without folders the agent has no project files.</p>
@@ -415,6 +416,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
         hidden
         onChange={onFallbackChange}
       />
+      </div>
 
       <div className="new-workspace-footer">
         <span className="new-workspace-keys" aria-hidden>⏎ create · esc cancel</span>
@@ -450,25 +452,5 @@ function FolderRow({ folder, isPrimary, onRemove, onMakePrimary }: FolderRowProp
         <CloseIcon aria-hidden="true" />
       </button>
     </div>
-  );
-}
-
-/* ---------- Icons ---------- */
-
-/** A folder with a plus: icons.tsx has no folder-add drawing. */
-function FolderPlusIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeFor(16)}
-      strokeLinejoin="round"
-    >
-      <path d="M2 4h4l1.5 1.5H14v8H2z" />
-      <path d="M8 7.5v4M6 9.5h4" strokeLinecap="round" />
-    </svg>
   );
 }

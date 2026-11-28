@@ -149,17 +149,6 @@ describe('AcpClient subagent routing (per-tool-call Map)', () => {
     };
   }
 
-  function toolCallUpdateMsg(sessionId: string, toolCallId: string, status: string) {
-    return {
-      jsonrpc: '2.0',
-      method: 'session/update',
-      params: {
-        sessionId,
-        update: { sessionUpdate: 'tool_call_update', toolCallId, status },
-      },
-    };
-  }
-
   function listUpdateMsg(subagents: Array<{ sessionId?: string; name?: string; status?: string }>) {
     return {
       jsonrpc: '2.0',
@@ -168,48 +157,30 @@ describe('AcpClient subagent routing (per-tool-call Map)', () => {
     };
   }
 
-  test('concurrent owners: most recently registered wins (LIFO)', () => {
+  test('empty roster does not clear another session\'s parent mappings', () => {
     const { client, makeQueue } = makeTestClient();
     const qA = makeQueue('session-A');
     const qB = makeQueue('session-B');
 
-    // Both sessions trigger subagent tool calls — B is registered second
+    // A delegates first and gets sub-a; then B delegates and gets sub-b.
     client.dispatch(toolCallMsg('session-A', 'tc-1', 'agent'));
-    client.dispatch(toolCallMsg('session-B', 'tc-2', 'spawn'));
-
-    // list_update should route to session-B (most recent)
-    client.dispatch(listUpdateMsg([{ sessionId: 'sub-1', name: 'gpu-coder', status: 'Running' }]));
-
-    const aUpdates = qA.items.filter((i: any) => i.update?.sessionUpdate === 'subagent_list_update');
-    const bUpdates = qB.items.filter((i: any) => i.update?.sessionUpdate === 'subagent_list_update');
-    assert.equal(aUpdates.length, 0, 'session-A (older) should NOT receive the list_update');
-    assert.equal(bUpdates.length, 1, 'session-B (newer) should receive the list_update');
-  });
-
-  test('empty roster does not clear another session\'s parent mappings', () => {
-    const { client, makeQueue } = makeTestClient();
-    makeQueue('session-A');
-    makeQueue('session-B');
-
-    // Both sessions trigger subagent tool calls
-    client.dispatch(toolCallMsg('session-A', 'tc-1', 'agent'));
+    client.dispatch(listUpdateMsg([{ sessionId: 'sub-a', name: 'coder', status: 'Running' }]));
     client.dispatch(toolCallMsg('session-B', 'tc-2', 'agent'));
-
-    // Roster with entries → builds parent mapping for the most recent owner (B)
-    client.dispatch(listUpdateMsg([{ sessionId: 'sub-1', name: 'coder', status: 'Running' }]));
-    assert.equal(client.subagentParentMap.get('sub-1'), 'session-B');
-
-    // B completes. A becomes sole owner. Push a new sub for A.
-    client.dispatch(toolCallUpdateMsg('session-B', 'tc-2', 'completed'));
     client.dispatch(listUpdateMsg([
-      { sessionId: 'sub-2', name: 'researcher', status: 'Running' },
+      { sessionId: 'sub-a', name: 'coder', status: 'Running' },
+      { sessionId: 'sub-b', name: 'researcher', status: 'Running' },
     ]));
-    assert.equal(client.subagentParentMap.get('sub-2'), 'session-A');
 
-    // Empty roster → should clear A's mappings only
+    // Empty roster → resolves to the most recent owner (B) and clears B's mappings only
     client.dispatch(listUpdateMsg([]));
-    // sub-2 was mapped to A → should be cleared
-    assert.equal(client.subagentParentMap.has('sub-2'), false);
+    client.dispatch(toolCallMsg('sub-a', 'child-a', 'grep'));
+    client.dispatch(toolCallMsg('sub-b', 'child-b', 'grep'));
+
+    const activity = (q: { items: any[] }) => q.items
+      .filter((i: any) => i.update?.sessionUpdate === 'subagent_tool_activity')
+      .map((i: any) => i.update.subagentSessionId);
+    assert.deepEqual(activity(qA), ['sub-a'], 'A keeps forwarding its own subagent');
+    assert.deepEqual(activity(qB), [], 'B\'s cleared subagent is no longer forwarded');
   });
 
   test('tool_call without toolCallId does not register ownership', () => {
@@ -240,9 +211,9 @@ test('adapter permission expiry is bound to session and the agent request ID', (
   client.sessionQueues.set('one', { push: (event: unknown) => events.push(event) });
   client.dispatch({ method: '_michi/permission_resolved', params: { sessionId: 'two', requestId: 7 } });
   client.dispatch({ method: '_michi/permission_resolved', params: { sessionId: 'one', requestId: 1001 } });
-  assert.equal(client.pendingPermissions.has(1001), true);
+  assert.equal(client.isSessionBusy('one'), true, 'the approval is still pending');
   client.dispatch({ method: '_michi/permission_resolved', params: { sessionId: 'one', requestId: 7 } });
-  assert.equal(client.pendingPermissions.has(1001), false);
+  assert.equal(client.isSessionBusy('one'), false);
   assert.deepEqual(events, [{ update: { sessionUpdate: 'permission_resolved', requestId: 1001 } }]);
 });
 
@@ -284,7 +255,7 @@ test('a rejecting client answers every permission request itself and never queue
     { jsonrpc: '2.0', id: 41, result: { outcome: { outcome: 'selected', optionId: 'no' } } },
     { jsonrpc: '2.0', id: 42, result: { outcome: { outcome: 'cancelled' } } },
   ]);
-  assert.equal(client.pendingPermissions.size, 0);
+  assert.equal(client.isSessionBusy('s'), false, 'nothing left pending');
   client.proc = null;
 });
 

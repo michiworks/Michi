@@ -79,10 +79,9 @@ describe('MaintenanceWatches', () => {
     expect(maintenance.changeWatch).toHaveBeenCalledWith('watch-1', { enabled: true });
   });
 
-  it('offers no way to add a watch: with none left, there is no Watches section', () => {
+  it('with none left, there is no Watches section', () => {
     render(<MaintenanceWatches maintenance={state([])} />);
     expect(screen.queryByRole('region', { name: 'Watches' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add a watch' })).toBeNull();
     expect(screen.getByLabelText('Instructions for this workspace')).toBeTruthy();
   });
 

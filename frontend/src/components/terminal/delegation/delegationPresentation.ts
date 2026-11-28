@@ -7,12 +7,14 @@ import type {
 export const SCOPE_LABEL: Record<DelegationScope, string> = { user: 'Your defaults', workspace: 'This workspace', chat: 'This chat' };
 
 export const NATIVE_MODES: ReadonlyArray<{ value: NativeSubagentMode; label: string; description: string }> = [
-  { value: 'prompt', label: 'Prompt only', description: 'Claude is told the policy and may still use its own subagents.' },
-  { value: 'redirect', label: 'Redirect', description: 'Michi stops Claude’s own subagent calls and has it use the policy’s profiles.' },
+  { value: 'prompt', label: 'Allowed', description: 'Agents are told the routes and may still use their runtime’s own subagents.' },
+  { value: 'redirect', label: 'Use routes', description: 'Claude Code’s own subagents are stopped; Codex and Kiro are told to use the routes.' },
 ];
 export const NATIVE_LABEL = Object.fromEntries(NATIVE_MODES.map((mode) => [mode.value, mode.label])) as Record<NativeSubagentMode, string>;
 
-export const ACCESS_LABEL: Record<DelegationAccess, string> = { read_only: 'Read-only', git_worktree: 'Git worktree' };
+export const ACCESS_LABEL: Record<DelegationAccess, string> = { read: 'Read-only', scoped_write: 'Selected folders', write: 'Whole workspace' };
+
+export const folderCountLabel = (count: number) => `${count} ${count === 1 ? 'folder' : 'folders'}`;
 
 /** simple_research → Simple research. */
 export function taskClassLabel(taskClass: string): string {
@@ -20,9 +22,26 @@ export function taskClassLabel(taskClass: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : taskClass;
 }
 
+/**
+ * A model id as words, for when no catalog names it: the provider prefix goes,
+ * the dashes become spaces, except GPT keeps its version.
+ * openai.gpt-6.2-astra → GPT-6.2 Astra.
+ */
+export function modelIdLabel(modelId: string): string {
+  const words = modelId.replace(/^[a-z0-9-]+\./i, '').split(/[-_\s]+/).filter(Boolean);
+  if (words.length === 0) return modelId;
+  return words.map((word) => (/^(gpt|llm|ai)$/i.test(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1))).join(' ')
+    .replace(/^GPT (?=\d)/, 'GPT-');
+}
+
 /** ultrafast → Ultrafast. */
 export function tierLabel(tier: string): string {
   return tier[0].toUpperCase() + tier.slice(1);
+}
+
+/** The limits one by one, for the card's pills: "3 at once per chat", "10 min per run". */
+export function limitParts(limits: DelegationLimitsV1 = {}): string[] {
+  return limitsSummary(limits).split(' · ').filter(Boolean);
 }
 
 /** 600000 → "10", 90000 → "1.5": a wall time in minutes, to a tenth. */
@@ -51,11 +70,15 @@ export type DelegationChange =
   | { kind: 'profile'; name: string; change: 'Added' | 'Removed' | 'Changed'; profile: DelegationProfileV1; was?: DelegationProfileV1 }
   | { kind: 'native'; from: NativeSubagentMode; to: NativeSubagentMode }
   | { kind: 'limits'; from: string; to: string }
-  | { kind: 'guidance' };
+  | { kind: 'guidance' }
+  /** Confirming turns the policy on or off. */
+  | { kind: 'enabled'; on: boolean };
 
 const resolve = (policy: DelegationPolicyBodyV1, rule: DelegationRuleV1): ResolvedRule => ({ rule, profile: policy.profiles[rule.profile] });
 const sameProfile = (a: DelegationProfileV1 | undefined, b: DelegationProfileV1 | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const sameTarget = (a: ResolvedRule, b: ResolvedRule) => a.rule.access === b.rule.access && sameProfile(a.profile, b.profile);
+const sameTarget = (a: ResolvedRule, b: ResolvedRule) => a.rule.access === b.rule.access && a.rule.worktreeBase === b.rule.worktreeBase
+  && (a.rule.writable ?? []).length === (b.rule.writable ?? []).length
+  && (a.rule.writable ?? []).every((folder) => b.rule.writable?.includes(folder)) && sameProfile(a.profile, b.profile);
 
 /** The profiles no rule names, which no rule line shows, though spawn_agent can still run them by name. */
 export function unusedProfiles(policy: DelegationPolicyBodyV1): string[] {
@@ -66,6 +89,8 @@ export function unusedProfiles(policy: DelegationPolicyBodyV1): string[] {
 /** What saving `next` over `current` changes, rule by rule (a rule is its task class), then the profiles no rule uses. */
 export function policyChanges(current: DelegationPolicyBodyV1, next: DelegationPolicyBodyV1): DelegationChange[] {
   const changes: DelegationChange[] = [];
+  const on = next.enabled !== false;
+  if ((current.enabled !== false) !== on) changes.push({ kind: 'enabled', on });
   const before = new Map(current.rules.map((rule) => [rule.taskClass, resolve(current, rule)]));
   for (const rule of next.rules) {
     const now = resolve(next, rule);

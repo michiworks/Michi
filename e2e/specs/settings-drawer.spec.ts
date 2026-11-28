@@ -35,10 +35,13 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   await expect(areaButton(page, 'conversations')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.terminal-topbar')).toHaveAttribute('data-page', originalPage!);
   expect(await page.locator('.terminal-topbar-breadcrumb').allTextContents()).toEqual(originalCrumb);
-  // A window centred over the page, not a drawer at its edge.
+  // A window centred over the page, not a drawer at its edge; the preview beside it, on screen.
   const bounds = (await drawer.boundingBox())!;
   expect(bounds.width).toBe(880);
   expect(Math.abs(bounds.x + bounds.width / 2 - 720)).toBeLessThanOrEqual(1);
+  const preview = (await drawer.getByRole('complementary', { name: 'Preview' }).boundingBox())!;
+  expect(preview.x).toBeGreaterThan(bounds.x + bounds.width);
+  expect(preview.x + preview.width).toBeLessThanOrEqual(1440);
   expect(bounds.y).toBeGreaterThan(0);
   expect(bounds.y + bounds.height).toBeLessThan(1000);
   await page.screenshot({ path: resolve(evidence, `global-settings-${palette}.png`) });
@@ -102,6 +105,28 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   expect(errors).toEqual([]);
 });
 
+test('a desktop browser can open Update from Settings or search and check the serving machine', async ({ page }) => {
+  const revision = 'a'.repeat(40);
+  const status = { supported: true, branch: 'dev', current: { version: '1.0.0', revision }, job: null };
+  await installMockApi(page, { custom: async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/self-update') await route.fulfill({ json: status });
+    else if (path === '/api/self-update/check' && route.request().method() === 'POST') {
+      await route.fulfill({ json: { ...status, state: 'current', latest: revision, commits: [], total: 0, checkedAt: new Date().toISOString() } });
+    } else return false;
+    return true;
+  } });
+  await bootWithWorkspace(page, 'Web update');
+  const settings = await openSettings(page);
+  await settings.getByRole('group', { name: 'App', exact: true }).getByRole('button', { name: 'Update', exact: true }).click();
+  const check = settings.getByRole('button', { name: 'Check for updates' });
+  await expect(check).toBeVisible();
+  await settings.getByRole('searchbox').fill('check for updates');
+  await settings.getByRole('region', { name: 'Search results' }).getByRole('button', { name: /App › Update/ }).click();
+  await check.click();
+  await expect(settings.getByText('Up to date with dev (aaaaaaa).')).toBeVisible();
+});
+
 test('a stalled settings category does not block Appearance or category navigation', async ({ page }) => {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -120,7 +145,7 @@ test('a stalled settings category does not block Appearance or category navigati
     // The idle prefetch may request the chunk before this visit does; either waits on the stall.
     await selectSettingsSection(page, 'Notifications');
     await expect.poll(() => requested).toBe(true);
-    await expect(drawer.getByRole('status')).toHaveText('Loading settings…');
+    await expect(drawer.getByRole('status', { name: 'Loading' })).toBeVisible();
     await selectSettingsSection(page, 'Appearance');
     await expect(drawer.getByText('Palette', { exact: true })).toBeVisible();
     await expect(drawer.getByRole('status')).toHaveCount(0);

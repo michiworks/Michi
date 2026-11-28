@@ -70,9 +70,20 @@ export function sanitizeThreadTitle(title: string | null | undefined): string {
 }
 
 /**
+ * The line a collaboration turn's own message carries: a thread message or
+ * a thread reply, which no person wrote. The user's view folds such turns, so the agent's answer reaches the
+ * user only when they open the fold, or through show_to_user (backend
+ * agents/showToUser.ts). It goes in the text the runtime receives for that
+ * turn, never in the stable system prompt or the first-turn prefix.
+ */
+export const FOLDED_TURN_NOTE = 'Your answer to this turn is folded in the user\'s view: the user sees it only if they open the fold. '
+  + 'If the user needs to know something from this turn, call show_to_user with a message that reads on its own.';
+
+/**
  * Builds the text the receiving runtime gets and the receiving thread stores.
  * `replyReturns`: the sender gets this turn's answer back on its own (it sent
  * with wait or wake), so the receiver is told not to send it a second time.
+ * The header ends with FOLDED_TURN_NOTE: the user's view folds this turn.
  */
 export function formatThreadMessage(input: { fromNodeId: string; fromTitle?: string | null; text: string; replyReturns?: boolean }): string {
   const title = sanitizeThreadTitle(input.fromTitle);
@@ -83,6 +94,7 @@ export function formatThreadMessage(input: { fromNodeId: string; fromTitle?: str
     input.replyReturns
       ? 'The sender receives this turn\'s answer automatically: answer here, and do not also send it with send_to_thread.'
       : `Reply by answering here (the sender can read this turn with read_pane_output), or call send_to_thread with nodeId "${input.fromNodeId}" to message the sender. Routine replies within the user's task do not need another approval.`,
+    FOLDED_TURN_NOTE,
   ].join('\n') + THREAD_MESSAGE_BODY_MARKER + input.text;
 }
 
@@ -92,7 +104,9 @@ export const ASSISTANT_THREAD_MESSAGE_TITLE = 'Michi assistant';
 /**
  * The variant for messages from the Michi assistant, which works across
  * workspaces. The receiver cannot message the assistant back, so the reply
- * is simply its answer in this turn.
+ * is simply its answer in this turn. No FOLDED_TURN_NOTE: what the assistant
+ * sent was the user's own request, approved word for word, as a Companion
+ * follow-up is, so it is no collaboration turn.
  */
 export function formatAssistantThreadMessage(input: { text: string }): string {
   return [
@@ -125,8 +139,9 @@ const THREAD_REPLY_NOTICES: Record<Exclude<ThreadReplyOutcome, 'completed'>, str
  * The text a thread reply's turn sends to the sender's runtime and stores in
  * the sender's thread: the other thread's answer to a message the sender
  * sent with wake. Same framing as formatThreadMessage: written by a peer
- * agent, not the user. `text` is the (bounded) answer; `truncated` points to
- * read_pane_output for the rest.
+ * agent, not the user, and folded in the user's view (FOLDED_TURN_NOTE).
+ * `text` is the (bounded) answer; `truncated` points to read_pane_output for
+ * the rest.
  */
 export function formatThreadReply(input: {
   fromNodeId: string;
@@ -150,6 +165,7 @@ export function formatThreadReply(input: {
     `Outcome: ${input.outcome}.`,
     ...(input.truncated ? [`The reply is truncated; read all of it with read_pane_output ${readArgs}.`] : []),
     `Continue the user's task with it; to answer that thread, call send_to_thread with nodeId "${input.fromNodeId}".`,
+    FOLDED_TURN_NOTE,
   ].join('\n');
   const reply = input.text.trim();
   const body = input.outcome === 'completed'

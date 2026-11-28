@@ -234,13 +234,17 @@ describe('useSpacesFirstRun', () => {
     expect(readSpacesFirstRun('local').data?.workspaces[0].firstRun?.state).toBe('queued');
   });
 
-  it('never starts or queues a first run on a remote connection', async () => {
+  it('starts and retries a remote connection’s first run on that connection', async () => {
+    api.start.mockResolvedValue(status([run('reading', 1, 4)]));
+    api.retry.mockResolvedValue(status([run('queued', 0, 4)]));
     await act(async () => {
       await startSpacesFirstRunVisit('remote-box');
       await retrySpacesFirstRunNow('remote-box', 'remote:remote-box:ws-1');
     });
-    expect(api.start).not.toHaveBeenCalled();
-    expect(api.retry).not.toHaveBeenCalled();
+    expect(api.start).toHaveBeenCalledWith('remote-box');
+    expect(api.retry).toHaveBeenCalledWith('remote-box', 'remote:remote-box:ws-1');
+    expect(readSpacesFirstRun('remote-box').data?.workspaces[0].firstRun?.state).toBe('queued');
+    expect(readSpacesFirstRun('local').data).toBeNull();
   });
 });
 

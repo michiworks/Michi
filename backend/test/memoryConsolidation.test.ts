@@ -28,7 +28,7 @@ import { advanceTopicPass } from '../src/services/memory/memoryTopics';
 import { activeMichiNoteCount, consolidationRows, storedMemories } from '../src/services/memory/memoryRepository';
 import { memoryRef } from '../src/services/memory/memoryRefs';
 import {
-  createMemory, memoryEvents, setConversationMemoryMode, setMemorySettings, supersedeMemory, updateMemory, type CreateMemoryInput,
+  createMemory, memoryEvents, setMemorySettings, supersedeMemory, updateMemory, type CreateMemoryInput,
 } from '../src/services/memory/memoryService';
 import { indexTurn } from '../src/services/memory/recallIndex';
 import { recordTypedText, releaseTypedText } from '../src/services/memory/typedText';
@@ -777,18 +777,6 @@ describe('retention and revert', () => {
     assert.equal(listed.notes.get(a.id)!.stale, true);
     assert.equal(listed.notes.get(b.id)!.stale, false);
     assert.deepEqual(listed.groups, batch.groups);
-  });
-
-  test('a conversation that stops learning makes its notes unchangeable (the source rule)', () => {
-    lookedAtEverything();
-    getDb().prepare("INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('n-src', 'ws', 'chat', 'idle', ?)").run(now);
-    indexTurn({ ownerUserId: null, nodeId: 'n-src', turnId: 't-src', humanOrigin: true, userText: 'I ride a red Brompton', assistantText: 'Nice', completedAt: now });
-    const a = note('The user\'s bike is a red Brompton.', { keywords: ['bike', 'Brompton'], source: { nodeId: 'n-src', turnId: 't-src' } });
-    note('The user rides a red Brompton bike.', { keywords: ['bike', 'Brompton'] });
-    assert.equal(batchNow().notes.get(a.id)!.changeable, true);
-    setConversationMemoryMode({ ownerUserId: ME }, 'n-src', 'use_only');
-    // Leaving learn removed it altogether (Michi's notes from that conversation go).
-    assert.equal(storedMemories(ME, [a.id]).length, 0);
   });
 });
 

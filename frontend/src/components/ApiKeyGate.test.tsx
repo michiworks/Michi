@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentStatus } from '../services/api';
 
@@ -28,6 +28,7 @@ vi.mock('../state/prefs', () => ({
 }));
 
 import ApiKeyGate from './ApiKeyGate';
+import { saveProviderKey, verifyProviderKey } from '../services/api';
 
 const deepseek = {
   id: 'deepseek',
@@ -204,6 +205,40 @@ describe('ApiKeyGate', () => {
     await act(async () => { screen.getByRole('button', { name: 'Retry' }).click(); });
     setStore({ agentStatusUnreachable: false, agentStatus: status() });
     await waitFor(() => expect(screen.queryByText('Backend not reachable')).toBeNull());
+  });
+
+  it('names a failed save in plain words, with the raw error only under Details', async () => {
+    vi.mocked(saveProviderKey).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    store.agentStatus = cerebrasWithoutKey();
+    view = render(<ApiKeyGate />);
+    const input = await screen.findByPlaceholderText('Cerebras API key');
+    fireEvent.change(input, { target: { value: 'csk-123' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Get Started' })); });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Couldn’t save the key');
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+    const details = screen.getByRole('dialog').querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('pre')!.textContent).toBe('Failed to fetch');
+    expect(screen.getByRole('dialog').textContent).not.toContain('Something went wrong');
+  });
+
+  it("says the key couldn't be verified and keeps the provider's answer under Details", async () => {
+    vi.mocked(verifyProviderKey).mockResolvedValueOnce({ ok: false, error: '{"error":{"type":"authentication_error"}}' })
+      .mockResolvedValueOnce({ ok: false });
+    store.agentStatus = cerebrasWithoutKey();
+    view = render(<ApiKeyGate />);
+    fireEvent.change(await screen.findByPlaceholderText('Cerebras API key'), { target: { value: 'csk-123' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Verify' })); });
+
+    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t verify the key');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('details pre')!.textContent).toBe('{"error":{"type":"authentication_error"}}');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Verify' })); });
+    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t verify the key');
+    expect(dialog.querySelector('details')).toBeNull();
   });
 
   it("does not block the app on a remote backend's outage", () => {

@@ -213,9 +213,3 @@ export function setWorkspaceBackend(workspaceId: string, backend: string): void 
   getDb().prepare('UPDATE workspaces SET backend = ?, updated_at = ? WHERE id = ?')
          .run(backend, Date.now(), workspaceId);
 }
-
-export function getWorkspaceBackend(workspaceId: string): string | null {
-  const row = getDb().prepare('SELECT backend FROM workspaces WHERE id = ?')
-                     .get(workspaceId) as { backend: string | null } | undefined;
-  return row?.backend ?? null;
-}

@@ -6,16 +6,17 @@ import { reportConversationNoChange } from '../../services/scheduledJobs/convers
 import { chatSettingsTool } from '../../services/chatSettings';
 import { michiDocsTool } from '../../services/michiDocs';
 import { michiSkillsTool } from '../../services/skills/michiSkillsTool';
+import { listWorkflowsTool } from '../../services/workflows/listWorkflowsTool';
 import { spawnBranchesOffered } from '../../services/spawnLimits';
-import type { AgentToolBridge } from "../toolBridge";
+import type { AgentToolBridge, SpawnedBranch } from "../toolBridge";
 import {
     AGENT_RUN_TOOL_NAMES,
-    type AgentRunToolName,
     type AgentRunToolInvoker,
 } from "../runToolBridge";
 import {
     listEnabledBuiltinTools,
     AGENT_RUN_TOOL_DEFINITIONS,
+    agentRunToolDefinition,
     SUBMIT_AGENT_RESULT_DEFINITION,
     type ParamField,
     type ParamObjectShape,
@@ -23,6 +24,8 @@ import {
 } from "../builtinTools";
 import { getRuntimeDeps } from "../runtimeDeps";
 import { listReadyModelsTool, proposeMultiModelPlanTool, type MultiModelToolCaller } from "../multiModelTool";
+import { proposeWorkflowTool, runWorkflowTool } from "../workflowScriptTool";
+import { LOCAL_AGENT_OWNER_ID } from "../../services/agentOwner";
 import {
     inspectPaneTool,
     readPaneOutputTool,
@@ -38,9 +41,10 @@ import { executeFind } from "../tools/find";
 import { executeWrite } from "../tools/write";
 import { executeEdit } from "../tools/edit";
 import { executeBash } from "../tools/bash";
-import { resolveShowImage } from "michi-runtime/internal/core/showImage";
+import { imageEventPayload, resolveShowImage, shownImage, type ShownImage } from "michi-runtime/internal/core/showImage";
 import { prepareShowBlocks } from "../showBlocks";
 import { askUserThreadMessageApprover, sendToThreadTool } from "../threadMessageTool";
+import { showToUserTool } from "../showToUser";
 import { askUserScheduledJobApprover, scheduledJobTool, type ScheduledJobToolName } from "../scheduledJobTools";
 import { memoryTool } from "../memoryTools";
 import { MEMORY_TOOL_LABELS } from "../memoryToolNames";
@@ -65,9 +69,11 @@ const ARTIFACT_TOOL_LABELS: Record<ArtifactToolName, string> = {
     delete_artifact: "Delete artifact",
 };
 import type { NormalizedEvent } from "../../services/chatEvents";
-import type { RuntimeSessionOwner, RuntimeToolProfile } from "../types";
+import { RUN_EXTERNAL_TOOL_NAMES, isRunExternalTool, type AgentRunToolCallMeta } from 'michi-runtime/internal/contract/tools';
+import type { RuntimePermissionBroker, RuntimeSessionOwner, RuntimeToolProfile } from "../types";
 import {
     SUBMIT_AGENT_RESULT_TOOL,
+    invokeRunExternalTool,
     type RunWorkerToolProfile,
 } from "../runs/runWorkerTools";
 import { assistantToolsFor, runAssistantTool } from "../../assistant/tools";
@@ -77,8 +83,12 @@ import { PAGE_WRITE_TOOL_NAMES } from 'michi-shared';
 import { PAGE_TOOL_NAMES, type ActivePageTurnAttributionGetter, type PageToolName } from '../pageToolNames';
 import { runPageTool } from '../pageTools';
 import { isMaintenanceProfile } from '../maintenancePolicy';
+import { scriptWorkflowsFeature } from '../../services/workflows/featureGate';
+import { isScriptRunBranch } from '../../services/workflows/store';
+import { SUBMIT_RESULT_DESCRIPTION, SUBMIT_RESULT_TOOL, submitResultText, workflowStepFor } from '../../services/workflows/structuredResult';
 import { buildPiTodoTool, type PiTodoList } from './piTodoTool';
 import { buildPiAskUserTool, piAskUserChannel, type PiUserInputRequester } from './piAskUser';
+import { PI_EXIT_PLAN_TOOL } from './piModes';
 
 /**
  * Build the AgentTool[] array fed to pi-agent-core.
@@ -130,9 +140,16 @@ export interface BuildPiToolsOpts {
      * catalogs) → neither, and such an approval fails closed.
      */
     requestUserInput?: PiUserInputRequester;
+    /**
+     * Present only in a chat with work modes (PiSession.supportsModes): the
+     * catalog then offers exit_plan_mode, which resolves with the tool's result text.
+     */
+    exitPlanMode?: (plan: string, signal?: AbortSignal) => Promise<string>;
     /** Session-bound generic Agent tools resolved by PiSession. */
     agentRunTools?: AgentRunToolInvoker | null;
     owner?: RuntimeSessionOwner;
+    runPermissionBroker?: RuntimePermissionBroker;
+    askRunPermission?: (name: string, input: Record<string, unknown>, signal?: AbortSignal) => Promise<boolean>;
     toolProfile?: RuntimeToolProfile;
     /** Canonical attribution for this session's currently owning send. */
     getActivePageTurnAttribution?: ActivePageTurnAttributionGetter;
@@ -245,11 +262,12 @@ function buildPiAssistantTools(opts: BuildPiToolsOpts): any[] {
 
 /** Finds an image in the session's folder and shows it in the reply; the model never reads it. */
 function showPiImage(cwd: string, emitImage: BuildPiToolsOpts["emitImage"], inputPath: string, caption: string | undefined):
-    { relPath: string; mimeType: string; size: number } | { error: string } {
+    ShownImage | { error: string } {
     const r = resolveShowImage(cwd, inputPath);
     if (!r.ok) return { error: r.error };
-    emitImage?.({ kind: "host_event", type: "image", payload: { path: r.relPath, caption, mimeType: r.mimeType, size: r.size } });
-    return { relPath: r.relPath, mimeType: r.mimeType, size: r.size };
+    const shown = shownImage(r);
+    emitImage?.({ kind: "host_event", type: "image", payload: imageEventPayload(shown, caption) });
+    return shown;
 }
 
 /**
@@ -334,6 +352,11 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
             case "michi_skills":
                 return { name: t.name, label: "Michi skills", description: t.description, parameters,
                     execute: async (_id: string, args: any) => michiSkillsTool(args) };
+            case "list_workflows":
+                // Chat-only, like Artifacts: the workspace and owner come from the calling thread.
+                if (chatNodeOf(opts.owner) === undefined) return null;
+                return { name: t.name, label: "List workflows", description: t.description, parameters,
+                    execute: async () => listWorkflowsTool({ ownerUserId, workspaceId }) };
             case 'read_home':
             case 'edit_home':
             case 'list_pages':
@@ -790,6 +813,23 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                 };
             }
 
+            case "show_to_user": {
+                // Chat-only, like send_to_thread: the message follows the
+                // calling thread's folded turn. Maintenance batches show nothing.
+                const nodeId = chatNodeOf(opts.owner);
+                if (nodeId === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                return {
+                    name: t.name,
+                    label: "Show to user",
+                    description: t.description,
+                    parameters,
+                    execute: async (_id: string, args: any) => {
+                        const result = showToUserTool({ nodeId, turnId: opts.getActivePageTurnAttribution?.()?.turnId }, args);
+                        return { ...result, details: result };
+                    },
+                };
+            }
+
             case "list_ready_models":
             case "propose_multi_model_plan": {
                 // Chat-only, like send_to_thread: a plan's card and its
@@ -812,6 +852,29 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         const result = t.name === "list_ready_models"
                             ? await listReadyModelsTool(caller)
                             : await proposeMultiModelPlanTool(caller, rest, { signal });
+                        return { ...result, details: result };
+                    },
+                };
+            }
+
+            case "propose_workflow":
+            case "run_workflow": {
+                // Chat-only, like propose_multi_model_plan; listed only while Workflows is on.
+                const nodeId = chatNodeOf(opts.owner);
+                if (nodeId === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                const handler = t.name === "run_workflow" ? runWorkflowTool : proposeWorkflowTool;
+                return {
+                    name: t.name,
+                    label: t.name === "run_workflow" ? "Run workflow" : "Propose workflow",
+                    description: t.description,
+                    parameters,
+                    executionMode: "sequential" as const,
+                    execute: async (_id: string, args: any) => {
+                        const { __tool_use_purpose: _purpose, ...rest } = (args ?? {}) as Record<string, unknown>;
+                        const result = await handler({
+                            ownerUserId: ownerUserId ?? LOCAL_AGENT_OWNER_ID, workspaceId, nodeId,
+                            turnId: opts.getActivePageTurnAttribution?.()?.turnId ?? null, isAgentRun: false,
+                        }, rest);
                         return { ...result, details: result };
                     },
                 };
@@ -1018,7 +1081,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
         throw new Error(`unknown builtin tool: ${(t as any).name}`);
     }).filter(Boolean);
     const tools = opts.agentRunTools
-        ? [...builtinTools, ...buildPiAgentRunTools(opts.agentRunTools, Type, isRunOwner(opts.owner))]
+        ? [...builtinTools, ...buildPiAgentRunTools(opts.agentRunTools, Type, isRunOwner(opts.owner), piSpawnBranches(opts))]
         : builtinTools;
     if (opts.toolProfile?.assistant) {
         if (chatNodeOf(opts.owner) === undefined || !isAssistantWorkspace(opts.workspaceId)) return [];
@@ -1034,12 +1097,71 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     }
     const worker = runWorkerProfile(opts.owner, opts.toolProfile);
     const withTodo = opts.todoList ? [...tools, buildPiTodoTool(opts.todoList, Type)] : tools;
-    return withAskUser(worker ? [...withTodo, buildSubmitAgentResultTool(opts.owner!, worker, Type)] : withTodo, opts);
+    const external = worker && opts.runPermissionBroker ? RUN_EXTERNAL_TOOL_NAMES.filter(name => worker.allowedToolNames?.includes(name)).map(name => ({
+        name, label: name, description: AGENT_RUN_TOOL_DEFINITIONS[name].description,
+        parameters: paramToTypebox(AGENT_RUN_TOOL_DEFINITIONS[name].parameters, Type),
+        execute: async (_id: string, args: Record<string, unknown>, signal?: AbortSignal) => {
+            const result = await invokeRunExternalTool(name, args, opts, signal);
+            if (result.isError) throw new Error(result.content.map(item => item.type === 'text' ? item.text : '').join('\n'));
+            return { ...result, details: {} };
+        },
+    })) : [];
+    const workerTools = worker ? [...withTodo, ...external, buildSubmitAgentResultTool(opts.owner!, worker, Type)] : withTodo;
+    return withAskUser(offersSubmitResult(opts) ? [...workerTools, buildPiSubmitResultTool(opts.owner!, Type)] : workerTools, opts);
+}
+
+/**
+ * Whether this session's catalog carries submit_result. Tools are built once
+ * per session, so only stable properties decide: a Run's allow-list (set for a
+ * schema step in tool mode) and a script workflow's branch chat. Whether a step
+ * asks for a result now is checked per call.
+ */
+function offersSubmitResult(opts: BuildPiToolsOpts): boolean {
+    if (!opts.owner || isMaintenanceProfile(opts.toolProfile)) return false;
+    if (isRunOwner(opts.owner)) return !!opts.toolProfile?.allowedToolNames?.includes(SUBMIT_RESULT_TOOL);
+    const nodeId = chatNodeOf(opts.owner);
+    return !!nodeId && scriptWorkflowsFeature.isEnabled() && isScriptRunBranch(nodeId);
+}
+
+/** submit_result as Pi's in-process tool (Pi does not use Michi's MCP server); the step is looked up per call. */
+export function buildPiSubmitResultTool(owner: RuntimeSessionOwner, Type: any): any {
+    return {
+        name: SUBMIT_RESULT_TOOL,
+        label: 'Submit result',
+        description: SUBMIT_RESULT_DESCRIPTION,
+        parameters: Type.Object({
+            value: Type.Record(Type.String(), Type.Unknown(), { description: 'The result: the JSON object the schema in your task asks for.' }),
+        }),
+        executionMode: 'sequential' as const,
+        execute: async (_id: string, args: unknown) => {
+            const step = workflowStepFor(isRunOwner(owner) ? { attemptKey: owner.key } : { nodeId: chatNodeOf(owner) ?? null });
+            const answer = submitResultText(step, args);
+            return { content: [{ type: 'text', text: answer.text }], details: { accepted: !answer.isError }, ...(answer.isError ? { isError: true } : {}) };
+        },
+    };
 }
 
 /** Michi's user channel: every catalog offered with one gets ask_user, as on the MCP runtimes. */
 function withAskUser(tools: any[], opts: BuildPiToolsOpts): any[] {
-    return opts.requestUserInput ? [...tools, buildPiAskUserTool(opts.Type, opts.requestUserInput)] : tools;
+    const withQuestions = opts.requestUserInput ? [...tools, buildPiAskUserTool(opts.Type, opts.requestUserInput)] : tools;
+    return opts.exitPlanMode ? [...withQuestions, buildExitPlanModeTool(opts.Type, opts.exitPlanMode)] : withQuestions;
+}
+
+/** Ends Plan mode: shows the plan for the user's approval. Sequential, so one review is open at a time. */
+function buildExitPlanModeTool(Type: any, exitPlanMode: NonNullable<BuildPiToolsOpts['exitPlanMode']>): any {
+    return {
+        name: PI_EXIT_PLAN_TOOL,
+        label: 'Exit plan mode',
+        description: 'Use when you are in plan mode and the plan is ready: it shows the plan to the user, who approves it '
+            + 'before you change anything. Pass the complete plan as markdown. Returns whether it was approved.',
+        parameters: Type.Object({ plan: Type.String({ description: 'The complete plan, as markdown.' }) }),
+        executionMode: 'sequential' as const,
+        execute: async (_id: string, args: { plan?: unknown }, signal?: AbortSignal) => {
+            const text = await exitPlanMode(typeof args?.plan === 'string' ? args.plan : '', signal);
+            signal?.throwIfAborted();
+            return { content: [{ type: 'text', text }], details: {} };
+        },
+    };
 }
 
 function runWorkerProfile(owner: RuntimeSessionOwner | undefined,
@@ -1064,17 +1186,44 @@ function buildSubmitAgentResultTool(owner: RuntimeSessionOwner, profile: RunWork
     };
 }
 
-/** A Run is not offered propose_delegation_policy: no user confirms its card there. */
-function buildPiAgentRunTools(invoker: AgentRunToolInvoker, Type: any, run: boolean): any[] {
-    return AGENT_RUN_TOOL_NAMES.filter((name) => !(run && name === 'propose_delegation_policy')).map((name) => ({
-        name,
-        label: name.replace(/_/g, ' '),
-        description: AGENT_RUN_TOOL_DEFINITIONS[name].description,
-        parameters: paramToTypebox(AGENT_RUN_TOOL_DEFINITIONS[name].parameters, Type),
-        executionMode: 'sequential' as const,
-        execute: async (id: string, args: Record<string, unknown>) => {
-            const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: id || null });
-            return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
-        },
-    }));
+/**
+ * The session's spawn_branches effect as its spawn_branches tool calls it,
+ * for spawn_agent with surface "thread"; undefined where that tool is not
+ * offered (no bridge effect, or an allow-list without it).
+ */
+export function piSpawnBranches(opts: Pick<BuildPiToolsOpts, 'bridge' | 'cwd' | 'parentChatId' | 'enableFollowUps' | 'ownerUserId' | 'toolProfile' | 'owner'>): AgentRunToolCallMeta['spawnBranches'] {
+    const { bridge } = opts;
+    const allowed = opts.toolProfile?.allowedToolNames;
+    if (!bridge.spawnBranches || (allowed && !allowed.includes('spawn_branches')) || isRunOwner(opts.owner)
+        || !spawnBranchesOffered(chatNodeOf(opts.owner))) return undefined;
+    return (topics) => bridge.spawnBranches!({
+        parentChatId: opts.parentChatId, cwd: opts.cwd, enableFollowUps: opts.enableFollowUps, ownerUserId: opts.ownerUserId, topics,
+    });
+}
+
+/**
+ * A Run is not offered propose_delegation_policy: no user confirms its card
+ * there. spawn_agent's branches (surface "thread") ride in its details as
+ * spawn_branches' do, for the host event (eventMapper.ts).
+ */
+export function buildPiAgentRunTools(invoker: AgentRunToolInvoker, Type: any, run: boolean, spawnBranches?: AgentRunToolCallMeta['spawnBranches']): any[] {
+    if (invoker.isAvailable?.() === false) return [];
+    return AGENT_RUN_TOOL_NAMES.filter(name => !isRunExternalTool(name)).filter(name => !(run && name === 'propose_delegation_policy')).map((name) => {
+        const def = agentRunToolDefinition(name, !run && !!spawnBranches);
+        return {
+            name,
+            label: name.replace(/_/g, ' '),
+            description: def.description,
+            parameters: paramToTypebox(def.parameters, Type),
+            executionMode: 'sequential' as const,
+            execute: async (id: string, args: Record<string, unknown>) => {
+                const created: SpawnedBranch[] = [];
+                const threads: AgentRunToolCallMeta['spawnBranches'] = name === 'spawn_agent' && args?.surface === 'thread' && !run && spawnBranches
+                    ? async (topics) => { const made = await spawnBranches(topics); created.push(...made); return made; }
+                    : undefined;
+                const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: id || null, ...(threads ? { spawnBranches: threads } : {}) });
+                return { content: [{ type: 'text', text: JSON.stringify(result) }], details: created.length ? { ...result, created } : result };
+            },
+        };
+    });
 }

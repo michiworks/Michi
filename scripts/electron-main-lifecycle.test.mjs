@@ -203,6 +203,24 @@ test('a packaged launch forks a loopback backend and shows a skeleton until /api
   assertKnownEvents(main);
 });
 
+test('the UI token the forked backend sends goes only to the top frame of an app window showing that backend', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'packaged' });
+  const backend = await waitFor(() => main.forks[0], 'fork');
+  const win = await firstWindow(main, 2);
+  assert.equal(await main.invoke('desktop:uiToken', win.webContents), null, 'none before the backend sends it');
+  backend.emit('message', { type: 'something-else', token: 'other' });
+  backend.emit('message', { type: 'michi:ui-token', token: 'token-1' });
+  assert.equal(await main.invoke('desktop:uiToken', win.webContents), 'token-1');
+  assert.equal(await main.invokeFrom('desktop:uiToken', { sender: win.webContents, senderFrame: { url: win.webContents.url } }), null, 'an embedded frame');
+  assert.equal(await main.invokeFrom('desktop:uiToken', { sender: { id: 999 }, senderFrame: { url: win.webContents.url } }), null, 'not an app window');
+  const url = win.webContents.url;
+  win.webContents.url = 'https://example.com/';
+  assert.equal(await main.invoke('desktop:uiToken', win.webContents), null, 'a page of another origin');
+  win.webContents.url = url;
+  backend.emit('exit', 1, null);
+  assert.equal(await main.invoke('desktop:uiToken', win.webContents), null, 'a backend that exited takes its token with it');
+});
+
 test('the backend keeps its saved port while it is free and takes a new one when it is not', BOUNDED, async (t) => {
   const saved = await freePort();
   const first = await startMain(t, { mode: 'packaged', homeFiles: { '.michi/backend-port': `${saved}\n` } });
@@ -307,6 +325,19 @@ test('a background launch opens no window until the user asks for one', BOUNDED,
 
   main.electron.app.emit('window-all-closed');
   assert.equal(main.log.includes('app.quit'), !isMac);
+});
+
+test('the Dock icon opens a window only while no Michi window is open; a window of anything else does not count', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'dev' });
+  const win = await firstWindow(main);
+  main.electron.app.emit('activate');
+  assert.equal(main.windows.length, 1, 'Michi has a window: the Dock click opens no other');
+  win.close();
+  // A window main did not open (a smoke host's, a tray popover's).
+  new main.electron.BrowserWindow({ width: 360, height: 480 });
+  main.electron.app.emit('activate');
+  const reopened = await waitFor(() => main.windows[2]?.loads.length && main.windows[2], 'a Michi window');
+  assert.deepEqual(reopened.loads, ['http://127.0.0.1:3001/?michiWindowId=win-1']);
 });
 
 test('a background launch subscribes to notices only once the backend is healthy', BOUNDED, async (t) => {
@@ -477,6 +508,26 @@ test('links leave the app window: web URLs go to the renderer, mail and phone li
   assert.equal(main.log.at(-1), 'shell.openExternal:https://example.com/c');
 });
 
+test('Outlook receives only a message ID, for the local mailbox, in its Mac app', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'dev', env: { OUTLOOK_MCP_UPN: 'test@example.org' } });
+  const win = await firstWindow(main);
+  const open = id => main.invoke('app:openOutlookMessage', win.webContents, id);
+  assert.equal(await open('bad?id=another'), false);
+  assert.equal(await open(null), false);
+  assert.equal(await main.invoke('app:openOutlookMessage', {}, 'A+/B='), false);
+  assert.equal(await open('A+/B='), isMac);
+  assert.deepEqual(main.log.filter(line => line.startsWith('open:')), isMac
+    ? [`open:${JSON.stringify(['-b', 'com.microsoft.Outlook', 'ms-outlook://emails/message/A_-B%3D?account=test%40example.org'])}`] : []);
+});
+
+test('a failed Outlook launch returns control to the renderer', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'dev', env: { OUTLOOK_MCP_UPN: 'override@example.org' },
+    openError: new Error('application not found') });
+  const win = await firstWindow(main);
+  assert.equal(await main.invoke('app:openOutlookMessage', win.webContents, 'abc'), false);
+  if (isMac) assert.ok(main.log.some(line => line.startsWith('open:') && line.includes('override%40example.org')));
+});
+
 test('a shell chord pressed in a Browser pane goes to the renderer with keyboard focus', BOUNDED, async (t) => {
   const main = await startMain(t, { mode: 'dev' });
   const win = await firstWindow(main);
@@ -610,6 +661,49 @@ test('a backend that misses its health deadline replaces the skeleton with a mes
   main.backend.setHealthy(true);
   main.electron.app.emit('activate');
   await waitFor(() => main.backend.requests.includes(STREAM), 'the notification feed once the backend answers');
+});
+
+test('a forked backend that exits before it answers fails boot at once with the reason it recorded', BOUNDED, async (t) => {
+  // The default 15 s health deadline is past this test's bound: only the exit can show the page.
+  const main = await startMain(t, { mode: 'packaged', ready: false });
+  main.backend.setHealthy(false);
+  main.ready();
+  const backend = await waitFor(() => main.forks[0], 'the backend fork');
+  await firstWindow(main);
+  backend.pid = 4242;
+  const record = { code: 'unsupported_schema', message: '/u/.michi/data.db predates schema v11 <old>', pid: 4242, at: Date.now() };
+  fs.mkdirSync(path.join(main.home, '.michi'), { recursive: true });
+  fs.writeFileSync(path.join(main.home, '.michi', 'startup-error.json'), JSON.stringify(record));
+  backend.emit('exit', 1, null);
+
+  const win = await waitFor(() => main.windows[0]?.loads.length === 2 && main.windows[0], 'the failure page');
+  const page = decodeURIComponent(win.loads[1]);
+  assert.match(page, /did not start/);
+  assert.match(page, /data\.db predates schema v11 &#60;old&#62;/);
+  assert.doesNotMatch(page, /If it starts later/);
+  assert.match(fs.readFileSync(path.join(main.logDir, 'electron-main.log'), 'utf8'), /backend exited before it answered/);
+});
+
+test('a backend on an announced startup task shows that page and gets more deadlines instead of the failure page', BOUNDED, async (t) => {
+  const task = JSON.stringify({ task: 'vacuum', pid: process.pid, startedAt: Date.now() });
+  const main = await startMain(t, {
+    mode: 'packaged', ready: false, env: { MICHI_BACKEND_HEALTH_TIMEOUT_MS: '300' },
+    homeFiles: { '.michi/startup-task.json': task },
+  });
+  main.backend.setHealthy(false);
+  main.ready();
+  const win = await waitFor(() => main.windows[0]?.loads.length === 2 && main.windows[0], 'the startup-task page');
+  assert.match(decodeURIComponent(win.loads[1]), /Optimizing the database/);
+
+  const log = () => fs.readFileSync(path.join(main.logDir, 'electron-main.log'), 'utf8');
+  await waitFor(() => (log().match(/still on a startup task/g) ?? []).length >= 2, 'two extended deadlines');
+  assert.equal(win.loads.length, 2, 'no failure page while the task runs');
+  assert.doesNotMatch(log(), /backend did not become ready/);
+
+  fs.rmSync(path.join(main.home, '.michi', 'startup-task.json'));
+  main.backend.setHealthy(true);
+  const port = Number(main.forks[0].options.env.PORT);
+  await waitFor(() => win.loads.at(-1)?.toString().startsWith(`http://127.0.0.1:${port}/`), 'the backend UI');
 });
 
 test('a window asked for before the backend has a port waits for it instead of loading the offline UI', BOUNDED, async (t) => {

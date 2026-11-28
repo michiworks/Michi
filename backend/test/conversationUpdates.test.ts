@@ -84,6 +84,26 @@ describe('conversation completion increments', () => {
     assert.equal(readConversationUpdates(caller, { after: 2 }).nextAfter, 2);
   });
 
+  // An Agent Run wake turn keeps Michi's handoff as its user message (D1).
+  // Before it did, it had no user message and so was never conversation
+  // input; it stays out of the feed, whether the snapshot or only the stored
+  // row carries the marker.
+  test('an Agent Run wake turn takes no completion_seq and stays out of the feed', () => {
+    const agentRunWake = { kind: 'end' as const, runIds: ['run-1'] };
+    finalizeTurn(done(start('person'), 'person answer'));
+    finalizeTurn(done(start('agent-watch-1', { selfInitiated: true, keepUserMessage: true, displayUserText: 'Background Agent work reached its Watch condition.',
+      userMetadata: { agentRunWake } })));
+    const stored = start('agent-watch-2', { selfInitiated: true, keepUserMessage: true, userMetadata: { agentRunWake } });
+    finalizeTurn(done({ ...stored, userMessage: { ...stored.userMessage!, metadata: {} } }));
+    finalizeTurn(done(start('after'), 'after answer'));
+    assert.equal(conversationCompletionCounter('ws'), 2);
+    const seqs = getDb().prepare("SELECT turn_id, completion_seq FROM turns WHERE turn_id LIKE 'agent-watch-%' ORDER BY turn_id").all();
+    assert.deepEqual(seqs.map((row) => ({ ...row })), [
+      { turn_id: 'agent-watch-1', completion_seq: null }, { turn_id: 'agent-watch-2', completion_seq: null },
+    ]);
+    assert.deepEqual(readConversationUpdates(caller, { after: 0 }).turns.map(t => t.turnId), ['person', 'after']);
+  });
+
   test('rolls back messages, counter and turn together on a failed final update', () => {
     const turn = done(start('rollback'), 'final');
     getDb().exec("CREATE TRIGGER fail_finalize BEFORE UPDATE ON turns WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'test rollback'); END");

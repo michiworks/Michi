@@ -25,6 +25,15 @@ describe('chatBlockFollowUps', () => {
     expect(follow.streaming).toBe(false);
   });
 
+  it('names the first message the person wrote after each reply, which a card answered in the chat links to', () => {
+    const follow = chatBlockFollowUps(node([
+      user('u1'), showsBlocks('a1'),
+      user('u2'), says('a2'), user('u3'), showsBlocks('a3'), says('a4'),
+    ]));
+    expect(follow.replies.get('a1')?.firstAfterId).toBe('u2');
+    expect(follow.replies.get('a3')?.firstAfterId).toBeUndefined();
+  });
+
   it('takes a message the person wrote after a reply as answering its open cards in the chat, not one Michi sent, as the backend does', () => {
     const reply = (after: ChatMessage[]) => chatBlockFollowUps(node([showsBlocks('a1'), ...after])).replies.get('a1');
     // An answer to one of its cards, or a message the person wrote: each ends the wait.
@@ -37,6 +46,7 @@ describe('chatBlockFollowUps', () => {
       companionSend: { runId: 'run-1', via: 'checkin' },
       threadMessage: { fromNodeId: 'n2', fromTitle: 'Other', kind: 'reply', hop: 1 },
       scheduledJobId: 'job-1',
+      agentRunWake: { kind: 'end', runIds: ['run-1'] },
     };
     for (const key of CHAT_SENT_BY_MICHI_KEYS) {
       expect(answeredInChat(reply([user('u1', { [key]: sent[key] } as Partial<ChatMessage>)])), key).toBe(false);

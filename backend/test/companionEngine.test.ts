@@ -11,8 +11,7 @@ import { enableSyntheticCompanionSources } from './helpers/companionSources';
  * retention pass (tool outputs in the Companion's conversations too) and its
  * run log cap, runs a restart left behind (and ones whose chat turn never
  * ends), conversation.start cards it left starting, reminders and watches
- * (one due at night notifies at once: no quiet hours), the live status and the
- * "Since you left" the service hands the snapshot.
+ * (one due at night notifies at once: no quiet hours) and the live status.
  * Model turns: companionEngineTurns.test.ts. Fake sources, Auth and clock;
  * no timers (autoTick false); temp MICHI_DATA_DIR per test.
  */
@@ -49,7 +48,6 @@ import {
   listRuns,
   listUnreportedCards,
   markCompanionWelcomeDone,
-  recordCompanionView,
   recordRun,
   setCompanionMetaNumber,
   setRunCheckinNode,
@@ -345,12 +343,42 @@ describe('Companion engine: polls, notices and the lease', () => {
     assert.deepEqual([cr.polls.length, pipeline.polls.length], [3, 2], 'off: nothing');
   });
 
+  test('a poll brought forward (pollSoon) runs on the next tick as on its schedule, not as Check now; paused, it waits', async () => {
+    await at(T0);
+    coordinator.service.pollSoon!(['cr']);
+    await at(T0 + MINUTE);
+    assert.deepEqual([cr.polls, pipeline.polls.length], [[T0, T0 + MINUTE], 1]);
+    assert.deepEqual(runsOf('cr').map((run) => run.startedAt), [T0, T0 + MINUTE]);
+    assert.doesNotMatch(runsOf('cr')[1]!.detail ?? '', /Check now/);
+    patchCompanionSettings({ paused: true });
+    coordinator.service.pollSoon!(['cr']);
+    await at(T0 + 2 * MINUTE);
+    assert.equal(cr.polls.length, 2, 'paused: only Check now polls');
+  });
+
+  test('a poll brought forward while one is out runs again as that one ends: it may have looked too early', async () => {
+    let release!: () => void;
+    cr.hang = new Promise<void>((resolve) => { release = resolve; });
+    const tick = coordinator.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(cr.polls.length, 1, 'the poll is out');
+    coordinator.service.pollSoon!(['cr']);
+    cr.hang = null;
+    release();
+    await tick;
+    await coordinator.idle();
+    await at(T0 + 1_000);
+    assert.deepEqual(cr.polls, [T0, T0 + 1_000]);
+    assert.doesNotMatch(runsOf('cr').at(-1)!.detail ?? '', /Check now/);
+  });
+
   test('a process without the scheduler lease does nothing and refuses Check now (409 not_owner)', async () => {
     let leased = false;
     const other = engine({ isLeaseHolder: () => leased });
     await at(T0, other);
     assert.deepEqual([cr.polls.length, pipeline.polls.length], [0, 0]);
     assert.throws(() => other.service.checkNow(), (error: unknown) => error instanceof CompanionError && error.status === 409 && error.code === 'not_owner');
+    assert.throws(() => other.service.pollSoon!(['cr']), (error: unknown) => error instanceof CompanionError && error.code === 'not_owner');
     assert.deepEqual(await other.service.requestWelcome(), { started: false });
     assert.equal(other.service.status!().sources.find((source) => source.kind === 'cr')!.detail, 'Another Michi process on this computer runs the Companion');
     leased = true;
@@ -511,16 +539,6 @@ describe('Companion engine: polls, notices and the lease', () => {
     assert.equal(getItemByKey(`reminder:${daily.id}`)!.version, 'daily:2026-11-06', 'not on Saturday');
     await at(localAt(9, 10, 30));
     assert.equal(getItemByKey(`reminder:${daily.id}`)!.version, 'daily:2026-11-09');
-  });
-
-  test('a look is recorded and answers nothing: since 2026-11-17 nothing is summarized for the return', async () => {
-    recordCompanionView(T0 - 2 * HOUR);
-    const view = recordCompanionView(T0);
-    assert.deepEqual(view, { previousViewedAt: T0 - 2 * HOUR, hadUnread: false });
-    assert.equal('catchUp' in coordinator.service, false, 'the service hands the snapshot no "Since you left" any more');
-    now = T0 + 5 * MINUTE;
-    assert.equal(await coordinator.service.onPresence({ active: true, companionFocused: false, lastInputAt: null, composing: false }), undefined,
-      'a beacon answers nothing');
   });
 
   test('sources on different MCP servers poll at the same time, those sharing one in turn; the tick (and Check now) waits for all (H#2)', async () => {

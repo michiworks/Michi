@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentRunStatus, type AgentRunDtoV1 } from 'michi-shared';
+import { AgentRunEventType, AgentRunStatus, type AgentRunDtoV1 } from 'michi-shared';
 import { createAgentRunAssembly, type AgentRunRecoverySource } from '../src/agents/agentRunAssembly';
-import { closeDb, initDb } from '../src/services/db';
+import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
+import { closeDb, getDb, initDb } from '../src/services/db';
 
 class FakeClock {
   nowValue = 1_000;
@@ -36,7 +37,8 @@ function run(id: string, status: AgentRunStatus): AgentRunDtoV1 {
 
 function fakeCoordinator(starts: string[] = [], completion: Promise<unknown> = Promise.resolve(null)) {
   return {
-    events: { subscribeAll: () => () => {} },
+    events: new AgentRunEventBus(),
+    recoverWaitingRun: async (run: AgentRunDtoV1) => run.id === 'orphaned' ? 'recovered' : 'skipped',
     start: async (_owner: string, runId: string) => { starts.push(runId); await completion; return null; },
     check: () => null, input: async () => false, cancel: async () => false,
     wait: async () => ({ run: null, resultBundle: null, stillRunning: false }),
@@ -66,7 +68,7 @@ describe('AgentRunAssembly', () => {
       retention: { cleanupExpired: async () => { throw new Error('disabled maintenance must be inert'); } } as any });
     assert.equal(assembly.enabled, false);
     assert.deepEqual(await assembly.start(), { launched: 0, reclaimed: 0, waiting: 0, watchesEvaluated: 0, deliveriesRetried: 0, failures: [] });
-    assert.equal(assembly.activeTimerCount(), 0);
+    assert.equal(clock.timers.size, 0);
     const disabledInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
     await assert.rejects(() => disabledInvoker.invoke('list_agents', {}), /Agent Runs are off\. Turn them on in Settings › Experimental\./);
     await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'operation-1'), /Agent Runs are off/);
@@ -84,12 +86,12 @@ describe('AgentRunAssembly', () => {
 
     assert.equal(assembly.enabled, false);
     await assembly.start();
-    assert.equal(assembly.activeTimerCount(), 0);
+    assert.equal(clock.timers.size, 0);
 
     enabled = true;
     await assembly.start();
     assert.equal(assembly.enabled, true);
-    assert.equal(assembly.activeTimerCount(), 2);
+    assert.equal(clock.timers.size, 2);
     await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'before-enable-commit'), /unavailable/);
     assembly.completeFeatureEnable();
     const existingInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
@@ -109,22 +111,22 @@ describe('AgentRunAssembly', () => {
       recoverySource: { list: () => [], reclaimExpired: () => false },
       retention: { cleanupExpired: async () => [] } as any });
     await assembly.start();
-    assert.equal(assembly.activeTimerCount(), 0, 'off at boot: nothing runs');
+    assert.equal(clock.timers.size, 0, 'off at boot: nothing runs');
 
     enabled = true;
     await assembly.featureSwitched();
-    assert.equal(assembly.activeTimerCount(), 2, 'on: started as at boot');
+    assert.equal(clock.timers.size, 2, 'on: started as at boot');
     const invoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
 
     enabled = false;
     await assembly.featureSwitched();
-    assert.equal(assembly.activeTimerCount(), 2, 'off: Runs already going keep their heartbeat');
+    assert.equal(clock.timers.size, 2, 'off: Runs already going keep their heartbeat');
     await assert.rejects(() => invoker.invoke('spawn_agent', {}), /Agent Runs are off/);
     await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'after-off'), /Agent Runs are off/);
 
     enabled = true;
     await assembly.featureSwitched();
-    assert.equal(assembly.activeTimerCount(), 2, 'on again: not started twice');
+    assert.equal(clock.timers.size, 2, 'on again: not started twice');
     await assert.rejects(() => assembly.routeService.spawn('owner-1', {} as any, 'bad-request'), (error: Error) => !/Agent Runs are off|unavailable/.test(error.message),
       'admission is open again, so the request itself is what gets checked');
   });
@@ -159,9 +161,9 @@ describe('AgentRunAssembly', () => {
       retention: { cleanupExpired: async () => [] } as any });
 
     await assert.rejects(() => assembly.start(), /transient recovery failure/);
-    assert.equal(assembly.activeTimerCount(), 0);
+    assert.equal(clock.timers.size, 0);
     await assembly.start();
-    assert.equal(assembly.activeTimerCount(), 2);
+    assert.equal(clock.timers.size, 2);
   });
 
   test('concurrent start calls share one recovery pass', async () => {
@@ -187,28 +189,102 @@ describe('AgentRunAssembly', () => {
     assert.equal(recoveryCalls, 1);
   });
 
+  test('member events evaluate only active Watches for that Run and maintenance retries pending deliveries', async (t) => {
+    const notifications: string[] = [];
+    const assembly = createAgentRunAssembly({ enabled: true, dataDir: tmpDir, clock: new FakeClock(),
+      coordinator: fakeCoordinator(), recoverySource: { list: () => [], reclaimExpired: () => false },
+      notifier: { notify: async (_owner, run) => { notifications.push(run.id); } } });
+    await assembly.start();
+    const repo = assembly.repository;
+    getDb().prepare(`INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at)
+      VALUES ('workspace-1', 'Workspace', 'owner-1', 1, 1)`).run();
+    const createRun = (operationId: string) => repo.createRun({
+      ...run(operationId, AgentRunStatus.Queued), operationId,
+      initialEvent: { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: null, to: AgentRunStatus.Queued } },
+    });
+    const member = createRun('member');
+    const unrelated = createRun('unrelated');
+    const deadline = (runId: string, operationId: string) => repo.createWatch('owner-1', 'workspace-1', [runId],
+      { version: 1, kind: 'deadline', at: 999 }, 'notify', { parentRunId: null, parentNodeId: null, parentTurnId: null }, operationId);
+    const active = deadline(member.id, 'active');
+    deadline(unrelated.id, 'other');
+    const pending = deadline(member.id, 'pending');
+    repo.fireWatch('owner-1', pending.id);
+    const reads = t.mock.method(repo, 'getWatch');
+
+    const event = repo.appendEventAndProject('owner-1', member.id, 0, { type: AgentRunEventType.Assistant, payload: 'working' });
+    assembly.coordinator.events.publishCommitted(event);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(reads.mock.calls.map((call) => call.arguments), [['owner-1', active.id]]);
+    assert.deepEqual(notifications, [member.id]);
+
+    await assembly.runMaintenance();
+    assert.deepEqual(notifications, [member.id, unrelated.id, member.id]);
+    assert.deepEqual(repo.listFiredWatchesPendingDelivery(), []);
+    await assembly.shutdown();
+  });
+
+  test('a chat purged while its Run wake is pending: the sweep goes on and maintenance settles the orphaned Watch', async () => {
+    let on = false;
+    const assembly = createAgentRunAssembly({ isEnabled: () => on, dataDir: tmpDir, clock: new FakeClock(),
+      coordinator: fakeCoordinator(), recoverySource: { list: () => [], reclaimExpired: () => false },
+      heartbeatIntervalMs: 0, maintenanceIntervalMs: 0 });
+    await assembly.start();
+    const repo = assembly.repository;
+    getDb().exec(`INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at) VALUES ('workspace-1', 'Workspace', 'owner-1', 1, 1);
+      INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('parent-node', 'workspace-1', 'chat', 'idle', 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+        VALUES ('parent-turn', 'parent-node', 'parent-answer', 'completed', 1, 1);`);
+    const member = repo.createRun({
+      ...run('member', AgentRunStatus.Queued), operationId: 'member',
+      initialEvent: { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: null, to: AgentRunStatus.Queued } },
+    });
+    const parent = { parentRunId: null, parentNodeId: 'parent-node', parentTurnId: 'parent-turn' };
+    const fired = repo.createWatch('owner-1', 'workspace-1', [member.id], { version: 1, kind: 'manual' }, 'wake', parent, 'fired');
+    const active = repo.createWatch('owner-1', 'workspace-1', [member.id], { version: 1, kind: 'manual' }, 'wake', parent, 'active');
+    assert.deepEqual(repo.fireWatch('owner-1', fired.id), { fired: true, wakeId: fired.requestedTurnId });
+    assert.equal(getDb().prepare('SELECT state FROM wakes WHERE id = ?').get(fired.requestedTurnId)?.state, 'pending');
+
+    // The hard delete of a purged chat cascades its wake and leaves both Watches without a Parent.
+    getDb().prepare("DELETE FROM nodes WHERE id = 'parent-node'").run();
+    assert.equal(getDb().prepare('SELECT 1 FROM wakes WHERE id = ?').get(fired.requestedTurnId), undefined);
+    assert.throws(() => repo.getWatch('owner-1', active.id), 'a wake Watch without a Parent no longer parses');
+
+    on = true;
+    await assembly.featureSwitched();
+    assert.deepEqual(repo.listActiveWatchesForRecovery(), [], 'the unreadable active Watch is skipped, not fatal');
+    assert.deepEqual(repo.listFiredWatchesPendingDelivery(), []);
+    await assembly.runMaintenance();
+    const status = (id: string) => (getDb().prepare('SELECT delivery_status FROM agent_run_watches WHERE id = ?').get(id) as { delivery_status: string }).delivery_status;
+    assert.equal(status(fired.id), 'undeliverable');
+    assert.equal(status(active.id), 'pending', 'an active Watch has nothing to deliver yet');
+    await assembly.shutdown();
+  });
+
   test('startup audits queued, expired-running, waiting, and fired-pending state without awaiting long Run completion', async () => {
     const starts: string[] = [];
     const never = new Promise<unknown>(() => {});
+    const coordinator = fakeCoordinator(starts, never);
     let page = 0;
     const records = [
       { run: run('queued', AgentRunStatus.Queued), leaseExpiresAt: null },
       { run: run('expired-running', AgentRunStatus.Running), leaseExpiresAt: 999 },
-      { run: run('waiting', AgentRunStatus.Waiting), leaseExpiresAt: null },
+      { run: run('waiting', AgentRunStatus.Waiting), leaseExpiresAt: 2_000 },
+      { run: run('orphaned', AgentRunStatus.Waiting), leaseExpiresAt: 999 },
     ];
     const recoverySource: AgentRunRecoverySource = {
       list: () => page++ === 0 ? records : [],
       reclaimExpired: (record) => record.run.id === 'expired-running',
     };
     const assembly = createAgentRunAssembly({ enabled: true, dataDir: tmpDir, clock: new FakeClock(),
-      coordinator: fakeCoordinator(starts, never), recoverySource,
+      coordinator, recoverySource,
       watches: fakeWatches({ activeEvaluated: 1, deliveriesRetried: 1, failures: [] }),
       heartbeatIntervalMs: 0, maintenanceIntervalMs: 0 });
     const startedAt = Date.now();
     const summary = await assembly.start();
     assert(Date.now() - startedAt < 100, 'readiness must not wait for long Run completion');
-    assert.deepEqual(summary, { launched: 2, reclaimed: 1, waiting: 1, watchesEvaluated: 1, deliveriesRetried: 1, failures: [] });
-    assert.deepEqual(starts, ['queued', 'expired-running']);
+    assert.deepEqual(summary, { launched: 3, reclaimed: 2, waiting: 1, watchesEvaluated: 1, deliveriesRetried: 1, failures: [] });
+    assert.deepEqual(starts, ['queued', 'expired-running', 'orphaned']);
   });
 
   test('shutdown bounds the wait for background Runs that ignore cancellation', async () => {

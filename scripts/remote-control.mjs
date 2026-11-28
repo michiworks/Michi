@@ -40,6 +40,7 @@ export function readMinimumNodeVersion(repoRoot = REPO_ROOT) {
 export const MIN_NODE_VERSION = readMinimumNodeVersion();
 const SERVER_PATH = path.join(REPO_ROOT, 'backend', 'dist', 'server.js');
 const HEALTH_TIMEOUT_MS = 20_000;
+const DATABASE_STARTUP_TIMEOUT_MS = 5 * 60_000;
 
 function usage() {
   return `Michi remote backend control
@@ -467,15 +468,43 @@ async function probeHealth(config) {
   return (await readHealth(config)) !== null;
 }
 
-async function waitForHealth(config, timeoutMs = HEALTH_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs;
+function hasDatabaseStartupTask(config, pid, earliestStart) {
+  try {
+    const task = JSON.parse(readFileSync(path.join(config.dataDir, 'startup-task.json'), 'utf8'));
+    if (task.task !== 'vacuum' && task.task !== 'migration') return false;
+    if (!Number.isSafeInteger(task.pid) || task.pid <= 0 || !Number.isFinite(task.startedAt)
+      || task.startedAt < earliestStart || task.startedAt > Date.now()) return false;
+    if (pid !== undefined) return task.pid === pid;
+    // systemd owns the PID and can replace it on restart.
+    const main = spawnSync('systemctl', ['--user', 'show', '--property=MainPID', '--value', REMOTE_SERVICE_NAME],
+      { encoding: 'utf8', timeout: 1_000 });
+    return main.status === 0 && Number(main.stdout.trim()) === task.pid;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForHealth(config, background, timeoutMs = HEALTH_TIMEOUT_MS, maxTimeoutMs = DATABASE_STARTUP_TIMEOUT_MS) {
+  const started = Date.now();
+  const pid = background?.pid;
+  const earliestStart = background?.startedAt ?? started - maxTimeoutMs;
+  const hardDeadline = started + maxTimeoutMs;
+  let deadline = started + timeoutMs;
   let retryMs = 250;
-  while (Date.now() < deadline) {
+  for (;;) {
+    if (pid !== undefined && !processIsAlive(pid)) throw new Error(`Michi exited before becoming healthy (pid ${pid})`);
     if (await probeHealth(config)) return;
-    await delay(Math.min(retryMs, Math.max(0, deadline - Date.now())));
+    const now = Date.now();
+    // While the database is busy, leave a full health window for the remaining
+    // boot work after the task file disappears. A stuck task still times out.
+    if (now < hardDeadline && hasDatabaseStartupTask(config, pid, earliestStart)) {
+      deadline = Math.min(hardDeadline, now + timeoutMs);
+    }
+    if (now >= deadline) break;
+    await delay(Math.min(retryMs, deadline - now));
     retryMs = Math.min(4000, retryMs * 2);
   }
-  throw new Error(`Michi did not become healthy on ${healthHostForBind(config.bindHost)}:${config.port} within ${timeoutMs}ms`);
+  throw new Error(`Michi did not become healthy on ${healthHostForBind(config.bindHost)}:${config.port} within ${deadline - started}ms`);
 }
 
 function serverEnvironment(config) {
@@ -515,7 +544,7 @@ async function startDetached(config) {
   if (existing) {
     if (existing.configFingerprint === configFingerprint(config)) {
       // A newly launched PID may be migrating before it opens its port. Keep that owner.
-      await waitForHealth(config).catch(error => { throw new Error(`Remote Michi is busy or starting (pid ${existing.pid}). ${error.message}`); });
+      await waitForHealth(config, existing).catch(error => { throw new Error(`Remote Michi is busy or starting (pid ${existing.pid}). ${error.message}`); });
       return existing;
     }
     await stopDetached(config);
@@ -524,6 +553,7 @@ async function startDetached(config) {
   mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
   const logFd = openSync(config.logFile, 'a', 0o600);
   chmodSync(config.logFile, 0o600);
+  const startedAt = Date.now();
   let child;
   try {
     child = spawn(process.execPath, ['--experimental-sqlite', config.serverPath], {
@@ -540,12 +570,12 @@ async function startDetached(config) {
     pid: child.pid,
     serverPath: config.serverPath,
     configFingerprint: configFingerprint(config),
-    startedAt: Date.now(),
+    startedAt,
   };
   writeSecureFile(config.pidFile, `${JSON.stringify(record)}\n`);
   child.unref();
   try {
-    await waitForHealth(config);
+    await waitForHealth(config, record);
   } catch (error) {
     if (!processIsAlive(child.pid) && readPidRecord(config.pidFile)?.pid === child.pid) rmSync(config.pidFile, { force: true });
     throw new Error(`${error.message}. See ${config.logFile}`);

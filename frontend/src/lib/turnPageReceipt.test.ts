@@ -144,9 +144,11 @@ describe('parseTurnPageInvalidation', () => {
   it.each([
     ['page', 'edit_page'],
     ['database', 'edit_database'],
-  ])('uses the existing card receipt for %s writes', (resourceKind, title) => {
+  ])('reads the identity and persisted versions of %s writes', (resourceKind, title) => {
     const tool = pageTool({ ...receipt, resourceKind, revision: 3, viewVersion: 8, commitStatus: 'committed' }, title);
-    expect(parseTurnPageInvalidation(tool, 'remote-one')).toEqual(parseTurnPageReceipt(tool, 'remote-one'));
+    expect(parseTurnPageInvalidation(tool, 'remote-one')).toMatchObject({
+      resourceKind, resourceId: 'remote:remote-one:db-1', revision: 3, viewVersion: 8, commitStatus: 'committed',
+    });
   });
 
   it('parses component writes from nested MCP output without turning them into page cards', () => {

@@ -83,8 +83,6 @@ for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's His
   await settingsPage.getByRole('button', { name: 'Back to settings' }).click();
   await page.screenshot({ path: resolve(evidence, `settings-${palette}.png`), animations: 'disabled' });
   await settingsPage.getByRole('button', { name: 'Back to Pages' }).click();
-  // No history in the sidebar any more: it is in the panel's menu.
-  await expect(sidebar.getByRole('navigation', { name: 'Assistant conversations' })).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();
@@ -106,7 +104,7 @@ for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's His
   await expect(panel.getByRole('button', { name: /^Model settings:/ })).toBeEnabled();
   await expect(panel.getByRole('button', { name: /^Permissions:/ })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Attach file', exact: true })).toBeVisible();
-  await expect(panel.getByRole('button', { name: 'Mention context or node', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Mention a chat or artifact', exact: true })).toBeVisible();
   // A model picked in the composer is this conversation's own, not the global settings (fad4308f).
   await panel.getByRole('button', { name: /^Model settings:/ }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });

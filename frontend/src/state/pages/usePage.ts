@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { PageChangeDto, PageDto, PageEditOp } from 'michi-shared';
+import { SAVED_COLLECTION, type PageChangeDto, type PageDto, type PageEditOp } from 'michi-shared';
 import {
   acknowledgePageActivity,
   changePageChange,
@@ -48,7 +48,8 @@ export interface UsePageResult {
   loadMoreChanges: () => Promise<void>;
   edit: (ops: PageEditOp[]) => Promise<void>;
   /** Saves edits made against `revision`, and says how it ended rather than throwing. */
-  apply: (ops: PageEditOp[], revision: number) => Promise<PageApplyResult>;
+  /** `quiet`: a write the viewer makes on its own (a pin found where it moved), kept off the undo history. */
+  apply: (ops: PageEditOp[], revision: number, options?: { quiet?: boolean }) => Promise<PageApplyResult>;
   patch: (body: { title?: string; color?: string | null; parentId?: string | null; position?: number }) => Promise<void>;
   revert: (changeId: string) => Promise<void>;
   redo: (changeId: string) => Promise<void>;
@@ -214,7 +215,7 @@ export function usePage({ backendConnectionId, workspaceId, pageId, enabled = tr
     return current.data;
   }, [enabled, key, pageId]);
 
-  const edit = useCallback(async (ops: PageEditOp[]) => {
+  const edit = useCallback(async (ops: PageEditOp[], quiet = false) => {
     const page = assertWritable();
     try {
       const answer = await editPage(pageId, { revision: page.revision, ops }, identity);
@@ -224,7 +225,10 @@ export function usePage({ backendConnectionId, workspaceId, pageId, enabled = tr
         batchId, workspaceId, changed: [{ backendConnectionId, workspaceId, pageId }],
       }));
       // A deleted block leaves the page, so its toast offers Undo too.
-      if (batches.length) recordUndo({ label: pageEditLabel(ops, page.title), undo: undoPageBatches(backendConnectionId, batches), toast: ops.some((op) => op.op === 'delete') });
+      if (batches.length && !quiet) {
+        recordUndo({ label: pageEditLabel(ops, page.title, page.collection === SAVED_COLLECTION ? 'note' : 'block'),
+          undo: undoPageBatches(backendConnectionId, batches), toast: ops.some((op) => op.op === 'delete') });
+      }
       await refreshChanges();
     } catch (error) {
       if (pageEditFailure(error) === 'stale') refresh();
@@ -232,12 +236,12 @@ export function usePage({ backendConnectionId, workspaceId, pageId, enabled = tr
     }
   }, [assertWritable, backendConnectionId, key, pageId, refresh, refreshChanges, workspaceId]);
 
-  const apply = useCallback(async (ops: PageEditOp[], revision: number): Promise<PageApplyResult> => {
+  const apply = useCallback(async (ops: PageEditOp[], revision: number, options?: { quiet?: boolean }): Promise<PageApplyResult> => {
     const current = readResource<PageDto>(key);
     if (!enabled || !pageId || !current.data || current.stale || current.status !== 'ready') return 'failed';
     if (current.data.revision !== revision) { refresh(); return 'stale'; }
     try {
-      await edit(ops);
+      await edit(ops, options?.quiet === true);
       return 'ok';
     } catch (error) {
       // edit has already read the page again after a 409.

@@ -279,11 +279,11 @@ describe('AcpAgentRuntime (Kiro) idle release', () => {
     rt.scheduleIdleCleanup(CWD);
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(stopped, 0, 'a workflow in the process would end with it');
-    assert.ok(rt.pool.has(CWD));
+    assert.ok(runtime.getClient(CWD));
     healthy = false;
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(stopped, 1);
-    assert.equal(rt.pool.has(CWD), false);
+    assert.equal(runtime.getClient(CWD), undefined);
   });
 });
 

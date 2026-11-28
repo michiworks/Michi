@@ -20,11 +20,16 @@ export function nextQueuedBatch(queue: readonly PendingQueuedMessage[], slashEnt
 }
 
 export async function executeComposerCommand(nodeId: string, command: ChatCommand): Promise<{
-  success: boolean; message: string; sessionState?: AgentSessionState;
+  success: boolean; message: string; sessionState?: AgentSessionState; contextUsagePercentage?: number;
 }> {
   if (command.name === 'compact') {
     const result = await compactChat(nodeId, command.value);
-    return { success: result.started, message: result.detail ?? (result.started ? 'Compaction completed.' : 'Compaction is unavailable.') };
+    // completed === false is a compaction that ended without compacting: a failure, whatever else it says.
+    const failed = !result.started || result.completed === false;
+    // chatHub answers the bare word "unsupported" when the chat has no session that can compact.
+    const detail = result.detail === 'unsupported' ? 'This chat’s runtime cannot compact right now.' : result.detail;
+    return { success: !failed, message: detail ?? (!result.started ? 'Compaction is unavailable.' : failed ? 'Compaction failed.' : 'Compaction completed.'),
+      contextUsagePercentage: result.contextUsagePercentage };
   }
   const result = await executeChatCommand(nodeId, command.name, command.value ? { value: command.value } : undefined);
   const data = result.data === undefined ? '' : typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2);

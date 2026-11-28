@@ -64,7 +64,7 @@ test('Trust and YOLO approve a workflow step; Ask does not', () => {
 test("In Ask, the chat's tool grant and its trust for the session approve a step", () => {
   const chat = session(chatOwner('chat-1'));
   grants.add('chat-1:write');
-  assert.equal(chat.approvesWorkflowRequest(WRITE.toolCall, WRITE.meta), true, 'Trust this tool covers the step');
+  assert.equal(chat.approvesWorkflowRequest(WRITE.toolCall, WRITE.meta), true, 'Always allow this tool covers the step');
   assert.equal(chat.approvesWorkflowRequest({ title: 'Running: rm -rf build' }, { toolName: 'shell' }), false, 'another tool still asks');
   chat['approvals'].accept('allow_session', chatOwner('chat-1'), 'shell');
   assert.equal(chat.approvesWorkflowRequest({ title: 'Running: rm -rf build' }, { toolName: 'shell' }), true,

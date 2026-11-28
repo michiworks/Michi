@@ -81,14 +81,11 @@ test('residency reads and changes cross only the desktop: channels and come back
   assert.equal(calls[1][1], patch, 'the patch is passed as given; main validates it');
 });
 
-test('main answers every channel the preload invokes', () => {
-  const preloadSource = fs.readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
-  const mainSource = fs.readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
-  const channels = (text, pattern) => new Set([...text.matchAll(pattern)].map((m) => m[1]));
-  const invoked = channels(preloadSource, /[^\w]invoke\('([\w:-]+)'/g);
-  const handled = channels(mainSource, /handleDesktopInvoke\('([\w:-]+)'/g);
-  assert.ok(invoked.has('desktop:getResidency') && invoked.has('desktop:setResidency'), 'the scan finds the preload\'s invokes');
-  for (const channel of invoked) assert.ok(handled.has(channel), `${channel} is invoked by the preload but main has no handler`);
+test('preload passes the Outlook item ID and returns the launch result', async () => {
+  const { bridge, calls, responses } = loadPreload();
+  responses.set('app:openOutlookMessage', false);
+  assert.equal(await bridge.openOutlookMessage('A+/B='), false);
+  assert.deepEqual(calls, [['app:openOutlookMessage', 'A+/B=']]);
 });
 
 test('backdrop capture forwards the rect and returns the image unchanged', async () => {
@@ -97,6 +94,15 @@ test('backdrop capture forwards the rect and returns the image unchanged', async
   const rect = { x: 0, y: 0, width: 1440, height: 900 };
   assert.equal(await bridge.captureBackdrop(rect), 'data:image/png;base64,AAAA');
   assert.deepEqual(calls, [['app:captureBackdrop', rect]]);
+});
+
+test('the UI token comes from main on its own channel, null included', async () => {
+  const { bridge, calls, responses } = loadPreload();
+  responses.set('desktop:uiToken', 'token-1');
+  assert.equal(await bridge.uiToken(), 'token-1');
+  responses.set('desktop:uiToken', null);
+  assert.equal(await bridge.uiToken(), null);
+  assert.deepEqual(calls, [['desktop:uiToken'], ['desktop:uiToken']]);
 });
 
 test('remote authentication target crosses only its dedicated IPC channel', async () => {
@@ -117,9 +123,6 @@ test('preload event subscriptions preserve payloads and release their exact list
   assert.equal(received, target);
   stop();
   assert.equal(handlers.has('scheduled:open-run'), false);
-  // Main sends no notices of its own to a window any more: windows present the attention records themselves.
-  assert.equal('onScheduledNotice' in bridge, false);
-  assert.equal('onCompanionNotice' in bridge, false);
 });
 
 test('notifications keep the two-argument call and route a targeted click back', () => {

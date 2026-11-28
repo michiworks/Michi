@@ -22,6 +22,7 @@ describe('background session request errors', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
     const controller = new AbortController();
     await warmCwd('/tmp', undefined, controller.signal);
-    expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
+    controller.abort();
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 });

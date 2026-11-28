@@ -18,10 +18,12 @@ import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backen
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { findTreeIdForNode } from '../../state/tree';
+import { requestComposerFocus } from '../../state/sourceNav/sourceNav';
 import './FilePane.css';
 
 import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
 import { filePreviewKind } from '../../lib/filePreviewKind';
+import { LoadingNote } from '../ui/Loading';
 
 /** Larger files stay plain: one element per token would weigh on the pane. */
 const HIGHLIGHT_MAX_CHARS = 256 * 1024;
@@ -172,9 +174,12 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         quotedText: text,
         quoteSource: selection.source,
       });
+      // The quote waits in that thread's composer: show the thread and type there.
+      focusPane(targetId);
+      requestComposerFocus(targetId);
       return true;
     },
-    [validatedSelection, nodeStore, setComposerDraft],
+    [validatedSelection, nodeStore, setComposerDraft, focusPane],
   );
 
   const handleBranch = useCallback(
@@ -423,7 +428,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           renderSelectionContext={renderSelectionContext}
           getSelectionSourceLabel={getSelectionSourceLabel}
         />
-        {state.phase === 'loading' ? <div style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>loading {basename(item.filePath)}…</div> : null}
+        {state.phase === 'loading' ? <LoadingNote style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={item.filePath} /> : null}
         {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>⚠ {state.message}</div> : null}
         {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
           <FileMarkdownView text={state.content} />

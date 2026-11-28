@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import {
+  companionBadgeCount,
   companionRaiseUntil,
   isOpenCompanionItem,
   type CompanionChangedEvent,
@@ -474,6 +475,26 @@ const getCompanionAssistantInfo = (): AssistantInfo | null => assistant.info;
 /** Just where the conversation lives: re-renders only when that changes (every pane reads it). */
 export function useCompanionAssistantInfo(): AssistantInfo | null {
   return useSyncExternalStore(subscribeCompanion, getCompanionAssistantInfo, getCompanionAssistantInfo);
+}
+
+/** The Topbar button shows: this backend has the conversation, and the agent is not off (Q29). */
+export function companionTopbarShown(current: CompanionStoreState, conversation: CompanionAssistantState): boolean {
+  return !!conversation.info && !companionIsOff(current);
+}
+
+/**
+ * The number on the Topbar button's badge (companionBadgeCount, the tray's
+ * `badge`), 0 while the button is hidden. The browser tab's "(N)" reads it.
+ */
+export function companionTopbarCount(current: CompanionStoreState, conversation: CompanionAssistantState): number {
+  return companionTopbarShown(current, conversation) ? companionBadgeCount(current.snapshot) : 0;
+}
+
+const getCompanionTopbarCount = (): number => companionTopbarCount(state, assistant);
+
+/** companionTopbarCount: re-renders only when the number changes. */
+export function useCompanionTopbarCount(): number {
+  return useSyncExternalStore(subscribeCompanion, getCompanionTopbarCount, getCompanionTopbarCount);
 }
 
 /** Fetch (and on the first call provision) the conversation; shared while in flight. */

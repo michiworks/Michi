@@ -47,6 +47,8 @@ describe('buildStableSystemPrompt', () => {
                 assert.match(prompt, /In interactive chat, when show_blocks is available/);
                 assert.match(prompt, /Use ask_user for a small clarification/);
                 assert.match(prompt, /end the turn and wait for the next user message/);
+                // The analysis the decisions rest on comes before the block, so the block ends the reply.
+                assert.match(prompt, /as its last step: write the final answer the decisions rest on, metadata lines included, before showing it/);
                 // A reply's limits, which checkChatBlocks enforces, and the single decision that goes to ask_user.
                 assert.match(prompt, /one form \(at most 6 fields; ask the rest after the user answers\)/);
                 assert.match(prompt, /A reply shows at most one block to answer/);
@@ -68,7 +70,7 @@ describe('buildStableSystemPrompt', () => {
     });
     test("the assistant's head advertises none of the ordinary chat tools", () => {
         // Tools and wording an assistant session cannot use.
-        const ordinaryOnly = [/save_artifact/, /spawn_branches/, /_scheduled_job/, /show_image/, /spawn_agent/, /`bash`/, /propose_multi_model_plan/,
+        const ordinaryOnly = [/save_artifact/, /surface: "thread"/, /_scheduled_job/, /show_image/, /spawn_agent/, /`bash`/, /propose_multi_model_plan/,
             /Use AskUserQuestion or the Michi ask_user tool/];
         const previous = process.env.MICHI_SCHEDULED_JOBS;
         delete process.env.MICHI_SCHEDULED_JOBS;
@@ -165,7 +167,11 @@ describe('buildStableSystemPrompt', () => {
             for (const prompt of [buildStableSystemPrompt('sentinel', true, true), buildStableSystemPrompt('sentinel', true, false, 'crew')]) {
                 assert.doesNotMatch(prompt, /Agent Runs|spawn_agent/);
             }
+            // Branching names spawn_branches, the only branching tool without Agent Runs, and spawn_agent's thread surface with them.
+            assert.match(buildStableSystemPrompt('sentinel', true, true), /\n- Branching: `spawn_branches` — fan out/);
             customAgentsFeature.apply({ enableAgentRuns: true });
+            assert.match(buildStableSystemPrompt('sentinel', true, true), /\n- Branching: `spawn_agent` with `surface: "thread"` — fan out/);
+            assert.doesNotMatch(buildStableSystemPrompt('sentinel', true, true), /spawn_branches/);
             assert.match(buildStableSystemPrompt('sentinel', true, true), /\n- Agent Runs: `list_agents`, `spawn_agent`/);
             assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /, Agent Runs, branch overviews/);
         } finally {
@@ -184,7 +190,7 @@ describe('buildStableSystemPrompt', () => {
             process.env.MICHI_DISABLE_MULTI_MODEL = '1';
             for (const prompt of [buildStableSystemPrompt('sentinel', true, true), buildPreamble({ enableFollowUps: true, cwd: '/tmp/x' })]) {
                 assert.doesNotMatch(prompt, /list_ready_models|propose_multi_model_plan|Multi-model/);
-                assert.match(prompt, /only when user explicitly asks to branch\/split\)\.\n- Media:/);
+                assert.match(prompt, /or wants delegated work in a pane of its own\)\.\n- Media:/);
             }
             assert.match(buildStableSystemPrompt('sentinel', true, false, 'crew'), /branching, branch overviews/);
         } finally {

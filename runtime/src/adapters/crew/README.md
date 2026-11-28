@@ -15,7 +15,7 @@ For an installed Michi application, including the public installer at `~/Michi`,
    新对话默认使用 App 自带的 **michi-crew** 模板；固定指令放在 Agent 中，
    用户消息只携带必要上下文和简短格式说明。明确选择的模板和旧会话身份保持不变。
 2. 在 **Settings → Runtime & model → Memory** 选择新对话的记忆模式；此选项仅在
-   当前 Runtime 为 **Kiro Crew** 时显示，位于 **FOLLOW-UPS** 上方：
+   当前 Runtime 为 **Kiro Crew** 时显示，位于该页末尾：
    - **Read & learn**：读取已有记忆，也允许保存可复用偏好。
    - **Read only**：读取记忆，不新增或修改记忆。
    - **Off**：不读取、不写入长期记忆。
@@ -24,7 +24,7 @@ For an installed Michi application, including the public installer at `~/Michi`,
    负责从 Michi 的对话里学习，Crew 只读它已有的记忆，不再另记一份。之前建的对话保持原模式。
 3. 已创建对话的模式固定，fork 继承原模式；想换模式请调整 Settings 后新建对话。
 4. 普通聊天、文件工具、模型与模板选择、恢复和历史分叉可以直接用。
-   审批模式在 **Michi Settings → Runtime & model → Permissions** 选择。
+   审批模式在 **Michi Settings → Runtime & model → Chats → Use global permissions** 选择。
    **Use global permissions** 开启时统一选择，composer 隐藏审批开关；
    关闭后可以在各对话的 composer 选择 **Ask / Trust**。变更从下一轮生效。
    审批卡在 Michi 显示，Crew 只提供后端。
@@ -90,6 +90,14 @@ configuration message. The adapter rechecks approval consent and MCP configurati
 including already loaded sessions; it does not redirect approvals to Crew.
 Readiness confirms installed configuration, not successful live MCP execution.
 
+Kiro Crew 0.13 refuses `apps/<app>/.app_secret`. The adapter proves it is the
+local owner as Crew's CLI does (the Gateway's local secret buys a short-lived
+token from `/api/token/local`), registers the installed App through
+`POST /api/apps/register` and keeps the returned secret in memory only
+(`crewOwner.ts`); the folder secret is still tried first for 0.12 and older.
+An App enabled before 0.13 gets a **Reconnect Crew** chip in the composer that
+records the owner's enable again; the backend route refuses it in cloud mode.
+
 ## Michi MCP
 
 In 0.8.0-insider.14, Stub changes wait for the next Gateway start, even for new chats.
@@ -138,7 +146,7 @@ pending native tool requests to the normal Michi permission workflow:
 A `michi_call_tool` request is named for the Michi tool its input names
 (`@michi/<tool>`, crewRelayTools.ts), so Michi's reads (`michi_list_tools` too), turn
 metadata, questions, thread messages and Memory are answered without a card in every mode, as on Kiro,
-and **Trust this tool** applies to that one Michi tool. A request whose input
+and **Always allow this tool** applies to that one Michi tool. A request whose input
 cannot be read keeps the Gateway's `michi_call_tool` name and asks.
 
 Crew's existing tool allowlists, governance and operator-enabled global YOLO still
@@ -175,7 +183,7 @@ guarantee. Daily approval decisions are made in Michi.
 | Cancel | The adapter stops the slot and reads the Gateway's `stop_event` record; `stopped` / `stop_failed_reset` is a native acknowledgement, otherwise inferred |
 | Compact | Automatic Crew compaction, and Michi `/compact` on an idle session (sent to the App's own slot; result from the Gateway's tagged notice). `/compact` takes no instructions |
 | Subagents | Roster from the Gateway's `subagent_spawn/tool/chunk/done` events. Crew asks for each spawn on a Crew **dashboard** tab: Michi cannot answer it, and with no dashboard tab open the spawn is refused. No Michi control of running subagents |
-| Images/audio | Not advertised by the adapter; unsupported blocks are marked omitted |
+| Images/audio | Images: sent as file paths (`resource_link` plus a note) that the agent opens with `fs_read`; audio: not supported |
 | Skills | Michi lists Crew's `skills/` under `KIROCREW_HOME` and `~/.kiro/skills`, not trusted project skills or `skills.extra_paths`. A skill run from the / menu, from there or from Michi's library, is sent as its instructions ahead of the message, not as Crew's `$name` |
 
 Send a correction after the current turn, or stop it first. A queued follow-up is

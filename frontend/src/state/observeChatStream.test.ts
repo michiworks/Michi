@@ -38,6 +38,20 @@ function envelope(seq: number) {
 }
 
 describe('createBackgroundTurnBinding', () => {
+  it('a background turn\'s image block keeps the picture size', () => {
+    const dispatch = vi.fn<(action: ChatAction) => void>();
+    const handlers = createBackgroundTurnBinding({
+      chatId: 'chat-1', nodeId: 'node-1', dispatch, lastTurnRef: { current: '' }, lastSeqRef: { current: -1 },
+    }).createHandlers();
+    dispatchChatStreamEvent({ event: CHAT_STREAM_EVENTS.turnStart, data: { ...envelope(0), userText: '', selfInitiated: true } }, handlers);
+    dispatchChatStreamEvent({
+      event: CHAT_STREAM_EVENTS.image,
+      data: { ...envelope(1), path: 'wide.png', mimeType: 'image/png', size: 10, width: 1392, height: 186 },
+    }, handlers);
+    const img = dispatch.mock.calls.map(([action]) => action).find((action) => action.type === 'image-block');
+    expect(img && [img.width, img.height]).toEqual([1392, 186]);
+  });
+
   it('runs the shared structural side-effect adapter exactly once per seq', () => {
     const dispatch = vi.fn<(action: ChatAction) => void>();
     const onSpawnBranches = vi.fn();
@@ -270,6 +284,26 @@ describe('a background cursor a replay-gap install moved past the gap', () => {
     expect(dispatch.mock.calls.filter(([action]) => action.type === 'chunk').map(([action]) => (action as { text: string }).text))
       .toEqual(['new output']);
     expect(nodes['node-1'].lastAppliedBackgroundSeq).toBe(21);
+  });
+});
+
+describe('a background turn that waits on the person', () => {
+  it('keeps when each wait began, from the frame that asked', () => {
+    let nodes: Record<string, ChatNodeState> = {
+      'node-1': {
+        nodeId: 'node-1', projectId: 'ws', kind: 'chat', chatId: 'chat-1', followUps: [], status: 'streaming', activeTurnId: 'self-turn-1',
+        messages: [{ id: 'self-a-1', role: 'assistant', text: '', toolCalls: [], blocks: [], streaming: true }],
+      },
+    };
+    const handlers = createBackgroundTurnBinding({
+      chatId: 'chat-1', nodeId: 'node-1', dispatch: (action: ChatAction) => { nodes = reduceNodes(nodes, action); },
+      lastTurnRef: { current: 'self-turn-1' }, lastSeqRef: { current: 0 },
+    }).createHandlers();
+    const asked = Date.now() - 40 * 60_000;
+    dispatchChatStreamEvent({ event: CHAT_STREAM_EVENTS.permissionRequest, data: { ...envelope(1), observedAt: asked, requestId: 7, title: 'Run tests', options: [] } }, handlers);
+    dispatchChatStreamEvent({ event: CHAT_STREAM_EVENTS.userInputRequest, data: { ...envelope(2), observedAt: asked + 60_000, requestId: 8, questions: [{ question: 'Ship?', options: [], multiSelect: false }] } }, handlers);
+    expect(nodes['node-1'].pendingPermission?.since).toBe(asked);
+    expect(nodes['node-1'].pendingUserInput?.since).toBe(asked + 60_000);
   });
 });
 

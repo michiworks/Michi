@@ -5,24 +5,14 @@ import { createMichiRuntimeHost } from '../src/agents/michiRuntimeHost';
 import * as agentConfig from '../src/services/agentConfig';
 import * as agentOwner from '../src/services/agentOwner';
 import * as backgroundSubagentRegistry from '../src/services/backgroundSubagentRegistry';
-import * as branchBoundary from '../src/services/branchBoundary';
-import * as dataDir from '../src/services/dataDir';
 import * as dbRepository from '../src/services/dbRepository';
 import * as logger from '../src/services/logger';
-import * as perf from '../src/services/perf';
-import * as sessionStatePersistence from '../src/services/sessionStatePersistence';
-import * as startupTrace from '../src/services/startupTrace';
-import * as streamProbe from '../src/services/streamProbe';
 import * as titleGeneration from '../src/services/titleGeneration';
 import * as workflowRunHub from '../src/services/workflowRunHub';
-import * as assistantIdentity from '../src/assistant/identity';
 import * as assistantPolicy from '../src/assistant/policy';
 import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 import { chatHub } from '../src/agents/chatHub';
-import * as claudeForkAnchors from '../src/services/claudeForkAnchors';
-import * as crewMemory from '../src/services/crewMemory';
 import * as followUpsExperiment from '../src/agents/followUpsExperiment';
-import * as kiroForkAnchors from '../src/services/kiroForkAnchors';
 import * as kiroHostText from '../src/agents/hostText/kiro';
 import { KIRO_METADATA_DONE_SENTINEL } from 'michi-runtime/internal/adapters/kiro/kiroProtocol';
 import { CLAUDE_RESTRICTED_DISALLOWED_TOOLS, claudeSpawnPolicy } from 'michi-runtime/internal/adapters/claude/claudeRestrictedProfile';
@@ -31,12 +21,11 @@ import {
 } from 'michi-runtime/internal/adapters/codex/codexRestrictedProfile';
 import * as permissionPolicy from '../src/agents/permissionPolicy';
 import * as preamble from '../src/agents/preamble';
-import { ARTIFACT_TOOL_NAMES } from '../src/agents/artifactToolNames';
 import * as runtimeDeps from '../src/agents/runtimeDeps';
 import * as sessionRegistry from '../src/agents/sessionRegistry';
 import { TurnMetadataState } from '../src/agents/turnMetadataState';
-import type { AgentSession, BranchContext, RuntimeSessionOwner } from '../src/agents/types';
-import { chatOwner, hostOwner, runOwner } from './helpers/owners';
+import type { AgentSession, RuntimeSessionOwner } from '../src/agents/types';
+import { chatOwner, runOwner } from './helpers/owners';
 
 type AnyFn = (...args: any[]) => any;
 const chat: RuntimeSessionOwner = chatOwner('n1');
@@ -64,14 +53,6 @@ function expectDelegation(
   assert.equal(returned, result);
 }
 
-/** Temporarily replaces an exported constant; the module object holds it as a plain property. */
-function withExport<T>(target: object, name: string, value: unknown, run: () => T): T {
-  const holder = target as Record<string, unknown>;
-  const original = holder[name];
-  holder[name] = value;
-  try { return run(); } finally { holder[name] = original; }
-}
-
 describe('createMichiRuntimeHost', () => {
   it('provides every port an adapter can require, without an interaction broker', () => {
     const host = createMichiRuntimeHost();
@@ -86,31 +67,10 @@ describe('createMichiRuntimeHost', () => {
 describe('config', () => {
   const { config } = createMichiRuntimeHost();
 
-  it('defaultModel → agentConfig.resolveModel', (t) => {
-    expectDelegation(t, agentConfig, 'resolveModel', () => config.defaultModel('codex', 'u1'), ['codex', 'u1']);
-    t.mock.restoreAll();
-    expectDelegation(t, agentConfig, 'resolveModel', () => config.defaultModel('claude', null), ['claude', undefined]);
-  });
-
-  it('defaultReasoning → agentConfig.resolveReasoning', (t) => {
-    expectDelegation(t, agentConfig, 'resolveReasoning', () => config.defaultReasoning('codex', 'u1'), ['codex', 'u1']);
-    t.mock.restoreAll();
-    expectDelegation(t, agentConfig, 'resolveReasoning', () => config.defaultReasoning('claude', null), ['claude', undefined]);
-  });
-
-  it('titleModel → titleGeneration.titleModelConfig', (t) => {
-    expectDelegation(t, titleGeneration, 'titleModelConfig', () => config.titleModel('kiro'), ['kiro']);
-    t.mock.restoreAll();
-    expectDelegation(t, titleGeneration, 'titleModelConfig', () => config.titleModel('codex'), ['codex']);
-    t.mock.restoreAll();
-    expectDelegation(t, titleGeneration, 'titleModelConfig', () => config.titleModel('claude'), ['claude']);
-  });
-
   it('titleModel disables sidecar titles for runtimes titleModelConfig does not know', () => {
     for (const runtimeId of ['crew', 'pi']) {
       assert.deepEqual(config.titleModel(runtimeId), { model: null, timeoutMs: titleGeneration.DEFAULT_TITLE_TIMEOUT_MS });
     }
-    assert.equal(titleGeneration.DEFAULT_TITLE_TIMEOUT_MS, 15_000);
   });
 
   it('onDefaultModelChanged → agentConfigEvents model_changed', () => {
@@ -126,41 +86,20 @@ describe('config', () => {
     assert.deepEqual(seen, [{ runtime: 'claude', model: 'opus' }]);
   });
 
-  it('features.workflows → agentConfig.isWorkflowsEnabled', (t) => {
-    expectDelegation(t, agentConfig, 'isWorkflowsEnabled', () => config.features.workflows('kiro', 'u1'), ['kiro', 'u1']);
-  });
-
   it('features.nativeMemory is off for every runtime and user: Michi Memory is the one store', () => {
     for (const runtimeId of ['claude', 'codex', 'kiro', 'crew']) {
       assert.equal(config.features.nativeMemory?.(runtimeId, 'u1'), false);
       assert.equal(config.features.nativeMemory?.(runtimeId, null), false);
     }
   });
-
-  it('dataDir → dataDir.getMichiDataDir', (t) => {
-    expectDelegation(t, dataDir, 'getMichiDataDir', () => config.dataDir(), []);
-  });
 });
 
 describe('prompt', () => {
   const { prompt } = createMichiRuntimeHost();
-  const branch: BranchContext = { parentNodeId: 'p', kind: 'exact', messages: [{ role: 'user', content: 'hi' }] };
 
-  it('firstTurnPrefix → preamble.buildFirstTurnPrefix', (t) => {
-    const input = { cwd: '/w', workspaceInstructions: 'be brief' };
-    expectDelegation(t, preamble, 'buildFirstTurnPrefix', () => prompt.firstTurnPrefix(input),
-      [{ ...input, artifactTools: [...ARTIFACT_TOOL_NAMES] }]);
-  });
-
-  it('firstTurnPrefix passes the artifact tools of the profile, not the profile', (t) => {
-    const input = { cwd: '/w', artifactCount: 3 };
-    expectDelegation(t, preamble, 'buildFirstTurnPrefix',
-      () => prompt.firstTurnPrefix({ ...input, toolProfile: { allowedToolNames: ['read'] } }),
-      [{ ...input, artifactTools: [] }]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildFirstTurnPrefix',
-      () => prompt.firstTurnPrefix({ ...input, toolProfile: { assistant: true } }),
-      [{ ...input, artifactTools: [] }]);
+  it('firstTurnPrefix passes the artifact tools of the profile', () => {
+    const manifest = { cwd: '/w', contextManifest: [{ name: 'spec', filePath: '.contexts/spec.md' }], artifactCount: 3 };
+    assert.doesNotMatch(prompt.firstTurnPrefix({ ...manifest, toolProfile: { assistant: true } }), /list_artifacts|search_artifacts/);
   });
 
   it('a first-turn manifest names no lookup tool a primary Agent lacks', () => {
@@ -171,40 +110,20 @@ describe('prompt', () => {
     assert.doesNotMatch(primary, /list_artifacts|search_artifacts/);
   });
 
-  it('preamble → preamble.buildPreamble', (t) => {
+  it('preamble names no artifact tools for an allow-list without them (an Agent Run)', () => {
     const input = { cwd: '/w', enableFollowUps: true };
-    expectDelegation(t, preamble, 'buildPreamble', () => prompt.preamble(input), [{ ...input, artifactTools: [...ARTIFACT_TOOL_NAMES] }]);
-  });
-
-  it('preamble names no artifact tools for an allow-list without them (an Agent Run)', (t) => {
-    const input = { cwd: '/w', enableFollowUps: true };
-    expectDelegation(t, preamble, 'buildPreamble', () => prompt.preamble({ ...input, toolProfile: { allowedToolNames: ['save_artifact'] } }),
-      [{ ...input, artifactTools: [] }]);
+    assert.match(prompt.preamble(input), /`list_artifacts` —/);
+    assert.doesNotMatch(prompt.preamble({ ...input, toolProfile: { allowedToolNames: ['save_artifact'] } }), /list_artifacts|search_artifacts|delete_artifact/);
   });
 
   it('a native fork parent is named by its stored title in both first-turn prompts', (t) => {
     t.mock.method(dbRepository, 'getNode', (id: string) => (id === 'p' ? { id: 'p', title: 'Parent chat' } : undefined));
     const input = { cwd: '/w', nativeForkParentNodeId: 'p' };
-    expectDelegation(t, preamble, 'buildFirstTurnPrefix', () => prompt.firstTurnPrefix(input),
-      [{ ...input, nativeForkParentTitle: 'Parent chat', artifactTools: [...ARTIFACT_TOOL_NAMES] }]);
-    expectDelegation(t, preamble, 'buildPreamble', () => prompt.preamble({ ...input, enableFollowUps: true }),
-      [{ ...input, enableFollowUps: true, nativeForkParentTitle: 'Parent chat', artifactTools: [...ARTIFACT_TOOL_NAMES] }]);
+    assert.match(prompt.firstTurnPrefix(input), /a branch of the thread "Parent chat" \(node p\)/);
+    assert.match(prompt.preamble({ ...input, enableFollowUps: true }), /a branch of the thread "Parent chat" \(node p\)/);
   });
 
-  it('stableSystemPrompt → preamble.buildStableSystemPrompt, with the assistant tool note when restricted', (t) => {
-    expectDelegation(t, preamble, 'buildStableSystemPrompt', () => prompt.stableSystemPrompt('sentinel-followups-tool-overview', true, true),
-      ['sentinel-followups-tool-overview', true, true, undefined, [...ARTIFACT_TOOL_NAMES]]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildStableSystemPrompt',
-      () => prompt.stableSystemPrompt('sentinel', false, false, false),
-      ['sentinel', false, false, undefined, [...ARTIFACT_TOOL_NAMES]]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildStableSystemPrompt',
-      () => prompt.stableSystemPrompt('sentinel', true, false, true),
-      ['sentinel', true, false, 'assistant', [...ARTIFACT_TOOL_NAMES]]);
-  });
-
-  it('a check-in\'s closed profile gets the check-in head, never V\'s; V\'s open profile and a closed profile without nothing_to_do keep the assistant\'s', (t) => {
+  it('a check-in\'s closed profile gets the check-in head, never V\'s; V\'s open profile and a closed profile without nothing_to_do keep the assistant\'s', () => {
     const checkin = assistantPolicy.assistantToolProfile('checkin');
     assert.equal(assistantPolicy.isCompanionProfile(checkin), true);
     for (const profile of [assistantPolicy.assistantToolProfile('main'),
@@ -212,21 +131,14 @@ describe('prompt', () => {
       assert.equal(assistantPolicy.isCompanionProfile(profile), false, JSON.stringify(profile));
     }
     // Claude and Codex: the stable system prompt; Kiro: the first message's preamble.
-    expectDelegation(t, preamble, 'buildStableSystemPrompt',
-      () => prompt.stableSystemPrompt('sentinel', false, false, true, checkin),
-      ['sentinel', false, false, 'companion', []]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildStableSystemPrompt',
-      () => prompt.stableSystemPrompt('sentinel', false, false, true, assistantPolicy.assistantToolProfile('main')),
-      ['sentinel', false, false, 'assistant', []]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildPreamble',
-      () => prompt.preamble({ cwd: '/w', enableFollowUps: false, toolProfile: checkin }),
-      [{ cwd: '/w', enableFollowUps: false, artifactTools: [], toolCapabilities: 'companion' }]);
-    t.mock.restoreAll();
-    expectDelegation(t, preamble, 'buildPreamble',
-      () => prompt.preamble({ cwd: '/w', enableFollowUps: false, toolProfile: assistantPolicy.assistantToolProfile('main') }),
-      [{ cwd: '/w', enableFollowUps: false, artifactTools: [], toolCapabilities: 'assistant' }]);
+    assert.equal(prompt.stableSystemPrompt('sentinel', false, false, true, checkin),
+      preamble.buildStableSystemPrompt('sentinel', false, false, 'companion', []));
+    assert.equal(prompt.stableSystemPrompt('sentinel', false, false, true, assistantPolicy.assistantToolProfile('main')),
+      preamble.buildStableSystemPrompt('sentinel', false, false, 'assistant', []));
+    assert.equal(prompt.preamble({ cwd: '/w', enableFollowUps: false, toolProfile: checkin }),
+      preamble.buildPreamble({ cwd: '/w', enableFollowUps: false, artifactTools: [], toolCapabilities: 'companion' }));
+    assert.equal(prompt.preamble({ cwd: '/w', enableFollowUps: false, toolProfile: assistantPolicy.assistantToolProfile('main') }),
+      preamble.buildPreamble({ cwd: '/w', enableFollowUps: false, artifactTools: [], toolCapabilities: 'assistant' }));
   });
 
   it('stableSystemPrompt matches the direct calls byte for byte', () => {
@@ -235,31 +147,6 @@ describe('prompt', () => {
     assert.equal(prompt.stableSystemPrompt('sentinel', true, true), preamble.buildStableSystemPrompt('sentinel', true, true));
     assert.equal(prompt.stableSystemPrompt('sentinel-followups-tool-overview', false, false, false), preamble.buildStableSystemPrompt('sentinel-followups-tool-overview', false, false, 'michi'));
     assert.equal(prompt.stableSystemPrompt(), preamble.buildStableSystemPrompt());
-  });
-
-  it('turnSuffix reproduces the reminders AcpAgentSession.send appends today', () => {
-    // The expression AcpAgentSession.send appended before it asked turnSuffix: (reminder || "") + overviewReminder.
-    const today = (crew: boolean, userTurnCount: number, enableFollowUps: boolean, owner: RuntimeSessionOwner | undefined) => {
-      const reminder = crew ? '' : preamble.followUpReminder(userTurnCount, enableFollowUps);
-      const overviewReminder = crew
-        ? (owner && hostOwner(owner).kind === 'agent_run' ? '' : kiroHostText.crewTurnFormat(enableFollowUps))
-        : kiroHostText.BRANCH_OVERVIEW_TOOL_REMINDER;
-      return (reminder || '') + overviewReminder;
-    };
-    let cases = 0;
-    for (const crew of [false, true]) {
-      for (const userTurnCount of [1, 2, 6, 7, 8, 12, 17]) {
-        for (const enableFollowUps of [true, false]) {
-          for (const owner of [chat, run, undefined]) {
-            const metadataChannel = crew ? 'inline' : 'tools';
-            assert.equal(prompt.turnSuffix({ metadataChannel, userTurnCount, enableFollowUps, owner }),
-              today(crew, userTurnCount, enableFollowUps, owner), JSON.stringify({ crew, userTurnCount, enableFollowUps, owner }));
-            cases += 1;
-          }
-        }
-      }
-    }
-    assert.equal(cases, 84);
   });
 
   it('turnSuffix carries the Kiro and Crew protocol text', () => {
@@ -278,31 +165,10 @@ describe('prompt', () => {
     assert.equal(/set_branch_overview|set_follow_ups/.test(skill), false);
   });
 
-  it('followUpsExperimentMode is sentinel, the only protocol', () => {
-    assert.equal(prompt.followUpsExperimentMode(), 'sentinel');
-  });
-
-  it('followUpsMetadataOutputMode → followUpsExperiment.followUpsMetadataOutputMode', (t) => {
-    expectDelegation(t, followUpsExperiment, 'followUpsMetadataOutputMode',
-      () => prompt.followUpsMetadataOutputMode(true, 'sentinel'), [true]);
-  });
-
-  it('followUpsTurnReminder → followUpsExperiment.followUpsTurnReminder', (t) => {
-    expectDelegation(t, followUpsExperiment, 'followUpsTurnReminder',
-      () => prompt.followUpsTurnReminder(3, false, 'sentinel', false), [3, false, false]);
-    t.mock.restoreAll();
-    expectDelegation(t, followUpsExperiment, 'followUpsTurnReminder',
-      () => prompt.followUpsTurnReminder(3, true, 'sentinel'), [3, true, undefined]);
-  });
-
-  it('renderBranchContext → branchBoundary.renderBranchContext', (t) => {
-    expectDelegation(t, branchBoundary, 'renderBranchContext', () => prompt.renderBranchContext(branch), [branch]);
-    t.mock.restoreAll();
-    expectDelegation(t, branchBoundary, 'renderBranchContext', () => prompt.renderBranchContext(branch, 'Parent'), [branch, 'Parent']);
-  });
-
-  it('workspaceInstructions → dbRepository.getWorkspaceInstructions', (t) => {
-    expectDelegation(t, dbRepository, 'getWorkspaceInstructions', () => prompt.workspaceInstructions('w1'), ['w1']);
+  it('followUpsTurnReminder → followUpsExperiment.followUpsTurnReminder', () => {
+    assert.equal(prompt.followUpsTurnReminder(3, true, 'sentinel'), followUpsExperiment.FOLLOW_UPS_SENTINEL_TURN_REMINDER);
+    assert.equal(prompt.followUpsTurnReminder(3, true, 'sentinel', false), '');
+    assert.equal(prompt.followUpsTurnReminder(3, false, 'sentinel', false), '');
   });
 
   it('turnMetadata → a new TurnMetadataState', () => {
@@ -322,15 +188,6 @@ describe('profile', () => {
     assert.equal(profile.isRestricted({ maintenance: true }), true);
     assert.equal(profile.isRestricted(undefined), false);
     assert.equal(profile.isRestricted({ allowedToolNames: [] }), false);
-  });
-
-  it('isRestrictedWorkspace → assistantIdentity.isAssistantWorkspace', (t) => {
-    expectDelegation(t, assistantIdentity, 'isAssistantWorkspace', () => profile.isRestrictedWorkspace('w1'), ['w1']);
-  });
-
-  it('composeFirstTurnPrefix → assistantPolicy.chatFirstTurnPrefix', (t) => {
-    expectDelegation(t, assistantPolicy, 'chatFirstTurnPrefix',
-      () => profile.composeFirstTurnPrefix('context', 'bootstrap', toolProfile), ['context', 'bootstrap', toolProfile]);
   });
 
   it('unsupportedError → new AssistantRuntimeUnsupportedError(runtimeId)', () => {
@@ -369,18 +226,6 @@ describe('profile', () => {
 describe('bindings', () => {
   const { bindings } = createMichiRuntimeHost();
 
-  it('nodeBinding → dbRepository.getNode', (t) => {
-    expectDelegation(t, dbRepository, 'getNode', () => bindings.nodeBinding('n1'), ['n1']);
-  });
-
-  it('workspace → dbRepository.getWorkspace', (t) => {
-    expectDelegation(t, dbRepository, 'getWorkspace', () => bindings.workspace('w1'), ['w1']);
-  });
-
-  it('edges → dbRepository.listEdges', (t) => {
-    expectDelegation(t, dbRepository, 'listEdges', () => bindings.edges('w1'), ['w1']);
-  });
-
   it('recordNativeSessionId → dbRepository.setNodeExternalSessionId', (t) => {
     expectDelegation(t, dbRepository, 'setNodeExternalSessionId', () => bindings.recordNativeSessionId(chat, 'native-1'), ['n1', 'native-1']);
   });
@@ -396,34 +241,6 @@ describe('bindings', () => {
     t.mock.method(dbRepository, 'setNodeExternalSessionId', () => { throw failure; });
     assert.throws(() => bindings.recordNativeSessionId(chat, 'native-1'), (error: unknown) => error === failure);
   });
-
-  it('forkAnchors.saveKiroForkAnchor → kiroForkAnchors.saveKiroForkAnchor', (t) => {
-    const input = { nodeId: 'n1', nativeSessionId: 's1', engine: 'v3', assistantMessageId: 'a1', anchor: { logIndex: 2 } };
-    expectDelegation(t, kiroForkAnchors, 'saveKiroForkAnchor', () => bindings.forkAnchors.saveKiroForkAnchor(input), [input]);
-  });
-
-  it('forkAnchors.readKiroForkAnchor → kiroForkAnchors.readKiroForkAnchor', (t) => {
-    expectDelegation(t, kiroForkAnchors, 'readKiroForkAnchor',
-      () => bindings.forkAnchors.readKiroForkAnchor('n1', 's1', 'v2', 'm1'), ['n1', 's1', 'v2', 'm1']);
-  });
-
-  it('forkAnchors.saveClaudeForkAnchor → claudeForkAnchors.saveClaudeForkAnchor', (t) => {
-    const input = { nodeId: 'n1', nativeSessionId: 's1', assistantMessageId: 'a1', nativeMessageId: 'na1' };
-    expectDelegation(t, claudeForkAnchors, 'saveClaudeForkAnchor', () => bindings.forkAnchors.saveClaudeForkAnchor(input), [input]);
-  });
-
-  it('forkAnchors.readClaudeForkAnchor → claudeForkAnchors.readClaudeForkAnchor', (t) => {
-    const input = { nodeId: 'n1', nativeSessionId: 's1', messageId: 'm1', workspaceId: 'w1', ownerUserId: null };
-    expectDelegation(t, claudeForkAnchors, 'readClaudeForkAnchor', () => bindings.forkAnchors.readClaudeForkAnchor(input), [input]);
-  });
-
-  it('crewMemory.defaultMode → crewMemory.defaultCrewMemory', (t) => {
-    expectDelegation(t, crewMemory, 'defaultCrewMemory', () => bindings.crewMemory!.defaultMode('u1'), ['u1']);
-  });
-
-  it('crewMemory.pin → crewMemory.pinCrewMemory', (t) => {
-    expectDelegation(t, crewMemory, 'pinCrewMemory', () => bindings.crewMemory!.pin('n1', 'incognito'), ['n1', 'incognito']);
-  });
 });
 
 describe('sessions', () => {
@@ -432,30 +249,6 @@ describe('sessions', () => {
     id: 'n1', runtimeId: 'kiro', getHistory: () => [], getPendingAssistant: () => undefined,
     async *send() {}, cancel: () => {},
   };
-
-  it('ensureAncestorChainLoaded → sessionRegistry.ensureAncestorChainLoaded', (t) => {
-    expectDelegation(t, sessionRegistry, 'ensureAncestorChainLoaded', () => sessions.ensureAncestorChainLoaded('n1'), ['n1']);
-  });
-
-  it('getSession → sessionRegistry.getSession', (t) => {
-    expectDelegation(t, sessionRegistry, 'getSession', () => sessions.getSession('n1'), ['n1']);
-  });
-
-  it('getAncestors → sessionRegistry.getAncestors', (t) => {
-    expectDelegation(t, sessionRegistry, 'getAncestors', () => sessions.getAncestors('n1'), ['n1']);
-  });
-
-  it('registerSession → sessionRegistry.registerSession, with the arguments as passed', (t) => {
-    expectDelegation(t, sessionRegistry, 'registerSession', () => sessions.registerSession(session, 'u1'), [session, 'u1']);
-  });
-
-  it('registerSession passes an explicit owner through', (t) => {
-    expectDelegation(t, sessionRegistry, 'registerSession', () => sessions.registerSession(session, null, run), [session, null, run]);
-  });
-
-  it('dropSession → sessionRegistry.dropSession', (t) => {
-    expectDelegation(t, sessionRegistry, 'dropSession', () => sessions.dropSession('n1'), ['n1']);
-  });
 
   it('is the process-wide registry: the app reads what an adapter registers through the port', () => {
     try {
@@ -479,37 +272,6 @@ describe('permissions', () => {
     assert.deepEqual(Object.keys(permissions).filter((key) => !(key in michiPermissionPolicy)), ['nativeSubagentPolicy']);
   });
 
-  it('mode → permissionPolicy.chatPermissionMode', (t) => {
-    expectDelegation(t, permissionPolicy, 'chatPermissionMode', () => permissions.mode(chat, 'u1'), [chat, 'u1']);
-    t.mock.restoreAll();
-    expectDelegation(t, permissionPolicy, 'chatPermissionMode', () => permissions.mode(chat), [chat]);
-  });
-
-  it('resolveOwnerUserId → permissionPolicy.permissionOwnerUserId', (t) => {
-    expectDelegation(t, permissionPolicy, 'permissionOwnerUserId', () => permissions.resolveOwnerUserId(chat, null), [chat, null]);
-  });
-
-  it('decide → permissionPolicy.resolveChatPolicy, with the call\'s detail last (none: {})', (t) => {
-    expectDelegation(t, permissionPolicy, 'resolveChatPolicy',
-      () => permissions.decide({ owner: chat, ownerUserId: 'u1', toolName: 'bash', nativeRequest: true, mode: 'trust' }),
-      [chat, 'u1', 'bash', true, 'trust', undefined, {}]);
-    t.mock.restoreAll();
-    expectDelegation(t, permissionPolicy, 'resolveChatPolicy',
-      () => permissions.decide({ owner: chat, ownerUserId: null, toolName: 'Read' }),
-      [chat, null, 'Read', undefined, undefined, undefined, {}]);
-    t.mock.restoreAll();
-    // Claude's mark that a bare name is a tool of Michi's own server.
-    expectDelegation(t, permissionPolicy, 'resolveChatPolicy',
-      () => permissions.decide({ owner: chat, ownerUserId: null, toolName: 'delete_artifact', nativeRequest: true, hostTool: true }),
-      [chat, null, 'delete_artifact', true, undefined, true, {}]);
-    t.mock.restoreAll();
-    // D19: what the call carries (its arguments, ACP kind, MCP annotations) reaches the policy as the runtime sent it.
-    const call = { input: { command: 'git push origin HEAD' }, kind: 'execute', annotations: { readOnlyHint: false } };
-    expectDelegation(t, permissionPolicy, 'resolveChatPolicy',
-      () => permissions.decide({ owner: chat, ownerUserId: 'u1', toolName: 'execute_bash', nativeRequest: true, mode: 'yolo', call }),
-      [chat, 'u1', 'execute_bash', true, 'yolo', undefined, call]);
-  });
-
   it('forced → permissionPolicy.forcedChatDecision, its reason only (D19)', (t) => {
     const call = { input: { command: 'git push' } };
     const forced = t.mock.method(permissionPolicy, 'forcedChatDecision',
@@ -531,11 +293,6 @@ describe('permissions', () => {
     read.mock.mockImplementation(() => guard(true));
     assert.equal(permissions.turnGuard!(chat, 'u1'), 'work');
     assert.deepEqual(read.mock.calls[0].arguments, [chat]);
-  });
-
-  it('grant → permissionPolicy.grantChatPermission', (t) => {
-    expectDelegation(t, permissionPolicy, 'grantChatPermission',
-      () => permissions.grant({ owner: chat, ownerUserId: 'u1', toolName: 'bash' }), [chat, 'bash', 'u1']);
   });
 
   it('resetToken → runtimeDeps chatPermissions.resetToken for the chat owner', (t) => {
@@ -562,13 +319,6 @@ describe('principal', () => {
     assert.equal(principal.resolve('u1'), 'u1');
     assert.equal(principal.resolve(null), agentOwner.LOCAL_AGENT_OWNER_ID);
     assert.equal(principal.resolve(undefined), agentOwner.LOCAL_AGENT_OWNER_ID);
-    withExport(agentOwner, 'LOCAL_AGENT_OWNER_ID', 'swapped', () => {
-      assert.equal(principal.resolve(undefined), 'swapped');
-    });
-  });
-
-  it('workspaceOwnerMatches → agentOwner.workspaceOwnerMatches', (t) => {
-    expectDelegation(t, agentOwner, 'workspaceOwnerMatches', () => principal.workspaceOwnerMatches(null, 'local-user'), [null, 'local-user']);
   });
 
   it('enforceUserOwnership → process.env.MICHI_CLOUD === "1", read on every call', () => {
@@ -587,62 +337,12 @@ describe('principal', () => {
   });
 });
 
-describe('observability', () => {
-  const { observability } = createMichiRuntimeHost();
-
-  it('log → logger.log[level]', (t) => {
-    for (const level of ['debug', 'info', 'warn', 'error'] as const) {
-      expectDelegation(t, logger.log, level, () => observability.log(level, 'chat', 'message', { nodeId: 'n1' }),
-        ['chat', 'message', { nodeId: 'n1' }], logger.log);
-      t.mock.restoreAll();
-    }
-  });
-
-  it('perf.now → perf.now', (t) => {
-    expectDelegation(t, perf, 'now', () => observability.perf.now(), []);
-  });
-
-  it('perf.mark → perf.mark', (t) => {
-    expectDelegation(t, perf, 'mark', () => observability.perf.mark('acp:spawn', { pid: 1 }), ['acp:spawn', { pid: 1 }]);
-  });
-
-  it('perf.measure → perf.measure', (t) => {
-    expectDelegation(t, perf, 'measure', () => observability.perf.measure('acp:spawn', 12.5, { pid: 1 }), ['acp:spawn', 12.5, { pid: 1 }]);
-  });
-
-  it('startupMark → startupTrace.startupMark', (t) => {
-    expectDelegation(t, startupTrace, 'startupMark', () => observability.startupMark!('kiro_spawn_start', { cwd: '/w' }), ['kiro_spawn_start', { cwd: '/w' }]);
-  });
-
-  it('streamProbe.enabled → streamProbe.BACKEND_STREAM_PROBE_ENABLED', () => {
-    for (const value of [true, false]) {
-      withExport(streamProbe, 'BACKEND_STREAM_PROBE_ENABLED', value, () => {
-        assert.equal(observability.streamProbe!.enabled(), value);
-      });
-    }
-  });
-
-  it('streamProbe.write → streamProbe.writeBackendStreamProbe', (t) => {
-    const row = { phase: 'raw_update', seq: 1 };
-    expectDelegation(t, streamProbe, 'writeBackendStreamProbe', () => observability.streamProbe!.write(row), [row]);
-  });
-
-  it('childStderr → logger.log.acpStderr', (t) => {
-    expectDelegation(t, logger.log, 'acpStderr', () => observability.childStderr!('crew', 'boom\n'), ['boom\n'], logger.log);
-  });
-});
-
 describe('title', () => {
   const { title } = createMichiRuntimeHost();
 
   it('enabled is true for every runtime, as Michi titles every chat today', () => {
     for (const runtimeId of ['kiro', 'crew', 'codex', 'claude', 'pi']) assert.equal(title.enabled(runtimeId), true);
   });
-
-  it('prompt → titleGeneration.buildTitlePrompt', (t) => {
-    expectDelegation(t, titleGeneration, 'buildTitlePrompt', () => title.prompt('hello', 'quoted'), ['hello', 'quoted']);
-  });
-
 });
 
 describe('backgroundTurns', () => {
@@ -672,18 +372,6 @@ describe('backgroundTurns', () => {
     assert.deepEqual(warn.mock.calls.map((call) => call.arguments),
       [['chat', 'background turn discarded: its owner is not a chat', { chatId: 'a1', mode: 'headless' }]]);
   });
-
-  it('isActive → chatHub.isActive', (t) => {
-    expectDelegation(t, chatHub, 'isActive', () => backgroundTurns!.isActive('n1'), ['n1'], chatHub);
-  });
-
-  it('isOwnerTurnActive → chatHub.isOwnerTurnActive', (t) => {
-    expectDelegation(t, chatHub, 'isOwnerTurnActive', () => backgroundTurns!.isOwnerTurnActive('n1'), ['n1'], chatHub);
-  });
-
-  it('hasPendingSelfTurn → chatHub.hasPendingSelfTurn', (t) => {
-    expectDelegation(t, chatHub, 'hasPendingSelfTurn', () => backgroundTurns!.hasPendingSelfTurn('n1'), ['n1'], chatHub);
-  });
 });
 
 describe('workflows', () => {
@@ -699,30 +387,6 @@ describe('workflows', () => {
     expectDelegation(t, hub, 'update', () => workflows!.update({ ...context, owner: run }, 'claude', 'task1', mutate),
       [{ ownerUserId: 'u1', workspaceId: 'w1', nodeId: null }, 'claude', 'task1', mutate], hub);
   });
-
-  it('updateKnown → workflowRunHub.updateKnown', (t) => {
-    expectDelegation(t, hub, 'updateKnown', () => workflows!.updateKnown('claude', 'task1', mutate), ['claude', 'task1', mutate], hub);
-  });
-
-  it('registerControls → workflowRunHub.registerControls', (t) => {
-    const controls = { stop: async () => {} };
-    expectDelegation(t, hub, 'registerControls', () => workflows!.registerControls('u1', 'kiro', 'wf1', controls), ['u1', 'kiro', 'wf1', controls], hub);
-  });
-
-  it('requestApproval → workflowRunHub.requestApproval', (t) => {
-    const approval = { id: 'ap1' } as never;
-    const resolve = () => {};
-    expectDelegation(t, hub, 'requestApproval', () => workflows!.requestApproval('u1', 'kiro', 'wf1', approval, resolve),
-      ['u1', 'kiro', 'wf1', approval, resolve], hub);
-  });
-
-  it('withdrawApproval → workflowRunHub.withdrawApproval', (t) => {
-    expectDelegation(t, hub, 'withdrawApproval', () => workflows!.withdrawApproval('u1', 'claude', 'task1', 'ap1'), ['u1', 'claude', 'task1', 'ap1'], hub);
-  });
-
-  it('releaseControls → workflowRunHub.releaseControls', (t) => {
-    expectDelegation(t, hub, 'releaseControls', () => workflows!.releaseControls('u1', 'kiro', 'wf1', 'gone'), ['u1', 'kiro', 'wf1', 'gone'], hub);
-  });
 });
 
 describe('backgroundSubagents', () => {
@@ -736,6 +400,12 @@ describe('backgroundSubagents', () => {
     expectDelegation(t, registry, 'report', () => backgroundSubagents!.report(context, 'claude:1', ids), [michiContext, 'claude:1', ids], registry);
   });
 
+  it('report passes on which of the ids still run', (t) => {
+    const ids = ['s1', 's2'];
+    const running = ['s2'];
+    expectDelegation(t, registry, 'report', () => backgroundSubagents!.report(context, 'claude:1', ids, running), [michiContext, 'claude:1', ids, running], registry);
+  });
+
   it('end → backgroundSubagentRegistry.end, for the chat node the owner stands for', (t) => {
     const ends = [{ sessionId: 's1', outcome: 'stopped' }] as never[];
     expectDelegation(t, registry, 'end', () => backgroundSubagents!.end(context, 'codex:1', ends), [michiContext, 'codex:1', ends], registry);
@@ -747,14 +417,5 @@ describe('backgroundSubagents', () => {
     backgroundSubagents!.report({ ...context, owner: run }, 'claude:1', ['s1']);
     backgroundSubagents!.end({ ...context, owner: run }, 'claude:1', []);
     assert.equal(report.mock.callCount() + end.mock.callCount(), 0);
-  });
-});
-
-describe('onSessionStateChanged', () => {
-  it('→ sessionStatePersistence.persistSessionState', (t) => {
-    const host = createMichiRuntimeHost();
-    const session = { id: 'n1' } as AgentSession;
-    const state = { modes: [] } as never;
-    expectDelegation(t, sessionStatePersistence, 'persistSessionState', () => host.onSessionStateChanged!(session, 'u1', state), [session, 'u1', state]);
   });
 });

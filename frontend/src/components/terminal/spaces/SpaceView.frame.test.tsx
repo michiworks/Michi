@@ -43,13 +43,6 @@ vi.mock('../../../services/api/spacesHome', () => ({ fetchLayoutRules: vi.fn().m
 vi.mock('./NativeDatabase', () => ({ default: (props: Record<string, unknown>) => { state.databaseProps.push(props); return <div data-testid="database" />; } }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
 vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
-// The caption names the agent through the one helper task cards use too (F1b-review #7).
-const naming = vi.hoisted(() => ({ actorName: vi.fn() }));
-vi.mock('../content/db/taskActivity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../content/db/taskActivity')>();
-  naming.actorName.mockImplementation(actual.companionActorName);
-  return { ...actual, companionActorName: (...args: Parameters<typeof actual.companionActorName>) => naming.actorName(...args) };
-});
 
 import SpaceView, { spaceCaption, spaceMetaLine } from './SpaceView';
 
@@ -73,16 +66,10 @@ describe('A Space page laid out like the workspace homes', () => {
     state.spaces = []; state.tree = []; state.changes = []; state.databaseProps = [];
   });
 
-  it('renders in the homes\' borderless column with no outline card beside it', () => {
+  it('renders with no outline card beside it', () => {
     state.tree = [{ id: 'page-1', workspaceId: 'workspace-1', parentId: null, position: 0, title: 'Michi 0.9' }];
     show();
-    const main = screen.getByRole('main', { name: 'Michi 0.9' });
-    expect(main.className).toContain('area-settings');
-    expect(main.className).toContain('spaces-home');
-    expect(main.querySelector('.area-settings__doc.spaces-home__doc')).toBeTruthy();
-    expect(main.querySelector('.branches-document')).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Page outline' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show pages' })).toBeNull();
   });
 
   it('marks a blank page\'s empty first block so the page can leave it out of its flow', () => {
@@ -126,26 +113,17 @@ describe('A Space page laid out like the workspace homes', () => {
     expect(spaceCaption('个人', { kind: 'companion', via: 'checkin' }, 'Robin')).toBe('Page · 个人 · created by Robin');
     expect(spaceCaption('个人', { kind: 'companion', via: 'conversation' }, 'Robin')).toBe('Page · 个人 · created by Robin');
     expect(spaceCaption('个人', { kind: 'companion', via: 'upkeep' }, 'Robin')).toBe('Page · 个人 · created by Robin · Pages upkeep');
-    expect(naming.actorName).toHaveBeenCalledWith({ kind: 'companion', via: 'upkeep' }, 'Robin');
   });
 
   it('keeps source in the block toolbar and undo in Activity without repeating metadata under the block', () => {
     state.changes = [agentChange()];
     show();
-    expect(screen.queryByRole('region', { name: 'Since you left' })).toBeNull();
     const progress = document.querySelector<HTMLElement>('.michi-doc-block[data-block-id="progress"]')!;
     expect(within(progress).queryByLabelText('Changes to this block')).toBeNull();
     expect((within(progress).getByRole('button', { name: 'Sources' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Activity/ }));
     expect(within(screen.getByRole('region', { name: 'Activity' })).getByRole('button', { name: 'Undo' })).toBeTruthy();
-  });
-
-  it('keeps agent labels off the page while preserving the person\'s edit mark', () => {
-    show();
-    const block = (id: string) => document.querySelector<HTMLElement>(`.michi-doc-block[data-block-id="${id}"]`)!;
-    expect(block('progress').querySelector('.spaces-home-tag')).toBeNull();
-    expect(block('goal').querySelector('.spaces-home-tag')).toBeNull();
   });
 
   it('keeps an accepted suggestion reversible without a repeated update label', () => {

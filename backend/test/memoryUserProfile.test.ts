@@ -13,7 +13,7 @@ import path from 'node:path';
 import type { MemoryRecord } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
-import { PROFILE_RUN_ID_PREFIX, profileRebuildDue } from '../src/services/memory/extractionRun';
+import { profileRebuildDue } from '../src/services/memory/extractionRun';
 import { setExtractionPaused } from '../src/services/memory/extractionRepository';
 import { pauseMichi, resumeMichi } from '../src/services/michiPause';
 import { installMemoryExtractionHooks } from '../src/services/memory/extractionService';
@@ -268,22 +268,6 @@ describe('the answer', () => {
   });
 });
 
-describe('a forgotten memory', () => {
-  test('leaves the profile at once: its lines go, and the next prompt no longer lists it', () => {
-    const kept = [note('The user\'s kitchen has only an air fryer and a microwave.'), note('The user is a night owl.', { kind: 'preference' }),
-      note('The user is an INFJ and dislikes crowds.')];
-    const party = note('The user is planning a surprise party for her husband at The Copper Kettle.');
-    const prompt = buildProfilePrompt({ ownerUserId: ME, now: NOW })!;
-    assert.equal(prompt.sources.length, 4);
-    commit(prompt, answer(['Home', [['Only an air fryer and a microwave', [refOf(kept[0])]]]], ['Plans', [['Surprise party at The Copper Kettle', [refOf(party)]]]]));
-    assert.equal(shown().length, 2);
-    forgetMemory({ ownerUserId: ME }, party.id);
-    assert.deepEqual(shown(), ['Only an air fryer and a microwave']);
-    assert.deepEqual(readUserProfile(ME)!.lines.map((line) => line.text), ['Only an air fryer and a microwave'], 'the stored line went too');
-    assert.deepEqual(buildProfilePrompt({ ownerUserId: ME, now: NOW })!.sources.map((source) => source.memoryId).sort(), kept.map((record) => record.id).sort());
-  });
-});
-
 describe('the commit and what packs show', () => {
   test('lines keep the versions they cite; every rebuild is a new version; a note changed since the prompt drops its lines; memory off saves nothing', () => {
     const kitchen = note('The user\'s kitchen has only an air fryer and a microwave.');
@@ -410,7 +394,6 @@ describe('when a rebuild is due', () => {
     resumeMichi(ME);
     setMemorySettings(ME, { mode: 'off' });
     assert.equal(profileRebuildDue(ME, clock), false, 'memory off');
-    assert.equal(PROFILE_RUN_ID_PREFIX, 'mpr-');
   });
 });
 

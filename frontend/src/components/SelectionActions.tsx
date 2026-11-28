@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent, type MotionStyle } from 'motion/react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useKeyboardInset } from '../hooks/useKeyboardInset';
@@ -497,12 +497,16 @@ export default function SelectionActions({
     return () => window.removeEventListener('mousedown', onMouseDown);
   }, [anchor, close, selectionDraftKey, composerMode, prompt]);
 
+  // The textarea is focused in the tap that opens it: iOS raises the keyboard
+  // only for a focus made while it handles the tap, not a frame later.
   const openComposer = useCallback(
     (mode: Exclude<ComposerMode, 'closed'>) => {
       if (!anchor) return;
-      setComposerMode(mode);
-      setPrompt('');
-      requestAnimationFrame(() => composerInputRef.current?.focus());
+      flushSync(() => {
+        setComposerMode(mode);
+        setPrompt('');
+      });
+      composerInputRef.current?.focus();
     },
     [anchor],
   );
@@ -530,8 +534,12 @@ export default function SelectionActions({
     if (!anchor) return;
     const args: Parameters<typeof onQuote> = [anchor.text, anchor.range];
     if (anchor.hasContext) args.push(anchor.context);
-    if (onQuote(...args) !== false) closeFromPopup();
-  }, [anchor, onQuote, closeFromPopup]);
+    if (onQuote(...args) === false) return;
+    // The quote lands in the pane's composer; focus it in this tap so a
+    // phone's keyboard comes up with it.
+    focusPaneComposer(containerRef.current);
+    closeFromPopup();
+  }, [anchor, onQuote, closeFromPopup, containerRef]);
 
   const replaceContext = useCallback((context: unknown) => {
     setAnchor((previous) => previous ? { ...previous, context, hasContext: true } : previous);
@@ -1591,7 +1599,7 @@ const TERMINAL_CSS = `
   padding: 6px 10px; border-top: 1px solid var(--sel-bar-line);
 }
 .sel-actions-term-footer-btn {
-  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0;
   padding: 4px 7px; background: transparent; border: 0;
   border-radius: var(--ui-radius-sm); white-space: nowrap;
   color: var(--sel-bar-mid); cursor: pointer;

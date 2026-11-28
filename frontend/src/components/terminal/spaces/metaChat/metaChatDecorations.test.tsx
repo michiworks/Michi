@@ -31,8 +31,7 @@ function renderReply(decorations: MetaChatDecorations | null) {
 describe('the Meta agent window decorations on the shared message list', () => {
   it('keeps the plain reply without a provider', () => {
     renderReply(null);
-    // A pane's reply has no speaker line; its meta line sits under it.
-    expect(screen.queryByText('> michi')).toBeNull();
+    // A pane's reply has its meta line under it.
     expect(document.querySelector('.t-answer-meta')).not.toBeNull();
   });
 
@@ -42,7 +41,6 @@ describe('the Meta agent window decorations on the shared message list', () => {
       toolCards: (tools) => <div data-testid="cards">{tools.length} tools</div>,
       afterMessage: (m) => <div role="separator">From here on: Kiro after {m.id}</div>,
     });
-    expect(screen.queryByText('> michi')).toBeNull();
     expect(screen.getByText('Meta agent')).toBeTruthy();
     expect(screen.getByTestId('cards').textContent).toBe('2 tools');
     expect(screen.getByRole('separator').textContent).toBe('From here on: Kiro after a-1');

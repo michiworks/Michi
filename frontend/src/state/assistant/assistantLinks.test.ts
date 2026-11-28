@@ -2,11 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseAssistantLink } from './assistantLinks';
 
 describe('parseAssistantLink', () => {
-  it('accepts native threads and rejects retired external links', () => {
+  it('accepts native threads', () => {
     expect(parseAssistantLink('michi://node/n-123')).toEqual({ kind: 'node', id: 'n-123' });
-    for (const href of ['desk://thread/cc:abc_1', 'desk://project/p1', 'desk://project/p1?block=b1']) {
-      expect(parseAssistantLink(href)).toBeNull();
-    }
   });
 
   it('reads a link to one message of a thread', () => {

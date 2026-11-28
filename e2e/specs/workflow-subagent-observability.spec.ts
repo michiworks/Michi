@@ -164,8 +164,10 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   await expect(page.getByTestId('workflow-run-pane')).toHaveCount(0);
   const runRow = drawer.getByTestId('background-workflow-row');
   await expect(runRow).toHaveAttribute('aria-label', 'Workflow read-probe, running');
-  // Opened from its card on the running phase: its agents are open in place, one line each.
-  await expect(runRow.getByRole('button', { name: /^read, running, 1\/2/ })).toHaveAttribute('aria-pressed', 'true');
+  // Opened from its card on the running phase: its counts, its agents one line each behind Show outputs.
+  await expect(runRow.getByRole('button', { name: /^read, running, 1\/2/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(runRow.getByTestId('workflow-node')).toHaveCount(0);
+  await runRow.getByTestId('workflow-outputs-toggle').click();
   await expect(runRow.getByTestId('workflow-node')).toHaveCount(2);
   const beta = runRow.getByRole('button', { name: /^beta, running/ });
   await expect(beta).toContainText('Checking the beta marker');
@@ -215,7 +217,7 @@ test('a workflow step\'s approval is answered in the drawer opened from the pane
   const runRow = drawer.getByTestId('background-workflow-row');
   await expect(runRow).toHaveAttribute('aria-label', 'Workflow read-probe, needs approval');
   await expect(drawer.getByTestId('background-work-waiting')).toHaveText('1 needs you');
-  await expect(runRow.getByRole('button', { name: /^read, waiting for you/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(runRow.getByRole('button', { name: /^read, waiting for you/ })).toHaveAttribute('aria-expanded', 'false');
   const approval = runRow.getByRole('group', { name: 'Approval needed: Read beta.txt' });
   await expect(approval).toContainText('fs_read beta.txt');
   await approval.getByRole('button', { name: 'Allow once' }).click();

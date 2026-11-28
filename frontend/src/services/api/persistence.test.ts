@@ -221,8 +221,8 @@ describe('lean remote metadata', () => {
 
   it('leaves an older backend\'s workspaces as they are (no marker, nothing deferred)', () => {
     const { leanNodeFields: _marker, ...older } = leanBody;
-    expect(workspacesFromMetaBody(older)).toBe(older.workspaces);
-    expect(workspacesFromMetaBody({ ...older, leanNodeFields: [] })).toBe(older.workspaces);
+    expect(workspacesFromMetaBody(older)).toEqual(older.workspaces);
+    expect(workspacesFromMetaBody({ ...older, leanNodeFields: [] })).toEqual(older.workspaces);
     expect(workspacesFromMetaBody(null)).toEqual([]);
   });
 

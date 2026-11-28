@@ -1,14 +1,19 @@
 import {
   boundActivity,
   isBackgroundSubagentPending,
+  isBackgroundTaskRunning,
   isWorkflowRunActive,
   isWorkflowRunAwaitingStart,
+  isWorkflowScriptRun,
   mergeActivityLists,
   untrackedSubagent,
+  type AgentRunDtoV1,
+  type AgentRunStatus,
+  type BackgroundTaskInfo,
 } from 'michi-shared';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from './chatTypes';
 import { agentResourceKey } from './agentIdentity';
-import type { LocatedWorkflowRun, NodeBackgroundSubagentLiveness } from './workflowDomain';
+import type { BackgroundTaskLookup, LocatedWorkflowRun, NodeBackgroundSubagentLiveness } from './workflowDomain';
 import { buildTree, type TreeEdge, type TreeNode } from './tree';
 
 /**
@@ -428,6 +433,23 @@ export interface BackgroundSubagentItem {
   active: boolean;
   /** Spawned (or last reported) by the conversation's latest assistant turn. */
   latestTurn: boolean;
+  runStatus?: AgentRunStatus;
+  needsYou?: boolean;
+  permissionDenial?: NonNullable<AgentRunDtoV1['resultBundle']>['permissionDenial'];
+  needsHistory?: boolean;
+}
+
+/** An Agent Run the conversation started, as its subagent (agentRuns/agentRunSubagent.ts selectConversationAgentRuns). */
+export interface BackgroundAgentRun {
+  subagent: SubagentInfo;
+  run: { value: Pick<AgentRunDtoV1, 'status' | 'archivedAt'> };
+  messageId: string | null;
+  /** A script workflow's step, which its workflow's card shows. */
+  workflowStep: boolean;
+  /** It waits on the person's approval or answer. */
+  needsYou?: boolean;
+  permissionDenial?: BackgroundSubagentItem['permissionDenial'];
+  needsHistory?: boolean;
 }
 
 export interface BackgroundWorkflowItem {
@@ -439,9 +461,30 @@ export interface BackgroundWorkflowItem {
   latestTurn: boolean;
 }
 
+/** A background shell command or Monitor watch of the conversation's agent process. */
+export interface BackgroundCommandItem {
+  task: BackgroundTaskInfo;
+  active: boolean;
+}
+
 export interface BackgroundWork {
   subagents: BackgroundSubagentItem[];
   workflows: BackgroundWorkflowItem[];
+  commands: BackgroundCommandItem[];
+}
+
+/** Everything the drawer lists for a conversation. */
+export function backgroundWorkCount(work: BackgroundWork): number {
+  return work.subagents.length + work.workflows.length + work.commands.length;
+}
+
+export function backgroundWorkNeedsYouCount(work: BackgroundWork): number {
+  return work.workflows.filter((item) => (item.run.value.approvals?.length ?? 0) > 0).length
+    + work.subagents.filter((item) => item.needsYou).length;
+}
+
+export function hasNonRunningActiveRun(items: readonly BackgroundSubagentItem[]): boolean {
+  return items.some((item) => item.active && item.runStatus && item.runStatus !== 'running');
 }
 
 /**
@@ -451,12 +494,45 @@ export interface BackgroundWork {
 export interface BackgroundWorkKeep {
   subagentIds?: ReadonlySet<string>;
   runKeys?: ReadonlySet<string>;
+  taskIds?: ReadonlySet<string>;
+}
+
+/** When the conversation's latest user message was sent; undefined when it has none with a time. */
+function latestUserMessageAt(messages: readonly ChatMessage[]): number | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === 'user') return message.createdAt;
+  }
+  return undefined;
+}
+
+/**
+ * The background commands the drawer lists: every running one, the ones
+ * that ended since the user's latest message (what the agent ran for it),
+ * and kept ones. Running first, then start order.
+ */
+export function selectBackgroundCommands(
+  node: ChatNodeState,
+  tasks: readonly BackgroundTaskInfo[] | undefined,
+  keep?: ReadonlySet<string>,
+): BackgroundCommandItem[] {
+  if (!tasks || tasks.length === 0) return [];
+  const since = latestUserMessageAt(node.messages);
+  const items: BackgroundCommandItem[] = [];
+  for (const task of tasks) {
+    const active = isBackgroundTaskRunning(task);
+    const recent = since === undefined || (task.endedAt ?? task.startedAt ?? 0) >= since;
+    if (active || recent || keep?.has(task.taskId)) items.push({ task, active });
+  }
+  return activeFirst(items);
 }
 
 function activeFirst<T extends { active: boolean }>(items: T[]): T[] {
   // Array.prototype.sort is stable: chronological order holds within groups.
   return items.sort((a, b) => Number(b.active) - Number(a.active));
 }
+
+const RECENT_FINISHED_RUNS = 3;
 
 /**
  * The history rule: what the Background work drawer lists for one
@@ -473,8 +549,8 @@ function activeFirst<T extends { active: boolean }>(items: T[]): T[] {
  *
  * A multi-model or workflow plan that was never started (waiting for
  * Start, or a cancelled or replaced proposal) is not background work: it is
- * left out unless kept. Finished work from earlier turns is hidden: the transcript
- * still shows it where it happened. Running items come first, then
+ * left out unless kept. The three most recently finished direct Agent Runs
+ * also stay available after later replies. Running items come first, then
  * chronological order.
  * `runs` may hold any runs; only this node's are considered. With `live`
  * known, a background agent no live process tracks reads stopped and does
@@ -485,6 +561,8 @@ export function selectBackgroundWork(
   runs: readonly LocatedWorkflowRun[],
   keep: BackgroundWorkKeep = {},
   live?: LiveBackgroundSubagents,
+  tasks?: readonly BackgroundTaskInfo[],
+  agentRuns?: readonly BackgroundAgentRun[],
 ): BackgroundWork {
   const latestId = latestAssistantMessageId(node.messages);
   const subagents: BackgroundSubagentItem[] = [];
@@ -496,6 +574,25 @@ export function selectBackgroundWork(
     }
   }
 
+  // Durable Runs outlive their launching message. A workflow's step is its
+  // workflow's (U11): listed only when opened on.
+  const recentRuns = new Set((agentRuns ?? [])
+    .filter((entry) => !entry.workflowStep && entry.run.value.archivedAt == null && entry.subagent.status === 'terminated')
+    .sort((a, b) => (b.subagent.endedAt ?? 0) - (a.subagent.endedAt ?? 0))
+    .slice(0, RECENT_FINISHED_RUNS));
+  for (const entry of agentRuns ?? []) {
+    const kept = keep.subagentIds?.has(entry.subagent.sessionId) ?? false;
+    const active = entry.subagent.status === 'working';
+    const latestTurn = latestId !== undefined && entry.messageId === latestId;
+    if (kept || (!entry.workflowStep && entry.run.value.archivedAt == null && (active || latestTurn || recentRuns.has(entry)))) {
+      subagents.push({
+        subagent: entry.subagent, messageId: entry.messageId ?? '', active, latestTurn,
+        runStatus: entry.run.value.status, needsYou: entry.needsYou,
+        permissionDenial: entry.permissionDenial, needsHistory: entry.needsHistory,
+      });
+    }
+  }
+
   const resolve = workflowMessageResolver(node.messages);
   const workflows: BackgroundWorkflowItem[] = [];
   const own = runs
@@ -504,11 +601,11 @@ export function selectBackgroundWork(
   for (const run of own) {
     const runKey = agentResourceKey({ backendConnectionId: run.backendConnectionId, id: run.value.id });
     const kept = keep.runKeys?.has(runKey) ?? false;
-    const graph = run.value.runtime === 'michi' ? run.value.multiModelGraph : undefined;
-    // A plan of a newer version has no card here: the drawer would show it as a broken multi-model run.
-    if (graph && 'unsupported' in graph) continue;
-    const plan = run.value.runtime === 'michi' ? run.value.multiModel ?? graph : undefined;
-    if (run.value.runtime === 'michi' && !kept && (isWorkflowRunAwaitingStart(run.value) || plan?.startedAt === undefined)) continue;
+    const plan = run.value.runtime === 'michi' ? run.value.multiModel : undefined;
+    // A script run is listed once started: a plan waiting for Start, or cancelled before it, ran nothing.
+    const script = isWorkflowScriptRun(run.value);
+    const unstarted = script ? run.value.scriptPlan?.phase !== 'started' : isWorkflowRunAwaitingStart(run.value) || plan?.startedAt === undefined;
+    if (run.value.runtime === 'michi' && !kept && unstarted) continue;
     const messageId = plan?.callerMessageId ?? resolve(run.value);
     const active = isWorkflowRunActive(run.value);
     const latestTurn = latestId !== undefined && (messageId === latestId || plan?.lastMessageId === latestId);
@@ -516,23 +613,35 @@ export function selectBackgroundWork(
       workflows.push({ run, runKey, messageId, active, latestTurn });
     }
   }
-  return { subagents: activeFirst(subagents), workflows: activeFirst(workflows) };
+  return {
+    subagents: subagents.sort((a, b) => Number(!!b.needsYou) - Number(!!a.needsYou) || Number(b.active) - Number(a.active)),
+    workflows: activeFirst(workflows),
+    commands: selectBackgroundCommands(node, tasks, keep.taskIds),
+  };
 }
 
 export interface RunningWorkCounts {
   subagents: number;
   workflows: number;
+  /** Background shell commands and Monitor watches. */
+  commands?: number;
   /** A running workflow of the conversation waits for the user's approval. */
   waiting?: boolean;
 }
 
 /** "2 subagents · 1 workflow running"; undefined when nothing runs. */
-export function describeRunningWork({ subagents, workflows }: RunningWorkCounts): string | undefined {
+export function describeRunningWork({ subagents, workflows, commands = 0 }: RunningWorkCounts): string | undefined {
   const parts = [
     subagents > 0 ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'}` : undefined,
     workflows > 0 ? `${workflows} ${workflows === 1 ? 'workflow' : 'workflows'}` : undefined,
+    commands > 0 ? `${commands} ${commands === 1 ? 'command' : 'commands'}` : undefined,
   ].filter(Boolean);
   return parts.length > 0 ? `${parts.join(' · ')} running` : undefined;
+}
+
+/** Running items of every kind. */
+export function runningWorkTotal(counts: RunningWorkCounts): number {
+  return counts.subagents + counts.workflows + (counts.commands ?? 0);
 }
 
 /** What the top-bar background work button shows, for one conversation. */
@@ -544,13 +653,24 @@ export interface BackgroundWorkIndicator {
   total: number;
   /** Work runs while the conversation waits for the user's approval. */
   waiting: boolean;
+  /** State of the counted items when they include durable Runs. Mixed states share an aggregate label. */
+  runStatus?: AgentRunStatus | 'active' | 'finished';
+  needsYouCount?: number;
+  restrictedCount?: number;
+  /** The full reason in the tooltip when exactly one listed Run was restricted. */
+  restriction?: string;
+  historySessions?: string[];
+  /** Names the originating chat when the focused pane has nothing to list. */
+  sourceTitle?: string;
 }
 
 /**
  * The conversation the top-bar button speaks for, among open chat panes:
  * the focused one when the drawer has anything to list for it (work that
  * runs, or what its latest turn started, finished or not), else the first
- * one with work running. Null when there is none, and the button hides.
+ * one with work running in the same workspace. When the focused pane has
+ * no work, keep the latest durable Run accessible after its parent answered.
+ * Null when there is none, and the button hides.
  * `liveness` is the workflow domain's (a background agent no live process
  * tracks reads stopped).
  */
@@ -560,38 +680,74 @@ export function selectBackgroundWorkIndicator(
   focusedId: string | null | undefined,
   runs: readonly LocatedWorkflowRun[],
   liveness?: (workspaceId: string, nodeId: string) => LiveBackgroundSubagents,
+  tasks?: BackgroundTaskLookup,
+  /** The conversation's Agent Runs (agentRuns/agentRunSubagent.ts selectConversationAgentRuns). */
+  agentRuns?: (node: ChatNodeState) => readonly BackgroundAgentRun[],
+  workspaceId?: string,
 ): BackgroundWorkIndicator | null {
-  const summarize = (id: string): BackgroundWorkIndicator | null => {
+  const summarize = (id: string) => {
     const node = nodes[id];
-    if (node?.kind !== 'chat' || node.deletedAt) return null;
-    const work = selectBackgroundWork(node, runs, {}, liveness?.(node.projectId, node.nodeId));
-    const total = work.subagents.length + work.workflows.length;
+    if (node?.kind !== 'chat' || node.deletedAt || (workspaceId && node.projectId !== workspaceId)) return null;
+    const runsOfNode = agentRuns?.(node);
+    const work = selectBackgroundWork(node, runs, {}, liveness?.(node.projectId, node.nodeId), tasks?.(node.projectId, node.nodeId), runsOfNode);
+    const total = backgroundWorkCount(work);
     if (total === 0) return null;
-    const running = {
+    const commands = work.commands.filter((item) => item.active).length;
+    const running: RunningWorkCounts = {
       subagents: work.subagents.filter((item) => item.active).length,
       workflows: work.workflows.filter((item) => item.active).length,
+      ...(commands > 0 ? { commands } : {}),
     };
-    const busy = running.subagents + running.workflows > 0;
-    const runWaits = work.workflows.some((item) => (item.run.value.approvals?.length ?? 0) > 0);
-    return { nodeId: id, running, total, waiting: busy && (!!node.pendingPermission || runWaits) };
+    const busy = runningWorkTotal(running) > 0;
+    const needsYouCount = backgroundWorkNeedsYouCount(work);
+    const indicator: BackgroundWorkIndicator = { nodeId: id, running, total, waiting: busy && (!!node.pendingPermission || needsYouCount > 0) };
+    const denials = work.subagents.flatMap((item) => item.permissionDenial ?? []);
+    if (denials.length) {
+      indicator.restrictedCount = denials.length;
+      if (denials.length === 1) indicator.restriction = `${denials[0].tool} · ${denials[0].reason}`;
+    }
+    const missing = work.subagents.filter((item) => item.needsHistory).map((item) => item.subagent.sessionId);
+    if (missing.length) indicator.historySessions = missing;
+    const statuses = work.subagents.flatMap((item) => item.runStatus && (!busy || item.active) ? [item.runStatus] : []);
+    if (statuses.length) {
+      const uniform = statuses.length === (busy ? runningWorkTotal(running) : total) && statuses.every((status) => status === statuses[0]);
+      indicator.needsYouCount = needsYouCount;
+      indicator.runStatus = uniform ? statuses[0] : busy ? 'active' : 'finished';
+    }
+    const lastRunEndedAt = work.subagents.reduce((latest, item) =>
+      item.runStatus && !item.active ? Math.max(latest, item.subagent.endedAt ?? 0) : latest, -1);
+    return { indicator, lastRunEndedAt, earlierRunsOnly: !busy && statuses.length === total && work.subagents.every((item) => !item.latestTurn) };
   };
-  if (focusedId && paneIds.includes(focusedId)) {
-    const focused = summarize(focusedId);
-    if (focused) return focused;
-  }
+  const focused = focusedId && paneIds.includes(focusedId) ? summarize(focusedId) : null;
+  // Recent history from older replies must not hide live work in another open chat.
+  if (focused && !focused.earlierRunsOnly) return focused.indicator;
+  let lastFinished: ReturnType<typeof summarize> = null;
   for (const id of paneIds) {
     if (id === focusedId) continue;
     const other = summarize(id);
-    if (other && other.running.subagents + other.running.workflows > 0) return other;
+    if (!other) continue;
+    const { indicator, lastRunEndedAt } = other;
+    if (runningWorkTotal(indicator.running) > 0) {
+      return indicator.runStatus ? { ...indicator, sourceTitle: nodes[id].title || 'Another conversation' } : indicator;
+    }
+    if (lastRunEndedAt > (lastFinished?.lastRunEndedAt ?? -1)) lastFinished = other;
   }
-  return null;
+  if (focused) return focused.indicator;
+  if (!lastFinished) return null;
+  const { indicator } = lastFinished;
+  return { ...indicator, sourceTitle: nodes[indicator.nodeId].title || 'Another conversation' };
 }
 
 export function sameBackgroundWorkIndicator(a: BackgroundWorkIndicator | null, b: BackgroundWorkIndicator | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  return a.nodeId === b.nodeId && a.total === b.total && a.waiting === b.waiting
-    && a.running.subagents === b.running.subagents && a.running.workflows === b.running.workflows;
+  return a.nodeId === b.nodeId && a.total === b.total && a.waiting === b.waiting && a.runStatus === b.runStatus
+    && a.needsYouCount === b.needsYouCount && a.sourceTitle === b.sourceTitle
+    && a.restrictedCount === b.restrictedCount && a.restriction === b.restriction
+    && a.historySessions?.length === b.historySessions?.length
+    && (!a.historySessions || a.historySessions.every((session, i) => session === b.historySessions?.[i]))
+    && a.running.subagents === b.running.subagents && a.running.workflows === b.running.workflows
+    && (a.running.commands ?? 0) === (b.running.commands ?? 0);
 }
 
 /**

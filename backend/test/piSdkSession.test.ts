@@ -4,10 +4,11 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { PiSession, type PiSessionDeps } from '../src/agents/pi/PiSession';
-import { PiSdkSession, createPiSession, selectPiSessionKind, shouldNavigatePiTreeOnMichiBranch } from '../src/agents/pi/PiSdkSession';
-import { createPiSdkHarness, piSdkSessionDirectory, invalidatePiSdkTranscript } from '../src/agents/pi/piSdkHarness';
+import { PiSdkSession, createPiSession, selectPiSessionKind } from '../src/agents/pi/PiSdkSession';
+import { createPiSdkHarness, piSdkSessionDirectory, invalidatePiSdkTranscript, seedPiForkTranscript } from '../src/agents/pi/piSdkHarness';
+import { NativeResumeUnavailableError } from '../src/services/nativeResume';
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from '../src/agents/pi/piAi';
-import { runOwner } from './helpers/owners';
+import { chatOwner, runOwner } from './helpers/owners';
 
 const deps: PiSessionDeps = {
   bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
@@ -21,13 +22,11 @@ test('complete SDK is the default with an explicit agent-core rollback', async (
   assert.equal(selectPiSessionKind({ MICHI_PI_SESSION_SDK: '0' }), 'agent-core');
   const session = await createPiSession('attempt', deps);
   assert(session instanceof PiSdkSession);
-  assert(session instanceof PiSession);
   assert.deepEqual(session.owner, deps.owner);
   assert.equal(session.runtimeProfileHash, 'profile');
   assert.equal(typeof session.respondToPermission, 'function');
   assert.equal(typeof session.cancelPermission, 'function');
   assert.equal(typeof session.steer, 'function');
-  assert.equal(shouldNavigatePiTreeOnMichiBranch(), false);
   await (session as PiSession).dispose();
 });
 
@@ -257,4 +256,137 @@ test('an explicitly handled SDK input still ends the owning Michi turn', async (
     assert.equal(events.at(-1)?.type, 'agent_end');
     assert.equal(harness.state.isStreaming, false);
   } finally { await harness.dispose(); }
+});
+
+// --- Native fork of a chat's SDK transcript (seedPiForkTranscript) ---
+
+const chatDeps = (id: string, extra: Partial<PiSessionDeps> = {}): PiSessionDeps =>
+  ({ ...deps, owner: chatOwner(id), profileHash: null, ...extra });
+const PARENT_HOST = [{ role: 'user', content: 'Parent question' }, { role: 'assistant', content: 'DONE' }];
+const forkInput = (parentId: string, childId: string, parentHostHistory: any[] = PARENT_HOST) =>
+  ({ parentId, childId, ownerUserId: 'user', workspaceId: 'workspace', cwd: '/tmp', parentHostHistory });
+
+/** A one-tool turn, a text reply and a settled checkpoint: what an idle parent leaves behind. */
+async function settledParent(id: string) {
+  const ai: any = await loadPiAi();
+  const core: any = await loadPiAgentCore();
+  const { Type } = await loadPiTypebox();
+  const model = ai.getModel('openai', 'gpt-4.1-mini');
+  const requests: any[] = [];
+  const tool = { name: 'probe', label: 'Probe', description: 'A synthetic host tool', parameters: Type.Object({}),
+    async execute() { return { content: [{ type: 'text', text: 'FORK-TOOL-4417' }], details: {} }; } };
+  const options = (systemPrompt = 'Parent prompt') => ({
+    initialState: { systemPrompt, model, tools: [tool], thinkingLevel: 'off', messages: [] },
+    streamFn: (_model: any, context: any) => {
+      requests.push(context);
+      const toolTurn = requests.length % 2 === 1 && !context.messages.some((m: any) => m.role === 'toolResult');
+      const stream = ai.createAssistantMessageEventStream();
+      const message = { role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+        content: toolTurn ? [{ type: 'toolCall', id: `call-${requests.length}`, name: 'probe', arguments: {} }] : [{ type: 'text', text: 'DONE' }],
+        usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: toolTurn ? 'toolUse' : 'stop', timestamp: Date.now() };
+      queueMicrotask(() => stream.push({ type: 'done', reason: message.stopReason, message }));
+      return stream;
+    } });
+  const harness = await createPiSdkHarness(id, chatDeps(id, { preamble: 'Parent prompt' }), core, options());
+  await harness.configureAuth(model.provider, 'synthetic-test-key');
+  try { await harness.prompt('Parent question'); harness.checkpoint(PARENT_HOST); }
+  finally { await harness.dispose(); }
+  return { ai, core, model, options, requests, directory: piSdkSessionDirectory(id, chatDeps(id)) };
+}
+
+const childDirectoryOf = (id: string) => piSdkSessionDirectory(id, chatDeps(id));
+const writeJson = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value));
+
+test('a settled parent lends its SDK transcript, tool calls included, and stays byte-identical', async () => {
+  const parent = await settledParent('fork-parent');
+  const before = fs.readFileSync(path.join(parent.directory, 'session.jsonl'));
+  const checkpoint = JSON.parse(fs.readFileSync(path.join(parent.directory, 'host-history.sha256'), 'utf8'));
+  const leaf = await seedPiForkTranscript(forkInput('fork-parent', 'fork-child'));
+  assert.equal(leaf, checkpoint.leafId);
+  assert.deepEqual(fs.readFileSync(path.join(parent.directory, 'session.jsonl')), before);
+  const child = childDirectoryOf('fork-child');
+  assert(!fs.existsSync(path.join(child, 'fork-src.jsonl')), 'the snapshot copy is removed');
+  const sdk = await (require('../src/agents/pi/piSdkHarness') as any).loadPiCodingAgent();
+  const messages = sdk.SessionManager.open(path.join(child, 'session.jsonl'), child, '/tmp').buildSessionContext().messages;
+  assert(messages.some((m: any) => m.role === 'assistant' && m.content.some((b: any) => b.type === 'toolCall')));
+  assert(messages.some((m: any) => m.role === 'toolResult' && JSON.stringify(m).includes('FORK-TOOL-4417')));
+  const saved = JSON.parse(fs.readFileSync(path.join(child, 'host-history.sha256'), 'utf8'));
+  assert.equal(saved.count, 0);
+  assert.equal(typeof saved.leafId, 'string');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(child, 'fork-origin.json'), 'utf8')), { parentId: 'fork-parent', leafId: leaf });
+  const index = JSON.parse(fs.readFileSync(path.join(child, 'scope.json'), 'utf8'));
+  assert.equal(index.ownerKind, 'chat');
+  assert.equal(index.id, 'fork-child');
+  // The fork writes the index a session open of the child would: it lives as long as the child's node.
+  assert.equal(index.ownerKey, 'fork-child');
+  assert.equal(index.profileHash, null);
+  assert.deepEqual(index.lifetime, { kind: 'chat', nodeId: 'fork-child' });
+});
+
+test('a fork the parent cannot lend throws NativeResumeUnavailableError and leaves no child transcript', async (t) => {
+  const scenarios: Record<string, (parent: Awaited<ReturnType<typeof settledParent>>) => any[] | void> = {
+    mismatched: () => [{ role: 'user', content: 'Edited question' }, { role: 'assistant', content: 'DONE' }],
+    interrupted: () => [...PARENT_HOST, { role: 'user', content: 'Unsettled turn' }],
+    'hash only': (parent) => writeJson(path.join(parent.directory, 'host-history.sha256'), { hash: JSON.parse(fs.readFileSync(path.join(parent.directory, 'host-history.sha256'), 'utf8')).hash }),
+    invalidated: (parent) => fs.writeFileSync(path.join(parent.directory, 'invalidated'), 'agent-core'),
+    'missing transcript': (parent) => fs.rmSync(path.join(parent.directory, 'session.jsonl')),
+    'unknown leaf': (parent) => writeJson(path.join(parent.directory, 'host-history.sha256'), { ...JSON.parse(fs.readFileSync(path.join(parent.directory, 'host-history.sha256'), 'utf8')), leafId: 'nope' }),
+  };
+  for (const [name, break_] of Object.entries(scenarios)) await t.test(name, async () => {
+    const id = `fork-bad-${name.replace(/\W/g, '-')}`;
+    const parent = await settledParent(id);
+    const history = break_(parent) ?? PARENT_HOST;
+    await assert.rejects(seedPiForkTranscript(forkInput(id, `${id}-child`, history)), NativeResumeUnavailableError);
+    const child = childDirectoryOf(`${id}-child`);
+    assert(!fs.existsSync(path.join(child, 'session.jsonl')));
+    assert(!fs.existsSync(path.join(child, 'fork-origin.json')));
+    assert(!fs.existsSync(path.join(child, 'host-history.sha256')));
+    if (fs.existsSync(child)) assert.deepEqual(fs.readdirSync(child).filter(n => n.endsWith('.jsonl')), []);
+  });
+});
+
+test('a fork retires a transcript already in the child scope instead of deleting it', async () => {
+  await settledParent('fork-retire-parent');
+  const child = childDirectoryOf('fork-retire-child');
+  fs.mkdirSync(child, { recursive: true });
+  fs.writeFileSync(path.join(child, 'session.jsonl'), 'OLD-CHILD-TRANSCRIPT');
+  await seedPiForkTranscript(forkInput('fork-retire-parent', 'fork-retire-child'));
+  const retired = fs.readdirSync(child).filter(name => /^retired-\d+-.*\.jsonl$/.test(name));
+  assert.equal(retired.length, 1);
+  assert.equal(fs.readFileSync(path.join(child, retired[0]), 'utf8'), 'OLD-CHILD-TRANSCRIPT');
+  assert.notEqual(fs.readFileSync(path.join(child, 'session.jsonl'), 'utf8'), 'OLD-CHILD-TRANSCRIPT');
+});
+
+test('a forked child resumes with the no-ancestor prompt; a mismatched history retires it and keeps the ancestors', async () => {
+  const parent = await settledParent('fork-restore-parent');
+  await seedPiForkTranscript(forkInput('fork-restore-parent', 'fork-restore-child'));
+  const prompts: string[] = [];
+  const open = async (initialMessages: any[], restoreNative = true) => {
+    const childDeps = chatDeps('fork-restore-child', { preamble: 'WITH-ANCESTORS', nativeForkPreamble: 'NO-ANCESTORS', initialMessages, restoreNative });
+    const options = parent.options('WITH-ANCESTORS\n\nworkspace notes');
+    const stream = options.streamFn;
+    options.streamFn = (m: any, context: any) => { prompts.push(JSON.stringify(context.messages.filter((message: any) => message.role === 'system'))); return stream(m, context); };
+    const harness = await createPiSdkHarness('fork-restore-child', childDeps, parent.core, options);
+    await harness.configureAuth(parent.model.provider, 'synthetic-test-key');
+    try {
+      await harness.prompt('Child question');
+      harness.checkpoint([{ role: 'user', content: 'Child question' }, { role: 'assistant', content: 'DONE' }]);
+      return harness.state.messages;
+    } finally { await harness.dispose(); }
+  };
+  const resumed = await open([]);
+  const settledChild = [{ role: 'user', content: 'Child question' }, { role: 'assistant', content: 'DONE' }];
+  assert((await open(settledChild)).some((m: any) => m.role === 'toolResult'), 'a settled child resumes natively too');
+  assert(prompts[1].includes('NO-ANCESTORS') && !prompts[1].includes('WITH-ANCESTORS'));
+  assert(JSON.stringify(resumed).includes('Parent question'), 'the parent\'s turn is resumed natively');
+  assert(prompts[0].includes('NO-ANCESTORS') && !prompts[0].includes('WITH-ANCESTORS'), prompts[0]);
+  assert(prompts[0].includes('workspace notes'), 'the rest of the prompt is kept');
+  // Its host history now disagrees with the last checkpoint.
+  const child = childDirectoryOf('fork-restore-child');
+  const rebuilt = await open([{ role: 'user', content: 'Something else' }, { role: 'assistant', content: 'Other' }]);
+  assert(!JSON.stringify(rebuilt).includes('Parent question'), 'the parent\'s turn is not resumed');
+  assert(prompts.at(-1)!.includes('WITH-ANCESTORS') && !prompts.at(-1)!.includes('NO-ANCESTORS'));
+  assert(fs.readdirSync(child).some(name => name.startsWith('retired-')));
+  assert(!fs.existsSync(path.join(child, 'fork-origin.json')), 'a rebuilt transcript is no longer a fork');
 });

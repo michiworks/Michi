@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import React from 'react';
+import React, { Activity } from 'react';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { ToolCallGroup } from './ToolCallGroup';
 import { MessageBlock, TermThoughtBlock } from './MessageBlock';
-import { AgentTurnContext } from './AgentLineBlocks';
+import { AgentTurnContext, AWAITING_CURRENT_STEP, AwaitingApprovalContext, LineRun, LineWorkFold } from './AgentLineBlocks';
 import { deriveStreamActivity } from './StreamActivityIndicator';
 import { DeferredToolCallsContext, DeferredToolCallsScope, type DeferredToolCalls } from '../../state/deferredToolCalls';
 import type { ChatMessage, ChatNodeState, ToolCallState } from '../../state/chatTypes';
@@ -190,14 +190,21 @@ describe('line chrome · what a call touched', () => {
 });
 
 describe('line chrome · failure and recovery', () => {
-  it('says what a run that ended failing did, × in the gutter and what failed in danger text', () => {
+  it('says what a run that ended failing did with its own icon, and what failed at the end in danger text', () => {
     const { container } = render(<ToolCallGroup tools={verify()} />);
-    // The sentence is the rest of the run; the failure stands apart, not as the run's name.
+    // The sentence is the rest of the run; the failure stands apart, not as the run's name or mark.
     expect(shownLead(container)).toBe('Typecheck and a.test.ts passed');
     const frag = container.querySelector('.agent-line__frag')!;
     expect(frag.className).toContain('is-danger');
     expect(frag.textContent).toBe('send-scroll E2E failed');
-    expect(container.querySelector('.agent-line__ico .is-fail')).not.toBeNull();
+    expect(container.querySelector('.agent-line__ico .is-fail')).toBeNull();
+  });
+
+  it('counts a failed call that is not a check at the end, never as the section’s mark', () => {
+    const tools = [read('r1', 'src/a.ts'), read('r2', 'docs/x.md', { status: 'failed', output: 'Error: ENOENT' })];
+    const { container } = render(<ToolCallGroup tools={tools} />);
+    expect(container.querySelector('.agent-line__ico .is-fail')).toBeNull();
+    expect(container.querySelector('.agent-line__frag')?.textContent).toBe(`1${NB}failed`);
   });
 
   it('leads with the failure when it was all the run did: its name, exit code and error line', () => {
@@ -575,6 +582,62 @@ describe('line chrome · subagents', () => {
     expect(line.textContent).toContain('Find every caller of anchorComposer');
     expect(line.textContent).toContain('working');
   });
+
+  // As the backend words it for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
+  const refusal = 'Your own subagent tool is off in this chat: its delegation policy (the workspace setting) hands this work to Michi\'s Agent Runs. '
+    + 'Call spawn_agent {"taskClass":"simple_research","task":"<a self-contained task>"} instead, with one of these task classes: simple_research. Do work no class covers yourself.';
+  const task = (output: string): ToolCallState => ({
+    id: 'sa', title: 'Task', kind: 'tool', status: 'failed', output,
+    inputJson: JSON.stringify({ subagent_type: 'general-purpose', description: 'Compare retry libraries' }),
+  });
+
+  it('counts a declined call and a redirected one side by side, calmly, in a run that did other work', () => {
+    const denied = bash('d', 'git push origin dev', 'Push dev to origin', { status: 'failed', output: 'Permission to use Bash with command git push origin dev has been denied.' });
+    const { container } = render(<ToolCallGroup tools={[read('r1', 'src/a.ts'), denied, task(refusal)]} />);
+    const frags = [...container.querySelectorAll('.agent-line__frag')].filter((frag) => frag.textContent);
+    expect(frags.map((frag) => frag.textContent)).toContain(`1${NB}denied · 1${NB}redirected`);
+    expect(frags.every((frag) => !frag.className.includes('is-danger'))).toBe(true);
+  });
+
+  it('says the one word when a redirected call is all a run did, and counts it on a turn\'s work fold', () => {
+    const shownFrag = (container: HTMLElement) => container.querySelector('.agent-line__frag')!;
+    // A thought, then the call: one run line, named for the call, as a declined call's is.
+    const run = render(<LineRun kind="thought" live={false} items={[
+      { kind: 'text', key: 't', text: 'I will hand the search to a subagent.' },
+      { kind: 'tool', key: 'sa', tool: task(refusal) },
+    ]} />);
+    expect(shownFrag(run.container).textContent).toBe('redirected');
+    expect(shownFrag(run.container).className).toContain('is-calm');
+    run.unmount();
+    const fold = render(<LineWorkFold tools={[read('r1', 'src/a.ts'), task(refusal)]} notes={0}>{null}</LineWorkFold>);
+    expect(shownFrag(fold.container).textContent).toBe(`1${NB}redirected`);
+    expect(shownFrag(fold.container).className).toContain('is-calm');
+    fold.unmount();
+    // The same turn with the call failing for another reason counts a failure.
+    const failed = render(<LineWorkFold tools={[read('r1', 'src/a.ts'), task('Error: the agent crashed')]} notes={0}>{null}</LineWorkFold>);
+    expect(shownFrag(failed.container).textContent).toBe(`1${NB}failed`);
+  });
+
+  it('says a call the delegation policy turned away was redirected, quietly: it did not run, and nothing failed', () => {
+    const { getByTestId, unmount } = render(<ToolCallGroup tools={[task(refusal)]} />);
+    const line = within(getByTestId('subagent-card')).getByTestId('subagent-summary');
+    expect(line.textContent).toContain('redirected');
+    expect(line.textContent).not.toContain('failed');
+    expect(line.querySelector<HTMLElement>('[data-subagent-name]')!.style.color).toBe('var(--term-mid)');
+    unmount();
+    // The same call failing for any other reason is still a failure, in danger text.
+    const failed = render(<ToolCallGroup tools={[task('Error: the agent crashed')]} />);
+    const failedLine = within(failed.getByTestId('subagent-card')).getByTestId('subagent-summary');
+    expect(failedLine.textContent).toContain('failed');
+    expect(failedLine.textContent).not.toContain('redirected');
+    expect(failedLine.querySelector<HTMLElement>('[data-subagent-name]')!.style.color).toBe('var(--term-danger-text)');
+    failed.unmount();
+    // Another tool that failed printing the same sentence failed: a search for it, say.
+    const search = render(<ToolCallGroup tools={[bash('g', 'rg "Your own subagent tool is off in this chat" backend/src', 'Search for the refusal', { status: 'failed', output: `Exit code 1\n${refusal}` })]} />);
+    const frag = search.container.querySelector('.agent-line__frag')!;
+    expect(frag.className).toContain('is-danger');
+    expect(frag.textContent).not.toContain('redirected');
+  });
 });
 
 describe('one tool kind', () => {
@@ -656,5 +719,72 @@ describe('line chrome · settled sentence', () => {
       width.mockRestore();
       rect.mockRestore();
     }
+  });
+
+  it('does not measure again when the transcript reappears at the same width', () => {
+    const many: ToolCallState[] = [
+      bash('d1', 'git diff --stat dev...origin/dev', 'Show files origin/dev changed'),
+      read('r1', 'frontend/src/a.ts'), read('r2', 'frontend/src/b.ts'),
+      bash('m1', 'git merge origin/dev --no-edit', 'Merge origin/dev'),
+      bash('t1', 'npm test -w frontend -- src/a.test.ts src/b.test.tsx', 'Run related unit tests'),
+    ];
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('agent-line__lead') ? 300 : 0;
+    });
+    let measured = 0;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const probe = this.classList.contains('agent-line__measure');
+      if (probe) measured += 1;
+      const w = probe ? (this.textContent ?? '').length * 7 : 0;
+      return { width: w, height: 20, top: 0, left: 0, right: w, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      const view = (mode: 'visible' | 'hidden') => <Activity mode={mode}><ToolCallGroup tools={many} /></Activity>;
+      const { container, rerender } = render(view('visible'));
+      const shown = shownLead(container);
+      expect(measured).toBeGreaterThan(0);
+      measured = 0;
+      act(() => rerender(view('hidden')));
+      act(() => rerender(view('visible')));
+      expect(measured).toBe(0);
+      expect(shownLead(container)).toBe(shown);
+    } finally {
+      width.mockRestore();
+      rect.mockRestore();
+    }
+  });
+});
+
+describe('a step held for your approval (UX-AG-03)', () => {
+  const T0 = Date.parse('2026-11-26T10:00:00Z');
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
+  afterEach(() => { vi.useRealTimers(); });
+  const items = [
+    { kind: 'tool' as const, key: 't1', tool: bash('t1', 'npm test', 'Run the tests', { startedAt: T0 - 120_000, endedAt: T0 - 100_000 }) },
+    { kind: 'tool' as const, key: 't2', tool: bash('t2', 'git push origin dev', 'Push to origin', { status: 'in_progress', startedAt: T0 - 90_000 }) },
+  ];
+  const line = (awaiting: string | null) => render(
+    <AwaitingApprovalContext.Provider value={awaiting}><LineRun kind="group" live items={items} /></AwaitingApprovalContext.Provider>,
+  ).container.querySelector('.agent-line')!;
+
+  it('reads as waiting for you, with no spinner and no clock, while a permission request holds its step', () => {
+    const row = line('t2');
+    expect(row.hasAttribute('data-waiting')).toBe(true);
+    expect(visibleText(row)).toContain('Waiting for you');
+    expect(row.querySelector('[data-spinner]')).toBeNull();
+    expect(visibleText(row)).not.toMatch(/\d+m|\d+s/);
+  });
+
+  it('runs as before when nothing waits, or when the request is for another call', () => {
+    for (const awaiting of [null, 'elsewhere']) {
+      const row = line(awaiting);
+      expect(row.hasAttribute('data-waiting')).toBe(false);
+      expect(visibleText(row)).not.toContain('Waiting for you');
+      cleanup();
+    }
+  });
+
+  it('holds the current step when the request names no call', () => {
+    expect(visibleText(line(AWAITING_CURRENT_STEP))).toContain('Waiting for you');
   });
 });

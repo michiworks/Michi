@@ -31,7 +31,7 @@ export interface CompanionIntent {
   label: string;
   /** What the row says while it runs. */
   doing: string;
-  /** The conversation's first message, which the user may edit first. */
+  /** The conversation's first message, which the user may edit first (withIntentResultLine ends it as it goes). */
   prompt: string;
   /** The conversation's title. */
   title: string;
@@ -39,6 +39,16 @@ export interface CompanionIntent {
 
 /** How every first message ends: the row shows this line as the result. */
 export const COMPANION_INTENT_RESULT_LINE = 'Start your answer with one plain line of at most 12 words that states the result (no heading), then the details.';
+
+/**
+ * The message as it goes: the user's text, then the result line. The line is
+ * the row's to ask for, not the user's to read or edit (owner, 2026-11-23), so
+ * the composer leaves it out and the start adds it, once.
+ */
+export function withIntentResultLine(text: string): string {
+  const body = text.trim();
+  return body.endsWith(COMPANION_INTENT_RESULT_LINE) ? body : `${body}\n\n${COMPANION_INTENT_RESULT_LINE}`;
+}
 
 const text = (item: CompanionItemDto, key: string): string | null => {
   const value = item.facts[key];
@@ -73,7 +83,7 @@ function mailItemId(item: CompanionItemDto): string | null {
 }
 
 const intent = (id: CompanionIntentId, label: string, doing: string, subject: string, body: string): CompanionIntent => ({
-  id, label, doing, title: `${label} · ${subject}`, prompt: `${body}\n\n${COMPANION_INTENT_RESULT_LINE}`,
+  id, label, doing, title: `${label} · ${subject}`, prompt: body,
 });
 
 function crIntents(item: CompanionItemDto): CompanionIntent[] {
@@ -84,6 +94,8 @@ function crIntents(item: CompanionItemDto): CompanionIntent[] {
   switch (item.subtype) {
     case 'cr_review_requested':
     case 'cr_review_stale':
+    // A CR by someone the user watches: the same read-only steps; Michi starts its review too (companionPrework, owner 2026-11-26).
+    case 'cr_watched':
       return [
         intent('review', 'Review', 'Reviewing…', cr,
           `Review ${where}. Only read: do not post comments, approve or change anything. I decide what goes on the CR.`),
@@ -205,7 +217,7 @@ export function companionYourStep(item: CompanionItemDto): string | null {
  * runs again and nothing else does.
  */
 export function companionPrework(item: CompanionItemDto): { intent: CompanionIntent; key: string } | null {
-  if (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale') {
+  if (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale' || item.subtype === 'cr_watched') {
     const review = companionIntentOf(item, 'review');
     const cr = crOf(item);
     if (!review || !cr) return null;

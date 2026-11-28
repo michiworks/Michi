@@ -102,9 +102,11 @@ describe('every runtime\'s path', () => {
   test('the MCP catalog (Kiro, Crew relay, Claude, Codex) leaves spawn_branches out for a chat too deep', () => {
     const registry = new McpSlotRegistry();
     const tools = (nodeId: string) => (buildMcpServerForSlot(registry.create(nodeId, dir, null,
-      { onSpawnBranches: async () => [] }, { nodeId, workspaceId: 'ws' })) as unknown as { _registeredTools: Record<string, unknown> })._registeredTools;
+      { onSpawnBranches: async () => [], agentRuns: { invoke: async () => ({}) } }, { nodeId, workspaceId: 'ws' })) as unknown as { _registeredTools: Record<string, { description: string }> })._registeredTools;
     assert.ok(tools('child').spawn_branches);
-    assert.equal(tools('grandchild').spawn_branches, undefined);
+    const grandchild = tools('grandchild');
+    assert.equal(grandchild.spawn_branches, undefined);
+    assert.doesNotMatch(grandchild.spawn_agent!.description, /surface "thread"/);
   });
 
   test('Pi leaves spawn_branches out for a chat too deep', async () => {
@@ -116,12 +118,14 @@ describe('every runtime\'s path', () => {
     });
     const { Type } = await loadPiTypebox();
     try {
-      const names = (nodeId: string) => (buildPiTools({
-        bridge: { spawnBranches: async () => [] }, cwd: dir, parentChatId: nodeId, workspaceId: 'ws', enableFollowUps: false,
+      const tools = (nodeId: string) => (buildPiTools({
+        bridge: { spawnBranches: async () => [] }, agentRunTools: { invoke: async () => ({}) }, cwd: dir, parentChatId: nodeId, workspaceId: 'ws', enableFollowUps: false,
         imageQuota: { usedBytes: 0, limitBytes: 1 }, seenPaths: new Set<string>(), Type, ownerUserId: null, owner: chatOwner(nodeId),
-      } as never) as Array<{ name: string }>).map((tool) => tool.name);
-      assert.ok(names('child').includes('spawn_branches'));
-      assert.equal(names('grandchild').includes('spawn_branches'), false);
+      } as never) as Array<{ name: string; parameters: { properties: Record<string, unknown> } }>);
+      assert.ok(tools('child').some((tool) => tool.name === 'spawn_branches'));
+      const grandchild = tools('grandchild');
+      assert.equal(grandchild.some((tool) => tool.name === 'spawn_branches'), false);
+      assert.equal(grandchild.find((tool) => tool.name === 'spawn_agent')!.parameters.properties.topics, undefined);
     } finally {
       __resetRuntimeDeps();
     }

@@ -48,14 +48,3 @@ export function sharedModel(leaves: readonly WorkflowNodeDto[]): string | undefi
   const models = new Set(leaves.flatMap((leaf) => (leaf.model ? [leaf.model] : [])));
   return models.size === 1 ? [...models][0] : undefined;
 }
-
-const TOOL_NAME = /^(?:[A-Z][A-Za-z0-9_]*|mcp__[\w-]+)$/;
-
-/** "Bash cd /tmp && ls" → tool "Bash", argument "cd /tmp && ls"; a line not led by a tool name is all argument. */
-export function splitToolLine(line: string): { tool?: string; arg: string } {
-  const text = line.trim();
-  const space = text.search(/\s/);
-  const head = space < 0 ? text : text.slice(0, space);
-  if (!TOOL_NAME.test(head)) return { arg: text };
-  return { tool: head, arg: space < 0 ? '' : text.slice(space).trim() };
-}

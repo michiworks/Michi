@@ -52,12 +52,12 @@ describe('PaneCaption', () => {
     expect(onClose).toHaveBeenCalledWith('n1');
   });
 
-  it('opens a context menu with Close and Close Others', () => {
+  it('opens a context menu with Close and Close others', () => {
     render(<PaneCaption {...baseProps} />);
     const root = screen.getByText('research-plan').parentElement!;
     fireEvent.contextMenu(root, { clientX: 10, clientY: 10 });
     expect(screen.getByText('Close')).toBeTruthy();
-    expect(screen.getByText('Close Others')).toBeTruthy();
+    expect(screen.getByText('Close others')).toBeTruthy();
   });
 
   describe('background work badge', () => {

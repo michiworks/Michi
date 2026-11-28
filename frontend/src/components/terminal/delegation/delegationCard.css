@@ -1,20 +1,106 @@
-/* A proposed delegation policy (DelegationPolicyCard): the preset save
-   card's shell and rows (MultiModelRunCard.css, graph.css); this adds the
-   rule lines, which wrap, and the list of what the policy changes. */
+/* A proposed delegation policy (DelegationPolicyCard): the multi-model card's
+   shell, header, pills and footer (MultiModelRunCard.css), with a route per
+   rule, the guidance as a quote, the changes it makes, and its defaults as
+   pills at the foot. */
+.mm-card .title .scope {
+  color: var(--term-muted);
+  font-weight: 400;
+}
+.mm-card .dp-muted { display: inline-flex; flex-shrink: 0; color: var(--term-muted); }
+.mm-card .gsum {
+  margin: 4px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+}
+.mm-card .gmeta {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.mm-card .gsec {
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--term-mid);
+}
+.mm-card .gbadge {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius-pill);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  color: var(--term-muted);
+}
+
+/* a route: [task class] → [model avatar and name] [reasoning] [tier] [where it runs] */
+.mm-card .dp-routes { margin-top: 10px; }
+.mm-card .gsec + .dp-routes { margin-top: 4px; }
+.mm-card .dp-route {
+  padding: 8px 0;
+  border-top: 1px solid var(--term-line);
+}
+.mm-card .dp-route:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
 .mm-card .dp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
   margin: 0;
   font-size: var(--fs-md);
   line-height: 1.5;
+  color: var(--term-mid);
+}
+.mm-card .dp-tag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  background: var(--term-mauve-f);
+  color: var(--term-mauve);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.4;
+}
+/* A profile no rule uses is named, not classed: no mauve. */
+.mm-card .dp-tag.is-plain {
+  background: var(--term-alt);
+  color: var(--term-mid);
+}
+.mm-card .dp-arrow { color: var(--term-faint); }
+.mm-card .dp-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mm-card .dp-model {
+  min-width: 0;
   color: var(--term-fg);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 .mm-card .dp-when {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--term-muted);
+  overflow-wrap: anywhere;
 }
-.mm-card .dp-guidance { white-space: pre-wrap; }
+.mm-card .dp-guidance {
+  margin: 12px 0 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--term-line-s);
+  color: var(--term-mid);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .mm-card .dp-changes {
   display: grid;
   gap: 6px;
@@ -32,4 +118,26 @@
   color: var(--term-fg);
   overflow-wrap: anywhere;
 }
+/* Every change starts at the same place, whichever of the three words its badge holds. */
+.mm-card .dp-changes .gbadge {
+  min-width: 64px;
+  text-align: center;
+}
 .mm-card .dp-was { color: var(--term-muted); }
+
+/* the defaults, at the foot's left: dashed while they are what you get anyway */
+.mm-card .dp-defaults {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mm-card .mm-pill.is-default {
+  border-style: dashed;
+  color: var(--term-muted);
+}
+
+/* a saved, discarded or replaced policy: one row */
+.mm-card.is-compact .title .dp-tag { margin-left: 2px; }
+.mm-card.is-compact .dp-ended-model { color: var(--term-mid); font-weight: 400; }

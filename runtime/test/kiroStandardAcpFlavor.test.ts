@@ -18,6 +18,7 @@ import { createDefaultHost } from '../src/core/defaultHost';
 import { AcpAgentRuntime } from '../src/adapters/kiro/AcpAgentRuntime';
 import { AcpAgentSession } from '../src/adapters/kiro/AcpAgentSession';
 import { KIRO_FLAVOR, type AcpAgentFlavor } from '../src/adapters/kiro/acpAgentFlavor';
+import { CREW_KIRO_FLAVOR } from '../src/adapters/crew/crewFlavor';
 import { NativeResumeUnavailableError } from '../src/contract/errors';
 import { KiroSessionSnapshots } from '../src/adapters/kiro/sessionSnapshots';
 import {
@@ -388,6 +389,18 @@ describe('AcpAgentSession images', () => {
         assert.deepEqual(session.getHistory()[0], { role: 'user', content: 'go' }, 'the note stays out of history');
     });
 
+    it('Kiro Crew links its images and names the path, with no base64 block', async () => {
+        const client = fakeClient();
+        const session = new AcpAgentSession('node', 'sid', standIn(client, { flavor: CREW_KIRO_FLAVOR }), '/w', { owner: interactive('node') });
+        const attachment = image();
+        client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
+        await startTurn(session, { attachments: [attachment] }).done;
+        const [{ text, blocks }] = client.prompts;
+        assert.deepEqual(blocks, [{ type: 'resource_link', uri: pathToFileURL(attachment.absPath).href, name: 'red pixel.png', mimeType: 'image/png' }]);
+        assert.match(text, /\[Attached images\]/);
+        assert.ok(text.includes(`- red pixel.png → ${attachment.absPath}`));
+    });
+
     it('Kiro still sends base64 image blocks and no note', async () => {
         const client = fakeClient();
         const session = new AcpAgentSession('node', 'sid', standIn(client, { standard: false }), '/w', { owner: interactive('node') });
@@ -494,7 +507,7 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
         const shown = await turn.until((event) => event.kind === 'permission_request');
         assert.equal(shown.title, 'Approve write_file?');
         const trust = shown.options.find((option: any) => option.optionId === 'michi:allow_always');
-        assert.equal(trust.disabled, undefined, 'Trust this tool is offered');
+        assert.equal(trust.disabled, undefined, 'Always allow this tool is offered');
         session.respondToPermission(1, 'michi:allow_always');
         client.push(permissionRequest(2, { ...WRITE_FILE, toolCallId: 'call_2' }));
         client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });

@@ -46,6 +46,7 @@ import {
   setCompanionCardDeps,
   settleAbandonedStarts,
 } from '../src/services/companion/cards';
+import { getCompanionSettings, patchCompanionSettings } from '../src/services/companion/settings';
 import type { ItemDraft } from '../src/services/companion/types';
 
 const T0 = new Date(2026, 10, 5, 12, 0, 0, 0).getTime();
@@ -214,6 +215,43 @@ describe('Companion cards added by R2', () => {
       const dismissed = proposeCompanionCard({ kind: 'rules.update', payload: { rules: 'Ignored' } }, T0);
       dismissCompanionCard(dismissed.id, T0 + 1);
       assert.equal(getCompanionRules(), '');
+    });
+  });
+
+  describe('watches.update', () => {
+    test('adds, changes and removes what Michi watches on Apply, as the agent\'s, checked as settings are', async () => {
+      patchCompanionSettings({ watches: [{ kind: 'pipeline', subject: 'Alpha' }] }, T0);
+      const card = proposeCompanionCard({ kind: 'watches.update', payload: {
+        add: [{ kind: 'cr.author', subject: '@RobinKay', packages: ['ExampleCatalogService*'], note: 'DEMO Config' }],
+        remove: ['pipeline:Alpha'],
+      }, reason: 'You asked to see Robin\'s DEMO Config CRs' }, T0);
+      assert.deepEqual(card.payload, {
+        add: [{ kind: 'cr.author', subject: 'robinkay', packages: ['ExampleCatalogService*'], notify: 'digest', note: 'DEMO Config' }],
+        remove: ['pipeline:Alpha'],
+      });
+      assert.equal(card.summary, 'Watch CRs by robinkay in ExampleCatalogService*; Stop watching the pipeline Alpha');
+      assert.deepEqual(getCompanionSettings().watches.map((watch) => watch.id), ['pipeline:Alpha'], 'nothing before Apply');
+      const applied = await applyCompanionCard(card.id, T0 + 1);
+      assert.deepEqual([applied.outcome, applied.changed], ['applied', ['settings']]);
+      assert.deepEqual(getCompanionSettings().watches.map((watch) => [watch.id, watch.origin, watch.note, watch.addedAt]), [['cr.author:robinkay', 'agent', 'DEMO Config', T0 + 1]]);
+      assert.deepEqual(getCompanionSettings().sources.pipeline.watch, [], 'the pipeline list follows');
+
+      const change = proposeCompanionCard({ kind: 'watches.update', payload: { add: [{ kind: 'cr.author', subject: 'robinkay', notify: 'now' }] } }, T0 + 2);
+      assert.equal(change.summary, 'Change the watch on CRs by robinkay');
+      await applyCompanionCard(change.id, T0 + 3);
+      assert.deepEqual(getCompanionSettings().watches.map((watch) => [watch.notify, watch.packages, watch.addedAt]), [['now', [], T0 + 1]], 'replaced, still added when it was');
+
+      for (const [payload, message] of [
+        [{}, /add or remove at least one watch/],
+        [{ remove: ['cr.author:nobody'] }, /nothing is watched as cr\.author:nobody/],
+        [{ add: [{ kind: 'cr.author', subject: 'bad alias' }] }, /^payload: add\[0\]\.subject must be a user alias/],
+        [{ add: [{ kind: 'pipeline', subject: 'P', packages: ['X'] }] }, /takes no packages/],
+        [{ add: [{ kind: 'cr.author', subject: 'a', origin: 'user' }] }, /unknown field: add\[0\]\.origin/],
+        [{ add: [{ kind: 'cr.author', subject: 'robinkay' }], remove: ['cr.author:robinkay'] }, /added and removed at once/],
+        [{ add: Array.from({ length: 10 }, (_, i) => ({ kind: 'cr.author', subject: `p${i}` })) }, /at most 10 cr\.author watches/],
+      ] as const) {
+        assert.throws(() => proposeCompanionCard({ kind: 'watches.update', payload }, T0 + 4), companionError(400, 'invalid_request', message), JSON.stringify(payload));
+      }
     });
   });
 

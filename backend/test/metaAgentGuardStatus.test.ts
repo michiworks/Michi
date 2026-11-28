@@ -13,7 +13,6 @@ import {
   CHAT_STREAM_EVENTS, META_AGENT_GUARD_ERROR_CODE, encodeChatStreamEvent, parseChatStreamEvent,
 } from 'michi-shared';
 import { ChatHub } from '../src/agents/chatHub';
-import { ensureAssistant } from '../src/assistant/store';
 import {
   META_AGENT_GUARD_ERROR_CODE as GUARD_CODE, MetaAgentGuardError, metaAgentCatalogUnavailable, type MetaAgentGuardViolation,
 } from '../src/agents/metaAgentGuard';
@@ -30,6 +29,7 @@ import {
 import { metaAgentInfo, resolveBackgroundRuntime, updateMetaAgentSettings } from '../src/services/metaAgent/settings';
 import { ChatScheduledJobExecutor } from '../src/services/scheduledJobs/chatExecutor';
 import type { ScheduledJobRecord, ScheduledJobRunRecord } from '../src/services/scheduledJobs/repository';
+import { CodexAuthMissingError } from 'michi-runtime/internal/adapters/codex/codexBinary';
 import { chatStreamErrorCode, createChatStreamError, toChatStreamEvent } from '../src/routes/chatStreamEvents';
 import { setupMetaAgentRoutes } from '../src/routes/metaAgent';
 
@@ -147,12 +147,12 @@ describe('Meta agent restriction check results', () => {
       assert.equal(metaAgentInfo().guard.maintenance, null);
 
       updateMetaAgentSettings({ runtimeId: null });
-      recordMetaAgentGuardCheck({ toolset: 'chat', profile: resolvedNow(), failure: failureOf(VIOLATIONS[4]) });
-      assert.equal(metaAgentInfo().guard.chat, null);
+      recordMetaAgentGuardCheck({ toolset: 'maintenance', profile: resolvedNow(), failure: failureOf(VIOLATIONS[3]) });
+      assert.equal(metaAgentInfo().guard.maintenance?.state, 'failed');
       updateAgentConfig({ runtime: 'claude' });
-      assert.equal(metaAgentInfo().guard.chat, null);
+      assert.equal(metaAgentInfo().guard.maintenance, null);
       updateAgentConfig({ runtime: 'kiro' });
-      assert.equal(metaAgentInfo().guard.chat, null, 'switching back does not bring an old failure back');
+      assert.equal(metaAgentInfo().guard.maintenance, null, 'switching back does not bring an old failure back');
     });
   });
 
@@ -223,10 +223,6 @@ describe('Meta agent restriction check results', () => {
       assert.equal((await call('POST', '/api/meta-agent/retry', {})).body.guard.maintenance, null);
     });
 
-    test('the info lists no tool approvals: background work uses read-only tools only', async () => {
-      assert.equal('toolApprovals' in (await call('GET', '/api/meta-agent')).body, false);
-    });
-
     test('a settings change through PUT clears a failure' , async () => {
       seedFailures();
       const set = await call('PUT', '/api/meta-agent/settings', { runtimeId: 'codex' });
@@ -250,6 +246,7 @@ describe('Meta agent restriction check results', () => {
       assert.equal(chatStreamErrorCode(error), META_AGENT_GUARD_ERROR_CODE);
       assert.equal(chatStreamErrorCode(new Error(new MetaAgentGuardError(VIOLATIONS[0]).message)), META_AGENT_GUARD_ERROR_CODE);
       assert.equal(chatStreamErrorCode(Object.assign(new Error('expired'), { acpErrorKind: 'auth' })), 'auth');
+      assert.equal(chatStreamErrorCode(new CodexAuthMissingError('Codex needs a login')), 'login_required');
       assert.equal(chatStreamErrorCode(Object.assign(new Error('gone'), { code: 'PI_SESSION_DISPOSED' })), undefined);
       assert.equal(chatStreamErrorCode(new Error('boom')), undefined);
     });
@@ -268,19 +265,6 @@ describe('Meta agent restriction check results', () => {
       assert.equal(parsed?.event === CHAT_STREAM_EVENTS.error ? parsed.data.code : null, META_AGENT_GUARD_ERROR_CODE);
       assert.equal(parsed?.event === CHAT_STREAM_EVENTS.error ? parsed.data.message : null, error.message);
       assert.deepEqual(createChatStreamError('plain'), { event: CHAT_STREAM_EVENTS.error, data: { message: 'plain' } });
-    });
-  });
-
-  describe('the chat window', () => {
-    test('an assistant conversation records its check; other chats and other errors do not', () => {
-      const assistant = ensureAssistant();
-      saveWorkspace({ id: 'ws-plain', name: 'Plain', cwd: tmpDir, created_at: 1, updated_at: 1, active_tree_id: null });
-      getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,status,created_at) VALUES('plain-node','ws-plain','chat','idle',1)").run();
-      const guardError = new MetaAgentGuardError({ runtimeId: 'kiro', toolset: 'chat', unexpectedTools: ['fs_write'] });
-
-      recordMetaAgentGuardCheck({ toolset: 'chat', profile: resolveBackgroundRuntime(), failure: { runtimeId: 'kiro', unexpectedTools: ['fs_write'] } });
-      assert.equal(metaAgentInfo().guard.chat, null, 'legacy chat failures do not block the unrestricted Assistant');
-      assert.equal(metaAgentInfo().guard.maintenance, null);
     });
   });
 

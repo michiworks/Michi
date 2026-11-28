@@ -117,10 +117,10 @@ export default function FolderList({
         >
           {/* Lock icon for first (cwd) folder */}
           {idx === 0 ? (
-            <LockIcon size="sm" aria-label="locked" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
+            <LockIcon size="sm" aria-label="Locked" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
           ) : (
             <span style={{ width: 14, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              <FolderIcon size="sm" aria-label="folder" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
+              <FolderIcon size="sm" aria-label="Folder" style={{ flexShrink: 0, color: 'var(--term-muted)' }} />
             </span>
           )}
 

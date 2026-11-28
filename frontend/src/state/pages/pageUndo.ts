@@ -40,19 +40,18 @@ export function batchOutcomeNotice(outcome: BatchOutcome, verb: 'undone' | 'rest
   return `Not ${verb}: it changed again since.${hint ? ` ${hint}` : ''}`;
 }
 
-const PAGE_OP_LABEL: Record<PageEditOp['op'], string> = {
-  insert: 'Added a block',
-  update: 'Edited a block',
-  delete: 'Deleted a block',
-  move: 'Moved a block',
-  release: 'Changed a block',
+const PAGE_OP_VERB: Record<PageEditOp['op'], string> = {
+  insert: 'Added', update: 'Edited', delete: 'Deleted', move: 'Moved', release: 'Changed',
 };
 
-/** What a user's page edit did, for its undo entry: `Edited a block in “Plan”`. */
-export function pageEditLabel(ops: readonly PageEditOp[], pageTitle?: string): string {
+/**
+ * What a user's page edit did, for its undo entry: `Edited a block in “Plan”`.
+ * A saved page's blocks after its file are its notes, so they are called notes there.
+ */
+export function pageEditLabel(ops: readonly PageEditOp[], pageTitle?: string, noun: 'block' | 'note' = 'block'): string {
   const kinds = new Set(ops.map((op) => op.op));
   const [only] = kinds;
-  const what = kinds.size === 1 && ops.length === 1 ? PAGE_OP_LABEL[only] : 'Changed blocks';
+  const what = kinds.size === 1 && ops.length === 1 ? `${PAGE_OP_VERB[only]} a ${noun}` : `Changed ${noun}s`;
   const title = pageTitle?.trim();
   return title ? `${what} in “${title}”` : what;
 }

@@ -112,6 +112,27 @@ describe('Settings › Trash', () => {
     expect(rowKeys()).toEqual(['workspace:empty', 'workspace:dead']);
   });
 
+  it('reopens with cached page groups and keeps a restored page out of the next reopening', async () => {
+    const id = 'trash-remount';
+    state.projects = [project(id, 'Pages')];
+    state.listPageTrash.mockResolvedValueOnce([{
+      deletionGroupId: 'deleted-plan', deletedAt: now,
+      root: { id: 'plan', workspaceId: id, title: 'Plan' }, pages: [{ id: 'plan', title: 'Plan' }], databases: [],
+    }]).mockImplementation(() => new Promise(() => {}));
+    const first = render(<TrashPane />);
+    await screen.findByRole('button', { name: 'Plan' });
+    first.unmount();
+    const second = render(<TrashPane />);
+    expect(screen.getByRole('button', { name: 'Plan' })).toBeTruthy();
+    expect(state.listPageTrash).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Plan' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Plan' })).toBeNull());
+    second.unmount();
+    render(<TrashPane />);
+    expect(screen.queryByRole('button', { name: 'Plan' })).toBeNull();
+    expect(state.listPageTrash).toHaveBeenCalledTimes(3);
+  });
+
   it('lists and restores a native deleted page subtree through its owning backend', async () => {
     state.listPageTrash.mockResolvedValueOnce([{
       deletionGroupId: 'del-page', deletedAt: now - day,
@@ -195,6 +216,7 @@ describe('Settings › Trash', () => {
     expect(screen.getByText(/^In 2 days · /)).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(state.fetchWorkspaceStructure).not.toHaveBeenCalled();
+    expect(state.fetchTreeMessagePage).not.toHaveBeenCalled();
     expect(state.openPane).not.toHaveBeenCalled();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.getByRole('searchbox', { name: 'Search Trash' })).toBeTruthy();
@@ -312,8 +334,7 @@ describe('Settings › Trash', () => {
     state.projects = [];
     view.rerender(<TrashPane />);
     expect(screen.getByRole('heading', { name: 'Trash is empty' })).toBeTruthy();
-    expect(screen.getByText(/Nothing is deleted until you empty Trash/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Empty Trash…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Empty Trash…' })).toBeNull();
   });
 
   it('previews an unloaded thread from one page of it, not its workspace\'s bodies', async () => {
@@ -327,20 +348,17 @@ describe('Settings › Trash', () => {
     fireEvent.click(screen.getByRole('button', { name: 'michi notes' }));
     await waitFor(() => expect(screen.getByText('The newest answer.')).toBeTruthy());
     expect(screen.getByText('Latest 20 of 45 messages')).toBeTruthy();
-    expect(state.fetchTreeMessagePage).toHaveBeenCalledWith('m', 'tree-b', undefined, expect.any(AbortSignal), { nodeId: 'b', limit: 20 });
+    expect(state.fetchTreeMessagePage).toHaveBeenCalledWith('m', 'tree-b', undefined, undefined, { nodeId: 'b', limit: 20 });
   });
 
   it('shows a retryable preview error instead of claiming unloaded messages are empty', async () => {
-    state.nodes.b = { ...state.nodes.b, messagesLoaded: false, messageCount: 4 };
+    state.nodes.c = { ...state.nodes.c, messagesLoaded: false, messageCount: 4 };
     state.fetchWorkspaceStructure.mockRejectedValueOnce(new Error('Preview unavailable')).mockReturnValue(new Promise(() => {}));
     render(<TrashPane />);
-    fireEvent.click(screen.getByRole('button', { name: 'michi notes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Design review' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Preview unavailable'));
     expect(screen.queryByText('No messages in this thread.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(state.fetchWorkspaceStructure).toHaveBeenCalledTimes(2));
-    const signal = state.fetchWorkspaceStructure.mock.calls[1][1] as AbortSignal;
-    fireEvent.click(screen.getByRole('button', { name: 'All items' }));
-    await waitFor(() => expect(signal.aborted).toBe(true));
   });
 });

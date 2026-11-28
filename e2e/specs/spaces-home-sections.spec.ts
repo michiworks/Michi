@@ -5,15 +5,14 @@ import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
 import { companionItem, createCompanionMock } from '../fixtures/companionFixtures';
 
 // What needs you is listed in one place, Today (unification design D13, Q12):
-// the Pages Home keeps one line where Waiting on you stood, and no Stalled or
-// Just done of its own.
+// the Pages Home keeps one line where Waiting on you stood.
 
 const WS = 'ws-sample';
 const runs = { runtimeId: 'mock', providerId: null, modelId: null, reasoning: null };
 const assistant = { nodeId: 'companion-node', treeId: 'tree-companion', workspaceId: 'ws-assistant', settings: runs, conversation: runs,
   conversationFollowsGlobal: true, supportedRuntimes: ['mock'] };
 
-test('the Pages Home says how many things need you and opens Today; it lists no Waiting, Stalled or Just done', async ({ page }, info) => {
+test('the Pages Home says how many things need you and opens Today', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const workspace = {
@@ -50,7 +49,6 @@ test('the Pages Home says how many things need you and opens Today; it lists no 
 
   const line = home.locator('.spaces-home-needs-you');
   await expect(line).toHaveText('2 things need you · Open Today');
-  for (const name of ['Waiting on you', 'Stalled', 'Just done']) await expect(home.getByRole('region', { name })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('spaces-home-needs-you.png') });
 
   await line.getByRole('button', { name: 'Open Today' }).click();

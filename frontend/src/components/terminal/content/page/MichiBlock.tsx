@@ -35,6 +35,7 @@ import { CriteriaBlock, DatabaseBlock, TableBlock } from './blocks/tables';
 import { DatabaseRefBlock } from './blocks/databaseRef';
 import { TaskViewBlock } from './blocks/taskView';
 import { MilestonesBlock, TimelineBlock } from './blocks/time';
+import { LanesBlock, TopicMapBlock } from './blocks/board';
 import { ForgotBlock, ThreadsBlock } from './blocks/threads';
 import { CustomBlock } from './blocks/custom';
 import { richRenderers } from './richRenderers';
@@ -229,6 +230,8 @@ const RENDERERS = new Map<string, BlockRenderer>([
   ['pros-cons', ProsConsBlock],
   ['checklist', ChecklistBlock],
   ['next-steps', NextStepsBlock],
+  ['lanes', LanesBlock],
+  ['topic-map', TopicMapBlock],
   ['table', TableBlock],
   ['database', DatabaseBlock],
   ['database-ref', DatabaseRefBlock],

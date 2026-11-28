@@ -150,6 +150,17 @@ function supersede(nodeId: string, newer: number): void {
   }
 }
 
+/**
+ * Put the keyboard in a conversation's composer once its pane shows it, the
+ * editor included (it may still be loading). For an action in another pane
+ * that wrote into that composer, such as a file pane's Quote.
+ */
+export function requestComposerFocus(nodeId: string): void {
+  const request = ++token;
+  supersede(nodeId, request);
+  set({ focus: { nodeId, token: request } });
+}
+
 /** A conversation carries out a jump once; returning to it later keeps the user's own scroll. */
 export function claimSourceJump(jump: number): void { claimed.add(jump); }
 

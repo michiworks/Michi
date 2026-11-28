@@ -308,6 +308,8 @@ export interface PersistenceCapabilities {
   artifactWriteAnswers?: unknown;
   /** Artifacts are pages ('v1', docs/features/unified-pages.md): see {@link supportsUnifiedPages}. */
   unifiedPages?: unknown;
+  /** A saved page's notes take an anchor and a done mark ('v1'): see {@link supportsPinnedNotes}. */
+  pageNoteAnchors?: unknown;
 }
 
 /**
@@ -318,6 +320,11 @@ export interface PersistenceCapabilities {
  */
 export function supportsUnifiedPages(capabilities: Pick<PersistenceCapabilities, 'unifiedPages'> | null | undefined): boolean {
   return capabilities?.unifiedPages === 'v1';
+}
+
+/** Pinned and done notes (shared/src/pages/noteAnchors.ts); an older backend refuses those fields, so its notes stay page-wide. */
+export function supportsPinnedNotes(capabilities: Pick<PersistenceCapabilities, 'pageNoteAnchors'> | null | undefined): boolean {
+  return capabilities?.pageNoteAnchors === 'v1';
 }
 
 /**

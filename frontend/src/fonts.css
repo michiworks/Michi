@@ -163,13 +163,14 @@
 }
 
 /* CJK alias faces: 'Michi CJK SC' / 'Michi CJK JP' / 'Michi CJK KR', picked by
-   the document language through --cjk-alias (index.css) and listed right
-   after the Latin web font in every sans and mono stack. They cover only Han,
-   kana, Hangul, CJK punctuation and fullwidth forms, drawn from the system's
-   own CJK fonts. Without them those glyphs fall through Geist to system-ui,
-   whose fallback iOS draws at ~0.95 em (15px text measured 14.3pt on an
-   iPhone), and the CJK list at the end of each stack is never reached. With no
-   local() match a face fails and the stack continues exactly as before. */
+   the nearest lang, the root's or a message's, through --cjk-alias (index.css)
+   and listed right after the Latin web font in every sans and mono stack. They
+   cover only Han, kana, Hangul, CJK punctuation and fullwidth forms, drawn
+   from the system's own CJK fonts. Without them those glyphs fall through
+   Geist to system-ui, whose fallback iOS draws at ~0.95 em (15px text measured
+   14.3pt on an iPhone), and the CJK list at the end of each stack is never
+   reached. With no local() match a face fails and the stack continues exactly
+   as before. */
 @font-face {
   font-family: 'Michi CJK SC';
   font-style: normal;

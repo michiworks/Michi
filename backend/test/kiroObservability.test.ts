@@ -51,15 +51,6 @@ test('AcpClient reports its child process and its stderr to the observability po
   assert.ok(events.some(([kind, level, scope, msg]) => kind === 'log' && level === 'info' && scope === 'acp' && msg === 'kiro process spawned'));
 });
 
-test('an AcpClient without a host reports nothing and still runs', async () => {
-  const client = new AcpClient(undefined, process.cwd(), undefined, 'v2', {
-    bin: process.execPath, args: () => ['-e', "process.stderr.write('ignored\\n'); setInterval(() => {}, 1000)"],
-  });
-  client.start();
-  assert.equal(client.isAlive(), true);
-  await client.shutdown();
-});
-
 test('AcpAgentRuntime hands its host\'s observability to every ACP client it starts', async (t) => {
   t.mock.method(AcpClient.prototype, 'start', () => {});
   t.mock.method(AcpClient.prototype, 'initialize', async () => {});
@@ -69,7 +60,10 @@ test('AcpAgentRuntime hands its host\'s observability to every ACP client it sta
   const runtime = new AcpAgentRuntime({ bridge, defaultCwd: '/tmp/michi-kiro-observability', host });
   try {
     const client = await runtime.ensureClient('/tmp/michi-kiro-observability');
-    assert.equal((client as unknown as { observability: unknown }).observability, observability);
+    (client as unknown as { dispatch(message: unknown): void }).dispatch({ method: '_kiro.dev/session/inbox_notification',
+      params: { sessionId: 'sid-1', messageCount: 1, senders: ['alice'] } });
+    assert.ok(events.some(([kind, , scope, msg]) => kind === 'log' && scope === 'acp' && msg === 'inbox notification for session sid-1: 1 message(s) from alice'),
+      'the client logs to the host\'s port');
     assert.ok(events.some(([kind, stage]) => kind === 'measure' && stage === 'ensureClient:cold'));
   } finally {
     await runtime.shutdown();

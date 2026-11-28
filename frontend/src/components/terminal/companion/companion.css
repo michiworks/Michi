@@ -44,6 +44,11 @@
 .companion-panel[data-layout='overlay']::before {
   display: none;
 }
+.companion-panel__shield {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-sticky) + 1);
+}
 .companion-panel__resize {
   position: absolute;
   top: 0;
@@ -122,6 +127,38 @@
   margin-left: -6px;
 }
 .companion-head__bar .companion-needs-pill { margin-left: auto; align-self: center; }
+/* Docked, the name and status stand in the topbar (.companion-caption): one row, the tabs then ⋯ and ×. */
+.companion-head[data-captioned] { padding-top: 2px; }
+.companion-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.companion-needs-pill + .companion-head__actions { margin-left: 0; }
+/* In the topbar over the docked panel (Topbar's data-companion-caption-host), left of its icons. */
+.companion-caption {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 calc(var(--companion-caption-actions, 0px) + 8px) 0 14px;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+}
+.companion-caption .companion-link-btn { -webkit-app-region: no-drag; }
+/* The panel's edge (.companion-panel::before) carried up through the topbar on the same pixel,
+   for as long as the panel has its room: a close that hands the room over at once takes it too. */
+.companion-caption-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: min(1px, var(--companion-dock-width, 0px));
+  background: var(--term-line);
+  pointer-events: none;
+}
 /* A phone's one row (CompanionHeader compact): the tabs' underline sits on the header's line. */
 .companion-head[data-compact] { padding-top: 2px; }
 .companion-head[data-compact] .companion-head__name { max-width: 30%; }
@@ -284,6 +321,8 @@
 /* The message above ends in a 10px margin: -4px leaves 6px under its actions. */
 .companion-conversation .t-followups { margin-top: -4px; padding-top: 0; border-top: 0; }
 .companion-conversation .t-followups-heading,
+.companion-conversation .t-followups-meta-toggle,
+.companion-conversation .t-followup-lead,
 .companion-conversation .t-followup-branch { display: none; }
 .companion-conversation .t-followups > div:has(> .t-followup-row) {
   display: flex;
@@ -300,11 +339,13 @@
   font-size: var(--fs-lg);
 }
 .companion-conversation .t-followup-row + .t-followup-row { border-top: 1px solid var(--term-line); }
-.companion-conversation .t-followup-row::before { display: none; }
-.companion-conversation .t-followup-text {
+.companion-conversation .t-followup-text,
+.companion-conversation .t-followup-lead + .t-followup-text {
   flex: 1 1 auto;
   min-height: 26px;
   padding: 0 10px;
+  color: var(--term-fg);
+  line-height: 1.5;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -818,6 +859,45 @@
 .companion-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .companion-settings-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .companion-settings-inline { display: inline-flex; align-items: center; gap: 6px; }
+/* A row's Options, each a row of its own: the name on the left and the control
+   at the right edge, under the row's own controls. A switch's whole line is its
+   label, so a click anywhere on it flips the switch, as on the rows above. */
+.companion-settings-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--term-mid);
+  font-size: var(--fs-md);
+}
+label.companion-settings-sub { cursor: pointer; }
+.companion-settings-subhead { margin-top: 6px; }
+/* A watched person's select keeps its own width; the name takes the rest. */
+.companion-settings-list li > select.ui-select { flex: none; width: auto; }
+/* A watched person: their alias, then the packages and who added it as tags; wraps rather than cuts. */
+.companion-watch-who { flex-wrap: wrap; font-size: var(--fs-md); }
+/* A CR rule: whose CRs, for whom (a team with its size), then its tags; the whole line edits its sentence. */
+.companion-rule-text {
+  flex: 1;
+  min-width: 0;
+  margin-left: -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  text-align: left;
+  cursor: text;
+}
+@media (hover: hover) { .companion-rule-text:not(:disabled):hover { background: var(--term-hover-bg, var(--term-alt)); } }
+.companion-rule-text:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.companion-rule-text:disabled { cursor: not-allowed; }
+.companion-rule-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+.companion-rule-team { display: inline-flex; align-items: baseline; gap: 4px; }
+.companion-rule-team svg { color: var(--term-muted); flex-shrink: 0; align-self: center; }
+.companion-rule-count { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-sm); }
 /* A rule's or note's first line under its row: one line, cut short. */
 .companion-settings-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .companion-workdays { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -852,23 +932,15 @@
 /* v2 (DESIGN-v2 §1.1–§3.8): the header menu and History, posts' receipts, the lines under a user message. */
 .companion-history { padding: 8px 12px; border-bottom: 1px solid var(--term-line); }
 .companion-history__head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--term-muted); }
-.companion-receipt {
-  margin: 4px 0 10px;
-  padding: 6px 10px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  font-size: 12px;
-  color: var(--term-muted);
-}
-.companion-receipt__lines { margin: 0; padding-left: 16px; }
-.companion-receipt__line { margin: 2px 0; }
-.companion-receipt__reason { color: var(--term-faint); }
-.companion-receipt__actions { display: flex; justify-content: flex-end; margin-top: 4px; }
-.companion-receipt__done { color: var(--term-faint); }
+.companion-receipt { margin: 2px 0 10px; }
+.companion-receipt .receipt-ledger { margin: 0; }
+.companion-receipt__reason { margin: 0; padding: 2px 0 6px; color: var(--term-mid); overflow-wrap: anywhere; }
+.companion-receipt__done { color: var(--term-muted); }
 /* Below the bubble, never under it: the bubble is positioned and the hover
    actions no longer hold a row (5b737b9ec), so a negative top margin hides these lines. */
-.companion-turn-notes { display: flex; flex-direction: column; align-items: flex-end; margin: 4px 0 0; }
-.companion-turn-note { margin: 0; font-size: 11px; color: var(--term-muted); }
+.companion-turn-notes { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin: 4px 0 0; }
+.companion-turn-note { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-xs); color: var(--term-muted); }
+.companion-turn-note > svg { flex: none; }
 .companion-upgrade-note {
   display: flex;
   gap: 8px;
@@ -942,21 +1014,48 @@
 }
 .companion-work:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
-/* The bar a mouse brings up on a row's top edge (Q1): the ✦, Done, ⋯. */
+/* The bar a mouse brings up in a row's trailing slot (B, 2026-11-26): the
+   ✦, Done, ⋯ over the row's time, on the row's own fill (lit while the bar
+   is up on a row that opens), as tall as the title and summary it covers
+   (HoverBar sets its height), its left edge fading into the words it runs
+   over. It comes and goes in the frame the row's hover fill starts, with no
+   fade (motion.md: a control a hover reveals in lockstep with its row
+   switches instantly). */
+/* In the row's head, over its trailing slot (right: the head's padding),
+   from the head's top to below the last of its title and summary by the
+   title's own distance from the top; the lines under them (a work line, the
+   why) stay in view. Without anchor positioning it spans the head. */
+:is(.companion-row__head, .companion-line__head) { anchor-scope: --row-title, --row-words; }
+:is(.companion-row__head, .companion-line__head) > .companion-row__main > .companion-row__line { anchor-name: --row-title, --row-words; }
+:is(.companion-row__head, .companion-line__head) > .companion-row__main > .companion-row__sub { anchor-name: --row-words; }
 .companion-bar {
-  position: fixed;
-  z-index: var(--z-popover);
+  --bar-fill: var(--term-surface);
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 12px;
+  bottom: 0;
+  bottom: max(0px, calc(anchor(--row-words bottom) + anchor(--row-title top) - 100%));
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-lg);
-  background: var(--term-surface);
-  box-shadow: var(--ui-popover-shadow);
-  animation: companion-bar-in var(--t-quick) var(--t-ease);
+  background: var(--bar-fill);
+  visibility: hidden;
 }
-@keyframes companion-bar-in { from { opacity: 0; transform: translateY(3px); } }
+.companion-bar[data-lit] { --bar-fill: var(--term-hover-bg, var(--term-alt)); }
+/* Solid for its last 16px: the words it runs over end in a fade, not under the ✦. */
+.companion-bar::before { content: ''; position: absolute; top: 0; right: 100%; bottom: 0; width: 40px; background: linear-gradient(to right, transparent, var(--bar-fill) 60%); pointer-events: none; }
+/* The pointer over the row (or the menu its ⋯ opened) shows the bar in the
+   frame the browser paints the hover, with no script between. The row keeps
+   its fill in that frame (motion.md: the solid bar and the fill flip in
+   lockstep, or the bar shows as a darker block for the fade's 60ms) and gives
+   the bar its slot; keyboard focus in the row brings the slot's own ⋯ and
+   Done back (ST-04). */
+@media (hover: hover) {
+  .companion-row__host[data-bar]:is(:hover, [data-bar-menu]) > :is(.companion-row__head, .companion-line__head) > .companion-bar { visibility: visible; }
+  .companion-row__host[data-bar]:is(:hover, [data-bar-menu]) > :is(.companion-row__head, .companion-line__head)[data-opens]::before { opacity: 1; transition: none; }
+  .companion-row__host[data-bar]:is(:hover, [data-bar-menu]):not(:has(:focus-visible)) > :is(.companion-row__head, .companion-line__head) > .companion-row__side { opacity: 0; pointer-events: none; }
+}
 .companion-bar__btn {
   display: inline-flex;
   align-items: center;
@@ -974,39 +1073,40 @@
   font-weight: 500;
   cursor: pointer;
 }
+@media (hover: hover) {
+  .companion-bar__btn:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+  /* On the row's fill, the ghost step further toward the ink (TK-08). */
+  .companion-bar[data-lit] .companion-bar__btn:not(.companion-bar__btn--michi):hover { background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg)); }
+}
 .companion-bar__btn:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .companion-bar__btn:disabled { cursor: progress; opacity: 0.6; }
 .companion-bar__btn--michi { padding: 0 9px 0 7px; background: var(--term-accent-f); color: var(--term-accent-text); }
 @media (hover: hover) {
-  .companion-bar__btn:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
   .companion-bar__btn--michi:hover { background: color-mix(in srgb, var(--term-accent) 22%, var(--term-surface)); color: var(--term-accent-text); }
 }
 /* The pointer's bar has its own ⋯; the row's shows only for the keyboard. */
 @media (hover: hover) {
   .companion-today .t-reveal-host:hover:not(:has(:focus-visible)) .companion-more { opacity: 0; pointer-events: none; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .companion-bar { animation: none; }
-}
 
 /* An intent's message before it goes (Q4): under its row on a desktop, in the sheet on a phone. */
 .companion-intent-pop {
   position: fixed;
   z-index: var(--z-popover);
-  width: min(380px, calc(100vw - 16px));
-  padding: 10px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-lg);
-  background: var(--term-surface);
+  width: min(420px, calc(100vw - 16px));
+  border-radius: var(--term-composer-radius);
   box-shadow: var(--ui-popover-shadow);
 }
-.companion-intent { display: grid; gap: 8px; }
-.companion-intent__head { display: flex; align-items: center; gap: 6px; color: var(--term-accent-text); }
-.companion-intent__title { flex: 1; min-width: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--term-fg); }
-.companion-intent__where { width: auto; max-width: 55%; min-height: 28px; height: auto; padding: 2px 6px; font-size: var(--fs-md); }
-.companion-intent__text { width: 100%; min-height: 96px; resize: vertical; font-size: var(--fs-md); line-height: 1.5; }
-.companion-intent__foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.companion-intent__yours { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; font-size: var(--fs-sm); color: var(--term-muted); }
+/* The intent's composer is NewChatSheet's ("Start a task in …"): over a row it is the popover's surface itself. */
+.companion-intent-pop .companion-intent .terminal-composer { margin: 0; }
+.companion-intent[data-layout='sheet'] .terminal-composer { margin-top: 4px; }
+/* A finger's targets (ST-21): the workspace chip and Start take 40px around what they draw. */
+@media (hover: none) and (pointer: coarse) {
+  .companion-intent .space-new-chat__ws, .companion-intent .ui-btn--primary { position: relative; }
+  .companion-intent .space-new-chat__ws::after { content: ''; position: absolute; inset: -8px -2px; }
+  .companion-intent .ui-btn--primary { min-height: 32px; padding-inline: 16px; font-size: var(--fs-md); }
+  .companion-intent .ui-btn--primary::after { content: ''; position: absolute; inset: -4px; }
+}
 
 /* A phone's sheet for one item (Q2): what Michi found, then Open, the ✦ and Ask, then the rest. */
 .companion-sheet__head { padding-bottom: 8px; }
@@ -1056,3 +1156,30 @@
 .companion-sheet__why { display: flex; gap: 8px; padding: 6px 18px; font-size: var(--fs-lg); }
 .companion-sheet__reason { padding-left: 50px; font-size: var(--fs-xl); }
 .companion-sheet__yours { display: flex; align-items: center; gap: 6px; margin: 10px 18px 0; font-size: var(--fs-md); color: var(--term-muted); }
+/* An item's menu: Michi's steps carry its accent, as its ✦ does on the row. */
+.companion-menu__michi { display: inline-flex; color: var(--term-accent-text); }
+
+/* A line's icon (owner, 2026-11-24), when the lines around it come from more than one source: in the gutter,
+   centred under the rows' icons, smaller, beside its title. */
+.companion-line__icon {
+  position: absolute;
+  top: 9px;
+  left: 18px;
+  width: 20px;
+  height: 20px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  pointer-events: none;
+}
+.companion-line__icon > svg { width: 12px; height: 12px; }
+.companion-line__icon[data-source='michi'] { background: var(--term-accent-f); color: var(--term-accent); }
+.companion-line__icon[data-source='cr'] { background: var(--term-mauve-f); color: var(--term-mauve); }
+
+.companion-source-options { margin-inline: 0; padding-inline: 0; border: 0; min-width: 0; }
+.companion-source-options:disabled { opacity: .5; }
+.companion-source-problem { color: var(--term-waiting-text); }
+.terminal-settings[data-stacked] :is(.companion-goals li, li:has(.companion-watch-who)) { flex-wrap: wrap; }
+.terminal-settings[data-stacked] :is(.companion-goals li, li:has(.companion-watch-who)) > span:first-child { flex: 1 1 100%; min-width: 0; }

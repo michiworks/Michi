@@ -45,8 +45,8 @@ export function useScheduledRunOpening({ hydrated, onNav }: { hydrated: boolean;
         onNav('scheduled');
         return;
       }
+      if (await revealBackendNode(target.workspaceId, target.nodeId, run?.treeId)) return;
     }
-    if (target.nodeId && await revealBackendNode(target.workspaceId, target.nodeId)) return;
     // No thread (failed before it started, or since deleted): show the job.
     if (target.nodeId) toast.error('That thread is no longer available');
     requestScheduledJobDetail(target.jobId);

@@ -81,7 +81,7 @@ for (const viewport of [{ width: 1100, height: 800 }, { width: 390, height: 844 
     await expect(active.locator('pre code')).toHaveText(code);
     await active.getByPlaceholder('Other — type your own…').fill('height=320');
     await card.getByRole('button', { name: 'Next question' }).click();
-    await card.getByRole('button', { name: 'Submit all', exact: true }).click();
+    await card.getByRole('button', { name: 'Send all', exact: true }).click();
     await expect.poll(() => responses.length).toBe(1);
     expect(responses[0]).toMatchObject({ answers: [
       { id: 'dimensions', question, answer: 'height=320' },

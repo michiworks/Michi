@@ -100,6 +100,13 @@ export interface HeadlessDriverOptions<R> {
   onSteering?(event: HeadlessSteeringEvent): Promise<void> | void;
   /** Builds the result inside the finalizing barrier: input is rejected meanwhile. */
   finalize(assistantText: string): Promise<R> | R;
+  /**
+   * Asked each time the session would finalize, unless it was cancelled or
+   * told to finish: the text of one more turn the host wants first (Michi:
+   * a workflow step whose answer is not the result its schema asks for
+   * yet), sent as given, or null to finalize.
+   */
+  nextTurn?(): Promise<string | null> | string | null;
   /** Releases the session. Called at most once. */
   release(): Promise<void> | void;
   /** Maps an answer to a pending permission request onto a session option id. */
@@ -221,6 +228,13 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
     return session.send(text);
   };
 
+  /** The host's next turn (nextTurn), never once cancelled or finishing. */
+  const hostTurn = async (): Promise<string | null> => {
+    if (cancelled || finishing || !options.nextTurn) return null;
+    const text = await options.nextTurn();
+    return cancelled || finishing ? null : text ?? null;
+  };
+
   // Track whether a session release has already been performed to prevent
   // double-release across cancel + turn completion.
   let released = false;
@@ -321,8 +335,15 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
         // If the stream paused on a durable interaction, return it
         if (turnResult !== 'turn_ended') return turnResult;
 
-        // For native steering, the single turn is done — finalize
+        // For native steering, the single turn is done — the host's own
+        // further turns (nextTurn), then finalize
         if (!useNextTurnLoop && immediateSteering !== 'next_turn') {
+          for (let text = await hostTurn(); text !== null; text = await hostTurn()) {
+            iterator = beginTurn(text);
+            turnResult = await drainIterator();
+            await checkpointIfChanged();
+            if (turnResult !== 'turn_ended') return turnResult;
+          }
           if (cancelled) return { status: 'cancelled' };
           phase = 'finalizing';
           const result = await options.finalize(assistantText);
@@ -350,6 +371,15 @@ export function startHeadlessSession<R>(options: HeadlessDriverOptions<R>): Head
           queuedInput = null;
 
           if (!nextInput) {
+            // The host's own turn first, when it wants one (nextTurn)
+            const text = await hostTurn();
+            if (text !== null) {
+              iterator = beginTurn(text);
+              turnResult = await drainIterator();
+              await checkpointIfChanged();
+              if (turnResult !== 'turn_ended') return turnResult;
+              continue;
+            }
             // No queued input — enter the terminalization barrier
             phase = 'finalizing';
             const result = await options.finalize(assistantText);

@@ -4,13 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import type { ChatStreamEvent } from 'michi-shared';
+import { BACKEND_RESTARTED_ERROR, type ChatStreamEvent } from 'michi-shared';
 import { ChatHub } from '../src/agents/chatHub';
 import type { AgentSession } from '../src/agents/types';
 import { chatReplayUnavailable } from '../src/routes/chatReplay';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { getNode, listMessages, saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
+import {
+  getNode, getSavedTurn, listMessages, loadTreeMessagePage, loadWorkspaceMeta, recoverInterruptedTurns,
+  saveNode, saveTree, saveWorkspace,
+} from '../src/services/dbRepository';
+import { listInterruptedTurns } from '../src/services/interruptedTurns';
 
 function iterator(events: NormalizedEvent[]): AsyncIterableIterator<NormalizedEvent> {
   let index = 0;
@@ -140,8 +144,19 @@ describe('ChatHub authoritative persistence integration', () => {
       assert.deepEqual(JSON.parse(row?.follow_ups ?? '[]'), [`Next ${index}?`]);
     }
   });
-  for (const outcome of ['shutdown', 'crash', 'cancel', 'completed'] as const) {
-    test(`runtime teardown preserves partial output and the ${outcome} outcome`, async () => {
+  for (const [ending, shutdown, stop, status] of [
+    ['throws', true, false, 'error'],
+    ['eof', true, false, 'error'],
+    ['cancelled', true, false, 'error'],
+    ['bare turn_end', true, false, 'completed'],
+    ['error', true, false, 'error'],
+    ['end_turn', true, false, 'completed'],
+    ['cancelled', true, true, 'cancelled'],
+    ['throws', true, true, 'cancelled'],
+    ['throws', false, false, 'error'],
+    ['eof', false, false, 'completed'],
+  ] as const) {
+    test(`reopened ${ending} receipt (shutdown ${shutdown}, Stop ${stop}) is ${status}`, async () => {
       let release!: () => void;
       let ready!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
@@ -152,8 +167,8 @@ describe('ChatHub authoritative persistence integration', () => {
           yield { kind: 'chunk', text: 'saved partial answer' } as NormalizedEvent;
           ready();
           await gate;
-          if (outcome === 'completed') yield { kind: 'turn_end', stopReason: 'end_turn' } as NormalizedEvent;
-          else throw new Error('ACP process exited mid-prompt');
+          if (ending === 'throws') throw new Error('ACP process exited mid-prompt');
+          if (ending !== 'eof') yield { kind: 'turn_end', stopReason: ending === 'bare turn_end' ? undefined : ending };
         },
         cancel: () => {},
       };
@@ -162,25 +177,36 @@ describe('ChatHub authoritative persistence integration', () => {
       hub.subscribe('chat-1', { send: event => events.push(event), close: () => {} });
       const started = await hub.startTurn({ chatId: 'chat-1', nodeId: 'node-1', text: 'test', session, turnId: 'turn-1' });
       await waiting;
-      if (outcome === 'cancel') hub.cancel('chat-1', 'turn-1');
-      if (outcome !== 'crash' && outcome !== 'completed') hub.prepareForShutdown();
+      assert.equal(listInterruptedTurns('local-user').items.length, 0);
+      if (stop) hub.cancel('chat-1', 'turn-1');
+      if (shutdown) hub.prepareForShutdown();
       release();
       await started.done;
       // Beginning shutdown must never rewrite an already completed receipt.
       hub.prepareForShutdown();
-      const row = getDb().prepare('SELECT status, error FROM turns WHERE turn_id = ?').get('turn-1') as { status: string; error: string | null };
-      assert.equal(listMessages('node-1')[1].content, 'saved partial answer');
-      if (outcome === 'shutdown' || outcome === 'crash') {
-        assert.equal(row.status, 'error');
-        assert.equal(row.error, outcome === 'shutdown' ? 'backend_restarted' : 'ACP process exited mid-prompt');
-        const errorEvent = events.find(event => event.event === 'error');
-        assert.ok(errorEvent);
-        assert.equal(errorEvent.data.code, outcome === 'shutdown' ? 'backend_restarted' : undefined);
-        assert.equal(chatReplayUnavailable('node-1', 'turn-1').error, errorEvent.data.message);
-      } else {
-        assert.equal(row.status, outcome === 'cancel' ? 'cancelled' : 'completed');
-        assert.equal(row.error, null);
-        assert.equal(events.some(event => event.event === 'error'), false);
+      closeDb();
+      initDb();
+      assert.equal(recoverInterruptedTurns(), 0);
+      const interrupted = shutdown && status === 'error';
+      const error = interrupted ? BACKEND_RESTARTED_ERROR : status === 'error' ? 'ACP process exited mid-prompt' : null;
+      const saved = getSavedTurn('node-1', 'turn-1')!;
+      assert.equal(saved.turn.status, status);
+      assert.equal(saved.turn.error, error);
+      const node = loadWorkspaceMeta('ws-1')!.nodes[0];
+      assert.equal(node.status, status === 'error' ? 'error' : 'idle');
+      if (status === 'error') assert.equal(node.last_turn_error, error);
+      const page = loadTreeMessagePage('ws-1', 'tree-1', { limit: 10 });
+      assert.deepEqual(page.messages.map(row => [row.id, row.content]), [
+        [saved.turn.user_message_id, 'test'], [saved.turn.assistant_message_id, 'saved partial answer'],
+      ]);
+      assert.deepEqual(page.turns.map(turn => [turn.turn_id, turn.status, turn.error]), [['turn-1', status, error]]);
+      assert.deepEqual(listInterruptedTurns('local-user').items.map(item => item.turnId), interrupted ? ['turn-1'] : []);
+      const terminal = events.filter(event => event.event === 'error' || event.event === 'done');
+      assert.equal(terminal.length, 1);
+      assert.equal(terminal[0].event, status === 'error' ? 'error' : 'done');
+      if (terminal[0].event === 'error') {
+        assert.equal(terminal[0].data.code, interrupted ? BACKEND_RESTARTED_ERROR : undefined);
+        assert.equal(chatReplayUnavailable('node-1', 'turn-1').error, terminal[0].data.message);
       }
     });
   }

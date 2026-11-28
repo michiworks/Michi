@@ -169,9 +169,11 @@ export interface HomeDocument {
  * and undo like any other page. `initial` is the page the home endpoint
  * returned; it is shown until the page hook has its own copy.
  */
-export function useHomeDocument({ backendConnectionId, initial, allowEmptyEditor = true, workspaceHomes = null }: {
+export function useHomeDocument({ backendConnectionId, initial, allowEmptyEditor = true, workspaceHomes = null, renderPagesSection }: {
   backendConnectionId: string;
   initial: PageDto | null;
+  /** A workspace home's page cards, drawn where its pages section block sits. */
+  renderPagesSection?: () => React.ReactNode;
   /** The workspace homes, whose rows a table on this home marks. */
   workspaceHomes?: readonly WorkspaceHomeSummaryDto[] | null;
   /** The empty-page editor appears in the last segment only. */
@@ -303,6 +305,7 @@ export function useHomeDocument({ backendConnectionId, initial, allowEmptyEditor
         onNavigatePage={openPage}
         onOpenSource={openSource}
       />}
+      renderPagesSection={renderPagesSection}
       renderTaskView={(block, compact, blockReadOnly) => <NativeTaskView workspaceId={workspaceId} connectionId={backendConnectionId}
         viewId={block.viewId} title={block.title} compact={compact} readOnly={blockReadOnly || readOnly}
         onNavigatePage={openPage} onOpenSource={openSource}
@@ -314,7 +317,7 @@ export function useHomeDocument({ backendConnectionId, initial, allowEmptyEditor
       selectOnClick={targeting.selectOnClick}
       readOnly={readOnly}
     /></HomeSegment>;
-  }, [allowEmptyEditor, applyEdits, backendConnectionId, changes, openPage, openSource, page, pageState, readOnly, reveal, targeting, shownChanges, sourceLabel, sourceNav, workspaceHomes, workspaceId]);
+  }, [allowEmptyEditor, applyEdits, backendConnectionId, changes, openPage, openSource, page, pageState, readOnly, renderPagesSection, reveal, targeting, shownChanges, sourceLabel, sourceNav, workspaceHomes, workspaceId]);
 
   return { page, pageState, readOnly, renderBlocks };
 }
@@ -322,7 +325,7 @@ export function useHomeDocument({ backendConnectionId, initial, allowEmptyEditor
 /** A dashed stand-in for blocks the agent's Pages upkeep has not written yet. */
 export function HomePlaceholder({ title, text }: { title?: string; text?: string }) {
   const name = useCompanionName();
-  text ??= `${name} writes this after it has written each workspace home.`;
+  text ??= `${name} writes this after it has written each workspace overview.`;
   return (
     <section className="spaces-home-placeholder" aria-label={title ?? 'Not written yet'}>
       {title && <h2 className="spaces-home-h2">{title}</h2>}

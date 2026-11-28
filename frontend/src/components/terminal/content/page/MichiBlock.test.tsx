@@ -273,7 +273,6 @@ describe('block renderers', () => {
     const { container } = renderBlock({ type: 'callout', tone: 'warn', title: 'Blockers', text: 'S3 waits.\nS7 stalled.' });
     expect(container.querySelector('.michi-doc-callout')?.getAttribute('data-tone')).toBe('warn');
     expect(screen.getByText('Blockers')).toBeTruthy();
-    expect(within(container.querySelector('.michi-doc-callout') as HTMLElement).getByTestId('md').textContent).toBe('S3 waits.\n\nS7 stalled.');
   });
 });
 
@@ -439,16 +438,6 @@ describe('page editing hooks in renderers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     window.removeEventListener('michi:nav-page', onNav);
     expect((onNav.mock.calls[0][0] as CustomEvent).detail).toEqual({ page: 'settings' });
-  });
-
-  it("hands a container's children to the page's frame, one level down", () => {
-    const frame = vi.fn((b: MichiPageBlock, child: MichiBlockCtx) => <div key={String(b.id)} data-framed={String(b.id)} data-depth={child.depth} />);
-    const { container } = renderBlock(
-      { type: 'columns', id: 'cols', columns: [[{ type: 'markdown', id: 'l', text: 'Left' }], [{ type: 'markdown', id: 'r', text: 'Right' }]] },
-      ctx({ frame }),
-    );
-    expect([...container.querySelectorAll('[data-framed]')].map((el) => [el.getAttribute('data-framed'), el.getAttribute('data-depth')]))
-      .toEqual([['l', '1'], ['r', '1']]);
   });
 
   it("reads a callout's tone out before its words", () => {

@@ -22,6 +22,7 @@ import type {
 } from '../../contract/types';
 import type { FormField, NormalizedEvent, UserInputAnswer } from '../../contract/events';
 import { askUserAnswers } from '../../mcp-host/askUser';
+import { formElicitationContent, formElicitationFields } from '../../core/formElicitation';
 import type { AskUserAnswers } from '../../mcp-host/types';
 import { interactiveOwner, sameOwner } from '../../contract/types';
 import type { McpSlotCallbacks, McpSlotProvider } from '../../contract/mcp';
@@ -37,26 +38,28 @@ import { claudeSpawnPolicy, restrictedToolApproval } from './claudeRestrictedPro
 import {
   AGENT_RUN_TOOL_NAMES,
   resolveAgentRunToolsForSession,
+  isRunExternalTool,
   type AgentRunToolName,
   type AgentToolBridge,
   type RunWorkerToolProfile,
 } from '../../contract/tools';
-import { createClaudeSdkTransport, type ClaudePreToolUseVerdict, type ClaudeSdkTransport } from './claudeSdkTransport';
-import type { SDKUserMessage, PermissionMode, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
+import { STRUCTURED_OUTPUT_TOOL, createClaudeSdkTransport, type ClaudePreToolUseVerdict, type ClaudeSdkTransport } from './claudeSdkTransport';
+import type { ElicitationRequest, ElicitationResult, SDKUserMessage, PermissionMode, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import { CLAUDE_MODES, isClaudeWorkMode, type ClaudeWorkMode } from './claudeModes';
 import { resolveClaudeCliModelId } from './claudeModelCatalog';
 import { createTranslator, type ClaudeCompaction } from './claudeEventTranslator';
 import { getClaudeJsonlPath } from './claudeProjectsPath';
 import {
-  buildClaudeMcpConfig, claudeInitCatalog, claudeLacksRestrictedFlag, claudeLacksToolsFlag, CLAUDE_UP_FRONT_TOOL_META, michiMcpToolName,
+  buildClaudeMcpConfig, claudeInitCatalog, claudeLacksRestrictedFlag, claudeLacksToolsFlag, CLAUDE_UP_FRONT_TOOL_META, michiMcpToolName, MICHI_INTERNAL_MCP_NAME,
 } from './claudeMcpConfig';
-import { resolveShowImage } from '../../core/showImage';
+import { resolveShowImage, shownImage } from '../../core/showImage';
 import { hostEventSink } from '../../core/hostEventSink';
 import { imageMimeType, prepareAttachments, type ResolvedAttachment } from '../../core/attachments';
-import { canonicalClaudeToolName } from './claudeToolNames';
+import { CLAUDE_SDK_TOOL_NAMES, canonicalClaudeToolName } from './claudeToolNames';
 import { CLAUDE_SUBAGENT_TOOLS } from './claudeSubagentTracker';
+import { ClaudeBackgroundTasks } from './claudeBackgroundTasks';
 import type { AgentReasoning } from '../../contract/types';
-import { formatTokenCount, resolveReasoningOptions, subagentEndOf, SUBAGENT_SESSION_ENDED_ERROR, type SubagentInfo } from 'michi-shared';
+import { formatTokenCount, resolveReasoningOptions, subagentEndOf, SUBAGENT_SESSION_ENDED_ERROR, type BackgroundTaskInfo, type BackgroundTaskOutput, type SubagentInfo } from 'michi-shared';
 import { getClaudeReasoningCapabilities } from './claudeModelCatalog';
 import { EventQueue } from '../../core/eventQueue';
 import { NativeResumeUnavailableError } from '../../contract/errors';
@@ -180,6 +183,12 @@ export interface ClaudeSessionDeps {
   ephemeral?: boolean;
   /** Where background subagents are reported (tests); the host's backgroundSubagents by default. */
   backgroundSubagents?: BackgroundSubagentSink;
+  /**
+   * A headless owner's outputSchema (RuntimeSessionBootstrapOptions): the
+   * CLI's outputFormat, so every turn ends on its StructuredOutput tool and
+   * turn_end carries the value.
+   */
+  outputSchema?: Record<string, unknown>;
 }
 
 export type SelfTurnIterator = AsyncIterableIterator<NormalizedEvent>;
@@ -294,10 +303,14 @@ export class ClaudeSession implements AgentSession {
   private initTimer: ReturnType<typeof setTimeout> | undefined;
   private exitPromise: Promise<void> = Promise.resolve();
   private slotId: string | null = null;
+  private agentRunCatalogAvailable = false;
+  private agentRunCatalogRefresh = false;
   private externalSessionId: string | null = null;
   private persistNativeIdentity: boolean;
   /** ClaudeSessionDeps.ephemeral: no transcript, no telemetry, never restored. */
   readonly ephemeral: boolean;
+  /** ClaudeSessionDeps.outputSchema: a headless owner's structured output. */
+  private readonly outputSchema: Record<string, unknown> | undefined;
   /** Last acquisition, turn start or turn end (see getIdleSince). */
   private lastUsedAt = Date.now();
   /**
@@ -321,6 +334,8 @@ export class ClaudeSession implements AgentSession {
   private readonly history: ChatMessage[] = [];
   private getNativeForkAnchor: (() => string | null) | null = null;
   private markTranslatorTurnStart: (() => void) | null = null;
+  /** Lets the next init report the user MCP servers again (see warmInit). */
+  private forgetTranslatorMcpReports: (() => void) | null = null;
   /** The live process's background subagents (see hasBackgroundWork). */
   private translatorHasBackgroundSubagents: (() => boolean) | null = null;
   /** Them as roster entries (see endBackgroundSubagents). */
@@ -376,6 +391,15 @@ export class ClaudeSession implements AgentSession {
   private readonly backgroundSubagents: BackgroundSubagentSink;
   /** This session's reports to the registry (unique per session object). */
   private readonly backgroundSubagentSource = `claude:${randomUUID()}`;
+  /**
+   * Background commands of the current process (shells and Monitor
+   * watches), reported to the host's backgroundTasks port under a source of
+   * the process's own, so an ended process's list stays beside the next one's.
+   */
+  private readonly backgroundCommands = new ClaudeBackgroundTasks((tasks) => this.reportBackgroundTasks(tasks));
+  private backgroundTaskSource = `${this.backgroundSubagentSource}:0`;
+  private backgroundTaskProcess = 0;
+  private backgroundTasksReported = false;
 
   // Per-chat preamble — set by ClaudeRuntime.newSession after pulling the
   // session out of the warm pool (or right after spawnFresh on a cold spawn).
@@ -446,6 +470,7 @@ export class ClaudeSession implements AgentSession {
     this.reasoning = deps.reasoning ?? null;
     this.persistNativeIdentity = deps.persistNativeIdentity ?? true;
     this.ephemeral = deps.ephemeral === true;
+    this.outputSchema = ownerMode(this.owner) === 'headless' ? deps.outputSchema : undefined;
     this.systemPromptAppend = deps.systemPromptAppend;
     this.mcpRegistry = deps.mcpRegistry;
     this.bridge = deps.bridge;
@@ -550,12 +575,62 @@ export class ClaudeSession implements AgentSession {
   }
 
   /**
-   * Tell the registry which background subagents this session's process
-   * tracks (chat sessions only); an empty list withdraws them.
+   * The end of one background command's output (a shell or Monitor task of
+   * this process), through the SDK control channel.
    */
-  private reportBackgroundSubagents(ids: readonly string[]): void {
+  async readTaskOutput(taskId: string): Promise<BackgroundTaskOutput> {
+    const transport = this.transport;
+    if (!transport || this.state === 'crashed' || this.state === 'disposed') throw new Error('Claude is not running');
+    // Not in the SDK's declared Query type; the pinned SDK implements it.
+    const query = transport.query as unknown as { getTaskOutput?: (id: string) => Promise<unknown> };
+    if (typeof query.getTaskOutput !== 'function') throw new Error('This Claude version cannot read task output');
+    const response = await withDeadline(query.getTaskOutput.call(transport.query, taskId), SDK_CONTROL_TIMEOUT_MS, 'Claude did not return the task output');
+    const raw = (response && typeof response === 'object' ? response : {}) as { output?: unknown; total_bytes?: unknown; truncated?: unknown };
+    const output = typeof raw.output === 'string' ? raw.output : '';
+    return {
+      output,
+      totalBytes: typeof raw.total_bytes === 'number' && Number.isFinite(raw.total_bytes) ? raw.total_bytes : output.length,
+      truncated: raw.truncated === true,
+    };
+  }
+
+  /** Report this process's background commands to the host (chat sessions only). */
+  private reportBackgroundTasks(tasks: readonly BackgroundTaskInfo[]): void {
+    const sink = this.host.backgroundTasks;
     const context = this.backgroundSubagentContext();
-    if (context) this.backgroundSubagents.report(context, this.backgroundSubagentSource, ids);
+    if (!sink || !context) return;
+    if (tasks.length === 0 && !this.backgroundTasksReported) return;
+    this.backgroundTasksReported = true;
+    sink.report(context, this.backgroundTaskSource, tasks, {
+      output: (taskId) => this.readTaskOutput(taskId),
+      stop: (taskId) => this.stopTask(taskId),
+    });
+  }
+
+  /** The process is going: its commands end with it, and nothing can read or stop them now. */
+  private endBackgroundTasks(): void {
+    const sink = this.host.backgroundTasks;
+    const context = this.backgroundSubagentContext();
+    if (sink && context && this.backgroundTasksReported) sink.end(context, this.backgroundTaskSource);
+    this.backgroundTasksReported = false;
+  }
+
+  /** A new process: a fresh source, and nothing of the last process's tracked. */
+  private beginBackgroundTasks(): void {
+    this.backgroundTaskProcess += 1;
+    this.backgroundTaskSource = `${this.backgroundSubagentSource}:${this.backgroundTaskProcess}`;
+    this.backgroundTasksReported = false;
+    this.backgroundCommands.reset();
+  }
+
+  /**
+   * Tell the registry which background subagents this session's process
+   * tracks (chat sessions only), and which of them still run; an empty
+   * list withdraws them.
+   */
+  private reportBackgroundSubagents(ids: readonly string[], runningIds: readonly string[]): void {
+    const context = this.backgroundSubagentContext();
+    if (context) this.backgroundSubagents.report(context, this.backgroundSubagentSource, ids, runningIds);
   }
 
   /** Chat sessions only. */
@@ -689,6 +764,7 @@ export class ClaudeSession implements AgentSession {
         this.perf.measure('claude:send_spawn_resume', tResume, { sid: this.id });
       }
       controller.signal.throwIfAborted();
+      await this.refreshAgentRunTools(controller.signal);
 
       const skill = input?.skill;
       const skillCommand = skill ? await this.nativeSkillCommand(skill, controller.signal) : null;
@@ -767,6 +843,18 @@ export class ClaudeSession implements AgentSession {
             this.perf.measure('claude:stdin_to_first_chunk', tAfterStdin, { sid: this.id });
           }
           assistantChunks.push(ev.text);
+        }
+        if (ev.kind === 'runtime_error') {
+          // ChatHub stops at the error. Take the turn's terminal frame out of
+          // the queue now, so it cannot leak into the next turn.
+          const terminal = this.queue.takeBufferedThroughTurnEnd();
+          yield ev;
+          if (terminal) {
+            if (this.cancellation) await this.cancellation;
+            yield terminal;
+            break;
+          }
+          continue;
         }
         if (ev.kind === 'turn_end' && this.cancellation) await this.cancellation;
         if (ev.kind === 'turn_end' && ev.stopReason === 'end_turn' && !controller.signal.aborted
@@ -907,6 +995,9 @@ export class ClaudeSession implements AgentSession {
   /** Rebinds the live slot to this session's identity; every field is set, so undefined clears an optional one. */
   private syncMcpSlotBinding(): void {
     if (!this.slotId || !this.mcpRegistry.get(this.slotId)) return;
+    const agentRuns = this.resolveAgentRunTools();
+    const available = !!agentRuns && agentRuns.isAvailable?.() !== false;
+    this.agentRunCatalogRefresh = available !== this.agentRunCatalogAvailable;
     this.mcpRegistry.rebind(this.slotId, {
       owner: this.owner,
       exposedToolNames: this.toolProfile?.allowedToolNames ? new Set(this.toolProfile.allowedToolNames) : undefined,
@@ -914,10 +1005,33 @@ export class ClaudeSession implements AgentSession {
       nodeId: ownerMode(this.owner) === 'interactive' ? this.nodeId : null,
       workspaceId: this.workspaceId,
       ownerUserId: this.ownerUserId,
-      agentRuns: this.resolveAgentRunTools(),
+      agentRuns,
       agentRunToolNames: this.allowedAgentRunToolNames(),
+      runPermissionBroker: this.permissionBroker,
+      askRunPermission: this.askRunHostPermission,
       onSubmitAgentResult: this.submitAgentResultCallback(),
     });
+  }
+
+  private initialAgentRunTools() {
+    const tools = this.resolveAgentRunTools();
+    this.agentRunCatalogAvailable = !!tools && tools.isAvailable?.() !== false;
+    this.agentRunCatalogRefresh = false;
+    return tools;
+  }
+
+  private async refreshAgentRunTools(signal: AbortSignal): Promise<void> {
+    if (!this.bridge.agentRuns && !this.bridge.agentRunToolsForSession) return;
+    const enabled = this.bridge.agentRunToolsEnabled?.();
+    if (!this.agentRunCatalogRefresh && (enabled === undefined || enabled === this.agentRunCatalogAvailable)) return;
+    this.syncMcpSlotBinding();
+    if (!this.agentRunCatalogRefresh || !this.transport) return;
+    const tools = this.slotId ? this.mcpRegistry.get(this.slotId)?.agentRuns : undefined;
+    const available = !!tools && tools.isAvailable?.() !== false;
+    await abortable(withDeadline(this.transport.query.reconnectMcpServer(MICHI_INTERNAL_MCP_NAME),
+      SDK_CONTROL_TIMEOUT_MS, 'Claude did not refresh its Agent Run tools'), signal);
+    this.agentRunCatalogAvailable = available;
+    this.agentRunCatalogRefresh = false;
   }
 
   private resolveAgentRunTools() {
@@ -1041,6 +1155,9 @@ export class ClaudeSession implements AgentSession {
       }
       this.lastUsedAt = Date.now();
     } finally {
+      // The warm turn's events were discarded, MCP failures included: the
+      // first real turn's init must report them.
+      this.forgetTranslatorMcpReports?.();
       this.releaseTurn();
     }
   }
@@ -1246,6 +1363,7 @@ export class ClaudeSession implements AgentSession {
     // will report their outcome (the tracker goes with the translator), so
     // they are recorded as ended before the synthetic turn_end below.
     this.endBackgroundSubagents();
+    this.endBackgroundTasks();
     // Publish the barrier before signaling: a child can report exit immediately.
     const work = Promise.resolve().then(async () => {
       try {
@@ -1265,6 +1383,7 @@ export class ClaudeSession implements AgentSession {
           this.stopSkillLibraryUpdates = null;
           this.skillReloadPending = false;
           this.markTranslatorTurnStart = null;
+          this.forgetTranslatorMcpReports = null;
           this.getNativeForkAnchor = null;
           this.translatorHasBackgroundSubagents = null;
           this.translatorPendingBackgroundSubagents = null;
@@ -1868,6 +1987,19 @@ export class ClaudeSession implements AgentSession {
               yield firstEvent.kind === 'turn_end' ? await settleTerminal(firstEvent) : firstEvent;
               if (firstEvent.kind === 'turn_end') return;
               for await (const next of queue.drainUntilTurnEnd()) {
+                if (next.kind === 'runtime_error') {
+                  // Settle before yielding: a consumer that stops at the error
+                  // (ChatHub throws on it) never resumes this generator, and an
+                  // unsettled turn would retire a healthy process.
+                  const terminal = queue.takeBufferedThroughTurnEnd();
+                  const settled = terminal ? await settleTerminal(terminal) : null;
+                  yield next;
+                  if (settled) {
+                    yield settled;
+                    return;
+                  }
+                  continue;
+                }
                 yield next.kind === 'turn_end' ? await settleTerminal(next) : next;
               }
             } finally {
@@ -1939,11 +2071,13 @@ export class ClaudeSession implements AgentSession {
         if (!this.isToolAllowed('show_image')) return { error: 'show_image is not enabled for this session' };
         const r = resolveShowImage(this.cwd, inputPath);
         if (!r.ok) return { error: r.error };
-        return { relPath: r.relPath, mimeType: r.mimeType, size: r.size };
+        return shownImage(r);
       },
       onAskUser: this.makeOnAskUser(),
-      agentRuns: this.resolveAgentRunTools(),
+      agentRuns: this.initialAgentRunTools(),
       agentRunToolNames: this.allowedAgentRunToolNames(),
+      runPermissionBroker: this.permissionBroker,
+      askRunPermission: this.askRunHostPermission,
       onSubmitAgentResult: this.submitAgentResultCallback(),
       ...this.assistantSlotExposure(),
       // Tools the host marks loadUpFront (Michi's memory tools) skip Claude Code's tool search: the model sees their descriptions.
@@ -2004,11 +2138,13 @@ export class ClaudeSession implements AgentSession {
         if (!this.isToolAllowed('show_image')) return { error: 'show_image is not enabled for this session' };
         const r = resolveShowImage(this.cwd, inputPath);
         if (!r.ok) return { error: r.error };
-        return { relPath: r.relPath, mimeType: r.mimeType, size: r.size };
+        return shownImage(r);
       },
       onAskUser: this.makeOnAskUser(),
-      agentRuns: this.resolveAgentRunTools(),
+      agentRuns: this.initialAgentRunTools(),
       agentRunToolNames: this.allowedAgentRunToolNames(),
+      runPermissionBroker: this.permissionBroker,
+      askRunPermission: this.askRunHostPermission,
       onSubmitAgentResult: this.submitAgentResultCallback(),
       ...this.assistantSlotExposure(),
       // Tools the host marks loadUpFront (Michi's memory tools) skip Claude Code's tool search: the model sees their descriptions.
@@ -2060,10 +2196,11 @@ export class ClaudeSession implements AgentSession {
     });
     const queue = this.queue;
     const isCurrent = () => this.queue === queue && this.state !== 'crashed' && this.state !== 'disposed';
+    this.beginBackgroundTasks();
 
     const translator = createTranslator((ev) => {
       if (!isCurrent()) return;
-      if (this.turnAbort?.signal.aborted && (ev.kind === 'mcp_server_error'
+      if (this.turnAbort?.signal.aborted && (ev.kind === 'mcp_server_error' || ev.kind === 'runtime_error'
         || (ev.kind === 'warning' && (ev.source === 'anthropic-api' || ev.source === 'claude-cli')))) return;
       // Drive the idle transition from the claude process's own end-of-turn
       // signal (the `result` envelope, which the translator turns into
@@ -2094,7 +2231,7 @@ export class ClaudeSession implements AgentSession {
         ? { ...ev, stopReason: 'cancelled' } : ev);
     }, {
       // Background agents live in this process; retireProcess withdraws them.
-      onBackgroundSubagents: (ids) => { if (isCurrent()) this.reportBackgroundSubagents(ids); },
+      onBackgroundSubagents: (ids, running) => { if (isCurrent()) this.reportBackgroundSubagents(ids, running); },
       redirectsSubagent: (id, name) => this.nativeSubagentRedirect(id, name) !== null,
       // A steer the CLI has not started when this result arrives runs as its
       // own CLI turn next; the host's turn goes on until that one ends.
@@ -2106,6 +2243,7 @@ export class ClaudeSession implements AgentSession {
       },
     });
     this.markTranslatorTurnStart = translator.startTurn;
+    this.forgetTranslatorMcpReports = translator.forgetMcpReports;
     this.getNativeForkAnchor = translator.getForkAnchor;
     this.translatorHasBackgroundSubagents = translator.hasBackgroundSubagents;
     this.translatorPendingBackgroundSubagents = translator.pendingBackgroundSubagents;
@@ -2119,6 +2257,7 @@ export class ClaudeSession implements AgentSession {
 
     const onMessage = (envelope: Record<string, unknown>) => {
         if (!isCurrent()) return;
+        this.backgroundCommands.observe(envelope);
         // msg_lifecycle_v1: the CLI reports each uuid-stamped user message
         // as queued, started (taken into a turn), completed or cancelled.
         if (envelope.type === 'command_lifecycle') {
@@ -2293,6 +2432,7 @@ export class ClaudeSession implements AgentSession {
         binaryPath: this.options.binaryPath(),
         log: (...args) => this.host.observability.log(...args),
         authorize: (name, input, id, signal) => this.authorizeSdkTool(name, input, id, signal),
+        elicit: (req, signal) => this.elicit(req, signal),
         preToolUse: (name, input, id, signal) => this.enforceSdkPolicy(name, input, id, signal),
         onAgentToolUse: (agentId, name, input) => this.workflowTap.observeAgentToolUse(agentId, name, input),
         cwd: this.cwd,
@@ -2309,6 +2449,7 @@ export class ClaudeSession implements AgentSession {
         resumeSessionId: opts.resumeSessionId,
         forkSession: opts.forkSession,
         ...(this.ephemeral ? { persistSession: false, quietTelemetry: true } : {}),
+        ...(this.outputSchema ? { outputSchema: this.outputSchema } : {}),
         permissionMode: spawnMode,
         mcpConfigInline: opts.mcpConfig,
         ultracode,
@@ -2606,11 +2747,13 @@ export class ClaudeSession implements AgentSession {
     if (maintenance) return maintenance;
     const toolName = name.replace(/^mcp____michi_internal____/, '');
     if (signal.aborted || this.turnAbort?.signal.aborted) return { behavior: 'deny', message: 'Turn cancelled' };
+    // The CLI's own tool of outputFormat: how the turn hands back its structured output.
+    if (toolName === STRUCTURED_OUTPUT_TOOL && this.outputSchema) return { behavior: 'allow', updatedInput: input };
     if (!this.isToolAllowed(toolName)) return { behavior: 'deny', message: 'tool is not enabled for this Agent Run' };
     const redirect = this.nativeSubagentRedirect(id, toolName);
     if (redirect !== null) return { behavior: 'deny', message: redirect };
     if (toolName === 'ToolSearch' && this.toolProfile && !this.host.profile.isMaintenance?.(this.toolProfile)) return { behavior: 'allow', updatedInput: input };
-    if (this.permissionBroker) return this.authorizeSdkTool(toolName, input, id, signal);
+    if (this.permissionBroker) return this.authorizeSdkTool(name, input, id, signal);
     if (this.hostRequiresApproval(name, input)) return { behavior: 'ask', message: HOST_APPROVAL_REQUIRED };
     return undefined;
   }
@@ -2624,7 +2767,10 @@ export class ClaudeSession implements AgentSession {
     const hostTool = michiMcpToolName(toolName) !== null;
     toolName = toolName.replace(/^mcp____michi_internal____/, '');
     if (signal.aborted || this.turnAbort?.signal.aborted) return { behavior: 'deny', message: 'Turn cancelled' };
+    if (toolName === STRUCTURED_OUTPUT_TOOL && this.outputSchema) return { behavior: 'allow', updatedInput: input };
     if (!this.isToolAllowed(toolName)) return { behavior: 'deny', message: 'tool is not enabled for this Agent Run' };
+    // Fresh MCP discovery and the Run broker gate these at host dispatch.
+    if (hostTool && this.permissionBroker && isRunExternalTool(toolName)) return { behavior: 'allow', updatedInput: input };
     // Native AskUserQuestion uses the same durable interaction UI as ask_user.
     if (toolName === 'AskUserQuestion') {
       // A question asked while idle opens a self-turn. A tool approval decides
@@ -2700,6 +2846,16 @@ export class ClaudeSession implements AgentSession {
   }
 
   // ---- Permission handling ---------------------------------------------------
+
+  private askRunHostPermission = async (tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> => {
+    const turn = this.turnAbort;
+    if (!turn || turn.signal.aborted || signal?.aborted) return false;
+    const requestId = nextInteractionRequestId();
+    this.queue.push({ kind: 'permission_request', requestId, title: `Approve ${tool}?`, detail: formatPermissionDetail(tool, input),
+      options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] });
+    const answer = await this.awaitPermission(requestId, tool, signal);
+    return turn === this.turnAbort && !turn.signal.aborted && answer === 'allow_once';
+  };
 
   private makeOnApprove() {
     // hostTool: toolName is a tool of Michi's MCP server, its prefix removed (authorizeSdkTool).
@@ -2855,11 +3011,9 @@ export class ClaudeSession implements AgentSession {
     if (this.host.profile.isMaintenance?.(this.toolProfile)) return [];
     const allowed = this.toolProfile?.allowedToolNames;
     if (!allowed) return undefined;
-    const names: Record<string, string[]> = { read: ['Read'], find: ['Glob'], grep: ['Grep'],
-      bash: ['Bash'], write: ['Write'], edit: ['Edit', 'MultiEdit', 'NotebookEdit'] };
     const native = new Set(['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
       'Agent', 'Task', 'TaskOutput', 'TaskStop', 'WebSearch', 'WebFetch', 'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite']);
-    return [...new Set(['ToolSearch', ...allowed.flatMap(name => names[name] ?? (native.has(name) ? [name] : []))])];
+    return [...new Set(['ToolSearch', ...allowed.flatMap(name => CLAUDE_SDK_TOOL_NAMES.get(name) ?? (native.has(name) ? [name] : []))])];
   }
 
   private isToolAllowed(toolName: string): boolean {
@@ -2871,7 +3025,8 @@ export class ClaudeSession implements AgentSession {
     // The assistant has no built-in tools at all, ToolSearch included.
     if (toolName === 'ToolSearch') return !this.host.profile.isRestricted(this.toolProfile);
     const canonical = canonicalClaudeToolName(toolName);
-    return allowed.includes(toolName) || allowed.includes(canonical);
+    return allowed.includes(toolName) || allowed.includes(canonical)
+      || allowed.some(name => CLAUDE_SDK_TOOL_NAMES.get(name)?.includes(toolName));
   }
 
   /**
@@ -2928,35 +3083,60 @@ export class ClaudeSession implements AgentSession {
   // ---- User input handling (ask_user MCP tool) ------------------------------
 
   private makeOnAskUser() {
-    return async (questions: Array<{
-      question: string;
-      header?: string;
-      options: Array<{ label: string; description?: string }>;
-      multiSelect: boolean;
-      field?: FormField;
-    }>, signal?: AbortSignal): Promise<AskUserAnswers | null> => {
-      if (signal?.aborted || this.turnAbort?.signal.aborted) return null;
-      const questionTurn = this.ensureSelfTurnController();
-      const queue = this.queue;
-      const requestId = nextInteractionRequestId();
-
-      const abort = () => this.skipUserInput(requestId);
-      signal?.addEventListener('abort', abort, { once: true });
-      const answers = await new Promise<UserInputAnswer[] | null>((resolve) => {
-        this.pendingUserInputs.set(requestId, { resolve });
-        queue.push({ kind: 'user_input_request', requestId, questions });
-      }).finally(() => signal?.removeEventListener('abort', abort));
-
-      if (answers && !signal?.aborted && !questionTurn?.signal.aborted && this.turnAbort === questionTurn && this.queue === queue) {
-        queue.push({ kind: 'user_input_resolved', requestId, answers });
-        return askUserAnswers(questions, answers);
-      }
-
-      queue.push({ kind: 'user_input_resolved', requestId, answers: [] });
-      return null;
+    return async (questions: AskUserQuestions, signal?: AbortSignal): Promise<AskUserAnswers | null> => {
+      const answers = await this.askUserRaw(questions, signal);
+      return answers ? askUserAnswers(questions, answers) : null;
     };
   }
+
+  /** Put questions on the user-input card; null when unanswered, skipped or cancelled. */
+  private async askUserRaw(questions: AskUserQuestions, signal?: AbortSignal): Promise<UserInputAnswer[] | null> {
+    if (signal?.aborted || this.turnAbort?.signal.aborted) return null;
+    const questionTurn = this.ensureSelfTurnController();
+    const queue = this.queue;
+    const requestId = nextInteractionRequestId();
+
+    const abort = () => this.skipUserInput(requestId);
+    signal?.addEventListener('abort', abort, { once: true });
+    const answers = await new Promise<UserInputAnswer[] | null>((resolve) => {
+      this.pendingUserInputs.set(requestId, { resolve });
+      queue.push({ kind: 'user_input_request', requestId, questions });
+    }).finally(() => signal?.removeEventListener('abort', abort));
+
+    if (answers && !signal?.aborted && !questionTurn?.signal.aborted && this.turnAbort === questionTurn && this.queue === queue) {
+      queue.push({ kind: 'user_input_resolved', requestId, answers });
+      return answers;
+    }
+
+    queue.push({ kind: 'user_input_resolved', requestId, answers: [] });
+    return null;
+  }
+
+  /**
+   * A typed form from one of the user's MCP servers, in a chat, is asked on
+   * the user-input card under the server's name. URL flows, untyped forms,
+   * Michi's own server, Runs and restricted profiles are declined. This is
+   * not a permission: nothing is granted or kept.
+   */
+  private async elicit(req: ElicitationRequest, signal: AbortSignal): Promise<ElicitationResult> {
+    if (ownerMode(this.owner) !== 'interactive' || this.permissionBroker || this.host.profile.isRestricted(this.toolProfile)
+      || req.serverName === MICHI_INTERNAL_MCP_NAME || req.mode === 'url') return { action: 'decline' };
+    const fields = formElicitationFields({ message: req.message, requestedSchema: req.requestedSchema });
+    if (!fields.length) return { action: 'decline' };
+    if (signal.aborted || this.turnAbort?.signal.aborted) return { action: 'cancel' };
+    const answers = await this.askUserRaw(fields.map((field) => ({ ...field.question, header: req.serverName })), signal);
+    return answers ? { action: 'accept', content: formElicitationContent(fields, answers) as Extract<ElicitationResult, { action: 'accept' }>['content'] } : { action: 'cancel' };
+  }
 }
+
+/** The questions of one user-input card, as ask_user and MCP elicitation build them. */
+type AskUserQuestions = Array<{
+  question: string;
+  header?: string;
+  options: Array<{ label: string; description?: string }>;
+  multiSelect: boolean;
+  field?: FormField;
+}>;
 
 // ---- Helpers -----------------------------------------------------------------
 

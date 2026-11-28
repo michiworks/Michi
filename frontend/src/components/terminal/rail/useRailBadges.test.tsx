@@ -10,15 +10,12 @@ import { AreaRail } from './AreaRail';
 import { useRailBadges } from './useRailBadges';
 
 const api = vi.hoisted(() => ({ fetchMetaAgent: vi.fn(), firstRun: null as unknown, finished: [] as Array<(connectionId: string, status: unknown) => void>, toastSuccess: vi.fn(),
-  conversations: { scheduledRunning: false, conversationsDone: false }, sections: null as unknown, sectionsSince: [] as unknown[] }));
+  conversations: { scheduledRunning: false, conversationsDone: false } }));
 vi.mock('../../../services/api/metaAgent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/metaAgent')>()),
   fetchMetaAgent: api.fetchMetaAgent,
 }));
 vi.mock('sonner', () => ({ toast: { success: api.toastSuccess } }));
-vi.mock('../../../state/pages/useSpacesHome', () => ({
-  useHomeSections: (...args: unknown[]) => { api.sectionsSince.push(args); return { data: api.sections, status: 'ready', error: null, stale: false, refresh: () => {} }; },
-}));
 vi.mock('../../../state/chatStore', () => ({
   useOptionalChatProjects: () => null,
   useStructuralSelector: (select: (nodes: unknown) => unknown) => select({}),
@@ -47,8 +44,6 @@ beforeEach(() => {
   api.firstRun = null;
   api.conversations = { scheduledRunning: false, conversationsDone: false };
   api.finished = [];
-  api.sections = null;
-  api.sectionsSince = [];
   api.toastSuccess.mockReset();
   resetMetaAgentStore();
 });
@@ -120,7 +115,7 @@ describe('useRailBadges', () => {
       summary: { state: 'done', summarizedAt: 2 }, haltedReason: null,
     }));
     expect(api.toastSuccess).toHaveBeenCalledWith(
-      'Michi · Pages upkeep finished: 2 workspace homes + the Pages Home (1 not written); from now on it reads only new conversations',
+      'Michi · Pages upkeep finished: 2 workspace overviews + the summary in Pages (1 not written); from now on it reads only new conversations',
     );
   });
 
@@ -134,7 +129,7 @@ describe('useRailBadges', () => {
       act(() => api.finished[0]('local', {
         requestedAt: 1, workspaces: [workspace('a', 'done', 3)], summary: { state: 'skipped', summarizedAt: null }, haltedReason: null,
       }));
-      expect(api.toastSuccess).toHaveBeenCalledWith('Robin · Pages upkeep finished: 1 workspace home; from now on it reads only new conversations');
+      expect(api.toastSuccess).toHaveBeenCalledWith('Robin · Pages upkeep finished: 1 workspace overview; from now on it reads only new conversations');
       expect(String(api.toastSuccess.mock.calls.at(-1)?.[0])).not.toMatch(/meta agent/i);
     } finally {
       resetCompanionStoreForTests();
@@ -153,24 +148,5 @@ describe('useRailBadges', () => {
       }
       expect(api.toastSuccess).not.toHaveBeenCalled();
     } finally { resetAttentionForTests(); }
-  });
-  it('suppresses Pages reminders without fetching Home sections for a badge', async () => {
-    api.fetchMetaAgent.mockResolvedValue(INFO);
-    const section = (total: number) => ({ items: [], total });
-    api.sections = { waiting: section(5), stalled: section(2), done: section(1), conversations: { available: true } };
-    const { result } = renderHook(() => useRailBadges());
-    await flush();
-    expect(result.current.spacesWaiting).toBe(0);
-    expect(api.sectionsSince).toEqual([]);
-    render(<AreaRail area="conversations" onSelect={() => {}} badges={result.current} />);
-    expect(screen.getByRole('button', { name: 'Pages' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Pages,.*waiting/ })).toBeNull();
-  });
-
-  it('shows no Spaces count until the Home sections are read', async () => {
-    api.fetchMetaAgent.mockResolvedValue(INFO);
-    const { result } = renderHook(() => useRailBadges());
-    await flush();
-    expect(result.current.spacesWaiting).toBe(0);
   });
 });

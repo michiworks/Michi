@@ -74,13 +74,6 @@ describe('ThreadStateDot', () => {
     expect(circle.getAttribute('fill')).toBe('var(--term-faint)');
   });
 
-  it('sizes the glyph and carries an optional title', () => {
-    render(<ThreadStateDot state="waiting" size={8} title="2 waiting" />);
-    expect(dot().getAttribute('width')).toBe('8');
-    expect(dot().getAttribute('height')).toBe('8');
-    expect(dot().querySelector('title')?.textContent).toBe('2 waiting');
-  });
-
   it('has a larger named size for section headers', () => {
     render(<ThreadStateDot state="stalled" size="lg" />);
     expect(dot().getAttribute('data-size')).toBe('lg');

@@ -63,7 +63,6 @@ describe('Space activity rows', () => {
     ]);
     act(() => nameAgent('Kit'));
     expect(texts()[0]).toBe('Tasks · Kit added “Ship it”');
-    expect(texts().join(' ')).not.toMatch(/meta agent/i);
   });
 
   it('count places that have no name, and say when a change was undone or a removal is suggested', () => {

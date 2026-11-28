@@ -20,8 +20,12 @@ describe('Home greeting (Q45)', () => {
 
   it('uses Michi\'s latest line while it is fresh, then the time of day', () => {
     expect(homeGreetingText(NOW, { text: 'Two reviews came back overnight.', at: NOW - 3_600_000 })).toBe('Two reviews came back overnight.');
-    expect(homeGreetingText(NOW, { text: 'Three check-ins ago.', at: NOW - 3 * 3_600_000 })).toBe('Three check-ins ago.');
-    expect(homeGreetingText(NOW, { text: 'Old news.', at: NOW - 3 * 3_600_000 - 1 })).toBe('Good afternoon');
+    // No fixed window: a line stands while Today is as it described it (Q08).
+    const at = NOW - 5 * 3_600_000;
+    const before = { changedAt: at - 60_000, resolvedAt: null };
+    expect(homeGreetingText(NOW, { text: 'Two need you.', at }, [before])).toBe('Two need you.');
+    expect(homeGreetingText(NOW, { text: 'Two need you.', at }, [before, { changedAt: at + 1, resolvedAt: null }])).toBe('Good afternoon');
+    expect(homeGreetingText(NOW, { text: 'Two need you.', at }, [{ changedAt: at - 60_000, resolvedAt: at + 1 }])).toBe('Good afternoon');
     expect(homeGreetingText(NOW, { text: '  ', at: NOW })).toBe('Good afternoon');
     expect(homeGreetingText(NOW, null)).toBe('Good afternoon');
   });
@@ -36,7 +40,7 @@ describe('Jump back in (Q46)', () => {
       { id: 't-b', rootNodeId: 'b', createdAt: 0, lastActiveAt: 40 },
     ] },
     { id: 'ws-assistant', name: 'Assistant', createdAt: 0, system: 'assistant', activeTreeId: null, chatIds: [], edges: [], trees: [{ id: 't-v', rootNodeId: 'v', createdAt: 0, lastActiveAt: 99 }] },
-    { id: 'p2', name: 'AFTFMC', createdAt: 0, activeTreeId: null, chatIds: [], edges: [], trees: [
+    { id: 'p2', name: 'ExampleSuite', createdAt: 0, activeTreeId: null, chatIds: [], edges: [], trees: [
       { id: 't-c', rootNodeId: 'c', createdAt: 0, lastActiveAt: 30 },
       { id: 't-d', rootNodeId: 'd', createdAt: 0, lastActiveAt: 20 },
     ] },
@@ -57,7 +61,7 @@ describe('Jump back in (Q46)', () => {
     expect(recent.map((thread) => [thread.workspaceName, thread.title, thread.overview, thread.running, thread.unread, thread.startedByMichi])).toEqual([
       ['Michi', 'Fix pane focus', 'Fixed after a reload.', true, false, false],
       ['Michi', 'Kiro flake', null, false, true, true],
-      ['AFTFMC', 'Release notes', 'Second, legacy.', false, false, false],
+      ['ExampleSuite', 'Release notes', 'Second, legacy.', false, false, false],
     ]);
     expect(selectHomeRecent(projects, nodes, { limit: 5 }).map((thread) => thread.treeId)).toEqual(['t-a', 't-b', 't-c', 't-d']);
   });

@@ -99,9 +99,17 @@ export function crewAppName(app: CrewAppLocation): string {
     return app.appName?.trim() || DEFAULT_CREW_APP;
 }
 
-/** `<KIROCREW_HOME or ~/.kiro/crew>/apps/<app>/.app_secret`. Path only; never read here. */
+/**
+ * `<KIROCREW_HOME or ~/.kiro/crew>/apps/<app>/.app_secret`, the secret Kiro
+ * Crew 0.12 and older exchange. 0.13 never reads it (crewOwner.ts). Path only.
+ */
 export function crewAppSecretPath(app: CrewAppLocation): string {
     return path.join(crewAppDir(app), ".app_secret");
+}
+
+/** The Gateway Michi talks to: CREW_GATEWAY_URL, else loopback on KIROCREW_PORT (default 5476). */
+export function crewGatewayUrl(env: { gatewayUrl?: string; port?: string }): string {
+    return env.gatewayUrl?.trim() || `http://127.0.0.1:${env.port?.trim() || "5476"}`;
 }
 
 /** Kiro Crew's home: KIROCREW_HOME, else ~/.kiro/crew. */
@@ -111,6 +119,22 @@ export function crewHomeDir(app: CrewAppLocation): string {
 
 function crewAppDir(app: CrewAppLocation): string {
     return path.join(crewHomeDir(app), "apps", crewAppName(app));
+}
+
+/**
+ * Kiro Crew 0.13 and newer (the ones that seal app secrets under
+ * `member-records/app-secrets`) let an App mint tokens only once an owner's
+ * enable is recorded at `host-exec-grants/<app>`, and an App enabled before
+ * 0.13 has no such record. Presence checks only; nothing is read.
+ */
+function crewReconnectRequired(app: CrewAppLocation): boolean {
+    const home = crewHomeDir(app);
+    try {
+        if (!fs.statSync(path.join(home, "member-records", "app-secrets")).isDirectory()) return false;
+    } catch {
+        return false;
+    }
+    return !fs.existsSync(path.join(home, "host-exec-grants", crewAppName(app)));
 }
 
 /** Installed configuration only. The next model call still has to prove the MCP is live. */
@@ -130,9 +154,10 @@ export function crewIntegrationStatus(app: CrewAppLocation) {
             updateRequired: crewAppNeedsSync(manifest.version),
             approvals: installed.enabled === true && installed.sessionApprovalConsentPending !== true && manifest.permissions?.sessionApproval === true,
             mcpDeclared: installed.enabled === true && !!manifest.mcpServers?.michi,
-            mcpRouted: routed, steer: false as const };
+            mcpRouted: routed, steer: false as const,
+            reconnectRequired: installed.enabled === true && crewReconnectRequired(app) };
     } catch { return { enabled: false, approvals: false, mcpDeclared: false, mcpRouted: false, steer: false as const,
-        installedVersion: null, expectedVersion: CREW_APP_VERSION, updateRequired: false }; }
+        installedVersion: null, expectedVersion: CREW_APP_VERSION, updateRequired: false, reconnectRequired: false }; }
 }
 
 /**
@@ -150,17 +175,18 @@ function crewAppEnabled(app: CrewAppLocation): boolean {
 }
 
 /**
- * Synchronous, offline readiness check: the adapter resolves, the app secret
- * file exists, the App is enabled, and required MCP/approval configuration is
- * present. Never reads the secret's content or claims the MCP route is live.
+ * Synchronous, offline readiness check: the adapter resolves, the App is
+ * installed and enabled, and required MCP/approval configuration is present.
+ * Never reads a secret or claims the MCP route is live; the adapter gets its
+ * secret when it first signs in.
  */
 export function crewAvailability(locations: CrewAdapterOptions): RuntimeAvailability {
     const resolved = resolveCrewAcpLaunchDetailed(locations);
     if (!resolved.launch) return { available: false, detail: resolved.detail };
-    if (!isFile(crewAppSecretPath(locations))) {
+    if (!isFile(path.join(crewAppDir(locations), "installed.json"))) {
         return {
             available: false,
-            detail: `Install and enable the Kiro Crew app ${crewAppName(locations)} (no app secret at ${crewAppSecretPath(locations)})`,
+            detail: `Install and enable the Kiro Crew app ${crewAppName(locations)} (not installed under ${path.dirname(crewAppDir(locations))})`,
         };
     }
     if (!crewAppEnabled(locations)) {

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { blockSubmissionHostKey, blockSubmissionSignature, type BlockSubmission, type BlockSubmissionHost } from 'michi-shared';
 import { createBlockSubmission, listBlockSubmissions } from '../../services/api/blockSubmissions';
+import { commitResourceRead, failResourceRead, readResource, resourceKey, startResourceRead, useResource, writeResource } from './resourceCache';
 
 export interface BlockSubmissions {
   /** The latest submission of each block id, whatever its signature. */
@@ -19,12 +20,11 @@ export interface BlockSubmissions {
   submit(blockId: string, signature: string, value: unknown, text: string): Promise<BlockSubmission | null>;
 }
 
-type Loaded = { scope: string | null; items: ReadonlyMap<string, BlockSubmission>; status: 'loading' | 'ready' | 'failed' };
-
 const key = (blockId: string, signature: string) => `${blockId}\u0000${signature}`;
-const EMPTY: ReadonlyMap<string, BlockSubmission> = new Map();
+type SubmissionMap = ReadonlyMap<string, BlockSubmission>;
+const EMPTY: SubmissionMap = new Map();
 
-function withSubmissions(items: ReadonlyMap<string, BlockSubmission>, added: readonly BlockSubmission[]): ReadonlyMap<string, BlockSubmission> {
+function withSubmissions(items: SubmissionMap, added: Iterable<BlockSubmission>) {
   const next = new Map(items);
   for (const submission of added) next.set(key(submission.blockId, submission.signature), submission);
   return next;
@@ -37,36 +37,45 @@ function withSubmissions(items: ReadonlyMap<string, BlockSubmission>, added: rea
  */
 export function useBlockSubmissions(connectionId: string, workspaceId: string, host: BlockSubmissionHost | null): BlockSubmissions {
   const hostKey = host ? blockSubmissionHostKey(host) : null;
-  const scope = hostKey ? JSON.stringify([connectionId, workspaceId, hostKey]) : null;
+  const scope = resourceKey('block-submissions', connectionId, workspaceId, hostKey);
+  const writesKey = resourceKey('block-submission-writes', connectionId, workspaceId, hostKey);
+  const loaded = useResource<SubmissionMap>(scope);
+  const writes = useResource<SubmissionMap>(writesKey).data ?? EMPTY;
   const hostRef = useRef(host);
   hostRef.current = host;
-  const [loaded, setLoaded] = useState<Loaded>({ scope: null, items: EMPTY, status: 'loading' });
-
   useEffect(() => {
     const target = hostRef.current;
-    if (!scope || !target) return;
-    const controller = new AbortController();
-    setLoaded({ scope, items: EMPTY, status: 'loading' });
-    listBlockSubmissions(connectionId, workspaceId, target, controller.signal).then(
-      // A submission stored while the list was on its way stays: it is the server's answer too.
-      (items) => setLoaded((current) => current.scope === scope ? { scope, items: withSubmissions(EMPTY, [...items, ...current.items.values()]), status: 'ready' } : current),
-      () => { if (!controller.signal.aborted) setLoaded((current) => current.scope === scope ? { ...current, status: 'failed' } : current); },
-    );
-    return () => controller.abort();
-  }, [connectionId, workspaceId, scope]);
+    if (!target) return;
+    const generation = startResourceRead(scope);
+    const before = readResource<SubmissionMap>(writesKey).data ?? EMPTY;
+    listBlockSubmissions(connectionId, workspaceId, target).then((listed) => {
+      const writes = readResource<SubmissionMap>(writesKey).data ?? EMPTY;
+      const items = withSubmissions(EMPTY, listed);
+      // The list may predate a write that landed while this read was in flight.
+      for (const [id, submission] of writes) {
+        if (before.get(id) !== submission) items.set(id, submission);
+      }
+      if (commitResourceRead(scope, generation, items) && writes.size) {
+        writeResource(writesKey, EMPTY);
+      }
+    }, (error: unknown) => { failResourceRead(scope, generation, error); });
+  }, [connectionId, workspaceId, scope, writesKey]);
 
-  const current = loaded.scope === scope ? loaded : null;
-  const items = current?.items ?? EMPTY;
+  const items = useMemo(() => {
+    const listed = loaded.data ?? EMPTY;
+    return writes.size ? withSubmissions(listed, writes.values()) : listed;
+  }, [loaded.data, writes]);
 
   const submit = useCallback(async (blockId: string, signature: string, value: unknown, text: string) => {
     const target = hostRef.current;
-    if (!scope || !target) return null;
+    if (!target || blockSubmissionHostKey(target) !== hostKey) return null;
     try {
       const result = await createBlockSubmission(connectionId, workspaceId, { host: target, blockId, signature, value, text });
-      setLoaded((state) => state.scope === scope ? { ...state, items: withSubmissions(state.items, [result.submission]) } : state);
+      const current = readResource<SubmissionMap>(writesKey).data ?? EMPTY;
+      writeResource(writesKey, withSubmissions(current, [result.submission]));
       return result.status === 'created' ? result.submission : null;
     } catch { return null; }
-  }, [connectionId, workspaceId, scope]);
+  }, [connectionId, workspaceId, writesKey, hostKey]);
 
   return useMemo(() => {
     const byBlock = new Map<string, BlockSubmission>();
@@ -76,12 +85,13 @@ export function useBlockSubmissions(connectionId: string, workspaceId: string, h
     }
     return {
       byBlock,
-      ready: current?.status === 'ready',
-      unavailable: current?.status === 'failed',
+      ready: loaded.status === 'ready',
+      // A failed refresh keeps the submissions read before: only a host never read is unavailable.
+      unavailable: loaded.data === null && loaded.error !== null,
       find: (blockId: string, signature: string) => items.get(key(blockId, signature)),
       submit,
     };
-  }, [current?.status, items, submit]);
+  }, [loaded.status, loaded.error, loaded.data, items, submit]);
 }
 
 type SubmittableBlock = { id?: unknown; type?: unknown; [key: string]: unknown };

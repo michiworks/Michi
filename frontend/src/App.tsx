@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import TerminalShell from './components/terminal/TerminalShell';
 import { TOPBAR_HEIGHT } from './components/terminal/Topbar';
+import { phoneToastClearance } from './components/toastPlacement';
+import { usePhoneLayout } from './hooks/usePhoneLayout';
 import { MichiLinkScope } from './components/terminal/assistant/AssistantLinks';
 import ApiKeyGate from './components/ApiKeyGate';
 import FirstRunSetup from './components/FirstRunSetup';
@@ -13,7 +15,9 @@ import type { ExportPanelState } from './components/ExportPanel';
 import { ChatProvider, useChatActions, useChatStore, useChatNodesSnapshot, activeTreeRootNodeId, chatLabel } from './state/chatStore';
 import { PrefsProvider, usePrefs } from './state/prefs';
 import { AgentDomainProvider } from './state/agentDomain';
+import { RunsDomainProvider } from './state/runsDomain';
 import { WorkflowDomainProvider, type EndedBackgroundSubagentsOfWorkspace } from './state/workflowDomain';
+import { WorkflowScriptProviders } from './components/terminal/workflows/WorkflowScriptProviders';
 import { useHoldBackgroundSubagentFeeds } from './state/runningWork';
 import { DARK_PALETTES } from './components/terminal/tokens';
 import {
@@ -192,24 +196,47 @@ function ExportPanelManager() {
   );
 }
 
+/** A phone toast's foot: 12px above the safe area, or above a docked Composer (--app-toast-clear, which AppToaster keeps). */
+const PHONE_TOAST_BOTTOM = 'calc(max(env(safe-area-inset-bottom, 0px), var(--app-toast-clear, 0px)) + 12px)';
+
 /** Theme-aware toast container. Reads prefs to sync sonner's theme with the app. */
 function AppToaster() {
   const { prefs } = usePrefs();
   const isDark = DARK_PALETTES.has(prefs.terminalPalette);
-  // Top-right, docked to the window's right edge just below the topbar's icon
-  // cluster (index.css shapes it as a tab that slides in from the right), so a
-  // toast never covers the Composer the user is typing in. Phones use the
-  // same top inset: sonner's full-width mobile layout would otherwise sit on
-  // the Composer.
-  const offset = { top: TOPBAR_HEIGHT + 6, right: 0 };
+  const phone = usePhoneLayout();
+  const host = useRef<HTMLDivElement>(null);
+  // A phone toast stands clear of a docked Composer. Measured as a toast is
+  // added: the observer runs after sonner inserts it and before that frame
+  // is painted.
+  useEffect(() => {
+    const node = host.current;
+    if (!phone || !node) return;
+    const place = () => node.style.setProperty('--app-toast-clear', `${phoneToastClearance()}px`);
+    const observer = new MutationObserver(place);
+    observer.observe(node, { childList: true, subtree: true });
+    window.addEventListener('resize', place);
+    place();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      node.style.removeProperty('--app-toast-clear');
+    };
+  }, [phone]);
+  // Desktop: top-right, docked to the window's right edge just below the
+  // topbar's icon cluster (index.css shapes it as a tab that slides in from
+  // the right), so a toast never covers the Composer the user is typing in.
+  // Phones: at the bottom, in thumb reach of Undo (owner, 2026-11-23).
+  const offset = phone ? { bottom: PHONE_TOAST_BOTTOM } : { top: TOPBAR_HEIGHT + 6, right: 0 };
   return (
-    <Toaster
-      position="top-right"
-      theme={isDark ? 'dark' : 'light'}
-      richColors
-      offset={offset}
-      mobileOffset={{ top: offset.top }}
-    />
+    <div ref={host} className="app-toaster-host">
+      <Toaster
+        position={phone ? 'bottom-center' : 'top-right'}
+        theme={isDark ? 'dark' : 'light'}
+        richColors
+        offset={offset}
+        mobileOffset={offset}
+      />
+    </div>
   );
 }
 
@@ -304,7 +331,7 @@ function ChatWorkflowDomainProvider({ children }: { children: React.ReactNode })
   return (
     <WorkflowDomainProvider onBackgroundSubagentsEnded={onBackgroundSubagentsEnded}>
       <BackgroundSubagentFeeds />
-      {children}
+      <WorkflowScriptProviders>{children}</WorkflowScriptProviders>
     </WorkflowDomainProvider>
   );
 }
@@ -323,6 +350,7 @@ function App() {
       <AppErrorBoundary>
         <AuthGate>
           <AgentDomainProvider>
+            <RunsDomainProvider>
             <ChatWorkflowDomainProvider>
             <MichiLinkScope>
             <ShellSwitcher />
@@ -333,6 +361,7 @@ function App() {
             <ConfirmDialogHost />
             </MichiLinkScope>
             </ChatWorkflowDomainProvider>
+            </RunsDomainProvider>
           </AgentDomainProvider>
         </AuthGate>
       </AppErrorBoundary>

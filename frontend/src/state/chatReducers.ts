@@ -1,12 +1,14 @@
+import { isUnreadCandidate } from './sidebarSelectors';
 import { uniqueContextName } from '../lib/sanitizeContextName';
-import type { ChatAction, ChatMessage, ChatNodeState, ArtifactEntry, Project, ProjectAction, Tree } from './chatTypes';
+import type { ChatAction, ChatMessage, ChatNodeState, ArtifactEntry, PermissionRequest, Project, ProjectAction, Tree, UserInputRequest } from './chatTypes';
 import { parseCompanionTurnMetadata, turnEndMarkOf } from 'michi-shared';
 import { applyTreeMessages, mapMessageRow, settleDeferredNodeFields } from './chatHydration';
 import { deriveTitleFromUserText } from './assistantParsing';
 import { classifiedErrorKind } from './turnInterruption';
 import { retryTrimmedMessages } from './branchAnchors';
-import { completionAfterDone, hasUnseenCompletion, initialCompletionFacts, seenAllCompletions } from './completionFacts';
+import { completionAfterDone, hasUnseenCompletion, initialCompletionFacts, lastAssistantAtAfterDone, seenAllCompletions } from './completionFacts';
 import { pickLandingTreeId } from './conversationVisibility';
+import { findTreeIdForNode } from './tree';
 import { appendComposerLine, composerDraftEqual, mergeComposerDraft, normalizeComposerDraft } from './composerDraft';
 import {
   assistantMetadata,
@@ -32,6 +34,21 @@ function subagentTargetMessageId(n: ChatNodeState, assistantId: string | undefin
   const tail = n.messages.at(-1);
   return tail?.role === 'assistant' && tail.streaming ? tail.id : undefined;
 }
+
+/**
+ * A replay or recovery frame of the request the node already waits on keeps
+ * when that wait began, so it never looks younger. A request that was
+ * answered, or another one under a reused number, starts its own wait.
+ */
+function keepWaitStart<T extends { since?: number }>(incoming: T, held: T | null | undefined, same: (a: T, b: T) => boolean): T {
+  return held?.since !== undefined && same(held, incoming) ? { ...incoming, since: held.since } : incoming;
+}
+
+const samePermission = (a: PermissionRequest, b: PermissionRequest) => a.requestId === b.requestId
+  && a.toolCallId === b.toolCallId && a.title === b.title;
+
+const sameUserInput = (held: UserInputRequest, incoming: UserInputRequest) => !held.resolved && !held.interrupted
+  && (held.interactionId && incoming.interactionId ? held.interactionId === incoming.interactionId : held.requestId === incoming.requestId);
 
 /** The node roster is live chrome for the latest turn only. A late event
  *  from an older turn (still draining after the next send) updates its own
@@ -286,6 +303,43 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
   }
 }
 
+/** The workspace with the tree holding `nodeId` touched at `now`, or the very one when that changes nothing. */
+function touchNodeTreeIn(p: Project, nodeId: string, now: number): Project {
+  if (!p.chatIds.includes(nodeId)) return p;
+  const treeId = findTreeIdForNode(nodeId, p);
+  if (!treeId) return p;
+  const tree = p.trees.find((t) => t.id === treeId);
+  // Already touched at this instant or later (one burst of activity in the same millisecond).
+  if (!tree || tree.lastActiveAt >= now) return p;
+  return reduceProject(p, { type: 'touch-tree', treeId, now });
+}
+
+/**
+ * The forest after activity on `nodeId` (NODE_ACTIVITY_ACTIONS): its tree's
+ * lastActiveAt moves to `now`. The node's own workspace (`projectId`) is the one
+ * looked at; every workspace is scanned only when that one doesn't hold the node.
+ * The very array comes back when nothing changes, so the projects' consumers
+ * (the sidebar rows, the persistence scan) are not handed a new forest.
+ */
+export function touchNodeTree(projects: Project[], nodeId: string, projectId: string | undefined, now: number): Project[] {
+  const own = projectId === undefined ? -1 : projects.findIndex((p) => p.id === projectId);
+  if (own >= 0 && projects[own].chatIds.includes(nodeId)) {
+    const touched = touchNodeTreeIn(projects[own], nodeId, now);
+    if (touched === projects[own]) return projects;
+    const next = projects.slice();
+    next[own] = touched;
+    return next;
+  }
+  let next: Project[] | null = null;
+  for (let i = 0; i < projects.length; i += 1) {
+    const touched = touchNodeTreeIn(projects[i], nodeId, now);
+    if (touched === projects[i]) continue;
+    next ??= projects.slice();
+    next[i] = touched;
+  }
+  return next ?? projects;
+}
+
 /** The bubble and the reply's placeholder a send adds, and shows while it waits (sendPreview.ts). */
 export function sentMessages(action: Extract<ChatAction, { type: 'user-send' }>): [ChatMessage, ChatMessage] {
   const now = Date.now();
@@ -305,6 +359,7 @@ export function sentMessages(action: Extract<ChatAction, { type: 'user-send' }>)
       ...(action.metaAgentContext !== undefined ? { metaAgentContext: action.metaAgentContext } : {}),
       ...(action.metaAgentContext?.refs?.length ? { companionRefs: action.metaAgentContext.refs } : {}),
       ...(action.blockAnswer ? { blockAnswer: action.blockAnswer } : {}),
+      ...(action.agentRunWake ? { agentRunWake: action.agentRunWake } : {}),
     },
     { id: action.assistantId, role: 'assistant', text: '', toolCalls: [], blocks: [], streaming: true, createdAt: now },
   ];
@@ -691,6 +746,8 @@ export function reduceNodes(
                 caption: action.caption,
                 mimeType: action.mimeType,
                 size: action.size,
+                width: action.width,
+                height: action.height,
               },
             })
           : m,
@@ -745,6 +802,7 @@ export function reduceNodes(
       const isLatestAssistantTurn = latestAssistantId === action.assistantId;
       // Read before the message stops streaming: a done that names no turn counts only a live reply.
       const completion = completionAfterDone(n, action);
+      const lastAssistantAt = lastAssistantAtAfterDone(n, action);
       let extractedTitle: string | null = null;
       let extractedBranchOverview: string | null = null;
       let extractedFollowUps: string[] = [];
@@ -773,7 +831,7 @@ export function reduceNodes(
             ...n,
             ...completion,
             messages: msgs,
-            lastAssistantAt: action.completedAt ?? Date.now(),
+            lastAssistantAt,
             backgroundTurnAssistantId:
               n.backgroundTurnAssistantId === action.assistantId
                 ? undefined
@@ -826,7 +884,7 @@ export function reduceNodes(
           pendingUserInput: n.pendingUserInput?.resolved ? n.pendingUserInput : null,
           subagents: finalizeSubagentRoster(n.subagents, !!action.aborted),
           messages: msgs,
-          lastAssistantAt: action.completedAt ?? Date.now(),
+          lastAssistantAt,
           followUps: extractedFollowUps.length > 0 ? extractedFollowUps : n.followUps,
           ...(extractedFollowUps.length > 0 ? settleDeferredNodeFields(n, 'follow_ups') : {}),
           followUpsGenerating: false,
@@ -1050,7 +1108,7 @@ export function reduceNodes(
     case 'permission-request': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, pendingPermission: action.permission } };
+      return { ...nodes, [action.nodeId]: { ...n, pendingPermission: keepWaitStart(action.permission, n.pendingPermission, samePermission) } };
     }
     case 'permission-resolved': {
       const n = nodes[action.nodeId];
@@ -1068,7 +1126,7 @@ export function reduceNodes(
       // receivedAt: the live ask card plays its entrance only for a request that
       // just arrived; hydrated ones carry no stamp and render settled.
       const pendingUserInput = lastIdx === msgs.length - 1
-        ? { ...action.userInput, receivedAt: action.userInput.receivedAt ?? Date.now() }
+        ? keepWaitStart({ ...action.userInput, receivedAt: action.userInput.receivedAt ?? Date.now() }, n.pendingUserInput, sameUserInput)
         : n.pendingUserInput;
       return { ...nodes, [action.nodeId]: { ...n, messages: msgs, pendingUserInput } };
     }
@@ -1268,7 +1326,10 @@ export function reduceNodes(
           ...n,
           viewedAt: action.viewedAt,
           ...seen,
-          ...(marked > 0 ? { unreadOnOpen: (n.unreadOnOpen ?? 0) + marked } : {}),
+          ...(action.seen && isUnreadCandidate(n) ? { unreadOnOpen: {
+            viewedAt: n.unreadOnOpen ? n.unreadOnOpen.viewedAt : n.viewedAt,
+            replies: (n.unreadOnOpen?.replies ?? 0) + marked,
+          } } : {}),
         },
       };
     }

@@ -6,7 +6,9 @@ import {
   COMPANION_SOURCE_KINDS,
   DEFAULT_COMPANION_SETTINGS,
   COMPANION_TRIAGE_CHOICES,
+  COMPANION_WATCH_KINDS,
   companionDelegationPath,
+  companionWatchId,
   companionRaiseUntil,
   companionRunUndoPath,
   isCompanionChangedEvent,
@@ -42,6 +44,9 @@ import {
   type CompanionSourceStatus,
   type CompanionStatusDto,
   type CompanionTarget,
+  type CompanionWatch,
+  type CompanionWatchParseDto,
+  type CompanionWatchTeamDto,
 } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
 import { isAssistantInfo, type AssistantInfo } from './assistant';
@@ -95,6 +100,8 @@ export interface CompanionSettingsPatch {
   displayName?: string;
   sources?: { [K in keyof Sources]?: Partial<Sources[K]> };
   autoContinueChats?: boolean;
+  /** The whole watch list; an entry without origin or addedAt keeps those of the watch it replaces, else is yours, added now. A cr.rule keeps its authors and reviewers. */
+  watches?: Array<Pick<CompanionWatch, 'kind' | 'subject'> & Partial<Omit<CompanionWatch, 'kind' | 'subject'>>>;
 }
 
 // ── shape checks ───────────────────────────────────────────────────────────
@@ -223,6 +230,32 @@ function weekdays(value: unknown): number[] | null {
   return [...new Set(value as number[])].sort((a, b) => a - b);
 }
 
+const NOTIFY_LEVELS: readonly unknown[] = ['now', 'digest', 'silent'];
+
+/** The watches a backend sent: each readable one (a newer kind than this window knows is left out). */
+function parseWatches(value: unknown): CompanionWatch[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): CompanionWatch[] => {
+    if (!isObject(entry) || !(COMPANION_WATCH_KINDS as readonly unknown[]).includes(entry.kind) || !isString(entry.subject)) return [];
+    const kind = entry.kind as CompanionWatch['kind'];
+    return [{
+      id: companionWatchId(kind, entry.subject),
+      kind,
+      subject: entry.subject,
+      packages: Array.isArray(entry.packages) ? entry.packages.filter(isString) : [],
+      // A rule's parts: without them it would be saved back as no rule at all.
+      ...(kind === 'cr.rule' ? {
+        authors: Array.isArray(entry.authors) ? entry.authors.filter(isString) : [],
+        reviewers: Array.isArray(entry.reviewers) ? entry.reviewers.filter(isString) : [],
+      } : {}),
+      notify: NOTIFY_LEVELS.includes(entry.notify) ? entry.notify as CompanionWatch['notify'] : 'digest',
+      origin: entry.origin === 'agent' ? 'agent' : 'user',
+      note: isString(entry.note) && entry.note.trim() ? entry.note : null,
+      addedAt: isNumber(entry.addedAt) ? entry.addedAt : 0,
+    }];
+  });
+}
+
 function parseSettings(value: unknown): CompanionSettings | null {
   if (!isObject(value) || !isBoolean(value.enabled) || !isBoolean(value.paused) || !isObject(value.sources)) return null;
   const d = DEFAULT_COMPANION_SETTINGS;
@@ -244,11 +277,13 @@ function parseSettings(value: unknown): CompanionSettings | null {
         enabled: bool(cr.enabled, d.sources.cr.enabled),
         alias: isString(cr.alias) && cr.alias.trim() ? cr.alias : null,
         includeReviews: bool(cr.includeReviews, d.sources.cr.includeReviews),
+        prework: bool(cr.prework, d.sources.cr.prework),
       },
       pipeline: {
         enabled: bool(pipeline.enabled, d.sources.pipeline.enabled),
         watch: Array.isArray(pipeline.watch) ? pipeline.watch.filter(isString) : [],
         includeFavorites: bool(pipeline.includeFavorites, d.sources.pipeline.includeFavorites),
+        prework: bool(pipeline.prework, d.sources.pipeline.prework),
       },
       email: { enabled: bool(source('email').enabled, d.sources.email.enabled) },
       calendar: { enabled: bool(source('calendar').enabled, d.sources.calendar.enabled) },
@@ -262,6 +297,7 @@ function parseSettings(value: unknown): CompanionSettings | null {
     workdays,
     reasoning: isReasoningLevel(value.reasoning) ? value.reasoning : null,
     autoContinueChats: bool(value.autoContinueChats, d.autoContinueChats),
+    watches: parseWatches(value.watches),
   };
 }
 
@@ -532,6 +568,29 @@ export async function fetchCompanion(signal?: AbortSignal): Promise<CompanionSna
 
 export async function patchCompanionSettings(patch: CompanionSettingsPatch): Promise<CompanionSnapshot> {
   return snapshotOf(await request('/settings', { method: 'PATCH', body: patch }));
+}
+
+const WATCH_TEAM_SOURCES: readonly unknown[] = ['directory', 'organization directory', 'package catalog'];
+
+function parseWatchTeams(value: unknown): CompanionWatchTeamDto[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): CompanionWatchTeamDto[] => (isObject(entry) && isString(entry.entry) && isNumber(entry.members) && WATCH_TEAM_SOURCES.includes(entry.source)
+    ? [{ entry: entry.entry, source: entry.source as CompanionWatchTeamDto['source'], team: isString(entry.team) ? entry.team : null, members: entry.members, at: isNumber(entry.at) ? entry.at : 0 }]
+    : []));
+}
+
+/** POST /companion/watches/parse: one sentence as a CR rule, not saved; 400 watch_unclear says what is missing. */
+export async function parseCompanionWatch(text: string, signal?: AbortSignal): Promise<CompanionWatchParseDto> {
+  const body = await request('/watches/parse', { method: 'POST', body: { text }, signal });
+  const [watch] = isObject(body) ? parseWatches([body.watch]) : [];
+  if (!watch || !isObject(body)) throw unexpected();
+  return { watch, teams: parseWatchTeams(body.teams) };
+}
+
+/** GET /companion/watches/teams: the teams the CR rules name, as Michi last looked them up. */
+export async function fetchCompanionWatchTeams(): Promise<CompanionWatchTeamDto[]> {
+  const body = await request('/watches/teams');
+  return isObject(body) ? parseWatchTeams(body.teams) : [];
 }
 
 /** POST /companion/check: polls now (all sources, or these). 409 not_owner: another Michi process does the checking. */

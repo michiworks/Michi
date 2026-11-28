@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { MaintenanceEnrollmentCheckbox, MaintenanceStatus } from './MaintenanceStatus';
+import { MaintenanceStatus } from './MaintenanceStatus';
 import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
 
 const state = vi.hoisted(() => ({
@@ -22,18 +22,6 @@ const state = vi.hoisted(() => ({
 vi.mock('../../../state/pages/usePageMaintenance', () => ({
   usePageMaintenance: () => state.maintenance,
 }));
-
-describe('MaintenanceEnrollmentCheckbox', () => {
-  it('keeps the checked-by-default choice controlled by the create form', () => {
-    const change = vi.fn();
-    render(<MaintenanceEnrollmentCheckbox checked onChange={change} />);
-    const checkbox = screen.getByRole('checkbox');
-    expect((checkbox as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(checkbox);
-    expect(change).toHaveBeenCalledWith(false);
-    expect(screen.getByText(/Existing pages are not enrolled automatically/)).toBeTruthy();
-  });
-});
 
 describe('MaintenanceStatus', () => {
   it('shows enrollment as not enabled before a workspace config exists', () => {
@@ -70,8 +58,6 @@ describe('MaintenanceStatus', () => {
       const { unmount } = render(<MaintenanceStatus backendConnectionId="local" workspaceId="w1" />);
       // Worded as Scheduled › Pages upkeep words it (metaAgentResolvedText).
       expect(screen.getByText(/Runs on Pages upkeep’s runtime: Claude · claude-opus-5.5 · reasoning high \(follows global\)/)).toBeTruthy();
-      expect(screen.queryByText('Runtime profile')).toBeNull();
-      expect(screen.queryByRole('textbox', { name: 'Runtime' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Change in Settings › Michi › Background work' }));
       expect(sections).toEqual(['meta-agent']);
       expect(pages).toEqual(['settings']);

@@ -85,27 +85,10 @@ function probeArtifactTools(connectionId: string): Promise<boolean | null> {
 }
 
 /**
- * Whether the backend of `connectionId` advertises the artifact tools
- * (GET /persistence/capabilities, through the remote proxy for a remote
- * connection). An answer is kept for a while per connection, then asked
- * again; a failed probe answers false and is asked again next time. Sends
- * go through artifactManifestForBackend, which does not wait for an old
- * answer's refresh; this awaits it, for tests of the probe itself.
- * @testonly
- */
-export async function backendHasArtifactTools(connectionId: string): Promise<boolean> {
-  const known = artifactToolsProbed.get(connectionId);
-  if (known && Date.now() - known.at < ARTIFACT_TOOLS_PROBE_TTL_MS) return known.supported;
-  return (await probeArtifactTools(connectionId)) ?? false;
-}
-
-/**
  * The first message's artifact manifest for a workspace on `connectionId`:
  * buildArtifactManifest with what that backend supports. Ensure-session runs
- * on every send, so this waits for the network only when nothing better is
- * known: a fresh answer is used as it is; an old one, or after a failure
- * (false), is used at once while a probe refreshes it in the background
- * (one that has already settled still wins); with neither, the send waits
+ * on every send, so this waits for the network only when nothing is known
+ * (knownArtifactManifest answers every other case at once): the send waits
  * up to ARTIFACT_TOOLS_PROBE_WAIT_MS for the first probe of this connection,
  * then counts it as an older backend for ARTIFACT_TOOLS_FAILURE_TTL_MS. So a
  * hanging or failing backend costs at most one wait per window. A workspace
@@ -114,30 +97,32 @@ export async function backendHasArtifactTools(connectionId: string): Promise<boo
 export async function artifactManifestForBackend(connectionId: string, artifacts: readonly ArtifactEntry[] | undefined): Promise<ArtifactManifest> {
   const ready = knownArtifactManifest(connectionId, artifacts);
   if (ready || !artifacts) return ready ?? {};
-  const known = artifactToolsProbed.get(connectionId);
-  const fallback = known?.supported ?? false;
-  const waitMs = known || recentlyFailed(connectionId) ? 0 : ARTIFACT_TOOLS_PROBE_WAIT_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
   const supported = await Promise.race([
-    probeArtifactTools(connectionId).then((answer) => answer ?? fallback),
-    new Promise<boolean>((resolve) => { timer = setTimeout(() => { timedOut = true; resolve(fallback); }, waitMs); }),
+    probeArtifactTools(connectionId).then((answer) => answer ?? false),
+    new Promise<boolean>((resolve) => { timer = setTimeout(() => { timedOut = true; resolve(false); }, ARTIFACT_TOOLS_PROBE_WAIT_MS); }),
   ]).finally(() => clearTimeout(timer));
   // A first probe that outlasted the wait: later sends use the full list without waiting, until the window ends.
-  if (timedOut && waitMs > 0) artifactToolsFailed.set(connectionId, Date.now());
+  if (timedOut) artifactToolsFailed.set(connectionId, Date.now());
   return buildArtifactManifest(artifacts, supported);
 }
 
 /**
- * artifactManifestForBackend's answer when it needs no probe: a workspace
- * without artifacts, or a fresh answer for this connection. Undefined
- * otherwise. A send uses it to start ensure-session in its own tick, as it
- * did before the manifest depended on the backend.
+ * artifactManifestForBackend's answer when it needs no wait: a workspace
+ * without artifacts, or any answer for this connection. A fresh one is used
+ * as it is; an old one, or after a failure (false, the full list), is used
+ * while a probe refreshes it in the background. Undefined only when the
+ * backend was never asked. A send uses it to start ensure-session in its own
+ * tick: a timer or a microtask would wait behind the render the send starts.
  */
 export function knownArtifactManifest(connectionId: string, artifacts: readonly ArtifactEntry[] | undefined): ArtifactManifest | undefined {
   if (!artifacts || artifacts.length === 0) return {};
   const known = artifactToolsProbed.get(connectionId);
-  return known && Date.now() - known.at < ARTIFACT_TOOLS_PROBE_TTL_MS ? buildArtifactManifest(artifacts, known.supported) : undefined;
+  if (known && Date.now() - known.at < ARTIFACT_TOOLS_PROBE_TTL_MS) return buildArtifactManifest(artifacts, known.supported);
+  if (!known && !recentlyFailed(connectionId)) return undefined;
+  void probeArtifactTools(connectionId);
+  return buildArtifactManifest(artifacts, known?.supported ?? false);
 }
 
 /**

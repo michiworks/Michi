@@ -38,7 +38,7 @@ export interface ModalShellProps {
   accent?: string;
   /** Panel width in px. Default 480. */
   width?: number;
-  /** Panel height cap. Default comes from .ui-modal-panel (min(70vh, 640px));
+  /** Panel height cap. Default comes from .ui-modal-positioner (min(70vh, 640px));
    *  viewers (diff, table) pass a taller cap. */
   maxHeight?: string;
   /** Consume Escape in the capture phase so no other window listener sees it.
@@ -46,7 +46,8 @@ export interface ModalShellProps {
    *  selection, leave Map/Digest). Leave off when the modal hosts nested
    *  overlays that handle Escape themselves. */
   captureEscape?: boolean;
-  /** center (default) or top-anchored (command/search palettes). */
+  /** center (default), or 'top' for launchers (command/search palettes): the
+   *  top edge stays where a panel at its cap would be centered. */
   anchor?: 'center' | 'top';
   /** Click-scrim / Escape dismiss. Default true. */
   dismissible?: boolean;
@@ -331,7 +332,10 @@ function ModalLayers({
         data-layer={layer === 'window' ? 'window' : undefined}
         aria-hidden={leaving || undefined}
         inert={leaving}
-        style={leaving ? { pointerEvents: 'none' } : undefined}
+        style={{
+          pointerEvents: leaving ? 'none' : undefined,
+          ...(maxHeight ? { '--ui-modal-cap': maxHeight } : null),
+        } as React.CSSProperties}
         onMouseDown={dismiss}
       >
         <motion.div
@@ -345,7 +349,7 @@ function ModalLayers({
           // title, e.g. the diff viewer names itself by file path.
           aria-labelledby={title && !ariaLabel ? titleId : undefined}
           aria-label={ariaLabel}
-          style={{ width, maxWidth: '92vw', maxHeight }}
+          style={{ width, maxWidth: '92vw' }}
           variants={PANEL_VARIANTS}
           custom={onScreen}
           initial={animated ? 'closed' : false}

@@ -50,6 +50,10 @@ interface Entry extends SubagentInfo {
 
 type Emit = (ev: NormalizedEvent) => void;
 
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
@@ -133,9 +137,11 @@ export interface ClaudeSubagentTrackerOptions {
   /**
    * The background agents this process tracks changed (see
    * hasBackgroundWork); called with all of them after the call that
-   * changed them.
+   * changed them, and with those of them still running (`runningIds`: the
+   * others finished while idle and wait for a turn to report them). A
+   * change of `runningIds` alone calls it too.
    */
-  onBackgroundChange?: (sessionIds: string[]) => void;
+  onBackgroundChange?: (sessionIds: string[], runningIds: string[]) => void;
 }
 
 export function createClaudeSubagentTracker(
@@ -151,6 +157,7 @@ export function createClaudeSubagentTracker(
   // A new translator is inside its first turn; only a `result` closes it.
   let inTurn = true;
   let reportedBackground: string[] = [];
+  let reportedRunning: string[] = [];
 
   /** Still runs, or finished while idle and no turn has reported it yet. */
   function pendingEntries(): Entry[] {
@@ -168,10 +175,14 @@ export function createClaudeSubagentTracker(
 
   function syncBackground(): void {
     if (!options.onBackgroundChange) return;
-    const ids = backgroundIds();
-    if (ids.length === reportedBackground.length && ids.every((id, index) => id === reportedBackground[index])) return;
+    const pending = pendingEntries();
+    const ids = pending.map((entry) => entry.sessionId);
+    // A carried entry that is still `working` runs on; a terminated one finished while idle.
+    const running = pending.filter((entry) => entry.status === 'working').map((entry) => entry.sessionId);
+    if (sameIds(ids, reportedBackground) && sameIds(running, reportedRunning)) return;
     reportedBackground = ids;
-    options.onBackgroundChange([...ids]);
+    reportedRunning = running;
+    options.onBackgroundChange([...ids], [...running]);
   }
 
   /** `fn`, then report a changed background set. */

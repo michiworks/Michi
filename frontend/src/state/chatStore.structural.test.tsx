@@ -37,7 +37,7 @@ Object.defineProperty(window, 'matchMedia', {
 
 import { renderHook, act } from '@testing-library/react';
 import React from 'react';
-import { ChatProvider, useChatActions, useStructureVersion } from './chatStore';
+import { ChatProvider, useChatActions, useChatNodesSnapshot, useStructuralSnapshot, useStructureVersion } from './chatStore';
 import { PrefsProvider } from './prefs';
 
 function wrapper({ children }: { children: React.ReactNode }) {
@@ -47,6 +47,44 @@ function wrapper({ children }: { children: React.ReactNode }) {
     </PrefsProvider>
   );
 }
+
+describe('useStructuralSnapshot', () => {
+  // Callbacks over structural fields keyed on it (the sidebar's isAlive)
+  // keep their identity, and the memoized rows they reach stay put, while
+  // tokens stream.
+  it('holds the nodes map through streamed tokens and moves on with the structure', () => {
+    const { result, rerender } = renderHook(
+      () => {
+        const nodes = useChatNodesSnapshot();
+        return { dispatch: useChatActions().dispatch, nodes, held: useStructuralSnapshot(nodes) };
+      },
+      { wrapper },
+    );
+    act(() => result.current.dispatch({ type: 'create', nodeId: 'n1', projectId: 'p1' } as any));
+    act(() => result.current.dispatch({ type: 'user-send', nodeId: 'n1', assistantId: 'n1-a0', userText: 'hi' } as any));
+    rerender();
+    const held = result.current.held;
+    expect(held).toBe(result.current.nodes);
+
+    for (let i = 0; i < 3; i += 1) {
+      act(() => result.current.dispatch({ type: 'chunk', nodeId: 'n1', assistantId: 'n1-a0', text: 'x' } as any));
+    }
+    rerender();
+    expect(result.current.nodes).not.toBe(held);
+    expect(result.current.held).toBe(held);
+
+    act(() => result.current.dispatch({ type: 'done', nodeId: 'n1', assistantId: 'n1-a0' } as any));
+    rerender();
+    expect(result.current.held).not.toBe(held);
+    expect(result.current.held).toBe(result.current.nodes);
+  });
+
+  it('passes the snapshot through outside a ChatProvider', () => {
+    const nodes = {};
+    const { result } = renderHook(() => useStructuralSnapshot(nodes));
+    expect(result.current).toBe(nodes);
+  });
+});
 
 describe('structureVersionRef bumps in dispatch', () => {
   it('does not advance the version for HIGH_FREQ_ACTIONS', () => {

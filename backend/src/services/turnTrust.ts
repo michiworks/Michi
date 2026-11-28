@@ -125,7 +125,7 @@ const TRUSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
   'AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'EnterWorktree', 'ExitWorktree', 'Config', 'Skill',
   'SlashCommand', 'ToolSearch',
   // codex: parsed read-only commands, patches, collaboration.
-  'apply_patch', 'spawnAgent', 'wait', 'sendInput', 'closeAgent', 'resumeAgent',
+  'apply_patch', 'spawnAgent', 'wait', 'sendInput', 'closeAgent', 'resumeAgent', 'view_image', 'image_gen',
   // Kiro v2 / v3.
   'fs_read', 'fs_write', 'glob', 'todo_list', 'thinking', 'delegate', 'use_subagent', 'subagent', 'summary',
   // Antigravity.
@@ -144,14 +144,14 @@ export const MICHI_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   'read_settings', 'update_settings', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
   'list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates',
   'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread',
-  'list_ready_models', 'propose_multi_model_plan',
+  'show_to_user', 'list_ready_models', 'propose_multi_model_plan', 'propose_workflow', 'run_workflow', 'list_workflows',
   'ask_user', 'set_follow_ups', 'set_branch_overview', 'set_title',
-  'submit_agent_result',
+  'submit_agent_result', 'submit_result',
   // The assistant's and the agent's own (assistant/tools.ts, services/companion/tools.ts); what they read
   // of check-in or collector material is recorded by the tools themselves (recordCompanionTaint).
   'list_workspaces', 'layout_rules', 'start_conversation', 'companion_items', 'companion_item', 'companion_read',
   'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress',
-  'companion_edit_goal', 'companion_propose', 'companion_set_name',
+  'companion_edit_goal', 'companion_edit_watch', 'companion_propose', 'companion_set_name',
   'companion_set_notifications', 'companion_set_email_addresses', 'companion_set_email_filter', 'companion_headline', 'nothing_to_do',
 ]);
 

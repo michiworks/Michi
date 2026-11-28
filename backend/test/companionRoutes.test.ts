@@ -8,8 +8,8 @@ import { enableSyntheticCompanionSources } from './helpers/companionSources';
  * expired / failed), the injected service (check with its 409
  * not_owner, presence), Get started (Start, Not now; no welcome turn), Undo all of a check-in, "Ask before
  * sending" for a followed conversation, the view that marks the messages read,
- * the local-only guard, and both SSE streams (current revision on connect,
- * notice replay with the backlog fold and acknowledgement, cleanup on close).
+ * the local-only guard, and the events SSE stream (current revision on connect,
+ * one frame per change).
  * In-process express on 127.0.0.1; temp MICHI_DATA_DIR per test; the service
  * is a fake or the no-op with a fake busy check.
  */
@@ -29,6 +29,7 @@ import {
   companionDelegationPath,
   companionPostId,
   companionStatusLine,
+  COMPANION_INTENT_RESULT_LINE,
   type CompanionPresenceInput, type CompanionSnapshotDto, type CompanionTrayDto,
 } from 'michi-shared';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
@@ -249,7 +250,7 @@ describe('Companion routes', () => {
   });
 
   test('only this machine\'s app (or the authenticated remote owner) reaches the routes', async () => {
-    for (const [method, route] of [['GET', '/companion'], ['GET', '/companion/events'], ['GET', '/companion/notifications/stream'],
+    for (const [method, route] of [['GET', '/companion'], ['GET', '/companion/events'],
       ['GET', '/companion/tray'], ['PUT', '/companion/chat-notification-level'],
       ['POST', '/companion/runs/cmr-x/undo'], ['PATCH', '/companion/delegations/cmd-x'], ['PUT', '/companion/notes'], ['PUT', '/companion/rules'], ['POST', '/companion/view'],
       ['POST', '/companion/reminders'], ['DELETE', '/companion/demotions/cr_stale']] as const) {
@@ -283,6 +284,8 @@ describe('Companion routes', () => {
   });
 
   test('public boundaries refuse unavailable collectors without recording a successful change', async () => {
+    await refused(raw('PATCH', '/companion/settings', { watches: [{ kind: 'cr.author', subject: 'casey' }] }), 400, 'invalid_request');
+    assert.throws(() => proposePublicCompanionCard({ kind: 'watches.update', payload: { add: [{ kind: 'cr.author', subject: 'casey' }] }, reason: 'Read reviews' }, T0), /not available in this build/);
     for (const source of ['cr', 'pipeline', 'email', 'calendar']) {
       await refused(raw('PATCH', '/companion/settings', { sources: { [source]: { enabled: true } } }), 400, 'invalid_request');
       await refused(raw('POST', '/companion/check', { sources: [source] }), 400, 'invalid_request');
@@ -325,6 +328,12 @@ describe('Companion routes', () => {
     assert.equal(calls.checkNow.length, 2);
   });
 
+  test('a CR rule from a sentence is the running Companion\'s; the teams the rules name are what the CR source last looked up', async () => {
+    await refused(raw('POST', '/companion/watches/parse', { text: 'demo-team 发给 alexdemo 的' }), 409, 'not_owner');
+    await refused(raw('POST', '/companion/watches/parse', { text: 'x', extra: 1 }), 400, 'invalid_request');
+    assert.deepEqual((await raw('GET', '/companion/watches/teams')).body, { teams: [] });
+  });
+
   test('check now in a process without the scheduler lease answers 409 not_owner (R2.14)', async () => {
     service = { ...fakeService(), checkNow: () => { throw notOwner(); } };
     const other = await refused(raw('POST', '/companion/check'), 409, 'not_owner');
@@ -352,7 +361,12 @@ describe('Companion routes', () => {
       const reply = await raw('POST', `/companion/items/${item.id}/work`, { intent: 'find_cause', text: 'Why is it red?', workspaceId: 'ws-work' });
       assert.equal(reply.status, 201, JSON.stringify(reply.body));
       assert.deepEqual([reply.body.state, reply.body.nodeId, reply.body.label], ['running', 'n-work', 'Find the cause']);
-      assert.deepEqual(started, [{ workspaceId: 'ws-work', title: 'Find the cause · MyService', text: 'Why is it red?' }]);
+      assert.deepEqual(started, [{
+        workspaceId: 'ws-work',
+        title: 'Find the cause · MyService',
+        startedFrom: { kind: 'today', itemId: item.id, auto: false },
+        text: `Why is it red?\n\n${COMPANION_INTENT_RESULT_LINE}`,
+      }]);
       const snapshot = (await raw('GET', '/companion')).body as CompanionSnapshotDto;
       assert.equal(snapshot.items.find((entry) => entry.id === item.id)?.work?.nodeId, 'n-work');
       assert.deepEqual(snapshot.workWorkspace, { id: 'ws-work', name: 'Work' });
@@ -590,12 +604,6 @@ describe('Companion routes', () => {
     assert.deepEqual((await raw('GET', '/companion')).body.cards, [], 'no card is left waiting');
   });
 
-  test('there is no reset any more: New conversation is the assistant\'s own', async () => {
-    const first = (await raw('GET', '/companion')).body as CompanionSnapshotDto;
-    assert.equal((await raw('POST', '/companion/reset')).status, 404);
-    assert.equal(currentAssistantNodeId(), first.conversation!.nodeId, 'V is untouched');
-  });
-
   test('Undo all puts back what a check-in changed in Today, once; any other run is not found', async () => {
     const item = upsertItem(draft({ itemKey: 'cr:CR-1:mine' }), T0).item;
     const run = recordRun({ kind: 'heartbeat', trigger: 'schedule', startedAt: T0, outcome: 'quiet', finishedAt: T0 + 1 });
@@ -694,8 +702,6 @@ describe('Companion routes', () => {
   test('GET /companion/tray: the panel\'s status line, badge and welcome rule, and five Needs you rows by title only; it makes no conversation', async () => {
     const empty = await raw('GET', '/companion/tray');
     assert.equal(empty.status, 200);
-    assert.deepEqual(Object.keys(empty.body).sort(), ['badge', 'conversationWaiting', 'displayName', 'enabled', 'needsYou', 'needsYouTotal',
-      'paused', 'revision', 'statusLine', 'welcomeWanted'], 'no welcomeDone any more (W3), and no briefReady since 2026-11-17');
     assert.deepEqual([empty.body.displayName, empty.body.welcomeWanted, empty.body.conversationWaiting, empty.body.needsYou],
       ['Michi', true, false, []]);
     assert.equal(currentAssistantNodeId(), null, 'a fetch from the menu bar creates nothing');
@@ -772,11 +778,6 @@ describe('Companion routes', () => {
     assert.equal(getChatNotificationLevel(), 'approval-only', 'refusals change nothing');
     assert.equal((await raw('PUT', '/companion/chat-notification-level', { level: 'off' })).status, 200);
     assert.equal(getChatNotificationLevel(), 'off');
-  });
-
-  test('no notice routes of its own: Michi\'s notices are attention records (routes/attention.ts)', async () => {
-    assert.equal((await raw('GET', '/companion/notifications/stream')).status, 404);
-    assert.equal((await raw('POST', '/companion/notifications/cmn-1/ack')).status, 404);
   });
 
   test('the events stream starts with the current revision and sends one frame per change', async () => {

@@ -391,7 +391,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 
 /* Subagents: today's line (opens Background work), in the line's metrics. */
 .agent-line--sub { display: flex; }
-.agent-line-sub + .agent-line-sub { margin-top: 2px; }
+.agent-line--sub > .agent-line__ico { align-self: center; }
+.agent-line-run + .agent-line-sub { margin-top: 2px; }
 
 /* Verbatim mono text: Geist Mono's contextual alternates draw "rev-list --count"
    as "rev-list--count" and "dev...origin" as "dev.origin". Declared last and
@@ -411,3 +412,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   .agent-line__lead { transition: none; }
   .agent-line-steps > li.is-new { animation: none; }
 }
+
+/* A step held for your approval: the waiting hue, no spinner, no clock (UX-AG-03, TK-05). */
+.agent-line[data-waiting] .agent-line__lead,
+.agent-line__svg.is-wait { color: var(--term-waiting-text); }

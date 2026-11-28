@@ -1,0 +1,42 @@
+/* Loaders (states.md ST-14, transitions.md TR-30/TR-31): LoadingNote, SkeletonList, DocumentSkeleton in Loading.tsx. */
+
+/* The status line. :where keeps it below the caller's own note class (a sidebar or menu note sets its own size and padding). */
+.ui-loading-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; }
+:where(.ui-loading-note) { color: var(--term-muted); font-size: var(--fs-md); }
+.ui-loading-note--pane { box-sizing: border-box; padding: 16px 24px; }
+
+/* Bars: skeleton fg 6% (TK-08) on the softer pulse (index.css), opacity only (MO-13). */
+.ui-skeleton { display: flex; flex-direction: column; }
+.ui-skeleton__row { display: flex; align-items: center; box-sizing: border-box; }
+.ui-skeleton__bar {
+  display: block; height: 10px; border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  animation: t-skeleton-pulse-soft var(--t-loop) ease-in-out infinite;
+}
+.ui-skeleton--line { gap: 0; padding: 4px 0; }
+.ui-skeleton--line .ui-skeleton__row { height: 28px; padding: 0 8px; }
+/* The sidebar's row box (rail.css .area-side__row), so the list lands where its bars were. */
+.ui-skeleton--side .ui-skeleton__row {
+  height: 28px;
+  padding: var(--sb-row-py, 4px) var(--sb-area-right, 16px) var(--sb-row-pb, 4px) var(--sb-area-left, 20px);
+}
+.ui-skeleton--card { gap: 14px; padding: 16px 8px; }
+.ui-skeleton--card .ui-skeleton__bar { width: 100%; height: 48px; border-radius: var(--ui-radius); }
+.ui-skeleton--doc { gap: 14px; }
+.ui-skeleton--block { box-sizing: border-box; }
+.ui-skeleton--block .ui-skeleton__bar { flex: 1; width: 100%; height: auto; border-radius: var(--ui-radius-sm); }
+.ui-skeleton__caption { width: 120px; }
+.ui-skeleton__title { width: 46%; height: 24px; }
+.ui-skeleton__para { width: 100%; height: 64px; }
+
+.ui-loading-slow { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--term-mid); font-size: var(--fs-sm); }
+.ui-skeleton--side .ui-loading-slow { padding: 0 var(--sb-area-right, 16px) 0 var(--sb-area-left, 20px); }
+.ui-skeleton--line .ui-loading-slow { padding: 0 8px; }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ui-loading-note--pane { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-skeleton__bar { animation: none; }
+}
+:root[data-reduce-motion='on'] .ui-skeleton__bar { animation: none; }

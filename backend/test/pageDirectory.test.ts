@@ -101,7 +101,7 @@ test('pages through with nextCursor, PAGE_DIRECTORY_LIMIT at a time', async () =
   const total = PAGE_DIRECTORY_LIMIT + 5;
   for (let index = 0; index < total; index++) insert.run(`pg-${String(index).padStart(3, '0')}`, LOCAL_AGENT_OWNER_ID, 'ws-a', index, `Page ${index}`, index % 3);
   const first = await directory();
-  assert.equal(first.body.items.length, PAGE_DIRECTORY_LIMIT);
+  assert.equal(first.body.items.length, 1_000);
   assert.ok(first.body.nextCursor);
   const second = await directory(`?cursor=${encodeURIComponent(first.body.nextCursor!)}`);
   assert.equal(second.body.nextCursor, null);

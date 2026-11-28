@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { CloseIcon, CodeIcon, CopyIcon, EditIcon, EyeIcon, SkillIcon, TrashIcon } from '../../icons';
+import { CodeIcon, CopyIcon, EditIcon, EyeIcon, SkillIcon, TrashIcon } from '../../icons';
 import { toast } from 'sonner';
 import { parseSkillFile, withSkillFileName, type SkillDetail, type SkillSummary } from 'michi-shared';
 import MarkdownContent from '../../../MarkdownContent';
@@ -11,6 +11,7 @@ import { Button, Switch } from '../../../ui/controls';
 import { deleteLibrarySkill, fetchSkillDetail, notifySkillsChanged, setBuiltinSkillEnabled, SkillsApiError, updateLibrarySkill } from '../../../../services/api/skills';
 import { TrashIconButton } from '../TrashControls';
 import { HistoryDetail } from './HistoryList';
+import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
 import { SettingsRow } from './SettingsSection';
 import { BUILTIN, errorText, LIBRARY, nameProblem, scopeLabel } from './skillsModel';
 import { copyText } from '../../../../lib/clipboard';
@@ -26,6 +27,7 @@ export interface SkillPlace {
 }
 
 function enabledText(skill: SkillSummary): string {
+  if (!skill.enabled) return 'Off · no runtime loads it, and it isn’t in the / menu.';
   if (!skill.userInvocable && !skill.modelInvocable) return 'Agents don’t load it on their own, and it isn’t in the / menu.';
   if (!skill.userInvocable) return 'Agents on every runtime can load it. It isn’t in the / menu.';
   if (!skill.modelInvocable) return 'It’s in the / menu. Agents don’t load it on their own.';
@@ -60,7 +62,6 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   const [file, setFile] = useState<{ detail: SkillDetail | null; error: string | null }>({ detail: null, error: null });
   const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   // The write in flight, shown on the control it came from.
   const [busy, setBusy] = useState<'enabled' | 'delete' | null>(null);
@@ -83,12 +84,11 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   const write = async <T,>(control: 'enabled' | 'delete', what: string, action: () => Promise<T>, done: (value: T) => void) => {
     if (busy) return;
     setBusy(control);
-    setError(null);
     try {
       done(await action());
       notifySkillsChanged();
     } catch (reason) {
-      setError(`Couldn’t ${what}: ${errorText(reason)}.`);
+      toast.error(`Couldn’t ${what}: ${errorText(reason)}.`);
     } finally {
       setBusy(null);
     }
@@ -109,7 +109,7 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   };
 
   const copyPath = (path: string) => {
-    void copyText(path).then((ok) => { if (ok) toast.success('Path copied'); else setError('Couldn’t copy the path.'); });
+    void copyText(path).then((ok) => { if (ok) toast.success('Path copied'); else toast.error('Couldn’t copy the path.'); });
   };
 
   const command = skill.origin === 'runtime' ? skill.nativeName ?? skill.name : skill.name;
@@ -130,18 +130,17 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
         {skill.linkTarget && <span className="skills-sub">Links to {skill.linkTarget}</span>}
       </> : builtin ? 'Ships with Michi' : 'Not reported',
     },
-    ...(file.detail ? [{
+    {
       label: 'Files',
-      value: <span className="skills-files">{[fileName, ...file.detail.files].map((name) => <code key={name}>{name}</code>)}</span>,
-    }] : []),
+      value: file.detail ? <span className="skills-files">{[fileName, ...file.detail.files].map((name) => <code key={name}>{name}</code>)}</span> : <code>{fileName}</code>,
+    },
   ];
 
   let instructions: React.ReactNode;
   if (content === undefined) {
     instructions = file.error
-      ? <div className="skills-file-error" role="alert"><span>Couldn’t read {fileName}: {file.error}.</span>
-        <Button size="sm" onClick={() => setAttempt((value) => value + 1)}>Try again</Button></div>
-      : <p className="settings-history__preview-empty" role="status">Loading {fileName}…</p>;
+      ? <SettingsErrorRow message={`Couldn’t read ${fileName}: ${file.error}.`} retryLabel="Try again" onRetry={() => setAttempt((value) => value + 1)} />
+      : <SettingsSkeleton rows={2} />;
   } else if (source) {
     instructions = <pre className="skills-raw">{content}</pre>;
   } else {
@@ -154,10 +153,8 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   return <>
     <HistoryDetail backLabel="Skills" onBack={onBack} icon={SkillIcon} title={skill.name} details={details} pageTitle
       kind={switchable ? `${library ? 'Library' : 'Built-in'} skill${skill.enabled ? '' : ' · Off'}` : [runtimeLabel, scopeLabel(skill)].filter(Boolean).join(' · ')}
-      readOnly={!library}
+      readOnly={!switchable}
       lead={<>
-        {error && <div className="settings-history__error" role="alert"><span>{error}</span>
-          <TrashIconButton icon={CloseIcon} tooltip="Dismiss error" aria-label="Dismiss error" onClick={() => setError(null)} /></div>}
         {switchable && <div className="settings-section skills-enabled"><div className="settings-section__body">
           <SettingsRow label="Enabled" description={enabledText(skill)}
             control={<Switch on={skill.enabled} busy={busy === 'enabled'} aria-label="Enabled"

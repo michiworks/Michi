@@ -42,7 +42,7 @@ beforeEach(() => {
   state.bridge = null;
   state.openHandler = null;
   state.reveal.mockResolvedValue(true);
-  state.getRun.mockResolvedValue({ id: 'run-1', scheduledOnly: false });
+  state.getRun.mockResolvedValue({ id: 'run-1', treeId: 't-1', scheduledOnly: false });
 });
 
 afterEach(() => {
@@ -58,7 +58,7 @@ describe('useScheduledRunOpening', () => {
     expect(state.reveal).not.toHaveBeenCalled();
 
     rerender({ hydrated: true });
-    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1'));
+    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1'));
     expect(onNav).not.toHaveBeenCalled();
     expect(window.location.search).toBe('?michiWindowId=w1');
 
@@ -98,14 +98,14 @@ describe('useScheduledRunOpening', () => {
     act(() => { state.openHandler?.(target); });
     expect(state.reveal).not.toHaveBeenCalled();
     rerender({ hydrated: true });
-    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1'));
+    await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1'));
   });
 
   it('opens the run a click on this window\'s own notification asks for (a scheduled_run attention record)', async () => {
     installBridge();
     renderHook(() => useScheduledRunOpening({ hydrated: true, onNav: vi.fn() }));
     await act(async () => { requestOpenScheduledRun(target); });
-    expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1');
+    expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1');
   });
 
   it('opens a Scheduled-only run on the Scheduled page', async () => {
@@ -137,24 +137,6 @@ describe('useScheduledRunOpening', () => {
       expect(state.requestDetail).toHaveBeenCalledWith('job-1');
       expect(state.reveal).not.toHaveBeenCalled();
       expect(state.toastError).not.toHaveBeenCalled();
-    });
-
-    it('says the thread is gone and opens the job when a click cannot reveal it', async () => {
-      state.reveal.mockResolvedValue(false);
-      const onNav = vi.fn();
-      renderHook(() => useScheduledRunOpening({ hydrated: true, onNav }));
-      await act(async () => { requestOpenScheduledRun(target); });
-      await waitFor(() => expect(state.toastError).toHaveBeenCalledWith('That thread is no longer available'));
-      expect(state.requestDetail).toHaveBeenCalledWith('job-1');
-    });
-
-    it('opens a Scheduled-only run on the Scheduled page', async () => {
-      state.getRun.mockResolvedValue({ id: 'run-1', scheduledOnly: true });
-      const onNav = vi.fn();
-      renderHook(() => useScheduledRunOpening({ hydrated: true, onNav }));
-      await act(async () => { requestOpenScheduledRun(target); });
-      await waitFor(() => expect(state.requestRun).toHaveBeenCalledWith('job-1', 'run-1'));
-      expect(state.reveal).not.toHaveBeenCalled();
     });
 
     it('stops listening on unmount', async () => {

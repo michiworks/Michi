@@ -3,7 +3,7 @@ import type { ChatNodeState, Project } from './chatTypes';
 const api = vi.hoisted(() => ({ fetchTreeMessageSnapshot: vi.fn(), fetchTreeMessagePage: vi.fn() }));
 vi.mock('../services/api', () => api);
 import {
-  LOCAL_FIRST_PAGE_MIN_MESSAGES, TREE_FIRST_PAGE, TREE_FIRST_PAGE_LIMIT, TREE_PREFETCH_CONCURRENCY, TREE_PREFETCH_LIMIT,
+  LOCAL_TREE_FIRST_PAGE, TREE_FIRST_PAGE, TREE_FIRST_PAGE_LIMIT, TREE_PREFETCH_CONCURRENCY, TREE_PREFETCH_LIMIT,
   TREE_PREFETCH_TTL_MS, TREE_PRELOAD_PAGE, TreeMessageRequests, sameTreeMessageAnchor,
 } from './treeMessageRequests';
 
@@ -24,7 +24,7 @@ describe('provider-scoped tree reads', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     api.fetchTreeMessageSnapshot.mockReset().mockResolvedValue({ messages: [] });
-    api.fetchTreeMessagePage.mockReset().mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockReset().mockResolvedValue({ messages: [] });
     requests = new TreeMessageRequests();
     nodes = makeNodes();
   });
@@ -32,11 +32,11 @@ describe('provider-scoped tree reads', () => {
   const signal = () => new AbortController().signal;
 
   it('caps speculative concurrency but never blocks a foreground read', async () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     projects.forEach((p, i) => requests.prefetch(p, `t${i}`, nodes));
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(TREE_PREFETCH_CONCURRENCY);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(TREE_PREFETCH_CONCURRENCY);
     requests.acquire(projects[7], 't7', nodes, signal());
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(TREE_PREFETCH_CONCURRENCY + 1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(TREE_PREFETCH_CONCURRENCY + 1);
   });
 
   it('evicts old speculative entries at the cache limit', async () => {
@@ -45,7 +45,7 @@ describe('provider-scoped tree reads', () => {
       await Promise.resolve();
     }
     requests.acquire(projects[0], 't0', nodes, signal());
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(TREE_PREFETCH_LIMIT + 2);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(TREE_PREFETCH_LIMIT + 2);
   });
 
   it('expires speculative results and invalidates changed message state', async () => {
@@ -55,7 +55,7 @@ describe('provider-scoped tree reads', () => {
     await Promise.resolve();
     nodes.n0 = { ...nodes.n0, lastAppliedBackgroundSeq: 9 };
     requests.acquire(projects[0], 't0', nodes, signal());
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(3);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(3);
   });
 
   it('skips loaded, deleted, unknown and streaming speculative targets', () => {
@@ -66,16 +66,16 @@ describe('provider-scoped tree reads', () => {
     requests.prefetch(projects[1], 't1', nodes);
     requests.prefetch(projects[2], 't2', nodes);
     requests.prefetch(projects[3], 'missing', nodes);
-    expect(api.fetchTreeMessageSnapshot).not.toHaveBeenCalled();
+    expect(api.fetchTreeMessagePage).not.toHaveBeenCalled();
     requests.acquire(projects[2], 't2', nodes, signal());
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a foreground read for a caller that restarts in the same task, and cancels it after the last leaves', async () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     const first = new AbortController();
     const entry = requests.acquire(projects[0], 't0', nodes, first.signal);
-    const fetchSignal = api.fetchTreeMessageSnapshot.mock.calls[0][3] as AbortSignal;
+    const fetchSignal = api.fetchTreeMessagePage.mock.calls[0][3] as AbortSignal;
     // An effect re-run: the old run's cleanup, then the new run, synchronously.
     first.abort();
     const second = new AbortController();
@@ -85,11 +85,11 @@ describe('provider-scoped tree reads', () => {
     second.abort();
     await Promise.resolve();
     expect(fetchSignal.aborted).toBe(true);
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
   });
 
   it('reuses a read for a subset of its nodes and finds it for one node', () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     const pair: Project = { ...projects[0], chatIds: ['n0', 'n1'], edges: [{ source: 'n0', target: 'n1' }] };
     const two: Record<string, ChatNodeState> = { ...nodes, n1: { ...nodes.n1, projectId: pair.id } };
     const entry = requests.acquire(pair, 't0', two, signal());
@@ -97,14 +97,14 @@ describe('provider-scoped tree reads', () => {
     expect(requests.acquire(pair, 't0', fewer, signal())).toBe(entry);
     expect(requests.pendingFor('n0', fewer.n0)).toBe(entry);
     expect(requests.pendingFor('n0', { ...fewer.n0, lastAppliedBackgroundSeq: 4 })).toBeNull();
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
   });
 
   it('keeps an in-flight foreground read when the watch feed changes status, title or count meanwhile', async () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     const first = new AbortController();
     const entry = requests.acquire(projects[0], 't0', nodes, first.signal);
-    const fetchSignal = api.fetchTreeMessageSnapshot.mock.calls[0][3] as AbortSignal;
+    const fetchSignal = api.fetchTreeMessagePage.mock.calls[0][3] as AbortSignal;
     // What a structure re-read or the attention feed brings while the bytes come in.
     const watched = { ...nodes, n0: { ...nodes.n0, status: 'error' as const, title: 'Renamed', messageCount: 7, followUps: [] } };
     // The loader's effect re-runs (its signature moved): cleanup, then a new acquire.
@@ -113,29 +113,29 @@ describe('provider-scoped tree reads', () => {
     expect(requests.pendingFor('n0', watched.n0)).toBe(entry);
     await Promise.resolve();
     expect(fetchSignal.aborted).toBe(false);
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
   });
 
   it('still starts over when a node\'s messages or cursors moved on during a foreground read', async () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     const first = new AbortController();
     requests.acquire(projects[0], 't0', nodes, first.signal);
-    const fetchSignal = api.fetchTreeMessageSnapshot.mock.calls[0][3] as AbortSignal;
+    const fetchSignal = api.fetchTreeMessagePage.mock.calls[0][3] as AbortSignal;
     first.abort();
     requests.acquire(projects[0], 't0', { ...nodes, n0: { ...nodes.n0, lastAppliedBackgroundSeq: 3 } }, signal());
     await Promise.resolve();
     expect(fetchSignal.aborted).toBe(true);
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(2);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(2);
   });
 
   it('never lets a speculative read cancel a foreground one, whatever changed', async () => {
-    api.fetchTreeMessageSnapshot.mockImplementation(() => new Promise(() => {}));
+    api.fetchTreeMessagePage.mockImplementation(() => new Promise(() => {}));
     requests.acquire(projects[0], 't0', nodes, signal());
-    const fetchSignal = api.fetchTreeMessageSnapshot.mock.calls[0][3] as AbortSignal;
+    const fetchSignal = api.fetchTreeMessagePage.mock.calls[0][3] as AbortSignal;
     requests.prefetch(projects[0], 't0', { ...nodes, n0: { ...nodes.n0, lastAppliedSeq: 9 } });
     await Promise.resolve();
     expect(fetchSignal.aborted).toBe(false);
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledTimes(1);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
   });
 
   it('asks a remote tree for a short first page, and reports it', async () => {
@@ -153,26 +153,34 @@ describe('provider-scoped tree reads', () => {
     pool.clear();
   });
 
-  it('opens a local tree on its first page in the phone layout, and a long one in any window', async () => {
-    api.fetchTreeMessagePage.mockReset().mockResolvedValue({ messages: [] });
+  it.each([1, 81, 300, 301])('bounds the first read of a local desktop tree with %i messages by bytes', async (count) => {
+    const desktop = new TreeMessageRequests({ phoneLayout: () => false });
+    const local = { ...nodes, n0: { ...nodes.n0, messageCount: count } };
+    await desktop.acquire(projects[0], 't0', local, signal())!.promise;
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledExactlyOnceWith('ws-0', 't0', undefined, expect.any(AbortSignal), LOCAL_TREE_FIRST_PAGE);
+    expect(LOCAL_TREE_FIRST_PAGE).toMatchObject({ limit: 200, leanToolCalls: true });
+    expect(LOCAL_TREE_FIRST_PAGE.maxBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(api.fetchTreeMessageSnapshot).not.toHaveBeenCalled();
+    desktop.clear();
+  });
+
+  it('asks a local tree in the phone layout for the short first page', async () => {
     const phone = new TreeMessageRequests({ phoneLayout: () => true });
     await phone.acquire(projects[0], 't0', nodes, signal())!.promise;
     expect(api.fetchTreeMessagePage).toHaveBeenCalledExactlyOnceWith('ws-0', 't0', undefined, expect.any(AbortSignal), TREE_FIRST_PAGE);
     phone.clear();
+  });
 
-    // On a desktop, what decides is the tree's messages summed over its nodes.
-    const desktop = new TreeMessageRequests({ phoneLayout: () => false });
-    const half = LOCAL_FIRST_PAGE_MIN_MESSAGES / 2;
-    const pair: Project = { ...projects[1], chatIds: ['n1', 'n7'], edges: [{ source: 'n1', target: 'n7' }] };
-    const long = { ...nodes, n1: { ...nodes.n1, messageCount: half }, n7: { ...nodes.n7, projectId: pair.id, messageCount: half + 1 } };
-    await desktop.acquire(pair, 't1', long, signal())!.promise;
-    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(2);
-    expect(api.fetchTreeMessagePage).toHaveBeenLastCalledWith('ws-1', 't1', undefined, expect.any(AbortSignal), TREE_FIRST_PAGE);
-    const short = { ...nodes, n2: { ...nodes.n2, messageCount: LOCAL_FIRST_PAGE_MIN_MESSAGES } };
-    await desktop.acquire(projects[2], 't2', short, signal())!.promise;
-    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(2);
-    expect(api.fetchTreeMessageSnapshot).toHaveBeenCalledExactlyOnceWith('ws-2', 't2', undefined, expect.any(AbortSignal));
-    desktop.clear();
+  it('reports a handed-over remote read with its project, as its own reads', async () => {
+    const page = { messages: [], pages: [{ nodeId: 'n0', total: 40, before: { seq: 25, id: 'm25' } }] };
+    const onRemotePage = vi.fn();
+    const pool = new TreeMessageRequests({ onRemotePage });
+    const remote = { ...projects[0], backendConnectionId: 'remote-a' };
+    pool.seed('remote-a', 'ws-0', 't0', Promise.resolve(page), new AbortController(), remote);
+    pool.seed(undefined, 'ws-1', 't1', Promise.resolve(page), new AbortController(), projects[1]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onRemotePage).toHaveBeenCalledExactlyOnceWith(remote, 't0', page);
+    pool.clear();
   });
 
   it('preloads a first page that stays out of the remote cache until a foreground read joins it', async () => {
@@ -180,7 +188,7 @@ describe('provider-scoped tree reads', () => {
     api.fetchTreeMessagePage.mockReset().mockResolvedValue(page);
     const onRemotePage = vi.fn();
     const pool = new TreeMessageRequests({ onRemotePage, phoneLayout: () => false });
-    // A short local tree, which opening reads whole, preloads its newest few messages only.
+    // A local tree, which opening reads on LOCAL_TREE_FIRST_PAGE, preloads its newest few messages only.
     const local = pool.preload(projects[0], 't0', nodes)!;
     await expect(local.promise).resolves.toBe(page);
     expect(api.fetchTreeMessagePage).toHaveBeenCalledExactlyOnceWith('ws-0', 't0', undefined, expect.any(AbortSignal), TREE_PRELOAD_PAGE);

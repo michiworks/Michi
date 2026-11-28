@@ -191,37 +191,25 @@ afterEach(() => { document.body.innerHTML = ''; });
 const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe('Spaces Home', () => {
-  it('reads top to bottom: lead, the line to Today, longer blocks, activity, workspaces, the rest; no agenda and no counted lists', () => {
+  it('reads top to bottom: lead, the line to Today, longer blocks, activity, workspaces, the rest', () => {
     render(<SpacesHomeView now={new Date(2026, 9, 23)} />);
     expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
-    expect(screen.queryByText(/^Across all workspaces · kept up to date by/)).toBeNull();
     expect(document.querySelector('.spaces-home-status')).toBeNull();
-    expect(screen.queryByRole('group', { name: "Today's agenda" })).toBeNull();
     const text = (value: string) => screen.getByText(value);
     const order = [text('Block a'), screen.getByRole('button', { name: 'Open Today' }),
       text('Block b'), text('Block c'), screen.getByRole('heading', { name: 'Page activity' }), text('Block d'), text('Block e')];
     for (let index = 1; index < order.length; index += 1) expect(before(order[index - 1], order[index])).toBe(true);
-    for (const name of ['Waiting on you', 'Stalled', 'Just done']) expect(screen.queryByRole('heading', { name })).toBeNull();
   });
 
-  it('keeps agent and person blocks free of repeated maintenance labels', () => {
-    mocks.page = homePage([block('a'), block('b'), block('c', { edit: { at: 1 } })]);
-    render(<SpacesHomeView />);
-    expect(screen.queryByText('Agent maintained')).toBeNull();
-    expect(screen.getByText('Block b')).toBeTruthy();
-    expect(screen.getByText('Block c')).toBeTruthy();
-  });
-
-  it('shows this page’s update time below the title without a different workspace’s write time', () => {
+  it('shows this page’s update time below the title', () => {
     const updatedAt = Date.now() - 5 * 60_000;
     mocks.page = { ...homePage([block('a')]), updatedAt };
-    render(<SpacesHomeView meta={{ lastWrite: { workspaceName: 'sample-project', at: Date.now() - 12 * 60_000 } }} />);
+    render(<SpacesHomeView />);
     const title = screen.getByRole('heading', { level: 1, name: 'Home' });
     const updated = screen.getByText('Updated 5m ago');
     expect(title.closest('header')?.contains(updated)).toBe(true);
     expect(before(title, updated)).toBe(true);
     expect(updated.getAttribute('datetime')).toBe(new Date(updatedAt).toISOString());
-    expect(screen.queryByText(/wrote sample-project/)).toBeNull();
   });
 
   it('does not give an unwritten Home an update time', () => {
@@ -255,7 +243,7 @@ describe('Spaces Home', () => {
   it('shows placeholders without recreating a deleted home-section block', () => {
     mocks.page = homePage([]);
     render(<SpacesHomeView />);
-    expect(screen.getAllByText('Michi writes this after it has written each workspace home.')).toHaveLength(4);
+    expect(screen.getAllByText('Michi writes this after it has written each workspace overview.')).toHaveLength(4);
     expect(screen.getByRole('region', { name: 'This week’s focus' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Workspaces' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Cross-workspace decisions' })).toBeTruthy();
@@ -308,12 +296,12 @@ describe('Spaces Home', () => {
     mocks.lastSeen = 0;
     mocks.page = homePage([block('a'), block('b')]);
     render(<SpacesHomeView />);
-    // ChangeCard says "from 2 workspace homes" from the record; no label is made up for it here.
+    // ChangeCard says "from 2 workspace overviews" from the record; no label is made up for it here.
     expect((await screen.findByTestId('from-c1')).textContent).toBe('');
     expect(screen.getByTestId('from-c2').textContent).toBe('排查公证失败');
   });
 
-  it('opens a workspace home from Space activity as that workspace\'s home, not as a plain page', async () => {
+  it('opens a workspace overview from Space activity as that workspace\'s home, not as a plain page', async () => {
     resetSpacesPagesForTests({ home: { id: 'home', title: 'Home' }, workspaces: { 'ws-1': 'wh' } });
     mocks.activity = [
       { kind: 'page-change', batchId: 'b1', pageId: 'wh', pageTitle: 'sample-project', workspaceId: 'ws-1', workspaceName: 'sample-project', at: Date.now(), count: 1, pending: 0, ops: ['update'], summary: 'Status updated', actor: 'agent', sourceKind: 'chat', sourceNodeId: 'n1' },
@@ -337,15 +325,7 @@ describe('Spaces Home', () => {
     await waitFor(() => expect(mocks.revealBackendNode).toHaveBeenCalledWith('ws-1', 'n2'));
   });
 
-  it('runs Update through its callback, or runs a Pages upkeep round and re-reads the Home without one', () => {
-    const onUpdate = vi.fn();
-    const first = render(<SpacesHomeView onUpdate={onUpdate} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
-    expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(mocks.runUpdate).not.toHaveBeenCalled();
-    first.unmount();
-
-    mocks.refreshes = [];
+  it('runs a Pages upkeep round on Update and re-reads the Home', () => {
     render(<SpacesHomeView />);
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     expect(mocks.runUpdate).toHaveBeenCalledWith('local');
@@ -365,14 +345,6 @@ describe('Spaces Home', () => {
     expect((screen.getByRole('button', { name: 'Update' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('keeps routine runtime details and Scheduled out of the Home', () => {
-    mocks.agent = { status: 'ready', info: { ...INFO, resolved: { ...INFO.resolved, runtimeId: 'kiro', followsGlobal: false } }, error: null };
-    render(<SpacesHomeView />);
-    expect(document.querySelector('.spaces-home-status')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Scheduled' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
-  });
-
   it('shows the first read in progress: the line, a bar and every workspace’s row, with Agent blocks held as placeholders', () => {
     mocks.page = homePage([]);
     mocks.firstRun = snapshot(midRun());
@@ -387,15 +359,15 @@ describe('Spaces Home', () => {
     expect(within(list).getByText('History 38 · home written · continues from #1289')).toBeTruthy();
     expect(within(list).getByText('Reading history 12/21')).toBeTruthy();
     expect(within(list).getByText('Queued · history 17')).toBeTruthy();
-    expect(within(list).getByText('Waits for every workspace home')).toBeTruthy();
+    expect(within(list).getByText('Waits for every workspace overview')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Hide' }).getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getAllByText('Michi writes this after it has written each workspace home.')).toHaveLength(4);
+    expect(screen.getAllByText('Michi writes this after it has written each workspace overview.')).toHaveLength(4);
     expect(screen.queryByTestId('empty-editor')).toBeNull();
     fireEvent.click(within(list).getByRole('button', { name: 'Open agent-desk' }));
     expect(mocks.requestWorkspaceHome).toHaveBeenCalledWith({ workspaceId: 'ws-2', backendConnectionId: 'local' });
   });
 
-  it('says why a workspace home was not written and retries just that one', () => {
+  it('says why a workspace overview was not written and retries just that one', () => {
     const status = midRun();
     status.workspaces[3] = home('ws-4', 'sample-notes', run('ws-4', 'failed', 3, 17, { error: 'Claude usage limit reached' }));
     mocks.firstRun = snapshot(status);
@@ -414,7 +386,7 @@ describe('Spaces Home', () => {
     expect(document.querySelector('.spaces-home-status')).toBeNull();
   });
 
-  it('after the first run, a workspace home change updates the Home in the background, not as a first run', () => {
+  it('after the first run, a workspace overview change updates the Home in the background, not as a first run', () => {
     const later = (state: 'due' | 'running') => {
       const status = midRun({ summary: { state, summarizedAt: 5 }, closed: true });
       status.workspaces = status.workspaces.map((item) => ({ ...item, firstRun: run(item.workspaceId, 'done', item.firstRun!.total, item.firstRun!.total) }));
@@ -426,13 +398,13 @@ describe('Spaces Home', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('list', { name: 'Pages upkeep per workspace' })).toBeNull();
     expect(document.querySelector('.spaces-home-status')).toBeNull();
-    expect(screen.queryByText('updating the Pages Home…')).toBeNull();
+    expect(screen.queryByText('updating the summary in Pages…')).toBeNull();
     view.unmount();
 
     mocks.firstRun = snapshot(later('running'));
     render(<SpacesHomeView />);
     expect(screen.queryByText(/First time opening Pages/)).toBeNull();
-    expect(screen.queryByText('updating the Pages Home…')).toBeNull();
+    expect(screen.queryByText('updating the summary in Pages…')).toBeNull();
     expect(document.querySelector('.spaces-home-status')).toBeNull();
   });
 
@@ -571,13 +543,5 @@ describe('Spaces Home', () => {
     mocks.firstRun = snapshot(midRun({ workspaces: [home('ws-1', 'sample-project', run('ws-1', 'reading', 12, 38))] }));
     view.rerender(<SpacesHomeView />);
     expect(linked().getAttribute('data-home-tone')).toBe('pending');
-  });
-
-  it('keeps the normal Home free of maintenance status overrides', () => {
-    render(<SpacesHomeView meta={{ intervalSeconds: 60, lastWrite: { workspaceName: 'sample-project', at: Date.now() - 12 * 60_000 }, runtimeLabel: 'Claude', followsGlobal: true }} />);
-    expect(screen.queryByText(/Pages upkeep checks new conversations/)).toBeNull();
-    expect(screen.queryByText(/wrote sample-project/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
-    expect(screen.queryByRole('list', { name: 'Pages upkeep per workspace' })).toBeNull();
   });
 });

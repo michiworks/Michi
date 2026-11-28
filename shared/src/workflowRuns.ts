@@ -10,25 +10,12 @@
  */
 
 import { parseMultiModelRunView, trimMultiModelRunView, type MultiModelRunView } from "./multiModel";
-import {
-  GRAPH_BLOCKED_KINDS,
-  GRAPH_ERROR_KINDS,
-  GRAPH_LIMITS,
-  isGraphLaneKey,
-  isGraphStepId,
-  parseMultiModelGraphField,
-  trimGraphView,
-  type BlockedBy,
-  type BlockedKind,
-  type ErrorKind,
-  type GraphInputReceipt,
-  type MultiModelGraphStub,
-  type MultiModelGraphView,
-} from "./multiModelGraph";
+import { parseBackgroundTasksUpdate, type BackgroundTasksUpdateV1 } from "./backgroundTasks";
 import { parseSubagentEnds, type SubagentEnd } from "./subagents";
 import { clampText } from "./text";
 import { clampWorkflowResult } from "./workflowResultClamp";
 import { parseWorkflowRunPatch, type WorkflowRunPatchV1 } from "./workflowRunPatch";
+import { parseWorkflowScriptPlanView, type WorkflowScriptPlanViewV1 } from "./workflowScript";
 
 export type WorkflowRuntime = "claude" | "kiro" | "michi";
 export type WorkflowRunStatus = "running" | "paused" | "completed" | "failed" | "cancelled";
@@ -68,6 +55,8 @@ export interface WorkflowLoopDto {
 export interface WorkflowNodeRoundDto {
   iteration: number;
   status: WorkflowNodeStatus;
+  /** The script effect for this iteration, for step retry. */
+  effectKey?: string;
   result?: string;
   error?: string;
   startedAt?: number;
@@ -80,17 +69,79 @@ export interface WorkflowWatchDto {
   polls: number;
   lastPollAt: number;
   lastOutcome: "idle" | "new-activity" | "terminal-state";
+  /** What it waits for, in words (a script's waitFor, U5): "a new reviewer comment on CR-100000001". */
+  label?: string;
+  /** Where that is, e.g. the CR. */
+  link?: string;
+  nextCheckAt?: number;
+  /** When it stops waiting; pushed back by the time checks were paused (Authentication expired). */
+  giveUpAt?: number;
+}
+
+/** Where a script step's own conversation is (U2): its branch thread, or its Agent Run. */
+export type WorkflowNodeOpenDto = { thread: string } | { run: string };
+
+/** Who needs to answer a workflow approval: a tool use (absent means this), a gate's question, a spent budget, a replay that went another way. */
+export type WorkflowApprovalKind = "tool" | "question" | "budget" | "diverged";
+
+/** What a run's writing steps changed in their worktrees, once it ended (U12). */
+export interface WorkflowChangesDto {
+  /** Mirrors agent_runs.apply_status: pending until Apply or Discard; conflict when some were left out. */
+  status: "pending" | "applied" | "discarded" | "conflict";
+  worktrees: number;
+  /** Changed files, the first WORKFLOW_LIMITS.changedFiles. */
+  files: WorkflowChangedFileDto[];
+  /** The files left out of `files`. */
+  moreFiles?: { count: number; added: number; removed: number };
+  /** The steps whose changes did not apply, one by one, with their files. */
+  conflicts?: WorkflowChangeConflictDto[];
+}
+
+export interface WorkflowChangedFileDto {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface WorkflowChangeConflictDto {
+  agentRunId: string;
+  nodeId?: string;
+  files: string[];
+}
+
+/** Who started a script run (U10): the user, or an agent on its own; `recipe` when it ran a saved template. */
+export interface WorkflowStartedByDto {
+  by: "user" | "agent";
+  recipe?: string;
+  /** The starting agent's model, for "Opus 5.5 started your /compare-abc". */
+  model?: string;
+}
+
+/** A script run that can be saved as a template once it ended (U13). */
+export interface WorkflowSaveDto {
+  /** The name it saves as: `meta.name`. */
+  name: string;
+  /** Set once saved (and so trusted). */
+  saved?: { source: "repo" | "personal" };
 }
 
 export interface WorkflowNodeDto {
   id: string;
+  /** The script effect for this step's latest iteration, for step retry. */
+  effectKey?: string;
   /** Containing node (Claude phase, Kiro parallel/loop). */
   parentId?: string;
   kind: WorkflowNodeKind;
   title: string;
   status: WorkflowNodeStatus;
   agentName?: string;
+  /** The runtime the step runs on (script runs, U1), e.g. "codex". */
+  runtime?: string;
   model?: string;
+  /** Where the step's own conversation opens (script runs, U2). */
+  open?: WorkflowNodeOpenDto;
+  /** The plan step this node belongs to, 1 first: its place in a script's `meta.phases`. */
+  phaseIndex?: number;
   iteration?: number;
   attempt?: number;
   /** What the node's agent was asked (preview). */
@@ -119,33 +170,6 @@ export interface WorkflowNodeDto {
   needsInput?: true;
   /** Proposed by a plan update that is not applied yet. */
   planned?: true;
-  // A workflow plan's step (runtime 'michi', multiModelGraph.ts): what changes while it runs, so a change
-  // patches this node alone; the run's graph view has the rest, and stepRecordOf merges the two.
-  /** The plan step this node is (its id too); absent on the lanes' nodes (`lane:<key>`) and the finish's. */
-  stepId?: string;
-  /** The step's lane key. */
-  lane?: string;
-  wave?: number;
-  /** Place among what needs the user, 1 first. */
-  needsYouRank?: number;
-  blockedBy?: BlockedBy;
-  errorKind?: ErrorKind;
-  /**
-   * Time running, not waiting on the user and not paused, in the stretches that ended; activeSince is when the
-   * open one began. A client adds `now - activeSince` itself, so a step that only runs changes no snapshot.
-   */
-  activeMs?: number;
-  activeSince?: number;
-  /** Time waiting on the user, as activeMs counts its own. */
-  waitingMs?: number;
-  waitingSince?: number;
-  queuedAt?: number;
-  stalledSince?: number;
-  /** When the step's turn last showed anything. */
-  lastEventAt?: number;
-  /** What the step received of each input. */
-  inputs?: GraphInputReceipt[];
-  attemptsCount?: number;
 }
 
 /** Parent node id ("" = top level) → status → leaves left out of `nodes`. */
@@ -168,6 +192,8 @@ export interface WorkflowApprovalDto {
    * the chat; answering it on one answers it on all.
    */
   scope?: 'session';
+  /** What is asked (U3, U4); absent: a tool use. The options answer it either way. */
+  kind?: WorkflowApprovalKind;
   title: string;
   detail?: string;
   options: WorkflowApprovalOption[];
@@ -240,12 +266,18 @@ export interface WorkflowRunDtoV1 {
   partial?: true;
   /** runtime 'michi' only: the multi-model run view both cards render (shared/src/multiModel.ts). */
   multiModel?: MultiModelRunView;
-  /**
-   * runtime 'michi' only, never with `multiModel`: a workflow plan's view
-   * (shared/src/multiModelGraph.ts), or a stub for a version this build
-   * cannot render.
-   */
-  multiModelGraph?: MultiModelGraphView | MultiModelGraphStub;
+  // A script run's (runtime 'michi', shared/src/workflowScript.ts). Clients that do not know them ignore them.
+  /** The runtimes its steps use, first use first (U1). */
+  runtimes?: string[];
+  /** Its hard ceilings (U9). */
+  limits?: { tokens: number };
+  startedBy?: WorkflowStartedByDto;
+  /** How this run differs from the recipe it ran, one line each (U19): "This run allows up to 5 rounds instead of 3". */
+  overrides?: string[];
+  changes?: WorkflowChangesDto;
+  save?: WorkflowSaveDto;
+  /** A script run's plan: what the plan card shows before Start; marks the run as a script run for good. */
+  scriptPlan?: WorkflowScriptPlanViewV1;
 }
 
 /**
@@ -285,19 +317,21 @@ export interface BackgroundSubagentsEndedV1 {
 }
 
 /**
- * The workflow-runs feed also carries `background_subagents` and
- * `background_subagents_ended` (backends from before them never send
- * them; old clients ignore them), and `workflow_run_patch` to subscribers
- * that ask for it (`patches=1`).
+ * The workflow-runs feed also carries `background_subagents`,
+ * `background_subagents_ended` and `background_tasks` (backends from
+ * before them never send them; old clients ignore them), and
+ * `workflow_run_patch` to subscribers that ask for it (`patches=1`).
  */
 export interface WorkflowRunSseEnvelopeV1 {
   version: 1;
-  event: "workflow_run" | "workflow_run_patch" | "heartbeat" | "background_subagents" | "background_subagents_ended";
+  event: "workflow_run" | "workflow_run_patch" | "heartbeat" | "background_subagents" | "background_subagents_ended" | "background_tasks";
   run: WorkflowRunDtoV1 | null;
   /** `workflow_run_patch`: a change against the run this feed sent last (subscribers that ask for them). */
   patch?: WorkflowRunPatchV1;
   backgroundSubagents?: BackgroundSubagentsUpdateV1;
   backgroundSubagentsEnded?: BackgroundSubagentsEndedV1;
+  /** `background_tasks`: chats' background commands (backgroundTasks.ts). */
+  backgroundTasks?: BackgroundTasksUpdateV1;
   emittedAt: number;
 }
 
@@ -325,6 +359,11 @@ export const WORKFLOW_LIMITS = {
   /** Result/error text kept per earlier iteration. */
   roundText: 1_000,
   artifacts: 12,
+  /** A script run's runtimes, override lines, changed files and conflicts listed. */
+  runtimes: 12,
+  overrides: 8,
+  changedFiles: 50,
+  conflicts: 50,
   /** Serialized snapshot budget; larger runs drop node detail first. */
   snapshotBytes: 256_000,
 } as const;
@@ -372,21 +411,19 @@ export function isWorkflowRunOpen(run: Pick<WorkflowRunDtoV1, "status">): boolea
   return !isWorkflowRunTerminal(run.status);
 }
 
-/** A proposed multi-model or workflow plan waits for Start: open (the feed holds it) but not running work. */
-export function isWorkflowRunAwaitingStart(run: Pick<WorkflowRunDtoV1, "runtime" | "multiModel" | "multiModelGraph">): boolean {
-  return run.runtime === "michi" && (run.multiModel?.phase === "proposed" || run.multiModelGraph?.phase === "proposed");
+/** A proposed multi-model or script plan waits for Start: open (the feed holds it) but not running work. */
+export function isWorkflowRunAwaitingStart(run: Pick<WorkflowRunDtoV1, "runtime" | "multiModel" | "scriptPlan">): boolean {
+  return run.runtime === "michi" && (run.multiModel?.phase === "proposed" || run.scriptPlan?.phase === "proposed");
 }
 
-/**
- * Open and not awaiting Start: what running counts, badges and sidebar
- * indicators show. A plan of a newer version counts only in the phases this
- * build knows run work, so a phase it does not know shows no badge.
- */
-export function isWorkflowRunActive(run: Pick<WorkflowRunDtoV1, "status" | "runtime" | "multiModel" | "multiModelGraph">): boolean {
-  if (!isWorkflowRunOpen(run)) return false;
-  const graph = run.runtime === "michi" ? run.multiModelGraph : undefined;
-  if (graph && "unsupported" in graph) return graph.phase === "running" || graph.phase === "paused";
-  return !isWorkflowRunAwaitingStart(run);
+/** A script workflow's run (Settings › Experimental › Workflows): runtime 'michi' with a script plan. */
+export function isWorkflowScriptRun(run: Pick<WorkflowRunDtoV1, "runtime" | "scriptPlan">): boolean {
+  return run.runtime === "michi" && run.scriptPlan !== undefined;
+}
+
+/** Open and not awaiting Start: what running counts, badges and sidebar indicators show. */
+export function isWorkflowRunActive(run: Pick<WorkflowRunDtoV1, "status" | "runtime" | "multiModel" | "scriptPlan">): boolean {
+  return isWorkflowRunOpen(run) && !isWorkflowRunAwaitingStart(run);
 }
 
 export const clampWorkflowText = clampText;
@@ -401,6 +438,8 @@ const WATCH_OUTCOMES = new Set(["idle", "new-activity", "terminal-state"]);
 export const WORKFLOW_ACTIONS: readonly WorkflowAction[] = ["stop", "pause", "resume", "retry"];
 const ACTIONS: ReadonlySet<WorkflowAction> = new Set(WORKFLOW_ACTIONS);
 const SEVERITIES = new Set(["info", "success", "warning", "error"]);
+const APPROVAL_KINDS: ReadonlySet<WorkflowApprovalKind> = new Set(["tool", "question", "budget", "diverged"]);
+const CHANGES_STATUSES = new Set(["pending", "applied", "discarded", "conflict"]);
 
 export function isWorkflowAction(value: unknown): value is WorkflowAction {
   return ACTIONS.has(value as WorkflowAction);
@@ -450,6 +489,8 @@ function parseRounds(value: unknown): WorkflowNodeRoundDto[] | undefined {
       iteration,
       status: NODE_STATUSES.has(raw.status as WorkflowNodeStatus) ? raw.status as WorkflowNodeStatus : "completed",
     };
+    const effectKey = shortId(raw.effectKey);
+    if (effectKey) round.effectKey = effectKey;
     const result = clampWorkflowText(raw.result, WORKFLOW_LIMITS.roundText);
     if (result) round.result = result;
     const error = clampWorkflowText(raw.error, WORKFLOW_LIMITS.roundText);
@@ -467,7 +508,40 @@ function parseWatch(value: unknown): WorkflowWatchDto | undefined {
   const polls = num(raw?.polls);
   const lastPollAt = num(raw?.lastPollAt);
   if (!raw || polls === undefined || lastPollAt === undefined || !WATCH_OUTCOMES.has(raw.lastOutcome as string)) return undefined;
-  return { polls, lastPollAt, lastOutcome: raw.lastOutcome as WorkflowWatchDto["lastOutcome"] };
+  const watch: WorkflowWatchDto = { polls, lastPollAt, lastOutcome: raw.lastOutcome as WorkflowWatchDto["lastOutcome"] };
+  const label = clampWorkflowText(raw.label, WORKFLOW_LIMITS.line);
+  if (label) watch.label = label;
+  const link = httpLink(raw.link);
+  if (link) watch.link = link;
+  for (const key of ["nextCheckAt", "giveUpAt"] as const) {
+    if (num(raw[key]) !== undefined) watch[key] = num(raw[key]);
+  }
+  return watch;
+}
+
+/** An http(s) URL a card may link to; anything else (javascript:, data:) is dropped. */
+function httpLink(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > WORKFLOW_LIMITS.line) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseNodeOpen(value: unknown): WorkflowNodeOpenDto | undefined {
+  const raw = record(value);
+  const thread = shortId(raw?.thread);
+  if (thread) return { thread };
+  const run = shortId(raw?.run);
+  return run ? { run } : undefined;
+}
+
+/** An id or runtime id: a non-empty string no longer than a title. */
+function shortId(value: unknown): string | undefined {
+  const text = str(value);
+  return text && text.length <= WORKFLOW_LIMITS.title ? text : undefined;
 }
 
 function parseArtifacts(value: unknown): Record<string, string> | undefined {
@@ -481,39 +555,6 @@ function parseArtifacts(value: unknown): Record<string, string> | undefined {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
-const BLOCKED_KINDS: ReadonlySet<BlockedKind> = new Set(GRAPH_BLOCKED_KINDS);
-const ERROR_KINDS: ReadonlySet<ErrorKind> = new Set(GRAPH_ERROR_KINDS);
-const INPUT_STATUSES = new Set(["used", "late", "missing"]);
-
-function parseBlockedBy(value: unknown): BlockedBy | undefined {
-  const raw = record(value);
-  const text = clampWorkflowText(raw?.text, GRAPH_LIMITS.blockedText);
-  if (!raw || !BLOCKED_KINDS.has(raw.kind as BlockedKind) || !text) return undefined;
-  const refs = Array.isArray(raw.refs)
-    ? raw.refs.filter((ref): ref is string => !!str(ref) && ref.length <= WORKFLOW_LIMITS.title).slice(0, GRAPH_LIMITS.inputs)
-    : [];
-  const root = clampWorkflowText(raw.root, GRAPH_LIMITS.blockedText);
-  const completed = Number.isSafeInteger(raw.completed) && (raw.completed as number) >= 0 ? raw.completed as number : undefined;
-  return {
-    kind: raw.kind as BlockedKind, text, refs,
-    ...(completed !== undefined ? { completed } : {}),
-    ...(root ? { root } : {}),
-    ...(raw.needsYou === true ? { needsYou: true as const } : {}),
-  };
-}
-
-function parseInputReceipts(value: unknown): GraphInputReceipt[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const inputs = value.flatMap((item): GraphInputReceipt[] => {
-    const raw = record(item);
-    const chars = num(raw?.chars);
-    if (!raw || !isGraphStepId(raw.stepId) || chars === undefined || !INPUT_STATUSES.has(raw.status as string)) return [];
-    const reason = clampWorkflowText(raw.reason, WORKFLOW_LIMITS.line);
-    return [{ stepId: raw.stepId, chars, truncated: raw.truncated === true, status: raw.status as GraphInputReceipt["status"], ...(reason ? { reason } : {}) }];
-  }).slice(0, GRAPH_LIMITS.inputs);
-  return inputs.length > 0 ? inputs : undefined;
-}
-
 function parseNode(value: unknown): WorkflowNodeDto | null {
   const raw = record(value);
   const id = str(raw?.id);
@@ -525,10 +566,17 @@ function parseNode(value: unknown): WorkflowNodeDto | null {
     status: NODE_STATUSES.has(raw.status as WorkflowNodeStatus) ? raw.status as WorkflowNodeStatus : "queued",
   };
   if (str(raw.parentId)) node.parentId = str(raw.parentId);
+  const effectKey = shortId(raw.effectKey);
+  if (effectKey) node.effectKey = effectKey;
   for (const key of ["agentName", "model"] as const) {
     const text = clampWorkflowText(raw[key], WORKFLOW_LIMITS.title);
     if (text) node[key] = text;
   }
+  const runtime = shortId(raw.runtime);
+  if (runtime) node.runtime = runtime;
+  const open = parseNodeOpen(raw.open);
+  if (open) node.open = open;
+  if (Number.isSafeInteger(raw.phaseIndex) && (raw.phaseIndex as number) >= 1) node.phaseIndex = raw.phaseIndex as number;
   for (const key of ["currentTool", "statusMessage"] as const) {
     const text = clampWorkflowText(raw[key], WORKFLOW_LIMITS.line);
     if (text) node[key] = text;
@@ -539,18 +587,9 @@ function parseNode(value: unknown): WorkflowNodeDto | null {
   if (result) node.result = result;
   const error = clampWorkflowText(raw.error, WORKFLOW_LIMITS.error);
   if (error) node.error = error;
-  for (const key of ["iteration", "attempt", "startedAt", "endedAt", "toolCount",
-    "wave", "needsYouRank", "activeMs", "activeSince", "waitingMs", "waitingSince", "queuedAt", "stalledSince", "lastEventAt",
-    "attemptsCount"] as const) {
+  for (const key of ["iteration", "attempt", "startedAt", "endedAt", "toolCount"] as const) {
     if (num(raw[key]) !== undefined) node[key] = num(raw[key]);
   }
-  if (isGraphStepId(raw.stepId)) node.stepId = raw.stepId;
-  if (isGraphLaneKey(raw.lane)) node.lane = raw.lane;
-  const blockedBy = parseBlockedBy(raw.blockedBy);
-  if (blockedBy) node.blockedBy = blockedBy;
-  if (ERROR_KINDS.has(raw.errorKind as ErrorKind)) node.errorKind = raw.errorKind as ErrorKind;
-  const inputs = parseInputReceipts(raw.inputs);
-  if (inputs) node.inputs = inputs;
   const usage = parseUsage(raw.usage);
   if (usage) node.usage = usage;
   const loop = parseLoop(raw.loop);
@@ -603,6 +642,7 @@ function parseApprovals(value: unknown): WorkflowApprovalDto[] {
       requestedAt,
       ...(str(raw.nodeId) ? { nodeId: str(raw.nodeId) } : {}),
       ...(raw.scope === 'session' ? { scope: 'session' as const } : {}),
+      ...(APPROVAL_KINDS.has(raw.kind as WorkflowApprovalKind) ? { kind: raw.kind as WorkflowApprovalKind } : {}),
       ...(clampWorkflowText(raw.detail, WORKFLOW_LIMITS.prompt) ? { detail: clampWorkflowText(raw.detail, WORKFLOW_LIMITS.prompt) } : {}),
     }];
   }).slice(0, WORKFLOW_LIMITS.approvals);
@@ -653,12 +693,9 @@ export function parseWorkflowRunDto(value: unknown): WorkflowRunDtoV1 | null {
   const approvals = parseApprovals(raw.approvals);
   if (approvals.length > 0) run.approvals = approvals;
   if (runtime === "michi") {
-    // A michi run without a valid view still parses; its cards then render nothing.
-    // A run has one view for good, so a stray second one is dropped.
+    // A michi run without a valid view (a retired workflow plan's, plan v2) still parses, as a workflow run.
     const view = parseMultiModelRunView(raw.multiModel);
-    const graph = view ? null : parseMultiModelGraphField(raw.multiModelGraph);
     if (view) run.multiModel = view;
-    else if (graph) run.multiModelGraph = graph;
   }
   const omittedLeaves = parseOmittedLeaves(raw.omittedLeaves);
   if (omittedLeaves) run.omittedLeaves = omittedLeaves;
@@ -671,7 +708,77 @@ export function parseWorkflowRunDto(value: unknown): WorkflowRunDtoV1 | null {
     if (ids.length > 0) run.omittedLeafIds = Object.fromEntries(ids);
   }
   if (raw.partial === true) run.partial = true;
+  if (runtime === "michi") Object.assign(run, parseScriptRunFields(raw));
   return run;
+}
+
+/** A script run's own fields (runtimes, limits, startedBy, overrides, changes, save); each one dropped when malformed. */
+function parseScriptRunFields(raw: Record<string, unknown>): Partial<WorkflowRunDtoV1> {
+  const out: Partial<WorkflowRunDtoV1> = {};
+  if (Array.isArray(raw.runtimes)) {
+    const runtimes = [...new Set(raw.runtimes.flatMap((id) => shortId(id) ?? []))].slice(0, WORKFLOW_LIMITS.runtimes);
+    if (runtimes.length > 0) out.runtimes = runtimes;
+  }
+  const tokens = num(record(raw.limits)?.tokens);
+  if (tokens !== undefined && tokens > 0) out.limits = { tokens };
+  const startedBy = record(raw.startedBy);
+  if (startedBy && (startedBy.by === "user" || startedBy.by === "agent")) {
+    const recipe = clampWorkflowText(startedBy.recipe, WORKFLOW_LIMITS.title);
+    const model = clampWorkflowText(startedBy.model, WORKFLOW_LIMITS.title);
+    out.startedBy = { by: startedBy.by, ...(recipe ? { recipe } : {}), ...(model ? { model } : {}) };
+  }
+  if (Array.isArray(raw.overrides)) {
+    const overrides = raw.overrides.flatMap((line) => clampWorkflowText(line, WORKFLOW_LIMITS.line) ?? []).slice(0, WORKFLOW_LIMITS.overrides);
+    if (overrides.length > 0) out.overrides = overrides;
+  }
+  const changes = parseChanges(raw.changes);
+  if (changes) out.changes = changes;
+  const save = record(raw.save);
+  const saveName = clampWorkflowText(save?.name, WORKFLOW_LIMITS.title);
+  if (save && saveName) {
+    const source = record(save.saved)?.source;
+    out.save = { name: saveName, ...(source === "repo" || source === "personal" ? { saved: { source } } : {}) };
+  }
+  // A run has one view for good: a script plan beside a multi-model view, or a retired workflow plan's, is dropped.
+  const scriptPlan = raw.multiModel == null && raw.multiModelGraph == null ? parseWorkflowScriptPlanView(raw.scriptPlan) : null;
+  if (scriptPlan) out.scriptPlan = scriptPlan;
+  return out;
+}
+
+function count(value: unknown): number | undefined {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined;
+}
+
+function parseChanges(value: unknown): WorkflowChangesDto | undefined {
+  const raw = record(value);
+  const worktrees = count(raw?.worktrees);
+  if (!raw || !CHANGES_STATUSES.has(raw.status as string) || worktrees === undefined || !Array.isArray(raw.files)) return undefined;
+  const path = (item: unknown) => clampWorkflowText(item, WORKFLOW_LIMITS.line);
+  const files = raw.files.flatMap((item): WorkflowChangedFileDto[] => {
+    const file = record(item);
+    const filePath = path(file?.path);
+    const added = count(file?.added);
+    const removed = count(file?.removed);
+    return filePath && added !== undefined && removed !== undefined ? [{ path: filePath, added, removed }] : [];
+  }).slice(0, WORKFLOW_LIMITS.changedFiles);
+  const changes: WorkflowChangesDto = { status: raw.status as WorkflowChangesDto["status"], worktrees, files };
+  const more = record(raw.moreFiles);
+  const moreCount = count(more?.count);
+  const moreAdded = count(more?.added);
+  const moreRemoved = count(more?.removed);
+  if (moreCount && moreAdded !== undefined && moreRemoved !== undefined) changes.moreFiles = { count: moreCount, added: moreAdded, removed: moreRemoved };
+  if (Array.isArray(raw.conflicts)) {
+    const conflicts = raw.conflicts.flatMap((item): WorkflowChangeConflictDto[] => {
+      const conflict = record(item);
+      const agentRunId = shortId(conflict?.agentRunId);
+      if (!conflict || !agentRunId || !Array.isArray(conflict.files)) return [];
+      const nodeId = shortId(conflict.nodeId);
+      const conflictFiles = conflict.files.flatMap((file) => path(file) ?? []).slice(0, WORKFLOW_LIMITS.changedFiles);
+      return [{ agentRunId, ...(nodeId ? { nodeId } : {}), files: conflictFiles }];
+    }).slice(0, WORKFLOW_LIMITS.conflicts);
+    if (conflicts.length > 0) changes.conflicts = conflicts;
+  }
+  return changes;
 }
 
 function parseOmittedLeaves(value: unknown): WorkflowOmittedLeaves | undefined {
@@ -747,6 +854,12 @@ export function parseWorkflowRunSseEnvelope(value: unknown): WorkflowRunSseEnvel
       ? { version: 1, event: "background_subagents_ended", run: null, backgroundSubagentsEnded, emittedAt: num(raw.emittedAt) ?? Date.now() }
       : null;
   }
+  if (raw.event === "background_tasks") {
+    const backgroundTasks = parseBackgroundTasksUpdate(raw.backgroundTasks);
+    return backgroundTasks
+      ? { version: 1, event: "background_tasks", run: null, backgroundTasks, emittedAt: num(raw.emittedAt) ?? Date.now() }
+      : null;
+  }
   if (raw.event === "workflow_run_patch") {
     const patch = parseWorkflowRunPatch(raw.patch);
     return patch ? { version: 1, event: "workflow_run_patch", run: null, patch, emittedAt: num(raw.emittedAt) ?? Date.now() } : null;
@@ -758,15 +871,6 @@ export function parseWorkflowRunSseEnvelope(value: unknown): WorkflowRunSseEnvel
 
 function clampOptional(value: string | undefined, max: number): string | undefined {
   return value === undefined ? undefined : clampWorkflowText(value, max);
-}
-
-/**
- * A workflow plan's graph view (multiModelGraph.ts), trimmed like the rest of
- * the run. WorkflowRunDtoV1 does not declare the field yet; until it does,
- * the trimming reaches it by name.
- */
-function trimGraphField(run: WorkflowRunDtoV1, max: number): void {
-  if (run.multiModelGraph && !("unsupported" in run.multiModelGraph)) run.multiModelGraph = trimGraphView(run.multiModelGraph, max);
 }
 
 /** One trimming pass: every text field clamped to `max`, the log cut to `logEntries`. */
@@ -791,14 +895,6 @@ function trimWorkflowRun(run: WorkflowRunDtoV1, max: number, logEntries: number)
         return kept;
       });
     }
-    // A plan step's inputs keep what they were; why one is missing goes like other text. Its blockedBy stays
-    // whole: it is the step's status, already short (GRAPH_LIMITS.blockedText).
-    if (node.inputs) {
-      out.inputs = node.inputs.map(({ reason, ...rest }) => {
-        const kept = max === 0 ? undefined : clampOptional(reason, max);
-        return kept === undefined ? rest : { ...rest, reason: kept };
-      });
-    }
     return out;
   };
   const out: WorkflowRunDtoV1 = {
@@ -817,8 +913,17 @@ function trimWorkflowRun(run: WorkflowRunDtoV1, max: number, logEntries: number)
   // Approvals are never trimmed: the user must see the whole request they
   // allow. They are already bounded (WORKFLOW_LIMITS.approvals × prompt).
   if (out.multiModel) out.multiModel = trimMultiModelRunView(out.multiModel, max);
-  trimGraphField(out, max);
+  if (max === 0) dropPlanScripts(out);
   return out;
+}
+
+/** A script plan without its script text: View script reads the run whole. */
+function dropPlanScripts(run: WorkflowRunDtoV1): void {
+  if (!run.scriptPlan?.script && !run.scriptPlan?.proposedScript) return;
+  const plan = { ...run.scriptPlan };
+  delete plan.script;
+  delete plan.proposedScript;
+  run.scriptPlan = plan;
 }
 
 /**
@@ -858,7 +963,7 @@ const SUMMARY_RESULT = 1_200;
 export function summarizeWorkflowRun(run: WorkflowRunDtoV1): WorkflowRunDtoV1 {
   const nodes = run.nodes.map((node) => {
     const out: WorkflowNodeDto = { ...node };
-    for (const key of ["prompt", "result", "statusMessage", "currentTool", "error", "inputs"] as const) delete out[key];
+    for (const key of ["prompt", "result", "statusMessage", "currentTool", "error"] as const) delete out[key];
     const failure = clampWorkflowText(node.error?.split("\n", 1)[0], WORKFLOW_LIMITS.line);
     if (failure) out.error = failure;
     if (node.rounds) {
@@ -876,8 +981,7 @@ export function summarizeWorkflowRun(run: WorkflowRunDtoV1): WorkflowRunDtoV1 {
   delete out.result;
   const preview = clampWorkflowResult(run.result, SUMMARY_RESULT);
   if (preview) out.result = preview;
-  // A plan's view keeps its structure and statuses; its steps' failures keep their first line on their nodes.
-  trimGraphField(out, 0);
+  dropPlanScripts(out);
   return out;
 }
 

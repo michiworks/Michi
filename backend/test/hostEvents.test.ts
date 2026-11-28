@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   __resetHostEventWarnings,
   decodeMichiHostEvent,
-  encodeMichiHostEvent,
   type HostEvent,
   type MichiHostEvent,
 } from '../src/agents/hostEvents';
@@ -23,6 +22,7 @@ const EVENTS: MichiHostEvent[] = [
   { type: 'artifact_deleted', payload: { contextId: undefined, name: 'notes' } },
   { type: 'image', payload: { path: 'chart.png', caption: 'Chart', mimeType: 'image/png', size: 16 } },
   { type: 'image', payload: { path: 'chart.png', caption: undefined, mimeType: 'image/png', size: 16 } },
+  { type: 'image', payload: { path: 'wide.png', caption: undefined, mimeType: 'image/png', size: 16, width: 1392, height: 186 } },
   { type: 'blocks', payload: { blocks: [{ type: 'poll', id: 'cb-1', question: 'Q?', options: ['A', 'B'] }], title: 'Plan', fallbackText: 'Plan\n\nQ?\n- A\n- B' } },
   { type: 'blocks', payload: { blocks: [{ type: 'stat', id: 'cb-2', label: 'Open', value: '3' }], fallbackText: 'Open: 3' } },
 ];
@@ -38,11 +38,9 @@ function warnings(t: TestContext) {
 describe('Michi host events', () => {
   beforeEach(() => __resetHostEventWarnings());
 
-  test('encode carries the type and payload as a host event, and decode returns them', () => {
+  test('decode returns the type and payload of a host event', () => {
     for (const event of EVENTS) {
-      const encoded = encodeMichiHostEvent(event);
-      assert.deepEqual(encoded, { kind: 'host_event', type: event.type, payload: event.payload });
-      assert.deepEqual(decodeMichiHostEvent(encoded), event);
+      assert.deepEqual(decodeMichiHostEvent(hostEvent(event.type, event.payload)), event);
     }
   });
 
@@ -52,12 +50,10 @@ describe('Michi host events', () => {
     assert.deepEqual(Object.keys(artifact?.payload ?? {}), ['contextId', 'name', 'filePath', 'size']);
     const image = decodeMichiHostEvent(hostEvent('image', { size: 4, mimeType: 'image/png', path: 'a.png', extra: true }));
     assert.deepEqual(Object.keys(image?.payload ?? {}), ['path', 'caption', 'mimeType', 'size']);
-  });
-
-  test('decode passes a reported follow-up array through unchanged', () => {
-    const followUps = ['First?'];
-    const follow = decodeMichiHostEvent(hostEvent('follow_ups', { followUps }));
-    assert.equal(follow?.type === 'follow_ups' && follow.payload.followUps, followUps);
+    const sized = decodeMichiHostEvent(hostEvent('image', { height: 186, width: 1392, size: 4, mimeType: 'image/png', path: 'a.png' }));
+    assert.deepEqual(Object.keys(sized?.payload ?? {}), ['path', 'caption', 'mimeType', 'size', 'width', 'height']);
+    const halfSized = decodeMichiHostEvent(hostEvent('image', { width: 1392, height: 0, size: 4, mimeType: 'image/png', path: 'a.png' }));
+    assert.deepEqual(Object.keys(halfSized?.payload ?? {}), ['path', 'caption', 'mimeType', 'size']);
   });
 
   test('a spawn_branches event reaches windows without the prompts, which the backend sends', () => {
@@ -131,14 +127,5 @@ describe('Michi host events', () => {
       ['host event dropped: unknown type', { type: 'title' }],
       ['host event dropped: unknown type', { type: 'x'.repeat(64) }],
     ]);
-  });
-
-  test('tests can forget which problems were logged', (t) => {
-    const warn = warnings(t);
-    decodeMichiHostEvent(hostEvent('title', {}));
-    decodeMichiHostEvent(hostEvent('title', {}));
-    __resetHostEventWarnings();
-    decodeMichiHostEvent(hostEvent('title', {}));
-    assert.equal(warn.mock.callCount(), 2);
   });
 });

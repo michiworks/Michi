@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { ChatMessage } from '../../state/chatTypes';
+import { isPersonTranscriptMessage } from './messageRuns';
 import { formatMessageTime } from '../../lib/messageTime';
 import {
   SCRUB_READING_LINE,
@@ -10,7 +11,7 @@ import {
   scrubberAvailable,
   thumbCenter,
 } from '../../lib/transcriptScrubber';
-import { strokeFor } from './icons';
+import { GripChevronsIcon } from './icons';
 import './TranscriptScrubber.css';
 
 /** Height of the visible grip; its centre travels the track minus this. */
@@ -55,7 +56,9 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
   const [dragging, setDragging] = useState(false);
   const [label, setLabel] = useState<Label | null>(null);
 
-  const users = useMemo(() => new Map(messages.filter((m) => m.role === 'user' && !m.blockAnswer).map((m) => [m.id, m])), [messages]);
+  // Scrub between the person's questions. A card answer is shown at its card.
+  const users = useMemo(() => new Map(messages.filter((m) => isPersonTranscriptMessage(m) && !m.blockAnswer)
+    .map((m) => [m.id, m])), [messages]);
   const usersRef = useRef(users);
   const onScrubRef = useRef(onScrub);
   useLayoutEffect(() => {
@@ -255,10 +258,7 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
         onLostPointerCapture={end}
       >
         <span className="transcript-scrubber__grip">
-          {/* The scrubber's own up-and-down chevrons; no house icon has this shape. */}
-          <svg width="10" height="18" viewBox="0 0 10 18" fill="none" stroke="currentColor" strokeWidth={strokeFor(10, 10)} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 6.5 5 3.5 8 6.5M2 11.5 5 14.5 8 11.5" />
-          </svg>
+          <GripChevronsIcon />
         </span>
       </div>
     </div>

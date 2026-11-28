@@ -25,10 +25,14 @@ import {
   checkpointTurnContent,
   endBackgroundSubagents,
   isBackgroundSubagentPending,
+  CONTINUATION_LOOKBACK,
+  continuedTurnId,
+  isSilentCollaborationTurn,
   parseBranchOverviewEntries,
   serializeBranchOverviewEntries,
   type DurableMessage,
   type DurableTurnSnapshot,
+  type TurnInputOrigin,
 } from 'michi-shared';
 
 import {
@@ -368,18 +372,18 @@ function finalizeTurnRows(
 
   const now = Date.now();
   const completedAt = snapshot.completedAt ?? now;
+  const input = turnInputOrigin(db, row.user_message_id, snapshot);
   // The node's completion facts (unread, attention) commit with the receipt,
-  // so a completion no window saw still counts after a reload.
-  if (opts.recordsCompletion && completedWithAnswer(snapshot)) {
+  // so a completion no window saw still counts after a reload. A silent
+  // collaboration turn (shared collaborationTurn.ts) is none: agents handed
+  // work to each other, and none of it was shown to the user.
+  if (opts.recordsCompletion && completedWithAnswer(snapshot) && !silentCollaborationTurn(db, snapshot, input)) {
     db.run(NODE_SQL.recordCompletion, completedAt, snapshot.turnId, snapshot.nodeId);
   }
   let completionSeq: number | null = null;
-  const inputOrigin = row.user_message_id === null ? undefined : db.get<{ scheduled_job_id: unknown }>(
-    `SELECT json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.scheduledJobId') AS scheduled_job_id
-     FROM messages WHERE id = ? AND node_id = ?`, row.user_message_id, snapshot.nodeId,
-  );
-  const scheduledInput = snapshot.userMessage?.metadata?.scheduledJobId || inputOrigin?.scheduled_job_id;
-  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput) {
+  const scheduledInput = input?.scheduledJobId;
+  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput
+    && !agentRunWakeInput(db, row.user_message_id, snapshot)) {
     // Resolve the CURRENT workspace: a node may have moved since this turn began.
     const node = db.get<{ workspace_id: string }>('SELECT workspace_id FROM nodes WHERE id = ?', snapshot.nodeId);
     if (!node) throw new Error(`node ${snapshot.nodeId} does not exist`);
@@ -405,6 +409,90 @@ function finalizeTurnRows(
     snapshot.turnId,
   );
   return getTurnRow(db, snapshot.turnId)!;
+}
+
+const hasText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/**
+ * The turn's user message is an Agent Run wake's prompt
+ * (DurableMessageMetadata.agentRunWake): Michi's handoff, not conversation
+ * input. Such a turn takes no completion_seq, so the conversation feed
+ * (conversationFeed.ts) and its readers (the Companion, memory, page
+ * maintenance) leave it out, as they did while a wake turn stored no user
+ * message.
+ */
+function agentRunWakeInput(db: DbPrimitives, userMessageId: unknown, snapshot: DurableTurnSnapshot): boolean {
+  if (snapshot.userMessage?.metadata?.agentRunWake !== undefined) return true;
+  const stored = db.get<{ wake: unknown }>(`SELECT json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
+    '$.agentRunWake') AS wake FROM messages WHERE id = ? AND node_id = ?`, userMessageId, snapshot.nodeId);
+  return stored?.wake !== null && stored?.wake !== undefined;
+}
+
+/**
+ * isSilentCollaborationTurn for this turn. A continuation Michi sent is
+ * classified as the turn it continued, read from the stored rows.
+ */
+function silentCollaborationTurn(db: DbPrimitives, snapshot: DurableTurnSnapshot, input: TurnInputOrigin | null): boolean {
+  let origin = input;
+  for (let hops = 0; hops < CONTINUATION_LOOKBACK; hops += 1) {
+    const from = continuedTurnId(origin);
+    if (!from) break;
+    origin = continuedInput(db, from, snapshot.nodeId);
+  }
+  return isSilentCollaborationTurn({
+    input: origin,
+    steered: snapshot.steeredMessages?.map((message) => message.metadata),
+    toolCalls: snapshot.assistantMessage.toolCalls,
+  });
+}
+
+/**
+ * The fields of the turn's user message that say who started it
+ * (collaborationTurn.ts): the snapshot's, else the stored row's. Null for a
+ * turn without one (the runtime began it).
+ */
+function turnInputOrigin(db: DbPrimitives, userMessageId: unknown, snapshot: DurableTurnSnapshot): TurnInputOrigin | null {
+  if (userMessageId === null || userMessageId === undefined) return null;
+  const stored = storedInput(db, userMessageId, snapshot.nodeId);
+  const live = snapshot.userMessage?.metadata;
+  return {
+    threadMessage: live?.threadMessage ?? stored.threadMessage,
+    scheduledJobId: live?.scheduledJobId || stored.scheduledJobId,
+    companionSend: live?.companionSend ?? stored.companionSend,
+    autoContinue: live?.autoContinue ?? stored.autoContinue,
+  };
+}
+
+/** The input of an earlier turn of the node, as stored; null when it is not there or had no user message. */
+function continuedInput(db: DbPrimitives, turnId: string, nodeId: string): TurnInputOrigin | null {
+  const turn = db.get<{ user_message_id: unknown }>('SELECT user_message_id FROM turns WHERE turn_id = ? AND node_id = ?', turnId, nodeId);
+  return turn?.user_message_id === null || turn?.user_message_id === undefined ? null : storedInput(db, turn.user_message_id, nodeId);
+}
+
+/** The stored user message's fields that say who started its turn. */
+function storedInput(db: DbPrimitives, userMessageId: unknown, nodeId: string): TurnInputOrigin {
+  const stored = db.get<{ thread_message: unknown; scheduled_job_id: unknown; companion_send: unknown; auto_continue: unknown }>(
+    `SELECT json_extract(j, '$.threadMessage') AS thread_message, json_extract(j, '$.scheduledJobId') AS scheduled_job_id,
+       json_extract(j, '$.companionSend') AS companion_send, json_extract(j, '$.autoContinue') AS auto_continue
+     FROM (SELECT CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS j FROM messages WHERE id = ? AND node_id = ?)`,
+    userMessageId, nodeId,
+  );
+  return {
+    threadMessage: storedObject(stored?.thread_message),
+    scheduledJobId: hasText(stored?.scheduled_job_id) ? stored.scheduled_job_id : undefined,
+    companionSend: stored?.companion_send ?? undefined,
+    autoContinue: storedObject(stored?.auto_continue),
+  };
+}
+
+/** A JSON object json_extract returned as text; undefined for anything else. */
+function storedObject(value: unknown): unknown {
+  if (typeof value !== 'string') return undefined;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 /** What coreBeginAndFinalizeTurn did: `posted` wrote the turn; otherwise it was already there. */

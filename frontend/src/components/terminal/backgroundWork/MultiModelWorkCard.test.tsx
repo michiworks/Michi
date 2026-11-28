@@ -191,14 +191,6 @@ describe('MultiModelWorkCard', () => {
     expect(api.answer).toHaveBeenCalledWith('local', 'wfr_1', 't1:x:7', 'allow');
   });
 
-  it('takes the drawer workflow card\'s corners, and its boxes follow them', () => {
-    setup(run(view(), { approvals: [APPROVAL] }));
-    const card = screen.getByTestId('background-workflow-row');
-    expect(card.classList.contains('background-workflow-card')).toBe(true);
-    expect(card.style.borderRadius).toBe('var(--term-composer-radius, 0px)');
-    expect(screen.getByTestId('workflow-approvals').style.borderRadius).toBe('min(6px, var(--term-composer-radius, 0px))');
-  });
-
   it('opens a running row on its live tail with the caret, and its controls', async () => {
     apiCalls.stopMultiModelThread.mockResolvedValue(run(view()));
     const { api, onClose } = setup(run(view()));

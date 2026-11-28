@@ -24,7 +24,7 @@ describe('UserInputBanner form fields', () => {
     ])} />);
     const box = await screen.findByRole('textbox', { name: 'Nights' });
     expect(screen.queryByPlaceholderText(/Other/)).toBeNull();
-    const submit = screen.getByRole('button', { name: 'Submit' });
+    const submit = screen.getByRole('button', { name: 'Send' });
     expect(submit).toHaveProperty('disabled', true);
     fireEvent.change(box, { target: { value: '3' } });
     expect(submit).toHaveProperty('disabled', false);
@@ -41,12 +41,12 @@ describe('UserInputBanner form fields', () => {
     ])} />);
     expect(await screen.findByText('1500 USD')).toBeTruthy();
     expect(screen.getByRole('slider', { name: 'Budget' }).getAttribute('aria-valuenow')).toBe('1500');
-    fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.change(await screen.findByLabelText('Time, hours'), { target: { value: '09' } });
     fireEvent.change(screen.getByLabelText('Time, minutes'), { target: { value: '30' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     // An optional field may go empty.
-    fireEvent.click(screen.getByRole('button', { name: /Submit all/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send all/ }));
     expect(onSubmit).toHaveBeenCalledWith([
       { id: 'q1', question: 'Budget?', answer: '1500 USD', value: 1500 },
       { id: 'q2', question: 'Leave at?', answer: '09:30', value: '09:30' },
@@ -61,9 +61,9 @@ describe('UserInputBanner form fields', () => {
       { question: 'Seat?', options: [{ label: 'Aisle' }, { label: 'Window' }], multiSelect: false },
     ])} />);
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Add insurance' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Window' }));
-    fireEvent.click(screen.getByRole('button', { name: /Submit all/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Send all/ }));
     expect(onSubmit).toHaveBeenCalledWith([
       { question: 'Insured?', answer: 'Yes', value: true },
       { question: 'Seat?', answer: 'Window' },

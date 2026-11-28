@@ -63,6 +63,7 @@ vi.mock('../services/api', () => ({
 import { ChatProvider, useChatStore } from './chatStore';
 import { PrefsProvider } from './prefs';
 import type { SubscribeBackgroundOptions } from '../services/api/stream';
+import type { StreamHandlers } from '../services/chatStreamEvents';
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -170,5 +171,51 @@ describe('ChatProvider installing a node from the backend', () => {
 
     await flush();
     expect(sentCommands().filter((command) => command.type === 'tree.upsert')).toEqual([]);
+  });
+});
+
+describe('ChatProvider and background frames that follow a hole', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    api.subscribeBackground.mockClear();
+    api.fetchWorkspaceStructure.mockReset().mockImplementation(async () => api.workspace());
+  });
+
+  const frame = (seq: number, chatId = 'n1') => ({ chatId, nodeId: chatId, turnId: 'turn-a', seq, assistantId: 'a-1' });
+  const handlersForChat = () => api.subscribeBackground.mock.calls.at(-1)![0] as (chatId: string, nodeId?: string) => StreamHandlers;
+
+  it('resyncs once for a held chat whose turn it never saw start', async () => {
+    await hydrated();
+    const { resyncFor } = backgroundOptions();
+    expect(resyncFor!(frame(0))).toBe(false);
+    expect(resyncFor!(frame(3))).toBe(true);
+    // The reopened feed brought the same hole: let through rather than reopened for again.
+    expect(resyncFor!(frame(3))).toBe(false);
+    // A chat this window does not hold is discovered instead.
+    expect(resyncFor!(frame(3, 'elsewhere'))).toBe(false);
+  });
+
+  it('reads the frame after the last one it applied as the next one', async () => {
+    await hydrated();
+    act(() => {
+      const handlers = handlersForChat()('n1', 'n1');
+      handlers.onEnvelope!(frame(0));
+      handlers.onTurnStart!({ turnId: 'turn-a', assistantId: 'a-1', nodeId: 'n1', userText: 'hi' });
+    });
+    const { resyncFor } = backgroundOptions();
+    expect(resyncFor!(frame(1))).toBe(false);
+    expect(resyncFor!(frame(2))).toBe(true);
+  });
+
+  it('reopens the feed once spawn_branches names children, so it names them too', async () => {
+    await hydrated();
+    expect(api.subscribeBackground).toHaveBeenCalledTimes(1);
+    act(() => {
+      handlersForChat()('n1', 'n1').onSpawnBranches!([{ title: 'Child', chatId: 'n-child', nodeId: 'n-child' }]);
+    });
+    await waitFor(() => expect(api.subscribeBackground).toHaveBeenCalledTimes(2));
+    expect(backgroundOptions().cursors?.['n-child']).toEqual({ turnId: '', seq: -1 });
+    // Read from the reopened feed, not by a structure read of its own.
+    expect(api.fetchWorkspaceStructure).not.toHaveBeenCalled();
   });
 });

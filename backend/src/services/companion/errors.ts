@@ -21,7 +21,11 @@ export type CompanionErrorCode =
   /** Get started's workspace homes need scheduled jobs, which are off in this backend (MICHI_SCHEDULED_JOBS=0). */
   | 'scheduler_off'
   /** An item's work could not start its conversation (itemWork.ts); the message says why. */
-  | 'start_failed';
+  | 'start_failed'
+  /** A sentence for a CR rule could not be made a rule Michi can read (watchParse.ts); the message says why. */
+  | 'watch_unclear'
+  /** The background model has no structured call (Kiro, Crew): a sentence cannot become a rule here. */
+  | 'no_structured_model';
 
 export class CompanionError extends Error {
   constructor(

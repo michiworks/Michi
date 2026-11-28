@@ -1,17 +1,21 @@
 /**
  * Storage for send_to_thread wakes (migration 0065) and the turn facts the
- * delivery reads. The delivery itself lives in agents/threadMessageWakes.ts.
+ * delivery reads. The registration lives in agents/threadMessageWakes.ts;
+ * the reply turn is a wake (services/wakes/): the wake dispatcher delivers
+ * it, as source thread_reply (services/wakes/threadReplyWakeSource.ts).
  *
  * A record is keyed by the target turn its message started and carries the
- * sender's reply turn id. State moves pending -> delivering (claimed once,
- * compare-and-set) -> delivered | undeliverable. A delivery that cannot
- * finish now hands its claim back (delivering -> pending) for the next
- * startup: this process is shutting down, or the sender's session did not
- * open or its turn did not begin. The last two count an attempt, and at the
- * delivery's limit the record is undeliverable instead.
+ * sender's reply turn id. It is pending while the target answers. When the
+ * target's turn ends, the wake fires (oweThreadReply): in one transaction
+ * the record moves pending -> delivering and the wakes row is owed. From
+ * then on the wakes row decides: its settle or begin writes this record's
+ * final state (delivered | undeliverable) in the same transaction
+ * (wakeStore.ts dualWrite), so a record is settled here directly only while
+ * it is pending, before its wake fired.
  */
 import { parseThreadMessageSource, userTurnAssistantId } from 'michi-shared';
-import { getDb } from './db';
+import { getDb, runInTransaction } from './db';
+import { oweWake, type NewWake } from './wakes/wakeStore';
 
 export type ThreadWakeState = 'pending' | 'delivering' | 'delivered' | 'undeliverable';
 
@@ -30,7 +34,7 @@ export interface ThreadWakeRecord {
   hop: number;
   state: ThreadWakeState;
   detail: string | null;
-  /** Deliveries that failed in a way a later startup may get past. */
+  /** Failed deliveries a build before the wakes table counted; the wakes row counts them now. */
   attempts: number;
   createdAt: number;
   updatedAt: number;
@@ -93,62 +97,56 @@ export function getThreadWake(targetTurnId: string): ThreadWakeRecord | null {
   return row ? toRecord(row) : null;
 }
 
-/** pending -> delivering. True for exactly one caller. */
-export function claimThreadWake(targetTurnId: string, now = Date.now()): boolean {
-  return getDb().prepare(`UPDATE thread_message_wakes SET state = 'delivering', updated_at = ?
-    WHERE target_turn_id = ? AND state = 'pending'`).run(now, targetTurnId).changes === 1;
-}
-
-/** An open wake's final state. False when it was already settled. */
-export function settleThreadWake(
-  targetTurnId: string,
-  state: 'delivered' | 'undeliverable',
-  detail: string | null,
-  now = Date.now(),
-): boolean {
-  return getDb().prepare(`UPDATE thread_message_wakes
-    SET state = ?, detail = ?, updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN ? ELSE delivered_at END
-    WHERE target_turn_id = ? AND state IN ('pending', 'delivering')`)
-    .run(state, detail, now, state, now, targetTurnId).changes === 1;
-}
-
 /**
- * delivering -> pending, for the next startup: the claim goes back. With
- * `failure`, the delivery failed: it counts an attempt and becomes the
- * detail, and the attempt that reaches `maxAttempts` makes the record
- * undeliverable instead. Without, the delivery was only cut short (this
- * process is shutting down). The record's state afterwards; null when it was
- * not being delivered.
+ * Fires the wake: pending -> delivering and the reply's wakes row owed
+ * (source thread_reply, on the sender), in one transaction. True for exactly
+ * one caller; the wake dispatcher then delivers the row.
  */
-export function releaseThreadWake(
-  targetTurnId: string,
-  failure: { detail: string; maxAttempts: number } | null,
-  now = Date.now(),
-): ThreadWakeState | null {
-  const counted = failure ? 1 : 0;
-  // SET expressions read the row as it was: attempts + ? is the new count.
-  const changed = getDb().prepare(`UPDATE thread_message_wakes
-    SET attempts = attempts + ?,
-        state = CASE WHEN ? = 1 AND attempts + 1 >= ? THEN 'undeliverable' ELSE 'pending' END,
-        detail = COALESCE(?, detail), updated_at = ?
-    WHERE target_turn_id = ? AND state = 'delivering'`)
-    .run(counted, counted, failure?.maxAttempts ?? 0, failure?.detail ?? null, now, targetTurnId).changes === 1;
-  return changed ? getThreadWake(targetTurnId)?.state ?? null : null;
+export function oweThreadReply(targetTurnId: string, now = Date.now()): boolean {
+  return runInTransaction(() => {
+    const record = getThreadWake(targetTurnId);
+    if (!record) return false;
+    const claimed = getDb().prepare(`UPDATE thread_message_wakes SET state = 'delivering', updated_at = ?
+      WHERE target_turn_id = ? AND state = 'pending'`).run(now, targetTurnId).changes === 1;
+    if (claimed) oweWake(threadReplyWake(record), now);
+    return claimed;
+  });
+}
+
+/** The wakes row a record owes once its wake fires: the reply turn, on the sender, owed to the asking turn. */
+export function threadReplyWake(
+  record: Pick<ThreadWakeRecord, 'requestedTurnId' | 'ownerUserId' | 'workspaceId' | 'callerNodeId' | 'targetTurnId' | 'callerTurnId'>,
+): NewWake {
+  return {
+    id: record.requestedTurnId,
+    ownerUserId: record.ownerUserId,
+    workspaceId: record.workspaceId,
+    targetNodeId: record.callerNodeId,
+    sourceKind: 'thread_reply',
+    sourceRef: record.targetTurnId,
+    callerTurnId: record.callerTurnId,
+  };
+}
+
+/** A wake that never fired ends undeliverable with `detail`. False when it was not pending. */
+export function settleThreadWake(targetTurnId: string, detail: string, now = Date.now()): boolean {
+  return getDb().prepare(`UPDATE thread_message_wakes SET state = 'undeliverable', detail = ?, updated_at = ?
+    WHERE target_turn_id = ? AND state = 'pending'`).run(detail, now, targetTurnId).changes === 1;
 }
 
 /**
  * The user stopped `turnId` (ChatHub.cancel). The wakes that turn asked for
- * (caller_turn_id) settle `caller_cancelled` unless their reply turn already
- * began; the wake of the message it was answering (target_turn_id) settles
- * `target_cancelled` unless its delivery already started. Returns how many
- * settled.
+ * (caller_turn_id) settle `caller_cancelled`, and the wake of the message it
+ * was answering (target_turn_id) `target_cancelled`, while they have not
+ * fired. A fired wake is withdrawn through its wakes row instead (the wake
+ * dispatcher's Stop listener), which settles this record with it. Returns
+ * how many settled.
  */
 export function settleStoppedTurnWakes(turnId: string, now = Date.now()): { callerCancelled: number; targetCancelled: number } {
   const db = getDb();
   const callerCancelled = Number(db.prepare(`UPDATE thread_message_wakes
     SET state = 'undeliverable', detail = 'caller_cancelled', updated_at = ?
-    WHERE caller_turn_id = ? AND state IN ('pending', 'delivering')
-      AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.turn_id = thread_message_wakes.requested_turn_id)`)
+    WHERE caller_turn_id = ? AND state = 'pending'`)
     .run(now, turnId).changes);
   const targetCancelled = Number(db.prepare(`UPDATE thread_message_wakes
     SET state = 'undeliverable', detail = 'target_cancelled', updated_at = ?
@@ -156,23 +154,10 @@ export function settleStoppedTurnWakes(turnId: string, now = Date.now()): { call
   return { callerCancelled, targetCancelled };
 }
 
-/**
- * An open wake whose sender can no longer take its reply settles
- * undeliverable with `detail`, unless its reply turn already began. False
- * when it was not open, or its reply turn exists.
- */
-export function settleUnbegunThreadWake(targetTurnId: string, detail: string, now = Date.now()): boolean {
-  return getDb().prepare(`UPDATE thread_message_wakes
-    SET state = 'undeliverable', detail = ?, updated_at = ?
-    WHERE target_turn_id = ? AND state IN ('pending', 'delivering')
-      AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.turn_id = thread_message_wakes.requested_turn_id)`)
-    .run(detail, now, targetTurnId).changes === 1;
-}
-
-/** Open (pending or delivering) wakes after `afterTargetTurnId`, in key order. */
-export function listOpenThreadWakes(afterTargetTurnId: string | null, limit: number): ThreadWakeRecord[] {
+/** Wakes that have not fired (pending) after `afterTargetTurnId`, in key order. */
+export function listPendingThreadWakes(afterTargetTurnId: string | null, limit: number): ThreadWakeRecord[] {
   return (getDb().prepare(`SELECT * FROM thread_message_wakes
-    WHERE state IN ('pending', 'delivering') AND target_turn_id > ?
+    WHERE state = 'pending' AND target_turn_id > ?
     ORDER BY target_turn_id LIMIT ?`).all(afterTargetTurnId ?? '', limit) as unknown as WakeRow[]).map(toRecord);
 }
 

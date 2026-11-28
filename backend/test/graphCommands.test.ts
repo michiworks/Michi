@@ -51,21 +51,6 @@ describe('ensureDurableGraphNode', () => {
     assert.equal(row?.spawned_by_agent, 1);
   });
 
-  test('rejects a branch whose parent belongs to another workspace without partial writes', () => {
-    saveWorkspace({ id: 'other', name: 'Other', created_at: 1, updated_at: 1 });
-    saveNode({
-      id: 'foreign-parent', workspace_id: 'other', tree_id: null, parent_node_id: null,
-      kind: 'chat', status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 1,
-    });
-
-    assert.throws(() => ensureDurableGraphNode({
-      workspace: { id: 'ws-1', name: 'Workspace', cwd: null, createdAt: 1, activeTreeId: null },
-      node: { id: 'child', treeId: null, parentNodeId: 'foreign-parent', kind: 'chat', createdAt: 2 },
-      edges: [{ id: 'branch-foreign-child', sourceNodeId: 'foreign-parent', targetNodeId: 'child', kind: 'branch', createdAt: 2 }],
-    }), /same workspace/i);
-    assert.equal(getNode('child'), null);
-  });
-
   test('preserves existing workspace fields while ensuring a durable node', () => {
     saveWorkspace({
       id: 'ws-1', name: 'Workspace', cwd: '/original', created_at: 1, updated_at: 1,

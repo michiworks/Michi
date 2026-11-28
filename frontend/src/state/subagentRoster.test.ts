@@ -18,7 +18,6 @@ import {
 import { countActiveSubagents } from './backgroundWork';
 import { mapMessageRow } from './chatHydration';
 import { reduceNodes } from './chatReducers';
-import { serializeMessageRowsForNode } from './workspacePersistence';
 import { createBackgroundTurnBinding } from './observeChatStream';
 import { dispatchChatStreamEvent } from '../services/chatStreamEvents';
 import type { ChatMessage, ChatNodeState } from './chatTypes';
@@ -234,14 +233,10 @@ describe('subagent roster in chat state', () => {
     expect(turn.assistantMessage.subagents?.[0]).toMatchObject({ outcome: 'completed', result: 'All done.' });
   });
 
-  it('persists, hydrates and writes back the message roster', () => {
+  it('hydrates the message roster', () => {
     const roster = [{ ...spawned, status: 'terminated' as const, outcome: 'completed' as const, result: 'All done.', endedAt: 2_000 }];
     const hydrated = mapMessageRow({ id: 'a', role: 'assistant', content: 'Answer', metadata: JSON.stringify({ subagents: roster }) });
     expect(hydrated.subagents).toEqual(roster);
-
-    const rows = serializeMessageRowsForNode({ n: { ...node([hydrated]).n, status: 'idle' } }, 'n');
-    expect(JSON.parse(String(rows[0].metadata)).subagents).toEqual(roster);
-    expect(mapMessageRow(rows[0]).subagents).toEqual(roster);
   });
 
   it('observer replay stamps the assistant id on roster and activity actions', () => {

@@ -128,24 +128,6 @@ describe('Pane Inspection HTTP routes', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  // -------------------------------------------------------------------------
-  // Error-code -> HTTP status mapping table (brief: assert each individually)
-  // -------------------------------------------------------------------------
-
-  const errorTable: Array<[import('michi-shared').PaneInspectionErrorCode, number]> = [
-    ['INVALID_ARGUMENT', 400],
-    ['NOT_FOUND', 404],
-    ['NAVIGATION_DISABLED', 403],
-    ['UNSUPPORTED', 400],
-    ['OUTPUT_CHANGED', 409],
-    ['OUTPUT_UNAVAILABLE', 410],
-    ['SOURCE_UNAVAILABLE', 503],
-    ['RATE_LIMITED', 429],
-  ];
-
-  for (const [code, status] of errorTable) {
-  }
-
   test('unexpected non-PaneInspectionError -> 500 with no stack, no SQL, no filesystem path', async () => {
     await start({ nonPaneError: true });
     const res = await send('PUT', '/panes/presence', { workspaceId: 'ws-a', viewRevision: 1, windowId: 'win-1', views: [] });

@@ -7,7 +7,6 @@
 
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +48,7 @@ describe('stable serialization and hash', () => {
     const value = { revision: 3, unresolved: 2, approvals: ['a', 'b'] };
     const hash = stableHash(value);
     assert.match(hash, /^[0-9a-f]{16}$/);
-    assert.equal(hash, createHash('sha256').update(stableStringify(value)).digest('hex').slice(0, 16));
+    assert.equal(hash, '3a66fd3e22d1ab55');
     assert.equal(stableHash({ approvals: ['a', 'b'], unresolved: 2, revision: 3 }), hash);
     assert.notEqual(stableHash({ ...value, unresolved: 3 }), hash);
     assert.notEqual(stableHash({ ...value, approvals: ['b', 'a'] }), hash, 'array order matters');

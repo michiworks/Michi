@@ -9,7 +9,11 @@
   animation: none;
   transform: translateX(0);
   transition: transform var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1);
-  overflow: hidden;
+  /* Clip, not hidden: a hidden panel is still a scroll container, and
+     scrollIntoView on an item inside scrolls it when absolutely positioned
+     content (sr-only text in a clipped result) overflows it, taking the
+     header out of view with no way to scroll it back. */
+  overflow: clip;
   outline: none;
 }
 

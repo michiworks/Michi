@@ -9,3 +9,5 @@ These pages describe implemented features and their limits.
 - [pi-gemini-argon](pi-gemini-argon.md)
 - [scheduled-only-runs](scheduled-only-runs.md)
 - [skills](skills.md)
+- [Encrypted profile transfer](profile-bundle.md)
+- [Settings sync](settings-sync.md)

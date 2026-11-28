@@ -17,6 +17,8 @@ export interface BackendConnectionSummary {
   tunnelStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
   tunnelError?: string;
   hasToken: boolean;
+  /** Settings › Machines › Sync settings: this machine and that one share their settings. Off when absent. */
+  syncSettings?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -104,6 +106,16 @@ export function sameBackendConnection(a: { id: string; backendConnectionId?: str
 
 export function isLocalProject(project: { id: string; backendConnectionId?: string }): boolean {
   return isLocalConnectionId(projectConnectionId(project));
+}
+
+/** The remote connections these workspaces live on, each once, in order. */
+export function remoteConnectionIdsOf(projects: ReadonlyArray<{ id: string; backendConnectionId?: string }>): string[] {
+  const ids: string[] = [];
+  for (const project of projects) {
+    const connectionId = projectConnectionId(project);
+    if (!isLocalConnectionId(connectionId) && !ids.includes(connectionId)) ids.push(connectionId);
+  }
+  return ids;
 }
 
 export function backendConnectionIdForWorkspace(workspaceId: string): string {

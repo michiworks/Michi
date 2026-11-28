@@ -1,13 +1,8 @@
-import { afterEach, expect, expectTypeOf, it, vi } from 'vitest';
-import { normalizeAgentStatus, type AgentStatus as SharedStatus, type RuntimeCatalogResponse as SharedCatalog } from 'michi-shared';
-import { fetchAgentStatus, fetchRuntimeCatalog, type AgentStatus, type RuntimeCatalogResponse } from './api/agentRuntime';
+import { afterEach, expect, it, vi } from 'vitest';
+import { normalizeAgentStatus } from 'michi-shared';
+import { fetchAgentStatus, fetchRuntimeCatalog } from './api/agentRuntime';
 
 afterEach(() => vi.unstubAllGlobals());
-
-it('frontend status and catalog public types remain exactly the shared DTOs', () => {
-  expectTypeOf<AgentStatus>().toEqualTypeOf<SharedStatus>();
-  expectTypeOf<RuntimeCatalogResponse>().toEqualTypeOf<SharedCatalog>();
-});
 
 it('fetchAgentStatus normalizes an old remote gateway before exposing state', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({

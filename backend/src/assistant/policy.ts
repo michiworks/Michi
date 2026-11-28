@@ -15,7 +15,7 @@ import { PAGE_TOOL_NAMES } from '../agents/pageToolNames';
 import { SCHEDULED_JOB_TOOL_NAMES } from '../agents/scheduledJobToolNames';
 import { MEMORY_TOOL_NAMES } from '../agents/memoryToolNames';
 import { isMetaAgentProfile, metaAgentRuntimeAvailability } from '../agents/metaAgentGuard';
-import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
+import { AGENT_RUN_TOOL_NAMES, isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import { companionCheckinInstructions, companionMainInstructions } from '../services/companion/prompts';
 
 /**
@@ -98,6 +98,7 @@ export const COMPANION_OWN_TOOL_NAMES = Object.freeze([
   'companion_save_notes',
   'companion_goal_progress',
   'companion_edit_goal',
+  'companion_edit_watch',
   'companion_propose',
   'companion_set_name',
   'companion_set_notifications',
@@ -185,7 +186,7 @@ export const PI_MAIN_EXTRA: readonly string[] = Object.freeze([
   'spawn_branches',
   'web_search',
   'fetch_content',
-  ...AGENT_RUN_TOOL_NAMES.filter((name) => name !== 'propose_delegation_policy'),
+  ...AGENT_RUN_TOOL_NAMES.filter((name) => name !== 'propose_delegation_policy' && !isRunExternalTool(name)),
 ]);
 
 /** Pi's own file and command tools: the runtime's native tools, V's on Pi as on every runtime. */

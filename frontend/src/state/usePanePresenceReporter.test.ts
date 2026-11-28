@@ -187,34 +187,6 @@ describe('usePanePresenceReporter', () => {
     hook.unmount();
   });
 
-  it('submits nothing if hydration failed (never observably different from not-yet-hydrated)', async () => {
-    const transport = makeTransport();
-    const backends = [backendSlot({
-      openPanesMap: { 'proj::tree-1': ['n1'] },
-      activeSlotKey: 'proj::tree-1',
-    })];
-
-    const { rerender } = renderHook(
-      ({ hydrated }: { hydrated: boolean }) => usePanePresenceReporter({
-        hydrated,
-        windowId: WINDOW_ID,
-        backends,
-        resolveViewSource,
-        transport,
-      }),
-      { initialProps: { hydrated: false } },
-    );
-
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    // Simulate several failed hydration attempts (retried forever, per R5 §7) — hydrated stays
-    // false throughout.
-    rerender({ hydrated: false });
-    rerender({ hydrated: false });
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-
-    expect(transport.submitCalls).toHaveLength(0);
-  });
-
   it('first submission after hydration carries every open pane across all slots, visible true only for the active slot', async () => {
     const transport = makeTransport();
     const backends = [backendSlot({
@@ -548,52 +520,6 @@ describe('usePanePresenceReporter', () => {
     expect(transport.keepaliveCalls[0].rendererLeaseId).toBe('lease-only');
   });
 
-  it('a later normal submit invalidates an earlier keepalive response, not the reverse', async () => {
-    // Keepalive itself never bumps generation, but it still reads the CURRENT generation when
-    // its own response resolves — so a submit dispatched after a keepalive request started (but
-    // before that keepalive's response lands) must make the keepalive's own bookkeeping a no-op
-    // for anything that would otherwise mutate shared lease state on a stale response.
-    const transport = makeTransport();
-    const backends: PanePresenceBackendSlots[] = [backendSlot({
-      openPanesMap: { 'proj::tree-1': ['n1'] },
-      activeSlotKey: 'proj::tree-1',
-    })];
-
-    const { rerender } = renderHook(
-      ({ backends: b }: { backends: PanePresenceBackendSlots[] }) => usePanePresenceReporter({
-        hydrated: true,
-        windowId: WINDOW_ID,
-        backends: b,
-        resolveViewSource,
-        transport,
-      }),
-      { initialProps: { backends } },
-    );
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    const leaseAfterFirstSubmit = transport.submitCalls[0];
-    expect(leaseAfterFirstSubmit).toBeTruthy();
-
-    // Let the keepalive interval fire once so a lease is established and renewed normally.
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(transport.keepaliveCalls).toHaveLength(1);
-
-    // A new pane opens, dispatching a normal submit (this bumps generation).
-    rerender({ backends: [backendSlot({
-      openPanesMap: { 'proj::tree-1': ['n1', 'n2'] },
-      activeSlotKey: 'proj::tree-1',
-    })] });
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(transport.submitCalls).toHaveLength(2);
-
-    // The keepalive interval fires again with the now-current (post-bump) generation captured
-    // at dispatch time, and resolves normally — this must not be treated as stale by its own
-    // dispatch-time check (it captured the generation AFTER the submit's bump, so it is current
-    // when it resolves immediately). This asserts the two mechanisms don't cross-invalidate each
-    // other incorrectly.
-    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
-    expect(transport.keepaliveCalls).toHaveLength(2);
-  });
-
   describe('keepalive NOT_FOUND recovery', () => {
     it('reacquires a fresh lease immediately from the latest non-empty pane snapshot, without waiting for a rerender', async () => {
       const transport = makeTransport();
@@ -865,12 +791,13 @@ describe('usePanePresenceReporter', () => {
       expect(reacquireReq.views.some((v) => v.uiPaneId === 'pane:terminal:abc')).toBe(false);
     });
 
-    it('is not invoked on a successful keepalive, and is optional (omitting it does not throw)', async () => {
+    it('is not invoked on a successful keepalive', async () => {
       const transport = makeTransport();
       const backends: PanePresenceBackendSlots[] = [backendSlot({
         openPanesMap: { 'proj::tree-1': ['n1'] },
         activeSlotKey: 'proj::tree-1',
       })];
+      const onLeaseInvalidated = vi.fn();
 
       renderHook(() => usePanePresenceReporter({
         hydrated: true,
@@ -878,12 +805,13 @@ describe('usePanePresenceReporter', () => {
         backends,
         resolveViewSource,
         transport,
-        // onLeaseInvalidated intentionally omitted.
+        onLeaseInvalidated,
       }));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
       await expect(act(async () => { await vi.advanceTimersByTimeAsync(20_000); })).resolves.not.toThrow();
       expect(transport.keepaliveCalls).toHaveLength(1);
+      expect(onLeaseInvalidated).not.toHaveBeenCalled();
     });
 
     it('continues lease reacquisition when the optional invalidation callback throws', async () => {

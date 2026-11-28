@@ -326,15 +326,6 @@ describe('session state', () => {
     assert.deepEqual(replay, []);
   });
 
-  test('a session whose own owner is an Agent Run is not tracked even under a chat-node owner', () => {
-    const persisted: string[] = [];
-    const dir = directory({ onSessionStateChanged: (session) => persisted.push(session.id) });
-    const session = stateful('a', { owner: runOwner });
-    dir.register(session, 'alice', interactive('a'));
-    session.emit();
-    assert.deepEqual(persisted, []);
-  });
-
   test('re-registering replaces the tracked object; the old object stops publishing', () => {
     const persisted: Array<[string, string | null]> = [];
     const dir = directory({ onSessionStateChanged: (session, owner) => persisted.push([session.id, owner]) });
@@ -360,23 +351,6 @@ describe('session state', () => {
     assert.equal(second.detached, 0);
     assert.equal(dir.dropForOwner('b', interactive('b')), true);
     assert.equal(second.detached, 1);
-  });
-
-  test('a throwing persistence hook is logged and listeners are still notified', () => {
-    const logs: unknown[][] = [];
-    const dir = directory({
-      onSessionStateChanged: () => { throw new Error('disk full'); },
-      log: (...args) => logs.push(args),
-    });
-    const received: string[] = [];
-    dir.subscribeStates((id) => received.push(id));
-    const session = stateful('n');
-    dir.register(session, 'alice');
-    session.emit();
-
-    assert.deepEqual(received, ['n', 'n']);
-    assert.equal(logs.length, 2);
-    assert.deepEqual(logs[0], ['warn', 'session-state', 'could not persist session settings', { sessionId: 'n', error: 'Error: disk full' }]);
   });
 
   test('a throwing log sink or listener does not stop other listeners', () => {

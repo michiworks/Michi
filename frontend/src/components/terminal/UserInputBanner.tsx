@@ -1,6 +1,6 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { animate, motion, type AnimationPlaybackControls } from 'motion/react';
-import { formFieldValueText } from 'michi-shared';
+import { formFieldValueText, type UserInputApproval } from 'michi-shared';
 import type { UserInputRequest } from '../../state/chatTypes';
 import type { UserInputAnswer } from '../../services/chatStreamEvents';
 import { usePrefs } from '../../state/prefs';
@@ -10,7 +10,14 @@ import { useFresh } from '../../motion/useFresh';
 import { isImeComposing } from '../../lib/ime';
 import MarkdownContent from '../MarkdownContent';
 import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../markdownProse';
-import { CheckIcon } from './icons';
+import { ChatIcon, CheckIcon } from './icons';
+import { NeedsYouChip } from './chatBlocks/NeedsYouChip';
+import { ApprovalBody, drawsApproval } from './chatBlocks/ApprovalBody';
+import { Button } from '../ui/controls';
+import { QuestionContext } from './chatBlocks/QuestionContext';
+import { areShortOptions, askOf, recommendedOf } from './chatBlocks/questionText';
+import { tileStyle } from './chatBlocks/cardTiles';
+import { InlineMarkdownParagraphs } from './content/page/blocks/text';
 import { answerOf, blankValue, isMissing, type FieldRaw } from './content/page/vendor-blocks/src/desk/blocks/catalog/interactive/fieldValues';
 import './UserInputBanner.css';
 
@@ -70,8 +77,7 @@ function closesOnItsLine(value: string): boolean {
  * The last fact may be a quoted text over several lines, blank ones included
  * (a scheduled job's full prompt): it opens with “ and runs to the closing ”
  * that ends the question. Returns null for any other shape, including text
- * separated by a blank line (a message to approve), which keeps rendering as
- * written.
+ * separated by a blank line (a message to approve, see sendMessageOf).
  */
 export function questionLayout(text: string): { title: string; details: QuestionDetail[] } | null {
   const raw = text.split('\n');
@@ -220,41 +226,96 @@ function ChangeValue({ before, after, quoted, focusable, onResize }: {
   );
 }
 
+const SEND_MSG_HEADER = 'Send msg';
+/** The first line of Michi's own send-to-thread approval (backend threadMessageTool.ts). */
+const SEND_MSG_LINE = /^Send this message to "(.+)"(?: in (.+))?\?$/;
+
+interface SendMessageApproval {
+  /** `Send this message to "<title>"[ in <workspace>]?` */
+  title: string;
+  /** The approval's one-line notes (how the target runs, why it asks), one a line. */
+  notes: string;
+  to: string;
+  where?: string;
+  /** The message as it will be sent. */
+  message: string;
+}
+
 /**
- * The question says itself once: a waiting mark and its text (or, for an
- * approval question, its title line) lead the card, the header rides along as
- * a quiet tag, and an approval's facts follow as the same label/value list the
- * scheduled-job receipt uses.
+ * Michi's own approval of a message to another thread (send_to_thread,
+ * threadMessageTool.ts): its "Send msg" header, `Send this message to
+ * "<title>"[ in <workspace>]?`, its notes, a blank line and the message as it
+ * will be sent. Only that question is a message: any other question with
+ * blank lines reads as a question.
  */
-function QuestionHeader({ text, header, multiSelect, focusable, onResize }: {
+function sendMessageOf(text: string, header?: string): SendMessageApproval | null {
+  if (header !== SEND_MSG_HEADER) return null;
+  const at = text.indexOf('\n\n');
+  if (at < 0) return null;
+  const [first = '', ...notes] = text.slice(0, at).split('\n');
+  const match = SEND_MSG_LINE.exec(first.trim());
+  const message = text.slice(at + 2);
+  if (!match || !message.trim()) return null;
+  return {
+    title: first.trim(),
+    notes: notes.map((line) => line.trim()).filter(Boolean).join('\n'),
+    to: match[1],
+    ...(match[2] ? { where: match[2] } : {}),
+    message,
+  };
+}
+
+/** A question longer than this with no ask to lead with reads as prose, not as a title. */
+const PROSE_MIN_CHARS = 120;
+
+/** How a question reads, first match wins (see QuestionBody). */
+type QuestionShape =
+  | { kind: 'facts'; title: string; details: QuestionDetail[] }
+  | ({ kind: 'message' } & SendMessageApproval)
+  | { kind: 'markdown' }
+  | { kind: 'ask'; ask: string; context: string }
+  | { kind: 'prose' }
+  | { kind: 'title' };
+
+function questionShapeOf(text: string, header?: string): QuestionShape {
+  const layout = questionLayout(text);
+  if (layout) return { kind: 'facts', ...layout };
+  const message = sendMessageOf(text, header);
+  if (message) return { kind: 'message', ...message };
+  if (CODE_FENCE_LINE.test(text)) return { kind: 'markdown' };
+  const split = askOf(text);
+  if (split) return { kind: 'ask', ...split };
+  return { kind: text.trim().length > PROSE_MIN_CHARS ? 'prose' : 'title' };
+}
+
+/** What names a question's options to assistive tech: its title line or ask, else the question. */
+function questionName(text: string, shape: QuestionShape): string {
+  switch (shape.kind) {
+    case 'facts':
+    case 'message': return shape.title;
+    case 'ask': return shape.ask;
+    default: return text;
+  }
+}
+
+/**
+ * The question's body under its top row, first match wins: an approval's
+ * title and facts; Michi's own message approval, its message whole in a box;
+ * fenced code as Markdown; a long question's ask with its context under it;
+ * a long text with no ask as prose; anything else as the title.
+ */
+function QuestionBody({ text, shape, focusable, onResize }: {
   text: string;
-  header?: string;
-  multiSelect?: boolean;
+  shape: QuestionShape;
   focusable: boolean;
   onResize?: () => void;
 }) {
-  const layout = questionLayout(text);
-  return (
-    <div className="ask-card-qheader">
-      <div className="ask-card-qrow">
-        <span className="ask-card-qmark" aria-hidden />
-        {layout
-          ? <span className="ask-card-qtitle">{layout.title}</span>
-          : CODE_FENCE_LINE.test(text) ? (
-            <div className="ask-card-qtext ask-card-qmarkdown">
-              <MarkdownContent
-                text={text}
-                className={TERM_PROSE_CLASS}
-                style={INHERIT_PROSE_STYLE}
-                features={QUESTION_MARKDOWN}
-              />
-            </div>
-          ) : <span className="ask-card-qtext">{text}</span>}
-        {header && <span className="ask-card-chip">{header}</span>}
-      </div>
-      {layout && (
+  switch (shape.kind) {
+    case 'facts': return (
+      <>
+        <span className="ask-card-qtitle">{shape.title}</span>
         <div className="ask-card-details">
-          {layout.details.map((detail, i) => detail.label ? (
+          {shape.details.map((detail, i) => detail.label ? (
             <div key={i} className={`ask-card-detail${detail.quoted ? ' is-quoted' : ''}`}>
               <span className="ask-card-detail-label">{detail.label}</span>
               {detail.before === undefined ? (
@@ -273,11 +334,77 @@ function QuestionHeader({ text, header, multiSelect, focusable, onResize }: {
             <div key={i} className="ask-card-detail is-note">{detail.value}</div>
           ))}
         </div>
-      )}
+      </>
+    );
+    case 'message': return (
+      <>
+        <span className="ask-card-qtitle">{shape.title}</span>
+        {shape.notes && <QuestionContext text={shape.notes} focusable={focusable} onResize={onResize} />}
+        {/* What the user approves is exactly what the other thread gets: never folded. */}
+        <div className="ask-card-msg">
+          <div className="ask-card-msg-to">To <b>{shape.to}</b>{shape.where && <> in {shape.where}</>}</div>
+          <div className="ask-card-msg-body">
+            <MarkdownContent text={shape.message} className={TERM_PROSE_CLASS} style={INHERIT_PROSE_STYLE} features={QUESTION_MARKDOWN} />
+          </div>
+        </div>
+      </>
+    );
+    case 'markdown': return (
+      <div className="ask-card-qtext ask-card-qmarkdown">
+        <MarkdownContent text={text} className={TERM_PROSE_CLASS} style={INHERIT_PROSE_STYLE} features={QUESTION_MARKDOWN} />
+      </div>
+    );
+    case 'ask': return (
+      <>
+        <div className="ask-card-qtitle"><InlineMarkdownParagraphs text={shape.ask} /></div>
+        <QuestionContext text={shape.context} focusable={focusable} onResize={onResize} />
+      </>
+    );
+    case 'prose': return <div className="ask-card-qprose"><InlineMarkdownParagraphs text={text} /></div>;
+    default: return <div className="ask-card-qtitle"><InlineMarkdownParagraphs text={text} /></div>;
+  }
+}
+
+/**
+ * The question says itself once: a top row with its header as a quiet kicker
+ * and the Needs you chip, then its body at the card's full width.
+ */
+function QuestionHeader({ text, header, shape, multiSelect, focusable, onResize }: {
+  text: string;
+  header?: string;
+  shape: QuestionShape;
+  multiSelect?: boolean;
+  focusable: boolean;
+  onResize?: () => void;
+}) {
+  return (
+    <div className="ask-card-qheader">
+      <div className="ask-card-meta">
+        <span className="ask-card-kicker">{header || 'Question'}</span>
+        <NeedsYouChip />
+      </div>
+      <QuestionBody text={text} shape={shape} focusable={focusable} onResize={onResize} />
       {multiSelect && <span className="ask-card-hint">Select all that apply</span>}
     </div>
   );
 }
+
+/**
+ * A button label that keeps its width when it changes (ST-13): every label
+ * the button can show sits in one grid cell, the others unseen and unread.
+ */
+function KeptLabel({ label, labels }: { label: string; labels: readonly string[] }) {
+  return (
+    <span className="ask-card-btn-label">
+      {[...new Set([label, ...labels])].map((each) => (
+        <span key={each} data-on={each === label ? '' : undefined} aria-hidden={each === label ? undefined : true}>{each}</span>
+      ))}
+    </span>
+  );
+}
+
+const SENDING_LABEL = 'Sending…';
+const SKIPPING_LABEL = 'Skipping…';
 
 /** Delay between picking a single-select option and auto-advancing to the next question. */
 const ADVANCE_MS = 320;
@@ -462,6 +589,80 @@ function playHandoff(card: HTMLElement, { entry, delay }: HandoffClaim): () => v
   };
 }
 
+/**
+ * Sending a live card's answer (see the hand-off notes above). `sending`
+ * (what was sent: an answer, a skip, an approval's choice) holds from sending
+ * until the receipt replaces the card; the ref also stops a second send from
+ * Enter or a double click in between. A send that reports failure gives the
+ * card back at once; with no result to wait on, a timeout does.
+ */
+function useAnswerSender<Kind extends string>(userInput: UserInputRequest) {
+  const [sending, setSending] = useState<Kind | null>(null);
+  const answeringRef = useRef(false);
+  const attemptRef = useRef(0);
+  const inFlightRef = useRef(false);
+  const fallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sentKeyRef = useRef<string | null>(null);
+  const cardElRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useCallback((el: HTMLDivElement | null) => {
+    cardElRef.current = el;
+    if (!el) return;
+    return () => {
+      cardElRef.current = null;
+      if (sentKeyRef.current) captureGhost(sentKeyRef.current, el);
+    };
+  }, []);
+
+  useEffect(() => () => {
+    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+  }, []);
+
+  /** Give the card back after attempt `attempt` did not land (ignored once a newer one started). */
+  const releaseAnswer = (attempt: number) => {
+    if (attempt !== attemptRef.current) return;
+    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+    fallbackTimer.current = null;
+    answeringRef.current = false;
+    setSending(null);
+  };
+
+  const armFallback = (attempt: number) => {
+    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+    fallbackTimer.current = setTimeout(() => {
+      fallbackTimer.current = null;
+      if (!inFlightRef.current) releaseAnswer(attempt);
+    }, ANSWER_REVERT_MS);
+  };
+
+  /** Mark the card as answered, leave the receipt its hand-off, and send. */
+  const sendAnswer = (kind: Kind, send: () => AnswerResult) => {
+    const attempt = ++attemptRef.current;
+    answeringRef.current = true;
+    setSending(kind);
+    const card = cardElRef.current;
+    const key = card ? handoffKey(card, userInput) : null;
+    sentKeyRef.current = key;
+    if (key) recordHandoff(key, card?.offsetHeight ?? 0);
+    armFallback(attempt);
+    const result = send();
+    if (!result || typeof result !== 'object' || typeof result.then !== 'function') return;
+    inFlightRef.current = true;
+    result.then(
+      (outcome) => {
+        inFlightRef.current = false;
+        if (outcome === false) releaseAnswer(attempt);
+        else armFallback(attempt); // landed: the receipt should replace the card shortly
+      },
+      () => {
+        inFlightRef.current = false;
+        releaseAnswer(attempt);
+      },
+    );
+  };
+
+  return { sending, answeringRef, cardRef, sendAnswer };
+}
+
 /** A chosen option hosts its fill behind its own content. */
 const FILL_HOST = { position: 'relative', isolation: 'isolate' } as const;
 
@@ -479,25 +680,46 @@ function AnswerFill() {
   );
 }
 
-function ReceiptBody({ userInput }: { userInput: UserInputRequest }) {
-  const { questions, answers } = userInput;
-  if (!answers.length) {
-    return questions.map((q, i) => <div key={q.id ?? i} className="ask-qa-pair">
-      <div className="ask-qa-question">{q.header || q.question}</div>
-      <span className="ask-qa-answer skipped">{userInput.interrupted ? '(not answered before the turn ended)' : '(skipped)'}</span>
-    </div>);
-  }
-  return questions.map((q, i) => (
-    <div key={i} className="ask-qa-pair">
-      <div className="ask-qa-question">{q.header || q.question}</div>
-      <div className={`ask-qa-answer${!answers[i]?.answer ? ' skipped' : ''}`}>
-        {(answers.find(answer => q.id && answer.id === q.id) ?? answers.find(answer => answer.question === q.question) ?? answers[i])?.answer || '(skipped)'}
-      </div>
-    </div>
-  ));
+/** What a question was answered with: the matching answer by id, then by question, then by place. */
+function answerFor(userInput: UserInputRequest, q: UserInputRequest['questions'][number], i: number): string {
+  const { answers } = userInput;
+  return (answers.find(answer => q.id && answer.id === q.id) ?? answers.find(answer => answer.question === q.question) ?? answers[i])?.answer ?? '';
 }
 
-export function ResolvedUserInput({ userInput }: { userInput: UserInputRequest }) {
+/** An answer that is one of the question's options, as the card showed it: without its Recommended mark. */
+function shownAnswer(q: UserInputRequest['questions'][number], answer: string): string {
+  return q.options.some((option) => option.label === answer) ? recommendedOf(answer).label : answer;
+}
+
+/**
+ * Each question as one row on the card grammar: a check, the question in the
+ * quieter ink → the answer in full. Nothing answered (skipped, the turn
+ * ended, answered in the chat) says so in muted words, after a muted mark.
+ * A long question without a header goes by its ask.
+ */
+function ReceiptBody({ userInput, answeredInChat = false }: { userInput: UserInputRequest; answeredInChat?: boolean }) {
+  const { questions, answers } = userInput;
+  return questions.map((q, i) => {
+    const answer = answers.length ? shownAnswer(q, answerFor(userInput, q, i)) : '';
+    const quiet = !answer
+      ? (answers.length ? '(skipped)' : userInput.interrupted ? '(not answered before the turn ended)' : answeredInChat ? 'Answered in chat' : '(skipped)')
+      : null;
+    // An approval goes by what it acted on; declining it takes the quiet mark, as nothing happened.
+    const question = q.approval?.subject || q.header || askOf(q.question)?.ask || q.question;
+    const declined = !!q.approval && answer === q.approval.decline;
+    return (
+      <div key={q.id ?? i} className="ask-qa-pair">
+        {quiet || declined ? (answeredInChat && !answers.length ? <ChatIcon size="sm" className="ask-qa-mark" /> : <span className="ask-qa-mark ask-qa-mark--dot" aria-hidden="true"><span className="term-dot-i" /></span>)
+          : <CheckIcon size="sm" className="ask-qa-check" />}
+        <span className="ask-qa-question" title={question}>{question}</span>
+        <span className="ask-qa-sep" aria-hidden="true">→</span>
+        <span className={`ask-qa-answer${quiet ? ' skipped' : ''}`} title={answer || undefined}>{quiet ?? answer}</span>
+      </div>
+    );
+  });
+}
+
+export function ResolvedUserInput({ userInput, answeredInChat = false }: { userInput: UserInputRequest; answeredInChat?: boolean }) {
   const cardRef = useRef<HTMLDivElement>(null);
   /** The claim, once taken: StrictMode re-runs the effect on the same mount. */
   const claimRef = useRef<HandoffClaim | null | undefined>(undefined);
@@ -515,15 +737,108 @@ export function ResolvedUserInput({ userInput }: { userInput: UserInputRequest }
 
   return (
     <div ref={cardRef} className="ask-card ask-resolved">
-      <div className="ask-card-body"><ReceiptBody userInput={userInput} /></div>
+      <div className="ask-card-body"><ReceiptBody userInput={userInput} answeredInChat={answeredInChat} /></div>
     </div>
   );
 }
 
-export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly = false }: UserInputBannerProps) {
+/** A request that is one of Michi's own approvals: one question whose approval names two of its options. */
+function approvalOf(userInput: Pick<UserInputRequest, 'questions'>): UserInputApproval | undefined {
+  return userInput.questions.length === 1 ? userInput.questions[0].approval : undefined;
+}
+
+/**
+ * The live card for a request: an approval answers with one press of the
+ * choice itself, any other question takes its answers and then Send.
+ */
+export default function UserInputBanner(props: UserInputBannerProps) {
+  const approval = approvalOf(props.userInput);
+  if (approval && !props.userInput.resolved) return <ApprovalAsk {...props} approval={approval} />;
+  return <QuestionAsk {...props} />;
+}
+
+/**
+ * Clicks this soon after a fresh approval appears are dropped: a click meant
+ * for what was under the pointer must not land on a button that just arrived
+ * there (Chromium's InputEventActivationProtector does the same for dialogs).
+ */
+const APPROVAL_ARM_MS = 400;
+
+/**
+ * Michi's own approval of one action. Its choices are the buttons, in the
+ * permission slot's order: the quiet decline, the approving one (danger for a
+ * delete), then any other (send, and stop asking); none takes the focus.
+ * Another message in the chat still answers it as it answers any question
+ * (Answered in chat).
+ */
+function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserInputBannerProps & { approval: UserInputApproval }) {
+  const question = userInput.questions[0];
+  const shape = useMemo(() => questionShapeOf(question.question, question.header), [question.question, question.header]);
+  const { sending, answeringRef, cardRef, sendAnswer } = useAnswerSender<string>(userInput);
+  const enter = useFresh(userInput.receivedAt);
+  const [armedAt] = useState(() => (enter ? Date.now() + APPROVAL_ARM_MS : 0));
+  const busy = sending !== null ? true : undefined;
+  const others = question.options.map((option) => option.label).filter((label) => label !== approval.approve && label !== approval.decline);
+  const choices = [approval.decline, approval.approve, ...others];
+
+  const choose = (label: string, event: React.MouseEvent) => {
+    // Only a single click answers, and not one that lands as the card arrives.
+    if (readOnly || answeringRef.current || event.detail > 1 || Date.now() < armedAt) return;
+    sendAnswer(label, () => onSubmit([{ ...(question.id !== undefined ? { id: question.id } : {}), question: question.question, answer: label }]));
+  };
+
+  return (
+    <motion.div
+      ref={cardRef}
+      className="ask-card ask-approval"
+      data-answering={busy ? 'true' : undefined}
+      initial={enter ? { opacity: 0, y: 6 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DUR.decay, ease: ASK_EASE }}
+    >
+      <div className="ask-card-qheader">
+        <div className="ask-card-meta">
+          <span className="ask-card-kicker">{question.header || 'Approval'}</span>
+          <NeedsYouChip />
+        </div>
+        {drawsApproval(approval)
+          ? <ApprovalBody approval={approval} folded={approval.body && <DetailText className="ask-card-detail-value" text={approval.body.text} focusable />} />
+          : <QuestionBody text={question.question} shape={shape} focusable />}
+      </div>
+      {!readOnly && (
+        <div className="ask-card-footer">
+          {approval.note && drawsApproval(approval) && <span className="ask-approval-note" title={approval.note}>{approval.note}</span>}
+          <div className="ask-card-actions" role="group" aria-label={approval.subject ? `${approval.verb ?? 'Approve'} ${approval.subject}` : questionName(question.question, shape)}>
+            {choices.map((label) => {
+              const approving = label === approval.approve;
+              return (
+                <Button
+                  key={label}
+                  variant={label === approval.decline ? 'ghost' : approving ? 'primary' : 'secondary'}
+                  danger={approving && approval.danger}
+                  className="ask-approval-choice"
+                  busy={sending === label}
+                  busyLabel={`${label}…`}
+                  aria-disabled={busy}
+                  data-ask-fade={busy && sending !== label ? '' : undefined}
+                  onClick={(event) => choose(label, event)}
+                >
+                  {label}
+                </Button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+}
+
+function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInputBannerProps) {
   const { questions } = userInput;
   const { prefs } = usePrefs();
   const isMultiQuestion = questions.length > 1;
+  const shapes = useMemo(() => questions.map((question) => questionShapeOf(question.question, question.header)), [questions]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map());
   const [otherTexts, setOtherTexts] = useState<Map<number, string>>(() => new Map());
@@ -544,34 +859,12 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
   const [contentTick, bumpContent] = useReducer((n: number) => n + 1, 0);
   const [slideAnim, setSlideAnim] = useState(false);
 
-  // --- answering (see the hand-off notes above ResolvedUserInput) ---
-  // `answering` holds from sending until the receipt replaces the card; the
-  // ref also stops a second send from Enter or a double click in between. A
-  // send that reports failure gives the card back at once; with no result to
-  // wait on, a timeout does.
-  const [answering, setAnswering] = useState(false);
-  const answeringRef = useRef(false);
-  const attemptRef = useRef(0);
-  const inFlightRef = useRef(false);
-  const fallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sentKeyRef = useRef<string | null>(null);
-  const cardElRef = useRef<HTMLDivElement | null>(null);
-  const cardRef = useCallback((el: HTMLDivElement | null) => {
-    cardElRef.current = el;
-    if (!el) return;
-    return () => {
-      cardElRef.current = null;
-      if (sentKeyRef.current) captureGhost(sentKeyRef.current, el);
-    };
-  }, []);
+  const { sending, answeringRef, cardRef, sendAnswer } = useAnswerSender<'submit' | 'skip'>(userInput);
+  const answering = sending !== null;
 
   // Only a request that just arrived plays its entrance; hydrated ones (no
   // stamp) and remounts render settled.
   const enter = useFresh(userInput.receivedAt);
-
-  useEffect(() => () => {
-    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
-  }, []);
 
   const safeIdx = Math.min(currentIdx, Math.max(questions.length - 1, 0));
 
@@ -619,17 +912,17 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
     }
   }, [safeIdx, qWidth, questions, selections, otherTexts, fieldRaws, contentTick]);
 
-  // Fields and Markdown can grow after their lazy content loads: follow the
-  // active question's height when controls, code or formulas finish rendering.
-  // The question's height is its content's; the viewport's own does not feed back.
-  const activeHasDynamicContent = !!questions[safeIdx]?.field || CODE_FENCE_LINE.test(questions[safeIdx]?.question ?? '');
+  // Fields and Markdown can grow after their lazy content loads, and the
+  // tiles reflow where the card's width crosses a column step: follow the
+  // active question's height. The question's height is its content's; the
+  // viewport's own does not feed back.
   useLayoutEffect(() => {
     const item = questionRefs.current[safeIdx];
-    if (!activeHasDynamicContent || !item || typeof ResizeObserver === 'undefined') return;
+    if (!item || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => setViewH(item.offsetHeight + 2));
     ro.observe(item);
     return () => ro.disconnect();
-  }, [safeIdx, activeHasDynamicContent]);
+  }, [safeIdx]);
 
   useEffect(() => () => {
     if (advanceTimer.current) clearTimeout(advanceTimer.current);
@@ -651,7 +944,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
     if (answeringRef.current) return;
     if (advanceTimer.current) clearTimeout(advanceTimer.current);
     setCurrentIdx(Math.min(Math.max(next, 0), questions.length - 1));
-  }, [questions.length]);
+  }, [questions.length, answeringRef]);
 
   // In a single-select question Other and the listed options are mutually
   // exclusive. Picking an option turns Other off but keeps its text, so
@@ -705,7 +998,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
         setCurrentIdx(idx => Math.min(idx + 1, questions.length - 1));
       }, ADVANCE_MS);
     }
-  }, [safeIdx, q, questions.length, readOnly, markAnswered]);
+  }, [safeIdx, q, questions.length, readOnly, markAnswered, answeringRef]);
 
   const setOtherText = useCallback((text: string) => {
     if (answeringRef.current) return;
@@ -717,7 +1010,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
     if (!text.trim()) return;
     if (!q?.multiSelect) chooseOther(safeIdx);
     markAnswered(safeIdx);
-  }, [safeIdx, q, chooseOther, markAnswered]);
+  }, [safeIdx, q, chooseOther, markAnswered, answeringRef]);
 
   /** Other's text, when it is part of question `idx`'s answer. */
   const otherAnswer = (idx: number): string => (otherOff.has(idx) ? '' : (otherTexts.get(idx) ?? '').trim());
@@ -749,52 +1042,9 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
     return parts.join(', ');
   };
 
-  /** Give the card back after attempt `attempt` did not land (ignored once a newer one started). */
-  const releaseAnswer = (attempt: number) => {
-    if (attempt !== attemptRef.current) return;
-    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
-    fallbackTimer.current = null;
-    answeringRef.current = false;
-    setAnswering(false);
-  };
-
-  const armFallback = (attempt: number) => {
-    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
-    fallbackTimer.current = setTimeout(() => {
-      fallbackTimer.current = null;
-      if (!inFlightRef.current) releaseAnswer(attempt);
-    }, ANSWER_REVERT_MS);
-  };
-
-  /** Mark the card as answered, leave the receipt its hand-off, and send. */
-  const sendAnswer = (send: () => AnswerResult) => {
-    if (advanceTimer.current) clearTimeout(advanceTimer.current);
-    const attempt = ++attemptRef.current;
-    answeringRef.current = true;
-    setAnswering(true);
-    const card = cardElRef.current;
-    const key = card ? handoffKey(card, userInput) : null;
-    sentKeyRef.current = key;
-    if (key) recordHandoff(key, card?.offsetHeight ?? 0);
-    armFallback(attempt);
-    const result = send();
-    if (!result || typeof result !== 'object' || typeof result.then !== 'function') return;
-    inFlightRef.current = true;
-    result.then(
-      (outcome) => {
-        inFlightRef.current = false;
-        if (outcome === false) releaseAnswer(attempt);
-        else armFallback(attempt); // landed: the receipt should replace the card shortly
-      },
-      () => {
-        inFlightRef.current = false;
-        releaseAnswer(attempt);
-      },
-    );
-  };
-
   const handleSubmit = () => {
     if (answeringRef.current) return;
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
     markAnswered(safeIdx);
     const answers: UserInputAnswer[] = questions.map((question, idx) => ({
       ...(question.id !== undefined ? { id: question.id } : {}),
@@ -802,12 +1052,13 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
       answer: buildAnswer(idx),
       ...(question.field ? { value: answerOf(question.field, fieldRaw(idx)) } : {}),
     }));
-    sendAnswer(() => onSubmit(answers));
+    sendAnswer('submit', () => onSubmit(answers));
   };
 
   const handleSkip = () => {
     if (answeringRef.current) return;
-    sendAnswer(onSkip);
+    if (advanceTimer.current) clearTimeout(advanceTimer.current);
+    sendAnswer('skip', onSkip);
   };
 
   if (userInput.resolved) {
@@ -821,6 +1072,15 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
   const requiredFieldMissing = questions.some((_, idx) => fieldMissing(idx));
   /** While the answer is on its way, the controls say so to AT (they ignore input). */
   const busy = answering ? true : undefined;
+  const skipLabel = isMultiQuestion ? 'Skip all' : 'Skip';
+  const primaryLabel = !isLastQuestion ? 'Next'
+    : isMultiQuestion ? 'Send all'
+    : q.multiSelect && currentSelections.size > 0 ? `Send (${currentSelections.size})` : 'Send';
+  // Every label the primary can show here, the widest count included, so it keeps one width.
+  const primaryLabels = [
+    ...(isMultiQuestion ? ['Next', 'Send all'] : q.multiSelect ? ['Send', `Send (${q.options.length})`] : ['Send']),
+    SENDING_LABEL,
+  ];
 
   return (
     <motion.div
@@ -862,6 +1122,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
                 <QuestionHeader
                   text={question.question}
                   header={question.header}
+                  shape={shapes[qi]}
                   multiSelect={question.multiSelect}
                   focusable={active}
                   onResize={bumpContent}
@@ -885,12 +1146,18 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
                 ) : (
                 <div
                   className="ask-card-options"
+                  // Short options keep their own width in a row; longer ones
+                  // take the card's columns, Other counted (cardTiles.ts).
+                  data-flow={areShortOptions(question.options.map((opt) => ({ ...opt, label: recommendedOf(opt.label).label }))) ? '' : undefined}
+                  style={tileStyle(question.options.length + 1)}
                   role={question.multiSelect ? 'group' : 'radiogroup'}
-                  aria-label={questionLayout(question.question)?.title ?? question.question}
+                  aria-label={questionName(question.question, shapes[qi])}
                 >
                   {question.options.map((opt) => {
                     const chosen = qSelections.has(opt.label);
                     const fading = answering && !chosen;
+                    // Shown without its Recommended mark; the answer sent is the label as written.
+                    const shown = recommendedOf(opt.label);
                     return (
                       <motion.button
                         key={opt.label}
@@ -909,16 +1176,19 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
                         transition={{ duration: DUR.soft, ease: 'linear' }}
                       >
                         {answering && chosen && <AnswerFill />}
-                        <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} />
+                        <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} aria-hidden="true" />
                         <span className="ask-card-opt-label">
-                          {opt.label}
-                          {opt.description && <span className="ask-card-opt-desc">{opt.description}</span>}
+                          <span className="ask-card-opt-name">
+                            <InlineMarkdownParagraphs text={shown.label} />
+                            {shown.recommended && <span className="ask-card-rec">Recommended</span>}
+                          </span>
+                          {opt.description && <span className="ask-card-opt-desc"><InlineMarkdownParagraphs text={opt.description} /></span>}
                         </span>
                       </motion.button>
                     );
                   })}
                   <motion.div
-                    className={`ask-card-opt ask-card-opt-other${otherOn ? ' selected' : ''}`}
+                    className={`ask-card-opt ask-card-opt-other${qOther.trim() ? ' has-text' : ''}${otherOn ? ' selected' : ''}`}
                     onClick={(e) => {
                       if (!active) return;
                       (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus();
@@ -931,7 +1201,7 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
                     transition={{ duration: DUR.soft, ease: 'linear' }}
                   >
                     {answering && otherOn && <AnswerFill />}
-                    <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} />
+                    <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} aria-hidden="true" />
                     <input
                       type="text"
                       placeholder="Other — type your own…"
@@ -959,35 +1229,29 @@ export default function UserInputBanner({ userInput, onSubmit, onSkip, readOnly 
 
       {!readOnly && (
         <div className="ask-card-footer">
-          <button type="button" className="ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
-            {isMultiQuestion ? 'Skip all' : 'Skip'}
-          </button>
-          <div className="ask-card-footer-right">
-            {isMultiQuestion && (
-              <>
-                <span className="ask-card-count">{safeIdx + 1} / {questions.length}</span>
-                <button type="button" className="ask-nav-arrow" aria-label="Previous question" aria-disabled={busy}
-                  onClick={() => goToStep(safeIdx - 1)} disabled={safeIdx === 0}>‹</button>
-                <button type="button" className="ask-nav-arrow" aria-label="Next question" aria-disabled={busy}
-                  onClick={() => goToStep(safeIdx + 1)} disabled={isLastQuestion}>›</button>
-              </>
-            )}
-            {isLastQuestion ? (
-              <button
-                type="button"
-                className="ui-btn ui-btn--primary ask-card-submit"
-                aria-disabled={busy}
-                aria-busy={busy}
-                onClick={handleSubmit}
-                disabled={(!hasSelection && !answered.size) || requiredFieldMissing}
-              >
-                {isMultiQuestion ? <>Submit all <CheckIcon size="sm" /></> : q.multiSelect && currentSelections.size > 0 ? `Submit (${currentSelections.size})` : 'Submit'}
-              </button>
-            ) : (
-              <button type="button" className="ui-btn ui-btn--primary ask-card-submit" aria-disabled={busy} aria-busy={busy} onClick={() => goToStep(safeIdx + 1)} disabled={!hasSelection}>
-                Next →
-              </button>
-            )}
+          {isMultiQuestion && (
+            <div className="ask-card-steps">
+              <span className="ask-card-count">{safeIdx + 1} / {questions.length}</span>
+              <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Previous question" aria-disabled={busy}
+                onClick={() => goToStep(safeIdx - 1)} disabled={safeIdx === 0}>‹</button>
+              <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Next question" aria-disabled={busy}
+                onClick={() => goToStep(safeIdx + 1)} disabled={isLastQuestion}>›</button>
+            </div>
+          )}
+          <div className="ask-card-actions">
+            <button type="button" className="ui-btn ui-btn--ghost ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
+              <KeptLabel label={sending === 'skip' ? SKIPPING_LABEL : skipLabel} labels={[skipLabel, SKIPPING_LABEL]} />
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary ask-card-submit"
+              aria-disabled={busy}
+              aria-busy={busy}
+              onClick={isLastQuestion ? handleSubmit : () => goToStep(safeIdx + 1)}
+              disabled={isLastQuestion ? (!hasSelection && !answered.size) || requiredFieldMissing : !hasSelection}
+            >
+              <KeptLabel label={sending === 'submit' ? SENDING_LABEL : primaryLabel} labels={primaryLabels} />
+            </button>
           </div>
         </div>
       )}

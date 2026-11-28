@@ -71,7 +71,7 @@ function LegacyCodeBlock({
       aria-label="Copy code"
       className={copied ? 'michi-code-copy is-copied' : 'michi-code-copy'}
       onClick={() => { void copy(source); }}
-      title="copy code"
+      title="Copy code"
       type="button"
     >
       {copied ? <CheckIcon size="lg" /> : <CopyIcon size="lg" />}
@@ -95,7 +95,6 @@ function LegacyCodeBlock({
             <button
               aria-label="Download code"
               className="michi-code-download"
-              data-michi-code-download
               onClick={downloadCode}
               type="button"
             >

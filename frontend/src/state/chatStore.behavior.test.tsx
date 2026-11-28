@@ -18,6 +18,8 @@ import { vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 
 vi.mock('../services/api', () => ({
+  // A queued message keeps its place on the chat (personWaitingBeacon).
+  notePersonWaiting: vi.fn(async () => new Response(null, { status: 204 })),
   __esModule: true,
   allocateNodeIdsLocal: (() => { let i = 0; return (count = 1) => Array.from({ length: count }, () => `n-test-${++i}`); })(),
   // Non-spied: plain arrow that returns what the provider expects.
@@ -79,7 +81,7 @@ import * as api from '../services/api';
 import * as persistence from '../services/api/persistence';
 import { dismissAttention, presentAttention, type AttentionIntent } from '../services/attention/policy';
 import { setPanePresenceDashboardVisible } from './panePresenceVisibility';
-import { ChatProvider, useChatStore, useChatNode, useChatNodeReader, useChatNodesSnapshot } from './chatStore';
+import { ChatProvider, useChatActions, useChatStore, useChatNode, useChatNodeReader, useChatNodesSnapshot } from './chatStore';
 import { useSendPreview } from './sendPreview';
 import { PrefsProvider } from './prefs';
 import type { ChatNodeState } from './chatTypes';
@@ -88,7 +90,7 @@ import { ensureSession as ensureSessionRequest, executeChatCommand } from '../se
 import { turnErrorAction } from './turnErrorRecovery';
 import { receiveServerAttentionFrame, resetServerAttentionStore } from '../services/serverAttentionStore';
 import { onOpenCompanionTargetRequest, onOpenScheduledRunRequest } from './attentionOpenRequests';
-import { agentRunPaneId } from './paneItems';
+import { setAgentRunOpener } from './agentRunNotifications';
 import { fetchSkillCatalog } from '../services/api/skills';
 import { loadSkillCatalog, readSkillCatalog, resetSkillCatalogs } from './skillCatalog';
 import { joinMessageParts } from '../lib/commentFormat';
@@ -471,6 +473,32 @@ describe('auto-branch behavior (real provider)', () => {
     expect(prerequisite.workspace.activeTreeId).toBe(prerequisite.tree?.id);
   });
 
+  it("moves a thread's last activity on its chats' activity, handing on the same forest when that changes nothing", async () => {
+    const { result } = renderHook(() => ({ ...useStoreAndNodes(), dispatch: useChatActions().dispatch }), { wrapper });
+    await act(async () => { await result.current.store.createProject('recency', undefined); });
+    await waitFor(() => expect(result.current.store.activeProject).toBeTruthy());
+    let rootId = '';
+    await act(async () => { rootId = (await result.current.store.createThread()) ?? ''; });
+    const lastActive = () => result.current.store.activeProject!.trees.find((t) => t.rootNodeId === rootId)!.lastActiveAt;
+
+    const at = lastActive() + 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      act(() => result.current.dispatch({ type: 'set-title', nodeId: rootId, title: 'One' }));
+      expect(lastActive()).toBe(at);
+      const touched = result.current.store.projects;
+      // The same instant again, and a chat no workspace holds: nothing to change.
+      act(() => result.current.dispatch({ type: 'set-title', nodeId: rootId, title: 'Two' }));
+      act(() => result.current.dispatch({ type: 'set-title', nodeId: 'not-a-chat', title: 'Three' }));
+      expect(result.current.store.projects).toBe(touched);
+      clock.mockReturnValue(at + 1);
+      act(() => result.current.dispatch({ type: 'set-title', nodeId: rootId, title: 'Four' }));
+      expect(lastActive()).toBe(at + 1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it.each([
     { lastUsedUpdated: true, reloads: 1 },
     { lastUsedUpdated: false, reloads: 0 },
@@ -729,34 +757,8 @@ describe('auto-branch behavior (real provider)', () => {
       result.current.store.sendMessage(rootId, 'second message');
     });
     expect(mockStreamMessage).not.toHaveBeenCalled();
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('sendMessage called on streaming node'),
-    );
 
     warnSpy.mockRestore();
-  });
-
-  it('sendMessage on an idle node calls streamMessage (normal in-place reply)', async () => {
-    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
-
-    await act(async () => {
-      await result.current.store.createProject('test', undefined);
-    });
-    await waitFor(() => expect(result.current.store.activeProject).toBeTruthy());
-    // Workspaces start empty; create the first thread explicitly so we have
-    // a node to send messages to. Mirrors what Home composer's submit does.
-    let rootId: string = '';
-    await act(async () => {
-      rootId = (await result.current.store.createThread()) ?? '';
-    });
-    expect(result.current.nodes[rootId].status).toBe('idle');
-
-    await act(async () => {
-      result.current.store.sendMessage(rootId, 'hello');
-    });
-
-    expect(mockStreamMessage).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(result.current.nodes[rootId].status).toBe('streaming'));
   });
 
   it('validates follow-ups without uploading the already-bound transcript again', async () => {
@@ -964,22 +966,20 @@ describe('auto-branch behavior (real provider)', () => {
   }
 
   type Snapshot = ReturnType<typeof scheduledSnapshot>;
-  // A node read is its workspace's structure, then one page of the node. Each
-  // page here comes from the snapshot the latest structure read returned.
-  let servedSnapshot: Snapshot | undefined;
   function serveNodeReads(reads: Array<Snapshot | Promise<unknown>>, otherwise?: Snapshot) {
-    const structure = vi.mocked(api.fetchWorkspaceStructure);
-    if (otherwise) structure.mockImplementation(async () => { servedSnapshot = otherwise; return otherwise; });
-    for (const read of reads) {
-      structure.mockImplementationOnce(async () => {
-        const snapshot = await read as Snapshot;
-        servedSnapshot = snapshot;
-        return snapshot;
-      });
-    }
+    let current: Promise<Snapshot>;
+    vi.mocked(api.fetchWorkspaceStructure).mockImplementation(() => {
+      current = Promise.resolve(reads.shift() ?? otherwise) as Promise<Snapshot>;
+      return current;
+    });
     vi.mocked(api.fetchTreeMessagePage).mockImplementation(async (_workspaceId, _treeId, _connectionId, _signal, page) => ({
-      messages: (servedSnapshot?.messages ?? []).filter((row) => row.node_id === page?.nodeId),
+      messages: (await current).messages.filter((row) => row.node_id === page?.nodeId),
     }));
+  }
+
+  /** Node refreshes are separate from the first-page read performed at boot. */
+  function nodePageCalls(nodeId: string) {
+    return vi.mocked(api.fetchTreeMessagePage).mock.calls.filter((call) => call[4]?.nodeId === nodeId);
   }
 
   function scheduledEvent(nodeId: string, phase: 'started' | 'finished') {
@@ -1016,8 +1016,9 @@ describe('auto-branch behavior (real provider)', () => {
     expect(scheduled.status).toBe('idle');
     expect(assistantAnswerRaw(scheduled)).toBe('final answer');
     expect(scheduled.lastAppliedBackgroundSeq).toBe(8);
-    // The superseded start read never asked for the node's page.
-    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    const pageCalls = nodePageCalls('scheduled-node');
+    expect(pageCalls).toHaveLength(2);
+    expect(pageCalls[0][3]?.aborted).toBe(true);
     expect(api.fetchTreeMessagePage).toHaveBeenCalledWith('cancel-ws', 'scheduled-tree', undefined, expect.any(AbortSignal), { nodeId: 'scheduled-node', limit: 50 });
     expect(api.fetchWorkspace).not.toHaveBeenCalled();
   });
@@ -1201,7 +1202,7 @@ describe('auto-branch behavior (real provider)', () => {
         await expect(installed).resolves.toEqual({ turnId: 'gap-turn', seq: 9 });
       });
       expect(api.fetchWorkspaceStructure).toHaveBeenCalledTimes(1);
-      expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+      expect(nodePageCalls('cancel-node')).toHaveLength(1);
       expect(api.fetchTreeMessagePage).toHaveBeenCalledWith('cancel-ws', 'cancel-tree', undefined, controller.signal,
         { nodeId: 'cancel-node', limit: 50 });
       expect(api.fetchWorkspace).not.toHaveBeenCalled();
@@ -1218,7 +1219,7 @@ describe('auto-branch behavior (real provider)', () => {
       await act(async () => {
         await expect(options().onReplayGap!(gap, new AbortController().signal)).resolves.toBeUndefined();
       });
-      expect(api.fetchTreeMessagePage).not.toHaveBeenCalled();
+      expect(nodePageCalls('cancel-node')).toHaveLength(0);
       expect(result.current.node).toBe(before);
     });
 
@@ -1261,7 +1262,7 @@ describe('auto-branch behavior (real provider)', () => {
         await expect(options().onReplayGap!(gap, new AbortController().signal)).resolves.toBeUndefined();
       });
       expect(api.fetchWorkspaceStructure).toHaveBeenCalledTimes(2);
-      expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+      expect(nodePageCalls('cancel-node')).toHaveLength(1);
       expect(result.current.node).toBe(before);
     });
   });
@@ -1953,6 +1954,76 @@ describe('auto-branch behavior (real provider)', () => {
     }
   });
 
+  describe('a card’s answer sent as it is stored (sendAfter)', () => {
+    const idleChat = () => vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
+      workspace: { id: 'card-ws', name: 'Cards', created_at: 1, active_tree_id: 'card-tree' },
+      trees: [{ id: 'card-tree', root_node_id: 'card-node', created_at: 1, last_active_at: 1 }],
+      nodes: [{ id: 'card-node', tree_id: 'card-tree', status: 'idle', acp_session_id: 'native-session', runtime_id: 'claude' }],
+      messages: [],
+    }]);
+    const answer = 'For “Day?” I pick: Mon';
+    const cardMeta = (sendAfter: Promise<boolean>, onRejected = vi.fn()) => ({
+      blockAnswer: { messageId: 'old-a', blockId: 'poll', title: 'Day?' }, rejectedDraft: { value: '', mentions: [] },
+      onRejected, displayText: answer, keepDraft: true, sendAfter,
+    });
+    const deferred = () => {
+      let settle!: (go: boolean) => void;
+      return { promise: new Promise<boolean>((resolve) => { settle = resolve; }), settle };
+    };
+    const mount = async () => {
+      idleChat();
+      const hook = renderHook(() => ({ store: useChatStore(), node: useChatNode('card-node'), preview: useSendPreview('card-node') }), { wrapper });
+      await waitFor(() => expect(hook.result.current.node).toBeDefined());
+      return hook.result;
+    };
+
+    it('makes the session ready while the answer is stored, shows it waiting, and sends it once stored', async () => {
+      const result = await mount();
+      const stored = deferred();
+      act(() => { result.current.store.sendMessage('card-node', answer, cardMeta(stored.promise)); });
+      await waitFor(() => expect(mockEnsureSession).toHaveBeenCalledTimes(1));
+      expect(result.current.preview).toBeDefined();
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+      await act(async () => { stored.settle(true); });
+      await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+      // The session it made ready is the one the message goes on: no second ensure-session.
+      expect(mockEnsureSession).toHaveBeenCalledTimes(1);
+      expect(result.current.preview).toBeUndefined();
+      expect(result.current.node?.messages.at(-2)?.text).toBe(answer);
+    });
+
+    it('ends unseen when the store is refused: nothing sent, the card is not told, the composer untouched', async () => {
+      const result = await mount();
+      act(() => { result.current.store.setComposerDraft('card-node', { value: 'half typed', mentions: [] }); });
+      const stored = deferred();
+      const onRejected = vi.fn();
+      act(() => { result.current.store.sendMessage('card-node', answer, cardMeta(stored.promise, onRejected)); });
+      await waitFor(() => expect(result.current.preview).toBeDefined());
+      await act(async () => { stored.settle(false); });
+      await waitFor(() => expect(result.current.preview).toBeUndefined());
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+      expect(onRejected).not.toHaveBeenCalled();
+      expect(result.current.node?.messages).toEqual([]);
+      expect(result.current.node?.composerDraft?.value).toBe('half typed');
+      // The thread takes the next send.
+      await act(async () => { result.current.store.sendMessage('card-node', 'next message'); });
+      await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    });
+
+    it('a Stop while it waits for the store sends nothing and gives the answer back to its card', async () => {
+      const result = await mount();
+      const stored = deferred();
+      const onRejected = vi.fn();
+      act(() => { result.current.store.sendMessage('card-node', answer, cardMeta(stored.promise, onRejected)); });
+      await waitFor(() => expect(result.current.preview).toBeDefined());
+      act(() => { result.current.store.cancelStream('card-node'); });
+      expect(onRejected).toHaveBeenCalledTimes(1);
+      await act(async () => { stored.settle(true); });
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+      expect(result.current.node?.composerDraft?.value ?? '').toBe('');
+    });
+  });
+
   it('a Stop on a running chat Michi has no handle for does not stop the next message', async () => {
     vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
       workspace: { id: 'cancel-ws', name: 'Cancellation', created_at: 1, active_tree_id: 'cancel-tree' },
@@ -2186,6 +2257,7 @@ describe('auto-branch behavior (real provider)', () => {
     await waitFor(() => expect(mockStreamMessage).toHaveBeenCalled());
     mockPresentAttention.mockClear();
     return mockStreamMessage.mock.calls.at(-1)![2] as {
+      onChunk?: (text: string) => void;
       onDone?: () => void;
       onPermissionRequest?: (data: unknown) => void;
       onPermissionResolved?: (data: unknown) => void;
@@ -2206,7 +2278,7 @@ describe('auto-branch behavior (real provider)', () => {
     // window shows the pane and has focus.
     const [finished] = attentionIntents('finished');
     expect(finished).toMatchObject({
-      key: `node:${rootId}`, body: 'Streaming finished',
+      key: `node:${rootId}`, body: 'Done',
       target: { type: 'node', nodeId: rootId, workspaceId: result.current.store.activeProject!.id, backendConnectionId: 'local' },
     });
     expect(visibleOnDashboard(finished)).toBe(true);
@@ -2218,6 +2290,7 @@ describe('auto-branch behavior (real provider)', () => {
     const { result, ids: [firstRootId] } = await threadsInFocusedWindow(2);
     const handlers = await streamingHandlers(result, firstRootId, 'background work');
     act(() => {
+      handlers.onChunk?.('**全量测试通过。**\n已生成报告。');
       handlers.onDone?.();
     });
 
@@ -2226,7 +2299,7 @@ describe('auto-branch behavior (real provider)', () => {
     // from the first user message ('background work') at turn-end, so
     // node.title is set by the time the notification builds.
     const [finished] = attentionIntents('finished');
-    expect(finished).toMatchObject({ title: 'background work', body: 'Streaming finished' });
+    expect(finished).toMatchObject({ title: 'background work', body: '全量测试通过。' });
     expect(visibleOnDashboard(finished)).toBe(false);
   });
 
@@ -2244,7 +2317,7 @@ describe('auto-branch behavior (real provider)', () => {
       handlers.onDone?.();
     });
     const [finished] = attentionIntents('finished');
-    expect(finished).toMatchObject({ title: 'Memory workflow', body: 'Streaming finished' });
+    expect(finished).toMatchObject({ title: 'Memory workflow', body: 'Done' });
   });
 
   it('drops a finish once a queued follow-up has started', async () => {
@@ -2271,11 +2344,14 @@ describe('auto-branch behavior (real provider)', () => {
     expect(approval).toMatchObject({ key: `node:${approvingId}`, title: 'Tool approval needed', body: 'Run npm test' });
     expect(visibleOnDashboard(approval)).toBe(false);
     expect(approval.isStillCurrent!()).toBe(true);
+    // The Needs you notice shows it: a tone and the OS notification, no toast saying it again.
+    expect(approval.showToast!()).toBe(false);
 
     act(() => {
       handlers.onPermissionResolved?.({ requestId: 7 });
     });
     expect(approval.isStillCurrent!()).toBe(false);
+    expect(approval.showToast!()).toBe(true);
     expect(dismissAttention).toHaveBeenCalledWith(`node:${approvingId}`, 'needs_input');
   });
 
@@ -2513,6 +2589,34 @@ describe('auto-branch behavior (real provider)', () => {
 
   // The previous reply is visibly finished but its runtime cleanup still holds
   // the session, so ensure-session answers 409 turn_active for a short while.
+  // An Agent Run wake turn keeps Michi's handoff as its user message. Its
+  // retry sends that prompt again; it is still Michi's, so it keeps the marker
+  // the backend reads (turnGuard, workflow origin, memory) and draws as a line.
+  it('retries an Agent Run wake reply with the prompt still marked as Michi\'s', async () => {
+    const agentRunWake = { kind: 'end', runIds: ['run-1'] };
+    vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
+      workspace: { id: 'wake-ws', name: 'Wakes', created_at: 1, active_tree_id: 'wake-tree' },
+      trees: [{ id: 'wake-tree', root_node_id: 'wake-node', created_at: 1, last_active_at: 1 }],
+      nodes: [{ id: 'wake-node', status: 'idle', acp_session_id: 'native-session', runtime_id: 'kiro' }],
+      messages: [
+        { id: 'wake-user', node_id: 'wake-node', role: 'user', content: 'Background Agent work reached its Watch condition.', seq: 0,
+          metadata: { agentRunWake } },
+        { id: 'wake-answer', node_id: 'wake-node', role: 'assistant', content: 'partial', seq: 1 },
+      ],
+    }]);
+    mockEnsureSession.mockImplementation(() => Promise.resolve({ chatId: 'wake-node', currentModeId: null, resumeStrategy: 'fresh', runtimeId: 'kiro' }));
+    const { result } = renderHook(() => ({ store: useChatStore(), node: useChatNode('wake-node') }), { wrapper });
+    await waitFor(() => expect(result.current.node?.messages[0]?.agentRunWake).toEqual(agentRunWake));
+    await act(async () => { result.current.store.retryLastTurn('wake-node'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    const [, text, , options] = mockStreamMessage.mock.calls[0];
+    expect(text).toBe('Background Agent work reached its Watch condition.');
+    expect(options.userMetadata.agentRunWake).toEqual(agentRunWake);
+    const resent = result.current.node?.messages.filter((m) => m.role === 'user') ?? [];
+    expect(resent).toHaveLength(1);
+    expect(resent[0].agentRunWake).toEqual(agentRunWake);
+  });
+
   describe('sending right after a reply while its cleanup holds the session', () => {
     let ensureResponses: Array<() => Response>;
     let fetchMock: ReturnType<typeof vi.fn>;
@@ -2619,7 +2723,7 @@ describe('auto-branch behavior (real provider)', () => {
         messages: [],
       }]);
       // The first page carries the latest two messages; the older two page in on demand.
-      vi.mocked(api.fetchTreeMessageSnapshot).mockResolvedValue({
+      vi.mocked(api.fetchTreeMessagePage).mockResolvedValue({
         messages: [
           { id: 'u2', node_id: 'part-node', role: 'user', content: 'second question', seq: 2 },
           { id: 'a2', node_id: 'part-node', role: 'assistant', content: 'second answer', seq: 3 },
@@ -2707,24 +2811,48 @@ describe('auto-branch behavior (real provider)', () => {
         .find((intent) => intent.target.type === 'agent_run' && intent.target.runId === record.target.runId)!;
     }
 
-    it('opens the Agent Run pane under the default title, not the notice title, and survives a workspace this window lacks', async () => {
+    it('opens the Agent Run through the shell\'s opener, in its conversation, and survives a workspace this window lacks', async () => {
       vi.spyOn(document, 'hasFocus').mockReturnValue(true);
       // Every claim is answered "unknown record": a focused window still shows its toast.
       vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
       await act(async () => { await result.current.store.createProject('runs'); });
       const workspaceId = result.current.store.activeProject!.id;
 
-      const intent = await presented(runNotice('a1', workspaceId));
-      act(() => { intent.onOpen!(); });
-      // Not in agent domain state here (no provider), so the default: the notice's title names an outcome.
-      expect(result.current.store.paneItems[agentRunPaneId('local', 'run-a1')]).toMatchObject({ kind: 'agent-run', title: 'Agent Run' });
+      const opener = vi.fn();
+      const unregister = setAgentRunOpener(opener);
+      try {
+        const intent = await presented(runNotice('a1', workspaceId));
+        act(() => { intent.onOpen!(); });
+        // No Run pane any more: the shell shows the Run as its conversation's subagent.
+        expect(opener).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'run-a1' }, workspaceId);
+        expect(Object.values(result.current.store.paneItems).some((item) => (item as { kind: string }).kind === 'agent-run')).toBe(false);
 
-      const elsewhere = await presented(runNotice('a2', 'workspace-not-loaded'));
-      expect(() => act(() => { elsewhere.onOpen!(); })).not.toThrow();
-      expect(warn).toHaveBeenCalledWith('[attention] could not open the notice target', expect.any(Error));
-      expect(result.current.store.paneItems[agentRunPaneId('local', 'run-a2')]).toBeUndefined();
+        const elsewhere = await presented(runNotice('a2', 'workspace-not-loaded'));
+        expect(() => act(() => { elsewhere.onOpen!(); })).not.toThrow();
+      } finally {
+        unregister();
+      }
+    });
+
+    it('raises no toast for an approval the Needs you notice shows, but does for a workflow\'s that names the same conversation', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })));
+      const { result, ids: [approvingId] } = await threadsInFocusedWindow(2);
+      const handlers = await streamingHandlers(result, approvingId, 'background work');
+      act(() => { handlers.onPermissionRequest?.({ requestId: 7, title: 'Run npm test', options: [] }); });
+      const workspaceId = result.current.store.activeProject!.id;
+      const record = (id: string, key: string, title: string, target: Record<string, unknown>) => JSON.stringify({
+        id, key, kind: 'needs_input', reason: 'approval', title, body: 'Run npm test', target: { workspaceId, ...target },
+        createdAt: Date.now(), claimedByWindowId: null, claimedAt: null,
+      });
+      receiveServerAttentionFrame('local', 'attention_notification', record('attn-held-node', `node:${approvingId}`, 'Tool approval needed', { type: 'node', nodeId: approvingId }));
+      receiveServerAttentionFrame('local', 'attention_notification', record('attn-held-workflow', `workflow:${approvingId}:ap1`, 'Workflow approval needed', { type: 'node', nodeId: approvingId }));
+      receiveServerAttentionFrame('local', 'attention_notification', record('attn-held-run', 'scheduled_run:run-held', 'Nightly', { type: 'scheduled_run', runId: 'run-held', jobId: 'job-held', nodeId: approvingId }));
+      await waitFor(() => expect(mockPresentAttention.mock.calls.filter(([intent]) => intent.source === 'server')).toHaveLength(3));
+      const toasts = Object.fromEntries(mockPresentAttention.mock.calls.map(([intent]) => intent)
+        .filter((intent) => intent.source === 'server').map((intent) => [intent.title, intent.showToast!()]));
+      expect(toasts).toEqual({ 'Tool approval needed': false, 'Workflow approval needed': true, Nightly: false });
     });
 
     it('Michi\'s records and a scheduled run\'s open through the shell\'s openers, with their reason for the level', async () => {

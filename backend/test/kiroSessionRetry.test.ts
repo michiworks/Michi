@@ -50,9 +50,6 @@ function connErr(): ACPError {
 }
 
 describe('AcpAgentSession connection-class auto-retry', () => {
-  for (const error of [connErr(), new ACPError('failed to generate a response')]) {
-  }
-
   it('gives up after a second consecutive failure (only one retry)', async () => {
     const { runtime, recoverCalls } = scriptedRuntime([connErr(), connErr()]);
     const session = new AcpAgentSession('node-5', 'sid-5', runtime, '/tmp');
@@ -96,6 +93,32 @@ describe('AcpAgentSession connection-class auto-retry', () => {
 
     assert.equal(recoverCount, 1);
     assert.equal((thrown as { acpErrorKind?: string }).acpErrorKind, 'connection');
+  });
+});
+
+describe('AcpAgentSession prompt the agent already took', () => {
+  it('does not resend a prompt rejected as prompt_submitted, and keeps the message as it was', async () => {
+    const submitted = new ACPError('ThrottlingException', {
+      method: 'session/prompt',
+      rpcCode: -32603,
+      rpcData: { code: 'prompt_submitted' },
+    });
+    const { runtime, recoverCalls, calls } = scriptedRuntime([submitted, [{ sessionUpdate: 'turn_end', stopReason: 'end_turn' }]]);
+    const session = new AcpAgentSession('node-7', 'sid-7', runtime, '/tmp');
+
+    const events: Array<{ kind?: string }> = [];
+    let thrown: unknown;
+    try {
+      for await (const ev of session.send('hi')) events.push(ev as { kind?: string });
+    } catch (e) {
+      thrown = e;
+    }
+
+    assert.equal(calls(), 1, 'one prompt call, no resend');
+    assert.equal(recoverCalls.length, 0);
+    assert.equal(events.some((ev) => ev.kind === 'retry_start'), false);
+    assert.equal((thrown as { acpErrorKind?: string }).acpErrorKind, 'connection');
+    assert.equal((thrown as Error).message, 'ThrottlingException');
   });
 });
 

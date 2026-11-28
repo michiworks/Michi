@@ -414,7 +414,7 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
             </label>
             {/* Same height as the search field beside it. */}
             <Button variant="primary" onClick={openNew} style={{ height: 36, padding: '0 14px' }}>
-              + new workspace
+              + New workspace
             </Button>
           </div>
         </div>

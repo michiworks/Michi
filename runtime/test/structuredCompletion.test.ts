@@ -92,6 +92,12 @@ describe('Claude: one isolated Agent SDK query', () => {
       fakeQuery([], {})), /abort/i);
   });
 
+  it('an error result names its subtype and its own error text', async () => {
+    await assert.rejects(completeClaudeStructured(claudeConfig(), { system: 's', prompt: 'p', schema: SCHEMA }, null,
+      fakeQuery([{ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['boom'] }], {})),
+      /error_during_execution: boom/);
+  });
+
   it('waits out the CLI\'s credential refresh, then stops on a second authentication failure', async () => {
     const retry = (attempt: number) => ({ type: 'system', subtype: 'api_retry', attempt, max_retries: 10, retry_delay_ms: 500, error_status: 403, error: 'authentication_failed' });
     const answer = { memories: [] };

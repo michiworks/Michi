@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
 import { isImeComposing } from '../../lib/ime';
 import { flashMatchOverlay, usePaneFindMatches } from './paneFindMatches';
+import { revealFindMatch } from './findFolds';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons';
 
 export interface PaneFindProps {
@@ -29,19 +30,30 @@ export interface PaneFindProps {
    */
   olderHistory?: 'reading' | 'more' | 'failed';
   onLoadOlder?: () => void;
+  /**
+   * The transcript's shut blocks search too (findFolds usePaneFindFolds):
+   * find reports what it searches for, the blocks that may show it mount
+   * hidden, and find collects for `searched`, the query they have mounted
+   * for. Without these, find searches what is shown.
+   */
+  onSearch?: (query: string) => void;
+  searched?: string;
 }
 
 // One highlight name for every pane: find closes when its pane loses focus,
 // so two panes rarely paint at once, and then the latest wins.
 const HIGHLIGHT_NAME = 'pane-find';
 
-export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder }: PaneFindProps) {
+export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder, onSearch, searched }: PaneFindProps) {
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [currentIdx, setCurrentIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelFlashRef = useRef<(() => void) | null>(null);
-  const matches = usePaneFindMatches(rootRef, open ? debounced : '');
+  const searchedQuery = onSearch ? searched ?? '' : debounced;
+  const [matches, recollect] = usePaneFindMatches(rootRef, open ? searchedQuery : '');
+
+  useEffect(() => { onSearch?.(open ? debounced : ''); }, [onSearch, open, debounced]);
 
   useEffect(() => {
     if (open) {
@@ -99,7 +111,7 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
   // prev/next buttons. A transcript change (a streaming reply) keeps the place.
   useEffect(() => {
     setCurrentIdx(0);
-  }, [debounced]);
+  }, [searchedQuery]);
 
   if (!open) return null;
 
@@ -109,7 +121,11 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
     if (matches.length === 0) return;
     const next = (current + delta + matches.length) % matches.length;
     setCurrentIdx(next);
-    const range = matches[next];
+    let range = matches[next];
+    // A match in a shut block opens it and the blocks around it first, in
+    // this commit; the list is read again so it holds the opened text.
+    const root = rootRef.current;
+    if (root && revealFindMatch(range, root)) range = recollect()[next] ?? range;
     cancelFlashRef.current?.();
     if (onVisitMatch) {
       cancelFlashRef.current = onVisitMatch(range);
@@ -141,8 +157,8 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
           }
         }}
       />
-      <button type="button" className="t-pane-find-nav" onClick={() => go(-1)} aria-label="prev"><ChevronLeftIcon size="sm" /></button>
-      <button type="button" className="t-pane-find-nav" onClick={() => go(1)} aria-label="next"><ChevronRightIcon size="sm" /></button>
+      <button type="button" className="t-pane-find-nav" onClick={() => go(-1)} aria-label="Previous match"><ChevronLeftIcon size="sm" /></button>
+      <button type="button" className="t-pane-find-nav" onClick={() => go(1)} aria-label="Next match"><ChevronRightIcon size="sm" /></button>
       <span className="t-pane-find-counter" aria-busy={olderHistory === 'reading' || undefined}>
         {olderHistory === 'reading' && matches.length === 0 ? '…'
           : `${matches.length === 0 ? '0 / 0' : `${current + 1} / ${matches.length}`}${olderHistory === 'reading' ? '…' : ''}`}
@@ -157,7 +173,7 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
           {olderHistory === 'failed' ? 'Retry' : 'Search older'}
         </button>
       )}
-      <button type="button" className="t-pane-find-close" onClick={onClose} aria-label="close"><CloseIcon size="sm" /></button>
+      <button type="button" className="t-pane-find-close" onClick={onClose} aria-label="Close find"><CloseIcon size="sm" /></button>
     </div>
   );
 }

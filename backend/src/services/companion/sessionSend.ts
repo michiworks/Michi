@@ -208,7 +208,7 @@ export function companionTargetPermissionLine(choice: ChatPermissionChoice | nul
     case 'ask':
       return 'It runs in Ask: its tools ask you before they run.';
     case 'approve':
-      return 'It runs in Ask with Approve for me: its classifier approves some tools without asking you.';
+      return 'It runs in Ask with Approve for me: some routine work runs without asking you.';
     case 'trust':
       return 'It runs in Trust: its tools run without asking.';
     case 'yolo':

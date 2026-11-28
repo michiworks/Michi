@@ -15,8 +15,6 @@ test('new pane opens an in-pane chooser and transforms the same slot', async ({ 
   const firstPaneId = await firstLauncher.getAttribute('data-pane-id');
   await expect(firstLauncher.getByRole('button', { name: 'Review' })).toBeVisible();
   await expect(firstLauncher.getByRole('button', { name: 'Files' })).toBeVisible();
-  // The browser opens only from the topbar Browser button, not the chooser.
-  await expect(firstLauncher.getByRole('button', { name: 'Browser' })).toHaveCount(0);
   await firstLauncher.getByRole('button', { name: 'Terminal' }).click();
   // A browser has no Electron PTY: the pane uses a terminal the backend runs.
   await expect(page.locator(`[data-pane-id="${firstPaneId}"][data-pane-kind="terminal"][data-terminal-status]`)).toBeVisible();
@@ -37,7 +35,6 @@ test('new pane opens an in-pane chooser and transforms the same slot', async ({ 
   await expect(page.locator('[data-pane-kind="launcher"]')).toHaveCount(0);
   await expect(paneWrappers).toHaveCount(paneCountBeforeSideChat);
 
-  await expect(page.locator('[data-pane-kind="browser"]')).toHaveCount(0);
   await expect(page.locator('[data-pane-kind="terminal"]')).toHaveCount(1);
   await expect(page.locator('[data-pane-kind="files"]')).toHaveCount(1);
 

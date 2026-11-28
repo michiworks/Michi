@@ -62,9 +62,11 @@ export function openSseFeed(url: string, options: SseFeedOptions): () => void {
 export interface ReconnectingFeedOptions {
   /**
    * Opens one attempt and returns its stop. onDisconnect ends the attempt;
-   * `fatal` overrides isFatal for feeds that classify their own ends.
+   * `fatal` overrides isFatal for feeds that classify their own ends, and
+   * `immediate` reopens at once, outside the backoff: the attempt ended to
+   * reopen, not because it failed.
    */
-  open: (handlers: { onOpen: () => void; onDisconnect: (error?: Error, fatal?: boolean) => void }) => () => void;
+  open: (handlers: { onOpen: () => void; onDisconnect: (error?: Error, fatal?: boolean, immediate?: boolean) => void }) => () => void;
   /** An end that retrying cannot fix: no reconnect follows. */
   isFatal?: (error: Error | undefined) => boolean;
   baseMs: number;
@@ -117,12 +119,17 @@ export function createReconnectingFeed(opts: ReconnectingFeedOptions): { start()
         healthyTimer = setTimeout(() => { attempt = 0; }, opts.healthyMs);
         opts.onOpen?.();
       },
-      onDisconnect: (error, fatalEnd) => {
+      onDisconnect: (error, fatalEnd, immediate) => {
         if (ended) return;
         ended = true;
         clearHealthy();
         cancel = null;
         if (stopped) return;
+        // On the next task: the end can come from inside the attempt's own frame handler.
+        if (immediate) {
+          timer = setTimeout(connect, 0);
+          return;
+        }
         if (fatalEnd ?? opts.isFatal?.(error) ?? false) {
           fatal = true;
           opts.onFatal?.(error);

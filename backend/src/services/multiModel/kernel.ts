@@ -5,8 +5,7 @@
  * and settling, cancels, live activity, the approvals mirrored onto the run,
  * the caller's own turns, and the reconciliation of branches after a crash.
  * Where a turn's step lives in the run's state, and what the run does next,
- * is its shape's (graph/graphShape.ts): a multi-model plan's in the facade,
- * a workflow plan's in graph/graphScheduler.ts.
+ * is its shape's (shape.ts): a multi-model plan's, in the facade.
  *
  * Serialization: one promise-chain lock per run (`mutate`), one per caller
  * (`withCaller`, around propose, Start and run Retry), and one process-wide
@@ -33,10 +32,9 @@ import { rollbackProvisionalSpawnNode } from '../graphCommands';
 import { log } from '../logger';
 import { stripSentinelsStreamingSafe } from '../messageSerialization';
 import { MultiModelApprovalMirror } from './approvalsMirror';
-import type { KernelLive, ShapeAdapter, TurnWait } from './graph/graphShape';
-import type { StepLiveTool } from './graph/stepLedger';
 import type { MultiModelOrchestratorDeps } from './orchestrator';
-import { usageTokensOf, type AnyRunRecord, type MultiModelTurnOutcome, type MultiModelTurnRole } from './store';
+import type { KernelLive, ShapeAdapter, TurnWait } from './shape';
+import { usageTokensOf, type MultiModelRunRecord, type MultiModelTurnOutcome, type MultiModelTurnRole } from './store';
 import { startPlanTurn, type PlanTurnDeps, type PlanTurnOutcome } from './turnRunner';
 
 export type Effects = Array<() => void>;
@@ -69,7 +67,7 @@ export function inFlight(step: { status: MultiModelStepStatus } | undefined): bo
 export interface TurnRef {
   runId: string;
   turnId: string;
-  /** Its thread_key: v1 a row's key, v2 a step's id; null for a caller turn (v1 synthesis and addenda, v2 finish). */
+  /** Its thread_key: a row's key; null for a caller turn (the synthesis and addenda). */
   key: string | null;
   /** The step's round: v1 its index in the row, else 0. */
   step: number;
@@ -79,8 +77,20 @@ export interface TurnRef {
   attempt: number;
   /** ShapeAdapter.leafId: the node its approvals attach to. */
   leafId: string | null;
-  /** What its live activity and mirrored approval are kept under (v1 the row, v2 the step or the finish); null: frames unread. */
+  /** What its live activity and mirrored approval are kept under (the row); null: frames unread. */
   slot: string | null;
+}
+
+/** One tool call of a turn in flight, as its frames reported it. */
+interface LiveTool {
+  /** The tool call's id, as its persisted copy (the assistant message's toolCalls) has it. */
+  id: string;
+  title: string;
+  status: string;
+  startedAt?: number;
+  endedAt?: number;
+  /** The permission request that names this call, until it resolves: the call waits for the user's approval. */
+  approvalRequestId?: number;
 }
 
 /** What the turn in flight in one slot showed so far. */
@@ -93,23 +103,16 @@ export interface LiveSlot {
   afterTool: boolean;
   toolCount: number;
   /** Its latest tool calls, at most 30: titles, statuses and times, never what they read or returned. */
-  tools: StepLiveTool[];
+  tools: LiveTool[];
   /** observedAt (else arrival) of its last frame other than a heartbeat. */
   lastEventAt?: number;
   /** Its usage_summary, once one arrived. */
   usage?: GraphTokens;
-  /** It waits for the node's previous turn to end before it opens the session (turnRunner onWaitingForParent). */
-  waitingForParent?: boolean;
 }
 
 interface LiveActivity {
   slots: Map<string, LiveSlot>;
   timer?: ReturnType<typeof setTimeout>;
-}
-
-/** The latest tool call of the slot that has not ended. */
-export function currentTool(slot: Readonly<LiveSlot> | undefined): string | undefined {
-  return slot ? [...slot.tools].reverse().find((tool) => tool.endedAt === undefined)?.title : undefined;
 }
 
 /** What the kernel calls on its facade. */
@@ -119,10 +122,8 @@ export interface RunKernelHost {
   /** The open queue's job for a lane's first step; called on the facade, so a test that replaces it there takes effect. */
   launchChild(runId: string, key: string): Promise<void>;
   /** The run's hub controls for its status. */
-  syncControls(record: AnyRunRecord): void;
-  shape(record: AnyRunRecord): ShapeAdapter;
-  /** After every commit of a run: what the shape holds outside the run's state follows it (graph admission). */
-  committed(record: AnyRunRecord): void;
+  syncControls(record: MultiModelRunRecord): void;
+  shape(record: MultiModelRunRecord): ShapeAdapter;
 }
 
 export class RunKernel {
@@ -144,10 +145,10 @@ export class RunKernel {
   private readonly activity = new Map<string, LiveActivity>();
   private readonly lastCommitAt = new Map<string, number>();
   /** The hub's run after a record's commit, what route commands return; held only as long as the record. */
-  private readonly committed = new WeakMap<AnyRunRecord, WorkflowRunDtoV1>();
+  private readonly committed = new WeakMap<MultiModelRunRecord, WorkflowRunDtoV1>();
 
   /** `records` and `controls` are the facade's own maps, which the kernel keeps and drops entries of. */
-  constructor(private readonly host: RunKernelHost, private readonly records: Map<string, AnyRunRecord>,
+  constructor(private readonly host: RunKernelHost, private readonly records: Map<string, MultiModelRunRecord>,
     private readonly controls: Map<string, string>) {
     const deps = host.deps();
     this.now = deps.now ?? Date.now;
@@ -166,10 +167,7 @@ export class RunKernel {
       requestedTurnStatus: (turnId) => deps.chat.requestedTurnStatus(turnId),
       turnError: (turnId) => deps.turnError(turnId),
       turnErrorCategory: (turnId) => deps.chat.turnErrorCategory?.(turnId) ?? null,
-      isShuttingDown: () => deps.chat.isShuttingDown(),
-      isBusy: (nodeId) => deps.chat.holdsSession(nodeId),
-      ...(deps.busyPollMs !== undefined ? { busyPollMs: deps.busyPollMs } : {}),
-      ...(deps.busyWaitMs !== undefined ? { busyWaitMs: deps.busyWaitMs } : {}),
+      whenFree: (nodeId, signal) => deps.chat.whenFree(nodeId, signal),
     };
   }
 
@@ -203,20 +201,19 @@ export class RunKernel {
    * compare-and-set (one retry after a reload), commit the hub snapshot,
    * then run the effects `fn` queued (turn starts, cancels).
    */
-  mutate(runId: string, fn: (record: AnyRunRecord, fx: Effects) => boolean | void): Promise<AnyRunRecord> {
+  mutate(runId: string, fn: (record: MultiModelRunRecord, fx: Effects) => boolean | void): Promise<MultiModelRunRecord> {
     return this.chain(this.runLocks, runId, () => this.applyNow(runId, fn));
   }
 
-  private applyNow(runId: string, fn: (record: AnyRunRecord, fx: Effects) => boolean | void): AnyRunRecord {
+  private applyNow(runId: string, fn: (record: MultiModelRunRecord, fx: Effects) => boolean | void): MultiModelRunRecord {
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const record = this.deps.store.getAnyRunById(runId);
+      const record = this.deps.store.getRunById(runId);
       if (!record) throw notFound();
       const fx: Effects = [];
       if (fn(record, fx) === false) {
         this.records.set(runId, record);
         this.commitHub(record);
         this.host.syncControls(record);
-        this.host.committed(record);
         this.forgetEnded(record);
         return record;
       }
@@ -225,8 +222,7 @@ export class RunKernel {
       if (record.status !== 'running') this.clearActivity(runId);
       this.commitHub(record);
       this.host.syncControls(record);
-      this.host.committed(record);
-      this.forgetEnded(record);
+        this.forgetEnded(record);
       for (const effect of fx) {
         try { effect(); } catch (error) {
           log.warn('chat', 'multi-model effect failed', { runId, error: errorText(error) });
@@ -237,27 +233,26 @@ export class RunKernel {
     throw new Error('The run changed concurrently; try again');
   }
 
-  requireRun(ownerUserId: string, runId: string): AnyRunRecord {
+  requireRun(ownerUserId: string, runId: string): MultiModelRunRecord {
     const record = this.deps.store.getRun(ownerUserId, runId);
     if (!record) throw notFound();
     return record;
   }
 
-  runOf(record: AnyRunRecord): WorkflowRunDtoV1 {
+  runOf(record: MultiModelRunRecord): WorkflowRunDtoV1 {
     return this.committed.get(record) ?? this.commitHub(record);
   }
 
   /** A run recovery saved, or left as it was: back in memory and on the hub, with its controls. */
-  attach(record: AnyRunRecord): void {
+  attach(record: MultiModelRunRecord): void {
     this.records.set(record.id, record);
     this.commitHub(record);
     this.host.syncControls(record);
-    this.host.committed(record);
     this.forgetEnded(record);
   }
 
   /** An ended run whose turns all settled: nothing reads its in-memory entries again until it reopens. */
-  forgetEnded(record: AnyRunRecord): void {
+  forgetEnded(record: MultiModelRunRecord): void {
     if (record.status === 'proposed' || record.status === 'running' || this.deps.store.openTurns(record.id).length > 0) return;
     this.records.delete(record.id);
     this.lastCommitAt.delete(record.id);
@@ -265,7 +260,7 @@ export class RunKernel {
   }
 
   /** Push the run's snapshot to the hub; the same snapshot leaves the hub's run as it is. */
-  commitHub(record: AnyRunRecord): WorkflowRunDtoV1 {
+  commitHub(record: MultiModelRunRecord): WorkflowRunDtoV1 {
     const shape = this.host.shape(record);
     const slots = this.activity.get(record.id)?.slots;
     const live: KernelLive = { slot: (slot) => slots?.get(slot), settling: this.deps.store.openTurns(record.id).length > 0 };
@@ -287,7 +282,7 @@ export class RunKernel {
 
   // ---- Turns ----------------------------------------------------------------
 
-  recordTurn(record: AnyRunRecord, turnId: string, nodeId: string, key: string | null, role: MultiModelTurnRole, round: number,
+  recordTurn(record: MultiModelRunRecord, turnId: string, nodeId: string, key: string | null, role: MultiModelTurnRole, round: number,
     attempt: number, generation = 0): void {
     this.deps.store.recordTurn({ turnId, runId: record.id, nodeId, threadKey: key, role, round, attempt: Math.max(1, attempt), createdAt: this.now() });
     const leafId = this.host.shape(record).leafId(key, round);
@@ -307,14 +302,13 @@ export class RunKernel {
   }
 
   /**
-   * One of the caller's own turns (v1 synthesis and addenda, v2 finish),
+   * One of the caller's own turns (the synthesis and addenda),
    * started once the commit that queued it is saved; it carries the
-   * untrusted marks of the answers it brings (`sources`). `retryWhenBusy`:
-   * a start the chat refuses with a confirmed 409 turn_active is retried
-   * with the same turn id.
+   * untrusted marks of the answers it brings (`sources`). While another
+   * turn holds the caller chat it waits (startPlanTurn), with no deadline.
    */
-  startCallerTurn(record: AnyRunRecord, turnId: string, text: string, userMetadata: DurableMessageMetadata,
-    sources: ReadonlyArray<{ nodeId: string; turnId: string }>, fx: Effects, shouldStart: () => boolean, opts: { retryWhenBusy?: boolean } = {}): void {
+  startCallerTurn(record: MultiModelRunRecord, turnId: string, text: string, userMetadata: DurableMessageMetadata,
+    sources: ReadonlyArray<{ nodeId: string; turnId: string }>, fx: Effects, shouldStart: () => boolean): void {
     const runId = record.id;
     const callerNodeId = record.callerNodeId;
     fx.push(() => {
@@ -330,7 +324,6 @@ export class RunKernel {
           for (const source of sources) carryReplyTrust(source, { nodeId: callerNodeId, turnId }, session.runtimeId);
         },
         onBegan: (assistantId) => { void this.markBegan(runId, turnId, assistantId); },
-        ...(opts.retryWhenBusy ? { retryWhenBusy: true } : {}),
       });
       void handle.outcome.then((outcome) => this.settle(runId, turnId, outcome));
     });
@@ -408,7 +401,7 @@ export class RunKernel {
    * back (or forgotten when already gone), and a stray branch of the run
    * joins the earlier branches of the lane it was titled for.
    */
-  reconcileChildren(record: AnyRunRecord): void {
+  reconcileChildren(record: MultiModelRunRecord): void {
     const shape = this.host.shape(record);
     const owner = record.ownerUserId;
     const lanes = shape.lanesOf(record);
@@ -478,16 +471,6 @@ export class RunKernel {
         log.warn('chat', 'multi-model live commit failed', { runId, error: errorText(error) });
       }
     }, wait);
-  }
-
-  /** turnRunner's onWaitingForParent for a turn the run recorded. */
-  waitingForParent(turnId: string, waiting: boolean): void {
-    const ref = this.turnRefs.get(turnId);
-    if (!ref || ref.slot === null) return;
-    const live = this.slotOf(ref.runId, ref.slot);
-    if (waiting) live.waitingForParent = true;
-    else delete live.waitingForParent;
-    this.touchActivity(ref.runId);
   }
 
   private trackTool(live: LiveSlot, data: { toolCallId?: string; title?: string; status?: string }, at: number): void {
@@ -590,7 +573,7 @@ export class RunKernel {
    * while another of its turn is pending), the request mirrored onto the run
    * or withdrawn, and the notice when the runtime gave up waiting unanswered.
    */
-  approvalWait(record: AnyRunRecord, ref: TurnRef, wait: TurnWait, stopRequested: boolean): { waiting: boolean; notice: string | null; approvalId: string | null } {
+  approvalWait(record: MultiModelRunRecord, ref: TurnRef, wait: TurnWait, stopRequested: boolean): { waiting: boolean; notice: string | null; approvalId: string | null } {
     let waiting = wait.waiting;
     let notice: string | null = null;
     let approvalId: string | null = null;
@@ -612,7 +595,7 @@ export class RunKernel {
    * waiting (its approval timeout) and denied it: the step says so, and keeps saying so once it completes, so neither
    * the user nor the synthesis takes the denial for the branch's own doing.
    */
-  private unansweredNotice(record: AnyRunRecord, turnId: string, requestId: number, stopRequested: boolean): string | null {
+  private unansweredNotice(record: MultiModelRunRecord, turnId: string, requestId: number, stopRequested: boolean): string | null {
     const titles = this.approvalTitles.get(turnId);
     const title = titles?.get(requestId);
     if (title === undefined) return null;

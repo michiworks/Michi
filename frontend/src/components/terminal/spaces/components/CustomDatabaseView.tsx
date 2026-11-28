@@ -3,10 +3,12 @@ import type { ComponentHost, PageComponentSource, PageDatabase, PageDatabaseView
 import { applyView } from '../../content/db/dbModel';
 import { pageDatabaseForMichiView } from '../../content/db/nativeDatabaseAdapter';
 import { SandboxFrame } from './SandboxFrame';
+import { componentFrameHeight } from './componentFrameHeight';
 import { ComponentSourceAttribution } from './ComponentSourceAttribution';
 import { useComponentCapability } from './useComponentCapability';
 import { useComponentSource } from './useComponentSource';
 import './components.css';
+import { SkeletonBlock } from '../../../ui/Loading';
 
 export interface CustomDatabaseViewProps {
   database: PageDatabase;
@@ -49,7 +51,10 @@ function CustomDatabaseViewContent({ database, view, workspaceId, connectionId, 
   if (readOnly) return <div className="page-component-fallback" role="status"><strong>{source?.name ?? 'Custom view'}</strong><p>This database is read-only, so the component is paused.</p></div>;
   if (stopped) return <div className="page-component-fallback" role="status"><strong>{source?.name ?? 'Custom view'}</strong><p>This component was stopped. Reopen the view to run it again.</p></div>;
   if (!source && error) return <div className="page-component-fallback" role="status"><strong>Custom view unavailable</strong><p>{error}</p></div>;
-  if (!source) return <div className="page-component-loading" role="status">Loading custom view…</div>;
+  if (!source) return <div className="page-component-host" aria-busy="true">
+    <div className="page-component-host-label" aria-hidden="true">Custom view</div>
+    <SkeletonBlock className="page-component-loading" label="Loading custom view…" height={componentFrameHeight({ initialHeight: view.config.height })} />
+  </div>;
   const displayed = displayedSource ?? source;
   return <section className="page-component-host" aria-label={`${displayed.name} custom database view`} data-component-id={componentId} data-component-version={displayed.version}>
     <div className="page-component-host-label">{displayed.name} · v{displayed.version}<ComponentSourceAttribution source={displayed.provenance} onOpenSource={onOpenSource} /></div>

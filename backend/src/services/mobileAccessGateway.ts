@@ -123,8 +123,9 @@ export function createMobileAccessGateway(options: {
     const headers: IncomingHttpHeaders = {};
     const nominated = String(req.headers.connection ?? '').toLowerCase().split(',').map(v => v.trim());
     for (const [key, value] of Object.entries(req.headers)) {
+      // x-michi-ui-*: a phone is not the Michi app (routes/middleware/uiToken.ts).
       if (HOP_HEADERS.has(key) || nominated.includes(key) || key.startsWith('x-forwarded-')
-        || key.startsWith('tailscale-')
+        || key.startsWith('x-amzn-') || key.startsWith('tailscale-') || key.startsWith('x-michi-ui-')
         || ['host', 'origin', 'cookie', 'authorization', 'forwarded', VIA_HEADER].includes(key)) continue;
       headers[key] = value;
     }

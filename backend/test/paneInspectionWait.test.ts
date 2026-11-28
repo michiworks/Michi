@@ -8,22 +8,14 @@
  */
 
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { afterEach, describe, test } from 'node:test';
 
 import type {
   ExecutionRef,
-  GraphPhase,
-  MultiModelGraphStepView,
   PaneDescriptorV1,
   PaneTarget,
-  WorkflowNodeDto,
-  WorkflowRunDtoV1,
 } from 'michi-shared';
 import { PANE_INSPECTION_LIMITS, PaneInspectionError } from 'michi-shared';
-import { configureMultiModelTools } from '../src/agents/multiModelTool';
-import { waitPaneTool, type PaneInspectionToolBinding } from '../src/agents/paneInspectionTools';
-import { graphRunReads } from '../src/services/multiModel/graph/graphObservation';
-import { WorkflowRunHub } from '../src/services/workflowRunHub';
 import * as paneInspectionModule from '../src/services/paneInspection';
 import { PaneInspectionRing } from '../src/services/paneInspectionRing';
 import type { PaneInspectionCaller } from '../src/services/paneInspection';
@@ -162,7 +154,7 @@ const EXECUTION_REF: ExecutionRef = { kind: 'chat_turn', nodeId: 'n-1', turnId: 
 describe('waitPane — until: changed', () => {
   test('a stale cursor (content already differs) returns reason=changed immediately, no timer left running', async () => {
     stubService();
-    const { clock } = makeFakeClock();
+    const { clock, liveTimerCount } = makeFakeClock();
     authorizeImpl = () => {};
 
     const scope = { ownerUserId: CALLER.ownerUserId, workspaceId: CALLER.workspaceId, runOwnerId: null };
@@ -185,7 +177,7 @@ describe('waitPane — until: changed', () => {
     assert.equal(out.reason, 'changed');
     assert.equal(out.descriptor?.title, 'Renamed');
     assert.ok(out.cursor.length > 0);
-    assert.equal(clock, clock); // sanity: the same injected clock was actually used (no real timers).
+    assert.equal(liveTimerCount(), 0);
   });
 });
 
@@ -342,158 +334,5 @@ describe('waitPane — rate limiting', () => {
     const after = Array.from({ length: PANE_INSPECTION_LIMITS.concurrentWaitsPerOwnerMax }, () => reservePaneWaitSlot(owner.ownerUserId));
     assert.ok(after.every(Boolean), 'every slot is back');
     for (const slot of after) slot!.release();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// wait_pane with workflowRunId: the tool over the port's run reads (graphObservation.ts) and a real
-// WorkflowRunHub, whose commits are the events; a fake timer stands in for the timeout.
-// ---------------------------------------------------------------------------
-
-describe('wait_pane with workflowRunId', () => {
-  const NOW = Date.UTC(2026, 10, 15, 14, 30);
-  const MIN = 60_000;
-  const BINDING: PaneInspectionToolBinding = { ownerUserId: 'owner-a', workspaceId: 'ws-1', backendConnectionId: 'slot-1' };
-  const CONTEXT = { ownerUserId: 'owner-a', workspaceId: 'ws-1', nodeId: 'n-origin' };
-  const originalAssert = paneInspectionModule.assertPaneInspectionCaller;
-  const savedFlag = process.env.MICHI_WORKFLOW_PLANS;
-  let hub: WorkflowRunHub;
-  let runId: string;
-  let timers: Array<{ fn: () => void; ms: number; cancelled: boolean }>;
-
-  /** review on the reviewer lane, then revise on the author lane with review's answer. */
-  function graphPatch(review: { status: MultiModelGraphStepView['status']; node?: Partial<WorkflowNodeDto>; rank?: number },
-    phase: GraphPhase = 'running'): Partial<WorkflowRunDtoV1> {
-    const lane = (key: string, label: string, runtimeLabel: string, modelId: string) => ({
-      key, label, runtimeId: runtimeLabel.toLowerCase(), providerId: null, modelId, effort: null, runtimeLabel, modelLabel: modelId,
-      context: 'fresh' as const, access: 'read-only' as const, childNodeId: `n-${key}`,
-    });
-    const step = (id: string, laneKey: string, status: MultiModelGraphStepView['status'], extra: Partial<MultiModelGraphStepView> = {}): MultiModelGraphStepView => ({
-      id, lane: laneKey, status, wave: 1, access: 'read-only', context: 'fresh', inputs: [], minInputs: 0, promptPreview: '', segments: [], ...extra,
-    });
-    const ended = phase === 'completed' || phase === 'failed' || phase === 'cancelled';
-    return {
-      status: ended ? phase : 'running',
-      multiModelGraph: {
-        version: 2, phase, title: 'Payments retry', taskPreview: '', planRevision: 1, callerNodeId: 'n-origin', callerMessageId: null,
-        autonomyChoices: ['ask'], budget: { limitTokens: null, usedTokens: 0 },
-        lanes: [lane('reviewer', 'Reviewer', 'Codex', 'gpt-5'), lane('author', 'Author', 'Claude', 'opus')],
-        steps: [
-          step('review', 'reviewer', review.status, { turnId: 't-review', needsYouRank: review.rank,
-            segments: review.status === 'waiting' ? [{ k: 'approval', from: NOW - MIN }] : [] }),
-          step('revise', 'author', 'pending', { wave: 2, inputs: ['review'], minInputs: 1 }),
-        ],
-        finish: { kind: 'deliver', step: 'revise', status: 'pending' },
-        startedAt: NOW - 5 * MIN,
-      },
-      nodes: [
-        { id: 'review', kind: 'agent', title: 'Reviewer', status: 'running', stepId: 'review', lane: 'reviewer', activeMs: 2 * MIN, ...review.node },
-        { id: 'revise', kind: 'agent', title: 'revise', status: 'queued', stepId: 'revise', lane: 'author' },
-      ],
-    };
-  }
-
-  function commit(patch: Partial<WorkflowRunDtoV1>): string {
-    return hub.update(CONTEXT, 'michi', 'mm-1', (run) => ({ ...run, ...patch }))!.id;
-  }
-
-  const cursor = () => `r${hub.get('owner-a', runId)!.revision}`;
-  const textOf = (result: { content: Array<{ text: string }> }) => result.content[0].text;
-  const unused = (): never => { throw new Error('not used here'); };
-
-  beforeEach(() => {
-    process.env.MICHI_WORKFLOW_PLANS = '1';
-    const rows = new Map<string, { ownerUserId: string; run: WorkflowRunDtoV1 }>();
-    hub = new WorkflowRunHub({
-      upsert(ownerUserId, run) { rows.set(run.id, { ownerUserId, run }); },
-      get(ownerUserId, id) { const row = rows.get(id); return row && row.ownerUserId === ownerUserId ? row.run : null; },
-      list: () => [],
-      listOpen: () => [],
-      workspaceOwnedBy: () => true,
-      workspaceOfNode: () => 'ws-1',
-    }, () => NOW);
-    runId = commit(graphPatch({ status: 'running' }));
-    timers = [];
-    configureMultiModelTools({
-      propose: unused,
-      listReadyModels: unused,
-      ...graphRunReads({
-        hub,
-        now: () => NOW,
-        inspection: { stepDetail: unused, pagePart: unused },
-        timer: (fn, ms) => {
-          const timer = { fn, ms, cancelled: false };
-          timers.push(timer);
-          return () => { timer.cancelled = true; };
-        },
-      }),
-    });
-    (paneInspectionModule as unknown as Record<string, unknown>).assertPaneInspectionCaller = () => {};
-  });
-
-  afterEach(() => {
-    configureMultiModelTools(null);
-    (paneInspectionModule as unknown as Record<string, unknown>).assertPaneInspectionCaller = originalAssert;
-    if (savedFlag === undefined) delete process.env.MICHI_WORKFLOW_PLANS;
-    else process.env.MICHI_WORKFLOW_PLANS = savedFlag;
-  });
-
-  test('step_settled returns once that step ends, not on another change, with the new cursor; it needs stepId', async () => {
-    assert.match(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'step_settled' })), /^INVALID_ARGUMENT: stepId: is required/);
-    assert.match(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'step_settled', stepId: 'nope' })),
-      /^NOT_FOUND: workflowRunId: The workflow run has no step "nope"; its steps are review, revise$/);
-    const before = cursor();
-    let done = false;
-    const waiting = waitPaneTool(BINDING, { workflowRunId: runId, until: 'step_settled', stepId: 'review' }).finally(() => { done = true; });
-    commit(graphPatch({ status: 'running', node: { currentTool: 'gh pr view 123' } }));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(done, false);
-
-    commit(graphPatch({ status: 'completed', node: { status: 'completed' } }));
-    const text = textOf(await waiting);
-    assert.match(text, /^review settled\.\n- review · Reviewer \(Codex · gpt-5, read-only\) · completed/);
-    assert.ok(text.endsWith(`cursor ${cursor()}`) && cursor() !== before, text);
-    assert.ok(timers.every((timer) => timer.cancelled), 'the wait cancels its timeout');
-  });
-
-  test('run_terminal returns when the run ends, and so does a wait for a step that will never run', async () => {
-    const waiting = waitPaneTool(BINDING, { workflowRunId: runId, until: 'step_settled', stepId: 'revise' });
-    commit(graphPatch({ status: 'cancelled' }, 'cancelled'));
-    assert.match(textOf(await waiting), /^The run ended\.\nWorkflow “Payments retry” · cancelled/);
-    assert.match(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'run_terminal' })), /^The run ended\./);
-    assert.equal(timers.length, 1, 'an ended run answers at once');
-  });
-
-  test('needs_input returns once something waits on the user, and at once while it does', async () => {
-    const waiting = waitPaneTool(BINDING, { workflowRunId: runId, until: 'needs_input', cursor: cursor() });
-    commit(graphPatch({ status: 'waiting', rank: 1, node: {
-      needsInput: true, blockedBy: { kind: 'approval', text: 'waits for your approval of gh pr view 123', refs: [] },
-    } }));
-    const expected = `Needs you now: Reviewer (Codex · gpt-5) waits for your approval of gh pr view 123 (for 1m00s). cursor ${cursor()}`;
-    assert.equal(textOf(await waiting), expected);
-    assert.equal(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'needs_input' })), expected);
-  });
-
-  test('changed returns on the run\'s next change, and at once for a cursor it has moved past; it needs a cursor', async () => {
-    assert.match(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'changed' })), /^INVALID_ARGUMENT: cursor: is required/);
-    const seen = cursor();
-    const waiting = waitPaneTool(BINDING, { workflowRunId: runId, until: 'changed', cursor: seen });
-    commit(graphPatch({ status: 'running', node: { currentTool: 'gh pr view 123' } }));
-    assert.match(textOf(await waiting), /^The run changed\.\nWorkflow/);
-    assert.match(textOf(await waitPaneTool(BINDING, { workflowRunId: runId, until: 'changed', cursor: seen })), /^The run changed\./);
-  });
-
-  test('a timeout returns the run\'s cursor and what still runs; timeoutMs defaults to 20000 and stops at 30000', async () => {
-    const waiting = waitPaneTool(BINDING, { workflowRunId: runId, until: 'needs_input', timeoutMs: 5_000 });
-    assert.equal(timers[0].ms, 5_000);
-    timers[0].fn();
-    assert.equal(textOf(await waiting), `Nothing needed you within 5s. Still running: review (running 2m00s). cursor ${cursor()}`);
-
-    for (const timeoutMs of [undefined, 99_999]) {
-      const pending = waitPaneTool(BINDING, { workflowRunId: runId, until: 'run_terminal', timeoutMs });
-      timers[timers.length - 1].fn();
-      assert.match(textOf(await pending), /^The run did not end within (20|30)s\./);
-    }
-    assert.deepEqual(timers.map((timer) => timer.ms), [5_000, 20_000, 30_000]);
   });
 });

@@ -1,7 +1,7 @@
 import * as maintenancePolicy from './maintenancePolicy';
 import * as metaAgentGuard from './metaAgentGuard';
 import type {
-  BackgroundSubagentContext, BackgroundSubagentSink, BackgroundTurn, RuntimeHost, RuntimeLogLevel, RuntimeSessionOwner,
+  BackgroundSubagentContext, BackgroundSubagentSink, BackgroundTaskContext, BackgroundTaskSink, BackgroundTurn, RuntimeHost, RuntimeLogLevel, RuntimeSessionOwner,
   WorkflowRunSink,
 } from 'michi-runtime';
 import { discardBackgroundTurn, ownerMode } from 'michi-runtime';
@@ -9,6 +9,7 @@ import * as agentConfig from '../services/agentConfig';
 import * as agentOwner from '../services/agentOwner';
 import * as agentRunsRepository from '../services/agentRunsRepository';
 import * as backgroundSubagentRegistry from '../services/backgroundSubagentRegistry';
+import * as backgroundTaskRegistry from '../services/backgroundTaskRegistry';
 import * as branchBoundary from '../services/branchBoundary';
 import * as chatServiceTier from '../services/chatServiceTier';
 import * as chatUltracode from '../services/chatUltracode';
@@ -212,6 +213,7 @@ export function createMichiRuntimeHost(): RuntimeHost {
     },
     workflows: michiWorkflowSink(() => workflowRunHub.workflowRunHub),
     backgroundSubagents: michiSubagentSink(() => backgroundSubagentRegistry.backgroundSubagentRegistry),
+    backgroundTasks: michiBackgroundTaskSink(() => backgroundTaskRegistry.backgroundTaskRegistry),
     // Nothing in Michi reads this port: Michi's runtime manager uses sessionRegistry's directory,
     // whose stateFeed (./sessionStateFeed) persists through runtime deps (server.ts), the same
     // persistSessionState. Other hosts receive state through a directory built with the host:
@@ -277,6 +279,24 @@ export function michiWorkflowSink(hub: () => workflowRunHub.WorkflowRunHub): Wor
 }
 
 /** Michi's background subagent registry as the subagent port: they belong to a chat, and an Agent Run reports none. */
+/** Background commands of a chat session, shown on its chat node. */
+export function michiBackgroundTaskSink(registry: () => backgroundTaskRegistry.BackgroundTaskRegistry): BackgroundTaskSink {
+  const michi = ({ owner, ...context }: BackgroundTaskContext): backgroundTaskRegistry.BackgroundTaskRegistryContext | null => {
+    const nodeId = chatNodeOf(owner);
+    return nodeId === undefined ? null : { ...context, nodeId };
+  };
+  return {
+    report: (context, ...args) => {
+      const mapped = michi(context);
+      if (mapped) registry().report(mapped, ...args);
+    },
+    end: (context, ...args) => {
+      const mapped = michi(context);
+      if (mapped) registry().end(mapped, ...args);
+    },
+  };
+}
+
 export function michiSubagentSink(registry: () => backgroundSubagentRegistry.BackgroundSubagentRegistry): BackgroundSubagentSink {
   const michi = ({ owner, ...context }: BackgroundSubagentContext): backgroundSubagentRegistry.BackgroundSubagentContext | null => {
     const nodeId = chatNodeOf(owner);

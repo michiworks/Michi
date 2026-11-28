@@ -1,15 +1,15 @@
 import path from 'node:path';
 import {
   parseSkillId,
-  PRESET_TASK_ARG,
   readSkillFileInfo,
-  type PresetV1,
   type SkillInvocationRequest,
   type SkillMessageMetadata,
 } from 'michi-shared';
 import type { AgentRuntime, SkillTurnInvocation } from 'michi-runtime';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
-import { findPreset } from '../multiModel/graph/presets';
+import { callerWorkflowLibrary, findWorkflowTemplate } from '../workflows/callerLibrary';
+import { scriptWorkflowsFeature } from '../workflows/featureGate';
+import { readMetaArgs } from '../workflows/scriptMeta';
 import { getBuiltinSkill } from './builtin';
 import { findListedRuntimeSkill } from './catalog';
 import { readSkillMarkdown } from './files';
@@ -57,18 +57,39 @@ function readSkillBody(file: string): string | undefined {
   return content === null ? undefined : readSkillFileInfo(content, path.basename(path.dirname(file))).body;
 }
 
-/** A workflow preset runs as a built-in skill, whose body has the agent propose it. */
-function presetSkillBody(preset: PresetV1): string {
-  const others = preset.args.filter((arg) => arg.name !== PRESET_TASK_ARG).map((arg) => arg.name);
+/**
+ * A workflow template (Settings › Experimental › Workflows) runs as a
+ * built-in skill too, whose body has the agent run it with run_workflow:
+ * a recipe the user trusted starts at once, any other shows its plan card.
+ * Its other arguments are named here, since a trusted recipe starts with
+ * the first call: what the request sets for this run (up to 5 rounds) must
+ * be in that call, or the run takes the recipe's default.
+ */
+function templateSkillBody(name: string, otherArgs: string): string {
   return [
-    `The user ran the workflow preset /${preset.name}. Call propose_multi_model_plan with preset "${preset.name}" and args.${PRESET_TASK_ARG} set to their request, exactly as written:`,
+    `The user ran the workflow /${name}. Call run_workflow with name "${name}" and args.task set to their request, exactly as written:`,
     '',
     '$ARGUMENTS',
     '',
-    'If that is empty, use the request under discussion in this conversation.'
-      + (others.length > 0 ? ` Take its other arguments (${others.join(', ')}) from this conversation, leaving out an optional one it does not give.` : ''),
-    'Do not start the plan: the user starts it from its card. If you have no propose_multi_model_plan tool here, say so in one sentence.',
+    'If that is empty, use the request under discussion in this conversation. If run_workflow answers with other arguments the workflow takes,'
+      + ' take them from this conversation, leaving out one it does not give. When the request names other models or limits for this run, pass'
+      + ' them as run_workflow\'s agents and limits.',
+    ...(otherArgs ? [`Its other arguments: ${otherArgs}. Pass one in args only when the request sets it for this run.`] : []),
+    'Do not start it yourself: a recipe the user trusted starts on its own, any other waits on its card for the user. If you have no run_workflow tool here, say so in one sentence.',
   ].join('\n');
+}
+
+/**
+ * A template's meta.args other than task, as the skill body names them:
+ * `rounds (How many rounds at most; 3 when not given)`. Read from meta's
+ * literal alone: its roles may name a taskClass or profile, which only the
+ * chat's delegation policy resolves.
+ */
+function templateOtherArgs(script: string): string {
+  return Object.entries(readMetaArgs(script) ?? {})
+    .filter(([key]) => key !== 'task')
+    .map(([key, spec]) => (typeof spec === 'string' ? `${key} (${spec})` : `${key} (${spec.about}; ${JSON.stringify(spec.default)} when not given)`))
+    .join('; ');
 }
 
 export interface ResolveSkillInvocationInput {
@@ -77,14 +98,15 @@ export interface ResolveSkillInvocationInput {
   /** The folder the chat runs in: runtime skills are listed for it. Null in cloud mode or without a workspace. */
   cwd: string | null;
   ownerUserId?: string | null;
-  /** The chat's workspace, whose workflow presets it may run. */
+  /** The chat's workspace, whose workflow templates it may run. */
   workspaceId?: string | null;
 }
 
 /**
  * The skill a message runs, resolved from the backend's own catalog (the
- * listing the / menu came from): an enabled library or built-in skill, a
- * workflow preset of the chat's workspace, a skill the
+ * listing the / menu came from): an enabled library or built-in skill,
+ * with Workflows on the workflow template that wins that name in the chat's
+ * library (under a preset's id), a skill the
  * chat's runtime lists for the cwd, or a command its live session
  * advertised (run by name only). Skills the menu leaves out (off, or not
  * `user-invocable`) do not run. Paths and bodies come from here, never from
@@ -113,9 +135,12 @@ export async function resolveSkillInvocation(input: ResolveSkillInvocationInput)
     return { id: request.id, name: skill.name, origin: 'builtin', body: skill.body, args: request.args };
   }
   if (parsed.kind === 'preset') {
-    const preset = findPreset(input.ownerUserId ?? LOCAL_AGENT_OWNER_ID, input.workspaceId ?? null, parsed.name);
-    if (!preset) throw cannotRun('skill_not_found', request.name, 'it’s no longer one of your workflow presets');
-    return { id: request.id, name: preset.name, origin: 'builtin', body: presetSkillBody(preset), args: request.args };
+    const owner = input.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
+    // The / menu lists a workflow template under a preset's id (workflow presets became templates when they were retired).
+    const workflows = scriptWorkflowsFeature.isEnabled();
+    const template = workflows ? findWorkflowTemplate(callerWorkflowLibrary(owner, input.workspaceId ?? null), parsed.name) : null;
+    if (!template) throw cannotRun('skill_not_found', request.name, workflows ? 'it’s no longer one of your workflows' : 'it’s no longer one of your workflow presets');
+    return { id: request.id, name: template.name, origin: 'builtin', body: templateSkillBody(template.name, templateOtherArgs(template.script)), args: request.args };
   }
   if (parsed.runtimeId !== runtime.id) {
     throw cannotRun('skill_not_found', request.name, `it’s a skill of another runtime, not ${runtime.label}`);

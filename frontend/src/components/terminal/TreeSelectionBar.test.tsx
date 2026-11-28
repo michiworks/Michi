@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import TreeSelectionBar from './TreeSelectionBar';
 
@@ -72,87 +72,40 @@ describe('TreeSelectionBar', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
-  it('renders Merge as disabled when any selected tree root node is streaming', () => {
+  // Merge takes chats of one thread (owner, 2026-11-24); threads are never one.
+  it('offers no Merge for a selection of threads', () => {
     const createMergedChat = vi.fn();
-    mockHooks(
-      makeStore({ treeSelection: new Set(['t-1', 't-2']), createMergedChat }),
-      makeNodes({ 'n-1': { status: 'streaming', messages: [], projectId: 'proj-1' } }),
-    );
-
+    mockHooks(makeStore({ treeSelection: new Set(['t-1', 't-2']), createMergedChat }));
     render(<TreeSelectionBar />);
-
-    const mergeBtn = screen.getByRole('button', { name: /merge/i });
-    expect(mergeBtn.getAttribute('aria-disabled')).toBe('true');
-
-    fireEvent.click(mergeBtn);
-    expect(createMergedChat).not.toHaveBeenCalled();
+    expect(screen.getByRole('toolbar', { name: '2 selected' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /merge/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Archive' })).toBeTruthy();
   });
 
-  it('calls createMergedChat with root node ids and clearTreeSelection on click', async () => {
-    const createMergedChat = vi.fn().mockResolvedValue('n-merged');
-    const clearTreeSelection = vi.fn();
-
-    mockHooks(
-      makeStore({
-        treeSelection: new Set(['t-1', 't-2']),
-        createMergedChat,
-        clearTreeSelection,
-      }),
-    );
-
+  it('fits on one line: the count, then All, Archive, Delete and the clear ×', () => {
+    mockHooks(makeStore({ treeSelection: new Set(['t-1', 't-2']) }));
     render(<TreeSelectionBar />);
-
-    fireEvent.click(screen.getByRole('button', { name: /merge/i }));
-
-    expect(createMergedChat).toHaveBeenCalledOnce();
-    // Should be called with the root node ids for the selected trees
-    const callArg: string[] = createMergedChat.mock.calls[0][0];
-    expect(callArg).toHaveLength(2);
-    expect(callArg).toContain('n-1');
-    expect(callArg).toContain('n-2');
-    await waitFor(() => expect(clearTreeSelection).toHaveBeenCalledOnce());
+    const bar = screen.getByRole('toolbar', { name: '2 selected' });
+    expect(bar.className).toBe('tree-selection-bar');
+    expect([...bar.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent))
+      .toEqual(['Select all', 'Archive', 'Delete', 'Clear selection']);
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
-  // Owner decision 14 (F26): Activity selects threads across workspaces.
-  it('disables Merge with a hint when the selection holds a thread of another workspace', () => {
-    const createMergedChat = vi.fn();
-    mockHooks(makeStore({ treeSelection: new Set(['t-1', 't-2', 't-elsewhere']), createMergedChat }));
-
-    render(<TreeSelectionBar />);
-
-    expect(screen.getByText('3 selected')).toBeTruthy();
-    const mergeBtn = screen.getByRole('button', { name: /merge/i });
-    expect(mergeBtn.getAttribute('aria-disabled')).toBe('true');
-    expect(mergeBtn.getAttribute('title')).toBe('Only threads of the current workspace can be merged.');
-    fireEvent.click(mergeBtn);
-    expect(createMergedChat).not.toHaveBeenCalled();
-  });
-
-  it('draws Select all as a box: mixed over part of the threads, checked over all, and unchecking clears', () => {
+  it('selects every thread with All, which rests disabled once all are selected, and × clears', () => {
     const store = makeStore({ treeSelection: new Set(['t-1']) });
     mockHooks(store);
     const { rerender } = render(<TreeSelectionBar />);
-    const box = screen.getByRole('checkbox', { name: 'Select all' }) as HTMLInputElement;
-    expect(box.indeterminate).toBe(true);
-    expect(box.checked).toBe(false);
-    fireEvent.click(box);
+    const all = screen.getByRole('button', { name: 'Select all' }) as HTMLButtonElement;
+    expect(all.disabled).toBe(false);
+    fireEvent.click(all);
     expect(store.selectAllTrees).toHaveBeenCalledOnce();
 
     mockHooks({ ...store, treeSelection: new Set(['t-1', 't-2']) });
     rerender(<TreeSelectionBar />);
-    expect(box.indeterminate).toBe(false);
-    expect(box.checked).toBe(true);
-    fireEvent.click(box);
-    expect(store.clearTreeSelection).toHaveBeenCalledOnce();
+    expect((screen.getByRole('button', { name: 'Select all' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
-    expect(store.clearTreeSelection).toHaveBeenCalledTimes(2);
+    expect(store.clearTreeSelection).toHaveBeenCalledOnce();
   });
 
-  it('shows that hint when every selected thread is in another workspace', () => {
-    mockHooks(makeStore({ treeSelection: new Set(['t-x', 't-y']) }));
-
-    render(<TreeSelectionBar />);
-
-    expect(screen.getByRole('button', { name: /merge/i }).getAttribute('aria-disabled')).toBe('true');
-  });
 });

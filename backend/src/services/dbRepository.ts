@@ -42,7 +42,6 @@ export const saveWorkspace = workspaces.saveWorkspace;
 export const deleteWorkspace = workspaces.deleteWorkspace;
 export const purgeWorkspaceInTransaction = workspaces.purgeWorkspaceInTransaction;
 export const setWorkspaceBackend = workspaces.setWorkspaceBackend;
-export const getWorkspaceBackend = workspaces.getWorkspaceBackend;
 
 export type { PermissionGrant } from './repository/workspaceSettings';
 export const getAiGlobalContext = workspaceSettings.getAiGlobalContext;
@@ -61,6 +60,7 @@ export const isTreeArchived = trees.isTreeArchived;
 export type { NodeRow } from './repository/nodes';
 export const listNodes = nodes.listNodes;
 export const getNode = nodes.getNode;
+export const getNodeLiveness = nodes.getNodeLiveness;
 export const getNodeAppliedCursor = nodes.getNodeAppliedCursor;
 export const saveNode = nodes.saveNode;
 export const markNodeViewed = nodes.markNodeViewed;

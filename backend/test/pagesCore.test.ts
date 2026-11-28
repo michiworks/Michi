@@ -41,6 +41,7 @@ test('native migration upgrades the previous schema and preserves existing data'
     .all() as Array<{ name: string }>;
   db.exec('PRAGMA foreign_keys=OFF');
   try {
+    db.exec('DROP TRIGGER IF EXISTS trees_delete_repoint_active_tree');
     for (const { name } of discoveryTriggers) db.exec(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
     for (const { name } of featureTables) db.exec(`DROP TABLE "${name.replaceAll('"', '""')}"`);
   } finally {
@@ -48,7 +49,7 @@ test('native migration upgrades the previous schema and preserves existing data'
   }
   db.exec(`DROP INDEX idx_nodes_active_page_helper; ALTER TABLE nodes DROP COLUMN page_id;
     ALTER TABLE nodes DROP COLUMN maintenance_job_id;
-    DELETE FROM schema_migrations WHERE version IN ('0034_pages','0035_page_maintenance','0036_page_components','0037_node_maintenance_identity','0039_spaces_home','0101_home_summary_discovery');`);
+    DELETE FROM schema_migrations WHERE version IN ('0034_pages','0035_page_maintenance','0036_page_components','0037_node_maintenance_identity','0039_spaces_home','0101_home_summary_discovery','0119_active_tree_follows_deleted_tree');`);
   closeDb(); initDb();
   assert.equal((getDb().prepare("SELECT name FROM workspaces WHERE id='ws'").get() as {name:string}).name, 'Workspace');
   assert.ok(getDb().prepare("SELECT name FROM sqlite_master WHERE name='page_target_heads'").get());

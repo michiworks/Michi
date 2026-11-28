@@ -1,4 +1,4 @@
-import { michiBareToolName, parseMultiModelProposalResult, parsePresetDraftResult } from 'michi-shared';
+import { michiBareToolName, parseMultiModelProposalResult } from 'michi-shared';
 import { normalizeToolResultEnvelope } from '../../lib/turnPageReceipt';
 import type { PhraseVerb } from './toolCallGrouping';
 
@@ -23,6 +23,12 @@ interface MichiToolCopy {
    * stays short and whole, while an input past the 16 KB cut no longer parses.
    */
   fromResult?: (results: readonly unknown[]) => string | undefined;
+  /**
+   * The kind of thing the input asks for ("a simple research agent"), where
+   * each call makes a new one. One call says the kind; repeats still count
+   * calls ("Started 3 agents"), since two of a kind are two things.
+   */
+  kind?: (input: ToolInput) => string | undefined;
 }
 
 type ToolInput = Readonly<Record<string, unknown>>;
@@ -57,13 +63,15 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   list_panes: { verb: 'list', object: 'panes', many: 'panes # times' },
   wait_pane: { verb: 'wait', object: 'for a pane', many: 'for panes # times' },
   send_to_thread: { verb: 'send', object: 'a message to a thread', many: 'messages to threads' },
-  spawn_branches: { verb: 'start', object: 'branches', many: 'branches # times', from: (i) => (countOf(i, 'topics') > 1 ? `${countOf(i, 'topics')} branches` : countOf(i, 'topics') === 1 ? 'a branch' : undefined) },
+  show_to_user: { verb: 'send', object: 'a message to you', many: 'messages to you' },
+  spawn_branches: { verb: 'start', object: 'branches', many: 'branches # times', from: (i) => (countOf(i, 'topics') > 1 ? `${countOf(i, 'topics')} branches` : countOf(i, 'topics') === 1 || text(i, 'title') ? 'a branch' : undefined) },
   ask_user: { verb: 'ask', object: 'you a question', many: 'you # times', from: (i) => (countOf(i, 'questions') > 1 ? `you ${countOf(i, 'questions')} questions` : undefined) },
   // Multi-model plans
   propose_multi_model_plan: {
     verb: 'create', object: 'a multi-model plan', many: 'multi-model plans',
-    // Which it proposes: a workflow plan (written out, or from a preset) or a preset's draft; threads keep the generic copy.
-    fromResult: (results) => (results.some((value) => parsePresetDraftResult(value)) ? 'a workflow preset draft'
+    // A call from before workflow plans retired proposed a workflow plan (written out, or from a preset) or a preset's draft;
+    // threads keep the generic copy.
+    fromResult: (results) => (results.some((value) => (value as { status?: unknown } | null)?.status === 'preset_proposed') ? 'a workflow preset draft'
       : results.some(isWorkflowPlanResult) ? 'a workflow plan' : undefined),
     from: (i) => (i.presetDraft ? 'a workflow preset draft' : i.plan || i.preset ? 'a workflow plan' : undefined),
   },
@@ -136,14 +144,29 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   KiroIntrospect: { verb: 'search', object: 'Kiro docs', many: 'Kiro docs # times', from: (i) => quoted(i, 'query', 'Kiro docs for') },
   // Agent runs
   list_agents: { verb: 'list', object: 'agents', many: 'agents # times' },
-  spawn_agent: { verb: 'start', object: 'an agent', many: 'agents' },
+  // Under a delegation policy the call names its task class: "Start a simple research agent".
+  spawn_agent: { verb: 'start', object: 'an agent', many: 'agents', kind: (i) => { const task = text(i, 'taskClass')?.replace(/[_-]+/g, ' ').trim(); return task ? `${article(task)} ${clip(task, 40)} agent` : undefined; } },
   check_agent: { verb: 'check', object: 'an agent', many: 'agents' },
   wait_agent: { verb: 'wait', object: 'for an agent', many: 'for agents # times' },
   send_agent_input: { verb: 'send', object: 'input to an agent', many: 'inputs to agents' },
   cancel_agent: { verb: 'cancel', object: 'an agent', many: 'agents' },
   watch_agent_runs: { verb: 'watch', object: 'agent runs', many: 'agent runs # times' },
   update_agent_watch: { verb: 'update', object: 'an agent watch', many: 'agent watches' },
+  // A draft on a card: nothing applies until the user confirms it there.
+  propose_delegation_policy: { verb: 'create', object: 'a delegation policy draft', many: 'delegation policy drafts' },
 };
+
+/**
+ * "an" before a vowel sound, by spelling: a task class is a few plain words,
+ * so the common "yoo" and "wun" openings are enough (a unit test agent, a
+ * user research agent, a one off agent; an update agent, an exploration agent).
+ * "un-" before an i-word is not one of them (an uninstall agent, an
+ * unimplemented agent, an unidentified agent; but a unidirectional agent).
+ */
+function article(words: string): 'a' | 'an' {
+  if (/^(?:uni(?!n|mp|dent)|us[aeu]|ut[ei]|ur[aeio]|eu|one\b|once\b)/i.test(words)) return 'a';
+  return /^[aeiou]/i.test(words) ? 'an' : 'a';
+}
 
 /** The tool's name when it is one of Michi's own (or a runtime built-in above), in any runtime's spelling. */
 export function michiToolName(title: string): string | undefined {
@@ -153,9 +176,12 @@ export function michiToolName(title: string): string | undefined {
 
 /** A call's copy: verb and object, `generic` when neither its result nor its input named anything specific. */
 export function michiToolPhrase(name: string, input: ToolInput | null, output?: string): { verb: PhraseVerb; object: string; many: string; generic: boolean } | undefined {
-  const copy = MICHI_TOOL_COPY[name];
+  // Thread spawns and their deprecated name share the branch copy in chat history.
+  const copy = MICHI_TOOL_COPY[name === 'spawn_agent' && input?.surface === 'thread' ? 'spawn_branches' : name];
   if (!copy) return undefined;
   const specific = (copy.fromResult && output ? copy.fromResult(normalizeToolResultEnvelope(output)) : undefined)
     ?? (input ? copy.from?.(input) : undefined);
-  return { verb: copy.verb, object: specific ?? copy.object, many: copy.many, generic: !specific };
+  // A kind names no one thing, so the call stays generic and its repeats are counted.
+  const kind = !specific && input ? copy.kind?.(input) : undefined;
+  return { verb: copy.verb, object: specific ?? kind ?? copy.object, many: copy.many, generic: !specific };
 }

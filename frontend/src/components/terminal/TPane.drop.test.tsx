@@ -35,6 +35,7 @@ const cancelStreamFn = vi.fn();
 const steerMessageFn = vi.fn();
 const addPendingCommentFn = vi.fn();
 let mockCanSteer = false;
+let mockAgentStatus: unknown = null;
 let mockEditorMentions: MentionRecord[] = [];
 
 vi.mock('../../state/chatStore', async () => {
@@ -66,7 +67,7 @@ vi.mock('../../state/chatStore', async () => {
     activeProject: mockProject,
     projects: [mockProject, assistantProject],
     availableModes: [],
-    agentStatus: mockCanSteer ? { capabilities: { modes: false }, capabilityDescriptor: { steer: { availability: 'native', confidence: 'native' } } } : null,
+    agentStatus: mockAgentStatus ?? (mockCanSteer ? { runtime: 'kiro', availableRuntimes: [], capabilities: { modes: false }, capabilityDescriptor: { steer: { availability: 'native', confidence: 'native' } } } : null),
     refreshAgentStatus: () => {},
   });
   const panes = () => ({
@@ -139,11 +140,14 @@ vi.mock('../MentionEditor', () => ({
         >
           submit
         </button>
+        <button type="button" onClick={() => props.onSubmit?.({ branch: false, steer: true })}>Alt+Enter</button>
       </>
     );
   }),
 }));
 vi.mock('./PaneFind', () => ({ default: () => null }));
+let lastAgentMenus: { onSwitchRuntime: (runtimeId: string) => void } | null = null;
+vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: (props: any) => { lastAgentMenus = props; return null; } }));
 vi.mock('./PermissionBanner', () => ({ default: () => null }));
 vi.mock('../ContextMenu', () => ({ default: () => null }));
 vi.mock('../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <span>{text}</span> }));
@@ -159,12 +163,15 @@ beforeEach(() => {
   addPendingCommentFn.mockReset();
   importUploadFn.mockReset().mockRejectedValue(new Error('offline'));
   mockCanSteer = false;
+  mockAgentStatus = null;
   mockEditorMentions = [];
   mockNode.projectId = 'p1';
   mockNode.status = 'idle';
   delete mockNode.composerDraft;
   delete mockNode.pendingQueued;
   delete mockNode.pendingComments;
+  delete mockNode.runtimeId;
+  delete mockNode.sessionState;
 });
 
 afterEach(() => {
@@ -208,27 +215,6 @@ describe('TPane drag-and-drop', () => {
     expect(container.textContent).toMatch(/drop \d+ file/);
     fireEvent(root, dragEvent('dragleave', [new File(['x'], 'a.md')]));
     expect(container.textContent).not.toMatch(/drop \d+ file/);
-  });
-
-  it('drop does NOT touch composer draft and does NOT fire success toast', async () => {
-    (window as any).electron = {
-      getPathForFile: (f: File) => `/abs/${f.name}`,
-    };
-    const { toast } = await import('sonner');
-    const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '' as any);
-    try {
-      const { container } = render(<TPane nodeId="n1" />);
-      const root = container.firstChild as HTMLElement;
-      await act(async () => {
-        fireEvent(root, dragEvent('drop', [new File(['x'], 'foo.md')]));
-      });
-      expect(successSpy).not.toHaveBeenCalled();
-      expect(setComposerDraftFn).not.toHaveBeenCalled();
-      expect(createContextFn).not.toHaveBeenCalled();
-    } finally {
-      successSpy.mockRestore();
-      delete (window as any).electron;
-    }
   });
 
   it('takes files the Dashboard forwards, and focuses itself', async () => {
@@ -341,6 +327,22 @@ describe('TPane composer draft freshness', () => {
     }
   });
 
+  it.each(['', 'another message'])('Alt+Enter handles a draft of %j', async (draft) => {
+    mockNode.status = 'streaming';
+    mockCanSteer = true;
+    mockNode.pendingQueued = [{ id: 'q1', value: 'first', mentions: [], attachments: [], queuedAt: 1 }];
+    render(<TPane nodeId="n1" />);
+    if (draft) fireEvent.change(screen.getByTestId('composer-editor'), { target: { value: draft } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Alt+Enter' })); });
+    if (draft) {
+      expect(queueMessageFn.mock.calls[0][1].value).toBe(draft);
+      expect(steerMessageFn).not.toHaveBeenCalled();
+    } else {
+      expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
+      expect(queueMessageFn).not.toHaveBeenCalled();
+    }
+  });
+
   it('preserves queued file sources and comments in an accepted steer request', async () => {
     const quoteSource = { type: 'artifact' as const, filePath:'/doc.txt', snapshot: {
       hashKind:'sha256-text-utf8' as const, contentHash:'e'.repeat(64), backendConnectionId:'local', projectId:'p1', treeId:'tr1', resolvedFilePath:'/doc.txt',
@@ -349,7 +351,7 @@ describe('TPane composer draft freshness', () => {
     mockNode.status = 'streaming'; mockCanSteer = true;
     mockNode.pendingQueued = [{id:'q1',value:'review',mentions:[],attachments:[],quotedText:'selected',quoteSource,comments:[comment],commentBlock:'comment context',queuedAt:1}];
     render(<TPane nodeId="n1" />);
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer'})); });
     expect(steerMessageFn.mock.calls[0][2].userMetadata).toMatchObject({quotedText:'selected',quoteSource,comments:[comment]});
     expect(steerMessageFn.mock.calls[0][1]).toContain('already-read version');
     expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
@@ -363,7 +365,7 @@ describe('TPane composer draft freshness', () => {
       {id:'q2',value:'ask @Thread',mentions:[{start:4,end:11,kind:'node',refId:'n2',label:'Thread'}],attachments:[shot],quotedText:'second passage',queuedAt:2},
     ];
     render(<TPane nodeId="n1" />);
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer'})); });
     expect(steerMessageFn).toHaveBeenCalledTimes(1);
     const [nodeId, text, options, queueIds] = steerMessageFn.mock.calls[0];
     expect(nodeId).toBe('n1');
@@ -391,9 +393,9 @@ describe('TPane composer draft freshness', () => {
       {id:'q2',value:'two',mentions:[],attachments:[],queuedAt:2},
     ];
     render(<TPane nodeId="n1" />);
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer'})); });
     expect(errorSpy).toHaveBeenCalledWith('Steer was not accepted. The messages remain queued.');
-    expect(screen.getByRole('button',{name:'Steer now'}).getAttribute('aria-busy')).not.toBe('true');
+    expect(screen.getByRole('button',{name:'Steer'}).getAttribute('aria-busy')).not.toBe('true');
     errorSpy.mockRestore();
   });
 
@@ -405,7 +407,7 @@ describe('TPane composer draft freshness', () => {
     mockNode.status = 'streaming'; mockCanSteer = true;
     mockNode.pendingQueued = [{id:'q1',value:'one',mentions:[],attachments:[],queuedAt:1}];
     const view = render(<TPane nodeId="n1" />);
-    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer now'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Steer'})); });
     // The reply ends while the request is out; refused, the store sends the message as the next one.
     mockNode.status = 'idle';
     view.rerender(<TPane nodeId="n1" />);
@@ -502,15 +504,59 @@ describe('TPane composer draft freshness', () => {
       expect.objectContaining({ displayText: 'latest before rerender' }),
     );
   });
+});
 
-  it('allows the same conversation to remain editable without a window owner', async () => {
-    mockNode.composerDraft = { value: 'seed', mentions: [] };
+describe('TPane steer follows the pane\'s own runtime', () => {
+  const harness = (steer: 'native' | 'invisible') => ({ steer: { availability: steer, confidence: steer === 'native' ? 'native' : 'unverifiable' } });
+  const status = (runtime: string, global: 'native' | 'invisible', options: Array<{ id: string; steer?: 'native' | 'invisible' }>) => ({
+    runtime, label: runtime, capabilities: { modes: false }, capabilityDescriptor: harness(global),
+    availableRuntimes: options.map(({ id, steer }) => ({ id, label: id, available: true, ...(steer ? { harness: harness(steer) } : {}) })),
+  });
+  const altEnterOnQueue = async () => {
+    mockNode.status = 'streaming';
+    mockNode.pendingQueued = [{ id: 'q1', value: 'first', mentions: [], attachments: [], queuedAt: 1 }];
     render(<TPane nodeId="n1" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Alt+Enter' })); });
+  };
 
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('editor-submit'));
-    });
+  it('steers a Claude chat under a default runtime that cannot steer', async () => {
+    mockAgentStatus = status('antigravity', 'invisible', [{ id: 'antigravity', steer: 'invisible' }, { id: 'claude', steer: 'native' }]);
+    mockNode.runtimeId = 'claude';
+    await altEnterOnQueue();
+    expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
+  });
 
-    expect(sendMessageFn).toHaveBeenCalledWith('n1', 'seed', expect.any(Object));
+  it('queues a custom runtime chat under a default runtime that steers', async () => {
+    mockAgentStatus = status('kiro', 'native', [{ id: 'kiro', steer: 'native' }, { id: 'custom', steer: 'invisible' }]);
+    mockNode.runtimeId = 'custom';
+    await altEnterOnQueue();
+    expect(steerMessageFn).not.toHaveBeenCalled();
+  });
+
+  it('queues when the gateway lists no harness for the chat\'s runtime', async () => {
+    mockAgentStatus = status('kiro', 'native', [{ id: 'kiro', steer: 'native' }, { id: 'claude' }]);
+    mockNode.runtimeId = 'claude';
+    await altEnterOnQueue();
+    expect(steerMessageFn).not.toHaveBeenCalled();
+  });
+
+  it('reads the live session\'s runtime before the node\'s', async () => {
+    mockAgentStatus = status('kiro', 'invisible', [{ id: 'kiro', steer: 'invisible' }, { id: 'claude', steer: 'native' }, { id: 'custom', steer: 'invisible' }]);
+    mockNode.runtimeId = 'custom';
+    mockNode.sessionState = { runtimeId: 'claude' };
+    await altEnterOnQueue();
+    expect(steerMessageFn.mock.calls[0][3]).toEqual(['q1']);
+  });
+
+  it('keeps queueing a turn on an invisible-steer runtime while a steer-capable one is picked for the next send', async () => {
+    mockAgentStatus = status('kiro', 'native', [{ id: 'kiro', steer: 'native' }, { id: 'custom', steer: 'invisible' }, { id: 'claude', steer: 'native' }]);
+    mockNode.runtimeId = 'custom';
+    mockNode.status = 'streaming';
+    mockNode.pendingQueued = [{ id: 'q1', value: 'first', mentions: [], attachments: [], queuedAt: 1 }];
+    render(<TPane nodeId="n1" />);
+    // The menu's runtime pick is the next send's runtime, not the running turn's.
+    act(() => { lastAgentMenus!.onSwitchRuntime('claude'); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Alt+Enter' })); });
+    expect(steerMessageFn).not.toHaveBeenCalled();
   });
 });

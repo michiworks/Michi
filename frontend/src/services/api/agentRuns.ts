@@ -71,11 +71,6 @@ export async function spawnAgentRun(request: SpawnAgentRunRequestV1, signal?: Ab
   return locatedAgentResource(connectionId, parseAgentRunDtoV1(field(payload, 'run')));
 }
 
-export async function getAgentRun(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<AgentRunDtoV1>> {
-  const payload = await jsonResponse(await backendFetch(`${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}`, { signal }), 'getAgentRun');
-  return locatedAgentResource(identity.backendConnectionId, parseAgentRunDtoV1(field(payload, 'run')));
-}
-
 export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<Omit<AgentRunDetailV1, 'delegation'> & { delegation: RunDelegation | null }>> {
   const payload = await jsonResponse(await backendFetch(`${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}`, { signal }), 'getAgentRunDetail');
   if (!payload || typeof payload !== 'object') throw new Error('getAgentRunDetail returned a malformed payload');

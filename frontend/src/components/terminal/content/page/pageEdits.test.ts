@@ -10,8 +10,6 @@ import {
   insertOp,
   isEditableBlock,
   isEditedBlock,
-  releaseOp,
-  staleTargetOf,
   textChanges,
   toggledChecklist,
   updateOp,
@@ -31,11 +29,9 @@ describe('which blocks a person may edit', () => {
     expect(isEditableBlock({ type: 'markdown', text: 'no id' })).toBe(false);
   });
 
-  it('reads the edit mark and the agent note target', () => {
+  it('reads the edit mark', () => {
     expect(isEditedBlock(md)).toBe(true);
     expect(isEditedBlock(list)).toBe(false);
-    expect(staleTargetOf({ type: 'callout', id: 'n', text: 'May be outdated', staleFor: 'md' })).toBe('md');
-    expect(staleTargetOf(md)).toBeNull();
   });
 });
 
@@ -104,12 +100,10 @@ describe('adding blocks', () => {
 
   it('inserts after the block, without an id (Michi assigns one)', () => {
     expect(insertOp('b1', '## Hi')).toEqual({ op: 'insert', after: 'b1', block: { type: 'markdown', text: '## Hi' } });
-    expect(insertOp(null, 'Top')).toEqual({ op: 'insert', after: null, parent: null, block: { type: 'markdown', text: 'Top' } });
   });
 
-  it('deletes and releases by id', () => {
+  it('deletes by id', () => {
     expect(deleteOps(['a', 'b'])).toEqual([{ op: 'delete', id: 'a' }, { op: 'delete', id: 'b' }]);
-    expect(releaseOp('a')).toEqual({ op: 'release', id: 'a' });
   });
 });
 
@@ -134,12 +128,11 @@ describe('drafts', () => {
 });
 
 describe('fingerprints', () => {
-  it('tell a block by what it says and, for a piece, the block it came from', () => {
+  it('tell a block by what it says', () => {
     const b: MichiPageBlock = { type: 'markdown', id: 'b', text: 'Words' };
     expect(blockFingerprint(b)).toBe(blockFingerprint({ ...b, sources: [{ sessionId: 's' }], edit: { at: 1, anchor: null } }));
     expect(blockFingerprint(b)).not.toBe(blockFingerprint({ ...b, text: 'Other' }));
     expect(blockFingerprint(b)).not.toBe(blockFingerprint({ ...b, type: 'heading' }));
-    expect(blockFingerprint(b, 'x')).not.toBe(blockFingerprint(b, 'y'));
     expect(blockFingerprint(list)).not.toBe(blockFingerprint(toggledChecklist(list, 1)!));
   });
 });

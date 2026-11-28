@@ -3,7 +3,6 @@ import { reduceNodes } from './chatReducers';
 import { mapMessageRow } from './chatHydration';
 import type { ChatNodeState } from './chatTypes';
 import { buildResumePrompt } from './turnInterruption';
-import { serializeMessageRowsForNode } from './workspacePersistence';
 
 function streamingNode(): Record<string, ChatNodeState> {
   return {
@@ -47,7 +46,7 @@ describe('the turn-end mark on an answer', () => {
     expect(nodes.n1.messages[1].turnEnd).toBe('stopped');
   });
 
-  it('is read back from the stored row, and a write-back keeps it', () => {
+  it('is read back from the stored row', () => {
     const assistant = mapMessageRow({ id: 'a1', node_id: 'n1', role: 'assistant', content: 'Half done.', metadata: JSON.stringify({ turnEnd: 'max_tokens', plan: [] }) });
     expect(assistant.turnEnd).toBe('max_tokens');
     const continuation = mapMessageRow({
@@ -55,8 +54,6 @@ describe('the turn-end mark on an answer', () => {
       metadata: JSON.stringify({ autoContinue: { n: 1, of: 3, reason: 'max_tokens', fromTurnId: 't1' } }),
     });
     expect(continuation.autoContinue?.n).toBe(1);
-    const [row] = serializeMessageRowsForNode({ n1: { ...streamingNode().n1, messages: [assistant] } }, 'n1');
-    expect(JSON.parse(row.metadata!)).toMatchObject({ turnEnd: 'max_tokens' });
   });
 });
 

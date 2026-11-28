@@ -26,6 +26,9 @@
 .spaces-home__head { display: flex; flex-direction: column; gap: 8px; }
 .spaces-home__head .area-settings__kicker { margin: 0; }
 .spaces-home__head .spaces-home__title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* The date or count beside a title sits on the title's (first) baseline; the buttons beside it stay centred. */
+.spaces-home__title-row > .spaces-home__title:has(+ :is(.spaces-home__date, .all-tasks__count)),
+.spaces-home__title-row > :is(.spaces-home__date, .all-tasks__count) { align-self: baseline; }
 .spaces-home__title {
   margin: 0;
   color: var(--term-fg);
@@ -99,8 +102,12 @@
 .spaces-space .michi-doc-block:has([data-native-database][data-presentation='page']) > .michi-doc-edited { display: none; }
 
 /* ── Compact form: a page in a pane ───────────────────────────── */
-.michi-doc--compact .branches-layout { width: calc(100% - 28px); padding: 16px 0 40px; grid-template-columns: minmax(0, 1fr); }
-.michi-doc--compact .branches-document { padding: 26px 24px 36px 60px; }
+/* No sheet: in a pane the page lies flat on the pane's surface, like the chat beside it
+   and the page opened full screen. In flow, so no edge and no shadow (TK-24). Its blocks
+   keep their chrome in a toolbar, not in a left margin, so both sides take the
+   24px the loading form uses. */
+.michi-doc--compact .branches-layout { width: 100%; padding: 0; grid-template-columns: minmax(0, 1fr); }
+.michi-doc--compact .branches-document { border: 0; box-shadow: none; background: transparent; padding: 20px 24px 40px; }
 .michi-doc--compact .michi-doc-title { font-size: 22px; }
 .page-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; color: var(--term-fg); }
 .page-pane-header {
@@ -113,6 +120,10 @@
 .page-pane-visibility { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
 .page-pane-actions { display: flex; gap: 2px; margin-left: auto; flex: none; }
 .page-pane-notice { margin: 8px 16px 0; color: var(--term-muted); font-size: var(--fs-xs); }
+.page-pane-pending { flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; padding: 20px 24px; }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .page-pane-pending { padding: 16px; }
+}
 
 /* ── Spaces list (the Workspaces table's form) ────────────────── */
 .spaces-page { flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; padding: 40px clamp(24px, 4vw, 56px); color: var(--term-fg); }

@@ -44,6 +44,9 @@ const config: KnipConfig = {
         'src/services/metaAgentMetricsWorker.ts!',
         'src/services/backgroundReadWorker.ts!',
         'src/services/searchWorker.ts!',
+        'src/services/backupArchiveWorker.ts!',
+        // The script workflow sandbox, a worker thread loaded by name (services/workflows/runner/vmPool.ts).
+        'src/services/workflows/runner/worker.ts!',
         'src/agents/pi/piSdkBundle.ts!',
         'test/**/*.test.ts',
         'scripts/**/*.{ts,mjs,cjs}',
@@ -52,6 +55,14 @@ const config: KnipConfig = {
     },
     shared: {
       entry: ['src/index.ts!'],
+      project: ['src/**/*.ts!'],
+    },
+    review: {
+      entry: [
+        'src/index.ts!',
+        'src/diff/index.ts!',
+        'test/**/*.test.ts',
+      ],
       project: ['src/**/*.ts!'],
     },
     runtime: {
@@ -96,6 +107,11 @@ const config: KnipConfig = {
   ignore: ['.claude/**', '**/dist/**', '**/build/**'],
   ignoreIssues: {
     [`${VENDOR_BLOCKS}/**`]: ['exports', 'types'],
+    // The Agent Run event vocabulary is a wire format: the backend writes some
+    // types as string literals (agentRunsRepository.ts 'recovery_started') and
+    // parseAgentRunEventV1 checks every type through Object.values(AgentRunEventType),
+    // which knip does not count as a use of each member.
+    'shared/src/agentRuns.ts': ['enumMembers'],
   },
   ignoreExportsUsedInFile: true,
   includeEntryExports: false,

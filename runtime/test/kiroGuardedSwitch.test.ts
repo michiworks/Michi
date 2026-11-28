@@ -78,9 +78,21 @@ const GUARDED: KiroGuardedAgentOptions = {
     baseOf: (modeId) => modeId.slice('michi-guarded--'.length),
 };
 
-/** The agents a Trust chat (or an Agent Run) on stores-builder switches to over one turn the host guards `guard`. */
-async function switchesFor(guard: HostTurnGuard, run = false): Promise<string[]> {
-    let current = 'stores-builder';
+const READ_ONLY_GUARDED: KiroGuardedAgentOptions = {
+    ...GUARDED,
+    ensureReadOnly: (base) => [...(base && base !== 'vibe' ? [`michi-guarded-ro--${base}`] : []), 'michi-guarded-ro'],
+    isGuarded: (modeId) => modeId.startsWith('michi-guarded'),
+    baseOf: (modeId) => modeId.replace(/^michi-guarded(-ro)?(--)?/, '') || null,
+};
+
+/**
+ * The agents a Trust chat (or an Agent Run, read-only with `access`) on
+ * `start` switches to over one turn the host guards `guard`; `unlisted`
+ * agents Kiro does not have.
+ */
+async function switchesFor(guard: HostTurnGuard, run = false,
+    opts: { access?: 'read_only' | 'read_write'; start?: string; guarded?: KiroGuardedAgentOptions; unlisted?: string[] } = {}): Promise<string[]> {
+    let current = opts.start ?? 'stores-builder';
     const switched: string[] = [];
     const client = { async *prompt() { yield { sessionUpdate: 'turn_end', stopReason: 'end_turn' }; } };
     const runtime = {
@@ -88,16 +100,20 @@ async function switchesFor(guard: HostTurnGuard, run = false): Promise<string[]>
         engine: 'v3',
         flavor: KIRO_FLAVOR,
         approveForMe: false,
-        guardedAgent: GUARDED,
+        guardedAgent: opts.guarded ?? GUARDED,
         guardedFallbacks: { get: () => undefined, set: () => {}, delete: () => {} },
         ensureClient: async () => client,
         getClient: () => client,
         getCurrentMode: () => current,
         getCurrentModel: () => null,
-        setMode: async (_sid: string, modeId: string) => { switched.push(modeId); current = modeId; },
+        setMode: async (_sid: string, modeId: string) => {
+            if (opts.unlisted?.includes(modeId)) throw new Error('Internal error');
+            switched.push(modeId);
+            current = modeId;
+        },
     } as unknown as AcpAgentRuntime;
     const session = new AcpAgentSession('node', 'sid', runtime, '/w', run
-        ? { owner: headless('node'), permissionBroker: { requestPermission: async () => 'deny' } }
+        ? { owner: headless('node'), permissionBroker: { requestPermission: async () => 'deny' }, ...(opts.access ? { workspaceAccess: opts.access } : {}) }
         : { owner: interactive('node') });
     for await (const _event of session.send('review this')) { /* drain */ }
     return switched;
@@ -110,6 +126,26 @@ test('a read-only workflow step runs on the guarded copy, as any guarded turn do
 
 test('an Agent Run runs every turn on the guarded copy: its broker, not the agent\'s pre-approved tools, decides each call', async () => {
     assert.deepEqual(await switchesFor('none', true), ['michi-guarded--stores-builder']);
+});
+
+test('a read-only Agent Run runs on a copy that pre-approves no reads (A2); a read-write one on the guarded copy', async () => {
+    const guarded = READ_ONLY_GUARDED;
+    assert.deepEqual(await switchesFor('none', true, { access: 'read_only', guarded }), ['michi-guarded-ro--stores-builder']);
+    assert.deepEqual(await switchesFor('none', true, { access: 'read_write', guarded }), ['michi-guarded--stores-builder']);
+    // v3's default mode has no file to copy: the stand-in, where a guarded chat turn would keep vibe.
+    assert.deepEqual(await switchesFor('none', true, { access: 'read_only', guarded, start: 'vibe' }), ['michi-guarded-ro']);
+    // A copy written after this kiro-cli started is one it does not list: the stand-in, which every kiro-cli lists.
+    assert.deepEqual(await switchesFor('none', true, { access: 'read_only', guarded, unlisted: ['michi-guarded-ro--stores-builder'] }),
+        ['michi-guarded-ro']);
+    // Already on it: no switch.
+    assert.deepEqual(await switchesFor('none', true, { access: 'read_only', guarded, start: 'michi-guarded-ro--stores-builder' }), []);
+});
+
+test('a read-only Agent Run Kiro can switch to no such copy does not run', async () => {
+    await assert.rejects(switchesFor('none', true, { access: 'read_only', guarded: READ_ONLY_GUARDED,
+        unlisted: ['michi-guarded-ro--stores-builder', 'michi-guarded-ro'] }), /pre-approves no reads, so nothing ran/);
+    await assert.rejects(switchesFor('none', true, { access: 'read_only', guarded: { ...READ_ONLY_GUARDED,
+        ensureReadOnly: () => { throw new Error('agents folder is read-only'); } } }), /so nothing ran: agents folder is read-only/);
 });
 
 test('a Kiro runtime takes a workflow lane only with a guarded agent, which a Meta agent runtime never has', () => {

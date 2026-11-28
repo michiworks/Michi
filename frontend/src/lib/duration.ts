@@ -43,3 +43,20 @@ export function spokenDuration(ms: number, options: DurationOptions = {}): strin
   return join(durationParts(ms, options), (n, u, digits = 0) =>
     new Intl.NumberFormat('en', { style: 'unit', unit: SPOKEN_UNIT[u], unitDisplay: 'long', maximumFractionDigits: digits }).format(n));
 }
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+/** How long something has waited, to the minute: "<1m", "8m", "2h 10m", "3d". */
+export function formatWaitAge(ms: number): string {
+  if (ms < MINUTE_MS) return '<1m';
+  if (ms < DAY_MS) return formatDuration(Math.floor(ms / MINUTE_MS) * MINUTE_MS, { live: true });
+  return `${Math.floor(ms / DAY_MS)}d`;
+}
+
+/** formatWaitAge in words, for screen readers: "less than a minute", "2 hours 10 minutes", "3 days". */
+export function spokenWaitAge(ms: number): string {
+  if (ms < MINUTE_MS) return 'less than a minute';
+  if (ms < DAY_MS) return spokenDuration(Math.floor(ms / MINUTE_MS) * MINUTE_MS, { live: true });
+  return new Intl.NumberFormat('en', { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(Math.floor(ms / DAY_MS));
+}

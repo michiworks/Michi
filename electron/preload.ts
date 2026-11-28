@@ -119,6 +119,7 @@ else document.addEventListener('DOMContentLoaded', markVibrancy, { once: true })
 
 const electronBridge = {
   openExternal(url: string): void { send('app:openExternal', url); },
+  openOutlookMessage(itemId: string): Promise<boolean> { return invoke('app:openOutlookMessage', itemId); },
   onOpenUrl(handler: (url: string) => void): () => void {
     return on('app:openUrl', handler);
   },
@@ -170,6 +171,10 @@ const electronBridge = {
   /** Relaunch the app (used after self-update). */
   relaunch(): void {
     send('app:relaunch');
+  },
+  /** The UI token of the backend this app forked, for writes only the UI may make; null otherwise. */
+  uiToken(): Promise<string | null> {
+    return invoke('desktop:uiToken');
   },
   /** Always-on backend (macOS LaunchAgent) status. */
   getBackgroundServiceStatus(): Promise<BackgroundServiceStatus> {

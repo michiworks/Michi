@@ -1,8 +1,9 @@
 import type { CSSProperties } from 'react';
 
 /**
- * Palette colours for an agent's or a run's Markdown result, the transcript's
- * set: body text in --term-fg, list markers a step dimmer. Each
+ * Palette colours for an agent's or a run's Markdown result (and a CR's
+ * description and comments in the Review), the transcript's set: body text
+ * in --term-fg, list markers a step dimmer. Each
  * MarkdownContent passes them itself: its `.prose` element declares the
  * typography plugin's light-theme grays, which win over the theme block
  * index.css keeps in `@layer base`. Without `--tw-prose-code`, inline code

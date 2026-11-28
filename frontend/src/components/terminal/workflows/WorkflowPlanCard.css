@@ -1,0 +1,240 @@
+/* A script workflow's plan card (WorkflowPlanCard.tsx): the chat's workflow
+   card shell (WorkflowRunCard.css) with numbered plain-language steps, model
+   buttons, View script, and Start and Cancel. */
+.wf-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wf-plan-card .workflow-run-card__title {
+  margin: 0;
+}
+.wf-plan-origin {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+/* Why a saved recipe still waits for Start, and a model that can't run now. */
+.wf-plan-why {
+  margin: 0;
+  color: var(--term-waiting-text);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+
+.wf-plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wf-plan-step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+  color: var(--term-fg);
+  font-size: var(--fs-md);
+  line-height: 24px;
+}
+.wf-plan-n {
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.wf-plan-by {
+  color: var(--term-mid);
+}
+
+/* A role's model, a button: rounded as buttons are (TK-20), not a pill. */
+.wf-plan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  background: var(--term-surface);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-md);
+  line-height: 22px;
+  white-space: nowrap;
+  vertical-align: 1px;
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.wf-plan-chip[data-static] {
+  cursor: default;
+}
+.wf-plan-chip[data-unavailable] {
+  border-color: color-mix(in srgb, var(--term-select) 35%, var(--term-line));
+  color: var(--term-waiting-text);
+}
+.wf-plan-chip[aria-expanded='true'] {
+  background: var(--term-hover-bg, var(--term-alt));
+}
+button.wf-plan-chip:not(:disabled):active {
+  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
+}
+@media (hover: hover) {
+  button.wf-plan-chip:not(:disabled):hover {
+    background: var(--term-hover-bg, var(--term-alt));
+  }
+}
+button.wf-plan-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.wf-plan-edit {
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+.wf-plan-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.wf-plan-script-cap {
+  margin: 0;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+.wf-plan-add { color: var(--term-digest); }
+.wf-plan-del { color: var(--term-danger-text); }
+.wf-plan-script {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  white-space: pre;
+  font-variant-ligatures: none;
+}
+.wf-plan-script:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+/* A line Michi changed in meta before Start (U15). */
+.wf-plan-changed {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in srgb, var(--term-digest) 16%, transparent);
+  color: var(--term-fg);
+}
+
+.wf-plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-plan-spacer { flex: 1; }
+.wf-plan-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+  text-decoration-color: var(--term-line-s);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .wf-plan-link:hover { color: var(--term-fg); }
+}
+.wf-plan-btn {
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid var(--term-line-s);
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-mid);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.wf-plan-btn[data-variant='primary'] {
+  border-color: var(--term-fg);
+  background: var(--term-fg);
+  color: var(--term-bg);
+  font-weight: 600;
+}
+.wf-plan-btn:not(:disabled):active {
+  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
+}
+.wf-plan-btn[data-variant='primary']:not(:disabled):active {
+  background: color-mix(in srgb, var(--term-fg) 80%, var(--term-surface));
+}
+@media (hover: hover) {
+  .wf-plan-btn:not(:disabled):hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+  .wf-plan-btn[data-variant='primary']:not(:disabled):hover { background: color-mix(in srgb, var(--term-fg) 88%, var(--term-surface)); color: var(--term-bg); }
+}
+.wf-plan-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.wf-plan-btn[data-variant='primary']:disabled {
+  opacity: 1;
+  border-color: var(--term-alt2);
+  background: var(--term-alt2);
+  color: var(--term-muted);
+}
+.wf-plan-btn[aria-busy='true'] {
+  cursor: progress;
+}
+.wf-plan-error {
+  color: var(--term-danger-text);
+  font-size: var(--fs-xs);
+}
+
+/* Cancelled or replaced: one line. */
+.wf-plan-card--gone {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 14px;
+}
+.wf-plan-title-inline {
+  color: var(--term-fg);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.wf-plan-gone {
+  margin-left: auto;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+
+/* Touch: buttons are 40px; a chip shows 32px and an ::after grows its hit area to 40 without growing the line (ST-21). */
+@media (pointer: coarse) {
+  .wf-plan-chip { position: relative; min-height: 32px; margin-block: 2px; }
+  button.wf-plan-chip::after { content: ''; position: absolute; inset: -4px 0; }
+  .wf-plan-btn { height: 40px; padding: 0 16px; }
+  .wf-plan-link { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-plan-chip, .wf-plan-btn { transition: none; }
+}
+:root[data-reduce-motion='on'] .wf-plan-chip,
+:root[data-reduce-motion='on'] .wf-plan-btn { transition: none; }

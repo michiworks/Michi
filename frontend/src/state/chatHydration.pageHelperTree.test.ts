@@ -29,11 +29,6 @@ describe('hydrateBackendWorkspaces — page helper trees', () => {
     const state = hydrateBackendWorkspaces([workspace('t-helper')]);
     expect(state.projects[0].activeTreeId).toBe('t-chat');
   });
-
-  it('keeps a requested ordinary tree', () => {
-    const state = hydrateBackendWorkspaces([workspace('t-chat')]);
-    expect(state.projects[0].activeTreeId).toBe('t-chat');
-  });
 });
 
 describe('hydrateBackendWorkspaces — maintenance trees', () => {

@@ -4,6 +4,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { PaneComposerActions, composerGlyph } from './PaneComposerActions';
 import { FollowUpRow } from '../FollowUpRow';
 
+import { kbd } from '../../lib/platform';
+
+const layout = vi.hoisted(() => ({ phone: false }));
+vi.mock('../../hooks/usePhoneLayout', () => ({ usePhoneLayout: () => layout.phone }));
+
 function renderActions(
   overrides: Partial<React.ComponentProps<typeof PaneComposerActions>> = {},
 ) {
@@ -23,6 +28,37 @@ function renderActions(
 }
 
 describe('PaneComposerActions', () => {
+  it('steers from the toolbar and advertises the keyboard shortcut', () => {
+    const onSteer = vi.fn();
+    renderActions({ steer: { busy: false, count: 1, onSteer } });
+    const button = screen.getByRole('button', { name: 'Steer' });
+    expect(button.getAttribute('aria-keyshortcuts')).toBe('Alt+Enter');
+    expect(button.textContent).toContain(kbd('alt', 'enter'));
+    fireEvent.click(button);
+    expect(onSteer).toHaveBeenCalledOnce();
+  });
+
+  it('ignores repeat clicks while steering', () => {
+    const onSteer = vi.fn();
+    renderActions({ steer: { busy: true, count: 1, onSteer } });
+    const button = screen.getByRole('button', { name: 'Steering…' });
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(button);
+    expect(onSteer).not.toHaveBeenCalled();
+  });
+
+  it('shows only the icon and queue badge on a phone', () => {
+    layout.phone = true;
+    try {
+      renderActions({ steer: { busy: false, count: 2, onSteer: vi.fn() } });
+      const button = screen.getByRole('button', { name: 'Steer' });
+      expect(button.querySelector('svg')).toBeTruthy();
+      expect(button.textContent).toBe('2');
+    } finally {
+      layout.phone = false;
+    }
+  });
+
   it('omits Branch in surfaces that cannot create branches', () => {
     renderActions({ draftHasText: true, allowBranch: false });
     expect(screen.queryByRole('button', { name: /^Branch \(/ })).toBeNull();
@@ -60,7 +96,7 @@ describe('PaneComposerActions', () => {
     expect(button.getAttribute('title')).toBeNull();
   });
 
-  it('shares the right-facing split icon with follow-up branches', () => {
+  it('shares the icon with follow-up branches', () => {
     renderActions({ draftHasText: true });
     render(
       <FollowUpRow index={0} question="Another approach?" onContinue={vi.fn()} onBranch={vi.fn()} />,
@@ -69,12 +105,9 @@ describe('PaneComposerActions', () => {
     const composerIcon = screen.getByRole('button', { name: /^Branch \(/ }).querySelector('svg')!;
     const followUpIcon = screen.getByRole('button', { name: /^Branch follow-up/ }).querySelector('svg')!;
     for (const icon of [composerIcon, followUpIcon]) {
-      expect(icon.classList.contains('lucide-split')).toBe(true);
-      expect(icon.classList.contains('rotate-90')).toBe(true);
       expect(icon.getAttribute('aria-hidden')).toBe('true');
     }
     expect(composerIcon.innerHTML).toBe(followUpIcon.innerHTML);
-    expect(composerIcon.getAttribute('width')).toBe('16');
   });
 
   it('names one glyph per send state, so only a change of state swaps it', () => {

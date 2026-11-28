@@ -59,12 +59,25 @@ describe('task database API', () => {
       .mockResolvedValueOnce(json({ views: [], viewsRevision: 1 }))
       .mockResolvedValueOnce(json({ error: { code: 'stale_revision', message: 'All tasks views changed' } }, 409));
     vi.stubGlobal('fetch', fetchMock);
-    expect(await fetchAllTasks()).toEqual({ sources: [], rows: [], views: [], viewsRevision: 0 });
+    expect(await fetchAllTasks('local')).toEqual({ sources: [], rows: [], views: [], viewsRevision: 0 });
     expect(String(fetchMock.mock.calls[0][0])).toContain('/spaces-home/all-tasks');
     const ops = [{ op: 'view.delete' as const, id: 'tasks-table' }];
     expect(await saveAllTasksViews({ revision: 0, ops })).toEqual({ views: [], viewsRevision: 1 });
     expect(String(fetchMock.mock.calls[1][0])).toContain('/spaces-home/all-tasks/views');
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ revision: 0, ops }) });
     await expect(saveAllTasksViews({ revision: 0, ops })).rejects.toMatchObject({ status: 409, message: 'All tasks views changed' });
+  });
+
+  it('reads a remote connection\'s All tasks with its databases and workspaces named for that connection', async () => {
+    const statuses = [{ value: 'todo', label: 'To do' }];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json({
+      sources: [{ workspaceId: 'ws-1', workspaceName: 'Far', databaseId: 'db-1', revision: 2, statuses }],
+      rows: [{ databaseId: 'db-1', row: { id: 'r1', values: { threads: ['n1'] } } }],
+      views: [], viewsRevision: 0,
+    })));
+    const dto = await fetchAllTasks('host');
+    expect(dto.sources[0]).toMatchObject({ workspaceId: 'remote:host:ws-1', databaseId: 'remote:host:db-1' });
+    // Row ids and the conversation ids cells hold stay the remote backend's own.
+    expect(dto.rows[0]).toMatchObject({ databaseId: 'remote:host:db-1', row: { id: 'r1', values: { threads: ['n1'] } } });
   });
 });

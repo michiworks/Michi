@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { MapCard } from './MapCard';
 import type { ChatNodeState } from '../../../state/chatTypes';
@@ -64,5 +64,24 @@ describe('MapCard (B effects)', () => {
       onToggle={() => {}} onOpenPane={() => {}}
       node={node({ title: 'X', lastAssistantAt: NOW, viewedAt: NOW - 1000 })} unread />);
     expect(container.querySelector('[data-unread="true"]')).not.toBeNull();
+  });
+});
+
+describe('MapCard merge block', () => {
+  it('dims a card a Merge would refuse, says why on keyboard focus, and keeps its focused head when that clears', () => {
+    const props = { now: NOW, ribbon: null, expanded: false, onOpenPane: () => {}, node: node({ title: 'X' }) };
+    const { container, rerender } = render(<MapCard {...props} mergeBlockedReason="Merge needs chats from one thread." />);
+    const card = container.querySelector('[data-map-node="n1"]') as HTMLElement;
+    const head = screen.getByRole('button', { name: 'X' });
+    expect(card.classList.contains('map-card--blocked')).toBe(true);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    act(() => { head.focus(); });
+    expect(screen.getByRole('tooltip').textContent).toBe('Merge needs chats from one thread.');
+
+    rerender(<MapCard {...props} />);
+    expect(card.classList.contains('map-card--blocked')).toBe(false);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(screen.getByRole('button', { name: 'X' })).toBe(head);
+    expect(document.activeElement).toBe(head);
   });
 });

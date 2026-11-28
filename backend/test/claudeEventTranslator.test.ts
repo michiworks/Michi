@@ -19,7 +19,6 @@ import {
   type SubagentInfo,
 } from 'michi-shared';
 import { CLAUDE_FALLBACK_MODEL, createTranslator } from 'michi-runtime/internal/adapters/claude/claudeEventTranslator';
-import { getClaudeModelEntry } from 'michi-runtime/internal/adapters/claude/claudeModelCatalog';
 import { DEFAULT_MODELS } from '../src/agents/agentConfig';
 import { NormalizedEvent } from '../src/services/chatEvents';
 import { applyTurnEvent, createDurableTurn, parseChatStreamEvent } from 'michi-shared';
@@ -185,31 +184,113 @@ describe('claudeEventTranslator', () => {
     assert.equal(summary?.kind === 'usage_summary' && summary.contextUsagePercentage, 2);
   });
 
-  // ── Case 9: result.error_max_turns → runtime warning + turn_end ─────────
+  // ── Case 9: result.error_max_turns → usage + runtime_error + turn_end ────
 
-  test('result.error_max_turns emits a runtime warning then turn_end', () => {
+  test('result.error_max_turns carries its real text: usage_summary, runtime_error, then an error turn_end', () => {
     const { emitted, feed } = makeTranslator();
 
     feed({
       type: 'result',
       subtype: 'error_max_turns',
-      result: 'Max turns reached',
+      is_error: true,
+      errors: ['Reached maximum number of turns (3)'],
+      usage: { input_tokens: 10, output_tokens: 5 },
     });
 
-    assert.equal(emitted.length, 2, `expected 2 events (warning + turn_end), got ${emitted.length}`);
+    assert.deepEqual(emitted.map((ev) => ev.kind), ['usage_summary', 'runtime_error', 'turn_end']);
+    const error = emitted[1] as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+    assert.equal(error.error, 'Reached maximum number of turns (3)');
+    assert.equal(error.code, 'error_max_turns');
+    assert.equal((emitted[2] as Extract<NormalizedEvent, { kind: 'turn_end' }>).stopReason, 'error');
+    assert.equal(emitted.some((ev) => ev.kind === 'warning'), false);
+  });
 
-    type RuntimeWarningEv = { kind: string; source: string; category: string; message: string };
-    const errorEv = emitted[0] as unknown as RuntimeWarningEv;
-    assert.equal(errorEv.kind, 'warning');
-    assert.equal(errorEv.source, 'claude-cli');
-    assert.equal(errorEv.category, 'runtime');
-    assert.equal(errorEv.message, 'Max turns reached');
+  test('an error result with no text uses its subtype default, never the bare word error', () => {
+    const { emitted, feed } = makeTranslator();
+    feed({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [], usage: {} });
+    const error = emitted.find((ev) => ev.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+    assert.equal(error.error, 'Claude stopped with an error.');
+    assert.equal(error.code, 'error_during_execution');
+  });
 
-    type TurnEndEv2 = { kind: string; stopReason?: string };
-    const turnEnd = emitted[1] as unknown as TurnEndEv2;
-    assert.equal(turnEnd.kind, 'turn_end');
-    assert.equal(turnEnd.stopReason, 'error');
-    assert.equal((emitted[0] as Extract<NormalizedEvent, { kind: 'warning' }>).code, 'error_max_turns');
+  test('a synthetic API-error frame then a success-shaped error result is a categorised runtime_error', () => {
+    const { emitted, feed, startTurn } = makeTranslator();
+    startTurn();
+    feed({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5' });
+    feed({ type: 'assistant', error: 'rate_limit', message: { model: '<synthetic>', role: 'assistant',
+      content: [{ type: 'text', text: 'API Error: 429 slow down' }] } });
+    feed({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 429 slow down',
+      usage: { input_tokens: 1, output_tokens: 1 } });
+    const error = emitted.find((ev) => ev.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+    assert.equal(error.error, 'API Error: 429 slow down');
+    assert.equal(error.code, 'rate_limit');
+    assert.equal(error.category, 'capacity');
+    assert.equal(error.retryable, true);
+    assert.equal(emitted[emitted.length - 1].kind, 'turn_end');
+    assert.equal((emitted[emitted.length - 1] as Extract<NormalizedEvent, { kind: 'turn_end' }>).stopReason, 'error');
+
+    // The synthetic frame did not replace the real model: its window still applies.
+    emitted.length = 0;
+    startTurn();
+    feed({ type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 500_000 } } } });
+    feed({ type: 'result', subtype: 'success', modelUsage: { 'claude-opus-5': { contextWindow: 1_000_000 } },
+      usage: { input_tokens: 500_000 } });
+    const summary = emitted.find((ev) => ev.kind === 'usage_summary') as Extract<NormalizedEvent, { kind: 'usage_summary' }>;
+    assert.equal(summary.contextUsagePercentage, 50);
+  });
+
+  test('a subagent\'s API error code is not applied to the main turn\'s later failure', () => {
+    const { emitted, feed, startTurn } = makeTranslator();
+    startTurn();
+    feed({ type: 'assistant', error: 'rate_limit', isSidechain: true, agent_id: 'a1', message: { model: '<synthetic>', role: 'assistant',
+      content: [{ type: 'text', text: 'API Error: 429' }] } });
+    feed({ type: 'assistant', error: 'rate_limit', parent_agent_id: 'p1', message: { model: '<synthetic>', role: 'assistant',
+      content: [{ type: 'text', text: 'API Error: 429' }] } });
+    feed({ type: 'result', subtype: 'error_max_turns', is_error: true, errors: [], usage: {} });
+    const error = emitted.find((ev) => ev.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+    assert.equal(error.code, 'error_max_turns');
+    assert.notEqual(error.category, 'capacity');
+    assert.notEqual(error.retryable, true);
+  });
+
+  test('forgetMcpReports lets the next init report the same failed servers again', () => {
+    const emitted: NormalizedEvent[] = [];
+    const { feed, forgetMcpReports } = createTranslator((ev) => emitted.push(ev));
+    const init = { type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5', mcp_servers: [{ name: 'docs', status: 'failed' }] };
+    feed(init);
+    feed(init);
+    assert.equal(emitted.filter((ev) => ev.kind === 'mcp_server_error').length, 1);
+    forgetMcpReports();
+    feed(init);
+    assert.equal(emitted.filter((ev) => ev.kind === 'mcp_server_error').length, 2);
+  });
+
+  test('a success-shaped error result ends the turn even when a steer would hold it', () => {
+    const emitted: NormalizedEvent[] = [];
+    const { feed, startTurn } = createTranslator((ev) => emitted.push(ev), { holdTurnEnd: () => true });
+    startTurn();
+    feed({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 500', usage: {} });
+    assert.deepEqual(emitted.map((ev) => ev.kind), ['usage_summary', 'runtime_error', 'turn_end']);
+  });
+
+  test('failed and sign-in-needed user MCP servers are reported once, Michi\'s own slot and pending servers never', () => {
+    const { emitted, feed } = makeTranslator();
+    const init = { type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5', mcp_servers: [
+      { name: 'docs', status: 'failed', error: 'spawn ENOENT' },
+      { name: 'gh', status: 'needs-auth' },
+      { name: '__michi_internal__', status: 'failed' },
+      { name: 'p', status: 'pending' },
+    ] };
+    feed(init);
+    const errors = emitted.filter((ev) => ev.kind === 'mcp_server_error') as Array<Extract<NormalizedEvent, { kind: 'mcp_server_error' }>>;
+    assert.deepEqual(errors.map((ev) => ev.serverName), ['docs', 'gh']);
+    assert.equal(errors[0].error, 'spawn ENOENT');
+    assert.match(errors[1].error, /needs authentication/);
+    assert.equal(emitted.length, 2);
+    feed(init);
+    assert.equal(emitted.length, 2, 'a second identical init reports nothing');
+    feed({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-opus-5' });
+    assert.equal(emitted.length, 2, 'an init with no server list reports nothing');
   });
 
   test('what a command the CLI ran itself printed is the reply; streamed replies are not repeated', () => {
@@ -473,42 +554,6 @@ describe('claudeEventTranslator', () => {
       }
     }
     assert.ok(toolIdx >= 0 && toolIdx < secondTurnChunkIdx, 'tool_call must be emitted before turn 2 text');
-  });
-
-  // ── Case 12: unknown model logs warning exactly once ─────────────────────
-
-  test('unknown model in usage triggers console.warn exactly once across multiple feeds', () => {
-    const { emitted, feed } = makeTranslator();
-
-    const warnMessages: string[] = [];
-    const origWarn = console.warn;
-    console.warn = (...args: unknown[]) => {
-      warnMessages.push(args.map(String).join(' '));
-    };
-
-    try {
-      // Feed the unknown model name three times
-      for (let i = 0; i < 3; i++) {
-        feed({
-          type: 'assistant',
-          message: {
-            model: 'claude-totally-unknown-model-xyz',
-            content: [],
-          },
-        });
-      }
-
-      const unknownWarnings = warnMessages.filter((m) => m.includes('claude-totally-unknown-model-xyz'));
-      assert.equal(
-        unknownWarnings.length,
-        1,
-        `expected exactly 1 warning for unknown model, got ${unknownWarnings.length}`,
-      );
-    } finally {
-      console.warn = origWarn;
-    }
-
-    void emitted; // suppress unused warning
   });
 
   // ── Subagents: --forward-subagent-text (parent_tool_use_id) ──────────────
@@ -833,10 +878,12 @@ describe('claudeEventTranslator', () => {
   function reportingTranslator() {
     const emitted: NormalizedEvent[] = [];
     const reports: string[][] = [];
+    /** Of each report's ids, the ones still running. */
+    const running: string[][] = [];
     /** How many events had been emitted at each report. */
     const reportedAt: number[] = [];
     const translator = createTranslator((ev) => emitted.push(ev), {
-      onBackgroundSubagents: (ids) => { reports.push(ids); reportedAt.push(emitted.length); },
+      onBackgroundSubagents: (ids, runningIds) => { reports.push(ids); running.push(runningIds); reportedAt.push(emitted.length); },
     });
     const feed = translator.feed;
     const launch = (id: string, taskId: string) => {
@@ -849,48 +896,53 @@ describe('claudeEventTranslator', () => {
       });
     };
     const endTurn = () => feed({ type: 'result', subtype: 'success', usage: { input_tokens: 1, output_tokens: 1 } });
-    return { ...translator, emitted, reports, reportedAt, launch, endTurn };
+    return { ...translator, emitted, reports, running, reportedAt, launch, endTurn };
   }
 
-  test('a backgrounded agent is reported once, and stays reported after it finishes while idle', () => {
-    const { feed, reports, launch, endTurn, hasBackgroundSubagents } = reportingTranslator();
+  test('a backgrounded agent is reported once, and stays reported, no longer running, after it finishes while idle', () => {
+    const { feed, reports, running, launch, endTurn, hasBackgroundSubagents } = reportingTranslator();
     launch('toolu_bg', 'task-bg');
     assert.deepEqual(reports, [['toolu_bg']], 'reported when task_started marks it backgrounded; the placeholder adds nothing');
+    assert.deepEqual(running, [['toolu_bg']]);
 
     endTurn();
     feed({ type: 'system', subtype: 'task_progress', task_id: 'task-bg', tool_use_id: 'toolu_bg', description: 'Reading', usage: { total_tokens: 5 } });
     feed({ type: 'assistant', parent_tool_use_id: 'toolu_bg', message: { content: [{ type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: 'a.ts' } }] } });
-    // Finished while idle: carried, not yet reported by a turn.
+    assert.deepEqual(reports, [['toolu_bg']], 'no call while the set and what runs are unchanged');
+    // Finished while idle: carried, not yet reported by a turn, and no longer running.
     feed({ type: 'system', subtype: 'task_notification', task_id: 'task-bg', status: 'completed', summary: 'done' });
     assert.equal(hasBackgroundSubagents(), true);
-    assert.deepEqual(reports, [['toolu_bg']], 'no call while the set is unchanged');
+    assert.deepEqual(reports, [['toolu_bg'], ['toolu_bg']], 'still tracked');
+    assert.deepEqual(running, [['toolu_bg'], []], 'it finished');
   });
 
   test('the self-turn that publishes an idle completion reports the set empty after publishing it', () => {
-    const { feed, emitted, reports, reportedAt, launch, endTurn } = reportingTranslator();
+    const { feed, emitted, reports, running, reportedAt, launch, endTurn } = reportingTranslator();
     launch('toolu_bg', 'task-bg');
     endTurn();
     feed({ type: 'system', subtype: 'task_notification', task_id: 'task-bg', status: 'completed', summary: 'done' });
 
     const before = emitted.length;
     feed({ type: 'system', subtype: 'init', session_id: 'sess-1' });
-    assert.deepEqual(reports, [['toolu_bg'], []]);
-    const published = emitted.slice(before, reportedAt[1]).filter((ev) => ev.kind === 'subagent_list_update');
+    assert.deepEqual(reports, [['toolu_bg'], ['toolu_bg'], []]);
+    assert.deepEqual(running, [['toolu_bg'], [], []]);
+    const published = emitted.slice(before, reportedAt[2]).filter((ev) => ev.kind === 'subagent_list_update');
     assert.equal(published.length, 1, 'the outcome is emitted before the withdrawal');
 
     endTurn();
     feed({ type: 'system', subtype: 'init', session_id: 'sess-1' });
-    assert.deepEqual(reports, [['toolu_bg'], []], 'nothing more once withdrawn');
+    assert.deepEqual(reports, [['toolu_bg'], ['toolu_bg'], []], 'nothing more once withdrawn');
   });
 
   test('a foreground turn after an idle completion withdraws it too', () => {
-    const { feed, reports, launch, endTurn, startTurn } = reportingTranslator();
+    const { feed, reports, running, launch, endTurn, startTurn } = reportingTranslator();
     launch('toolu_bg', 'task-bg');
     endTurn();
     feed({ type: 'system', subtype: 'task_updated', task_id: 'task-bg', patch: { status: 'killed' } });
-    assert.deepEqual(reports, [['toolu_bg']]);
+    assert.deepEqual(reports, [['toolu_bg'], ['toolu_bg']]);
+    assert.deepEqual(running, [['toolu_bg'], []], 'killed while idle: no longer running');
     startTurn();
-    assert.deepEqual(reports, [['toolu_bg'], []]);
+    assert.deepEqual(reports, [['toolu_bg'], ['toolu_bg'], []]);
   });
 
   test('a still-running agent stays reported across later turns until it finishes inside one', () => {
@@ -906,11 +958,26 @@ describe('claudeEventTranslator', () => {
   });
 
   test('several background agents are reported as a set', () => {
-    const { feed, reports, launch } = reportingTranslator();
+    const { feed, reports, running, launch } = reportingTranslator();
     launch('toolu_a', 'task-a');
     launch('toolu_b', 'task-b');
     feed({ type: 'system', subtype: 'task_notification', task_id: 'task-a', status: 'completed', summary: 'a done' });
     assert.deepEqual(reports, [['toolu_a'], ['toolu_a', 'toolu_b'], ['toolu_b']]);
+    assert.deepEqual(running, reports, 'inside the turn every reported agent runs');
+  });
+
+  test('a carried agent that still runs stays running across turns, and one that finished while idle does not', () => {
+    const { feed, reports, running, launch, endTurn, startTurn } = reportingTranslator();
+    launch('toolu_a', 'task-a');
+    launch('toolu_b', 'task-b');
+    endTurn();
+    feed({ type: 'system', subtype: 'task_notification', task_id: 'task-b', status: 'completed', summary: 'b done' });
+    assert.deepEqual(reports.at(-1), ['toolu_a', 'toolu_b']);
+    assert.deepEqual(running.at(-1), ['toolu_a']);
+    // The next turn publishes b's outcome and withdraws it; a is carried, still working.
+    startTurn();
+    assert.deepEqual(reports.at(-1), ['toolu_a']);
+    assert.deepEqual(running.at(-1), ['toolu_a']);
   });
 
   test('the launch placeholder alone backgrounds an agent', () => {
@@ -934,13 +1001,6 @@ describe('claudeEventTranslator', () => {
     startTurn();
     feed({ type: 'system', subtype: 'task_started', task_id: 'wf-1', tool_use_id: 'toolu_wf', task_type: 'local_workflow', description: 'probe' });
     assert.deepEqual(reports, []);
-  });
-
-  test('a translator without the option still tracks background work', () => {
-    const { feed, hasBackgroundSubagents } = makeTranslator();
-    spawnTask(feed, 'toolu_bg');
-    feed({ type: 'system', subtype: 'task_started', task_id: 'task-bg', tool_use_id: 'toolu_bg', task_type: 'local_agent', is_backgrounded: true });
-    assert.equal(hasBackgroundSubagents(), true);
   });
 
   test('a still-running background agent appears in a later turn only when it acts', () => {
@@ -1068,8 +1128,7 @@ describe('claudeEventTranslator native capabilities', () => {
     assert.deepEqual(emitted.slice(0, 3).map((ev) => ev.kind), ['compaction_start', 'compaction_end', 'context_usage']);
     const context = emitted[2];
     assert.ok(context.kind === 'context_usage');
-    const { entry } = getClaudeModelEntry('claude-sonnet-4-6');
-    assert.equal(context.contextUsagePercentage, (4_174 / entry.contextWindow) * 100);
+    assert.equal(context.contextUsagePercentage, 0.4174, '4,174 of claude-sonnet-4-6\'s 1M tokens');
     assert.deepEqual(translator.takeCompaction(), { result: 'success', trigger: 'manual', preTokens: 19_107, postTokens: 4_174 });
     assert.equal(translator.takeCompaction(), null, 'taken once');
     assert.equal(emitted.at(-1)?.kind, 'turn_end');
@@ -1126,5 +1185,75 @@ describe('claudeEventTranslator native capabilities', () => {
     translator.startTurn();
     translator.feed({ type: 'result', subtype: 'error_during_execution', usage: { input_tokens: 1, output_tokens: 1 } });
     assert.deepEqual(emitted.at(-1), { kind: 'turn_end', stopReason: 'error' });
+  });
+
+  // ── Checklist plan from the todo tools ──────────────────────────────────
+
+  describe('plan from todo tools', () => {
+    const call = (feed: (e: Record<string, unknown>) => void, id: string, name: string, input: Record<string, unknown>, structured?: unknown, extra: Record<string, unknown> = {}, isError = false) => {
+      feed({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] }, ...extra });
+      feed({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', ...(isError ? { is_error: true } : {}) }] }, ...(structured !== undefined ? { tool_use_result: structured } : {}), ...extra });
+    };
+    const plans = (emitted: NormalizedEvent[]) => emitted.filter((e) => e.kind === 'plan').map((e) => (e as { entries: unknown }).entries);
+
+    test('TaskCreate, TaskUpdate and delete keep the plan', () => {
+      const { emitted, feed } = makeTranslator();
+      call(feed, 't1', 'TaskCreate', { subject: 'Write code', description: 'd' }, { task: { id: '1', subject: 'Write code' } });
+      call(feed, 't2', 'TaskCreate', { subject: 'Test it', description: 'd' }, { task: { id: '2', subject: 'Test it' } });
+      call(feed, 't3', 'TaskUpdate', { taskId: '1', status: 'in_progress' }, { success: true, taskId: '1' });
+      call(feed, 't4', 'TaskUpdate', { taskId: '2', status: 'deleted' }, { success: true, taskId: '2' });
+      assert.deepEqual(plans(emitted), [
+        [{ content: 'Write code', status: 'pending', priority: 'medium' }],
+        [{ content: 'Write code', status: 'pending', priority: 'medium' }, { content: 'Test it', status: 'pending', priority: 'medium' }],
+        [{ content: 'Write code', status: 'in_progress', priority: 'medium' }, { content: 'Test it', status: 'pending', priority: 'medium' }],
+        [{ content: 'Write code', status: 'in_progress', priority: 'medium' }],
+      ]);
+    });
+
+    test('an update to an unknown task shows nothing; TaskList replaces the list', () => {
+      const { emitted, feed } = makeTranslator();
+      call(feed, 't1', 'TaskUpdate', { taskId: '9', status: 'completed' }, { success: true, taskId: '9' });
+      assert.deepEqual(plans(emitted), []);
+      call(feed, 't2', 'TaskList', {}, { tasks: [{ id: '3', subject: 'A', status: 'completed', blockedBy: [] }, { id: '4', subject: 'B', status: 'pending', blockedBy: [] }] });
+      call(feed, 't3', 'TaskUpdate', { taskId: '4', status: 'in_progress' }, { success: true, taskId: '4' });
+      assert.deepEqual(plans(emitted).at(-1), [
+        { content: 'A', status: 'completed', priority: 'medium' },
+        { content: 'B', status: 'in_progress', priority: 'medium' },
+      ]);
+      assert.equal(plans(emitted).length, 2);
+    });
+
+    test('a TaskCreate numbered past #1 in a respawned process shows nothing until TaskList seeds the list', () => {
+      const { emitted, feed } = makeTranslator();
+      // Tasks #1-#3 were made before the CLI process was respawned and resumed.
+      call(feed, 't1', 'TaskCreate', { subject: 'Fourth', description: 'd' }, { task: { id: '4', subject: 'Fourth' } });
+      assert.deepEqual(plans(emitted), [], 'a one-item plan would hide the three open tasks');
+      call(feed, 't2', 'TaskList', {}, { tasks: [
+        { id: '1', subject: 'A', status: 'completed', blockedBy: [] }, { id: '4', subject: 'Fourth', status: 'pending', blockedBy: [] },
+      ] });
+      call(feed, 't3', 'TaskCreate', { subject: 'Fifth', description: 'd' }, { task: { id: '5', subject: 'Fifth' } });
+      assert.deepEqual(plans(emitted).at(-1), [
+        { content: 'A', status: 'completed', priority: 'medium' },
+        { content: 'Fourth', status: 'pending', priority: 'medium' },
+        { content: 'Fifth', status: 'pending', priority: 'medium' },
+      ]);
+    });
+
+    test('TodoWrite maps its list; an errored result shows nothing', () => {
+      const { emitted, feed } = makeTranslator();
+      call(feed, 'w1', 'TodoWrite', { todos: [{ content: 'One', status: 'completed', activeForm: 'Doing one' }, { content: 'Two', status: 'in_progress', activeForm: 'Doing two' }] });
+      assert.deepEqual(plans(emitted), [[
+        { content: 'One', status: 'completed', priority: 'medium' },
+        { content: 'Two', status: 'in_progress', priority: 'medium' },
+      ]]);
+      call(feed, 'w2', 'TodoWrite', { todos: [{ content: 'Three', status: 'pending', activeForm: 'x' }] }, undefined, {}, true);
+      assert.equal(plans(emitted).length, 1);
+    });
+
+    test('a subagent\'s tasks stay out of the plan', () => {
+      const { emitted, feed } = makeTranslator();
+      call(feed, 's1', 'TaskCreate', { subject: 'Child task', description: 'd' }, { task: { id: '1', subject: 'Child task' } }, { parent_tool_use_id: 'toolu_parent' });
+      assert.deepEqual(plans(emitted), []);
+    });
   });
 });

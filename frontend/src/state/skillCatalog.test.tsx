@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SkillCatalogResponse, SkillSummary } from 'michi-shared';
 import { fetchSkillCatalog, notifySkillsChanged, SkillsApiError } from '../services/api/skills';
+import { listWorkflowTemplates, WorkflowScriptsOffError } from '../services/api/workflowScripts';
 import {
   invalidateSkillCatalog, loadSkillCatalog, readSkillCatalog, rememberRuntimeLabels, resetSkillCatalogs, runtimeLabel, settleSkillCatalog,
   useSkillCatalog,
@@ -11,8 +12,13 @@ vi.mock('../services/api/skills', async (importOriginal) => ({
   ...await importOriginal<typeof import('../services/api/skills')>(),
   fetchSkillCatalog: vi.fn(),
 }));
+vi.mock('../services/api/workflowScripts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../services/api/workflowScripts')>(),
+  listWorkflowTemplates: vi.fn(),
+}));
 
 const fetchCatalog = vi.mocked(fetchSkillCatalog);
+const listTemplates = vi.mocked(listWorkflowTemplates);
 
 const review: SkillSummary = {
   id: 'library:review', name: 'review', description: 'Review a change', origin: 'library',
@@ -24,6 +30,8 @@ const answer = (skills: SkillSummary[], extra: Partial<SkillCatalogResponse> = {
 
 beforeEach(() => {
   fetchCatalog.mockReset().mockResolvedValue(answer([review]));
+  // Workflows off on the backend: no templates.
+  listTemplates.mockReset().mockRejectedValue(new WorkflowScriptsOffError());
 });
 
 afterEach(() => {
@@ -32,6 +40,26 @@ afterEach(() => {
 });
 
 describe('skill catalog', () => {
+  it('lists the workflow templates /name runs as preset entries, after a preset of the same name and never a shadowed one', async () => {
+    const preset: SkillSummary = { id: 'preset:compare', name: 'compare', description: 'Compare', origin: 'builtin', sourceLabel: 'Preset', userInvocable: true, modelInvocable: false, enabled: true };
+    fetchCatalog.mockResolvedValueOnce(answer([review, preset]));
+    const template = { relPath: 'x.js', sha256: 'a'.repeat(64), bytes: 1, trusted: false };
+    listTemplates.mockResolvedValueOnce([
+      { ...template, name: 'review-loop', source: 'repo', whenToUse: 'designs several models should check' },
+      { ...template, name: 'review-loop', source: 'personal', shadowedBy: 'repo' },
+      { ...template, name: 'compare', source: 'builtin', description: 'the built-in' },
+      { ...template, name: 'migrate-callers', source: 'personal', description: 'Find callers' },
+    ]);
+    await loadSkillCatalog('ws-1', 'claude');
+    expect(listTemplates).toHaveBeenCalledWith('local', 'ws-1', expect.any(AbortSignal));
+    const flags = { origin: 'builtin', sourceLabel: 'Workflow', userInvocable: true, modelInvocable: false, enabled: true };
+    expect(readSkillCatalog('ws-1', 'claude')?.skills).toEqual([
+      review, preset,
+      { id: 'preset:review-loop', name: 'review-loop', description: 'designs several models should check', ...flags },
+      { id: 'preset:migrate-callers', name: 'migrate-callers', description: 'Find callers', ...flags },
+    ]);
+  });
+
   it('asks once per workspace and runtime, keeps a complete answer until something changes, and learns the runtime label', async () => {
     expect(readSkillCatalog('ws-1', 'claude')).toEqual({ skills: [], commands: [] });
     await Promise.all([loadSkillCatalog('ws-1', 'claude'), loadSkillCatalog('ws-1', 'claude')]);

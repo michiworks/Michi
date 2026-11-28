@@ -1,7 +1,8 @@
 import React, { useRef } from 'react';
 import type { AssistantBlock, ChatNodeState, ToolCallState } from '../../state/chatTypes';
 import type { PlanEntry } from '../../services/api';
-import { splitAssistantRuns, tailRunsFormAgentCluster } from '../../state/streamingProjection';
+import { answerBlockShowsText, blocksShowNothing, splitAssistantRuns, tailRunsFormAgentCluster } from '../../state/streamingProjection';
+import { hasAssistantBlocks } from '../../state/assistantBlocks';
 import { isRunningStatus, isHiddenInternalTool } from './toolCallGrouping';
 import { useNow } from '../../hooks/useNow';
 import { useFresh } from '../../motion/useFresh';
@@ -99,7 +100,7 @@ function toolRowIsLive(blocks: readonly AssistantBlock[], toolCalls: readonly To
   if (!tail || tail.kind !== 'answer') return false;
   for (let i = tail.blocks.length - 1; i >= 0; i--) {
     const block = tail.blocks[i];
-    if (block.kind === 'answer' && !block.rawText?.trim()) continue;
+    if (block.kind === 'answer' && !answerBlockShowsText(block)) continue;
     if (block.kind !== 'tool') return false;
     const tool = toolCalls.find((t) => t.id === block.toolCallId);
     if (tool && !isHiddenInternalTool(tool.title)) return true;
@@ -129,10 +130,12 @@ export function deriveStreamActivity(
   const last = node.messages[node.messages.length - 1];
   if (!last || last.role !== 'assistant') return { label: 'Working' };
 
-  // Brand-new turn with no output yet → MessageBlock's in-bubble dots own this.
+  // Nothing on screen yet → MessageBlock's in-bubble dots own this, on the
+  // same test it shows them by.
   const blocks = last.blocks ?? [];
-  const hasNothingYet =
-    blocks.length === 0 && !last.text && !last.thought && last.toolCalls.length === 0;
+  const hasNothingYet = hasAssistantBlocks(last)
+    ? blocksShowNothing(blocks)
+    : !last.text && !last.thought && last.toolCalls.length === 0;
   if (hasNothingYet) return null;
 
   // ToolCallGroup already shows visible running tools in both collapsed and
@@ -152,12 +155,13 @@ export function deriveStreamActivity(
   );
   if (hasHiddenRunningTool) return null;
 
-  // While visible answer text streams, the blinking cursor already conveys
-  // liveness — stay quiet regardless of plan state. However, if the stream has
-  // gone idle for over 2s (e.g. kiro-cli writing a file without emitting a
-  // tool_call running event), fall through so the user sees "Working" dots.
+  // While visible answer text streams, the text itself conveys liveness —
+  // stay quiet regardless of plan state. An answer that shows nothing yet
+  // (whitespace, a sentinel line) is not that. If the stream has gone idle
+  // for over 2s (e.g. kiro-cli writing a file without emitting a tool_call
+  // running event), fall through so the user sees "Working" dots.
   const tail = blocks[blocks.length - 1];
-  if (tail?.kind === 'answer' && tail.streaming) {
+  if (tail?.kind === 'answer' && tail.streaming && answerBlockShowsText(tail)) {
     const idle = node.streamingIdleMs ?? 0;
     if (idle < 2000) return null;
     // Fall through — cursor hasn't moved in 2s, show activity indicator.

@@ -1,7 +1,7 @@
 import { kbd } from '../../../../lib/platform';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { useDigestEnabled } from '../../../../state/prefs';
-import { SettingsSection } from './SettingsSection';
+import { SettingsRow, SettingsSection } from './SettingsSection';
 
 /** `digest` bindings are listed only while Settings › Digest is on. */
 type Binding = { keys: string; label: string; digest?: true };
@@ -39,6 +39,9 @@ export function shortcutGroups(name: string): Group[] {
       title: 'Composer',
       bindings: [
         { keys: kbd('enter'), label: 'Send message' },
+        { keys: kbd('shift', 'enter'), label: 'New line; continues a list, quote or code block' },
+        { keys: kbd('enter'), label: 'In a code block: new line; on its empty last line, leave the block' },
+        { keys: kbd('alt', 'enter'), label: 'Steer queued messages into the running reply' },
         { keys: kbd('mod', 'enter'), label: 'Branch — send as a new child chat' },
       ],
     },
@@ -69,10 +72,10 @@ export function ShortcutsPane() {
       {shortcutGroups(name).map((g) => (
         <SettingsSection key={g.title} title={g.title}>
           {g.bindings.filter((b) => digestEnabled || !b.digest).map((b, i) => (
-            <div key={i} className="settings-shortcut-row">
-              <span className="settings-shortcut-row__keys">{b.keys}</span>
-              <span className="settings-shortcut-row__label">{b.label}</span>
-            </div>
+            <SettingsRow key={i} className="settings-shortcut-row" label={b.label}
+              control={<span className="settings-shortcut-row__keys" aria-label={b.keys}>
+                {(b.keys.startsWith('/') ? [b.keys] : b.keys.match(/[⌃⌥⇧⌘]|[^+ ⌃⌥⇧⌘]+/gu) ?? []).map((key) => <kbd key={key}>{key}</kbd>)}
+              </span>} />
           ))}
         </SettingsSection>
       ))}

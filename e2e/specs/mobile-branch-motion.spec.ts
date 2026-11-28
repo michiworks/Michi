@@ -66,7 +66,7 @@ test.beforeEach(async ({ page }) => { await page.setViewportSize({ width: 390, h
 test('branching from a message pushes the new pane over its parent', async ({ page }, info) => {
   await boot(page);
   await freezeAnimations(page);
-  const branch = page.locator(PANE('root')).getByRole('button', { name: 'branch from here' }).first();
+  const branch = page.locator(PANE('root')).getByRole('button', { name: /^Branch from here:/ }).first();
   await page.locator(PANE('root')).getByText('Root note').first().hover();
   await branch.click();
 
@@ -100,7 +100,7 @@ test.describe('on a touch screen', () => {
     // lapsed before the second tap could land.
     await expect(async () => {
       await page.locator(PANE('root')).getByText('A quiet workspace').tap();
-      await page.locator(PANE('root')).getByRole('button', { name: 'branch from here' }).last().tap({ timeout: 1_000 });
+      await page.locator(PANE('root')).getByRole('button', { name: /^Branch from here:/ }).last().tap({ timeout: 1_000 });
     }).toPass({ timeout: 10_000 });
     const incoming = page.locator('.terminal-dashboard > [data-node-id]:not([data-node-id="root"])');
     await expect(incoming).toBeVisible();
@@ -117,7 +117,7 @@ test('a background branch flies from the tap to the switcher and leaves the pane
   await freezeAnimations(page);
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).click();
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).fill('A tangent');
-  const button = page.locator(PANE('root')).getByRole('button', { name: /^Branch/ });
+  const button = page.locator(PANE('root')).getByRole('button', { name: /^Branch(?! from here)/ });
   const origin = (await button.boundingBox())!;
   await button.click();
 
@@ -168,7 +168,7 @@ test('reduced motion fades the branch in without moving anything', async ({ page
   await boot(page, true);
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).click();
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).fill('A tangent');
-  await page.locator(PANE('root')).getByRole('button', { name: /^Branch/ }).click();
+  await page.locator(PANE('root')).getByRole('button', { name: /^Branch(?! from here)/ }).click();
   await expect(page.getByRole('button', { name: 'Switch pane' })).toBeVisible();
   await expect(page.locator('.mobile-branch-flight')).toHaveCount(0);
   await expect(page.locator(PANE('root'))).toBeVisible();

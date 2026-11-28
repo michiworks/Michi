@@ -2,8 +2,8 @@ import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { SETTINGS_AREA_SECTIONS, type SettingsAreaSection } from '../../../state/shellArea';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import {
-  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, KeyboardIcon, PaletteIcon, RetryIcon, ServerIcon,
-  SkillIcon, SubagentIcon, TrashIcon, UserIcon, type IconComponent,
+  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, KeyboardIcon, PaletteIcon, ServerIcon,
+  SkillIcon, SubagentIcon, TrashIcon, UpdateIcon, UserIcon, WorkflowIcon, type IconComponent,
 } from '../icons';
 
 /**
@@ -12,7 +12,7 @@ import {
  * tests still name (General holds several pages).
  */
 export type SettingsPage =
-  | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'delegation' | 'machines' | 'appearance'
+  | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'delegation' | 'workflows' | 'machines' | 'appearance'
   | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'shortcuts' | 'update' | 'experimental';
 
 export interface SettingsPageInfo {
@@ -20,13 +20,14 @@ export interface SettingsPageInfo {
   icon: IconComponent;
   section: SettingsAreaSection;
   /**
-   * Only where it applies: shortcuts need a keyboard; a phone updates the
-   * machine it opened; links open in the desktop app's browser pane, which a
-   * phone or a browser tab does not have ('app').
+   * Shortcuts use the window layout, web clients can update their host,
+   * and Links configures the desktop app's built-in browser.
    */
-  only?: 'window' | 'phone' | 'app';
+  only?: 'window' | 'web' | 'app';
   /** Only while this backend runs Agent Runs (agentStatus.customAgentsEnabled). */
   customAgents?: true;
+  /** Only while Settings › Experimental › Workflows is on (server pref enableScriptWorkflows). */
+  scriptWorkflows?: true;
 }
 
 export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = {
@@ -43,6 +44,8 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   skills: { label: 'Skills', icon: SkillIcon, section: 'general' },
   /** Which subagent each kind of task goes to: your defaults, a workspace's, a chat's. */
   delegation: { label: 'Delegation', icon: SubagentIcon, section: 'general', customAgents: true },
+  /** Workflow templates from the repo, the user and Michi, and which ones run without a plan card. */
+  workflows: { label: 'Workflows', icon: WorkflowIcon, section: 'general', customAgents: true, scriptWorkflows: true },
   /** Connected machines, and phone access, which opens one of them on a phone. */
   machines: { label: 'Machines', icon: ServerIcon, section: 'general' },
   appearance: { label: 'Appearance', icon: PaletteIcon, section: 'appearance' },
@@ -55,8 +58,7 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   backup: { label: 'Backup & restore', icon: BackupIcon, section: 'data' },
   scheduled: { label: 'Scheduled jobs', icon: ClockIcon, section: 'general' },
   shortcuts: { label: 'Keyboard shortcuts', icon: KeyboardIcon, section: 'general', only: 'window' },
-  /** The machine serving the phone updates itself to the latest dev (UpdatePane). */
-  update: { label: 'Update', icon: RetryIcon, section: 'general', only: 'phone' },
+  update: { label: 'Update', icon: UpdateIcon, section: 'general', only: 'web' },
   /** Who is signed in; the window lists it only for a signed-in user. */
   account: { label: 'Account', icon: UserIcon, section: 'general' },
   /** Switches for what this backend runs before it is ready for everyone. */
@@ -68,13 +70,9 @@ export function settingsPageLabel(page: SettingsPage, name: string): string {
   return page === 'companion' ? name.trim() || DEFAULT_COMPANION_NAME : SETTINGS_PAGES[page].label;
 }
 
-/**
- * The groups both layouts list, in order. App ends with the pages only one
- * layout shows, Update on a phone and Account in the window (a phone lists
- * the account above the groups instead), then Experimental.
- */
+/** The groups both layouts list, in order. The phone lists the account above them. */
 export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; pages: readonly SettingsPage[] }> = [
-  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation'] },
+  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows'] },
   { title: 'Workspace', pages: ['machines', 'scheduled', 'links'] },
   { title: 'App', pages: ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental'] },
   { title: 'Data', pages: ['trash', 'archived', 'backup'] },

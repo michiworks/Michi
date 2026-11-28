@@ -22,6 +22,6 @@ export function changeOrigin(source: PageChangeDto['source']): ChangeOrigin {
 
 /** "3 conversations", "1 workspace home". */
 export function readLabel(read: ChangeReadScope): string {
-  const noun = read.kind === 'conversations' ? 'conversation' : 'workspace home';
+  const noun = read.kind === 'conversations' ? 'conversation' : 'workspace overview';
   return `${read.count} ${noun}${read.count === 1 ? '' : 's'}`;
 }

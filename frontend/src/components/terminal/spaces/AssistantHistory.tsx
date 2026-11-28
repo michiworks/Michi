@@ -6,6 +6,7 @@ import { adoptCompanionAssistant as adoptAssistantInfo, useCompanionAssistant as
 import { useChatActions, useStructuralSelector } from '../../../state/chatStore';
 import { fetchWorkspaceStructure } from '../../../services/api/persistence';
 import { Button } from '../../ui/controls';
+import { SkeletonList } from '../../ui/Loading';
 
 /** Recent conversations live under Assistant; expanding loads five more from the durable history. */
 export function AssistantHistory({ onOpenAssistant, visible = false }: { onOpenAssistant(): void; visible?: boolean }) {
@@ -77,7 +78,7 @@ export function AssistantHistory({ onOpenAssistant, visible = false }: { onOpenA
   if (!visible) return null;
 
   return <nav className="spaces-assistant-history" aria-label="Assistant conversations" aria-busy={loading || switching !== null}>
-    {(loading || snap.status === 'idle' || snap.status === 'loading') && !history.items.length && <div className="area-side__note" role="status">Loading conversations…</div>}
+    {(loading || snap.status === 'idle' || snap.status === 'loading') && !history.items.length && <SkeletonList variant="side" label="Loading conversations…" />}
     {history.items.map(item => <button type="button" key={item.nodeId} className="area-side__row spaces-assistant-history__row"
       title={item.title} aria-current={visible && item.nodeId === nodeId ? 'page' : undefined}
       disabled={switching !== null || (status === 'streaming' && item.nodeId !== nodeId)} onClick={() => { void open(item.nodeId); }}>

@@ -24,7 +24,14 @@ vi.mock('../../../services/api/scheduledJobs', () => ({
   deleteScheduledJob: (...args: unknown[]) => state.remove(...args),
 }));
 vi.mock('../scheduled/useScheduledJobs', () => ({
-  useScheduledJobs: () => ({ jobs: [job], scheduler: { active: true, serviceMode: false, timezone: 'UTC' }, loading: false, error: null, unavailable: false, refresh: state.refresh, upsert: vi.fn(), remove: state.removeLocal }),
+  useScheduledJobs: () => {
+    const scheduler = { active: true, serviceMode: false, timezone: 'UTC' };
+    return {
+      jobs: [job], scheduler, loading: false, error: null, unavailable: false,
+      machines: [{ connectionId: 'local', jobs: [job], scheduler, loading: false, error: null, unavailable: false }],
+      refresh: state.refresh, upsert: vi.fn(), remove: state.removeLocal,
+    };
+  },
 }));
 vi.mock('../scheduled/useBackgroundService', () => ({
   useBackgroundService: () => ({ available: false, status: null, busy: false, error: null, setEnabled: vi.fn() }),

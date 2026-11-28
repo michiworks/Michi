@@ -36,9 +36,11 @@ export const notifications: DispositionGroup[] = [
     reason: 'Summary boundaries are recovered from subsequent delta itemId and summaryIndex.' },
   { names: ['item/plan/delta'], disposition: 'ignored',
     reason: 'Codex says proposed-plan deltas need not match the completed plan item, which is shown instead.' },
-  { names: ['turn/plan/updated', 'turn/diff/updated', 'item/fileChange/patchUpdated',
+  { names: ['turn/plan/updated'], disposition: 'handled',
+    reason: 'Translate the checklist into a plan event (whole list each time).', test: 'translator notifications' },
+  { names: ['turn/diff/updated', 'item/fileChange/patchUpdated',
     'item/commandExecution/terminalInteraction', 'hook/started', 'hook/completed'], disposition: 'deferred',
-    reason: 'Audited gap: plan, patch and auxiliary activity still lack adapter mappings.' },
+    reason: 'Audited gap: patch and auxiliary activity still lack adapter mappings.' },
   { names: ['model/rerouted', 'model/verification', 'modelProvider/authRecoveryStarted',
     'modelProvider/authRecoveryCompleted', 'model/safetyBuffering/updated', 'warning', 'guardianWarning',
     'deprecationNotice', 'configWarning'], disposition: 'deferred',
@@ -100,13 +102,17 @@ export const items: DispositionGroup[] = [
     reason: 'Standalone tool output and native review APIs are not used.' },
   { names: ['plan'], disposition: 'partial',
     reason: 'A completed proposed plan is shown as answer text; no dedicated plan block.', test: 'collaboration modes' },
-  { names: ['collabAgentToolCall', 'subAgentActivity', 'imageView', 'sleep', 'imageGeneration'],
-    disposition: 'deferred', reason: 'Audited native item rendering gap; not silently counted as supported.' },
+  { names: ['collabAgentToolCall', 'subAgentActivity'], disposition: 'partial',
+    reason: 'Translated to a chip and the subagent roster; native rendering of every field is not complete (covered by codexSubagents.test).', test: 'translator notifications' },
+  { names: ['imageView', 'imageGeneration'], disposition: 'partial',
+    reason: 'Chip; generated image copied into .attachments and shown; result bytes and savedPath-less failures not rendered', test: 'translator notifications' },
+  { names: ['sleep'], disposition: 'deferred', reason: 'Audited native item rendering gap; not silently counted as supported.' },
 ];
 
 export const consumedEnums: Record<string, Record<string, string>> = {
   CommandExecutionStatus: { inProgress: 'in_progress', completed: 'completed', failed: 'failed', declined: 'declined' },
   PatchApplyStatus: { inProgress: 'in_progress', completed: 'completed', failed: 'failed', declined: 'declined' },
+  TurnPlanStepStatus: { pending: 'pending', inProgress: 'in_progress', completed: 'completed' },
   TurnStatus: { inProgress: 'start', completed: 'completed', failed: 'runtime_error', interrupted: 'cancelled' },
 };
 

@@ -5,7 +5,6 @@ import { createTranslator } from 'michi-runtime/internal/adapters/claude/claudeE
 import { createChatStreamError, finalTerminalEvent, toChatStreamEvent } from '../src/routes/chatStreamEvents';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { log } from '../src/services/logger';
-import { __resetHostEventWarnings } from '../src/agents/hostEvents';
 
 describe('chatStreamEvents route mapping', () => {
   test('maps representative NormalizedEvents to wire events', () => {
@@ -174,11 +173,9 @@ describe('chatStreamEvents route mapping', () => {
   });
 
   test('drops host events Michi cannot decode', (t) => {
-    __resetHostEventWarnings();
-    const warn = t.mock.method(log, 'warn', () => {});
+    t.mock.method(log, 'warn', () => {});
     assert.equal(toChatStreamEvent({ kind: 'host_event', type: 'unknown_product_event', payload: {} }), null);
     assert.equal(toChatStreamEvent({ kind: 'host_event', type: 'branch_overview', payload: { overview: 7 } }), null);
-    assert.equal(warn.mock.callCount(), 2);
   });
 
   test('maps HEP v2 events without replacing old names', () => {

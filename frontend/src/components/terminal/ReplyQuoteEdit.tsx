@@ -5,8 +5,7 @@ import { useKeyboardInset } from '../../hooks/useKeyboardInset';
 import { isImeComposing } from '../../lib/ime';
 import type { ReplyQuote } from '../../state/replyQuotes';
 import { Button } from '../ui/controls';
-import { ArrowUpIcon, ChatIcon, CloseIcon, TrashIcon } from './icons';
-import { ReplyGlyph } from './ContextItem';
+import { ArrowUpIcon, ChatIcon, CloseIcon, ReplyIcon, TrashIcon } from './icons';
 
 /**
  * What a pane lets its passages' cards do to the comments and the quote still
@@ -175,7 +174,7 @@ export function ReplyEditSheet({ reply, edit, onClose }: {
       } as React.CSSProperties}
     >
       <div className="sel-actions-term-composer-hdr">
-        {quote ? <ReplyGlyph /> : <ChatIcon />}
+        {quote ? <ReplyIcon size="md" /> : <ChatIcon />}
         <span>{quote ? 'Quote' : 'Comment'}</span>
         <button
           type="button"

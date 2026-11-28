@@ -10,14 +10,14 @@ const state = vi.hoisted(() => ({
   projects: [] as Project[],
   hydrated: true,
   restoreDeletion: vi.fn(), moveDeletionGroupLane: vi.fn(), unarchiveTree: vi.fn(), deleteTree: vi.fn(), archiveTree: vi.fn(), archiveNode: vi.fn(),
-  openPane: vi.fn(), revealNode: vi.fn(() => true), selectProject: vi.fn(), activateTree: vi.fn(), success: vi.fn(), toast: vi.fn(), fetchWorkspaceStructure: vi.fn(),
+  openPane: vi.fn(), revealNode: vi.fn(() => true), selectProject: vi.fn(), activateTree: vi.fn(), success: vi.fn(), toast: vi.fn(), fetchWorkspaceStructure: vi.fn(), fetchTreeMessagePage: vi.fn(),
 }));
 vi.mock('../../../../state/chatStore', () => ({
   useChatStore: () => state,
   useChatNodesSnapshot: () => state.nodes,
   chatLabel: () => '',
 }));
-vi.mock('../../../../services/api', () => ({ fetchWorkspaceStructure: (...args: unknown[]) => state.fetchWorkspaceStructure(...args) }));
+vi.mock('../../../../services/api', () => ({ fetchWorkspaceStructure: (...args: unknown[]) => state.fetchWorkspaceStructure(...args), fetchTreeMessagePage: state.fetchTreeMessagePage }));
 vi.mock('sonner', () => ({
   toast: Object.assign((...args: unknown[]) => state.toast(...args), { success: (...args: unknown[]) => state.success(...args), error: vi.fn(), dismiss: vi.fn() }),
 }));
@@ -165,6 +165,49 @@ describe('Settings › Archived', () => {
     expect(screen.getByRole('status', { name: 'Loading conversation' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'All archived' }));
     expect(screen.getByRole('searchbox', { name: 'Search archived threads' })).toBeTruthy();
+  });
+
+  it('reads a locally placed thread directly and shows the cached answer while reopening it', async () => {
+    state.fetchTreeMessagePage.mockResolvedValueOnce({
+      messages: [{ id: 'answer', node_id: 'plan', role: 'assistant', content: 'Cached plan', seq: 1 }],
+      pages: [{ nodeId: 'plan', total: 1, before: null }],
+    }).mockReturnValueOnce(new Promise(() => {}));
+    render(<ArchivedPane />);
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'Canvas removal plan' }));
+    open();
+    expect(await screen.findByText('Cached plan')).toBeTruthy();
+    expect(state.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    expect(state.fetchTreeMessagePage).toHaveBeenCalledWith('m', 'plan-tree', undefined, undefined, { nodeId: 'plan', limit: 20 });
+    fireEvent.click(screen.getByRole('button', { name: 'All archived' }));
+    open();
+    expect(screen.getByText('Cached plan')).toBeTruthy();
+    expect(state.fetchTreeMessagePage).toHaveBeenCalledTimes(2);
+    expect(state.fetchWorkspaceStructure).not.toHaveBeenCalled();
+  });
+
+  it('locates the thread again when its locally known tree can no longer be read', async () => {
+    state.fetchTreeMessagePage.mockRejectedValueOnce(new Error('tree not found')).mockResolvedValueOnce({
+      messages: [{ id: 'answer', node_id: 'phone', role: 'assistant', content: 'Moved answer', seq: 1 }],
+      pages: [{ nodeId: 'phone', total: 1, before: null }],
+    });
+    state.fetchWorkspaceStructure.mockResolvedValueOnce({ nodes: [{ id: 'phone', tree_id: 'moved-tree' }] });
+    render(<ArchivedPane />);
+    fireEvent.click(screen.getByRole('button', { name: 'Long-press menu' }));
+    expect(await screen.findByText('Moved answer')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('locates the thread again when its locally known tree omits the node', async () => {
+    state.fetchTreeMessagePage.mockResolvedValueOnce({ messages: [], pages: [] }).mockResolvedValueOnce({
+      messages: [{ id: 'answer', node_id: 'phone', role: 'assistant', content: 'Moved answer', seq: 1 }],
+      pages: [{ nodeId: 'phone', total: 1, before: null }],
+    });
+    state.fetchWorkspaceStructure.mockResolvedValueOnce({ nodes: [{ id: 'phone', tree_id: 'moved-tree' }] });
+    render(<ArchivedPane />);
+    fireEvent.click(screen.getByRole('button', { name: 'Long-press menu' }));
+    expect(await screen.findByText('Moved answer')).toBeTruthy();
+    expect(state.fetchWorkspaceStructure).toHaveBeenCalledTimes(1);
+    expect(state.fetchTreeMessagePage.mock.calls.map(call => call[1])).toEqual(['phone-tree', 'moved-tree']);
   });
 
   it('teaches how to archive when nothing is archived', () => {

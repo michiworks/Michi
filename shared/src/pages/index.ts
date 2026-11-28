@@ -12,6 +12,7 @@ export * from './components';
 export * from './sandboxProtocol';
 export * from './home';
 export * from './markdownSegments';
+export * from './noteAnchors';
 export * from './tasks';
 export * from './viewInteractions';
 export * from './containers';

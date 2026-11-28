@@ -34,6 +34,13 @@ import { SqliteWorkflowRunStore } from './workflowRunsRepository';
  * a new subscription replays its workspace's (recentEnds). Applying an end
  * twice changes nothing (shared endBackgroundSubagents), so a replay of
  * ends a renderer already has is harmless.
+ *
+ * A report can also say which of its ids still run (the others finished
+ * while idle and wait for a turn to report them); a report that does not
+ * say means all of them run. Which run is kept per source beside the set,
+ * with the same union and the same removal grace, and goes to `running`
+ * subscribers (the owner's running-work list, services/runningWork). The
+ * per-workspace publication above does not change with it.
  */
 
 export interface BackgroundSubagentContext {
@@ -45,6 +52,17 @@ export interface BackgroundSubagentContext {
 
 /** `nodes`: node id → the node's ids now (empty: none). */
 export type BackgroundSubagentListener = (ownerUserId: string, workspaceId: string, nodes: Record<string, string[]>) => void;
+
+/** The node's ids that still run now (empty: none), after the removal grace like the set. */
+export type BackgroundSubagentRunningListener = (ownerUserId: string, workspaceId: string, nodeId: string, runningIds: string[]) => void;
+
+/** One node's running ids, as `running` subscribers were last told. */
+export interface RunningBackgroundSubagents {
+  ownerUserId: string;
+  workspaceId: string;
+  nodeId: string;
+  ids: string[];
+}
 
 export const REMOVAL_GRACE_MS = 2_000;
 
@@ -94,6 +112,12 @@ interface NodeEntry {
   leaving: Map<string, ReturnType<typeof setTimeout>>;
   /** What subscribers were last told. */
   shown: string[];
+  /** Of each source's ids, the ones it says still run. */
+  runningBySource: Map<string, Set<string>>;
+  /** Ids no source says run any more, still running until their timer fires. */
+  runningLeaving: Map<string, ReturnType<typeof setTimeout>>;
+  /** What `running` subscribers were last told. */
+  runningShown: string[];
 }
 
 export interface BackgroundSubagentRegistryOptions {
@@ -106,6 +130,7 @@ export class BackgroundSubagentRegistry {
   private readonly nodes = new Map<string, NodeEntry>();
   private readonly listeners = new Set<BackgroundSubagentListener>();
   private readonly endedListeners = new Set<BackgroundSubagentEndedListener>();
+  private readonly runningListeners = new Set<BackgroundSubagentRunningListener>();
   private readonly untracked = new Set<string>();
   /** Published ends by owner, node and agent; insertion order is age (a newer end moves to the back). */
   private readonly recent = new Map<string, RecentEnd>();
@@ -126,11 +151,16 @@ export class BackgroundSubagentRegistry {
     this.recordEnds = recorder;
   }
 
-  /** `source`'s background subagents for the node now; an empty list withdraws them. */
-  report(context: BackgroundSubagentContext, source: string, sessionIds: readonly string[]): void {
+  /**
+   * `source`'s background subagents for the node now; an empty list
+   * withdraws them. `runningIds`: those of them that still run (others are
+   * ignored); omitted, all of them.
+   */
+  report(context: BackgroundSubagentContext, source: string, sessionIds: readonly string[], runningIds?: readonly string[]): void {
     const key = nodeKey(context.ownerUserId, context.nodeId);
     let entry = this.nodes.get(key);
     const ids = new Set(sessionIds.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= BACKGROUND_SUBAGENT_LIMITS.idLength));
+    const running = runningIds === undefined ? ids : new Set(runningIds.filter((id) => ids.has(id)));
     if (!entry) {
       if (ids.size === 0) return;
       const workspaceId = context.workspaceId ?? this.safeResolve(context.nodeId);
@@ -141,27 +171,43 @@ export class BackgroundSubagentRegistry {
         }
         return;
       }
-      entry = { ownerUserId: context.ownerUserId, workspaceId, nodeId: context.nodeId, bySource: new Map(), leaving: new Map(), shown: [] };
+      entry = {
+        ownerUserId: context.ownerUserId, workspaceId, nodeId: context.nodeId, bySource: new Map(), leaving: new Map(), shown: [],
+        runningBySource: new Map(), runningLeaving: new Map(), runningShown: [],
+      };
       this.nodes.set(key, entry);
     }
     if (ids.size > 0) entry.bySource.set(source, ids);
     else entry.bySource.delete(source);
-    const current = this.union(entry);
+    if (running.size > 0) entry.runningBySource.set(source, running);
+    else entry.runningBySource.delete(source);
+    this.holdLeaving(key, entry, entry.shown, this.union(entry.bySource), entry.leaving);
+    this.holdLeaving(key, entry, entry.runningShown, this.union(entry.runningBySource), entry.runningLeaving);
+    this.publish(key, entry);
+  }
+
+  /** Ids `shown` that are no longer `current` stay in `leaving` for the grace, then go. */
+  private holdLeaving(
+    key: string,
+    entry: NodeEntry,
+    shown: readonly string[],
+    current: ReadonlySet<string>,
+    leaving: Map<string, ReturnType<typeof setTimeout>>,
+  ): void {
     for (const id of current) {
-      const timer = entry.leaving.get(id);
-      if (timer) { clearTimeout(timer); entry.leaving.delete(id); }
+      const timer = leaving.get(id);
+      if (timer) { clearTimeout(timer); leaving.delete(id); }
     }
-    for (const id of entry.shown) {
-      if (current.has(id) || entry.leaving.has(id)) continue;
+    for (const id of shown) {
+      if (current.has(id) || leaving.has(id)) continue;
       const timer = setTimeout(() => {
-        if (entry.leaving.get(id) !== timer) return;
-        entry.leaving.delete(id);
+        if (leaving.get(id) !== timer) return;
+        leaving.delete(id);
         this.publish(key, entry);
       }, this.graceMs);
       timer.unref?.();
-      entry.leaving.set(id, timer);
+      leaving.set(id, timer);
     }
-    this.publish(key, entry);
   }
 
   /**
@@ -280,27 +326,52 @@ export class BackgroundSubagentRegistry {
     return () => { this.listeners.delete(listener); };
   }
 
-  private union(entry: NodeEntry): Set<string> {
+  /** Each change of a node's running ids (after the removal grace). */
+  subscribeRunning(listener: BackgroundSubagentRunningListener): () => void {
+    this.runningListeners.add(listener);
+    return () => { this.runningListeners.delete(listener); };
+  }
+
+  /** Every node with running ids now, as `running` subscribers were last told. */
+  runningSnapshot(): RunningBackgroundSubagents[] {
+    const out: RunningBackgroundSubagents[] = [];
+    for (const entry of this.nodes.values()) {
+      if (entry.runningShown.length === 0) continue;
+      out.push({ ownerUserId: entry.ownerUserId, workspaceId: entry.workspaceId, nodeId: entry.nodeId, ids: [...entry.runningShown] });
+    }
+    return out;
+  }
+
+  private union(bySource: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
     const ids = new Set<string>();
-    for (const set of entry.bySource.values()) for (const id of set) ids.add(id);
+    for (const set of bySource.values()) for (const id of set) ids.add(id);
     return ids;
   }
 
   private publish(key: string, entry: NodeEntry): void {
-    const visible = new Set([...this.union(entry), ...entry.leaving.keys()]);
-    // Ids already shown keep their place; the set, not the order, is the news.
-    const shown = [...entry.shown.filter((id) => visible.has(id)), ...[...visible].filter((id) => !entry.shown.includes(id))]
-      .slice(0, BACKGROUND_SUBAGENT_LIMITS.idsPerNode);
-    const previous = new Set(entry.shown);
-    const changed = shown.length !== previous.size || shown.some((id) => !previous.has(id));
+    const shown = nextShown(entry.shown, this.union(entry.bySource), entry.leaving);
+    const runningShown = nextShown(entry.runningShown, this.union(entry.runningBySource), entry.runningLeaving);
+    const changed = !sameSet(shown, entry.shown);
+    const runningChanged = !sameSet(runningShown, entry.runningShown);
     entry.shown = shown;
-    if (shown.length === 0 && entry.bySource.size === 0 && entry.leaving.size === 0 && this.nodes.get(key) === entry) {
+    entry.runningShown = runningShown;
+    if (shown.length === 0 && entry.bySource.size === 0 && entry.leaving.size === 0
+      && runningShown.length === 0 && entry.runningBySource.size === 0 && entry.runningLeaving.size === 0
+      && this.nodes.get(key) === entry) {
       this.nodes.delete(key);
     }
-    if (!changed) return;
-    for (const listener of this.listeners) {
-      try { listener(entry.ownerUserId, entry.workspaceId, { [entry.nodeId]: [...shown] }); } catch (error) {
-        log.warn('chat', 'background subagent listener failed', { error: error instanceof Error ? error.message : String(error) });
+    if (changed) {
+      for (const listener of this.listeners) {
+        try { listener(entry.ownerUserId, entry.workspaceId, { [entry.nodeId]: [...shown] }); } catch (error) {
+          log.warn('chat', 'background subagent listener failed', { error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    if (runningChanged) {
+      for (const listener of this.runningListeners) {
+        try { listener(entry.ownerUserId, entry.workspaceId, entry.nodeId, [...runningShown]); } catch (error) {
+          log.warn('chat', 'background subagent running listener failed', { error: error instanceof Error ? error.message : String(error) });
+        }
       }
     }
   }
@@ -311,6 +382,18 @@ export class BackgroundSubagentRegistry {
       return null;
     }
   }
+}
+
+/** The current ids and those still leaving; ids already shown keep their place (the set, not the order, is the news). */
+function nextShown(shown: readonly string[], current: ReadonlySet<string>, leaving: ReadonlyMap<string, unknown>): string[] {
+  const visible = new Set([...current, ...leaving.keys()]);
+  return [...shown.filter((id) => visible.has(id)), ...[...visible].filter((id) => !shown.includes(id))]
+    .slice(0, BACKGROUND_SUBAGENT_LIMITS.idsPerNode);
+}
+
+function sameSet(next: readonly string[], previous: readonly string[]): boolean {
+  const before = new Set(previous);
+  return next.length === before.size && next.every((id) => before.has(id));
 }
 
 function nodeKey(ownerUserId: string, nodeId: string): string {

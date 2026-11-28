@@ -693,8 +693,8 @@ describe('views of a database a person made', () => {
 
   it('offers no new card on a board grouped by its own title column', () => {
     setup(withView({ type: 'board', config: { filters: [], match: 'all', sorts: [], group: 'c_name' } }));
-    expect(document.querySelectorAll('.michi-db-col__add')).toHaveLength(0);
-    expect(document.querySelectorAll('.michi-db-col').length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('button', { name: /^New in / })).toHaveLength(0);
+    expect(screen.getByRole('region', { name: 'Pack' })).toBeTruthy();
   });
 
   it('finds the card a keyboard move left in its new column', () => {

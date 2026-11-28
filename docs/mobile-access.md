@@ -9,7 +9,7 @@ continue to live on the selected machine.
    when the app needs to start. Approve the operating system's VPN permissions.
 2. Choose **Connect Tailscale**, then **Continue Tailscale sign-in**. Sign in
    in your browser. Your tailnet administrator may need to approve the device.
-3. Choose **Enable phone access**. If requested, choose **Allow Tailscale
+3. Turn on **Phone access**. If requested, choose **Allow Tailscale
    HTTPS** and finish Tailscale's consent page. Michi checks its Serve mapping
    and authenticated HTTPS ingress before displaying the phone link and QR.
 4. Install Tailscale on your phone, sign in with the same account, and connect
@@ -150,3 +150,7 @@ in the Michi folder retries the build.
 On a phone, a row above the keyboard adds esc, tab, ctrl, the arrow keys and
 `~ / | -`. Ctrl applies to the next key. The keys never take focus from the
 terminal, so the keyboard stays open.
+
+#### Terminals on a phone
+
+Turn on **Terminal on phone** on the host machine and confirm the prompt to allow shell sessions through the paired phone. Turn it off to remove terminal access while keeping chat available.

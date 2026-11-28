@@ -16,6 +16,12 @@
  * stored `enabled`/`paused` into it once; they stay stored, unread, for a
  * version to go back to.
  *
+ * Watches (`watches`, watchKinds.ts) are a list a patch replaces; the
+ * pipeline watch list (`sources.pipeline.watch`) is their `pipeline` part as
+ * names, derived when read and stored alongside for a version that reads only
+ * it, and a patch of it replaces those watches. Stored settings from before
+ * watches read that list as the pipeline watches.
+ *
  * Turning a source on forgets that source's baseline, so its next successful poll is a baseline again (DESIGN R2.5):
  * what it finds then is what was already there, never news. Changing what a
  * source watches does the same for what the change brings into view (A5):
@@ -39,15 +45,18 @@ import {
   type CompanionHeartbeatMinutes,
   type CompanionSettings,
   type CompanionSourceKind,
+  type CompanionWatch,
   type MichiPauseFor,
   type RuntimeReasoning,
   MICHI_PAUSE_FOR,
   michiPauseEnd,
+  companionWatchId,
 } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { getDb } from '../db';
 import { michiPause, pauseMichi, resumeMichi } from '../michiPause';
 import { CompanionError } from './errors';
+import { parseWatchList, readStoredWatches, settleWatch, type CompanionWatchDraft } from './watchKinds';
 
 const SETTINGS_KEY = 'companion:settings';
 
@@ -84,7 +93,7 @@ export function parseCompanionBaselineValue(value: string): CompanionBaselineRec
   return { at: Number.isFinite(at) ? at : 0, open };
 }
 
-/** A change to some settings: nested objects merge, `sources.pipeline.watch` and `workdays` replace the list. */
+/** A change to some settings: nested objects merge, `watches`, `sources.pipeline.watch` and `workdays` replace the list. */
 export interface CompanionSettingsPatch {
   /** Pause Michi: true until resumed, false resumes. */
   paused?: boolean;
@@ -98,6 +107,12 @@ export interface CompanionSettingsPatch {
   heartbeat?: Partial<CompanionSettings['heartbeat']>;
   quietHours?: Partial<CompanionSettings['quietHours']>;
   workdays?: number[];
+  /**
+   * The whole watch list (watchKinds.ts parseWatchEntry): an entry without
+   * `origin` or `addedAt` keeps those of the watch it replaces, else is the
+   * user's, added now. Not with `sources.pipeline.watch` in the same patch.
+   */
+  watches?: unknown[];
   /** DESIGN-v2 §6: the reasoning check-ins and new conversations use; null: the default (the lower of the global one and high). */
   reasoning?: RuntimeReasoning | null;
   autoContinueChats?: boolean;
@@ -224,8 +239,8 @@ const SETTINGS = group({
   displayName: (value, path) => parseCompanionName(value, path),
   sources: group({
     michi: group({ enabled: bool }),
-    cr: group({ enabled: bool, alias, includeReviews: bool }),
-    pipeline: group({ enabled: bool, watch: (value, path) => parsePipelineNames(value, path), includeFavorites: bool }),
+    cr: group({ enabled: bool, alias, includeReviews: bool, prework: bool }),
+    pipeline: group({ enabled: bool, watch: (value, path) => parsePipelineNames(value, path), includeFavorites: bool, prework: bool }),
     email: group({ enabled: bool }),
     calendar: group({ enabled: bool }),
   }),
@@ -233,6 +248,7 @@ const SETTINGS = group({
   heartbeat: group({ enabled: bool, intervalMinutes: oneOf<CompanionHeartbeatMinutes>(COMPANION_HEARTBEAT_MINUTES) }),
   quietHours: group({ enabled: bool, start: clock, end: clock }),
   workdays: (value, path) => parseCompanionWorkdays(value, path),
+  watches: (value, path) => parseWatchList(value, path),
   reasoning,
   autoContinueChats: bool,
 });
@@ -358,11 +374,36 @@ export function companionSourcesOff(settings: Pick<CompanionSettings, 'sources'>
   return COMPANION_CONFIGURABLE_SOURCES.filter((kind) => !settings.sources[kind].enabled);
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/** A pipeline watch for a name from the list (stored before watches, or a patch of the list). */
+function pipelineWatchDraft(name: string): CompanionWatchDraft {
+  return { id: companionWatchId('pipeline', name), kind: 'pipeline', subject: name, packages: [], notify: 'digest', note: null, origin: null, addedAt: null };
+}
+
+/** `sources.pipeline.watch` as the watches say. */
+function mirrorPipelineWatch(settings: CompanionSettings): void {
+  settings.sources.pipeline.watch = settings.watches.filter((watch) => watch.kind === 'pipeline').map((watch) => watch.subject);
+}
+
+/**
+ * The stored watches, every readable one (readStoredWatches); stored
+ * settings without a watch list (from before watches) have their pipeline
+ * watch list as the pipeline watches, the user's.
+ */
+function settleStoredWatches(settings: CompanionSettings, raw: unknown): void {
+  settings.watches = isRecord(raw) && Array.isArray(raw.watches)
+    ? readStoredWatches(raw.watches)
+    : settings.sources.pipeline.watch.map((name) => settleWatch(pipelineWatchDraft(name), [], 'user', 0));
+  mirrorPipelineWatch(settings);
+}
+
 /** The current settings: the defaults with every valid stored field applied, and Pause Michi at `now`. A fresh copy each call. */
 export function getCompanionSettings(now: number = Date.now()): CompanionSettings {
   const settings = structuredClone(DEFAULT_COMPANION_SETTINGS);
   const raw = stored();
   apply(settings as unknown as Record<string, unknown>, raw, SETTINGS, '', false);
+  settleStoredWatches(settings, raw);
   const pause = michiPause(LOCAL_AGENT_OWNER_ID, now);
   return { ...settings, enabled: true, paused: pause.paused, pausedUntil: pause.until };
 }
@@ -395,7 +436,18 @@ function splitPatch(patch: unknown, now: number): { rest: Record<string, unknown
 export function previewCompanionSettings(patch: unknown, now: number = Date.now()): CompanionSettings {
   const { rest, pause } = splitPatch(patch, now);
   const next = getCompanionSettings(now);
+  const before = next.watches;
   apply(next as unknown as Record<string, unknown>, rest, SETTINGS, '', true);
+  const pipelineListed = isRecord(rest.sources) && isRecord(rest.sources.pipeline) && rest.sources.pipeline.watch !== undefined;
+  if (rest.watches !== undefined) {
+    if (pipelineListed) throw invalid('Change watches or sources.pipeline.watch, not both at once');
+    next.watches = (next.watches as unknown as CompanionWatchDraft[]).map((draft) => settleWatch(draft, before, 'user', now));
+  } else if (pipelineListed) {
+    // The list's names are the pipeline watches now: one already watched stays as it was (its note, who added it).
+    const pipelines = next.sources.pipeline.watch.map((name) => settleWatch(pipelineWatchDraft(name), before, 'user', now));
+    next.watches = [...before.filter((watch) => watch.kind !== 'pipeline'), ...pipelines];
+  }
+  mirrorPipelineWatch(next);
   if (pause !== undefined) {
     next.paused = pause !== null;
     next.pausedUntil = pause?.until ?? null;
@@ -420,15 +472,25 @@ export function crAccountChanged(before: CompanionSettings, after: CompanionSett
   return effectiveCrAlias(before, defaultAlias) !== effectiveCrAlias(after, defaultAlias);
 }
 
+/** A CR watch (`cr.author`, `cr.rule`) in `after` that `before` did not have, or that now names other packages. */
+function authorWatchGrew(before: readonly CompanionWatch[], after: readonly CompanionWatch[]): boolean {
+  return after.some((watch) => {
+    if (watch.kind !== 'cr.author' && watch.kind !== 'cr.rule') return false;
+    const was = before.find((other) => other.id === watch.id);
+    return !was || was.packages.join('\n') !== watch.packages.join('\n');
+  });
+}
+
 /**
  * The sources that watch more after the change (A5): the CR source with its
- * review list turned on; the pipeline source with favorites turned on or a
- * pipeline added to its watch list. Watching less is not here: what left the
- * scope goes the usual way (two complete polls without it, R2.4).
+ * review list turned on, or a person's CRs added (or their packages
+ * changed); the pipeline source with favorites turned on or a pipeline added
+ * to its watch list. Watching less is not here: what left the scope goes the
+ * usual way (two complete polls without it, R2.4).
  */
 export function sourcesWidened(before: CompanionSettings, after: CompanionSettings): CompanionConfigurableSource[] {
   const widened: CompanionConfigurableSource[] = [];
-  if (after.sources.cr.includeReviews && !before.sources.cr.includeReviews) widened.push('cr');
+  if ((after.sources.cr.includeReviews && !before.sources.cr.includeReviews) || authorWatchGrew(before.watches ?? [], after.watches ?? [])) widened.push('cr');
   const pipeline = after.sources.pipeline;
   if ((pipeline.includeFavorites && !before.sources.pipeline.includeFavorites)
     || pipeline.watch.some((name) => !before.sources.pipeline.watch.includes(name))) widened.push('pipeline');

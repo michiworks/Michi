@@ -1,4 +1,4 @@
-export type TerminalPalette = 'bone' | 'slate' | 'monokai' | 'gruvbox';
+export type TerminalPalette = 'bone' | 'slate' | 'white' | 'monokai' | 'gruvbox' | 'black';
 
 export interface TerminalTokens {
   /** Canvas background — the paper. */
@@ -47,19 +47,22 @@ export interface TerminalTokens {
    * alike; theirs is lighter, at 3:1 on bg, surface and alt. Absent: `digest`.
    */
   digestMark?: string;
-  /** Violet — tool calls, merge edges, synthesize. */
+  /** Tool calls, merge edges, synthesize: the quiet ink, so the many tool
+   *  lines of a turn recede and only the four status hues carry colour. */
   mauve: string;
-  /** Mauve fill — pale violet background. */
+  /** Tool fill — the chrome fill. */
   mauveF: string;
   /** Error / destructive. */
   danger: string;
   /**
    * Something is running right now: a streaming turn, a working agent, a
-   * running workflow. Fixed per palette, not the user's accent, so a picked
-   * accent never makes running read as failed, waiting or done.
+   * running workflow. The palette's own accent, with motion and a spinner
+   * telling it from the current item. Fixed per palette, not the user's
+   * accent, so a picked accent never makes running read as failed, waiting
+   * or done.
    */
   run: string;
-  /** Run fill — pale tinted background for running chips. */
+  /** Run fill — the palette's accent fill. */
   runF: string;
 }
 
@@ -68,12 +71,14 @@ export const BONE: TerminalTokens = {
   line: '#d8d2c4', lineS: '#b5ac98', fg: '#1a1916', mid: '#5a544a',
   muted: '#70695d', faint: '#8c877c',
   accent: '#b8451f', accentF: '#f4dccf',
-  select: '#c48300', selectF: '#f8eccf',
-  digest: '#2f6b4e', digestF: '#d7e7df', digestMark: '#18964c',
-  mauve: '#6d4aa8', mauveF: '#ebe4f6',
-  danger: '#a8261a',
-  // Blue: Bone's accent is rust, too close to danger to mark running.
-  run: '#1b6396', runF: '#ddeaf4',
+  // Waiting, done and failed sit at other lightness than the rust accent, so
+  // they stay apart for red-green colour blindness too (tokens.test.ts).
+  select: '#b07600', selectF: '#f8eccf',
+  digest: '#235f4c', digestF: '#d7e7df', digestMark: '#18964c',
+  mauve: '#70695d', mauveF: '#efece5',
+  danger: '#8a0219',
+  // Running words sit on their fill at 4.5:1, so the fill is paler than accentF.
+  run: '#b8451f', runF: '#f9ebe4',
 };
 
 export const SLATE: TerminalTokens = {
@@ -81,47 +86,83 @@ export const SLATE: TerminalTokens = {
   line: '#d1d5db', lineS: '#9ca3af', fg: '#111827', mid: '#4b5563',
   muted: '#616876', faint: '#7d8491',
   accent: '#1a4d8f', accentF: '#dbeafe',
-  select: '#c48300', selectF: '#fef3c7',
+  select: '#b07600', selectF: '#fef3c7',
   digest: '#2f6b4e', digestF: '#d1fae5', digestMark: '#18964c',
-  mauve: '#6d4aa8', mauveF: '#ede9fe',
+  mauve: '#616876', mauveF: '#e5e7eb',
   danger: '#b91c1c',
-  run: '#1b6396', runF: '#ddeaf4',
+  run: '#1a4d8f', runF: '#dbeafe',
+};
+
+/** Neutral greys with no warm or cool cast; the accent is the ink. */
+export const WHITE: TerminalTokens = {
+  bg: '#f7f7f7', bgDeep: '#ffffff', surface: '#ffffff', alt: '#f0f0f0', alt2: '#e5e5e5',
+  line: '#e2e2e2', lineS: '#bdbdbd', fg: '#171717', mid: '#525252',
+  muted: '#6b6b6b', faint: '#8a8a8a',
+  accent: '#171717', accentF: '#ececec',
+  select: '#ba7e15', selectF: '#f8f0e3',
+  digest: '#207963', digestF: '#e6f3ef',
+  mauve: '#6b6b6b', mauveF: '#f0f0f0',
+  danger: '#a51105',
+  run: '#171717', runF: '#ececec',
 };
 
 export const MONOKAI: TerminalTokens = {
   bg: '#272822', bgDeep: '#1d1e19', surface: '#2d2e28', alt: '#383930', alt2: '#3e3f38',
-  line: '#49483e', lineS: '#75715e', fg: '#f8f8f2', mid: '#c0c0b8',
-  muted: '#a2a298', faint: '#868371',
+  // Text tiers by APCA, which reads dark grounds better than WCAG 2: body
+  // Lc 90 (near-white Lc 100 halates), mid about 72, muted about 57.
+  line: '#49483e', lineS: '#75715e', fg: '#e9e9e3', mid: '#cecec6',
+  muted: '#b4b4aa', faint: '#93907e',
   // Accent is Monokai's own cyan, not its green: green is already the digest
   // hue, and sharing it made the active item, digest nodes and success/info
   // toasts indistinguishable.
   accent: '#66d9ef', accentF: '#12292e',
+  // Done is a deeper green than Monokai's own, which read as the waiting
+  // yellow for red-green colour blindness.
   select: '#e6db74', selectF: '#2a2810',
-  digest: '#a6e22e', digestF: '#1a2210',
-  mauve: '#ae81ff', mauveF: '#1e1428',
+  digest: '#93c021', digestF: '#1a2210',
+  mauve: '#b4b4aa', mauveF: '#383930',
   danger: '#f92672',
   run: '#66d9ef', runF: '#12292e',
 };
 
 export const GRUVBOX: TerminalTokens = {
   bg: '#282828', bgDeep: '#1d1d1d', surface: '#2e2e2e', alt: '#3c3836', alt2: '#504945',
-  line: '#504945', lineS: '#665c54', fg: '#ebdbb2', mid: '#cabb9b',
-  muted: '#afa088', faint: '#8d816f',
+  // The line is a step off alt2, which a border on that fill hid. Text tiers
+  // by APCA, as on Monokai.
+  line: '#5a524c', lineS: '#665c54', fg: '#ebdbb2', mid: '#d5c6a6',
+  muted: '#c1b29a', faint: '#9b8f7c',
   // Accent is Gruvbox's own blue, not its yellow: yellow is the streaming /
   // selection hue, and sharing it hid which node was streaming vs. focused.
   accent: '#83a598', accentF: '#1e2826',
+  // Done leans aqua: Gruvbox's own yellow-green read as the waiting yellow
+  // for red-green colour blindness.
   select: '#fabd2f', selectF: '#2a2410',
-  digest: '#b8bb26', digestF: '#1e2210',
-  mauve: '#d3869b', mauveF: '#281a20',
+  digest: '#80dba2', digestF: '#1e2210',
+  mauve: '#c1b29a', mauveF: '#3c3836',
   danger: '#fb4934',
   run: '#83a598', runF: '#1e2826',
+};
+
+/** Near black with neutral greys; the accent is the ink. */
+export const BLACK: TerminalTokens = {
+  bg: '#0a0a0a', bgDeep: '#000000', surface: '#111111', alt: '#1b1b1b', alt2: '#232323',
+  line: '#2b2b2b', lineS: '#3e3e3e', fg: '#e8e8e8', mid: '#c4c4c4',
+  muted: '#adadad', faint: '#8a8a8a',
+  accent: '#e8e8e8', accentF: '#262626',
+  select: '#f8d380', selectF: '#302a1f',
+  digest: '#4ea683', digestF: '#1a2621',
+  mauve: '#adadad', mauveF: '#1b1b1b',
+  danger: '#f84f33',
+  run: '#e8e8e8', runF: '#262626',
 };
 
 export const PALETTES: Record<TerminalPalette, TerminalTokens> = {
   bone: BONE,
   slate: SLATE,
+  white: WHITE,
   monokai: MONOKAI,
   gruvbox: GRUVBOX,
+  black: BLACK,
 };
 
 /** How far two of a chart's colours must stand apart to read as two (see apart). */
@@ -136,10 +177,12 @@ const SERIES_APART = 40;
  * grey. Emitted as --term-chart-1…5, through chartSeriesFor.
  */
 const CHART_SERIES: Record<TerminalPalette, readonly [string, string, string, string, string]> = {
-  bone: ['#1b6396', '#0f766e', '#6d4aa8', '#a16207', '#8c877c'],
+  bone: ['#2563eb', '#0f766e', '#6d4aa8', '#be185d', '#8c877c'],
   slate: ['#0f766e', '#6d4aa8', '#c2410c', '#be185d', '#7d8491'],
+  white: ['#2563eb', '#0e7490', '#7c3aed', '#be185d', '#8a8a8a'],
   monokai: ['#fd971f', '#ae81ff', '#5fd7a7', '#f4a6c0', '#a2a298'],
   gruvbox: ['#fe8019', '#d3869b', '#8ec07c', '#bdae93', '#928374'],
+  black: ['#60a5fa', '#22d3ee', '#a78bfa', '#f472b6', '#8a8a8a'],
 };
 
 /**
@@ -194,11 +237,15 @@ export function resolveAccent(
 export const DARK_PALETTES: ReadonlySet<TerminalPalette> = new Set<TerminalPalette>([
   'monokai',
   'gruvbox',
+  'black',
 ]);
 
 // Light pages use dark floating surfaces with a matching color temperature.
 // Keep these separate from page tokens so text and native controls remain legible.
-const LIGHT_FLOATING_COLORS = {
+// Black's page is too near black for the derived raise, so it names its own.
+const FLOATING_COLORS: Partial<Record<TerminalPalette, {
+  bg: string; fg: string; mid: string; muted: string; line: string; hover: string; quote: string; action: string;
+}>> = {
   slate: {
     bg: '#2f3a49', fg: '#eef3f9', mid: '#c2cfdf', muted: '#aabacd',
     line: '#4f6075', hover: '#3c4b5d', quote: '#26303d', action: '#bfcee2',
@@ -207,7 +254,15 @@ const LIGHT_FLOATING_COLORS = {
     bg: '#39342f', fg: '#f5f0e7', mid: '#d0c5b6', muted: '#bcb0a1',
     line: '#595147', hover: '#484039', quote: '#302b26', action: '#d9cdbb',
   },
-} as const;
+  white: {
+    bg: '#2b2b2b', fg: '#f2f2f2', mid: '#cfcfcf', muted: '#b8b8b8',
+    line: '#4a4a4a', hover: '#3a3a3a', quote: '#222222', action: '#d6d6d6',
+  },
+  black: {
+    bg: '#2a2a2a', fg: '#e8e8e8', mid: '#c4c4c4', muted: '#c4c4c4',
+    line: '#3d3d3d', hover: '#363636', quote: '#1f1f1f', action: '#e8e8e8',
+  },
+};
 
 /**
  * Error TEXT colour. On the dark palettes danger reads only 3.1–4.3:1 on
@@ -342,8 +397,9 @@ function accentButtonFor(palette: TerminalPalette, accent: string): { bg: string
  * Apply these as `style={cssVarsFor(...)}` on the shell root; all terminal
  * components read `var(--term-fg)` etc.
  *
- * Font tokens are NOT emitted here — `--ui-font` is set on :root by
- * prefs.tsx (driven by prefs.uiFont) and message typography is handled by
+ * Font tokens are NOT emitted here — prefs.tsx sets --ui-face, --font-mono
+ * and --message-code-font, index.css builds --ui-font from --ui-face on :root
+ * and on each [lang|=zh|ja|ko] element, and message typography is handled by
  * the .terminal-message CSS scope in index.css.
  */
 export function cssVarsFor(
@@ -352,7 +408,7 @@ export function cssVarsFor(
 ): Record<string, string> {
   const p = PALETTES[palette];
   const isLight = !DARK_PALETTES.has(palette);
-  const floating = palette === 'slate' || palette === 'bone' ? LIGHT_FLOATING_COLORS[palette] : null;
+  const floating = FLOATING_COLORS[palette] ?? null;
   const accentButton = accentButtonFor(palette, accent);
   return {
     '--term-bg': p.bg,
@@ -399,6 +455,10 @@ export function cssVarsFor(
     // worn with --term-float-shadow: the pane surface in light themes, one
     // step lighter in dark ones, where a raised surface reads as lighter.
     '--term-float-bg': isLight ? p.surface : `color-mix(in srgb, ${p.surface} 40%, ${p.alt})`,
+    // A toast's surface, worn with --term-float-shadow: the pane surface in
+    // light themes, the second raised step in dark ones, which --term-surface
+    // all but matched on a dark page (owner, 2026-11-23).
+    '--term-toast-bg': isLight ? p.surface : p.alt2,
     // The dim behind modals and drawers (index.css --scrim-modal). It darkens
     // what is behind: the palette's own ink on light pages, so it stays warm
     // on Bone and cool on Slate, and black on dark pages, where a wash of the
@@ -463,6 +523,7 @@ export function cssVarsFor(
     '--tw-prose-links': 'var(--term-accent-text)',
     // Motion tokens (--t-*) are palette-independent and live only in index.css :root.
     // Floating surfaces stay dark: cool blue-gray on Slate, warm graphite on Bone,
+    // neutral graphite on White,
     // and a raised shade of the page on the dark palettes.
     // Shared by selection bars/composers, batch actions and transient notices.
     '--sel-bar-bg': floating?.bg ?? `color-mix(in srgb, ${p.surface} 92%, ${p.fg})`,

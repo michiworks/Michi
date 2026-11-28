@@ -1,11 +1,11 @@
-import { companionAgo } from 'michi-shared';
-import type { CompanionItemDto, CompanionReminderDto } from 'michi-shared';
+import { companionAgo, companionCrRuleText } from 'michi-shared';
+import type { CompanionItemDto, CompanionReminderDto, CompanionWatch, CompanionWatchKind } from 'michi-shared';
 
 /** How the panel words and groups what the snapshot holds. Pure: the components and tests share it. */
 
 // The status line and "2m ago" moved to shared (companionStatus.ts) in W0, so the panel, the
 // Topbar button and the tray say the same; re-exported here for the views that read them.
-export { companionAgo, companionStatusLine, type CompanionStatusLine, type CompanionStatusTone as CompanionTone } from 'michi-shared';
+export { companionAgo, type CompanionStatusLine, type CompanionStatusTone as CompanionTone } from 'michi-shared';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -57,6 +57,17 @@ function companionItemMoment(item: Pick<CompanionItemDto, 'source' | 'subtype' |
   return { kind: 'ago', at: at ?? item.changedAt };
 }
 
+/**
+ * When the item began to wait on the user, for ordering what waits by how
+ * long: the moment its row shows (a conversation's `waitingSince`, a CR's
+ * last touch, a mail's delivery), or for a meeting, whose row shows when it
+ * starts, when the item last changed.
+ */
+export function companionItemWaitStart(item: Pick<CompanionItemDto, 'source' | 'subtype' | 'facts' | 'changedAt'>): number {
+  const moment = companionItemMoment(item);
+  return moment.kind === 'ago' ? moment.at : item.changedAt;
+}
+
 /** The row's time in words: "5m ago", or for a meeting "10:30" ("Tue 10:30" on another day). */
 export function companionItemTime(item: Pick<CompanionItemDto, 'source' | 'subtype' | 'facts' | 'changedAt'>, now: number): string {
   const moment = companionItemMoment(item);
@@ -75,6 +86,21 @@ export function companionPipelineWatchLine(includeFavorites: boolean, named: num
   const listed = `${named} ${named === 1 ? 'pipeline' : 'pipelines'} listed here`;
   if (includeFavorites) return named > 0 ? `Watching your favorites and ${listed}` : 'Watching your favorite pipelines';
   return named > 0 ? `Watching the ${listed}` : 'Not watching any pipelines: list some, or include your favorites';
+}
+
+/**
+ * A watch in a few words: "CRs by caseylee · ExampleCatalogService*",
+ * "Pipeline Foo". From a watch, a card's entry, or a bare id
+ * (`<kind>:<subject>`; subjects never hold a colon).
+ */
+export function companionWatchLabel(watch: Pick<CompanionWatch, 'kind' | 'subject'> & { packages?: readonly string[]; authors?: readonly string[]; reviewers?: readonly string[] } | string): string {
+  const entry = typeof watch === 'string'
+    ? { kind: watch.slice(0, watch.indexOf(':')) as CompanionWatchKind, subject: watch.slice(watch.indexOf(':') + 1), packages: [] as readonly string[] }
+    : watch;
+  if (entry.kind === 'pipeline') return `Pipeline ${entry.subject}`;
+  if (entry.kind === 'cr.author') return [`CRs by ${entry.subject}`, ...(entry.packages?.length ? [entry.packages.join(', ')] : [])].join(' · ');
+  if (entry.kind === 'cr.rule' && typeof watch !== 'string') return companionCrRuleText(watch);
+  return typeof watch === 'string' ? watch : entry.subject;
 }
 
 /** Snooze choices from `now` (local time): an hour from now, and 09:00 tomorrow. */

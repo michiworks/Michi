@@ -77,7 +77,7 @@ test('branch from an earlier Claude answer opens a blank child whose first comma
   const parent = page.locator('.terminal-pane[data-node-id="parent"]');
   const earlier = parent.locator('.terminal-message-assistant').first();
   await earlier.hover();
-  await earlier.locator('..').getByRole('button', { name: 'branch from here', exact: true }).click();
+  await earlier.locator('..').getByRole('button', { name: 'Branch from here: “The earlier color is blu…”', exact: true }).click();
   const child = page.locator('.terminal-pane').filter({ hasNot: page.locator('[data-pane-caption-id="parent"]') }).last();
   await expect(page.locator('.terminal-pane')).toHaveCount(2);
   const childId = await child.getAttribute('data-node-id');
@@ -129,7 +129,7 @@ test('native Claude AskUserQuestion uses the shared question card and posts the 
   const card = page.locator('.ask-card');
   await expect(card.getByRole('radiogroup', { name: 'Which color?' })).toBeVisible();
   await card.getByRole('radio', { name: /Blue/ }).click();
-  await card.getByRole('button', { name: 'Submit', exact: true }).click();
+  await card.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => answers).toEqual([{
     requestId: 42,
     answers: [{
@@ -138,7 +138,7 @@ test('native Claude AskUserQuestion uses the shared question card and posts the 
       answer: 'Blue',
     }],
   }]);
-  await expect(card.getByRole('button', { name: 'Submit', exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
   await page.evaluate((frames) => {
     const stream = (window as any).__claudeQuestionStream as ReadableStreamDefaultController<Uint8Array>;
     stream.enqueue(new TextEncoder().encode(frames)); stream.close();

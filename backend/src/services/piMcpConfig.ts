@@ -13,7 +13,7 @@
  * by stripping a trailing "-mcp" suffix: "sample-mcp" → "sample".
  */
 import path from "path";
-import type { McpServerConfig } from "./mcpClientManager";
+import type { McpServerConfig, McpStdioServerConfig } from "./mcpClientManager";
 import { getMichiConfigPaths } from './configPaths';
 import { readJsonConfig } from './jsonConfigStore';
 
@@ -28,30 +28,58 @@ function commandToServerName(command: string): string {
     return base.endsWith("-mcp") ? base.slice(0, -4) : base;
 }
 
-function parseShorthand(s: string): McpServerConfig {
+function parseShorthand(s: string): McpStdioServerConfig {
     const command = s.trim();
     return { serverName: commandToServerName(command), command };
 }
 
-function isValidConfig(entry: unknown): entry is McpServerConfig {
-    if (!entry || typeof entry !== "object") return false;
-    const e = entry as Record<string, unknown>;
-    return typeof e.command === "string" && e.command.length > 0;
+function parseHttpUrl(value: unknown): URL | null {
+    if (typeof value !== "string") return null;
+    let url: URL;
+    try { url = new URL(value); } catch { return null; }
+    if (url.username || url.password) return null;
+    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    if (url.protocol === "https:" || (url.protocol === "http:" && loopback)) return url;
+    return null;
+}
+
+function stringRecord(value: unknown): Record<string, string> | undefined {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const out = Object.fromEntries(Object.entries(value).filter((kv): kv is [string, string] => typeof kv[1] === "string"));
+    return Object.keys(out).length ? out : undefined;
+}
+
+function normalizeHttpEntry(e: Record<string, unknown>): McpServerConfig | null {
+    if (typeof e.command === "string" && e.command) return null;
+    const url = parseHttpUrl(e.url);
+    if (!url) return null;
+    return {
+        serverName: typeof e.serverName === "string" && e.serverName ? e.serverName : url.hostname,
+        transport: "http",
+        url: url.href,
+        headers: stringRecord(e.headers),
+        headersFromEnv: stringRecord(e.headersFromEnv),
+    };
 }
 
 function normalizeEntry(entry: unknown): McpServerConfig | null {
     if (typeof entry === "string") return parseShorthand(entry);
-    if (!isValidConfig(entry)) return null;
+    if (!entry || typeof entry !== "object") return null;
+    const e = entry as Record<string, unknown>;
+    const kind = e.type ?? e.transport;
+    if (kind === "http" || kind === "streamable-http") return normalizeHttpEntry(e);
+    if (e.url !== undefined && typeof e.command === "string") return null;
+    if (typeof e.command !== "string" || e.command.length === 0) return null;
     return {
-        serverName: typeof entry.serverName === "string" && entry.serverName
-            ? entry.serverName
-            : commandToServerName(entry.command),
-        command: entry.command,
-        args: Array.isArray(entry.args) ? entry.args.filter((a): a is string => typeof a === "string") : undefined,
-        env: entry.env && typeof entry.env === "object" && !Array.isArray(entry.env)
-            ? entry.env as Record<string, string>
+        serverName: typeof e.serverName === "string" && e.serverName
+            ? e.serverName
+            : commandToServerName(e.command),
+        command: e.command,
+        args: Array.isArray(e.args) ? e.args.filter((a): a is string => typeof a === "string") : undefined,
+        env: e.env && typeof e.env === "object" && !Array.isArray(e.env)
+            ? e.env as Record<string, string>
             : undefined,
-        cwd: typeof entry.cwd === "string" ? entry.cwd : undefined,
+        cwd: typeof e.cwd === "string" ? e.cwd : undefined,
     };
 }
 

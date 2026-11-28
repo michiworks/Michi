@@ -1,14 +1,16 @@
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { keyboardField } from '../../hooks/useKeyboardInset';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentStatus } from '../../services/api';
 import type { ResolvedNodeBinding } from '../../state/nodeBindingResolution';
-import { ChevronRightIcon, CpuIcon, GaugeIcon, WorkflowIcon } from './icons';
+import { ChevronRightIcon, ClaudeMarkIcon, CpuIcon, GaugeIcon, GeminiMarkIcon, KiroMarkIcon, OpenAIMarkIcon, WorkflowIcon, type IconComponent, type IconSize } from './icons';
 import { REASONING_LABELS, composerIconSize, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
 import './ComposerModelPicker.css';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
 import { modelDisplayLabel } from '../../lib/modelLabel';
+import { modelMarkFor, type ModelMarkKind } from '../../lib/modelMark';
 import type { ComposerUltracode } from './ComposerModelPicker';
 
-const EFFORT_INITIALS: Record<string, string> = { minimal: 'Min', low: 'L', medium: 'M', high: 'H', xhigh: 'XH', max: 'Max' };
+const MODEL_MARKS: Record<ModelMarkKind, IconComponent> = { kiro: KiroMarkIcon, claude: ClaudeMarkIcon, openai: OpenAIMarkIcon, gemini: GeminiMarkIcon, chip: CpuIcon };
 
 interface ComposerModelTriggerProps {
   toolbarTier: 0 | 1 | 2;
@@ -41,17 +43,22 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
   const runtimeLabel = agentStatus?.availableRuntimes?.find((runtime) => runtime.id === resolvedBinding.runtime)?.label || resolvedBinding.runtime;
   const hasModel = caps?.providerModels || caps?.models || resolvedBinding.model;
   const modelLabel = modelDisplayLabel(resolvedBinding.runtime, resolvedBinding.model, providerModels);
+  const mark = modelMarkFor(resolvedBinding.runtime, resolvedBinding.provider, resolvedBinding.model, hasModel ? modelLabel : undefined);
   const effort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, providers);
   const effortLabel = effort.adjustable ? REASONING_LABELS[effort.value ?? ''] ?? effort.value : undefined;
   // A locked binding cannot be switched here, so there is nothing to warn about.
   const hint = locked ? undefined : switchHint;
-  const icon = usePhoneLayout() && !inTray;
+  const phone = usePhoneLayout();
+  const icon = phone && !inTray;
 
   return (
     <button type="button" className={`t-toolbar-chip composer-model-trigger${icon ? ' is-icon' : ''}`} data-compact={(!inTray && toolbarTier > 0) || undefined}
       aria-label={`${locked ? 'Model' : 'Model settings'}: ${runtimeLabel}, ${modelLabel}${effortLabel ? `, ${effortLabel} effort` : ''}${tierLabel ? `, ${tierLabel}` : ''}${ultracodeLabel ? `, ${ultracodeLabel}` : ''}${hint ? `. ${hint}` : ''}`}
       title={[[runtimeLabel, modelLabel, effortLabel, tierLabel, ultracodeLabel].filter(Boolean).join(' · '), hint].filter(Boolean).join('. ')}
       aria-haspopup={locked ? undefined : 'dialog'} aria-expanded={locked ? undefined : modelMenuOpen} disabled={isStreaming || locked}
+      // A tap leaves focus in the field the phone's keyboard is up for, so
+      // the keyboard stays while a model is picked (ComposerModelPicker).
+      onMouseDown={(event) => { if (phone && keyboardField()) event.preventDefault(); }}
       onClick={(event) => {
         event.stopPropagation();
         const rect = event.currentTarget.getBoundingClientRect();
@@ -65,11 +72,12 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
         if (!modelMenuOpen) event.currentTarget.click();
       }}>
       {icon ? <>
-        <CpuIcon size={composerIconSize(true)} />
-        {effortLabel && <span className="composer-model-trigger-effort" aria-hidden="true">{EFFORT_INITIALS[effort.value ?? ''] ?? effortLabel.charAt(0)}</span>}
+        {/* The effort stays in the label and the picker, not on the icon. */}
+        <ModelMark kind={mark} size={composerIconSize(true)} />
         {tier && <ServiceTierMark phone />}
         {ultracodeOn && <UltracodeMark unavailable={ultracode?.available === false} phone />}
       </> : <>
+        <ModelMark kind={mark} />
         <span className="t-chip-label">{hasModel ? modelLabel : runtimeLabel}</span>
         {effortLabel && <span className="composer-model-trigger-effort">{effortLabel}</span>}
         {tier && <ServiceTierMark />}
@@ -79,6 +87,12 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
       </>}
     </button>
   );
+}
+
+/** Whose model the chat runs; its name is in the label (aria-label and title). */
+function ModelMark({ kind, size = 'md' }: { kind: ModelMarkKind; size?: IconSize }) {
+  const Mark = MODEL_MARKS[kind];
+  return <span className="composer-model-mark" data-model-mark={kind} aria-hidden="true"><Mark size={size} /></span>;
 }
 
 /** A speed tier is on: the label (aria-label and title) names it. */

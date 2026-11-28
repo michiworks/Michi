@@ -104,16 +104,6 @@ export function buildAnchorMap(
   return out;
 }
 
-export function findQuoteRange(
-  haystack: string,
-  quote: string,
-): { start: number; end: number } | null {
-  if (!quote) return null;
-  const i = haystack.indexOf(quote);
-  if (i < 0) return null;
-  return { start: i, end: i + quote.length };
-}
-
 export function cleanupOrphanedAnchors(
   edges: readonly EdgeWithAnchor[],
   parentNodeId: string,

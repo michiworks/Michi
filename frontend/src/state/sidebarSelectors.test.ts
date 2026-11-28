@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sortLiveProjects, mergeReferences, selectProjectNodeStatuses } from './sidebarSelectors';
+import { sortLiveProjects, selectProjectNodeStatuses } from './sidebarSelectors';
 import type { Project, ChatNodeState } from './chatTypes';
 
 describe('selectProjectNodeStatuses', () => {
@@ -47,46 +47,5 @@ describe('sortLiveProjects', () => {
       'a',
       'd',
     ]);
-  });
-});
-
-describe('mergeReferences', () => {
-  const mkProject = (
-    chatIds: string[],
-    edges: Project['edges'],
-  ): Project => ({
-    id: 'p',
-    name: 'p',
-    chatIds,
-    edges,
-    createdAt: 1,
-    trees: [],
-    activeTreeId: null,
-    artifacts: [],
-  });
-
-  const mkNodes = (entries: Record<string, string[] | undefined>): Record<string, ChatNodeState> =>
-    Object.fromEntries(
-      Object.entries(entries).map(([id, mergeSources]) => [
-        id,
-        { mergeSources } as unknown as ChatNodeState,
-      ]),
-    );
-
-  it('returns one group per merge node, newest first by chatIds order', () => {
-    const project = mkProject(
-      ['A', 'B', 'C1', 'D', 'C2'],
-      [
-        { source: 'A', target: 'C1', kind: 'merge' },
-        { source: 'B', target: 'C1', kind: 'merge' },
-        { source: 'C1', target: 'C2', kind: 'merge' },
-        { source: 'D', target: 'C2', kind: 'merge' },
-      ],
-    );
-    const nodes = mkNodes({ A: undefined, B: undefined, C1: ['A', 'B'], D: undefined, C2: ['C1', 'D'] });
-    const groups = mergeReferences(project, nodes);
-    expect(groups.map((g) => g.mergeNodeId)).toEqual(['C2', 'C1']);
-    expect(groups[0].sources).toEqual(['C1', 'D']);
-    expect(groups[1].sources).toEqual(['A', 'B']);
   });
 });

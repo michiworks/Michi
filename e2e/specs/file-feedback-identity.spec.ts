@@ -9,7 +9,7 @@ const V2 = '# Updated notes\n\nA new paragraph shifts all old line numbers.\n\nR
 const V1_HASH = createHash('sha256').update(V1).digest('hex');
 const SELECTED = 'Original selected passage stays attached to version one.';
 
-async function boot(page: Page, palette = 'slate') {
+async function boot(page: Page, palette = 'slate', open = ['target', 'other', 'feedback-file']) {
   const sent: Array<{ path: string; body: { text?: string } }> = [];
   let reads = 0;
   await installMockApi(page, { custom: async route => {
@@ -24,7 +24,7 @@ async function boot(page: Page, palette = 'slate') {
     if (path === '/api/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   } });
-  await page.addInitScript((terminalPalette) => {
+  await page.addInitScript(({ terminalPalette, open }) => {
     localStorage.clear(); sessionStorage.clear();
     const nodes = Object.fromEntries(['root', 'target', 'other', 'outside'].map(id => [id, {
       nodeId: id, kind: 'chat', chatId: `mock-${id}`, runtimeId: 'mock', projectId: 'feedback-ws',
@@ -40,13 +40,13 @@ async function boot(page: Page, palette = 'slate') {
       activeTreeId: 'review-tree', contexts: [], createdAt: 1,
     }] }));
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ terminalPalette, defaultPaneWidth: 520, sidebarExpanded: { workspaces: { 'feedback-ws': true }, threads: { 'review-tree': true }, branches: { root: true } } }));
-    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'feedback-ws::review-tree': ['target', 'other', 'feedback-file'] }));
-    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'feedback-ws::review-tree': 'target' }));
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'feedback-ws::review-tree': open }));
+    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'feedback-ws::review-tree': open[0] }));
     sessionStorage.setItem('michi:panes:items:v1', JSON.stringify({ 'feedback-file': {
       id: 'feedback-file', kind: 'file', projectId: 'feedback-ws', treeId: 'review-tree', title: 'notes.md',
       createdAt: 1, filePath: 'notes.md', viewMode: 'rendered', originChatNodeId: 'target',
     } }));
-  }, palette);
+  }, { terminalPalette: palette, open });
   await page.goto('/');
   await page.getByText('Review root', { exact: true }).first().click();
   await expect(page.locator('[data-pane-kind="file"] .prose p').first()).toHaveText(SELECTED);
@@ -105,7 +105,6 @@ test('selection keeps its destination and read version through focus drift and r
   const input = page.getByPlaceholder('your reply to this passage…');
   await input.fill('Please tighten this original passage.');
   await expect(page.locator('.sel-actions-term-preview')).toContainText(SELECTED);
-  await expect(page.getByText(/Read version/)).toHaveCount(0);
 
   // Keyboard pane navigation and programmatic sidebar navigation both retain the comment.
   await page.keyboard.press('Control+Tab');
@@ -135,6 +134,18 @@ test('selection keeps its destination and read version through focus drift and r
   expect(sent[0].body.text).toContain('line 3');
   expect(sent[0].body.text).toContain('current file may differ');
   expect(sent[0].body.text).not.toContain('Replacement content');
+});
+
+for (const opened of [true, false]) test(`Quote from a file moves the keyboard to its thread's composer (${opened ? 'open' : 'closed'} pane)`, async ({ page }) => {
+  await boot(page, 'slate', opened ? undefined : ['other', 'feedback-file']);
+  const targetPane = page.locator('.terminal-dashboard > [data-node-id="target"]');
+  await expect(targetPane).toHaveCount(opened ? 1 : 0);
+  await selectPassage(page, false);
+  await page.getByRole('button', { name: 'Quote', exact: true }).click();
+  const composer = targetPane.getByRole('textbox', { name: 'Message', exact: true });
+  await expect(composer).toBeFocused();
+  await page.keyboard.type('Why this one?');
+  await expect(composer).toHaveText('Why this one?');
 });
 
 for (const action of ['Delete subtree', 'Archive']) test(`${action} destination retains the comment until an explicit same-tree choice`, async ({ page }) => {
@@ -169,7 +180,7 @@ test('selection comment restores its original identity after Home navigation unm
   await input.fill('Keep this draft while I visit Home.');
   // A real outside mouse down must save/hide the draft before Dashboard unmounts.
   // New chat opens Home (the sidebar has no Home row).
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await expect(page.locator('[data-pane-kind="file"]')).toHaveCount(0);
   await expect(input).toHaveCount(0);
   await page.locator('[data-sidebar-row="root"]').click();
@@ -178,7 +189,6 @@ test('selection comment restores its original identity after Home navigation unm
   await expect(page.getByRole('combobox', { name: 'File feedback thread' })).toHaveValue('target');
   await expect(page.getByText('File changed since this selection.', { exact: true })).toBeVisible();
   await expect(page.locator('.sel-actions-term-preview')).toContainText(SELECTED);
-  await expect(page.locator('.sel-actions-term-composer details')).toHaveCount(0);
   await expect(page.locator('.sel-actions-term-highlight-layer')).toHaveCount(0);
   await screenshot(page, 'file-feedback-restored-after-home');
   await page.getByRole('button', { name: /^Save/ }).click();
@@ -190,7 +200,7 @@ test('selection comment restores its original identity after Home navigation unm
 });
 
 
-for (const palette of ['monokai', 'gruvbox', 'slate', 'bone']) test(`${palette} chat and file selections share a raised surface without details`, async ({ page }) => {
+for (const palette of ['monokai', 'gruvbox', 'slate', 'bone']) test(`${palette} chat and file selections share a raised surface`, async ({ page }) => {
   await boot(page, palette);
   const chatText = page.locator('[data-msg-id="selection-answer"] .prose').first();
   await chatText.scrollIntoViewIfNeeded();
@@ -207,8 +217,6 @@ for (const palette of ['monokai', 'gruvbox', 'slate', 'bone']) test(`${palette} 
   const popup = page.locator('.sel-actions-with-context');
   await expect(popup).toHaveCSS('background-color', chatBackground);
   await expect(popup).toHaveCSS('color-scheme', 'dark');
-  await expect(popup.locator('details, summary')).toHaveCount(0);
-  await expect(popup.getByText('Details', { exact: true })).toHaveCount(0);
   await expect(popup.locator('.sel-actions-term-preview')).toHaveCount(0);
   const toolbar = (await popup.locator('.sel-actions-term-toolbar').boundingBox())!;
   const target = (await popup.getByRole('combobox').boundingBox())!;

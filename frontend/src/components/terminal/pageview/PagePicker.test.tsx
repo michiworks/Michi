@@ -62,7 +62,7 @@ describe('the page picker', () => {
   it('lists this conversation’s pages first, then the rest newest first, as a listbox the field drives', async () => {
     directory([report, notes, plan]);
     renderPicker();
-    expect(screen.getByRole('status').textContent).toBe('Loading pages…');
+    expect(screen.getByRole('status', { name: 'Loading pages…' })).toBeTruthy();
     await waitFor(() => expect(options()).toEqual(['Launch review', 'Field notes', 'Roadmap']));
     const groups = screen.getAllByRole('group');
     expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['From this conversation', 'Other pages']);

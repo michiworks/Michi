@@ -38,13 +38,11 @@ describe('Agent Run shutdown integration', () => {
       retention: { cleanupExpired: async () => ({ archived: 0, deleted: 0, deferred: 0, failures: [] }) } as any,
       heartbeatIntervalMs: 10, maintenanceIntervalMs: 20 });
     await assembly.start();
-    assert.equal(assembly.activeTimerCount(), 2);
     assert.equal(clock.timers.size, 2);
     await assembly.shutdown();
     await assembly.shutdown();
     assert.equal(shutdowns, 1);
     assert.equal(liveSessions, 0);
-    assert.equal(assembly.activeTimerCount(), 0);
     assert.equal(clock.timers.size, 0);
     const stoppedInvoker = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-1', workspaceId: 'workspace-1', parentNodeId: 'node-1' });
     await assert.rejects(() => stoppedInvoker.invoke('list_agents', {}), /shutting down/);

@@ -4,7 +4,7 @@ import { getDb, runInTransaction } from '../services/db';
 import {
   loadFullWorkspace, loadAllWorkspaces, purgeWorkspaceInTransaction, saveWorkspace, saveTree,
   saveNode, saveEdge, saveMessage, saveContext, setNodeForkProvenance, restoreNodeMemoryMode,
-  WorkspaceRow, TreeRow, NodeRow, EdgeRow, MessageRow, ContextRow,
+  WorkspaceRow, TreeRow, NodeRow, EdgeRow, ContextRow,
 } from '../services/dbRepository';
 import { normalizeIncomingMessageRow } from '../services/messageSerialization';
 import { requestAgentOwner } from '../services/agentOwner';
@@ -12,117 +12,43 @@ import {
   exportAgentRunBackup,
   importAgentRunBackup,
   portableBackupRelativePath,
-  portableContextRow,
   portableEncodedJson,
-  portableMessageRow,
   portableUrl,
   sanitizeAgentNodeForBackup,
   sanitizePortableBackupJson,
 } from '../services/agentRunBackup';
 import { assertAgentOwnerWritable } from '../services/agentOwnerDeletionGate';
-import { AgentRunContractError, edgeRowId, isCheckinNodeId, isSystemWorkspaceSettings, type AgentRunBackupFragmentV2 } from 'michi-shared';
+import {
+  AgentRunContractError, BACKUP_STREAM_CONTENT_TYPE, edgeRowId, isCheckinNodeId, parseBackupSelection,
+} from 'michi-shared';
 import { requireWorkspaceOwner } from './middleware/ownership';
-import { restoreSavedPageNotesQuietly, savedPageNotesForBackup } from '../services/pages/savedPages';
+import { restoreSavedPageNotesQuietly, withNoteMarks } from '../services/pages/savedPages';
+import {
+  backupVersion, portable, pruneWorkspace, readBackupStream, sanitizeWorkspace, withSavedPageNotes,
+  type BackupPayload,
+} from '../services/backupArchive';
+import { BackupArchiveError, readBackupContents, streamBackupExport } from '../services/backupArchiveRunner';
 
-/**
- * Version 3 is version 2 with the notes of Artifacts' pages (unified pages):
- * an export says 3 only when it carries some, so a backup without notes
- * still imports into a backend that knows only 2.
- */
-export interface BackupPayload {
-  version: 1 | 2 | 3;
-  exportedAt: number;
-  app: string;
-  workspaces: Array<{
-    workspace: WorkspaceRow;
-    trees: TreeRow[];
-    nodes: NodeRow[];
-    edges: EdgeRow[];
-    messages: MessageRow[];
-    contexts: ContextRow[];
-    /** Version 3: by context id, the notes on that Artifact's page (the blocks after its file); only Artifacts with notes. */
-    savedPageNotes?: Record<string, unknown[]>;
-  }>;
-  agents?: AgentRunBackupFragmentV2;
-}
-
-/** The workspace with its Artifacts' notes (savedPageNotes), when it has any. */
-function withSavedPageNotes(data: BackupPayload['workspaces'][number]): BackupPayload['workspaces'][number] {
-  const notes = savedPageNotesForBackup(data.workspace.id, data.contexts.map((context) => context.id));
-  return Object.keys(notes).length ? { ...data, savedPageNotes: notes } : data;
-}
-
-function backupVersion(workspaces: BackupPayload['workspaces']): 2 | 3 {
-  return workspaces.some((workspace) => workspace.savedPageNotes) ? 3 : 2;
-}
+export type { BackupPayload } from '../services/backupArchive';
 
 function agentOwnerId(req: express.Request): string {
   return requestAgentOwner(req.user?.id);
 }
 
-/**
- * A system workspace (the Michi assistant's) is not the user's work and is
- * neither exported nor imported: an import would write it without its
- * server-owned marker (saveWorkspace keeps only the stored one), turning its
- * conversation into an ordinary thread.
- */
-function portable(data: unknown): boolean {
-  if (!data || typeof data !== 'object') return true;
-  const workspace = (data as { workspace?: unknown }).workspace;
-  const settings = workspace && typeof workspace === 'object' ? (workspace as { settings?: unknown }).settings : null;
-  return !isSystemWorkspaceSettings(typeof settings === 'string' ? settings : null);
+/** A streamed archive (BACKUP_STREAM_VERSION) rather than a JSON body. */
+function isStreamedArchive(req: express.Request): boolean {
+  return req.is(BACKUP_STREAM_CONTENT_TYPE) === BACKUP_STREAM_CONTENT_TYPE || req.is('application/x-ndjson') === 'application/x-ndjson';
 }
 
-function sanitizeWorkspace(data: BackupPayload['workspaces'][number]): BackupPayload['workspaces'][number] {
-  return {
-    ...data,
-    workspace: { ...data.workspace, cwd: null, folders: '[]', settings: portableEncodedJson(data.workspace.settings) },
-    nodes: data.nodes.map((node) => sanitizeAgentNodeForBackup(
-      node as unknown as Record<string, unknown>,
-    ) as unknown as NodeRow),
-    messages: data.messages.map(portableMessageRow),
-    contexts: data.contexts.map(portableContextRow),
-  };
+/** `?workspaces=a,b`: the archive's Workspaces to restore; absent restores them all. */
+function selectedWorkspaces(req: express.Request): Set<string> | null {
+  const raw = req.query.workspaces;
+  if (typeof raw !== 'string') return null;
+  return new Set(raw.split(',').map((id) => id.trim()).filter(Boolean));
 }
 
-/** Export only ordinary conversations. Authoritative workspace loaders keep helpers for page embedding. */
-function withoutUnpromotedHelpers(data: BackupPayload['workspaces'][number]): BackupPayload['workspaces'][number] {
-  const hidden = new Set(data.nodes.filter((node) => node.page_id != null).map((node) => node.id));
-  if (!hidden.size) return data;
-
-  const hiddenTrees = new Set(data.trees.filter((tree) => hidden.has(tree.root_node_id)).map((tree) => tree.id));
-  for (const node of data.nodes) if (node.tree_id && hiddenTrees.has(node.tree_id)) hidden.add(node.id);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of data.nodes) {
-      if (!hidden.has(node.id) && node.parent_node_id && hidden.has(node.parent_node_id)) {
-        hidden.add(node.id);
-        changed = true;
-      }
-    }
-  }
-
-  const hiddenMessages = new Set(data.messages.filter((message) => hidden.has(message.node_id)).map((message) => message.id));
-  const trees = data.trees.filter((tree) => !hiddenTrees.has(tree.id));
-  const treeIds = new Set(trees.map((tree) => tree.id));
-  const nodes = data.nodes.filter((node) => !hidden.has(node.id)).map((node) => ({
-    ...node,
-    ...(node.tree_id && !treeIds.has(node.tree_id) ? { tree_id: null } : {}),
-    ...(node.follow_ups_source_message_id && hiddenMessages.has(node.follow_ups_source_message_id)
-      ? { follow_ups_source_message_id: null } : {}),
-  }));
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const messages = data.messages.filter((message) => nodeIds.has(message.node_id));
-  const messageIds = new Set(messages.map((message) => message.id));
-  const edges = data.edges.filter((edge) => nodeIds.has(edge.source_node_id) && nodeIds.has(edge.target_node_id)
-    && (!edge.anchor_message_id || messageIds.has(edge.anchor_message_id))
-    && (!edge.fork_boundary_message_id || messageIds.has(edge.fork_boundary_message_id)));
-  const contexts = data.contexts.filter((context) => (!context.origin_node_id || nodeIds.has(context.origin_node_id))
-    && (!context.origin_message_id || messageIds.has(context.origin_message_id)));
-  const activeTreeId = data.workspace.active_tree_id && treeIds.has(data.workspace.active_tree_id)
-    ? data.workspace.active_tree_id : null;
-  return { ...data, workspace: { ...data.workspace, active_tree_id: activeTreeId }, trees, nodes, messages, edges, contexts };
+function backupFilename(now = new Date()): string {
+  return `michi-backup-${now.toISOString().replace(/[:.]/g, '-')}.jsonl.gz`;
 }
 
 function importedId(kind: string): string {
@@ -354,7 +280,7 @@ export function setupBackupRoutes(): express.Router {
       const userId: string | undefined = process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined;
       const ownerUserId = agentOwnerId(req);
       if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
-      const workspaces = loadAllWorkspaces(userId).filter(portable).map(withoutUnpromotedHelpers).map(sanitizeWorkspace).map(withSavedPageNotes);
+      const workspaces = loadAllWorkspaces(userId).filter(portable).map((data) => pruneWorkspace(data)).map(sanitizeWorkspace).map(withSavedPageNotes);
       const payload: BackupPayload = {
         version: backupVersion(workspaces),
         exportedAt: Date.now(),
@@ -381,7 +307,7 @@ export function setupBackupRoutes(): express.Router {
       if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
       const data = loadFullWorkspace(req.params.workspaceId, userId);
       if (!data || !portable(data)) return res.status(404).json({ error: 'Workspace not found' });
-      const workspaces = [withSavedPageNotes(sanitizeWorkspace(withoutUnpromotedHelpers(data)))];
+      const workspaces = [withSavedPageNotes(sanitizeWorkspace(pruneWorkspace(data)))];
       const payload: BackupPayload = {
         version: backupVersion(workspaces),
         exportedAt: Date.now(),
@@ -397,10 +323,33 @@ export function setupBackupRoutes(): express.Router {
     }
   });
 
-  // Import backup
-  router.post('/backup/import', (req, res) => {
+  // What each Workspace's parts weigh, for the export picker. Read off the event loop.
+  router.get('/backup/contents', async (req, res) => {
+    const userId: string | undefined = process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined;
+    const ownerUserId = agentOwnerId(req);
+    if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
     try {
-      const body = req.body as BackupPayload;
+      res.json(await readBackupContents(ownerUserId, userId));
+    } catch (err) {
+      res.status(err instanceof BackupArchiveError ? err.status : 500).json({ error: (err as Error).message });
+    }
+  });
+
+  // Export the chosen Workspaces and parts as a streamed archive (BACKUP_STREAM_VERSION), off the event loop.
+  router.post('/backup/export', async (req, res) => {
+    const userId: string | undefined = process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined;
+    const ownerUserId = agentOwnerId(req);
+    if (!ownerUserId) return res.status(401).json({ error: 'authentication_required' });
+    const selection = parseBackupSelection(req.body);
+    if (!selection) return res.status(400).json({ error: 'Invalid backup selection' });
+    await streamBackupExport(res, { kind: 'export', selection, ownerUserId, userId }, backupFilename());
+  });
+
+  // Import backup: a JSON body (versions 1–3) or a streamed archive; `?workspaces=` restores only those.
+  router.post('/backup/import', async (req, res) => {
+    try {
+      const only = selectedWorkspaces(req);
+      const body = isStreamedArchive(req) ? await readBackupStream(req, only) : req.body as BackupPayload;
       if (!body || body.app !== 'michi') {
         return res.status(400).json({ error: 'Invalid backup file: missing or wrong app field' });
       }
@@ -409,6 +358,10 @@ export function setupBackupRoutes(): express.Router {
       }
       if (!Array.isArray(body.workspaces)) {
         return res.status(400).json({ error: 'Invalid backup: workspaces must be an array' });
+      }
+      if (only) {
+        body.workspaces = body.workspaces.filter((entry) => only.has((entry as { workspace?: { id?: unknown } } | null)?.workspace?.id as string));
+        if (!body.workspaces.length) return res.status(400).json({ error: 'Invalid backup: none of the chosen Workspaces is in the file' });
       }
 
       const mode = (req.query.mode as string) || 'merge';
@@ -530,9 +483,10 @@ export function setupBackupRoutes(): express.Router {
           }
           // Version 3: each Artifact's notes go onto its page, by its new id.
           if (body.version === 3) {
+            const marks = ws.savedPageNoteMarks && typeof ws.savedPageNoteMarks === 'object' ? ws.savedPageNoteMarks : {};
             for (const [contextId, notes] of Object.entries(savedPageNotesOf(ws))) {
               const restoredId = contextIdMap.get(contextId);
-              if (restoredId) restoreSavedPageNotesQuietly(restoredId, notes);
+              if (restoredId) restoreSavedPageNotesQuietly(restoredId, withNoteMarks(notes, (marks as Record<string, unknown>)[contextId]));
             }
           }
           const activeTreeId = mapped(treeIdMap, ws.workspace.active_tree_id);

@@ -10,6 +10,7 @@ import React from 'react';
 import { render, fireEvent, act, screen, within } from '@testing-library/react';
 import type { BlockSubmission } from 'michi-shared';
 import TPane from './TPane';
+import { resetResourcesForTests } from '../../state/pages/resourceCache';
 import type { ChatNodeState, UserSendMeta } from '../../state/chatTypes';
 
 if (typeof CSS === 'undefined') (globalThis as any).CSS = {};
@@ -86,6 +87,8 @@ const stored = (input: { blockId: string; signature: string; value: unknown; tex
   ({ status: 'created', submission: { ...input, submittedAt: Date.now() } });
 
 beforeEach(() => {
+  // Both tests answer the same card: the first one's stored answer must not be cached for the second.
+  resetResourcesForTests();
   sendMessageFn.mockReset();
   queueMessageFn.mockReset();
   api.list.mockReset().mockResolvedValue([]);
@@ -112,23 +115,47 @@ describe('TPane / a card’s answer', () => {
       rejectedDraft: { value: '', mentions: [] },
       keepDraft: true,
     });
+    // It goes once the answer is stored.
+    await expect(meta!.sendAfter).resolves.toBe(true);
     expect(within(screen.getByRole('group', { name: 'Which day?' })).getByText(/^Submitted ·/)).toBeTruthy();
     // The store refuses it (another send to the thread still preparing): it comes back to its card, not the composer.
-    act(() => meta!.onRejected!());
+    await act(async () => meta!.onRejected!());
     expect(screen.getByRole('alert').textContent).toBe('Couldn’t send. Your answer is saved.');
     expect(screen.getByRole('button', { name: 'Send again' })).toBeTruthy();
     expect(queueMessageFn).not.toHaveBeenCalled();
   });
 
-  it('sends an answer stored after its pane closed, as that thread’s', async () => {
+  it('sends an answer as it is stored, as that thread’s, and lets it go once stored though its pane closed', async () => {
     let store!: () => void;
     api.create.mockImplementation((_c: string, _w: string, input: Parameters<typeof stored>[0]) =>
       new Promise((resolve) => { store = () => resolve(stored(input)); }));
     const view = render(<TPane nodeId="n1" />);
     await vote();
-    expect(sendMessageFn).not.toHaveBeenCalled();
+    expect(sendMessageFn).toHaveBeenCalledExactlyOnceWith('n1', ANSWER, expect.objectContaining({
+      blockAnswer: expect.objectContaining({ blockId: 'cb-poll' }), sendAfter: expect.any(Promise) }));
+    let stored_: boolean | undefined;
+    void sendMessageFn.mock.calls[0][2]!.sendAfter!.then((go) => { stored_ = go; });
     view.unmount();
+    expect(stored_).toBeUndefined();
     await act(async () => { store(); });
-    expect(sendMessageFn).toHaveBeenCalledExactlyOnceWith('n1', ANSWER, expect.objectContaining({ blockAnswer: expect.objectContaining({ blockId: 'cb-poll' }) }));
+    expect(stored_).toBe(true);
+  });
+
+  it('queues an answer to a thread that is answering only once it is stored', async () => {
+    let store!: () => void;
+    api.create.mockImplementation((_c: string, _w: string, input: Parameters<typeof stored>[0]) =>
+      new Promise((resolve) => { store = () => resolve(stored(input)); }));
+    mockNode.status = 'streaming';
+    try {
+      render(<TPane nodeId="n1" />);
+      await vote();
+      expect(queueMessageFn).not.toHaveBeenCalled();
+      await act(async () => { store(); });
+      expect(queueMessageFn).toHaveBeenCalledExactlyOnceWith('n1', expect.objectContaining({
+        value: ANSWER, blockAnswer: expect.objectContaining({ blockId: 'cb-poll' }) }));
+      expect(sendMessageFn).not.toHaveBeenCalled();
+    } finally {
+      mockNode.status = 'idle';
+    }
   });
 });

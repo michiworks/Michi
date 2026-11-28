@@ -10,14 +10,6 @@ import { resetCompanionStoreForTests } from '../../../../state/companion/compani
 import { companionSnapshot } from '../../../../test/companionFixtures';
 import { originText, suggestionSummary, TaskActivityContext, TaskUpkeepLine, upkeepSummary, type TaskActivityView } from './taskActivity';
 
-// "<name> · Pages upkeep" comes from the one helper Scheduled, the rail and Settings use (F1b-review #7).
-const naming = vi.hoisted(() => ({ upkeepTitle: vi.fn() }));
-vi.mock('../../scheduled/metaAgent/metaAgentCopy', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../scheduled/metaAgent/metaAgentCopy')>();
-  naming.upkeepTitle.mockImplementation(actual.pagesUpkeepTitle);
-  return { ...actual, pagesUpkeepTitle: (name: string) => naming.upkeepTitle(name) };
-});
-
 /** The agent goes by the name the user gave it; before a snapshot, the default. */
 function nameAgent(displayName: string) {
   const base = companionSnapshot();
@@ -62,7 +54,6 @@ describe('what the agent’s Pages upkeep changed, on a task board', () => {
     expect(originText({ by: { kind: 'companion', via: 'conversation' }, conversations: 3 }, 'Robin')).toBe('Created by Robin from 3 conversations');
     expect(originText({ by: { kind: 'companion', via: 'checkin' }, conversations: 0 }, 'Robin')).toBe('Created by Robin');
     expect(originText({ by: { kind: 'companion', via: 'upkeep' }, conversations: 2 }, 'Robin')).toBe('Created by Robin · Pages upkeep from 2 conversations');
-    expect(naming.upkeepTitle).toHaveBeenCalledWith('Robin');
     expect(originText({ by: 'agent', conversations: 1 }, 'Robin')).toBe('Created by an agent from 1 conversation');
     expect(originText({ by: 'agent', conversations: 0 }, 'Robin')).toBe('Created by an agent');
     expect(originText({ by: 'you', conversations: 2 }, 'Robin')).toBe('Created by you');

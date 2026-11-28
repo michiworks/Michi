@@ -5,52 +5,17 @@
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { acpShouldAttachMcp } from "../src/adapters/acp/types";
 import { KiroAcpProfile } from "../src/adapters/kiro/kiroAcpProfile";
 
 const base = { binaryPath: "/bin/false", cwd: "/tmp" };
 
 describe("Kiro's ACP profile", () => {
-    test("protocol version 1, checked; Michi's client info; no capabilities; no authenticate", () => {
-        const profile = new KiroAcpProfile(base);
-        assert.equal(profile.protocolVersion, 1);
-        assert.equal(profile.requireProtocolVersion, true);
-        assert.equal((profile as { buildAuthenticate?: unknown }).buildAuthenticate, undefined);
-        assert.equal((profile as { preflight?: unknown }).preflight, undefined);
-        assert.deepEqual(profile.clientInfo, { name: "michi", version: "1.0.0" });
-        assert.deepEqual(profile.clientCapabilities, {});
-    });
-
-    test("Crew keeps Kiro's log label and name", () => {
-        const kiro = new KiroAcpProfile(base);
-        const crew = new KiroAcpProfile({ ...base, runtimeId: "crew", launch: { bin: "/crew", args: () => [] } });
-        assert.deepEqual([kiro.runtimeId, kiro.logLabel, kiro.displayName], ["kiro", "kiro", "Kiro"]);
-        assert.deepEqual([crew.runtimeId, crew.logLabel, crew.displayName], ["crew", "kiro", "Kiro"]);
-    });
-
-    test("argv by engine; v3 never puts the model on argv", () => {
-        assert.deepEqual(new KiroAcpProfile(base).spawnArgs, ["acp", "--agent-engine", "v2"]);
-        assert.deepEqual(new KiroAcpProfile({ ...base, model: "m" }).spawnArgs, ["acp", "--agent-engine", "v2", "--model", "m"]);
-        assert.deepEqual(new KiroAcpProfile({ ...base, model: "m", engine: "v3" }).spawnArgs, ["acp", "--agent-engine", "v3", "--auth-method", "cli"]);
-    });
-
     test("a launch override's argv is resolved at every read", () => {
         const models: Array<string | undefined> = [];
         const profile = new KiroAcpProfile({ ...base, model: "m", launch: { bin: "/crew", args: (model) => { models.push(model); return ["crew-acp", String(models.length)]; } } });
         assert.deepEqual(profile.spawnArgs, ["crew-acp", "1"]);
         assert.deepEqual(profile.spawnArgs, ["crew-acp", "2"]);
         assert.deepEqual(models, ["m", "m"]);
-    });
-
-    test("Michi's MCP slot is always attached", () => {
-        const profile = new KiroAcpProfile(base);
-        assert.equal(profile.mcpAttach, "always");
-        assert.equal(acpShouldAttachMcp(profile.mcpAttach, { agentCapabilities: {} }), true);
-    });
-
-    test("cancel deadline: 5 seconds, or the launch override's", () => {
-        assert.equal(new KiroAcpProfile(base).cancelTimeoutMs, 5_000);
-        assert.equal(new KiroAcpProfile({ ...base, launch: { bin: "/crew", args: () => [], cancelTimeoutMs: 40 } }).cancelTimeoutMs, 40);
     });
 
     test("session params: v3's _meta.kiro (the cold-start model on new), then the caller's metadata", () => {

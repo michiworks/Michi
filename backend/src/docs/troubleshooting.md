@@ -20,7 +20,7 @@ Applies to: desktop/web and local/remote backends. Source checked: 2026-11-12. T
 | Crew setup required, Sync, command changed | Crew setup, Sync or missing caller identity | `crew` |
 | Remote unreachable, machine offline, SSH / token error | Remote backend or SSH cannot connect | `remote-backend` |
 | Agents page absent, Run waiting/failed | Agents missing or Run waiting/failed | `custom-agents` |
-| Page not updating, preference conflict, component mismatch, remote workspace home unavailable | Pages, maintenance and generated components | `pages-and-components`, `pages-maintenance`, `page-component-design` |
+| Page not updating, preference conflict, component mismatch, remote workspace offline in Pages | Pages, maintenance and generated components | `pages-and-components`, `pages-maintenance`, `page-component-design` |
 
 ## Startup: app/backend will not start or exits
 
@@ -76,7 +76,7 @@ Confirm effective global/per-chat permissions and that an actual tool request oc
 
 In Crew, missing sessionApproval is incomplete setup and blocks new turns. Follow `crew`, including enabled App, required consent and approved Stub / Routed command.
 
-A turn your agent sent (for example a follow-up it sent into the chat, or a conversation it started that you have not written in) is Michi's work: a dangerous call there, such as a push, a deploy, a code review comment or an email, asks on a card with only Deny and Allow Once whatever the chat's mode or grants, and everything else runs without asking. A turn you sent follows the chat's mode, whatever it read. See **What asks in Michi's work** in `permissions`.
+A turn your agent sent (for example a follow-up it sent into the chat, or a conversation it started that you have not written in) is started by Michi: a dangerous call there, such as a push, a deploy, a code review comment or an email, asks on a card with only Deny and Allow once whatever the chat's mode or grants, and everything else runs without asking. A turn you sent follows the chat's mode, whatever it read. See **What asks in turns started by Michi** in `permissions`.
 
 Trust does not install tools, supply credentials or override an upstream denial/sandbox. Consult `permissions` for grant lifetimes and revocation. An Ask User question is a separate interaction and still needs an answer.
 
@@ -128,7 +128,7 @@ For a Run, inspect its capability snapshot, effective permissions, environment, 
 
 ## Pages, maintenance and generated components
 
-- **Remote workspace home unavailable:** a remote connection's pages are listed in the Pages sidebar and open through that connection, but this computer's Pages upkeep, workspace homes, Databases and All tasks cover only its local workspaces, so a remote workspace's home says *Pages doesn't support remote connections yet*. The message is a product limitation, not a reason to reset the connection or database.
+- **Remote workspace offline in Pages:** a remote connection's pages, workspace homes, databases and tasks are read from that connection. When the machine has been unreachable for a few minutes, its workspaces show dimmed under its name with *Offline* and its home says the machine is offline; nothing from the last read is shown. They come back on their own once the connection recovers (see the remote recovery notice); there is no need to reset the connection or database. A remote home that is still empty is written by that machine's own Pages upkeep, not this computer's. Your agent's ⌘J panel cannot read a remote page even while the machine is online; that is a current limit, not a connection fault.
 - **Page not updated:** check workspace maintenance enablement, page-tree exclusion, backend/scheduler availability, Settings → Michi → Pages and Model → Background work (the Settings page named after your agent), and whether the input was an eligible new completion. Inspect Needs attention, the suggestions waiting for review and View automatic maintenance; Up to date can include explicit no-change decisions or unaccepted proposals. See `pages-maintenance`.
 - **Preferences did not rearrange content:** they apply on the next relevant update. They are per-page and do not override section limits. On a revision conflict, Use latest discards the draft; Keep my draft retains it against the new base and still requires Save preferences.
 - **Per-item Sources missing:** old or uncited content has no inferred mapping, and complex Markdown may use whole-block Sources. Text edits remove stale mappings. Never manufacture message IDs to make the control appear.

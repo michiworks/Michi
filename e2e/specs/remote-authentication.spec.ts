@@ -67,7 +67,6 @@ test('gateway recovery restores a saved remote workspace without restarting the 
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Local project', exact: true }).first()).toBeVisible();
   await expect(page.getByRole('complementary').getByText('Recovered remotely', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Remote connection issues' })).toHaveCount(0);
 });
 
 test('remote sign-in prompt can be cancelled, reopened and completed without sending a chat message', async ({ page }) => {

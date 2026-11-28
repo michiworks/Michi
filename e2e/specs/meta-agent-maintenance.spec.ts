@@ -88,6 +88,5 @@ test('Scheduled lists only the user’s jobs: Pages upkeep and its managed jobs 
   await openArea(page, 'scheduled');
   await expect(page.locator('.sched-row')).toHaveCount(1);
   await expect(page.locator('.sched-row')).toContainText('Morning digest');
-  await expect(page.locator('.sched-row[data-system]')).toHaveCount(0);
   await expect(page.getByText(/Pages upkeep|Maintain Pages/)).toHaveCount(0);
 });

@@ -150,11 +150,12 @@ export type SubagentSummaryTone = 'now' | 'status' | 'result' | 'error' | 'missi
  * What the agent is doing now while it runs ("now ❯ Read a.ts" or its
  * status line), what it returned once it finished, else its mission.
  * `running` is the chip's view: a stale legacy roster can still say
- * "working" after its chip completed.
+ * "working" after its chip completed. `title` is the name the row shows
+ * beside the summary: a mission that only repeats it is left out.
  */
 export function subagentSummary(
   subagent: SubagentInfo | undefined,
-  { running, fallback }: { running: boolean; fallback?: string },
+  { running, fallback, title }: { running: boolean; fallback?: string; title?: string },
 ): { tone: SubagentSummaryTone; text: string } | undefined {
   if (subagent && running) {
     const now = summaryLine(subagent.currentTool);
@@ -169,8 +170,16 @@ export function subagentSummary(
     if (result) return { tone: 'result', text: result };
     if (error) return { tone: 'error', text: error };
   }
+  return subagentMissionSummary(subagent, { fallback, title });
+}
+
+/** What the agent was asked to do, left out when it only repeats `title`, the name shown beside it. */
+export function subagentMissionSummary(
+  subagent: SubagentInfo | undefined,
+  { fallback, title }: { fallback?: string; title?: string },
+): { tone: 'mission'; text: string } | undefined {
   const mission = summaryLine(subagentMission(subagent, fallback));
-  return mission ? { tone: 'mission', text: mission } : undefined;
+  return mission && mission !== summaryLine(title) ? { tone: 'mission', text: mission } : undefined;
 }
 
 const SUMMARY_MAX = 240;

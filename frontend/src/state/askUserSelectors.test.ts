@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  heldByWaitQueue,
   isAwaitingUserInput,
-  pendingAskUsersEqual,
-  selectPendingAskUsers,
+  pendingWaitsEqual,
+  selectPendingWaits,
 } from './askUserSelectors';
 import type { ChatNodeState, UserInputRequest } from './chatTypes';
 
@@ -36,25 +37,34 @@ describe('isAwaitingUserInput', () => {
   });
 });
 
-describe('selectPendingAskUsers', () => {
-  it('returns only awaiting nodes, in nodes-map order', () => {
-    const pending = selectPendingAskUsers({
+describe('selectPendingWaits', () => {
+  it('lists questions and approvals together, oldest wait first, an unknown start before the rest', () => {
+    const pending = selectPendingWaits({
       'n-1': node({ nodeId: 'n-1', title: 'First' }),
-      'n-2': node({ nodeId: 'n-2', title: 'Second', pendingUserInput: request({ requestId: 7 }) }),
-      'n-3': node({ nodeId: 'n-3', title: 'Third', pendingUserInput: request({ requestId: 8 }) }),
+      'n-2': node({ nodeId: 'n-2', title: 'Second', pendingUserInput: request({ requestId: 7, since: 300 }), pendingPermission: { requestId: 2, title: 'git push origin dev', options: [], since: 100 } }),
+      'n-3': node({ nodeId: 'n-3', title: 'Third', pendingUserInput: request({ requestId: 8, since: 200 }) }),
+      'n-4': node({ nodeId: 'n-4', title: 'Fourth', pendingUserInput: request({ requestId: 9 }) }),
+      'n-5': node({ nodeId: 'n-5', title: 'Gone', deletedAt: 1, pendingPermission: { requestId: 1, title: 'rm', options: [], since: 1 } }),
     });
-    expect(pending.map((p) => p.nodeId)).toEqual(['n-2', 'n-3']);
-    expect(pending[0]).toEqual({
-      nodeId: 'n-2',
-      title: 'Second',
-      question: 'Which database?',
-      requestId: 7,
-      anchorMessageId: 'm-1',
+    expect(pending.map((wait) => `${wait.kind}:${wait.nodeId}`)).toEqual(['question:n-4', 'approval:n-2', 'question:n-3', 'question:n-2']);
+    expect(pending[1]).toMatchObject({ title: 'Second', text: 'git push origin dev', requestId: 2, anchorMessageId: 'm-1', since: 100 });
+  });
+
+  it('dates an ask restored from its stored card by the end of the text before it', () => {
+    const [wait] = selectPendingWaits({
+      'n-1': node({
+        messages: [{ id: 'm-1', role: 'assistant', text: '', blocks: [
+          { id: 'b0', kind: 'answer', rawText: 'Draft ready.', startedAt: 40, endedAt: 90 },
+          { id: 'b1', kind: 'user-input', requestId: 1, section: 'answer', rawOffset: 12 },
+        ] }] as never,
+        pendingUserInput: request(),
+      }),
     });
+    expect(wait.since).toBe(90);
   });
 
   it('falls back to empty strings / null rather than throwing on sparse nodes', () => {
-    const pending = selectPendingAskUsers({
+    const pending = selectPendingWaits({
       'n-1': node({
         title: undefined,
         messages: [],
@@ -62,21 +72,34 @@ describe('selectPendingAskUsers', () => {
       }),
     });
     expect(pending).toEqual([
-      { nodeId: 'n-1', title: '', question: '', requestId: 1, anchorMessageId: null },
+      { kind: 'question', nodeId: 'n-1', title: '', text: '', requestId: 1, anchorMessageId: null, since: null },
     ]);
   });
 });
 
-describe('pendingAskUsersEqual', () => {
-  const a = { nodeId: 'n-1', title: 'T', question: 'Q?', requestId: 1, anchorMessageId: 'm-1' };
+describe('heldByWaitQueue', () => {
+  it('holds an open question or a tool approval of a live node', () => {
+    const permission = { requestId: 1, title: 'Run', options: [] };
+    expect(heldByWaitQueue(node({ pendingPermission: permission }), 'approval')).toBe(true);
+    expect(heldByWaitQueue(node({ pendingPermission: permission, deletedAt: 1 }), 'approval')).toBe(false);
+    expect(heldByWaitQueue(node({ pendingPermission: permission }), 'question')).toBe(false);
+    expect(heldByWaitQueue(node({ pendingUserInput: request() }), 'question')).toBe(true);
+    expect(heldByWaitQueue(node({ pendingUserInput: request({ resolved: true }) }), 'question')).toBe(false);
+  });
+});
+
+describe('pendingWaitsEqual', () => {
+  const a = { kind: 'question' as const, nodeId: 'n-1', title: 'T', text: 'Q?', requestId: 1, anchorMessageId: 'm-1', since: 5 };
 
   it('treats field-wise identical lists as equal', () => {
-    expect(pendingAskUsersEqual([a], [{ ...a }])).toBe(true);
+    expect(pendingWaitsEqual([a], [{ ...a }])).toBe(true);
   });
 
-  it('detects length, question and requestId changes', () => {
-    expect(pendingAskUsersEqual([a], [])).toBe(false);
-    expect(pendingAskUsersEqual([a], [{ ...a, question: 'other?' }])).toBe(false);
-    expect(pendingAskUsersEqual([a], [{ ...a, requestId: 2 }])).toBe(false);
+  it('detects length, kind, text, requestId and wait start changes', () => {
+    expect(pendingWaitsEqual([a], [])).toBe(false);
+    expect(pendingWaitsEqual([a], [{ ...a, kind: 'approval' }])).toBe(false);
+    expect(pendingWaitsEqual([a], [{ ...a, text: 'other?' }])).toBe(false);
+    expect(pendingWaitsEqual([a], [{ ...a, requestId: 2 }])).toBe(false);
+    expect(pendingWaitsEqual([a], [{ ...a, since: 6 }])).toBe(false);
   });
 });

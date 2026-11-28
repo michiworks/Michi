@@ -491,6 +491,63 @@ export function createMemory(caller: MemoryCaller, input: CreateMemoryInput): Me
   return created;
 }
 
+/** A memory carried from another Michi (a profile bundle, services/profileBundle): no source, since its conversation stayed there. */
+export interface CarriedMemoryInput {
+  /** Kept when no memory here has it yet, so carrying the same bundle twice adds nothing. */
+  id: string;
+  workspaceId: string | null;
+  kind: unknown;
+  body: unknown;
+  origin: unknown;
+  sourceRisk: unknown;
+  keywords: unknown;
+  topic: unknown;
+  eventAt: unknown;
+  observedAt: unknown;
+  validUntil: unknown;
+  createdAt: unknown;
+}
+
+/**
+ * Store carried memories as active ones, in the caller's transaction when
+ * there is one. Each scope they land in gets one version bump, so injected
+ * memory refreshes; the changes are announced after commit. An input this
+ * module would refuse from createMemory is skipped and counted.
+ */
+export function importCarriedMemories(ownerUserId: string, inputs: readonly CarriedMemoryInput[]): { added: MemoryRecord[]; invalid: number } {
+  const ownerId = owner({ ownerUserId });
+  const added: MemoryRecord[] = [];
+  let invalid = 0;
+  memoryTransaction(() => {
+    const now = Date.now();
+    const scopes = new Set<string | null>();
+    for (const input of inputs) {
+      let record: MemoryRecord;
+      try {
+        if (input.workspaceId !== null && !workspaceAccessible(ownerId, input.workspaceId)) throw new MemoryError('not_found', 'Workspace not found');
+        const topic = normalizeTopic(input.topic);
+        const id = typeof input.id === 'string' && /^mem-[\w-]{1,80}$/.test(input.id) ? input.id : `mem-${randomUUID()}`;
+        record = insertMemoryRow({
+          id, ownerUserId: ownerId, workspaceId: input.workspaceId, kind: normalizeKind(input.kind), body: normalizeBody(input.body),
+          status: 'active', origin: normalizeOrigin(input.origin), source: null, sourceRisk: normalizeSourceRisk(input.sourceRisk),
+          supersedesId: null, keywords: normalizeKeywords(input.keywords), topic: topic === null ? null : spelledTopic(ownerId, topic),
+          eventAt: normalizeTime(input.eventAt, 'eventAt'), observedAt: normalizeTime(input.observedAt, 'observedAt') ?? now,
+          validUntil: normalizeTime(input.validUntil, 'validUntil'), now, createdAt: normalizeTime(input.createdAt, 'createdAt') ?? now,
+        }, () => `mem-${randomUUID()}`);
+      } catch (error) {
+        if (error instanceof MemoryError) { invalid += 1; continue; }
+        throw error;
+      }
+      indexMemory(record);
+      scopes.add(input.workspaceId);
+      added.push(record);
+    }
+    for (const workspaceId of scopes) bumpScopeVersion(ownerId, workspaceId, now);
+  });
+  for (const record of added) emitChanged(record, 'created');
+  return { added, invalid };
+}
+
 export interface SupersedeMemoryInput {
   body: string;
   /** Defaults to the corrected record's kind. */

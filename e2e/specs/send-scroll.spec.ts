@@ -90,7 +90,6 @@ for (const width of [1280, 390]) {
     expect(moved).toEqual([]);
 
     await expect.poll(fromBottom).toBeLessThan(2);
-    await expect(scroller.locator('[data-tail-spacer]')).toHaveCount(0);
     await page.waitForTimeout(1600);
     const samples = await page.evaluate(() => window.sendScrollSamples!);
     const start = samples[0];

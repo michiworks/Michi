@@ -10,7 +10,8 @@ const questions = [
 
 async function boot(page: Page, palette = 'monokai', longAnswer = false) {
   const sentChats: string[] = [];
-  const prefs = { terminalPalette: palette, onboardingCompletedAt: 1, enableFollowUps: true,
+  // Open on a phone too: these check the rows, not how a phone starts them.
+  const prefs = { terminalPalette: palette, onboardingCompletedAt: 1, enableFollowUps: true, expandFollowUpsOnPhone: true,
     sidebarCollapsed: true, defaultPaneWidth: 880, paneWidthMode: 'fixed', messageFontSize: 16.5 };
   const ids = ['root', 'child', 'error-child'];
   const createdAt = Date.now() - 5 * 60_000;
@@ -112,3 +113,46 @@ for (const width of [1440, 390]) {
     })).toBe(true);
   });
 }
+
+test('Explore further stays under the pointer as it folds and opens at the end of the transcript', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { pane } = await boot(page, 'monokai', true);
+  const transcript = pane.locator('.terminal-pane__transcript');
+  const column = () => transcript.evaluate((el) => (el.firstElementChild as HTMLElement).style.minHeight);
+  const toggle = pane.locator('.t-followups-meta-toggle');
+  await transcript.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const top = async () => (await toggle.boundingBox())!.y;
+  const before = await top();
+
+  // Folding at the end would let the browser lower scrollTop to the new end.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(pane.locator('.t-followup-row').first()).toBeHidden();
+  await page.waitForTimeout(700);
+  expect(await top()).toBeCloseTo(before, 0);
+
+  // Opening must not pin the grown transcript to its tail.
+  await toggle.click();
+  await expect(pane.locator('.t-followup-row').last()).toBeVisible();
+  await page.waitForTimeout(700);
+  expect(await top()).toBeCloseTo(before, 0);
+  // The rows filled the held room again.
+  expect(await column()).toBe('');
+});
+
+test('a fold held at the end gives its room back as the reader scrolls up', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { pane } = await boot(page, 'monokai', true);
+  const transcript = pane.locator('.terminal-pane__transcript');
+  const toggle = pane.locator('.t-followups-meta-toggle');
+  await transcript.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const held = await transcript.evaluate((el) => el.scrollHeight);
+
+  await transcript.hover();
+  await page.mouse.wheel(0, -400);
+  await expect.poll(() => transcript.evaluate((el) => (el.firstElementChild as HTMLElement).style.minHeight)).toBe('');
+  expect(await transcript.evaluate((el) => el.scrollHeight)).toBeLessThan(held);
+});

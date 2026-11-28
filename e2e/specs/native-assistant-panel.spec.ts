@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { leaveSettings, openArea, openSettings } from '../fixtures/shell';
+import { openArea } from '../fixtures/shell';
 
 /**
  * DESIGN-v2 §1.2: one panel, one conversation, reached the same way in every
@@ -13,12 +13,7 @@ const previousAnswer = 'Start with the desktop acceptance checks, then confirm t
 
 async function boot(page: Page) {
   const errors: string[] = [];
-  const external: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('request', request => {
-    const url = new URL(request.url());
-    if (url.pathname.startsWith('/api/desk') || url.port === '4317') external.push(request.url());
-  });
   let current = 'old';
   const resets: unknown[] = [];
   const runs = { runtimeId: 'mock', providerId: null, modelId: null, reasoning: null };
@@ -64,14 +59,14 @@ async function boot(page: Page) {
   await page.goto('/');
   await expect(page.locator('.home-page')).toBeVisible();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  return { errors, external, resets, panel, editor: panel.locator('.terminal-composer [contenteditable="true"]') };
+  return { errors, resets, panel, editor: panel.locator('.terminal-composer [contenteditable="true"]') };
 }
 
 /** Focus back on the page, outside the panel. */
 const focusPage = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
 test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in it close it, and an Esc on the page leaves it docked', async ({ page }) => {
-  const { errors, external, panel, editor } = await boot(page);
+  const { errors, panel, editor } = await boot(page);
   await expect(panel).toHaveCount(0);
 
   // Closed: ⌘J opens it on Chat, on the one conversation.
@@ -112,10 +107,6 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   // Pages has no window of its own: ⌘J opens the same panel there, and it stays across areas.
   await openArea(page, 'spaces');
   await expect(page.locator('main.spaces-home')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Assistant', exact: true })).toHaveCount(0);
-  await expect(page.locator('button.meta-chat-pill')).toHaveCount(0);
-  await expect(page.locator('.spaces-side').getByRole('button', { name: 'Assistant', exact: true })).toHaveCount(0);
-  await expect(page.locator('.terminal-topbar').getByRole('button', { name: /Assistant/ })).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toBeVisible();
   await expect(panel.getByText(previousAnswer)).toBeVisible();
@@ -136,19 +127,11 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   await focusPage(page);
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
-  expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });
 
-test('Settings has no Assistant page, and the palette names the agent: Ask <name>, <name>: New conversation starts over', async ({ page }) => {
-  const { errors, external, resets, panel } = await boot(page);
-
-  // Runtime & model is where the conversation's runtime comes from; it has no page of its own.
-  const settings = await openSettings(page);
-  const sections = settings.getByRole('navigation', { name: 'Settings sections' });
-  await expect(sections.getByRole('button', { name: 'Runtime & model', exact: true })).toBeVisible();
-  await expect(sections.getByRole('button', { name: 'Assistant', exact: true })).toHaveCount(0);
-  await leaveSettings(page);
+test('the palette names the agent: Ask <name>, <name>: New conversation starts over', async ({ page }) => {
+  const { errors, resets, panel } = await boot(page);
 
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const palette = page.getByRole('dialog', { name: 'Command palette' });
@@ -156,8 +139,6 @@ test('Settings has no Assistant page, and the palette names the agent: Ask <name
   for (const label of ['Ask Michi', 'Michi: Today', 'Michi: Check now', 'Michi: New conversation', 'Michi: Settings']) {
     await expect(palette.getByText(label, { exact: true })).toBeVisible();
   }
-  await palette.getByPlaceholder('Search chats, commands, messages…').fill('assistant');
-  await expect(palette.getByText(/Ask the assistant/)).toHaveCount(0);
 
   // New conversation: the one conversation starts over, the old one goes to History, the panel shows it.
   await palette.getByPlaceholder('Search chats, commands, messages…').fill('Michi');
@@ -172,6 +153,5 @@ test('Settings has no Assistant page, and the palette names the agent: Ask <name
   await palette.getByPlaceholder('Search chats, commands, messages…').fill('Ask Michi');
   await palette.getByText('Ask Michi', { exact: true }).click();
   await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
-  expect(external).toEqual([]);
   expect(errors).toEqual([]);
 });

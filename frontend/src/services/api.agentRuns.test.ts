@@ -1,19 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentDefinitionDtoV1, AgentRunDtoV1 } from 'michi-shared';
-import { AgentDefinitionStatus, AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus } from 'michi-shared';
+import type { AgentRunDtoV1 } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus } from 'michi-shared';
 import {
   backendApiBase, indexBackendProjects, setActiveBackendConnectionId,
 } from '../config/backendConnections';
-import { HttpResponseError } from './api/httpError';
-import { AgentEnableBlockedError, enableAgentDefinition } from './api/agents';
 import {
-  createAgentDefinition, getAgentDefinition, listAgentDefinitions, listAgentRuns, getAgentRun, getAgentRunDetail, getAgentRunEvents,
+  listAgentRuns, getAgentRunDetail, getAgentRunEvents,
   sendAgentRunInput, cancelAgentRun, spawnAgentRun, subscribeAgentRuns,
 } from './api';
 
 const hash = 'a'.repeat(64);
 const effective = { version: 1 as const, name: 'Worker', description: 'Does work.', instructions: 'Do work.', runtimeProfile: { version: 1 as const, runtimeId: 'pi' }, fallbackChain: [], capabilitySnapshot: { version: 1 as const, entries: [] }, permissionPolicy: { version: 1 as const, preset: 'research' as const, categories: {}, maxDelegationDepth: 0, maxConcurrentRuns: 1, maxWallTimeMs: 60_000, maxAttempts: 1 }, contextPolicy: { version: 1 as const, includeWorkspaceInstructions: true, allowMessageContext: true, allowFileContext: false, allowArtifactContext: false, maxEstimatedChars: 10_000 } };
-const definition = (id: string): AgentDefinitionDtoV1 => ({ version: 1, id, ownerUserId: 'owner', scope: 'global', workspaceId: null, name: 'Worker', description: 'Does work.', instructions: 'Do work.', runtimeProfile: effective.runtimeProfile, fallbackChain: [], toolRefs: [], skillRefs: [], mcpServerRefs: [], permissionPolicy: effective.permissionPolicy, contextPolicy: effective.contextPolicy, defaultRunTtlMs: null, status: AgentDefinitionStatus.Enabled, revision: 1, createdAt: 1, updatedAt: 1 });
 const run = (workspaceId = 'remote-ws'): AgentRunDtoV1 => ({ version: 1, id: 'same-run', ownerUserId: 'owner', workspaceId, definitionId: null, definitionRevision: null, effectiveDefinition: effective, invocationMode: AgentRunInvocationMode.Delegated, completionMode: AgentRunCompletionMode.Notify, parentRunId: null, parentAttemptId: null, parentNodeId: 'remote-node', parentTurnId: 'turn-1', parentMessageId: 'message-1', parentToolCallId: null, task: 'Task', contextManifest: { version: 1, entries: [], assembledAt: 1, estimatedChars: 0 }, expectedResult: null, executionEnvironment: { version: 1, kind: 'shared_workspace', cwd: '/tmp', sourceWorkspaceId: workspaceId, snapshotHash: hash, createdAt: 1 }, status: AgentRunStatus.Running, waitingReason: null, activeAttemptId: 'attempt-1', resultBundle: null, latestEventSeq: -1, createdAt: 1, startedAt: 1, completedAt: null, archivedAt: null, expiresAt: null });
 const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
@@ -39,7 +36,7 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     const listed = await listAgentRuns({ version: 1, workspaceId: 'remote-ws' });
     const spawned = await spawnAgentRun({ version: 1, workspaceId: 'remote-ws', agentId: 'agent-1', ephemeralDefinition: null, task: 'Task', contextManifest: run().contextManifest, permissionRestriction: null, environment: { version: 1, kind: 'auto' }, expectedResult: null, completionMode: AgentRunCompletionMode.Notify, invocationMode: AgentRunInvocationMode.Delegated, runTtlMs: null, parentRunId: null, parentAttemptId: null, parentNodeId: 'remote-node', parentTurnId: 'turn-1', parentMessageId: 'message-1', parentToolCallId: null });
     const identity = { backendConnectionId: 'remote-a', id: 'same-run' };
-    await getAgentRun(identity);
+    await getAgentRunDetail(identity);
     await sendAgentRunInput({ identity, workspaceId: 'remote-ws', parentNodeId: 'remote-node' }, { version: 1, text: 'continue', mode: 'queued', expectedAttemptId: 'attempt-1' });
     await cancelAgentRun({ identity, workspaceId: 'remote-ws', parentNodeId: 'remote-node' }, { version: 1, expectedAttemptId: 'attempt-1', reason: null });
     expect(listed[0].backendConnectionId).toBe('remote-a');
@@ -49,7 +46,7 @@ describe('Agent REST/SSE multi-Backend routing', () => {
 
   it('surfaces a failed request\'s message and status', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })));
-    await expect(getAgentRun({ backendConnectionId: 'remote-a', id: 'same-run' })).rejects.toMatchObject({ message: 'not_found', status: 404 });
+    await expect(getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' })).rejects.toMatchObject({ message: 'not_found', status: 404 });
   });
 
   it('routes spawn by the Workspace Backend and rejects a Parent from another Backend', async () => {
@@ -70,33 +67,10 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('captures the active Backend for Global results and later actions do not drift', async () => {
-    const calls: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      calls.push(String(input));
-      return calls.length === 1 ? json({ definitions: [definition('same-agent')] }) : json({ definition: definition('same-agent') });
-    }));
-    setActiveBackendConnectionId('remote-a');
-    const [located] = await listAgentDefinitions();
-    setActiveBackendConnectionId('remote-b');
-    await getAgentDefinition({ backendConnectionId: located.backendConnectionId, id: located.value.id });
-    expect(located.backendConnectionId).toBe('remote-a');
-    expect(calls[0].startsWith(backendApiBase('remote-a'))).toBe(true);
-    expect(calls[1].startsWith(backendApiBase('remote-a'))).toBe(true);
-  });
-
-  it('can pin Global creation to the Library control plane captured by its route', async () => {
-    const calls: string[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => { calls.push(String(input)); return json({ definition: definition('global-created') }); }));
-    setActiveBackendConnectionId('remote-b');
-    await createAgentDefinition({ version: 1, scope: 'global', workspaceId: null, name: 'Worker', description: 'Does work.', instructions: 'Do work.', runtimeProfile: effective.runtimeProfile, fallbackChain: [], toolRefs: [], skillRefs: [], mcpServerRefs: [], permissionPolicy: effective.permissionPolicy, contextPolicy: effective.contextPolicy, defaultRunTtlMs: null }, undefined, 'remote-a');
-    expect(calls[0].startsWith(backendApiBase('remote-a'))).toBe(true);
-  });
-
   it('validates Attempt and Interaction records in Run detail responses, and keeps the policy rule the Run came from', async () => {
     const attempt = { version: 1, id: 'attempt-1', runId: 'same-run', attemptIndex: 0, profileIndex: 0, runtimeProfile: effective.runtimeProfile, status: 'running', publicSessionId: 'session-1', recoveryEnvelope: null, startedAt: 1, checkpointAt: null, completedAt: null, error: null };
     const interaction = { version: 1, id: 'interaction-1', runId: 'same-run', attemptId: 'attempt-1', kind: 'user_input', status: 'pending', request: { prompt: 'Choose' }, response: null, createdAt: 1, resolvedAt: null };
-    const delegation = { version: 1, scope: 'workspace', scopeId: 'remote-ws', revision: 1, taskClass: 'simple_research', profileName: 'codex-quick', profile: { runtimeId: 'codex' }, access: 'read_only' };
+    const delegation = { version: 1, scope: 'workspace', scopeId: 'remote-ws', revision: 1, taskClass: 'simple_research', profileName: 'codex-quick', profile: { runtimeId: 'codex' }, access: 'read' };
     vi.stubGlobal('fetch', vi.fn(async () => json({ run: run(), attempts: [attempt], events: [], interactions: [interaction], delegation })));
     const detail = await getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' });
     expect(detail.value.attempts).toEqual([attempt]);
@@ -129,19 +103,6 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     expect(malformed).toHaveLength(1);
     expect(calls[0].url.startsWith(backendApiBase('remote-a'))).toBe(true);
     expect(calls.some((call) => call.method === 'POST' && call.url.endsWith('/cancel'))).toBe(false);
-  });
-
-  it('keeps the status and code of a refused Definition request, and its enable blockers', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'custom_agents_disabled' }), { status: 404 })));
-    const disabled = await listAgentDefinitions('remote-ws').catch((error: unknown) => error);
-    expect(disabled).toBeInstanceOf(HttpResponseError);
-    expect(disabled).toMatchObject({ status: 404, message: 'custom_agents_disabled' });
-
-    const blockers = [{ code: 'runtime', ref: 'pi', message: 'runtime pi requires a model' }];
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'runtime pi requires a model', blockers }), { status: 400 })));
-    const blocked = await enableAgentDefinition({ backendConnectionId: 'remote-a', id: 'agent-1' }).catch((error: unknown) => error);
-    expect(blocked).toBeInstanceOf(AgentEnableBlockedError);
-    expect(blocked).toMatchObject({ message: 'runtime pi requires a model', blockers });
   });
 
   it('paginates authoritative event replay until the Run feed is complete', async () => {

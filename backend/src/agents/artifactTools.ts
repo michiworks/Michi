@@ -668,6 +668,7 @@ async function deleteTool(
         title: `Delete artifact “@${row.name}”?`,
         lines: deleteLines(row),
         approveLabel: "Delete",
+        presentation: { danger: true, verb: "Delete", subject: `@${row.name}` },
       })
     : { approved: false as const, reason: "unavailable" as const };
   if (!approval.approved) return notDeleted(approval, row.name);

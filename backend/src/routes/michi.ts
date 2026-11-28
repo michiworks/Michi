@@ -39,12 +39,13 @@ import { chatOwner } from "../agents/ownerMapping";
 import { chatHub, TurnGuardError, type BackgroundCursor, type HubSubscriber } from "../agents/chatHub";
 import { encodeScheduledJobEvent, encodeScheduledJobsChangedEvent, scheduledJobEvents } from "../services/scheduledJobs/events";
 import { attentionFeed } from "../services/attention/attentionFeed";
+import { runningWorkIndex } from "../services/runningWork/runningWorkService";
 import { answerChatPermission, getSessionByIdentifier, resolvePublicNodeId } from "../services/chatPermissionAnswers";
 import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
 import { subscribeChatSettings } from '../services/chatSettingEvents';
 import { encodeWorkspaceStructureChangedEvent, structureEvents } from "../services/structureEvents";
 import { HEARTBEAT_INTERVAL_MS } from "../config/constants";
-import { CHAT_STREAM_EVENTS, encodeChatStreamEvent, isNoAppliedTurnCursor, TURN_ERROR_CODES } from "michi-shared";
+import { CHAT_STREAM_EVENTS, encodeChatStreamEvent, encodeRunningWorkFrame, isNoAppliedTurnCursor, TURN_ERROR_CODES } from "michi-shared";
 import {
     MetaAgentChatContextError,
     hasSpacesTurnContext,
@@ -379,6 +380,12 @@ function sendAgentRouteError(res: express.Response, err: unknown): void {
         });
         return;
     }
+    // A login problem the runtime tagged (Codex's missing login): the code lets the pane offer Test Connection.
+    const kind = (err as { acpErrorKind?: unknown } | null)?.acpErrorKind;
+    if (kind === "auth" || kind === "login_required") {
+        res.status(500).json({ code: kind, error: (err as Error).message });
+        return;
+    }
     res.status(500).json({ error: (err as Error).message });
 }
 
@@ -390,6 +397,19 @@ function turnBusy(nodeId: string): boolean {
 /** The session is still held by a turn: a 409 `turn_active` the client may
  * silently retry with the same request, not a restore failure. */
 class TurnBusyError extends Error {}
+
+/**
+ * A person's message the chat cannot start yet: 409 `turn_active`, which the
+ * client retries with the same request and turn id. Its turn never began. Its
+ * place is kept ahead of the agent turns queued there (ChatHub.notePersonWaiting).
+ */
+function waitForTurn(res: express.Response, nodeId: string, turnId: string | undefined): express.Response {
+    if (turnId) chatHub.notePersonWaiting(nodeId, turnId);
+    return res.status(409).json({
+        error: "Waiting for the previous response to finish.",
+        code: TURN_ERROR_CODES.active,
+    });
+}
 
 /**
  * A resent turn ID whose turn already began (it has a durable receipt, in any
@@ -810,19 +830,23 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
         const userIdForConfig: string | undefined = process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined;
         const cfg = getAgentConfig(userIdForConfig);
-        const runtime = getRuntime(cfg.runtime);
+        // The pane's own runtime when it names a registered one, else the default.
+        const requested: unknown = req.body?.runtimeId;
+        const pane = typeof requested === "string" && requested ? getRuntime(requested) : undefined;
+        const runtimeId = pane ? requested as string : cfg.runtime;
+        const runtime = pane ?? getRuntime(cfg.runtime);
         if (!runtime) {
             return res.status(503).json({ ok: false, detail: "no runtime configured" });
         }
         try {
             if (runtime.checkHealth) {
-                const result = await runtime.checkHealth(cwd, { model: resolveModel(cfg.runtime, userIdForConfig) });
+                const result = await runtime.checkHealth(cwd, { model: resolveModel(runtimeId, userIdForConfig) });
                 return res.json(result);
             }
             // Runtimes without a dedicated probe: warm() spawns/reaches the
             // backend, so a clean return is a positive liveness signal.
             if (runtime.capabilities.warmSessions) {
-                await runtime.warm(cwd, { model: resolveModel(cfg.runtime, userIdForConfig) });
+                await runtime.warm(cwd, { model: resolveModel(runtimeId, userIdForConfig) });
             }
             return res.json({ ok: true });
         } catch (err) {
@@ -1374,6 +1398,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     ...(branchContext === undefined ? {} : { branchContext }),
                     ...(replaysMessages ? { replayHistory: transcript } : {}),
                     mergeContexts: seededMergeContexts.length > 0 ? seededMergeContexts : undefined,
+                    ...(seededMergeContexts.length > mergeContexts.length ? { inheritedMergeContexts: seededMergeContexts.length - mergeContexts.length } : {}),
                     extraContexts,
                     ...artifactManifestOptions(),
                     enableFollowUps,
@@ -1578,27 +1603,20 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         // A turn ID with a receipt already began. Checked before the busy
         // answers below: 409 turn_active must mean this turn never began.
         if (turnAlreadyBegan(turnId)) return res.status(409).json(TURN_ALREADY_BEGAN);
-        if (chatHub.holdsSession(nodeId)) {
+        // A queue held for a person's send holds the session for this one (ChatHub.admitsPersonTurn).
+        const sessionHeld = () => chatHub.holdsSession(nodeId) && !chatHub.admitsPersonTurn(nodeId);
+        if (sessionHeld()) {
             // Only an explicit Stop may wait for cancellation cleanup. A new
             // message from another window must never interrupt the active turn.
             if (chatHub.getSnapshot(nodeId)?.cancelRequestedAt != null) {
                 try { await chatHub.cancelAndWait(nodeId); } catch { /* best-effort */ }
             }
-            if (chatHub.holdsSession(nodeId)) {
-                return res.status(409).json({
-                    error: "Waiting for the previous response to finish.",
-                    code: TURN_ERROR_CODES.active,
-                });
-            }
+            if (sessionHeld()) return waitForTurn(res, nodeId, turnId);
         }
         // A queued self-turn (e.g. a cross-thread message waiting to start)
         // means this turn provably never began; let the client wait silently.
-        if (chatHub.hasPendingSelfTurn(nodeId)) {
-            return res.status(409).json({
-                error: "Waiting for the previous response to finish.",
-                code: TURN_ERROR_CODES.active,
-            });
-        }
+        // Unless the queue is holding for a person's send: then this one goes.
+        if (chatHub.refusesPersonTurn(nodeId)) return waitForTurn(res, nodeId, turnId);
         // Every message to the agent carries [COMPANION CONTEXT] (§3.5). Its rules unreadable, the
         // message still goes, without it, and the agent's action tools refuse this turn (§1.3).
         // A message that starts with check-in or collector material runs its turn in Ask (§2.8 T4):
@@ -1638,12 +1656,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             if (turnAlreadyBegan(turnId)) return res.status(409).json(TURN_ALREADY_BEGAN);
             // Another request may have started while this one waited for the
             // restore lock, or its iterator may still be releasing the runtime.
-            if (chatHub.isBusy(nodeId)) {
-                return res.status(409).json({
-                    error: "Waiting for the previous response to finish.",
-                    code: TURN_ERROR_CODES.active,
-                });
-            }
+            // The same test as startTurn's (humanOrigin below), with nothing awaited in between.
+            if (chatHub.refusesPersonTurn(nodeId)) return waitForTurn(res, nodeId, turnId);
             started = await chatHub.startTurn({
                 chatId: nodeId, nodeId, text: wireText, displayText, enableKiroSidecarTitle, userMetadata, session: currentSession,
                 turnId,
@@ -1707,6 +1721,33 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             startupMark("stream_route_done", { chatId: nodeId, nodeId, durMs: Date.now() - routeStart, aborted: false });
             if (!res.writableEnded && !res.destroyed) res.end();
         }
+    });
+
+    /**
+     * People first, before the send (ChatHub.notePersonQueued): a window
+     * renews `{ key, waiting: true }` while a person's messages wait in its
+     * composer queue for the turn running here to end, and sends
+     * `{ waiting: false }` when they leave the queue unsent. Owner-only like
+     * POST /message; it starts and stops nothing, and the place lapses on
+     * its own when the window stops renewing it.
+     */
+    router.post("/chats/:chatId/person-waiting", requireChatOwner, (req, res) => {
+        const requestedIdentifier = req.params.chatId;
+        if (refuseCheckinNode(res, requestedIdentifier)) return;
+        const key: unknown = req.body?.key;
+        const waiting: unknown = req.body?.waiting;
+        if (typeof key !== 'string' || typeof waiting !== 'boolean') {
+            return res.status(400).json({ error: 'key (string) and waiting (boolean) are required' });
+        }
+        const session = getSessionByIdentifier(requestedIdentifier, req.user?.id ?? null);
+        const nodeId = session?.id ?? resolvePublicNodeId(requestedIdentifier, req.user?.id ?? null) ?? requestedIdentifier;
+        if (refuseCheckinNode(res, nodeId)) return;
+        if (!waiting) {
+            chatHub.releasePersonQueued(nodeId, key);
+            return res.status(204).end();
+        }
+        if (!chatHub.notePersonQueued(nodeId, key)) return res.status(400).json({ error: 'key is not a window key, or the chat holds too many' });
+        return res.status(204).end();
     });
 
     router.post("/chats/:chatId/cancel", requireChatOwner, async (req, res) => {
@@ -1855,6 +1896,12 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         // The wire copy only: the hub and its in-process subscribers keep whole tool outputs.
         const forWire = createToolOutputStreamProjector();
         try {
+            // The owner's running-work list (services/runningWork): its
+            // snapshot is the feed's first frame, so a window knows at once
+            // whether this backend keeps the list; then each change.
+            observer.addCleanup(runningWorkIndex.subscribe(backgroundUserId ?? LOCAL_AGENT_OWNER_ID, (frame) => {
+                if (!observer.closed) observer.write(encodeRunningWorkFrame(frame));
+            }));
             observer.addCleanup(chatHub.subscribeBackground({
             includeForeground: req.body?.includeForeground === true,
             send: (chatId, event, selfInitiated) => {
@@ -2072,9 +2119,15 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
     const sendModeCatalog = async (req: express.Request, res: express.Response, cwd?: string) => {
         const cfg = getAgentConfig(process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined);
-        const runtime = getRuntime(cfg.runtime);
+        // A pane on another runtime asks for that runtime's catalog. The answer
+        // echoes the runtime, so a gateway that predates this (and ignores the
+        // query) is told apart from one that answered for it.
+        const asked = typeof req.query.runtimeId === "string" && req.query.runtimeId ? req.query.runtimeId : undefined;
+        const forOther = asked !== undefined && asked !== cfg.runtime;
+        const echo = asked !== undefined ? { runtimeId: asked } : {};
+        const runtime = getRuntime(forOther ? asked : cfg.runtime);
         if (!runtime?.capabilities.modes) {
-            return res.json({ availableModes: [], defaultModeId: null });
+            return res.json({ availableModes: [], defaultModeId: null, ...echo });
         }
         if (cwd !== undefined) {
             const invalid = workspaceCwdError(cwd);
@@ -2083,8 +2136,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         try {
             // Kiro discovers the default Agent from the same fresh ACP session
             // used to warm this cwd. Other runtimes expose their catalog only.
-            if (runtime === chatManager.getRuntime()) {
-                return res.json(await chatManager.getModeCatalog(cwd));
+            if (!forOther && runtime === chatManager.getRuntime()) {
+                return res.json({ ...(await chatManager.getModeCatalog(cwd)), ...echo });
             }
             const modes = await (runtime.listModes?.("") ?? Promise.resolve([]));
             return res.json({
@@ -2094,6 +2147,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     description: m.description,
                 })),
                 defaultModeId: null,
+                ...echo,
             });
         } catch (err) {
             return res.status(500).json({ error: (err as Error).message });

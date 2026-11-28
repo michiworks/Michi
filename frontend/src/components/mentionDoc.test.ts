@@ -98,3 +98,31 @@ describe('markdown values are wire-stable through draft -> doc -> draft', () => 
     });
   }
 });
+
+describe('an empty last paragraph writes nothing', () => {
+  const code: PMNode = { type: 'codeBlock', attrs: { language: null }, content: [t('x')] };
+  const doc = (...content: PMNode[]): PMNode => ({ type: 'doc', content });
+  const empty: PMNode = { type: 'paragraph' };
+
+  it('after a block the caret left, so no trailing newline is sent', () => {
+    expect(docToDraft(doc(code, empty)).value).toBe('```\nx\n```');
+    expect(docToDraft(doc(code, empty, p())).value).toBe('```\nx\n```');
+    expect(docToDraft(doc(bulletList(li(p(t('a')))), p())).value).toBe('- a');
+  });
+
+  it('keeps an empty paragraph between blocks, and a typed line break', () => {
+    expect(docToDraft(doc(code, empty, p(t('after')))).value).toBe('```\nx\n```\n\nafter');
+    expect(docToDraft(doc(p(t('a'), br))).value).toBe('a\n');
+  });
+
+  it('so a newline right after a block does not survive a round trip', () => {
+    expect(docToDraft(draftToDoc('```\nx\n```\n', [])).value).toBe('```\nx\n```');
+    expect(docToDraft(draftToDoc('- a\n', [])).value).toBe('- a');
+    expect(docToDraft(draftToDoc('a\n', [])).value).toBe('a\n');
+  });
+
+  it('leaves an empty composer empty', () => {
+    expect(docToDraft(doc(empty)).value).toBe('');
+    expect(docToDraft(doc()).value).toBe('');
+  });
+});

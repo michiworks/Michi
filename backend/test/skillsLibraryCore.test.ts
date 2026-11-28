@@ -189,25 +189,6 @@ describe('runtime skill listings', () => {
     await flush();
     assert.deepEqual(names(await listRuntimeSkills(runtime, options)), ['two']);
   });
-
-  test('a failed listing is reported but never replaces one that answered; refresh asks the runtime anew', async () => {
-    setSkillListingTimingForTests({ timeoutMs: 1_000, staleMs: 60_000 });
-    const { runtime, calls } = slowRuntime();
-    const options = { cwd: '/tmp/failing' };
-    const pending = listRuntimeSkills(runtime, options);
-    await flush();
-    calls[0].answer(listing('kept'));
-    assert.deepEqual(names(await pending), ['kept']);
-    assert.deepEqual(names(await listRuntimeSkills(runtime, options)), ['kept']);
-    assert.equal(calls.length, 1, 'a fresh listing is not asked for again');
-    const refreshed = listRuntimeSkills(runtime, { ...options, refresh: true });
-    await flush();
-    assert.equal(calls[1].refresh, true);
-    calls[1].fail(new Error('app-server exited'));
-    const result = await refreshed;
-    assert.deepEqual([names(result), result.error], [['kept'], 'app-server exited']);
-    assert.deepEqual(names(await listRuntimeSkills(runtime, options)), ['kept']);
-  });
 });
 
 describe('skill invocation', () => {

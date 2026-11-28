@@ -9,7 +9,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callConsequence, isCredentialPath, shellConsequence, type CallConsequence, type DangerKind } from '../src/agents/callConsequence';
+import { awsReadOnlyCallProfile, callConsequence, isCredentialPath, shellConsequence, type CallConsequence, type DangerKind } from '../src/agents/callConsequence';
 
 const shell = (command: string | string[]): CallConsequence => shellConsequence(command).consequence;
 
@@ -317,4 +317,54 @@ describe('credential paths', () => {
       assert.equal(isCredentialPath(path), false, path);
     }
   });
+});
+
+test('AWS Run reads name exactly one profile and take a stdin-only pipeline', () => {
+  const aws = 'aws ec2 describe-instances --profile research';
+  const accepts = (command: string) => awsReadOnlyCallProfile(command) === 'research';
+  for (const command of [aws, "aws --profile='research' sts get-caller-identity", 'aws s3 ls s3://bucket --profile research',
+    `${aws} | jq -r '.Reservations[]' | grep -i instance | sort -u | uniq -c | head -n 5 | tail -1 | cut -c1 | column -t | wc -l`]) {
+    assert.equal(accepts(command), true, command);
+  }
+  // Whether the profile may be read with is runAwsProfiles.ts's to say.
+  assert.equal(awsReadOnlyCallProfile(aws.replace('research', 'admin')), 'admin');
+  for (const command of ['aws sts get-caller-identity', `${aws} --profile=research`,
+    `${aws} --endpoint-url https://example`, `${aws} --end=https://example`, `${aws} --query file://input`, `${aws} --query=fileb://input`,
+    `AWS_PROFILE=other ${aws}`, `(${aws})`, `${aws} ; ls`, `${aws} && ls`, `${aws} || ls`, `${aws} &`, `${aws}\nls`,
+    `${aws} > output`, `${aws} 2>&1`, `${aws} < input`, `${aws} $(pwd)`, `${aws} \`pwd\``, `${aws} | tee output`,
+    `${aws} | sort -nooutput`, `${aws} | sort --output=out`, `${aws} | sort --compress-program=example`, `${aws} | uniq - out`,
+    `${aws} | grep x ~/.ssh/config`, `${aws} | jq --rawfile x input .`, `${aws} | head |`, `${aws} | | head`,
+    'aws ec2 terminate-instances --profile research', 'aws s3 cp s3://bucket/key out --profile research',
+    'aws ecr get-login-password --profile research', 'aws secretsmanager get-secret-value --profile research']) {
+    assert.equal(accepts(command), false, command);
+  }
+});
+
+test('AWS Run reads take operation options with plain values, never a changed endpoint or an invoke', () => {
+  const accepts = (command: string) => awsReadOnlyCallProfile(command) === 'research';
+  for (const command of [
+    "aws ecr describe-images --repository-name repo --profile research --query 'imageDetails[*].imagePushedAt' --output text",
+    'aws logs filter-log-events --log-group-name /aws/ecs/app --start-time 1700000000000 --profile research',
+    'aws ec2 describe-instances --instance-ids i-1 i-2 --profile research --no-cli-pager',
+    'aws --region us-west-2 --profile research ecs list-task-definitions --status ACTIVE',
+    'aws logs tail /aws/ecs/app --since 1h --profile research',
+  ]) {
+    assert.equal(accepts(command), true, command);
+  }
+  for (const command of [
+    'aws --prof research ec2 describe-instances',
+    'aws ec2 describe-instances --prof research',
+    'aws apigateway test-invoke-method --rest-api-id x --resource-id y --http-method GET --profile research',
+    "aws ec2 describe-instances --profile research --cli-input-json '{}'",
+    'aws ec2 describe-instances --profile research --query "$(id)"',
+    'aws ec2 describe-instances --profile research --query Reservations[*]',
+    'aws ec2 describe-instances --profile research --instance-ids -x',
+    'aws --debug ec2 describe-instances --profile research',
+    'aws ec2 describe-instances --profile research --outfile out',
+    'aws --repository-name repo ecr describe-images --profile research',
+    'aws ecr describe-images extra --profile research',
+    "aws ec2 describe-instances --profile research --query 'Reservations",
+  ]) {
+    assert.equal(accepts(command), false, command);
+  }
 });

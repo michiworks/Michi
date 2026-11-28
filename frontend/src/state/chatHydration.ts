@@ -1,4 +1,4 @@
-import { isChatPermissionMode, isServiceTierId, parseAutoContinueSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, workspaceSystemOf } from 'michi-shared';
+import { isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinueSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, workspaceSystemOf } from 'michi-shared';
 import { WINDOW_ID } from '../config/windowIdentity';
 import { backendEntityId, mapBackendPayload, serverEntityId } from '../config/backendIdentity';
 import { finalizeAssistantBlocks, migrateAssistantToBlocks, parseAssistantBlocks } from './assistantBlocks';
@@ -667,6 +667,8 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
   const narrationOptions = role === 'assistant' ? parseNarrationOptions(metadata.metaAgentNarration) : undefined;
   const turnEnd = role === 'assistant' ? parseTurnEndMark(metadata.turnEnd) : undefined;
   const autoContinue = role === 'user' ? parseAutoContinueSource(metadata.autoContinue) : undefined;
+  const agentRunWake = role === 'user' ? parseAgentRunWakeSource(metadata.agentRunWake) : undefined;
+  const startedFrom = role === 'user' ? parseStartedFromSource(metadata.startedFrom) : undefined;
   const baseMsg: ChatMessage = {
     id: asString(row.id) ?? `${nodeId}-${asNumber(row.seq, fallbackSeq)}`,
     role,
@@ -681,6 +683,8 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
     ...(narrationOptions ? { narrationOptions } : {}),
     ...(turnEnd ? { turnEnd } : {}),
     ...(autoContinue ? { autoContinue } : {}),
+    ...(agentRunWake ? { agentRunWake } : {}),
+    ...(startedFrom ? { startedFrom } : {}),
     ...(role === 'user' && metadata.steered === true ? { steered: true } : {}),
     ...(role === 'user' && typeof metadata.scheduledJobId === 'string' && metadata.scheduledJobId
       ? { scheduledJobId: metadata.scheduledJobId } : {}),

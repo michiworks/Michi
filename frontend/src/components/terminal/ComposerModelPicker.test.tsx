@@ -227,6 +227,39 @@ describe('ComposerModelPicker', () => {
     expect(onSaveProvider).toHaveBeenCalledExactlyOnceWith('openrouter');
   });
 
+  it("keeps a phone's keyboard up while picking, and lowers it for a tap elsewhere", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 390);
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 0, scale: 1 }) });
+    const composer = document.createElement('div');
+    composer.className = 'terminal-composer';
+    const field = document.createElement('textarea');
+    const send = document.createElement('button');
+    composer.append(field, send);
+    document.body.append(composer);
+    try {
+      field.focus();
+      const onSaveModel = vi.fn();
+      render(<ComposerModelPicker {...baseProps} onSaveModel={onSaveModel} onClose={vi.fn()} />);
+      expect(document.activeElement).toBe(field);
+      const row = screen.getByRole('button', { name: /Select model:/ });
+      expect(fireEvent.mouseDown(row)).toBe(false);
+      fireEvent.click(row);
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /Deep/ }));
+      act(() => { vi.advanceTimersByTime(160); });
+      expect(onSaveModel).toHaveBeenCalledExactlyOnceWith('deep');
+      expect(document.activeElement).toBe(field);
+      // The composer's own controls keep it; anywhere else lowers it.
+      fireEvent.pointerDown(send);
+      expect(document.activeElement).toBe(field);
+      fireEvent.pointerDown(document.body);
+      expect(document.activeElement).not.toBe(field);
+    } finally {
+      composer.remove();
+      delete (window as { visualViewport?: unknown }).visualViewport;
+    }
+  });
+
   it('dismisses for an outside pointer but leaves trigger toggling to the trigger', () => {
     const trigger = document.createElement('button');
     document.body.append(trigger);
@@ -311,6 +344,19 @@ describe('ComposerModelPicker placement', () => {
   it('opens above a composer near the bottom of the window', () => {
     const trigger = triggerAt(700);
     render(<ComposerModelPicker {...baseProps} anchor={{ ...baseProps.anchor, trigger }} />);
+    expect(surfaceTop()).toBe(694 - 260);
+  });
+
+  it('moves a summary opened above as its catalog arrives, in the commit that adds the rows', () => {
+    layout.content = 60;
+    const trigger = triggerAt(700);
+    const switched = { ...baseProps, anchor: { ...baseProps.anchor, trigger }, modelsLoading: true, providerModels: [],
+      resolvedBinding: { runtime: 'claude', provider: undefined, model: undefined, reasoning: undefined, source: 'pending' as const } };
+    const view = render(<ComposerModelPicker {...switched} />);
+    expect(surfaceTop()).toBe(694 - 90);
+    layout.content = 230;
+    view.rerender(<ComposerModelPicker {...switched} modelsLoading={false} catalogCapabilities={baseProps.agentStatus!.capabilities}
+      providerModels={[{ id: 'opus', label: 'Opus' }]} />);
     expect(surfaceTop()).toBe(694 - 260);
   });
 

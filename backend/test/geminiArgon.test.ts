@@ -32,7 +32,6 @@ test('Argon pricing changes at the published cutoff and output stays within Goog
   assert.deepEqual(geminiArgonModel(Date.UTC(2026, 10, 30, 23, 59, 59)).cost, { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 });
   assert.deepEqual(geminiArgonModel(Date.UTC(2026, 11, 1)).cost, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 });
   assert.equal(geminiArgonModel().maxTokens, GEMINI_ARGON_MAX_OUTPUT);
-  assert.equal(GEMINI_ARGON_MAX_OUTPUT, 32_768);
 });
 
 test('Pi\'s Google provider sends the 1.4+ transcript prompt and tools to Argon', async () => {

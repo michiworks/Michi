@@ -61,12 +61,6 @@ test('creates nested template pages with revision snapshots, refs and owner-scop
   assert.equal(stale.id, root.id);
 });
 
-test('a page cursor whose position is not a safe integer is refused', () => {
-  const page = createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: 'Notes', now: 10 });
-  assert.equal(listPages('ws', 'alice', { cursor: `0:${page.id}` }).items.length, 0);
-  assert.throws(() => listPages('ws', 'alice', { cursor: '99999999999999999999:x' }), /Invalid page cursor/);
-});
-
 test('page and maintenance row cursors resume at the next row and reject unsafe positions', () => {
   const pages = [1, 2, 3].map((index) => createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: `Page ${index}`, now: 10 + index }));
   const firstPages = listPages('ws', 'alice', { limit: 2 });

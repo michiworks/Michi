@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDuration, spokenDuration } from './duration';
+import { formatDuration, formatWaitAge, spokenDuration, spokenWaitAge } from './duration';
 
 describe('formatDuration', () => {
   it.each([
@@ -34,5 +34,13 @@ describe('spokenDuration', () => {
     expect(spokenDuration(131_000)).toBe('2 minutes 11 seconds');
     expect(spokenDuration(3_900_000)).toBe('1 hour 5 minutes');
     expect(spokenDuration(119_600, { live: true })).toBe('1 minute 59 seconds');
+  });
+});
+
+describe('formatWaitAge', () => {
+  it('says how long something waited, to the minute', () => {
+    expect([30_000, 8 * 60_000 + 59_000, 130 * 60_000 + 30_000, 3 * 86_400_000 + 5].map(formatWaitAge)).toEqual(['<1m', '8m', '2h 10m', '3d']);
+    expect([30_000, 8 * 60_000 + 59_000, 130 * 60_000 + 30_000, 3 * 86_400_000 + 5].map(spokenWaitAge))
+      .toEqual(['less than a minute', '8 minutes', '2 hours 10 minutes', '3 days']);
   });
 });

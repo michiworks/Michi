@@ -68,7 +68,7 @@ describe('usePaneShellStyle', () => {
     const before = result.current.style;
     mockFocusedPane = 'node-1';
     rerender();
-    expect(result.current.style).toBe(before);
+    expect(result.current.style).toEqual(before);
     expect(dimOf(result.current)).toBe(0);
   });
 

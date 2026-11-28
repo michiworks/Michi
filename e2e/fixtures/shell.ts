@@ -41,7 +41,7 @@ export function settingsMain(page: Page): Locator {
 
 /** The Settings header control: × for the window, Back on a phone. */
 function settingsHeaderButton(page: Page, name: 'Close' | 'Back'): Locator {
-  return page.getByRole('dialog', { name: 'Settings', exact: true }).locator('.ui-overlay-header').getByRole('button', { name, exact: true });
+  return page.getByRole('dialog', { name: 'Settings', exact: true }).locator('.ui-overlay-header button, .settings-window__close').and(page.getByRole('button', { name, exact: true }));
 }
 
 /**

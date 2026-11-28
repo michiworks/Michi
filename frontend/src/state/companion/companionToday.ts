@@ -11,7 +11,7 @@ import {
   type CompanionRunDto,
   type CompanionSettings,
 } from 'michi-shared';
-import { companionClock, companionItemTime } from './companionView';
+import { companionClock, companionItemTime, companionItemWaitStart } from './companionView';
 
 /**
  * Where everything Michi watches goes on Today, whatever source it came from.
@@ -19,7 +19,8 @@ import { companionClock, companionItemTime } from './companionView';
  *
  *   waiting  someone or something is blocked until the user acts. At most
  *            three rows; items of one kind share one row, and the rest fold
- *            as the same rows.
+ *            as the same rows. What interrupts comes first, then the row
+ *            that has waited longest (the Needs you notice's order).
  *   mine     the user's own work, nobody else is blocked: one folded line
  *            per kind.
  *   aside    news, nothing to do: one fold.
@@ -64,7 +65,7 @@ export interface CompanionTodayEntry {
   /** Stable across renders and snapshots: the fold and group state is kept by it. */
   key: string;
   kind: string;
-  /** Oldest change first: a group opens with its oldest member on top. */
+  /** Oldest first (in what waits, the longest wait): a group opens with its oldest member on top. */
   items: CompanionItemDto[];
   title: string;
   summary: string | null;
@@ -159,7 +160,7 @@ const lastClause = (item: CompanionItemDto): string | null => {
 
 interface Placement {
   place: CompanionTodayPlace;
-  /** Orders the rows of "Waiting on you"; a group takes its smallest. */
+  /** Breaks ties between rows of "Waiting on you" that waited as long; a group takes its smallest. */
   rank: number;
   /** Items of one kind share a row. */
   kind: string;
@@ -168,7 +169,8 @@ interface Placement {
 /**
  * Every subtype's place. A kind's rank is about who is blocked, not about
  * which source it came from: a production deployment that failed and a
- * meeting clash in the next two hours come before a review request.
+ * meeting clash in the next two hours come before a review request when
+ * they have waited as long.
  * Mail (and anything else Michi only read) enters "Waiting on you" solely
  * when a check-in raised it and said why (companionTodayPlace).
  */
@@ -195,6 +197,8 @@ const PLACE: Readonly<Record<CompanionItemSubtype, (item: CompanionItemDto) => P
   cr_stale: () => ({ place: MINE, rank: 3, kind: 'cr-idle' }),
   michi_done: () => ({ place: ASIDE, rank: 1, kind: 'michi-done' }),
   cr_merged: () => ({ place: ASIDE, rank: 2, kind: 'cr-merged' }),
+  // Someone the user watches: worth a look, never waiting on them.
+  cr_watched: () => ({ place: ASIDE, rank: 2, kind: 'cr-watched' }),
   pipeline_recovered: () => ({ place: ASIDE, rank: 3, kind: 'pipeline-recovered' }),
   meeting_soon: () => ({ place: ASIDE, rank: 4, kind: 'meeting-soon' }),
   system_auth: () => ({ place: HEALTH, rank: 0, kind: 'auth' }),
@@ -204,6 +208,11 @@ const PLACE: Readonly<Record<CompanionItemSubtype, (item: CompanionItemDto) => P
 /** The items that wait on the user at `now`, without wording their rows: the panel's "Needs you" pill counts the same as Today's header. */
 export function companionWaitingItems(items: readonly CompanionItemDto[], now: number): CompanionItemDto[] {
   return items.filter((item) => companionTodayPlace(item, now)?.place === WAITING);
+}
+
+/** Something waits on the user that they have not seen: the Topbar button and ⌘J open the closed panel on Today. */
+export function companionTodayNeedsReview(items: readonly CompanionItemDto[], now: number): boolean {
+  return companionWaitingItems(items, now).some((item) => item.status === 'new');
 }
 
 /** The rank a raise gives an item: under what is plainly blocked, over the review queue. */
@@ -428,6 +437,12 @@ const COMPACT: Readonly<Record<string, (item: CompanionItemDto, now: number) => 
   mail: (item, now) => ({ title: mailTopic(item), summary: mailSender(item), meta: companionAgo(item.changedAt, now), action: open('Open the mail', item) }),
   'michi-done': (item, now) => ({ title: item.title, summary: item.summary, meta: companionAgo(item.changedAt, now), action: open('See the result', item) }),
   'cr-merged': (item, now) => ({ title: crOf(item), summary: lastClause(item), meta: companionAgo(item.changedAt, now), action: open('Open the CR', item) }),
+  'cr-watched': (item, now) => ({
+    title: [crOf(item), factText(item, 'author')].filter(Boolean).join(' · '),
+    summary: factText(item, 'title') ?? lastClause(item),
+    meta: companionAgo(item.changedAt, now),
+    action: open('Open the CR', item),
+  }),
   'pipeline-recovered': (item, now) => ({ title: pipelineOf(item), summary: item.summary, meta: companionAgo(item.changedAt, now), action: open('Open the pipeline', item) }),
   'meeting-soon': (item, now) => ({ title: item.title, summary: item.summary, meta: companionItemTime(item, now), action: open('Open the calendar', item) }),
 };
@@ -456,6 +471,7 @@ const MINE_FOLDS: Readonly<Record<string, (items: readonly CompanionItemDto[], n
 const ASIDE_GROUPS: Readonly<Record<string, (items: readonly CompanionItemDto[]) => string>> = {
   'michi-done': (items) => `${items.length} conversations finished`,
   'cr-merged': (items) => `${items.length} CRs merged`,
+  'cr-watched': (items) => `${items.length} CRs by people you watch`,
   'pipeline-recovered': (items) => `${items.length} pipelines recovered`,
   'meeting-soon': (items) => `${items.length} meetings start soon`,
 };
@@ -550,6 +566,9 @@ function healthLines(items: readonly CompanionItemDto[], settings: CompanionSett
 // ── the view ────────────────────────────────────────────────────────────────
 
 const byAge = (a: CompanionItemDto, b: CompanionItemDto) => a.changedAt - b.changedAt;
+const byWaitStart = (a: CompanionItemDto, b: CompanionItemDto) => companionItemWaitStart(a) - companionItemWaitStart(b);
+/** When the longest wait of a row began. */
+const oldestWait = (items: readonly CompanionItemDto[]): number => Math.min(...items.map(companionItemWaitStart));
 
 function group(items: readonly CompanionItemDto[], now: number): Map<CompanionTodayPlace, Map<string, { rank: number; items: CompanionItemDto[] }>> {
   const places = new Map<CompanionTodayPlace, Map<string, { rank: number; items: CompanionItemDto[] }>>();
@@ -564,7 +583,8 @@ function group(items: readonly CompanionItemDto[], now: number): Map<CompanionTo
     kind.items.push(item);
     kinds.set(placement.kind, kind);
   }
-  for (const kinds of places.values()) for (const kind of kinds.values()) kind.items.sort(byAge);
+  // What waits opens with what has waited longest: "Start with the oldest" opens it.
+  for (const [place, kinds] of places) for (const kind of kinds.values()) kind.items.sort(place === WAITING ? byWaitStart : byAge);
   return places;
 }
 
@@ -589,7 +609,7 @@ function waitingEntry(kind: string, items: readonly CompanionItemDto[], now: num
     items: [...items],
     title: row.title,
     summary: row.summary,
-    meta: row.meta ?? (single ? companionItemTime(items[0], now) : companionAgo(Math.max(...items.map((item) => item.changedAt)), now)),
+    meta: row.meta ?? (single ? companionItemTime(items[0], now) : companionAgo(oldestWait(items), now)),
     action: row.action,
     now: items.some((item) => item.severity === 'now'),
     tags: row.tags,
@@ -662,9 +682,11 @@ export function companionTodayView(input: CompanionTodayInput, now: number): Com
   const places = group(input.items, now);
   const name = input.settings.displayName;
 
+  // What interrupts (severity now) first, then the longest wait (owner, AT-07); the kind only breaks ties.
+  const interrupts = (items: readonly CompanionItemDto[]) => items.some((item) => item.severity === 'now');
   const waitingKinds = [...(places.get(WAITING)?.entries() ?? [])]
     .map(([kind, value]) => ({ kind, ...value }))
-    .sort((a, b) => a.rank - b.rank || Math.max(...b.items.map((item) => item.changedAt)) - Math.max(...a.items.map((item) => item.changedAt)));
+    .sort((a, b) => Number(interrupts(b.items)) - Number(interrupts(a.items)) || oldestWait(a.items) - oldestWait(b.items) || a.rank - b.rank);
   const waitingRows = waitingKinds.map((kind) => waitingEntry(kind.kind, kind.items, now, name)).filter((entry): entry is CompanionTodayEntry => entry !== null);
   const rows = waitingRows.slice(0, COMPANION_TODAY_ROWS);
   const spill = waitingRows.slice(COMPANION_TODAY_ROWS);

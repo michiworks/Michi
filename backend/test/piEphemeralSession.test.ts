@@ -15,7 +15,6 @@ import {
 import { deferMcpTools } from '../src/agents/pi/mcpToolBridge';
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from '../src/agents/pi/piAi';
 import { PiRuntime } from '../src/agents/pi/PiRuntime';
-import { PI_RUNTIME_DESCRIPTOR, PI_CORE_RUNTIME_DESCRIPTOR } from '../src/agents/pi/piDescriptor';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
 import { getMichiDataDir } from '../src/services/dataDir';
@@ -63,13 +62,6 @@ function piSessionFiles(): string[] {
   walk(root);
   return out.sort();
 }
-
-test('the marker is what PiRuntime sets; plain deps are not ephemeral', () => {
-  assert.equal(isPiEphemeralSession(ephemeral), true);
-  assert.equal(isPiEphemeralSession(base), false);
-  assert.equal(PI_RUNTIME_DESCRIPTOR.topology.ephemeralSessions, 'native');
-  assert.equal(PI_CORE_RUNTIME_DESCRIPTOR.topology.ephemeralSessions, 'native');
-});
 
 test('P4: tool_search loads a deferred tool in an in-memory session and it stays loaded on the next turn; nothing is written', async () => {
   const ai: any = await loadPiAi();

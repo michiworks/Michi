@@ -17,7 +17,7 @@ import { subscribePageChanges } from './pageEvents';
 const FRESH_MS = 30_000;
 /** Change events closer than this share one read. */
 const COALESCE_MS = 250;
-/** Cursor rounds per read: PAGE_DIRECTORY_LIMIT rows each. A workspace has at most 2,000 native pages, plus its Artifacts. */
+/** Bound cursor requests per read, including on older gateways that return only 100 rows at a time. */
 const MAX_ROUNDS = 60;
 
 export const PAGE_KIND_LABEL: Record<PageKind, string> = {

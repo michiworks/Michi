@@ -124,3 +124,28 @@ describe('a stored answer to a reply\'s block', () => {
     expect(assistant.blockAnswer).toBeUndefined();
   });
 });
+
+describe('a stored Agent Run wake', () => {
+  it('keeps its prompt as the text and the wake as Michi\'s mark, and drops a malformed one', () => {
+    const row = (metadata: unknown, role = 'user') => mapMessageRow({ id: 'u', node_id: 'n', role, content: 'Background Agent work reached its Watch condition.', seq: 0, created_at: 1, metadata: JSON.stringify(metadata) });
+    const wake = row({ agentRunWake: { kind: 'end', runIds: ['run-1', 'run-2'] } });
+    expect(wake.agentRunWake).toEqual({ kind: 'end', runIds: ['run-1', 'run-2'] });
+    expect(wake.text).toBe('Background Agent work reached its Watch condition.');
+    expect(row({ agentRunWake: { kind: 'question', runIds: ['run-1'] } }).agentRunWake).toEqual({ kind: 'question', runIds: ['run-1'] });
+    expect(row({ agentRunWake: { kind: 'later', runIds: [] } }).agentRunWake).toBeUndefined();
+    expect(row({ agentRunWake: { kind: 'end' } }).agentRunWake).toBeUndefined();
+    expect(row({ agentRunWake: { kind: 'end', runIds: [] } }, 'assistant').agentRunWake).toBeUndefined();
+  });
+});
+
+describe('where a conversation Michi opened came from', () => {
+  it('keeps a Today item or a spawning chat on its first message, and drops a malformed one', () => {
+    const row = (metadata: unknown, role = 'user') => mapMessageRow({ id: 'u-self-n-t', node_id: 'n', role, content: 'Review CR-1.', seq: 0, created_at: 1, metadata: JSON.stringify(metadata) });
+    expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } }).startedFrom).toEqual({ kind: 'today', itemId: 'cmi-1', auto: true });
+    expect(row({ startedFrom: { kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan' } }).startedFrom)
+      .toEqual({ kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan' });
+    expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1' } }).startedFrom).toBeUndefined();
+    expect(row({ startedFrom: { kind: 'thread', fromTitle: 'no id' } }).startedFrom).toBeUndefined();
+    expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } }, 'assistant').startedFrom).toBeUndefined();
+  });
+});

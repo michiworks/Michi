@@ -22,7 +22,7 @@ import type { RuntimeReasoning } from 'michi-shared';
 import type { AgentRuntime } from '../src/agents/types';
 import { registerRuntime } from '../src/agents/registry';
 import { resolveAssistantBinding } from '../src/assistant/binding';
-import { COMPANION_DEFAULT_REASONING_MAX, ensureAssistant, resetAssistant, updateAssistantSettings } from '../src/assistant/store';
+import { ensureAssistant, resetAssistant, updateAssistantSettings } from '../src/assistant/store';
 import { updateAgentConfig } from '../src/services/agentConfig';
 import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
 import { closeDb, getDb, initDb } from '../src/services/db';
@@ -81,7 +81,6 @@ describe('the agent\'s reasoning level (DESIGN-v2 §6)', () => {
   });
 
   test('without a pick, V and its check-ins run at the lower of the global level and high; the global settings stay as they are', () => {
-    assert.equal(COMPANION_DEFAULT_REASONING_MAX, 'high');
     const v = ensureAssistant();
     const s = makeCheckinNode(v.workspaceId);
     for (const [global, expected] of [['xhigh', 'high'], ['max', 'high'], ['high', 'high'], ['medium', 'medium'], ['low', 'low'], ['minimal', 'minimal']] as const) {

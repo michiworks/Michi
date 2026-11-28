@@ -46,6 +46,8 @@ interface PaneAgentMenusProps {
   onSelectDefaultAgent?: () => void;
   /** The mode ACP assigns to a fresh session. Null when unavailable. */
   defaultModeId?: string | null;
+  /** Whether the chat's own runtime lists modes (the retry row); absent follows the default runtime's. */
+  modesSupported?: boolean;
   /** Current runtime id — used to derive the mode section header label. */
   runtimeId?: string;
 }
@@ -67,6 +69,7 @@ export function PaneAgentMenus({
   onRetryAgentModes,
   currentModeId,
   agentStatus,
+  modesSupported = agentStatus?.capabilities.modes,
   resolvedBinding,
   catalogCapabilities,
   providerModels,
@@ -169,7 +172,7 @@ export function PaneAgentMenus({
                   },
                 })),
                 ...(agentModesError ? [{ id: 'agent-error', label: agentModesError, disabled: true, run: () => {} }] : []),
-                ...(onRetryAgentModes && (agentModesError || (!agentModesLoading && availableModes.length === 0 && agentStatus?.capabilities.modes))
+                ...(onRetryAgentModes && (agentModesError || (!agentModesLoading && availableModes.length === 0 && modesSupported))
                   ? [{ id: 'agent-retry', label: 'Retry loading agents', run: onRetryAgentModes }] : []),
                 ...(availableModes.length === 0 && !agentModesError ? [{
                   id: 'agent-status', label: agentModesLoading ? 'Loading agents…' : 'No agents available', disabled: true, run: () => {},

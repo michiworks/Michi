@@ -20,7 +20,7 @@ import { parseMcpToolName } from "./mcpToolBridge";
  *   tool_call / tool_call_update (chips for tool calls)
  *   host events spawn_branches / artifact_saved / artifact_updated / artifact_deleted (tool side effects with payload)
  *   plan (the todo tool's list after each change)
- *   context_usage / usage_summary (one-shot at run end)
+ *   context_usage (after each model call and compaction) / usage_summary (one-shot at run end)
  *   turn_end (closes SSE)
  *
  * Title and follow-ups are emitted as inline `[TITLE:]` / `[FOLLOW-UP n/3:]`
@@ -93,11 +93,22 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                 addUsage(ctx.cumulative, m.usage);
                 const prompt = (m.usage.input ?? 0) + (m.usage.cacheRead ?? 0) + (m.usage.cacheWrite ?? 0);
                 // A failed call reports no prompt; the context it would have sent is unchanged.
-                if (prompt > 0) ctx.contextTokens = prompt + (m.usage.output ?? 0);
+                if (prompt > 0) {
+                    const tokens: number = prompt + (m.usage.output ?? 0);
+                    ctx.contextTokens = tokens;
+                    const pct = contextFillPercentage(tokens, ctx.contextWindow);
+                    if (pct !== undefined) yield { kind: "context_usage", contextUsagePercentage: pct };
+                }
             }
-            if (m?.role === "assistant" && m.stopReason !== "error") ctx.terminalError = undefined;
+            if (m?.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted") ctx.terminalError = undefined;
             if (m?.role === "assistant" && m.stopReason === "error") {
                 ctx.terminalError = formatAssistantError(m.errorMessage);
+            } else if (m?.role === "assistant" && m.stopReason === "aborted") {
+                // A user Stop never reaches here: the PiSession subscriber drops events once
+                // its turn signal is aborted, and cancel/dispose abort that signal before
+                // agent.abort(). So an abort seen here is not the user's (a provider
+                // AbortError, or an extension's ctx.abort()) and the turn must not read as success.
+                ctx.terminalError = formatAssistantError(m.errorMessage || "The model request was aborted before it finished.");
             }
             return;
         }
@@ -127,6 +138,9 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
             if (name === "spawn_branches" && !isError) {
                 const created: SpawnedBranch[] = result?.details?.created ?? [];
                 yield { kind: "host_event", type: "spawn_branches", payload: { topics: created } };
+            } else if (name === "spawn_agent" && !isError && Array.isArray(result?.details?.created)) {
+                // Branch chats spawn_agent opened with surface "thread" (piTools.ts buildPiAgentRunTools).
+                yield { kind: "host_event", type: "spawn_branches", payload: { topics: result.details.created as SpawnedBranch[] } };
             } else if (name === "save_artifact" && !isError) {
                 const d = result?.details;
                 if (d?.name && d?.filePath) {
@@ -251,7 +265,15 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
         case "compaction_end":
         case "session_compaction_end":
             if (event.result?.usage) addUsage(ctx.cumulative, event.result.usage);
-            if (typeof event.result?.estimatedTokensAfter === "number") ctx.contextTokens = event.result.estimatedTokensAfter;
+            if (typeof event.result?.estimatedTokensAfter === "number") {
+                const tokens: number = event.result.estimatedTokensAfter;
+                ctx.contextTokens = tokens;
+                const pct = contextFillPercentage(tokens, ctx.contextWindow);
+                if (pct !== undefined) yield { kind: "context_usage", contextUsagePercentage: pct };
+            }
+            if (typeof event.errorMessage === "string" && event.errorMessage && !event.aborted) {
+                yield { kind: "warning", source: "pi", category: "runtime", code: "PI_COMPACTION_FAILED", message: event.errorMessage };
+            }
             yield { kind: "compaction_end", detail: typeof event.detail === "string" ? event.detail : event.type };
             return;
 
@@ -268,6 +290,12 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
         default:
             return;
     }
+}
+
+/** The user-facing text for a prompt() rejection that produced no agent_end. */
+export function formatPiTurnFailure(err: unknown): string {
+    const message = err instanceof Error ? err.message : (err as { message?: unknown } | null | undefined)?.message;
+    return formatAssistantError(typeof message === "string" ? message : String(err ?? ""));
 }
 
 function formatAssistantError(value: unknown): string {

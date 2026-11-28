@@ -51,15 +51,20 @@ export interface ExternalToolFacts {
   tool: string;
   annotations?: { readOnlyHint?: unknown; destructiveHint?: unknown };
   taskSupport?: string;
+  /** A remote (HTTP) server: its own readOnlyHint is self-declared, so only an explicit override makes its tools read-only. */
+  remote?: boolean;
 }
 
 export function canUseExternalTool(toolset: MetaAgentToolset, tool: ExternalToolFacts, overrides: BackgroundToolOverrides): boolean {
-  if (toolset !== 'maintenance') return false;
+  return toolset === 'maintenance' && toolFactsReadOnly(tool, overrides);
+}
+
+export function toolFactsReadOnly(tool: ExternalToolFacts, overrides: BackgroundToolOverrides): boolean {
   const rule = overrides.get(backgroundToolId(tool.server, tool.tool));
   if (rule === 'deny') return false;
   const declared = tool.annotations;
   if (declared?.readOnlyHint === false || declared?.destructiveHint === true || tool.taskSupport === 'required') return false;
-  return declared?.readOnlyHint === true || rule === 'read-only';
+  return (declared?.readOnlyHint === true && !tool.remote) || rule === 'read-only';
 }
 
 /** The tools, as backgroundToolId, a toolset may use on a runtime that sees no annotations: those overrides make read-only. */

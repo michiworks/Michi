@@ -60,7 +60,7 @@
       // (PREFS_KEY, terminalPalette, DEFAULT_PREFS) and the palette bg values
       // in components/terminal/tokens.ts. state/prefs.firstFrame.test.ts checks.
       (function () {
-        var BG = { bone: '#fdfdfc', slate: '#f3f4f6', monokai: '#272822', gruvbox: '#282828' };
+        var BG = { bone: '#fdfdfc', slate: '#f3f4f6', white: '#f7f7f7', monokai: '#272822', gruvbox: '#282828', black: '#0a0a0a' };
         var palette = 'slate';
         try {
           var parsed = JSON.parse(localStorage.getItem('michi:v1:prefs') || 'null');

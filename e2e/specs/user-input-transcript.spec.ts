@@ -36,7 +36,7 @@ test('consecutive question answers and skip remain in the transcript', async ({ 
   await push('user_input_request', { requestId: 1, interactionId: 'e2e:input:1', questions: [{ id: 'q1', question: 'Which color?', options: [{ label: 'Blue' }], multiSelect: false }] });
   await expect(page.getByRole('radiogroup', { name: 'Which color?' })).toBeVisible();
   await page.getByRole('radio', { name: 'Blue' }).click();
-  await page.getByRole('button', { name: 'Submit', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => responses.length).toBe(1);
   await expect(page.locator('.ask-resolved').getByText('Blue', { exact: true })).toBeVisible();
   await push('user_input_resolved', { requestId: 1, interactionId: 'e2e:input:1', answers: [{ id: 'q1', question: 'Which color?', answer: 'Blue' }], outcome: 'answered' });

@@ -1,6 +1,6 @@
 # History, deletion, backups and migration
 
-Applies to: local and remote backend data; hosted access is owner-scoped. Source checked: 2026-11-12 against persistence, Trash, Archived, export, backup and migration-snapshot code. Recovery depends on what was actually retained; this is not evidence that your backup has been tested.
+Applies to: local and remote backend data; hosted access is owner-scoped. Source checked: 2026-11-27 against persistence, Trash, Archived, export, backup and migration-snapshot code. Recovery depends on what was actually retained; this is not evidence that your backup has been tested.
 
 ## A conversation seems to be missing
 
@@ -31,11 +31,13 @@ Conversation deletion and project-file deletion are different operations. Removi
 | Kind | What it preserves | What it does not promise |
 | --- | --- | --- |
 | Thread Export / Markdown transcript | Readable selected conversation content | Reimportable complete state, project bytes, credentials or native sessions |
-| Portable JSON backup | Workspace/tree/node/message/Artifact records; version 2 includes an Agents fragment | Full project directories, attachments as a byte archive, Pages and databases, scheduled jobs, memories, the assistant's system workspace (your conversations with your agent) and the agent's Today, notes, goals and rules, credentials, local settings or live native bindings |
+| Portable backup | Workspace/tree/node/message/Artifact records of the workspaces you choose, with an Agents fragment; archived conversations, tool call results and Agent Run history only when chosen | Full project directories, attachments as a byte archive, Pages and databases, scheduled jobs, memories, the assistant's system workspace (your conversations with your agent) and the agent's Today, notes, goals and rules, credentials, local settings or live native bindings |
 | Stopped-backend filesystem backup | Files/databases you explicitly copy | External targets, remote-host data or provider-side state that you omitted |
 | Git backup | Tracked project history and pushed commits | Untracked Artifacts/attachments, Michi databases, credentials or every native session |
 
-Thread Export is a Markdown transcript. Settings › Backup & restore exports and restores the portable JSON backup on the backend serving the window. **Export backup** downloads `michi-backup-<time>.json` with every workspace you can access there. **Choose backup…** then **Restore backup** imports a file of 50 MiB or less; restore always merges: it creates new copies, keeps existing workspaces, and importing the same file again creates duplicates. Reload Michi to open the restored workspaces. Connected remote machines are not included. Per-workspace export and replace mode are available only through the API below.
+Thread Export is a Markdown transcript. Settings › Backup & restore exports and restores the portable backup on the backend serving the window. Export lists the workspaces you can access there, each with its conversation count and estimated size (workspaces in Trash and the assistant's system workspace are not listed). Tick the workspaces to keep and choose what goes in: conversations always; **Artifacts** (with their pages' notes) and **Agent Runs** are on by default; **Archived** conversations and **Tool output** (the results of tool calls; the calls themselves, with their input and status, always stay) are off by default, because tool output is usually most of the data. The total is an estimate of the compressed file. **Export backup** downloads `michi-backup-<time>.jsonl.gz`; **Cancel export** stops it. The export runs off the backend's main thread from one consistent snapshot, so other windows keep working meanwhile.
+
+**Choose backup…** reads a `.jsonl.gz` archive of any size, or an older `.json` backup (versions 1–3) of 50 MiB or less, and lists its workspaces; untick any you do not want, then **Restore backup**. Restore always merges: it creates new copies, keeps existing workspaces, and importing the same file again creates duplicates. A file cut short or damaged is refused whole. Reload Michi to open the restored workspaces. Connected remote machines are not included. Replace mode is available only through the API below.
 
 Native Pages and their change/proposal history, databases, component versions, per-page layout-preference revisions, what was submitted through form, poll and choice blocks (on pages and in chat messages) and automatic-maintenance state are retained in the backend's SQLite database. The current conversation Markdown export and portable JSON backup do not include those native records or unpromoted page-helper conversations. Preserve the stopped backend's data directory for a complete backup of that work. Replacing a workspace through the JSON import API removes its existing native Pages and scheduled jobs as part of replacement; restoring the conversation export does not restore those records.
 
@@ -67,14 +69,16 @@ These routes are relative to the selected backend's `/api` base and require that
 
 | Request | Purpose |
 | --- | --- |
-| `GET /api/backup/export` | Export accessible owner workspaces |
-| `GET /api/backup/export/:workspaceId` | Export one owned workspace |
-| `POST /api/backup/import?mode=merge` | Import a validated JSON payload under new IDs (the default when `mode` is omitted; what Restore backup uses) |
+| `GET /api/backup/contents` | Each exportable workspace's conversation and Artifact counts and estimated sizes, plus a measured compression ratio |
+| `POST /api/backup/export` | Stream the chosen workspaces as a gzip archive (version 4, one JSON record per line); body `{ "workspaceIds": [...], "include": { "artifacts", "archived", "toolOutput", "agentRuns" } }` with every `include` key a boolean. What Export backup uses |
+| `GET /api/backup/export` | Export accessible owner workspaces as one JSON document (version 2 or 3); fails for data too large to hold as one string |
+| `GET /api/backup/export/:workspaceId` | Export one owned workspace as JSON |
+| `POST /api/backup/import?mode=merge` | Import a JSON payload, or an archive sent as `application/gzip`, under new IDs (the default when `mode` is omitted; what Restore backup uses). `&workspaces=<id>,<id>` imports only those workspaces of the file |
 | `POST /api/backup/import?mode=replace` | Purge the stored workspace whose ID matches each backup workspace, including its Pages, scheduled jobs and workspace memories, as deleting it permanently does, then import under new IDs as merge does. IDs are not preserved, a workspace previously imported from that backup is not matched, and this cannot be undone; back up the target first |
 
 Use merge into an isolated target when validating portability. Native session IDs/bindings are cleared, workspace folder bindings are sanitized, and local/external paths may need relinking. Imported Runs that had not finished are marked failed and do not resume. JSON remains private conversation data even though portable fields are sanitized.
 
-If import fails, keep the original export and error. Check its `app`, version, graph integrity and required version-2 Agents fragment. Do not hand-edit IDs or switch to replace as a generic fix.
+If import fails, keep the original export and error. Check its `app`, version, graph integrity and required Agents fragment; an archive also needs its end record. Do not hand-edit IDs or switch to replace as a generic fix.
 
 ## Move to another machine or backend
 

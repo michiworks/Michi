@@ -158,7 +158,7 @@ test('allows owner login-return navigation but rejects cross-site fetches, frame
 test('proxies same-origin API calls, strips credentials/forwarding headers and blocks management even in proxy paths', async t => {
   const f = await fixture(t); const cookie = '__Host-michi-mobile=stale';
   const headers = { ...f.headers, cookie, authorization: 'Bearer malicious-client-value', 'x-forwarded-host': 'evil.example', 'content-type': 'application/json',
-    'x-michi-via': 'desktop-proxy' };
+    'x-michi-via': 'desktop-proxy', 'x-michi-ui-token': 'phone-guess', 'x-michi-ui-proxy': '1' };
   const response = await fetch(f.base + '/api/workspaces', { method: 'POST', headers, body: '{"name":"Phone"}' });
   assert.equal(response.status, 200);
   assert.equal((await response.json() as { ok: boolean }).ok, true);
@@ -166,7 +166,7 @@ test('proxies same-origin API calls, strips credentials/forwarding headers and b
   assert.deepEqual(f.calls[0].body, { name: 'Phone' });
   assert.equal(f.calls[0].headers.origin, f.target);
   assert.equal(f.calls[0].headers.authorization, 'Bearer fixture-backend-token');
-  for (const name of ['cookie', 'x-forwarded-host', 'x-amzn-tunnel-user']) assert.equal(f.calls[0].headers[name], undefined);
+  for (const name of ['cookie', 'x-forwarded-host', 'x-amzn-tunnel-user', 'x-michi-ui-token', 'x-michi-ui-proxy']) assert.equal(f.calls[0].headers[name], undefined);
   // The access-log label is the gateway's own, never the phone's.
   assert.equal(f.calls[0].headers['x-michi-via'], 'phone');
   for (const path of ['/api/mobile-access/link', '/api/mobile-access/terminal', '/api/MOBILE-ACCESS', '/api/backend-connections/id/proxy/mobile-access/start', '/api/backend-connections/id/proxy/mobile-access/terminal', '/api/%6dobile-access']) {

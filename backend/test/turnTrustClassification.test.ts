@@ -148,6 +148,8 @@ describe('codex tool calls', () => {
   test('web search is untrusted, a patch is trusted', () => {
     assert.equal(verdict('codex', started({ type: 'webSearch', query: 'news' })), 'untrusted');
     assert.equal(verdict('codex', started({ type: 'fileChange', changes: [{ path: 'a.ts', kind: 'update' }] })), 'trusted');
+    assert.equal(verdict('codex', started({ type: 'imageView', path: '/w/shot.png' })), 'trusted');
+    assert.equal(verdict('codex', started({ type: 'imageGeneration', status: 'inProgress', result: '' })), 'trusted');
   });
 
   test("MCP calls: Michi's server is trusted, any other is not", () => {

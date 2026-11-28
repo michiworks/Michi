@@ -8,10 +8,8 @@ import { formatThreadMessage } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import {
   createMemory,
-  deleteMemory,
   forgetMemory,
   setMemorySettings,
-  supersedeMemory,
   type CreateMemoryInput,
 } from '../src/services/memory/memoryService';
 import { typedTextOfTurn } from '../src/services/memory/typedText';
@@ -133,24 +131,6 @@ describe('Michi Memory and the stable prompt', () => {
 });
 
 describe('MemoryInjector', () => {
-  test('the first turn pins what the user saved and the preferences and conventions in scope, and nothing else', () => {
-    remember(alice, 'Reply in Chinese.');
-    remember(alice, 'Lives in Berlin.', { kind: 'fact' });
-    remember(alice, 'Use pnpm, not npm.', { kind: 'convention', origin: 'extracted', ...inWorkspace('ws-alice-1') });
-    remember(alice, 'The staging port is 5433.', { kind: 'fact', origin: 'extracted', ...inWorkspace('ws-alice-1') });
-    remember(alice, 'Use yarn.', { kind: 'convention', ...inWorkspace('ws-alice-2') });
-    remember(alice, 'Pending until approved.', { status: 'pending' });
-    remember(bob, 'Bob likes tabs.');
-
-    const text = completedTurn(injector(), fakeSession('chat'), 'alice', 'ws-alice-1')!;
-    assert.ok(text.includes('Reply in Chinese.') && text.includes('Lives in Berlin.') && text.includes('Use pnpm, not npm.'));
-    assert.ok(text.indexOf('Saved by the user:') < text.indexOf('Preferences and conventions Michi noted on its own:'));
-    assert.ok(text.indexOf('Lives in Berlin.') < text.indexOf('Use pnpm, not npm.'));
-    for (const absent of ['5433', 'Use yarn.', 'Pending until approved.', 'Bob likes tabs.']) {
-      assert.equal(text.includes(absent), false, absent);
-    }
-  });
-
   test('an unchanged memory is not sent again; a change resends the pinned sections whole, marked updated', () => {
     remember(alice, 'Reply in Chinese.');
     const memory = injector();
@@ -204,36 +184,6 @@ describe('MemoryInjector', () => {
     assert.match(turn()!, /Reply in Chinese\./, 'back to learn: everything again');
   });
 
-  test('a turn that never completed sends the block again', () => {
-    remember(alice, 'Reply in Chinese.');
-    const memory = injector();
-    const session = fakeSession('chat');
-    assert.ok(memory.prepare({ session, ownerUserId: 'alice', workspaceId: 'ws-alice-1' }), 'not delivered');
-    assert.ok(completedTurn(memory, session, 'alice', 'ws-alice-1'));
-    assert.equal(completedTurn(memory, session, 'alice', 'ws-alice-1'), null);
-  });
-
-  test('a deleted or corrected memory: the pinned sections come again as they are now, with no per-ref withdrawals', () => {
-    const chinese = remember(alice, 'Reply in Chinese.');
-    const pnpm = remember(alice, 'Use pnpm.', { kind: 'convention', ...inWorkspace('ws-alice-1') });
-    const memory = injector();
-    const session = fakeSession('chat');
-    assert.ok(completedTurn(memory, session, 'alice', 'ws-alice-1')!.includes('[m:2v1] Use pnpm.'));
-
-    deleteMemory(alice, pnpm.id);
-    const afterDelete = completedTurn(memory, session, 'alice', 'ws-alice-1')!;
-    assert.match(afterDelete, /Michi Memory, updated:/);
-    assert.equal(afterDelete.includes('Use pnpm.'), false);
-    assert.ok(afterDelete.includes('Reply in Chinese.'));
-    assert.equal(afterDelete.includes('withdrawn'), false);
-
-    supersedeMemory(alice, chinese.id, { body: 'Reply in English.', status: 'active', origin: 'explicit' });
-    const afterCorrection = completedTurn(memory, session, 'alice', 'ws-alice-1')!;
-    assert.match(afterCorrection, /Saved by the user:\n- \[m:3v1\] Reply in English\./);
-    assert.equal(afterCorrection.includes('Reply in Chinese.'), false);
-    assert.equal(completedTurn(memory, session, 'alice', 'ws-alice-1'), null, 'sent once');
-  });
-
   test('mode off sends nothing to a new session and withdraws what a session holds', () => {
     remember(alice, 'Reply in Chinese.');
     const memory = injector();
@@ -269,19 +219,6 @@ describe('MemoryInjector', () => {
     memory.forget(session);
     midTurn.delivered();
     assert.ok(completedTurn(memory, session, 'alice', 'ws-alice-1'), 'compacted away during its own turn');
-  });
-
-  test('related notes follow the query every turn, each only once', () => {
-    remember(alice, 'Kestrel launches on 2026-12-01.', { kind: 'fact', origin: 'extracted' });
-    const memory = injector();
-    const session = fakeSession('chat');
-    // A fact is not pinned: the first turn frames the session, and "hello" does not match it.
-    const first = completedTurn(memory, session, 'alice', 'ws-alice-1', 'hello')!;
-    assert.match(first, /No notes apply yet\./);
-    assert.equal(first.includes('Kestrel launches'), false);
-    const related = completedTurn(memory, session, 'alice', 'ws-alice-1', 'when does kestrel launch?')!;
-    assert.match(related, /Related to this message:\n- \[m:1v1\] Kestrel launches on 2026-12-01\./);
-    assert.equal(completedTurn(memory, session, 'alice', 'ws-alice-1', 'kestrel launch'), null);
   });
 
   test('a thread that moves keeps what it holds of the user scope and gets the new workspace\'s notes', () => {

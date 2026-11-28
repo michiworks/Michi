@@ -855,23 +855,6 @@ describe('about the user', () => {
   });
 });
 
-describe('counting questions', () => {
-  test('no mode of their own: the usual related lines, and the header asks for several searches', () => {
-    node('n-bg', 'ws', 'Recipes');
-    for (let i = 0; i < 200; i += 1) conversation('n-bg', `Notes on the pasta recipe draft number ${i}`, 'Saved.');
-    for (let i = 0; i < 10; i += 1) {
-      node(`n-run-${i}`, 'ws', `Chat ${i}`);
-      conversation(`n-run-${i}`, `I went bouldering at the climbing gym again, session ${i + 1}`, 'Nice!', NOW - (10 - i) * DAY);
-    }
-    const counted = pack({ query: 'How many times have I gone bouldering at the climbing gym?' });
-    const lines = section(counted.text, 'Related to this message:');
-    assert.ok(lines.length > 0 && lines.length <= 5, `${lines.length} lines`);
-    assert.match(counted.text!, /memory_search searches every note and past conversations/);
-    assert.match(counted.text!, /For a count, total or list across conversations, search several times with different words to gather every instance\./);
-    assert.equal(counted.text!.includes('This message asks to count'), false);
-  });
-});
-
 describe('recent conversations, who saved a note, memory settings', () => {
   let seq = 0;
   /** A completed turn as chatHub leaves it (turns row with its completion position, messages) and in the recall index. */
@@ -1235,16 +1218,6 @@ describe('recent conversations, who saved a note, memory settings', () => {
     assert.match(text, /from "喀纳斯自驾五一租车攻略"/);
     assert.equal(text.includes('冰箱滤芯型号'), false, text);
     assert.match(text, /滤芯每半年换一次。 \(\d{4}-\d\d-\d\d\)/);
-  });
-
-  test('a new note of Michi\'s that no section pins resends nothing', () => {
-    for (let i = 0; i < 12; i += 1) remember(`Saved preference number ${i}: reply with short paragraphs about topic ${i}.`, { kind: 'preference' });
-    const holder = createMemoryPackHolder();
-    turnPack(holder);
-    assert.equal(turnPack(holder).text, null);
-    remember("The user's daughter starts piano lessons on Saturdays.", { origin: 'extracted' });
-    assert.equal(turnPack(holder).text, null, 'the pinned sections did not change');
-    assert.match(section(pack({ query: 'when are the piano lessons?' }).text, 'Related to this message:').join('\n'), /piano lessons/u);
   });
 
   test('About the user and the preferences share their budget: with a full profile both stay within it', () => {

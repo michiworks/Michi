@@ -2,6 +2,13 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DiffReceipt } from './DiffReceipt';
 import type { ChatMessage, ToolCallState } from '../../state/chatTypes';
+import { ReviewChatContext } from './review/reviewChat';
+
+const actions = vi.hoisted(() => ({ openBoundReview: vi.fn() }));
+vi.mock('../../state/chatStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../state/chatStore')>(),
+  useOptionalChatActions: () => actions,
+}));
 
 function tool(title: string, input: unknown, overrides: Partial<ToolCallState> = {}): ToolCallState {
   return {
@@ -65,14 +72,27 @@ describe('DiffReceipt', () => {
     fireEvent.click(screen.getByTestId('diff-receipt-file'));
 
     // Modal is portaled to body with the file path as its accessible name.
-    expect(screen.getByRole('dialog', { name: 'diff: src/a.ts' })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Diff: src/a.ts' });
     await waitFor(() => {
-      expect(screen.getByText('+added line')).toBeTruthy();
+      expect(dialog.querySelector('.diff-view__row[data-kind="add"]')?.textContent).toContain('+added line');
     });
     const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const url = fetchMock.mock.calls[0][0] as string;
     expect(url).toContain('/workspaces/ws-42/diff?path=src%2Fa.ts');
+  });
+
+  it('in a chat on the strip, a file opens the chat’s Review on this turn, not the dialog', () => {
+    actions.openBoundReview.mockReturnValue('pane:review:chat:n1');
+    const m = msg([tool('write', { path: '/repo/src/a.ts', content: 'x' })]);
+    render(<ReviewChatContext.Provider value="n1"><DiffReceipt message={m} workspaceId="ws-42" /></ReviewChatContext.Provider>);
+    fireEvent.click(screen.getByTestId('diff-receipt-header'));
+    fireEvent.click(screen.getByTestId('diff-receipt-file'));
+    expect(actions.openBoundReview).toHaveBeenCalledWith(
+      'n1', { kind: 'turn', workspaceId: 'ws-42', nodeId: 'n1', turnId: 'a1' }, { file: '/repo/src/a.ts' },
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('consumes Escape exclusively — other window keydown listeners must not fire', async () => {
@@ -134,7 +154,7 @@ describe('DiffReceipt', () => {
     fireEvent.click(screen.getByTestId('diff-receipt-header'));
     fireEvent.click(screen.getByTestId('diff-receipt-file'));
     await waitFor(() => expect(screen.getByText(/failed to fetch diff/)).toBeTruthy());
-    expect(screen.queryByText('loading diff…')).toBeNull();
+    expect(screen.queryByText('Loading diff…')).toBeNull();
   });
 
   it('shows an error message when the diff endpoint 404s', async () => {

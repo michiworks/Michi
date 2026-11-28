@@ -29,7 +29,9 @@ import {
   type ScheduleDraft,
   type ScheduleMode,
 } from './scheduleModel';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { backendConnectionIdForWorkspace, isLocalConnectionId, projectConnectionId } from '../../../config/backendConnections';
+import { useBackendConnections } from '../../../state/useBackendConnections';
+import { workspaceMachineLabel } from '../../WorkspaceLocation';
 
 export interface JobFormValue {
   name: string;
@@ -143,7 +145,8 @@ function Field({ label, htmlFor, error, hint, children }: {
   );
 }
 
-function SchedulePreview({ draft }: { draft: ScheduleDraft }) {
+/** Read by the machine that will run the job. */
+function SchedulePreview({ draft, connectionId }: { draft: ScheduleDraft; connectionId: string }) {
   const compiled = draftToSchedule(draft);
   const key = compiled.schedule ? JSON.stringify(compiled.schedule) : '';
   const [preview, setPreview] = React.useState<{ key: string; runs: number[]; error?: string } | null>(null);
@@ -151,14 +154,14 @@ function SchedulePreview({ draft }: { draft: ScheduleDraft }) {
     if (!compiled.schedule) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      previewScheduledJobSchedule(compiled.schedule!, controller.signal)
+      previewScheduledJobSchedule(compiled.schedule!, controller.signal, connectionId)
         .then((result) => setPreview({ key, runs: result.nextRuns, error: result.valid ? undefined : result.error }))
         .catch(() => { /* preview is advisory */ });
     }, 250);
     return () => { controller.abort(); window.clearTimeout(timer); };
     // `key` captures the compiled schedule.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, connectionId]);
   if (compiled.error) return <p className="sched-field-hint">{compiled.error}</p>;
   if (!preview || preview.key !== key) return <p className="sched-field-hint">&nbsp;</p>;
   if (preview.error) return <p className="sched-field-error" role="alert">{preview.error}</p>;
@@ -169,7 +172,7 @@ function SchedulePreview({ draft }: { draft: ScheduleDraft }) {
   );
 }
 
-function ScheduleFields({ draft, onChange, error }: { draft: ScheduleDraft; onChange: (next: ScheduleDraft) => void; error?: string }) {
+function ScheduleFields({ draft, connectionId, onChange, error }: { draft: ScheduleDraft; connectionId: string; onChange: (next: ScheduleDraft) => void; error?: string }) {
   const set = <K extends keyof ScheduleDraft>(key: K, next: ScheduleDraft[K]) => onChange({ ...draft, [key]: next });
   const zones = React.useMemo(() => timeZoneOptions(draft.timezone), [draft.timezone]);
   const usesZone = draft.mode !== 'interval' && draft.mode !== 'once';
@@ -235,7 +238,7 @@ function ScheduleFields({ draft, onChange, error }: { draft: ScheduleDraft; onCh
           </select>
         )}
       </div>
-      {error ? <p className="sched-field-error" id={errorId('sched-schedule')} role="alert">{error}</p> : <SchedulePreview draft={draft} />}
+      {error ? <p className="sched-field-error" id={errorId('sched-schedule')} role="alert">{error}</p> : <SchedulePreview draft={draft} connectionId={connectionId} />}
       {draft.mode === 'cron' && (
         <p className="sched-field-hint">minute hour day-of-month month day-of-week</p>
       )}
@@ -244,7 +247,8 @@ function ScheduleFields({ draft, onChange, error }: { draft: ScheduleDraft; onCh
 }
 
 function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next: JobFormValue) => void }) {
-  const { runtimes, providers, models, reasoningLevels, retry } = useRuntimeProfileChoices(value, useRuntimeFieldCatalog(LOCAL_BACKEND_CONNECTION_ID));
+  // The agents offered are those of the machine that runs the job.
+  const { runtimes, providers, models, reasoningLevels, retry } = useRuntimeProfileChoices(value, useRuntimeFieldCatalog(backendConnectionIdForWorkspace(value.workspaceId)));
   const disabled = !value.runtimeId;
   return (
     <div className="sched-grid">
@@ -334,6 +338,22 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
   const [errors, setErrors] = React.useState<ReturnType<typeof validateJobForm>['errors']>({});
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
+  const connections = useBackendConnections();
+  const connectionId = backendConnectionIdForWorkspace(value.workspaceId);
+  // Workspaces are grouped by machine once there is more than one.
+  const machines = React.useMemo(() => {
+    const byMachine = new Map<string, Project[]>();
+    for (const project of projects) {
+      const machine = projectConnectionId(project);
+      byMachine.set(machine, [...(byMachine.get(machine) ?? []), project]);
+    }
+    // This computer first.
+    return [...byMachine.entries()].sort(([a], [b]) => Number(!isLocalConnectionId(a)) - Number(!isLocalConnectionId(b)));
+  }, [projects]);
+  // Another machine has its own agents: the job falls back to that machine's default.
+  const chooseWorkspace = (workspaceId: string) => setValue(backendConnectionIdForWorkspace(workspaceId) === connectionId
+    ? { ...value, workspaceId }
+    : { ...value, workspaceId, runtimeId: '', providerId: '', modelId: '', reasoning: '' });
   const permissionOptions = React.useMemo(
     () => PERMISSION_CHOICES.map((choice) => ({ value: choice.mode, label: choice.label, description: choice.description })),
     [],
@@ -381,9 +401,15 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
           <Field label="Workspace" htmlFor="sched-workspace" error={errors.workspaceId}
             hint="The agent works in this workspace's folder. Results appear as threads here.">
             <select id="sched-workspace" className="ui-select" value={value.workspaceId} {...invalidProps('sched-workspace', errors.workspaceId)}
-              onChange={(event) => setValue({ ...value, workspaceId: event.target.value })}>
+              onChange={(event) => chooseWorkspace(event.target.value)}>
               {!value.workspaceId && <option value="">Choose a workspace…</option>}
-              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+              {machines.length > 1
+                ? machines.map(([machine, list]) => (
+                  <optgroup key={machine} label={workspaceMachineLabel(machine, connections)}>
+                    {list.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+                  </optgroup>
+                ))
+                : projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </Field>
           <Field label="Prompt" htmlFor="sched-prompt" error={errors.prompt}>
@@ -391,7 +417,7 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
               placeholder="Summarize what changed in this repository since yesterday and flag anything risky."
               value={value.prompt} onChange={(event) => setValue({ ...value, prompt: event.target.value })} />
           </Field>
-          <ScheduleFields draft={value.schedule} error={errors.schedule}
+          <ScheduleFields draft={value.schedule} connectionId={connectionId} error={errors.schedule}
             onChange={(schedule) => { setValue({ ...value, schedule }); setErrors((current) => ({ ...current, schedule: undefined })); }} />
           <p className="sched-field-hint sched-catchup">If Michi is off or asleep at run time, the job runs once when it is back.</p>
           <AgentFields value={value} onChange={setValue} />

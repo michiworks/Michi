@@ -7,6 +7,7 @@ import {
 } from '../../../../services/api/selfUpdate';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { useFocusAfterChange } from './useFocusAfterChange';
+import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
 import './selfUpdate.css';
 
 const short = (revision: string | null | undefined) => revision ? revision.slice(0, 7) : 'unknown';
@@ -21,7 +22,7 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Settings → Update on a phone: checks the machine's source branch (dev) for
+ * Settings → Update checks the serving machine's source branch for
  * commits this build lacks and, once confirmed, has the machine run
  * `michi update`, which builds beside the running backend and then switches
  * to it. The page follows the update through the restart and reloads into the
@@ -38,12 +39,16 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
   const [error, setError] = useState<string | null>(null);
   // This page followed an update (rather than finding an old outcome), so it shows the outcome and reloads.
   const [watched, setWatched] = useState(false);
+  const [readAttempt, setReadAttempt] = useState(0);
   const mounted = useRef(true);
   const follow = useCallback((next: SelfUpdateJob) => {
     setJob(next);
     if (next.phase === 'running') setWatched(true);
   }, []);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,7 +57,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
       if (next.job) follow(next.job);
     }).catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
-  }, [follow]);
+  }, [follow, readAttempt]);
 
   // Follow a running update. The backend stops while it switches builds, so
   // failed reads mean "restarting" until the new backend reports the outcome.
@@ -144,7 +149,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
   useFocusAfterChange(offering, (now) => now ? updateRef.current : null);
   return <>
     <SettingsSection title="Michi on this machine" className="self-update">
-      {!status && !error && <p className="settings-section__status" role="status">Loading…</p>}
+      {!status && !error && <SettingsSkeleton rows={1} />}
       {status && <SettingsRow
         label="Running"
         description={<span className="self-update__build">{current?.version} · <code>{short(current?.revision)}</code>{current?.dirty ? ' · local changes' : ''}</span>}
@@ -156,23 +161,24 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
           Up to date with {check.branch} ({short(check.latest)}).
         </p>}
       </SettingsRow>}
-      {error && <p className="settings-section__error" role="alert">{error}</p>}
+      {error && <SettingsErrorRow message={error} onRetry={() => {
+        if (status) void runCheck();
+        else { setError(null); setReadAttempt(value => value + 1); }
+      }} />}
     </SettingsSection>
 
     {offering && (
-      <SettingsSection title="Update available" className="self-update"
-        aside={`${check.total} new ${check.total === 1 ? 'commit' : 'commits'}`}>
+      <SettingsSection title="Update available" className="self-update">
+        <SettingsRow label={`New on ${check.branch}`} status={`${check.total} new ${check.total === 1 ? 'commit' : 'commits'}`}
+          control={!check.blocked && <Button ref={updateRef} variant="primary" disabled={checking} busy={starting} busyLabel="Starting…" onClick={() => { void update(); }}>Update now</Button>}>
+          {check.blocked && <p className="settings-row__note" role="alert">{check.blocked}</p>}
         <ol className="self-update__commits" aria-label={`New on ${check.branch}`}>
           {check.commits.map((commit) => <li key={commit.revision}>
             <code>{short(commit.revision)}</code><span>{commit.subject}</span>
           </li>)}
         </ol>
         {check.total > check.commits.length && <p className="settings-row__note">And {check.total - check.commits.length} more.</p>}
-        {check.blocked ? <p className="settings-row__note" role="alert">{check.blocked}</p> : (
-          <div className="self-update__actions">
-            <Button ref={updateRef} variant="primary" disabled={checking} busy={starting} busyLabel="Starting…" onClick={() => { void update(); }}>Update now</Button>
-          </div>
-        )}
+        </SettingsRow>
       </SettingsSection>
     )}
 

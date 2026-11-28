@@ -11,8 +11,8 @@ export interface CommandPhrase {
   verb: PhraseVerb;
   object: string;
   generic?: boolean;
-  /** Where a search ran, as typed (`rg x backend/src` → "backend/src"). */
-  where?: string;
+  /** Where a search ran, as typed (`rg x backend/src` → ["backend/src"]). */
+  where?: string[];
 }
 
 /** `sh -c` / `zsh -lc` (any path or shell of the sh family), then one shell word: the command it runs. */
@@ -240,8 +240,8 @@ function segmentPhrase(segment: string): CommandPhrase | null {
       const { pattern: raw, paths } = searchArgs(args);
       const pattern = raw ? readablePattern(raw) : undefined;
       if (!pattern) return null;
-      const where = paths.filter((p) => !/[$`]/.test(p)).join(', ');
-      return { verb: 'search', object: `for ${clip(pattern, 40)}`, ...(where ? { where: clip(where, 60) } : {}) };
+      const where = paths.filter((p) => !/[$`]/.test(p));
+      return { verb: 'search', object: `for ${clip(pattern, 40)}`, ...(where.length ? { where } : {}) };
     }
     case 'curl': case 'wget': {
       const url = pos.find((a) => /^https?:\/\//.test(a));

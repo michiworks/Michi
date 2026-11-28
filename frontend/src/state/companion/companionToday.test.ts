@@ -96,14 +96,14 @@ describe('where Today puts what Michi watches', () => {
     expect(waiting.rows[0].action).toEqual({ kind: 'done', label: 'Done' });
   });
 
-  it('separates a pipeline that waits for an approval from one that failed, newest first at the same rank', () => {
+  it('separates a pipeline that waits for an approval from one that failed, the longer wait first', () => {
     const { waiting } = view([
       companionItem('a', { source: 'pipeline', subtype: 'pipeline_blocked', bucket: 'needs_you', severity: 'digest', title: 'Pipeline Pay is waiting for manual approval', changedAt: NOW - minutes(60), facts: { pipeline: 'Pay', approvalsWaiting: true, failing: false } }),
       companionItem('b', { source: 'pipeline', subtype: 'pipeline_blocked', bucket: 'needs_you', severity: 'digest', title: 'Pipeline Ship is blocked', changedAt: NOW - minutes(5), facts: { pipeline: 'Ship', failing: true } }),
     ]);
     expect(waiting.rows.map((row) => [row.title, row.action?.label])).toEqual([
-      ['Ship is stuck', 'See the failure'],
       ['Pay waits for a manual approval', 'Go approve'],
+      ['Ship is stuck', 'See the failure'],
     ]);
   });
 
@@ -114,9 +114,26 @@ describe('where Today puts what Michi watches', () => {
       companionItem('prod', { source: 'pipeline', subtype: 'pipeline_blocked', bucket: 'needs_you', severity: 'now', title: 'Pipeline Ship is blocked', changedAt: NOW - minutes(60), facts: { pipeline: 'Ship', failing: true, failingProd: true } }),
     ]);
     expect(waiting.rows.map((row) => [row.title, row.action?.label, row.now])).toEqual([
-      ['Pay is disabled', 'Open the pipeline', true],
       ['Ship failed in production', 'See the failure', true],
+      ['Pay is disabled', 'Open the pipeline', true],
     ]);
+  });
+
+  it('orders what waits by how long it has waited, what interrupts on top, the kind only breaking ties', () => {
+    const conversation = (id: string, wait: string, waitingSince: number) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest',
+      title: id, changedAt: NOW - minutes(1), facts: { wait, nodeId: id, waitingSince } });
+    const { waiting } = view([
+      conversation('Push dev', 'approval', NOW - minutes(8)),
+      companionItem('review', { subtype: 'cr_review_requested', bucket: 'needs_you', severity: 'digest', title: 'Review requested: CR-9', changedAt: NOW - minutes(2),
+        facts: { cr: 'CR-9', lastTouchedAt: NOW - 3 * 24 * minutes(60) } }),
+      conversation('Weekly report', 'question', NOW - minutes(130)),
+      companionItem('rem', { source: 'system', subtype: 'reminder_due', bucket: 'needs_you', severity: 'now', title: 'Call Casey', changedAt: NOW - minutes(1), target: { kind: 'companion', tab: 'today' } }),
+    ]);
+    expect(waiting.rows.map((row) => row.title)).toEqual(['Call Casey', 'CR-9 is waiting for your review', '2 conversations are waiting on you']);
+    const conversations = waiting.rows[2];
+    expect(conversations.meta).toBe('2h ago');
+    expect(conversations.members?.map((member) => member.title)).toEqual(['Weekly report', 'Push dev']);
+    expect(conversations.action?.kind === 'open' && conversations.action.item.id).toBe('Weekly report');
   });
 
   it('puts the user’s own work on their plate, folded, each line with its own step', () => {
@@ -153,6 +170,17 @@ describe('where Today puts what Michi watches', () => {
     ]);
     expect(aside.entries[0].members?.map((member) => member.title)).toEqual(['Fargate retirement', 'ECS task retirement']);
     expect(aside.entries[1].members?.every((member) => member.action?.label === 'Open the mail')).toBe(true);
+  });
+
+  it('a CR by someone the user watches is worth a look, never waiting on them', () => {
+    const watched = (id: string, cr: string) => companionItem(id, {
+      subtype: 'cr_watched', bucket: 'update', severity: 'now', title: `${cr} by caseylee`, summary: 'Revision 2 · Add the validator',
+      facts: { cr, author: 'caseylee', title: 'Add the validator' }, changedAt: NOW - minutes(10),
+    });
+    const one = view([watched('w1', 'CR-5')]);
+    expect([one.waiting.count, one.aside.count]).toEqual([0, 1]);
+    expect(one.aside.entries.map((entry) => [entry.title, entry.summary, entry.action?.label])).toEqual([['CR-5 · caseylee', 'Add the validator', 'Open the CR']]);
+    expect(view([watched('w1', 'CR-5'), watched('w2', 'CR-6')]).aside.entries[0].title).toBe('2 CRs by people you watch');
   });
 
   const mail = (overrides: Partial<CompanionItemDto> = {}) => companionItem('m', {
@@ -252,30 +280,12 @@ describe('where Today puts what Michi watches', () => {
 });
 
 describe('what Today says when Michi cannot see or cannot think', () => {
-  const auth = companionItem('mw', { source: 'system', subtype: 'system_auth', bucket: 'needs_you', severity: 'now', title: 'Auth session expired', target: { kind: 'settings' } });
   const trouble = (id: string, source: string, title: string, summary: string, error = 'error') => companionItem(id, {
     source: 'system', subtype: 'system_source_error', bucket: 'fyi', severity: 'silent', title, summary, facts: { source, error },
   });
   const run = (id: string, overrides: Record<string, unknown> = {}) => ({
     id, kind: 'heartbeat' as const, trigger: 'schedule', outcome: 'error' as const, detail: 'The check-in’s session could not open: Kiro is not signed in. Run kiro-cli login, then try again.',
     startedAt: NOW - minutes(20), finishedAt: NOW - minutes(19), ...overrides,
-  });
-
-  it('names every source Auth blocks, and offers the check that follows refreshing credentials', () => {
-    const { health, waiting } = view([auth]);
-    expect(waiting.count).toBe(0);
-    expect(health).toEqual([{
-      key: 'auth',
-      text: 'Auth expired, so Michi can’t see your CRs, pipelines, mail and calendar. Refresh your credentials, then check again.',
-      remedy: { kind: 'check', label: 'Check again' },
-    }]);
-  });
-
-  it('leaves out a source the user turned off', () => {
-    const snapshot = companionSnapshot({ items: [auth] });
-    const settings = { ...snapshot.settings, sources: { ...snapshot.settings.sources, email: { enabled: false }, calendar: { enabled: false } } };
-    const { health } = companionTodayView({ items: snapshot.items, settings, activity: [] }, NOW);
-    expect(health[0].text).toContain('your CRs and pipelines.');
   });
 
   it('says since when Michi has not been able to think, and why, with its own line', () => {
@@ -291,11 +301,6 @@ describe('what Today says when Michi cannot see or cannot think', () => {
     const { health, lastLookAt } = view([], { activity });
     expect(health).toEqual([]);
     expect(lastLookAt).toBe(NOW - minutes(19));
-  });
-
-  it('is honest that it can only see its latest runs', () => {
-    const { health } = view([], { activity: [run('a'), run('b', { startedAt: NOW - minutes(40), finishedAt: NOW - minutes(39) })] });
-    expect(health[0].text).toContain('at least 2 check-ins failed');
   });
 
   it('offers one retry for one broken source and one for several', () => {

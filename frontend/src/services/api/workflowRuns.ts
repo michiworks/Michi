@@ -1,35 +1,40 @@
 import {
   applyWorkflowRunPatch,
+  parseBackgroundTaskOutput,
   parseWorkflowRunDto,
   parseWorkflowRunSseEnvelope,
   SSE_HEARTBEAT_MS,
   sseSilenceTimeoutMs,
   type BackgroundSubagentsEndedV1,
+  type BackgroundTaskOutput,
+  type BackgroundTasksUpdateV1,
   type BackgroundSubagentsUpdateV1,
   type WorkflowAction,
   type WorkflowRunDtoV1,
 } from 'michi-shared';
 import { backendApiBase, LOCAL_BACKEND_CONNECTION_ID, workspaceBackendApiBase } from '../../config/backendConnections';
-import { backendEntityId, connectionIdFromApiUrl, mapBackendPayload } from '../../config/backendIdentity';
+import { backendEntityId, connectionIdFromApiUrl, mapBackendPayload, serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
 import { jsonResponse } from './httpError';
 import { openSseFeed } from './sseFeed';
 
 /**
  * A run as the renderer keys it: its workspace and chat references scoped to
- * the connection. Step ids (`nodes[].id`, `parentId`, approval and log
- * `nodeId`) are the runtime's and stay as written; mapBackendPayload goes by
- * field name and would scope all of them but `parentId`, flattening the tree.
+ * the connection, a script step's branch thread (`open.thread`) included.
+ * Step ids (`nodes[].id`, `parentId`, approval and log `nodeId`) are the
+ * runtime's and stay as written; mapBackendPayload goes by field name and
+ * would scope all of them but `parentId`, flattening the tree. `open.run` is
+ * an Agent Run id, opened with the connection id beside it.
  */
 function mapWorkflowRunIdentity(run: WorkflowRunDtoV1, connectionId: string): WorkflowRunDtoV1 {
   if (connectionId === LOCAL_BACKEND_CONNECTION_ID) return run;
   const scope = (id: string) => backendEntityId(connectionId, id);
   const view = run.multiModel;
-  const graph = run.multiModelGraph;
   return {
     ...run,
     workspaceId: scope(run.workspaceId),
     nodeId: run.nodeId === null ? null : scope(run.nodeId),
+    nodes: run.nodes.map((node) => (node.open && 'thread' in node.open ? { ...node, open: { thread: scope(node.open.thread) } } : node)),
     ...(view ? { multiModel: {
       ...view,
       callerNodeId: scope(view.callerNodeId),
@@ -37,15 +42,6 @@ function mapWorkflowRunIdentity(run: WorkflowRunDtoV1, connectionId: string): Wo
         ...thread,
         childNodeId: thread.childNodeId === null ? null : scope(thread.childNodeId),
         ...(thread.previousChildNodeIds ? { previousChildNodeIds: thread.previousChildNodeIds.map(scope) } : {}),
-      })),
-    } } : {}),
-    ...(graph && !('unsupported' in graph) ? { multiModelGraph: {
-      ...graph,
-      callerNodeId: scope(graph.callerNodeId),
-      lanes: graph.lanes.map((lane) => ({
-        ...lane,
-        childNodeId: lane.childNodeId === null ? null : scope(lane.childNodeId),
-        ...(lane.previousChildNodeIds ? { previousChildNodeIds: lane.previousChildNodeIds.map(scope) } : {}),
       })),
     } } : {}),
   };
@@ -98,6 +94,12 @@ export interface WorkflowRunSubscriptionOptions {
    * never call it.
    */
   onBackgroundSubagentsEnded?: (ended: BackgroundSubagentsEndedV1) => void;
+  /**
+   * Chats' background commands (shells and Monitor watches): a snapshot
+   * first, then each changed node's whole list. Backends from before the
+   * event never call it.
+   */
+  onBackgroundTasks?: (update: BackgroundTasksUpdateV1) => void;
   onOpen?: () => void;
   onDisconnect?: (error?: Error) => void;
 }
@@ -151,7 +153,28 @@ export function subscribeWorkflowRuns(workspaceId: string, options: WorkflowRunS
         options.onBackgroundSubagents?.(mapBackendPayload(envelope.backgroundSubagents, connectionId, 'renderer', 'backgroundSubagents'));
       } else if (envelope?.event === 'background_subagents_ended' && envelope.backgroundSubagentsEnded) {
         options.onBackgroundSubagentsEnded?.(mapBackendPayload(envelope.backgroundSubagentsEnded, connectionId, 'renderer'));
+      } else if (envelope?.event === 'background_tasks' && envelope.backgroundTasks) {
+        options.onBackgroundTasks?.(mapBackendPayload(envelope.backgroundTasks, connectionId, 'renderer', 'backgroundTasks'));
       }
     },
   });
+}
+
+function backgroundTaskUrl(workspaceId: string, nodeId: string, taskId: string, action: 'output' | 'stop'): string {
+  const base = workspaceBackendApiBase(workspaceId);
+  const serverNodeId = serverEntityId(nodeId, connectionIdFromApiUrl(base));
+  return `${base}/background-tasks/${encodeURIComponent(serverNodeId)}/${encodeURIComponent(taskId)}/${action}`;
+}
+
+/** The end of a chat's background command's output (routes/backgroundTasks.ts). */
+export async function readBackgroundTaskOutput(workspaceId: string, nodeId: string, taskId: string, signal?: AbortSignal): Promise<BackgroundTaskOutput> {
+  const payload = await jsonResponse(await backendFetch(backgroundTaskUrl(workspaceId, nodeId, taskId, 'output'), { signal }, { mapPayload: false }), 'readBackgroundTaskOutput');
+  const output = parseBackgroundTaskOutput(payload);
+  if (!output) throw new Error('readBackgroundTaskOutput returned a malformed output');
+  return output;
+}
+
+/** Stop a chat's running background command. */
+export async function stopBackgroundTask(workspaceId: string, nodeId: string, taskId: string): Promise<void> {
+  await jsonResponse(await backendFetch(backgroundTaskUrl(workspaceId, nodeId, taskId, 'stop'), { method: 'POST' }, { mapPayload: false }), 'stopBackgroundTask');
 }

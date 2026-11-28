@@ -7,7 +7,6 @@ import {
   type SpacesFirstRunStatus,
 } from '../../services/api/spacesHome';
 import { notifyPageChanged } from '../pages/pageEvents';
-import { spacesSupportsConnection } from './remoteSpaces';
 
 /**
  * The Meta agent's first-time generation per backend connection: each
@@ -149,9 +148,8 @@ export function refreshSpacesFirstRun(connectionId: string): Promise<void> {
   return visiting ?? read(connectionId, () => fetchSpacesFirstRun(connectionId));
 }
 
-/** Opening Spaces: starts the first run once per connection and wakes pending reads on later visits. A remote connection is never started. */
+/** Opening Spaces: starts the first run once per connection and wakes pending reads on later visits. */
 export function startSpacesFirstRunVisit(connectionId: string): Promise<void> {
-  if (!spacesSupportsConnection(connectionId)) return Promise.resolve();
   const current = entry(connectionId);
   const visit = read(connectionId, () => startSpacesFirstRun(connectionId), true).finally(() => {
     if (current.visiting === visit) current.visiting = null;
@@ -160,9 +158,8 @@ export function startSpacesFirstRunVisit(connectionId: string): Promise<void> {
   return visit;
 }
 
-/** Queues failed first reads again: one workspace, or every failed one. Not on a remote connection. */
+/** Queues failed first reads again on that connection's backend: one workspace, or every failed one. */
 export function retrySpacesFirstRunNow(connectionId: string, workspaceId?: string): Promise<void> {
-  if (!spacesSupportsConnection(connectionId)) return Promise.resolve();
   return read(connectionId, () => retrySpacesFirstRun(connectionId, workspaceId));
 }
 

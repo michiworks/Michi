@@ -48,7 +48,7 @@ describe('NativePageDocument', () => {
     const { container } = render(<NativePageDocument page={makePage(2, [{ id: 'b1', rev: 1, type: 'markdown', text: 'Before', sources: [source] }])} onEdit={noopEdit} onOpenPage={vi.fn()} renderDatabaseRef={() => null} onAskAssistant={onAskAssistant} onOpenSource={onOpenSource} sourceLabel={() => 'Research conversation'} />);
     const menu = () => { fireEvent.click(screen.getByRole('button', { name: 'Block menu' })); return screen.getByRole('menu'); };
     // The menu's Ask hands the block to the panel, so it is named after the agent, as the toolbar's is (DESIGN-v2 §1.5).
-    expect(within(menu()).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Select', 'Ask Michi', 'Sources', 'Ignore', 'Archive', 'Copy text']);
+    expect(within(menu()).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Select', 'Ask Michi', 'Sources', 'Ignore', 'Remove', 'Copy text']);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Select' }));
     expect(container.querySelector('[data-block-id="b1"]')?.getAttribute('data-selected')).toBe('true');
     fireEvent.click(within(menu()).getByRole('menuitem', { name: 'Ask Michi' }));
@@ -76,7 +76,7 @@ describe('NativePageDocument', () => {
     const edit = vi.fn().mockResolvedValue('ok');
     render(<NativePageDocument page={makePage(2, [{ id: 'b1', rev: 1, type: 'markdown', text: 'Before', sources: [source] }])} onEdit={edit} onOpenPage={vi.fn()} renderDatabaseRef={() => null} onAskAssistant={ask} onOpenSource={open} sourceLabel={() => 'Research'} />);
     const toolbar = screen.getByRole('toolbar');
-    expect(within(toolbar).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['Select', 'Ask Michi', 'Sources', 'Ignore', 'Archive', 'Edit']);
+    expect(within(toolbar).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['Select', 'Ask Michi', 'Sources', 'Ignore', 'Remove', 'Edit']);
     expect(toolbar.textContent).toBe('');
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Select' }));
     expect(within(toolbar).getByRole('button', { name: 'Deselect' }).getAttribute('aria-pressed')).toBe('true');
@@ -87,8 +87,8 @@ describe('NativePageDocument', () => {
     await waitFor(() => expect(open).toHaveBeenCalledWith(source));
     fireEvent.click(within(toolbar).getByRole('button', { name: 'Ignore' }));
     await waitFor(() => expect(edit).toHaveBeenCalledWith([expect.objectContaining({ op: 'update', id: 'b1' })], 2));
-    await waitFor(() => expect((within(toolbar).getByRole('button', { name: 'Archive' }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(within(toolbar).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect((within(toolbar).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Remove' }));
     expect(edit).toHaveBeenLastCalledWith([{ op: 'delete', id: 'b1', expectRev: 1 }], 2);
   });
 
@@ -99,15 +99,15 @@ describe('NativePageDocument', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ignore' }));
     await waitFor(() => expect(onEdit).toHaveBeenLastCalledWith([{ op: 'update', id: 'b1', block: { type: 'markdown', text: 'Before' }, expectRev: 1 }], 2));
     fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Archive' }).getAttribute('aria-disabled')).not.toBe('true'));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Remove' }).getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
     expect(onEdit).toHaveBeenLastCalledWith([{ op: 'delete', id: 'b1', expectRev: 1 }], 2);
   });
 
-  it('moves focus to the next block before Archive takes one off the page', async () => {
+  it('moves focus to the next block before Remove takes one off the page', async () => {
     const { container } = render(<NativePageDocument page={makePage(2, [{ id: 'b1', rev: 1, type: 'markdown', text: 'One' }, { id: 'b2', rev: 1, type: 'markdown', text: 'Two' }])} onEdit={noopEdit} onOpenPage={vi.fn()} renderDatabaseRef={() => null} />);
     fireEvent.click(screen.getAllByRole('button', { name: 'Block menu' })[0]!);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
     expect(document.activeElement).toBe(container.querySelector('[data-block-id="b2"]'));
   });
 
@@ -115,7 +115,7 @@ describe('NativePageDocument', () => {
     const onEdit = vi.fn().mockResolvedValue('stale');
     render(<NativePageDocument page={makePage()} onEdit={onEdit} onOpenPage={vi.fn()} renderDatabaseRef={() => null} />);
     fireEvent.click(screen.getByRole('button', { name: 'Block menu' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
     expect((await screen.findByRole('alert')).textContent).toBe('The page changed. Try again.');
     expect(screen.getByText('Before')).toBeTruthy();
   });

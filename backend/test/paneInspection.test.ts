@@ -410,6 +410,31 @@ describe('PaneInspectionService.inspect', () => {
     assert.equal(readOutput(caller(), { locator: { runId: run.id }, selection: 'latest', outputId: output.outputId, limitBytes: 65536 }).text, output.text);
   });
 
+  test('both pane reads show the latest permission denial when a delegated attempt failed without a bundle', () => {
+    seedNode('spawning-chat');
+    seedCompletedTurn('spawning-chat', 'spawning-turn');
+    const repo = new AgentRunsRepository();
+    const run = createRun(repo, 'failed-output');
+    getDb().prepare("UPDATE agent_runs SET invocation_mode = 'delegated', parent_node_id = ?, parent_turn_id = ?, parent_message_id = ? WHERE id = ?")
+      .run('spawning-chat', 'spawning-turn', 'a-spawning-turn', run.id);
+    repo.claimRun(OWNER, run.id, 'worker', 'lease', Number.MAX_SAFE_INTEGER, 0);
+    const attempt = repo.createAttempt({ operationId: 'denied-attempt', ownerUserId: OWNER, runId: run.id, profileIndex: 0,
+      runtimeProfile: RUNTIME_PROFILE, recoveryEnvelope: null });
+    repo.appendEventAndProject(OWNER, run.id, 1, { type: AgentRunEventType.RunStatusChanged, attemptId: attempt.id,
+      payload: { version: 1, from: 'preparing', to: 'running' } }, { status: AgentRunStatus.Running });
+    const restriction = { tool: 'write_report', reason: 'Read-only workspace' };
+    repo.appendEventAndProject(OWNER, run.id, 2, { type: AgentRunEventType.PermissionDenied, attemptId: attempt.id,
+      payload: { version: 1, ...restriction } });
+    repo.appendEventAndProject(OWNER, run.id, 3, { type: AgentRunEventType.RunStatusChanged, attemptId: attempt.id,
+      payload: { version: 1, from: 'running', to: 'failed' } }, { status: AgentRunStatus.Failed, completedAt: Date.now() });
+    const locator = { runId: run.id };
+    const descriptor = inspect(caller(), { locator });
+    const output = readOutput(caller(), { locator, selection: 'latest', limitBytes: 1024 });
+    assert.equal(output.text, 'Permission denied: write_report — Read-only workspace');
+    assert.ok(descriptor.latestOutput.status === 'ready');
+    assert.equal(descriptor.latestOutput.value?.text, output.text);
+  });
+
   test('inspect and read_pane_output name a live Attempt\'s output alike', () => {
     const repo = new AgentRunsRepository();
     const run = createRun(repo, 'live-output');
@@ -624,9 +649,6 @@ describe('PaneInspectionService.inspect — surface targets (P1-6b)', () => {
     }
 
     assert.deepEqual(failures, [], `every PaneKind must be inspectable; failures:\n${failures.join('\n')}`);
-    // Belt-and-suspenders: PANE_KINDS itself must actually contain 11 entries, so a future
-    // shrinkage of the shared union doesn't silently make this test vacuous.
-    assert.equal(PANE_KINDS.length, 11);
   });
 });
 

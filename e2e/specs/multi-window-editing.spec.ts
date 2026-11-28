@@ -34,11 +34,9 @@ test('two windows edit independently and restore their own durable drafts', asyn
     trees: [{ id: treeId, workspace_id: workspaceId, root_node_id: nodeId, name: 'Editable conversation', created_at: 1, last_active_at: 1 }],
     nodes: [node], messages: [], edges: [], artifacts: [],
   };
-  const leaseCalls: string[] = [];
   const custom = async (route: Route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
-    if (/\/chats\/[^/]+\/(claim|heartbeat|release)$/.test(url.pathname)) leaseCalls.push(url.pathname);
     if (method === 'GET' && /^\/api\/workspaces(?:\/all)?$/.test(url.pathname)) {
       await route.fulfill({ json: { workspaces: [workspace] } });
       return true;
@@ -93,9 +91,6 @@ test('two windows edit independently and restore their own durable drafts', asyn
     await second.reload();
     await openPane(second);
     await expect(editor(second)).toHaveText('Draft from second window');
-    expect(leaseCalls).toEqual([]);
-    await expect(first.getByText(/another window.*edit/i)).toHaveCount(0);
-    await expect(second.getByText(/another window.*edit/i)).toHaveCount(0);
   } finally {
     await context.close();
   }

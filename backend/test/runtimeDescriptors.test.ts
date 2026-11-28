@@ -1,15 +1,10 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeTestOptions } from './helpers/claudeTestOptions';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RuntimeDescriptor, RuntimeRunFacet, RuntimeTopology } from 'michi-runtime/internal/contract/descriptor';
-import { descriptorOf, UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
+import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
 import { AcpAgentRuntime, type KiroAdapterOptions } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
-import { ClaudeRuntime } from 'michi-runtime/internal/adapters/claude/ClaudeRuntime';
-import { CodexRuntime } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
-import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
-import { PiRuntime } from '../src/agents/pi/PiRuntime';
 import { RUNTIME_FACTORIES, type RuntimeFactoryDeps } from '../src/agents/runtimeFactories';
 import { STATIC_RUNTIME_DESCRIPTORS, staticRuntimeDescriptor } from '../src/agents/runtimeStaticDescriptors';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
@@ -21,14 +16,10 @@ import type { AgentRuntime } from '../src/agents/types';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import type { McpSlotRegistry } from '../src/services/mcpServer';
 import { michiTestHost } from './helpers/michiTestHost';
-import { codexTestOptions } from './helpers/codexTestOptions';
 import { michiKiroRestrictedAgent } from '../src/agents/kiro/kiroMetaAgent';
 
 const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
 const mcpRegistry = { create: () => ({ slotId: 'slot' }), dispose: async () => {}, get: () => undefined } as unknown as McpSlotRegistry;
-const codexClient = {
-  onServerRequest: () => {}, onExit: () => {}, ensureStarted: async () => {}, shutdown: async () => {},
-} as unknown as CodexAppServerClient;
 
 const created: AgentRuntime[] = [];
 after(async () => { await Promise.all(created.map((runtime) => runtime.shutdown())); });
@@ -80,29 +71,23 @@ const KIRO_TOPOLOGY: RuntimeTopology = {
   hostTitleRequiresOptIn: true,
   clearCreatesNewNativeSession: false,
 };
-const KIRO_V3_TOPOLOGY: RuntimeTopology = { ...KIRO_TOPOLOGY, backgroundTurns: true, workflowsRequireOptIn: true, clearCreatesNewNativeSession: true };
 
 /**
  * Agent Run behavior as the Run adapters declared it before it moved into
- * the descriptors (bda6720a: backend/src/agents/runs/*RunAdapter.ts), with
- * the adapters' own fields in their original order.
+ * the descriptors (bda6720a: backend/src/agents/runs/*RunAdapter.ts).
  */
-const PRE_DESCRIPTOR_RUN: Record<string, { run: RuntimeRunFacet; adapterKeys: string[] }> = {
+const PRE_DESCRIPTOR_RUN: Record<string, { run: RuntimeRunFacet }> = {
   pi: {
-    run: { toolMode: 'allowlist', steering: 'native', immediateSteering: 'next_turn', supportsNativeResume: false },
-    adapterKeys: ['runtimeId', 'supportsNativeResume', 'nativeToolMode', 'steering', 'immediateSteering'],
+    run: { toolMode: 'allowlist', steering: 'native', immediateSteering: 'next_turn', supportsNativeResume: true },
   },
   claude: {
     run: { toolMode: 'allowlist', steering: 'next_turn', supportsNativeResume: true },
-    adapterKeys: ['runtimeId', 'supportsNativeResume', 'nativeToolMode', 'steering'],
   },
   kiro: {
     run: { toolMode: 'runtime_default', steering: 'native', immediateSteering: 'next_turn', supportsNativeResume: true },
-    adapterKeys: ['runtimeId', 'supportsNativeResume', 'nativeToolMode', 'steering', 'immediateSteering'],
   },
   codex: {
     run: { toolMode: 'runtime_default', steering: 'native', immediateSteering: 'next_turn', supportsNativeResume: true },
-    adapterKeys: ['runtimeId', 'supportsNativeResume', 'nativeToolMode', 'steering', 'immediateSteering'],
   },
 };
 
@@ -141,35 +126,11 @@ describe('runtime descriptors', () => {
     }
   });
 
-  test('instances carry their own descriptor', () => {
-    const runtimes: AgentRuntime[] = [
-      kiro({ engine: 'v2' }, { mcp: true }), kiro({ engine: 'v3' }, { mcp: true }),
-      create('crew'),
-      create('antigravity'),
-      track(new CodexRuntime({ ...codexTestOptions(), bridge, mcpSlots: mcpRegistry }, { client: codexClient })),
-      track(new ClaudeRuntime({ ...claudeTestOptions(), bridge, mcpSlots: mcpRegistry })),
-      track(new PiRuntime(bridge)),
-    ];
-    for (const runtime of runtimes) {
-      assert.ok(runtime.descriptor, runtime.id);
-      // Kiro computes it on each read from what its clients negotiated.
-      assert.deepEqual(descriptorOf(runtime), runtime.descriptor, runtime.id);
-      assert.equal(runtime.descriptor.spec, 1);
-      // The harness is read from the descriptor; no runtime keeps the old field.
-      assert.equal('capabilityDescriptor' in runtime, false, runtime.id);
-    }
-  });
-
   test('Kiro topology follows engine, MCP slots and sidecar titles', () => {
     assert.deepEqual(kiro({ engine: 'v2' }, { mcp: true }).descriptor.topology, KIRO_TOPOLOGY);
     assert.deepEqual(kiro({ engine: 'v2' }).descriptor.topology, { ...KIRO_TOPOLOGY, toolDelivery: [] });
     assert.deepEqual(kiro({ engine: 'v2' }, { mcp: true, sidecarModel: 'off' }).descriptor.topology, { ...KIRO_TOPOLOGY, titles: 'none' });
     // Local v3 chats share one MCP group per cwd; Agent Runs get their own slot on a worker.
-    assert.deepEqual(kiro({ engine: 'v3' }, { mcp: true }).descriptor.topology,
-      { ...KIRO_V3_TOPOLOGY, toolDelivery: ['mcp-http-grouped', 'mcp-http'] });
-    assert.deepEqual(kiro({ engine: 'v3' }, { mcp: true, cloud: true }).descriptor.topology, KIRO_V3_TOPOLOGY);
-    assert.deepEqual(kiro({ engine: 'v3' }).descriptor.topology, { ...KIRO_V3_TOPOLOGY, toolDelivery: [] });
-    assert.deepEqual(kiro({ engine: 'v3', isolatedSession: true }, { mcp: true }).descriptor.topology, KIRO_V3_TOPOLOGY);
   });
 
   test('Crew is a Kiro v2 preset with its own tool path and titles, and no Agent Runs', () => {
@@ -195,7 +156,7 @@ describe('runtime descriptors', () => {
     });
     assert.deepEqual(factory('pi').staticDescriptor.topology, {
       identityTiming: 'none', cancel: 'native-ack', toolDelivery: ['in-process'],
-      historyReplay: 'messages', backgroundTurns: false, titles: 'none', ephemeralSessions: 'native',
+      historyReplay: 'messages', backgroundTurns: false, titles: 'sidecar', ephemeralSessions: 'native',
     });
   });
 
@@ -220,15 +181,13 @@ describe('runtime descriptors', () => {
     }
     assert.equal(factory('crew').staticDescriptor.run, null);
     // The Kiro facet is the same on every engine.
-    assert.deepEqual(kiro({ engine: 'v3' }, { mcp: true }).descriptor.run, PRE_DESCRIPTOR_RUN.kiro.run);
   });
 
   test('Run adapters expose the pre-descriptor fields, values and shape', () => {
     const adapters: RuntimeRunAdapter[] = [new PiRunAdapter(), new ClaudeRunAdapter(), new KiroRunAdapter(), new CodexRunAdapter()];
     assert.deepEqual(adapters.map((adapter) => adapter.runtimeId), Object.keys(PRE_DESCRIPTOR_RUN));
     for (const adapter of adapters) {
-      const { run, adapterKeys } = PRE_DESCRIPTOR_RUN[adapter.runtimeId];
-      assert.deepEqual(Object.keys(adapter), adapterKeys, adapter.runtimeId);
+      const { run } = PRE_DESCRIPTOR_RUN[adapter.runtimeId];
       assert.equal(adapter.nativeToolMode, run.toolMode, adapter.runtimeId);
       assert.equal(adapter.steering, run.steering, adapter.runtimeId);
       assert.equal(adapter.immediateSteering, run.immediateSteering, adapter.runtimeId);

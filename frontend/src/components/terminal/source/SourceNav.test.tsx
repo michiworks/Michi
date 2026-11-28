@@ -62,14 +62,14 @@ describe('highlighted message in the conversation', () => {
   const list = () => <PaneMessageList node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
     onRetryTurn={() => {}} onEditUserMessage={() => {}} onContinueFollowUp={() => {}} onBranchFollowUp={() => {}} />;
 
-  it('frames the cited reply with the page that references it; its page receipt counts places', async () => {
+  it('frames the cited reply with the page that references it; its page receipt counts changes', async () => {
     const { container } = render(list());
     expect(container.querySelector('[data-source-referenced]')).toBeNull();
     await act(async () => { await openConversationFromSpaces({ backendConnectionId: 'local', workspaceId: 'ws-1', nodeId: 'n1', messageId: 'm4', page }); });
     const frame = container.querySelector('[data-source-referenced="true"]')!;
     expect(frame.getAttribute('data-msg-id')).toBe('m4');
     expect(frame.textContent).toContain('Referenced by page “Michi 0.9 发布 · 进展, 风险”');
-    expect(frame.querySelector('[data-receipt="page"]')?.textContent).toContain('Updated Michi 0.9 发布 2 places · 1 waiting for you');
+    expect(frame.querySelector('[data-receipt="page"]')?.textContent).toContain('Updated Michi 0.9 发布 2 changes · 1 waiting for you');
     expect(container.querySelectorAll('[data-source-referenced]')).toHaveLength(1);
   });
 

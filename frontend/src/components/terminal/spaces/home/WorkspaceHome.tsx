@@ -9,9 +9,11 @@ import { isListedThread } from '../../../../state/conversationVisibility';
 import { useWorkspaceHome } from '../../../../state/pages/useSpacesHome';
 import { useSpaces } from '../../../../state/pages/useSpaces';
 import { markWorkspaceHomeOpened, newerFirstRun, retrySpacesFirstRunNow, useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
-import { REMOTE_SPACES_NOTE, spacesSupportsConnection } from '../../../../state/metaAgent/remoteSpaces';
-import { getKnownBackendConnections } from '../../../../config/backendConnections';
+import { useOfflineConnections } from '../../../../state/metaAgent/remoteSpaces';
+import { useBackendConnections } from '../../../../state/useBackendConnections';
+import { remoteMachineName } from '../../../WorkspaceLocation';
 import { Button } from '../../../ui/controls';
+import { CjkWrap } from '../../../ui/CjkWrap';
 import { useMinuteClock } from '../../content/home/useMinuteClock';
 import { CreateSpaceDialog, type OpenNativePageRoute } from '../SpacesPage';
 import { HomePlaceholder, useHomeDocument } from './HomeDocument';
@@ -138,36 +140,35 @@ function FirstRunPending({ run, name, onRetry }: { run: FirstRunProgressDto | nu
   );
 }
 
-/** A workspace on a remote connection: nothing is read or written for it, and its home says so. */
-function RemoteWorkspaceHome({ workspaceId, backendConnectionId }: WorkspaceHomeViewProps) {
+/** A remote workspace while its machine is offline: its name and that, none of the home last read. */
+function OfflineWorkspaceHome({ workspaceId, backendConnectionId }: WorkspaceHomeViewProps) {
   const { projects } = useChatProjects();
   const name = projects.find((candidate) => candidate.id === workspaceId)?.name ?? 'Workspace';
-  const connection = getKnownBackendConnections().find((candidate) => candidate.id === backendConnectionId)?.name;
+  const machine = remoteMachineName(backendConnectionId, useBackendConnections()) ?? 'This machine';
   return (
-    <main className="area-settings michi-doc space-doc spaces-home spaces-ws-home" aria-labelledby="workspace-home-title" data-remote="">
+    <main className="area-settings michi-doc space-doc spaces-home spaces-ws-home" aria-labelledby="workspace-home-title" data-offline="">
       <div className="area-settings__doc spaces-home__doc">
         <header className="spaces-home__head">
-          <p className="area-settings__kicker">{name} · workspace home</p>
-          <div className="spaces-home__title-row"><h1 id="workspace-home-title" className="spaces-home__title">{name}</h1></div>
+          <p className="area-settings__kicker">{name} · Overview</p>
+          <div className="spaces-home__title-row"><h1 id="workspace-home-title" className="spaces-home__title"><CjkWrap text={name} /></h1></div>
         </header>
-        <div className="spaces-home-empty-ws" role="status">
-          <p className="spaces-home-lead">{REMOTE_SPACES_NOTE}.</p>
-          <p className="spaces-home-muted">
-            {name} is on {connection ? `the remote connection ${connection}` : 'a remote connection'}. Pages upkeep reads only the workspaces on this
-            computer, so it doesn’t write a home for this one. Its conversations are still in Conversations.
-          </p>
-        </div>
+        <p className="spaces-home-muted" role="status">{machine} is offline.</p>
       </div>
     </main>
   );
 }
 
-/** A workspace's default home in Spaces: the page Pages upkeep writes, the workspace's Spaces and its conversations. */
+/**
+ * A workspace's default home in Spaces: the page Pages upkeep writes, the
+ * workspace's Spaces and its conversations, read through the workspace's own
+ * connection (a remote workspace's home is the one its machine's upkeep wrote).
+ */
 function WorkspaceHomeView(props: WorkspaceHomeViewProps) {
-  return spacesSupportsConnection(props.backendConnectionId) ? <LocalWorkspaceHome {...props} /> : <RemoteWorkspaceHome {...props} />;
+  const offline = useOfflineConnections().has(props.backendConnectionId);
+  return offline ? <OfflineWorkspaceHome {...props} /> : <WorkspaceHomeContent {...props} />;
 }
 
-function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: WorkspaceHomeViewProps) {
+function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: WorkspaceHomeViewProps) {
   const clock = useMinuteClock(true);
   const { projects, agentStatus } = useChatProjects();
   const { selectProject } = useChatActions();
@@ -181,10 +182,30 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
   const firstRunActive = Boolean(run && run.state !== 'done');
   // Until its first read is written the page is only its placeholder, like the rest of the home.
   const reading = firstRunActive && run?.state !== 'failed' && (home.data?.page.blocks.length ?? 0) === 0;
-  // While Pages upkeep is writing the page, the empty-page editor would only race it.
-  const doc = useHomeDocument({ backendConnectionId, initial: home.data?.page ?? null, allowEmptyEditor: !firstRunActive });
-  const nav = useHomeNavigation(backendConnectionId, doc.page?.id ?? null);
   const [creating, setCreating] = React.useState(false);
+  const own = (spaces ?? []).filter((space) => space.workspaceId === workspaceId);
+  const pagesSection = () => (
+    <section className="spaces-home-section" aria-labelledby="workspace-home-spaces">
+      <div className="spaces-home-section__head"><h2 id="workspace-home-spaces" className="spaces-home-h2">Pages in this workspace</h2></div>
+      <div className="spaces-home-space-cards">
+        {own.map((space) => (
+          <button key={space.id} type="button" className="spaces-home-space-card" onClick={() => onOpenPage({ pageId: space.id, workspaceId, backendConnectionId })}>
+            <span className="spaces-home-space-card__title"><DocIcon aria-hidden="true" /><CjkWrap text={space.title || 'Untitled page'} /></span>
+            <span className="spaces-home-space-card__sub">
+              {space.pageCount} {space.pageCount === 1 ? 'page' : 'pages'}
+              {space.pendingProposals > 0 && <> · <span className="spaces-home-accent">{space.pendingProposals} waiting for you</span></>}
+            </span>
+          </button>
+        ))}
+        <button type="button" className="spaces-home-space-card spaces-home-space-card--add" onClick={() => setCreating(true)}>
+          <PlusIcon aria-hidden="true" />New page
+        </button>
+      </div>
+    </section>
+  );
+  // While Pages upkeep is writing the page, the empty-page editor would only race it.
+  const doc = useHomeDocument({ backendConnectionId, initial: home.data?.page ?? null, allowEmptyEditor: !firstRunActive, renderPagesSection: pagesSection });
+  const nav = useHomeNavigation(backendConnectionId, doc.page?.id ?? null);
   const [allConversations, setAllConversations] = React.useState(false);
   const agentName = useCompanionName();
 
@@ -194,7 +215,6 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
   const pending = home.status === 'loading' && !page;
   const arriving = usePageArrival(pending, workspaceId);
   const blocks = page?.blocks ?? [];
-  const own = (spaces ?? []).filter((space) => space.workspaceId === workspaceId);
   const related = React.useMemo(() => workspaceConversations(project, nodes, sections.data), [nodes, project, sections.data]);
   const shownRelated = allConversations ? related : related.slice(0, RELATED_SHOWN);
   const runtimeName = (runtimeId: string) => agentStatus?.availableRuntimes?.find((runtime) => runtime.id === runtimeId)?.label || runtimeId;
@@ -214,13 +234,13 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
     window.dispatchEvent(new CustomEvent('michi:goto-home'));
   };
 
-  const kicker = <p className="area-settings__kicker" data-still="">{name} · workspace home</p>;
+  const kicker = <p className="area-settings__kicker" data-still="">{name} · Overview</p>;
   const skeletonBars = <div className="michi-doc-skeleton" aria-hidden="true"><span style={{ width: '46%', height: 24 }} /><span style={{ width: '62%' }} /><span style={{ width: '100%', height: 64 }} /></div>;
   if (pending) {
     return <main className="area-settings michi-doc spaces-home" aria-label={name}><div className="area-settings__doc spaces-home__doc">
       {kicker}
       {skeletonBars}
-      <p className="spaces-home-muted" role="status">Loading…</p>
+      <p className="sr-only" role="status">Loading the overview…</p>
     </div></main>;
   }
 
@@ -231,7 +251,7 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
         <header className="spaces-home__head">
           {kicker}
           <div className="spaces-home__title-row">
-            <h1 id="workspace-home-title" className="spaces-home__title">{name}</h1>
+            <h1 id="workspace-home-title" className="spaces-home__title"><CjkWrap text={name} /></h1>
             <span className="spaces-home-spacer" /><LayoutRulesMenuButton pageId={page?.id ?? null} backendConnectionId={backendConnectionId} readOnly={home.stale} />
           </div>
           {page && blocks.length > 0 && <p className="spaces-home__updated">
@@ -239,7 +259,7 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
           </p>}
         </header>
         {home.status === 'error' && !page && <p className="spaces-home-muted" role="alert">
-          {home.error || 'This workspace home could not be loaded.'} <button type="button" className="spaces-home-link" onClick={home.refresh}>Retry</button>
+          {home.error || 'This overview could not be loaded.'} <button type="button" className="spaces-home-link" onClick={home.refresh}>Retry</button>
         </p>}
         {home.stale && <p className="spaces-home-muted" role="status">Showing the last saved page. Reconnect before editing.</p>}
 
@@ -262,23 +282,8 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
           {doc.renderBlocks(blocks.slice(1), 'rest')}
 
           {!reading && <>
-          <section className="spaces-home-section" aria-labelledby="workspace-home-spaces">
-            <div className="spaces-home-section__head"><h2 id="workspace-home-spaces" className="spaces-home-h2">Pages in this workspace</h2></div>
-            <div className="spaces-home-space-cards">
-              {own.map((space) => (
-                <button key={space.id} type="button" className="spaces-home-space-card" onClick={() => onOpenPage({ pageId: space.id, workspaceId, backendConnectionId })}>
-                  <span className="spaces-home-space-card__title"><DocIcon aria-hidden="true" />{space.title || 'Untitled page'}</span>
-                  <span className="spaces-home-space-card__sub">
-                    {space.pageCount} {space.pageCount === 1 ? 'page' : 'pages'}
-                    {space.pendingProposals > 0 && <> · <span className="spaces-home-accent">{space.pendingProposals} waiting for you</span></>}
-                  </span>
-                </button>
-              ))}
-              <button type="button" className="spaces-home-space-card spaces-home-space-card--add" onClick={() => setCreating(true)}>
-                <PlusIcon aria-hidden="true" />New page
-              </button>
-            </div>
-          </section>
+          {/* The page places the list as a block (home-section pages); an older backend, or a home not yet given one, leaves it to the frame. */}
+          {!home.data?.pagesBlock && pagesSection()}
 
           <section className="spaces-home-section" aria-labelledby="workspace-home-threads">
             <div className="spaces-home-section__head">
@@ -311,7 +316,6 @@ function LocalWorkspaceHome({ workspaceId, backendConnectionId, onOpenPage }: Wo
       {arriving && <div className="area-settings__doc spaces-home__doc spaces-arrival-ghost" aria-hidden="true" inert>
         {kicker}
         {skeletonBars}
-        <p className="spaces-home-muted">Loading…</p>
       </div>}
       <AnimatePresence>
         {creating && <CreateSpaceDialog key="create-space" activeWorkspaceId={workspaceId} onClose={() => setCreating(false)} onCreated={(route) => { setCreating(false); onOpenPage(route); }} />}

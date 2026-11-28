@@ -27,13 +27,13 @@ export function isChatInteractiveBlockType(type: unknown): boolean {
  * The keys of a user message's metadata (DurableMessageMetadata) that say
  * Michi sent it, not the person: an automatic continuation, a Companion
  * follow-up, a message or a reply from another thread (a multi-model plan's
- * steps among them), a scheduled run's input. A reply's unanswered card is
- * answered in the chat only by a message the person wrote (the owner's rule
- * of 2026-11-16: "you sent another message"). The backend's Waiting on you
+ * steps among them), a scheduled run's input, an Agent Run's wake. A reply's
+ * unanswered card is answered in the chat only by a message the person wrote
+ * (the owner's rule of 2026-11-16: "you sent another message"). The backend's Waiting on you
  * (pages/chatBlockWait.ts) and a window's card (chatBlockFollowUps.ts) both
  * read this list.
  */
-export const CHAT_SENT_BY_MICHI_KEYS = ['autoContinue', 'companionSend', 'threadMessage', 'scheduledJobId'] as const;
+export const CHAT_SENT_BY_MICHI_KEYS = ['autoContinue', 'companionSend', 'threadMessage', 'scheduledJobId', 'agentRunWake'] as const;
 
 /** Whether a user message is one the person wrote: its metadata, as stored or as a window maps it, sets none of CHAT_SENT_BY_MICHI_KEYS. */
 export function isPersonChatMessage(metadata: Partial<Record<(typeof CHAT_SENT_BY_MICHI_KEYS)[number], unknown>> | null | undefined): boolean {

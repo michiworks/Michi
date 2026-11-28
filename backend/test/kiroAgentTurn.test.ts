@@ -114,7 +114,7 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
     assert.equal(parent.items().some((item: any) => item.update?.update?.sessionUpdate === 'agent_message_chunk'), false,
       'no wake frame waits in the chat queue for the next prompt');
     assert.equal(client.hasAgentTurn('parent'), false);
-    assert.equal((client as any).sessionInFlight.has('parent'), false, 'the session is free again');
+    assert.equal(client.isSessionBusy('parent'), false, 'the session is free again');
   });
 
   it('makes a prompt sent during the wake wait for it, then streams only its own reply', async () => {
@@ -207,7 +207,7 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
     for (const frame of frames.slice(firstChunk + 1)) dispatch(frame);
     const updates = await wake.result!;
     assert.deepEqual(updates.at(-1), { sessionUpdate: 'turn_end', stopReason: 'cancelled' });
-    assert.equal((client as any).sessionInFlight.has('parent'), false);
+    assert.equal(client.isSessionBusy('parent'), false);
     assert.equal(client.needsSessionRecovery('parent'), false);
   });
 
@@ -244,7 +244,7 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
       const updates = await wake.result!;
       assert.match(String(updates.at(-1)?.error ?? ''), /exited/);
       assert.match(await reply, /exited|not running|stopped/i, 'a prompt waiting behind the wake settles');
-      assert.equal((client as any).sessionInFlight.has('parent'), false);
+      assert.equal(client.isSessionBusy('parent'), false);
     } finally {
       await client.shutdown().catch(() => {});
     }
@@ -688,7 +688,8 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
 
   it('keeps a wake the next turn overtook when the turn before it settles late', async () => {
     const { client, written, dispatch } = harness();
-    client.setAgentTurnHandler(() => () => {});
+    let claims = 0;
+    client.setAgentTurnHandler(() => { claims += 1; return () => {}; });
     dispatch(info({ kind: 'turn_start', turnStart: true }));
     const first = client.prompt('parent', 'hello');
     try {
@@ -705,10 +706,12 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
       // A second wake starts, and the next message overtakes it.
       dispatch(info({ kind: 'turn_start', turnStart: true }));
       client.announcePrompt('parent');
-      const second = (client as any).agentTurns.overtakenTurn('parent');
-      assert.ok(second);
       while (!(await first.next()).done) { /* drain to the generator's end */ }
-      assert.equal((client as any).agentTurns.overtakenTurn('parent'), second, 'the next turn ends it, not the first');
+      // The next turn ends it, not the first: it still gives way, neither shown nor stopped.
+      dispatch(chunk('second wake text'));
+      assert.equal(client.hasAgentTurn('parent'), true);
+      assert.equal(claims, 0, 'still given way to the next turn');
+      assert.equal(written.some((msg) => msg.method === 'session/cancel'), false);
     } finally {
       await close(first);
     }
@@ -765,11 +768,16 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
   });
 
   it('does not make a wake give way to nobody when Stop finds no announced turn', async () => {
-    const { client, dispatch } = harness();
-    client.setAgentTurnHandler(() => () => {});
+    const { client, written, dispatch } = harness();
+    const wake = collector();
+    client.setAgentTurnHandler(() => (updates) => wake.take(updates));
     dispatch(info({ kind: 'turn_start', turnStart: true }));
     await client.cancel('parent', { spareOvertakenWake: true });
-    assert.equal((client as any).agentTurns.overtakenTurn('parent'), undefined);
+    dispatch(chunk('WAKE REPORT'));
+    dispatch(info({ kind: 'turn_end', stopReason: 'end_turn' }));
+    assert.ok(wake.result, 'the wake shows as its own turn');
+    assert.equal(textOf(await wake.result!), 'WAKE REPORT');
+    assert.equal(written.some((msg) => msg.method === 'session/cancel'), false);
   });
 
   it('spares a wake that started after the turn was announced, when Stop comes before the prompt', async () => {
@@ -853,7 +861,7 @@ describe('Kiro agent-initiated turns (AcpClient)', () => {
     dispatch(chunk('shown'));
     client.destroySession('parent');
     assert.deepEqual((await wake.result!).at(-1), { sessionUpdate: 'turn_end', stopReason: 'cancelled' });
-    assert.equal((client as any).sessionInFlight.has('parent'), false);
+    assert.equal(client.isSessionBusy('parent'), false);
   });
 
   it('counts a running workflow as work that a recovery restart would end', async () => {
@@ -1116,7 +1124,7 @@ describe('Kiro agent-initiated turns (session and chat)', () => {
       dispatch(info({ kind: 'turn_end', stopReason: 'end_turn' }));
       await until(() => background.some((event) => event.event === 'done'));
       assert.equal(background.filter((event) => event.event === 'chunk').map((event) => (event.data as { text?: string }).text).join(''), 'WAKE REPORT');
-      assert.equal((client as any).promptIntents.size, 0, 'no announcement is left behind');
+      assert.equal(client.isSessionBusy('parent'), false, 'no announcement is left behind');
     });
   }
 

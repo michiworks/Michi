@@ -29,8 +29,8 @@
  *  reference — an ordinary immutable update to the active project (rename, unrelated field bump)
  *  must not re-probe or tear down an already-active lease.
  *
- *  Surface allocation: `node` and `agent-run` PaneItems resolve to their persistent identity
- *  directly (`node:{nodeId}` / `run:{runId}` — no server round-trip needed, matching
+ *  Surface allocation: `node` panes resolve to their persistent identity
+ *  directly (`node:{nodeId}` — no server round-trip needed, matching
  *  `usePanePresenceReporter`'s own `computeViewsForConnection`). Every other PaneItem kind
  *  (`launcher`/`files`/`review`/`file`/`diff`/`terminal`/`browser`) has no persistent object and
  *  needs a server-allocated `surface:{registrationId}` id — this hook calls
@@ -63,7 +63,7 @@ import {
 } from './usePanePresenceReporter';
 
 /** Every non-persistent PaneItem kind, mapped 1:1 onto the backend's `SurfacePaneKind` union.
- *  `node` (bare chat ids, not a PaneItem at all) and `agent-run` are excluded — those resolve
+ *  `node` (bare chat ids, not a PaneItem at all) is excluded — it resolves
  *  directly without allocation. */
 const SURFACE_KINDS: ReadonlySet<PaneItemKind> = new Set<PaneItemKind>([
   'launcher', 'files', 'review', 'file', 'diff', 'terminal', 'browser',
@@ -126,7 +126,7 @@ export interface UsePanePresenceIntegrationArgs {
    *  filters down to the active project's own keys itself, so every tree/tab of that project is
    *  reported, not just the currently-focused one. */
   openPanesMap: Readonly<Record<string, string[]>>;
-  /** Registered PaneItem objects, keyed by their `pane:*` id (or an agent-run's own id). Used to
+  /** Registered PaneItem objects, keyed by their `pane:*` id. Used to
    *  resolve every `openPanesMap` entry that isn't a bare nodeId. */
   paneItems: Readonly<Record<string, PaneItem>>;
   /** The panes the active tree's layout displays: `usePaneState`'s `openPanes`, which single-page
@@ -374,7 +374,7 @@ export function usePanePresenceIntegration({
     for (const uiPaneId of activeProjectOpenUiPaneIds) {
       if (isBareNodeId(uiPaneId)) continue; // bare nodeId — resolves directly, no allocation.
       const item = paneItems[uiPaneId];
-      if (!item || item.kind === 'agent-run' || item.kind === 'page') continue; // Neither kind has a surface registration.
+      if (!item || item.kind === 'page') continue; // A Page has no surface registration.
       if (!isSurfaceKind(item.kind)) continue; // Unknown/future kind — nothing to allocate yet.
 
       const existing = surfaceMappingsRef.current.get(uiPaneId);
@@ -489,12 +489,6 @@ export function usePanePresenceIntegration({
     }
     const item = paneItems[uiPaneId];
     if (!item) return undefined;
-    if (item.kind === 'agent-run') {
-      return {
-        target: { kind: 'agent-run', backendConnectionId: item.backendConnectionId, runId: item.runId },
-        surfaceTitle: item.title || null,
-      };
-    }
     if (item.kind === 'page') return undefined; // Native content has no runtime presence target.
     const mapping = surfaceMappingsRef.current.get(uiPaneId);
     if (!mapping) return undefined; // Not yet allocated — omitted from this submission.

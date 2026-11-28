@@ -129,6 +129,8 @@ export async function saveAgentOptions(
 }
 
 const agentModelsCache = createCatalogRequestCache<AgentModelsResponse>();
+const agentModelsKey = (base: string, generation: number, runtime: string, provider?: string) =>
+  JSON.stringify([base, generation, runtime, provider ?? '']);
 
 export async function listAgentModels(opts?: { provider?: string; runtime?: string; refresh?: boolean; connectionId?: string }): Promise<AgentModelsResponse> {
   const base = opts?.connectionId === undefined ? activeBackendApiBase() : backendApiBase(opts.connectionId);
@@ -147,8 +149,14 @@ export async function listAgentModels(opts?: { provider?: string; runtime?: stri
   };
   // Unscoped callers cannot safely cache an endpoint whose runtime is implicit.
   return opts?.runtime
-    ? agentModelsCache.load(JSON.stringify([base, generation, opts.runtime, opts.provider ?? '']), load, opts.refresh)
+    ? agentModelsCache.load(agentModelsKey(base, generation, opts.runtime, opts.provider), load, opts.refresh)
     : load(opts?.refresh === true);
+}
+
+/** The last /agent/models answer this window holds for a runtime and provider, without asking. */
+export function peekAgentModels(runtime: string, provider?: string, connectionId?: string): AgentModelsResponse | undefined {
+  const base = connectionId === undefined ? activeBackendApiBase() : backendApiBase(connectionId);
+  return agentModelsCache.peek(agentModelsKey(base, backendConnectionGeneration(connectionIdFromApiUrl(base)), runtime, provider));
 }
 
 /**
@@ -207,6 +215,33 @@ export async function fetchRuntimeCatalog(runtimeId: string, provider?: string, 
       void writeCatalogFile(fileScope, value);
     }
   });
+}
+
+// A warm that kept nothing (a failed or incomplete answer) does not ask the
+// backend again until this passes or the connection's generation (in the key)
+// changes: a backend without the catalog runs the runtime's discovery for each
+// request, and every picker open would send one.
+const WARM_RETRY_MS = 5 * 60_000;
+const warmMisses = new Map<string, number>();
+
+/**
+ * Put a runtime's catalog in memory before a switch to it, so the switch
+ * renders it at once: its local file, else the backend's cached answer. Never
+ * refresh=1, which runs the runtime's discovery (a CLI probe) before answering;
+ * the picker revalidates the catalog once it is the one shown.
+ */
+export async function warmRuntimeCatalog(runtime: string, provider?: string, opts?: { connectionId?: string; userId?: string }): Promise<void> {
+  const base = opts?.connectionId === undefined ? activeBackendApiBase() : backendApiBase(opts.connectionId);
+  const key = runtimeCatalogKey(base, runtime, provider, opts?.userId);
+  const cached = () => peekRuntimeCatalog(base, runtime, provider, opts?.userId) !== undefined;
+  try {
+    if (!cached()) await restoreRuntimeCatalog(base, runtime, provider, opts?.userId);
+    const missed = warmMisses.get(key);
+    if (cached() || (missed !== undefined && Date.now() - missed < WARM_RETRY_MS)) return;
+    await fetchRuntimeCatalog(runtime, provider, { ...opts, refresh: false });
+  } catch { /* A switch to it loads it then. */ }
+  if (cached()) warmMisses.delete(key);
+  else warmMisses.set(key, Date.now());
 }
 
 export async function saveProviderKey(

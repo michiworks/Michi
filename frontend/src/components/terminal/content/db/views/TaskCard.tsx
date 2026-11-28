@@ -7,6 +7,7 @@ import { cellOf } from '../dbModel';
 import { taskLastActivity, ThreadChips, useLiveThreads } from '../liveThreads';
 import { TaskMarks } from '../taskActivity';
 import { rowTitle } from './RowBits';
+import { CjkWrap } from '../../../../ui/CjkWrap';
 
 /** The ids of the parts of a task card that are read out with its title (ids that are not drawn are skipped). */
 export const taskCardDescribedBy = (titleId: string): string[] => [`${titleId}-marks`, `${titleId}-attention`, `${titleId}-workspace`];
@@ -22,8 +23,8 @@ export function TaskCardBody({ db, row, now, attention, titleId }: { db: MichiDa
   const workspace = workspaceColumn && typeof workspaceId === 'string' && workspaceId ? optionName(db, workspaceColumn, workspaceId) : '';
   return (
     <>
-      <span className="michi-card__title"><span id={titleId}>{rowTitle(db, row)}</span><TaskMarks rowId={row.id} id={`${titleId}-marks`} /></span>
-      {cellOf(row, TASK_COLUMN.status) !== 'done' && next && <span className="michi-card__next">Next: {next}</span>}
+      <span className="michi-card__title"><span id={titleId}><CjkWrap text={rowTitle(db, row)} /></span><TaskMarks rowId={row.id} id={`${titleId}-marks`} /></span>
+      {cellOf(row, TASK_COLUMN.status) !== 'done' && next && <span className="michi-card__next"><CjkWrap text={`Next: ${next}`} /></span>}
       {ids.length ? <ThreadChips nodeIds={ids} /> : <span className="michi-card__none">No conversations yet</span>}
       <span className="michi-card__foot">
         {attention && <span id={`${titleId}-attention`} className="michi-card__attention">Waiting on you</span>}

@@ -126,6 +126,14 @@ interface TurnLog {
   pendingSteers?: Set<Promise<unknown>>;
   /** Runtime completion and the cancel timeout share one durability boundary. */
   finalization?: Promise<void>;
+  /** A person's turn's runTurn promise (beginTurn): the force-finish drops it from activeTurnCompletions. */
+  done?: Promise<void>;
+  /**
+   * A self-turn's queue waits on its runSelfTurn promise (awaitSelfTurn): the
+   * force-finish calls this, so the chat's self-turn queue settles even when
+   * the stuck runtime iterator never returns.
+   */
+  releaseSelfTurnQueue?: () => void;
   /**
    * done or error holds its seq while finalize commits, and goes out only
    * after it: append() drops anything later, so no event overtakes it.
@@ -243,6 +251,8 @@ export interface SidecarTitleRequest {
   userText: string;
   /** Quoted/selected text the user is replying to, giving the title its subject. */
   contextText?: string;
+  /** The chat's owner: a runtime that resolves keys per user titles with theirs. */
+  ownerUserId?: string | null;
 }
 
 /**
@@ -252,10 +262,10 @@ export interface SidecarTitleRequest {
  */
 export type SidecarTitleGenerator = (request: SidecarTitleRequest) => Promise<string | null>;
 
-const runtimeSidecarTitleGenerator: SidecarTitleGenerator = async ({ session, userText, contextText }) => {
+const runtimeSidecarTitleGenerator: SidecarTitleGenerator = async ({ session, userText, contextText, ownerUserId }) => {
   const runtime = getRuntime(session.runtimeId);
   if (!runtime?.generateTitle) return null;
-  return runtime.generateTitle({ userText, contextText });
+  return runtime.generateTitle({ userText, contextText, ownerUserId, sessionId: session.id });
 };
 
 export interface StartedTurn {
@@ -560,6 +570,24 @@ interface DurableTurnIdentity {
 export const ENDED_LOG_RETENTION_MS = 60_000;
 
 /**
+ * How long a person's send refused as busy (409 turn_active) keeps its place
+ * ahead of the agent turns queued on that chat without being retried. The
+ * client retries the same request at least every 2 s (frontend
+ * services/api/stream.ts), so a send whose window closed lapses soon.
+ */
+const PERSON_WAIT_TTL_MS = 5_000;
+/**
+ * A window's place for the messages a person queued in its composer while a
+ * turn runs (notePersonQueued): `queued:<window key>`. The window sends them
+ * when that turn ends; the place holds the queue until then.
+ */
+const QUEUED_PLACE_PREFIX = 'queued:';
+/** Window keys: what a window mints, nothing longer (they are map keys). */
+const QUEUED_PLACE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+/** Windows that may keep a queued place on one chat at once. */
+const MAX_QUEUED_PLACES = 8;
+
+/**
  * Events whose checkpoint is written on the next tick rather than at the
  * turn's interval: a tool's result, a prompt waiting on the user, accepted
  * steering, the title and the turn's other structure. A tool's start and the
@@ -635,10 +663,39 @@ export class ChatHub {
   private readonly subscribers = new Map<string, Set<HubSubscriber>>();
   private readonly backgroundSubscribers = new Set<BackgroundSubscriber>();
   private readonly activeSessions = new Map<string, AgentSession>();
+  /**
+   * Chats whose session runs an idle compaction, each with a promise that
+   * resolves when it ends: the runtime holds its turn lock, so no turn may
+   * begin on it, and a queued requested turn waits for it (startRequestedSelfTurn).
+   */
+  private readonly idleCompactions = new Map<string, Promise<void>>();
   private readonly activeTurnCompletions = new Map<string, Promise<void>>();
   private readonly selfTurnQueues = new Map<string, Promise<void>>();
   private readonly pendingSelfTurns = new Set<string>();
   private readonly requestedSelfTurnCompletions = new Map<string, Promise<void>>();
+  /**
+   * People first (notePersonWaiting): per chat, the person's sends refused as
+   * busy that are still being retried, by client turn id, with the time their
+   * place lapses.
+   */
+  private readonly waitingPeople = new Map<string, Map<string, number>>();
+  /** The queued agent turn holding its chat's queue for a person's send (yieldToPeople): wakes it to look again. */
+  private readonly personGates = new Map<string, () => void>();
+  /**
+   * whenFree's one-shot release signals, per chat: noteMaybeFree calls each on
+   * the next macrotask, and each waiter removes its own entry (resolved or not).
+   */
+  private readonly freeWaiters = new Map<string, Set<() => void>>();
+  /** whenFree's shutdown reactions: prepareForShutdown calls each; each removes itself when its call returns. */
+  private readonly shutdownWaiters = new Set<() => void>();
+  /**
+   * Per chat, the queued turns awaiting a person's turn (awaitForeground): the
+   * cancel timeout's force-finish wakes them, since the stuck turn's promise may never settle.
+   */
+  private readonly forceReleaseWaiters = new Map<string, Set<() => void>>();
+  /** Runtime self-turns (startSelfTurn) queued on a chat and not yet settled: a person's send never passes them. */
+  private readonly queuedRuntimeSelfTurns = new Map<string, number>();
+  private readonly personWaitMs: number;
   /** Turn-scoped cancellation prevents a delayed Stop for turn A from
    * cancelling turn B on the same chat. Entries may also reserve a
    * client-minted turn id when cancel wins the race against POST /message. */
@@ -695,7 +752,10 @@ export class ChatHub {
     assistantPurposeOf?: (nodeId: string) => string;
     /** turnTrust.recordUntrustedSource; injectable for harness tests. */
     recordUntrustedSource?: (ref: TurnRef, source: TrustSource, options?: RecordSourceOptions) => void;
+    /** PERSON_WAIT_TTL_MS; shorter in tests. */
+    personWaitMs?: number;
   } = {}) {
+    this.personWaitMs = opts.personWaitMs ?? PERSON_WAIT_TTL_MS;
     this.isAssistantNode = opts.isAssistantNode ?? isAssistantNode;
     this.assistantPurposeOf = opts.assistantPurposeOf ?? assistantPurposeOf;
     this.recordUntrusted = opts.recordUntrustedSource ?? recordUntrustedSource;
@@ -740,6 +800,11 @@ export class ChatHub {
    * errors must retain the restart reason in the durable receipt. */
   prepareForShutdown(): void {
     this.shuttingDown = true;
+    // A queue held for a person's send goes on as it would without one.
+    for (const wake of [...this.personGates.values()]) wake();
+    // whenFree answers 'shutdown', and every waiter looks again.
+    for (const stop of [...this.shutdownWaiters]) stop();
+    for (const waiters of [...this.freeWaiters.values()]) for (const wake of [...waiters]) wake();
   }
 
   /** prepareForShutdown has run: this process is going away. */
@@ -835,31 +900,285 @@ export class ChatHub {
   }
 
   /** A backend-requested or runtime self-turn is queued or running for this
-   * chat. startTurn rejects while this holds, so callers can report a busy
-   * chat as `turn_active` instead of a begin failure. */
+   * chat. startTurn rejects while this holds (unless admitsPersonTurn), so
+   * callers can report a busy chat as `turn_active` instead of a begin failure. */
   hasPendingSelfTurn(chatId: string): boolean {
     return this.pendingSelfTurns.has(chatId);
   }
 
   /** A turn still holds this chat's session: it runs, or its runtime cleanup
-   * has not ended. Releasing, reloading or replacing the session waits. */
+   * has not ended, or an idle compaction runs on it, or the queued turn that
+   * will prompt it holds the queue for a person's send (admitsPersonTurn).
+   * Releasing, reloading or replacing the session waits. */
   holdsSession(chatId: string): boolean {
-    return this.isActive(chatId) || this.isOwnerTurnActive(chatId);
+    return this.isActive(chatId) || this.isOwnerTurnActive(chatId) || this.idleCompactions.has(chatId)
+      || this.personGates.has(chatId);
   }
 
-  /** holdsSession, or a self-turn is queued or running: startTurn rejects. */
+  /** holdsSession, or a self-turn is queued or running: startTurn rejects, but see admitsPersonTurn. */
   isBusy(chatId: string): boolean {
     return this.holdsSession(chatId) || this.hasPendingSelfTurn(chatId);
   }
 
-  activeOwnerTurnId(chatId: string): string | undefined {
-    return this.activeSessions.has(chatId) ? this.turns.get(chatId)?.turnId : undefined;
+  /**
+   * Nothing holds or is queued on this chat: not isBusy, no turn claims it
+   * (activeTurnCompletions, set by startTurn before persistence.begin while
+   * isBusy is still false) and no self-turn queue.
+   */
+  isFree(chatId: string): boolean {
+    return !this.isBusy(chatId) && !this.activeTurnCompletions.has(chatId) && !this.selfTurnQueues.has(chatId);
   }
 
-  activeDurableTurnIds(): ReadonlySet<string> {
-    return new Set([...this.turns.values()]
-      .filter((turn) => turn.status === 'active')
-      .map((turn) => turn.turnId));
+  /**
+   * Resolves once isFree(chatId) holds across a macrotask. A hint, not a
+   * claim: a person's send can take the chat right after, so callers re-check
+   * by trying. 'shutdown' once prepareForShutdown ran, 'aborted' when `signal`
+   * aborts. Never rejects. It never polls: it wakes on the chat's release
+   * signals (noteMaybeFree) and on the promises that hold it, and leaves no
+   * listener behind on `signal` or in freeWaiters once it returns.
+   */
+  async whenFree(chatId: string, signal?: AbortSignal): Promise<'free' | 'shutdown' | 'aborted'> {
+    if (this.shuttingDown) return 'shutdown';
+    if (signal?.aborted) return 'aborted';
+    const ender = this.oneShotEnder(signal);
+    try {
+      for (;;) {
+        if (this.shuttingDown) return 'shutdown';
+        if (signal?.aborted) return 'aborted';
+        if (this.isFree(chatId)) {
+          // A state that holds only between microtasks (a queue about to take its next turn) is not free.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (this.shuttingDown) return 'shutdown';
+          if (signal?.aborted) return 'aborted';
+          if (this.isFree(chatId)) return 'free';
+          continue;
+        }
+        const wake = this.nextReleaseSignal(chatId);
+        try {
+          const holders = [
+            this.activeTurnCompletions.get(chatId),
+            this.selfTurnQueues.get(chatId),
+            this.idleCompactions.get(chatId),
+          ].filter((held): held is Promise<void> => held !== undefined).map((held) => held.catch(() => {}));
+          const outcome = await Promise.race([...holders, wake.promise, ender.promise]);
+          if (outcome === 'shutdown' || outcome === 'aborted') return outcome;
+        } finally {
+          wake.dispose();
+        }
+      }
+    } finally {
+      ender.dispose();
+    }
+  }
+
+  /** whenFree's one abort listener and one shutdown reaction, made once per call and removed by dispose. */
+  private oneShotEnder(signal?: AbortSignal): { promise: Promise<'shutdown' | 'aborted'>; dispose: () => void } {
+    let end!: (reason: 'shutdown' | 'aborted') => void;
+    const promise = new Promise<'shutdown' | 'aborted'>((resolve) => { end = resolve; });
+    const onAbort = () => end('aborted');
+    const onShutdown = () => end('shutdown');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    this.shutdownWaiters.add(onShutdown);
+    return {
+      promise,
+      dispose: () => {
+        signal?.removeEventListener('abort', onAbort);
+        this.shutdownWaiters.delete(onShutdown);
+      },
+    };
+  }
+
+  /** A one-shot freeWaiters entry for whenFree; dispose removes it whether or not it fired. */
+  private nextReleaseSignal(chatId: string): { promise: Promise<void>; dispose: () => void } {
+    let waiters = this.freeWaiters.get(chatId);
+    if (!waiters) {
+      waiters = new Set();
+      this.freeWaiters.set(chatId, waiters);
+    }
+    let fire!: () => void;
+    const promise = new Promise<void>((resolve) => { fire = resolve; });
+    const entry = () => fire();
+    waiters.add(entry);
+    return {
+      promise,
+      dispose: () => {
+        const current = this.freeWaiters.get(chatId);
+        if (!current) return;
+        current.delete(entry);
+        if (current.size === 0) this.freeWaiters.delete(chatId);
+      },
+    };
+  }
+
+  /**
+   * Something that held this chat let go: wake its whenFree waiters on the
+   * next macrotask to look again. It never checks the chat's state itself.
+   * Never called from notifyTurnFinalized, which runs before the session,
+   * the queue and the claim are released.
+   */
+  private noteMaybeFree(chatId: string): void {
+    if (!this.freeWaiters.get(chatId)?.size) return;
+    setImmediate(() => {
+      for (const wake of [...this.freeWaiters.get(chatId) ?? []]) wake();
+    });
+  }
+
+  /**
+   * Waits for a person's turn (its activeTurnCompletions entry) to end, or
+   * for the cancel timeout to force-finish it: a stuck runtime iterator can
+   * leave that promise pending for good, and the queue behind it must go on.
+   */
+  private async awaitForeground(chatId: string, foreground: Promise<void>): Promise<void> {
+    let waiters = this.forceReleaseWaiters.get(chatId);
+    if (!waiters) {
+      waiters = new Set();
+      this.forceReleaseWaiters.set(chatId, waiters);
+    }
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    waiters.add(release);
+    try {
+      await Promise.race([foreground.catch(() => {}), released]);
+    } finally {
+      const current = this.forceReleaseWaiters.get(chatId);
+      current?.delete(release);
+      if (current?.size === 0) this.forceReleaseWaiters.delete(chatId);
+    }
+  }
+
+  /**
+   * People first. A person's send to this chat was refused as busy (POST
+   * /message answered 409 turn_active, so it never began) and the client
+   * retries the same request and turn id. Until this.personWaitMs after its
+   * last refusal, or until it begins or is stopped (cancel), it goes ahead of
+   * the backend-requested turns queued here that have not begun
+   * (yieldToPeople): the turn running now is never interrupted, and the
+   * queued turns keep their order among themselves. A send already stopped
+   * keeps no place.
+   */
+  notePersonWaiting(chatId: string, turnId: string): void {
+    if (this.cancelledTurnIds.has(turnId)) return;
+    const waiting = this.waitingPeople.get(chatId) ?? new Map<string, number>();
+    waiting.set(turnId, Date.now() + this.personWaitMs);
+    this.waitingPeople.set(chatId, waiting);
+    this.personWaitingUntil(chatId);
+  }
+
+  /**
+   * People first, before the send: a person queued messages in a window's
+   * composer while a turn runs here, and the window sends them when it ends.
+   * The window renews this place while they wait (every PERSON_WAIT_TTL_MS
+   * at most); it lapses like a refused send's, and it is dropped when a
+   * person's turn begins on this chat (that window's send, or another's) or
+   * when the window takes it back (releasePersonQueued). Returns false for a
+   * key no window mints, or when the chat holds MAX_QUEUED_PLACES already.
+   */
+  notePersonQueued(chatId: string, windowKey: string): boolean {
+    if (!QUEUED_PLACE_KEY.test(windowKey)) return false;
+    const id = QUEUED_PLACE_PREFIX + windowKey;
+    const waiting = this.waitingPeople.get(chatId);
+    const places = waiting ? [...waiting.keys()].filter((key) => key.startsWith(QUEUED_PLACE_PREFIX)) : [];
+    if (!places.includes(id) && places.length >= MAX_QUEUED_PLACES) return false;
+    this.notePersonWaiting(chatId, id);
+    return true;
+  }
+
+  /** The window's queued messages left its queue unsent (removed, or paused after an error or a Stop). */
+  releasePersonQueued(chatId: string, windowKey: string): void {
+    if (QUEUED_PLACE_KEY.test(windowKey)) this.dropPersonWaiting(chatId, QUEUED_PLACE_PREFIX + windowKey);
+  }
+
+  /** A person's turn began here: every window's queued place has been served, or renews itself. */
+  private dropQueuedPlaces(chatId: string): void {
+    const waiting = this.waitingPeople.get(chatId);
+    if (!waiting) return;
+    for (const key of [...waiting.keys()]) if (key.startsWith(QUEUED_PLACE_PREFIX)) waiting.delete(key);
+    if (waiting.size === 0) this.waitingPeople.delete(chatId);
+  }
+
+  /**
+   * The chat's next queued turn holds the queue, and with it the session
+   * (holdsSession), for a person's send (yieldToPeople), and no turn runs,
+   * cleans up or compacts there: a person's turn may start although
+   * self-turns are queued (isBusy). One gets in: its start claims the chat
+   * (activeTurnCompletions) before its first await.
+   */
+  admitsPersonTurn(chatId: string): boolean {
+    return this.personGates.has(chatId) && !this.activeTurnCompletions.has(chatId)
+      && !this.isActive(chatId) && !this.isOwnerTurnActive(chatId) && !this.idleCompactions.has(chatId);
+  }
+
+  /** isBusy, unless a person's turn may go first (admitsPersonTurn): POST /message answers 409 turn_active. */
+  refusesPersonTurn(chatId: string): boolean {
+    return this.isBusy(chatId) && !this.admitsPersonTurn(chatId);
+  }
+
+  /** When the last live place of a person's waiting send on this chat lapses, or null; drops lapsed places. */
+  private personWaitingUntil(chatId: string): number | null {
+    const waiting = this.waitingPeople.get(chatId);
+    if (!waiting) return null;
+    const now = Date.now();
+    let until: number | null = null;
+    for (const [turnId, expiresAt] of waiting) {
+      if (expiresAt <= now) waiting.delete(turnId);
+      else if (until === null || expiresAt > until) until = expiresAt;
+    }
+    if (waiting.size === 0) this.waitingPeople.delete(chatId);
+    return until;
+  }
+
+  /** A person's send began or was stopped: it keeps no place, and the queue holding for it looks again. */
+  private dropPersonWaiting(chatId: string, turnId: string): void {
+    const waiting = this.waitingPeople.get(chatId);
+    if (waiting?.delete(turnId) && waiting.size === 0) this.waitingPeople.delete(chatId);
+    this.personGates.get(chatId)?.();
+  }
+
+  /**
+   * Run when a queued backend-requested turn's place comes up, before it is
+   * asked shouldStart or anything is saved. A person's turn running here ends
+   * first. Then, while a person's send waits (notePersonWaiting), the queue
+   * holds for it until it has begun and ended, or its place lapsed. It holds
+   * for nobody when this turn is already committed (a retry of a turn that
+   * began before a restart runs under its durable identity as it is), when a
+   * runtime self-turn is queued (the runtime already runs that turn, so a
+   * person's prompt would wait on it), or at shutdown.
+   */
+  private async yieldToPeople(chatId: string, turnId: string): Promise<void> {
+    let ended: Promise<void> | undefined;
+    for (;;) {
+      const foreground = this.activeTurnCompletions.get(chatId);
+      if (foreground && foreground !== ended) {
+        await this.awaitForeground(chatId, foreground);
+        ended = foreground;
+        continue;
+      }
+      const until = this.personWaitingUntil(chatId);
+      if (until === null || !this.mayHoldQueueFor(chatId, turnId)) return;
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          if (this.personGates.get(chatId) === wake) {
+            this.personGates.delete(chatId);
+            this.noteMaybeFree(chatId);
+          }
+          resolve();
+        };
+        const timer = setTimeout(wake, Math.max(0, until - Date.now()));
+        timer.unref?.();
+        this.personGates.set(chatId, wake);
+      });
+    }
+  }
+
+  private mayHoldQueueFor(chatId: string, turnId: string): boolean {
+    return !this.shuttingDown
+      && !this.queuedRuntimeSelfTurns.get(chatId)
+      && this.lookupDurableTurn(turnId) === null;
+  }
+
+  activeOwnerTurnId(chatId: string): string | undefined {
+    return this.activeSessions.has(chatId) ? this.turns.get(chatId)?.turnId : undefined;
   }
 
   requestedTurnStatus(turnId: string): DurableTurnIdentity['status'] | null {
@@ -999,7 +1318,8 @@ export class ChatHub {
     if (args.turnId !== undefined && hasReservedTurnPrefix(args.turnId)) {
       throw new TurnGuardError('reserved_turn_id', `turn id ${args.turnId} is reserved for Michi's own turns`);
     }
-    if (this.isBusy(args.chatId)) {
+    // A person's turn may go ahead of queued self-turns whose queue holds for it (admitsPersonTurn).
+    if (this.isBusy(args.chatId) && !(args.humanOrigin && this.admitsPersonTurn(args.chatId))) {
       throw new Error('a turn is already active for this chat');
     }
     // Claim the chat before the first await: a self-turn that starts while
@@ -1008,6 +1328,11 @@ export class ChatHub {
     let settleStart!: (completion?: Promise<void>) => void;
     const starting = new Promise<void>((resolve) => { settleStart = (completion) => resolve(completion); });
     this.activeTurnCompletions.set(args.chatId, starting);
+    // This send waits no more, and a queue holding for a person waits for this turn instead. A
+    // person's turn serves the queued places too: the window sends what it queued now.
+    if (args.humanOrigin) this.dropQueuedPlaces(args.chatId);
+    if (args.turnId !== undefined) this.dropPersonWaiting(args.chatId, args.turnId);
+    else this.personGates.get(args.chatId)?.();
     // In the same step, let a turn the runtime started on its own (and has
     // not shown yet) give way, so it cannot begin showing behind this turn.
     const releaseClaim = args.session.claimTurn?.();
@@ -1019,6 +1344,7 @@ export class ChatHub {
       if (this.activeTurnCompletions.get(args.chatId) === starting) this.activeTurnCompletions.delete(args.chatId);
       settleStart();
       releaseClaim?.();
+      this.noteMaybeFree(args.chatId);
       throw error;
     }
   }
@@ -1072,17 +1398,16 @@ export class ChatHub {
     }, false);
     if (!this.cancelledTurnIds.has(turnId)) this.maybeGenerateTitle(args, log);
     const done = this.runTurn(args.chatId, log, args.session);
+    log.done = done;
     this.activeTurnCompletions.set(args.chatId, done);
     started(done);
-    void done.then(() => {
+    const releaseClaimOnChat = () => {
       if (this.activeTurnCompletions.get(args.chatId) === done) {
         this.activeTurnCompletions.delete(args.chatId);
+        this.noteMaybeFree(args.chatId);
       }
-    }, () => {
-      if (this.activeTurnCompletions.get(args.chatId) === done) {
-        this.activeTurnCompletions.delete(args.chatId);
-      }
-    });
+    };
+    void done.then(releaseClaimOnChat, releaseClaimOnChat);
     return { turnId, assistantId, done };
   }
 
@@ -1253,6 +1578,8 @@ export class ChatHub {
   }
 
   cancel(chatId: string, requestedTurnId?: string): boolean {
+    // A person's send stopped while it waited gives up its place at once; nothing else is cancelled for it.
+    if (requestedTurnId) this.dropPersonWaiting(chatId, requestedTurnId);
     const log = this.turns.get(chatId);
     if (!log || log.status !== "active") {
       if (requestedTurnId) {
@@ -1370,6 +1697,16 @@ export class ChatHub {
       if (this.turns.get(chatId) !== current) return;
       // Clean up the active session reference so isActive() returns false.
       this.activeSessions.delete(chatId);
+      // The stuck runTurn may never settle: let go of the chat's claim, so
+      // whenFree resolves and the queued turns waiting on it go on (awaitForeground).
+      // Its late done.then deletes the entry only while it is still its own.
+      if (current.done && this.activeTurnCompletions.get(chatId) === current.done) {
+        this.activeTurnCompletions.delete(chatId);
+      }
+      for (const release of [...this.forceReleaseWaiters.get(chatId) ?? []]) release();
+      // A stuck self-turn's queue lets go too, so its pending self-turn stops refusing people.
+      current.releaseSelfTurnQueue?.();
+      this.noteMaybeFree(chatId);
       for (const sub of this.subscribers.get(chatId) ?? []) {
         try { sub.close(); } catch { /* ignore */ }
       }
@@ -1446,7 +1783,20 @@ export class ChatHub {
     // are present — they are the same object during a turn.
     const session = this.activeSessions.get(chatId) ?? idleSession;
     if (!session?.compact) return { started: false, detail: "unsupported" };
-    const result = await session.compact(instructions);
+    // An idle compaction holds the session like a turn does, so every busy check sees it.
+    const idleRun = !this.activeSessions.has(chatId) && !this.idleCompactions.has(chatId);
+    let endCompaction: (() => void) | undefined;
+    if (idleRun) this.idleCompactions.set(chatId, new Promise<void>((resolve) => { endCompaction = resolve; }));
+    let result: CompactResult;
+    try {
+      result = await session.compact(instructions);
+    } finally {
+      if (idleRun) {
+        this.idleCompactions.delete(chatId);
+        endCompaction?.();
+        this.noteMaybeFree(chatId);
+      }
+    }
     // The summary may leave out the memory block and the workspace instructions: send them again next turn.
     if (result.started) this.forgetInjectedMemory(session);
     const log = this.turns.get(chatId);
@@ -1462,8 +1812,10 @@ export class ChatHub {
         },
       });
       // Runtimes whose compact call resolves on completion (Kiro) have no
-      // follow-up event to close the lifecycle, so emit the end here. Codex
-      // leaves `completed` unset and its translator emits compaction_end.
+      // follow-up event to close the lifecycle, so emit the end here. An
+      // in-turn Codex compaction leaves `completed` unset and its translator
+      // emits compaction_end; an idle one drains its own turn and reports
+      // `completed` itself.
       if (result.completed) {
         this.append(chatId, live, {
           event: CHAT_STREAM_EVENTS.compactionEnd,
@@ -1548,18 +1900,6 @@ export class ChatHub {
     return this.delegationInjector.prepare({ session, ownerUserId: log.ownerUserId, nodeId: log.nodeId });
   }
 
-  /** Follows a runtime event for the host blocks: a compaction drops them, a completed turn delivers them. */
-  private trackInjected(session: AgentSession | undefined, injected: readonly InjectedTurnContext[], log: TurnLog, ev: NormalizedEvent): void {
-    if (!session) return;
-    if (ev.kind === 'compaction_start' || ev.kind === 'compaction_end') this.forgetInjectedMemory(session);
-    else if (ev.kind === 'turn_end') this.injectedDelivered(injected, log, ev.stopReason);
-  }
-
-  private injectedDelivered(injected: readonly InjectedTurnContext[], log: TurnLog, stopReason: string | undefined): void {
-    if (stopReason === 'error' || stopReason === 'cancelled' || this.cancelledTurnIds.has(log.turnId)) return;
-    for (const context of injected) context.delivered();
-  }
-
   /**
    * Clears the pending permission and tells every window (and the
    * multi-model approval mirror) with a permission_resolved frame. Only ACP
@@ -1595,6 +1935,10 @@ export class ChatHub {
 
   startSelfTurn(args: StartSelfTurnArgs): void {
     this.pendingSelfTurns.add(args.chatId);
+    // The runtime already runs this turn: no person's send passes the queue
+    // while it waits there (yieldToPeople), so a queue holding for one goes on.
+    this.queuedRuntimeSelfTurns.set(args.chatId, (this.queuedRuntimeSelfTurns.get(args.chatId) ?? 0) + 1);
+    this.personGates.get(args.chatId)?.();
     const previous = this.selfTurnQueues.get(args.chatId) ?? Promise.resolve();
     const queued = previous
       .catch(() => {})
@@ -1603,7 +1947,7 @@ export class ChatHub {
         // turn finish before consuming the self-turn iterator, so its log is
         // never overwritten and the two turn histories remain serial.
         const activeForeground = this.activeTurnCompletions.get(args.chatId);
-        if (activeForeground) await activeForeground.catch(() => {});
+        if (activeForeground) await this.awaitForeground(args.chatId, activeForeground);
         await this.beginSelfTurn(args);
       })
       .catch(async (err) => {
@@ -1619,6 +1963,11 @@ export class ChatHub {
           errorClass: err instanceof Error ? err.name : 'Error',
           error: err instanceof Error ? err.message : String(err),
         });
+      })
+      .finally(() => {
+        const left = (this.queuedRuntimeSelfTurns.get(args.chatId) ?? 1) - 1;
+        if (left > 0) this.queuedRuntimeSelfTurns.set(args.chatId, left);
+        else this.queuedRuntimeSelfTurns.delete(args.chatId);
       });
     this.selfTurnQueues.set(args.chatId, queued);
     this.releaseSelfTurnQueueWhenSettled(args.chatId, queued);
@@ -1630,6 +1979,7 @@ export class ChatHub {
       if (this.selfTurnQueues.get(chatId) === queued) {
         this.selfTurnQueues.delete(chatId);
         this.pendingSelfTurns.delete(chatId);
+        this.noteMaybeFree(chatId);
       }
     };
     void queued.then(release, release);
@@ -1640,6 +1990,9 @@ export class ChatHub {
    * durable turn id. Committing that identity happens before the runtime
    * iterator is consumed. A retry returns the existing terminal turn, or
    * resumes an active turn that survived a crash but is absent in memory.
+   * Queued, it gives way to a person's send waiting on the chat
+   * (notePersonWaiting) unless it is already committed; queued turns keep
+   * their order among themselves.
    */
   async startRequestedSelfTurn(args: StartRequestedSelfTurnArgs): Promise<StartedRequestedSelfTurn> {
     this.assertRequestedTurnAllowed(args);
@@ -1667,8 +2020,19 @@ export class ChatHub {
       const queued = previous
         .catch(() => {})
         .then(async () => {
-          const activeForeground = this.activeTurnCompletions.get(args.chatId);
-          if (activeForeground) await activeForeground.catch(() => {});
+          // An idle compaction holds the session's turn lock: prompting it now
+          // would run beside the compaction (people are held by isBusy). Then a
+          // person's turn running or waiting here goes first (notePersonWaiting),
+          // and a compaction begun meanwhile ends first too.
+          for (;;) {
+            const compacting = this.idleCompactions.get(args.chatId);
+            if (compacting) {
+              await compacting;
+              continue;
+            }
+            await this.yieldToPeople(args.chatId, args.turnId);
+            if (!this.idleCompactions.has(args.chatId)) break;
+          }
           await this.runRequestedSelfTurn(args, (value) => { started = value; resolve(); });
         })
         .finally(() => releaseClaim?.())
@@ -1717,7 +2081,7 @@ export class ChatHub {
       .catch(() => {})
       .then(async () => {
         const activeForeground = this.activeTurnCompletions.get(args.chatId);
-        if (activeForeground) await activeForeground.catch(() => {});
+        if (activeForeground) await this.awaitForeground(args.chatId, activeForeground);
         return this.commitPost(args, prepared);
       });
     const queued = posting.then(() => {}, () => {});
@@ -1726,6 +2090,7 @@ export class ChatHub {
       if (this.selfTurnQueues.get(args.chatId) === queued) {
         this.selfTurnQueues.delete(args.chatId);
         this.pendingSelfTurns.delete(args.chatId);
+        this.noteMaybeFree(args.chatId);
       }
     });
     return posting;
@@ -1859,8 +2224,15 @@ export class ChatHub {
     onStarted: (started: StartedRequestedSelfTurn) => void,
   ): Promise<void> {
     const existing = this.lookupDurableTurn(args.turnId);
-    if (existing) this.assertRequestedTurnIdentity(existing, args);
-    else if (args.shouldStart && !args.shouldStart()) {
+    if (existing) {
+      this.assertRequestedTurnIdentity(existing, args);
+      // A start of the same id queued before the first one began (both passed
+      // startRequestedSelfTurn's check): that turn ran, and is not run again.
+      if (existing.status !== 'active') {
+        onStarted({ turnId: args.turnId, assistantId: existing.assistantId, done: Promise.resolve(), existing: true });
+        return;
+      }
+    } else if (args.shouldStart && !args.shouldStart()) {
       throw new Error(`requested turn ${args.turnId} was withdrawn before it started`);
     }
     const assistantId = existing?.assistantId ?? selfTurnAssistantId(args.nodeId, args.turnId);
@@ -1897,7 +2269,11 @@ export class ChatHub {
       },
     } as ChatStreamEvent, false);
     const cancelledTurnIds = this.cancelledTurnIds;
-    const pageContext = keepUserMessage && !args.maintenanceContext ? this.pageManifestBuilder({
+    const idleCompactions = this.idleCompactions;
+    // An Agent Run wake keeps its prompt as a message only so Resume can carry
+    // it on (DurableMessageMetadata.agentRunWake); it sends what it sent while
+    // it stored none, without the page manifest.
+    const pageContext = keepUserMessage && !args.maintenanceContext && !args.userMetadata?.agentRunWake ? this.pageManifestBuilder({
       workspaceId: log.snapshot.workspaceId, nodeId: log.nodeId, ownerUserId: log.ownerUserId,
       now: Date.now(), turnId: log.turnId,
     }) : '';
@@ -1910,6 +2286,11 @@ export class ChatHub {
     const delegation = args.maintenanceContext ? null : this.prepareDelegation(args.session, log);
     const instructionsText = instructionsContext(instructions, delegation);
     const events = (async function* (): AsyncIterableIterator<NormalizedEvent> {
+      // An idle compaction can start while begin() commits (the chat had no
+      // active session yet): prompting now would run beside it. None can start
+      // once the session is active, so one wait suffices.
+      const compacting = idleCompactions.get(args.chatId);
+      if (compacting) await compacting;
       // Stop can reserve this id while begin() commits, or arrive from
       // a synchronous turn_start subscriber. Never dispatch that work.
       if (cancelledTurnIds.has(log.turnId)) {
@@ -1933,7 +2314,21 @@ export class ChatHub {
       () => this.requestedSelfTurnCompletions.delete(args.turnId),
     );
     onStarted({ turnId: args.turnId, assistantId, done, existing: !!existing });
-    await done;
+    await this.awaitSelfTurn(log, done);
+  }
+
+  /**
+   * Waits for a self-turn's runSelfTurn promise, or for the cancel timeout to
+   * force-finish its log: a stuck runtime iterator can leave that promise
+   * pending for good, and the chat's self-turn queue behind it must settle.
+   */
+  private async awaitSelfTurn(log: TurnLog, done: Promise<void>): Promise<void> {
+    const released = new Promise<void>((resolve) => { log.releaseSelfTurnQueue = resolve; });
+    try {
+      await Promise.race([done, released]);
+    } finally {
+      log.releaseSelfTurnQueue = undefined;
+    }
   }
 
   /**
@@ -2009,7 +2404,7 @@ export class ChatHub {
         startedAt: log.snapshot.startedAt,
       },
     } as ChatStreamEvent, false);
-    await this.runSelfTurn(args.chatId, log, args.events, args.session);
+    await this.awaitSelfTurn(log, this.runSelfTurn(args.chatId, log, args.events, args.session));
   }
 
   private createLog(input: {
@@ -2079,13 +2474,13 @@ export class ChatHub {
         this.clearCancelTimer(chatId);
         if (session && this.activeSessions.get(chatId) === session) this.activeSessions.delete(chatId);
       }
+      this.noteMaybeFree(chatId);
       this.scheduleEvict(chatId, log);
     }
   }
 
   /**
-   * Folds a turn's runtime events into its log until the turn ends, and ends
-   * it as end_turn (or cancelled) when the stream stops without turn_end.
+   * Folds a turn's runtime events into its log until the turn ends.
    * Stops reading once the log is no longer the chat's active one.
    */
   private async pumpTurnEvents(
@@ -2102,16 +2497,12 @@ export class ChatHub {
       if (reportsBranchOverview(ev)) branchOverviewPublished = true;
       observeTurnTrust({ nodeId: log.nodeId, turnId: log.turnId }, session?.runtimeId, ev);
       if (ev.kind === "runtime_error") throw runtimeEventError(ev);
-      this.trackInjected(session, injected, log, ev);
+      if (session && (ev.kind === 'compaction_start' || ev.kind === 'compaction_end')) this.forgetInjectedMemory(session);
       if (ev.kind === "turn_end") {
         if (!branchOverviewPublished) {
           branchOverviewPublished = this.publishBranchOverview(chatId, log);
         }
-        await this.finishWithDone(
-          chatId,
-          log,
-          this.cancelledTurnIds.has(log.turnId) ? 'cancelled' : ev.stopReason,
-        );
+        await this.finishRuntimeTurn(chatId, log, injected, ev);
         break;
       }
       const wire = toChatStreamEvent(ev);
@@ -2120,13 +2511,26 @@ export class ChatHub {
     if (log.finalization) await log.finalization;
     if (log.status === 'active' && this.turns.get(chatId) === log) {
       if (!branchOverviewPublished) this.publishBranchOverview(chatId, log);
-      this.injectedDelivered(injected, log, 'end_turn');
-      await this.finishWithDone(
-        chatId,
-        log,
-        this.cancelledTurnIds.has(log.turnId) ? 'cancelled' : 'end_turn',
-      );
+      await this.finishRuntimeTurn(chatId, log, injected);
     }
+  }
+
+  private finishRuntimeTurn(
+    chatId: string, log: TurnLog, injected: readonly InjectedTurnContext[],
+    end?: Extract<NormalizedEvent, { kind: 'turn_end' }>,
+  ): Promise<void> {
+    const reason = end?.stopReason;
+    // Disposing a session can close its iterator or report an abort through
+    // turn_end. Only the hub knows whether Stop was requested for this turn.
+    if (this.cancelledTurnIds.has(log.turnId)) return this.finishWithDone(chatId, log, 'cancelled');
+    if (this.shuttingDown && (!end || reason === 'cancel' || reason === 'cancelled' || reason === 'error')) {
+      return this.finishWithError(chatId, log, BACKEND_RESTARTED_ERROR);
+    }
+    const stopReason = end ? reason : 'end_turn';
+    if (stopReason !== 'error' && stopReason !== 'cancelled') {
+      for (const context of injected) context.delivered();
+    }
+    return this.finishWithDone(chatId, log, stopReason);
   }
 
   /** A turn that threw: a Stop's runtime error is a graceful cancellation, unless the runtime needs recovery. */
@@ -2387,7 +2791,11 @@ export class ChatHub {
     // Surface the rpcData detail so the user sees the real reason (e.g.
     // "The model you've selected is temporarily unavailable") instead of the
     // opaque JSON-RPC envelope message (e.g. "Internal error").
-    if (err instanceof ACPError && err.rpcData != null) {
+    // A bare machine tag (`{ code: 'prompt_submitted' }`) is metadata, not a reason.
+    const rpcData = err instanceof ACPError ? err.rpcData : undefined;
+    const tagOnly = typeof rpcData === "object" && rpcData !== null && !Array.isArray(rpcData)
+      && Object.keys(rpcData).length === 1 && typeof (rpcData as { code?: unknown }).code === "string";
+    if (err instanceof ACPError && err.rpcData != null && !tagOnly) {
       const detail =
         typeof err.rpcData === "string"
           ? err.rpcData
@@ -2542,7 +2950,7 @@ export class ChatHub {
     const startedAt = Date.now();
     let pending: Promise<string | null>;
     try {
-      pending = Promise.resolve(generator({ session: args.session, nodeId: log.nodeId, userText, contextText }));
+      pending = Promise.resolve(generator({ session: args.session, nodeId: log.nodeId, userText, contextText, ownerUserId: log.ownerUserId }));
     } catch (err) {
       pending = Promise.reject(err);
     }
@@ -2629,6 +3037,7 @@ export class ChatHub {
           }
         }
       }
+      this.noteMaybeFree(chatId);
       this.scheduleEvict(chatId, log);
     }
   }

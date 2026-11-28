@@ -46,3 +46,27 @@ export function truncateActivityBuckets<K extends string, T>(
   }
   return { visible, hidden };
 }
+
+/**
+ * The smallest `limit` under which `truncateActivityBuckets` keeps the first
+ * item `matches` accepts; 0 when an exempt bucket holds it or none matches.
+ */
+export function limitShowing<K extends string, T>(
+  groups: ReadonlyMap<K, readonly T[]>,
+  order: readonly K[],
+  exempt: ReadonlySet<K>,
+  matches: (item: T) => boolean,
+): number {
+  let counted = 0;
+  for (const bucket of order) {
+    for (const item of groups.get(bucket) ?? []) {
+      if (exempt.has(bucket)) {
+        if (matches(item)) return 0;
+        continue;
+      }
+      counted += 1;
+      if (matches(item)) return counted;
+    }
+  }
+  return 0;
+}

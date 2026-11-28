@@ -6,7 +6,8 @@ import { useSyncExternalStore } from 'react';
  * once, on release. Saving every frame to the store re-rendered the shell, the
  * sidebar rows and every open pane on each frame of the drag.
  */
-export type PaneDragWidth = { id: string; width: number } | null;
+/** `pair`: the seam between a chat and its bound Review moves both edges, the pair's total kept. */
+export type PaneDragWidth = { id: string; width: number; pair?: { id: string; width: number } } | null;
 
 let current: PaneDragWidth = null;
 const listeners = new Set<() => void>();
@@ -39,5 +40,7 @@ export function withPaneDragWidth<T extends number | undefined>(
   if (index < 0) return widths;
   const next: (T | number)[] = [...widths];
   next[index] = drag.width;
+  const pairIndex = drag.pair ? ids.indexOf(drag.pair.id) : -1;
+  if (drag.pair && pairIndex >= 0) next[pairIndex] = drag.pair.width;
   return next;
 }

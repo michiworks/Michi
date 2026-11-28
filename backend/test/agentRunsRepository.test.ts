@@ -13,7 +13,13 @@ import {
 } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { AgentRunsRepository, type CreateAgentRunInput } from '../src/services/agentRunsRepository';
+import { AgentRunInteractions } from '../src/agents/runs/agentRunInteractions';
+import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
+import { grantChatTool, writeNodePermissionMode } from '../src/services/chatPermissions';
+import { inheritedRunPermissions, snapshotChatPermissions } from '../src/agents/runs/inheritedPermissions';
+import { UNGUARDED } from '../src/services/turnGuard';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
+import type { AgentRunCoordinatorPorts, AgentRunExecutionOutcome, AgentRunHandle } from '../src/agents/runs/ports';
 import { RuntimeRunExecutor } from '../src/agents/runs/runtimeRunExecutor';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
 import { FileRunContextSnapshotStore } from '../src/agents/runs/runContextSnapshotStore';
@@ -70,6 +76,218 @@ describe('AgentRunsRepository', () => {
   function repo(): AgentRunsRepository {
     return new AgentRunsRepository({ now: () => ++now, createId: (kind) => `${kind}-${ids[kind] = (ids[kind] ?? 0) + 1}` });
   }
+
+  test('delegation snapshots only the calling chat’s mode and durable grants, also for nested Runs and retries', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
+      VALUES ('chat', 'ws-a', 'chat', 'idle', 0, 0, 1);
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, last_seq, started_at, updated_at)
+      VALUES ('turn', 'chat', 'reply', 'active', 0, 1, 1)`);
+    writeNodePermissionMode('chat', 'ask', 'owner-a');
+    grantChatTool('chat', 'bash', 'owner-a');
+    const repository = repo();
+    const input = { ...createInput('delegated'), invocationMode: AgentRunInvocationMode.Delegated,
+      parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply' };
+    const run = repository.createRun(input);
+    const snapshot = repository.getInheritedPermissions('owner-a', run.id);
+    assert.deepEqual(snapshot, { mode: 'ask', grants: ['bash'], guard: 'none' });
+    assert.equal(repository.getInheritedPermissions('owner-b', run.id), null);
+    const permissions = inheritedRunPermissions(snapshot);
+    const request = { owner: runOwner(run.id, 'attempt'), ownerUserId: 'owner-a', workspaceId: 'ws-a', toolName: 'Bash', input: {} };
+    assert.equal(permissions.decide(request).decision, 'allow');
+    assert.equal(permissions.decide({ ...request, toolName: 'Write' }).decision, 'ask');
+    writeNodePermissionMode('chat', 'yolo', 'owner-a');
+    grantChatTool('chat', 'write', 'owner-a');
+    assert.equal(repository.createRun(input).id, run.id);
+    const attempt = repository.createAttempt({ ownerUserId: 'owner-a', runId: run.id, operationId: 'attempt',
+      profileIndex: 0, runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
+    const child = repository.createRun({ ...createInput('child'), invocationMode: AgentRunInvocationMode.Delegated,
+      parentRunId: run.id, parentAttemptId: attempt.id });
+    assert.deepEqual(repo().getInheritedPermissions('owner-a', child.id), snapshot);
+    assert.equal(repository.getInheritedPermissions('owner-a', repository.createRun(createInput('manual')).id), null);
+    const newRun = repository.createRun({ ...input, operationId: 'new' });
+    assert.equal(repository.getInheritedPermissions('owner-a', newRun.id)?.mode, 'yolo');
+    getDb().exec("UPDATE turns SET status = 'completed', completed_at = 2 WHERE turn_id = 'turn'");
+    const stale = repository.createRun({ ...input, operationId: 'stale' });
+    assert.equal(repository.getInheritedPermissions('owner-a', stale.id), null);
+  });
+
+  test('guarded parent turns and legacy records constrain delegated calls in every permission mode', () => {
+    const request = { owner: runOwner('run', 'attempt'), ownerUserId: 'owner-a', workspaceId: 'ws-a',
+      toolName: 'bash', input: { command: 'git push' } };
+    for (const mode of ['trust', 'yolo'] as const) {
+      const guarded = inheritedRunPermissions(snapshotChatPermissions(mode, ['bash'], { ...UNGUARDED, michiDriven: true }));
+      assert.deepEqual(guarded.decide(request), { decision: 'ask', forced: true });
+      const background = inheritedRunPermissions(snapshotChatPermissions(mode, [], { ...UNGUARDED, background: true }));
+      assert.deepEqual(background.decide(request), { decision: 'deny', forced: true });
+      const step = inheritedRunPermissions(snapshotChatPermissions(mode, ['bash'], { ...UNGUARDED,
+        workflowStep: { access: 'read-only', autonomy: 'ask', stepId: 'step', runId: 'workflow' } }));
+      assert.equal(step.mode, 'ask');
+      assert.deepEqual(step.decide(request), { decision: 'deny', forced: true });
+    }
+    assert.deepEqual(inheritedRunPermissions(null).decide(request), { decision: 'deny', forced: true });
+  });
+
+  describe('delegated permission denial', () => {
+    async function fixtureFor(input: (text: string) => Promise<void> = async () => {},
+      continued: () => Promise<AgentRunExecutionOutcome> = () => new Promise(() => {}), legacy = false) {
+      const repository = repo();
+      const parent = repository.createRun(createInput('parent'));
+      const parentAttempt = repository.createAttempt({ operationId: 'parent-attempt', ownerUserId: 'owner-a',
+        runId: parent.id, profileIndex: 0, runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
+      const run = repository.createRun({ ...createInput(), invocationMode: AgentRunInvocationMode.Delegated,
+        parentRunId: parent.id, parentAttemptId: parentAttempt.id });
+      const inputs: string[] = [];
+      const cancellations: Array<string | null> = [];
+      let starts = 0;
+      let continuations = 0;
+      const start = async (): Promise<AgentRunHandle> => {
+        starts++;
+        return {
+          completion: legacy ? new Promise(() => {}) : starts === 1
+            ? Promise.resolve({ status: 'waiting', kind: 'permission', request: { title: 'Run command', approval: { version: 1, approver: 'parent', consequence: 'local', toolName: 'bash', input: { command: 'npm test' } } } })
+            : Promise.resolve({ status: 'completed', resultBundle: { version: 1, status: 'completed', source: 'submitted',
+              handoff: { conclusion: 'Finished', artifactsOrChanges: '', unresolvedIssues: '' },
+              artifacts: [], resourceMutations: [], externalActions: [] } }),
+          async input(text) { inputs.push(text); await input(text); },
+          async cancel(reason) { cancellations.push(reason); },
+          continueAfterInput() { continuations++; return continued(); },
+        };
+      };
+      const ports: AgentRunCoordinatorPorts = {
+        repository, executor: { start, resume: start }, instanceId: 'live',
+        clock: { now: () => now, setTimeout: () => null, clearTimeout() {} },
+        definitions: { get: () => null },
+        capabilities: { assertRuntimeReady() {}, resolve: () => ({ version: 1, entries: [] }) },
+        contexts: { snapshot: async ({ manifest }) => manifest, cleanup: async () => {} },
+        environments: { async prepare() { throw new Error('existing Run'); } },
+        workspaces: { resolve: () => ({ cwd: tmpDir, permissionPolicy: effectiveDefinition.permissionPolicy }) },
+        notifier: { notify: async () => {} }, parentSink: { deliver: async () => 'delivered' },
+        resourceCleaner: { cleanup: async () => {} }, platformPermissionPolicy: effectiveDefinition.permissionPolicy,
+        maxRunTtlMs: 60_000,
+      };
+      const coordinator = new AgentRunCoordinator(ports);
+      const starting = coordinator.start('owner-a', run.id);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (legacy) {
+        const active = repository.getRun('owner-a', run.id)!;
+        const lease = getDb().prepare('SELECT lease_token FROM agent_runs WHERE id = ?').get(run.id)!.lease_token as string;
+        repository.requestWaitingInteraction('owner-a', run.id, active.activeAttemptId, 'permission',
+          { tool: 'archive_report', title: 'Archive report?' }, 'pre-upgrade', lease, AgentRunWaitingReason.ParentInput);
+      }
+      const [permission] = repository.listInteractions('owner-a', run.id);
+      const restarted = () => new AgentRunCoordinator({ ...ports, instanceId: 'restarted' });
+      return { coordinator, restarted, repository, run, permission, inputs, cancellations, starting,
+        get starts() { return starts; }, get continuations() { return continuations; } };
+    }
+
+    test('a denial in flight accepts no answer and creates no actionable permission', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fixture = await fixtureFor(() => gate);
+      const { coordinator, repository, run, permission } = fixture;
+      assert.equal(repository.getRun('owner-a', run.id)?.status, AgentRunStatus.Running);
+      assert.equal(permission.status, 'resolved');
+      for (const text of ['allow', 'deny', 'allow_always']) {
+        assert.equal(await coordinator.input('owner-a', run.id, { version: 1, text, mode: 'queued', expectedAttemptId: permission.attemptId }, 'input'), false);
+        assert.equal(await coordinator.respondInteraction('owner-a', run.id, permission.id, { decision: text }, 'answer'), null);
+      }
+      assert.equal(await coordinator.input('owner-a', run.id, { version: 1, text: 'Use the cached report', mode: 'queued', expectedAttemptId: permission.attemptId }, 'steer'), true);
+      assert.deepEqual(fixture.inputs, ['deny']);
+      release();
+      await fixture.starting;
+      assert.deepEqual(fixture.inputs, ['deny', 'Use the cached report']);
+      assert.equal(fixture.continuations, 1);
+      const events = repository.listEvents('owner-a', run.id);
+      assert.equal(events.filter(e => e.type === AgentRunEventType.PermissionDenied).length, 1);
+      assert.ok(!events.some(e => e.type === AgentRunEventType.InteractionRequested));
+    });
+
+    for (const failure of ['input', 'continue'] as const) {
+      test(`runtime ${failure} rejection fails the Attempt without replay`, async () => {
+        const reject = async () => { throw new Error('native request closed'); };
+        const fixture = await fixtureFor(failure === 'input' ? reject : undefined, failure === 'continue' ? reject : undefined);
+        const [attempt] = fixture.repository.listAttempts('owner-a', fixture.run.id);
+        assert.equal(attempt.status, 'failed');
+        assert.match(attempt.error!.message, /native request closed/);
+        assert.equal(attempt.error!.retryable, false);
+        assert.equal((await fixture.restarted().start('owner-a', fixture.run.id))?.status, AgentRunStatus.Failed);
+        assert.deepEqual(fixture.inputs, ['deny']);
+        assert.equal(fixture.cancellations.length, 1);
+        assert.equal(fixture.starts, 1);
+      });
+    }
+
+    test('restart respects the live legacy lease and closes the expired permission exactly once', async () => {
+      const fixture = await fixtureFor(undefined, undefined, true);
+      const { coordinator, repository, run, permission } = fixture;
+      closeDb(); initDb();
+      const other = fixture.restarted();
+      assert.equal(await other.start('owner-b', run.id), null);
+      assert.equal((await other.start('owner-a', run.id))?.status, AgentRunStatus.Waiting);
+      assert.equal(repository.getInteraction('owner-a', permission.id)?.status, 'pending');
+      assert.equal(await coordinator.respondInteraction('owner-a', run.id, permission.id, 'allow', 'old-parent'), null);
+      now += 60_000;
+      for (const result of await Promise.all([other.start('owner-a', run.id), other.start('owner-a', run.id)])) {
+        assert.equal(result?.status, AgentRunStatus.Failed);
+      }
+      const response = repository.getInteraction('owner-a', permission.id)?.response as { decision: string };
+      assert.equal(response.decision, 'deny');
+      const denials = repository.listEvents('owner-a', run.id).filter(e => e.type === AgentRunEventType.PermissionDenied);
+      assert.equal(denials.length, 1);
+      assert.match(JSON.stringify(denials[0].payload), /archive_report/);
+      assert.deepEqual(fixture.inputs, []);
+      assert.equal(fixture.starts, 1);
+    });
+
+    for (const actor of ['local', 'remote'] as const) test(`${actor} cancel during denial delivery prevents continuation and keeps the denied operation visible`, async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fixture = await fixtureFor(() => gate);
+      const { coordinator, run, repository, permission } = fixture;
+      await (actor === 'local' ? coordinator : fixture.restarted()).cancel('owner-a', run.id, 'Task cancelled', permission.attemptId);
+      release();
+      await fixture.starting;
+      assert.equal(coordinator.check('owner-a', run.id)?.status, AgentRunStatus.Cancelled);
+      assert.equal(repository.latestPermissionDenial('owner-a', run.id, 100)?.tool, 'bash');
+      assert.equal(repository.latestPermissionDenial('owner-b', run.id, 100), null);
+      assert.equal(fixture.continuations, 0);
+      assert.deepEqual(fixture.inputs, ['deny']);
+    });
+
+    test('shutdown during denial delivery terminalizes the interrupted attempt before restart', async () => {
+      let release!: () => void;
+      const fixture = await fixtureFor(() => new Promise<void>(resolve => { release = resolve; }));
+      await fixture.coordinator.shutdown();
+      release();
+      await fixture.starting;
+      assert.equal((await fixture.restarted().start('owner-a', fixture.run.id))?.status, AgentRunStatus.Failed);
+      assert.equal(fixture.starts, 1);
+      assert.equal(fixture.continuations, 0);
+    });
+
+    test('a consumed denial can recover an independent transient failure', async () => {
+      const fixture = await fixtureFor(undefined, async () => ({
+        status: 'failed', error: { version: 1, category: 'transient', code: 'provider_unavailable',
+          message: 'Provider disconnected after command denial', retryable: true }, recoveryEnvelope: null,
+      }));
+      assert.equal(fixture.coordinator.check('owner-a', fixture.run.id)?.status, AgentRunStatus.Completed);
+      assert.deepEqual(fixture.repository.listAttempts('owner-a', fixture.run.id).map(a => a.status), ['failed', 'completed']);
+      assert.deepEqual(fixture.inputs, ['deny']);
+    });
+
+    test('recovery preserves a pre-upgrade approval whose delivery is uncertain without replaying it', async () => {
+      const fixture = await fixtureFor(undefined, undefined, true);
+      const { run, permission, repository } = fixture;
+      repository.resolveInteraction('owner-a', permission.id, 'resolved', 'allow_once', 'old-approval');
+      getDb().prepare(`UPDATE agent_run_interactions SET response_payload = json_set(response_payload, '$.delivery', 'pending') WHERE id = ?`).run(permission.id);
+      getDb().prepare("UPDATE agent_runs SET status = 'recovering', waiting_reason = NULL, lease_token = NULL, lease_owner = NULL, lease_expires_at = NULL WHERE id = ?").run(run.id);
+      assert.equal((await fixture.restarted().start('owner-a', run.id))?.status, AgentRunStatus.Failed);
+      assert.equal(repository.getInteraction('owner-a', permission.id)?.response, 'allow_once');
+      assert.equal(repository.listAttempts('owner-a', run.id).length, 1);
+      assert.deepEqual(fixture.inputs, []);
+    });
+  });
 
   test('atomically creates a Run plus zero-based initial event and replays operation IDs', () => {
     const runs = repo();
@@ -158,12 +376,20 @@ describe('AgentRunsRepository', () => {
     const runs = repo();
     const delegation = {
       version: 1 as const, scope: 'workspace' as const, scopeId: 'ws-a', revision: 3, taskClass: 'simple_research',
-      profileName: 'codex-quick', profile: { runtimeId: 'codex', serviceTier: 'ultrafast' }, access: 'read_only' as const,
+      profileName: 'codex-quick', profile: { runtimeId: 'codex', serviceTier: 'ultrafast' }, access: 'read' as const,
     };
     const created = runs.createRun({ ...createInput(), delegation });
     assert.deepEqual(runs.getRunDelegation('owner-a', created.id), delegation);
     assert.equal(runs.getRunDelegation('owner-b', created.id), null);
     assert.equal(runs.getRunDelegation('owner-a', runs.createRun(createInput('spawn-2')).id), null);
+  });
+
+  test('a Run keeps its title, the words its conversation names it by', () => {
+    const runs = repo();
+    const titled = runs.createRun({ ...createInput(), title: 'Steer button redesign' });
+    assert.equal(titled.title, 'Steer button redesign');
+    assert.equal(runs.getRun('owner-a', titled.id)?.title, 'Steer button redesign');
+    assert.equal('title' in runs.createRun(createInput('spawn-untitled')), false);
   });
 
   test('two claims race and exactly one lease plus transition event wins', () => {
@@ -229,6 +455,21 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.getRun('owner-a', created.id)?.serviceTier, serviceTier);
   });
 
+  test('a failed Run says why it stopped, from its last Attempt\'s error, wherever it is read', () => {
+    const runs = repo();
+    const created = runs.createRun(createInput());
+    runs.claimRun('owner-a', created.id, 'worker-a', 'lease-a', 5000, 0);
+    const attempt = runs.createAttempt({ operationId: 'attempt-op', ownerUserId: 'owner-a', runId: created.id, profileIndex: 0,
+      runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
+    assert.equal(runs.getRun('owner-a', created.id)?.stopReason, undefined);
+    const failed = runs.finalizeAttempt('owner-a', created.id, attempt.id, 'lease-a', 'failed', AgentRunStatus.Failed, null,
+      { version: 1, code: 'runtime_auth', category: 'auth_permission', message: 'unexpected status 403 Forbidden', retryable: false }, 1,
+      { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: AgentRunStatus.Preparing, to: AgentRunStatus.Failed } });
+    const stopReason = { code: 'runtime_auth', message: 'unexpected status 403 Forbidden' };
+    assert.deepEqual(failed.stopReason, stopReason);
+    assert.deepEqual(runs.listRuns('owner-a', { version: 1, workspaceId: created.workspaceId })[0].stopReason, stopReason);
+  });
+
   test('a status write the transition table forbids, or a waiting reason that disagrees with the status, writes nothing', () => {
     const runs = repo();
     const created = runs.createRun(createInput());
@@ -246,6 +487,26 @@ describe('AgentRunsRepository', () => {
     const row = getDb().prepare('SELECT status, latest_event_seq FROM agent_runs WHERE id = ?').get(created.id) as any;
     assert.deepEqual({ status: row.status, seq: row.latest_event_seq }, { status: 'running', seq: 2 });
     assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM agent_run_events WHERE run_id = ?').get(created.id) as { count: number }).count, 3);
+  });
+
+  test('a script workflow can still request a permission for the user', () => {
+    const runs = repo();
+    const parent = runs.createRun(createInput());
+    const attempt = runs.createAttempt({ operationId: 'parent-attempt', ownerUserId: 'owner-a', runId: parent.id,
+      profileIndex: 0, runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
+      VALUES ('script-caller', 'ws-a', 'chat', 'idle', 0, 0, 1);
+      INSERT INTO multi_model_runs (id, native_id, owner_user_id, workspace_id, caller_node_id, status, plan_json, state_json, created_at, updated_at)
+      VALUES ('script-1', 'script-native', 'owner-a', 'ws-a', 'script-caller', 'running', '{}', '{}', 1, 1)`);
+    const run = runs.createRun({ ...createInput('child'), invocationMode: AgentRunInvocationMode.Delegated, workflow: { runId: 'script-1', effectKey: 'step-1' },
+      parentRunId: parent.id, parentAttemptId: attempt.id });
+    runs.claimRun('owner-a', run.id, 'worker', 'lease', 5000, 0);
+    runs.appendEventAndProject('owner-a', run.id, 1, { type: AgentRunEventType.RunStatusChanged,
+      payload: { version: 1, from: 'preparing', to: 'running' } }, { status: AgentRunStatus.Running });
+    const interactions = new AgentRunInteractions(runs, new AgentRunEventBus());
+    const request = interactions.request('owner-a', run.id, null, 'permission', { tool: 'write' }, 'ask', 'lease');
+    assert.equal(request?.status, 'pending');
+    assert.equal(runs.getRun('owner-a', run.id)?.waitingReason, AgentRunWaitingReason.Permission);
   });
 
   test('a Run no handle owns is cancelled with its Attempt and open question, and one with a live lease is left to its owner', () => {
@@ -382,6 +643,39 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.listAttempts('owner-b', run.id), []);
   });
 
+  test('a Parent chat\'s wake Watch owes its wake as it fires; only notify and Parent Run deliveries stay in the sweep; a pending wake holds its Runs', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-a', 'chat', 'idle', 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+        VALUES ('parent-turn', 'chat', 'parent-answer', 'completed', 1, 1);`);
+    const runs = repo();
+    const member = runs.createRun(createInput('member'));
+    const parentRun = runs.createRun(createInput('parent-run'));
+    const condition = { version: 1 as const, kind: 'manual' as const };
+    const chat = runs.createWatch('owner-a', 'ws-a', [member.id], condition, 'wake',
+      { parentRunId: null, parentNodeId: 'chat', parentTurnId: 'parent-turn' }, 'chat');
+    const ofRun = runs.createWatch('owner-a', 'ws-a', [member.id], condition, 'wake',
+      { parentRunId: parentRun.id, parentNodeId: null, parentTurnId: null }, 'of-run');
+    const notify = runs.createWatch('owner-a', 'ws-a', [member.id], condition, 'notify',
+      { parentRunId: null, parentNodeId: null, parentTurnId: null }, 'notify');
+    assert.deepEqual(runs.fireWatch('owner-a', chat.id), { fired: true, wakeId: chat.requestedTurnId });
+    assert.deepEqual(runs.fireWatch('owner-a', ofRun.id), { fired: true, wakeId: null });
+    assert.deepEqual(runs.fireWatch('owner-a', notify.id), { fired: true, wakeId: null });
+    const wake = getDb().prepare('SELECT * FROM wakes WHERE id = ?').get(chat.requestedTurnId) as Record<string, unknown>;
+    assert.deepEqual([wake.source_kind, wake.source_ref, wake.target_node_id, wake.caller_turn_id, wake.owner_user_id, wake.state],
+      ['run_end', chat.id, 'chat', 'parent-turn', 'owner-a', 'pending']);
+    assert.deepEqual(runs.listFiredWatchesPendingDelivery().map((watch) => watch.id).sort(), [ofRun.id, notify.id].sort());
+
+    // Ended Runs past their TTL: the one a pending wake will render is not a TTL candidate, though listRuns still has it.
+    getDb().prepare("UPDATE agent_runs SET status = 'completed', expires_at = 5, completed_at = 2").run();
+    assert.equal(runs.runHeldByPendingWake(member.id), true);
+    assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id), [parentRun.id]);
+    assert.ok(runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a' }).some((run) => run.id === member.id));
+    getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+      VALUES (?, 'chat', 'wake-answer', 'active', 1, 1)`).run(chat.requestedTurnId);
+    assert.equal(runs.runHeldByPendingWake(member.id), false, 'a begun wake no longer needs the Run');
+    assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id).sort(), [member.id, parentRun.id].sort());
+  });
+
   test('interactions and Watches are durable, unique, owner-scoped, and fire once', () => {
     const runs = repo();
     const created = runs.createRun(createInput());
@@ -399,8 +693,8 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.updateWatch('owner-a', watch.id, [sibling.id], { version: 1, kind: 'quorum', count: 2 })?.runIds, [created.id, sibling.id]);
     assert.throws(() => runs.updateWatch('owner-a', watch.id, ['missing-run']), /watch Run not found/);
     assert.deepEqual(runs.getWatch('owner-a', watch.id)?.runIds, [created.id, sibling.id]);
-    assert.equal(runs.fireWatch('owner-a', watch.id), true);
-    assert.equal(runs.fireWatch('owner-a', watch.id), false);
+    assert.deepEqual(runs.fireWatch('owner-a', watch.id), { fired: true, wakeId: null }, 'a notify Watch owes no wake');
+    assert.deepEqual(runs.fireWatch('owner-a', watch.id), { fired: false, wakeId: null });
     assert.equal(runs.deleteRun('owner-a', created.id), true);
     assert.equal(runs.deleteRun('owner-a', sibling.id), true);
     assert.deepEqual(runs.getWatch('owner-a', watch.id)?.runIds, []);
@@ -415,6 +709,27 @@ describe('AgentRunsRepository', () => {
       { parentTurnId: null, parentNodeId: null, parentRunId: null }, 'watch-op'), watch);
     assert.throws(() => runs.createWatch('owner-b', 'ws-a', [created.id], { version: 1, kind: 'all' }, 'notify', parent, 'watch-op'),
       /workspace not found/);
+  });
+
+  test('a member Run identifies only its active Watches and their owner', () => {
+    const runs = repo();
+    const member = runs.createRun(createInput('member'));
+    const sibling = runs.createRun(createInput('sibling'));
+    const other = runs.createRun({ ...createInput('other'), ownerUserId: 'owner-b', workspaceId: 'ws-b' });
+    const watch = (run: typeof member, operationId: string) => runs.createWatch(run.ownerUserId, run.workspaceId, [run.id],
+      { version: 1, kind: 'all' }, 'notify', { parentRunId: null, parentNodeId: null, parentTurnId: null }, operationId);
+    const single = watch(member, 'single');
+    const shared = watch(sibling, 'shared');
+    runs.addWatchMembers(member.ownerUserId, shared.id, [member.id]);
+    const fired = watch(member, 'fired');
+    runs.fireWatch(member.ownerUserId, fired.id);
+    const unrelated = watch(other, 'unrelated');
+
+    const members = (runId: string) => runs.listActiveWatchesForRun(runId).map(({ id, ownerUserId }) => [id, ownerUserId]).sort();
+    assert.deepEqual(members(member.id), [[single.id, 'owner-a'], [shared.id, 'owner-a']].sort());
+    assert.deepEqual(members(sibling.id), [[shared.id, 'owner-a']]);
+    assert.deepEqual(members(other.id), [[unrelated.id, 'owner-b']]);
+    assert.deepEqual(members('missing'), []);
   });
 
   test('startup recovery discovery pages active and fired Watches with pending delivery across owners', () => {

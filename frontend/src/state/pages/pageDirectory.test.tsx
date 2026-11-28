@@ -21,12 +21,21 @@ afterEach(() => {
 });
 
 describe('the page directory cache', () => {
-  it('reads every cursor once and keeps the list for the next ask', async () => {
+  it('publishes 116 entries after one read', async () => {
+    const items = Array.from({ length: 116 }, (_, i) => entry({ id: String(i) }));
+    listPageDirectory.mockResolvedValueOnce({ items, nextCursor: null });
+    await ensurePageDirectory('local', 'ws-large');
+    expect(readPageDirectory('local', 'ws-large')).toEqual(items);
+    expect(listPageDirectory).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads every 100-row cursor from an older gateway and keeps the list for the next ask', async () => {
+    const items = Array.from({ length: 100 }, (_, i) => entry({ id: String(i) }));
     listPageDirectory
-      .mockResolvedValueOnce({ items: [entry({ id: 'a' })], nextCursor: 'next' })
+      .mockResolvedValueOnce({ items, nextCursor: 'next' })
       .mockResolvedValueOnce({ items: [entry({ id: 'b' })], nextCursor: null });
     await ensurePageDirectory('local', 'ws-cursor');
-    expect(readPageDirectory('local', 'ws-cursor')?.map(({ id }) => id)).toEqual(['a', 'b']);
+    expect(readPageDirectory('local', 'ws-cursor')).toEqual([...items, entry({ id: 'b' })]);
     expect(listPageDirectory.mock.calls.map(([, options]) => options.cursor)).toEqual([undefined, 'next']);
     await ensurePageDirectory('local', 'ws-cursor');
     expect(listPageDirectory).toHaveBeenCalledTimes(2);

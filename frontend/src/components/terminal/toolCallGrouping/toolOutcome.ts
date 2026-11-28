@@ -3,6 +3,7 @@ import type { ToolCallState } from '../../../state/chatTypes';
 import { michiToolName } from '../michiToolCopy';
 import { NBSP, SAID_SEP, basename, capitalize, clip, lowerFirst } from './phraseText';
 import { isDenied, isFailedStatus, isHiddenInternalTool, toolErrorLine } from './toolStatus';
+import { isRedirected } from './subagentTools';
 import { toolCommand, toolPath, toolPattern } from './toolInput';
 import { bareToolName } from './toolTitle';
 import { toolDurationMs } from './toolDuration';
@@ -46,15 +47,19 @@ export interface ToolOutcome {
   restKind: 'record' | 'error';
   icon: OutcomeIcon;
   leadTool?: ToolCallState;
-  /** Visible failed calls, recovered or not; declined calls are counted apart. */
+  /** Visible failed calls, recovered or not; declined and redirected calls are counted apart. */
   failed: number;
   /** Failed calls no later call recovered. */
   unrecovered: number;
   /** Calls the user declined. */
   denied: number;
+  /** The runtime's own subagent calls the delegation policy turned away (isRedirected). */
+  redirected: number;
   /** The run ended on a declined call: `lead` names it. */
   endedDenied?: boolean;
-  /** The run ended failing after other work: what failed ("typecheck failed", "2 failed"); `lead` says the rest. */
+  /** A redirected call is all the run has to say: `lead` names it. */
+  endedRedirected?: boolean;
+  /** The run ended failing after other work: what failed ("typecheck failed", "1 failed", "2 failed"); `lead` and `icon` say the rest. */
   endedFailed?: string;
   /** Settled runs without an unrecovered failure: `lead` is this sentence,
    *  `phrases` what it keeps (≤ SUMMARY_MAX_PHRASES), `dropped` how many it
@@ -333,8 +338,8 @@ function runPhrases(visible: readonly ToolCallState[], loud: ReadonlySet<string>
 /**
  * A settled run of calls as one sentence: what it looked at, then changed;
  * how its checks went (runPhrases). A run that ended on an unrecovered
- * failure still says what else it did, and names what failed apart
- * (`endedFailed`: "typecheck failed"); one that did nothing else leads with
+ * failure still says what else it did, with that work's icon, and names what
+ * failed apart (`endedFailed`: "typecheck failed", "2 failed"); one that did nothing else leads with
  * the failure and its first error line. An earlier failure leaves the
  * sentence to what the run did, and the line counts it ("1 failed"). Hidden
  * plumbing tools are skipped. `recovered` holds failed call ids a later call
@@ -347,15 +352,18 @@ export function summarizeOutcome(
   const shown = tools.filter((t) => !isHiddenInternalTool(t.title));
   const visible = shown.some((t) => !isPlumbing(t)) ? shown.filter((t) => !isPlumbing(t)) : shown;
   const deniedTools = visible.filter((t) => isDenied(t) && !recovered.has(t.id));
-  const failedTools = visible.filter((t) => isFailedStatus(t.status) && !deniedTools.includes(t));
+  const redirectedTools = visible.filter((t) => isRedirected(t) && !recovered.has(t.id) && !deniedTools.includes(t));
+  // Neither ran, and neither failed.
+  const turnedAway = [...deniedTools, ...redirectedTools];
+  const failedTools = visible.filter((t) => isFailedStatus(t.status) && !turnedAway.includes(t));
   const loud = failedTools.filter((t) => !recovered.has(t.id));
   const loudIds = new Set(loud.map((t) => t.id));
-  const counts = { failed: failedTools.length, unrecovered: loud.length, denied: deniedTools.length };
+  const counts = { failed: failedTools.length, unrecovered: loud.length, denied: deniedTools.length, redirected: redirectedTools.length };
   if (visible.length === 0) return { lead: '', rest: '', restKind: 'record', icon: 'terminal', ...counts };
   const last = visible[visible.length - 1];
-  // A call that failed for good or was declined did nothing to say, except a failed
-  // check ("Typecheck failed"); nor did one stopped before its input arrived.
-  const silent = new Set([...loud, ...deniedTools].map((t) => t.id));
+  // A call that failed for good, was declined or was redirected did nothing to say, except a
+  // failed check ("Typecheck failed"); nor did one stopped before its input arrived.
+  const silent = new Set([...loud, ...turnedAway].map((t) => t.id));
   if (loud.includes(last)) {
     const others = visible.filter((t) => !silent.has(t.id) && !saysNothing(t));
     if (others.length === 0) {
@@ -364,20 +372,26 @@ export function summarizeOutcome(
     const loudChecks = loud.flatMap((t) => [checkOf(t)].filter((c): c is Check => !!c));
     const endedFailed = loudChecks.length === loud.length
       ? lowerFirst(checksText(loudChecks, loudIds))
-      : loud.length > 1 ? count(loud.length, 'failed', 'failed') : 'failed';
-    return { ...describeRun(others, loudIds), icon: 'fail', endedFailed, ...counts };
+      : count(loud.length, 'failed', 'failed');
+    // The icon stays the work's own: the failure is said at the line's end, not as the run's mark.
+    return { ...describeRun(others, loudIds), endedFailed, ...counts };
   }
   // A declined last call names what was asked: it did not run, and nothing failed.
   if (deniedTools.includes(last)) {
     return { lead: stepName(last).text, rest: '', restKind: 'record', icon: toolOutcomeIcon(last), leadTool: last, endedDenied: true, ...counts };
   }
-  const said = visible.filter((t) => (!silent.has(t.id) || (checkOf(t) && !deniedTools.includes(t))) && !saysNothing(t));
-  if (said.length === 0) return { lead: stepName(last).text, rest: '', restKind: 'record', icon: toolOutcomeIcon(last), leadTool: last, ...counts };
+  const said = visible.filter((t) => (!silent.has(t.id) || (checkOf(t) && !turnedAway.includes(t))) && !saysNothing(t));
+  if (said.length === 0) {
+    return {
+      lead: stepName(last).text, rest: '', restKind: 'record', icon: toolOutcomeIcon(last), leadTool: last,
+      ...(redirectedTools.includes(last) ? { endedRedirected: true } : {}), ...counts,
+    };
+  }
   return { ...describeRun(said, loudIds), ...counts };
 }
 
 /** The sentence for the calls a run says: one call's phrase, else runPhrases capped to fit. */
-function describeRun(said: readonly ToolCallState[], loud: ReadonlySet<string>): Omit<ToolOutcome, 'failed' | 'unrecovered' | 'denied'> {
+function describeRun(said: readonly ToolCallState[], loud: ReadonlySet<string>): Omit<ToolOutcome, 'failed' | 'unrecovered' | 'denied' | 'redirected'> {
   if (said.length === 1) {
     const only = said[0];
     const p = toolPhrase(only);

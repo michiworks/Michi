@@ -110,17 +110,18 @@
 }
 
 /* ── Result card under a reply ─────────────────────────────────────────────── */
-/* The whole card opens the page: its one button is stretched over it (ST-20). */
-.pg-results { display: flex; flex-direction: column; gap: 6px; max-width: min(100%, 560px); margin: 8px 0 4px; }
+/* One row per page, as wide as the reply (UX-VS-03). The whole card opens the page: its one button is
+   stretched over it (ST-20). */
+.pg-results { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
 .pg-card {
   position: relative;
   display: grid;
-  grid-template-columns: 136px minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px 6px 6px;
+  gap: 10px;
+  padding: 8px 12px;
   border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
+  border-radius: 0;
   background: var(--term-surface);
   color: var(--term-fg);
   font-family: var(--ui-font);
@@ -128,14 +129,13 @@
 }
 @media (hover: hover) {
   .pg-card:hover { border-color: var(--term-line-s); box-shadow: var(--term-composer-shadow-muted); }
+  .pg-card:has(.pg-card__open:enabled):hover .pg-card__go { color: var(--term-accent); transform: translateX(2px); }
 }
 .pg-card:has(.pg-card__open:active) { background: var(--term-hover-bg, var(--term-alt)); }
 .pg-card:has(.pg-card__open:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
 .pg-card:has(.pg-card__open:disabled) { opacity: 0.5; }
 .pg-card__open {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: block;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -145,27 +145,49 @@
   text-align: left;
   cursor: pointer;
 }
-.pg-card__open::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius); }
+.pg-card__open::after { content: ''; position: absolute; inset: 0; }
 /* The card draws the ring (above); the button keeps a transparent one for forced colours (ST-08). */
 .pg-card__open:focus-visible { outline: 2px solid transparent; }
 .pg-card__open:disabled { cursor: not-allowed; }
+/* What kind of page it is, as a glyph: a document's words do not read at this size. */
 .pg-card__thumb {
-  display: flex;
-  flex-direction: column;
-  height: 84px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   overflow: hidden;
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius-sm);
   background: var(--term-bg);
-  color: var(--term-faint);
+  color: var(--term-mid);
 }
-.pg-card__thumb > * { flex: 1; min-height: 0; }
+/* An HTML page or an image shows small: 64 by 40 inside the border, the shape ScaledFrame draws. */
+.pg-card__thumb[data-shot] { width: 66px; height: 42px; }
 .pg-card__glyph { display: grid; place-items: center; }
+.pg-card__thumb:has(.pv-scaled, .pv-image) .pg-card__glyph { visibility: hidden; }
+.pg-card__shot { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.pg-card__shot > * { flex: 1; min-height: 0; }
+/* ResourceBody's words do not fit here: the glyph stands while the file loads, and the second line says when it is missing. */
+.pg-card__shot > .pv-thumb-state,
+.pg-card__shot > .pv-state { display: none; }
+.pg-card__shot > .pv-image[data-mode='thumb'] { display: block; }
+.pg-card__shot > .pv-image[data-mode='thumb'] img { display: block; height: 100%; object-fit: cover; }
 .pg-card__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pg-card__verb { font-size: var(--fs-xs); color: var(--term-muted); }
-.pg-card__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-lg); font-weight: 500; }
-.pg-card__meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-xs); color: var(--term-muted); }
-.pg-card__meta > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-card__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  line-height: 1.35;
+}
+.pg-card__meta { display: flex; gap: 6px; min-width: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--term-muted); white-space: nowrap; }
+.pg-card__ref { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); }
+.pg-card__state { flex: none; }
+.pg-card__ref + .pg-card__state::before { content: '·'; margin-right: 6px; color: var(--term-faint); }
 .pg-card__quote {
   margin-top: 2px;
   padding-left: 8px;
@@ -176,12 +198,15 @@
   font-size: var(--fs-md);
   color: var(--term-mid);
 }
-.pg-card__go { font-size: var(--fs-md); color: var(--term-accent-text); }
-@media (max-width: 520px) {
-  .pg-card { grid-template-columns: 96px minmax(0, 1fr); }
-  .pg-card__thumb { height: 60px; }
-  .pg-card__go { display: none; }
+.pg-card__go {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  color: var(--term-faint);
+  transition: color var(--t-quick) var(--t-ease), transform var(--t-quick) var(--t-ease);
 }
 @media (pointer: coarse) { .pg-card { min-height: 44px; } }
-@media (prefers-reduced-motion: reduce) { .pg-card { transition: none; } }
-:root[data-reduce-motion='on'] .pg-card { transition: none; }
+/* The arrow's nudge lands at once. */
+@media (prefers-reduced-motion: reduce) { .pg-card, .pg-card__go { transition: none; } }
+:root[data-reduce-motion='on'] .pg-card,
+:root[data-reduce-motion='on'] .pg-card__go { transition: none; }

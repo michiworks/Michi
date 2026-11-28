@@ -124,9 +124,60 @@ export function readDelegationPolicy(ownerUserId: string, target: DelegationTarg
   return key ? readRow(ownerUserId, target.scope, key) : undefined;
 }
 
+/** Counts Runs by the policy and task class recorded at spawn, across all revisions. */
+export function readDelegationUsage(ownerUserId: string, target: DelegationTarget, now = Date.now()) {
+  const key = targetKey(ownerUserId, target);
+  if (!key) return undefined;
+
+  const days = 7;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const start = now - days * dayMs;
+  const rows = getDb().prepare(`
+    SELECT json_extract(delegation, '$.taskClass') AS taskClass,
+           CAST((created_at - :start) / :dayMs AS INTEGER) AS bucket, COUNT(*) AS count
+      FROM agent_runs
+     WHERE owner_user_id = :ownerUserId AND created_at >= :start AND created_at < :now
+       AND json_extract(delegation, '$.scope') = :scope
+       AND json_extract(delegation, '$.scopeId') = :scopeId
+       AND json_type(delegation, '$.taskClass') = 'text'
+     GROUP BY taskClass, bucket
+  `).all({ ownerUserId, scope: target.scope, scopeId: key.scopeId, start, now, dayMs }) as Array<{
+    taskClass: string; bucket: number; count: number;
+  }>;
+  const byTaskClass: Record<string, number[]> = Object.create(null);
+  for (const { taskClass, bucket, count } of rows) {
+    const buckets = byTaskClass[taskClass] ??= Array<number>(days).fill(0);
+    buckets[bucket] = count;
+  }
+  return { version: 1, days, byTaskClass };
+}
+
 /**
- * The policy a chat follows: its own, else its workspace's, else the user's.
- * Null for a chat that is not the owner's, and in the assistant's workspace,
+ * What Settings › Delegation shows for a target, in one read: its policy and
+ * Runs, and while it has no policy the nearest one above it that it follows
+ * (a chat's workspace's, else the user's) with that one's Runs. Undefined
+ * when the target is not the owner's.
+ */
+export function readDelegationPolicyView(ownerUserId: string, target: DelegationTarget, now = Date.now()) {
+  const policy = readDelegationPolicy(ownerUserId, target);
+  const usage = readDelegationUsage(ownerUserId, target, now);
+  if (policy === undefined || usage === undefined) return undefined;
+  let inherited: { scope: DelegationScope; policy: DelegationPolicyV1; usage: typeof usage } | null = null;
+  if (!policy) {
+    const workspaceId = target.scope === 'chat' ? chatWorkspace(ownerUserId, target.nodeId) : null;
+    const parents: DelegationTarget[] = target.scope === 'user' ? []
+      : [...(workspaceId ? [{ scope: 'workspace' as const, workspaceId }] : []), { scope: 'user' as const }];
+    for (const parent of parents) {
+      const found = readDelegationPolicy(ownerUserId, parent);
+      if (found) { inherited = { scope: parent.scope, policy: found, usage: readDelegationUsage(ownerUserId, parent, now)! }; break; }
+    }
+  }
+  return { version: 1, policy, usage, inherited };
+}
+
+/**
+ * The policy a chat follows: its own, else its workspace's, else the user's;
+ * null while that one is turned off (enabled: false), as for no policy. Null for a chat that is not the owner's, and in the assistant's workspace,
  * whose conversations are not offered the Agent Run tools on every runtime.
  */
 export function effectiveDelegationPolicyForChat(ownerUserId: string, nodeId: string): DelegationPolicyV1 | null {

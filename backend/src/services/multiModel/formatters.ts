@@ -7,8 +7,8 @@
 import { sanitizeThreadTitle, THREAD_MESSAGE_BODY_MARKER, type MultiModelContext } from 'michi-shared';
 import { stripSentinelsStreamingSafe } from '../messageSerialization';
 
-export const REVIEW_ANSWER_MAX_CHARS = 12_000;
-export const REVIEW_TOTAL_MAX_CHARS = 40_000;
+const REVIEW_ANSWER_MAX_CHARS = 12_000;
+const REVIEW_TOTAL_MAX_CHARS = 40_000;
 export const SYNTHESIS_ANSWER_MAX_CHARS = 12_000;
 export const SYNTHESIS_TOTAL_MAX_CHARS = 48_000;
 
@@ -122,6 +122,18 @@ function finalSection(final: PlanFinalAnswer, max: number): string {
   return answerSection(final, max, { suffix, lead });
 }
 
+/**
+ * Judge the answers on their reasons, not their count: models share training data, so agreement is weak
+ * evidence, and a point only one branch raised is the one a vote loses.
+ */
+function synthesisInstruction(rounds: number): string {
+  const review = rounds > 0 ? ' Note what changed in review and why; a branch that gave in to the others is not new evidence.' : '';
+  return 'Write the synthesis for the user now, as your reply in this thread, judging each answer on its reasons, not on how many branches share it.'
+    + ' Say where the answers agree, where they disagree and on what grounds, and what only one branch raised; keep a minority point even when the others outnumber it.'
+    + ' Where they disagree on a fact you can check with read-only tools, check it before you decide.' + review
+    + ' Then give your recommendation, and name every branch that did not take part and why.';
+}
+
 export function formatPlanSynthesis(input: {
   runId: string;
   rounds: number;
@@ -131,7 +143,7 @@ export function formatPlanSynthesis(input: {
   const header = [
     `[Multi-model results] The multi-model plan proposed in this thread has finished (run ${input.runId}); the user started it.`,
     TRUST_LINE,
-    'Write the synthesis for the user now, as your reply in this thread: compare the answers (first answers, what changed in review, the key reasons), give your recommendation, and name every branch that did not take part and why.',
+    synthesisInstruction(input.rounds),
     'Do not call propose_multi_model_plan in this turn, and do not send these answers to other threads.',
   ].join('\n');
   const total = input.finals.length + input.missing.length;

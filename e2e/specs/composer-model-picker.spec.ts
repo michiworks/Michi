@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { bootWithWorkspace, sseBody } from '../fixtures/mockApi';
-import { installComposerModels } from '../fixtures/composerModels';
+import { installComposerModels, runtimeCapabilities } from '../fixtures/composerModels';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 test('selects Google Gemini 4 Argon with its three effort levels and saves Home defaults', async ({ page }, testInfo) => {
@@ -56,7 +56,9 @@ test('shows the Claude catalog label before opening the picker in Home and a new
   const catalogRequests: string[] = [];
   for (const endpoint of ['models', 'runtime-catalog']) {
     await page.route(`**/api/agent/${endpoint}*`, async (route) => {
-      catalogRequests.push(endpoint);
+      // An open picker also reads the runtimes it can switch to; count Claude's.
+      const runtime = new URL(route.request().url()).searchParams.get('runtime');
+      if (!runtime || runtime === 'claude') catalogRequests.push(endpoint);
       await route.fulfill({ json: { models: [{ id: status.model, label: 'Opus (1M context)' }],
         providers: [], capabilities: status.capabilities, sanitizedModel: null } });
     });
@@ -158,6 +160,76 @@ test('changes a pane runtime without changing global defaults, then loads that r
   expect(patches).toHaveLength(0);
 });
 
+// A runtime another session loaded is on disk, not in this window's memory.
+// Opening the picker reads it, so the switch shows it in its first frame;
+// its refresh then updates it in place.
+test('switches a pane to a runtime cached on disk without a loading frame, then shows its refresh', async ({ page }) => {
+  const start = async (tab: Page) => {
+    await tab.emulateMedia({ reducedMotion: 'reduce' });
+    const fixture = await installComposerModels(tab);
+    fixture.status.modelByRuntime = { claude: 'claude-opus-4-6' };
+    return fixture;
+  };
+  const openPane = async (tab: Page) => {
+    await bootWithWorkspace(tab);
+    await tab.locator(COMPOSER_EDITOR).first().fill('Start a conversation');
+    await tab.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+    await expect(tab.getByText('Hello from mock kiro.').first()).toBeVisible();
+    await tab.getByRole('button', { name: /^Model settings:/ }).click();
+    return tab.getByRole('dialog', { name: 'Model settings' });
+  };
+  const switchTo = async (tab: Page, picker: Locator, runtime: string) => {
+    await picker.getByRole('button', { name: /Select runtime:/ }).click();
+    await tab.getByRole('menuitemradio', { name: runtime, exact: true }).click();
+  };
+  await start(page);
+  const first = await openPane(page);
+  await switchTo(page, first, 'Claude');
+  await expect(first.getByRole('button', { name: 'Select model: Claude Opus 4.6' })).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('runtime-catalog-v1');
+    for await (const handle of dir.values()) {
+      if (handle.kind === 'file' && (await (await handle.getFile()).text()).includes('Claude Opus 4.6')) return true;
+    }
+    return false;
+  })).toBe(true);
+
+  const tab = await page.context().newPage();
+  await start(tab);
+  const requests: Array<{ runtime: string | null; refresh: boolean }> = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await tab.route('**/api/agent/runtime-catalog*', async (route) => {
+    const url = new URL(route.request().url());
+    const request = { runtime: url.searchParams.get('runtime'), refresh: url.searchParams.get('refresh') === '1' };
+    requests.push(request);
+    if (request.runtime !== 'claude' || !request.refresh) { await route.fallback(); return; }
+    await gate;
+    await route.fulfill({ json: { models: [{ id: 'claude-opus-4-6', label: 'Claude Opus 4.6 Refreshed' }], providers: [],
+      capabilities: runtimeCapabilities('claude') } });
+  });
+  const picker = await openPane(tab);
+  // The picker's own catalog revalidates as it opens, beside the read of Claude's file.
+  await expect.poll(() => requests.some(({ runtime, refresh }) => runtime === 'codex' && refresh)).toBe(true);
+  await tab.evaluate(() => {
+    const seen = window as unknown as { sawCatalogLoading: boolean };
+    seen.sawCatalogLoading = false;
+    new MutationObserver(() => {
+      for (const status of document.querySelectorAll('.composer-picker-status')) {
+        if (status.textContent?.includes('Loading models')) seen.sawCatalogLoading = true;
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  try {
+    await switchTo(tab, picker, 'Claude');
+    await expect(picker.getByRole('button', { name: 'Select model: Claude Opus 4.6' })).toBeVisible();
+    await expect.poll(() => requests.some(({ runtime, refresh }) => runtime === 'claude' && refresh)).toBe(true);
+    expect(await tab.evaluate(() => (window as unknown as { sawCatalogLoading: boolean }).sawCatalogLoading)).toBe(false);
+    expect(requests.filter(({ runtime, refresh }) => runtime === 'claude' && !refresh), 'read from its file').toHaveLength(0);
+  } finally { release(); }
+  await expect(picker.getByRole('button', { name: 'Select model: Claude Opus 4.6 Refreshed' })).toBeVisible();
+});
+
 test('offers Ultracode for a Claude pane only, saves it for the chat and marks the model chip', async ({ page }) => {
   const { ultracodeSaves, patches } = await installComposerModels(page);
   await bootWithWorkspace(page);
@@ -254,7 +326,7 @@ test('discovers Ultrafast when reopening a pane picker after the catalog updates
   let catalogRequests = 0;
   for (const endpoint of ['models', 'runtime-catalog']) {
     await page.route(`**/api/agent/${endpoint}*`, async (route) => {
-      if (endpoint === 'runtime-catalog') catalogRequests++;
+      if (endpoint === 'runtime-catalog' && new URL(route.request().url()).searchParams.get('runtime') === 'codex') catalogRequests++;
       const models = [catalogUpdated ? { ...model, serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] } : model];
       await route.fulfill({ json: { models, providers: [], capabilities: status.capabilities, sanitizedModel: null } });
     });
@@ -307,7 +379,7 @@ test('remembers Ultrafast for new chats and reloads, including switching it off'
   await expect(speed).toBeChecked();
   await expect.poll(() => status.defaultServiceTier).toBe('ultrafast');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await start('Second chat');
   await expect(speed).toBeChecked();
   await page.reload();
@@ -318,7 +390,7 @@ test('remembers Ultrafast for new chats and reloads, including switching it off'
   await expect(speed).not.toBeChecked();
   await expect.poll(() => status.defaultServiceTier).toBeNull();
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await start('Standard chat');
   await expect(speed).not.toBeChecked();
 });
@@ -331,7 +403,10 @@ test('supports provider search, trigger toggle, and a failed-save retry', async 
   const picker = page.getByRole('dialog', { name: 'Model settings' });
   await picker.getByRole('button', { name: /Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).click();
-  await expect(picker.getByRole('alert')).toHaveText('Model settings could not be saved');
+  // The pick shows at once; its failed save takes it back and says why.
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Could not switch runtime' })).toContainText('Model settings could not be saved');
+  await expect(picker.getByRole('button', { name: 'Select runtime: Codex' })).toBeVisible();
+  await picker.getByRole('button', { name: /Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).click();
   await expect(picker.getByRole('button', { name: /Select provider:/ })).toBeVisible();
   await picker.getByRole('button', { name: /Select provider:/ }).click();

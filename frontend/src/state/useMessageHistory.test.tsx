@@ -55,8 +55,9 @@ describe('paged history transitions', () => {
     await expect(result.current.loadOlderUntil('n', has('m0'), { maxPages: 0 })).resolves.toEqual({ found: false, pages: 0, more: true });
   });
 
-  it('fills older context page by page below the loaded tail and preserves that tail', async () => {
+  it.each(['remote-1', undefined])('fills older context on %s below the loaded tail and preserves that tail', async (connectionId) => {
     const f = fixture();
+    f.projectsRef.current = [{ ...project, backendConnectionId: connectionId }];
     api.fetchTreeMessagePage
       .mockResolvedValueOnce({ messages: [row(49)], pages: [{ nodeId: 'n', total: 51, before: { seq: 49, id: 'm49' } }] })
       .mockResolvedValueOnce({ messages: [row(0)], pages: [{ nodeId: 'n', total: 51, before: null }] });
@@ -68,8 +69,8 @@ describe('paged history transitions', () => {
     expect(complete.n.messageCount).toBe(51);
     // Only this node's history, never its thread's whole snapshot.
     expect(api.fetchTreeMessagePage.mock.calls.map(call => call.slice(0, 3).concat(call[4]))).toEqual([
-      ['ws', 'tree', 'remote-1', { nodeId: 'n', limit: 200, before: { id: 'm50', seq: 50 } }],
-      ['ws', 'tree', 'remote-1', { nodeId: 'n', limit: 200, before: { seq: 49, id: 'm49' } }],
+      ['ws', 'tree', connectionId, { nodeId: 'n', limit: 200, before: { id: 'm50', seq: 50 } }],
+      ['ws', 'tree', connectionId, { nodeId: 'n', limit: 200, before: { seq: 49, id: 'm49' } }],
     ]);
   });
 

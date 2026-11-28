@@ -15,7 +15,7 @@ function bundle(conclusion = 'done'): ResultBundleV1 {
 }
 
 test('submit_agent_result is discoverable only by Agent Run owners', () => {
-  assert.deepEqual(discoverRunWorkerTools(owner), [SUBMIT_AGENT_RESULT_TOOL]);
+  assert.deepEqual(discoverRunWorkerTools(owner), [SUBMIT_AGENT_RESULT_TOOL, 'external_list_tools', 'external_call_tool']);
   assert.deepEqual(discoverRunWorkerTools(chatOwner('node-1')), []);
   assert.throws(() => createRunResultCollector(chatOwner('node-1')), /only to Agent Run/);
 });
@@ -68,6 +68,12 @@ test('a submitted bundle carries the measured usage, not the one the worker wrot
   assert.equal(result.handoff.conclusion, 'structured');
   assert.deepEqual(result.usage, { inputTokens: 120, outputTokens: 30 });
   assert.equal(submitted().finalize('fallback text').usage, undefined, 'nothing measured: no usage');
+});
+
+test('only the execution host can attach a permission denial to the handoff', () => {
+  const collector = createRunResultCollector(owner);
+  collector.submit(owner, { ...bundle('structured'), permissionDenial: { tool: 'write', reason: 'worker supplied' } });
+  assert.equal(collector.finalize('Done').permissionDenial, undefined);
 });
 
 test('submission fills what models leave out and still names a field it cannot fill', () => {

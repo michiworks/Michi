@@ -230,6 +230,24 @@ describe('a send_to_thread exchange', () => {
     assert.deepEqual(rows(), [['node:n-1', `blocks:${encodeURIComponent(replyId!)}`, 'needs_input', 'question', 'active', null]]);
     assert.equal(service.desktopAccepts(service.snapshot(LOCAL)[0]), true, 'it may call the user from a quit app too');
   });
+
+  test('a card in a thread message turn that showed nothing else still asks the user, though the turn counts no completion', () => {
+    const { clock, service } = setup();
+    const message = { threadMessage: { fromNodeId: 'n-2', fromTitle: 'Peer', hop: 1 } };
+    service.observeChatEvent(turnStart('n-1', 't1', message));
+    const replyId = completeTurnShowingBlocks('n-1', 'ws-a', 't1', [POLL], message);
+    service.observeChatEvent(done('n-1', 't1'));
+    clock.advance(1_000);
+    assert.deepEqual(rows(), [['node:n-1', `blocks:${encodeURIComponent(replyId)}`, 'needs_input', 'question', 'active', null]]);
+    const facts = getDb().prepare("SELECT completion_seq FROM nodes WHERE id = 'n-1'").get() as { completion_seq: number };
+    assert.equal(facts.completion_seq, 0, 'a silent collaboration turn: not unread');
+    // A later silent turn's done does not raise the earlier reply's card again.
+    service.observeChatEvent(turnStart('n-1', 't2', message));
+    completeTurn('n-1', 'ws-a', 't2', message);
+    service.observeChatEvent(done('n-1', 't2'));
+    clock.advance(1_000);
+    assert.deepEqual(rows().map((row) => [row[1], row[4], row[5]]), [[`blocks:${encodeURIComponent(replyId)}`, 'resolved', 'stale']]);
+  });
 });
 
 describe('owners', () => {

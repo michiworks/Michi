@@ -205,6 +205,29 @@ function runInBatch(fn: () => void): void {
   try { fn(); getDb().exec('COMMIT'); } catch (error) { getDb().exec('ROLLBACK'); throw error; }
 }
 
+describe('pinned notes', () => {
+  test('a note keeps its anchor, is marked done and back, and goes, while the file block stays as the sync wrote it', () => {
+    saveContext(artifact('ctx-card', { file_path: 'mocks/card.html', type: 'file' }));
+    const pageId = savedPageIdFor('ctx-card');
+    const anchor = { kind: 'element', selector: 'main > button:nth-of-type(2)', tag: 'button', text: 'Confirm', x: 0.9, y: 0.4 };
+    let page = getPage(pageId, OWNER);
+    applyUserPageEdits({ pageId, ownerUserId: OWNER, revision: page.revision,
+      ops: [{ op: 'insert', after: SAVED_SOURCE_BLOCK_ID, block: { type: 'markdown', text: 'Give it 8px more', anchor } as never }] });
+    page = getPage(pageId, OWNER);
+    const note = page.blocks[1]!;
+    assert.deepEqual({ text: (note as { text?: string }).text, anchor: (note as { anchor?: unknown }).anchor }, { text: 'Give it 8px more', anchor });
+
+    applyUserPageEdits({ pageId, ownerUserId: OWNER, revision: page.revision,
+      ops: [{ op: 'update', id: note.id, block: { type: 'markdown', text: 'Give it 8px more', anchor, resolved: true } as never }] });
+    page = getPage(pageId, OWNER);
+    assert.equal((page.blocks[1] as { resolved?: boolean }).resolved, true);
+    assert.deepEqual(blocksOf(pageId)[0], { id: SAVED_SOURCE_BLOCK_ID, rev: 1, type: 'file', path: 'mocks/card.html', title: 'card' });
+
+    applyUserPageEdits({ pageId, ownerUserId: OWNER, revision: page.revision, ops: [{ op: 'delete', id: note.id }] });
+    assert.equal(blocksOf(pageId).length, 1);
+  });
+});
+
 describe('saved pages stay out of page lists', () => {
   test('Spaces, the tree list, the turn manifest and upkeep leave saved pages out', () => {
     const space = createPage({ workspaceId: 'ws-a', ownerUserId: OWNER, title: 'Plans', now: 10 });

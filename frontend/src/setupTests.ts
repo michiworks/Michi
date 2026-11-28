@@ -19,6 +19,10 @@ if (typeof networkFetch === 'function') {
         status: 200, headers: { 'Content-Type': 'application/json' },
       }));
     }
+    // Every chat composer reads the review tray once (state/reviewDrafts.ts): an empty one, unless a test stubs it.
+    if (method === 'GET' && new URL(url, 'http://localhost').pathname.endsWith('/api/review-drafts')) {
+      return Promise.resolve(new Response('{"drafts":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
     return networkFetch(input, init);
   }) as typeof fetch;
 }

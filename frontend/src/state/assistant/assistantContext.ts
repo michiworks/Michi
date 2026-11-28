@@ -124,17 +124,38 @@ export function quoteSourceOf(quote: string | null | undefined): AnyQuoteSource 
   return quote && CONTEXT_START.test(quote.trimStart()) ? ATTACHED_QUOTE_SOURCE : undefined;
 }
 
+/** A sent message's attached item or screen, as the composer's chip named it. */
+export interface SentContextChip {
+  kind: MichiContextItem['kind'] | 'screen';
+  label: string;
+}
+
+/** What an item line's `(ref)` and ` — text` leave of its title (itemLine's own shape, read back). */
+const ITEM_LINE = /^(.*?) \([^()]*\)(?: — [\s\S]*)?$/;
+
 /**
- * Whether an attached-context quote also carries a selection the user was
- * replying to: TPane sends the context block (formatAssistantContext: one
- * `On screen:` or `- kind:` line each) and then, after a blank line, the
- * selection, if any.
+ * An attached-context quote read back for the sent bubble: a chip per line
+ * formatAssistantContext wrote (`Today · <title>`, the screen's name), and
+ * whatever selection follows them. The wire text stays the agent's; the user
+ * sees what the composer's chips showed.
  */
-export function attachedQuoteHasSelection(quote: string): boolean {
+export function sentContextChips(quote: string): { chips: SentContextChip[]; selection: string } {
   const lines = quote.trim().split('\n');
+  const chips: SentContextChip[] = [];
   let i = 0;
-  while (i < lines.length && CONTEXT_START.test(lines[i])) i += 1;
-  return lines.slice(i).join('\n').trim() !== '';
+  for (; i < lines.length && CONTEXT_START.test(lines[i]); i += 1) {
+    const line = lines[i];
+    if (line.startsWith('On screen: ')) {
+      const label = line.slice('On screen: '.length).replace(/ \(michi:\/\/[^()]*\)$/, '').replace(`, ${ON_REMOTE}`, '');
+      chips.push({ kind: 'screen', label });
+      continue;
+    }
+    const kind = line.slice(2, line.indexOf(':')) as MichiContextItem['kind'];
+    const rest = line.slice(line.indexOf(':') + 2);
+    const title = ITEM_LINE.exec(rest)?.[1] ?? rest;
+    chips.push({ kind, label: `${KIND_LABEL[kind]} · ${title || 'Untitled'}` });
+  }
+  return { chips, selection: lines.slice(i).join('\n').trim() };
 }
 
 /** Same id twice (e.g. two Ask presses on one block) stays one chip. */

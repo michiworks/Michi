@@ -49,6 +49,7 @@ vi.mock('../services/api', () => ({
 import { getRemoteRecoveryIssues, retryRemoteWorkspace } from './remoteRecovery';
 import { ACTIVE_TREE_EAGER_BUDGET_MS, activeProjectKey, LEGACY_STATE_KEY, useWorkspacePersistence } from './workspacePersistence';
 import { STATE_SCHEMA_VERSION } from './chatHydration';
+import { LOCAL_TREE_FIRST_PAGE, TreeMessageRequests } from './treeMessageRequests';
 
 const V2_CAPABILITIES = {
   protocolVersion: 2,
@@ -80,7 +81,7 @@ const backendWorkspaceRow = {
  * flip it. The two existing hydration harnesses start hydrated=true, so they
  * never drive this transition — this one does.
  */
-function useHarness(initialActiveProjectId: string | null = null, windowId?: string) {
+function useHarness(initialActiveProjectId: string | null = null, windowId?: string, treeMessageRequests?: TreeMessageRequests) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(initialActiveProjectId);
   const [nodes, setNodes] = useState<Record<string, ChatNodeState>>({});
@@ -90,7 +91,7 @@ function useHarness(initialActiveProjectId: string | null = null, windowId?: str
   nodesRef.current = nodes;
   const { structureGuards } = useWorkspacePersistence({
     projects, activeProjectId, nodes, structureVersion, hydrated, nodesRef,
-    setProjects, setActiveProjectId, setNodes, setHydrated, windowId,
+    setProjects, setActiveProjectId, setNodes, setHydrated, windowId, treeMessageRequests,
   });
   return { hydrated, projects, projectsCount: projects.length, activeProjectId, nodes, setProjects, setNodes, structureGuards };
 }
@@ -708,7 +709,7 @@ describe('cold-start hydration barrier', () => {
     it('paints with placeholders instead of waiting on a slow active tree', async () => {
       const slowTree = deferred<{ messages: never[] }>();
       apiMocks.fetchAllWorkspacesMeta.mockResolvedValue([rowWithTree]);
-      apiMocks.fetchTreeMessageSnapshot.mockReturnValue(slowTree.promise);
+      apiMocks.fetchTreeMessagePage.mockReturnValue(slowTree.promise);
 
       const { result } = renderHook(() => useHarness());
       await act(async () => { await vi.advanceTimersByTimeAsync(ACTIVE_TREE_EAGER_BUDGET_MS - 1); });
@@ -722,21 +723,42 @@ describe('cold-start hydration barrier', () => {
       await act(async () => { await Promise.resolve(); });
     });
 
+    it('hands a slow active tree read to the lazy loader instead of reading it again', async () => {
+      const slowTree = deferred<TreeMessagePage>();
+      apiMocks.fetchAllWorkspacesMeta.mockResolvedValue([rowWithTree]);
+      apiMocks.fetchTreeMessagePage.mockClear().mockReturnValue(slowTree.promise);
+      const requests = new TreeMessageRequests();
+
+      const { result } = renderHook(() => useHarness(null, undefined, requests));
+      await act(async () => { await vi.advanceTimersByTimeAsync(ACTIVE_TREE_EAGER_BUDGET_MS + 1); });
+      expect(result.current.hydrated).toBe(true);
+
+      const project = result.current.projects[0];
+      const entry = requests.acquire(project, 't-1', result.current.nodes, new AbortController().signal);
+      expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+      const page = { messages: [{ id: 'm1', node_id: 'n1', role: 'user', content: 'Newest', seq: 2, created_at: 1 }],
+        pages: [{ nodeId: 'n1', total: 2, before: null }] };
+      slowTree.resolve(page);
+      await expect(entry?.promise).resolves.toBe(page);
+      expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    });
+
     it('waits for a fast active tree so first paint has real messages', async () => {
       apiMocks.fetchAllWorkspacesMeta.mockResolvedValue([rowWithTree]);
-      apiMocks.fetchTreeMessageSnapshot.mockResolvedValue({ messages: [] });
+      apiMocks.fetchTreeMessagePage.mockResolvedValue({ messages: [] });
 
       const { result } = renderHook(() => useHarness());
       await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 
-      expect(apiMocks.fetchTreeMessageSnapshot).toHaveBeenCalledWith('ws-1', 't-1', undefined);
+      expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledWith('ws-1', 't-1', undefined, expect.any(AbortSignal), LOCAL_TREE_FIRST_PAGE);
       expect(result.current.hydrated).toBe(true);
     });
 
     it.each([
-      ['in the phone layout', 2, 390],
-      ['when it is long', 301, 1024],
-    ])('reads a local tree\'s first page %s and keeps it partial', async (_label, count, width) => {
+      ['in the phone layout', 2, 390, 15],
+      ['on desktop with few messages and unknown payload size', 81, 1024, 200],
+      ['when it is long', 301, 1024, 200],
+    ])('reads a local tree\'s first page %s and keeps it partial', async (_label, count, width, limit) => {
       const innerWidth = window.innerWidth;
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
       try {
@@ -750,7 +772,7 @@ describe('cold-start hydration barrier', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(10); });
 
         expect(apiMocks.fetchTreeMessageSnapshot).not.toHaveBeenCalled();
-        expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledWith('ws-1', 't-1', undefined, undefined, expect.objectContaining({ limit: 15 }));
+        expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledWith('ws-1', 't-1', undefined, expect.any(AbortSignal), expect.objectContaining({ limit }));
         expect(result.current.hydrated).toBe(true);
         expect(result.current.nodes.n1).toMatchObject({ messagesLoaded: false, historyBefore: { seq: 1, id: 'm1' }, messageCount: count });
       } finally {

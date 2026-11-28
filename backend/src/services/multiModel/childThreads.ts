@@ -19,6 +19,7 @@ import { insertChildThreadNode, openChildThreadSession } from '../childThreadSes
 import { getDb } from '../db';
 import { getNode, getWorkspace, setEdgeForkProvenance } from '../dbRepository';
 import { tryForkChatSession } from '../nativeFork';
+import { syncRunHeader } from '../runs/runDualWrite';
 import { resolveNewThreadProfile } from '../threadProfile';
 import { workspaceSessionCwd } from '../workspaceSandbox';
 import { MultiModelError } from '../../agents/multiModelTool';
@@ -143,5 +144,8 @@ export async function createChildThread(input: CreateChildInput, deps: ChildThre
       return session;
     },
   });
+  // The run's header and its thread children (runs/runSources.ts), the new
+  // branch among them; a failed header write is only logged.
+  syncRunHeader(input.runId);
   return { childNodeId, session, forkKind, ...(priorPermission ? { priorPermission } : {}), release };
 }

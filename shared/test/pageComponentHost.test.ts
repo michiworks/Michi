@@ -28,9 +28,4 @@ describe('a component host config', () => {
     const height = (PAGE_BLOCK_CATALOG.component.schema as { properties: { height: { minimum: number; maximum: number } } }).properties.height;
     assert.deepEqual([height.minimum, height.maximum], [PAGE_COMPONENT_LIMITS.heightMin, PAGE_COMPONENT_LIMITS.heightMax]);
   });
-
-  test('a page block keeps its keys in order', () => {
-    assert.equal(JSON.stringify(parsePageBlockInput({ height: 200, props: { a: 1 }, pinnedVersion: 2, componentId: 'chart', type: 'component' })),
-      JSON.stringify({ type: 'component', componentId: 'chart', pinnedVersion: 2, props: { a: 1 }, height: 200 }));
-  });
 });

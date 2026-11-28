@@ -26,6 +26,107 @@ function patchModule<T extends Record<string, any>, K extends keyof T>(
   });
 }
 
+test('Pi refreshes Agent Run tools between turns without losing its other tools or Run allow-list', async () => {
+  configureRuntimeDeps({
+    historyStore: { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null },
+    providerKeys: { getProviderApiKey: () => 'test-key' },
+    agentConfig: {
+      getAgentConfig: () => ({ runtime: 'pi', provider: 'deepseek', modelByRuntime: {}, reasoningByRuntime: {} }),
+      resolveModel: () => 'test-model', resolveReasoning: () => undefined,
+    },
+    dataDir: '/tmp/pi-agent-run-tools',
+  });
+  const aiPath = require.resolve('../src/agents/pi/piAi');
+  const piTools = require('../src/agents/pi/piTools') as typeof import('../src/agents/pi/piTools');
+  const Type = (await require(aiPath).loadPiTypebox()).Type;
+  patchModule(aiPath, 'loadPiAi', async () => ({
+    Type, clampThinkingLevel: () => undefined,
+    getModel: () => ({ contextWindow: 1000 }), streamSimple: () => {},
+  }));
+  patchModule(require.resolve('../src/services/piMcpConfig'), 'readPiMcpServers', () => []);
+  const otherTool = { name: 'read', execute: async () => ({ content: [] }) };
+  patchModule(require.resolve('../src/agents/pi/piTools'), 'buildPiTools', (options: any) => [
+    otherTool,
+    ...(options.agentRunTools ? piTools.buildPiAgentRunTools(options.agentRunTools, Type, true) : []),
+  ]);
+  const catalogs: string[][] = [];
+  patchModule(aiPath, 'loadPiAgentCore', async () => ({
+    Agent: class {
+      state: any;
+      private listener?: (event: unknown) => void;
+      constructor(options: any) { this.state = options.initialState; }
+      subscribe(listener: (event: unknown) => void) { this.listener = listener; return () => {}; }
+      updateTools(tools: unknown[]) { this.state.tools = tools; }
+      async prompt() {
+        catalogs.push(this.state.tools.map((tool: { name: string }) => tool.name));
+        this.listener?.({ type: 'agent_end' });
+      }
+      abort() {}
+    },
+  }));
+  const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
+  let enabled = false;
+  const session = new PiSession('attempt-tools', {
+    bridge: { agentRunToolsForSession: () => enabled ? { invoke: async () => ({ ok: true }) } : null },
+    preamble: '', cwd: '/tmp', workspaceId: 'workspace', ownerUserId: 'user',
+    owner: runOwner('run-tools', 'attempt-tools'), toolProfile: { allowedToolNames: ['read', 'check_agent'] },
+    permissionBroker: { requestPermission: async () => 'allow_once' }, enableFollowUps: false,
+  });
+  try {
+    for (const on of [false, true, true, false]) {
+      enabled = on;
+      for await (const _event of session.send('question')) { /* drain */ }
+    }
+    assert.deepEqual(catalogs, [['read'], ['read', 'check_agent'], ['read', 'check_agent'], ['read']]);
+  } finally { await session.dispose(); }
+});
+
+test('Pi keeps submit_result on later turns: the per-turn refresh drops only the MCP and Agent Run tools', async () => {
+  configureRuntimeDeps({
+    historyStore: { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null },
+    providerKeys: { getProviderApiKey: () => 'test-key' },
+    agentConfig: {
+      getAgentConfig: () => ({ runtime: 'pi', provider: 'deepseek', modelByRuntime: {}, reasoningByRuntime: {} }),
+      resolveModel: () => 'test-model', resolveReasoning: () => undefined,
+    },
+    dataDir: '/tmp/pi-submit-result-tools',
+  });
+  const aiPath = require.resolve('../src/agents/pi/piAi');
+  const Type = (await require(aiPath).loadPiTypebox()).Type;
+  patchModule(aiPath, 'loadPiAi', async () => ({
+    Type, clampThinkingLevel: () => undefined,
+    getModel: () => ({ contextWindow: 1000 }), streamSimple: () => {},
+  }));
+  patchModule(require.resolve('../src/services/piMcpConfig'), 'readPiMcpServers', () => []);
+  const catalogs: string[][] = [];
+  patchModule(aiPath, 'loadPiAgentCore', async () => ({
+    Agent: class {
+      state: any;
+      private listener?: (event: unknown) => void;
+      constructor(options: any) { this.state = options.initialState; }
+      subscribe(listener: (event: unknown) => void) { this.listener = listener; return () => {}; }
+      updateTools(tools: unknown[]) { this.state.tools = tools; }
+      async prompt() {
+        catalogs.push(this.state.tools.map((tool: { name: string }) => tool.name));
+        this.listener?.({ type: 'agent_end' });
+      }
+      abort() {}
+    },
+  }));
+  const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
+  const session = new PiSession('attempt-submit', {
+    bridge: { agentRunToolsForSession: () => ({ invoke: async () => ({ ok: true }) }) },
+    preamble: '', cwd: '/tmp', workspaceId: 'workspace', ownerUserId: 'user',
+    owner: runOwner('run-submit', 'attempt-submit'), toolProfile: { allowedToolNames: ['read', 'submit_result'] },
+    permissionBroker: { requestPermission: async () => 'allow_once' }, enableFollowUps: false,
+  });
+  try {
+    for (let turn = 0; turn < 3; turn += 1) for await (const _event of session.send('question')) { /* drain */ }
+    assert.equal(catalogs.length, 3);
+    for (const catalog of catalogs) assert.deepEqual([...catalog].sort(), ['read', 'submit_result']);
+  } finally { await session.dispose(); }
+});
+
 afterEach(() => {
   while (restores.length > 0) {
     restores.pop()?.();

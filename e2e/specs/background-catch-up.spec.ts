@@ -68,3 +68,55 @@ test('a window back in the foreground shows a self-turn the feed never delivered
   }, { timeout: 15_000, intervals: [500] }).toBe(1);
   expect(cursorReads.every((chatIds) => chatIds.includes('n-catch'))).toBe(true);
 });
+
+test('an Agent Run handoff stays out of the transcript both live and after reload', async ({ page }) => {
+  const nodeId = 'n-catch';
+  const turnId = 'agent-watch-watch-1';
+  const assistantId = `self-${nodeId}-${turnId}`;
+  const text = 'Background Agent work reached its Watch condition.';
+  const metadata = { agentRunWake: { kind: 'end', runIds: ['run-a', 'run-b'] } };
+  const stored = [
+    ...before,
+    { ...row(2, 'user', text), id: `u-${assistantId}`, metadata: JSON.stringify(metadata) },
+    { ...row(3, 'assistant', 'Both results arrived.'), id: assistantId },
+  ];
+  let completed = false;
+  let deliver!: (body: string) => void;
+  const feed = new Promise<string>((resolve) => { deliver = resolve; });
+  await installMockApi(page, {
+    workspaces: [workspace(before.length, 'turn-1', 3)],
+    backgroundFeed: (connection) => connection === 1 ? feed : ': keepalive\n\n',
+    custom: async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/workspaces/ws/trees/tree/messages') {
+        const messages = completed ? stored : before;
+        await route.fulfill({ json: { messages, pages: [{ nodeId, total: messages.length, before: null }], turns: [] } });
+      } else if (path === '/api/workspaces/ws') {
+        await route.fulfill({ json: completed ? workspace(stored.length, turnId, 2) : workspace(before.length, 'turn-1', 3) });
+      } else return false;
+      return true;
+    },
+  });
+  const openThread = () => page.getByTestId('workspace-row-ws').getByText('Self-turn thread', { exact: true }).click();
+  const checkHandoff = async () => {
+    await expect(page.getByText('Both results arrived.', { exact: true })).toBeVisible();
+    // Michi's prompt to the agent is left out: the woken reply continues the one before it.
+    await expect(page.getByText(text)).toHaveCount(0);
+    await expect(page.locator('.mm-plan-result')).toHaveCount(0);
+    await expect(page.locator('[data-msg-id="m1"]')).toHaveAttribute('data-run-part', 'true');
+    await expect(page.locator(`[data-msg-id="${assistantId}"]`)).toHaveAttribute('data-run-end', 'true');
+    await expect(page.locator('.terminal-message-user')).toHaveText(before[0].content);
+  };
+  await page.goto('/');
+  await openThread();
+  await expect(page.getByText(before[1].content, { exact: true })).toBeVisible();
+  const frame = (event: string, seq: number, data: Record<string, unknown>) =>
+    `event: ${event}\ndata: ${JSON.stringify({ chatId: nodeId, nodeId, turnId, assistantId, seq, ...data })}\n\n`;
+  deliver(frame('turn_start', 0, { selfInitiated: true, userText: text, userMetadata: metadata })
+    + frame('chunk', 1, { text: 'Both results arrived.' }) + frame('done', 2, { persisted: true }));
+  await checkHandoff();
+  completed = true;
+  await page.reload();
+  await openThread();
+  await checkHandoff();
+});

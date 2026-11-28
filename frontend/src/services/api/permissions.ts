@@ -9,6 +9,8 @@ export interface PermissionRequest {
   detail?: string;
   options: PermissionOption[];
   source?: string;
+  /** When the wait began, on this window's clock (rendererTimeOf the frame's observedAt); memory only. */
+  since?: number;
 }
 
 // ── Permission Response API ──

@@ -5,6 +5,8 @@ import {
   isWorkflowRunTerminal,
   type BackgroundSubagentsEndedV1,
   type BackgroundSubagentsUpdateV1,
+  type BackgroundTaskInfo,
+  type BackgroundTasksUpdateV1,
   type WorkflowAction,
   type WorkflowRunDtoV1,
   type WorkflowRunStatus,
@@ -17,6 +19,17 @@ import {
   subscribeWorkflowRuns,
 } from '../services/api/workflowRuns';
 import { createReconnectingFeed } from '../services/api/sseFeed';
+import { HttpResponseError } from '../services/api/httpError';
+import {
+  actOnWorkflowWait,
+  cancelWorkflowScript,
+  changeWorkflowScriptWorktrees,
+  editWorkflowScript,
+  revokeWorkflowTrust,
+  saveWorkflowRunAsTemplate,
+  startWorkflowScript,
+  trustWorkflowTemplate,
+} from '../services/api/workflowScripts';
 import { SseHttpError } from '../services/api/sseParser';
 import { agentResourceKey, type AgentResourceIdentity, type LocatedAgentResource } from './agentIdentity';
 
@@ -42,7 +55,7 @@ export type LocatedWorkflowRun = LocatedAgentResource<WorkflowRunDtoV1>;
  * command (plan edit, Start, Cancel, a thread's; a workflow plan's step Skip,
  * budget Continue, or its preset draft's Save or Discard).
  */
-export type WorkflowPendingKind = WorkflowAction | 'answer' | 'edit' | 'start' | 'cancel' | 'thread' | 'step' | 'budget' | 'save' | 'discard';
+export type WorkflowPendingKind = WorkflowAction | 'answer' | 'edit' | 'start' | 'cancel' | 'thread' | 'step' | 'budget' | 'save' | 'discard' | 'apply' | 'wait';
 
 /** One feed's live background subagents. */
 export interface LiveBackgroundSubagentFeed {
@@ -80,9 +93,16 @@ export interface WorkflowDomainState {
    * Backends from before the event never add one.
    */
   backgroundSubagents: Readonly<Record<string, LiveBackgroundSubagentFeed>>;
+  /**
+   * Chats' background commands per workflow-runs feed (workflowFeedKey):
+   * node id → its list, from the feed's snapshot until its last subscriber
+   * leaves. A reconnect's snapshot replaces it. Backends from before the
+   * event never add one.
+   */
+  backgroundTasks: Readonly<Record<string, ReadonlyMap<string, readonly BackgroundTaskInfo[]>>>;
 }
 
-export const initialWorkflowDomainState: WorkflowDomainState = { runs: {}, pending: {}, errors: {}, backgroundSubagents: {} };
+export const initialWorkflowDomainState: WorkflowDomainState = { runs: {}, pending: {}, errors: {}, backgroundSubagents: {}, backgroundTasks: {} };
 
 export type WorkflowDomainAction =
   | { type: 'upsert'; resources: LocatedWorkflowRun[] }
@@ -92,7 +112,8 @@ export type WorkflowDomainAction =
   /** The feed disconnected at `at` and reconnects: its sets stay, stale (LiveBackgroundSubagentFeed.staleSince). */
   | { type: 'backgroundSubagentsStale'; feedKey: string; at: number }
   /** The feed's liveness is unknown again (its last subscriber left, or the backend refused it). */
-  | { type: 'backgroundSubagentsUnknown'; feedKey: string };
+  | { type: 'backgroundSubagentsUnknown'; feedKey: string }
+  | { type: 'backgroundTasks'; feedKey: string; update: BackgroundTasksUpdateV1 };
 
 export function workflowRunKey(identity: AgentResourceIdentity): string {
   return agentResourceKey(identity);
@@ -197,11 +218,33 @@ export function workflowDomainReducer(state: WorkflowDomainState, action: Workfl
       return { ...state, backgroundSubagents: { ...state.backgroundSubagents, [action.feedKey]: stale } };
     }
     case 'backgroundSubagentsUnknown': {
-      if (!Object.hasOwn(state.backgroundSubagents, action.feedKey)) return state;
+      const hasTasks = Object.hasOwn(state.backgroundTasks, action.feedKey);
+      if (!Object.hasOwn(state.backgroundSubagents, action.feedKey) && !hasTasks) return state;
       const { [action.feedKey]: _dropped, ...backgroundSubagents } = state.backgroundSubagents;
-      return { ...state, backgroundSubagents };
+      const { [action.feedKey]: _droppedTasks, ...backgroundTasks } = state.backgroundTasks;
+      return { ...state, backgroundSubagents, backgroundTasks: hasTasks ? backgroundTasks : state.backgroundTasks };
+    }
+    case 'backgroundTasks': {
+      const backgroundTasks = reduceBackgroundTasks(state.backgroundTasks, action.feedKey, action.update);
+      return backgroundTasks === state.backgroundTasks ? state : { ...state, backgroundTasks };
     }
   }
+}
+
+/** A snapshot replaces the feed's nodes; a change sets the nodes it names, an empty list removing one. */
+function reduceBackgroundTasks(
+  feeds: WorkflowDomainState['backgroundTasks'],
+  feedKey: string,
+  update: BackgroundTasksUpdateV1,
+): WorkflowDomainState['backgroundTasks'] {
+  const previous = Object.hasOwn(feeds, feedKey) ? feeds[feedKey] : undefined;
+  const nodes = new Map(update.snapshot || !previous ? [] : previous);
+  for (const [nodeId, tasks] of Object.entries(update.nodes)) {
+    if (tasks.length === 0) nodes.delete(nodeId);
+    else nodes.set(nodeId, tasks);
+  }
+  if (!update.snapshot && previous && Object.keys(update.nodes).length === 0) return feeds;
+  return { ...feeds, [feedKey]: nodes };
 }
 
 export interface WorkflowDomainApi {
@@ -214,6 +257,41 @@ export interface WorkflowDomainApi {
 const defaultApi: WorkflowDomainApi = {
   get: getWorkflowRun, act: actOnWorkflowRun, answer: answerWorkflowApproval, subscribe: subscribeWorkflowRuns,
 };
+
+/** Script workflows' routes (services/api/workflowScripts.ts); injectable for tests. */
+export interface WorkflowScriptApi {
+  start: typeof startWorkflowScript;
+  edit: typeof editWorkflowScript;
+  cancel: typeof cancelWorkflowScript;
+  changes: typeof changeWorkflowScriptWorktrees;
+  wait: typeof actOnWorkflowWait;
+  save: typeof saveWorkflowRunAsTemplate;
+  trust: typeof trustWorkflowTemplate;
+  revoke: typeof revokeWorkflowTrust;
+}
+
+const defaultScriptApi: WorkflowScriptApi = {
+  start: startWorkflowScript, edit: editWorkflowScript, cancel: cancelWorkflowScript, changes: changeWorkflowScriptWorktrees,
+  wait: actOnWorkflowWait, save: saveWorkflowRunAsTemplate, trust: trustWorkflowTemplate, revoke: revokeWorkflowTrust,
+};
+
+/** Where a finished run's script is saved as /name (U13). */
+export interface WorkflowSaveRequest {
+  workspaceId: string;
+  name: string;
+  source: 'repo' | 'personal';
+}
+
+/** A template version the user reviewed in Settings › Workflows. */
+export interface WorkflowTrustRequest {
+  source: 'repo' | 'personal' | 'builtin';
+  name: string;
+  sha256: string;
+}
+
+function isRevisionMismatch(error: unknown): boolean {
+  return error instanceof HttpResponseError && error.status === 409 && error.code === 'revision_mismatch';
+}
 
 export interface WorkflowDomainStore {
   getState(): WorkflowDomainState;
@@ -233,6 +311,23 @@ export interface WorkflowDomainContextValue {
    * stored when it answers, and a failure becomes the run's error.
    */
   perform(identity: AgentResourceIdentity, kind: WorkflowPendingKind, call: () => Promise<WorkflowRunDtoV1>): Promise<void>;
+  /**
+   * A script plan's Start at the revision its card shows; 'revision_mismatch'
+   * when the agent revised it since, and nothing started.
+   */
+  start(identity: AgentResourceIdentity, expectedRevision: number): Promise<'sent' | 'revision_mismatch'>;
+  /** Michi's edit of a proposed script's meta (U15): the whole new script, over the revision shown. */
+  edit(identity: AgentResourceIdentity, script: string, expectedRevision: number): Promise<void>;
+  cancel(identity: AgentResourceIdentity): Promise<void>;
+  /** An ended script run's worktree changes applied into this checkout, or dropped (U12). */
+  changes(identity: AgentResourceIdentity, action: 'apply' | 'discard'): Promise<void>;
+  /** U5: check a wait now, or stop waiting on it. */
+  wait(identity: AgentResourceIdentity, action: 'check_wait' | 'stop_wait', nodeId: string): Promise<void>;
+  /** U13: a finished run's script saved as /name, which trusts it; the run's card then says where. */
+  save(identity: AgentResourceIdentity, request: WorkflowSaveRequest): Promise<void>;
+  /** Settings › Workflows: trust a reviewed version, or revoke a trust. Rejects with the reason. */
+  trust(backendConnectionId: string, workspaceId: string | null, template: WorkflowTrustRequest): Promise<void>;
+  revoke(backendConnectionId: string, trustId: string): Promise<void>;
 }
 
 const WorkflowDomainContext = createContext<WorkflowDomainContextValue | null>(null);
@@ -263,9 +358,10 @@ export interface EndedBackgroundSubagentsOfWorkspace extends BackgroundSubagents
   workspaceId: string;
 }
 
-export function WorkflowDomainProvider({ children, api = defaultApi, now = Date.now, onBackgroundSubagentsEnded }: {
+export function WorkflowDomainProvider({ children, api = defaultApi, scriptApi = defaultScriptApi, now = Date.now, onBackgroundSubagentsEnded }: {
   children: React.ReactNode;
   api?: WorkflowDomainApi;
+  scriptApi?: WorkflowScriptApi;
   /** When a feed disconnected (LiveBackgroundSubagentFeed.staleSince). Injectable for tests; defaults to `Date.now`. */
   now?: () => number;
   /**
@@ -328,6 +424,9 @@ export function WorkflowDomainProvider({ children, api = defaultApi, now = Date.
           onRun: (run) => dispatch({ type: 'upsert', resources: [{ backendConnectionId, value: run }] }),
           onBackgroundSubagents: (update) => {
             if (!stopped) dispatch({ type: 'backgroundSubagents', feedKey: key, update });
+          },
+          onBackgroundTasks: (update) => {
+            if (!stopped) dispatch({ type: 'backgroundTasks', feedKey: key, update });
           },
           onBackgroundSubagentsEnded: (ended) => {
             if (stopped) return;
@@ -426,9 +525,35 @@ export function WorkflowDomainProvider({ children, api = defaultApi, now = Date.
   const answer = useCallback((identity: AgentResourceIdentity, approvalId: string, optionId: string) =>
     run(identity, 'answer', () => api.answer(identity.backendConnectionId, identity.id, approvalId, optionId)), [api, run]);
 
+  const start = useCallback(async (identity: AgentResourceIdentity, expectedRevision: number) => {
+    let mismatch = false;
+    await run(identity, 'start', () => scriptApi.start(identity.backendConnectionId, identity.id, expectedRevision).catch((error: unknown) => {
+      mismatch = isRevisionMismatch(error);
+      throw error;
+    }));
+    return mismatch ? 'revision_mismatch' as const : 'sent' as const;
+  }, [run, scriptApi]);
+  const edit = useCallback((identity: AgentResourceIdentity, script: string, expectedRevision: number) =>
+    run(identity, 'edit', () => scriptApi.edit(identity.backendConnectionId, identity.id, script, expectedRevision)), [run, scriptApi]);
+  const cancel = useCallback((identity: AgentResourceIdentity) =>
+    run(identity, 'cancel', () => scriptApi.cancel(identity.backendConnectionId, identity.id)), [run, scriptApi]);
+  const changes = useCallback((identity: AgentResourceIdentity, action: 'apply' | 'discard') =>
+    run(identity, action, () => scriptApi.changes(identity.backendConnectionId, identity.id, action)), [run, scriptApi]);
+  const wait = useCallback((identity: AgentResourceIdentity, action: 'check_wait' | 'stop_wait', nodeId: string) =>
+    run(identity, 'wait', () => scriptApi.wait(identity.backendConnectionId, identity.id, action, nodeId)), [run, scriptApi]);
+  // The save answers with the template; the run, read again, says it was saved.
+  const save = useCallback((identity: AgentResourceIdentity, request: WorkflowSaveRequest) =>
+    run(identity, 'save', async () => {
+      await scriptApi.save(identity.backendConnectionId, { ...request, runId: identity.id });
+      return api.get(identity.backendConnectionId, identity.id);
+    }), [api, run, scriptApi]);
+  const trust = useCallback((backendConnectionId: string, workspaceId: string | null, template: WorkflowTrustRequest) =>
+    scriptApi.trust(backendConnectionId, workspaceId, template), [scriptApi]);
+  const revoke = useCallback((backendConnectionId: string, trustId: string) => scriptApi.revoke(backendConnectionId, trustId), [scriptApi]);
+
   const value = useMemo<WorkflowDomainContextValue>(
-    () => ({ store, subscribeWorkspace, load, act, answer, perform: run }),
-    [store, subscribeWorkspace, load, act, answer, run],
+    () => ({ store, subscribeWorkspace, load, act, answer, perform: run, start, edit, cancel, changes, wait, save, trust, revoke }),
+    [store, subscribeWorkspace, load, act, answer, run, start, edit, cancel, changes, wait, save, trust, revoke],
   );
   return <WorkflowDomainContext.Provider value={value}>{children}</WorkflowDomainContext.Provider>;
 }
@@ -720,16 +845,46 @@ export function selectLiveBackgroundSubagents(
 /** selectLiveBackgroundSubagents over the store's current state, for callers that look up many nodes. */
 export type BackgroundSubagentLiveness = (workspaceId: string, nodeId: string) => NodeBackgroundSubagentLiveness;
 
+/** One lookup per feeds object, so every caller over the same feeds holds the same function. */
+const livenessByFeeds = new WeakMap<WorkflowDomainState['backgroundSubagents'], BackgroundSubagentLiveness>();
+
 /**
  * Looks chat nodes' live background subagents up. A new function only when
- * some feed's liveness changes, so run progress does not re-render callers;
- * outside the provider every node is unknown.
+ * some feed's liveness changes, so run progress does not re-render callers,
+ * and the same one for every caller until then, so results derived from it
+ * can be shared (runningWork); outside the provider every node is unknown.
  */
 export function useBackgroundSubagentLiveness(): BackgroundSubagentLiveness {
   const store = useOptionalWorkflowDomain()?.store ?? EMPTY_STORE;
   const select = useCallback(() => store.getState().backgroundSubagents, [store]);
   const feeds = useSyncExternalStore(store.subscribe, select, select);
-  return useMemo(() => (workspaceId, nodeId) => liveBackgroundSubagentsIn(feeds, workspaceId, nodeId), [feeds]);
+  let liveness = livenessByFeeds.get(feeds);
+  if (!liveness) {
+    liveness = (workspaceId, nodeId) => liveBackgroundSubagentsIn(feeds, workspaceId, nodeId);
+    livenessByFeeds.set(feeds, liveness);
+  }
+  return liveness;
+}
+
+const NO_BACKGROUND_TASKS: readonly BackgroundTaskInfo[] = Object.freeze([]);
+
+/** One chat's background commands (shells and Monitor watches); empty when it has none or its feed is not known. */
+export type BackgroundTaskLookup = (workspaceId: string, nodeId: string) => readonly BackgroundTaskInfo[];
+
+/**
+ * Looks chats' background commands up. A new function only when some
+ * feed's commands change; each node's list stays the same array until it
+ * changes. Outside the provider every chat has none.
+ */
+export function useBackgroundTasks(): BackgroundTaskLookup {
+  const store = useOptionalWorkflowDomain()?.store ?? EMPTY_STORE;
+  const select = useCallback(() => store.getState().backgroundTasks, [store]);
+  const feeds = useSyncExternalStore(store.subscribe, select, select);
+  return useMemo(() => (workspaceId, nodeId) => {
+    const key = workflowFeedKey(workspaceId);
+    const feed = Object.hasOwn(feeds, key) ? feeds[key] : undefined;
+    return feed?.get(nodeId) ?? NO_BACKGROUND_TASKS;
+  }, [feeds]);
 }
 
 /**
@@ -738,8 +893,17 @@ export function useBackgroundSubagentLiveness(): BackgroundSubagentLiveness {
  */
 export function useRunningClaudeWorkflow(nodeId: string): boolean {
   const store = useOptionalWorkflowDomain()?.store ?? EMPTY_STORE;
-  const select = useCallback(() => Object.values(store.getState().runs).some((resource) =>
-    resource.value.nodeId === nodeId && resource.value.runtime === 'claude'
-    && (resource.value.status === 'running' || resource.value.status === 'paused')), [store, nodeId]);
+  // Every render and store change reads this; it scans the runs only when they change.
+  const cache = useRef<{ runs: WorkflowDomainState['runs'] | null; nodeId: string; value: boolean }>({ runs: null, nodeId: '', value: false });
+  const select = useCallback(() => {
+    const runs = store.getState().runs;
+    const cached = cache.current;
+    if (cached.runs === runs && cached.nodeId === nodeId) return cached.value;
+    const value = Object.values(runs).some((resource) =>
+      resource.value.nodeId === nodeId && resource.value.runtime === 'claude'
+      && (resource.value.status === 'running' || resource.value.status === 'paused'));
+    cache.current = { runs, nodeId, value };
+    return value;
+  }, [store, nodeId]);
   return useSyncExternalStore(store.subscribe, select, select);
 }

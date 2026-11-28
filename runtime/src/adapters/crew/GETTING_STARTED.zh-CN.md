@@ -106,8 +106,8 @@ Crew 自己的 allowlist、治理策略和全局 YOLO 仍先执行。
 | 审批按钮 | 实际范围 |
 | --- | --- |
 | Deny | 拒绝这一次，不保存授权。 |
-| Allow Once | 只批准当前请求。 |
-| Trust this tool | 为当前 Michi 对话保存该工具的授权，可跨恢复保留。缺少稳定工具身份时禁用。 |
+| Allow once | 只批准当前请求。 |
+| Always allow this tool | 为当前 Michi 对话保存该工具的授权，可跨恢复保留。缺少稳定工具身份时禁用。 |
 | Trust all tools for this session | 只信任当前 Runtime 会话中的工具；不写数据库，会话重建或显式修改权限后失效。 |
 
 想撤销信任：全局模式下重新选 **Ask**，清除该用户的对话授权；单对话模式下
@@ -121,7 +121,7 @@ Crew 自己的 allowlist、治理策略和全局 YOLO 仍先执行。
 3. 发“调用 michi_list_tools，列出当前 Michi 对话可用工具”。
    应出现 MCP 工具结果；仅看到 App 已配置不能证明路由已生效。
 4. 选择 Ask，在临时测试目录请求一个工具操作。
-   低风险读取可能被 Crew 自动批准。出现审批卡后先用 Allow Once，再用 Deny 验证拒绝。
+   低风险读取可能被 Crew 自动批准。出现审批卡后先用 Allow once，再用 Deny 验证拒绝。
 5. 完成一轮后重新打开对话，并试一次历史 fork，确认恢复和分支可继续聊天。
 
 ## 7. 常见问题
@@ -129,6 +129,7 @@ Crew 自己的 allowlist、治理策略和全局 YOLO 仍先执行。
 | 现象 | 检查方式 |
 | --- | --- |
 | Crew setup required | 运行 setup 脚本更新 App，完成 sessionApproval 授权，开启并批准 Stub / Routed，重启 Gateway。 |
+| Reconnect Crew，或报 "token exchange failed (HTTP 403): invalid secret" | Kiro Crew 0.13 要求 owner 重新启用一次 App 才让 Michi 登录。在输入框旁点 Reconnect Crew，或在 Crew Apps 里把 michi-crew-runtime 关掉再打开。Michi 从 Kiro Crew 取回 App 密钥，只放内存。 |
 | Crew 不可用 / 无法建会话 | 检查官方 Gateway 正在运行、App 为 Enabled、Node 和 ACP 构建存在；自定义 Gateway 仅支持 loopback。 |
 | MCP 没有 caller identity / 找不到路由 | 确认官方 Stub / Routed 已开启且批准启动；重启 Gateway，新建测试对话。普通 stdio 配置不能替代官方 caller 路由。 |
 | 安装目录没有 Crew 文件或 Runtime | 升级到包含 Crew 支持的安装版；本地开发合并不会自动发布或更新安装版。 |

@@ -1,6 +1,7 @@
 import { getDb, runInTransaction } from '../db';
 import { recordStructureChange, recordTreeRowChange } from '../structureEvents';
 import { isWorkspaceTombstoned } from './tombstones';
+import { LANDING_TREE_SQL } from '../nodePlacement';
 
 export interface TreeRow {
   id: string;
@@ -98,22 +99,11 @@ export function moveTreeToWorkspace(
     db.prepare('UPDATE trees SET workspace_id = ? WHERE id = ?').run(toWorkspaceId, treeId);
 
     // The source must not keep the moved tree as its active tree: every later
-    // graph command there rejects an active tree from another workspace. Fall
-    // back the way the renderer does (pickLandingTreeId): the most recently
-    // active unarchived tree whose root is live and no page helper, Meta agent
-    // maintenance run or Scheduled-only run, else none. The test fixture
-    // landingTree/cases.json holds both to the same pick.
+    // graph command there rejects an active tree from another workspace. It
+    // lands where the renderer would (LANDING_TREE_SQL), else on none.
     if (fromWorkspaceId !== toWorkspaceId) {
-      db.prepare(`
-        UPDATE workspaces SET active_tree_id = (
-          SELECT t.id FROM trees t JOIN nodes n ON n.id = t.root_node_id
-          WHERE t.workspace_id = workspaces.id AND t.archived_at IS NULL
-            AND n.deleted_at IS NULL AND n.purged_at IS NULL
-            AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
-          ORDER BY t.last_active_at DESC, t.id LIMIT 1
-        )
-        WHERE id = ? AND active_tree_id = ?
-      `).run(fromWorkspaceId, treeId);
+      db.prepare(`UPDATE workspaces SET active_tree_id = (${LANDING_TREE_SQL}) WHERE id = ? AND active_tree_id = ?`)
+        .run(fromWorkspaceId, treeId);
     }
 
     // Nodes: every node carrying this tree_id, regardless of source workspace.

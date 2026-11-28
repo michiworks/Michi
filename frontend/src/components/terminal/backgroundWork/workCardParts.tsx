@@ -1,6 +1,10 @@
 import React, { useEffect } from 'react';
 import type { CardLeafState } from './workflowCardModel';
 import { CheckIcon, CloseIcon } from '../icons';
+import { DisclosureChevron } from '../primitives';
+
+const MONO = 'var(--font-mono)';
+const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
 /**
  * What the Background work drawer's cards share. Not in
@@ -61,6 +65,42 @@ export function useFinishedFold<T extends { active: boolean }>({ items, keyOf, f
   return { inline, tucked, folds, open, toggle };
 }
 
+/**
+ * A card's list band (Subagents, Commands): open, unless the user closed it
+ * or it starts closed (`closedByDefault`: nothing in it has run since the
+ * drawer opened). `closedKey` and `openedKey` record the user's choice in
+ * `openFolds`, so a default that changes does not turn it around. The band
+ * opens by itself while it holds the expanded row (the item the drawer
+ * opened on), and then stays open. Closing it collapses that row.
+ */
+export function useListBand({ closedKey, openedKey, closedByDefault, rowKeys, openFolds, onSetFold, expandedKey, onToggle }: {
+  closedKey: string;
+  openedKey: string;
+  closedByDefault: boolean;
+  rowKeys: readonly string[];
+  openFolds: ReadonlySet<string>;
+  onSetFold: (key: string, open: boolean) => void;
+  expandedKey: string | null;
+  onToggle: (key: string) => void;
+}) {
+  const closed = openFolds.has(closedKey);
+  const opened = openFolds.has(openedKey);
+  const holdsExpanded = expandedKey !== null && rowKeys.includes(expandedKey);
+  const open = holdsExpanded || opened || (!closed && !closedByDefault);
+  useEffect(() => {
+    if (holdsExpanded && !opened) {
+      onSetFold(closedKey, false);
+      onSetFold(openedKey, true);
+    }
+  }, [holdsExpanded, opened, closedKey, openedKey, onSetFold]);
+  const toggle = () => {
+    if (open && holdsExpanded && expandedKey) onToggle(expandedKey);
+    onSetFold(open ? openedKey : closedKey, false);
+    onSetFold(open ? closedKey : openedKey, true);
+  };
+  return { open, toggle };
+}
+
 export const GLYPH_BOX: React.CSSProperties = { width: 10, flexShrink: 0, display: 'inline-flex', justifyContent: 'center', alignItems: 'center', alignSelf: 'center', lineHeight: 1 };
 
 /** A row's state mark. Running is a card's default: the chip carries the one running light, and the column stays empty. */
@@ -94,5 +134,59 @@ export function SegmentStrip({ segments, fixed = false }: { segments: ReadonlyAr
         <span key={segment.key} title={segment.title} style={{ ...(fixed ? { flex: '0 1 12px', minWidth: 2 } : { flex: 1 }), borderRadius: 'var(--ui-radius-sm)', background: SEGMENT_COLOR[segment.state], transition: 'background-color var(--t-enter) ease-out' }} />
       ))}
     </div>
+  );
+}
+
+/**
+ * A card band: its title, the segments of what it lists, a count, and the
+ * disclosure chevron. Commands' card uses it, and the workflow card draws
+ * each stage as one, its number as the `mark` before the title.
+ */
+export function Band({ title, mark, segments, count, label, open, controls, onClick, testId, stacked, done, attrs }: {
+  title: string;
+  /** Drawn before the title: a workflow stage's number. */
+  mark?: React.ReactNode;
+  segments: React.ReactNode;
+  /** What the band says after its segments: how many, and how many failed. */
+  count: { text: string; failed: number };
+  label: string;
+  open: boolean;
+  controls: string;
+  /** Absent for a band with nothing under it yet: it is a line, with no chevron. */
+  onClick?: () => void;
+  testId: string;
+  stacked: boolean;
+  /** Nothing under it runs: its title steps back like a finished phase's. */
+  done: boolean;
+  /** Data attributes the band carries for its card (a stage's state). */
+  attrs?: Record<`data-${string}`, string | undefined>;
+}) {
+  const style: React.CSSProperties = {
+    display: 'grid', gridTemplateColumns: 'fit-content(46%) minmax(24px, 1fr) auto 10px', alignItems: 'center', columnGap: 12,
+    width: '100%', minWidth: 0, minHeight: stacked ? 44 : 36, padding: '0 16px', border: 0,
+    borderBottom: open ? '1px solid var(--term-line)' : 0, borderRadius: 0, color: 'inherit', font: 'inherit', textAlign: 'left',
+  };
+  const content = (
+    <>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        {mark}
+        <span style={{ ...ellipsis, fontSize: 'var(--fs-md)', fontWeight: 600, color: done ? 'var(--term-mid)' : 'var(--term-fg)' }}>{title}</span>
+      </span>
+      {segments}
+      <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-mid)', whiteSpace: 'nowrap', textAlign: 'right' }}>
+        {count.text}
+        {count.failed > 0 && <span style={{ color: 'var(--term-danger-text)' }}> · {count.failed} failed</span>}
+      </span>
+      {onClick ? <DisclosureChevron open={open} style={{ justifySelf: 'end', fontSize: 'var(--fs-xs)', color: 'var(--term-faint)' }} /> : <span />}
+    </>
+  );
+  if (!onClick) {
+    return <div role="group" data-testid={testId} {...attrs} aria-label={label} className="workflow-phase-band" style={style}>{content}</div>;
+  }
+  return (
+    <button type="button" data-testid={testId} {...attrs} aria-expanded={open} aria-controls={open ? controls : undefined} aria-label={label}
+      onClick={onClick} className="workflow-phase-band" style={style}>
+      {content}
+    </button>
   );
 }

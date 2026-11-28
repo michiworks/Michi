@@ -70,8 +70,8 @@ const CLAUDE_NAMES: Array<[string, string, string, string]> = [
   ['MultiEdit', 'edit', 'filesystem_write', 'edit'],
   ['NotebookEdit', 'edit', 'filesystem_write', 'edit'],
   ['Write', 'write', 'filesystem_write', 'write'],
-  ['WebFetch', 'WebFetch', 'external_action', 'WebFetch'],
-  ['WebSearch', 'WebSearch', 'external_action', 'WebSearch'],
+  ['WebFetch', 'WebFetch', 'browse', 'WebFetch'],
+  ['WebSearch', 'WebSearch', 'browse', 'WebSearch'],
   ['Agent', 'Agent', 'external_action', 'Agent'],
   ['Task', 'Task', 'external_action', 'Task'],
   ['TaskOutput', 'TaskOutput', 'external_action', 'TaskOutput'],
@@ -261,6 +261,14 @@ test('Kiro sends the broker canonical built-in names; chat grant keys are unchan
   }
 });
 
+test('a headless Kiro reply requires the registered Michi MCP identity even with a matching title', () => {
+  const call = { title: '@michi/send_agent_input' };
+  const meta = (serverName: string) => ({ kiro: { mcpTool: { identity: { serverName, toolName: 'send_agent_input' } } } });
+  assert.equal(kiroBrokerToolName(call, meta('michi')), '@michi/send_agent_input');
+  assert.notEqual(kiroBrokerToolName(call, meta('other')), '@michi/send_agent_input');
+  assert.notEqual(kiroBrokerToolName(call), '@michi/send_agent_input');
+});
+
 test('Kiro names every tool of Michi\'s own MCP server for the chat policy; the broker names an exact Michi title the same way, as an external action (W4 failure 2)', async () => {
   // [label, request, calledAs, chat name]
   const rows: Array<[string, { toolCall: unknown; meta?: unknown }, string | undefined, string | undefined]> = [
@@ -315,6 +323,9 @@ const KIRO_CALLED_AS: Array<[string, { toolCall: unknown; meta?: unknown }, stri
   ['no tool_call update', v2Request('Running: echo hi'), undefined, 'unknown', 'external_action'],
   // Provider metadata and v3's tool id still come first.
   ['v3 tool id', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'fs_write' } } }, 'shell', 'write', 'filesystem_write'],
+  // kiro-cli 3.5 and 3.6 list a folder and find a file by name with these ids: reads, not unknown actions.
+  ['v3 list_directory', { toolCall: { title: 'List Directory' }, meta: { kiro: { toolId: 'list_directory' } } }, undefined, 'ls', 'read'],
+  ['v3 file_search', { toolCall: { title: 'File Search' }, meta: { kiro: { toolId: 'file_search' } } }, undefined, 'glob', 'search'],
   ['provider name', { toolCall: { title: 'x' }, meta: { toolName: 'fs_read' } }, 'shell', 'read', 'read'],
   // A shell call titled like a Michi tool is the shell.
   ['v2 shell titled @michi/memory_save', v2Request('@michi/memory_save'), 'shell', 'bash', 'shell_exec'],

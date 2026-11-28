@@ -124,7 +124,7 @@ for (const mode of ['success', 'failed', 'late', 'missing'] as const) {
       await expect(search).toBeFocused();
       await expect(search).toHaveValue('corner');
       await page.screenshot({ path: info.outputPath(`settings-${mode}.png`) });
-      await settings.locator('.ui-overlay-header').getByRole('button', { name: 'Close', exact: true }).click();
+      await settings.locator('.ui-overlay-header button, .settings-window__close').and(page.getByRole('button', { name: 'Close', exact: true })).click();
       await expect(settings).toHaveCount(0);
 
       await page.getByTestId('pane-background-work-badge').click();

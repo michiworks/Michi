@@ -119,7 +119,6 @@ describe('explicit workspace command projection', () => {
     const { project, nodes } = fixture();
     const delta = emptyWorkspaceDirtyDelta();
     delta.nodeIds.add('n1');
-    expect('messageNodeIds' in delta).toBe(false);
     const first = buildExplicitWorkspaceCommands(project, nodes, delta, new Map());
     expect(first.commands.map((command) => command.type)).toEqual(['node.upsert', 'node.patch']);
     expect(first.commands.some((command) => 'messages' in command.payload)).toBe(false);
@@ -150,48 +149,6 @@ describe('explicit workspace command projection', () => {
     const manual = buildExplicitWorkspaceCommands(project, manuallyRenamedNodes, delta, known);
     expect(manual.commands.map((command) => command.type)).toEqual(['node.upsert', 'node.patch']);
     expect(manual.commands[1].payload.title).toBe('User rename');
-  });
-
-  it('indexes dirty edges and artifacts once instead of calling Array.find per id', () => {
-    const { project, nodes } = fixture();
-    let edgeFindCalls = 0;
-    let contextFindCalls = 0;
-    const edges = Array.from({ length: 8 }, (_, index) => ({
-      source: 'n1',
-      target: `n${index + 2}`,
-      kind: 'branch' as const,
-    }));
-    const artifacts = Array.from({ length: 8 }, (_, index) => ({
-      id: `c${index}`,
-      name: `context-${index}`,
-      filePath: `.artifacts/context-${index}.md`,
-      type: 'doc' as const,
-      source: 'user' as const,
-      createdAt: index,
-      updatedAt: index,
-    }));
-    project.edges = new Proxy(edges, {
-      get(target, prop, receiver) {
-        if (prop === 'find') edgeFindCalls += 1;
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-    project.artifacts = new Proxy(artifacts, {
-      get(target, prop, receiver) {
-        if (prop === 'find') contextFindCalls += 1;
-        return Reflect.get(target, prop, receiver);
-      },
-    });
-    const delta = emptyWorkspaceDirtyDelta();
-    for (const edge of edges) delta.edgeUpsertIds.add(`${edge.kind}-${edge.source}-${edge.target}`);
-    for (const context of artifacts) delta.contextUpsertIds.add(context.id);
-
-    const result = buildExplicitWorkspaceCommands(project, nodes, delta, new Map());
-
-    expect(edgeFindCalls).toBe(0);
-    expect(contextFindCalls).toBe(0);
-    expect(result.commands.filter((command) => command.type === 'edge.upsert')).toHaveLength(edges.length);
-    expect(result.commands.filter((command) => command.type === 'context.upsert')).toHaveLength(artifacts.length);
   });
 
   it('writes a newer view mark as a patch of its own, after the upsert that creates the node', () => {

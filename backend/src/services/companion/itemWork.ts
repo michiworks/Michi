@@ -7,9 +7,11 @@
  *   - the user's ✦ (POST /companion/items/:id/work): the message as the user
  *     left it after reading it (Q4), in the workspace they picked;
  *   - Michi's own step (runCompanionPrework, after a CR or pipeline poll):
- *     a review of a CR someone asked the user to review and the cause of a
- *     failing pipeline (Q3), once per CR revision or failure, while Michi
- *     is on, at most PREWORK_RUNNING at a time and PREWORK_DAILY a day.
+ *     a review of a CR someone asked the user to review or by someone the
+ *     user watches (owner, 2026-11-26), and the cause of a failing pipeline
+ *     (Q3), once per CR revision or failure, while Michi is on and the
+ *     source's `prework` switch is, at most PREWORK_RUNNING at a time and
+ *     PREWORK_DAILY a day, PREWORK_WATCHED_DAILY of them watched CRs.
  *
  * Either way the conversation is Michi's work: what would leave the machine
  * there asks (start_conversation marks its first turn; turnGuard.ts), and
@@ -21,9 +23,11 @@ import {
   companionIntentOf,
   companionPrework,
   isOpenCompanionItem,
+  withIntentResultLine,
   type CompanionItemDto,
   type CompanionItemWorkDto,
   type CompanionItemWorkOrigin,
+  type StartedFromSource,
 } from 'michi-shared';
 import { assistantTargetWorkspace } from '../../assistant/identity';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
@@ -40,6 +44,8 @@ const OWNER = LOCAL_AGENT_OWNER_ID;
 const PREWORK_RUNNING = 2;
 /** Michi's own steps started in a day (a rolling 24 hours). */
 const PREWORK_DAILY = 12;
+/** Of those, the reviews of watched CRs, so the reviews asked of the user always find room (owner, 2026-11-26). */
+const PREWORK_WATCHED_DAILY = 6;
 /** An item Michi first saw longer ago than this is not news enough to start on. */
 const PREWORK_MAX_AGE_MS = 3 * 24 * 3_600_000;
 /** The workspace every new conversation without a home goes to (frontend CHATS_WORKSPACE_ID). */
@@ -57,7 +63,7 @@ interface CompanionItemWorkDeps {
    * user's own runtime settings, with `text` as its first message, that Michi
    * does not follow. Rejects with a user-safe message.
    */
-  startConversation?(input: { workspaceId: string; title: string; text: string }): Promise<CompanionStartedWork>;
+  startConversation?(input: { workspaceId: string; title: string; text: string; startedFrom: StartedFromSource }): Promise<CompanionStartedWork>;
   events?: Pick<CompanionEventBus, 'emitChanged'>;
 }
 
@@ -138,8 +144,9 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
   if (!item || !isOpenCompanionItem(item, input.now)) throw notFound('That item is no longer on Today');
   const intent = companionIntentOf(item, input.intent);
   if (!intent) throw invalidRequest(`intent: ${input.intent} is not something Michi can do with this item`);
-  const text = input.text.trim();
-  if (!text) throw invalidRequest('text is required');
+  const typed = input.text.trim();
+  if (!typed) throw invalidRequest('text is required');
+  const text = withIntentResultLine(typed);
   if (text.length > THREAD_MESSAGE_MAX_CHARS) throw invalidRequest(`text is at most ${THREAD_MESSAGE_MAX_CHARS} characters`);
   const workspace = input.workspaceId ? workspaceRow(input.workspaceId) : defaultWorkspaceFor(item);
   if (!workspace) throw invalidRequest(input.workspaceId ? 'workspaceId: Michi can’t start a conversation in that workspace' : 'There is no workspace for Michi to work in');
@@ -149,7 +156,11 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
   starting.add(item.id);
   let started: CompanionStartedWork;
   try {
-    started = await start({ workspaceId: workspace.id, title: intent.title, text });
+    started = await start({
+      workspaceId: workspace.id, title: intent.title, text,
+      // Its first message names Today: Michi's own step, or the user's ✦.
+      startedFrom: { kind: 'today', itemId: item.id, auto: input.origin === 'prework' },
+    });
   } catch (error) {
     throw new CompanionError(409, 'start_failed', error instanceof Error && error.message ? error.message : 'The conversation could not start');
   } finally {
@@ -166,10 +177,15 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
   };
 }
 
+/** Who goes first: a failing pipeline, then a review asked of the user, then a CR the user only watches. */
+const preworkRank = (item: CompanionItemDto): number => (item.subtype === 'pipeline_blocked' ? 0 : item.subtype === 'cr_watched' ? 2 : 1);
+
 /**
  * Michi's own steps (Q3): for each open item that has one and whose key it
- * has not taken yet, newest first, start it while fewer than PREWORK_RUNNING
- * run and the day's PREWORK_DAILY is not used up. Only while Michi is on, and
+ * has not taken yet, failing pipelines first, then the reviews asked of the
+ * user, then watched CRs, the newest first within each, start it while fewer
+ * than PREWORK_RUNNING run and the day's PREWORK_DAILY (watched CRs:
+ * PREWORK_WATCHED_DAILY) is not used up. Only while Michi is on, and
  * never for an item the user already handed over or Michi first saw days
  * ago. Returns how many it started; a start that fails is logged and its key
  * stays free for the next poll.
@@ -181,8 +197,14 @@ export async function runCompanionPrework(now: number): Promise<number> {
   const counts = preworkCounts(now - 24 * 3_600_000);
   let room = Math.min(PREWORK_RUNNING - counts.running, PREWORK_DAILY - counts.started);
   if (room <= 0) return 0;
-  const items = listOpenItems(now).filter((item) => (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale' || item.subtype === 'pipeline_blocked')
-    && item.status !== 'snoozed' && now - item.firstSeenAt <= PREWORK_MAX_AGE_MS);
+  let watchedRoom = PREWORK_WATCHED_DAILY - counts.watched;
+  // A failing pipeline blocks more than a review waits, so it goes first; a review asked of the user before a CR it only watches;
+  // then the newest change, then the id, so the order never depends on ties.
+  const { cr, pipeline } = settings.sources;
+  const items = listOpenItems(now).filter((item) => ((cr.prework && (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale' || item.subtype === 'cr_watched'))
+    || (pipeline.prework && item.subtype === 'pipeline_blocked'))
+    && item.status !== 'snoozed' && now - item.firstSeenAt <= PREWORK_MAX_AGE_MS)
+    .sort((a, b) => preworkRank(a) - preworkRank(b) || b.changedAt - a.changedAt || a.id.localeCompare(b.id));
   const handed = itemWorkFor(items);
   let started = 0;
   for (const item of items) {
@@ -190,7 +212,10 @@ export async function runCompanionPrework(now: number): Promise<number> {
     if (handed.has(item.id) && !handed.get(item.id)!.stale) continue;
     const step = companionPrework(item);
     if (!step || itemWorkKeyTaken(step.key) || starting.has(item.id)) continue;
+    const watched = item.subtype === 'cr_watched';
+    if (watched && watchedRoom <= 0) continue;
     room -= 1;
+    if (watched) watchedRoom -= 1;
     try {
       await startItemWork({ itemId: item.id, intent: step.intent.id, text: step.intent.prompt, origin: 'prework', workKey: step.key, now });
       started += 1;

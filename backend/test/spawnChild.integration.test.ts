@@ -17,7 +17,13 @@ import { loadAgentConfig, updateAgentConfig } from '../src/services/agentConfig'
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { getNode, updateNodeResumeBinding } from '../src/services/dbRepository';
 import { acquireSessionRestoreLock } from '../src/services/nativeResume';
-import { createSpawnChild, type SpawnChildArgs, type SpawnChildDeps } from '../src/services/spawnChild';
+import { branchRoleRefusal, createSpawnChild, spawnRefusal, type SpawnChildArgs, type SpawnChildDeps } from '../src/services/spawnChild';
+import { createAgentToolBridge } from '../src/agents/toolBridge';
+import { createAgentRunToolBridge } from '../src/agents/runToolBridge';
+import { readRunFeedHeader } from '../src/services/runs/runFeedReads';
+import { subscribeRunChanges } from '../src/services/runs/runEvents';
+import { writeDelegationPolicy } from '../src/services/delegationPolicies';
+import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { chatHub, type StartRequestedSelfTurnArgs } from '../src/agents/chatHub';
 import { isRegisteredLiveSession } from '../src/agents/requestedTurnStart';
 import { log } from '../src/services/logger';
@@ -103,8 +109,68 @@ test('a spawned child is a chat under its parent, forked natively, bound, and it
   assert.ok(session, 'the session is registered');
   assert.equal(started.length, 1);
   assert.deepEqual({ ...started[0], session: started[0].session === session },
-    { chatId: child.nodeId, nodeId: child.nodeId, ownerUserId: null, turnId: 'turn-1', text: 'Find the cause', displayText: 'Find the cause', session: true });
+    { chatId: child.nodeId, nodeId: child.nodeId, ownerUserId: null, turnId: 'turn-1', text: 'Find the cause', displayText: 'Find the cause', session: true,
+      userMetadata: { startedFrom: { kind: 'thread', fromNodeId: 'parent', fromTitle: 'Parent' } } });
   const release = await acquireSessionRestoreLock(child.nodeId);
+  release();
+});
+
+test('a topic naming a delegation policy taskClass runs its child on that rule\'s runtime, model and speed, as a pane to talk to', async () => {
+  const parentRuntime = fakeRuntime('codex');
+  const ruleRuntime = fakeRuntime('claude');
+  registerRuntime(parentRuntime);
+  registerRuntime(ruleRuntime);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec' } }) ?? '', /this chat has no delegation policy/);
+  const written = writeDelegationPolicy(LOCAL_AGENT_OWNER_ID, { scope: 'chat', nodeId: 'parent' }, {
+    nativeSubagents: 'prompt',
+    profiles: { fast: { runtimeId: 'claude', modelId: 'rule-model', serviceTier: 'ultrafast' } },
+    rules: [{ taskClass: 'exec', profile: 'fast', access: 'write' }],
+  }, null);
+  assert.equal(written.ok, true);
+  assert.equal(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec' } }), null);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'review' } }) ?? '', /no taskClass "review".*Use one of: exec/);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec', profile: 'fast' } }) ?? '', /both taskClass and profile/);
+
+  const child = await createSpawnChild(parentRuntime, spawnArgs({ role: { taskClass: 'exec' } }), turnDeps());
+  // Another runtime cannot fork the parent's native session: a new one, named for its parent.
+  assert.deepEqual(opened.map((call) => [call.kind, call.opts.parentChatId, call.opts.model]), [['new', 'parent', 'rule-model']]);
+  const node = getNode(child.nodeId)!;
+  assert.deepEqual([node.runtime_id, node.model_id, node.service_tier], ['claude', 'rule-model', 'ultrafast']);
+  assert.equal(started.length, 1);
+  const release = await acquireSessionRestoreLock(child.nodeId);
+  release();
+});
+
+test('spawn_agent with surface thread opens spawn_branches\' child, and check_agent follows its thread Run', async () => {
+  const runtime = fakeRuntime('codex');
+  registerRuntime(runtime);
+  const bridge = createAgentToolBridge({ createChild: (args) => createSpawnChild(runtime, args, turnDeps()), spawnRefusal, branchRoleRefusal });
+  const tools = createAgentRunToolBridge({
+    caller: { kind: 'conversation', ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: 'ws', parentNodeId: 'parent', runtimeSessionId: 'parent' },
+    activeTurns: { resolve: ({ runtimeToolCallId }) => ({ turnId: 'parent-turn', messageId: 'answer', toolCallId: runtimeToolCallId }) },
+    definitions: { discoverEnabled: () => [] },
+    coordinator: { events: { subscribeAll: () => () => {} }, check: () => null } as any,
+    repository: { listRuns: () => [] } as any,
+    watches: {} as any,
+    threadRuns: { get: readRunFeedHeader, subscribe: subscribeRunChanges },
+  });
+  const meta = {
+    runtimeToolCallId: 'call-branch',
+    spawnBranches: (topics: Array<{ title: string; prompt: string }>) => bridge.spawnBranches({ parentChatId: 'parent', cwd: directory, enableFollowUps: true, topics }),
+  };
+  const result = await tools.invoke('spawn_agent', { surface: 'thread', title: 'Look into it', task: 'Find the cause' }, meta);
+  const [run] = result.runs as Array<{ id: string; nodeId: string; link: string; status: string }>;
+  const node = getNode(run.nodeId)!;
+  assert.deepEqual([node.parent_node_id, node.title, node.spawned_by_agent], ['parent', 'Look into it', 1]);
+  assert.deepEqual(started.map((turn) => [turn.nodeId, turn.text]), [[run.nodeId, 'Find the cause']], 'the backend started its one first turn');
+  assert.deepEqual([run.id, run.link, run.status], [`chat-branch:${run.nodeId}`, `michi://node/${run.nodeId}`, 'queued']);
+  const checked = (await tools.invoke('check_agent', { runId: run.id })).run as Record<string, unknown>;
+  assert.deepEqual([checked.surface, checked.title, checked.status, checked.nodeId], ['thread', 'Look into it', 'queued', run.nodeId]);
+  await tools.invoke('spawn_agent', { surface: 'thread', title: 'Look into it', task: 'Find the cause' }, meta);
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM nodes WHERE parent_node_id = 'parent'").get()!.count, 1, 'a retry opens no second branch');
+  await assert.rejects(tools.invoke('spawn_agent', { surface: 'thread', title: 'Other', task: 'x', taskClass: 'review' }, { ...meta, runtimeToolCallId: 'call-role' }),
+    /^Error: spawn_agent: this chat has no delegation policy\. Fix: Leave taskClass and profile out/);
+  const release = await acquireSessionRestoreLock(run.nodeId);
   release();
 });
 

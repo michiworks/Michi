@@ -7,8 +7,6 @@ import {
   formatPlanPrompt,
   formatPlanReview,
   formatPlanSynthesis,
-  REVIEW_ANSWER_MAX_CHARS,
-  REVIEW_TOTAL_MAX_CHARS,
   type PlanFinalAnswer,
 } from '../src/services/multiModel/formatters';
 
@@ -47,8 +45,7 @@ describe('multi-model formatters', () => {
     const body = threadMessageBody(two);
     assert.match(body, /^Below are the answers from A, B, C \(D did not take part\)\./);
     assert.match(body, /### B \(Fresh\)\nshort/);
-    const cap = Math.min(REVIEW_ANSWER_MAX_CHARS, Math.floor(REVIEW_TOTAL_MAX_CHARS / 3));
-    assert.ok(body.includes(`### A (Fork)\n${'x'.repeat(cap)}\n[Truncated. Read the rest with read_pane_output {"nodeId":"n-A","selection":"execution","executionRef":{"kind":"chat_turn","nodeId":"n-A","turnId":"turn-A"}}]`));
+    assert.ok(body.includes(`### A (Fork)\n${'x'.repeat(12_000)}\n[Truncated. Read the rest with read_pane_output {"nodeId":"n-A","selection":"execution","executionRef":{"kind":"chat_turn","nodeId":"n-A","turnId":"turn-A"}}]`));
   });
 
   test('the synthesis reports revisions, failed reviews and the missing branches', () => {

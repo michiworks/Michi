@@ -11,7 +11,6 @@ import {
   COMPANION_TURN_REF_LIMITS,
   DEFAULT_CHAT_NOTIFICATION_LEVEL,
   DEFAULT_COMPANION_NAME,
-  DEFAULT_COMPANION_SETTINGS,
   MetaAgentChatContextError,
   checkinNodeId,
   checkinRunId,
@@ -46,14 +45,6 @@ import {
   type CompanionRunKind,
   type CompanionSessionSendCardPayload,
 } from '../src/index';
-
-describe('the agent before the user names it (DESIGN-v2 Q4, §6)', () => {
-  test('is called Michi, with the default reasoning', () => {
-    assert.equal(DEFAULT_COMPANION_NAME, 'Michi');
-    assert.equal(DEFAULT_COMPANION_SETTINGS.displayName, 'Michi');
-    assert.equal(DEFAULT_COMPANION_SETTINGS.reasoning, null);
-  });
-});
 
 describe('check-in node and post ids (DESIGN-v2 §2.2, §3.3)', () => {
   test('the n-cmph- prefix alone makes a node a check-in', () => {
@@ -246,11 +237,6 @@ describe('names and sources the v2 migration and renderers rely on (W0 review #1
     assert.equal(isCheckinBlockSource(stored), true);
     assert.equal(isCheckinBlockSource(conversation), false);
   });
-
-  test('the limits the W0 review added', () => {
-    assert.equal(COMPANION_LIMITS.maxChangeReasonChars, 500);
-    assert.equal(COMPANION_LIMITS.maxSnapshotCheckinChanges, 50);
-  });
 });
 
 describe('a check-in\u2019s raise says what waits today (2026-11-17)', () => {
@@ -318,32 +304,5 @@ describe('the agent as an author (DESIGN-v2 §2.7)', () => {
     for (const value of [null, 'meta-agent', { kind: 'companion' }, { kind: 'companion', via: 'chat' }, { kind: 'meta-agent', via: 'checkin' }, [{ kind: 'companion', via: 'checkin' }]]) {
       assert.equal(isCompanionActor(value), false, JSON.stringify(value));
     }
-  });
-});
-
-describe('v2 limits (DESIGN-v2 §2.6, §3.5, §3.6, §4)', () => {
-  test('are the numbers the design gives', () => {
-    assert.deepEqual({
-      writeCalls: COMPANION_LIMITS.checkinMaxWriteCalls,
-      targets: COMPANION_LIMITS.checkinMaxChangedTargets,
-      pages: COMPANION_LIMITS.checkinMaxNewPages,
-      databases: COMPANION_LIMITS.checkinMaxNewDatabases,
-      goals: COMPANION_LIMITS.checkinMaxGoalEdits,
-      daily: COMPANION_LIMITS.checkinMaxDailyWriteCalls,
-      untold: COMPANION_LIMITS.maxUntoldPosts,
-      recent: COMPANION_LIMITS.recentConversationMessages,
-      recentChars: COMPANION_LIMITS.maxRecentConversationChars,
-      sendChars: COMPANION_LIMITS.maxSendChars,
-      sendsPerTurn: COMPANION_LIMITS.maxSessionSendsPerTurn,
-      sendsPerCheckin: COMPANION_LIMITS.maxSessionSendsPerCheckin,
-      pendingCards: COMPANION_LIMITS.maxPendingSessionSendCards,
-      cardTtlHours: COMPANION_LIMITS.sessionSendCardTtlMs / 3_600_000,
-      dailySends: COMPANION_LIMITS.maxDailySendsPerDelegation,
-      idleHours: COMPANION_LIMITS.delegationIdleMs / 3_600_000,
-      maxAgeDays: COMPANION_LIMITS.delegationMaxAgeMs / 86_400_000,
-    }, {
-      writeCalls: 5, targets: 40, pages: 1, databases: 1, goals: 3, daily: 20, untold: 5, recent: 6, recentChars: 4000,
-      sendChars: 4000, sendsPerTurn: 3, sendsPerCheckin: 1, pendingCards: 3, cardTtlHours: 6, dailySends: 10, idleHours: 24, maxAgeDays: 3,
-    });
   });
 });

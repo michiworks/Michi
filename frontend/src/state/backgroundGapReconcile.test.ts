@@ -5,6 +5,7 @@ import {
   backgroundReplayCursor,
   nodePageInstallable,
   nodePageLimit,
+  nextTurnSeq,
   readAndInstallNode,
   reconcileBackgroundWorkspaceSnapshot,
   sameGapTargetNode,
@@ -559,11 +560,26 @@ describe('reading a node to install it', () => {
     return { store, options };
   }
 
-  it('reads the structure, then one page of the node, and installs them at once', async () => {
-    const { options } = reader();
-    await expect(readAndInstallNode(options)).resolves.toEqual({ installed: 'installed local' });
+  it.each([null, 'tree-1'])('starts the page alongside the structure only with a tree hint (%s)', async treeIdHint => {
+    let resolve!: (value: ReturnType<typeof structure>) => void;
+    const { options } = reader({ treeIdHint, fetchStructure: () => new Promise(done => { resolve = done; }) });
+    const result = readAndInstallNode(options);
+    expect(options.fetchPage).toHaveBeenCalledTimes(treeIdHint ? 1 : 0);
+    expect(options.install).not.toHaveBeenCalled();
+    resolve(structure());
+    await expect(result).resolves.toEqual({ installed: 'installed local' });
     expect(options.fetchPage).toHaveBeenCalledWith('ws-1', 'tree-1', undefined, options.signal, { nodeId: 'parent', limit: 50 });
     expect(options.install).toHaveBeenCalledWith(expect.objectContaining({ structure: structure(), page: page(), readStartedAt: expect.any(Number) }));
+  });
+
+  it.each(['wrong-tree', 'tree-1'])('discards an unconfirmed page and reads the located tree (%s)', async treeIdHint => {
+    const first = treeIdHint === 'tree-1' ? page('') : page();
+    const confirmed = page();
+    const fetchPage = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(confirmed);
+    const { options } = reader({ treeIdHint, fetchPage });
+    await expect(readAndInstallNode(options)).resolves.toEqual({ installed: 'installed local' });
+    expect(fetchPage.mock.calls.map(call => call[1])).toEqual([treeIdHint, 'tree-1']);
+    expect(vi.mocked(options.install).mock.calls[0][0].page).toBe(confirmed);
   });
 
   it('reads again when the page lacks the node, and gives up once the node moved threads', async () => {
@@ -653,5 +669,24 @@ describe('spacing a chat whose replay gap keeps failing', () => {
     expect(retries.delay(gap)).toBe(4_000);
     retries.settled(gap);
     expect(retries.delay(gap)).toBe(0);
+  });
+});
+
+describe('nextTurnSeq', () => {
+  it('starts a turn neither cursor names at its turn_start', () => {
+    expect(nextTurnSeq(node(), 'turn-a')).toBe(0);
+    expect(nextTurnSeq(node({ lastAppliedBackgroundTurnId: 'older', lastAppliedBackgroundSeq: 40 }), 'turn-a')).toBe(0);
+  });
+
+  it('follows the furthest cursor in the turn, foreground or background', () => {
+    expect(nextTurnSeq(node({ lastAppliedBackgroundTurnId: 'turn-a', lastAppliedBackgroundSeq: 7 }), 'turn-a')).toBe(8);
+    expect(nextTurnSeq(node({
+      lastAppliedBackgroundTurnId: 'turn-a', lastAppliedBackgroundSeq: 7,
+      lastAppliedTurnId: 'turn-a', lastAppliedSeq: 12,
+    }), 'turn-a')).toBe(13);
+    expect(nextTurnSeq(node({
+      lastAppliedBackgroundTurnId: 'older', lastAppliedBackgroundSeq: 30,
+      lastAppliedTurnId: 'turn-a', lastAppliedSeq: 2,
+    }), 'turn-a')).toBe(3);
   });
 });

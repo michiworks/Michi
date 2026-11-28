@@ -1,14 +1,30 @@
 import { useState } from 'react';
 import type { MichiContextItem } from 'michi-shared';
-import { AllThreadsIcon, ChatIcon, CloseIcon, DocIcon } from '../icons';
-import { attachmentChipLabel, VISIBLE_ATTACHMENTS } from '../../../state/assistant/assistantContext';
+import { AllThreadsIcon, ChatIcon, CloseIcon, DocIcon, MonitorIcon, SquareCheckIcon } from '../icons';
+import { attachmentChipLabel, VISIBLE_ATTACHMENTS, type SentContextChip } from '../../../state/assistant/assistantContext';
 import { removeAssistantAttachment, useAssistantComposer } from '../../../state/assistant/assistantComposer';
 import './assistant.css';
 
-function KindIcon({ kind }: { kind: MichiContextItem['kind'] }) {
+function KindIcon({ kind }: { kind: SentContextChip['kind'] }) {
   if (kind === 'block') return <DocIcon size="sm" />;
   if (kind === 'row') return <AllThreadsIcon size="sm" />;
+  if (kind === 'companion_item') return <SquareCheckIcon size="sm" />;
+  if (kind === 'screen') return <MonitorIcon size="sm" />;
   return <ChatIcon size="sm" />;
+}
+
+/** The chips a sent message carried, as the composer showed them, without ×. */
+export function SentAttachmentChips({ chips }: { chips: readonly SentContextChip[] }) {
+  return (
+    <div className="assistant-attachments is-msg" role="group" aria-label="Attached context">
+      {chips.map((chip, index) => (
+        <span key={index} className="assistant-attach is-sent" data-assistant-attachment={chip.kind}>
+          <span className="assistant-attach__icon" aria-hidden="true"><KindIcon kind={chip.kind} /></span>
+          <span className="assistant-attach__text" title={chip.label}>{chip.label}</span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 export function AttachmentChip({ item, onRemove }: { item: MichiContextItem; onRemove: () => void }) {

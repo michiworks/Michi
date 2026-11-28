@@ -51,7 +51,8 @@ const CREW_MEMORY: KiroSessionMemory = {
  * call is named for the Michi tool it runs (crewRelayTools). A new
  * session names its Michi workspace, so the adapter can file it in the
  * Crew sidebar folder of that workspace. A cancel is acknowledged by the
- * Gateway's own stop record when one arrives.
+ * Gateway's own stop record when one arrives. Images reach the agent as file
+ * paths its fs_read opens: the Gateway takes text only.
  */
 export const CREW_KIRO_FLAVOR: AcpAgentFlavor = {
     hostPorts: ['bindings.crewMemory'],
@@ -59,6 +60,7 @@ export const CREW_KIRO_FLAVOR: AcpAgentFlavor = {
         firstMessage: (host, input) => host.prompt.firstTurnPrefix(input),
         metadataChannel: 'inline',
     },
+    promptImages: 'resourceLink',
     sessionInfoEvents: (update) => typeof update.title === 'string' && update.title.trim()
         ? [{ kind: 'title', title: update.title.trim() }] : [],
     nativeSessions: {

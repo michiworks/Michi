@@ -4,7 +4,8 @@ import { isRecord } from '../guards';
 import { parseRichBlock, richChartSchema, type RichBlockContent, type RichChart } from './richBlocks';
 import { parsePageComponentHostConfig } from './components';
 import { parsePageSegmentSources, type PageSegmentSources } from './markdownSegments';
-import { HOME_SECTION_KEYS, type HomeSectionKey } from './home';
+import { parseNoteAnchor, type NoteAnchor } from './noteAnchors';
+import { HOME_SECTION_BLOCK_KEYS, type HomeSectionBlockKey } from './home';
 import { PAGE_CONTAINER_LIMITS as CONTAINER, TOP_LEVEL_ONLY_BLOCK_TYPES, type TopLevelOnlyBlockType } from './containers';
 import { isPageViewId, parsePageViewAction, parsePageViewInteraction, type PageViewAction, type PageViewBlock, type PageViewLinkBlock, type PageViewInteraction } from './viewInteractions';
 export interface BlockSource {
@@ -38,6 +39,8 @@ export type MetricTone = 'default' | 'accent';
 export const METRIC_TONES: readonly MetricTone[] = ['default', 'accent'];
 export type NextStepWho = 'user' | 'agent';
 export const NEXT_STEP_WHO: readonly NextStepWho[] = ['user', 'agent'];
+export type LaneWho = 'user' | 'agent' | 'other';
+export const LANE_WHO: readonly LaneWho[] = ['user', 'agent', 'other'];
 
 export interface MetricItem { label: string; value: string; tone?: MetricTone; note?: string; action?: PageViewAction }
 export interface NextStepItem { who: NextStepWho; text: string; unblocks?: string }
@@ -81,15 +84,30 @@ export const PAGE_BLOCK_LIMITS = {
   unit: 40, amount: 1e15, planActualItems: 20, compareOptions: 6, compareLines: 6, conflictOptions: 6,
   tableColumns: 8, tableRows: 50, tableHeader: 100, cell: 500, criteriaItems: 20,
   chartSeries: 3, chartLabels: 31, chartLabel: 40, galleryItems: 12, url: 2_000, forgotItems: 20, threadNodes: 20,
+  lanes: 6, laneItems: 20, topics: 40, topicDays: 60, topicOpen: 999,
 } as const;
 
 interface HeadingBlock { type: 'heading'; text: string }
-interface MarkdownBlock { type: 'markdown'; text: string; segmentSources?: PageSegmentSources[] }
+/** On a saved page, a note: `anchor` pins it to a spot of the file, `resolved` marks it done (noteAnchors.ts). */
+interface MarkdownBlock { type: 'markdown'; text: string; segmentSources?: PageSegmentSources[]; anchor?: NoteAnchor; resolved?: true }
 interface CalloutBlock { type: 'callout'; text: string; title?: string; tone?: BlockTone }
 interface ChecklistBlock { type: 'checklist'; title?: string; items: Array<{ text: string; done: boolean }> }
 interface MetricsBlock { type: 'metrics'; items: MetricItem[] }
 interface NextStepsBlock { type: 'next-steps'; title?: string; items: NextStepItem[] }
 interface TimelineBlock { type: 'timeline'; title?: string; items: TimelineItem[] }
+/** One card in a lane: a line, an optional note and tag, when, and the page it is about. */
+export interface LaneItem { text: string; note?: string; tag?: string; at?: number | string; pageId?: string }
+/** A column of cards for whoever acts next (`who`); `tone` colors its header. */
+export interface Lane { title: string; who?: LaneWho; tone?: BlockTone; items: LaneItem[] }
+/** Columns of short cards side by side: who acts next, and on what. */
+interface LanesBlock { type: 'lanes'; title?: string; lanes: Lane[] }
+/**
+ * One subject of a workspace: its state (with a tone), one line, how many
+ * things wait on the person (`open`), the days it moved (`activity`) and its page.
+ */
+export interface TopicMapTopic { title: string; state: string; tone?: BlockTone; line?: string; open?: number; activity?: string[]; at?: number | string; pageId?: string }
+/** Tiles for a workspace's subjects, each opening its topic page. */
+interface TopicMapBlock { type: 'topic-map'; title?: string; topics: TopicMapTopic[] }
 interface DatabaseRefBlock { type: 'database-ref'; databaseId: string; viewId?: string }
 interface PageLinkBlock { type: 'page-link'; pageId: string }
 /** A native library component mounted in a page block. A missing pin follows the active library version. */
@@ -114,7 +132,7 @@ interface ThreadsBlock { type: 'threads'; title?: string; nodeIds: string[] }
  * is the view it opens on (its Board when unset). It names no database, so it
  * is no resource reference and may sit inside a container.
  */
-interface HomeSectionBlock { type: 'home-section'; section: HomeSectionKey }
+interface HomeSectionBlock { type: 'home-section'; section: HomeSectionBlockKey }
 interface TaskViewBlock { type: 'task-view'; viewId?: string; title?: string }
 
 /** Containers are content groups, saved and versioned as one top-level block.
@@ -128,6 +146,7 @@ export type ContainerBlock = { type: 'toggle'; title: string; blocks: NestedPage
   | { type: 'grid'; regions: PageGridRegion[] };
 
 export type PageBlockContent = (RichBlockContent | RichChart | ContainerBlock | HeadingBlock | MarkdownBlock | CalloutBlock | ChecklistBlock | MetricsBlock | NextStepsBlock | TimelineBlock
+  | LanesBlock | TopicMapBlock
   | DatabaseRefBlock | PageLinkBlock | ComponentBlock | TaskViewBlock | HomeSectionBlock
   | PlanActualBlock | CompareBlock | ConflictBlock | TableBlock | CriteriaBlock | ChartBlock | GalleryBlock | ForgotBlock | ThreadsBlock | PageViewBlock | PageViewLinkBlock)
   & { interaction?: PageViewInteraction; visibility?: 'detail' };
@@ -201,6 +220,35 @@ function parseTimelineItem(item: Record<string, unknown>): TimelineItem | null {
   if (!exactKeys(item, ['title', 'at', 'detail', 'tone']) || !validText(item.title, MAX_TITLE) || !isTimelineAt(item.at) ||
     !optional(item.detail, (detail) => validText(detail, PAGE_BLOCK_LIMITS.line)) || !optional(item.tone, oneOf(BLOCK_TONES))) return null;
   return { title: item.title, at: item.at, ...present<TimelineItem>(item, ['detail', 'tone']) };
+}
+
+function parseLaneItem(item: Record<string, unknown>): LaneItem | null {
+  if (!exactKeys(item, ['text', 'note', 'tag', 'at', 'pageId']) || !validText(item.text, PAGE_BLOCK_LIMITS.line) || !item.text.trim() ||
+    !optional(item.note, (note) => validText(note, MAX_TITLE)) || !optional(item.tag, (tag) => validText(tag, PAGE_BLOCK_LIMITS.value)) ||
+    !optional(item.at, isTimelineAt) || !optional(item.pageId, validId)) return null;
+  return { text: item.text, ...present<LaneItem>(item, ['note', 'tag', 'at', 'pageId']) };
+}
+
+function parseLane(item: Record<string, unknown>): Lane | null {
+  if (!exactKeys(item, ['title', 'who', 'tone', 'items']) || !validText(item.title, MAX_TITLE) || !item.title.trim() ||
+    !optional(item.who, oneOf(LANE_WHO)) || !optional(item.tone, oneOf(BLOCK_TONES))) return null;
+  const items = parseItems(item.items, PAGE_BLOCK_LIMITS.laneItems, parseLaneItem);
+  return items ? { title: item.title, ...present<Lane>(item, ['who', 'tone']), items } : null;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseTopic(item: Record<string, unknown>): TopicMapTopic | null {
+  if (!exactKeys(item, ['title', 'state', 'tone', 'line', 'open', 'activity', 'at', 'pageId']) || !validText(item.title, MAX_TITLE) || !item.title.trim() ||
+    !validText(item.state, PAGE_BLOCK_LIMITS.value) || !optional(item.tone, oneOf(BLOCK_TONES)) || !optional(item.line, (line) => validText(line, PAGE_BLOCK_LIMITS.line)) ||
+    !optional(item.open, (open) => Number.isSafeInteger(open) && (open as number) >= 0 && (open as number) <= PAGE_BLOCK_LIMITS.topicOpen) ||
+    !optional(item.at, isTimelineAt) || !optional(item.pageId, validId)) return null;
+  if (item.activity !== undefined) {
+    const days = item.activity;
+    if (!Array.isArray(days) || days.length > PAGE_BLOCK_LIMITS.topicDays || new Set(days).size !== days.length
+      || days.some((day) => typeof day !== 'string' || !DAY.test(day) || !isCalendarDay(day))) return null;
+  }
+  return { title: item.title, state: item.state, ...present<TopicMapTopic>(item, ['tone', 'line', 'open', 'activity', 'at', 'pageId']) };
 }
 
 function titled(value: Record<string, unknown>): { title?: string } | null {
@@ -342,10 +390,18 @@ function parseBaseContent(value: Record<string, unknown>, depth: number, budget:
       return exactKeys(value, ['type', 'text']) && validText(value.text, MAX_TITLE)
         ? { type: 'heading', text: value.text } : null;
     case 'markdown': {
-      if (!exactKeys(value, ['type', 'text', 'segmentSources']) || !validText(value.text)) return null;
-      if (value.segmentSources === undefined) return { type: 'markdown', text: value.text };
-      const segmentSources = parsePageSegmentSources(value.text, value.segmentSources);
-      return segmentSources ? { type: 'markdown', text: value.text, segmentSources } : null;
+      if (!exactKeys(value, ['type', 'text', 'segmentSources', 'anchor', 'resolved']) || !validText(value.text)) return null;
+      // A note's place and state are a top-level block's.
+      if ((value.anchor !== undefined || value.resolved !== undefined) && depth !== 0) return null;
+      if (value.resolved !== undefined && value.resolved !== true) return null;
+      const anchor = value.anchor === undefined ? undefined : parseNoteAnchor(value.anchor);
+      if (anchor === null) return null;
+      const segmentSources = value.segmentSources === undefined ? undefined : parsePageSegmentSources(value.text, value.segmentSources);
+      if (segmentSources === null) return null;
+      return {
+        type: 'markdown', text: value.text,
+        ...(segmentSources ? { segmentSources } : {}), ...(anchor ? { anchor } : {}), ...(value.resolved ? { resolved: true as const } : {}),
+      };
     }
     case 'callout':
       if (!exactKeys(value, ['type', 'text', 'title', 'tone']) || !validText(value.text)) return null;
@@ -377,6 +433,18 @@ function parseBaseContent(value: Record<string, unknown>, depth: number, budget:
       if (!exactKeys(value, ['type', 'title', 'items']) || !title) return null;
       const entries = parseItems(value.items, PAGE_BLOCK_LIMITS.timelineItems, parseTimelineItem);
       return entries ? { type: 'timeline', ...title, items: entries } : null;
+    }
+    case 'lanes': {
+      const title = titled(value);
+      if (!exactKeys(value, ['type', 'title', 'lanes']) || !title) return null;
+      const lanes = parseList(value.lanes, 1, PAGE_BLOCK_LIMITS.lanes, record(parseLane));
+      return lanes ? { type: 'lanes', ...title, lanes } : null;
+    }
+    case 'topic-map': {
+      const title = titled(value);
+      if (!exactKeys(value, ['type', 'title', 'topics']) || !title) return null;
+      const topics = parseList(value.topics, 1, PAGE_BLOCK_LIMITS.topics, record(parseTopic));
+      return topics ? { type: 'topic-map', ...title, topics } : null;
     }
     case 'database-ref':
       if (!exactKeys(value, ['type', 'databaseId', 'viewId']) || !validId(value.databaseId) || (value.viewId !== undefined && !validId(value.viewId))) return null;
@@ -454,7 +522,7 @@ function parseBaseContent(value: Record<string, unknown>, depth: number, budget:
       return nodeIds && new Set(nodeIds).size === nodeIds.length ? { type: 'threads', ...title, nodeIds } : null;
     }
     case 'home-section': {
-      if (!exactKeys(value, ['type', 'section']) || !HOME_SECTION_KEYS.includes(value.section as HomeSectionKey)) return null;
+      if (!exactKeys(value, ['type', 'section']) || !HOME_SECTION_BLOCK_KEYS.includes(value.section as HomeSectionBlockKey)) return null;
       return { type: 'home-section', section: value.section as HomeSectionBlock['section'] };
     }
     case 'task-view': {

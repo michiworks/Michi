@@ -3,7 +3,7 @@
  * the two catalogs and the runtime listings behind them, the gates, and a
  * message that runs a skill.
  */
-import './isolatedConfigDir';
+import { isolatedConfigDir } from './isolatedConfigDir';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +21,7 @@ import { ChatManager } from '../src/services/chatManager';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { setupMichiRoutes } from '../src/routes/michi';
 import { setupSkillRoutes } from '../src/routes/skills';
-import { savePreset } from '../src/services/multiModel/graph/presetStore';
+import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { setSkillListingTimingForTests } from '../src/services/skills/catalog';
 import { setBuiltinSkillsForTests } from '../src/services/skills/builtin';
 import { COMPARE_SKILL } from '../src/services/skills/builtin/compare';
@@ -588,44 +588,46 @@ describe('POST /chats/:chatId/message with a skill', () => {
     assert.equal(sent.length, 1);
   });
 
-  test('a workflow preset is in the / menu as Preset while workflow plans are on, and runs by having the agent propose it', async (t) => {
-    process.env.MICHI_WORKFLOW_PLANS = 'on';
-    t.after(() => { delete process.env.MICHI_WORKFLOW_PLANS; });
-    savePreset({ ownerUserId: 'local-user', workspaceId: 'ws-a' }, {
-      name: 'review-loop', title: 'Review loop', whenToUse: 'A change needs a review by another model',
-      args: [{ name: 'task', hint: '<change>', required: true }], slots: [],
-      plan: {
-        title: '', lanes: [{ key: 'author', label: 'Author', runtime: 'claude', context: 'fork', access: 'write' }],
-        steps: [{ id: 'draft', lane: 'author', prompt: 'Draft {task}', inputs: [], minInputs: 0, quorumWaitMin: 0, timeoutMin: 20 }],
-        finish: { kind: 'deliver', step: 'draft' }, limits: {},
-      },
-    }, 1);
+  test('with Workflows on, a workflow template runs from / by having the agent call run_workflow', async (t) => {
+    scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
+    const dir = path.join(isolatedConfigDir, 'workflows');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'ship-it.js'), "export const meta = { name: 'ship-it', description: 'Ships it', args: { task: 'What to ship', rounds: { about: 'Review rounds at most', default: 3 } }, agents: {}, phases: [{ title: 'Ship' }] }\nreturn 1\n");
+    // Roles named by a taskClass or profile resolve only with the chat's delegation policy; its arguments are named all the same.
+    fs.writeFileSync(path.join(dir, 'ship-ruled.js'), "export const meta = { name: 'ship-ruled', description: 'Ships it by the rules', args: { task: 'What to ship', rounds: { about: 'Review rounds at most', default: 3 } }, agents: { fixer: { taskClass: 'implement', access: 'write' }, quick: { profile: 'codex-quick' } }, phases: [{ title: 'Ship', agents: ['fixer', 'quick'] }] }\nreturn 1\n");
+    t.after(() => {
+      scriptWorkflowsFeature.apply(null);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
     fakeRuntime('claude');
     registerSession(liveSession('n-a'), null);
-    const menu = await api('GET', '/skills/catalog?runtimeId=claude&workspaceId=ws-a');
-    assert.deepEqual(menu.body.skills, [{
-      id: 'preset:review-loop', name: 'review-loop', description: 'A change needs a review by another model', origin: 'builtin',
-      sourceLabel: 'Preset', argumentHint: '<change>', userInvocable: true, modelInvocable: false, enabled: true,
-    }]);
-    assert.deepEqual((await api('GET', '/skills?workspaceId=ws-a')).body.skills, [], 'Settings › Skills lists no preset');
-
-    const run = (turnId: string) => post('n-a', {
-      text: 'the retry design', displayText: '/review-loop the retry design', turnId,
-      skill: { id: 'preset:review-loop', name: 'review-loop', args: 'the retry design' },
+    const run = (turnId: string, name: string) => post('n-a', {
+      text: 'the release', displayText: `/${name} the release`, turnId,
+      skill: { id: `preset:${name}`, name, args: 'the release' },
     });
-    assert.equal((await run('turn-preset')).status, 200);
-    const skill = sent[0].skill as { body: string };
-    assert.deepEqual({ ...skill, body: undefined }, { id: 'preset:review-loop', name: 'review-loop', origin: 'builtin', body: undefined, args: 'the retry design' });
-    assert.match(skill.body, /^The user ran the workflow preset \/review-loop\. Call propose_multi_model_plan with preset "review-loop" and args\.task set to their request, exactly as written:\n\n\$ARGUMENTS\n/);
-    assert.deepEqual(storedSkills('n-a'), [{ id: 'preset:review-loop', name: 'review-loop', origin: 'builtin', args: 'the retry design' }]);
 
-    process.env.MICHI_WORKFLOW_PLANS = 'off';
-    assert.deepEqual((await api('GET', '/skills/catalog?runtimeId=claude&workspaceId=ws-a')).body.skills, []);
-    const off = await run('turn-preset-off');
-    assert.deepEqual([off.status, JSON.parse(off.text)], [404, {
-      error: 'Couldn’t run /review-loop: it’s no longer one of your workflow presets.', code: 'skill_not_found',
+    for (const name of ['ship-it', 'ship-ruled', 'review-loop']) {
+      assert.equal((await run(`turn-${name}`, name)).status, 200, name);
+      const skill = sent.at(-1)!.skill as { body: string };
+      assert.deepEqual({ ...skill, body: undefined }, { id: `preset:${name}`, name, origin: 'builtin', body: undefined, args: 'the release' });
+      assert.match(skill.body, new RegExp(`^The user ran the workflow /${name}\\. Call run_workflow with name "${name}" and args\\.task set to their request, exactly as written:\\n\\n\\$ARGUMENTS\\n`));
+      // A trusted recipe starts with the first call: the agent hears its other arguments before it.
+      const others = skill.body.split('\n').filter((line) => line.startsWith('Its other arguments:'));
+      assert.deepEqual(others, name !== 'review-loop'
+        ? ['Its other arguments: rounds (Review rounds at most; 3 when not given). Pass one in args only when the request sets it for this run.']
+        : [], name);
+    }
+    const missing = await run('turn-missing', 'nope');
+    assert.deepEqual([missing.status, JSON.parse(missing.text)], [404, {
+      error: 'Couldn’t run /nope: it’s no longer one of your workflows.', code: 'skill_not_found',
     }]);
-    assert.equal(sent.length, 1);
+
+    scriptWorkflowsFeature.apply(null);
+    const off = await run('turn-template-off', 'ship-it');
+    assert.deepEqual([off.status, JSON.parse(off.text)], [404, {
+      error: 'Couldn’t run /ship-it: it’s no longer one of your workflow presets.', code: 'skill_not_found',
+    }]);
+    assert.equal(sent.length, 3);
   });
 });
 

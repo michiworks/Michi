@@ -6,7 +6,7 @@
 | 验证 | 自动化：frontend 全套、相关 backend 测试、11 个相关 e2e spec 和新增的 `e2e/specs/unified-pages.spec.ts` 通过；真实后端、真实 agent、远端连接和打包应用尚未验证 |
 | 发布 | 见 git：功能合入提交是 `feat/unified-pages` 的 tip |
 
-最后更新：2026-11-21（回收站恢复旧 @名称）
+最后更新：2026-11-24（钉在文件上的笔记）
 
 ## 是什么
 
@@ -44,13 +44,28 @@ Settings › Experimental › Unified pages（服务端偏好 `enableUnifiedPage
 - 结果卡单独排在回执列表上方，不和回执行交错；每条回复只运行一个 HTML 缩略图。
 - 只有聊天 pane 和 Companion 里的输入框按页面列 @；首页、Digest 和新建对话的输入框仍按 Artifact 名称列。
 
+## 笔记：列表和钉在文件上
+
+笔记不再停靠在文件下面或旁边，文件始终占满 pane。
+
+- **列表**：顶栏 Notes 打开一个浮在文件上的列表（`pageview/PageNotes.tsx`），新的在上、输入框在顶；同一人连写的合在一个名字下；只展开最近 3 条，其余收进 Earlier；打了 ✓ 的收进 Done，可以再打开；笔记可编辑（只限自己写的）、删除。Notes 数字和结果卡、目录、工具里的 notesCount 都只数没打 ✓ 的。
+- **钉住**：后端声明 `pageNoteAnchors: 'v1'` 时，笔记块（`markdown`）可以带 `anchor` 和 `resolved: true`（`shared/src/pages/noteAnchors.ts`）。Markdown 选中文字后点旁边的 Note；HTML 和图片先点顶栏 Pin，再点要钉的元素或位置。钉子显示这一处有几条笔记，点开是这一处的讨论串，可以回复、打 ✓、编辑、删除；列表里钉住的笔记会写出位置，点它回到钉子。
+- **HTML**：原型在沙箱里跑，Michi 进不去，所以查看器给整屏的 iframe 注入一段桥接脚本（`pageview/noteBridge.ts`），通过 postMessage 报告点中的元素（selector、标签、文字、元素内的位置），并在滚动、缩放、DOM 变化时报告钉子位置。缩略图和结果卡不带桥接。
+- **文件改了以后**：Markdown 按渲染后的文字找回原文：原位置 → 精确查找（前后文和原位置区分重复）→ 模糊查找（`frontend/src/lib/approxStringMatch.ts`，取自 Hypothesis 用的 approx-string-match，误差 ≤25%，少于 12 个字只做精确查找）；HTML 先按 selector 找、核对文字，再按文字找唯一的同类元素；都找不到就收进列表的 Spot not found，原位置划线显示，不会钉错地方；那里的 Pin again 进入 Pin，下一次点选或选中的文字成为这些笔记的新位置。模糊找到的钉子是虚线，讨论串里写明文件改过。精确找到、但前后文或位置变了的（HTML 元素按文字在别处找到的也算），查看器把新位置悄悄写回笔记（不进撤销记录），下次从那里找。
+- **agent**：read_page 读 Artifact 的页面时会说明 `anchor` 和 `resolved: true`；agent 可以用 edit_page 把笔记钉在一段文字（`{kind:'text', exact}`）或一个 HTML 元素上，或打 ✓。agent 改钉住的笔记却没带 `anchor` 时，后端保留原来的钉子（`shared/src/pages/pageEdit.ts`）。
+- **手机**：列表、讨论串和新钉子的输入框都在底部抽屉（BottomSheet）里。
+- **撤销**：笔记的增删改走页面编辑的撤销记录，删除会弹出带 Undo 的提示，文案写 note。
+- **备份**：钉子和 ✓ 不放在笔记块里，而是放在旁边的 `savedPageNoteMarks`（`backend/src/routes/backup.ts`）；不认识这两个字段的后端照样导入笔记本身，只是变成整页笔记。
+
 ## 已知缺口
 
 - 查看器每次打开只读一次文件，没有刷新按钮。
 - 焦点在 HTML 里时，Esc 退不出全屏（按钮可以）。
 - 引用（外部路径）和 symlink 类 Artifact 仍按现在的方式打开。
 - 结果卡的 Open 不会滚到新加的那条笔记。
-- 1.1：page-embed、page-link 显示标题、锚定到选区的笔记、把已保存页面整理进 Space、在查看器里重命名和删除、退役 Artifacts 抽屉。
+- 不存旧版本文件、不做 diff 映射，图片换了也不提示（2026-11-24 决定不做）。
+- Markdown 的 Source 视图、结果卡和缩略图不显示钉子；只能钉在渲染后的文字上。
+- 1.1：page-embed、page-link 显示标题、把已保存页面整理进 Space、在查看器里重命名和删除、退役 Artifacts 抽屉。
 
 ## 验证记录（2026-11-21）
 

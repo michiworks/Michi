@@ -163,6 +163,7 @@ export class SshTunnelManager {
   private readonly maxRecoveryAttempts: number;
   private readonly recoveryDelayMs: number;
   private readonly log: NonNullable<SshTunnelManagerDeps['logger']>;
+  private readonly connectedListeners = new Set<(connectionId: string) => void>();
 
   constructor(deps: SshTunnelManagerDeps = {}) {
     this.spawnSsh = deps.spawnSsh ?? defaultSpawn;
@@ -270,6 +271,25 @@ export class SshTunnelManager {
     return this.statuses.get(connectionId) ?? { phase: 'disconnected' };
   }
 
+  /**
+   * The API URL of this connection's tunnel while it is connected to the
+   * connection's current target; null otherwise. Unlike apiUrl() it never
+   * starts, restarts or waits for one (settings sync rides only an open tunnel).
+   */
+  connectedApiUrl(connection: BackendConnectionRecord): string | null {
+    const state = this.states.get(connection.id);
+    if (this.status(connection.id).phase !== 'connected' || !state?.localPort
+      || state.configKey !== connectionConfigKey(connection)
+      || (state.process && state.process.exitCode !== null)) return null;
+    return `http://127.0.0.1:${state.localPort}/api`;
+  }
+
+  /** Called each time a tunnel finishes connecting, first or again; returns the unsubscribe. */
+  onConnected(listener: (connectionId: string) => void): () => void {
+    this.connectedListeners.add(listener);
+    return () => { this.connectedListeners.delete(listener); };
+  }
+
   async apiUrl(connection: BackendConnectionRecord, onDiagnostic?: (source: string, message: string) => void): Promise<string> {
     if (connection.transport === 'direct') return connection.apiUrl;
     const configKey = connectionConfigKey(connection);
@@ -351,6 +371,13 @@ export class SshTunnelManager {
         // attempt > 0 until the first healthy probe: a reconnect after a drop.
         this.log.info('tunnel', intent.attempts > 0 ? 'reconnected' : 'connected', { connectionId: connection.id, attempt: intent.attempts });
         this.schedule(connection.id, intent, this.probeIntervalMs, () => { void this.check(connection.id, intent); });
+        // After this attempt's own callers: a listener sees the tunnel as connected.
+        queueMicrotask(() => {
+          if (this.states.get(connection.id) !== state) return;
+          for (const listener of this.connectedListeners) {
+            try { listener(connection.id); } catch { /* a listener cannot break the supervisor */ }
+          }
+        });
         return `http://127.0.0.1:${localPort}/api`;
       } catch (err) {
         const detail = state.stderr.trim();

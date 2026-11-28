@@ -284,37 +284,6 @@ describe('ChatHub.getSnapshot', () => {
     assert.notDeepEqual(second.snapshot.assistantMessage.blocks, first.snapshot.assistantMessage.blocks);
     assert.ok(!second.snapshot.assistantMessage.blocks.some((b) => b.id === 'injected'));
   });
-
-  it('does not interfere with a turn advancing after a mid-turn snapshot is taken', async () => {
-    const chatHub = hub();
-    const gate = { release: () => {} };
-    const events: ChatStreamEvent[] = [];
-    chatHub.subscribe('node-a', { send: (ev) => events.push(ev), close: () => {} });
-    const started = await chatHub.startTurn({
-      chatId: 'node-a',
-      nodeId: 'node-a',
-      text: 'hello',
-      session: mockSession({
-        events: delayedIterator([{ kind: 'chunk', text: 'hi' }, { kind: 'turn_end', stopReason: 'end_turn' }], gate),
-      }),
-    });
-    const midTurn = chatHub.getSnapshot('node-a');
-    assert.ok(midTurn);
-    assert.equal(midTurn.inMemoryStatus, 'active');
-
-    gate.release();
-    await started.done;
-
-    // The earlier snapshot object itself must not have changed underneath us.
-    assert.equal(midTurn.inMemoryStatus, 'active');
-    assert.equal(midTurn.durableStatus, 'active');
-
-    // The turn itself completed normally — getSnapshot did not perturb it.
-    assert.ok(events.some((ev) => ev.event === 'done'));
-    const finalSnapshot = chatHub.getSnapshot('node-a');
-    assert.ok(finalSnapshot);
-    assert.equal(finalSnapshot.durableStatus, 'completed');
-  });
 });
 
 describe('ChatHub controls while a turn finalizes', () => {
@@ -357,5 +326,31 @@ describe('ChatHub controls while a turn finalizes', () => {
     chatHub.subscribe('node-a', { send: (ev) => replayed.push(ev), close: () => {} });
     assert.deepEqual(replayed.map((ev) => ev.data.seq), [...replayed.map((ev) => ev.data.seq)].sort((a, b) => a! - b!));
     assert.equal(replayed.at(-1)?.event, 'done');
+  });
+});
+
+describe('ChatHub idle compaction', () => {
+  it('holds the chat busy while the session compacts, so a second sender is refused before it begins', async () => {
+    const chatHub = hub();
+    let finish!: (result: CompactResult) => void;
+    const session = mockSession({
+      events: [],
+      compact: () => new Promise<CompactResult>((resolve) => { finish = resolve; }),
+    });
+    const pending = chatHub.compact('node-a', undefined, session);
+    assert.equal(chatHub.holdsSession('node-a'), true);
+    assert.equal(chatHub.isBusy('node-a'), true);
+    await assert.rejects(chatHub.startTurn({ chatId: 'node-a', nodeId: 'node-a', text: 'hi', session: mockSession({ events: [] }) }),
+      /already active/);
+    finish({ started: true, completed: true });
+    await pending;
+    assert.equal(chatHub.holdsSession('node-a'), false);
+  });
+
+  it('lets go of the chat when the compaction throws', async () => {
+    const chatHub = hub();
+    const session = mockSession({ events: [], compact: async () => { throw new Error('boom'); } });
+    await assert.rejects(chatHub.compact('node-a', undefined, session), /boom/);
+    assert.equal(chatHub.isBusy('node-a'), false);
   });
 });

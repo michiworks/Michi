@@ -41,6 +41,8 @@ test('the Crew App prompt collects several decisions in one form through its Mic
     assert.match(prompt, /discover show_blocks with michi_list_tools, then use michi_call_tool to show one form/);
     assert.match(prompt, /Use ask_user through michi_call_tool for a small clarification/);
     assert.match(prompt, /end the turn and wait for the next user message/);
+    // The analysis the decisions rest on comes before the block, so the block ends the reply.
+    assert.match(prompt, /as its last step: write the final answer the decisions rest on, metadata lines included, before showing it/);
     // michi.json is static, so it restates the limits checkChatBlocks enforces on a reply.
     assert.ok(prompt.includes(`show one form when available (at most ${CHAT_BLOCK_LIMITS.formFields} fields; ask the rest after the user answers)`));
     assert.match(prompt, /A reply shows at most one block to answer/);

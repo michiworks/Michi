@@ -41,6 +41,21 @@ export const COMPANION_LIMITS = Object.freeze({
   privacyTtlDays: 7,
   awayModeAfterMinutes: 120,
   maxReminders: 20,
+  /** People whose CRs the agent watches besides the user's own (`cr.author` watches): one list read each per poll. */
+  maxCrAuthorWatches: 10,
+  /** CR rules (`cr.rule` watches), and the authors or reviewers one of them names. */
+  maxCrRuleWatches: 10,
+  maxRuleEntries: 10,
+  /**
+   * People and package lists the CR rules may read in one poll, all rules
+   * together (besides the user's own two lists): a team the rule reads person
+   * by person counts each member; a bigger one only narrows a rule.
+   */
+  maxCrRuleReads: 12,
+  /** Package patterns one watch may narrow to. */
+  maxWatchPackages: 10,
+  /** A watch's note (why it is there), one line. */
+  maxWatchNoteChars: 200,
 
   // ── v2 (DESIGN-v2) ───────────────────────────────────────────────────────
   // §2.6.3: what one check-in may write to the user's Pages and databases

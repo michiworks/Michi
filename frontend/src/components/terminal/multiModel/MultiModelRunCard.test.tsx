@@ -123,29 +123,39 @@ afterEach(() => {
 });
 
 describe('MultiModelRunCard: the plan', () => {
-  it('lists each row with its model, Fork/Fresh tag and a prompt that opens on click', () => {
+  it('lists each row with its model, a bordered With context/Fresh tag and its prompt on one line, then the flow and the footer', () => {
     const { card } = renderCard(run(view()));
-    expect(card.textContent).toContain('Multi-model plan');
-    expect(card.textContent).toContain('Needs you');
-    expect(card.textContent).toContain('3 branches start together');
+    // The kind is the article's name and the icon's tip, not a label; "Needs you" is the chip and the left bar.
+    expect(card.getAttribute('aria-label')).toBe('Multi-model plan Memory extraction timing, needs you');
+    expect(card.querySelector('.eb')).toBeNull();
+    expect(card.querySelector('.title')?.textContent).toBe('Memory extraction timing');
+    expect(card.querySelector('.run-chip')?.textContent).toBe('Needs you');
+    expect(card.textContent).not.toContain('branches start together');
     const rows = within(card).getAllByTestId('mm-plan-row');
-    expect(rows.map((row) => row.querySelector('.who')?.textContent)).toEqual(['Codex · GPT-6.1 Sol', 'Kiro · Fable 5.1', 'Pi · Gemini 4 Argon']);
-    expect(within(rows[0]).getByRole('button', { name: 'Fork' }).getAttribute('title')).toBe("Fork: inherits this conversation's history");
+    expect(rows.map((row) => row.querySelector('.who')?.textContent)).toEqual(['Codex GPT-6.1 Sol', 'Kiro Fable 5.1', 'Pi Gemini 4 Argon']);
+    expect(rows.map((row) => row.querySelector('.who b')?.textContent)).toEqual(['Codex', 'Kiro', 'Pi']);
+    expect(within(rows[0]).getByRole('button', { name: 'With context' }).getAttribute('title')).toBe("With context: inherits this conversation's history");
+    expect(within(rows[0]).getByRole('button', { name: 'With context' }).className).toContain('is-bordered');
     expect(within(rows[2]).getByRole('button', { name: 'Fresh' }).getAttribute('title')).toBe('Fresh: only the prompt the agent wrote');
-    const prompt = within(rows[0]).getByRole('button', { name: 'Prompt for Codex' });
-    expect(prompt.getAttribute('title')).toBe('Click to show all');
-    fireEvent.click(prompt);
-    expect(prompt.className).toContain('open');
-    expect(prompt.getAttribute('title')).toBe('Click to collapse');
-    expect(card.textContent).toContain('Review once');
-    expect(card.textContent).toContain('Written by this chat (Opus 5.5) after reading every answer');
-    expect(card.textContent).toContain('Same permissions as this chat (Ask) · Asks you before leaving the plan');
+    // One line, cut with an ellipsis; the whole prompt is its title.
+    const prompt = rows[0].querySelector('.prompt')!;
+    expect(prompt.textContent).toBe('Prompt for Codex');
+    expect(prompt.className).toContain('ellip');
+    expect(prompt.getAttribute('title')).toBe('Prompt for Codex');
+    // Replace and Remove show on the row's hover or focus, and always on touch (.t-reveal).
+    expect(rows[0].classList.contains('t-reveal-host')).toBe(true);
+    expect([...rows[0].querySelectorAll('.t-reveal')].map((button) => button.getAttribute('aria-label'))).toEqual(['Replace Codex · GPT-6.1 Sol', 'Remove Codex · GPT-6.1 Sol']);
+    expect(card.querySelector('.mm-flow')?.textContent).toBe('Answer→Review ×1→CSynthesis');
+    expect(card.querySelector('.mm-foot__meta')?.textContent).toBe('Same permissions as this chat (Ask)');
+    // The primary action is the shared accent Button, not the white-fill chip.
+    expect(within(card).getByRole('button', { name: 'Start 3 branches' }).className).toContain('ui-btn--primary');
+    expect(within(card).getByRole('button', { name: 'Cancel' }).className).toContain('ui-btn--ghost');
   });
 
   it('shows the chat\'s current permission mode while proposed', () => {
     chat.nodes.caller = { projectId: 'ws', permissionMode: 'ask', permissionApproveForMe: true };
     const { card } = renderCard(run(view({ permissionMode: 'yolo' })));
-    expect(card.querySelector('.meta2')?.textContent).toBe('Same permissions as this chat (Ask · Approve for me) · Asks you before leaving the plan');
+    expect(card.querySelector('.mm-foot__meta')?.textContent).toBe('Same permissions as this chat (Ask · Approve for me)');
   });
 
   it.each([
@@ -156,7 +166,7 @@ describe('MultiModelRunCard: the plan', () => {
     Object.assign(prefs, { globalPermissions: true, ...global });
     chat.nodes.caller = { projectId: 'ws', permissionMode: 'ask' };
     const { card } = renderCard(run(view({ permissionMode: 'ask' })));
-    expect(card.querySelector('.meta2')?.textContent).toBe(`Same permissions as this chat (${text}) · Asks you before leaving the plan`);
+    expect(card.querySelector('.mm-foot__meta')?.textContent).toBe(`Same permissions as this chat (${text})`);
   });
 
   it('removes a row through the plan edit, and a removed row offers Undo', async () => {
@@ -169,7 +179,7 @@ describe('MultiModelRunCard: the plan', () => {
     const { card } = renderCard(run(view({ threads: [sol(), fable({ removed: true }), argon()] })));
     const removed = within(card).getAllByTestId('mm-plan-row')[1];
     expect(removed.className).toContain('removed');
-    expect(within(removed).queryByRole('button', { name: 'Fork' })).toBeNull();
+    expect(within(removed).queryByRole('button', { name: 'With context' })).toBeNull();
     expect(within(card).getByRole('button', { name: 'Start 2 branches' })).toBeTruthy();
     fireEvent.click(within(removed).getByRole('button', { name: 'Undo removing Kiro · Fable 5.1' }));
     await waitFor(() => expect(calls()[0]).toEqual([`${base}/plan`, 'PATCH', JSON.stringify({ op: 'restore', key: 't2' })]));
@@ -255,15 +265,18 @@ describe('MultiModelRunCard: the plan', () => {
     expect(onOpenDrawer).not.toHaveBeenCalled();
   });
 
-  it('keeps rows looking the same under a hover (touch) and explains Fork on a tap', () => {
+  it('keeps rows looking the same under a hover (touch) and explains With context on a tap', () => {
     const { card } = renderCard(run(view()));
     const row = within(card).getAllByTestId('mm-plan-row')[0];
     const before = row.outerHTML;
     fireEvent.mouseEnter(row);
     fireEvent.mouseOver(row);
     expect(row.outerHTML).toBe(before);
-    fireEvent.click(within(row).getByRole('button', { name: 'Fork' }));
-    expect(row.textContent).toContain("Fork: inherits this conversation's history");
+    fireEvent.click(within(row).getByRole('button', { name: 'With context' }));
+    expect(row.textContent).toContain("With context: inherits this conversation's history");
+    // The tag explains the context; it does not change it.
+    expect(within(row).getByRole('button', { name: 'With context' }).getAttribute('aria-expanded')).toBe('true');
+    expect(calls()).toEqual([]);
   });
 
   it('read-only: no controls', () => {
@@ -276,16 +289,29 @@ describe('MultiModelRunCard: the plan', () => {
 });
 
 describe('MultiModelRunCard: progress', () => {
-  it('opens only the current step, ticks the chip and lists each row\'s state', () => {
+  it('opens only the current step of the stepper, ticks the chip and lists each row\'s state', () => {
     const onOpenDrawer = vi.fn();
     const { card } = renderCard(run(running(), { approvals: [approval()] }), { onOpenDrawer });
-    expect(screen.getByTestId('mm-started').textContent).toBe('Started the plan · 3 branches · 11:40');
+    // The start time is in the footer, not a line of its own above the card.
+    expect(screen.queryByTestId('mm-started')).toBeNull();
+    expect(card.textContent).not.toContain('Started the plan');
+    expect(screen.getByTestId('mm-start-time').textContent).toBe('· 11:40');
     expect(screen.getByTestId('mm-chip').textContent).toBe('Running1m 12s');
     act(() => { vi.advanceTimersByTime(1_000); });
     expect(screen.getByTestId('mm-chip').textContent).toBe('Running1m 13s');
     // Running breathes like every running dot, and stops with it under reduced motion.
     expect(screen.getByTestId('mm-chip').querySelector('.dot')?.classList.contains('term-dot-i--run')).toBe(true);
-    expect([...card.querySelectorAll('.step > .n')].map((n) => `${n.className}:${n.textContent}`)).toEqual(['n run:1', 'n idle:2', 'n idle:3']);
+    const segments = [...card.querySelectorAll('.mm-stepper > .mm-seg')];
+    expect(segments.map((seg) => [seg.querySelector('.name')?.textContent, seg.getAttribute('data-state'), seg.hasAttribute('data-open')])).toEqual([
+      ['Answer', 'run', true], ['Review', 'idle', false], ['Synthesis', 'idle', false],
+    ]);
+    expect(segments[0].querySelector('.count')?.textContent).toBe('1/3');
+    // A running step's bar is a sliding fill (a CSS class that stops under reduced motion); the pending ones are bare tracks.
+    expect(segments[0].querySelector('.fill')?.classList.contains('is-sliding')).toBe(true);
+    expect(segments[1].querySelector('.fill')?.classList.contains('is-sliding')).toBe(false);
+    // The review has not started, and the synthesis has no rows of its own: nothing to open.
+    expect(segments[1].querySelector('button')).toBeNull();
+    expect(segments[2].querySelector('button')).toBeNull();
     const rows = within(card).getAllByTestId('mm-row');
     // The head line is the row's drawer button; the line and the controls sit outside it.
     expect(rows.map((row) => row.querySelector('button.r1')?.getAttribute('aria-label'))).toEqual(['Codex · GPT-6.1 Sol, Needs you', 'Kiro · Fable 5.1, Answering', 'Pi · Gemini 4 Argon, Answered']);
@@ -295,9 +321,16 @@ describe('MultiModelRunCard: progress', () => {
     expect(rows[1].textContent).toContain('❯ Streaming · estimating credits');
     expect(rows[2].textContent).toContain('Idle batching: dedupe and save tokens.');
     expect(rows[2].querySelector('.t')?.textContent).toBe('48s');
-    // The review has not started: the rows that will review it.
-    expect(card.textContent).toContain('Each branch reads the other answers and may revise its conclusion');
-    expect(card.querySelector('.foot2')?.textContent).toBe('Same permissions as this chat (Ask) · 3 branchesStop all Side by side');
+    // A row in flight has no Stop of its own here (the drawer's row has), nor an answered one Replace model.
+    expect(within(card).queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Replace model' })).toBeNull();
+    // Footer: the models' avatars, the permission and the start time at the left; Side by side and Stop at the right.
+    const meta = card.querySelector('.mm-foot__meta')!;
+    expect(meta.querySelectorAll('.mm-avatar')).toHaveLength(3);
+    expect([...meta.querySelectorAll(':scope > span:not(.mm-avatars)')].map((part) => part.textContent)).toEqual(['· Ask', '· 11:40']);
+    expect(within(card).getByRole('button', { name: /Side by side/ })).toBeTruthy();
+    const stop = within(card).getByRole('button', { name: 'Stop all' });
+    expect(stop.textContent).toBe('Stop');
   });
 
   it('opens the drawer on a row, or on the run from the card\'s background', () => {
@@ -325,12 +358,12 @@ describe('MultiModelRunCard: progress', () => {
     expect(card.getAttribute('data-tap-target')).toBe('true');
     // The workflow card's shell: its press tint and hover lift.
     expect(card.className).toContain('workflow-run-card--opens');
-    const summary = card.querySelector('.steps > .step .sd')!;
+    const footer = card.querySelector('.mm-foot__meta')!;
     const rowLine = within(card).getAllByTestId('mm-row')[0].querySelector('.line')!;
-    for (const target of [summary, rowLine, card.querySelector('.title')!]) {
+    for (const target of [footer, rowLine, card.querySelector('.title')!]) {
       expect(target.closest('[data-tap-target]')).toBe(card);
     }
-    fireEvent.click(summary);
+    fireEvent.click(footer);
     expect(onOpenDrawer).toHaveBeenLastCalledWith();
     fireEvent.click(rowLine);
     expect(onOpenDrawer).toHaveBeenLastCalledWith({ threadKey: 't1', step: 1 });
@@ -364,7 +397,7 @@ describe('MultiModelRunCard: progress', () => {
     expect(onOpenDrawer).toHaveBeenLastCalledWith({ threadKey: 't1', step: 1 });
   });
 
-  it('collapses a done step to its summary and expands it on a click', () => {
+  it('a click on a stepper segment opens that step\'s rows, and again closes them', () => {
     const { card } = renderCard(run(view({
       phase: 'running', startedAt: NOW - 200_000,
       threads: [
@@ -373,20 +406,29 @@ describe('MultiModelRunCard: progress', () => {
         argon({ childNodeId: 'c3', steps: steps(['completed', 'completed'], [{ summary: 'Batch when idle.' }, { summary: 'Accepts the queue.' }]) }),
       ],
     })));
-    const [answer, review] = [...card.querySelectorAll('.steps > .step')];
-    expect(answer.querySelector('.sd')?.textContent).toBe('3 branches · 2 answered · Kiro failed');
-    expect(answer.querySelector('.c-fail')?.textContent).toBe('Kiro failed');
-    expect(within(review as HTMLElement).getByRole('button', { name: /Review once/ }).textContent).toContain('1/2 done');
-    expect(within(review as HTMLElement).getAllByTestId('mm-row')).toHaveLength(3);
+    const segment = (name: RegExp) => within(card).getByRole('button', { name });
+    // The current step, the review, is open; the answer step is done, with a failure in danger text.
+    expect(segment(/^Review/).getAttribute('aria-expanded')).toBe('true');
+    expect(segment(/^Answer/).getAttribute('aria-expanded')).toBe('false');
+    const [answer, review] = [...card.querySelectorAll('.mm-stepper > .mm-seg')];
+    expect(answer.getAttribute('data-state')).toBe('done');
+    expect(answer.querySelector('.count')?.textContent).toBe('2/3 · 1 failed');
+    expect(answer.querySelector('.count .c-fail')?.textContent).toBe('1 failed');
+    expect(review.querySelector('.count')?.textContent).toBe('1/2');
+    expect(within(card).getAllByTestId('mm-row')).toHaveLength(3);
     // The skipped row says why, and offers what its failed answer offers.
-    const skipped = within(review as HTMLElement).getAllByTestId('mm-row')[1];
+    const skipped = within(card).getAllByTestId('mm-row')[1];
     expect(skipped.querySelector('.line')?.textContent).toBe("Didn't take part: Failed in step 1 · Retry · Replace model");
-    fireEvent.click(within(answer as HTMLElement).getByRole('button', { name: /Answer separately/ }));
-    expect(within(answer as HTMLElement).getAllByTestId('mm-row')).toHaveLength(3);
-    expect(within(answer as HTMLElement).getAllByTestId('mm-row')[1].querySelector('.line.err')?.textContent).toBe('kiro-cli is not signed in · Retry · Replace model');
+    fireEvent.click(segment(/^Answer/));
+    expect(segment(/^Answer/).getAttribute('aria-expanded')).toBe('true');
+    expect(segment(/^Review/).getAttribute('aria-expanded')).toBe('false');
+    expect(within(card).getAllByTestId('mm-row').map((row) => row.getAttribute('data-step'))).toEqual(['0', '0', '0']);
+    expect(within(card).getAllByTestId('mm-row')[1].querySelector('.line.err')?.textContent).toBe('kiro-cli is not signed in · Retry · Replace model');
+    fireEvent.click(segment(/^Answer/));
+    expect(within(card).queryAllByTestId('mm-row')).toHaveLength(0);
   });
 
-  it('retries a failed answer whose review was skipped, from the answer step a done run opens', async () => {
+  it('retries a failed answer whose review was skipped, from its column or the answer step a click on a done run opens', async () => {
     const { card } = renderCard(run(view({
       phase: 'completed', startedAt: NOW - 200_000,
       synthesis: { status: 'completed' },
@@ -395,11 +437,23 @@ describe('MultiModelRunCard: progress', () => {
         fable({ childNodeId: 'c2', steps: steps(['failed', 'skipped'], [{ error: 'session expired' }, { error: 'Failed in step 1' }]) }),
       ],
     })));
-    const [answer] = [...card.querySelectorAll('.steps > .step')];
-    const [answered, failed] = within(answer as HTMLElement).getAllByTestId('mm-row');
+    // A finished run opens no step: a column per model, never more columns than answers.
+    expect(card.querySelector('[data-open]')).toBeNull();
+    expect(within(card).queryAllByTestId('mm-row')).toHaveLength(0);
+    expect(within(card).getAllByTestId('mm-col').map((column) => column.dataset.key)).toEqual(['t1', 't2']);
+    expect((card.querySelector('.mm-cols__grid') as HTMLElement).style.getPropertyValue('--cb-at4')).toBe('2');
+    // The failed branch's column keeps its row's Retry and Replace model, under its error.
+    expect(within(card).getAllByTestId('mm-col').map((column) => column.querySelector('.mm-col__fix')?.textContent ?? null)).toEqual([null, 'Retry · Replace model']);
+    // The answer step opens its rows in their place, with the same Retry.
+    fireEvent.click(within(card).getByRole('button', { name: /^Answer/ }));
+    expect(within(card).queryAllByTestId('mm-col')).toHaveLength(0);
+    const [answered, failed] = within(card).getAllByTestId('mm-row');
     expect(within(answered).queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(failed.querySelector('.line.err')?.textContent).toBe('session expired · Retry · Replace model');
-    fireEvent.click(within(failed).getByRole('button', { name: 'Retry' }));
+    // Closed again, the columns are back; the column's Retry retries the branch.
+    fireEvent.click(within(card).getByRole('button', { name: /^Answer/ }));
+    const column = within(card).getAllByTestId('mm-col')[1];
+    fireEvent.click(within(column).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(calls().at(-1)?.slice(0, 2)).toEqual([`${base}/threads/t2/retry`, 'POST']));
   });
 
@@ -485,6 +539,36 @@ describe('MultiModelRunCard: progress', () => {
     expect(chat.actions!.openPanesSideBySide).toHaveBeenCalledWith('caller', ['c1', 'c2', 'c3']);
   });
 
+  it('says on one line under the stepper that the synthesis is being written, and offers Stop only while a branch is in flight', () => {
+    const answered = (steps_: MultiModelStepStatus[]) => view({
+      phase: 'running', startedAt: NOW - 120_000, reviewRounds: 0,
+      threads: [sol({ childNodeId: 'c1', steps: steps(['completed'], [{ summary: 'A' }]) }), fable({ childNodeId: 'c2', steps: steps(steps_, [{ summary: 'B' }]) })],
+      synthesis: { status: 'running', startedAt: NOW - 10_000 },
+    });
+    const { card, rerender } = renderCard(run(answered(['completed'])));
+    // Every branch answered: their answers side by side above the synthesis line.
+    expect(within(card).getAllByTestId('mm-col').map((column) => column.querySelector('.mm-col__text')?.textContent)).toEqual(['A', 'B']);
+    expect(card.querySelector('.mm-cols + .mm-synth')).not.toBeNull();
+    expect(within(card).queryAllByTestId('mm-row')).toHaveLength(0);
+    expect(card.querySelector('.mm-synth')?.textContent).toContain('Opus 5.5 is writing the synthesis…');
+    expect(card.querySelector('.mm-synth .mm-avatar')).not.toBeNull();
+    const [answer, synthesis] = [...card.querySelectorAll('.mm-stepper > .mm-seg')];
+    expect([answer.getAttribute('data-state'), synthesis.getAttribute('data-state')]).toEqual(['done', 'run']);
+    expect(synthesis.querySelector('.fill')?.classList.contains('is-sliding')).toBe(true);
+    // Only the synthesis is left: nothing here to stop, though Side by side stays.
+    expect(within(card).queryByRole('button', { name: 'Stop all' })).toBeNull();
+    expect(within(card).getByRole('button', { name: /Side by side/ })).toBeTruthy();
+    rerender(
+      <WorkflowDomainProvider api={api()}>
+        <MultiModelRunCard run={run(answered(['running']))} identity={identity} />
+      </WorkflowDomainProvider>,
+    );
+    expect(within(screen.getByTestId('multi-model-card')).getByRole('button', { name: 'Stop all' })).toBeTruthy();
+    // A branch still answers: its step's rows, with its live line and Stop.
+    expect(screen.queryAllByTestId('mm-col')).toHaveLength(0);
+    expect(screen.getAllByTestId('mm-row')).toHaveLength(2);
+  });
+
   it('renders outside a chat provider, without Side by side or Open branch', () => {
     chat.actions = null;
     const { card } = renderCard(run(running(), { approvals: [approval()] }));
@@ -525,14 +609,20 @@ describe('MultiModelRunCard: controls', () => {
         fable({ steps: steps(['failed', 'skipped'], [{ error: 'session expired' }, { error: 'Failed in step 1' }]) }),
       ],
     })));
-    fireEvent.click(within(card).getByRole('button', { name: /Review once/ }));
     const row = (key: string, step: number) => card.querySelector(`[data-testid="mm-row"][data-key="${key}"][data-step="${step}"]`) as HTMLElement;
+    // One step's rows are open at a time: open each by its segment.
+    const open = (name: RegExp) => {
+      const segment = within(card).getByRole('button', { name });
+      if (segment.getAttribute('aria-expanded') !== 'true') fireEvent.click(segment);
+    };
+    open(/^Review/);
     // Its review was skipped, but it answered: nothing to replace.
     expect(within(row('t1', 1)).queryByRole('button', { name: 'Replace model' })).toBeNull();
-    for (const step of [0, 1]) {
-      expect((within(row('t2', step)).getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
-      expect((within(row('t2', step)).getByRole('button', { name: 'Replace model' }) as HTMLButtonElement).disabled).toBe(true);
-    }
+    expect((within(row('t2', 1)).getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(row('t2', 1)).getByRole('button', { name: 'Replace model' }) as HTMLButtonElement).disabled).toBe(true);
+    open(/^Answer/);
+    expect((within(row('t2', 0)).getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(row('t2', 0)).getByRole('button', { name: 'Replace model' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('a finished run with a failed branch retries all failed branches through the run', async () => {
@@ -547,7 +637,7 @@ describe('MultiModelRunCard: controls', () => {
 });
 
 describe('MultiModelRunCard: ended runs', () => {
-  it('a completed run opens its last answered step and points to the synthesis below', () => {
+  it("a completed run shows each model's answer side by side and points to the synthesis below", () => {
     const scrolls: unknown[] = [];
     const record = (event: Event) => scrolls.push((event as CustomEvent).detail);
     window.addEventListener('michi:scroll-to-message', record);
@@ -556,21 +646,60 @@ describe('MultiModelRunCard: ended runs', () => {
       const { card } = renderCard(run(view({
         phase: 'completed', startedAt: NOW - 401_000,
         threads: [
-          sol({ steps: steps(['completed', 'completed'], [{ summary: 'A' }, { summary: 'A2' }]) }),
-          argon({ steps: steps(['completed', 'completed'], [{ summary: 'B' }, { summary: 'B2' }]) }),
+          sol({ steps: steps(['completed', 'completed'], [{ startedAt: NOW - 400_000, summary: 'A' }, { endedAt: NOW - 20_000, summary: '每个回合**排队**，合并到开发分支：见 `queue.ts` 和[说明](https://x.test/n)。' }]) }),
+          fable({ steps: steps(['failed', 'skipped'], [{ startedAt: NOW - 400_000, endedAt: NOW - 390_000, error: 'kiro-cli is not signed in', notice: 'The approval waited 5 minutes, so Kiro denied it.' }, {}]) }),
+          argon({ steps: steps(['completed', 'completed'], [{ startedAt: NOW - 400_000, summary: 'B' }, { endedAt: NOW - 160_000, summary: '## Batch\n- idle\n- merge' }]) }),
+          thread('t4', 'claude', 'Claude Code', 'Opus 5.5', { steps: steps(['stopped', 'skipped'], [{ startedAt: NOW - 400_000, endedAt: NOW - 300_000 }, {}]) }),
         ],
         synthesis: { status: 'completed', messageId: 'self-caller-syn' },
       }), { status: 'completed', endedAt: NOW }), { onOpenDrawer });
       expect(screen.getByTestId('mm-chip').textContent).toBe('Done6m 41s');
-      const [answer, review, synthesis] = [...card.querySelectorAll('.steps > .step')];
-      expect(answer.querySelector('.list2')).toBeNull();
-      expect(review.querySelector('.list2')).not.toBeNull();
-      expect(synthesis.textContent).toContain(' Written below ↓');
-      expect([...card.querySelectorAll('.step > .n')].map((n) => n.className)).toEqual(['n ok', 'n ok', 'n ok']);
-      // It scrolls the chat to the synthesis, and does not open the drawer.
-      fireEvent.click(within(synthesis as HTMLElement).getByRole('button', { name: 'Written below ↓' }));
+      expect([...card.querySelectorAll('.mm-stepper > .mm-seg')].map((seg) => seg.getAttribute('data-state'))).toEqual(['done', 'done', 'done']);
+      // No step is open; a column per model in plan order, each with the same parts: who, then its
+      // latest step's words as plain text, its error, or how it ended. No time: the step's rows have it.
+      expect(card.querySelector('[data-open]')).toBeNull();
+      expect(within(card).queryAllByTestId('mm-row')).toHaveLength(0);
+      const columns = within(card).getAllByTestId('mm-col');
+      expect(columns.map((column) => [column.dataset.key, column.querySelector('.who')?.textContent, column.querySelector('.mm-col__text')?.textContent, column.querySelector('.mm-col__text')?.className])).toEqual([
+        ['t1', 'Codex GPT-6.1 Sol', '每个回合排队，合并到开发分支：见 queue.ts 和说明。', 'mm-col__text'],
+        ['t2', 'Kiro Fable 5.1', 'kiro-cli is not signed in', 'mm-col__text c-fail'],
+        ['t3', 'Pi Gemini 4 Argon', 'Batch idle merge', 'mm-col__text'],
+        ['t4', 'Claude Code Opus 5.5', 'Stopped', 'mm-col__text is-quiet'],
+      ]);
+      expect(columns.map((column) => column.querySelector('.t'))).toEqual([null, null, null, null]);
+      expect(columns[0].querySelector('.mm-col__text')?.getAttribute('title')).toBe('每个回合排队，合并到开发分支：见 queue.ts 和说明。');
+      // A Chinese answer wraps between words over its lines, never inside one (CjkWrap, UX-CT-07); English is left as it is.
+      const runs = columns[0].querySelector('.mm-col__text > .cjk-wrap')!.innerHTML.split('<wbr>');
+      expect(runs).toContain('开发');
+      expect(runs.some((run) => run.startsWith('分支'))).toBe(true);
+      expect(columns[2].querySelector('.cjk-wrap')).toBeNull();
+      // The step's notice stays in its column, between the answer and the row's controls.
+      expect([...columns[1].children].map((child) => child.className)).toEqual(['mm-col__open', 'mm-col__notice', 'mm-col__fix']);
+      expect(columns[1].querySelector('.mm-col__notice')?.textContent).toBe('The approval waited 5 minutes, so Kiro denied it.');
+      expect(columns.map((column) => !!column.querySelector('.mm-col__notice'))).toEqual([false, true, false, false]);
+      // Four where three fit go two by two, not three and one.
+      const grid = card.querySelector('.mm-cols__grid') as HTMLElement;
+      expect(['--cb-at2', '--cb-at3', '--cb-at4'].map((name) => grid.style.getPropertyValue(name))).toEqual(['2', '2', '4']);
+      // A column's head and answer are one button, named by who and how it ended, described by what it said; it opens what its step's row opens.
+      fireEvent.click(within(card).getByRole('button', { name: 'Pi · Gemini 4 Argon, Revised', description: 'Batch idle merge' }));
+      // A column that only says how it ended is not described by its name again.
+      expect(within(card).getByRole('button', { name: 'Claude Code · Opus 5.5, Stopped', description: '' })).toBe(columns[3].querySelector('button.mm-col__open'));
+      expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+      expect(onOpenDrawer).toHaveBeenLastCalledWith({ threadKey: 't3', step: 1 });
+      // A click on the column around its button opens the same; one on its row's controls does not.
+      fireEvent.click(columns[0]);
+      expect(onOpenDrawer).toHaveBeenLastCalledWith({ threadKey: 't1', step: 1 });
+      expect(columns[1].querySelector('.mm-col__fix')?.textContent).toBe('Retry · Replace model');
+      fireEvent.click(columns[1].querySelector('.mm-col__fix')!);
+      expect(onOpenDrawer).toHaveBeenCalledTimes(2);
+      onOpenDrawer.mockClear();
+      // One line under the stepper: the synthesis is below. It scrolls the chat there and does not open the drawer.
+      expect(card.querySelector('.mm-synth')?.textContent).toBe('Synthesis below ↓');
+      fireEvent.click(within(card).getByRole('button', { name: 'Synthesis below ↓' }));
       expect(scrolls).toEqual([{ nodeId: 'caller', messageId: 'self-caller-syn' }]);
       expect(onOpenDrawer).not.toHaveBeenCalled();
+      // Only the synthesis can be left: no Stop (and a finished run has none anyway).
+      expect(within(card).queryByRole('button', { name: 'Stop all' })).toBeNull();
     } finally {
       window.removeEventListener('michi:scroll-to-message', record);
     }
@@ -581,9 +710,10 @@ describe('MultiModelRunCard: ended runs', () => {
       phase: 'cancelled', startedAt: NOW - 60_000,
       threads: [sol({ steps: steps(['cancelled', 'pending']) }), fable({ steps: steps(['stopped', 'pending']) })],
     }), { status: 'cancelled', statusDetail: 'Stopped' }));
-    expect([...card.querySelectorAll('.step > .n')].map((n) => `${n.className}:${n.textContent}`)).toEqual(['n stop:', 'n idle:2', 'n idle:3']);
-    const synthesis = [...card.querySelectorAll('.steps > .step')].at(-1) as HTMLElement;
-    expect(synthesis.textContent).toBe('3SynthesisNot written: the run was stopped');
+    expect([...card.querySelectorAll('.mm-stepper > .mm-seg')].map((seg) => [seg.querySelector('.name')?.textContent, seg.getAttribute('data-state')])).toEqual([
+      ['Answer', 'stop'], ['Review', 'idle'], ['Synthesis', 'idle'],
+    ]);
+    expect(card.querySelector('.mm-synth')?.textContent).toBe('Not written: the run was stopped');
     expect(card.querySelector('.status')?.textContent).toBe('StoppedRetry');
   });
 
@@ -596,8 +726,8 @@ describe('MultiModelRunCard: ended runs', () => {
       threads: [sol({ steps: steps(['completed'], [{ summary: 'A' }]) }), late('running')],
     })));
     expect(screen.getByTestId('mm-chip').textContent).toBe('Adding 1 late answer12s');
-    const synthesis = () => [...screen.getByTestId('multi-model-card').querySelectorAll('.steps > .step')].at(-1) as HTMLElement;
-    expect(synthesis().textContent).toContain(' Written below ↓');
+    const synthesis = () => screen.getByTestId('multi-model-card').querySelector('.mm-synth') as HTMLElement;
+    expect(synthesis().textContent).toContain('Synthesis below ↓');
     expect(card.querySelector('.status')).toBeNull();
     const after = (lastAddendumStatus: 'completed' | 'failed', statusDetail?: string) => rerender(
       <WorkflowDomainProvider api={api()}>
@@ -608,22 +738,26 @@ describe('MultiModelRunCard: ended runs', () => {
         }), { status: 'completed', endedAt: NOW, statusDetail })} />
       </WorkflowDomainProvider>,
     );
+    // While the late branch answers, its step's rows; once it answered, its column beside the others.
+    expect(screen.getAllByTestId('mm-row').map((row) => row.dataset.key)).toEqual(['t1', 't2']);
     after('completed');
+    expect(screen.getAllByTestId('mm-col').map((column) => column.dataset.key)).toEqual(['t1', 't2']);
     expect(screen.getByTestId('mm-chip').textContent).toBe('Done5m 20s');
     expect(screen.getByTestId('mm-addendum').textContent).toBe('Added 1 late answer to the synthesis');
     const scrolls: unknown[] = [];
     const record = (event: Event) => scrolls.push((event as CustomEvent).detail);
     window.addEventListener('michi:scroll-to-message', record);
-    fireEvent.click(within(synthesis()).getByRole('button', { name: 'Written below ↓' }));
+    fireEvent.click(within(synthesis()).getByRole('button', { name: 'Synthesis below ↓' }));
     window.removeEventListener('michi:scroll-to-message', record);
     expect(scrolls).toEqual([{ nodeId: 'caller', messageId: 'self-caller-add' }]);
     after('failed', "Couldn't add the late answers: boom");
-    expect(screen.getByTestId('mm-addendum').textContent).toBe("Couldn't add 1 late answer · Retry");
+    expect(screen.getByTestId('mm-addendum').textContent).toBe("Couldn't add 1 late answerRetry");
+    expect(within(screen.getByTestId('mm-addendum')).getByRole('button', { name: 'Retry' })).toBeTruthy();
     // Its Retry sits there, not again under the title.
     expect(screen.getByTestId('multi-model-card').querySelector('.status')?.textContent).toBe("Couldn't add the late answers: boom");
   });
 
-  it('a run whose reviews were all skipped opens the answer step', () => {
+  it('a run whose reviews were all skipped counts the review as skipped, and opens no step', () => {
     const { card } = renderCard(run(view({
       phase: 'completed', startedAt: NOW - 60_000,
       threads: [
@@ -632,11 +766,12 @@ describe('MultiModelRunCard: ended runs', () => {
       ],
       synthesis: { status: 'completed' },
     }), { status: 'completed', endedAt: NOW }));
-    const [answer, review] = [...card.querySelectorAll('.steps > .step')];
-    expect(answer.querySelector('.list2')).not.toBeNull();
-    expect(review.querySelector('.sd')?.textContent).toBe('Skipped · only one answer');
-    // No branch took part: nothing to count ("0/0 done").
-    expect(review.querySelector('.sh .sub')?.textContent).toBe('Skipped');
+    const [answer, review] = [...card.querySelectorAll('.mm-stepper > .mm-seg')];
+    expect(answer.querySelector('.count')?.textContent).toBe('1/2 · 1 failed');
+    // No branch took part: nothing to count ("0/0").
+    expect(review.querySelector('.count')?.textContent).toBe('Skipped');
+    expect(card.querySelector('[data-open]')).toBeNull();
+    expect(card.querySelector('.mm-synth')?.textContent).toBe('Synthesis below');
   });
 
   it('an interrupted run says why and retries; Retry waits while turns settle', async () => {
@@ -692,23 +827,30 @@ describe('MultiModelRunCard: ended runs', () => {
         argon({ childNodeId: 'c3', branchGone: true, steps: steps(['completed', 'stopped'], [{}, { error: 'Branch was deleted' }]) }),
       ],
     })));
-    const review = [...card.querySelectorAll('.steps > .step')][1] as HTMLElement;
-    expect(within(review).getByRole('button', { name: /Review once/ }).querySelector('.sub')?.textContent).toBe('0/1 done');
+    const review = [...card.querySelectorAll('.mm-stepper > .mm-seg')][1] as HTMLElement;
+    expect(review.querySelector('.count')?.textContent).toBe('0/1');
   });
 
-  it('a failed synthesis offers a run Retry in its step', () => {
+  it('a failed synthesis offers a run Retry in its line under the stepper', () => {
     const { card } = renderCard(run(view({
       phase: 'failed', startedAt: NOW - 60_000, reviewRounds: 0,
       threads: [sol({ steps: steps(['completed'], [{ summary: 'A' }]) })], synthesis: { status: 'failed', error: 'boom' },
     }), { status: 'failed', statusDetail: 'The synthesis failed' }));
-    const synthesis = [...card.querySelectorAll('.steps > .step')].at(-1) as HTMLElement;
+    const synthesis = card.querySelector('.mm-synth') as HTMLElement;
     expect(synthesis.textContent).toContain("Couldn't write the synthesis");
     expect(within(synthesis).getByRole('button', { name: 'Retry' })).toBeTruthy();
+    // Every branch answered: their answers side by side, though the synthesis failed.
+    expect(card.querySelector('[data-open]')).toBeNull();
+    expect(within(card).getAllByTestId('mm-col').map((column) => column.dataset.key)).toEqual(['t1']);
+    expect([...card.querySelectorAll('.mm-stepper > .mm-seg')].map((seg) => seg.getAttribute('data-state'))).toEqual(['done', 'fail']);
     expect(screen.getByTestId('mm-chip').textContent).toBe('Failed');
   });
 
   it('a cancelled proposal is one line', () => {
     const { card } = renderCard(run(view({ phase: 'cancelled' }), { status: 'cancelled', statusDetail: 'Replaced by a newer plan' }));
-    expect(card.textContent).toBe('Multi-model planMemory extraction timingReplaced by a newer plan');
+    // The kind is the article's name and the icon's tip, not text.
+    expect(card.textContent).toBe('Memory extraction timingReplaced by a newer plan');
+    expect(card.getAttribute('aria-label')).toBe('Multi-model plan Memory extraction timing, replaced');
+    expect(card.className).toContain('is-compact');
   });
 });

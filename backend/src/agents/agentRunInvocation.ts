@@ -66,64 +66,12 @@ export interface ActiveTurnResolver {
   }): Promise<ActiveTurnAnchor | null> | ActiveTurnAnchor | null;
 }
 
-export interface ResolvedAgentRunInvocation {
-  anchor: ParentInvocationAnchorV1;
-  parentAttemptId: string | null;
-  operationId(seed: unknown): string;
-}
-
-export async function resolveAgentRunInvocation(
-  caller: AgentRunCaller,
-  resolver: ActiveTurnResolver,
-  runtimeToolCallId: string | null,
-): Promise<ResolvedAgentRunInvocation> {
-  if (caller.kind === 'agent_run') {
-    const anchor: ParentInvocationAnchorV1 = {
-      parentRunId: caller.parentRunId,
-      parentAttemptId: caller.parentAttemptId,
-      parentNodeId: null,
-      parentTurnId: null,
-      parentMessageId: null,
-      parentToolCallId: runtimeToolCallId,
-    };
-    return invocation(anchor, caller.parentAttemptId);
-  }
-
-  const active = await resolver.resolve({
-    ownerUserId: caller.ownerUserId,
-    workspaceId: caller.workspaceId,
-    parentNodeId: caller.parentNodeId,
-    runtimeSessionId: caller.runtimeSessionId ?? null,
-    runtimeToolCallId,
-  });
-  if (!active?.turnId || !active.messageId) {
-    throw new Error('active Parent turn is not durably anchored');
-  }
-  const anchor: ParentInvocationAnchorV1 = {
-    parentRunId: null,
-    parentAttemptId: null,
-    parentNodeId: caller.parentNodeId,
-    parentTurnId: active.turnId,
-    parentMessageId: active.messageId,
-    parentToolCallId: runtimeToolCallId ?? active.toolCallId,
-  };
-  return invocation(anchor, null);
-}
-
-function invocation(anchor: ParentInvocationAnchorV1, parentAttemptId: string | null): ResolvedAgentRunInvocation {
-  return {
+/** Runtimes without a tool-call id can retry using the same durable anchor and normalized payload. */
+export function agentToolOperationId(anchor: ParentInvocationAnchorV1, seed: unknown): string {
+  const digest = createHash('sha256').update(JSON.stringify({
     anchor,
-    parentAttemptId,
-    operationId(seed: unknown): string {
-      // A runtime tool-call id distinguishes sibling calls in one assistant
-      // message. Runtimes without one still get a deterministic retry key tied
-      // to the durable message/Run anchor and normalized tool payload.
-      const digest = createHash('sha256').update(JSON.stringify({
-        anchor,
-        parentAttemptId,
-        seed,
-      })).digest('hex').slice(0, 32);
-      return `agent-tool-${digest}`;
-    },
-  };
+    parentAttemptId: anchor.parentAttemptId,
+    seed,
+  })).digest('hex').slice(0, 32);
+  return `agent-tool-${digest}`;
 }

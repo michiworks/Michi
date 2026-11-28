@@ -30,3 +30,19 @@ export function canonicalClaudeToolName(toolName: string): string {
   const bare = toolName.startsWith(MICHI_MCP_TOOL_PREFIX) ? toolName.slice(MICHI_MCP_TOOL_PREFIX.length) : toolName;
   return READ_ALIASES.get(bare) ?? WRITE_EXEC_ALIASES.get(bare) ?? bare;
 }
+
+/**
+ * The SDK built-in tools each Michi tool name admits in a Claude Agent Run (the allowlist's `tools`, and
+ * the PreToolUse check). Kept apart from canonicalClaudeToolName: WebSearch and WebFetch keep their SDK
+ * names as grant keys and approval details, and must not read as Michi's own guarded fetch_content.
+ */
+export const CLAUDE_SDK_TOOL_NAMES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['read', ['Read']],
+  ['find', ['Glob']],
+  ['grep', ['Grep']],
+  ['bash', ['Bash']],
+  ['write', ['Write']],
+  ['edit', ['Edit', 'MultiEdit', 'NotebookEdit']],
+  ['web_search', ['WebSearch']],
+  ['fetch_content', ['WebFetch']],
+]);

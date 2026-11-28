@@ -87,15 +87,6 @@ describe('TerminalShell in Pages (DESIGN-v2 §1)', () => {
   });
   afterEach(cleanup);
 
-  it('has no Meta agent window, sidebar Assistant row or topbar Assistant toggle', async () => {
-    render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.click(rail('spaces'));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
-    expect(document.querySelector('.meta-chat-panel')).toBeNull();
-    expect(screen.queryByText('Assistant', { selector: '.area-side__label' })).toBeNull();
-    expect(document.querySelector('button.t-icon-btn[aria-label="Assistant"]')).toBeNull();
-  });
-
   it('routes ⌘J to the one panel in Pages as everywhere else, once per press', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     fireEvent.click(rail('spaces'));
@@ -130,13 +121,5 @@ describe('TerminalShell in Pages (DESIGN-v2 §1)', () => {
     fireEvent.click(rail('conversations'));
     await screen.findByText('Conversation home');
     expect(panelFake.sources.has('spaces')).toBe(false);
-  });
-
-  it('reads Spaces › Home in the topbar on the Spaces Home', async () => {
-    render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.click(rail('spaces'));
-    await screen.findByRole('heading', { level: 1, name: 'Home' });
-    const crumb = document.querySelector<HTMLElement>('.terminal-topbar-breadcrumb')!;
-    expect(crumb.textContent).toBe('PAGES›Home');
   });
 });

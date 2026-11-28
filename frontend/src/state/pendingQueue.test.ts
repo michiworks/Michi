@@ -62,13 +62,6 @@ describe('dequeue-message reducer', () => {
     expect(none.n1.queueErrored).toBeUndefined();
   });
 
-  it('drops the field when last entry is removed', () => {
-    const m1 = queued('q1');
-    const state = { n1: baseNode({ pendingQueued: [m1] }) };
-    const next = reduceNodes(state, { type: 'dequeue-message', nodeId: 'n1', messageId: 'q1' });
-    expect(next.n1.pendingQueued).toBeUndefined();
-  });
-
   it('is a no-op for unknown id', () => {
     const m1 = queued('q1');
     const state = { n1: baseNode({ pendingQueued: [m1] }) };

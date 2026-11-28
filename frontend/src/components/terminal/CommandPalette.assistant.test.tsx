@@ -131,17 +131,13 @@ describe('CommandPalette and the assistant', () => {
     }
   });
 
-  it('names every row after the agent, with ⌘J and ⇧⌘J, and has no "Ask the assistant"', () => {
+  it('names every row after the agent, with ⌘J and ⇧⌘J', () => {
     named('Robin');
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
     search('robin');
     for (const label of ['Ask Robin', 'Robin: Today', 'Robin: Check now', 'Turn Robin off', 'Robin: New conversation', 'Robin: Settings']) {
       expect(screen.getByText(paletteRow(label))).toBeTruthy();
     }
-    search('ask the');
-    expect(screen.queryByText(paletteRow(/Ask the assistant/))).toBeNull();
-    search('companion');
-    expect(screen.queryByText(paletteRow(/Companion/))).toBeNull();
   });
 
   it('opens the panel on Chat for Ask and on Today for Today', () => {

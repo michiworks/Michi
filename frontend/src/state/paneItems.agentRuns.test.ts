@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { agentRunPaneId, isPaneItem, paneItemTitle } from './paneItems';
+import { isPaneItem } from './paneItems';
 
 describe('Agent Run pane items', () => {
-  it('validates the durable composite identity', () => {
-    const item = {
-      id: agentRunPaneId('backend-a', 'run-1'),
+  it('drops an Agent Run pane an earlier version stored: a Run shows as its conversation\'s subagent now', () => {
+    const stored = {
+      id: 'pane:agent-run:backend-a:run-1',
       kind: 'agent-run',
       projectId: 'workspace-1',
       treeId: null,
@@ -12,9 +12,7 @@ describe('Agent Run pane items', () => {
       createdAt: 1,
       backendConnectionId: 'backend-a',
       runId: 'run-1',
-    } as const;
-    expect(isPaneItem(item)).toBe(true);
-    expect(paneItemTitle(item)).toBe('Agent Run');
-    expect(isPaneItem({ ...item, backendConnectionId: undefined })).toBe(false);
+    };
+    expect(isPaneItem(stored)).toBe(false);
   });
 });

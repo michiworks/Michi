@@ -3,7 +3,7 @@
 // pending requests, their timers and the decision of which path a request takes.
 import type { RuntimePermissionDecision } from '../../contract/types';
 import type { NormalizedEvent, PermissionOption, UserInputQuestion } from '../../contract/events';
-import { permissionDetail } from '../../core/permissionPrompt';
+import { firstString, permissionDetail, permissionDetailLine } from '../../core/permissionPrompt';
 
 /**
  * Codex's canonical permission tool name for an approval method, used for
@@ -34,12 +34,19 @@ export function codexPermissionRequest(
   params: Record<string, unknown>,
   toolName: string,
   options: PermissionOption[],
-): NormalizedEvent {
+  access?: 'outside_sandbox',
+): Extract<NormalizedEvent, { kind: 'permission_request' }> {
+  const detail = permissionDetail(canonicalToolNameFromMethod(method), params);
   return {
     kind: 'permission_request',
     requestId,
     title: `Approve ${toolName}?`,
-    detail: permissionDetail(canonicalToolNameFromMethod(method), params),
+    detail: access === 'outside_sandbox' ? [
+      'Access: outside the Codex sandbox for this operation',
+      detail,
+      permissionDetailLine('Working directory', firstString(params, ['cwd']), 320),
+      permissionDetailLine('Reason', firstString(params, ['reason']), 240),
+    ].filter(Boolean).join('\n') : detail,
     options,
     source: 'codex_approval',
   };

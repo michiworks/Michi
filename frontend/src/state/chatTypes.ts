@@ -4,7 +4,7 @@ import type { AgentStatus, PermissionRequest, TreeMessagePageEntry } from '../se
 import type { MentionKind, MentionRecord } from '../components/mentions';
 import type { AttachmentRef } from '../lib/composerAttachments';
 import type { UserInputAnswer, UserInputQuestion } from '../services/chatStreamEvents';
-import type { AutoContinueSource, BranchOverviewEntry, LeanNodeField, SteeringReport, TurnEndMark } from 'michi-shared';
+import type { AgentRunWakeSource, AutoContinueSource, BranchOverviewEntry, LeanNodeField, StartedFromSource, SteeringReport, TurnEndMark } from 'michi-shared';
 import type { CompanionPostMetadata, CompanionSendSource, CompanionTurnMetadata, DurableMessageMetadata, NarrationOption, ThreadMessageSource, TurnStartAssistantMetadata } from 'michi-shared';
 import type { PaneItem, PaneLauncherChoice } from './paneItems';
 
@@ -95,7 +95,7 @@ export type AssistantBlock =
       section: 'answer' | 'thinking';
       rawOffset: number;
     }
-  | { id: string; kind: 'image'; workspaceId: string; path: string; caption?: string; mimeType: string; size: number }
+  | { id: string; kind: 'image'; workspaceId: string; path: string; caption?: string; mimeType: string; size: number; width?: number; height?: number }
   /** Rich blocks the agent showed (show_blocks), each with the id Michi gave it; see shared DurableAssistantBlock. */
   | { id: string; kind: 'blocks'; blocks: unknown[]; title?: string; fallbackText: string }
   | {
@@ -137,6 +137,14 @@ export interface UserSendMeta {
   approveForMe?: boolean;
   /** This message answers a block a reply showed (ChatMessage.blockAnswer). */
   blockAnswer?: import('michi-shared').BlockAnswerSource;
+  /**
+   * What must settle true before the message goes: a card's answer being
+   * stored (useChatBlockAnswer). The session is made ready meanwhile; false
+   * ends the send unseen, without onRejected, as the card says why.
+   */
+  sendAfter?: Promise<boolean>;
+  /** A retry of an Agent Run wake's prompt: it stays Michi's message (ChatMessage.agentRunWake). */
+  agentRunWake?: AgentRunWakeSource;
   /** Quoted passage for this turn. Rendered as a chip in the bubble. */
   quotedText?: string;
   /** Where quotedText came from (ChatMessage.quoteSource), for a retry's framing. */
@@ -242,6 +250,14 @@ export interface ChatMessage {
   turnEnd?: TurnEndMark;
   /** User messages: Michi sent this one to continue the turn before it (services/autoContinue.ts). */
   autoContinue?: AutoContinueSource;
+  /**
+   * User messages: Michi sent this one to wake the chat for its Agent Runs
+   * (their results, or a question one asks). `text` is the prompt the agent
+   * got; the transcript draws it as one line, the text a click away.
+   */
+  agentRunWake?: AgentRunWakeSource;
+  /** User messages: the first of a conversation Michi opened from a Today item or a spawning chat, which its source line names. */
+  startedFrom?: StartedFromSource;
   /** Unix ms when this message was created (user) or when the assistant turn began. Optional - legacy persisted messages lack it. */
   createdAt?: number;
   /**
@@ -289,7 +305,7 @@ export interface ChatMessage {
   /**
    * User messages in a conversation the agent started: this one is a
    * follow-up the agent sent (DESIGN-v2 §4), beside `threadMessage`, from the
-   * stored row's metadata or, live, from turn_start.userMetadata. The bubble
+   * stored row's metadata or, live, from turn_start.userMetadata. The source line
    * says "From <name>", and its label opens the panel (never the hidden
    * workspace).
    */
@@ -340,6 +356,8 @@ export interface UserInputRequest {
   interrupted?: boolean;
   /** When the live request reached this window (UI motion only); hydrated requests have none. */
   receivedAt?: number;
+  /** When the wait began, on this window's clock, from the request's frame; hydrated requests have none. */
+  since?: number;
 }
 
 /** Shared roster contract; folded by `mergeSubagentRoster` / `applySubagentActivity`. */
@@ -697,7 +715,7 @@ export interface ChatNodeState {
    * pane that shows the node next opens on the first of these replies, then
    * clears it (`unread-on-open-shown`). In memory only.
    */
-  unreadOnOpen?: number;
+  unreadOnOpen?: { viewedAt?: number; replies: number };
   /**
    * Node-level pin. Unix ms when the user pinned this branch node; absent =
    * not pinned. A pinned node floats to the top of its sibling group in the
@@ -931,6 +949,7 @@ export type ChatAction =
       /** A message to the agent: the context it carries, kept on the message for a retry (ChatMessage.metaAgentContext). */
       metaAgentContext?: import('michi-shared').MetaAgentChatTurnContext | null;
       blockAnswer?: import('michi-shared').BlockAnswerSource;
+      agentRunWake?: AgentRunWakeSource;
     }
   | { type: 'chunk'; nodeId: string; assistantId: string; text: string; observedAt?: number }
   | { type: 'steering-report'; nodeId: string; assistantId: string; reports: SteeringReport[] }
@@ -944,7 +963,7 @@ export type ChatAction =
   | { type: 'plan'; nodeId: string; assistantId: string; entries: PlanEntry[] }
   | { type: 'tool-call'; nodeId: string; assistantId: string; tool: ToolCallState; observedAt?: number }
   | { type: 'tool-call-update'; nodeId: string; assistantId: string; tool: ToolCallState; observedAt?: number }
-  | { type: 'image-block'; nodeId: string; assistantId: string; path: string; caption?: string; mimeType: string; size: number }
+  | { type: 'image-block'; nodeId: string; assistantId: string; path: string; caption?: string; mimeType: string; size: number; width?: number; height?: number }
   | { type: 'chat-blocks'; nodeId: string; assistantId: string; blocks: unknown[]; title?: string; fallbackText: string; observedAt?: number }
   | {
       type: 'done';
@@ -1359,6 +1378,14 @@ export interface ChatContextValue {
   openLauncherPane: () => string;
   /** Transform a blank multifunction pane without changing its layout slot. */
   activateLauncherPane: (paneId: string, choice: PaneLauncherChoice) => Promise<string>;
+  /** Open the Review pane on the active workspace's checkout (a script workflow's Review diff, U12). */
+  openReviewPane: () => string;
+  /**
+   * Open a chat's bound Review beside it, focused, on `source` (else what it
+   * shows) at `options.file` (null: the Overview). Null when the chat is not in
+   * the active workspace or there is nothing to review.
+   */
+  openBoundReview: (chatNodeId: string, source?: import('./paneItems').ReviewPaneSource, options?: { file?: string | null }) => string | null;
   /** Move an existing detached terminal into a launcher slot. */
   adoptTerminalPane: (launcherPaneId: string, terminalPaneId: string) => void;
   /** Show a terminal a backend already runs in a launcher slot. */
@@ -1449,8 +1476,8 @@ export interface ChatContextValue {
   deleteContext: (contextId: string) => void;
   /** Toggle the shelf pin (pinnedAt) for an artifact. UI ordering only. */
   pinContext: (contextId: string) => void;
-  /** Approve a pending tool-call permission request. */
-  resolvePermission: (nodeId: string, optionId: string) => void;
+  /** Answer a pending tool-call permission request. Resolves whether the answer landed (false after the failure toast). */
+  resolvePermission: (nodeId: string, optionId: string) => Promise<boolean>;
   /** Deny/cancel a pending tool-call permission request. */
   denyPermission: (nodeId: string) => void;
   /** Submit answers to a pending AskUserQuestion request. Resolves whether the response landed. */
@@ -1649,6 +1676,8 @@ export type ChatActionsValue = Pick<
   | 'openArtifactPane'
   | 'openLauncherPane'
   | 'activateLauncherPane'
+  | 'openReviewPane'
+  | 'openBoundReview'
   | 'adoptTerminalPane'
   | 'adoptBackendTerminal'
   | 'openNodeInLauncherPane'

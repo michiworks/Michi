@@ -12,7 +12,7 @@ import {
   type OpenBackgroundWorkDetail,
 } from '../backgroundWork/backgroundWorkEvents';
 import { SubagentDetail } from './SubagentDetail';
-import { MessageSubagents } from './SubagentRoster';
+import { MessageSubagents, SubagentSummaryLine } from './SubagentRoster';
 import { delegationStatus, firstPlainLine, subagentDisplayName, subagentRowTitle, subagentSummary, inlineSubagentRoster, withConversationTone, withDelegationStatus } from './subagentPresentation';
 
 const cleanups: Array<() => void> = [];
@@ -243,6 +243,20 @@ describe('subagent summaries', () => {
     expect(subagentSummary(undefined, { running: true })).toBeUndefined();
   });
 
+  it('leaves out a mission the row title already says, and nothing else', () => {
+    const base = subagent({ sessionId: 's', description: 'Map the auth flow' });
+    expect(subagentSummary(base, { running: true, title: 'Map the auth flow' })).toBeUndefined();
+    expect(subagentSummary(base, { running: true, title: 'Explore' })).toEqual({ tone: 'mission', text: 'Map the auth flow' });
+    expect(subagentSummary({ ...base, statusMessage: 'Map the auth flow' }, { running: true, title: 'Map the auth flow' })).toEqual({ tone: 'status', text: 'Map the auth flow' });
+    expect(subagentSummary({ ...finished, result: 'Map the auth flow' }, { running: false, title: 'Map the auth flow' })).toEqual({ tone: 'result', text: 'Map the auth flow' });
+  });
+
+  it('names a chat line once when its mission is its name', () => {
+    const run = subagent({ sessionId: 'run-1', agentName: 'Map the auth flow', description: 'Map the auth flow' });
+    const { getByTestId } = render(<SubagentSummaryLine subagent={run} name="Map the auth flow" status="in_progress" glyph={null} className="" />);
+    expect(getByTestId('subagent-summary').textContent?.split('Map the auth flow')).toHaveLength(2);
+  });
+
   it('titles a drawer row by its task, with the agent type as its label', () => {
     expect(subagentRowTitle(subagent({ sessionId: 's', agentName: 'general-purpose', description: 'Triage failing E2E group C' })))
       .toEqual({ title: 'Triage failing E2E group C', kind: 'general-purpose' });
@@ -339,12 +353,19 @@ describe('background agents', () => {
     expect(within(line()).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
   });
 
-  it('reads stopped, with no now line, when the working agent\'s process ended before its turn did', () => {
+  it('names its task while it runs, not what it does now or its status line', () => {
+    const launch = subagent({ sessionId: 'toolu_1', parentToolCallId: 'toolu_1', agentName: 'Explore', currentTool: 'Read a.ts', statusMessage: 'Reading the auth module', startedAt: 1_000 });
+    const { line } = launchedInConversation(launch);
+    expect(line().textContent).toContain('working');
+    expect(within(line()).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('mission');
+    expect(line().textContent).toContain('Map the auth flow');
+    expect(line().textContent).not.toMatch(/Read a\.ts|Reading the auth module|❯/);
+  });
+
+  it('reads stopped, with its error, when the working agent\'s process ended before its turn did', () => {
     // The app quit mid-turn: the launch turn never closed its roster.
     const launch = subagent({ sessionId: 'toolu_1', parentToolCallId: 'toolu_1', agentName: 'Explore', background: true, currentTool: 'Read a.ts', prompt: 'Scan', startedAt: 1_000 });
     const { line, live } = launchedInConversation(launch);
-    expect(within(line()).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('now');
-    expect(line().textContent).toContain('❯ Read a.ts');
     live({ snapshot: true, nodes: {} });
     expect(within(line()).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
     expect(line().textContent).toContain(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);

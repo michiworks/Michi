@@ -13,7 +13,7 @@ import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { Dot } from './primitives';
 import PaneLauncher from './PaneLauncher';
 import { TemporaryChatGlyph } from './TemporaryChat';
-import { AgentRunGlyph, ChatIcon, CloseIcon, MoreIcon } from './icons';
+import { ChatIcon, CloseIcon, MoreIcon } from './icons';
 import { tabStripKeyTarget } from './tabKeys';
 import { kbd } from '../../lib/platform';
 
@@ -34,7 +34,6 @@ const KIND_GLYPH: Partial<Record<TabKind, string>> = {
 function TabIcon({ kind, status, temporary }: { kind: TabKind; status: string; temporary: boolean }) {
   if (status === 'streaming') return <Dot color="var(--term-run)" size={7} pulse />;
   if (status === 'error') return <Dot color="var(--term-danger)" size={7} />;
-  if (kind === 'agent-run') return <AgentRunGlyph style={{ flexShrink: 0 }} />;
   const glyph = KIND_GLYPH[kind];
   // A temporary chat's ghost, before its title, stands in for the chat glyph.
   if (!glyph) return temporary ? null : <ChatIcon style={{ flexShrink: 0 }} />;
@@ -157,7 +156,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
               { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => closePane(menu.id) },
               {
                 id: 'close-others',
-                label: 'Close Others',
+                label: 'Close others',
                 disabled: !canCloseOtherPanes(menu.id),
                 run: () => closeOtherPanes(menu.id),
               },

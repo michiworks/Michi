@@ -6,7 +6,7 @@ import LegacyCodeBlock from './LegacyCodeBlock';
 // (plain lines) — we're asserting chrome, not token coloring.
 describe('LegacyCodeBlock chrome', () => {
   it('optionally renders line numbers and a download action', () => {
-    const { container } = render(
+    const { container, getByRole } = render(
       <LegacyCodeBlock
         text={'a\nb\nc'}
         language="bash"
@@ -19,7 +19,7 @@ describe('LegacyCodeBlock chrome', () => {
     expect([...container.querySelectorAll('[data-line-number]')].map((line) => (
       line.getAttribute('data-line-number')
     ))).toEqual(['1', '2', '3']);
-    expect(container.querySelector('[data-michi-code-download]')).not.toBeNull();
+    expect(getByRole('button', { name: 'Download code' })).toBeTruthy();
   });
 });
 

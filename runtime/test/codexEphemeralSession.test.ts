@@ -10,7 +10,6 @@ import { CodexRpcError, type CodexAppServerClient } from '../src/adapters/codex/
 import { CodexRuntime } from '../src/adapters/codex/CodexRuntime';
 import type { CodexSession } from '../src/adapters/codex/CodexSession';
 import { CODEX_HOST_MCP_SERVER } from '../src/adapters/codex/codexProtocol';
-import { CODEX_RUNTIME_DESCRIPTOR } from '../src/adapters/codex/codexDescriptor';
 import {
   CODEX_EPHEMERAL_APP_SERVER_ARGS, codexEphemeralConfigToml, codexEphemeralHomeDir, prepareCodexEphemeralHome, removeCodexEphemeralHome,
 } from '../src/adapters/codex/codexEphemeralHome';
@@ -180,10 +179,6 @@ describe('Codex ephemeral home (DESIGN-v2 §2.4; probe P3)', () => {
   it('restricted threads keep shell snapshots off too', () => {
     assert.equal(CODEX_RESTRICTED_FEATURES_OFF.shell_snapshot, false);
     assert.equal(CODEX_RESTRICTED_FEATURES_OFF.shell_snapshot_v2, false);
-  });
-
-  it('declares native ephemeral sessions', () => {
-    assert.equal(CODEX_RUNTIME_DESCRIPTOR.topology.ephemeralSessions, 'native');
   });
 });
 

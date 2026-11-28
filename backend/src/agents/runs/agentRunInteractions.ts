@@ -1,7 +1,7 @@
-import { AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, type AgentInteractionKind, type JsonValue } from 'michi-shared';
+import { isDelegatedSubagentRun, type AgentInteractionKind, type JsonValue } from 'michi-shared';
 import type { AgentRunRepositoryPort } from './ports';
 import type { RuntimePermissionDecision } from '../types';
-import { AgentRunEventBus } from './agentRunEventBus';
+import type { AgentRunEventBus } from './agentRunEventBus';
 
 /** The decision an answer to a pending permission names; null for any other text. */
 export function permissionAnswer(text: string): Exclude<RuntimePermissionDecision, 'ask'> | null {
@@ -12,43 +12,40 @@ export function permissionAnswer(text: string): Exclude<RuntimePermissionDecisio
   return null;
 }
 
-function waitingReason(kind: AgentInteractionKind): AgentRunWaitingReason {
-  switch (kind) {
-    case 'permission': return AgentRunWaitingReason.Permission;
-    case 'context': return AgentRunWaitingReason.Context;
-    case 'user_input': return AgentRunWaitingReason.UserInput;
-    case 'parent_input': return AgentRunWaitingReason.ParentInput;
-  }
+export function backendPermissionDenial(reason: string): JsonValue {
+  return { version: 1, text: 'deny', decision: 'deny', reason, answeredBy: { kind: 'backend' } };
 }
 
 export class AgentRunInteractions {
   constructor(private readonly repository: AgentRunRepositoryPort, private readonly events: AgentRunEventBus) {}
 
   request(ownerUserId: string, runId: string, attemptId: string | null,
-    kind: AgentInteractionKind, request: JsonValue, operationId: string) {
-    const interaction = this.repository.createInteraction(ownerUserId, runId, attemptId, kind, request, operationId);
+    kind: AgentInteractionKind, request: JsonValue, operationId: string, leaseToken: string | null) {
     const run = this.repository.getRun(ownerUserId, runId);
-    if (!run) throw new Error('run not found');
-    const event = this.repository.appendEventAndProject(ownerUserId, runId, run.latestEventSeq, {
-      type: AgentRunEventType.InteractionRequested,
-      attemptId,
-      payload: { version: 1, interactionId: interaction.id, kind },
-    }, { status: AgentRunStatus.Waiting, waitingReason: waitingReason(kind) });
+    if (!run || (kind === 'permission' && isDelegatedSubagentRun(run))) return null;
+    // Older executors tagged some permission requests for review by the parent. A manual Run
+    // or workflow step that needs a decision uses its ordinary user interaction.
+    if (kind === 'permission' && request && typeof request === 'object' && !Array.isArray(request)) {
+      const approval = request.approval;
+      if (approval && typeof approval === 'object' && !Array.isArray(approval) && approval.approver === 'parent') {
+        const { parentDeadline: _deadline, ...rest } = approval;
+        request = { ...request, approval: { ...rest, approver: 'user' } };
+      }
+    }
+    const event = this.repository.requestWaitingInteraction(ownerUserId, runId, attemptId, kind, request, operationId, leaseToken);
+    if (!event) return null;
     this.events.publishCommitted(event);
-    return interaction;
+    const payload = event.payload;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || typeof payload.interactionId !== 'string') return null;
+    return this.repository.getInteraction(ownerUserId, payload.interactionId);
   }
 
-  resolve(ownerUserId: string, interactionId: string, response: JsonValue, operationId: string) {
-    const interaction = this.repository.resolveInteraction(ownerUserId, interactionId, 'resolved', response, operationId);
-    if (!interaction) return null;
-    const run = this.repository.getRun(ownerUserId, interaction.runId);
-    if (!run) throw new Error('run not found');
-    const event = this.repository.appendEventAndProject(ownerUserId, run.id, run.latestEventSeq, {
-      type: AgentRunEventType.InteractionResolved,
-      attemptId: interaction.attemptId,
-      payload: { version: 1, interactionId, status: 'resolved' },
-    }, { status: AgentRunStatus.Running, waitingReason: null });
-    this.events.publishCommitted(event);
-    return interaction;
+  resolve(ownerUserId: string, runId: string, interactionId: string, attemptId: string, leaseToken: string,
+    response: JsonValue, operationId: string) {
+    const result = this.repository.resolveWaitingInteraction(ownerUserId, runId, interactionId, attemptId,
+      leaseToken, response, operationId);
+    if (!result) return null;
+    this.events.publishCommitted(result.event);
+    return result.interaction;
   }
 }

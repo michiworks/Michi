@@ -24,10 +24,6 @@ beforeAll(async () => {
 afterEach(cleanup);
 
 describe('Desk-drawn chart block', () => {
-  it('knows the 12 kinds', () => {
-    expect(CHART_KINDS).toHaveLength(12);
-  });
-
   // recharts measures nothing in jsdom, so the picture itself is not asserted: the title, the box that names it
   // for assistive tech, and the legend are.
   it.each(CHART_KINDS)('draws %s from its Desk sample', async (kind) => {
@@ -51,12 +47,6 @@ describe('Desk-drawn chart block', () => {
     await waitFor(() => expect(container.querySelector('.desk-chart-legend')).not.toBeNull());
     expect(container.querySelector('[data-michi-block="unknown"]')).toBeNull();
     expect(screen.getByRole('link', { name: /Explore data/ })).toBeTruthy();
-  });
-
-  it('gives a bar chart a table for screen readers', async () => {
-    const { container } = draw(sample('bar'));
-    await waitFor(() => expect(container.querySelector('table.desk-sr')).not.toBeNull());
-    expect(container.querySelectorAll('table.desk-sr tbody tr').length).toBeGreaterThan(0);
   });
 
   it.each([

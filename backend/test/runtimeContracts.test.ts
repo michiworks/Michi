@@ -79,3 +79,34 @@ test('Agent Run profile validator accepts exactly the shared reasoning vocabular
   for (const reasoning of REASONING_LEVELS) assert.equal(parseAgentRunAttemptDtoV1(attempt(reasoning)).runtimeProfile.reasoning, reasoning);
   assert.throws(() => parseAgentRunAttemptDtoV1(attempt('future')), /reasoning/);
 });
+
+test('a runtime option keeps its own harness and modes, and a malformed harness is dropped', () => {
+  const harness = Object.fromEntries(CAPABILITY_KEYS.map((key) => [key, invisibleSlot('not exposed')])) as CapabilityDescriptor;
+  const status = normalizeAgentStatus({
+    runtime: 'a', label: 'A', capabilities, hasRequiredKey: true,
+    availableRuntimes: [
+      { id: 'a', label: 'A', available: true, harness, modes: true },
+      { id: 'b', label: 'B', available: true, harness: { steer: { availability: 'bogus', confidence: 'native' } }, modes: 'yes' },
+      { id: 'c', label: 'C', available: true, harness: 'native' },
+    ],
+  });
+  const [a, b, c] = status.availableRuntimes;
+  assert.deepEqual(a.harness, harness);
+  assert.equal(a.modes, true);
+  for (const option of [b, c]) assert.equal('harness' in option, false);
+  assert.equal('modes' in b, false);
+});
+
+test('a runtime option keeps compactCommand false, and nothing else of it', () => {
+  const status = normalizeAgentStatus({
+    runtime: 'a', label: 'A', capabilities, hasRequiredKey: true,
+    availableRuntimes: [
+      { id: 'a', label: 'A', available: true, compactCommand: false },
+      { id: 'b', label: 'B', available: true, compactCommand: true },
+      { id: 'c', label: 'C', available: true, compactCommand: 'no' },
+    ],
+  });
+  const [a, b, c] = status.availableRuntimes;
+  assert.equal(a.compactCommand, false, 'the / menu hides /compact only when the Backend says so');
+  for (const option of [b, c]) assert.equal('compactCommand' in option, false);
+});

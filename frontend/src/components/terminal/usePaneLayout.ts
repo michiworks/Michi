@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { resolvePaneLayout, type PaneWidthMode } from '../../state/paneLayout';
-import { PANE_DOCK_RELEASE_EVENT, PANE_ENTER_MS, PANE_EXIT_MS, PANE_EASE, SINGLE_PANE_EXIT } from './paneMotion';
+import { PANE_DOCK_CLAIM_EVENT, PANE_DOCK_RELEASE_EVENT, type PaneDockReleaseDetail, PANE_ENTER_MS, PANE_EXIT_MS, PANE_EASE, SINGLE_PANE_EXIT } from './paneMotion';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 
 const NO_EXITS: ReadonlySet<string> = new Set();
@@ -56,11 +56,15 @@ export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Op
     const observer = new ResizeObserver(() => measure());
     observer.observe(element);
     // In the panel's commit, so the panes start moving in the frame it starts to leave.
-    const onDockRelease = () => measure(true);
+    const onDockRelease = (event: Event) => measure((event as CustomEvent<PaneDockReleaseDetail>).detail?.animate !== false);
+    // In the panel's mount commit, so the first painted frame has the panes at their new widths.
+    const onDockClaim = () => measure();
     window.addEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
+    window.addEventListener(PANE_DOCK_CLAIM_EVENT, onDockClaim);
     return () => {
       observer.disconnect();
       window.removeEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
+      window.removeEventListener(PANE_DOCK_CLAIM_EVENT, onDockClaim);
     };
   }, [enabled, ref]);
 

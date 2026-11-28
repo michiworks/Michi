@@ -26,4 +26,11 @@ describe('permissionDetail', () => {
     const event = codexPermissionRequest(1, 'item/commandExecution/requestApproval', { command: 'z'.repeat(601) }, 'bash', []);
     assert.equal((event as { detail?: string }).detail, `Command: ${'z'.repeat(597)}...`);
   });
+
+  it('tells the reviewing parent what access a Run requests even when the command looks routine', () => {
+    const event = codexPermissionRequest(1, 'item/commandExecution/requestApproval',
+      { command: 'npm test', cwd: '/worktree', reason: 'The test binds a local port' }, 'bash', [], 'outside_sandbox');
+    assert.equal(event.kind, 'permission_request');
+    assert.equal(event.detail, 'Access: outside the Codex sandbox for this operation\nCommand: npm test\nWorking directory: /worktree\nReason: The test binds a local port');
+  });
 });

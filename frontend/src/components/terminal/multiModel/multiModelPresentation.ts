@@ -49,6 +49,40 @@ export function runtimeGlyph(runtimeId: string, label: string): RuntimeGlyph {
   return RUNTIME_GLYPH[runtimeId] ?? { letter: (label.trim().charAt(0) || '?').toUpperCase(), color: 'var(--term-mid)' };
 }
 
+const FENCE = /^\s*(```|~~~)/;
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const WORD = '\\p{L}\\p{N}';
+const STAR_EMPHASIS = /(\*{1,3}|~~)(?=\S)(.+?)(?<=\S)\1/g;
+const UNDERSCORE_EMPHASIS = new RegExp(`(?<![${WORD}_])(_{1,3})(?=\\S)(.+?)(?<=\\S)\\1(?![${WORD}_])`, 'gu');
+
+/**
+ * A reply's Markdown as the words it says, on one line: heading, quote, list and
+ * table marks, emphasis, backticks, link and image syntax are gone; snake_case
+ * and a lone * stay. Truncate the result, not the Markdown.
+ */
+export function plainSummary(markdown: string): string {
+  const lines = markdown.split('\n').flatMap((raw) => {
+    if (FENCE.test(raw) || TABLE_RULE.test(raw)) return [];
+    return [raw
+      .replace(/^\s{0,3}#{1,6}\s+/, '')
+      .replace(/^\s*(?:>\s?)+/, '')
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/^\s*\|/, '')
+      .replace(/\|\s*$/, '')
+      .replace(/\s*\|\s*/g, ' ')];
+  });
+  return lines.join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(STAR_EMPHASIS, '$2')
+    .replace(UNDERSCORE_EMPHASIS, '$2')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    // A summary stored on one line keeps its heading marks mid-text ("… #### 结论 …").
+    .replace(/(^|[\s\p{P}])#{1,6}(?=\s)/gu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** The statuses a row's Retry re-runs are the ones that ended without an answer. */
 const ENDED_WITHOUT_ANSWER = MULTI_MODEL_STEP_RETRYABLE;
 /** A row's step that ended without an answer, skipped included: Retry and Replace model sit there. */
@@ -72,10 +106,13 @@ const ANSWER_LABEL: Record<MultiModelStepStatus, string> = {
 };
 
 const REVIEW_LABEL: Record<MultiModelStepStatus, string> = { ...ANSWER_LABEL, running: 'Reviewing', completed: 'Revised' };
+/** The compare skin's Synthesis row (a Compare on the workflow engine). */
+const SYNTHESIS_LABEL: Record<MultiModelStepStatus, string> = { ...ANSWER_LABEL, running: 'Writing', completed: 'Written' };
+const LABELS: Record<MultiModelStepKind | 'synthesis', Record<MultiModelStepStatus, string>> = { answer: ANSWER_LABEL, review: REVIEW_LABEL, synthesis: SYNTHESIS_LABEL };
 
-/** A row's status word: "Answering", "Revised", "Needs you", … */
-export function stepLabel(kind: MultiModelStepKind, status: MultiModelStepStatus): string {
-  return (kind === 'review' ? REVIEW_LABEL : ANSWER_LABEL)[status];
+/** A row's status word: "Answering", "Revised", "Needs you", "Written", … */
+export function stepLabel(kind: MultiModelStepKind | 'synthesis', status: MultiModelStepStatus): string {
+  return LABELS[kind][status];
 }
 
 export type StepTone = 'ok' | 'run' | 'wait' | 'fail' | 'stop' | 'skip' | 'idle';
@@ -180,11 +217,6 @@ export function defaultOpenStep(view: MultiModelRunView): number {
   return 0;
 }
 
-export interface SummaryPart {
-  text: string;
-  tone?: 'select' | 'run' | 'danger';
-}
-
 export function branches(count: number): string {
   return `${count} ${count === 1 ? 'branch' : 'branches'}`;
 }
@@ -207,49 +239,75 @@ export function stepProgress(view: MultiModelRunView, step: number): { started: 
   return { started: statuses.some((status) => status !== 'pending'), label: of === 0 ? 'Skipped' : `${done}/${of} done` };
 }
 
-function liveSummary(thread: MultiModelThreadView, status: MultiModelStepStatus, review: boolean): SummaryPart | null {
-  const who = thread.runtimeLabel;
-  switch (status) {
-    case 'waiting': return { text: `${who} waits for your approval`, tone: 'select' };
-    case 'queued':
-    case 'running': return { text: `${who} ${review ? 'reviewing' : 'answering'}`, tone: 'run' };
-    case 'completed': return { text: `${who} ${review ? 'revised' : 'answered'}` };
-    case 'failed': return { text: `${who} failed`, tone: 'danger' };
-    case 'stopped':
-    case 'cancelled':
-    case 'interrupted': return { text: `${who} stopped` };
-    case 'pending':
-    case 'skipped': return null;
-  }
+/** A step's count: rows answered (revised) of the rows that took part, and how many failed. */
+export interface StepCount {
+  /** A review row left pending, or the answer step. */
+  started: boolean;
+  done: number;
+  of: number;
+  failed: number;
 }
 
-/** A collapsed step's one line, as parts joined with " · " (a part's tone colors it). */
-export function collapsedSummary(view: MultiModelRunView, step: number): SummaryPart[] {
-  const review = step > 0;
-  const rows = liveThreads(view).flatMap((thread) => (thread.steps[step] ? [{ thread, status: thread.steps[step].status }] : []));
-  if (rows.some((row) => MULTI_MODEL_STEP_IN_FLIGHT.has(row.status))) {
-    return rows.flatMap((row) => { const part = liveSummary(row.thread, row.status, review); return part ? [part] : []; });
-  }
-  const failed = rows.filter((row) => row.status === 'failed').map((row): SummaryPart => ({ text: `${row.thread.runtimeLabel} failed`, tone: 'danger' }));
-  const count = (statuses: readonly MultiModelStepStatus[]) => rows.filter((row) => statuses.includes(row.status)).length;
-  // Rows that ended without an answer and were not the branch's fault: Retry picks them up.
-  const unfinished: SummaryPart[] = [
-    ...(count(['interrupted']) ? [{ text: `${count(['interrupted'])} interrupted` }] : []),
-    ...(count(['stopped', 'cancelled']) ? [{ text: `${count(['stopped', 'cancelled'])} stopped` }] : []),
-  ];
-  const done = count(['completed']);
-  if (!review) {
-    return [{ text: branches(liveThreads(view).length) }, { text: `${done} answered` }, ...unfinished, ...failed];
-  }
-  const took = rows.filter((row) => tookPart(row.status)).length;
-  // Rows still pending will review: the round is not down to one answer.
-  if (took <= 1 && !rows.some((row) => row.status === 'pending')) {
-    // What the review had to read: the rows with an answer from an earlier step.
-    const answers = rows.filter((row) => row.thread.steps.slice(0, step).some((earlier) => earlier.status === 'completed')).length;
-    return [{ text: 'Skipped' }, { text: answers === 0 ? 'no answers' : 'only one answer' }];
-  }
-  if (done === took) return [{ text: `${branches(took)} read each other's answers and revised their conclusions` }];
-  return [{ text: branches(took) }, { text: `${done} revised` }, ...unfinished, ...failed];
+export function stepCount(view: MultiModelRunView, step: number): StepCount {
+  const statuses = statusesAt(view, step);
+  const done = statuses.filter((status) => status === 'completed').length;
+  const failed = statuses.filter((status) => status === 'failed').length;
+  if (step === 0) return { started: true, done, of: statuses.length, failed };
+  return { started: statuses.some((status) => status !== 'pending'), done, of: statuses.filter(tookPart).length, failed };
+}
+
+/** The stepper's labels: "Answer", "Review" ("Review · round 1 of 2" with two rounds), then "Synthesis". */
+export function stepName(view: Pick<MultiModelRunView, 'reviewRounds'>, step: number): string {
+  if (step === 0) return 'Answer';
+  if (step > view.reviewRounds) return 'Synthesis';
+  return view.reviewRounds === 2 ? `Review · round ${step} of 2` : 'Review';
+}
+
+/** A row's avatar badge: it failed, or (before that) its answer is in. */
+export function threadBadge(thread: MultiModelThreadView): 'ok' | 'fail' | undefined {
+  if (latestRunStep(thread)?.status === 'failed') return 'fail';
+  return thread.steps[0]?.status === 'completed' ? 'ok' : undefined;
+}
+
+/** The row's latest step that ran: where its summary, duration and click point. */
+export function threadLatest(thread: MultiModelThreadView, now: number): { step: number; state: MultiModelStepView; elapsed: number | undefined } | undefined {
+  const step = latestRunIndex(thread);
+  if (step < 0) return undefined;
+  const first = thread.steps.find((candidate) => candidate.startedAt !== undefined);
+  const state = thread.steps[step];
+  const end = state.endedAt ?? now;
+  return { step, state, elapsed: first?.startedAt === undefined ? undefined : Math.max(0, end - first.startedAt) };
+}
+
+/** A step's mouthful for a one-line row: its summary or excerpt, as plain text. */
+export function stepSummaryText(state: Pick<MultiModelStepView, 'summary' | 'excerpt'>): string {
+  return plainSummary(state.summary ?? state.excerpt ?? '');
+}
+
+/** Some live row's step is queued, running or waiting: Stop applies to the branches, not only the synthesis. */
+export function branchesInFlight(view: Pick<MultiModelRunView, 'threads'>): boolean {
+  return liveThreads(view).some((thread) => multiModelStepsInFlight(thread.steps));
+}
+
+/** Its answer is in, and no review of it failed or was stopped. */
+function answeredInFull(thread: Pick<MultiModelThreadView, 'steps'>): boolean {
+  return thread.steps[0]?.status === 'completed' && thread.steps.every((step) => step.status === 'completed' || step.status === 'skipped');
+}
+
+/**
+ * Every branch has ended, so the card shows the answers side by side
+ * (UX-VS-05): a finished run, and one whose every branch answered or whose
+ * synthesis has begun, whatever became of it. A run that ended before its
+ * synthesis began (no answer, or Stop all while they answered) keeps the
+ * step's rows, where the branches' Retry is.
+ */
+export function answersAreIn(view: Pick<MultiModelRunView, 'phase' | 'threads' | 'synthesis'>): boolean {
+  if (view.phase === 'completed') return true;
+  if (view.phase === 'proposed') return false;
+  const live = liveThreads(view);
+  if (live.length === 0 || branchesInFlight(view)) return false;
+  if (live.every(answeredInFull)) return true;
+  return view.synthesis.status !== 'pending' && view.synthesis.status !== 'skipped';
 }
 
 /** The approval of one row (its step's leaf, multiModelLeafId); one approval attaches to exactly one row. */
@@ -369,13 +427,13 @@ function latestRunStep(thread: Pick<MultiModelThreadView, 'steps'>): MultiModelS
  * Skipped reviews after a failed answer do not count, as in the backend's retryThread.
  * A review of a deleted branch cannot run again (only Replace model applies).
  */
-export function isThreadRetryable(thread: MultiModelThreadView): boolean {
+function isThreadRetryable(thread: MultiModelThreadView): boolean {
   if (thread.removed || !multiModelStepsRetryable(thread.steps)) return false;
   return !thread.branchGone || latestRunIndex(thread) === 0;
 }
 
 /** Replace model applies where the row's last run step ended without an answer (never after a completed step). */
-export function isThreadReplaceable(thread: MultiModelThreadView): boolean {
+function isThreadReplaceable(thread: MultiModelThreadView): boolean {
   return !thread.removed && multiModelStepsReplaceable(thread.steps);
 }
 
@@ -389,7 +447,7 @@ export function rowCommandsWait(view: Pick<MultiModelRunView, 'settling' | 'phas
 }
 
 /** Stop applies: a step of the row is queued, running or waiting. */
-export function isThreadStoppable(thread: MultiModelThreadView): boolean {
+function isThreadStoppable(thread: MultiModelThreadView): boolean {
   return !thread.removed && multiModelStepsInFlight(thread.steps);
 }
 

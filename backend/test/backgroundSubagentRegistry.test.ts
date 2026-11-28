@@ -9,7 +9,6 @@ import { BACKGROUND_SUBAGENT_LIMITS, SUBAGENT_END_LIMITS, type SubagentEnd } fro
 import {
   BackgroundSubagentRegistry,
   RECENT_END_LIMITS,
-  REMOVAL_GRACE_MS,
   type BackgroundSubagentContext,
   type BackgroundSubagentEndRecorder,
   type EndedBackgroundSubagents,
@@ -37,10 +36,6 @@ function harness(t: TestContext, opts: { resolveWorkspace?: (nodeId: string) => 
 }
 
 describe('BackgroundSubagentRegistry', () => {
-  test('defaults to a two second removal grace', () => {
-    assert.equal(REMOVAL_GRACE_MS, 2_000);
-  });
-
   test('a node shows the union of its sources; additions publish at once', (t) => {
     const { registry, deliveries } = harness(t);
     registry.report(CTX, 'claude:a', ['agent-1']);
@@ -109,7 +104,6 @@ describe('BackgroundSubagentRegistry', () => {
     tick(1);
     assert.deepEqual(deliveries.at(-1), ['owner-a', 'ws-a', { 'node-1': [] }]);
     assert.deepEqual(registry.snapshot('owner-a', 'ws-a'), {});
-    assert.equal((registry as any).nodes.size, 0, 'an empty node is not kept');
   });
 
   test('a partial removal publishes the remaining ids after the grace', (t) => {
@@ -165,7 +159,6 @@ describe('BackgroundSubagentRegistry', () => {
     registry.report({ ...CTX, workspaceId: null }, 'a', []);
     assert.deepEqual(deliveries, []);
     assert.deepEqual(resolved, []);
-    assert.equal((registry as any).nodes.size, 0);
   });
 
   test('payloads are copies: a listener mutating its payload changes nothing', (t) => {
@@ -209,13 +202,6 @@ describe('BackgroundSubagentRegistry', () => {
     // Resolved once, when the entry is created.
     registry.report({ ...CTX, workspaceId: null }, 'a', ['agent-1', 'agent-2']);
     assert.deepEqual(resolved, ['node-1']);
-  });
-
-  test('a context workspace is used as is, without a lookup', (t) => {
-    const { registry, resolved } = harness(t);
-    registry.report(CTX, 'a', ['agent-1']);
-    assert.deepEqual(resolved, []);
-    assert.deepEqual(registry.snapshot('owner-a', 'ws-a'), { 'node-1': ['agent-1'] });
   });
 
   test('a node without a workspace is not tracked, with one warning', (t) => {
@@ -459,5 +445,68 @@ describe('BackgroundSubagentRegistry.recentEnds', () => {
     assert.ok(total * size <= RECENT_END_LIMITS.totalBytes, `${total * size} bytes kept`);
     assert.deepEqual(registry.recentEnds('owner-a', 'ws-a'), [], 'the oldest workspace\'s went first');
     assert.equal(registry.recentEnds('owner-a', `ws-${workspaces - 1}`)[0].ends.length, perWorkspace);
+  });
+});
+
+describe('BackgroundSubagentRegistry running ids', () => {
+  type Running = [owner: string, workspace: string, nodeId: string, ids: string[]];
+  function running(t: TestContext) {
+    const h = harness(t);
+    const changes: Running[] = [];
+    h.registry.subscribeRunning((owner, workspace, nodeId, ids) => changes.push([owner, workspace, nodeId, ids]));
+    return { ...h, changes };
+  }
+
+  test('a report without running ids runs them all', (t) => {
+    const { registry, changes } = running(t);
+    registry.report(CTX, 'codex:a', ['agent-1', 'agent-2']);
+    assert.deepEqual(changes, [['owner-a', 'ws-a', 'node-1', ['agent-1', 'agent-2']]]);
+    assert.deepEqual(registry.runningSnapshot(), [{ ownerUserId: 'owner-a', workspaceId: 'ws-a', nodeId: 'node-1', ids: ['agent-1', 'agent-2'] }]);
+  });
+
+  test('an agent that finished while idle stops running after the grace and stays in the workspace feed', (t) => {
+    const { registry, deliveries, changes, tick } = running(t);
+    registry.report(CTX, 'claude:a', ['agent-1'], ['agent-1']);
+    registry.report(CTX, 'claude:a', ['agent-1'], []);
+    assert.equal(deliveries.length, 1, 'the set is unchanged: the workspace feed hears nothing');
+    assert.deepEqual(changes, [['owner-a', 'ws-a', 'node-1', ['agent-1']]], 'still running during the grace');
+    tick(GRACE);
+    assert.deepEqual(changes.at(-1), ['owner-a', 'ws-a', 'node-1', []]);
+    assert.deepEqual(registry.snapshot('owner-a', 'ws-a'), { 'node-1': ['agent-1'] });
+    assert.deepEqual(registry.runningSnapshot(), []);
+  });
+
+  test('running ids outside the reported set are ignored, and running again inside the grace cancels the removal', (t) => {
+    const { registry, changes, tick } = running(t);
+    registry.report(CTX, 'claude:a', ['agent-1'], ['agent-1', 'stray']);
+    assert.deepEqual(changes, [['owner-a', 'ws-a', 'node-1', ['agent-1']]]);
+    registry.report(CTX, 'claude:a', ['agent-1'], []);
+    tick(GRACE / 2);
+    registry.report(CTX, 'claude:a', ['agent-1'], ['agent-1']);
+    tick(GRACE);
+    assert.equal(changes.length, 1, 'no change reached running subscribers');
+  });
+
+  test('sources union their running ids, and a withdrawal stops them after the grace', (t) => {
+    const { registry, changes, tick } = running(t);
+    registry.report(CTX, 'old', ['agent-1'], ['agent-1']);
+    registry.report(CTX, 'new', ['agent-1', 'agent-2'], ['agent-2']);
+    assert.deepEqual(changes.at(-1)?.[3], ['agent-1', 'agent-2']);
+    registry.end(CTX, 'old', []);
+    registry.report(CTX, 'new', []);
+    tick(GRACE);
+    assert.deepEqual(changes.at(-1)?.[3], []);
+    assert.deepEqual(registry.runningSnapshot(), []);
+    assert.deepEqual(registry.snapshot('owner-a', 'ws-a'), {});
+  });
+
+  test('the node is forgotten only once nothing runs or leaves', (t) => {
+    const { registry, changes, tick } = running(t);
+    registry.report(CTX, 'a', ['agent-1'], ['agent-1']);
+    registry.report(CTX, 'a', []);
+    tick(GRACE);
+    // A new report creates the node again, under the workspace it names.
+    registry.report({ ...CTX, workspaceId: 'ws-b' }, 'b', ['agent-3']);
+    assert.deepEqual(changes.at(-1), ['owner-a', 'ws-b', 'node-1', ['agent-3']]);
   });
 });

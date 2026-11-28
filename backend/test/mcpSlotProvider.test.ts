@@ -12,7 +12,7 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { AgentRunToolInvoker, McpSlotProvider } from 'michi-runtime';
+import type { McpSlotProvider } from 'michi-runtime';
 import * as dbRepository from '../src/services/dbRepository';
 import { McpSlotRegistry, mountMcp, type McpSlotCallbacks } from '../src/services/mcpServer';
 import { JSON_BODY_LIMIT_BYTES } from '../src/services/requestBodyLimit';
@@ -24,7 +24,7 @@ import { mcpSlotProviderInternals } from 'michi-runtime/internal/mcp-host/slotPr
 import { CursorRuntime } from '../src/agents/cursor/CursorRuntime';
 import { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
 import { injectedHostEvent } from 'michi-runtime/internal/adapters/kiro/kiroHostEvents';
-import { chatOwner, runOwner } from './helpers/owners';
+import { chatOwner } from './helpers/owners';
 import { michiTestHost } from './helpers/michiTestHost';
 
 type CallResult = { content: Array<{ type: string; text?: string }>; isError?: boolean };
@@ -128,65 +128,6 @@ test('a port function is read each time a URL is built, by the registry and its 
     }
 });
 
-test('rebind assigns on the binding get() returns and moves the host sessionKey with parentChatId', async () => {
-    const registry = new McpSlotRegistry();
-    const first: AgentRunToolInvoker = { invoke: async () => ({ invoker: 'first' }) };
-    const second: AgentRunToolInvoker = { invoke: async () => ({ invoker: 'second' }) };
-    const submit = () => { throw new Error('not called'); };
-    const slot = registry.create('__pending__', '/tmp', null, callbacks({
-        owner: chatOwner('warm'),
-        exposedToolNames: new Set(['save_artifact']),
-        agentRuns: first,
-    }));
-    assert.equal(hostSlot(registry, slot.slotId).sessionKey, '__pending__');
-
-    registry.rebind(slot.slotId, {
-        owner: runOwner('run-1', 'attempt-1'),
-        exposedToolNames: undefined,
-        parentChatId: 'native-1',
-        nodeId: 'node-1',
-        workspaceId: 'ws-1',
-        ownerUserId: 'user-1',
-        agentRuns: second,
-        agentRunToolNames: ['list_agents'],
-        onSubmitAgentResult: submit,
-    });
-    assert.equal(registry.get(slot.slotId), slot, 'the same object, not a replacement');
-    assert.deepEqual(slot.owner, runOwner('run-1', 'attempt-1'));
-    assert.ok('exposedToolNames' in slot);
-    assert.equal(slot.exposedToolNames, undefined);
-    assert.equal(slot.parentChatId, 'native-1');
-    assert.equal(slot.nodeId, 'node-1');
-    assert.equal(slot.workspaceId, 'ws-1');
-    assert.equal(slot.ownerUserId, 'user-1');
-    assert.equal(slot.agentRuns, second);
-    assert.deepEqual(slot.agentRunToolNames, ['list_agents']);
-    assert.equal(slot.onSubmitAgentResult, submit);
-    assert.equal(slot.cwd, '/tmp');
-    assert.equal(hostSlot(registry, slot.slotId).sessionKey, 'native-1');
-
-    // Absent keys are left alone; undefined clears optional fields only.
-    registry.rebind(slot.slotId, {});
-    registry.rebind(slot.slotId, { parentChatId: undefined, nodeId: undefined, workspaceId: undefined, ownerUserId: undefined });
-    assert.equal(slot.parentChatId, 'native-1');
-    assert.equal(slot.nodeId, 'node-1');
-    assert.equal(slot.workspaceId, 'ws-1');
-    assert.equal(slot.ownerUserId, 'user-1');
-    assert.equal(hostSlot(registry, slot.slotId).sessionKey, 'native-1');
-    registry.rebind(slot.slotId, { nodeId: null, workspaceId: null, ownerUserId: null, agentRuns: undefined });
-    assert.equal(slot.nodeId, null);
-    assert.equal(slot.workspaceId, null);
-    assert.equal(slot.ownerUserId, null);
-    assert.equal(slot.agentRuns, undefined);
-
-    // Unknown and disposed slots: nothing to patch, as get() answers undefined.
-    assert.doesNotThrow(() => registry.rebind('f'.repeat(32), { parentChatId: 'other' }));
-    await registry.dispose(slot.slotId);
-    assert.equal(registry.get(slot.slotId), undefined);
-    assert.doesNotThrow(() => registry.rebind(slot.slotId, { parentChatId: 'after-dispose' }));
-    assert.equal(slot.parentChatId, 'native-1');
-});
-
 test('tool calls on endpoint() see a rebind from the next call on', async (t) => {
     // The catalog resolves the slot's node binding on every request; no database here.
     t.mock.method(dbRepository, 'getNodeSessionBinding', () => null);
@@ -258,22 +199,36 @@ test("an Agent Run tool call carries the agent's own tool-call id, as on Pi", as
     assert.deepEqual(metas, [{ runtimeToolCallId: 'toolu_1' }, { runtimeToolCallId: 'toolu_2' }, { runtimeToolCallId: null }]);
 });
 
-test('sessionEndpoint() reaches the mountMcp route', async (t) => {
+test("spawn_agent with surface thread opens its branches through the slot's spawn_branches callback, reported as spawn_branches reports them", async (t) => {
     t.mock.method(dbRepository, 'getNodeSessionBinding', () => null);
     const { registry, connect } = await startMcpApp(t);
-    const saved: string[] = [];
+    const reports: Array<{ type: string; payload?: unknown }> = [];
+    const asked: unknown[] = [];
+    const spawned = [{ title: 'A', prompt: 'Explore A', chatId: 'child-1', nodeId: 'node-child-1' }];
     const slot = registry.create('chat-a', '/tmp', null, callbacks({
-        onSaveArtifact: (name, body = '') => { saved.push(name); return { name, filePath: `/tmp/${name}`, size: body.length }; },
+        owner: chatOwner('node-a'),
+        sink: { emit: (event) => { reports.push(event); } },
+        onSpawnBranches: async (topics) => { asked.push(topics); return spawned; },
+        agentRuns: { invoke: async (_name, args, meta) => {
+            const created = await meta!.spawnBranches!(args.topics as Array<{ title: string; prompt: string }>);
+            return { runs: created };
+        } },
     }), { nodeId: 'node-a' });
-    const groupId = registry.createSessionGroup(slot);
-    registry.bindSession(groupId, 'chat-a', slot.slotId);
-    const endTurn = registry.beginSessionTurn(groupId, 'chat-a');
-    t.after(async () => { endTurn(); registry.disposeSessionGroup(groupId); await registry.dispose(slot.slotId); });
+    t.after(() => registry.dispose(slot.slotId));
+    const client = await connect(registry.endpoint(slot.slotId).url);
+    const topics = Array.from({ length: 6 }, (_, index) => ({ title: `T${index}`, prompt: 'p' }));
+    const result = await client.callTool({ name: 'spawn_agent', arguments: { surface: 'thread', topics } }) as CallResult;
+    assert.notEqual(result.isError, true, textOf(result));
+    assert.deepEqual(asked, [topics.slice(0, 5)]);
+    assert.deepEqual(JSON.parse(textOf(result)), { runs: spawned });
+    assert.deepEqual(reports, [{ type: 'spawn_branches', payload: { topics: spawned } }]);
 
-    const shared = await connect(registry.sessionEndpoint(groupId).url);
-    const routed = await shared.callTool({ name: 'save_artifact', arguments: { session_id: 'chat-a', name: 'routed', body: 'x' } }) as CallResult;
-    assert.equal(textOf(routed), 'Saved artifact: @routed');
-    assert.deepEqual(saved, ['routed']);
+    // A slot whose allow-list leaves out spawn_branches may not branch this way either.
+    registry.rebind(slot.slotId, { exposedToolNames: new Set(['spawn_agent']), agentRuns: { invoke: async (_name, _args, meta) => ({ threads: !!meta?.spawnBranches }) } });
+    const refused = await client.callTool({ name: 'spawn_agent', arguments: { surface: 'thread', topics } }) as CallResult;
+    assert.equal(refused.isError, true);
+    const spawn = (await client.listTools()).tools.find((tool) => tool.name === 'spawn_agent')!;
+    assert.deepEqual((spawn.inputSchema.properties?.surface as { enum: string[] }).enum, ['headless']);
 });
 
 test("create() hands the session's sink to the slot's tools, which report after the callback and before answering", async (t) => {

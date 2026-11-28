@@ -333,7 +333,7 @@ test('a due watch goes before conversation work, which then carries the workspac
   }
 });
 
-test('the maintenance routes save instructions and change, run and delete watches; none adds one', async () => {
+test('the maintenance routes save instructions and change, run and delete watches', async () => {
   const model = new FakeModel();
   const sched = scheduler(model);
   try {
@@ -355,9 +355,6 @@ test('the maintenance routes save instructions and change, run and delete watche
     assert.deepEqual({ text: saved.body.instructions?.text, revision: saved.body.instructions?.revision }, { text: 'Track Sev-2 only.', revision: 1 });
     assert.equal((await send('PUT', `${base}/instructions`, { expectedRevision: 0, text: 'x' })).status, 409);
 
-    const add = await fetch(`${base}/watches`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ title: 'Tickets', instructions: 'Check tickets', intervalMinutes: 30 }) });
-    assert.equal(add.status, 404, 'new watches stopped');
     seedWatch({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Tickets', instructions: 'Check tickets', intervalMinutes: 30, enabled: false, now });
     const watch = (await send('GET', base)).body.watches![0]!;
     assert.deepEqual({ title: watch.title, intervalMinutes: watch.intervalMinutes, enabled: watch.enabled, nextCheckAt: watch.nextCheckAt },

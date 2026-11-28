@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { AgentPolicyCategory, AgentPolicyDecision, AgentRunEventType, type EffectiveAgentDefinitionV1, type JsonValue } from 'michi-shared';
-import type { AgentRuntime, AgentSession, NewAgentSessionOptions, RuntimeSessionOwner } from '../src/agents/types';
+import type { AgentRuntime, AgentSession, LoadAgentSessionOptions, NewAgentSessionOptions, RuntimeSessionOwner } from '../src/agents/types';
+import { ExecutionEnvironmentError } from '../src/agents/runs/executionEnvironment';
 import { RuntimeRunExecutor, classifyRuntimeRunError, decisionToOptionId } from '../src/agents/runs/runtimeRunExecutor';
 import { RuntimeRunAdapterRegistry } from '../src/agents/runs/runtimeRunAdapterRegistry';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
@@ -18,6 +19,8 @@ import type { NormalizedEvent } from '../src/services/chatEvents';
 import { runOwner, sameHostOwner } from './helpers/owners';
 import { readOnlyRunOwner } from '../src/agents/ownerMapping';
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
+import { readOnlyRunReach } from '../src/agents/runs/readOnlyRunReach';
+import { reachFixture, type ReachFixture } from './helpers/readOnlyReachFixture';
 
 /** Default four-adapter registry used by tests. */
 function defaultRegistry(): RuntimeRunAdapterRegistry {
@@ -60,6 +63,7 @@ class FakeSession implements AgentSession {
 class FakeRuntime implements AgentRuntime {
   readonly descriptor = UNKNOWN_RUNTIME_DESCRIPTOR;
   id = 'pi'; label = 'fake'; capabilities = { modes: false, permissions: true, models: true, providerModels: true, reasoning: true, supportedReasoningLevels: ['medium' as const], apiKeys: true, warmSessions: false, saveContext: false, spawnBranches: false, nativeResume: false };
+  loadSession?: (options: LoadAgentSessionOptions) => Promise<AgentSession>;
   session = new FakeSession(); options: NewAgentSessionOptions | null = null; releases: Array<[string, RuntimeSessionOwner | undefined]> = [];
   async warm() {} async newSession(options: NewAgentSessionOptions) { this.options = options; this.session.runtimeProfileHash = options.profileHash ?? null; return this.session; }
   releaseSession(id: string, owner?: RuntimeSessionOwner) { this.releases.push([id, owner]); }
@@ -102,16 +106,54 @@ test('runtime permission broker preserves allow, ask, and deny policy decisions'
 
 /** The options a Run's runtime session opens with, for this environment and policy categories. */
 async function sessionOptions(environment: Partial<AgentRunSpec['executionEnvironment']>,
-  categories: AgentRunSpec['effectiveDefinition']['permissionPolicy']['categories']): Promise<NewAgentSessionOptions> {
-  const runtime = new FakeRuntime();
-  const run = spec();
+  categories: AgentRunSpec['effectiveDefinition']['permissionPolicy']['categories'], workflowRunId?: string, runtimeId = 'pi',
+  platform: NodeJS.Platform = process.platform): Promise<NewAgentSessionOptions> {
+  const runtime = runtimeOf(runtimeId);
+  const run = spec(runtimeId);
+  if (workflowRunId) run.workflowRunId = workflowRunId;
   run.executionEnvironment = { ...run.executionEnvironment, ...environment };
   run.effectiveDefinition = { ...run.effectiveDefinition, permissionPolicy: { ...run.effectiveDefinition.permissionPolicy, categories } };
-  await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() }).start(run, async () => {})).completion;
+  await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(), platform }).start(run, async () => {})).completion;
   return runtime.options!;
 }
 
 const WRITES = { [AgentPolicyCategory.FilesystemWrite]: AgentPolicyDecision.Allow, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Allow };
+
+test('on Linux a Run that writes gets a loopback of its own; a read-only Run, and any Run elsewhere, stays offline', async (t) => {
+  const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'loopback-scope-')));
+  await mkdir(path.join(cwd, 'docs'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const loopback = async (access: 'read_only' | 'read_write', platform: NodeJS.Platform, writable?: string[]) =>
+    (await sessionOptions({ cwd, access, ...(writable ? { writable } : {}) }, access === 'read_write' ? WRITES : {}, undefined, 'pi', platform)).workspacePrivateLoopback;
+  assert.equal(await loopback('read_write', 'linux'), true);
+  assert.equal(await loopback('read_write', 'linux', ['docs']), true);
+  assert.equal(await loopback('read_only', 'linux'), undefined);
+  assert.equal(await loopback('read_write', 'darwin'), undefined);
+});
+
+test('a writable parent brokers an exact child permission reply once, preserving policy and workflow boundaries', async () => {
+  const reply = { runId: 'child', interactionId: 'permission', text: 'allow' };
+  const check = async (access: 'read_only' | 'read_write', decision: AgentPolicyDecision, workflowRunId?: string, runtimeId?: string) => {
+    const options = await sessionOptions({ access }, { ...WRITES, [AgentPolicyCategory.ExternalAction]: decision }, workflowRunId, runtimeId);
+    return (input: unknown, toolName = 'send_agent_input', outsideSandbox?: true) => options.permissionBroker!.requestPermission({
+      owner: options.owner!, ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input, outsideSandbox,
+    });
+  };
+  const broker = await check('read_write', AgentPolicyDecision.Ask);
+  for (const text of ['allow', 'deny']) assert.equal(await broker({ ...reply, text }), 'allow_once');
+  for (const input of [{ ...reply, text: 'allow_always' }, { ...reply, mode: 'immediate' }, { runId: 'child', text: 'allow' }]) {
+    assert.equal(await broker(input), 'ask');
+  }
+  for (const tool of ['mcp__other__send_agent_input', '@other/send_agent_input']) assert.equal(await broker(reply, tool), 'ask');
+  assert.equal(await broker(reply, 'send_agent_input', true), 'ask');
+  assert.equal(await (await check('read_write', AgentPolicyDecision.Deny))(reply), 'deny');
+  assert.equal(await (await check('read_only', AgentPolicyDecision.Allow))(reply), 'deny');
+  assert.equal(await (await check('read_write', AgentPolicyDecision.Ask, 'workflow'))(reply), 'ask');
+  const acp = await check('read_write', AgentPolicyDecision.Ask, undefined, 'kiro');
+  assert.equal(await acp(reply, 'send_agent_input'), 'ask', 'a bare ACP provider name has no MCP identity');
+  assert.equal(await acp(reply, '@other/send_agent_input'), 'ask');
+  assert.equal(await acp(reply, '@michi/send_agent_input'), 'allow_once');
+});
 
 test('a Run session gets the access its environment recorded, read-only too where its policy denies writes, and no shell where it denies one', async () => {
   const access = async (environment: Partial<AgentRunSpec['executionEnvironment']>, categories = WRITES) => {
@@ -127,6 +169,31 @@ test('a Run session gets the access its environment recorded, read-only too wher
   assert.deepEqual(await access({ access: 'read_write' }, { ...WRITES, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Deny }), ['read_write', false, false]);
 });
 
+test('a Run whose policy does not allow Browse gets no native web search; the defaults do not set the flag', async () => {
+  const flag = async (categories: AgentRunSpec['effectiveDefinition']['permissionPolicy']['categories']) =>
+    (await sessionOptions({ access: 'read_only' }, categories)).nativeWebSearch ?? 'on';
+  assert.equal(await flag({ [AgentPolicyCategory.Read]: AgentPolicyDecision.Allow, [AgentPolicyCategory.Browse]: AgentPolicyDecision.Allow }), 'on');
+  assert.equal(await flag({ ...WRITES, [AgentPolicyCategory.Browse]: AgentPolicyDecision.Allow }), 'on');
+  assert.equal(await flag({}), false, 'a category the policy does not name is denied');
+  assert.equal(await flag({ [AgentPolicyCategory.Browse]: AgentPolicyDecision.Deny }), false);
+  assert.equal(await flag({ [AgentPolicyCategory.Browse]: AgentPolicyDecision.Ask }), false, 'a native search cannot ask');
+});
+
+test("Claude's WebSearch and WebFetch are Browse: a read-only Run may use them, but WebFetch stays off loopback, metadata and non-http hosts", async () => {
+  const decide = async (access: 'read_only' | 'read_write', toolName: string, input: unknown) =>
+    (await sessionOptions({ access }, { ...(access === 'read_write' ? WRITES : {}), [AgentPolicyCategory.Browse]: AgentPolicyDecision.Allow })).permissionBroker!
+      .requestPermission({ owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input });
+  assert.equal(await decide('read_only', 'WebSearch', { query: 'x' }), 'allow_once');
+  assert.equal(await decide('read_only', 'WebFetch', { url: 'https://example.com', prompt: 'p' }), 'allow_once');
+  assert.equal(await decide('read_write', 'WebFetch', { url: 'https://example.com', prompt: 'p' }), 'allow_once');
+  assert.equal(await (await sessionOptions({ access: 'read_only' }, { [AgentPolicyCategory.Browse]: AgentPolicyDecision.Deny })).permissionBroker!
+    .requestPermission({ owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName: 'WebSearch', input: { query: 'x' } }), 'deny');
+  for (const url of ['http://127.0.0.1:3000/', 'http://169.254.169.254/latest', 'http://localhost/', 'http://a.localhost/', 'http://[::1]/', 'file:///etc/passwd', 'not a url']) {
+    assert.equal(await decide('read_only', 'WebFetch', { url, prompt: 'p' }), 'deny', url);
+    assert.equal(await decide('read_write', 'WebFetch', { url, prompt: 'p' }), 'ask', url);
+  }
+});
+
 test('a read-only Run\'s broker runs commands that only read and refuses writes, the shell\'s network and what it cannot read', async () => {
   const decide = async (access: 'read_only' | 'read_write', command: string | string[]) => (await sessionOptions({ access }, WRITES)).permissionBroker!
     .requestPermission({ owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName: 'bash', input: { command } });
@@ -135,6 +202,46 @@ test('a read-only Run\'s broker runs commands that only read and refuses writes,
     assert.equal(await decide('read_only', command), 'deny', command);
   }
   assert.equal(await decide('read_write', 'touch probe-written.txt'), 'allow_once');
+});
+
+test('a scoped Run brokers edits and shell writes against its writable roots', async () => {
+  const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'run-scoped-')));
+  try {
+    await mkdir(path.join(cwd, 'docs'));
+    await symlink(cwd, path.join(cwd, 'docs', 'linked'));
+    const options = await sessionOptions({ cwd, access: 'read_write', writable: ['docs'] }, WRITES);
+    assert.deepEqual(options.workspaceWritableRoots, [path.join(cwd, 'docs')]);
+    const decide = (toolName: string, input: unknown) => options.permissionBroker!.requestPermission({
+      owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input,
+    });
+    for (const [file, decision] of [['docs/index', 'allow_once'], ['docs2/index', 'ask'], ['docs/linked/index', 'ask']]) {
+      assert.equal(await decide('edit', { path: file }), decision);
+      assert.equal(await decide('bash', { command: `touch ${file}`, path: file }), decision);
+    }
+    assert.equal(await decide('bash', { command: 'touch docs/index' }), 'ask');
+    assert.equal(await decide('bash', { command: 'git log -1' }), 'ask');
+    assert.equal(await decide('bash', { command: 'external-command --help' }), 'ask');
+    assert.equal(await decide('bash', { command: 'touch outside', path: 'docs/index' }), 'ask');
+    assert.equal(await decide('bash', { command: 'git push', path: 'docs/index' }), 'ask');
+    assert.equal(await decide('bash', { command: 'cat ~/.aws/credentials' }), 'deny');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a scoped change-set refusal reaches the Run result', async () => {
+  const runtime = runtimeOf('pi');
+  const run = spec();
+  run.executionEnvironment = { ...run.executionEnvironment, kind: 'git_worktree', cwd: await realpath(os.tmpdir()), writable: ['docs'] };
+  const executor = new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() });
+  const handle = await executor.start({ ...run, buildChangeSet: async () => {
+    throw new ExecutionEnvironmentError('unsupported_change', 'changes outside writable folders: index.ts');
+  } }, async () => {});
+  const outcome = await handle.completion;
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.resultBundle.status, 'failed');
+  assert.match(outcome.resultBundle.handoff.unresolvedIssues, /index\.ts/);
+  assert.equal(outcome.resultBundle.changeSet, undefined);
 });
 
 test('a Run that may write asks before a call that would reach past its cwd, its sandbox or this machine', async () => {
@@ -160,6 +267,138 @@ test('a Run that may write asks before a call that would reach past its cwd, its
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// A2: a read-only Run on each runtime keeps away from credentials, and still runs
+// ---------------------------------------------------------------------------
+
+/** A stand-in of `runtimeId` that its Run adapter takes. */
+function runtimeOf(runtimeId: string): FakeRuntime {
+  const runtime = new FakeRuntime();
+  runtime.id = runtimeId;
+  runtime.capabilities = { ...runtime.capabilities, nativeResume: true };
+  return runtime;
+}
+
+/** A read-only Run on `runtimeId` in the fixture's worktree, with its shell allowed: its session options, broker and outcome. */
+async function readOnlyRun(runtimeId: string, fx: ReachFixture) {
+  const runtime = runtimeOf(runtimeId);
+  const run = spec(runtimeId);
+  run.executionEnvironment = { ...run.executionEnvironment, cwd: fx.worktree, access: 'read_only' };
+  run.effectiveDefinition = { ...run.effectiveDefinition, permissionPolicy: { ...run.effectiveDefinition.permissionPolicy,
+    categories: { [AgentPolicyCategory.Read]: AgentPolicyDecision.Allow, [AgentPolicyCategory.Search]: AgentPolicyDecision.Allow,
+      [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Allow } } };
+  const executor = new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(),
+    readOnlyReach: (cwd) => readOnlyRunReach(cwd, fx.sources) });
+  const outcome = await (await executor.start(run, async () => {})).completion;
+  const options = runtime.options!;
+  const decide = (toolName: string, input: Record<string, unknown>, outsideSandbox?: true) => options.permissionBroker!.requestPermission({
+    owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input, ...(outsideSandbox ? { outsideSandbox } : {}),
+  });
+  return { options, decide, outcome };
+}
+
+/** How each runtime's adapter names a file read, a content search, a name search and a command to the broker. */
+const RUNTIME_CALLS: Record<'claude' | 'kiro' | 'pi', {
+  read: (file: string) => Record<string, unknown>; grep: (folder: string) => Record<string, unknown>;
+  find: [string, (pattern: string) => Record<string, unknown>]; bash: (command: string) => Record<string, unknown>;
+}> = {
+  claude: { read: (file_path) => ({ file_path }), grep: (path) => ({ pattern: 'token', path, output_mode: 'content' }),
+    find: ['find', (pattern) => ({ pattern })], bash: (command) => ({ command, description: 'look' }) },
+  kiro: { read: (path) => ({ operations: [{ mode: 'Line', path }] }), grep: (path) => ({ pattern: 'token', path }),
+    find: ['glob', (pattern) => ({ pattern })], bash: (command) => ({ command, working_dir: '.' }) },
+  pi: { read: (path) => ({ path }), grep: (path) => ({ pattern: 'token', path }),
+    find: ['find', (pattern) => ({ pattern, path: '.' })], bash: (command) => ({ command }) },
+};
+
+for (const runtimeId of ['claude', 'kiro', 'pi'] as const) {
+  test(`a read-only ${runtimeId} Run reads its cwd, never a credential store, and asks before reading elsewhere`, async () => {
+    const fx = reachFixture();
+    try {
+      const { options, decide, outcome } = await readOnlyRun(runtimeId, fx);
+      assert.equal(outcome.status, 'completed', 'the Run still runs');
+      assert.equal(options.workspaceAccess, 'read_only');
+      assert.equal(options.readOnlyDeniedPaths, undefined, 'its broker holds it, not a sandbox');
+      const calls = RUNTIME_CALLS[runtimeId];
+      const [findTool, find] = calls.find;
+      assert.equal(await decide('read', calls.read('notes.txt')), 'allow_once');
+      assert.equal(await decide('read', calls.read(path.join(fx.otherPackage, 'x.ts'))), 'ask', 'an independent repository needs approval');
+      assert.equal(await decide('grep', calls.grep('.')), 'allow_once');
+      assert.equal(await decide('bash', calls.bash('cat notes.txt | head -1')), 'allow_once');
+      for (const file of ['~/.aws/credentials', path.join(fx.home, '.ssh', 'id_rsa'), '~/.claude.json', '~/.local/share/kiro-cli/data.sqlite3',
+        '~/.michi/data.db', '~/.michi/remote.env', 'creds-link']) {
+        assert.equal(await decide('read', calls.read(file)), 'deny', file);
+      }
+      assert.equal(await decide('grep', calls.grep('~')), 'deny', 'a search of the home folder');
+      assert.equal(await decide(findTool, find('~/.aws/*')), 'deny');
+      for (const command of ['cat ~/.a?s/c*', 'cat ~/.{aws,ssh}/config', 'grep -r aws_secret ~', 'rg --hidden token ~', 'cat creds-link',
+        // A `..` after a link to a folder is taken from where the link leads, as the kernel does.
+        'cat notes-link/../.claude.json', 'cd notes-link/.. && cat .codex/auth.json',
+        ...(process.platform === 'linux' ? ['cat /proc/self/cwd/../../../home-user/.claude.json'] : [])]) {
+        assert.equal(await decide('bash', calls.bash(command)), 'deny', command);
+      }
+      assert.equal(await decide('read', calls.read('notes-link/../.michi/remote.env')), 'deny');
+      assert.equal(await decide('read', calls.read(path.join(fx.outside, 'x.txt'))), 'ask');
+      assert.equal(await decide('bash', calls.bash(`cat ${fx.outside}/x.txt`)), 'ask');
+      assert.equal(await decide('bash', calls.bash('echo $AWS_SECRET_ACCESS_KEY')), 'ask');
+    } finally {
+      fx.cleanup();
+    }
+  });
+}
+
+test('a read-only Codex Run gets the denied list for its sandbox; an escalation asks, and one that names a credential store is refused', async () => {
+  const fx = reachFixture();
+  try {
+    const { options, decide, outcome } = await readOnlyRun('codex', fx);
+    assert.equal(outcome.status, 'completed', 'the Run still runs');
+    assert.equal(options.workspaceAccess, 'read_only');
+    assert.deepEqual(options.readOnlyDeniedPaths, readOnlyRunReach(fx.worktree, fx.sources).deniedPaths);
+    assert.ok(options.readOnlyDeniedPaths!.includes(path.join(fx.realHome, '.aws')));
+    const escalate = (command: string) => decide('bash', { command, cwd: fx.worktree, reason: 'needs more' }, true);
+    assert.equal(await escalate('cat notes.txt'), 'ask', 'an approved escalation runs outside the sandbox');
+    for (const command of ['cat ~/.aws/credentials', 'cat ~/.a?s/c*', 'grep -r token ~', 'cat ~/.michi/remote.env', 'cat notes-link/../.codex/auth.json',
+      ...(process.platform === 'linux' ? ['cat /proc/self/cwd/../../../home-user/.claude.json'] : [])]) {
+      assert.equal(await escalate(command), 'deny', command);
+    }
+    assert.equal(await escalate('git push'), 'deny');
+  } finally {
+    fx.cleanup();
+  }
+});
+
+for (const runtimeId of ['pi', 'codex'] as const) {
+  test(`a ${runtimeId} Run writing a home-folder workspace in place edits it but never a credential store or Michi's data`, async () => {
+    const fx = reachFixture();
+    try {
+      const runtime = runtimeOf(runtimeId);
+      const run = spec(runtimeId);
+      run.executionEnvironment = { ...run.executionEnvironment, cwd: fx.realHome, access: 'read_write' };
+      run.effectiveDefinition = { ...run.effectiveDefinition, permissionPolicy: { ...run.effectiveDefinition.permissionPolicy, preset: 'build', categories: WRITES } };
+      const executor = new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(),
+        readOnlyReach: (cwd) => readOnlyRunReach(cwd, fx.sources) });
+      assert.equal((await (await executor.start(run, async () => {})).completion).status, 'completed');
+      const options = runtime.options!;
+      assert.equal(options.workspaceAccess, 'read_write');
+      assert.equal(options.workspaceWritableRoots, undefined, 'it writes the whole folder');
+      if (runtimeId === 'codex') assert.ok(options.readOnlyDeniedPaths!.includes(path.join(fx.realHome, '.aws')), 'its sandbox hides them too');
+      else assert.equal(options.readOnlyDeniedPaths, undefined, 'its broker holds it');
+      const decide = (toolName: string, input: Record<string, unknown>) => options.permissionBroker!.requestPermission({
+        owner: runOwner('run-1', 'attempt-1'), ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input,
+      });
+      assert.equal(await decide('edit', { path: 'notes/outside.txt' }), 'allow_once');
+      for (const file of ['.ssh/id_rsa', '.aws/credentials', path.join(fx.home, '.aws', 'config'), '.michi/data.db', '.michi/remote.env', '.codex/auth.json']) {
+        assert.equal(await decide('edit', { path: file }), 'deny', file);
+        assert.equal(await decide('write', { path: file, content: 'x' }), 'deny', file);
+      }
+      for (const command of ['echo key >> .ssh/authorized_keys', 'rm -rf .aws', 'cat ~/.aws/credentials', 'cp notes/outside.txt .michi/data.db']) {
+        assert.equal(await decide('bash', { command }), 'deny', command);
+      }
+    } finally {
+      fx.cleanup();
+    }
+  });
+}
 
 test('steering and cancellation stay scoped to the active Attempt', async () => {
   const runtime = new FakeRuntime();
@@ -347,6 +586,47 @@ test('a native id known before the first turn is checkpointed up front and not r
   assert.equal(checkpoints.length, 1);
   assert.deepEqual(events[0], { type: AgentRunEventType.Checkpoint, payload: { version: 1, runtimeId: 'claude' },
     nativeResumeToken: { engine: 'sdk', sessionId: 'native-known' } });
+});
+
+/** Pi-like session: a token naming its transcript scope from the moment it opens. */
+class ScopedRunSession extends FakeSession {
+  readonly turnStarted = deferred();
+  readonly releaseTurn = deferred();
+  readonly nativeSessionId: string | null = 'pi-run:v1:attempt-1';
+  getNativeResumeToken = (): JsonValue => ({ v: 1, engine: 'pi-sdk', scopeAttemptId: 'attempt-1', scopeProfileHash: null });
+  override async *send(_text: string): AsyncGenerator<NormalizedEvent, void, unknown> {
+    yield { kind: 'chunk', text: 'working' };
+    this.turnStarted.resolve();
+    await this.releaseTurn.promise;
+    yield { kind: 'turn_end', stopReason: 'end_turn' };
+  }
+}
+
+test('a Pi Run\'s scope token is checkpointed once, before its first turn ends, and not repeated', async () => {
+  const runtime = new FakeRuntime();
+  const session = new ScopedRunSession();
+  runtime.session = session;
+  const events: AgentRunExecutionEvent[] = [];
+  const handle = await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+    .start(spec('pi'), async (event) => { events.push(event); });
+  await session.turnStarted.promise;
+  const checkpoint = { type: AgentRunEventType.Checkpoint, payload: { version: 1, runtimeId: 'pi' }, nativeResumeToken: session.getNativeResumeToken() };
+  assert.deepEqual(events.filter((event) => event.type === AgentRunEventType.Checkpoint), [checkpoint], 'the turn is still running');
+  session.releaseTurn.resolve();
+  assert.equal((await handle.completion).status, 'completed');
+  assert.deepEqual(events.filter((event) => event.type === AgentRunEventType.Checkpoint), [checkpoint]);
+});
+
+test('a Pi Run resumes through loadSession although the runtime\'s chat capability nativeResume is false', async () => {
+  const runtime = new FakeRuntime();
+  assert.equal(runtime.capabilities.nativeResume, false);
+  const token = { v: 1, engine: 'pi-sdk', scopeAttemptId: 'attempt-0', scopeProfileHash: 'h' };
+  let loaded: unknown = null;
+  runtime.loadSession = async (options: LoadAgentSessionOptions) => { loaded = options.nativeResumeToken; runtime.options = options as NewAgentSessionOptions; return runtime.session; };
+  const handle = await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() })
+    .resume(spec('pi'), token, async () => {});
+  assert.equal((await handle.completion).status, 'completed');
+  assert.deepEqual(loaded, token);
 });
 
 /** Claude-like session that learns its native id mid-turn and then pauses on an approval in `pauseTurn`. */
@@ -614,3 +894,35 @@ for (const scenario of ['provider-disabled', 'model-disabled', 'level-unsupporte
     assert.equal(runtime.options, null, 'invalid/unverifiable settings never allocate a session or silently clamp');
   });
 }
+
+test('registered reads respect Run policy and approval metadata reaches the persisted waiting request', async () => {
+  const runtime = new FakeRuntime();
+  const run = spec();
+  run.effectiveDefinition.permissionPolicy.categories = { ...WRITES, [AgentPolicyCategory.Read]: AgentPolicyDecision.Allow };
+  const input = { command: 'cat notes' };
+  const decide = (toolName: string, args: unknown, outsideSandbox?: true) => runtime.options!.permissionBroker!.requestPermission({
+    owner: runtime.session.owner, ownerUserId: run.ownerUserId, workspaceId: run.workspaceId, toolName, input: args, outsideSandbox,
+  });
+  runtime.session.send = async function* () {
+    assert.equal(await decide('external_list_tools', {}), 'allow_once');
+    assert.equal(await decide('external_call_tool', { server: 'docs', tool: 'search' }), 'allow_once');
+    assert.equal(await decide('external_call_tool', { server: 'docs', tool: 'send' }), 'deny');
+    assert.equal(await decide('bash', { command: 'aws --profile research sts get-caller-identity' }, true), 'allow_once');
+    assert.equal(await decide('bash', input, true), 'ask');
+    yield { kind: 'permission_request', requestId: 12, title: 'Read notes?', options: [] };
+  };
+  const events: AgentRunExecutionEvent[] = [];
+  const handle = await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(),
+    awsReadOnlyProfile: async (name) => name === 'research', externalToolReadOnly: (server, tool) => server === 'docs' && tool === 'search',
+  }).start(run, async event => { events.push(event); });
+  const outcome = await handle.completion;
+  assert.equal(outcome.status, 'waiting', JSON.stringify(outcome));
+  if (outcome.status === 'waiting') {
+    const expected = { version: 1, approver: 'user', consequence: 'local', toolName: 'bash', input };
+    const request = outcome.request as Record<string, JsonValue>;
+    assert.deepEqual(request.approval, expected);
+    assert.deepEqual(events.find(event => event.type === AgentRunEventType.InteractionRequested)?.payload,
+      { version: 1, kind: 'permission', request });
+  }
+  await handle.cancel(null);
+});

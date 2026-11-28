@@ -465,6 +465,7 @@ describe('delete_artifact', () => {
         "Removes it from this workspace's Artifacts; it can no longer be @-mentioned. The file itself is not deleted.",
       ],
       approveLabel: 'Delete',
+      presentation: { danger: true, verb: 'Delete', subject: '@notes' },
     }]);
     assert.equal(json.status, 'deleted');
     assert.equal(json.artifact.name, 'notes');
@@ -682,6 +683,7 @@ describe('Michi MCP server (Claude, Codex, Kiro, Crew)', () => {
       header: 'Artifacts',
       options: [{ label: 'Delete' }, { label: 'Cancel' }],
       multiSelect: false,
+      approval: { approve: 'Delete', decline: 'Cancel', danger: true, verb: 'Delete', subject: '@notes' },
     }]);
     assert.deepEqual(reports, []);
     assert.equal(listContexts('ws-a', 'alice').length, 1);

@@ -2,7 +2,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { CompanionTab, MichiContextItem } from 'michi-shared';
 import type { ShellArea } from '../shellArea';
 import type { AssistantLink } from '../assistant/assistantLinks';
-import { getCompanionAssistant, subscribeCompanion } from './companionStore';
+import { getCompanionAssistant, getCompanionState, subscribeCompanion } from './companionStore';
+import { companionTodayNeedsReview } from './companionToday';
 
 /**
  * The one panel (DESIGN-v2 §1): whether it is open, which tab it shows, and
@@ -254,20 +255,26 @@ export function closeCompanionPanel(): void {
 
 /**
  * ⌘J (`chat`) and ⇧⌘J (`today`), DESIGN-v2 §1.2. ⌘J: closed → open on Chat
- * with the composer focused; open on Today, or on Chat with focus in the
- * panel → close; on Chat with focus elsewhere → focus the composer. ⇧⌘J:
- * open on Today; already on Today with focus in the panel → close.
+ * with the composer focused, or on Today while something waiting there is
+ * unseen (the Topbar button's rule); open on Today, or on Chat with focus in
+ * the panel → close; on Chat with focus elsewhere → focus the composer.
+ * ⇧⌘J: open on Today; already on Today with focus in the panel → close.
  */
 export function toggleCompanionPanel(tab: CompanionTab): void {
   const inPanel = state.open && focusIsInPanel();
   if (tab === 'chat') {
     // On Today ⌘J closes wherever focus is: a click on Today's content or a link out leaves focus outside the panel.
     if (inPanel || (state.open && state.tab === 'today')) closeCompanionPanel();
-    else openCompanionPanel({ tab: 'chat' });
+    else openCompanionPanel({ tab: !state.open && needsReview() ? 'today' : 'chat' });
     return;
   }
   if (inPanel && state.tab === 'today') closeCompanionPanel();
   else openCompanionPanel({ tab: 'today' });
+}
+
+function needsReview(): boolean {
+  const { snapshot } = getCompanionState();
+  return !!snapshot && companionTodayNeedsReview(snapshot.items, Date.now());
 }
 
 /** The element a close left focus for while its page was inert, once; null when there is none or it is gone. */

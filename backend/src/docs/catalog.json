@@ -23,8 +23,8 @@
   {
     "id": "common-workflows",
     "title": "Complete common tasks with Michi",
-    "summary": "End-to-end research, implementation, review, synthesis, multi-model comparison and handoff recipes.",
-    "keywords": "workflow research implementation review handoff weave digest compare parallel multi-model propose_multi_model_plan list_ready_models /compare 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行",
+    "summary": "End-to-end research, implementation, review, synthesis, multi-model comparison, scheduled jobs and handoff recipes.",
+    "keywords": "workflow research implementation review handoff merge weave digest compare parallel multi-model propose_multi_model_plan list_ready_models /compare scheduled schedule cron recurring job create_scheduled_job remote machine 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行 定时任务 定时 计划任务",
     "source": "docs/common-workflows.md"
   },
   {
@@ -135,8 +135,8 @@
   {
     "id": "custom-agents",
     "title": "Custom Agents, Runs and watches (experimental)",
-    "summary": "Feature gate, definitions, capability/context policies, attempts, watches and Run result actions.",
-    "keywords": "custom agents runs watch delegate experimental enableAgentRuns worker agent library 自定义Agent 实验功能 没有Agents页面 委派 后台任务 订阅 重试",
+    "summary": "Feature gate, why there is no Agents page, capability/context policies, attempts, watches and Run result actions.",
+    "keywords": "custom agents runs watch delegate delegation experimental enableAgentRuns worker agent library removed 自定义Agent 实验功能 没有Agents页面 委派 后台任务 订阅 重试",
     "source": "docs/custom-agents.md"
   },
   {

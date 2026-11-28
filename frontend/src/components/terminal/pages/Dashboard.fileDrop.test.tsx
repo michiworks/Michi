@@ -1,7 +1,7 @@
 import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { agentRunPaneId } from '../../../state/paneItems';
+import { pagePaneId } from '../../../state/paneItems';
 import { registerPaneFileDropTarget } from '../paneFileDropTargets';
 
 const mocks = vi.hoisted(() => ({
@@ -10,18 +10,19 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-const runPaneId = agentRunPaneId('backend-a', 'run-1');
+// A pane that is not a chat: a Page.
+const runPaneId = pagePaneId('backend-a', 'workspace-1', 'page-1');
 // Stable across renders, like the store's own values.
 const store = vi.hoisted(() => ({
   projects: { activeProject: { id: 'workspace-1', cwd: '/w', activeTreeId: 'tree-1' }, agentStatus: { customAgentsEnabled: true } },
-  actions: { closePane: () => {}, setPaneWidth: () => {}, openAgentRunPane: () => {} },
+  actions: { closePane: () => {}, setPaneWidth: () => {}, revealNode: () => false },
   panes: new Map<string, unknown>(),
 }));
 const openPanes = [runPaneId, 'chat-1', 'chat-2'];
 const paneItems = {
   [runPaneId]: {
-    id: runPaneId, kind: 'agent-run' as const, projectId: 'workspace-1', treeId: null,
-    title: 'Reviewer', createdAt: 1, backendConnectionId: 'backend-a', runId: 'run-1',
+    id: runPaneId, kind: 'page' as const, projectId: 'workspace-1', treeId: null,
+    title: 'Notes', createdAt: 1, backendConnectionId: 'backend-a', workspaceId: 'workspace-1', pageId: 'page-1',
   },
 };
 const panesFor = (focusedPane: string) => {
@@ -34,6 +35,7 @@ vi.mock('../../../state/chatStore', () => ({
   useChatProjects: () => store.projects,
   useChatPanes: () => panesFor(mocks.focusedPane),
   useChatActions: () => store.actions,
+  useOptionalChatActions: () => store.actions,
   useStructuralSelector: (selector: (nodes: Record<string, never>) => unknown) => selector(noNodes),
   shallowArrayEqual: <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((value, index) => Object.is(value, b[index])),
 }));
@@ -42,7 +44,7 @@ const agentDomain = vi.hoisted(() => ({
   loadRuns: async () => undefined, subscribeWorkspace: () => () => {},
   dispatch: () => {}, sendInput: async () => undefined, cancel: async () => undefined,
 }));
-vi.mock('../../../state/agentDomain', () => ({ useAgentDomain: () => agentDomain }));
+vi.mock('../../../state/agentDomain', () => ({ useAgentDomain: () => agentDomain, useOptionalAgentDomain: () => agentDomain }));
 const prefs = vi.hoisted(() => ({ prefs: { singlePaneContentWidth: null, defaultPaneWidth: 480 } }));
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => prefs }));
 vi.mock('../../../services/api', () => ({
@@ -58,6 +60,7 @@ vi.mock('../../../services/attention/policy', async (importOriginal) => ({
 // Electron with a local workspace: the old drop attached this raw path uncopied.
 vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => ({ getPathForFile: (f: File) => `/Users/me/Desktop/${f.name}` }) }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
+vi.mock('../spaces/PagePane', () => ({ default: () => <div>page</div> }));
 vi.mock('../TPane', () => ({ default: ({ nodeId }: { nodeId: string }) => <div className="terminal-pane">chat {nodeId}</div> }));
 vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../ResizeHandle', () => ({ default: () => null }));

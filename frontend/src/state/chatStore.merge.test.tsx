@@ -67,11 +67,22 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe('createMergedChat — cross-tree, no branch parent', () => {
-  it('merges sources from two different trees and writes only merge edges', async () => {
+describe('createMergedChat — one thread, no branch parent', () => {
+  // Merge takes chats of one thread (owner, 2026-11-24).
+  it('refuses chats of two threads', async () => {
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    let aId = '';
+    let bId = '';
+    await act(async () => { await result.current.store.createProject('ws'); });
+    await act(async () => { aId = (await result.current.store.createThread())!; });
+    await act(async () => { bId = (await result.current.store.createThread())!; });
+    await expect(result.current.store.createMergedChat([aId, bId])).rejects.toThrow(/cross-thread/);
+  });
+
+  it('merges a root and its branch and writes only merge edges', async () => {
     const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
 
-    // Create workspace then two root threads (each gets its own tree).
+    // A workspace, a thread, and a branch of it (one tree).
     let aId = '';
     let bId = '';
     await act(async () => {
@@ -81,7 +92,7 @@ describe('createMergedChat — cross-tree, no branch parent', () => {
       aId = (await result.current.store.createThread())!;
     });
     await act(async () => {
-      bId = (await result.current.store.createThread())!;
+      bId = await result.current.store.createBlankChild(aId);
     });
 
     // Both ids must be populated.
@@ -114,7 +125,7 @@ describe('createMergedChat — cross-tree, no branch parent', () => {
     expect(edgesToMerged.every((e) => e.kind === 'merge')).toBe(true);
     expect(edgesToMerged.map((e) => e.source).sort()).toEqual([aId, bId].sort());
 
-    // No branch edge targeting mergedId.
+    // No branch edge targeting mergedId (the branch's own edge stays).
     const branchEdgesToMerged = p.edges.filter((e) => e.target === mergedId && e.kind === 'branch');
     expect(branchEdgesToMerged).toHaveLength(0);
   });

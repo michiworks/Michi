@@ -13,15 +13,6 @@ describe('open background work requests', () => {
       .toEqual({ nodeId: 'n1', focus: { kind: 'workflow', runKey: 'k', step: 0 } });
   });
 
-  it('keep a workflow plan\'s step', () => {
-    expect(read({ nodeId: 'n1', focus: { kind: 'workflow', runKey: 'k', stepId: 'review-a' } }))
-      .toEqual({ nodeId: 'n1', focus: { kind: 'workflow', runKey: 'k', stepId: 'review-a' } });
-    for (const extra of [{ stepId: 'Review A' }, { stepId: 'finish' }, { stepId: 7 }]) {
-      expect(read({ nodeId: 'n1', focus: { kind: 'workflow', runKey: 'k', ...extra } }), JSON.stringify(extra))
-        .toEqual({ nodeId: 'n1', focus: { kind: 'workflow', runKey: 'k' } });
-    }
-  });
-
   it('drop a bad thread key or step and keep the run', () => {
     for (const extra of [
       { threadKey: '' }, { threadKey: 'abcdefghi' }, { threadKey: 7 },

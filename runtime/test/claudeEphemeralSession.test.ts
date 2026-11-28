@@ -10,8 +10,6 @@ import { ClaudeSession } from '../src/adapters/claude/ClaudeSession';
 import { ClaudeRuntime } from '../src/adapters/claude/ClaudeRuntime';
 import { claudeProjectSlug, discardClaudeNativeFiles } from '../src/adapters/claude/claudeProjectsPath';
 import type { ClaudeSdkTransportOptions } from '../src/adapters/claude/claudeSdkTransport';
-import { CLAUDE_RUNTIME_DESCRIPTOR } from '../src/adapters/claude/claudeDescriptor';
-import { restrictedToolApproval } from '../src/adapters/claude/claudeRestrictedProfile';
 import type { RuntimeToolProfile } from '../src/contract/types';
 
 const transportModule = require('../src/adapters/claude/claudeSdkTransport') as typeof import('../src/adapters/claude/claudeSdkTransport');
@@ -53,10 +51,6 @@ async function spawnOptions(t: TestContext, s: ClaudeSession): Promise<ClaudeSdk
 }
 
 describe('Claude ephemeral sessions (DESIGN-v2 §3.2)', () => {
-  it('declare native ephemeral sessions', () => {
-    assert.equal(CLAUDE_RUNTIME_DESCRIPTOR.topology.ephemeralSessions, 'native');
-  });
-
   it('an ephemeral session spawns with persistSession false and quiet telemetry; an ordinary one does not', async (t) => {
     const ephemeral = await spawnOptions(t, session('n-cmph-1', { ephemeral: true }));
     assert.equal(ephemeral.persistSession, false);
@@ -133,12 +127,6 @@ describe('Claude ephemeral sessions (DESIGN-v2 §3.2)', () => {
 
 describe('restricted Claude sessions pass their own profile to the host verdict (DESIGN-v2 §2.5)', () => {
   const profile: RuntimeToolProfile = { restricted: true, allowedToolNames: ['read_node'] };
-
-  it('the helper forwards the profile', () => {
-    const seen: unknown[] = [];
-    assert.equal(restrictedToolApproval({ restrictedToolApproval: (name, p) => { seen.push([name, p]); return 'allow'; } }, 'read_node', profile), 'allow');
-    assert.deepEqual(seen, [['read_node', profile]]);
-  });
 
   it('both ClaudeSession call sites (the SDK hook verdict and the approval callback) pass the session profile', async () => {
     const seen: Array<[string | null, RuntimeToolProfile | undefined]> = [];

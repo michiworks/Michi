@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MetaAgentOverview, SpacesFirstRunStatus } from 'michi-shared';
 import type { MetaAgentInfo } from '../../services/api/metaAgent';
-import { UPKEEP_HEADLINE, metaAgentStatus, type MetaAgentStatusInput } from './metaAgentStatus';
+import { metaAgentStatus, upkeepRetryHelps, upkeepStoppedHeadline, upkeepStopScope, type MetaAgentStatusInput } from './metaAgentStatus';
 
 const INFO: MetaAgentInfo = {
   settings: { runtimeId: null, providerId: null, modelId: null, reasoning: null },
@@ -85,11 +85,32 @@ describe('metaAgentStatus', () => {
     expect(metaAgentStatus({ overview: overview({ state: 'error', error: 'Claude is not signed in', stopped: undefined }) }))
       .toMatchObject({ kind: 'stopped', reason: 'Claude is not signed in', stop: { reason: 'other', message: 'Claude is not signed in' } });
   });
+});
 
-  it('leads with Pages upkeep, the agent’s background maintenance, never a Meta agent (DESIGN-v2 §1.5)', () => {
-    expect(UPKEEP_HEADLINE).toEqual({
-      offline: 'Backend not connected', 'guard-failed': 'Pages upkeep stopped', 'not-running': 'Pages upkeep isn’t running',
-      unsupported: 'Pages upkeep isn’t running', stopped: 'Pages upkeep stopped', paused: 'Pages upkeep is paused',
-    });
+describe('where a Pages upkeep stop holds', () => {
+  const row = (workspaceId: string, workspaceName: string, state: 'error' | 'synced' | 'paused' = 'synced') =>
+    ({ workspaceId, workspaceName, cursor: 0, unread: 0, lastRunAt: null, state });
+  const cursors = [row('a', 'alpha', 'error'), row('b', 'beta', 'error'), row('c', 'gamma', 'error'), row('d', 'delta')];
+  const stop = (workspaceIds: string[], message = 'The model refused', reason: 'other' | 'workspace-data' = 'other') => ({ reason, message, workspaceIds });
+
+  it('names the stopped workspaces, two at most, and says whether others keep going', () => {
+    expect(upkeepStoppedHeadline(stop(['a']), cursors)).toBe('Pages upkeep stopped in alpha');
+    expect(upkeepStoppedHeadline(stop(['a', 'b', 'c']), cursors)).toBe('Pages upkeep stopped in alpha, beta +1');
+    expect(upkeepStopScope(stop(['a']), cursors).othersRun).toBe(true);
+    expect(upkeepStopScope(stop(['a']), [row('a', 'alpha', 'error'), row('d', 'delta', 'paused')]).othersRun).toBe(false);
+  });
+
+  it('says only "stopped" when it holds every running workspace, the message names them, or nothing is known', () => {
+    expect(upkeepStoppedHeadline(stop([]), cursors)).toBe('Pages upkeep stopped');
+    expect(upkeepStoppedHeadline(stop(['a']), [row('a', 'alpha', 'error'), row('d', 'delta', 'paused')])).toBe('Pages upkeep stopped');
+    expect(upkeepStoppedHeadline(stop(['a'], 'Conversation data in alpha is out of step'), cursors)).toBe('Pages upkeep stopped');
+    expect(upkeepStoppedHeadline(stop(['a']))).toBe('Pages upkeep stopped');
+    expect(upkeepStoppedHeadline(null, cursors)).toBe('Pages upkeep stopped');
+  });
+
+  it('a retry helps anything but a workspace-data stop', () => {
+    expect(upkeepRetryHelps(stop(['a']))).toBe(true);
+    expect(upkeepRetryHelps(stop(['a'], 'x', 'workspace-data'))).toBe(false);
+    expect(upkeepRetryHelps(null)).toBe(true);
   });
 });

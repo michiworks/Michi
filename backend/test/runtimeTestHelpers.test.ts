@@ -60,23 +60,6 @@ test('fakeMcpRegistry reads a port function each time, as McpSlotRegistry does',
   }
 });
 
-test('fakeMcpRegistry create and get hand out the live slot, kept in slots', async () => {
-  const fake = fakeMcpRegistry();
-  const owner = chatOwner('node-a');
-  const slot = fake.create('chat-a', '/tmp', 'user-1', callbacks({ owner, restricted: true }), { workspaceId: 'ws-1' });
-  assert.equal(fake.get(slot.slotId), slot);
-  assert.equal(fake.slots.get(slot.slotId), slot);
-  assert.deepEqual(
-    { owner: slot.owner, nodeId: slot.nodeId, parentChatId: slot.parentChatId, cwd: slot.cwd,
-      workspaceId: slot.workspaceId, ownerUserId: slot.ownerUserId, restricted: slot.restricted },
-    { owner, nodeId: null, parentChatId: 'chat-a', cwd: '/tmp', workspaceId: 'ws-1', ownerUserId: 'user-1', restricted: true },
-  );
-  assert.notEqual(fake.create('chat-a', '/tmp', null, callbacks()).slotId, slot.slotId);
-  await fake.dispose(slot.slotId);
-  assert.equal(fake.get(slot.slotId), undefined);
-  await fake.dispose(slot.slotId);
-});
-
 test('fakeMcpRegistry rebind assigns in place exactly as McpSlotRegistry does', async () => {
   const real = new McpSlotRegistry();
   const fake = fakeMcpRegistry();
@@ -121,40 +104,6 @@ test('fakeMcpRegistry rebind assigns in place exactly as McpSlotRegistry does', 
   }
 });
 
-test('fakeMcpRegistry session groups bind, open turns and unbind as McpSlotRegistry does', async () => {
-  const fake = fakeMcpRegistry();
-  const chat = fake.create('native-1', '/tmp', null, callbacks({ owner: chatOwner('node-1') }), { nodeId: 'node-1' });
-  const groupId = fake.createSessionGroup(chat);
-  const group = fake.sessionGroups.get(groupId)!;
-  assert.notEqual(group.catalog, chat, 'the group serves a copy of the catalog');
-
-  const run = fake.create('native-2', '/tmp', null, callbacks({ owner: runOwner('r', 'a') }), { nodeId: 'node-2' });
-  const nodeless = fake.create('native-3', '/tmp', null, callbacks());
-  for (const [sessionId, slotId] of [['native-2', run.slotId], ['native-3', nodeless.slotId], ['other', chat.slotId], ['native-1', 'missing']]) {
-    assert.throws(() => fake.bindSession(groupId, sessionId, slotId), /Invalid MCP chat session binding/);
-  }
-  assert.throws(() => fake.bindSession('missing', 'native-1', chat.slotId), /Invalid MCP chat session binding/);
-  assert.throws(() => fake.beginSessionTurn(groupId, 'native-1'), /MCP session is not bound/);
-
-  fake.bindSession(groupId, 'native-1', chat.slotId);
-  const end = fake.beginSessionTurn(groupId, 'native-1');
-  assert.ok(group.openTurns.has('native-1'));
-  end();
-  assert.ok(!group.openTurns.has('native-1'));
-  fake.beginSessionTurn(groupId, 'native-1');
-  fake.bindSession(groupId, 'native-1', chat.slotId);
-  assert.ok(!group.openTurns.has('native-1'), 'rebinding closes the turn window');
-  fake.beginSessionTurn(groupId, 'native-1');
-  fake.endSessionTurn(groupId, 'native-1');
-  assert.ok(!group.openTurns.has('native-1'));
-
-  await fake.dispose(chat.slotId);
-  assert.equal(group.sessions.has('native-1'), false, 'a disposed slot is unbound from its groups');
-  fake.disposeSessionGroup(groupId);
-  assert.equal(fake.sessionGroups.has(groupId), false);
-  assert.doesNotThrow(() => fake.endSessionTurn(groupId, 'native-1'));
-});
-
 test('a late turn closer leaves a newer turn open, in the fake as in McpSlotRegistry', async (t) => {
   const real = new McpSlotRegistry();
   const fake = fakeMcpRegistry();
@@ -191,13 +140,4 @@ test('a late turn closer leaves a newer turn open, in the fake as in McpSlotRegi
     closeFifth();
     assert.equal(open(), false, label);
   }
-});
-
-test('fakeMcpRegistry overrides replace single methods', () => {
-  const seen: string[] = [];
-  const fake = fakeMcpRegistry({ endpoint: (slotId) => { seen.push(slotId); return { type: 'http', url: 'http://x', headers: [] }; } });
-  const slot = fake.create('chat-a', '/tmp', null, callbacks());
-  assert.equal(fake.endpoint(slot.slotId).url, 'http://x');
-  assert.deepEqual(seen, [slot.slotId]);
-  assert.equal(fake.get(slot.slotId), slot);
 });

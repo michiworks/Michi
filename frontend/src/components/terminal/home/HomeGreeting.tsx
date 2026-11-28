@@ -1,4 +1,5 @@
 import type { HomeGreeting as Greeting } from 'michi-shared';
+import { CjkWrap } from '../../ui/CjkWrap';
 import { michiHomeEyebrow } from '../content/home/michiHomeFormat';
 import { TemporaryChatGlyph } from '../TemporaryChat';
 import '../content/home/michiHome.css';
@@ -18,8 +19,8 @@ export function HomeGreeting({ greeting, now, pending = false }: { greeting: Gre
       ) : greeting && (
         <h1 className="home-greeting__text">
           <span className="michi-home-headline__mark">_ </span>
-          {greeting.text}
-          {greeting.detail && <small className="home-greeting__detail">{greeting.detail}</small>}
+          <CjkWrap text={greeting.text} />
+          {greeting.detail && <small className="home-greeting__detail"><CjkWrap text={greeting.detail} /></small>}
         </h1>
       )}
     </div>

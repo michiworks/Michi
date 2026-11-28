@@ -5,7 +5,9 @@ import { toast } from 'sonner';
 import { companionPostRunId, type CompanionCardDto, type CompanionPostMetadata } from 'michi-shared';
 import TPane from '../TPane';
 import { RevealOnShow } from '../agentBlockMotion';
-import { CloseIcon } from '../icons';
+import { CloseIcon, LockIcon, WarningIcon } from '../icons';
+import { ReceiptLedger, ReceiptRow } from '../ReceiptLedger';
+import type { RevealRow } from '../agentBlockMotion';
 import { Button } from '../../ui/controls';
 import { AssistantLinkChip, AssistantLinkScope } from '../assistant/AssistantLinks';
 import { MarkdownLinkRendererContext, type MarkdownLinkRenderer } from '../../markdownLinkRenderer';
@@ -68,10 +70,11 @@ import {
   useCompanionPanel,
 } from '../../../state/companion/companionPanel';
 import { useCompanionName } from '../../../state/companion/companionName';
+import { TURN_TAINT_LINE, type TurnTaintNote } from '../../../state/companion/turnTaintNote';
 import { noteCompanionComposing } from '../../../state/companion/companionPresence';
 import { useCompanionSpacesScreen } from '../../../state/companion/companionScreen';
 import { noteCompanionPostReply } from '../../../state/companion/companionReply';
-import { spacesSupportsConnection } from '../../../state/metaAgent/remoteSpaces';
+import { companionReadsConnection } from '../../../state/metaAgent/remoteSpaces';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
 import { fetchWindowConversation } from '../../../state/metaChat/firstRunWindow';
 import { openConversationFromSpaces } from '../../../state/sourceNav/sourceNav';
@@ -368,14 +371,15 @@ export function companionSpeaker(name: string, message: ChatMessage): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const ITEM_ACTIONS: Record<string, string> = { snooze: 'Snoozed', dismiss: 'Dismissed', restore: 'Restored', raise: 'Raised', lower: 'No longer raised' };
+const ITEM_ACTIONS: Record<string, string> = { snooze: 'Snoozed', dismiss: 'Dismissed', restore: 'Restored', raise: 'Raised', lower: 'Lowered' };
 const GOAL_ACTIONS: Record<string, string> = { add: 'Added', reword: 'Reworded', remove: 'Removed' };
 
 /**
- * The receipt under a post that changed something (DESIGN-v2 §3.3, §2.7): each
- * page, database, Today item and goal it touched, with "Undo all". A title is
- * only one that existed before the check-in; reasons are its words, shown as
- * plain text.
+ * The receipt under a post that changed something (DESIGN-v2 §3.3, §2.7), in
+ * the ledger a reply's page writes use: a row per page, database, Today item,
+ * goal and follow-up, its reason behind the row's chevron, and Undo (Undo all
+ * for more than one) as the list's last line. A title is only one that existed
+ * before the check-in; reasons are its words, shown as plain text.
  */
 function CompanionReceipt({ post, name }: { post: CompanionPostMetadata; name: string }) {
   // Read here, not handed down: the titles and "Undone" follow each snapshot (an undo from Activity
@@ -387,32 +391,42 @@ function CompanionReceipt({ post, name }: { post: CompanionPostMetadata; name: s
   if (post.changes.length === 0) return null;
   const titleOf = (id: string) => snapshot?.checkinChanges?.find((change) => change.targetId === id && change.runId === post.runId)?.title
     ?? snapshot?.items.find((item) => item.id === id)?.title ?? null;
-  const lines = post.changes.map((change, index) => {
-    let text: string;
-    if (change.kind === 'page' || change.kind === 'database') {
-      const counts = [change.applied ? plural(change.applied, 'change') : null, change.proposed ? `${plural(change.proposed, 'proposal')} to review` : null]
-        .filter(Boolean).join(', ');
-      text = `${change.title ?? (change.kind === 'page' ? 'A new page' : 'A new database')}${counts ? `: ${counts}` : ''}`;
-    } else if (change.kind === 'item') {
-      const title = titleOf(change.id);
-      text = `${ITEM_ACTIONS[change.action ?? ''] ?? 'Changed'} ${title ? `“${title}”` : 'an item'} on Today`;
-    } else if (change.kind === 'send') {
-      // A follow-up the check-in sent itself (D21): it went out, so "Undo all" cannot take it back.
-      text = `Sent a follow-up to ${change.title ? `“${change.title}”` : 'a conversation'}`;
-    } else {
-      text = `${GOAL_ACTIONS[change.action ?? ''] ?? 'Changed'} a goal`;
-    }
-    return (
-      <li key={`${change.kind}:${change.id}:${index}`} className="companion-receipt__line">
-        <CompanionVisibleText text={text} />
-        {change.reason && <span className="companion-receipt__reason"> — <CompanionVisibleText text={change.reason} /></span>}
-      </li>
-    );
-  });
   const isUndone = undone || !!run?.undoneAt;
   // Only sends: nothing "Undo all" could take back, so no button (the backend answers a send as not undoable).
-  const undoable = post.changes.some((change) => change.kind !== 'send');
-  const undoAll = async () => {
+  const undoable = post.changes.filter((change) => change.kind !== 'send').length;
+  // One change: Undo is its row's own action; more: "Undo all" is the list's last line.
+  const single = post.changes.length === 1 && undoable === 1;
+  const rows: RevealRow[] = post.changes.map((change, index) => {
+    let verb: string;
+    let object: string;
+    let meta: string | null = null;
+    if (change.kind === 'page' || change.kind === 'database') {
+      verb = 'Updated';
+      object = change.title ?? (change.kind === 'page' ? 'A new page' : 'A new database');
+      meta = [change.applied ? plural(change.applied, 'change') : null, change.proposed ? `${change.proposed} to review` : null].filter(Boolean).join(' · ') || null;
+    } else if (change.kind === 'item') {
+      verb = ITEM_ACTIONS[change.action ?? ''] ?? 'Changed';
+      object = titleOf(change.id) ?? change.reason ?? 'An item';
+      meta = 'Today';
+    } else if (change.kind === 'send') {
+      // A follow-up the check-in sent itself (D21): it went out, so "Undo all" cannot take it back.
+      verb = 'Sent';
+      object = change.title ?? 'A conversation';
+      meta = 'Follow-up';
+    } else {
+      verb = GOAL_ACTIONS[change.action ?? ''] ?? 'Changed';
+      object = 'A goal';
+    }
+    return {
+      key: `${change.kind}:${change.id}:${index}`,
+      node: (
+        <ReceiptRow kind="companion" verb={verb} object={object} meta={single && isUndone ? [meta, 'Undone'].filter(Boolean).join(' · ') : meta}
+          action={single && !isUndone ? { label: 'Undo', busy, onClick: () => { void undoAll(); } } : null} detailsName="reason"
+          details={change.reason ? <p className="companion-receipt__reason"><CompanionVisibleText text={change.reason} /></p> : undefined} />
+      ),
+    };
+  });
+  async function undoAll() {
     setBusy(true);
     try {
       const result = await undoCompanionRun(post.runId);
@@ -427,37 +441,35 @@ function CompanionReceipt({ post, name }: { post: CompanionPostMetadata; name: s
       setBusy(false);
       scheduleCompanionRefresh();
     }
-  };
+  }
+  const footer = undoable === 0 || single ? null : isUndone
+    ? <span className="companion-receipt__done">Undone</span>
+    : (
+      <button type="button" className="receipt-row__link" aria-disabled={busy || undefined} aria-busy={busy || undefined}
+        onClick={busy ? undefined : () => { void undoAll(); }}>{undoable > 1 ? 'Undo all' : 'Undo'}{busy && '…'}</button>
+    );
   return (
-    <div className="companion-receipt" role="group" aria-label={`What ${name} changed`}>
-      <ul className="companion-receipt__lines">{lines}</ul>
-      {undoable && (
-        <div className="companion-receipt__actions">
-          {isUndone
-            ? <span className="companion-receipt__done">Undone</span>
-            : <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void undoAll(); }}>Undo all</Button>}
-        </div>
-      )}
+    <div className="companion-receipt">
+      <ReceiptLedger rows={rows} enter={false} label={`What ${name} changed`} footer={footer} />
     </div>
   );
 }
 
 /**
- * The lines under a user message the route decided something about (DESIGN-v2 §1.3, §2.8 T4). The
- * route's metadata lands after the bubble: on screen the lines grow in, loaded with the conversation
- * they show settled (TR-36), as in the default pane.
+ * The lines under a user message the route decided something about (DESIGN-v2 §1.3, §2.8 T4): its rules
+ * were unreadable, or why its tools ask first, said once (the list's taintNote, turnTaintNoteAt) in words,
+ * not a tooltip. The route's metadata lands after the bubble: on screen the lines grow in, loaded with the
+ * conversation they show settled (TR-36), as in the default pane.
  */
-function CompanionTurnNotes({ message, name }: { message: ChatMessage; name: string }) {
+function CompanionTurnNotes({ message, name, taintNote }: { message: ChatMessage; name: string; taintNote: TurnTaintNote | null }) {
   const turn = message.role === 'user' ? message.companionTurn : undefined;
-  const carried = !turn?.startTaint && !!turn?.carriedTaint;
   return (
-    <RevealOnShow show={!!(turn?.rulesUnavailable || turn?.startTaint || carried)}>
+    <RevealOnShow show={!!(turn?.rulesUnavailable || taintNote)}>
       <div className="companion-turn-notes">
-        {turn?.rulesUnavailable && <p className="companion-turn-note" role="note">{name} couldn’t read your rules, so it won’t act on its own this turn.</p>}
-        {turn?.startTaint && <p className="companion-turn-note" role="note">Anything that would leave this machine asks first: this turn includes check-in material.</p>}
-        {carried && (
-          <p className="companion-turn-note" role="note">Anything that would leave this machine asks first: this conversation read check-in material earlier.</p>
+        {turn?.rulesUnavailable && (
+          <p className="companion-turn-note" role="note"><WarningIcon size="sm" aria-hidden="true" />{name} couldn’t read your rules: no actions this turn</p>
         )}
+        {taintNote && <p className="companion-turn-note" role="note"><LockIcon size="sm" aria-hidden="true" />{TURN_TAINT_LINE[taintNote]}</p>}
       </div>
     </RevealOnShow>
   );
@@ -646,14 +658,14 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
       workLine: (tools) => companionWorkLine(tools, toolNames),
       toolCards: (tools) => <MetaChatCards tools={tools} context={cardsContext} />,
       leading: <CompanionGetStartedSlot />,
-      afterMessage: (message) => {
+      afterMessage: (message, { taintNote }) => {
         // A post's receipt grows in when its changes land on screen, and shows settled with history (TR-36).
         const receipt = companionPostOf(message) ? message.companionPost : undefined;
         const change = byMessage.get(message.id);
         return (
           <>
             <RevealOnShow show={!!receipt?.changes.length}>{receipt && <CompanionReceipt post={receipt} name={name} />}</RevealOnShow>
-            <CompanionTurnNotes message={message} name={name} />
+            <CompanionTurnNotes message={message} name={name} taintNote={taintNote} />
             {change && (
               <div className="meta-chat-runtime-switch" role="separator" aria-label={`From here on: ${runtimeName(change.runtimeId)}`}>
                 <span>From here on: {runtimeName(change.runtimeId)}</span>
@@ -674,8 +686,8 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
   // Starter suggestions are about the page on screen (F1a-review #16): none on a remote connection,
   // which the agent cannot read, and a layout-rule one only while that page lacks the rule.
   const view = spaces?.view ?? null;
-  const remoteView = !!view && (view.kind === 'page' ? !spacesSupportsConnection(view.backendConnectionId)
-    : view.kind === 'workspace' && !spacesSupportsConnection(backendConnectionIdForWorkspace(view.workspaceId)));
+  const remoteView = !!view && (view.kind === 'page' ? !companionReadsConnection(view.backendConnectionId)
+    : view.kind === 'workspace' && !companionReadsConnection(backendConnectionIdForWorkspace(view.workspaceId)));
   const offered = view && !hasConversation && !composer.injected && !remoteView ? SPACES_SUGGESTIONS[view.kind] : NO_SUGGESTIONS;
   const asksForRule = offered.some((suggestion) => suggestion.rule);
   const { rules: layoutRules } = useLayoutRules(asksForRule ? currentPageId : null, 'local');
@@ -777,7 +789,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
       </p>
     );
   } else {
-    body = <p className="companion-status-msg" aria-busy="true">Loading the conversation…</p>;
+    body = <p className="companion-status-msg" role="status" aria-busy="true">Loading the conversation…</p>;
   }
 
   return (

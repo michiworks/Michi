@@ -1,6 +1,6 @@
 /* PaneArrivalTabs: background branches that opened off screen, pinned to the
    strip's right edge until their pane is focused or scrolled into view.
-   Centred on the edge: the top right is where the Streaming finished notice
+   Centred on the edge: the top right is where the thread completion notice
    for that same branch appears. Pane chrome, not a floating card: square,
    hairline, no shadow; the raised surface alone separates it from the text. */
 .pane-arrivals {

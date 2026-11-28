@@ -14,6 +14,7 @@ import { remarkLiteralHtml } from './remarkLiteralHtml';
 import { rehypeLocalOnly } from './rehypeLocalOnly';
 import LegacyCodeBlock, { languageFromClassName } from './LegacyCodeBlock';
 import MarkdownFeatureTable from './MarkdownFeatureTable';
+import MarkdownMermaidBlock from './MarkdownMermaidBlock';
 import { MarkdownPicture } from './MarkdownPicture';
 import { MarkdownStreamingTail } from './MarkdownStreamingTail';
 import { loadableImageUrl } from '../lib/pictureAddress';
@@ -32,6 +33,8 @@ export interface MarkdownFeatureProfile {
   cjk?: boolean;
   codeDownload?: boolean;
   codeLineNumbers?: boolean;
+  /** true: a finished ```mermaid fence draws as its diagram; while it streams, and if it cannot be drawn, it stays a code block. Default false. */
+  mermaid?: boolean;
   normalizeHtmlIndentation?: boolean;
   strikethrough?: boolean;
   tableControls?: boolean;
@@ -593,7 +596,7 @@ function MarkdownContentInner({
             const language = languageFromClassName(codeClass);
             const isBlock = !!language || codeText.includes('\n');
             if (isBlock) {
-              return (
+              const codeBlock = (
                 <LegacyCodeBlock
                   className={codeClass}
                   deferHighlight={revealEnabled}
@@ -608,6 +611,12 @@ function MarkdownContentInner({
                   data-michi-code-block
                 />
               );
+              // The live tail and the reveal window are still being written:
+              // they stay code, so a half-written diagram never draws.
+              if (features?.mermaid && language === 'mermaid' && !appendStreamingTail && !revealEnabled) {
+                return <MarkdownMermaidBlock source={codeText.replace(/\n$/, '')} fallback={codeBlock} />;
+              }
+              return codeBlock;
             }
             return (
               <code className={codeClass} {...props}>

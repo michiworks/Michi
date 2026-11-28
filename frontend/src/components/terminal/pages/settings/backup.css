@@ -1,0 +1,67 @@
+/* Settings › Backup & restore: the export picker and the restore preview (BackupPane). */
+.settings-backup__picker, .settings-backup__preview { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.settings-backup__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; color: var(--term-muted); font-size: var(--fs-sm); }
+.settings-backup__head strong { color: var(--term-fg); font-size: var(--fs-md); font-weight: 500; }
+.settings-backup__head .t-text-btn + .t-text-btn { margin-left: 12px; }
+.settings-backup__note { margin: 0; color: var(--term-muted); font-size: var(--fs-md); }
+
+.settings-backup__list { display: flex; flex-direction: column; container-type: inline-size; }
+.settings-backup__workspace {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 40px minmax(48px, 140px) 56px; align-items: center; gap: 8px;
+  min-height: 28px; padding: 2px 6px; margin: 0 -6px; border-radius: var(--ui-radius-sm); color: var(--term-fg); font-size: var(--fs-md); cursor: pointer;
+}
+.settings-backup__workspace--restore { grid-template-columns: auto minmax(0, 1fr) 40px; }
+.settings-backup__workspace[data-off] { color: var(--term-muted); }
+.settings-backup__workspace[data-off] .settings-backup__bar { opacity: 0.35; }
+.settings-backup__workspace:has(:disabled) { cursor: not-allowed; }
+.settings-backup__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-backup__count, .settings-backup__size { color: var(--term-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; }
+.settings-backup__size { color: var(--term-mid); }
+.settings-backup__bar, .settings-backup__meter { display: flex; height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--term-alt); }
+.settings-backup__bar i, .settings-backup__meter i { display: block; height: 100%; background: var(--backup-tone); }
+.settings-backup__meter { --backup-tone: var(--term-accent); }
+
+.settings-backup [data-tone='conversations'] { --backup-tone: var(--term-accent); }
+.settings-backup [data-tone='archived'] { --backup-tone: var(--term-muted); }
+.settings-backup [data-tone='tools'] { --backup-tone: var(--term-mauve); }
+.settings-backup [data-tone='runs'] { --backup-tone: var(--term-digest); }
+.settings-backup [data-tone='artifacts'] { --backup-tone: var(--term-mid); }
+
+.settings-backup__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings-backup__chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 1px 10px 1px 8px;
+  border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); background: var(--term-surface);
+  color: var(--term-muted); font: var(--fs-sm) var(--ui-font); cursor: pointer;
+  transition: background var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
+}
+.settings-backup__chip:is([aria-pressed='true'], [data-fixed]) { border-color: color-mix(in srgb, var(--term-accent) 60%, var(--term-line)); background: var(--term-accent-f); color: var(--term-fg); }
+.settings-backup__chip[data-fixed] { cursor: default; }
+.settings-backup__chip[aria-disabled] { opacity: 0.5; cursor: not-allowed; }
+.settings-backup__chip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.settings-backup__chip:active:not([aria-disabled]) { background: color-mix(in srgb, var(--term-fg) 10%, var(--term-hover-bg, var(--term-alt))); }
+.settings-backup__dot { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: var(--ui-radius-pill); }
+.settings-backup__chip:is([aria-pressed='true'], [data-fixed]) .settings-backup__dot { border-color: transparent; background: var(--backup-tone); }
+.settings-backup__chip-value { color: var(--term-muted); font-variant-numeric: tabular-nums; }
+
+.settings-backup__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--term-line); }
+.settings-backup__total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.settings-backup__total strong { color: var(--term-fg); font-size: var(--fs-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.settings-backup__total span { color: var(--term-muted); font-size: var(--fs-sm); }
+
+.settings-backup__progress { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.settings-backup__progress-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--term-mid); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.settings-backup__meter i { transition: width var(--t-move) var(--t-ease); }
+.settings-backup__actions { display: flex; gap: 8px; }
+
+/* A phone-wide list keeps the names and sizes; the bars go first. */
+@container (max-width: 420px) {
+  .settings-backup__workspace { grid-template-columns: auto minmax(0, 1fr) 40px 56px; }
+  .settings-backup__bar { display: none; }
+}
+
+@media (hover: hover) {
+  .settings-backup__workspace:not(:has(:disabled)):hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .settings-backup__chip:not([aria-pressed='true'], [data-fixed], [aria-disabled]):hover { color: var(--term-fg); }
+}
+@media (prefers-reduced-motion: reduce) { .settings-backup__meter i { transition: none; } }
+:root[data-reduce-motion='on'] .settings-backup__meter i { transition: none; }

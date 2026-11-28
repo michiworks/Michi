@@ -4,6 +4,7 @@ import { latestOverviewFirstSentence, nodeHeat, overviewTrail, type NodeHeat } f
 import { relativeTime } from '../../../lib/relativeTime';
 import { nodeMessageCount } from '../../../state/nodeMessageCount';
 import { DisclosureChevron } from '../primitives';
+import { HoverTip } from '../../ui/Popover';
 
 export interface MapCardProps {
   node: ChatNodeState;
@@ -27,6 +28,9 @@ export interface MapCardProps {
   mergeSource?: boolean;
   /** This card IS a merged node (has mergeSources) — subtle mauve tint. */
   isMerge?: boolean;
+  /** Why this chat could not join a Merge with the selection: dims the card
+   *  and is its head's tip (UX-RV-02). */
+  mergeBlockedReason?: string;
 }
 
 // Neutral ASKED strip fill (references: #f2efe8).
@@ -41,6 +45,7 @@ const MAX_TRAIL_ENTRIES = 3;
 
 export function MapCard({
   node, ribbon, now, expanded, onOpenPane, unread, anc, dim, grow, isMain, mergeSource, isMerge,
+  mergeBlockedReason,
 }: MapCardProps) {
   const heat = nodeHeat(node, now);
   const body = latestOverviewFirstSentence(node);
@@ -54,6 +59,7 @@ export function MapCard({
   const classNames = ['map-card',
     streaming ? 'map-card--breathe' : '',
     dim ? 'map-card--dim' : '',
+    mergeBlockedReason ? 'map-card--blocked' : '',
     grow ? 'map-card--in' : '',
     anc ? 'map-card--anc' : '',
     mergeSource ? 'map-card--merge-source' : '',
@@ -141,14 +147,18 @@ export function MapCard({
         </div>
       </div>
       {/* The card's keyboard handle, laid over the head. Map.tsx's wrapper
-          takes its click and its Space. */}
-      <button
-        type="button"
-        className="map-card__head-btn t-row-focus"
-        aria-expanded={expanded}
-        aria-label={node.title || 'Untitled'}
-        style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', cursor: 'pointer' }}
-      />
+          takes its click and its Space. Always wrapped, its tip off without a
+          reason: wrapping it only when blocked would remount it, and Space
+          selecting the focused card would drop its focus. */}
+      <HoverTip label={mergeBlockedReason} disabled={!mergeBlockedReason}>
+        <button
+          type="button"
+          className="map-card__head-btn t-row-focus"
+          aria-expanded={expanded}
+          aria-label={node.title || 'Untitled'}
+          style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', cursor: 'pointer' }}
+        />
+      </HoverTip>
       </div>
 
       {/* Expanded — overview trail + hairline footer. Always mounted; the

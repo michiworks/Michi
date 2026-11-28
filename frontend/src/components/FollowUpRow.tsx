@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { BranchIcon } from './terminal/icons';
+import { BranchIcon, CheckIcon, CornerDownRightIcon } from './terminal/icons';
 
 export interface FollowUpRowProps {
   index: number;
@@ -7,8 +7,8 @@ export interface FollowUpRowProps {
   onContinue: (question: string) => void;
   onBranch: (question: string) => void;
   disabled?: boolean;
-  /** Already branched from here (phones): the button reads Branched and the
-   *  row quiets; branching again still works. */
+  /** Already branched from here (phones): the button reads Branched, its
+   *  glyph turns to a check and the row quiets; branching again still works. */
   branched?: boolean;
   /** The turn it follows ended on screen: the row pops in, 90ms after the
    *  one above it. Otherwise it renders settled (index.css). */
@@ -61,6 +61,8 @@ export function FollowUpRow({
       data-arriving={arriving ? '' : undefined}
       onAnimationEnd={onArrived ? (e) => { if (e.target === e.currentTarget) onArrived(); } : undefined}
     >
+      {/* Outside the button: a mark, not part of its name; clicks fall through to it. */}
+      <span className="t-followup-lead" aria-hidden><CornerDownRightIcon /></span>
       <button
         type="button"
         className="t-followup-text"
@@ -80,7 +82,7 @@ export function FollowUpRow({
         onClick={handleBranchClick}
       >
         <span className="t-followup-branch-glyph" aria-hidden>
-          <BranchIcon />
+          {branched ? <CheckIcon /> : <BranchIcon />}
         </span>
         <span className="t-followup-branch-label">{branched ? 'Branched' : 'Branch'}</span>
       </button>

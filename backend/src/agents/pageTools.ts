@@ -310,7 +310,8 @@ function savedPageRead(caller: PageToolCaller, page: PageDto) {
   const kind = pageKindOf(page);
   const base = {
     kind, ...(source.kind === 'file' ? { path: source.path } : { url: source.url }), notesCount: savedPageNotesCount(page),
-    note: 'This page is an Artifact: its first block is the file or link, the blocks after it are notes. Add a note with edit_page after the last block; change the file itself with your file tools or update_artifact.',
+    note: 'This page is an Artifact: its first block is the file or link, the blocks after it are notes. Add a note with edit_page after the last block; change the file itself with your file tools or update_artifact. '
+      + 'A note may carry anchor, where it is pinned: {kind:"text", exact} quotes plain words of the rendered file; {kind:"element", selector, tag, x, y} is an HTML element, x and y 0–1 within it. resolved: true marks a note done. An update keeps a note\'s anchor unless you send another.',
   };
   if (kind !== 'markdown' || source.kind !== 'file') return base;
   // Another workspace's session folder could hold another file at the same path.

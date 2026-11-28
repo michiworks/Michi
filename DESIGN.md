@@ -9,7 +9,7 @@ Tags: [EK] Kowalski, [RF] Freiberg, [WIG] Vercel, [HIG] Apple, [M3] Material 3, 
 - **TK-01** Every `var(--x)` is defined; palette, type, motion and font tokens are written bare. The only token fallback is `var(--term-hover-bg, var(--term-alt))`. [LIN][M3]
 - **TK-02** Colour through a role: `var(--term-*)`, `--sel-bar-*` on dark bars, or Tailwind's safe list — `bg-app`, `bg-surface`, `text-fg`, `text-fg-muted`, `text-fg-subtle`, `border-line`, `text-(--term-mid)`. No hex, rgb, legacy alias, `text-muted` or `text-danger`. [HIG]
 - **TK-03/TK-04/TK-06** Page `--term-bg`; pane, card, popover, menu, dialog `--term-surface`; card over reading text `--term-float-bg`; chrome code `--term-alt`; dark bar `--sel-bar-bg`. Primary text `--term-fg`, secondary `--term-mid`, accent words `--term-accent-text` (never `--term-accent`), ink on an accent fill `--term-accent-btn-fg` on `--term-accent-btn-bg` (never a fixed ink on `--term-accent`; a mark with no ink keeps `--term-accent`), captions and placeholders `--term-muted` (never `--term-faint`), non-informative marks `--term-faint`. New pairs ≥4.5:1; informative icons ≥3:1. [WCAG 1.4.3][RUI]
-- **TK-05/ST-16** Running `--term-run` (never accent); waiting `--term-waiting*`; success, finished runs `--term-digest`; tools and merges `--term-mauve`. Words that fail, invalidate or destroy, and new danger glyphs: `--term-danger-text`; borders and fills `--term-danger`; filled danger buttons only `<Button variant="primary" danger>`. [WCAG 1.4.3][RUI]
+- **TK-05/ST-16** Running `--term-run` (never the accent token; its value is the palette's own accent); waiting `--term-waiting*`; success, finished runs `--term-digest`; tools and merges `--term-mauve`. Words that fail, invalidate or destroy, and new danger glyphs: `--term-danger-text`; borders and fills `--term-danger`; filled danger buttons only `<Button variant="primary" danger>`. [WCAG 1.4.3][RUI]
 - **TK-07/TK-08** Hover and pressed fills on rows, menu items, buttons and chips: `var(--term-hover-bg, var(--term-alt))` (`--sb-card-hover` on glass, `--sel-bar-hover` on dark bars), ghost controls pressing 10% further toward `--term-fg`; both change only the fill. Tints: accent soft `--term-accent-f`, translucent accent 12%/18%, skeleton fg 6%, status border hue 35% into `--term-line`, accent-button hover `--term-accent-btn-hover` (its fill 12% away from its ink: toward `--term-fg`, or toward `--term-surface` under `--term-fg` ink). [HIG][M3][OWNER m:49v1]
 - **TK-10** Chrome text sizes through `--fs-*`, never between steps: 2xs 9px kind tags, xs 10px metadata, sm 11px field labels and chips, md 12px buttons and fields, lg 13px titles and menu rows, 3xl 18px empty-state headlines. Touch fields ≥16px. [CODE][M3]
 - **TK-17** Spacing (padding, margin, gap, inset): even px 2–24, then multiples of 4, or the density variable that covers it (`--pane-gutter`, `--sb-row-py`, `--m-rowX`); odd px only for 1px-border compensation, a commented ±1px nudge, or the badge (5px), chip (1×6px), and prose link chip (3px inline margin) recipes. [RUI][M3][OWNER]
@@ -49,6 +49,10 @@ Tags: [EK] Kowalski, [RF] Freiberg, [WIG] Vercel, [HIG] Apple, [M3] Material 3, 
 - **ST-23/ST-27** State never changes `font-weight`, size or letter-spacing: show it by colour, a fill or a bar. Interaction states come from CSS pseudo-classes and attributes, not React pointer state (listbox highlight excepted); live regions announce transitions, never a per-second or per-chunk count. [RF][WCAG 4.1.3]
 - **ST-35** An undoable delete (to Trash) runs at once with an Undo toast, never behind a confirm. [OWNER ST-Q8]
 
+## Before writing frontend code
+
+- [ ] A visible change to a persistent surface, or a subjective tweak (spacing, icon position, motion, material, colour), starts as a Before/After of the real screen: dev's components and tokens, 390 and 1440 px, real or mock data. The owner picks before code lands on dev; a finished feature gets one more B/A of the result. [OWNER]
+
 ## Self-check after writing frontend code
 
 - [ ] `rg -n '[0-9]+ms|cubic-bezier|#[0-9a-fA-F]{3,8}\b|rgba?\('` — every hit is a palette or named constant, never a token's value retyped; each new `var(--…)` is defined (TK-01, TK-02, TK-29, MO-04).
@@ -56,11 +60,12 @@ Tags: [EK] Kowalski, [RF] Freiberg, [WIG] Vercel, [HIG] Apple, [M3] Material 3, 
 - [ ] `rg -n 'style=\{\{[^}]*(color|background|border|opacity)'` — none on an element with a state class; no `outline: 'none'` (ST-05, ST-08).
 - [ ] `rg -nP "(?<![-\w])color:\s*'?var\(--term-accent\)"` — glyphs and borders only (TK-06).
 - [ ] Tab and measure each new control: ST-07's ring, ST-21's minimums, ST-11's disabled and ST-13's busy states.
+- [ ] On a phone: a focus that raises the keyboard runs in the tap's own handler (ST-37); taps beside a focused field keep the keyboard up, and keyboard readings come from `frontend/src/hooks/useKeyboardInset.ts` (ST-38).
 - [ ] Toggle Settings › Reduce motion, then the OS setting: identical reduced forms (MO-14).
 - [ ] Reload, switch tree, reopen a pane: nothing replays, fresh items animate (MO-01).
 - [ ] Two panes streaming: no render, timer or rAF per chunk from your change (MO-13, MO-17).
 - [ ] New opening or closing surface runs through a primitive, or is a cut TR-41 allows; `rg -n 'animate=\{false\}'` finds no menu (TR-13).
-- [ ] `npm test -w frontend -- src/components/terminal/tokens.test.ts src/motion/tokens.test.ts src/motion/tokens.css.test.js src/focusRing.css.test.js src/hoverReveal.css.test.js src/dangerText.css.test.js src/components/terminal/buttonStates.css.test.js src/components/terminal/accentFills.css.test.js src/components/terminal/mobile.css.test.js` passes.
+- [ ] `npm test -w frontend -- src/components/terminal/tokens.test.ts src/motion/tokens.test.ts src/motion/tokens.css.test.js src/focusRing.css.test.js src/hoverReveal.css.test.js src/dangerText.css.test.js src/components/terminal/buttonStates.css.test.js src/components/terminal/accentFills.css.test.js src/components/terminal/mobile.css.test.js src/vagueCopy.test.js` passes.
 
 ## Index
 
@@ -68,3 +73,5 @@ Tags: [EK] Kowalski, [RF] Freiberg, [WIG] Vercel, [HIG] Apple, [M3] Material 3, 
 - [docs/design/motion.md](docs/design/motion.md) — durations and curves per element, exits, interruption, origin and scale, animatable properties, scrolling, loops, highlights, reduced motion, streaming cost, panes frozen off the strip.
 - [docs/design/transitions.md](docs/design/transitions.md) — per-surface enter and exit: dialogs, palettes, drawers, sheets, menus, tooltips, toasts, disclosures, panes, lists, loading hand-offs, drag, breakpoints, when a hard cut is right.
 - [docs/design/states.md](docs/design/states.md) — the component state matrix, hover gating, focus rings and focus management, disabled, busy, empty and failed states, selection, hit targets, cursors, keyboard semantics, drag, confirmation.
+- [docs/design/ux-guidelines.md](docs/design/ux-guidelines.md) — product and interaction rules above these (stances, IA, agent collaboration, copy, attention), drawn from UI/UX books; sources and evidence in [ux-guidelines-sources.md](docs/design/ux-guidelines-sources.md).
+- [POLISH_AUDIT.md](POLISH_AUDIT.md) — dated list of places where current code does not follow these rules, with the rule ID per gap.

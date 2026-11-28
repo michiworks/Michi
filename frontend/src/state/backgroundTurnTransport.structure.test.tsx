@@ -20,7 +20,8 @@ describe('structure frames on the background transport', () => {
     first.onDisconnect({ retryable: true });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(api.subscribeBackground).toHaveBeenCalledTimes(2);
-    expect(api.subscribeBackground.mock.calls[1][1].onWorkspaceStructureChanged).toBe(onWorkspaceStructureChanged);
+    api.subscribeBackground.mock.calls[1][1].onWorkspaceStructureChanged({ epoch: 'e', seq: 1, changes: [] });
+    expect(onWorkspaceStructureChanged).toHaveBeenLastCalledWith({ epoch: 'e', seq: 1, changes: [] });
     transport.stop();
   });
 });

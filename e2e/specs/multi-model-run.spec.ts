@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import type { MultiModelRunView, MultiModelThreadView, WorkflowRunDtoV1 } from '../../shared/src';
+import type { MultiModelRunView, MultiModelThreadView, RunSummaryV1, WorkflowRunDtoV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
 
@@ -8,7 +8,9 @@ import { openThreadFromSidebar } from '../fixtures/shell';
  * propose_multi_model_plan call renders the plan card from its result; Start
  * posts to the run, and the card turns into progress in place. A branch's
  * approval is answered on its row, a row opens the Background work drawer,
- * and Side by side opens the chat and its branches as panes. The backend is
+ * once every branch has ended the answers sit side by side, a column each
+ * with the Runs its branch spawned, and Side by side opens the chat and its
+ * branches as panes. The backend is
  * mocked: workflow-run frames come from the subscribe stream, which hands
  * out the run's current state on every (re)connect.
  */
@@ -98,6 +100,32 @@ const awaitingApproval = () => mmRun(view({
   }],
 });
 
+/** Both branches answered and reviewed, and the synthesis was written. */
+const completed = () => mmRun(view({
+  phase: 'completed', startedAt: Date.now() - 60_000,
+  threads: [
+    sol({ childNodeId: 'mm-c1', steps: [
+      { kind: 'answer', round: 0, status: 'completed', startedAt: Date.now() - 60_000, endedAt: Date.now() - 40_000, summary: 'Per turn: a cursor per turn keeps recovery simple.' },
+      { kind: 'review', round: 1, status: 'completed', startedAt: Date.now() - 30_000, endedAt: Date.now() - 20_000, summary: 'Still per turn, with the writes batched.' },
+    ] }),
+    argon({ childNodeId: 'mm-c2', steps: [
+      { kind: 'answer', round: 0, status: 'completed', startedAt: Date.now() - 60_000, endedAt: Date.now() - 45_000, summary: 'Batch when idle: dedupe across turns.' },
+      { kind: 'review', round: 1, status: 'completed', startedAt: Date.now() - 30_000, endedAt: Date.now() - 25_000, summary: 'Idle batching, with a five minute ceiling.' },
+    ] }),
+  ],
+  synthesis: { status: 'completed', messageId: 'mm-answer' },
+}), 6, { status: 'completed', actions: [], endedAt: Date.now() - 10_000 });
+
+/** A Run in the workspace's runs feed (GET /runs/subscribe). */
+function runSummary(id: string, patch: Partial<RunSummaryV1>): RunSummaryV1 {
+  return {
+    version: 1, id, workspaceId: 'mm-ws', executor: 'thread', skin: 'task', rootRunId: RUN_ID, parentRunId: RUN_ID, nodeId: null,
+    caller: { nodeId: 'mm-caller', turnId: null, messageId: null, toolCallId: null }, title: null, runtime: 'codex',
+    status: 'completed', waitingReason: null, activeAttemptId: null, revision: 1, latestEventSeq: -1,
+    createdAt: 1, startedAt: 1, updatedAt: 1, endedAt: 2, ...patch,
+  };
+}
+
 const node = (id: string, title: string, patch: Record<string, unknown> = {}) => ({
   id, workspace_id: 'mm-ws', tree_id: 'mm-tree', kind: 'chat', title, runtime_id: 'claude', status: 'idle', created_at: 1, ...patch,
 });
@@ -134,8 +162,8 @@ const workspace = {
   ],
 };
 
-/** The run's endpoints over one mutable run; records what the card posts. */
-async function openChat(page: Page) {
+/** The run's endpoints over one mutable run; records what the card posts. `runs` is the workspace's runs feed. */
+async function openChat(page: Page, opts: { runs?: RunSummaryV1[] } = {}) {
   let current = proposed();
   const posts: string[] = [];
   const answers: Array<{ approvalId: string; optionId: string }> = [];
@@ -180,7 +208,7 @@ async function openChat(page: Page) {
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [workspace], custom });
+  await installMockApi(page, { workspaces: [workspace], custom, runs: opts.runs });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Memory extraction timing');
@@ -206,7 +234,9 @@ test('the plan card starts the run and turns into progress; a branch approval is
   // The answered run morphs the card in place.
   await expect(card).toHaveAttribute('data-phase', 'running');
   await expect(card.getByTestId('mm-chip')).toContainText('Running');
-  await expect(message.getByTestId('mm-started')).toContainText('Started the plan · 2 branches');
+  // The start time is in the footer, not a line above the card.
+  await expect(message.getByTestId('mm-started')).toHaveCount(0);
+  await expect(card.getByTestId('mm-start-time')).toBeVisible();
   await expect(card.getByTestId('mm-row').first()).toContainText('Running rg -n extraction');
 
   // A pushed frame: Codex waits on an approval; Pi answered.
@@ -236,6 +266,8 @@ test.describe('the ready-models picker', () => {
     const card = message.getByTestId('multi-model-card');
     const row = card.getByTestId('mm-plan-row').first();
     const toggle = row.getByRole('button', { name: 'Replace Codex · GPT-6.1 Sol' });
+    // Replace shows on the row's hover (or focus): a pointer reaches it through the row.
+    await row.hover();
     await toggle.click();
     const picker = page.getByRole('dialog', { name: 'Replace Codex · GPT-6.1 Sol · ready models only' });
     await expect(picker).toBeVisible();
@@ -361,18 +393,56 @@ test('a row opens the Background work drawer, and Side by side opens the branche
   expect(errors).toEqual([]);
 });
 
+test('once every branch has ended, the answers sit side by side, a branch\'s spawned Run in its column', async ({ page }, info) => {
+  const branch = runSummary('mm-branch-1', { nodeId: 'mm-c1' });
+  const title = 'Check the cursor writes';
+  const { message, errors, push } = await openChat(page, {
+    runs: [branch, runSummary('ar_cursor', { executor: 'headless', parentRunId: branch.id, title })],
+  });
+  push(completed());
+  const card = message.getByTestId('multi-model-card');
+  await expect(card).toHaveAttribute('data-phase', 'completed', { timeout: 10_000 });
+  // A column per branch, side by side; no row until the Answer step is opened.
+  const columns = card.getByTestId('mm-col');
+  await expect(columns).toHaveCount(2);
+  await expect(card.getByTestId('mm-row')).toHaveCount(0);
+  await expect(columns.nth(1)).toContainText('Idle batching, with a five minute ceiling.');
+  const tops = await columns.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  // Codex's branch keeps the Run it spawned, in its own column.
+  const column = card.locator('[data-testid="mm-col"][data-key="t1"]');
+  const child = column.getByTestId('background-run-child');
+  await expect(child).toHaveText(`${title}Done`);
+  const [columnBox, childBox] = await Promise.all([column.boundingBox(), child.boundingBox()]);
+  expect(childBox!.x).toBeGreaterThanOrEqual(columnBox!.x);
+  expect(childBox!.x + childBox!.width).toBeLessThanOrEqual(columnBox!.x + columnBox!.width + 0.5);
+  await expect(card.locator('[data-testid="mm-col"][data-key="t2"]').getByTestId('background-run-child')).toHaveCount(0);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('completed-columns.png'), animations: 'disabled' });
+  // A click on the Run's row is its own; the column's button opens the drawer on the branch's latest step.
+  await child.click();
+  await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
+  await column.getByRole('button', { name: 'Codex · GPT-6.1 Sol, Revised' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Background work' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator('[data-testid="multi-model-row"][data-thread-key="t1"][data-step="1"] > button')).toHaveAttribute('aria-expanded', 'true');
+  expect(errors).toEqual([]);
+});
+
 test.describe('phone', () => {
   test.use({ viewport: { width: 400, height: 800 }, hasTouch: true, isMobile: true });
 
-  test('the Fork/Fresh underline stays on the word, and Side by side shows the first branch', async ({ page }, info) => {
+  test('the Fork/Fresh pill keeps a 40px touch target, and Side by side shows the first branch', async ({ page }, info) => {
     const { message, errors, push } = await openChat(page);
     const card = message.getByTestId('multi-model-card');
-    // The tag's 40px touch hit area must not carry its dotted underline away from the word.
+    // The tag is a bordered pill on the row; its 40px touch hit area grows through padding, not the pill's border.
     const tag = card.getByRole('button', { name: 'Fresh' });
     expect(await tag.evaluate((el) => {
       const style = getComputedStyle(el);
-      return [style.borderBottomStyle, style.textDecorationLine, style.textDecorationStyle, style.minHeight];
-    })).toEqual(['none', 'underline', 'dotted', '40px']);
+      return [style.borderBottomStyle, style.textDecorationLine, style.minHeight];
+    })).toEqual(['solid', 'none', '40px']);
+    // Replace and Remove always show on touch.
+    expect(await card.getByTestId('mm-plan-row').first().getByRole('button', { name: /^Remove/ }).evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
     push(started());
     await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
     await card.scrollIntoViewIfNeeded();

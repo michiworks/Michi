@@ -1,22 +1,20 @@
 import { createContext, useContext } from 'react';
-import { isGraphStepId } from 'michi-shared';
 
 /**
  * The one way to open the Background work drawer. TerminalShell owns the
  * drawer and listens for this window event; the pane-title badge, the
- * top-bar background work button and the in-chat subagent / workflow cards
- * dispatch it on a user click. Nothing else may dispatch it: background
- * progress never opens the drawer.
+ * top-bar background work button, the in-chat subagent / workflow cards and
+ * the background commands line dispatch it on a user click. Nothing else
+ * may dispatch it: background progress never opens the drawer.
  */
 export const OPEN_BACKGROUND_WORK_EVENT = 'michi:open-background-work';
 
 export type BackgroundWorkFocus =
   | { kind: 'subagent'; sessionId: string }
-  /**
-   * threadKey/step: a multi-model run's row (plan key, step 0..2) to expand.
-   * stepId: a workflow plan's step to open.
-   */
-  | { kind: 'workflow'; runKey: string; threadKey?: string; step?: number; stepId?: string };
+  /** A background shell command or Monitor watch, by its task id. */
+  | { kind: 'command'; taskId: string }
+  /** threadKey/step: a multi-model run's row (plan key, step 0..2) to expand. */
+  | { kind: 'workflow'; runKey: string; threadKey?: string; step?: number };
 
 /** Multi-model plan keys are "t1".."t5" and "a1".. (shared/src/multiModel.ts). */
 const THREAD_KEY_MAX_CHARS = 8;
@@ -35,7 +33,7 @@ export function openBackgroundWork(detail: OpenBackgroundWorkDetail): void {
   window.dispatchEvent(new CustomEvent<OpenBackgroundWorkDetail>(OPEN_BACKGROUND_WORK_EVENT, { detail }));
 }
 
-/** What to open inside a workflow run: a multi-model row (plan key, step) or a workflow plan's step. */
+/** What to open inside a workflow run: a multi-model row (plan key, step). */
 export type WorkflowRunFocus = Omit<Extract<BackgroundWorkFocus, { kind: 'workflow' }>, 'kind' | 'runKey'>;
 
 /**
@@ -53,14 +51,16 @@ function readFocus(value: unknown): BackgroundWorkFocus | undefined {
   if (focus.kind === 'subagent' && typeof focus.sessionId === 'string' && focus.sessionId) {
     return { kind: 'subagent', sessionId: focus.sessionId };
   }
+  if (focus.kind === 'command' && typeof focus.taskId === 'string' && focus.taskId) {
+    return { kind: 'command', taskId: focus.taskId };
+  }
   if (focus.kind === 'workflow' && typeof focus.runKey === 'string' && focus.runKey) {
-    const { threadKey, step, stepId } = focus;
+    const { threadKey, step } = focus;
     return {
       kind: 'workflow',
       runKey: focus.runKey,
       ...(typeof threadKey === 'string' && threadKey && threadKey.length <= THREAD_KEY_MAX_CHARS ? { threadKey } : {}),
       ...(typeof step === 'number' && Number.isInteger(step) && step >= 0 && step <= STEP_MAX ? { step } : {}),
-      ...(isGraphStepId(stepId) ? { stepId } : {}),
     };
   }
   return undefined;

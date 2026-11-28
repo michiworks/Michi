@@ -6,7 +6,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import ManageComposer, { __resetManageComposerSessionStateForTests } from './ManageComposer';
-import { copyWorkspaceFile, fetchRuntimeCatalog, importWorkspaceFileUpload, saveAgentOptions } from '../../../services/api';
+import { copyWorkspaceFile, fetchRuntimeCatalog, importWorkspaceFileUpload, saveAgentOptions, warmRuntimeCatalog } from '../../../services/api';
 import { toast } from 'sonner';
 
 // The agent switcher menu is a searchable ContextMenu: it renders a `filter…`
@@ -51,9 +51,12 @@ vi.mock('../../../state/chatStore', async () => ({
 }));
 
 vi.mock('../../../services/api', () => ({
+  // A queued message keeps its place on the chat (personWaitingBeacon).
+  notePersonWaiting: vi.fn(async () => new Response(null, { status: 204 })),
   listPrimaryAgentDefinitions: vi.fn(async () => []),
   bindPendingPrimaryAgent: vi.fn(),
   fetchRuntimeCatalog: vi.fn(async () => ({ models: [], providers: [], capabilities: null })),
+  warmRuntimeCatalog: vi.fn(async () => {}),
   saveAgentOptions: vi.fn(async () => ({})),
   getWebUploadCwd: vi.fn(async () => '/tmp'),
   importWorkspaceFileUpload: vi.fn(),
@@ -522,5 +525,152 @@ describe('ManageComposer Home model defaults', () => {
     await pickModel('Sonnet 5.5');
     expect((await screen.findByRole('alert')).textContent).toContain('The active runtime is now Claude');
     expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
+  });
+
+  // A runtime pick shows at once and saves behind it.
+  function openRuntimes(parentNodeId?: string) {
+    const view = render(<ManageComposer workspaceId="ws1" parentNodeId={parentNodeId} onSubmitted={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Select runtime:/ }));
+    return view;
+  }
+  // Status names what it reports once Claude is the default, which is not the catalog's default model or effort.
+  const withClaudeDefaults = () => {
+    const status = storeState.agentStatus as { availableRuntimes: Array<{ id: string }> };
+    storeState.agentStatus = { ...status, availableRuntimes: status.availableRuntimes.map((runtime) => runtime.id === 'claude'
+      ? { ...runtime, defaultProvider: 'anthropic', defaultModel: 'sonnet-5.5', defaultReasoning: 'high' } : runtime) };
+  };
+  const pendingSaves = () => {
+    const saves: Array<(result: { ok: true } | { ok: false; error: string }) => void> = [];
+    vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { saves.push(resolve); }));
+    return saves;
+  };
+  const trigger = () => screen.getByRole('button', { name: /^Model settings:/ }).getAttribute('aria-label');
+
+  it('shows a runtime pick before its save lands and keeps it once status reports it', async () => {
+    let finish!: (result: { ok: true }) => void;
+    vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const view = openRuntimes();
+    expect(warmRuntimeCatalog).toHaveBeenCalledWith('claude', undefined, { connectionId: 'local' });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Model settings: Claude/ })).toBeTruthy();
+    expect(screen.queryByText('Saving…')).toBeNull();
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'claude' }));
+    expect(storeState.refreshAgentStatus).not.toHaveBeenCalled();
+    await act(async () => finish({ ok: true }));
+    expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
+    storeState.agentStatus = { ...storeState.agentStatus as object, runtime: 'claude', label: 'Claude' };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
+  });
+
+  it('takes a failed runtime pick back and says why', async () => {
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(saveAgentOptions).mockResolvedValue({ ok: false, error: 'Unknown runtime: claude' });
+    openRuntimes();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select runtime: Kiro' })).toBeTruthy());
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Could not switch runtime', { description: 'Unknown runtime: claude' });
+    expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
+  });
+
+  it('saves quick runtime picks in order, and only the newest reloads status or takes its pick back', async () => {
+    vi.mocked(toast.error).mockClear();
+    const status = storeState.agentStatus as { availableRuntimes: unknown[] };
+    storeState.agentStatus = { ...status, availableRuntimes: [...status.availableRuntimes, { id: 'codex', label: 'Codex', available: true }] };
+    const saves: Array<(result: { ok: true } | { ok: false; error: string }) => void> = [];
+    vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { saves.push(resolve); }));
+    openRuntimes();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Select runtime:/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Codex' }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await act(async () => saves[0]({ ok: false, error: 'Superseded' }));
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Select runtime: Codex' })).toBeTruthy();
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(vi.mocked(saveAgentOptions).mock.calls).toEqual([[{ runtime: 'claude' }], [{ runtime: 'codex' }]]);
+    expect(storeState.refreshAgentStatus).not.toHaveBeenCalled();
+    await act(async () => saves[1]({ ok: true }));
+    expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
+  });
+
+  it('shows the model and effort status will report for the picked runtime, so they stay put when it does', async () => {
+    withClaudeDefaults();
+    const view = openRuntimes();
+    expect(warmRuntimeCatalog).toHaveBeenCalledWith('claude', 'anthropic', { connectionId: 'local' });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await waitFor(() => expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort'));
+    await waitFor(() => expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce());
+    storeState.agentStatus = { ...storeState.agentStatus as object, runtime: 'claude', label: 'Claude', provider: 'anthropic', model: 'sonnet-5.5', reasoning: 'high' };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
+    expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort');
+  });
+
+  it('follows status once the saved pick has reloaded it, whichever runtime it names', async () => {
+    const saves = pendingSaves();
+    const view = openRuntimes();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    // Status reloaded before this save landed still shows the pick.
+    storeState.agentStatus = { ...storeState.agentStatus as object };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(trigger()).toMatch(/^Model settings: Claude/);
+    await act(async () => saves[0]({ ok: true }));
+    // Another window set the default back to Kiro before this status reload.
+    storeState.agentStatus = { ...storeState.agentStatus as object };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(trigger()).toMatch(/^Model settings: Kiro/);
+    fireEvent.click(screen.getByRole('button', { name: /^Select model:/ }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ model: 'sonnet-5.5', expectedRuntime: 'kiro' }));
+  });
+
+  it('drops a runtime pick when status goes, as when Home moves to another backend', async () => {
+    pendingSaves();
+    const view = openRuntimes();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    const status = storeState.agentStatus;
+    storeState.agentStatus = null;
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    storeState.agentStatus = { ...status as object, runtime: 'kiro' };
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(trigger()).toMatch(/^Model settings: Kiro/);
+  });
+
+  it('sends a digest follow-up on the picked runtime once its save lands', async () => {
+    createChildChat.mockClear();
+    withClaudeDefaults();
+    const saves = pendingSaves();
+    openRuntimes('digest-1');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await waitFor(() => expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort'));
+    fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(createChildChat).not.toHaveBeenCalled();
+    await act(async () => saves[0]({ ok: true }));
+    await waitFor(() => expect(createChildChat).toHaveBeenCalledWith('digest-1', 'Explain this', expect.objectContaining({
+      runtimeId: 'claude', providerId: 'anthropic', modelId: 'sonnet-5.5', reasoning: 'high',
+    }), expect.any(Object)));
+  });
+
+  it('keeps the draft when the runtime pick it waited for does not save', async () => {
+    createChildChat.mockClear();
+    vi.mocked(toast.error).mockClear();
+    const saves = pendingSaves();
+    openRuntimes('digest-1');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await act(async () => saves[0]({ ok: false, error: 'Unknown runtime: claude' }));
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Could not switch runtime', { description: 'Unknown runtime: claude' });
+    expect(createChildChat).not.toHaveBeenCalled();
+    expect(composerTextarea().value).toBe('Explain this');
+    expect(trigger()).toMatch(/^Model settings: Kiro/);
   });
 });

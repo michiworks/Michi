@@ -24,6 +24,8 @@ export type MichiToolEffect = 'read' | 'outside_read' | 'michi_write' | 'indirec
 const of = (effect: MichiToolEffect, names: readonly string[]): Array<[string, MichiToolEffect]> => names.map((name) => [name, effect]);
 
 const AGENT_RUN_EFFECTS: Record<typeof AGENT_RUN_TOOL_NAMES[number], MichiToolEffect> = {
+  external_list_tools: 'outside_read',
+  external_call_tool: 'egress',
   list_agents: 'read',
   spawn_agent: 'indirect',
   check_agent: 'read',
@@ -57,15 +59,19 @@ export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Obj
   ...of('indirect', ['start_conversation', 'send_to_thread', 'spawn_branches', 'companion_session_send']),
   // Multi-model plans: the ready models are a read; a plan runs only from its card, which the user applies.
   ...of('read', ['list_ready_models']),
-  ...of('channel', ['propose_multi_model_plan']),
+  ...of('channel', ['propose_multi_model_plan', 'propose_workflow', 'run_workflow']),
+  // Script workflows (Settings › Experimental › Workflows): the template library is a read.
+  ...of('read', ['list_workflows']),
   // The agent's own tools (services/companion/tools.ts).
   ...of('read', ['companion_items', 'companion_item', 'companion_read']),
   ...of('outside_read', ['companion_check_now']),
   ...of('michi_write', [
-    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal',
+    'companion_triage_item', 'companion_update_item', 'companion_save_notes', 'companion_goal_progress', 'companion_edit_goal', 'companion_edit_watch',
     'companion_set_name', 'companion_set_notifications',
   ]),
-  ...of('channel', ['companion_propose', 'companion_headline', 'nothing_to_do', 'ask_user', 'submit_agent_result']),
+  ...of('channel', ['companion_propose', 'companion_headline', 'nothing_to_do', 'ask_user', 'submit_agent_result', 'submit_result']),
+  // A message to the user from a turn their view folds (agents/showToUser.ts).
+  ...of('channel', ['show_to_user']),
   // Michi Memory: the user's own memories.
   ...of('read', ['memory_search']),
   ...of('michi_write', ['memory_save', 'memory_update', 'memory_delete']),
@@ -88,9 +94,9 @@ export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Obj
   // Background Pages maintenance.
   ...of('read', [
     'maintenance_read_source', 'maintenance_list_resources', 'maintenance_read_page', 'maintenance_read_database',
-    'maintenance_list_tasks', 'maintenance_read_workspace_home', 'maintenance_list_tools',
+    'maintenance_list_tasks', 'maintenance_read_workspace_home', 'maintenance_list_tools', 'maintenance_preview_page',
   ]),
-  ...of('michi_write', ['maintenance_route_source', 'maintenance_write_page', 'maintenance_write_database', 'maintenance_no_change']),
+  ...of('michi_write', ['maintenance_route_source', 'maintenance_write_page', 'maintenance_write_database', 'maintenance_no_change', 'maintenance_move_blocks']),
   ...of('indirect', ['maintenance_call_tool']),
   // Agent Runs.
   ...Object.entries(AGENT_RUN_EFFECTS),

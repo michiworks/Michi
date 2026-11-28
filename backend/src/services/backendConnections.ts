@@ -18,6 +18,8 @@ export interface BackendConnectionRecord {
   sshPort?: number;
   remotePort?: number;
   token: string;
+  /** Settings › Machines › Sync settings: this machine and that one share their settings (services/settingsSyncer.ts). Off when absent. */
+  syncSettings?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -34,6 +36,7 @@ export interface BackendConnectionSummary {
   tunnelStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
   tunnelError?: string;
   hasToken: boolean;
+  syncSettings?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -80,6 +83,7 @@ function parseRecord(value: unknown): BackendConnectionRecord | null {
     sshPort: typeof row.sshPort === 'number' ? row.sshPort : undefined,
     remotePort: typeof row.remotePort === 'number' ? row.remotePort : transport === 'ssh' ? 3000 : undefined,
     token: row.token,
+    ...(row.syncSettings === true ? { syncSettings: true } : {}),
     createdAt: typeof row.createdAt === 'number' ? row.createdAt : Date.now(),
     updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : Date.now(),
   };
@@ -104,6 +108,7 @@ function summary(record: BackendConnectionRecord): BackendConnectionSummary {
     sshPort: record.sshPort,
     remotePort: record.remotePort,
     hasToken: record.token.length > 0,
+    ...(record.syncSettings ? { syncSettings: true } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -170,6 +175,8 @@ export function normalizeBackendConnection(
   const token = input.token === undefined || (existing && input.token.trim() === '')
     ? existing?.token ?? ''
     : input.token.trim();
+  // An edit keeps the machine's sync switch; only its own route changes it.
+  const syncSettings = existing?.syncSettings ? { syncSettings: true } : {};
 
   if (transport === 'ssh') {
     return {
@@ -186,6 +193,7 @@ export function normalizeBackendConnection(
           : normalizePort(input.sshPort, 22, 'SSH port'),
       remotePort: normalizePort(input.remotePort, existing?.remotePort ?? 3000, 'Remote port'),
       token,
+      ...syncSettings,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -197,6 +205,7 @@ export function normalizeBackendConnection(
     transport,
     apiUrl: normalizeBackendApiUrl(input.apiUrl ?? existing?.apiUrl ?? ''),
     token,
+    ...syncSettings,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -253,6 +262,27 @@ export function saveBackendConnection(input: BackendConnectionInput): BackendCon
       : [...records, record];
     result = summary(record);
     return { ...config, backendConnections: nextRecords };
+  });
+  proxyRecords = undefined;
+  return result;
+}
+
+/**
+ * Turns Sync settings on or off for a saved connection; null when there is
+ * none. Not an edit of its target: updatedAt, which stamps cached remote
+ * copies, stays.
+ */
+export function setBackendConnectionSyncSettings(id: string, enabled: boolean): BackendConnectionSummary | null {
+  let result: BackendConnectionSummary | null = null;
+  updateJsonConfig(CONFIG_PATH(), (config) => {
+    const records = readRecords(config);
+    const existing = records.find((record) => record.id === id);
+    if (!existing) return config;
+    const record: BackendConnectionRecord = { ...existing };
+    if (enabled) record.syncSettings = true;
+    else delete record.syncSettings;
+    result = summary(record);
+    return { ...config, backendConnections: records.map((candidate) => candidate.id === id ? record : candidate) };
   });
   proxyRecords = undefined;
   return result;

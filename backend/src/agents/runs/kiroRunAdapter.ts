@@ -1,6 +1,6 @@
 import type { AgentRuntime } from '../types';
 import { KIRO_RUN } from 'michi-runtime/internal/adapters/kiro/kiroDescriptor';
-import type { NativeToolMode, RuntimeRunAdapter, SteeringStrategy } from './runtimeRunAdapter';
+import type { NativeToolMode, ReadOnlyIsolation, RuntimeRunAdapter, SteeringStrategy } from './runtimeRunAdapter';
 
 /**
  * Kiro Run adapter. The values come from the Kiro descriptor's run facet.
@@ -15,6 +15,11 @@ import type { NativeToolMode, RuntimeRunAdapter, SteeringStrategy } from './runt
  *
  * - **supportsNativeResume `true`**: Kiro can resume from a persisted ACP
  *   session id.
+ *
+ * - **readOnlyIsolation `host_guard`**: a read-only Run runs on a copy of
+ *   its Kiro agent that pre-approves no reads (kiroGuardedAgent.ts), so
+ *   each read reaches the Run's permission broker as an ACP permission
+ *   request.
  */
 export class KiroRunAdapter implements RuntimeRunAdapter {
   readonly runtimeId = 'kiro';
@@ -22,6 +27,7 @@ export class KiroRunAdapter implements RuntimeRunAdapter {
   readonly nativeToolMode: NativeToolMode = KIRO_RUN.toolMode;
   readonly steering: SteeringStrategy = KIRO_RUN.steering;
   readonly immediateSteering = KIRO_RUN.immediateSteering;
+  readonly readOnlyIsolation: ReadOnlyIsolation = 'host_guard';
 
   assertCompatible(runtime: AgentRuntime): void {
     if (runtime.id !== this.runtimeId) {

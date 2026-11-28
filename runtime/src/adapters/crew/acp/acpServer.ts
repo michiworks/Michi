@@ -7,6 +7,8 @@ import { MICHI_CREW_AGENT_TEMPLATE } from '../crewPrompt';
  */
 
 import { randomBytes } from 'crypto';
+import { basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { watchCrewApprovals } from './crewApprovalBridge';
 import { isCrewMemoryMode } from 'michi-shared';
 import { StringDecoder } from 'string_decoder';
@@ -127,14 +129,39 @@ function requireSessionId(params: Params): string {
     return sessionId;
 }
 
-/** Text blocks joined by newlines; other blocks become an omission marker. */
+/** The local path a `file:` resource_link names, or undefined for any other or malformed URI. */
+function linkedFilePath(block: Params): string | undefined {
+    const uri = asString(block.uri);
+    if (!uri || !uri.startsWith('file:')) return undefined;
+    try {
+        return fileURLToPath(uri);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Text blocks joined by newlines. The Gateway takes text only, so a `file:`
+ * resource_link is how the agent learns where an attachment lives: it is
+ * dropped when the text already names its path (Michi's attachment note does)
+ * and otherwise rendered as an "Attached file" line the agent opens with its
+ * file tool. Any other block, and a resource_link that is not a file, becomes
+ * an omission marker.
+ */
 function promptMessage(prompt: unknown): string {
     if (!Array.isArray(prompt)) throw new RpcError(ERR_INVALID_PARAMS, 'prompt must be an array of content blocks');
-    const parts = prompt.map((block) => {
-        const b = (block ?? {}) as Params;
-        if (b.type === 'text' && typeof b.text === 'string') return b.text;
-        return `[${asString(b.type) ?? 'unknown'} attachment omitted]`;
-    });
+    const blocks = prompt.map((block) => (block ?? {}) as Params);
+    const text = blocks.map((b) => (b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('\n');
+    const parts: string[] = [];
+    for (const b of blocks) {
+        if (b.type === 'text' && typeof b.text === 'string') {
+            parts.push(b.text);
+            continue;
+        }
+        const path = b.type === 'resource_link' ? linkedFilePath(b) : undefined;
+        if (path === undefined) parts.push(`[${asString(b.type) ?? 'unknown'} attachment omitted]`);
+        else if (!text.includes(path)) parts.push(`[Attached file: ${asString(b.name) ?? basename(path)} \u2192 ${path}]`);
+    }
     const message = parts.join('\n');
     if (!message.trim()) throw new RpcError(ERR_INVALID_PARAMS, 'prompt is empty');
     return message;
@@ -640,14 +667,19 @@ class CrewAcpServerImpl {
         });
         turn.controlWork = approvals;
         let failed = true;
-        let streamError = false;
+        let streamError: string | undefined;
         try {
             turn.nativeStarted = true;
             const events = this.gateway.streamChat(sessionId, message, turn.controller.signal);
             for await (const event of events) {
                 if (turn.cancelled) break;
                 if (event.kind === 'frame' && event.frame.type === 'permission') continue;
-                if (event.kind === 'frame' && event.frame.type === 'error') streamError = true;
+                if (event.kind === 'frame' && event.frame.type === 'error') {
+                    // Keep draining so the Gateway turn ends; the prompt is rejected after the stream.
+                    const text = frameText(event.frame.content).trim() || 'Kiro Crew reported an error';
+                    streamError = (streamError === undefined ? text : `${streamError}; ${text}`).slice(0, 2000);
+                    continue;
+                }
                 if (event.kind === 'frame' && event.frame.type === 'tool') {
                     await projection.tool(event.frame);
                     continue;
@@ -657,13 +689,16 @@ class CrewAcpServerImpl {
                         this.dashboardBaseUrl ? `${this.dashboardBaseUrl}/chat/${encodeURIComponent(sessionId)}?sid=${encodeURIComponent(sessionId)}` : undefined);
                 if (update) this.notifyUpdate(sessionId, update);
             }
-            failed = streamError;
+            failed = streamError !== undefined;
         } finally {
             approvalController.abort();
             turn.controller.signal.removeEventListener('abort', abortApprovals);
             await approvals;
             turn.unsubscribe?.();
             await projection.finish(failed || turn.cancelled);
+        }
+        if (streamError && !turn.cancelled) {
+            throw new RpcError(ERR_INTERNAL, `Kiro Crew: ${streamError}`, { code: 'prompt_submitted' });
         }
     }
 

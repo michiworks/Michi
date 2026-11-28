@@ -138,17 +138,17 @@ test('message actions, follow-up toggle and sidebar row buttons are finger-sized
   const page = await phone(browser, baseURL);
   await boot(page);
   const pane = await openThread(page);
-  for (const name of ['copy message', 'retry this turn', 'branch from here']) {
-    const box = await pane.getByRole('button', { name, exact: true }).first().boundingBox();
+  for (const name of ['Copy message', 'Retry this turn', 'Branch from here']) {
+    const box = await pane.getByRole('button', { name: new RegExp(`^${name}:`) }).first().boundingBox();
     expect(box!.width, name).toBeGreaterThanOrEqual(40);
     expect(box!.height, name).toBeGreaterThanOrEqual(40);
   }
-  const toggle = await size(page, '.t-followups-toggle');
+  const toggle = await size(page, '.t-followups-meta-toggle, .t-followups-toggle');
   expect(Math.min(toggle.width, toggle.height)).toBeGreaterThanOrEqual(40);
 
   await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
   const sidebar = page.locator('.terminal-sidebar');
-  const newChat = await sidebar.getByRole('button', { name: 'New chat in this workspace', exact: true }).boundingBox();
+  const newChat = await sidebar.getByRole('button', { name: 'New thread in this workspace', exact: true }).boundingBox();
   expect(Math.min(newChat!.width, newChat!.height)).toBeGreaterThanOrEqual(40);
   // A long press opens the rows' menus, so their ⋯ buttons stay only for screen readers.
   const threadMenu = page.getByRole('button', { name: 'Actions for Tool results', exact: true });
@@ -284,6 +284,10 @@ for (const width of [390, 320]) test(`Explore further keeps Branch on one line a
   const page = await phone(browser, baseURL, width);
   await boot(page);
   const pane = await openThread(page);
+  // A phone starts them folded (Settings › Expand on phone is off).
+  const toggle = pane.getByRole('button', { name: 'Explore further, 3', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
   for (const row of await pane.locator('.t-followup-row').all()) {
     const branch = row.locator('.t-followup-branch');
     const glyph = await branch.locator('.t-followup-branch-glyph').boundingBox();

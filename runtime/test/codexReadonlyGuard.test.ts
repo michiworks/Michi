@@ -14,7 +14,8 @@ import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract
 import { createDefaultHost } from '../src/core/defaultHost';
 import type { CodexAppServerClient } from '../src/adapters/codex/CodexAppServerClient';
 import { CodexRuntime } from '../src/adapters/codex/CodexRuntime';
-import { codexChatTurnPolicy } from '../src/adapters/codex/codexTurnPolicy';
+import { codexChatTurnPolicy, codexRunTurnPolicy } from '../src/adapters/codex/codexTurnPolicy';
+import { CODEX_RUN_PERMISSION_PROFILE, assertCodexRunPermissionProfile } from '../src/adapters/codex/codexRunPermissionProfile';
 import { CODEX_HOST_MCP_SERVER } from '../src/adapters/codex/codexProtocol';
 import { CODEX_RUN_FEATURES_OFF } from '../src/adapters/codex/codexRestrictedProfile';
 import { headless } from './owners';
@@ -25,15 +26,22 @@ const READ_ONLY = { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOn
  * An app-server that records each turn/start and ends a chat turn when told.
  * Its threads list Michi's MCP server, and `userServers` (name: status) too.
  */
-function fakeAppServer(userServers: Record<string, string> = {}) {
+function fakeAppServer(userServers: Record<string, string> = {}, opts: { activeProfile?: (params: Record<string, any>) => unknown } = {}) {
   const turnStarts: Array<Record<string, any>> = [];
   const threadStarts: Array<Record<string, any>> = [];
+  const threadResumes: Array<Record<string, any>> = [];
   const handlers = new Map<string, Set<(method: string, params: Record<string, unknown>) => void>>();
   let threads = 0;
+  // As codex 0.171 answers: the profile a thread's config selected, else none.
+  const active = opts.activeProfile ?? ((params: Record<string, any>) => {
+    const name = params.config?.default_permissions;
+    return name ? { id: name, extends: params.config.permissions?.[name]?.extends ?? null } : null;
+  });
   const client = {
     ensureStarted: async () => {},
     request: async (method: string, params: Record<string, any>) => {
-      if (method === 'thread/start') { threadStarts.push(params); return { threadId: `thread-${++threads}` }; }
+      if (method === 'thread/start') { threadStarts.push(params); return { threadId: `thread-${++threads}`, activePermissionProfile: active(params) }; }
+      if (method === 'thread/resume') { threadResumes.push(params); return { thread: { id: params.threadId }, activePermissionProfile: active(params) }; }
       if (method === 'mcpServerStatus/list') {
         return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'connected' },
           ...Object.entries(userServers).map(([name, runtimeStatus]) => ({ name, runtimeStatus }))] };
@@ -58,7 +66,7 @@ function fakeAppServer(userServers: Record<string, string> = {}) {
     const turn = { id: `turn-${turnStarts.length}`, status: 'completed' };
     for (const handler of handlers.get(threadId) ?? []) handler('turn/completed', { threadId, turn });
   };
-  return { client: client as unknown as CodexAppServerClient, turnStarts, threadStarts, endTurn };
+  return { client: client as unknown as CodexAppServerClient, turnStarts, threadStarts, threadResumes, endTurn };
 }
 
 const mcpSlots = {
@@ -117,6 +125,37 @@ describe('Codex under a read-only turn guard', () => {
     }
   });
 
+  it('an Agent Run whose policy does not allow Browse starts and resumes with Codex\'s own web search off; without the flag no key is sent', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      await runSession(runtime, 'attempt-off', { workspaceAccess: 'read_only', nativeWebSearch: false });
+      await runSession(runtime, 'attempt-on', { workspaceAccess: 'read_only' });
+      const [off, on] = server.threadStarts;
+      assert.equal(off.config.web_search, 'disabled');
+      assert.equal('web_search' in on.config, false);
+      await runtime.loadSession({
+        sessionId: 'attempt-resume', owner: headless('attempt-resume'), cwd: os.tmpdir(), model: 'test-model', nativeResumeToken: 'thread-9',
+        toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' },
+        workspaceAccess: 'read_only', nativeWebSearch: false,
+      });
+      assert.equal(server.threadResumes[0].config.web_search, 'disabled');
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it('an interactive session ignores nativeWebSearch', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      await runtime.newSession({ sessionId: 'chat-1', cwd: os.tmpdir(), model: 'test-model', nativeWebSearch: false });
+      assert.equal('web_search' in server.threadStarts[0].config, false);
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
   it('an Agent Run does not start while its thread lists a server of the user\'s open', async () => {
     const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots },
       { client: fakeAppServer({ 'plugin-mcp': 'connected' }).client });
@@ -129,8 +168,175 @@ describe('Codex under a read-only turn guard', () => {
   });
 });
 
+describe('a read-only Agent Run under Codex\'s permission profile (A2)', () => {
+  const DENIED = ['/home-real/user/.aws', '/home-real/user/.michi', '/tmp/krb5cc_4242'];
+
+  it('starts its thread under the profile, with no legacy sandbox, the denied paths hidden and secret-named variables dropped', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      const session = await runSession(runtime, 'attempt-ro', { workspaceAccess: 'read_only', readOnlyDeniedPaths: DENIED });
+      const [start] = server.threadStarts;
+      assert.equal('sandbox' in start, false, 'Codex takes a profile or a sandbox, not both');
+      assert.equal(start.approvalPolicy, 'on-request');
+      assert.equal(start.config.default_permissions, CODEX_RUN_PERMISSION_PROFILE);
+      const profile = start.config.permissions[CODEX_RUN_PERMISSION_PROFILE];
+      assert.equal(profile.extends, ':read-only');
+      assert.deepEqual(profile.filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])));
+      assert.deepEqual(start.config.shell_environment_policy, { ignore_default_excludes: false });
+      for (let i = 0; i < 2; i += 1) {
+        const params = await turn(server, session, 'thread-1');
+        assert.equal(params.approvalPolicy, 'on-request');
+        assert.equal('sandboxPolicy' in params, false, 'the thread keeps its profile');
+      }
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it('does not start or resume when Codex does not report the profile active', async () => {
+    for (const reported of [null, { id: ':read-only', extends: null }, { id: CODEX_RUN_PERMISSION_PROFILE, extends: ':workspace' }]) {
+      const server = fakeAppServer({}, { activeProfile: () => reported });
+      const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+      try {
+        await assert.rejects(runSession(runtime, 'attempt-ro', { workspaceAccess: 'read_only', readOnlyDeniedPaths: DENIED }),
+          /did not apply the read-only permission profile/, JSON.stringify(reported));
+        await assert.rejects(runtime.loadSession({
+          sessionId: 'attempt-resume', owner: headless('attempt-resume'), cwd: os.tmpdir(), model: 'test-model', nativeResumeToken: 'thread-9',
+          toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' },
+          workspaceAccess: 'read_only', readOnlyDeniedPaths: DENIED,
+        }), /did not apply the read-only permission profile/);
+      } finally {
+        await runtime.shutdown();
+      }
+    }
+  });
+
+  it('resumes under the profile too', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      await runtime.loadSession({
+        sessionId: 'attempt-resume', owner: headless('attempt-resume'), cwd: os.tmpdir(), model: 'test-model', nativeResumeToken: 'thread-9',
+        toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' },
+        workspaceAccess: 'read_only', readOnlyDeniedPaths: DENIED,
+      });
+      const [resume] = server.threadResumes;
+      assert.equal('sandbox' in resume, false);
+      assert.deepEqual(resume.config.permissions[CODEX_RUN_PERMISSION_PROFILE].filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])));
+    } finally {
+      await runtime.shutdown();
+    }
+  });
+
+  it('uses the scoped roots for a writable Run and preserves them on resume', async () => {
+    const roots = ['/workspace/docs', '/workspace/specs'];
+    assert.deepEqual(codexRunTurnPolicy('read_write', '/workspace', false, roots), { approvalPolicy: 'on-request', sandboxPolicy: {
+      type: 'workspaceWrite', writableRoots: roots, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false,
+    } });
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      const scope = { workspaceAccess: 'read_write' as const, workspaceWritableRoots: roots, readOnlyDeniedPaths: ['/secrets'] };
+      const session = await runSession(runtime, 'scoped', scope);
+      await runtime.loadSession({ ...scope, sessionId: 'resumed', owner: headless('resumed'), cwd: '/workspace', model: 'test-model',
+        nativeResumeToken: 'thread-9', toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' } });
+      for (const params of [server.threadStarts[0], server.threadResumes[0]]) {
+        const profile = params.config.permissions[params.config.default_permissions];
+        assert.equal(profile.extends, ':read-only');
+        assert.deepEqual(profile.filesystem, { '/workspace/docs': 'write', '/workspace/specs': 'write', '/secrets': 'deny' });
+      }
+      assert.equal((await turn(server, session, 'thread-1')).sandboxPolicy, undefined);
+    } finally { await runtime.shutdown(); }
+  });
+
+  it('a read-only Run the host names no denied paths for, and a read-write one without a profile, keep the legacy sandbox', () => {
+    assert.deepEqual(codexRunTurnPolicy('read_only', '/w'), READ_ONLY);
+    assert.deepEqual(codexRunTurnPolicy('read_only', '/w', true), { approvalPolicy: 'on-request' });
+    assert.equal((codexRunTurnPolicy('read_write', '/w') as { sandboxPolicy?: { type?: string } }).sandboxPolicy?.type, 'workspaceWrite');
+    assert.deepEqual(codexRunTurnPolicy('read_write', '/w', true), { approvalPolicy: 'on-request' });
+  });
+
+  it('a writing Run with a private loopback runs under a :workspace profile behind the network proxy, on start and resume', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      const write = { workspaceAccess: 'read_write' as const, workspacePrivateLoopback: true };
+      const session = await runSession(runtime, 'loopback', write);
+      await runtime.loadSession({ ...write, sessionId: 'resumed', owner: headless('resumed'), cwd: '/workspace', model: 'test-model',
+        nativeResumeToken: 'thread-9', toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' } });
+      for (const params of [server.threadStarts[0], server.threadResumes[0]]) {
+        assert.equal('sandbox' in params, false);
+        assert.equal(params.config.features.network_proxy, true);
+        const profile = params.config.permissions[params.config.default_permissions];
+        assert.equal(profile.extends, ':workspace');
+        assert.deepEqual(profile.network, { enabled: true });
+        assert.equal('domains' in profile.network, false, 'no domain is allowed');
+        assert.equal('filesystem' in profile, false);
+      }
+      assert.equal((await turn(server, session, 'thread-1')).sandboxPolicy, undefined);
+
+      // Scoped folders keep their :read-only profile and grants, with the loopback added.
+      const scoped = await runSession(runtime, 'scoped-loopback', { ...write, workspaceWritableRoots: ['/workspace/docs'] });
+      const scopedStart = server.threadStarts.at(-1)!;
+      const scopedProfile = scopedStart.config.permissions[scopedStart.config.default_permissions];
+      assert.equal(scopedProfile.extends, ':read-only');
+      assert.deepEqual(scopedProfile.filesystem, { '/workspace/docs': 'write' });
+      assert.deepEqual(scopedProfile.network, { enabled: true });
+      assert.ok(scoped);
+    } finally { await runtime.shutdown(); }
+  });
+
+  it('a Run that writes its whole workspace in place hides the denied paths under a :workspace profile, offline or with its loopback', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      const inPlace = { workspaceAccess: 'read_write' as const, readOnlyDeniedPaths: DENIED };
+      const session = await runSession(runtime, 'in-place', inPlace);
+      await runtime.loadSession({ ...inPlace, sessionId: 'resumed', owner: headless('resumed'), cwd: '/home-real/user', model: 'test-model',
+        nativeResumeToken: 'thread-9', toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' } });
+      for (const params of [server.threadStarts[0], server.threadResumes[0]]) {
+        assert.equal('sandbox' in params, false, 'Codex takes a profile or a sandbox, not both');
+        assert.equal(params.config.default_permissions, 'michi-run-write');
+        const profile = params.config.permissions['michi-run-write'];
+        assert.equal(profile.extends, ':workspace');
+        assert.deepEqual(profile.filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])));
+        assert.equal(profile.network, undefined, 'offline without a loopback');
+        assert.equal(params.config.features?.network_proxy, undefined);
+      }
+      const params = await turn(server, session, 'thread-1');
+      assert.equal(params.approvalPolicy, 'on-request');
+      assert.equal('sandboxPolicy' in params, false, 'the thread keeps its profile');
+
+      await runSession(runtime, 'in-place-loopback', { ...inPlace, workspacePrivateLoopback: true });
+      const start = server.threadStarts.at(-1)!;
+      const profile = start.config.permissions[start.config.default_permissions];
+      assert.equal(profile.extends, ':workspace');
+      assert.deepEqual(profile.filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])));
+      assert.deepEqual(profile.network, { enabled: true });
+    } finally { await runtime.shutdown(); }
+    assert.throws(() => assertCodexRunPermissionProfile({ activePermissionProfile: { id: 'michi-run-write', extends: ':read-only' } }, { workspaceWrite: true }),
+      /did not apply the write permission profile/);
+  });
+
+  it('the loopback is a read-write Run\'s only: a read-only Run stays offline, and an unconfirmed profile refuses to run', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      await runSession(runtime, 'ro-loopback', { workspaceAccess: 'read_only', workspacePrivateLoopback: true, readOnlyDeniedPaths: DENIED });
+      const start = server.threadStarts.at(-1)!;
+      assert.equal(start.config.features.network_proxy, undefined);
+      assert.equal(start.config.permissions[start.config.default_permissions].network, undefined);
+    } finally { await runtime.shutdown(); }
+    assert.throws(() => assertCodexRunPermissionProfile({ activePermissionProfile: { id: 'michi-run-write', extends: ':read-only' } }, { privateLoopback: true }),
+      /did not apply the write permission profile/);
+    assertCodexRunPermissionProfile({ activePermissionProfile: { id: 'michi-run-write', extends: ':workspace' } }, { privateLoopback: true });
+  });
+});
+
 /** An Agent Run Attempt's session on `runtime`. */
-function runSession(runtime: CodexRuntime, key: string, options: Pick<NewAgentSessionOptions, 'workspaceAccess' | 'nativeShell'>): Promise<AgentSession> {
+function runSession(runtime: CodexRuntime, key: string,
+  options: Pick<NewAgentSessionOptions, 'workspaceAccess' | 'workspaceWritableRoots' | 'workspacePrivateLoopback' | 'nativeShell' | 'nativeWebSearch' | 'readOnlyDeniedPaths'>): Promise<AgentSession> {
   return runtime.newSession({
     sessionId: key, owner: headless(key), cwd: os.tmpdir(), model: 'test-model', toolProfile: { allowedToolNames: ['submit_agent_result'] },
     permissionBroker: { requestPermission: async () => 'deny' }, ...options,

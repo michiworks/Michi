@@ -4,6 +4,7 @@
 import type { SkillTurnInvocation } from '../../contract/types';
 import { buildCodexCollaborationMode, isCodexModeKind } from './codexProtocol';
 import type { CodexSkillInput } from './codexSkills';
+import { strictOutputSchema } from './codexStructured';
 
 /** `turn/start` input: the model's text, the skill Codex runs natively, then the images. */
 export function codexTurnInput(
@@ -42,6 +43,8 @@ export function codexTurnStartParams(turn: {
   serviceTier?: string;
   modeId: string | null;
   modelId: string | null;
+  /** An Agent Run's outputSchema: the turn's final message is that JSON (strictOutputSchema). */
+  outputSchema?: Record<string, unknown>;
 }): Record<string, unknown> {
   return {
     ...turn.policy,
@@ -53,6 +56,7 @@ export function codexTurnStartParams(turn: {
     ...(isCodexModeKind(turn.modeId) && turn.modelId
       ? { collaborationMode: buildCodexCollaborationMode(turn.modeId, turn.modelId, turn.effort) }
       : {}),
+    ...(turn.outputSchema ? { outputSchema: strictOutputSchema(turn.outputSchema) } : {}),
     summary: 'detailed',
   };
 }

@@ -4,33 +4,66 @@ import { formFieldValueText, isCalendarDay, isTimeOfDay, type FormField, type Fo
 import { answerOf, type FieldRaw } from '../content/page/vendor-blocks/src/desk/blocks/catalog/interactive/fieldValues';
 import { MichiMantine } from '../content/page/mantine/MichiMantine';
 import { isImeComposing } from '../../../lib/ime';
+import { SEGMENTED_MAX, Segmented } from '../../ui/Segmented';
 import type { ChatBlockStrings } from './chatBlockLocale';
-import { tileStyle } from './cardTiles';
 
 /**
- * A chat form's fields on Michi's own controls: `.ui-input` boxes, native
- * checkboxes and ranges, the option rows of the poll cards. Only the date
- * keeps Mantine's picker, which Michi has no primitive for, drawn to the
- * same box. Each control is as wide as its answer: words, lists and
- * sliders take the row; a number, a time, a date or a pick only what they
- * need, and a full field takes the card's row of columns (cardTiles). No
- * field is marked required or optional: a chat form sends whatever
- * is filled in (the owner's decision, 2026-11-16), and only a value that cannot be read
- * (a word in a number box, 25:00) is turned back.
+ * A chat form's fields on Michi's own controls: `.ui-input` boxes drawn on
+ * the card's surface, native checkboxes, toggle chips, a segmented control
+ * or a range. Only the date keeps Mantine's picker, which Michi has no
+ * primitive for, drawn to the same box. The fields flow at their natural
+ * widths and wrap (ChatBlocksView.css): words, lists and a many-step slider
+ * take the row, a select about 260px, a date, time or number about 180px,
+ * and every field the row on a narrow card. Each label is over its control
+ * and its help under it, an error in the help's place. No field is marked
+ * required or optional: a chat form sends whatever is filled in (the owner's
+ * decision, 2026-11-16), and only a value that cannot be read (a word in a
+ * number box, 25:00) is turned back.
  */
 
-type Size = 'full' | 'short' | 'medium' | 'line';
+/** How wide a field is laid out: the row, a select's width, a short box's, or its own. */
+type Size = 'full' | 'select' | 'short' | 'auto';
 
 /** A select's entry for the person's own answer, beside its options' places. */
 const OWN_ENTRY = 'own';
 
-const SIZE: Record<FormField['type'], Size> = {
-  text: 'full', textarea: 'full', multiselect: 'full', slider: 'full',
-  number: 'short', time: 'short', date: 'medium', select: 'medium', checkbox: 'line',
-};
+/**
+ * A slider's stops (min, min + step, …, max) where there are at most
+ * SEGMENTED_MAX of them, drawn as a segmented control; null for more, or for
+ * a range its step does not divide.
+ */
+export function sliderStops(field: FormField): number[] | null {
+  if (field.type !== 'slider' || field.min === undefined || field.max === undefined) return null;
+  const { min, max } = field;
+  const step = field.step ?? 1;
+  const span = (max - min) / step;
+  const count = Math.round(span);
+  if (!(step > 0) || Math.abs(span - count) > 1e-9 || count < 1 || count + 1 > SEGMENTED_MAX) return null;
+  return Array.from({ length: count + 1 }, (_, k) => Number((min + k * step).toFixed(10)));
+}
 
-/** A field that takes the whole row of a form's columns, and its answer the whole row of the receipt. */
-export const isWideField = (field: FormField): boolean => SIZE[field.type] === 'full';
+function sizeOf(field: FormField): Size {
+  switch (field.type) {
+    case 'text':
+    case 'textarea':
+    case 'multiselect': return 'full';
+    case 'slider': return sliderStops(field) ? 'auto' : 'full';
+    case 'select': return 'select';
+    case 'date':
+    case 'time':
+    case 'number': return 'short';
+    case 'checkbox': return 'auto';
+  }
+}
+
+/** A number box's range, shown quietly inside it: "1–50", "≥ 0", "≤ 10"; none where it has no bounds. */
+export function rangeText(field: FormField): string | undefined {
+  const { min, max } = field;
+  if (min !== undefined && max !== undefined) return `${min}–${max}`;
+  if (min !== undefined) return `≥ ${min}`;
+  if (max !== undefined) return `≤ ${max}`;
+  return undefined;
+}
 
 /**
  * What a time box keeps of what is typed: digits and one colon, four digits
@@ -105,11 +138,12 @@ export function chatAnswerOf(field: FormField, raw: FieldRaw, own: OwnAnswer): F
 }
 
 /**
- * The last row of a pick's options: the person's own answer, typed in place
- * (the ask card's Other row). It counts as picked once it has words; for a
- * single pick, the card drops the picked option as they type.
+ * The last of a pick's options: the person's own answer, typed in place (the
+ * ask card's Other row), one more tile of a poll or a choice, or one more
+ * chip of a multiselect (`chip`). It counts as picked once it has words; for
+ * a single pick, the card drops the picked option as they type.
  */
-export function OwnOption({ kind, on, text, onText, onFocus, busy, onEnter, s }: {
+export function OwnOption({ kind, on, text, onText, onFocus, busy, onEnter, s, chip }: {
   kind: 'radio' | 'checkbox';
   on: boolean;
   text: string;
@@ -118,11 +152,12 @@ export function OwnOption({ kind, on, text, onText, onFocus, busy, onEnter, s }:
   busy?: boolean;
   onEnter: () => void;
   s: ChatBlockStrings;
+  chip?: boolean;
 }) {
   return (
-    <label className="t-cb-opt t-cb-own" data-on={on ? '' : undefined}>
+    <label className={chip ? 't-cb-chip t-cb-own' : 't-cb-opt t-cb-own'} data-on={on ? '' : undefined}>
       <span className="t-cb-ind" data-kind={kind} aria-hidden="true" />
-      <input type="text" className="t-cb-own__input" aria-label={s.ownLabel} placeholder={s.ownPlaceholder} autoComplete="off"
+      <input type="text" className="t-cb-own__input" aria-label={s.ownLabel} placeholder={chip ? s.ownChipPlaceholder : s.ownPlaceholder} autoComplete="off"
         value={text} readOnly={busy || undefined} onFocus={onFocus} onChange={(event) => { if (!busy) onText(event.currentTarget.value); }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || event.shiftKey || isImeComposing(event)) return;
@@ -171,14 +206,16 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
   };
   const box = { id, 'aria-describedby': described, 'aria-invalid': error ? true : undefined, readOnly: busy || undefined };
   const label = <label className="t-cb-label" htmlFor={id}>{field.label}</label>;
+  const size = sizeOf(field);
   const wrap = (control: React.ReactNode, labelled: React.ReactNode = label) => (
-    <div className="t-cb-field" data-size={SIZE[field.type]}>{labelled}{control}{note}</div>
+    <div className="t-cb-field" data-size={size}>{labelled}{control}{note}</div>
   );
 
   switch (field.type) {
     case 'checkbox':
+      // A native box with its label beside it, not a switch.
       return wrap(
-        <label className="t-cb-checkline">
+        <label className="t-cb-check">
           <input type="checkbox" className="t-cb-checkbox" id={id} aria-describedby={described} checked={value === true}
             onChange={(event) => change(event.currentTarget.checked)} />
           <span>{field.label}</span>
@@ -188,21 +225,22 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
     case 'multiselect': {
       const picked = Array.isArray(value) ? value : [];
       const labelId = `${id}-label`;
+      // Toggle chips: each keeps its box drawn, ticked or not, so it never changes width.
       return (
-        <div className="t-cb-field" data-size="full" role="group" aria-labelledby={labelId} aria-describedby={described}>
+        <div className="t-cb-field" data-size={size} role="group" aria-labelledby={labelId} aria-describedby={described}>
           <span className="t-cb-label" id={labelId}>{field.label}</span>
-          <div className="t-cb-opts t-cb-tiles" data-in="field" style={tileStyle((field.options?.length ?? 0) + 1)}>
+          <div className="t-cb-chips">
             {(field.options ?? []).map((option, i) => (
-              <label key={i} className="t-cb-opt">
+              <label key={i} className="t-cb-chip">
                 <input type="checkbox" className="t-cb-opt__input" checked={picked.includes(option)}
                   onChange={(event) => change(event.currentTarget.checked
                     ? (field.options ?? []).filter((o) => o === option || picked.includes(o))
                     : picked.filter((o) => o !== option))} />
                 <span className="t-cb-ind" data-kind="checkbox" aria-hidden="true" />
-                <span className="t-cb-opt__text">{option}</span>
+                <span>{option}</span>
               </label>
             ))}
-            <OwnOption kind="checkbox" on={!!own?.trim()} text={own ?? ''} onText={changeOwn} busy={busy} onEnter={onEnter} s={s} />
+            <OwnOption kind="checkbox" on={!!own?.trim()} text={own ?? ''} onText={changeOwn} busy={busy} onEnter={onEnter} s={s} chip />
           </div>
           {note}
         </div>
@@ -210,6 +248,20 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
     }
     case 'slider': {
       const current = typeof value === 'number' ? value : field.min ?? 0;
+      const stops = sliderStops(field);
+      if (stops) {
+        // A few steps read as a segmented control: each stop one segment, the unit after them.
+        const labelId = `${id}-label`;
+        return wrap(
+          <div className="t-cb-seg">
+            <Segmented label={field.label} labelledBy={labelId} describedBy={described} tone="accent"
+              opts={stops.map((stop) => String(stop))} value={typeof value === 'number' ? String(value) : ''}
+              onChange={(next) => change(Number(next))} />
+            {field.unit && <span className="t-cb-unit__text">{field.unit}</span>}
+          </div>,
+          <span className="t-cb-label" id={labelId}>{field.label}</span>,
+        );
+      }
       const shown = formFieldValueText(field, current);
       return wrap(
         <div className="t-cb-slider">
@@ -226,7 +278,7 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
       const place = typeof value === 'string' ? options.indexOf(value) : -1;
       const chosen = own !== null ? OWN_ENTRY : place >= 0 ? String(place) : '';
       return wrap(
-        <div className="t-cb-pick">
+        <div className="t-cb-pick t-cb-control">
           <select className="ui-select t-cb-select" id={id} aria-describedby={described} value={chosen} data-empty={chosen ? undefined : ''}
             onChange={(event) => {
               const next = event.currentTarget.value;
@@ -254,7 +306,7 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
           <DatesProvider settings={{ locale: 'en', firstDayOfWeek: 1 }}>
             <DatePickerInput
               id={id}
-              className="t-cb-date"
+              className="t-cb-date t-cb-control"
               size="xs"
               aria-describedby={described}
               value={isCalendarDay(value) ? value : null}
@@ -269,7 +321,7 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
       );
     case 'time':
       return wrap(
-        <input type="text" className="ui-input t-cb-input" {...box} inputMode="numeric" autoComplete="off" spellCheck={false}
+        <input type="text" className="ui-input t-cb-input t-cb-control" {...box} inputMode="numeric" autoComplete="off" spellCheck={false}
           placeholder={s.timePlaceholder} value={typeof value === 'string' ? value : ''}
           onChange={(event) => change(typedTime(event.currentTarget.value))}
           onBlur={(event) => { const settled = settledTime(event.currentTarget.value); if (settled !== event.currentTarget.value) change(settled); }}
@@ -278,12 +330,20 @@ export function ChatField({ id, field, value, onChange, own, onOwn, error, busy,
     case 'number': {
       const whole = field.step !== undefined && Number.isInteger(field.step) && (field.min === undefined || Number.isInteger(field.min));
       const typed = typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
+      const range = rangeText(field);
+      const rangeId = `${id}-range`;
       return wrap(
         <span className="t-cb-unit">
-          <input type="text" className="ui-input t-cb-input" {...box} inputMode={whole ? 'numeric' : 'decimal'} autoComplete="off"
-            value={typed} onChange={(event) => change(event.currentTarget.value)}
-            onBlur={(event) => { const settled = settledNumber(field, event.currentTarget.value); if (settled !== event.currentTarget.value) change(settled); }}
-            onKeyDown={enter(false)} />
+          {/* The range sits quietly inside the box, at its end, and is read with the box's description. */}
+          <span className="t-cb-num t-cb-control" data-range={range ? '' : undefined}
+            style={range ? { '--cb-range-ch': String(range.length) } as React.CSSProperties : undefined}>
+            <input type="text" className="ui-input t-cb-input" {...box} aria-describedby={[range && rangeId, described].filter(Boolean).join(' ') || undefined}
+              inputMode={whole ? 'numeric' : 'decimal'} autoComplete="off"
+              value={typed} onChange={(event) => change(event.currentTarget.value)}
+              onBlur={(event) => { const settled = settledNumber(field, event.currentTarget.value); if (settled !== event.currentTarget.value) change(settled); }}
+              onKeyDown={enter(false)} />
+            {range && <span className="t-cb-num__range" id={rangeId}>{range}</span>}
+          </span>
           {field.unit && <span className="t-cb-unit__text">{field.unit}</span>}
         </span>,
       );

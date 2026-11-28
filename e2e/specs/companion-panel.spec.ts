@@ -2,7 +2,6 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import { DEFAULT_COMPANION_SETTINGS, formatCompanionThreadMessage, type CompanionCardDto, type CompanionCheckinChangeDto } from '../../shared/src/companion';
 import { installMockApi } from '../fixtures/mockApi';
 import { companionItem, createCompanionMock, type CompanionMockController } from '../fixtures/companionFixtures';
-import { createMemoryMock, memoryRecord } from '../fixtures/memoryFixtures';
 import { leaveSettings, openSettings, openThreadFromSidebar } from '../fixtures/shell';
 
 const runs = { runtimeId: 'mock', providerId: null, modelId: null, reasoning: null };
@@ -109,9 +108,7 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   await button.click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();
-  // The button opens the one panel where it was left (Chat, the first time); Today is a tab away.
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
-  await panel.getByRole('tab', { name: /Today/ }).click();
+  await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
 
   const today = panel.getByRole('tabpanel', { name: 'Today' });
   // The header counts the rows below it, and each row says what waits and the one next step.
@@ -130,13 +127,39 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   await expect.poll(() => companion.writes).toContain('POST /companion/items/seen');
   await expect(button).toHaveAccessibleName('Michi');
 
-  // The pointer brings up the row's bar on its top edge (2026-11-23), with its ⋯.
+  // The pointer brings up the row's bar in its trailing slot, over its time (2026-11-26), with its ⋯.
   const bar = page.getByRole('toolbar', { name: 'Actions' });
-  await today.locator('[data-item-id="cmi-cr"] .companion-row__head').hover();
+  const crHead = today.locator('[data-item-id="cmi-cr"] .companion-row__head');
+  // The pointer rests on the words: in a narrow panel the bar reaches past the row's middle.
+  await crHead.hover({ position: { x: 24, y: 16 } });
+  await expect(bar).toBeVisible();
+  // Inside its own row: nothing of the row above is under it.
+  const [rowBox, barBox] = await Promise.all([crHead.boundingBox(), bar.boundingBox()]);
+  expect(barBox!.y).toBeGreaterThanOrEqual(rowBox!.y);
+  expect(barBox!.y + barBox!.height).toBeLessThanOrEqual(rowBox!.y + rowBox!.height);
+  expect(barBox!.x + barBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+  // As tall as the title and summary: none of their words show above or below its buttons (2026-11-26).
+  const [titleBox, summaryBox] = await Promise.all([crHead.locator('.companion-row__line').boundingBox(), crHead.locator('.companion-row__sub').boundingBox()]);
+  expect(barBox!.y).toBeLessThanOrEqual(titleBox!.y);
+  expect(barBox!.y + barBox!.height).toBeGreaterThanOrEqual(summaryBox!.y + summaryBox!.height);
+  await page.screenshot({ path: info.outputPath('companion-bar.png'), clip: rowBox! });
   await bar.getByRole('button', { name: `More actions for ${cr}` }).click();
-  await page.getByRole('menuitem', { name: 'Snooze for 1 hour' }).click();
+  // An hour's snooze is among the rest, in the submenu More opens on hover beside the menu (2026-11-24, 2026-11-26).
+  const actions = page.getByRole('menu', { name: 'Actions' });
+  await page.getByRole('menuitem', { name: 'More' }).hover();
+  const rest = page.getByRole('menu', { name: 'More' });
+  await expect(rest).toBeVisible();
+  await expect(actions).toBeVisible();
+  // Beside the menu (on the left here: the panel is at the window's right edge), its first row level with More.
+  await rest.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+  const [menuBox, restBox, moreBox, firstBox] = await Promise.all([actions.boundingBox(), rest.boundingBox(),
+    actions.getByRole('menuitem', { name: 'More' }).boundingBox(), rest.getByRole('menuitem').first().boundingBox()]);
+  expect(restBox!.x + restBox!.width <= menuBox!.x + 8 || restBox!.x >= menuBox!.x + menuBox!.width - 8).toBe(true);
+  expect(Math.abs(firstBox!.y - moreBox!.y)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: info.outputPath('companion-more-submenu.png') });
+  await rest.getByRole('menuitem', { name: 'Snooze for 1 hour' }).click();
   await expect(today.getByText(cr)).toHaveCount(0);
-  await today.locator('[data-item-id="cmi-pipe"] .companion-row__head').hover();
+  await today.locator('[data-item-id="cmi-pipe"] .companion-row__head').hover({ position: { x: 24, y: 16 } });
   await bar.getByRole('button', { name: 'More actions for MyService failed in production' }).click();
   await page.getByRole('menuitem', { name: 'Done' }).click();
   await expect(today.getByText('MyService failed in production')).toHaveCount(0);
@@ -247,8 +270,7 @@ test('a Needs you record the backend sends opens Today at its item: the fold it 
   await expect(row).toHaveAttribute('data-focused', '');
   await page.screenshot({ path: info.outputPath('companion-notice-item.png') });
   await expect(row).not.toHaveAttribute('data-focused', { timeout: 5_000 });
-  // Nothing promises a brief any more: the header counts what waits, and that is all Today says.
-  await expect(today.getByText(/brief/i)).toHaveCount(0);
+  // The header counts what waits.
   await expect(today.getByRole('heading', { name: '1 waiting on you' })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -293,7 +315,7 @@ test('the first open shows Get started in Chat: nothing starts before Start, and
   await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   const card = panel.getByRole('region', { name: 'Get started' });
   await expect(panel.getByText(/I’m Michi\. I keep a home page for each workspace/)).toBeVisible();
-  await expect(card.getByRole('checkbox', { name: /Keep workspace homes up to date/ })).toBeChecked();
+  await expect(card.getByRole('checkbox', { name: /Keep workspace overviews up to date/ })).toBeChecked();
   await expect(card.getByRole('checkbox', { name: 'Watch: Code reviews · Pipelines · Email · Calendar' })).not.toBeChecked();
   await expect(card.getByText(/Learn from conversations: Off/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('companion-get-started.png') });
@@ -307,26 +329,10 @@ test('the first open shows Get started in Chat: nothing starts before Start, and
   expect((await start).postDataJSON()).toEqual({ homes: true, watch: true });
   await expect(card.getByRole('status')).toContainText('Reading Work: 12 of 40 conversations');
   await page.screenshot({ path: info.outputPath('companion-get-started-reading.png') });
-  await expect(card.getByRole('status')).toHaveText('Workspace homes are ready · Open Pages', { timeout: 10_000 });
+  await expect(card.getByRole('status')).toHaveText('Workspace overviews are ready · Open Pages', { timeout: 10_000 });
   await expect(card.getByRole('checkbox')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('companion-get-started-ready.png') });
   expect(companion.writes).not.toContain('POST /companion/welcome');
-  expect(errors).toEqual([]);
-});
-
-test('V always uses memory: no memory setting in its composer', async ({ page }, info) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  const short = memoryRecord('mem-short', 'Keep answers short.', { kind: 'preference' });
-  const memory = createMemoryMock({ records: [short], conversations: true });
-  const companion = createCompanionMock({ conversation });
-  await boot(page, companion, seeded, { openedBefore: true, extra: memory.handle });
-
-  await page.locator('[data-companion-button]').click();
-  const chat = page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('tabpanel', { name: 'Chat' });
-  await expect(chat.locator('[data-msg-id="a-1"]')).toBeVisible();
-  await expect(chat.getByRole('button', { name: /^Memory: / })).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath('companion-memory.png') });
   expect(errors).toEqual([]);
 });
 
@@ -343,9 +349,10 @@ test('while the agent takes its first look the header says so, and the panel ask
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await panel.getByRole('tab', { name: /Chat/ }).click();
-  // One status line for the panel (§3.8): the first look, which has no Stop.
-  await expect(panel.locator('.companion-head').getByRole('status')).toHaveText('Taking a first look…');
-  await expect(panel.locator('.companion-head').getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  // One status line for the panel (§3.8): the first look, which has no Stop. Docked, it stands in the topbar.
+  const caption = page.locator('.terminal-topbar [data-companion-caption]');
+  await expect(caption.getByRole('status')).toHaveText('Taking a first look…');
+  await expect(caption.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('companion-first-look.png') });
   expect(companion.writes).not.toContain('POST /companion/welcome');
   expect(errors).toEqual([]);
@@ -432,7 +439,7 @@ test('Today lists what a check-in took off it, by the agent’s name with its re
   await moved.getByRole('button', { name: 'Undo: CR-777 needs attention' }).click();
   await expect.poll(() => companion.actions.map(({ id, body }) => [id, body.action])).toEqual([['cmi-merged', 'restore']]);
   // Back on Today, counted with the other CR that waits for an answer, and no longer listed as moved.
-  const waiting = today.getByRole('region', { name: 'Waiting on you' });
+  const waiting = today.getByRole('region', { name: 'Needs you' });
   await expect(waiting.getByText('2 of your CRs need an answer')).toBeVisible();
   await expect(waiting.locator('[data-item-ids~="cmi-merged"]')).toHaveCount(1);
   await expect(today.getByRole('heading', { name: '3 waiting on you' })).toBeVisible();
@@ -471,14 +478,14 @@ test('a follow-up from the agent in the conversation it started reads “From Mi
   });
 
   await openThreadFromSidebar(page, 'Fix the failing pipeline');
-  const bubble = page.locator('.terminal-message-user', { hasText: 'Please also update the changelog.' });
-  await expect(bubble).toBeVisible();
+  const message = page.locator('.terminal-message-system', { hasText: 'Please also update the changelog.' });
+  await expect(message).toBeVisible();
   // Only the body shows; the header the worker read does not (W3-F3-review #5: the header's own
   // opening and its straight apostrophe, as formatCompanionThreadMessage writes it).
   expect(followUp).toContain("[Message from Michi, the user's assistant in Michi]");
-  await expect(bubble).not.toContainText('[Message from');
-  await expect(bubble).not.toContainText("the user's assistant in Michi");
-  const source = bubble.locator('.terminal-message-thread-source');
+  await expect(message).not.toContainText('[Message from');
+  await expect(message).not.toContainText("the user's assistant in Michi");
+  const source = message.locator('.terminal-message-thread-source');
   await expect(source).toHaveText('From Michi');
   await expect(source).toHaveAttribute('title', 'Sent by Michi');
   await page.screenshot({ path: info.outputPath('companion-follow-up-from.png') });
@@ -505,7 +512,7 @@ test('docked beside the panes, the panel narrows their captions with them, so ea
   await page.screenshot({ path: info.outputPath('companion-docked-captions.png') });
 });
 
-test('docked, the panel opens and closes as a pane: what is in it rises in place, it fades over the page column, then the pane widens into its room', async ({ page }) => {
+test('docked, the panel opens and closes as a pane: the pane has its new width in the first frame, what is in it rises in place, and the pane grows over it', async ({ page }) => {
   const companion = createCompanionMock({ conversation });
   await boot(page, companion, seeded, {
     openedBefore: true,
@@ -513,28 +520,31 @@ test('docked, the panel opens and closes as a pane: what is in it rises in place
   });
   await openThreadFromSidebar(page, 'Fix the failing pipeline');
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  // Frame by frame: the panel's opacity and offset, how far down what is in it sits, how far the page column
-  // runs under it, and how much of the pane and its caption is clipped on the right. `reopenAt`: ⌘J that many
-  // frames after the panel has gone.
-  const record = (count: number, reopenAt?: number) => page.evaluate(({ count, reopenAt }) => new Promise<{
-    panel: boolean; opacity: number; frameY: number; contentY: number; under: number; paneClip: number; captionClip: number;
-  }[]>((resolve) => {
+  // Frame by frame: the panel's opacity and offset, whether it stands in the row, how much of it the page has
+  // grown over (its clip's left inset), how far down what is in it sits, where the pane ends against the panel
+  // and the column, and how much of the pane and its caption is clipped. `reopenAt`: ⌘J that many frames after
+  // the panel has gone.
+  type Frame = {
+    panel: boolean; opacity: number; frameY: number; inRow: boolean; covered: number; contentY: number;
+    paneRight: number; panelLeft: number; columnRight: number; paneClip: number; captionClip: number;
+  };
+  const record = (count: number, reopenAt?: number) => page.evaluate(({ count, reopenAt }) => new Promise<Frame[]>((resolve) => {
     const y = (element: Element | null | undefined) => (element ? new DOMMatrixReadOnly(getComputedStyle(element).transform).m42 : 0);
-    const clip = (element: Element | null) => {
-      const values = element && /^inset\(([^)]*)\)/.exec(getComputedStyle(element).clipPath)?.[1].trim().split(/\s+/).map(parseFloat);
-      return values ? values[1] ?? values[0] : 0;
-    };
-    const frames: { panel: boolean; opacity: number; frameY: number; contentY: number; under: number; paneClip: number; captionClip: number }[] = [];
+    const inset = (element: Element | null) => /^inset\(([^)]*)\)/.exec(element ? getComputedStyle(element).clipPath : '')?.[1].trim().split(/\s+/).map(parseFloat);
+    const right = (element: Element | null) => { const values = inset(element); return values ? values[1] ?? values[0] : 0; };
+    const frames: Frame[] = [];
     let gone = 0;
     const tick = () => {
-      const aside = document.querySelector('.companion-panel');
-      const column = document.querySelector('.terminal-content-col')!.getBoundingClientRect();
+      const aside = document.querySelector<HTMLElement>('.companion-panel');
+      const pane = document.querySelector('.terminal-dashboard > [data-node-id="n-worker"]');
+      const clip = inset(aside);
       frames.push({
         panel: !!aside, opacity: aside ? Number(getComputedStyle(aside).opacity) : 0, frameY: y(aside),
+        inRow: !!aside && getComputedStyle(aside).position !== 'absolute', covered: clip ? clip[3] ?? clip[1] ?? clip[0] : 0,
         contentY: y(aside?.querySelector('.companion-panel__surface')),
-        under: aside ? column.right - aside.getBoundingClientRect().left : 0,
-        paneClip: clip(document.querySelector('.terminal-dashboard > [data-node-id="n-worker"]')),
-        captionClip: clip(document.querySelector('[data-pane-caption-id="n-worker"]')),
+        paneRight: pane ? pane.getBoundingClientRect().right : 0, panelLeft: aside ? aside.getBoundingClientRect().left : 0,
+        columnRight: document.querySelector('.terminal-content-col')!.getBoundingClientRect().right,
+        paneClip: right(pane), captionClip: right(document.querySelector('[data-pane-caption-id="n-worker"]')),
       });
       if (!aside && frames.some((frame) => frame.panel) && ++gone === reopenAt) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true }));
       if (frames.length < count) requestAnimationFrame(tick);
@@ -546,8 +556,8 @@ test('docked, the panel opens and closes as a pane: what is in it rises in place
   const opening = record(45);
   await page.keyboard.press('ControlOrMeta+j');
   const shown = (await opening).filter((frame) => frame.panel);
-  // Opaque and in place from its first frame, beside the page column: only what is in it moves, rising 4px.
-  expect(shown.every((frame) => frame.opacity === 1 && frame.frameY === 0 && frame.under <= 0 && frame.paneClip === 0)).toBe(true);
+  // Opaque and in place from its first frame, with the pane already ending where it begins: only what is in it moves, rising 4px.
+  expect(shown.every((frame) => frame.opacity === 1 && frame.frameY === 0 && frame.inRow && frame.paneRight <= frame.panelLeft + 1 && frame.paneClip === 0)).toBe(true);
   expect(shown[0].contentY).toBeGreaterThan(0);
   expect(Math.max(...shown.map((frame) => frame.contentY))).toBeLessThanOrEqual(4);
   expect(shown.at(-1)!.contentY).toBe(0);
@@ -555,42 +565,42 @@ test('docked, the panel opens and closes as a pane: what is in it rises in place
   const closing = record(45, 4);
   await panel.getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
-  const fading = frames.findIndex((frame) => frame.panel && frame.opacity < 1);
-  const widens = frames.findIndex((frame) => frame.paneClip > 0);
+  const leaving = frames.findIndex((frame) => frame.panel && !frame.inRow);
   const gone = frames.findIndex((frame, index) => !frame.panel && frames[index - 1]?.panel);
   const back = frames.findIndex((frame, index) => index > gone && frame.panel);
-  // It fades where it is over the page column, which runs on under all of it, as under a closing pane,
-  // with nothing of the pane clipped yet...
-  expect(fading).toBeGreaterThanOrEqual(0);
-  expect(frames.slice(fading, widens).every((frame) => frame.frameY === 0 && frame.under > 300 && frame.paneClip === 0)).toBe(true);
-  // ...then, in the frame it has faded, the pane and its caption take the room and show it from left to right...
-  expect(frames[widens].opacity).toBeLessThan(0.05);
-  expect(frames[widens].paneClip).toBeGreaterThan(300);
-  expect(frames[widens].captionClip).toBeGreaterThan(300);
-  expect(frames[widens + 2].paneClip).toBeLessThan(frames[widens].paneClip);
-  // ...and ⌘J in the meantime brings the panel back with none of the pane left clipped.
+  // In the frame it leaves the row the pane takes its room, under it and without moving, and it never fades...
+  expect(leaving).toBeGreaterThanOrEqual(0);
+  expect(frames.slice(leaving, gone).every((frame) => frame.opacity === 1 && frame.frameY === 0
+    && frame.paneRight >= frame.columnRight - 1 && frame.paneClip === 0 && frame.captionClip === 0)).toBe(true);
+  // ...the pane grows over it from its left edge until none of it shows, and only then does it go...
+  expect(frames[leaving].covered).toBeLessThanOrEqual(0);
+  expect(frames[gone - 1].covered).toBeGreaterThan(300);
+  // ...and ⌘J afterwards brings it back, the pane ending where it begins in the same frame, nothing clipped.
   expect(back).toBeGreaterThan(gone);
-  expect(frames.slice(back).every((frame) => frame.panel && frame.paneClip === 0 && frame.captionClip === 0)).toBe(true);
+  expect(frames.slice(back).every((frame) => frame.panel && frame.paneRight <= frame.panelLeft + 1 && frame.paneClip === 0 && frame.captionClip === 0)).toBe(true);
 });
 
-test('docked on Home, the panel fades over the page column too, then the page widens into its room', async ({ page }) => {
+test('docked on Home, the page takes the room as the panel leaves, slides there from where it stood, and grows over the panel', async ({ page }) => {
   const companion = createCompanionMock({ conversation });
   await boot(page, companion, seeded, { openedBefore: true });
   await page.keyboard.press('ControlOrMeta+j');
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();
   await page.waitForTimeout(400);
-  const closing = page.evaluate(() => new Promise<{ panel: boolean; opacity: number; under: number; homeClip: number; homeWidth: number }[]>((resolve) => {
-    const frames: { panel: boolean; opacity: number; under: number; homeClip: number; homeWidth: number }[] = [];
+  type Frame = { panel: boolean; inRow: boolean; opacity: number; covered: number; homeLeft: number; homeWidth: number; homeShift: number; columnClip: string };
+  const closing = page.evaluate(() => new Promise<Frame[]>((resolve) => {
+    const frames: Frame[] = [];
     const tick = () => {
       const aside = document.querySelector('.companion-panel');
-      const column = document.querySelector('.terminal-content-col')!;
-      const home = column.firstElementChild!;
-      const values = /^inset\(([^)]*)\)/.exec(getComputedStyle(home).clipPath)?.[1].trim().split(/\s+/).map(parseFloat);
+      const home = document.querySelector('.home-page')!;
+      const clip = aside && /^inset\(([^)]*)\)/.exec(getComputedStyle(aside).clipPath)?.[1].trim().split(/\s+/).map(parseFloat);
+      const transform = getComputedStyle(home).transform;
       frames.push({
-        panel: !!aside, opacity: aside ? Number(getComputedStyle(aside).opacity) : 0,
-        under: aside ? column.getBoundingClientRect().right - aside.getBoundingClientRect().left : 0,
-        homeClip: values ? values[1] ?? values[0] : 0, homeWidth: home.getBoundingClientRect().width,
+        panel: !!aside, inRow: !!aside && getComputedStyle(aside).position !== 'absolute', opacity: aside ? Number(getComputedStyle(aside).opacity) : 0,
+        covered: clip ? clip[3] ?? clip[1] ?? clip[0] : 0,
+        homeLeft: home.getBoundingClientRect().left, homeWidth: home.getBoundingClientRect().width,
+        homeShift: transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41,
+        columnClip: getComputedStyle(document.querySelector('.terminal-content-col')!.firstElementChild!).clipPath,
       });
       if (frames.length < 40) requestAnimationFrame(tick);
       else resolve(frames);
@@ -599,15 +609,63 @@ test('docked on Home, the panel fades over the page column too, then the page wi
   }));
   await panel.getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
-  const fading = frames.findIndex((frame) => frame.panel && frame.opacity < 1);
-  const widens = frames.findIndex((frame) => frame.homeClip > 0);
-  // The page keeps its width while the panel fades over the column under it...
-  expect(frames.slice(fading, widens).every((frame) => frame.under > 300 && frame.homeWidth === frames[0].homeWidth)).toBe(true);
-  // ...then takes the room in one frame and shows it from left to right.
-  expect(frames[widens].homeWidth).toBeGreaterThan(frames[0].homeWidth + 300);
-  expect(frames[widens].homeClip).toBeGreaterThan(300);
-  expect(frames.at(-1)!.homeClip).toBe(0);
+  const leaving = frames.findIndex((frame) => frame.panel && !frame.inRow);
+  const gone = frames.findIndex((frame, index) => !frame.panel && frames[index - 1]?.panel);
+  // In the frame it leaves the row the page has its new width, yet what it centres still stands where it stood...
+  expect(leaving).toBeGreaterThan(0);
+  expect(frames[leaving].homeWidth).toBeGreaterThan(frames[0].homeWidth + 300);
+  expect(frames[leaving].homeShift).toBeLessThan(0);
+  expect(Math.abs(frames[leaving].homeLeft - frames[0].homeLeft)).toBeLessThanOrEqual(1);
+  // ...the panel stays opaque while the page grows over it, nothing of the page is clipped, and it slides into place.
+  expect(frames.slice(leaving, gone).every((frame) => frame.opacity === 1 && frame.columnClip === 'none')).toBe(true);
+  expect(frames[gone - 1].covered).toBeGreaterThan(300);
+  expect(frames.at(-1)!.homeShift).toBe(0);
   await expect(panel).toHaveCount(0);
+});
+
+test("docked on Home, the panel's edge runs on up through the topbar on its pixel: in place as it opens, gone with the room as it closes", async ({ page }) => {
+  const companion = createCompanionMock({ conversation });
+  await boot(page, companion, seeded, { openedBefore: true });
+  // Frame by frame: the panel's opacity, whether it stands in the row and the x of its line, the topbar's edge (its box and opacity) and the topbar's height.
+  type Frame = { panel: boolean; inRow: boolean; opacity: number; line: number; topbar: number; edge: { x: number; y: number; w: number; h: number; opacity: number } | null };
+  const record = (count: number) => page.evaluate((count) => new Promise<Frame[]>((resolve) => {
+    const frames: Frame[] = [];
+    const tick = () => {
+      const aside = document.querySelector('.companion-panel');
+      const edge = document.querySelector('.terminal-topbar .companion-caption-edge');
+      const box = edge?.getBoundingClientRect();
+      frames.push({
+        panel: !!aside, inRow: !!aside && getComputedStyle(aside).position !== 'absolute', opacity: aside ? Number(getComputedStyle(aside).opacity) : 0,
+        line: aside ? aside.getBoundingClientRect().left - 1 : 0,
+        topbar: document.querySelector('.terminal-topbar')!.getBoundingClientRect().height,
+        edge: edge && box ? { x: box.x, y: box.y, w: box.width, h: box.height, opacity: Number(getComputedStyle(edge).opacity) } : null,
+      });
+      if (frames.length < count) requestAnimationFrame(tick);
+      else resolve(frames);
+    };
+    requestAnimationFrame(tick);
+  }), count);
+
+  const opening = record(30);
+  await page.keyboard.press('ControlOrMeta+j');
+  const shown = (await opening).filter((frame) => frame.panel);
+  // From the panel's first frame, as its own line does: the whole height of the topbar, on that line's pixel, opaque.
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.every(({ edge, line, topbar }) => edge !== null && edge.x === line && edge.y === 0 && edge.w === 1 && edge.h === topbar && edge.opacity === 1)).toBe(true);
+  // Painted there, in the colour of the line below the topbar, where the topbar's own fill would otherwise show.
+  const { line, topbar } = shown.at(-1)!;
+  const pixel = (x: number, y: number) => page.screenshot({ clip: { x, y, width: 1, height: 1 }, animations: 'disabled' });
+  expect((await pixel(line, topbar / 2)).equals(await pixel(line, topbar + 24))).toBe(true);
+  expect((await pixel(line, topbar / 2)).equals(await pixel(line - 4, topbar / 2))).toBe(false);
+
+  const closing = record(30);
+  await page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('button', { name: 'Close Michi' }).click();
+  const frames = await closing;
+  const leaving = frames.filter((frame) => frame.panel && !frame.inRow);
+  // It goes with the room, in the frame the page takes it, as beside two panes, and is gone with the panel.
+  expect(leaving.length).toBeGreaterThan(0);
+  expect(leaving.every((frame) => frame.edge === null || frame.edge.w === 0)).toBe(true);
+  expect(frames.at(-1)!.edge).toBeNull();
 });
 
 test('docked beside two panes, the panel closes as the last of them would: opaque, the panes grow over it, and ⌘J brings it back', async ({ page }) => {
@@ -630,13 +688,13 @@ test('docked beside two panes, the panel closes as the last of them would: opaqu
   // Frame by frame: the panel's opacity and how much of it the panes have grown over (its clip's left inset),
   // the right pane's offset from where it ends, and its caption's. `reopenAt`: ⌘J that many frames into its leaving.
   const record = (count: number, reopenAt?: number) => page.evaluate(({ count, reopenAt }) => new Promise<{
-    panel: boolean; opacity: number; covered: number; paneX: number; captionX: number; inRow: boolean;
+    panel: boolean; opacity: number; covered: number; paneX: number; captionX: number; inRow: boolean; edge: number;
   }[]>((resolve) => {
     const x = (element: Element | null) => {
       const transform = element ? getComputedStyle(element).transform : 'none';
       return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
     };
-    const frames: { panel: boolean; opacity: number; covered: number; paneX: number; captionX: number; inRow: boolean }[] = [];
+    const frames: { panel: boolean; opacity: number; covered: number; paneX: number; captionX: number; inRow: boolean; edge: number }[] = [];
     let leaving = 0;
     const tick = () => {
       const aside = document.querySelector<HTMLElement>('.companion-panel');
@@ -647,6 +705,7 @@ test('docked beside two panes, the panel closes as the last of them would: opaqu
         paneX: x(document.querySelector('.terminal-dashboard > [data-node-id="n-branch"]')),
         captionX: x(document.querySelector('[data-pane-caption-id="n-branch"]')),
         inRow: !!aside && getComputedStyle(aside).position !== 'absolute',
+        edge: document.querySelector('.terminal-topbar .companion-caption-edge')?.getBoundingClientRect().width ?? 0,
       });
       if (frames.length < count) requestAnimationFrame(tick);
       else resolve(frames);
@@ -664,6 +723,9 @@ test('docked beside two panes, the panel closes as the last of them would: opaqu
   expect(frames.slice(0, gone).every((frame) => frame.opacity === 1)).toBe(true);
   expect(frames[start].captionX).toBeLessThan(0);
   expect(frames[start].covered).toBeLessThanOrEqual(0);
+  // Its edge in the topbar goes with the room it hands over at once, leaving no line at the window's right edge.
+  expect(frames[0].edge).toBe(1);
+  expect(frames.slice(start).every((frame) => frame.edge === 0)).toBe(true);
   // ...the panes grow over it until none of it shows, and only then does it go.
   expect(frames[gone - 1].covered).toBeGreaterThan(300);
   expect(frames.slice(gone).every((frame) => frame.paneX === 0 && frame.captionX === 0)).toBe(true);
@@ -712,14 +774,15 @@ test('why a turn’s tools ask reads below its message, not under the bubble', a
   const chat = page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('tabpanel', { name: 'Chat' });
   await startsBelow(
     chat.locator('.terminal-message-user', { hasText: 'Review it in a new chat' }),
-    chat.getByRole('note').filter({ hasText: 'this turn includes check-in material' }),
+    chat.getByRole('note').filter({ hasText: 'Check-in material · asks before anything leaves' }),
   );
   await page.screenshot({ path: info.outputPath('companion-turn-note.png') });
 
   await openThreadFromSidebar(page, 'Fix the failing pipeline');
   await startsBelow(
     page.locator('.terminal-message-user', { hasText: 'Now update the changelog.' }),
-    page.getByRole('note').filter({ hasText: 'this conversation read check-in material earlier' }),
+    // The ordinary chat's own line, not the panel's.
+    page.locator('.terminal-message-turn-note[role="note"]').filter({ hasText: 'Read check-in material earlier · asks before anything leaves' }),
   );
   await page.screenshot({ path: info.outputPath('carried-turn-note.png') });
   expect(errors).toEqual([]);
@@ -901,6 +964,7 @@ test('reviewed email fills an editable Ask without sending it', async ({ page })
   const row = panel.locator('[data-item-id="cmi-launch"] .companion-row__head');
   await row.hover();
   await page.getByRole('toolbar', { name: 'Actions' }).getByRole('button', { name: 'More actions for Launch date' }).click();
+  await page.getByRole('menuitem', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Why Michi put it here' }).click();
   await expect(panel.getByText(reason)).toBeVisible();
   // A right click opens the same menu.

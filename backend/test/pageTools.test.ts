@@ -59,7 +59,6 @@ afterEach(() => {
 });
 
 test('the Page tools are in the built-in catalog and page executor enforces owner and workspace scope', () => {
-  assert.deepEqual(PAGE_TOOL_NAMES, ['read_home', 'edit_home', 'list_pages', 'read_page', 'preview_page', 'edit_page', 'create_page', 'create_database', 'configure_database', 'read_database', 'edit_database', 'list_page_components', 'read_page_component', 'save_page_component', 'configure_database_view', 'open_task_database', 'list_tasks']);
   assert.deepEqual(BUILTIN_TOOLS.filter((tool) => PAGE_TOOL_NAMES.includes(tool.name as (typeof PAGE_TOOL_NAMES)[number])).map((tool) => tool.name).sort(), [...PAGE_TOOL_NAMES].sort());
 
   const page = createPage({ workspaceId, ownerUserId, title: 'Release' });

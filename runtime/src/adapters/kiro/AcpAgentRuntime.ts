@@ -36,12 +36,13 @@ import { interactiveOwner } from "../../contract/types";
 import { isHeadlessOwner, isInteractiveOwner } from './kiroOwner';
 import { AcpAgentSession } from "./AcpAgentSession";
 import { acpPermissionToolName } from "./kiroToolNames";
-import type { AgentToolBridge, BridgeContextResult, SpawnedBranch } from "../../contract/tools";
-import { resolveAgentRunToolsForSession } from "../../contract/tools";
+import type { AgentToolBridge, AgentRunToolInvoker, BridgeContextResult, SpawnedBranch } from "../../contract/tools";
+import { AGENT_RUN_TOOL_NAMES } from "../../contract/tools";
+import { liveAgentRunTools } from "../../core/liveAgentRunTools";
 import type { RuntimeModelCache } from "../../core/runtimeModelCache";
 import { buildRunMcpSlotCallbacks } from "../../core/runMcpSlot";
 import { hostEventSink } from "../../core/hostEventSink";
-import { resolveShowImage } from "../../core/showImage";
+import { resolveShowImage, shownImage, type ShownImage } from "../../core/showImage";
 import { hostEventUpdate } from "./kiroHostEvents";
 import { NativeResumeFailedError, NativeResumeUnavailableError } from '../../contract/errors';
 import { classifyAcpError, isNativeSessionUnavailable, KiroCancelRecoveryBusyError } from './acpErrors';
@@ -115,6 +116,8 @@ export interface KiroSessionBinding {
     runtimeProfileHash: string | null;
     toolProfile?: RuntimeToolProfile;
     permissionBroker?: RuntimePermissionBroker;
+    /** An Agent Run's access to its cwd (RuntimeSessionBootstrapOptions.workspaceAccess). */
+    workspaceAccess?: 'read_only' | 'read_write';
     slotId?: string;
     modelId?: string | null;
 }
@@ -346,6 +349,16 @@ export interface KiroGuardedAgentOptions {
      * cannot write: the turn then does not run.
      */
     ensure(base: string | null, cwd: string, fallback?: string): string | null;
+    /**
+     * The agents a read-only Agent Run on `base` (null: Kiro's default) may
+     * run on, best first: copies that pre-approve no tool that reads files,
+     * so each read reaches the Run's permission broker. The base's own copy
+     * when it has a file to copy, then a stand-in `prepare` writes for every
+     * kiro-cli. Writes (or keeps) them; throws when it cannot: the Run does
+     * not run. Without it a read-only Run runs on `ensure`'s copy, which
+     * pre-approves reads.
+     */
+    ensureReadOnly?(base: string | null, cwd: string): string[];
     /** Whether an agent (mode) id is one of the guarded copies. */
     isGuarded(modeId: string): boolean;
     /** The agent a guarded copy was made from; null: Kiro's default. */
@@ -500,6 +513,7 @@ export class AcpAgentRuntime implements AgentRuntime {
     private warmedSessions = new Map<string, Array<{ sid: string; slotId?: string; currentModeId?: string; workflows?: boolean }>>();
     /** Dedupes concurrent warm-next calls per cwd. */
     private warmSessionLocks = new Map<string, Promise<void>>();
+    private readonly agentRunCatalogs = new WeakMap<AgentRunToolInvoker, boolean>();
     /** sessionId → ACP currentModeId (per-session; availableModes is global). */
     private sessionCurrentMode = new Map<string, string>();
     /** sessionId → ACP currentModelId (per-session). */
@@ -640,7 +654,9 @@ export class AcpAgentRuntime implements AgentRuntime {
         this.flavor = options.flavor ?? KIRO_FLAVOR;
         // Without a guarded agent a read-only step would run on the chat's own
         // agent, whose pre-approved tools skip the host's rules: no workflow lane.
-        this.capabilities = { ...KIRO_CAPABILITIES, ...options.capabilitiesOverride, ...(this.guardedAgent ? {} : { workflowLane: false }) };
+        // A workflow step's structured result reaches Michi through its submit_result tool, verified on kiro-cli itself.
+        this.capabilities = { ...KIRO_CAPABILITIES, ...(this.flavor === KIRO_FLAVOR ? { structuredOutput: 'tool' as const } : {}),
+            ...options.capabilitiesOverride, ...(this.guardedAgent ? {} : { workflowLane: false }) };
         this.engine = options.engine ?? 'v2';
         assertHostPorts(options.host, kiroHostPorts(this.flavor, this.engine), `AcpAgentRuntime (${this.id})`);
         this.isolatedSession = options.isolatedSession === true;
@@ -727,13 +743,13 @@ export class AcpAgentRuntime implements AgentRuntime {
             const catalog = this.mcpRegistry!.get(slotId)!;
             // The catalog must not depend on which chat or warm slot was last
             // created. Actual calls use the selected slot's own invoker/gates.
-            // Production Custom Agents is an environment-only feature gate.
-            // A factory exists even while it is off; do not advertise its tools
-            // merely because that function is present on the bridge.
-            const exposesAgentRuns = this.bridge.agentRuns
-                || (this.runtimeOptions.customAgents?.() === true && this.bridge.agentRunToolsForSession);
-            const agentRuns = exposesAgentRuns
-                ? { invoke: async () => { throw new Error('MCP catalog cannot execute tools'); } } : undefined;
+            // A warm catalog follows the feature gate before it has a chat.
+            // Actual calls still resolve the selected slot's current owner.
+            const live = this.agentRunToolsForSlot(() => slotId);
+            const agentRuns = live ? {
+                isAvailable: live.isAvailable,
+                invoke: async () => { throw new Error('MCP catalog cannot execute tools'); },
+            } : undefined;
             groupId = this.mcpRegistry!.createSessionGroup({ ...catalog, agentRuns });
             this.mcpSessionGroups.set(cwd, groupId);
         }
@@ -1069,6 +1085,13 @@ export class AcpAgentRuntime implements AgentRuntime {
         binding.engine ??= this.engine;
         this.bindings.set(binding.publicSessionId, binding);
         this.publicIdByNativeSid.set(binding.nativeSessionId, binding.publicSessionId);
+        if (binding.slotId && isInteractiveOwner(binding.owner) && binding.toolProfile?.allowedToolNames
+            && !this.host.profile.isRestricted(binding.toolProfile)) {
+            const allowed = binding.toolProfile?.allowedToolNames;
+            this.mcpRegistry?.rebind(binding.slotId, {
+                agentRunToolNames: allowed ? AGENT_RUN_TOOL_NAMES.filter(name => allowed.includes(name)) : undefined,
+            });
+        }
         if (this.sessionAnchorsEnabled && isInteractiveOwner(binding.owner) && binding.slotId) {
             const group = this.mcpSessionGroups.get(binding.cwd);
             if (!group) throw new Error('Missing MCP session group');
@@ -1095,6 +1118,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             runtimeProfileHash: binding.runtimeProfileHash,
             toolProfile: binding.toolProfile,
             permissionBroker: binding.permissionBroker,
+            ...(binding.workspaceAccess ? { workspaceAccess: binding.workspaceAccess } : {}),
             ownerUserId: binding.ownerUserId,
             workspaceId: binding.workspaceId,
             ...session,
@@ -1162,8 +1186,11 @@ export class AcpAgentRuntime implements AgentRuntime {
      * Kiro session. A business effect the bridge lacks gets no callback, so
      * its tool is not offered.
      */
-    private makeSlotCallbacks(getSlotId: () => string | undefined): McpSlotCallbacks {
+    private makeSlotCallbacks(getSlotId: () => string | undefined, profile?: RuntimeToolProfile): McpSlotCallbacks {
+        const allowed = profile?.allowedToolNames;
         return {
+            agentRuns: this.agentRunToolsForSlot(getSlotId),
+            agentRunToolNames: allowed ? AGENT_RUN_TOOL_NAMES.filter(name => allowed.includes(name)) : undefined,
             getActivePageTurnAttribution: () => {
                 const slotId = getSlotId();
                 const slot = slotId ? this.mcpRegistry?.get(slotId) : undefined;
@@ -1181,8 +1208,65 @@ export class AcpAgentRuntime implements AgentRuntime {
             onSetBranchOverview: (overview) => this.handleSetBranchOverview(getSlotId()!, overview),
             metadataDoneSentinel: KIRO_METADATA_DONE_SENTINEL,
             onShowImage: (inputPath) => this.handleShowImage(getSlotId(), inputPath),
+            askRunPermission: async (tool, input, signal) => {
+                const slot = this.mcpRegistry?.get(getSlotId()!);
+                const binding = slot && this.getBindingByNativeSid(slot.parentChatId);
+                const session = binding && this.host.sessions.getSession(binding.publicSessionId);
+                return session instanceof AcpAgentSession && session.askRunHostPermission(tool, input, signal);
+            },
             onAskUser: (questions, signal) => this.handleAskUser(getSlotId()!, questions, signal),
         };
+    }
+
+    private agentRunToolsForSlot(getSlotId: () => string | undefined): AgentRunToolInvoker | undefined {
+        const tools = liveAgentRunTools(this.bridge, () => {
+            const slotId = getSlotId();
+            const slot = slotId ? this.mcpRegistry?.get(slotId) : undefined;
+            if (!slot || slot.parentChatId === '__pending__' || !slot.owner) return null;
+            return {
+                runtimeId: this.id, sessionId: slot.parentChatId, owner: slot.owner,
+                ownerUserId: slot.ownerUserId, workspaceId: slot.workspaceId, nodeId: slot.nodeId,
+            };
+        }, this.runtimeOptions.customAgents);
+        if (tools) this.agentRunCatalogs.set(tools, tools.isAvailable!());
+        return tools;
+    }
+
+    /** Reload the same native session before its next prompt when the catalog changes. */
+    async refreshAgentRunTools(sid: string, signal?: AbortSignal): Promise<void> {
+        const worker = this.workerForNativeId(sid);
+        if (worker) return worker.refreshAgentRunTools(sid, signal);
+        const binding = this.getBindingByNativeSid(sid);
+        const slot = binding?.slotId ? this.mcpRegistry?.get(binding.slotId) : undefined;
+        const tools = slot?.agentRuns;
+        if (!binding || !slot || !tools) return;
+        const available = tools.isAvailable?.() !== false;
+        if (this.agentRunCatalogs.get(tools) === available) return;
+        const c = await this.ensureClient(binding.cwd);
+        const previousMode = this.sessionCurrentMode.get(sid);
+        const servers = isHeadlessOwner(binding.owner)
+            ? [michiMcpServer(this.engine, this.mcpRegistry!.endpoint(slot.slotId))]
+            : [this.chatMcpServer(binding.cwd, slot.slotId)];
+        if (signal?.aborted) throw signal.reason;
+        if (this.engine === 'v3' && !this.standardAcp) {
+            // Loading a live Kiro v3 session can retain its old configuration.
+            // Its existing close/load path preserves the MCP URLs and settings.
+            await c.reopenWithPolicyPresets(sid, this.policyPresetsFor(binding.owner, binding.ownerUserId, binding.toolProfile), 10_000);
+            if (signal?.aborted) throw signal.reason;
+            this.agentRunCatalogs.set(tools, available);
+            return;
+        }
+        const result = await c.loadSession(sid, binding.cwd, servers, 10_000, {
+            modelId: binding.modelId ?? undefined,
+            ...(isInteractiveOwner(binding.owner) ? {
+                workflowsEnabled: this.workflowsWanted(binding.ownerUserId),
+                policyPresets: this.policyPresetsFor(binding.owner, binding.ownerUserId, binding.toolProfile),
+                ...this.chatSessionDirectories(),
+            } : {}),
+        });
+        if (previousMode && result.modes?.currentModeId !== previousMode) await c.setMode(sid, previousMode);
+        if (signal?.aborted) throw signal.reason;
+        this.agentRunCatalogs.set(tools, available);
     }
 
     /**
@@ -1246,12 +1330,12 @@ export class AcpAgentRuntime implements AgentRuntime {
      * reports the image through the slot's sink. A slot with no session yet
      * would drop that event, so it refuses rather than claim a display.
      */
-    private handleShowImage(slotId: string | undefined, inputPath: string): { relPath: string; mimeType: string; size: number } | { error: string } {
+    private handleShowImage(slotId: string | undefined, inputPath: string): ShownImage | { error: string } {
         const slot = slotId ? this.mcpRegistry?.get(slotId) : undefined;
         if (!slot || slot.parentChatId === "__pending__") return { error: "no conversation is bound to this session" };
         const r = resolveShowImage(slot.cwd, inputPath);
         if (!r.ok) return { error: r.error };
-        return { relPath: r.relPath, mimeType: r.mimeType, size: r.size };
+        return shownImage(r);
     }
 
     private handleSetFollowUps(slotId: string, followUps: string[]): void {
@@ -1491,6 +1575,8 @@ export class AcpAgentRuntime implements AgentRuntime {
             return Promise.reject(new NativeResumeFailedError(new Error('Session requires owner-managed native recovery')));
         }
         const model = this.getCurrentModel(sid) ?? binding.modelId ?? undefined;
+        // The respawn purges the session's mode; a replacement process may open it in another (for example, Default instead of Plan).
+        const previousMode = this.getCurrentMode(sid);
         const deadline = Date.now() + this.cancelRecoveryTimeoutMs;
         const remaining = () => {
             const ms = deadline - Date.now();
@@ -1533,14 +1619,11 @@ export class AcpAgentRuntime implements AgentRuntime {
                     workflows: isInteractiveOwner(binding.owner) && this.workflowsWanted(binding.ownerUserId),
                     policyPresets: this.policyPresetsFor(binding.owner, binding.ownerUserId, binding.toolProfile),
                 });
+                await this.restoreMode(client, sid, previousMode, loaded.modes?.currentModeId);
                 this.pool.set(cwd, client);
                 this.sessionCwd.set(sid, cwd);
                 this.bindNodeSession(binding.publicSessionId, sid);
                 if (loaded.slotId) this.slotByChatId.set(sid, loaded.slotId);
-                if (loaded.slotId) this.mcpRegistry?.rebind(loaded.slotId, { agentRuns: resolveAgentRunToolsForSession(this.bridge, {
-                    runtimeId: this.id, sessionId: sid, owner: binding.owner,
-                    ownerUserId: binding.ownerUserId, workspaceId: binding.workspaceId, nodeId: binding.publicSessionId,
-                }) ?? undefined });
                 this.storeBinding({ ...binding, slotId: loaded.slotId });
                 this.host.sessions.registerSession(session, binding.ownerUserId);
                 this.cancelIdleTimer(cwd);
@@ -1599,6 +1682,8 @@ export class AcpAgentRuntime implements AgentRuntime {
         const session = binding ? this.host.sessions.getSession(binding.publicSessionId) : undefined;
         const nodeId = this.nodeIdBySid.get(sid) ?? sid;
         const model = this.sessionCurrentModel.get(sid);
+        // The respawn purges the mode too, and a replacement process may open the thread in another one.
+        const previousMode = this.getCurrentMode(sid);
         const slotId = this.slotByChatId.get(sid);
         const slot = slotId ? this.mcpRegistry?.get(slotId) : undefined;
         const workspaceId = slot?.workspaceId ?? null;
@@ -1622,14 +1707,15 @@ export class AcpAgentRuntime implements AgentRuntime {
                 workflows,
                 policyPresets: binding ? this.policyPresetsFor(binding.owner, binding.ownerUserId, binding.toolProfile) : [],
             });
+            // Fails closed: when the mode (Plan) cannot be put back, the caller
+            // surfaces the original error instead of resending in another mode.
+            if (previousMode && previousMode !== loaded.modes?.currentModeId) {
+                await this.restoreMode(await this.ensureClient(cwd), sid, previousMode, loaded.modes?.currentModeId);
+            }
             if (binding) {
                 this.sessionCwd.set(sid, cwd);
                 this.bindNodeSession(binding.publicSessionId, sid);
                 if (loaded.slotId) this.slotByChatId.set(sid, loaded.slotId);
-                if (loaded.slotId) this.mcpRegistry?.rebind(loaded.slotId, { agentRuns: resolveAgentRunToolsForSession(this.bridge, {
-                    runtimeId: this.id, sessionId: sid, owner: binding.owner,
-                    ownerUserId: binding.ownerUserId, workspaceId: binding.workspaceId, nodeId: binding.publicSessionId,
-                }) ?? undefined });
                 this.storeBinding({ ...binding, slotId: loaded.slotId });
                 if (session) this.host.sessions.registerSession(session, binding.ownerUserId);
             }
@@ -1638,6 +1724,13 @@ export class AcpAgentRuntime implements AgentRuntime {
             this.host.observability.perf.mark("recoverSession:load_failed", { cwd, sid });
             return false;
         }
+    }
+
+    /** Puts a reloaded session back in the mode it had before its process was replaced. */
+    private async restoreMode(client: AcpClient, sid: string, previous: string | undefined, loaded: string | undefined): Promise<void> {
+        if (!previous || loaded === previous) return;
+        await client.setMode(sid, previous);
+        this.sessionCurrentMode.set(sid, previous);
     }
 
     /**
@@ -1662,7 +1755,7 @@ export class AcpAgentRuntime implements AgentRuntime {
      */
     async rebindRunSession(binding: KiroSessionBinding): Promise<AcpAgentSession> {
         if ((binding.engine ?? 'v2') !== this.engine) throw new NativeResumeUnavailableError('Kiro Run belongs to another engine');
-        const { publicSessionId, nativeSessionId, owner, cwd, workspaceId, ownerUserId, runtimeProfileHash, toolProfile, permissionBroker, modelId } = binding;
+        const { publicSessionId, nativeSessionId, owner, cwd, workspaceId, ownerUserId, runtimeProfileHash, toolProfile, permissionBroker, workspaceAccess, modelId } = binding;
 
         if (!isHeadlessOwner(owner)) {
             throw new Error("rebindRunSession is only for agent_run owners");
@@ -1679,7 +1772,8 @@ export class AcpAgentRuntime implements AgentRuntime {
             workspaceId,
             ownerUserId,
             toolProfile: runToolProfile,
-            chatCallbacks,
+            chatCallbacks: { ...chatCallbacks, runPermissionBroker: permissionBroker },
+            agentRuns: chatCallbacks.agentRuns,
         });
 
         let mcpServers: AcpMcpServer[] = [];
@@ -1728,6 +1822,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             runtimeProfileHash,
             toolProfile,
             permissionBroker,
+            ...(workspaceAccess ? { workspaceAccess } : {}),
             slotId,
             modelId,
         });
@@ -1742,6 +1837,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             runtimeProfileHash,
             toolProfile,
             permissionBroker,
+            ...(workspaceAccess ? { workspaceAccess } : {}),
             ownerUserId,
             workspaceId,
         });
@@ -2398,7 +2494,8 @@ export class AcpAgentRuntime implements AgentRuntime {
                 workspaceId: opts.workspaceId ?? null,
                 ownerUserId: opts.ownerUserId ?? null,
                 toolProfile,
-                chatCallbacks,
+                chatCallbacks: { ...chatCallbacks, runPermissionBroker: opts.permissionBroker },
+                agentRuns: chatCallbacks.agentRuns,
             });
 
             // Allocate the MCP slot and open the ACP session.
@@ -2467,7 +2564,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             } else {
                 const tNew = this.host.observability.perf.now();
                 const opened = await this.openSession(c, opts.cwd, (getSlotId) =>
-                    this.makeSlotCallbacks(getSlotId),
+                    this.makeSlotCallbacks(getSlotId, opts.toolProfile),
                     metadata,
                     workflows,
                     opts.toolProfile ? { nodeId: opts.sessionId, workspaceId: opts.workspaceId, ownerUserId: opts.ownerUserId } : undefined,
@@ -2487,14 +2584,7 @@ export class AcpAgentRuntime implements AgentRuntime {
                     nodeId: opts.sessionId ?? sid,
                     workspaceId: opts.workspaceId ?? null,
                     ownerUserId: opts.ownerUserId ?? null,
-                    agentRuns: resolveAgentRunToolsForSession(this.bridge, {
-                        runtimeId: this.id,
-                        sessionId: sid,
-                        owner: interactiveOwner(opts.sessionId ?? sid),
-                        ownerUserId: opts.ownerUserId ?? null,
-                        workspaceId: opts.workspaceId ?? null,
-                        nodeId: opts.sessionId ?? sid,
-                    }) ?? undefined,
+                    agentRuns: this.mcpRegistry.get(slotId)?.agentRuns ?? this.agentRunToolsForSlot(() => slotId),
                 });
                 this.slotByChatId.set(sid, slotId);
             }
@@ -2531,6 +2621,7 @@ export class AcpAgentRuntime implements AgentRuntime {
             runtimeProfileHash: opts.profileHash ?? null,
             toolProfile: opts.toolProfile,
             permissionBroker: opts.permissionBroker,
+            ...(isAgentRun && opts.workspaceAccess ? { workspaceAccess: opts.workspaceAccess } : {}),
             slotId,
             modelId: opts.model ?? null,
         }, { parentChatId: opts.parentChatId, enableFollowUps: !isAgentRun && opts.enableFollowUps !== false });
@@ -3052,7 +3143,8 @@ export class AcpAgentRuntime implements AgentRuntime {
                 workspaceId: opts.workspaceId ?? null,
                 ownerUserId: opts.ownerUserId ?? null,
                 toolProfile,
-                chatCallbacks,
+                chatCallbacks: { ...chatCallbacks, runPermissionBroker: opts.permissionBroker },
+                agentRuns: chatCallbacks.agentRuns,
             });
 
             let mcpServers: AcpMcpServer[] = [];
@@ -3096,6 +3188,7 @@ export class AcpAgentRuntime implements AgentRuntime {
                 runtimeProfileHash: opts.profileHash ?? null,
                 toolProfile: opts.toolProfile,
                 permissionBroker: opts.permissionBroker,
+                ...(opts.workspaceAccess ? { workspaceAccess: opts.workspaceAccess } : {}),
                 slotId: resumeSlotId,
                 modelId: opts.model ?? null,
             }, { enableFollowUps: false });
@@ -3126,18 +3219,6 @@ export class AcpAgentRuntime implements AgentRuntime {
                 if (result.slotId) await this.mcpRegistry?.dispose(result.slotId).catch(() => {});
                 throw error;
             }
-        }
-        if (result.slotId) {
-            this.mcpRegistry?.rebind(result.slotId, {
-                agentRuns: resolveAgentRunToolsForSession(this.bridge, {
-                    runtimeId: this.id,
-                    sessionId: result.sid,
-                    owner: interactiveOwner(nodeId),
-                    ownerUserId: opts.ownerUserId ?? null,
-                    workspaceId: opts.workspaceId ?? null,
-                    nodeId,
-                }) ?? undefined,
-            });
         }
         return this.bindSession({
             publicSessionId: nodeId,

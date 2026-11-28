@@ -2,9 +2,37 @@ import type {
   AllTasksDto, MichiDatabase, MichiDbCellValue, MichiDbEditOp, MichiDbRow, PageDatabase, PageDatabaseEditOp, ThreadCardItem,
 } from 'michi-shared';
 import { allTasksColumns, ALL_TASKS_COLUMN, ALL_TASKS_DATABASE_ID, taskThreadIds, TASK_COLUMN } from 'michi-shared';
+import { entityConnectionId } from '../../../../config/backendIdentity';
 
 const CORE = [TASK_COLUMN.task, TASK_COLUMN.status, TASK_COLUMN.threads, TASK_COLUMN.next] as const;
-// Safe to split on: database ids are server-generated `db-<uuid>` and never contain "/"; the row id may.
+
+/** One connection's task databases and their tasks. */
+export type AllTasksPart = Pick<AllTasksDto, 'sources' | 'rows'>;
+
+/** The task databases and tasks All tasks holds from one connection. */
+export function allTasksPart(dto: AllTasksPart, connectionId: string): AllTasksPart {
+  return {
+    sources: dto.sources.filter((source) => entityConnectionId(source.databaseId) === connectionId),
+    rows: dto.rows.filter((entry) => entityConnectionId(entry.databaseId) === connectionId),
+  };
+}
+
+/** A remote connection's part with its machine after each workspace's name, so its cards and rows say where they are. */
+export function withMachine(part: AllTasksPart, machine: string): AllTasksPart {
+  return { ...part, sources: part.sources.map((source) => ({ ...source, workspaceName: `${source.workspaceName} · ${machine}` })) };
+}
+
+/** All tasks over every connection: this computer's views (saved per person here) and each connection's tasks. */
+export function mergeAllTasks(views: Pick<AllTasksDto, 'views' | 'viewsRevision'>, parts: readonly AllTasksPart[]): AllTasksDto {
+  return {
+    sources: parts.flatMap((part) => part.sources),
+    rows: parts.flatMap((part) => part.rows),
+    views: views.views,
+    viewsRevision: views.viewsRevision,
+  };
+}
+// Safe to split on: database ids are server-generated `db-<uuid>` and never contain "/" (a remote one's
+// `remote:<connection>:<id>` encodes its parts); the row id may.
 const SEPARATOR = '/';
 
 /** A task's id on All tasks: its database's id, then its own. */

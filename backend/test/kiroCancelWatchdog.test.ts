@@ -267,7 +267,7 @@ test('failed recovery loads no replacement session and never registers a half-re
   await assert.rejects(runtime.recoverCancelledSession(binding.nativeSessionId, '/tmp'), /original.*retained/i);
   assert.equal(calls.filter((c) => c.method === 'stop-new').length, 1);
   assert.equal(sessions.getSession(binding.publicSessionId), undefined);
-  assert.equal(runtime.pool.size, 0);
+  assert.equal(runtime.getClient('/tmp'), undefined);
 });
 
 test('recovery has a hard deadline even if the loading session keeps emitting updates', async (t) => {
@@ -287,7 +287,7 @@ test('recovery has a hard deadline even if the loading session keeps emitting up
     const started = Date.now();
     await assert.rejects(runtime.recoverCancelledSession(binding.nativeSessionId, '/tmp'), /original.*retained/i);
     assert.ok(Date.now() - started < 250, 'progress notifications must not extend the hard deadline');
-    assert.equal(runtime.pool.size, 0);
+    assert.equal(runtime.getClient('/tmp'), undefined);
   } finally { clearInterval(timer); }
 });
 
@@ -351,7 +351,7 @@ test('an aborted waiter cannot release the queue for a third prompt before the p
   client.dispatch({ id: wire.at(-1).id, result: { stopReason: 'end_turn' } });
   await thirdNext;
   await third.return();
-  assert.equal(client.sessionInFlight.size, 0);
+  assert.equal(client.isSessionBusy('/tmp'), false);
   client.proc = null;
 });
 

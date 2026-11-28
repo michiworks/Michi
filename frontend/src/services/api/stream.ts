@@ -7,6 +7,7 @@ import type { CancelRecoveryStatus, StreamHandlers } from '../chatStreamEvents';
 import { startupMark } from '../startupTrace';
 import { activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID, nodeBackendApiBase } from '../../config/backendConnections';
 import { isServerAttentionEvent, receiveServerAttentionFrame } from '../serverAttentionStore';
+import { openRunningWorkFeed, type RunningWorkFeed } from '../../state/runningWorkStore';
 import { backendFetch } from './backendRequest';
 import { SseHttpError, readSseStream } from './sseParser';
 import { shouldRetryRequest } from './httpError';
@@ -16,6 +17,7 @@ import { metaAgentTurnContextFor } from './assistant';
 import type {
   ChatStreamEnvelope,
   ChatStreamEvent,
+  ChatSettingsChangedKey,
   ChatStreamPayloads,
   MetaAgentChatTurnContext,
   ScheduledJobRunEvent,
@@ -436,7 +438,7 @@ export async function steerChat(
 export async function compactChat(
   chatId: string,
   instructions?: string,
-): Promise<{ started: boolean; detail?: string }> {
+): Promise<{ started: boolean; detail?: string; completed?: boolean; contextUsagePercentage?: number }> {
   const res = await backendFetch(`${nodeBackendApiBase(chatId)}/chats/${chatId}/compact`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -451,6 +453,8 @@ export async function compactChat(
   return {
     started: body.started === true,
     detail: typeof body.detail === 'string' ? body.detail : undefined,
+    completed: typeof body.completed === 'boolean' ? body.completed : undefined,
+    contextUsagePercentage: typeof body.contextUsagePercentage === 'number' ? body.contextUsagePercentage : undefined,
   };
 }
 
@@ -465,6 +469,20 @@ export async function cancelChat(chatId: string, turnId?: string, signal?: Abort
     signal,
   });
   if (!res.ok) throw new Error(`Cancel request failed: ${res.status}`);
+}
+
+/**
+ * People first (backend ChatHub.notePersonQueued): this window holds a place
+ * on the chat for the messages its composer queued while a turn runs there,
+ * or takes it back. A backend without the route answers 404; callers ignore
+ * failures, as the place only orders turns.
+ */
+export async function notePersonWaiting(chatId: string, key: string, waiting: boolean): Promise<Response> {
+  return backendFetch(`${nodeBackendApiBase(chatId)}/chats/${chatId}/person-waiting`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, waiting }),
+  });
 }
 
 const cancellationObservers = new Map<string, {
@@ -698,6 +716,8 @@ export function reattachTurnReplay(chatId: string, options: TurnReplayReattach):
 export interface BackgroundDisconnect {
   retryable: boolean;
   error?: Error;
+  /** Ended by resyncFor, to reopen at once from fresh cursors; not a failure. */
+  resync?: boolean;
 }
 
 export interface SubscribeBackgroundOptions {
@@ -716,6 +736,15 @@ export interface SubscribeBackgroundOptions {
     gap: { chatId: string; nodeId?: string; turnId: string; seq: number },
     signal: AbortSignal,
   ) => void | ReplayGapInstall | undefined | Promise<void | ReplayGapInstall | undefined>;
+  /**
+   * Whether this sequenced frame comes after frames of its turn the window
+   * never applied: they reached this feed before the window held the chat (a
+   * spawn_branches child, or a chat another device started). The
+   * subscription then ends without delivering it, and the feed reopens from
+   * the window's cursors: the backend replays from each one, or sends a
+   * replay gap for a chat whose turn the window has no cursor in.
+   */
+  resyncFor?: (frame: ChatStreamEnvelope) => boolean;
   /**
    * A scheduled run started, finished or needs attention. Not awaited: the
    * thread it created is installed asynchronously and must not stall the feed.
@@ -806,6 +835,9 @@ export async function fetchBackgroundCursors(
   }
 }
 
+/** Ends a background subscription for resyncFor. */
+class BackgroundResync extends Error {}
+
 /**
  * The window-lifetime feed carries self-turns and other windows’ foreground
  * turns. Locally owned foreground turns keep their direct /message lifecycle.
@@ -829,15 +861,41 @@ export function subscribeBackground(
   };
   // Chats whose replay gap installed a snapshot on this subscription.
   const installedGaps = new Map<string, { gapTurnId: string; turnId: string; seq: number }>();
+  const resyncIfBehind = (frame: ChatStreamEnvelope) => {
+    if (typeof frame.seq === 'number' && opts.resyncFor?.(frame)) throw new BackgroundResync();
+  };
   const deliver = (parsed: ChatStreamEvent) => {
     const chatId = parsed.data.chatId;
     if (!chatId) return;
     const event = afterInstalledGap(parsed, installedGaps.get(chatId));
-    if (event) dispatchChatStreamEvent(event, handlersForChat(chatId, event.data.nodeId));
+    if (!event) return;
+    resyncIfBehind(event.data);
+    dispatchChatStreamEvent(event, handlersForChat(chatId, event.data.nodeId));
+  };
+  // A frame this build cannot read (an event a newer backend added) still
+  // takes its place in the turn: the cursor moves past it, so the frames
+  // after it do not read as a hole.
+  const passUnreadable = (raw: unknown) => {
+    const data = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    if (!data || typeof data.chatId !== 'string' || typeof data.turnId !== 'string' || typeof data.seq !== 'number') return;
+    const frame: ChatStreamEnvelope = {
+      chatId: data.chatId,
+      turnId: data.turnId,
+      seq: data.seq,
+      ...(typeof data.nodeId === 'string' ? { nodeId: data.nodeId } : {}),
+      ...(typeof data.assistantId === 'string' ? { assistantId: data.assistantId } : {}),
+    };
+    if (locallyOwnedTurns.has(ownedTurnKey(frame.nodeId ?? data.chatId, data.turnId))) return;
+    resyncIfBehind(frame);
+    handlersForChat(data.chatId, frame.nodeId).onEnvelope?.(frame);
   };
 
   (async () => {
     let disconnect: BackgroundDisconnect = { retryable: true };
+    // The backend's running-work list (runningWorkStore.ts): its snapshot is
+    // the first frame, and an attempt that fails or is refused before it
+    // leaves the connection without a list.
+    const runningWork: RunningWorkFeed = openRunningWorkFeed(connectionId ?? LOCAL_BACKEND_CONNECTION_ID);
     try {
       const res = await fetchStream(`${backendApiBase(connectionId)}/chats/background/subscribe`, {
         method: 'POST',
@@ -851,6 +909,7 @@ export function subscribeBackground(
       const reader = res.body.getReader();
       armWatchdog();
       await readSseStream(reader, (evt, data) => {
+        if (runningWork.frame(evt, data)) return;
         // Server-decided notifications (serverAttentionStore.ts); never awaited.
         if (isServerAttentionEvent(evt)) {
           receiveServerAttentionFrame(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, evt, data);
@@ -858,10 +917,11 @@ export function subscribeBackground(
         }
         if (evt === CHAT_SETTINGS_CHANGED_EVENT) {
           try {
-            const { key } = JSON.parse(data);
+            const { key } = JSON.parse(data) as { key?: ChatSettingsChangedKey };
             if (key === 'runtime' && backendApiBase(connectionId) === activeBackendApiBase()) {
               window.dispatchEvent(new Event('michi:reload-agent-status'));
-            } else if ((key === 'notifications' || key === 'messageFontSize') && (!connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID)) {
+            } else if ((key === 'notifications' || key === 'messageFontSize' || key === 'prefs') && (!connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID)) {
+              // `prefs`: changed outside PUT /prefs (settings sync); state/prefs.tsx reads them all again.
               window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT));
             }
           } catch { /* Ignore malformed control frames. */ }
@@ -948,7 +1008,11 @@ export function subscribeBackground(
           try { event = JSON.parse(data); } catch { return; }
           if (!event || typeof event.event !== 'string') return;
           const parsed = parseChatStreamEvent(event.event, JSON.stringify(event.data));
-          if (!parsed?.data.chatId) return;
+          if (!parsed) {
+            passUnreadable(event.data);
+            return;
+          }
+          if (!parsed.data.chatId) return;
           const nodeId = parsed.data.nodeId ?? parsed.data.chatId;
           if (parsed.data.turnId && locallyOwnedTurns.has(ownedTurnKey(nodeId, parsed.data.turnId))) return;
           // Use the same identifier scoping and sequence gate as self-turns.
@@ -956,9 +1020,20 @@ export function subscribeBackground(
           return;
         }
         const parsed = parseChatStreamEvent(evt, data);
-        if (parsed) deliver(parsed);
+        if (parsed) {
+          deliver(parsed);
+          return;
+        }
+        let raw: unknown;
+        try { raw = JSON.parse(data); } catch { return; }
+        passUnreadable(raw);
       }, { onRead: () => armWatchdog(), shouldStop: () => stopped });
     } catch (err) {
+      if (err instanceof BackgroundResync) {
+        disconnect = { retryable: true, resync: true };
+        if (!stopped) controller.abort();
+        return;
+      }
       const error = err instanceof Error ? err : new Error(String(err));
       disconnect = { retryable: shouldRetryRequest(error), error };
       if (!stopped) {
@@ -967,6 +1042,7 @@ export function subscribeBackground(
       }
     } finally {
       clearWatchdog();
+      runningWork.close(stopped);
       if (!stopped) opts.onDisconnect?.(disconnect);
     }
   })();

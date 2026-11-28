@@ -127,40 +127,4 @@ describe("PiSession MCP integration (via mcpToolBridge)", () => {
         assert.equal(result.isError, false);
         assert.ok(result.content[0].text.includes("no text content"));
     });
-
-    it("converts nested JSON Schema to TypeBox parameters", () => {
-        manager.addServer("complex", [
-            {
-                name: "ComplexTool",
-                description: "Has nested params",
-                inputSchema: {
-                    type: "object",
-                    properties: {
-                        config: {
-                            type: "object",
-                            properties: {
-                                enabled: { type: "boolean" },
-                                count: { type: "number" },
-                            },
-                        },
-                        tags: {
-                            type: "array",
-                            items: { type: "string" },
-                        },
-                        mode: {
-                            type: "string",
-                            enum: ["fast", "thorough"],
-                        },
-                    },
-                    required: ["config"],
-                },
-            },
-        ]);
-        const tools = buildMcpToolsForPi({ mcpManager: manager as any, Type });
-        const complexTool = tools.find((t: any) => t.name === "mcp__complex__ComplexTool");
-        assert.ok(complexTool, "complex tool should be present");
-        // Exact constraints and actual Pi validation are exercised by
-        // mcpProductionBridge.test.ts using a real stdio server.
-        assert.ok(complexTool.parameters);
-    });
 });

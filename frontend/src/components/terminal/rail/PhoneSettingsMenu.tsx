@@ -3,6 +3,7 @@ import { ChevronRightIcon, type IconComponent } from '../icons';
 import { useChatProjects } from '../../../state/chatStore';
 import { usePrefs } from '../../../state/prefs';
 import { useBackendConnections } from '../../../state/useBackendConnections';
+import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailability';
 import { useAuthSession } from '../../../services/auth';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
@@ -97,6 +98,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
 }) {
   const { prefs } = usePrefs();
   const customAgents = useChatProjects().agentStatus?.customAgentsEnabled === true;
+  const scriptWorkflows = useWorkflowsSettingsShown();
   const user = useAuthSession()?.user;
   const runtime = useRuntimeSummary();
   const machines = useMachinesSummary();
@@ -124,7 +126,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
       </div>}
       {SETTINGS_GROUPS.map((group) => {
         const pages = group.pages.filter((item) => item !== 'account' && SETTINGS_PAGES[item].only !== 'window' && SETTINGS_PAGES[item].only !== 'app'
-          && (!SETTINGS_PAGES[item].customAgents || customAgents));
+          && (!SETTINGS_PAGES[item].customAgents || customAgents) && (!SETTINGS_PAGES[item].scriptWorkflows || scriptWorkflows));
         return <PhoneGroup key={group.title} title={group.title}>
           {pages.map((item) => <PhoneRow key={item} id={item} label={settingsPageLabel(item, name)} icon={SETTINGS_PAGES[item].icon}
             onClick={() => onOpen(item)} rowRef={rowRef} {...values[item]} />)}

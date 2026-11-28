@@ -1,11 +1,12 @@
 import { extractToolUsePurpose, type SubagentInfo } from 'michi-shared';
-import { NormalizedEvent } from '../../contract/events';
+import { NormalizedEvent, type RuntimeErrorCategory } from '../../contract/events';
 import { omitInlineImages, truncateToolOutput, truncateToolPayload } from '../../contract/toolPayload';
 import { contextFillPercentage } from '../../contract/usage';
 import { ClaudeEnvelope } from './claudeEnvelopeParser';
 import { getClaudeModelEntry } from './claudeModelCatalog';
 import { createClaudeSubagentTracker } from './claudeSubagentTracker';
-import { claudeToolIdentity } from './claudeMcpConfig';
+import { claudeToolIdentity, MICHI_INTERNAL_MCP_NAME } from './claudeMcpConfig';
+import { createClaudeTaskPlan } from './claudeTaskPlan';
 
 /** The model a turn's context share is measured against until the CLI names its own. */
 export const CLAUDE_FALLBACK_MODEL = 'claude-sonnet-4-6-20250514';
@@ -127,6 +128,49 @@ function localCommandText(content: unknown): string {
     .join('\n\n');
 }
 
+/** A result's own account of why it failed; the SDK documents none of it as safe to show unbounded. */
+function claudeResultErrorText(env: ClaudeEnvelope): string {
+  const subtype = typeof env['subtype'] === 'string' ? env['subtype'] : '';
+  const errors = Array.isArray(env['errors'])
+    ? (env['errors'] as unknown[]).filter((e): e is string => typeof e === 'string' && e.trim() !== '') : [];
+  const result = env['result'];
+  const defaults: Record<string, string> = {
+    error_max_turns: 'Claude reached its turn limit.',
+    error_max_budget_usd: 'Claude reached its spending limit for this session.',
+    error_max_structured_output_retries: 'Claude could not produce a valid structured answer.',
+    error_during_execution: 'Claude stopped with an error.',
+  };
+  const text = errors.length > 0 ? errors.join('\n')
+    : typeof result === 'string' && result.trim() ? result
+      : defaults[subtype] ?? `Claude ended the turn with ${subtype || 'an error'}.`;
+  return text.length > 1000 ? `${text.slice(0, 1000)}…` : text;
+}
+
+/** The category of an assistant frame's API `error` code (SDKAssistantMessageError). */
+function claudeApiErrorCategory(code: string | undefined): { category?: RuntimeErrorCategory; retryable?: boolean } {
+  switch (code) {
+    case 'authentication_failed': case 'oauth_org_not_allowed': case 'account_on_hold':
+    case 'verification_required': case 'cloud_credential_error':
+      return { category: 'auth', retryable: false };
+    case 'rate_limit': case 'overloaded':
+      return { category: 'capacity', retryable: true };
+    case 'server_error':
+      return { category: 'transient', retryable: true };
+    case 'model_not_found': case 'invalid_request':
+      return { category: 'incompatible', retryable: false };
+    case 'billing_error': case 'max_output_tokens':
+      return { category: 'terminal', retryable: false };
+    default:
+      return {};
+  }
+}
+
+/** Untrusted MCP server text, bounded before it reaches the UI. */
+function boundedMcpText(value: string, max: number): string {
+  const text = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 export interface TranslatorHandle {
   feed: (env: ClaudeEnvelope) => void;
   startTurn: () => void;
@@ -146,11 +190,16 @@ export interface TranslatorHandle {
    * result would have emitted them.
    */
   releaseHeldTurn: () => void;
+  /**
+   * Forget which MCP failures were reported, so the next init reports them
+   * again. For a warm-up turn, whose events no host turn ever saw.
+   */
+  forgetMcpReports: () => void;
 }
 
 export interface TranslatorOptions {
   /** See ClaudeSubagentTrackerOptions.onBackgroundChange. */
-  onBackgroundSubagents?: (sessionIds: string[]) => void;
+  onBackgroundSubagents?: (sessionIds: string[], runningIds: string[]) => void;
   /**
    * Asked for each parent tool call. True: the host refuses this call of
    * Claude's own subagent tool (a PreToolUse redirect), so no agent starts
@@ -179,6 +228,10 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   const contextWindows = new Map<string, number>();
   const contextPct = (usage: UsageShape) => computeContextPct(usage, modelName, contextWindows.get(modelName));
   const seenUnknownModels = new Set<string>();
+  /** The API error code of this turn's synthetic assistant frame, named by the result that follows. */
+  let pendingApiError: string | undefined;
+  /** MCP servers already reported as `${name}:${status}`; one translator serves one CLI process. */
+  const reportedMcp = new Set<string>();
 
   // Track which content-block index produced the last text/thinking delta so
   // that when the assistant emits multiple text (or thinking) blocks in one
@@ -207,6 +260,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   // system task_* lifecycle and the structured hand-back into a roster plus
   // per-agent activity instead of folding subagent output into the parent.
   const subagents = createClaudeSubagentTracker(emit, Date.now, { onBackgroundChange: options.onBackgroundSubagents });
+  const taskPlan = createClaudeTaskPlan();
 
   let accumulatedUsage: UsageShape = {
     input_tokens: 0,
@@ -251,6 +305,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
     turnStartMs = Date.now();
     latestUsage = undefined;
     carriedTokens = undefined;
+    pendingApiError = undefined;
     forkAnchor = null;
     // A new turn must not inherit the previous turn's agents; the roster is
     // durable per assistant message, not per session.
@@ -258,18 +313,42 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   }
 
   /** The host turn's summary (tokens of its held results included) and its end. */
-  function endTurnSummary(lastTokens: TurnTokens | undefined): void {
+  function emitUsageSummary(lastTokens: TurnTokens | undefined): void {
     const tokens = addTokens(carriedTokens, lastTokens);
     carriedTokens = undefined;
     // Token counts are the CLI's own. No cost is reported: see resultTokens.
     emit({ kind: 'usage_summary', contextUsagePercentage: latestUsage ? contextPct(latestUsage) : undefined,
       source: tokens ? 'native' : 'unverifiable', turnDurationMs: Date.now() - turnStartMs, ...tokens });
-    emit({ kind: 'turn_end', stopReason: 'end_turn' });
+  }
+
+  function endTurnSummary(lastTokens: TurnTokens | undefined, structuredOutput?: unknown): void {
+    emitUsageSummary(lastTokens);
+    emit({ kind: 'turn_end', stopReason: 'end_turn', ...(structuredOutput !== undefined ? { structuredOutput } : {}) });
   }
 
   function releaseHeldTurn(): void {
     subagents.endTurn();
     endTurnSummary(undefined);
+  }
+
+  /** User MCP servers the CLI could not start or sign in to; Michi's own slot is not the user's. */
+  function reportMcpServers(servers: unknown): void {
+    if (!Array.isArray(servers)) return;
+    for (const entry of servers) {
+      if (!entry || typeof entry !== 'object') continue;
+      const { name, status, error } = entry as Record<string, unknown>;
+      if (typeof name !== 'string' || name === MICHI_INTERNAL_MCP_NAME) continue;
+      if (status !== 'failed' && status !== 'needs-auth') continue;
+      const key = `${name}:${status}`;
+      if (reportedMcp.has(key)) continue;
+      reportedMcp.add(key);
+      const detail = typeof error === 'string' && error.trim() ? boundedMcpText(error, 500) : '';
+      emit({
+        kind: 'mcp_server_error',
+        serverName: boundedMcpText(name, 100),
+        error: status === 'failed' ? detail || 'failed to connect' : 'needs authentication (run /mcp to sign in)',
+      });
+    }
   }
 
   function feed(env: ClaudeEnvelope): void {
@@ -302,6 +381,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
         claudeSessionId = (env['session_id'] as string | null) ?? null;
         if (typeof env['model'] === 'string') modelName = env['model'];
         // No emit — callers listen via getSessionId()
+        reportMcpServers(env['mcp_servers']);
         return;
       }
 
@@ -374,7 +454,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       // stream_event UUIDs are transient; only the complete parent envelope
       // names a persisted transcript position. A tool cycle may emit several
       // such messages, so retain the final one rather than the first text.
-      if (!env['isSidechain'] && !env['parent_agent_id'] && !env['agent_id']) {
+      const mainThread = !env['isSidechain'] && !env['parent_agent_id'] && !env['agent_id'];
+      if (mainThread) {
         forkAnchor = typeof env['uuid'] === 'string' && env['uuid'] ? env['uuid'] : null;
       }
 
@@ -387,8 +468,14 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
         return;
       }
 
-      // capture model name for cost/context calculations
-      if (typeof message['model'] === 'string') {
+      // A failed API call arrives as a synthetic assistant frame; the result
+      // that follows carries the text, so only its code is kept here.
+      // A subagent's own failed call is not the main turn's.
+      if (typeof env['error'] === 'string' && mainThread) pendingApiError = env['error'];
+
+      // capture model name for cost/context calculations (a synthetic
+      // frame's model names no real one)
+      if (typeof message['model'] === 'string' && message['model'] !== '<synthetic>') {
         modelName = message['model'];
         checkUnknownModel(modelName);
       }
@@ -416,6 +503,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           const detail = extractToolUsePurpose(input)
             ?? Array.from(JSON.stringify(input)).slice(0, 200).join('');
           const inputJson = truncateToolPayload(input);
+          taskPlan.onToolUse(id, name, input);
 
           // A parent-level `Task` (newer CLI: `Agent`) spawns a subagent. Seed
           // the roster from its input (subagent_type / description / prompt) so
@@ -582,6 +670,9 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
             output: truncateToolOutput(omitInlineImages(resultContent)),
           });
 
+          const plan = taskPlan.onToolResult(env, toolUseId, !!b['is_error'], typeof resultContent === 'string' ? resultContent : JSON.stringify(resultContent));
+          if (plan) emit({ kind: 'plan', entries: plan });
+
           // Parent-level tool_result for an Agent call = its hand-back.
           subagents.onParentToolResult(b, env);
         }
@@ -598,9 +689,12 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       const usage = (env['usage'] as UsageShape | undefined) ?? emptyUsage();
       if (usage) mergeUsage(usage);
 
+      const failed = subtype !== 'success' || env['is_error'] === true;
+
       // The CLI runs a queued steer as its own turn right after this one:
-      // the host's turn goes on (see TranslatorOptions.holdTurnEnd).
-      if (subtype === 'success' && options.holdTurnEnd?.()) {
+      // the host's turn goes on (see TranslatorOptions.holdTurnEnd). A failed
+      // result ends it: the session withdraws the steer at turn_end.
+      if (!failed && options.holdTurnEnd?.()) {
         carriedTokens = addTokens(carriedTokens, resultTokens(env['usage']));
         return;
       }
@@ -609,13 +703,18 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       // (e.g. a missed hand-back). Emit before turn_end.
       subagents.endTurn();
 
-      if (subtype === 'success') {
-        endTurnSummary(resultTokens(env['usage']));
+      if (!failed) {
+        // A session with an outputFormat: the turn's structured output (claudeSdkTransport).
+        endTurnSummary(resultTokens(env['usage']), 'structured_output' in env ? env['structured_output'] ?? null : undefined);
       } else {
-        carriedTokens = undefined;
-        // error_* subtypes
-        const message = (env['result'] as string | undefined) ?? 'error';
-        emit({ kind: 'warning', source: 'claude-cli', category: 'runtime', code: subtype, message });
+        emitUsageSummary(resultTokens(env['usage']));
+        const apiError = pendingApiError;
+        pendingApiError = undefined;
+        const text = subtype === 'success'
+          ? (typeof env['result'] === 'string' && env['result'].trim()
+            ? env['result'].slice(0, 1000) : `Claude API error (${apiError ?? 'unknown'})`)
+          : claudeResultErrorText(env);
+        emit({ kind: 'runtime_error', error: text, code: apiError ?? (subtype || 'error'), ...claudeApiErrorCategory(apiError) });
         emit({ kind: 'turn_end', stopReason: 'error' });
       }
 
@@ -633,5 +732,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
     pendingBackgroundSubagents: () => subagents.pendingBackground(),
     takeCompaction: () => { const taken = compaction; compaction = null; return taken; },
     releaseHeldTurn,
+    forgetMcpReports: () => reportedMcp.clear(),
   };
 }

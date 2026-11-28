@@ -55,6 +55,8 @@ export interface MichiBlockCtx {
    * `updateBlock`, sections have no "+".
    */
   slotAddEntries?: (insert: (block: MichiPageBlock) => void) => MichiMenuEntry[];
+  /** Opens a page of the page's workspace a block names (a lane card, a topic tile); without it the card is plain. */
+  openPage?: (pageId: string) => void;
   /** Opens a Michi conversation a block names; without it the name is plain text. */
   openConversation?: (nodeId: string) => void;
   /** Pictures at https addresses on the internet load; without it a picture shows its caption and its address. */

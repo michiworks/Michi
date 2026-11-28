@@ -42,7 +42,7 @@ async function branchFromComposer(page: Page) {
   const composer = page.locator(PANE).getByRole('textbox', { name: 'Message' });
   await composer.click();
   await composer.fill('A tangent');
-  await page.locator(PANE).getByRole('button', { name: /^Branch/ }).click();
+  await page.locator(PANE).getByRole('button', { name: /^Branch(?! from here)/ }).click();
   await expect(page.locator(BRANCH_PANE)).toHaveCount(1);
   // The new pane slides in; let the strip settle.
   await page.waitForTimeout(600);

@@ -1,3 +1,4 @@
+import type { UserInputApproval } from "michi-shared";
 import type { McpSlot } from "michi-runtime/internal/contract/mcp";
 
 /** The runtime's Michi-owned question channel (ask_user). */
@@ -21,6 +22,14 @@ interface ApprovalChoice {
   description?: string;
 }
 
+/** How the card draws an approval beyond its two choices (UserInputApproval without them). */
+export type ApprovalPresentation = Omit<UserInputApproval, "approve" | "decline">;
+
+/** The question's approval mark: its choices, then how the card draws it. */
+export function approvalMark(approve: string, decline: string, presentation?: ApprovalPresentation): UserInputApproval {
+  return { approve, decline, ...presentation };
+}
+
 /**
  * Asks the user to approve one action. Only the exact approve option
  * counts; any other answer, including a typed one, is a decline passed
@@ -31,6 +40,7 @@ export async function askUserSingleUseApproval(askUser: AskUser | undefined, ask
   header: string;
   approve: ApprovalChoice;
   decline: ApprovalChoice;
+  presentation?: ApprovalPresentation;
 }): Promise<SingleUseApprovalResult> {
   if (!askUser) return { approved: false, reason: "unavailable" };
   const answers = await askUser([{
@@ -38,6 +48,7 @@ export async function askUserSingleUseApproval(askUser: AskUser | undefined, ask
     header: ask.header,
     options: [ask.approve, ask.decline],
     multiSelect: false,
+    approval: approvalMark(ask.approve.label, ask.decline.label, ask.presentation),
   }]);
   if (!answers) return { approved: false, reason: "no_answer" };
   const answer = approvalAnswer(answers, ask.question);

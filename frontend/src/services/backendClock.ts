@@ -73,6 +73,15 @@ export function backendNow(key: string | undefined, now: number = Date.now()): n
   return offset === undefined ? now : now - offset;
 }
 
+/**
+ * A backend-clock moment (a frame's `observedAt`, a block's `endedAt`) on this
+ * window's clock, never later than `now`; `now` when there is none.
+ */
+export function rendererTimeOf(observedAt: number | undefined, key: string | undefined, now: number = Date.now()): number {
+  if (typeof observedAt !== 'number' || !Number.isFinite(observedAt)) return now;
+  return Math.min(now, observedAt + (now - backendNow(key, now)));
+}
+
 /** @internal Test isolation only. */
 export function resetBackendClocksForTest(): void {
   clocks.clear();

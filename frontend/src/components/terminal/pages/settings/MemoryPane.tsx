@@ -19,9 +19,10 @@ import { MemoryGuesses } from './MemoryGuesses';
 import { findTopic, shelvesOf, topicKey, topicOf } from './memoryLibrary';
 import { ALL_MEMORIES, MemoryDetailLevel, MemoryManageLevel, memoryRowKey, MemoryTopicLevel, topicTitle, type MemoryFilter, type MemoryLevel } from './MemoryLevels';
 import { useSettingsTarget } from './settingsPhone';
-import { SettingsRow, SettingsSection } from './SettingsSection';
+import { SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
 import { errorText, useMemoryContext, useMemoryLibrary, useMemoryProfile } from './useMemoryLibrary';
 import './history.css';
+import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import './memory.css';
 
 /**
@@ -66,7 +67,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     if (levelKey) root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 });
   }, [levelKey]);
   const focusRow = (key: string) => requestAnimationFrame(() => {
-    const target = findRowButton(root.current, key);
+    const target = key === MANAGE_KEY ? root.current?.querySelector<HTMLButtonElement>('.settings-nav-row__button') : findRowButton(root.current, key);
     target?.scrollIntoView?.({ block: 'nearest' });
     target?.focus({ preventScroll: true });
   });
@@ -114,17 +115,14 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     }
   };
 
-  if (settings.status === 'loading') return <p className="settings-section__status" role="status">Loading memory…</p>;
+  if (settings.status === 'loading') return <SettingsSkeleton rows={4} />;
   if (settings.status === 'unavailable') {
     return <SettingsSection title="Memory" intro="This Michi backend doesn’t support Memory yet. Its settings appear here once it does." />;
   }
   if (settings.status === 'error' || !settings.mode) {
     return (
       <SettingsSection title="Memory">
-        <p className="settings-section__error" role="alert">
-          Couldn’t load Memory{settings.error ? `: ${settings.error}` : ''}.{' '}
-          <button type="button" className="settings-row__link" onClick={() => { void loadSettings(); }}>Try again</button>
-        </p>
+        <SettingsErrorRow message={`Couldn’t load Memory${settings.error ? `: ${settings.error}` : ''}.`} onRetry={loadSettings} />
       </SettingsSection>
     );
   }
@@ -152,7 +150,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     }
   }
   if (level) {
-    return levelPage(<MemoryManageLevel library={library} profile={profile} context={context} memoryOn={on}
+    return levelPage(<MemoryManageLevel onTurnOn={() => { void turn(true); }} modeSaving={modeSaving} modeError={modeError} library={library} profile={profile} context={context} memoryOn={on}
       entrance={level.kind === 'manage' && !level.back} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter}
       onBack={() => { setLevel(null); setFilter(ALL_MEMORIES); setQuery(''); focusRow(MANAGE_KEY); }}
       onOpenTopic={(key) => setLevel({ kind: 'topic', key })}
@@ -161,9 +159,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
 
   const topics = shelves.reduce((sum, shelf) => sum + shelf.topics.filter((topic) => topic.name).length, 0);
   let summary: React.ReactNode;
-  if (library.status === 'loading') summary = <span role="status">Loading…</span>;
-  else if (library.status === 'error') summary = <span role="alert">Couldn’t load them: {library.error}.</span>;
-  else if (library.records.length === 0) summary = 'Nothing yet. See, add, edit or delete what Michi remembers.';
+  if (library.records.length === 0) summary = 'Nothing yet.';
   else summary = `${plural(library.records.length, 'memory', 'memories')}${topics ? ` · ${plural(topics, 'topic')}` : ''}`;
   return (
     <div ref={root}>
@@ -174,9 +170,10 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
           {modeSaving && <p className="settings-row__note" role="status">Saving…</p>}
           {modeError && <p className="settings-row__note" role="alert">{modeError}</p>}
         </SettingsRow>
-        {on && <LearnFromConversations />}
-        <SettingsRow label="Your memories" description={summary}
-          control={<Button data-history-open={MANAGE_KEY} onClick={() => setLevel({ kind: 'manage' })}>Manage</Button>} />
+        <LearnFromConversations memoryOn={on} />
+        {library.status === 'loading' ? <SettingsSkeleton rows={1} /> : library.status === 'error'
+          ? <SettingsErrorRow message={`Couldn’t load your memories: ${library.error}.`} onRetry={library.reload} />
+          : <SettingsNavRow label="Your memories" value={summary} onOpen={() => setLevel({ kind: 'manage' })} />}
         <DeleteAllMemories onDeleted={() => { setResets((count) => count + 1); }} />
       </SettingsSection>
       <MemoryGuesses memoryOn={on} reloadKey={resets} onMemoriesChanged={() => { void library.reload(); }} />
@@ -245,7 +242,7 @@ function learningView(status: MemoryExtractionStatus): { on: boolean; supported:
  * what they say about you; off pauses that, and agents still save what you
  * ask them to.
  */
-function LearnFromConversations() {
+function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
   const [state, setState] = useState<{ status: 'loading' | 'ready' | 'unavailable' | 'error'; value: MemoryExtractionStatus | null; error: string | null }>(
     { status: 'loading', value: null, error: null });
   const [busy, setBusy] = useState(false);
@@ -276,32 +273,23 @@ function LearnFromConversations() {
   };
 
   const tip = 'In the background, agents read your finished conversations and save what they say about you. Off: they save only what you ask them to.';
+  if (!memoryOn) return <SettingsRow label="Learn from conversations" disabled description="Needs Use memory"
+    control={<Switch on={state.value ? learningView(state.value).on : false} disabled aria-label="Learn from conversations" onChange={turn} />} />;
   if (state.status === 'unavailable') {
     return <SettingsRow label="Learn from conversations" tip={tip} description="This Michi backend can’t save memories in the background yet." />;
   }
   if (state.status !== 'ready' || !state.value) {
-    return (
-      <SettingsRow label="Learn from conversations" tip={tip}
-        description={state.status === 'loading' ? <span role="status">Loading…</span> : (
-          <span role="alert">
-            Couldn’t read its status{state.error ? `: ${state.error}` : ''}.{' '}
-            <button type="button" className="settings-row__link" onClick={() => { void load(); }}>Try again</button>
-          </span>
-        )} />
-    );
+    return state.status === 'loading' ? <SettingsSkeleton rows={1} />
+      : <SettingsErrorRow message={`Couldn’t read learning status${state.error ? `: ${state.error}` : ''}.`} onRetry={load} />;
   }
   const status = state.value;
   const view = learningView(status);
   return (
-    <SettingsRow label="Learn from conversations" tip={tip} description={view.line}
+    <SettingsRow label="Learn from conversations" tip={tip} description={status.state === 'stopped' ? <span className="memory-stopped">{view.line}</span> : view.line}
       control={view.supported && <Switch on={view.on} disabled={busy} aria-label="Learn from conversations" onChange={(next) => { void turn(next); }} />}>
-      {status.state === 'stopped' && (
-        <p className="settings-row__note">
-          <button type="button" className="settings-row__link" disabled={busy} onClick={() => { void turn(true); }}>Try again</button>
-        </p>
-      )}
       {view.on && status.stateReason && <p className="settings-row__note">{status.stateReason}</p>}
       {view.on && status.lastError && <p className="settings-row__note" role="alert">Last error: {status.lastError}</p>}
+      {status.state === 'stopped' && <Button size="sm" disabled={busy} onClick={() => { void turn(true); }}>Try again</Button>}
       {actionError && <p className="settings-row__note" role="alert">{actionError}</p>}
     </SettingsRow>
   );

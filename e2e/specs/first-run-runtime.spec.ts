@@ -38,7 +38,6 @@ for (const kiroAvailable of [false, true]) {
     const setup = page.getByRole('dialog', { name: 'Setup', exact: true });
     await expect(setup).toBeVisible();
     await expect(setup.getByRole('radio', { checked: true })).toHaveCount(0);
-    await expect(setup.getByText('recommended', { exact: true })).toHaveCount(0);
     await expect(setup.getByRole('button', { name: 'Choose a runtime' })).toBeDisabled();
     await expect(setup.getByRole('radio', { name: /^Kiro/ })).toHaveCount(kiroAvailable ? 1 : 0);
     expect(selections).toEqual([]);

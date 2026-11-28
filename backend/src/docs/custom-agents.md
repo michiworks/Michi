@@ -1,10 +1,16 @@
 # Custom Agents, Runs and watches (experimental)
 
-Applies to: backends with Settings › Experimental › Agent Runs turned on. Disabled by default. Source checked: 2026-11-12 against the feature gate, definition editor, Run UI and recovery code. This is a source-reviewed experimental guide, not a new live-provider certification.
+Applies to: backends with Settings › Experimental › Agent Runs turned on. Disabled by default. Source checked: 2026-11-25 against the feature gate, Run UI and recovery code. This is a source-reviewed experimental guide, not a new live-provider certification.
 
-## Why is there no Agents page?
+## Is there an Agents page?
 
-Agent Runs are off until you turn on **Settings › Experimental › Agent Runs**. While off, the Agents entry, definitions, delegation policies, Runs and the Agent Run tools are unavailable to chats on every runtime; existing definitions and Run history stay in the database. The switch is a server pref of the backend you are connected to (local and remote backends are separate) and takes effect without a restart. Turning it off starts no new Runs; Runs already going finish, or you can cancel them from their pane. Old `customAgents.enabled` config values and the former `MICHI_CUSTOM_AGENTS` variable are ignored.
+No. Michi has no page for creating or editing Custom Agent definitions; the Agent Library was removed on 2026-11-25. Definitions saved before then stay on their backend: a new chat's agent switcher still offers the enabled ones, and `spawn_agent` can still name one by `agentId`. To shape the workers a chat starts, use **Settings › Delegation** (task classes and runtime profiles), or let the agent pass an ephemeral definition for one Run.
+
+Agent Runs are off until you turn on **Settings › Experimental › Agent Runs**. While off, definitions, delegation policies, Runs and the Agent Run tools are unavailable to chats on every runtime; existing definitions and Run history stay in the database. The switch is a server pref of the backend you are connected to (local and remote backends are separate) and takes effect without a restart. Turning it off starts no new Runs; Runs already going finish, or you can cancel them from their pane. Old `customAgents.enabled` config values and the former `MICHI_CUSTOM_AGENTS` variable are ignored.
+
+## Can I turn delegation off without deleting the policy?
+
+Yes. **Settings › Delegation › Delegate tasks** turns the selected scope's policy (your defaults, a workspace or a chat) off and on, and saves at once. While it is off the routes are kept, but the policy applies as none: agents are not told the routes, built-in subagents are allowed, and headless Runs and branch chats cannot use its task classes. An off policy still stands in for the scopes above it, so a chat whose own policy is off does not delegate under its workspace's. Turning off a policy a scope only follows saves an off copy at that scope; delete that copy to follow the other scope again. Confirming an agent's proposal for a scope turns its policy back on.
 
 ## Branch, subagent, definition or Run?
 
@@ -18,21 +24,11 @@ Agent Runs are off until you turn on **Settings › Experimental › Agent Runs*
 
 Definitions describe method and allowed capabilities. A Run supplies a concrete task. Editing a definition does not rewrite a running Run's saved snapshot.
 
-## Create a reusable worker
-
-1. Open Agent Library and choose + workspace agent or + global agent.
-2. Set a name and description explaining when the worker should be used.
-3. Choose an available runtime/provider/model profile on that backend. Agent Runs support only Pi, Claude, Kiro and Codex; other runtimes, such as Crew and Antigravity, cannot be enabled as a primary or fallback profile.
-4. Put stable methods in System instructions, such as “Use primary sources and cite uncertainty.” Leave the one-off task for each Run.
-5. Select tools from the capability catalog under Tools, Skills & MCP. This is the worker's whole selected surface; parent capabilities are not automatically inherited. Include `michi_docs` when the worker needs product help. The catalog lists only Michi tools: skill refs and MCP server refs are never resolved and block Enable. A Pi or Codex run sees the whole skill library through its runtime; a Kiro run does not, and a Claude run starts in Claude's bare mode, which is not meant to load it natively. Select the `michi_skills` tool to let a Claude or Kiro run list and read library skills.
-6. Choose allowed context: workspace instructions, messages, files and Artifacts, plus the estimated character limit.
-7. Set permission preset and execution limits. Choose Enable before using it: Enable saves the definition and then enables it, while Save Draft only saves it.
-
-Success check: the definition is enabled, its profile is available, and selected capabilities are ready rather than unresolved references. Provider secrets stay in backend bindings, not in the description or instructions.
+`spawn_agent {surface: "thread"}` opens branch chats. `spawn_branches` is the deprecated name. Use `send_to_thread` to message a branch and `check_agent` or `wait_agent` to follow its Run. `send_agent_input`, `watch_agent_runs`, `update_agent_watch` and `cancel_agent` return `accepted: false` with `unsupported.code` set to `unsupported_for_thread_runs` for a thread Run. Open the chat to stop its turn.
 
 ## Permissions and environments
 
-Research allows read, search, browse and Artifact write and denies the rest. Build allows every category except external action and spawn agent, which ask; by default a write-capable Run gets its own Git worktree and fails without a Git repository. Custom lets you choose allow, ask or deny for each category (read, search, browse, artifact write, filesystem write, shell exec, external action, spawn agent); unset categories are denied.
+Research allows read, search, browse and Artifact write and denies the rest. Build allows every category except external action and spawn agent, which ask; by default a write-capable Run gets its own Git worktree. Without a Git repository it writes in the workspace folder itself, one such Run per folder at a time, and it is never let into credential stores (such as `~/.ssh` and `~/.aws`) or Michi's own data (`~/.michi`). Custom lets you choose allow, ask or deny for each category (read, search, browse, artifact write, filesystem write, shell exec, external action, spawn agent); unset categories are denied.
 
 A definition is a ceiling: parent restrictions can reduce it. Ordinary chat Trust does not bypass a Run's independent effective policy or capability allowlist. Execution environment and tool policy are distinct; inspect the Run's environment before relying on file isolation.
 
@@ -40,7 +36,7 @@ Limits include delegation depth, concurrent Runs, wall time and attempts. Increa
 
 ## Run, inspect and respond
 
-Ask the parent agent to use an enabled worker for a specific bounded task, with explicit context and expected result. It can use the exposed Run tools when the feature and permissions allow. Open the resulting Run pane to inspect task, profile, environment, attempts, status and interactions.
+Ask the parent agent to delegate a specific task with the context the worker needs. Open **Background work** at the top right of the conversation to see Run names and live status. Select a Run to inspect its activity or answer a task question. Its line in the conversation opens the same detail.
 
 | State | What to inspect |
 | --- | --- |
@@ -51,7 +47,9 @@ Ask the parent agent to use an enabled worker for a specific bounded task, with 
 | Completed | Result bundle, changed files and unresolved issues |
 | Failed / cancelled | Last error and actual effects before repeating |
 
-Queue input sends additional guidance without cancelling active work. Stop & redirect requests interruption and redirects according to the Run's action path. Cancel Run requests cancellation. Enter alone never means cancel. Answer pending interactions in the Run rather than assuming a parent message resolves them.
+The status chip says these in a word: what a waiting Run needs (Needs you, Needs permission, Needs context, or Waiting on parent), Done for a completed Run and Stopped for a cancelled one.
+
+Queue input sends additional guidance without cancelling active work. Stop & redirect requests interruption and redirects according to the Run's action path. Stop Run asks the Run to stop. Enter alone never stops active work. A delegated Run refuses tools that need additional permission immediately. Open **Background work** to see the denied operation and its reason. A Run that asks a task question still shows **Needs you**.
 
 ## Retry, fallback and completion
 
@@ -65,7 +63,7 @@ Durable records survive a UI disconnect. Backend restart may trigger recovery, w
 
 Terminal Runs expose Continue as Branch with task/result/transcript selection. If the original parent is unavailable, the UI can offer Continue as new thread. This imports conversation material; it does not merge code changes.
 
-An ephemeral Run can offer Save as Custom Agent, which creates a draft to review. Inspect results marked “Inferred from final output” with that provenance in mind. A Change Set explicitly does not mean changes were automatically merged.
+A completed delegated worktree Run with changes gives its parent a Git commit for review through `check_agent`, `wait_agent` or a completion wake. The commit contains the Run’s edits relative to its starting snapshot. The parent reviews the diff, validates it and incorporates it using the project’s Git workflow. A read-only Run returns its findings directly. The result also records any permission refusal. The Run can ask you for a task decision.
 
 Retention is indefinite unless a bounded default is selected. Back up needed Run records and actual worktree files separately. See `data-and-backups`.
 

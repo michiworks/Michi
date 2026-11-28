@@ -1,13 +1,26 @@
+import { useMemo } from 'react';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
+import { useVisibleRemoteRecoveryIssues } from '../remoteRecovery';
 
 /**
- * Spaces and the Meta agent run on this computer's backend only. A workspace
- * on a remote connection is listed, greyed, with this note; nothing is read,
- * queued or written for it.
+ * Pages reads and writes a remote connection's pages, homes and task
+ * databases through that connection. The Companion (⌘J) and its Pages tools
+ * run on this computer's backend only, so they cannot read a remote
+ * connection's pages yet: the panel names those workspaces to the agent so
+ * it can say so.
  */
-export const REMOTE_SPACES_NOTE = 'Pages doesn’t support remote connections yet';
-
-/** This computer's own connection id (LOCAL_BACKEND_CONNECTION_ID). */
-export function spacesSupportsConnection(connectionId: string): boolean {
+export function companionReadsConnection(connectionId: string): boolean {
   return connectionId === LOCAL_BACKEND_CONNECTION_ID;
+}
+
+/**
+ * Remote connections that have stayed unreachable past the recovery grace
+ * (useVisibleRemoteRecoveryIssues), so a short drop shows nothing. Pages lists
+ * their workspaces dimmed and shows none of their last-read pages, databases
+ * or tasks.
+ */
+export function useOfflineConnections(): ReadonlySet<string> {
+  const issues = useVisibleRemoteRecoveryIssues();
+  const key = [...new Set(issues.map((issue) => issue.connectionId))].sort().join('\n');
+  return useMemo(() => new Set(key ? key.split('\n') : []), [key]);
 }

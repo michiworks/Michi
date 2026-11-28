@@ -17,6 +17,7 @@ import {
   type CompanionRunUndoResult,
   type CompanionSnapshotDto,
   type CompanionTrayDto,
+  type CompanionWatchParseDto,
 } from 'michi-shared';
 import { currentAssistantNodeId, ensureAssistant } from '../assistant/store';
 import { applyPublicCompanionCard as applyCompanionCard, dismissCompanionCard, type CompanionCardDecision } from '../services/companion/cards';
@@ -209,6 +210,11 @@ export interface CompanionRouterDeps {
    * absent without scheduled jobs, where Start with workspace homes is refused.
    */
   startFirstRun?: () => void;
+  /**
+   * One sentence as a CR rule (watchParse.ts), through the running Companion's
+   * tool pool and background model; absent where it does not run here.
+   */
+  parseWatch?: (text: unknown, signal: AbortSignal) => Promise<CompanionWatchParseDto>;
 }
 
 /**
@@ -219,6 +225,8 @@ export interface CompanionRouterDeps {
  *
  *   GET    /companion                           → CompanionSnapshotDto; its conversation is V, the assistant's (created on first use)
  *   PATCH  /companion/settings                  partial CompanionSettings (Pause Michi: paused, pauseFor) → snapshot
+ *   POST   /companion/watches/parse             {text} → CompanionWatchParseDto (a CR rule from one sentence, not saved); 400 watch_unclear says why
+ *   GET    /companion/watches/teams             → {teams: CompanionWatchTeamDto[]}: the teams the rules name, as last looked up
  *   POST   /companion/check                     {sources?} → 202 {queued: true}; 409 not_owner in a process without the scheduler lease
  *   POST   /companion/items/seen                {ids ≤ 100} → 204
  *   POST   /companion/items/:id                 CompanionItemAction → CompanionItemDto
@@ -320,8 +328,9 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
 
   router.patch('/companion/settings', handle((req, res) => {
     if (!isRecord(req.body)) throw invalidRequest('Request body must be a JSON object of settings');
-    assertPublicCompanionSettingsPatch(req.body);
-    const wasPaused = getCompanionSettings(clock.now()).paused;
+    const current = getCompanionSettings(clock.now());
+    assertPublicCompanionSettingsPatch(req.body, current.watches);
+    const wasPaused = current.paused;
     patchCompanionSettings(req.body, clock.now());
     events.emitChanged('settings');
     // Turned off just now: what its conversation runs stops at that moment, and only then (Q29).
@@ -489,6 +498,18 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
     const rules = setCompanionRules(input.rules);
     events.emitChanged('rules');
     res.json({ rules });
+  }));
+
+  router.post('/companion/watches/parse', handle(async (req, res) => {
+    const input = body(req, ['text']);
+    if (!deps.parseWatch) throw new CompanionError(409, 'not_owner', 'Michi does not check your sources in this backend');
+    const controller = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+    res.json(await deps.parseWatch(input.text, controller.signal));
+  }));
+
+  router.get('/companion/watches/teams', handle((_req, res) => {
+    res.json({ teams: [] });
   }));
 
   router.post('/companion/goals', handle((req, res) => {

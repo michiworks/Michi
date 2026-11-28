@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { fetchRuntimeCatalog, type RuntimeCatalogResponse } from '../services/api';
+import { fetchRuntimeCatalog, warmRuntimeCatalog, type RuntimeCatalogResponse } from '../services/api';
 import { subscribeBackendConnections } from '../config/backendConnections';
 import { useAuthSession } from '../services/auth';
 import { supportsCatalogFiles } from '../services/runtimeCatalogFiles';
@@ -53,4 +53,25 @@ export function useRuntimeCatalog({ enabled, pickerOpen, connectionId, runtime, 
     revalidateOnEnable: pickerOpen ?? true,
   });
   return { ...state, loading: state.loading || (enabled && restoring), ...value };
+}
+
+/**
+ * Read the catalogs of the runtimes a picker can switch to while it is open,
+ * keyed as useRuntimeCatalog keys them, so a switch renders the new runtime
+ * from memory instead of an empty, loading picker.
+ */
+export function useWarmRuntimeCatalogs({ enabled, connectionId, targets }: {
+  enabled: boolean;
+  connectionId?: string;
+  targets: readonly { runtime: string; provider?: string | null }[];
+}) {
+  const scope = useBackendScope(connectionId);
+  const userId = useAuthSession()?.user.id;
+  const wanted = enabled ? JSON.stringify(targets.map(({ runtime, provider }) => [runtime, provider ?? ''])) : '[]';
+  useEffect(() => {
+    for (const [runtime, provider] of JSON.parse(wanted) as [string, string][]) {
+      void warmRuntimeCatalog(runtime, provider || undefined, { connectionId: scope.connectionId, ...(userId && { userId }) });
+    }
+    // scope.key: a reconnect starts a new generation, whose memory is empty.
+  }, [wanted, scope.key, scope.connectionId, userId]);
 }

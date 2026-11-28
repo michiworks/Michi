@@ -65,8 +65,7 @@ function library(): MemoryMockController {
 
 async function openYourMemories(page: Page) {
   const settings = await openSettings(page, 'Memory');
-  const row = settings.locator('.settings-row').filter({ has: page.getByText('Your memories', { exact: true }) });
-  await row.getByRole('button', { name: 'Manage', exact: true }).click();
+  await settings.getByRole('button', { name: 'Your memories', exact: true }).click();
   await expect(settings.getByRole('heading', { level: 1, name: 'Your memories' })).toBeVisible();
   return settings;
 }
@@ -247,7 +246,7 @@ test('Settings › Memory is one switch: off keeps memories listed and stops add
   await toggle.click();
   await expect(toggle).not.toBeChecked();
   await expect.poll(() => memory.mode).toBe('off');
-  await settings.getByRole('button', { name: 'Manage', exact: true }).click();
+  await settings.getByRole('button', { name: 'Your memories', exact: true }).click();
   await expect(rowsOf(settings)).toHaveText(['Answers']);
   await expect(settings.getByRole('button', { name: 'Add memory' })).toHaveCount(0);
   await settings.locator('.settings-history__back').click();
@@ -255,7 +254,7 @@ test('Settings › Memory is one switch: off keeps memories listed and stops add
   await settings.getByRole('switch', { name: 'Use memory' }).click();
   await expect(settings.getByRole('switch', { name: 'Use memory' })).toBeChecked();
   await expect.poll(() => memory.mode).toBe('auto');
-  await settings.getByRole('button', { name: 'Manage', exact: true }).click();
+  await settings.getByRole('button', { name: 'Your memories', exact: true }).click();
   await settings.getByRole('button', { name: 'Add memory' }).click();
   const add = settings.getByRole('group', { name: 'Add memory' });
   await add.getByRole('textbox', { name: 'New memory' }).fill('Lives in Tokyo');
@@ -283,7 +282,7 @@ test('Delete all memories asks first, then deletes every memory', async ({ page 
   await settings.getByRole('button', { name: 'Delete all…' }).click();
   await page.getByRole('dialog', { name: 'Delete all memories?' }).getByRole('button', { name: 'Delete all memories' }).click();
   await expect(settings.getByText('Deleted 2 memories.')).toBeVisible();
-  await expect(settings.getByText('Nothing yet. See, add, edit or delete what Michi remembers.')).toBeVisible();
+  await expect(settings.locator('.settings-nav-row').filter({ hasText: 'Your memories' }).getByText('Nothing yet.')).toBeVisible();
   expect(memory.writes).toEqual(['POST /memories/reset']);
   expect(memory.writeBodies).toEqual([{ confirm: true }]);
 });
@@ -342,7 +341,7 @@ test('a temporary chat starts from Home: the ghost changes Home, the first messa
   expect(memory.ensureSessions.map((call) => call.temporary)).toEqual([true, false]);
 
   // Home's switch was for that chat only.
-  await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await expect(home).toBeVisible();
   await expect(page.getByRole('button', { name: 'Temporary chat', exact: true, pressed: false })).toBeVisible();
   await expect(home.getByText('Nothing here goes into memory.')).toHaveCount(0);

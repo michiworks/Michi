@@ -12,6 +12,7 @@ import {
   SUBAGENT_TONE_LABEL,
   shownSubagent,
   subagentDurationMs,
+  subagentMissionSummary,
   subagentShownDurationMs,
   subagentSummary,
   subagentToolStatus,
@@ -70,40 +71,29 @@ export function SubagentToneLabel({ subagent, active, fontSize = 'var(--fs-xs)' 
   );
 }
 
-const SUMMARY_COLOR: Record<SubagentSummaryTone, string> = {
-  now: 'var(--term-accent)',
-  status: 'var(--term-muted)',
+const SUMMARY_COLOR: Partial<Record<SubagentSummaryTone, string>> = {
   result: 'var(--term-mid)',
   error: 'var(--term-danger-text)',
   mission: 'var(--term-muted)',
 };
 
-/** "now ❯ Read src/a.ts", the status line, the result's first line or the mission. */
+/** The error, the result's first line or the mission. */
 export function SubagentSummaryText({ summary }: { summary: { tone: SubagentSummaryTone; text: string } }) {
-  const now = summary.tone === 'now';
   return (
     <span
       data-testid="subagent-summary-text"
       data-summary-tone={summary.tone}
-      // Mono tool detail is verbatim: no ligatures ("--count", "...").
-      className={now ? 'agent-verbatim' : undefined}
-      style={{
-        ...ellipsis,
-        flex: 1,
-        fontSize: now ? 'var(--fs-md)' : 'var(--fs-xl)',
-        fontFamily: now ? MONO : undefined,
-      }}
+      style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-xl)', color: SUMMARY_COLOR[summary.tone] }}
     >
-      {/* The ornament stays out of the transcript line's accessible name; "now" reads. */}
-      {now && <span style={{ color: 'var(--term-muted)' }}>now <span aria-hidden="true">❯</span> </span>}
-      <span style={{ color: SUMMARY_COLOR[summary.tone] }}>{summary.text}</span>
+      {summary.text}
     </span>
   );
 }
 
+// Name, summary and status share a baseline; the leading glyph centres itself (.agent-line--sub > .agent-line__ico).
 const lineStyle: React.CSSProperties = {
   display: 'flex',
-  alignItems: 'center',
+  alignItems: 'baseline',
   gap: 8,
   width: '100%',
   minWidth: 0,
@@ -134,6 +124,7 @@ export function SubagentSummaryLine({
   subagent: ownCopy,
   name,
   status: ownStatus,
+  turnedAway,
   fallback,
   glyph,
   style,
@@ -144,6 +135,11 @@ export function SubagentSummaryLine({
   name: string;
   /** Tool-status vocabulary (a delegation chip's status). */
   status: string | undefined;
+  /**
+   * The call never started an agent and nothing failed (the delegation policy
+   * redirected it): this word, quietly, in place of the failed mark and word.
+   */
+  turnedAway?: string;
   /** Mission from the delegation input when the roster has none. */
   fallback?: string;
   /** Leading glyph naming the kind; the status dot sits beside the label. */
@@ -161,10 +157,13 @@ export function SubagentSummaryLine({
   const { subagent, active } = shown;
   const status = shown.folded ? subagentToolStatus(shown.subagent, shown.active) : ownStatus;
   const running = isRunningStatus(status);
-  const failed = isFailedStatus(status);
+  const failed = !turnedAway && isFailedStatus(status);
   // The agent's own tone when the line shows it, else the status word alone.
   const tone = subagent && status === subagentToolStatus(subagent, active) ? subagentTone(subagent, active) : undefined;
-  const summary = subagentSummary(subagent, { running, fallback });
+  // While it runs the line names its task, not what it does now: Background work shows that.
+  const summary = running
+    ? subagentMissionSummary(subagent, { fallback, title: name })
+    : subagentSummary(subagent, { running, fallback, title: name });
   const statusColor = failed ? 'var(--term-danger-text)' : running ? 'var(--term-run)' : 'var(--term-digest)';
   const statusLabel = subagentStatusLabel(status);
   const statusSize = 'var(--fs-md)';
@@ -176,12 +175,14 @@ export function SubagentSummaryLine({
         {name}
       </span>
       {summary ? <SubagentSummaryText summary={summary} /> : <span style={{ flex: 1 }} />}
-      <span style={{ flexShrink: 0, paddingLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-        {/* The leading glyph names the kind; the dot says the state. */}
-        <SubagentStatusGlyph status={status} tone={tone} />
-        {subagent && tone
-          ? <SubagentToneLabel subagent={subagent} active={active} fontSize={statusSize} />
-          : <FadeOnChange k={statusLabel} style={{ fontSize: statusSize, color: statusColor }}>{statusLabel}</FadeOnChange>}
+      <span style={{ flexShrink: 0, paddingLeft: 8, display: 'inline-flex', alignItems: 'baseline', gap: 5 }}>
+        {turnedAway ? <span style={{ fontSize: statusSize, color: 'var(--term-muted)' }}>{turnedAway}</span> : <>
+          {/* The leading glyph names the kind; the dot says the state. */}
+          <SubagentStatusGlyph status={status} tone={tone} />
+          {subagent && tone
+            ? <SubagentToneLabel subagent={subagent} active={active} fontSize={statusSize} />
+            : <FadeOnChange k={statusLabel} style={{ fontSize: statusSize, color: statusColor }}>{statusLabel}</FadeOnChange>}
+        </>}
       </span>
     </>
   );

@@ -15,7 +15,6 @@
 import { randomUUID } from 'node:crypto';
 import type { RuntimeErrorCategory } from 'michi-runtime';
 import {
-  GRAPH_LIMITS,
   MULTI_MODEL_LIMITS,
   MULTI_MODEL_STEP_RETRYABLE,
   MULTI_MODEL_SYNTHESIS_RETRYABLE,
@@ -26,7 +25,6 @@ import {
   multiModelStepsRetryable,
   sanitizeThreadTitle,
   threadMessageBody,
-  type ChatPermissionMode,
   type DurableMessageMetadata,
   type MultiModelContext,
   type MultiModelModelPick,
@@ -35,20 +33,13 @@ import {
   type MultiModelProposalResult,
   type MultiModelStepStatus,
   type MultiModelSynthesisStatus,
-  type PlanV2,
   type ReadyModelsDto,
   type ThreadMessagePlanSource,
   type WorkflowRunDtoV1,
   type WorkspaceStructureChangedEvent,
 } from 'michi-shared';
 import type { ChatHub } from '../../agents/chatHub';
-import {
-  MultiModelError,
-  type GraphProposalToolResult,
-  type MultiModelToolCaller,
-  type MultiModelToolPort,
-  type PresetDraftToolResult,
-} from '../../agents/multiModelTool';
+import { MultiModelError, type MultiModelToolCaller, type MultiModelToolPort } from '../../agents/multiModelTool';
 import { carryReplyTrust, carrySenderTrust } from '../../agents/threadMessageWakes';
 import type { AgentSession } from '../../agents/types';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
@@ -71,22 +62,14 @@ import {
   type PlanMissingThread,
   type PlanPeerAnswer,
 } from './formatters';
-import { workflowPlansEnabled } from './graph/flags';
-import { GraphPlanRejected, normalizePlanV2, type GraphPlanError, type GraphReadyRuntime, type NormalizedPlanV2 } from './graph/graphPlan';
-import { formatPlanProposal } from './graph/graphPrompts';
-import { GraphScheduler, proposedStateV2 } from './graph/graphScheduler';
-import type { LaneBranches, SettleResult, ShapeAdapter, TurnWait } from './graph/graphShape';
-import { savePreset, type SavePresetResult } from './graph/presetStore';
-import { expandPreset, findPreset, readPresetDraft, readyPresets } from './graph/presets';
-import { StepInspection } from './graph/stepInspection';
-import { waveOf } from './graph/stepLedger';
 import { clamp, errorText, inFlight, notFound, RunKernel, type Effects, type TurnRef } from './kernel';
 import type { ReadyModelsService, ReadySnapshot } from './readyModels';
-import { isGraphRun, type AnyRunRecord, type GraphRunRecord, type MultiModelRunRecord, type MultiModelStore } from './store';
+import type { LaneBranches, SettleResult, ShapeAdapter, TurnWait } from './shape';
+import type { MultiModelRunRecord, MultiModelStore } from './store';
 import { startPlanTurn, type PlanTurnOutcome } from './turnRunner';
 import { workflowRunPatch } from './view';
 import type {
-  MultiModelModelChoice, MultiModelPlan, MultiModelRunState, MultiModelStepState, MultiModelThreadPlan, MultiModelThreadState, PresetDraftState,
+  MultiModelModelChoice, MultiModelPlan, MultiModelRunState, MultiModelStepState, MultiModelThreadPlan, MultiModelThreadState,
 } from './types';
 
 // MultiModelError lives in the tool module so it needs only shared types.
@@ -95,7 +78,7 @@ export { MultiModelError, type MultiModelErrorCode } from '../../agents/multiMod
 export interface MultiModelOrchestratorDeps {
   hub: Pick<WorkflowRunHub, 'update' | 'registerControls' | 'requestApproval' | 'withdrawApproval' | 'recover' | 'settleDeferred' | 'get'>;
   store: MultiModelStore;
-  chat: Pick<ChatHub, 'startRequestedSelfTurn' | 'requestedTurnStatus' | 'cancel' | 'holdsSession' | 'isActive'
+  chat: Pick<ChatHub, 'startRequestedSelfTurn' | 'requestedTurnStatus' | 'cancel' | 'whenFree' | 'isActive'
     | 'getPendingPermission' | 'subscribeBackground' | 'onCancel' | 'isShuttingDown' | 'resolveActiveInvocationAnchor'> & {
     /** ChatHub.turnErrorCategory; without it a failed step is classified by its message alone. */
     turnErrorCategory?(turnId: string): RuntimeErrorCategory | null;
@@ -117,23 +100,6 @@ export interface MultiModelOrchestratorDeps {
   newUuid?: () => string;
   /** Hub commits of live-activity-only changes are throttled to one per this many ms per run. Default 1500. */
   liveCommitMs?: number;
-  /** turnRunner's wait for a busy node (tests shorten it). */
-  busyPollMs?: number;
-  busyWaitMs?: number;
-  /** A workflow lane's new branch holds the open queue until its turn began, at most this long. Default 60000. */
-  holdUntilBeganMs?: number;
-  /** server.ts's default cwd: the checkout (write lock) of a workspace without a folder. Default process.cwd(). */
-  defaultCwd?: string;
-}
-
-/** proposeGraph's result: the run, and its plan as normalized and stored. */
-export interface GraphProposalResult {
-  status: 'proposed';
-  shape: 'graph';
-  runId: string;
-  nativeId: string;
-  planRevision: number;
-  plan: PlanV2;
 }
 
 /** What the run's Retry re-runs: a row's Retry also re-runs a step the user stopped. */
@@ -149,20 +115,12 @@ const DETAIL = {
   addendumStopped: 'Addendum stopped',
   noAnswer: 'No branch produced an answer',
   interrupted: 'Interrupted: Michi restarted while this ran. Retry continues it.',
+  /** A workflow plan (plan v2) left open when they were retired: script workflows replace them. */
+  retired: 'Workflow plans were retired: this one ended when Michi restarted. Its branches stay as they were; workflows (Settings › Experimental) replace it.',
 } as const;
 
 const NEXT_HINT = 'The plan card is shown to the user. End your turn now with one short sentence; do not repeat the plan. '
   + 'If the user presses Start, Michi runs it and wakes this thread with every answer so you can write the synthesis.';
-const GRAPH_NEXT_HINT = 'The plan card is shown to the user. End your turn now with one short sentence; do not repeat the plan. '
-  + 'To change it, call propose_multi_model_plan again with the whole plan: the same card updates.';
-const PRESET_DRAFT_NEXT_HINT = 'The save card is shown to the user. End your turn now with one short sentence; '
-  + 'the user saves or discards the preset there. To change the draft, call propose_multi_model_plan again with the whole presetDraft.';
-/** What propose_multi_model_plan proposes from: a call gives exactly one. */
-const PROPOSAL_SOURCES = ['threads', 'plan', 'preset', 'presetDraft'] as const;
-/** Failed workflow proposals a turn may make; after them, it gets too_many_attempts. */
-const PROPOSAL_ATTEMPTS = 2;
-/** Turns whose failed proposals are counted; past it the oldest is forgotten. */
-const COUNTED_TURNS = 256;
 const BRANCH_DELETED = 'Branch was deleted';
 const ONE_ANSWER = 'Only one answer, nothing to review';
 const JOINED_LATE = 'Replaced after this round started';
@@ -175,26 +133,6 @@ function invalid(message: string): MultiModelError {
 function conflict(code: 'not_proposed' | 'not_running' | 'already_running' | 'thread_busy' | 'thread_not_retryable' | 'limit'
   | 'duplicate_model' | 'caller_unavailable' | 'refused', message: string): MultiModelError {
   return new MultiModelError(code, message, 409);
-}
-
-function draftRejected(path: string, message: string, fix: string): GraphPlanRejected {
-  return new GraphPlanRejected([{ code: 'plan_invalid', path, message, fix }]);
-}
-
-/** The run's preset draft `draftRevision`, while it waits for the user. */
-function openDraft(record: GraphRunRecord, draftRevision: number): PresetDraftState {
-  const draft = record.state.presetDraft;
-  if (!draft) throw notFound();
-  if (draft.revision !== draftRevision) throw conflict('not_proposed', 'A newer draft of this preset replaced it');
-  if (draft.status !== 'proposed') throw conflict('not_proposed', `This draft was already ${draft.status}`);
-  return draft;
-}
-
-/** The user's answer to the draft, kept for its card once a newer draft replaces it. */
-function answerDraft(draft: PresetDraftState, status: 'saved' | 'discarded', presetRevision?: number): void {
-  draft.status = status;
-  const answer = { revision: draft.revision, status, name: draft.preset.name, title: draft.preset.title, ...(presetRevision ? { presetRevision } : {}) };
-  draft.answered = [...(draft.answered ?? []), answer].slice(-GRAPH_LIMITS.presetAnswers);
 }
 
 function emptyStep(): MultiModelStepState {
@@ -255,8 +193,8 @@ function liveThreads(record: MultiModelRunRecord): Array<{ plan: MultiModelThrea
   });
 }
 
-/** The port's plan half; server.ts adds the reads of a workflow plan's run (graph/graphObservation.ts). */
-export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose' | 'listReadyModels'> {
+/** The tool port of multi-model plans. */
+export class MultiModelOrchestrator implements MultiModelToolPort {
   private readonly now: () => number;
   private readonly newUuid: () => string;
   /**
@@ -264,15 +202,9 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
    * This map, controls and the kernel's lastCommitAt drop a run once it ended
    * and its turns settled (forgetEnded); the store and the hub keep it.
    */
-  private readonly records = new Map<string, AnyRunRecord>();
+  private readonly records = new Map<string, MultiModelRunRecord>();
   private readonly controls = new Map<string, string>();
   private readonly kernel: RunKernel;
-  /** A workflow plan's shape. */
-  private readonly graph: GraphScheduler;
-  /** A workflow step in full, for its drawer's route and the agent's pane tools. */
-  readonly inspection: StepInspection;
-  /** Failed workflow proposals per caller turn; a restart ends the turns too. */
-  private readonly failedProposals = new Map<string, number>();
   /** A multi-model plan's shape, for the kernel. */
   private readonly v1: ShapeAdapter<MultiModelRunRecord> = {
     leafId: (key, step) => (key === null ? null : multiModelLeafId(key, step)),
@@ -304,65 +236,41 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     this.newUuid = deps.newUuid ?? randomUUID;
     this.kernel = new RunKernel({
       deps: () => this.deps,
-      launchChild: (runId, key) => (isGraphRun(this.records.get(runId)) ? this.graph.launchLane(runId, key) : this.launchChild(runId, key)),
+      launchChild: (runId, key) => this.launchChild(runId, key),
       syncControls: (record) => this.syncControls(record),
-      shape: (record) => (isGraphRun(record) ? this.graph : this.v1) as ShapeAdapter,
-      committed: (record) => { if (isGraphRun(record)) this.graph.committed(record); },
+      shape: () => this.v1,
     }, this.records, this.controls);
-    this.graph = new GraphScheduler(this.kernel, { deps: () => this.deps, records: this.records });
-    this.inspection = new StepInspection({
-      getRun: (ownerUserId, runId) => {
-        const record = this.deps.store.getRun(ownerUserId, runId);
-        return isGraphRun(record) ? record : null;
-      },
-      turnsOfStep: (runId, stepId) => this.deps.store.turnsOfStep(runId, stepId),
-      readAnswer: (nodeId, turnId) => this.deps.store.readStepAnswer(nodeId, turnId),
-      // The run getRun returned: a store record.
-      ledger: (run) => {
-        const record = run as GraphRunRecord;
-        return { live: this.graph.ledgerLive(record), hubRun: this.deps.hub.get(record.ownerUserId, record.id) };
-      },
-      now: () => this.now(),
-    });
   }
 
-  /** A transition of a multi-model run; a workflow plan's run is not one. */
+  /** A transition of a multi-model run. */
   private mutate(runId: string, fn: (record: MultiModelRunRecord, fx: Effects) => boolean | void): Promise<MultiModelRunRecord> {
-    return this.kernel.mutate(runId, (record, fx) => {
-      if (isGraphRun(record)) throw conflict('refused', 'This is a workflow plan, not a multi-model plan');
-      return fn(record, fx);
-    }) as Promise<MultiModelRunRecord>;
+    return this.kernel.mutate(runId, fn);
   }
 
-  /** A transition of a workflow plan's run. */
-  private mutateGraph(runId: string, fn: (record: GraphRunRecord, fx: Effects) => boolean | void): Promise<GraphRunRecord> {
-    return this.kernel.mutate(runId, (record, fx) => {
-      if (!isGraphRun(record)) throw conflict('refused', 'This is a multi-model plan, not a workflow plan');
-      return fn(record, fx);
-    }) as Promise<GraphRunRecord>;
-  }
-
-  /** The run ends as its shape ends one. */
-  private end(record: AnyRunRecord, phase: 'completed' | 'failed' | 'cancelled' | 'interrupted', detail: string | null): void {
-    if (isGraphRun(record)) this.graph.finish(record, phase, detail);
-    else this.finish(record, phase, detail);
-  }
-
-  /** Boot: subscribe to chat frames and cancels; settle and re-attach stored runs. Synchronous DB + hub work. */
+  /**
+   * Boot: subscribe to chat frames and cancels; settle and re-attach stored
+   * runs. A workflow plan (plan v2) a run left open ends here: they were
+   * retired, nothing runs them now (plan §8). Synchronous DB + hub work.
+   */
   start(): void {
     this.deps.hub.recover();
     this.deps.chat.subscribeBackground({ includeForeground: true, send: (_chatId, event) => this.kernel.onFrame(event), close: () => {} });
     this.deps.chat.onCancel(({ turnId }) => this.kernel.onCancel(turnId));
     this.deps.subscribePermissionAnswered((event) => this.kernel.onPermissionAnswered(event));
+    try {
+      const retired = this.deps.store.retireWorkflowPlanRuns(DETAIL.retired, this.now());
+      if (retired.length > 0) log.warn('chat', 'workflow plans left open were ended: plan v2 is retired', { runIds: retired });
+    } catch (error) {
+      log.warn('chat', 'retired workflow plans could not be ended', { error: errorText(error) });
+    }
     for (const record of this.deps.store.listOpenRuns()) {
       try {
-        if (isGraphRun(record)) this.graph.recover(record);
-        else this.recoverRun(record);
+        this.recoverRun(record);
       } catch (error) {
         log.warn('chat', 'multi-model run recovery failed', { runId: record.id, error: errorText(error) });
       }
     }
-    // What recovery re-attached is still in memory; the hub closes every other Michi run the last process left open.
+    // What recovery re-attached is still in memory; the hub closes every other Michi run the last process left open (a retired workflow plan's too).
     this.deps.hub.settleDeferred(new Set(this.records.keys()));
   }
 
@@ -397,77 +305,12 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     const current = node?.runtime_id
       ? { runtimeId: node.runtime_id, providerId: node.provider_id ?? null, modelId: node.model_id ?? null }
       : undefined;
-    const ready = await this.deps.readyModels.list(ownerUserId, current);
-    const presets = readyPresets(ownerUserId, node?.workspace_id ?? null);
-    return presets.length > 0 ? { ...ready, presets } : ready;
+    return this.deps.readyModels.list(ownerUserId, current);
   }
 
-  /**
-   * propose_multi_model_plan: `threads`, a multi-model plan as it always
-   * was, or, while workflow plans are on, a workflow `plan` (proposeGraph),
-   * a `preset` with its `args`, or a `presetDraft` to save. Arguments with
-   * threads never become a workflow plan.
-   */
-  propose(caller: MultiModelToolCaller, args: { threads: unknown; [field: string]: unknown }, opts?: { signal?: AbortSignal }): Promise<MultiModelProposalResult>;
-  propose(caller: MultiModelToolCaller, args: unknown, opts?: { signal?: AbortSignal }): Promise<MultiModelProposalResult | GraphProposalToolResult | PresetDraftToolResult>;
-  async propose(caller: MultiModelToolCaller, args: unknown, opts: { signal?: AbortSignal } = {}): Promise<MultiModelProposalResult | GraphProposalToolResult | PresetDraftToolResult> {
-    if (!workflowPlansEnabled()) return this.proposeThreads(caller, args, opts);
-    const raw = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : {};
-    const given = PROPOSAL_SOURCES.filter((key) => raw[key] !== undefined);
-    const source = given.length === 1 ? given[0] : null;
-    if (source === 'threads') return this.proposeThreads(caller, args, opts);
-    return this.counted(caller, async () => {
-      switch (source) {
-        case 'plan': {
-          const plan = raw.plan && typeof raw.plan === 'object' && !Array.isArray(raw.plan) ? { title: raw.title, ...raw.plan } : raw.plan;
-          return this.graphToolResult(await this.proposeGraph(caller, plan, opts));
-        }
-        case 'preset':
-          return this.graphToolResult(await this.proposePreset(caller, raw.preset, raw.args, opts));
-        case 'presetDraft':
-          return this.proposePresetDraft(caller, raw.presetDraft);
-        default:
-          throw invalid('Give exactly one of threads (models answering in parallel), plan (a workflow), preset (a saved workflow) '
-            + 'or presetDraft (a workflow to save)');
-      }
-    });
-  }
-
-  /** A workflow proposal of the caller's turn, refused once two of the turn's failed; a failure counts. */
-  private async counted<T>(caller: MultiModelToolCaller, propose: () => Promise<T>): Promise<T> {
-    const turnId = caller.nodeId ? this.callerTurn(caller, caller.nodeId, caller.ownerUserId ?? LOCAL_AGENT_OWNER_ID)?.turnId : undefined;
-    const failed = turnId ? this.failedProposals.get(turnId) ?? 0 : 0;
-    if (failed >= PROPOSAL_ATTEMPTS) {
-      throw new MultiModelError('too_many_attempts',
-        `${failed} plans failed in this turn. Do not propose again now: tell the user what went wrong and ask how to go on`, 409);
-    }
-    try {
-      return await propose();
-    } catch (error) {
-      if (turnId && error instanceof MultiModelError) {
-        this.failedProposals.set(turnId, failed + 1);
-        if (this.failedProposals.size > COUNTED_TURNS) this.failedProposals.delete(this.failedProposals.keys().next().value!);
-      }
-      throw error;
-    }
-  }
-
-  /** The tool's result for a workflow plan: compact, and in prose. */
-  private graphToolResult(proposal: GraphProposalResult): GraphProposalToolResult {
-    const { plan } = proposal;
-    const waves = waveOf(plan);
-    return {
-      status: 'proposed',
-      runId: proposal.runId,
-      nativeId: proposal.nativeId,
-      shape: 'graph',
-      revision: plan.planRevision,
-      lanes: plan.lanes.map(({ key, label, runtime, model, access, context }) => ({ key, label, runtime, ...(model ? { model } : {}), access, context })),
-      steps: plan.steps.map((step) => ({ id: step.id, lane: step.lane, inputs: step.inputs.map((input) => input.step), wave: waves[step.id] })),
-      finish: plan.finish,
-      plan: formatPlanProposal(plan, waves, (lane) => this.deps.readyModels.labelsFor(lane.runtime, lane.provider ?? null, lane.model ?? null)),
-      next: GRAPH_NEXT_HINT,
-    };
+  /** propose_multi_model_plan: a multi-model plan, its `threads` answering in parallel. */
+  async propose(caller: MultiModelToolCaller, args: unknown, opts: { signal?: AbortSignal } = {}): Promise<MultiModelProposalResult> {
+    return this.proposeThreads(caller, args, opts);
   }
 
   private async proposeThreads(caller: MultiModelToolCaller, args: unknown, opts: { signal?: AbortSignal }): Promise<MultiModelProposalResult> {
@@ -528,152 +371,6 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     });
   }
 
-  /**
-   * A workflow plan (plan v2) from the propose tool's `plan` argument:
-   * normalized and validated against the ready runtimes, their lanes and
-   * models, then stored proposed. The caller's open workflow proposal takes
-   * it as its next revision, so its card updates in place; any other
-   * proposal is replaced. It starts only through startRunV2, with the
-   * autonomy the user confirms; the hub offers it no Start.
-   */
-  async proposeGraph(caller: MultiModelToolCaller, rawPlan: unknown, opts: { signal?: AbortSignal } = {}): Promise<GraphProposalResult> {
-    return this.proposeNormalizedGraph(caller, (ready) => normalizePlanV2(rawPlan, ready), opts);
-  }
-
-  /**
-   * proposeGraph for a plan `normalize` reads against the ready runtimes
-   * (normalizePlanV2, or a preset's expansion): it is not normalized again;
-   * its models are checked, then it revises the open proposal or is stored.
-   */
-  async proposeNormalizedGraph(caller: MultiModelToolCaller, normalize: (ready: readonly GraphReadyRuntime[]) => NormalizedPlanV2,
-    opts: { signal?: AbortSignal } = {}): Promise<GraphProposalResult> {
-    const ownerUserId = caller.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
-    const nodeId = this.refusal(caller, ownerUserId);
-    const plan = await this.validateGraphPlan(ownerUserId, normalize);
-    if (opts.signal?.aborted) throw conflict('refused', 'The turn was stopped before the plan was shown');
-    const node = getNode(nodeId)!;
-    const { turn, callerTurnId, askMessageId } = this.proposalAnchor(caller, nodeId, ownerUserId);
-    // As for a multi-model plan: without the user's request to cut at, a fork inherits nothing.
-    if (askMessageId === null) for (const lane of plan.lanes) lane.context = 'fresh';
-    if (!plan.title) plan.title = clamp(plan.task, DEFAULT_TITLE_CHARS) || 'Workflow';
-    const anchor = { callerTurnId, callerMessageId: turn?.messageId ?? null, askMessageId };
-    return this.kernel.withCaller(nodeId, async () => {
-      const open = this.deps.store.listRunsForCaller(nodeId, ['proposed']).find(isGraphRun);
-      await this.replaceProposals(nodeId, open?.id);
-      if (open) {
-        let revised = false;
-        // The revising turn anchors it: a fork lane is cut after the user's latest request, and the card follows the latest receipt.
-        const record = await this.mutateGraph(open.id, (r) => {
-          if (r.status !== 'proposed') return false;
-          plan.planRevision = r.plan.planRevision + 1;
-          Object.assign(r, { plan, state: proposedStateV2(plan.limits.budgetTokens), ...anchor });
-          revised = true;
-        });
-        if (revised) return { status: 'proposed', shape: 'graph', runId: record.id, nativeId: record.nativeId, planRevision: plan.planRevision, plan };
-      }
-      const nativeId = `mm_${this.newUuid()}`;
-      const runId = workflowRunId(ownerUserId, 'michi', nativeId);
-      const at = this.now();
-      this.deps.store.insertRun({
-        id: runId, nativeId, ownerUserId, workspaceId: node.workspace_id, callerNodeId: nodeId, ...anchor,
-        status: 'proposed', plan, state: proposedStateV2(plan.limits.budgetTokens), createdAt: at, startedAt: null, endedAt: null,
-      }, at);
-      const record = this.deps.store.getAnyRunById(runId);
-      if (!record) throw new Error('The plan could not be saved');
-      this.kernel.attach(record);
-      return { status: 'proposed', shape: 'graph', runId, nativeId, planRevision: plan.planRevision, plan };
-    });
-  }
-
-  /** The caller's workflow preset `name`, expanded for `args`, proposed as a workflow plan. */
-  private async proposePreset(caller: MultiModelToolCaller, name: unknown, args: unknown, opts: { signal?: AbortSignal }): Promise<GraphProposalResult> {
-    const ownerUserId = caller.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
-    const workspaceId = caller.nodeId ? getNode(caller.nodeId)?.workspace_id ?? null : null;
-    const preset = typeof name === 'string' ? findPreset(ownerUserId, workspaceId, name.trim()) : null;
-    if (!preset) {
-      throw new MultiModelError('preset_not_found', `No workflow preset here is named ${JSON.stringify(name)}`, 404,
-        { path: 'preset', fix: 'Use a preset name from list_ready_models, or propose the plan itself' });
-    }
-    return this.proposeNormalizedGraph(caller, (ready) => expandPreset(preset, args, ready), opts);
-  }
-
-  /**
-   * A preset the agent drafted from a workflow run of the caller's, kept in
-   * the run's state as its next draft revision until the user saves or
-   * discards it on the card. A draft named like an existing preset must say
-   * so with `updates`; saving it then overwrites that preset.
-   */
-  private async proposePresetDraft(caller: MultiModelToolCaller, raw: unknown): Promise<PresetDraftToolResult> {
-    const ownerUserId = caller.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
-    const nodeId = this.refusal(caller, ownerUserId);
-    const fields = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-    const run = typeof fields.fromRunId === 'string' ? this.deps.store.getRun(ownerUserId, fields.fromRunId) : null;
-    if (!run || !isGraphRun(run) || run.callerNodeId !== nodeId) {
-      throw draftRejected('presetDraft.fromRunId', 'presetDraft.fromRunId names no workflow run of this chat',
-        'Use the runId propose_multi_model_plan returned for the workflow to save');
-    }
-    const snapshot = await this.deps.readyModels.snapshot(ownerUserId);
-    const read = readPresetDraft(fields, this.deps.readyModels.graphRuntimes(snapshot));
-    if (!read.ok) throw new GraphPlanRejected(read.errors);
-    const { preset } = read;
-    const existing = findPreset(ownerUserId, run.workspaceId, preset.name);
-    if (fields.updates !== undefined && fields.updates !== preset.name) {
-      throw draftRejected('presetDraft.updates', `updates is ${JSON.stringify(fields.updates)}, not the draft's name "${preset.name}"`,
-        'Presets keep their names: set updates and name both to the name of the preset to overwrite');
-    }
-    if (fields.updates !== undefined && !existing) {
-      throw new MultiModelError('preset_not_found', `No workflow preset here is named "${preset.name}"`, 404,
-        { path: 'presetDraft.updates', fix: 'Leave updates out to save a new preset' });
-    }
-    if (fields.updates === undefined && existing) {
-      throw draftRejected('presetDraft.name', `A preset named "${preset.name}" exists (version ${existing.revision})`,
-        `To overwrite it, pass updates: "${preset.name}"; otherwise choose another name`);
-    }
-    const slotLabels = Object.fromEntries(preset.slots.map((slot) => [slot.key,
-      this.deps.readyModels.labelsFor(slot.default.runtime, slot.default.provider ?? null, slot.default.model ?? null)]));
-    let draftRevision = 0;
-    await this.mutateGraph(run.id, (r) => {
-      const answered = r.state.presetDraft?.answered;
-      draftRevision = (r.state.presetDraft?.revision ?? 0) + 1;
-      r.state.presetDraft = {
-        revision: draftRevision, status: 'proposed', preset, slotLabels,
-        ...(existing ? { overwrites: { workspaceId: existing.workspaceId, revision: existing.revision } } : {}),
-        ...(answered ? { answered } : {}),
-      };
-    });
-    return {
-      status: 'preset_proposed', runId: run.id, draftRevision,
-      ...(existing ? { overwrites: { name: existing.name, revision: existing.revision } } : {}),
-      next: PRESET_DRAFT_NEXT_HINT,
-    };
-  }
-
-  /** The plan `normalize` reads against the ready runtimes, then each lane's provider and model through resolvePick, which the run keeps. */
-  private async validateGraphPlan(ownerUserId: string, normalize: (ready: readonly GraphReadyRuntime[]) => NormalizedPlanV2): Promise<PlanV2> {
-    const snapshot = await this.deps.readyModels.snapshot(ownerUserId);
-    const normalized = normalize(this.deps.readyModels.graphRuntimes(snapshot));
-    if (!normalized.ok) throw new GraphPlanRejected(normalized.errors);
-    const { plan } = normalized;
-    const errors: GraphPlanError[] = [];
-    for (const [index, lane] of plan.lanes.entries()) {
-      try {
-        const choice = await this.deps.readyModels.resolvePick(ownerUserId,
-          { runtimeId: lane.runtime, providerId: lane.provider ?? null, modelId: lane.model ?? null, reasoning: lane.effort ?? null }, snapshot);
-        if (choice.providerId) lane.provider = choice.providerId;
-        if (choice.modelId) lane.model = choice.modelId;
-        if (choice.reasoning) lane.effort = choice.reasoning;
-      } catch (error) {
-        if (!(error instanceof MultiModelError)) throw error;
-        errors.push({
-          code: 'plan_invalid', path: `lanes[${index}].${error.message.startsWith('Provider') ? 'provider' : 'model'}`, message: error.message,
-          fix: 'Use a provider and model from list_ready_models, or leave them out for the runtime\'s default',
-        });
-      }
-    }
-    if (errors.length > 0) throw new GraphPlanRejected(errors);
-    return plan;
-  }
-
   /** The caller's turn the proposal belongs to, and the user's message a fork is cut at; refused inside a synthesis or finish. */
   private proposalAnchor(caller: MultiModelToolCaller, nodeId: string, ownerUserId: string): {
     turn: { turnId: string; messageId: string } | null; callerTurnId: string | null; askMessageId: string | null;
@@ -694,16 +391,15 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
       : this.deps.chat.resolveActiveInvocationAnchor({ runtimeSessionId: caller.runtimeSessionId, nodeId, ownerUserId, runtimeToolCallId: null });
   }
 
-  /** Under the caller lock: refused while a run of the caller runs; every earlier proposal but `revised` is cancelled as replaced. */
-  private async replaceProposals(nodeId: string, revised?: string): Promise<void> {
+  /** Under the caller lock: refused while a run of the caller runs; every earlier proposal is cancelled as replaced. */
+  private async replaceProposals(nodeId: string): Promise<void> {
     if (this.deps.store.listRunsForCaller(nodeId, ['running']).length > 0) {
       throw conflict('refused', 'A multi-model run is already running in this thread. Wait for it, or ask the user to stop it');
     }
     for (const older of this.deps.store.listRunsForCaller(nodeId, ['proposed'])) {
-      if (older.id === revised) continue;
       await this.kernel.mutate(older.id, (record) => {
         if (record.status !== 'proposed') return false;
-        this.end(record, 'cancelled', DETAIL.replaced);
+        this.finish(record, 'cancelled', DETAIL.replaced);
       });
     }
   }
@@ -743,7 +439,7 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     if (!Array.isArray(raw.threads) || raw.threads.length < 1 || raw.threads.length > MULTI_MODEL_LIMITS.threads) {
       throw await withReadyList(invalid(`threads must list 1-${MULTI_MODEL_LIMITS.threads} branches`));
     }
-    const reviewRounds = raw.reviewRounds === undefined ? 1 : raw.reviewRounds;
+    const reviewRounds = raw.reviewRounds === undefined ? 0 : raw.reviewRounds;
     if (typeof reviewRounds !== 'number' || !Number.isInteger(reviewRounds) || reviewRounds < 0 || reviewRounds > MULTI_MODEL_LIMITS.reviewRounds) {
       throw await withReadyList(invalid(`reviewRounds must be an integer 0-${MULTI_MODEL_LIMITS.reviewRounds}`));
     }
@@ -902,98 +598,24 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     const record = await this.kernel.mutate(runId, (r) => {
       if (r.status === 'cancelled' && r.startedAt === null) return false;
       if (r.status !== 'proposed') throw conflict('not_proposed', 'The plan has already started or ended');
-      this.end(r, 'cancelled', null);
+      this.finish(r, 'cancelled', null);
     });
     return this.kernel.runOf(record);
   }
 
-  /** Stop all: a multi-model run's, or a workflow run's, paused for its budget too. */
+  /** Stop all of a multi-model run. */
   async stopAll(ownerUserId: string, runId: string): Promise<WorkflowRunDtoV1> {
     this.kernel.requireRun(ownerUserId, runId);
     const record = await this.kernel.mutate(runId, (r, fx) => {
       if (r.status === 'cancelled') return false;
       if (r.status !== 'running') throw conflict('not_running', 'This run is not running');
-      if (isGraphRun(r)) this.graph.stop(r, fx, DETAIL.stopped);
-      else this.applyStopAll(r, fx, DETAIL.stopped);
+      this.applyStopAll(r, fx, DETAIL.stopped);
     });
     return this.kernel.runOf(record);
   }
 
-  /**
-   * A workflow plan's Start, with the autonomy the user confirmed on its card
-   * (never above the caller's own) and an optional token budget. Refused with
-   * revision_mismatch when the plan changed since the card showed
-   * `expectedRevision`.
-   */
-  async startRunV2(ownerUserId: string, runId: string, opts: {
-    expectedRevision: number; autonomy: { mode: ChatPermissionMode; approveForMe: boolean }; budgetTokens?: number;
-  }): Promise<WorkflowRunDtoV1> {
-    const first = this.kernel.requireRun(ownerUserId, runId);
-    if (opts.budgetTokens !== undefined && (!Number.isSafeInteger(opts.budgetTokens) || opts.budgetTokens <= 0)) {
-      throw invalid('budgetTokens must be a whole number of tokens above 0');
-    }
-    return this.kernel.withCaller(first.callerNodeId, async () => {
-      let unavailable = null as MultiModelError | null;
-      const record = await this.mutateGraph(runId, (r, fx) => {
-        if (r.status === 'running') return false;
-        if (r.status !== 'proposed') throw conflict('not_proposed', 'The plan has already ended');
-        if (r.plan.planRevision !== opts.expectedRevision) {
-          throw new MultiModelError('revision_mismatch', `The plan changed; review revision ${r.plan.planRevision} before starting it`, 409);
-        }
-        if (this.cancelIfCallerGone(r)) {
-          unavailable = conflict('caller_unavailable', r.state.statusDetail ?? DETAIL.removed);
-          return;
-        }
-        if (this.otherRunning(r)) throw conflict('already_running', 'Another multi-model run is already running in this chat');
-        this.graph.start(r, fx, opts);
-      });
-      if (unavailable) throw unavailable;
-      return this.kernel.runOf(record);
-    });
-  }
-
-  /**
-   * The user saves the run's preset draft `draftRevision`: a new preset for
-   * every workspace of the owner's, or the one it overwrites, one revision up.
-   */
-  async confirmPresetDraft(ownerUserId: string, runId: string, draftRevision: number): Promise<WorkflowRunDtoV1> {
-    this.kernel.requireRun(ownerUserId, runId);
-    let saved: SavePresetResult | undefined;
-    return this.kernel.runOf(await this.mutateGraph(runId, (r) => {
-      const draft = openDraft(r, draftRevision);
-      // A save the run's write lost is tried again after a reload; the preset is saved once.
-      saved ??= savePreset({ ownerUserId, workspaceId: draft.overwrites?.workspaceId ?? null }, draft.preset, this.now(), draft.overwrites?.revision);
-      if (!saved.ok) {
-        throw new MultiModelError('revision_mismatch', saved.code === 'name_taken'
-          ? `A preset named "${draft.preset.name}" was saved after this draft; ask for a draft that updates it`
-          : `The preset "${draft.preset.name}" changed after this draft; ask for a new draft`, 409);
-      }
-      answerDraft(draft, 'saved', saved.preset.revision);
-    }));
-  }
-
-  async discardPresetDraft(ownerUserId: string, runId: string, draftRevision: number): Promise<WorkflowRunDtoV1> {
-    this.kernel.requireRun(ownerUserId, runId);
-    return this.kernel.runOf(await this.mutateGraph(runId, (r) => { answerDraft(openDraft(r, draftRevision), 'discarded'); }));
-  }
-
-  /** The user skips a workflow step: skipped at once, its approval withdrawn, then its turn cancelled. */
-  async skipStep(ownerUserId: string, runId: string, stepId: string): Promise<WorkflowRunDtoV1> {
-    this.kernel.requireRun(ownerUserId, runId);
-    return this.kernel.runOf(await this.mutateGraph(runId, (r, fx) => this.graph.skip(r, stepId, fx)));
-  }
-
-  /** A workflow run paused for its budget goes on with half of its first limit more. */
-  async continueBudget(ownerUserId: string, runId: string): Promise<WorkflowRunDtoV1> {
-    this.kernel.requireRun(ownerUserId, runId);
-    return this.kernel.runOf(await this.mutateGraph(runId, (r, fx) => this.graph.continueBudget(r, fx)));
-  }
-
   async retryRun(ownerUserId: string, runId: string): Promise<WorkflowRunDtoV1> {
     const first = this.kernel.requireRun(ownerUserId, runId);
-    if (isGraphRun(first)) {
-      return this.kernel.withCaller(first.callerNodeId, async () => this.kernel.runOf(await this.mutateGraph(runId, (r, fx) => this.graph.retry(r, fx))));
-    }
     return this.kernel.withCaller(first.callerNodeId, async () => {
       const record = await this.mutate(runId, (r, fx) => {
         if (r.status === 'running') return false;
@@ -1102,37 +724,28 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
     return thread;
   }
 
-  /**
-   * proposed: Start/Cancel (a workflow plan Cancel only: its Start needs the
-   * autonomy the user confirms); running: Stop all; a workflow run paused for
-   * its budget: Continue and Stop; otherwise none. Registered only on change
-   * (each registration commits).
-   */
-  private syncControls(record: AnyRunRecord): void {
-    const graph = isGraphRun(record);
-    const kind = record.status === 'proposed' ? 'proposed'
-      : record.status === 'running' ? (graph && record.state.phase === 'paused' ? 'paused' : 'running') : 'none';
+  /** proposed: Start/Cancel; running: Stop all; otherwise none. Registered only on change (each registration commits). */
+  private syncControls(record: MultiModelRunRecord): void {
+    const kind = record.status === 'proposed' ? 'proposed' : record.status === 'running' ? 'running' : 'none';
     if (this.controls.get(record.id) === kind) return;
     this.controls.set(record.id, kind);
     const { ownerUserId, id } = record;
-    const stop = async () => { await this.stopAll(ownerUserId, id); };
     this.deps.hub.registerControls(ownerUserId, 'michi', record.nativeId, kind === 'proposed'
-      ? { ...(graph ? {} : { resume: async () => { await this.startRun(ownerUserId, id); } }), stop: async () => { await this.cancelProposal(ownerUserId, id); } }
-      : kind === 'paused' ? { resume: async () => { await this.continueBudget(ownerUserId, id); }, stop }
-      : kind === 'running' ? { stop } : {});
+      ? { resume: async () => { await this.startRun(ownerUserId, id); }, stop: async () => { await this.cancelProposal(ownerUserId, id); } }
+      : kind === 'running' ? { stop: async () => { await this.stopAll(ownerUserId, id); } } : {});
   }
 
   // ---- State transitions (synchronous, over the record inside mutate) ----
 
-  private otherRunning(record: AnyRunRecord): boolean {
+  private otherRunning(record: MultiModelRunRecord): boolean {
     return this.deps.store.listRunsForCaller(record.callerNodeId, ['running']).some((other) => other.id !== record.id);
   }
 
   /** A proposed plan whose caller is gone is cancelled; true when it was. */
-  private cancelIfCallerGone(record: AnyRunRecord): boolean {
+  private cancelIfCallerGone(record: MultiModelRunRecord): boolean {
     const gone = callerUnavailable(record.callerNodeId, record.workspaceId);
     if (!gone) return false;
-    this.end(record, 'cancelled', gone === 'moved' ? DETAIL.moved : DETAIL.removed);
+    this.finish(record, 'cancelled', gone === 'moved' ? DETAIL.moved : DETAIL.removed);
     return true;
   }
 
@@ -1235,7 +848,7 @@ export class MultiModelOrchestrator implements Pick<MultiModelToolPort, 'propose
 
   private mayStart(runId: string, key: string | null): boolean {
     const record = this.records.get(runId);
-    return !isGraphRun(record) && this.mayStartOn(record, key);
+    return this.mayStartOn(record, key);
   }
 
   /** A queued step the open queue refused to launch settles without a child. */

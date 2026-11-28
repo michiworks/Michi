@@ -85,6 +85,7 @@ import {
   type CompanionWatchUntil,
 } from './repository';
 import { getCompanionSettings, parsePipelineNames, patchCompanionSettings, previewCompanionSettings, type CompanionSettingsPatch } from './settings';
+import { describeWatch, parseWatchInput, updatedWatches, type CompanionWatchDraft } from './watchKinds';
 import {
   CompanionSendRefusal,
   checkCompanionSend,
@@ -96,8 +97,11 @@ import {
 
 export const COMPANION_CARD_KINDS: readonly CompanionCardKind[] = Object.freeze([
   'group.add', 'goal.add', 'goal.update', 'goal.remove', 'source.update', 'pipeline.watch',
-  'conversation.start', 'reminder.add', 'watch.add', 'rules.update', 'session.send',
+  'conversation.start', 'reminder.add', 'watch.add', 'watches.update', 'rules.update', 'session.send',
 ]);
+
+/** Watches one watches.update card may add or remove. */
+const MAX_WATCH_CHANGES_PER_CARD = 10;
 
 /** Cards waiting on the user at once. */
 export const COMPANION_MAX_PENDING_CARDS = 8;
@@ -182,7 +186,7 @@ function quoted(text: string, max = 80): string {
 }
 
 /** The settings change a settings card means. */
-function settingsPatchOf(kind: CompanionCardKind, payload: Payload): CompanionSettingsPatch {
+function settingsPatchOf(kind: CompanionCardKind, payload: Payload, now: number = Date.now()): CompanionSettingsPatch {
   switch (kind) {
     case 'source.update':
       return { sources: { [payload.source as CompanionConfigurableSource]: { enabled: payload.enabled as boolean } } };
@@ -191,6 +195,12 @@ function settingsPatchOf(kind: CompanionCardKind, payload: Payload): CompanionSe
       const watch = getCompanionSettings().sources.pipeline.watch.filter((name) => !remove.has(name));
       for (const name of (payload.add as string[] | undefined) ?? []) if (!watch.includes(name)) watch.push(name);
       return { sources: { pipeline: { watch: parsePipelineNames(watch) } } };
+    }
+    case 'watches.update': {
+      // A card is the agent's proposal: what it adds is the agent's, even once the user applied it.
+      const add = ((payload.add as unknown[] | undefined) ?? []).map((entry, index) => parseWatchInput(entry, `add[${index}]`));
+      const watches = updatedWatches(getCompanionSettings().watches, add, (payload.remove as string[] | undefined) ?? [], 'agent', now);
+      return { watches };
     }
     default:
       throw new Error(`${kind} is not a settings card`);
@@ -270,6 +280,36 @@ function validatePayload(kind: CompanionCardKind, raw: unknown, now: number): Pa
       if (add.length > 0) result.add = add;
       if (remove.length > 0) result.remove = remove;
       previewSettings(() => settingsPatchOf(kind, result));
+      return result;
+    }
+    case 'watches.update': {
+      const payload = fields(raw, [], ['add', 'remove']);
+      if (payload.add !== undefined && !Array.isArray(payload.add)) throw invalidRequest('payload: add must be a list of watches');
+      if (payload.remove !== undefined && (!Array.isArray(payload.remove) || payload.remove.some((id) => typeof id !== 'string'))) {
+        throw invalidRequest('payload: remove must be a list of watch ids');
+      }
+      const add: CompanionWatchDraft[] = ((payload.add as unknown[] | undefined) ?? []).map((entry, index) => asPayload(() => parseWatchInput(entry, `add[${index}]`)));
+      const remove = [...new Set((payload.remove as string[] | undefined) ?? [])];
+      if (add.length === 0 && remove.length === 0) throw invalidRequest('payload: add or remove at least one watch');
+      if (add.length + remove.length > MAX_WATCH_CHANGES_PER_CARD) throw invalidRequest(`payload: at most ${MAX_WATCH_CHANGES_PER_CARD} changes a card`);
+      const current = getCompanionSettings().watches;
+      const unknownId = remove.find((id) => !current.some((watch) => watch.id === id));
+      if (unknownId !== undefined) throw invalidRequest(`payload: nothing is watched as ${unknownId}`);
+      if (add.some((watch) => remove.includes(watch.id))) throw invalidRequest('payload: a watch cannot be added and removed at once');
+      const result: Payload = {};
+      if (add.length > 0) {
+        result.add = add.map((watch) => ({
+          // A rule's subject is what its parts make (parseWatchInput leaves a given one out).
+          kind: watch.kind, ...(watch.kind === 'cr.rule' ? {} : { subject: watch.subject }),
+          ...(watch.authors?.length ? { authors: watch.authors } : {}),
+          ...(watch.reviewers?.length ? { reviewers: watch.reviewers } : {}),
+          ...(watch.packages.length > 0 ? { packages: watch.packages } : {}),
+          ...(watch.kind !== 'pipeline' ? { notify: watch.notify } : {}),
+          ...(watch.note !== null ? { note: watch.note } : {}),
+        }));
+      }
+      if (remove.length > 0) result.remove = remove;
+      previewSettings(() => settingsPatchOf(kind, result, now));
       return result;
     }
     case 'conversation.start': {
@@ -404,6 +444,19 @@ function summarize(kind: CompanionCardKind, payload: Payload): string {
       if (remove.length > 0) parts.push(`Stop watching ${remove.join(', ')}`);
       return parts.join('; ');
     }
+    case 'watches.update': {
+      const add = ((payload.add as unknown[] | undefined) ?? []).map((entry, index) => parseWatchInput(entry, `add[${index}]`));
+      const current = getCompanionSettings().watches;
+      const remove = ((payload.remove as string[] | undefined) ?? []).map((id) => current.find((watch) => watch.id === id));
+      const parts: string[] = [];
+      const added = add.filter((watch) => !current.some((other) => other.id === watch.id));
+      const changed = add.filter((watch) => current.some((other) => other.id === watch.id));
+      if (added.length > 0) parts.push(`Watch ${added.map(describeWatch).join('; ')}`);
+      if (changed.length > 0) parts.push(`Change the watch on ${changed.map(describeWatch).join('; ')}`);
+      const gone = remove.filter((watch): watch is NonNullable<typeof watch> => !!watch);
+      if (gone.length > 0) parts.push(`Stop watching ${gone.map(describeWatch).join('; ')}`);
+      return parts.join('; ') || 'Change what Michi watches';
+    }
     case 'conversation.start': {
       const workspace = getWorkspace(payload.workspaceId as string)?.name.replace(/\s+/g, ' ').trim() || 'Untitled';
       return `Start a conversation in ${quoted(workspace, 60)}: ${quoted(payload.title as string)} (${COMPANION_DELEGATION_NOTE})`;
@@ -517,7 +570,8 @@ function applyEffect(kind: CompanionCardKind, payload: Payload, now: number): Co
       return ['rules'];
     case 'source.update':
     case 'pipeline.watch':
-      patchCompanionSettings(settingsPatchOf(kind, payload));
+    case 'watches.update':
+      patchCompanionSettings(settingsPatchOf(kind, payload, now), now);
       return ['settings'];
     default:
       throw new Error(`${kind} has no immediate effect`);

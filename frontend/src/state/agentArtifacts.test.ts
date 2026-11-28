@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
-  ARTIFACT_MANIFEST_MAX, ARTIFACT_TOOLS_FAILURE_TTL_MS, ARTIFACT_TOOLS_PROBE_WAIT_MS, artifactManifestForBackend, backendHasArtifactTools,
+  ARTIFACT_MANIFEST_MAX, ARTIFACT_TOOLS_FAILURE_TTL_MS, ARTIFACT_TOOLS_PROBE_WAIT_MS, artifactManifestForBackend,
   buildArtifactManifest, deletedArtifactId, knownArtifactManifest,
 } from './agentArtifacts';
 import { reduceProject } from './chatReducers';
@@ -97,13 +97,15 @@ describe('artifactManifestForBackend', () => {
   it('an older backend, which does not advertise them, gets the full list', async () => {
     probe.mockResolvedValue(capabilities());
     expect(await artifactManifestForBackend('remote-old', shelf)).toEqual(buildArtifactManifest(shelf, false));
-    expect(await backendHasArtifactTools('remote-old')).toBe(false);
+    expect(await artifactManifestForBackend('remote-old', shelf)).toEqual(buildArtifactManifest(shelf, false));
     expect(probe).toHaveBeenCalledTimes(1);
   });
 
-  it('a failed probe sends the full list and is asked again next time', async () => {
+  it('a failed probe sends the full list and is asked again next time, without that send waiting for it', async () => {
     probe.mockRejectedValueOnce(new Error('unreachable')).mockResolvedValue(capabilities({ artifactTools: 'v1' }));
     expect(await artifactManifestForBackend('remote-flaky', shelf)).toEqual(buildArtifactManifest(shelf, false));
+    expect(await artifactManifestForBackend('remote-flaky', shelf)).toEqual(buildArtifactManifest(shelf, false));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(await artifactManifestForBackend('remote-flaky', shelf)).toEqual(buildArtifactManifest(shelf, true));
     expect(probe).toHaveBeenCalledTimes(2);
   });
@@ -114,15 +116,6 @@ describe('artifactManifestForBackend', () => {
     const manifest = artifactManifestForBackend('remote-slow', shelf);
     await vi.advanceTimersByTimeAsync(ARTIFACT_TOOLS_PROBE_WAIT_MS);
     expect(await manifest).toEqual(buildArtifactManifest(shelf, false));
-  });
-
-  it('asks again once the answer is old: the backend may have been updated', async () => {
-    vi.useFakeTimers();
-    probe.mockResolvedValueOnce(capabilities()).mockResolvedValue(capabilities({ artifactTools: 'v1' }));
-    expect(await backendHasArtifactTools('remote-updated')).toBe(false);
-    vi.setSystemTime(Date.now() + 6 * 60_000);
-    expect(await backendHasArtifactTools('remote-updated')).toBe(true);
-    expect(probe).toHaveBeenCalledTimes(2);
   });
 
   /** The manifest, and whether it had settled once `ms` of fake time passed. */
@@ -193,7 +186,7 @@ describe('artifactManifestForBackend', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it('knownArtifactManifest answers at once only when no probe is needed', async () => {
+  it('knownArtifactManifest answers at once unless the backend was never asked', async () => {
     vi.useFakeTimers();
     expect(knownArtifactManifest('remote-known', [])).toEqual({});
     expect(knownArtifactManifest('remote-known', undefined)).toEqual({});
@@ -203,9 +196,20 @@ describe('artifactManifestForBackend', () => {
     probe.mockResolvedValue(capabilities({ artifactTools: 'v1' }));
     await artifactManifestForBackend('remote-known', shelf);
     expect(knownArtifactManifest('remote-known', shelf)).toEqual(buildArtifactManifest(shelf, true));
-    // An old answer needs a refresh first.
+    expect(probe).toHaveBeenCalledTimes(1);
+    // An old answer is still used in the same tick, and starts its refresh.
     vi.setSystemTime(Date.now() + 6 * 60_000);
-    expect(knownArtifactManifest('remote-known', shelf)).toBeUndefined();
+    expect(knownArtifactManifest('remote-known', shelf)).toEqual(buildArtifactManifest(shelf, true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probe).toHaveBeenCalledTimes(2);
+  });
+
+  it('knownArtifactManifest answers in the same tick after a failure, with the full list', async () => {
+    probe.mockRejectedValueOnce(new Error('unreachable')).mockReturnValue(new Promise(() => {}));
+    await artifactManifestForBackend('remote-known-down', shelf);
+    expect(knownArtifactManifest('remote-known-down', shelf)).toEqual(buildArtifactManifest(shelf, false));
+    await Promise.resolve();
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 
   it('a workspace without artifacts needs no probe', async () => {

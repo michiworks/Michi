@@ -715,7 +715,7 @@ for (const cell of cells) test(`deterministic long conversation ${cell.messages}
   page.setDefaultTimeout(30_000);
   await page.setViewportSize({ width: 3000, height: 900 });
   await bootHeavyWorkspace(page, PANE_COUNT);
-  if (RUN_COUNT) await expect(page.getByTestId('agent-run-card')).toHaveCount(RUN_COUNT, { timeout: 30_000 });
+  if (RUN_COUNT) await expect(page.getByTestId('subagent-card')).toHaveCount(RUN_COUNT, { timeout: 30_000 });
   for (let replicate = -1; replicate < REPLICATES; replicate += 1) {
     console.log(`[long-perf] begin ${MESSAGE_COUNT}/${PANE_COUNT}/${RUN_COUNT} replicate ${replicate}`);
     await measureWithCounters(page, `${MESSAGE_COUNT}m-${PANE_COUNT}p-${RUN_COUNT}r-${replicate < 0 ? 'warmup' : `sample${replicate + 1}`}`, PANE_COUNT, async () => {

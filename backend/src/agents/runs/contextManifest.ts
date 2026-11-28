@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { AgentRunContextEntryV1, AgentRunContextManifestV1 } from 'michi-shared';
 
 function identity(entry: AgentRunContextEntryV1): string {
@@ -16,9 +15,4 @@ export function normalizeContextManifest(manifest: AgentRunContextManifestV1): A
   const identities = entries.map(identity);
   if (new Set(identities).size !== identities.length) throw new Error('context manifest contains duplicate identities');
   return { ...manifest, entries };
-}
-
-export function contextManifestHash(manifest: AgentRunContextManifestV1): string {
-  const normalized = normalizeContextManifest(manifest);
-  return createHash('sha256').update(JSON.stringify(normalized.entries)).digest('hex');
 }

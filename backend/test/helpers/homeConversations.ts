@@ -15,6 +15,10 @@ export interface SeedTurn {
   replyBlocks?: unknown[];
   /** Marks the turn's user message as a scheduled job's input. */
   scheduledJobId?: string;
+  /** More of the user message's metadata, e.g. a `threadMessage` (another thread's agent sent it). */
+  userMetadata?: Record<string, unknown>;
+  /** The node counted this turn as a completion, as its finalize does (nodes.last_completed_turn_id, migration 0064). */
+  counted?: boolean;
 }
 
 export interface SeedConversation {
@@ -49,14 +53,19 @@ export function seedConversation(input: SeedConversation): void {
     const id = turn.id ?? `${input.nodeId}-t${index}`;
     const userId = `${id}-u`;
     const replyId = `${id}-a`;
+    const metadata = { ...turn.userMetadata, ...(turn.scheduledJobId ? { scheduledJobId: turn.scheduledJobId } : {}) };
     message.run(userId, input.nodeId, 'user', turn.userText ?? `Question ${index}`, seq++, turn.startedAt,
-      turn.scheduledJobId ? JSON.stringify({ scheduledJobId: turn.scheduledJobId }) : null, null);
+      Object.keys(metadata).length ? JSON.stringify(metadata) : null, null);
     message.run(replyId, input.nodeId, 'assistant', turn.reply ?? '', seq++, turn.startedAt + 1, null,
       turn.replyBlocks ? JSON.stringify(turn.replyBlocks) : null);
     const completedAt = turn.status === 'active' ? null : turn.completedAt ?? turn.startedAt + 10;
     db.prepare(`INSERT INTO turns(turn_id,node_id,user_message_id,assistant_message_id,status,stop_reason,error,started_at,completed_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, input.nodeId, userId, replyId, turn.status, turn.stopReason ?? null, turn.error ?? null,
       turn.startedAt, completedAt, turn.updatedAt ?? completedAt ?? turn.startedAt);
+    if (turn.counted) {
+      db.prepare('UPDATE nodes SET completion_seq = completion_seq + 1, last_completed_at = ?, last_completed_turn_id = ? WHERE id = ?')
+        .run(completedAt, id, input.nodeId);
+    }
   });
   if (input.userMessageAt !== undefined) message.run(`${input.nodeId}-later`, input.nodeId, 'user', 'Later', seq++, input.userMessageAt, null, null);
 }

@@ -128,7 +128,9 @@ export const NODE_SQL = {
 
 /**
  * A completed turn counts toward the node's completion facts (and so its
- * unread mark) when it left something to read (turnLeftAnswer).
+ * unread mark) when it left something to read (turnLeftAnswer), unless it is
+ * a silent collaboration turn (shared collaborationTurn.ts; the finalize in
+ * turnPersistence.core.ts reads who started it).
  */
 export function completedWithAnswer(snapshot: DurableTurnSnapshot): boolean {
   return snapshot.status === 'completed'

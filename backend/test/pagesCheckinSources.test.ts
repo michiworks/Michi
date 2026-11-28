@@ -240,7 +240,7 @@ describe('a check-in source opens the post after its node is purged', () => {
     const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Plan' });
     insertBlock(page.id, chatTurn('n-other', 'turn-other'), 'From a chat.');
     const read = getPage(page.id, OWNER);
-    assert.equal(presentPage(read, OWNER), read);
+    assert.deepEqual(presentPage(read, OWNER), read);
   });
 
   test('history, suggestions and review results open the post too', () => {

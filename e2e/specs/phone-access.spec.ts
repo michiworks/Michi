@@ -27,12 +27,12 @@ test('Tailscale setup guides login and HTTPS consent before showing a private re
   await bootWithWorkspace(page, 'Phone access');
   await openSettings(page, 'General');
   const section = page.locator('.mobile-access');
-  await expect(section.getByRole('button', { name: 'Enable phone access' })).toBeDisabled();
+  await expect(section.getByRole('switch', { name: 'Phone access' })).toBeDisabled();
   await section.getByRole('button', { name: 'Connect Tailscale', exact: true }).click();
   await expect(section.getByRole('button', { name: 'Continue Tailscale sign-in' })).toBeVisible();
   status = { ...status, tailscale: { state: 'ready', account: 'owner@example.com' } };
-  await expect(section.getByRole('button', { name: 'Enable phone access' })).toBeEnabled();
-  await section.getByRole('button', { name: 'Enable phone access' }).click();
+  await expect(section.getByRole('switch', { name: 'Phone access' })).toBeEnabled();
+  await section.getByRole('switch', { name: 'Phone access' }).click();
   await expect(section.getByRole('button', { name: 'Allow Tailscale HTTPS' })).toBeVisible();
   await expect(section.getByRole('img')).toHaveCount(0);
   status = { ...status, state: 'connected', url, tailscale: { state: 'ready', account: 'owner@example.com' } };
@@ -50,7 +50,7 @@ test('Tailscale setup guides login and HTTPS consent before showing a private re
   await expect(section.getByRole('img')).toBeVisible();
   await expect.poll(() => section.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await section.screenshot({ path: resolve(evidence, 'phone.png') });
-  await section.getByRole('button', { name: 'Turn off' }).click();
+  await section.getByRole('switch', { name: 'Phone access' }).click();
   await expect(section.getByRole('img')).toHaveCount(0);
   // The phone drawer may ask for the link again; the order is what matters.
   expect([...new Set(actions)]).toEqual(['/login', '/start', '/link', '/stop']);

@@ -27,6 +27,8 @@ interface UseProjectActionsArgs {
   setProjects: Dispatch<SetStateAction<Project[]>>;
   setActiveProjectId: Dispatch<SetStateAction<string | null>>;
   setNodes: Dispatch<SetStateAction<Record<string, ChatNodeState>>>;
+  /** Moves the structure version: nodes removed outside dispatch are a structural change. */
+  bumpStructureVersion?: () => void;
 }
 
 export function useProjectActions({
@@ -37,6 +39,7 @@ export function useProjectActions({
   setProjects,
   setActiveProjectId,
   setNodes,
+  bumpStructureVersion,
 }: UseProjectActionsArgs) {
   const createProject = useCallback(
     async (name?: string, cwd?: string, initFolders?: FolderEntry[], backendConnectionId?: string) => {
@@ -251,6 +254,7 @@ export function useProjectActions({
       for (const nid of dead.chatIds) delete next[nid];
       nodesRef.current = next;
       setNodes(next);
+      bumpStructureVersion?.();
     }
     // Returns the deletion Promise so Empty Trash can await all in-flight
     // workspace deletes before clearing local state and re-enabling sync.
@@ -260,7 +264,7 @@ export function useProjectActions({
       console.warn('deleteWorkspace failed:', err);
       throw err;
     });
-  }, [nodesRef, projects, setNodes, setProjects]);
+  }, [bumpStructureVersion, nodesRef, projects, setNodes, setProjects]);
 
   const selectProject = useCallback((projectId: string) => {
     setActiveProjectId(projectId);

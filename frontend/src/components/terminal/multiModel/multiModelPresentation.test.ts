@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { MultiModelRunView, MultiModelStepStatus, MultiModelThreadView } from 'michi-shared';
 import {
+  plainSummary,
   addendumOutcome,
+  answersAreIn,
   approvalForRow,
   approvalKindWord,
   approvalText,
   childNodeIds,
-  collapsedSummary,
   defaultOpenStep,
   fixesAtStep,
   formatDuration,
   isLongApproval,
-  isThreadReplaceable,
-  isThreadRetryable,
-  isThreadStoppable,
   lateWork,
   liveThreads,
   permissionText,
@@ -22,6 +20,7 @@ import {
   runtimeGlyph,
   stepIcon,
   stepLabel,
+  stepCount,
   stepProgress,
   stepStates,
   synthesisNote,
@@ -117,30 +116,33 @@ describe('multi-model presentation', () => {
     expect(defaultOpenStep(view('interrupted', [thread('t1', 'Codex', ['interrupted', 'pending']), thread('t2', 'Pi', ['completed', 'pending'])]))).toBe(0);
   });
 
-  it('summarizes a collapsed step', () => {
-    const live = view('running', [
-      thread('t1', 'Codex', ['waiting']), thread('t2', 'Kiro', ['running']), thread('t3', 'Pi', ['completed']), thread('t4', 'Crew', ['failed']),
-    ]);
-    expect(collapsedSummary(live, 0)).toEqual([
-      { text: 'Codex waits for your approval', tone: 'select' }, { text: 'Kiro answering', tone: 'run' },
-      { text: 'Pi answered' }, { text: 'Crew failed', tone: 'danger' },
-    ]);
-    const ended = view('running', [thread('t1', 'Codex', ['completed', 'running']), thread('t2', 'Kiro', ['failed', 'skipped']), thread('t3', 'Pi', ['completed', 'completed'])]);
-    expect(collapsedSummary(ended, 0).map((part) => part.text).join(' · ')).toBe('3 branches · 2 answered · Kiro failed');
-    expect(collapsedSummary(ended, 1)).toEqual([{ text: 'Codex reviewing', tone: 'run' }, { text: 'Pi revised' }]);
-    const reviewed = view('completed', [thread('t1', 'Codex', ['completed', 'completed']), thread('t2', 'Pi', ['completed', 'completed'])]);
-    expect(collapsedSummary(reviewed, 1).map((part) => part.text).join(' · ')).toBe('2 branches read each other\'s answers and revised their conclusions');
-    const alone = view('completed', [thread('t1', 'Codex', ['completed', 'skipped']), thread('t2', 'Pi', ['failed', 'skipped'])]);
-    expect(collapsedSummary(alone, 1).map((part) => part.text).join(' · ')).toBe('Skipped · only one answer');
-    const none = view('failed', [thread('t1', 'Codex', ['failed', 'skipped']), thread('t2', 'Pi', ['failed', 'skipped'])]);
-    expect(collapsedSummary(none, 1).map((part) => part.text).join(' · ')).toBe('Skipped · no answers');
-    // A restart during the review: nobody revised, so the line must not say they did.
-    const cutOff = view('interrupted', [thread('t1', 'Codex', ['completed', 'interrupted']), thread('t2', 'Pi', ['completed', 'interrupted'])]);
-    expect(collapsedSummary(cutOff, 1).map((part) => part.text).join(' · ')).toBe('2 branches · 0 revised · 2 interrupted');
-    const mixed = view('completed', [thread('t1', 'Codex', ['completed', 'completed']), thread('t2', 'Pi', ['completed', 'stopped']), thread('t3', 'Kiro', ['completed', 'failed'])]);
-    expect(collapsedSummary(mixed, 1).map((part) => part.text).join(' · ')).toBe('3 branches · 1 revised · 1 stopped · Kiro failed');
-    const answerCut = view('interrupted', [thread('t1', 'Codex', ['interrupted']), thread('t2', 'Pi', ['completed'])]);
-    expect(collapsedSummary(answerCut, 0).map((part) => part.text).join(' · ')).toBe('2 branches · 1 answered · 1 interrupted');
+  it('puts the answers side by side once every branch has ended, whatever became of the synthesis', () => {
+    const answered = [thread('t1', 'Codex', ['completed', 'completed']), thread('t2', 'Pi', ['completed', 'skipped'])];
+    const failedBranch = [thread('t1', 'Codex', ['completed', 'completed']), thread('t2', 'Pi', ['failed', 'skipped'])];
+    expect(answersAreIn(view('completed', failedBranch, { synthesis: { status: 'completed' } }))).toBe(true);
+    for (const status of ['queued', 'running'] as const) {
+      expect(answersAreIn(view('running', answered, { synthesis: { status } })), status).toBe(true);
+      // A branch failed before the synthesis began: its Retry is behind the Answer step.
+      expect(answersAreIn(view('running', failedBranch, { synthesis: { status } })), status).toBe(true);
+    }
+    expect(answersAreIn(view('failed', answered, { synthesis: { status: 'failed' } }))).toBe(true);
+    expect(answersAreIn(view('cancelled', answered, { synthesis: { status: 'cancelled' } }))).toBe(true);
+    expect(answersAreIn(view('interrupted', answered, { synthesis: { status: 'interrupted' } }))).toBe(true);
+    // The synthesis began after a branch failed, was stopped or was interrupted, and then ended without an answer.
+    expect(answersAreIn(view('failed', failedBranch, { synthesis: { status: 'failed' } }))).toBe(true);
+    expect(answersAreIn(view('cancelled', [answered[0], thread('t2', 'Pi', ['stopped', 'skipped'])], { synthesis: { status: 'cancelled' } }))).toBe(true);
+    expect(answersAreIn(view('interrupted', [answered[0], thread('t2', 'Pi', ['interrupted', 'skipped'])], { synthesis: { status: 'interrupted' } }))).toBe(true);
+    // A branch still answers, waits or is queued, or only its review is to come.
+    for (const status of ['running', 'waiting', 'queued', 'pending'] as const) {
+      expect(answersAreIn(view('running', [answered[0], thread('t2', 'Pi', ['completed', status])])), status).toBe(false);
+    }
+    // Late work: a branch answers after the synthesis was written.
+    expect(answersAreIn(view('running', [answered[0], thread('t2', 'Pi', ['running'], { late: true })], { synthesis: { status: 'completed' } }))).toBe(false);
+    // A run that ended before its synthesis began opens the step its Retry is on.
+    expect(answersAreIn(view('failed', failedBranch))).toBe(false);
+    expect(answersAreIn(view('cancelled', [answered[0], thread('t2', 'Pi', ['completed', 'stopped'])]))).toBe(false);
+    expect(answersAreIn(view('running', failedBranch))).toBe(false);
+    expect(answersAreIn(view('proposed', [thread('t1', 'Codex', [])]))).toBe(false);
   });
 
   it('attaches an approval to exactly one row and names its kind', () => {
@@ -194,6 +196,9 @@ describe('multi-model presentation', () => {
       // A deleted branch's review cannot run again: only Replace model applies (its answer re-runs on a new branch).
       const gone = thread('t1', 'Codex', ['completed', 'stopped'], { branchGone: true });
       expect(threadActions(view('running', [gone]), gone)).toEqual({ replace: enabled });
+      // A deleted branch whose answer failed can answer again on a new branch.
+      const goneFailed = thread('t1', 'Codex', ['failed', 'skipped'], { branchGone: true });
+      expect(threadActions(view('running', [goneFailed]), goneFailed)).toEqual({ retry: enabled, replace: enabled });
     });
 
     it('Retry and Replace model wait while a stopped run settles; a command in flight holds all; read-only has none', () => {
@@ -245,13 +250,13 @@ describe('multi-model presentation', () => {
     });
   });
 
-  it("counts a review's rows that took part (not skipped, started) the same way in its header and its summary", () => {
+  it("counts a review's rows that took part (not skipped, started) the same way in the drawer's header and the card's stepper", () => {
     // C answered and its branch was deleted while A and B still answered: C's review stopped before the round began.
     const deleted = view('running', [
       thread('t1', 'Codex', ['completed', 'pending']), thread('t2', 'Kiro', ['running', 'pending']), thread('t3', 'Pi', ['completed', 'stopped']),
     ]);
     expect(stepProgress(deleted, 1)).toEqual({ started: true, label: '0/1 done' });
-    expect(collapsedSummary(deleted, 1).map((part) => part.text)).toEqual(['1 branch', '0 revised', '1 stopped']);
+    expect(stepCount(deleted, 1)).toEqual({ started: true, done: 0, of: 1, failed: 0 });
     expect(stepProgress(deleted, 0)).toEqual({ started: true, label: '2/3 done' });
     const skipped = view('completed', [thread('t1', 'Codex', ['completed', 'skipped']), thread('t2', 'Kiro', ['failed', 'skipped'])]);
     expect(stepProgress(skipped, 1)).toEqual({ started: true, label: 'Skipped' });
@@ -263,28 +268,6 @@ describe('multi-model presentation', () => {
     expect(isLongApproval({ title: 'Approve Bash?', detail: 'a\nb' })).toBe(true);
     expect(isLongApproval({ title: 'Approve Bash?', detail: 'x'.repeat(3999) })).toBe(true);
     expect(isLongApproval({ title: 'cat <<EOF > notes.md\nhello\nEOF' }), "Kiro's title-only command").toBe(true);
-  });
-
-  it('says which rows can be stopped or retried', () => {
-    expect(isThreadStoppable(thread('t1', 'Codex', ['queued']))).toBe(true);
-    expect(isThreadStoppable(thread('t1', 'Codex', ['completed', 'waiting']))).toBe(true);
-    expect(isThreadStoppable(thread('t1', 'Codex', ['completed', 'pending']))).toBe(false);
-    for (const status of ['failed', 'stopped', 'cancelled', 'interrupted'] as const) {
-      expect(isThreadRetryable(thread('t1', 'Codex', ['completed', status])), status).toBe(true);
-    }
-    expect(isThreadRetryable(thread('t1', 'Codex', ['failed', 'pending'])), 'the latest started step').toBe(true);
-    expect(isThreadRetryable(thread('t1', 'Codex', ['completed', 'skipped']))).toBe(false);
-    expect(isThreadRetryable(thread('t1', 'Codex', ['failed', 'skipped'])), 'skipped reviews after a failed answer').toBe(true);
-    expect(isThreadRetryable(thread('t1', 'Codex', ['failed', 'skipped', 'skipped']))).toBe(true);
-    expect(isThreadRetryable(thread('t1', 'Codex', ['running']))).toBe(false);
-    expect(isThreadRetryable(thread('t1', 'Codex', []))).toBe(false);
-    // A deleted branch cannot review again; its answer step re-runs on a new branch.
-    expect(isThreadRetryable(thread('t1', 'Codex', ['completed', 'stopped'], { branchGone: true }))).toBe(false);
-    expect(isThreadReplaceable(thread('t1', 'Codex', ['completed', 'stopped'], { branchGone: true }))).toBe(true);
-    expect(isThreadRetryable(thread('t1', 'Codex', ['failed', 'skipped'], { branchGone: true }))).toBe(true);
-    // Replace model follows Retry: an answer whose review was skipped keeps it.
-    expect(isThreadReplaceable(thread('t1', 'Codex', ['completed', 'skipped']))).toBe(false);
-    expect(isThreadReplaceable(thread('t1', 'Codex', ['failed', 'skipped']))).toBe(true);
   });
 
   describe('late work', () => {
@@ -329,5 +312,14 @@ describe('multi-model presentation', () => {
     expect(synthesisNote(view('failed', [thread('t1', 'Codex', ['failed'])]))?.text).toBe('Not written: no branch answered');
     expect(synthesisNote(view('cancelled', [thread('t1', 'Codex', ['cancelled'])]))?.text).toBe('Not written: the run was stopped');
     expect(synthesisNote(view('interrupted', answered))?.text).toBe('Not written: the run was interrupted');
+  });
+});
+
+describe('plainSummary', () => {
+  it('drops heading marks at a line start and inside a summary stored on one line', () => {
+    expect(plainSummary('#### 结论\n我维持原判')).toBe('结论 我维持原判');
+    expect(plainSummary('先核对依据。#### 结论 我维持原判')).toBe('先核对依据。 结论 我维持原判');
+    expect(plainSummary('先核对依据。 #### 结论 我维持原判')).toBe('先核对依据。 结论 我维持原判');
+    expect(plainSummary('Use C# and issue #12 here')).toBe('Use C# and issue #12 here');
   });
 });

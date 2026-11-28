@@ -217,10 +217,6 @@ export function getSessionForOwner(
     return sessions().getForOwner(sessionId, owner, userId);
 }
 
-export function sessionMatchesOwner(sessionId: string, owner: RuntimeSessionOwner): boolean {
-    return sessions().matchesOwner(sessionId, owner);
-}
-
 export function dropSession(chatId: string): void {
     sessions().drop(chatId);
 }

@@ -1,8 +1,4 @@
-import {
-  LOCAL_BACKEND_CONNECTION_ID,
-  backendConnectionIdForNode,
-  backendConnectionIdForWorkspace,
-} from '../config/backendConnections';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
 
 export interface AgentResourceIdentity {
   backendConnectionId: string;
@@ -18,32 +14,12 @@ export function agentResourceKey(identity: AgentResourceIdentity): string {
   return JSON.stringify([identity.backendConnectionId, identity.id]);
 }
 
-export function parseAgentResourceKey(key: string): AgentResourceIdentity | null {
-  try {
-    const value: unknown = JSON.parse(key);
-    if (!Array.isArray(value) || value.length !== 2) return null;
-    const [backendConnectionId, id] = value;
-    if (typeof backendConnectionId !== 'string' || !backendConnectionId || typeof id !== 'string' || !id) return null;
-    return { backendConnectionId, id };
-  } catch {
-    return null;
-  }
-}
-
 export function locatedAgentResource<T>(backendConnectionId: string, value: T): LocatedAgentResource<T> {
   return { backendConnectionId: backendConnectionId || LOCAL_BACKEND_CONNECTION_ID, value };
 }
 
 export function identityOf<T extends { id: string }>(resource: LocatedAgentResource<T>): AgentResourceIdentity {
   return { backendConnectionId: resource.backendConnectionId, id: resource.value.id };
-}
-
-export function workspaceAgentIdentity(workspaceId: string, id: string): AgentResourceIdentity {
-  return { backendConnectionId: backendConnectionIdForWorkspace(workspaceId), id };
-}
-
-export function nodeAgentIdentity(nodeId: string, id: string): AgentResourceIdentity {
-  return { backendConnectionId: backendConnectionIdForNode(nodeId), id };
 }
 
 /** Resolve the connection captured by an API base returned by backendConnections.ts. */

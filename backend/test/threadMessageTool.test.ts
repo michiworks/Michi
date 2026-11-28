@@ -20,13 +20,15 @@ import { beginTurn, finalizeTurn, recoverInterruptedTurns, saveNode, saveTree, s
 import { buildPaneInspectionCaller, readPaneOutputTool, waitPaneTool } from '../src/agents/paneInspectionTools';
 import { reservePaneWaitSlot, waitPane } from '../src/services/paneInspectionWait';
 import {
-  claimThreadWake, createThreadWake, getThreadWake, settleThreadWake, threadChainHop,
+  createThreadWake, getThreadWake, oweThreadReply, threadChainHop,
 } from '../src/services/threadMessageWakeStore';
 import { getTurnTrust, recordUntrustedSource } from '../src/services/turnTrust';
 import {
-  THREAD_REPLY_MAX_BYTES, THREAD_WAKE_MAX_ATTEMPTS, abandonThreadWake, deliverThreadWake, recoverThreadMessageWakes, registerThreadWake,
-  settleStoppedThreadWakes, threadReplyTurnId,
+  THREAD_REPLY_MAX_BYTES, fireThreadWake, settleStoppedThreadWakes, threadReplyTurnId,
 } from '../src/agents/threadMessageWakes';
+import { reconcileWakesAtBoot, type WakeReconciliation } from '../src/services/wakes/wakeBoot';
+import { WAKE_BACKOFF_INITIAL_MS, WAKE_BACKOFF_JITTER, WAKE_MAX_ATTEMPTS } from '../src/services/wakes/wakeDispatcher';
+import { getWake } from '../src/services/wakes/wakeStore';
 import { ChatHub } from '../src/agents/chatHub';
 
 import { McpSlotRegistry, buildMcpServerForSlot } from '../src/services/mcpServer';
@@ -46,6 +48,8 @@ import { ensureAssistant } from '../src/assistant/store';
 import type { StartRequestedSelfTurnArgs, StartedRequestedSelfTurn } from '../src/agents/chatHub';
 import type { AgentSession } from '../src/agents/types';
 import { runOwner } from './helpers/owners';
+import { recordingWakeHub } from './helpers/agentRunWakes';
+import { threadReplyWakeHarness } from './helpers/threadReplyWakes';
 
 const WS = 'ws-1';
 const OTHER_WS = 'ws-2';
@@ -177,27 +181,50 @@ function persistingStart(opts: Parameters<typeof persistTurn>[2] = {}): ThreadMe
 
 /**
  * Deps for wakes: the target's turn (n-b) ends only when the test says so;
- * a reply turn in the sender (n-a) is recorded in `replies`.
+ * its reply turn in the sender (n-a) is delivered by a wake dispatcher with
+ * the thread_reply source, as server.ts wires it, and recorded in `replies`.
+ * `control` swaps how the sender's session opens and its reply turn starts,
+ * and says whether the process is shutting down.
  */
-function wakeHarness() {
+function wakeHarness(opts: { openAt?: number | false } = {}) {
   const ensured: Array<{ ownerUserId: string; workspaceId: string; nodeId: string }> = [];
   const started: StartRequestedSelfTurnArgs[] = [];
-  const replies: StartRequestedSelfTurnArgs[] = [];
   const locks: string[] = [];
   const ends = new Map<string, () => void>();
+  const open: ThreadMessagingDeps['ensureSession'] = async (input) => {
+    ensured.push(input);
+    return { id: input.nodeId, runtimeId: 'kiro' } as unknown as AgentSession;
+  };
+  const acquireRestoreLock = async (nodeId: string) => { locks.push(nodeId); return () => {}; };
+  const sender = recordingWakeHub();
+  const control = {
+    shuttingDown: false,
+    openSender: open,
+    startReply: sender.startRequestedSelfTurn,
+  };
+  const wakes = threadReplyWakeHarness({
+    hub: { ...sender, startRequestedSelfTurn: (args) => control.startReply(args), isShuttingDown: () => control.shuttingDown },
+    ensureSession: (input) => control.openSender(input),
+    acquireRestoreLock,
+    openAt: opts.openAt,
+  });
   const deps: ThreadMessagingDeps = {
-    ensureSession: async (input) => { ensured.push(input); return { id: input.nodeId, runtimeId: 'kiro' } as unknown as AgentSession; },
+    ensureSession: open,
     startTurn: async (args): Promise<StartedRequestedSelfTurn> => {
-      const target = args.nodeId === 'n-b';
-      (target ? started : replies).push(args);
-      const done = target ? new Promise<void>((resolve) => ends.set(args.turnId, resolve)) : Promise.resolve();
+      started.push(args);
+      const done = new Promise<void>((resolve) => ends.set(args.turnId, resolve));
       return { turnId: args.turnId, assistantId: `self-${args.nodeId}-${args.turnId}`, done, existing: false };
     },
-    acquireRestoreLock: async (nodeId) => { locks.push(nodeId); return () => {}; },
+    acquireRestoreLock,
     newTurnId: freshTurnId,
     startWaitMs: 50,
+    isShuttingDown: () => control.shuttingDown,
+    scheduleWake: wakes.scheduleWake,
   };
-  return { deps, ensured, started, replies, locks, finishTarget: (turnId: string) => ends.get(turnId)?.() };
+  return {
+    deps, ensured, started, replies: sender.started, locks, control, wakes,
+    finishTarget: (turnId: string) => ends.get(turnId)?.(),
+  };
 }
 
 function wakeFields(targetTurnId: string) {
@@ -910,7 +937,6 @@ describe('send_to_thread wait, wake and targetAwaiting', () => {
   });
 
   test('messages carry the calling turn\'s hop; wake is refused once the reply would pass the limit', async () => {
-    assert.equal(THREAD_WAKE_MAX_HOPS, 4);
     for (const [index, [hop, allowed]] of ([[0, true], [2, true], [3, false], [4, false]] as const).entries()) {
       // The newest running turn of the sender is the calling turn.
       persistTurn('n-a', `turn-a-${hop}`, { end: 'active', userMetadata: hopMetadata(hop), startedAt: 1_000 + index });
@@ -1058,7 +1084,6 @@ describe('send_to_thread wait, wake and targetAwaiting', () => {
     const h = harness({
       newTurnId: freshTurnId,
       startTurn: async (args) => {
-        // The target's turns only; the wake's reply turn in n-a comes through here too.
         if (args.nodeId === 'n-b') {
           untrustedAtStart.push(getTurnTrust({ nodeId: args.nodeId, turnId: args.turnId }).untrusted);
           persistTurn(args.nodeId, args.turnId, { answer: 'Done.' });
@@ -1225,7 +1250,7 @@ describe('send_to_thread wait, wake and targetAwaiting', () => {
   });
 });
 
-describe('thread reply wakes: delivery and startup recovery', () => {
+describe('thread reply wakes: delivery and boot reconciliation', () => {
   let tmpDir: string;
 
   function freshDatabase(): void {
@@ -1250,6 +1275,19 @@ describe('thread reply wakes: delivery and startup recovery', () => {
     });
   }
 
+  /** A wake a build before the wakes table had claimed for its delivery (pending -> delivering), with no wakes row. */
+  function legacyClaim(targetTurnId: string): void {
+    getDb().prepare("UPDATE thread_message_wakes SET state = 'delivering' WHERE target_turn_id = ?").run(targetTurnId);
+  }
+
+  const threadCounts = (reconciliation: WakeReconciliation) => {
+    const { threadWakesPruned, threadRepliesOwed, threadRepliesDelivered, threadWakesSettled } = reconciliation;
+    return { threadWakesPruned, threadRepliesOwed, threadRepliesDelivered, threadWakesSettled };
+  };
+  const NOTHING = { threadWakesPruned: 0, threadRepliesOwed: 0, threadRepliesDelivered: 0, threadWakesSettled: 0 };
+  const registration = (targetTurnId: string) => [getThreadWake(targetTurnId)?.state, getThreadWake(targetTurnId)?.detail];
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 30));
+
   beforeEach(() => freshDatabase());
 
   afterEach(() => {
@@ -1257,96 +1295,137 @@ describe('thread reply wakes: delivery and startup recovery', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('startup delivers an answer a restart left waiting, but starts no turn for one it cut short or a message that never started', async () => {
-    const h = wakeHarness();
+  test('boot delivers an answer a restart left waiting, but starts no turn for one it cut short or a message that never started', async () => {
+    const h = wakeHarness({ openAt: false });
     wake('t-done');
     persistTurn('n-b', 't-done', { answer: 'All good.' });
     wake('t-cut');
     persistTurn('n-b', 't-cut', { end: 'active' });
     wake('t-lost');
-    // The restart's interrupted-turn sweep, before wake recovery runs.
-    assert.equal(recoverInterruptedTurns(Date.now()), 1);
+    const now = Date.now();
+    // As server.ts boots: the interrupted-turn sweep, then wake reconciliation, then the dispatcher opens.
+    assert.equal(recoverInterruptedTurns(now), 1);
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now })), { ...NOTHING, threadRepliesOwed: 1, threadWakesSettled: 2 });
+    const owed = getWake(threadReplyTurnId('t-done'));
+    assert.deepEqual(owed && [owed.state, owed.sourceKind, owed.sourceRef, owed.targetNodeId, owed.callerTurnId, owed.ownerUserId, owed.createdAt],
+      ['pending', 'thread_reply', 't-done', 'n-a', 'turn-caller', null, now]);
+    assert.equal(getThreadWake('t-done')?.state, 'delivering', 'fired in the same transaction');
+    for (const [id, detail] of [['t-cut', 'interrupted'], ['t-lost', 'not_started']]) {
+      assert.deepEqual(registration(id), ['undeliverable', detail], id);
+      assert.equal(getWake(threadReplyTurnId(id)), null, `${id}: nobody may be at the keyboard for a notice`);
+    }
 
-    assert.deepEqual(await recoverThreadMessageWakes(h.deps), { delivered: 1, undeliverable: 2, open: 0, failed: 0 });
-    assert.deepEqual(h.replies.map((reply) => reply.turnId), [threadReplyTurnId('t-done')], 'nobody may be at the keyboard for a notice');
+    h.wakes.dispatcher.open(now);
+    await until(() => getThreadWake('t-done')?.state === 'delivered', 'the reply turn');
+    assert.deepEqual(h.replies.map((reply) => reply.turnId), [threadReplyTurnId('t-done')]);
     assert.match(h.replies[0].text, /^Outcome: completed\.$/m);
     assert.equal(threadMessageBody(h.replies[0].text), 'All good.');
     assert.deepEqual(h.ensured.map((input) => input.nodeId), ['n-a'], 'no session opens for a notice');
-    assert.equal(getThreadWake('t-done')?.state, 'delivered');
-    for (const [id, detail] of [['t-cut', 'interrupted'], ['t-lost', 'not_started']]) {
-      assert.deepEqual([getThreadWake(id)?.state, getThreadWake(id)?.detail], ['undeliverable', detail], id);
-    }
+    assert.deepEqual(registration('t-done'), ['delivered', 'completed']);
+    assert.equal(getWake(threadReplyTurnId('t-done')), null, 'begun, so its row is gone');
 
-    assert.deepEqual(await recoverThreadMessageWakes(h.deps), { delivered: 0, undeliverable: 0, open: 0, failed: 0 },
-      'a second startup finds nothing open');
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now })), NOTHING, 'a second boot finds nothing open');
     assert.equal(h.replies.length, 1);
   });
 
-  test('startup recovery leaves a wake this process registered to its own watcher, even before its message starts', async () => {
-    const h = wakeHarness();
-    // Registered here; the message is still queued, so the target turn has no row yet.
-    registerThreadWake({ targetTurnId: 't-mine', ownerUserId: null, workspaceId: WS, callerNodeId: 'n-a', callerTurnId: null, targetNodeId: 'n-b', hop: 2 });
-    assert.deepEqual(await recoverThreadMessageWakes(h.deps), { delivered: 0, undeliverable: 0, open: 0, failed: 0 });
-    assert.equal(getThreadWake('t-mine')?.state, 'pending', 'not mistaken for a message a restart lost');
-    assert.equal(h.replies.length, 0);
-    abandonThreadWake('t-mine', 'begin_failed: test');
-    assert.equal(getThreadWake('t-mine')?.state, 'undeliverable');
-  });
-
   test('a redelivery after a restart never starts a reply turn twice', async () => {
-    const h = wakeHarness();
+    const h = wakeHarness({ openAt: false });
     // Crashed after the reply turn began, before the wake was marked delivered.
     wake('t-began');
     persistTurn('n-b', 't-began', { answer: 'Done.' });
-    assert.equal(claimThreadWake('t-began'), true);
-    assert.equal(claimThreadWake('t-began'), false, 'a claim succeeds once');
+    legacyClaim('t-began');
     persistTurn('n-a', threadReplyTurnId('t-began'), { end: 'active' });
-    recoverInterruptedTurns(Date.now());
-    // Crashed after the claim, while the reply turn was still queued.
+    // Crashed after the claim, while the reply turn was still queued: it counts as fired.
     wake('t-queued');
     persistTurn('n-b', 't-queued', { answer: 'Queued reply.' });
-    assert.equal(claimThreadWake('t-queued'), true);
+    legacyClaim('t-queued');
+    const now = Date.now();
+    recoverInterruptedTurns(now);
 
-    assert.deepEqual(await recoverThreadMessageWakes(h.deps), { delivered: 2, undeliverable: 0, open: 0, failed: 0 });
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now })), { ...NOTHING, threadRepliesOwed: 1, threadRepliesDelivered: 1 });
+    assert.deepEqual(registration('t-began'), ['delivered', 'began']);
+    h.wakes.dispatcher.open(now);
+    await until(() => getThreadWake('t-queued')?.state === 'delivered', 'the queued reply');
     assert.deepEqual(h.replies.map((reply) => reply.turnId), [threadReplyTurnId('t-queued')], 'only the reply that never began starts');
     assert.deepEqual(h.ensured.map((input) => input.nodeId), ['n-a'], 'no session opens for a reply that already began');
-    assert.equal(getThreadWake('t-began')?.detail, 'began');
-    assert.equal(await deliverThreadWake('t-queued', h.deps, { recovery: true }), 'delivered');
-    assert.equal(h.replies.length, 1, 'a settled wake starts nothing');
+    h.wakes.scheduleWake(threadReplyTurnId('t-queued'));
+    await settled();
+    assert.equal(h.replies.length, 1, 'a delivered wake starts nothing');
   });
 
-  test('this process leaves a target its own shutdown interrupted, and one still running, open', async () => {
+  test('this process leaves a target its own shutdown interrupted, and one still running, to boot reconciliation', async () => {
     const h = wakeHarness();
     wake('t-shutdown');
     persistTurn('n-b', 't-shutdown', { end: 'active' });
     // Stands in for this process's shutdown writing the restart marker.
     recoverInterruptedTurns(Date.now());
-    assert.equal(await deliverThreadWake('t-shutdown', h.deps), 'pending', 'the next startup delivers the notice');
+    assert.equal(fireThreadWake('t-shutdown', h.deps, { targetEnded: true }), 'pending');
     wake('t-running');
     persistTurn('n-b', 't-running', { end: 'active' });
-    assert.equal(await deliverThreadWake('t-running', h.deps, { recovery: true }), 'pending');
+    assert.equal(fireThreadWake('t-running', h.deps), 'pending');
+    assert.equal(getWake(threadReplyTurnId('t-shutdown')), null, 'no wake is owed');
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now: Date.now() })), { ...NOTHING, threadWakesSettled: 1 });
+    assert.deepEqual(registration('t-shutdown'), ['undeliverable', 'interrupted']);
+    assert.equal(getThreadWake('t-running')?.state, 'pending', 'still answering: its end fires it');
+    await settled();
     assert.equal(h.replies.length, 0);
-    assert.equal(await deliverThreadWake('t-shutdown', h.deps, { recovery: true }), 'undeliverable');
-    assert.equal(getThreadWake('t-shutdown')?.detail, 'interrupted');
-    assert.equal(h.replies.length, 0);
+  });
+
+  test('a "never began" reply owed before a restart starts nothing after it', async () => {
+    const h = wakeHarness({ openAt: false });
+    wake('t-never');
+    // The target's start was rejected (no turns row): the reply is owed at runtime, and the sender is busy.
+    assert.equal(fireThreadWake('t-never', h.deps, { targetEnded: false }), 'delivering');
+    assert.equal(getWake(threadReplyTurnId('t-never'))?.state, 'pending');
+    const now = Date.now();
+    recoverInterruptedTurns(now);
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now })), { ...NOTHING, threadWakesSettled: 1 });
+    assert.deepEqual(registration('t-never'), ['undeliverable', 'not_started']);
+    assert.deepEqual([getWake(threadReplyTurnId('t-never'))?.state, getWake(threadReplyTurnId('t-never'))?.detail], ['undeliverable', 'not_started']);
+    h.wakes.dispatcher.open(now);
+    await settled();
+    assert.equal(h.replies.length + h.ensured.length, 0, 'nobody may be at the keyboard');
+    assert.equal(h.wakes.undeliverable.length, 0, 'silently');
+  });
+
+  test('a reply owed while this process shuts down is delivered after a restart days later', async () => {
+    const h = wakeHarness({ openAt: false });
+    wake('t-late');
+    persistTurn('n-b', 't-late', { answer: 'Finished during shutdown.' });
+    h.control.shuttingDown = true;
+    assert.equal(fireThreadWake('t-late', h.deps, { targetEnded: true }), 'delivering');
+    // A message whose start shutdown rejected is left for boot, which settles it.
+    wake('t-unstarted');
+    assert.equal(fireThreadWake('t-unstarted', h.deps, { targetEnded: false }), 'pending');
+    assert.equal(getWake(threadReplyTurnId('t-unstarted')), null);
+    h.control.shuttingDown = false;
+    const now = Date.now() + 2 * 24 * 60 * 60 * 1000;
+    recoverInterruptedTurns(now);
+    assert.deepEqual(threadCounts(reconcileWakesAtBoot({ now })), { ...NOTHING, threadWakesSettled: 1 }, 'the owed reply has no age cutoff');
+    assert.deepEqual(registration('t-unstarted'), ['undeliverable', 'not_started']);
+    assert.equal(getThreadWake('t-late')?.state, 'delivering');
+    h.wakes.dispatcher.open(now);
+    await until(() => getThreadWake('t-late')?.state === 'delivered', 'the reply turn');
+    assert.deepEqual(h.replies.map((reply) => reply.turnId), [threadReplyTurnId('t-late')]);
+    assert.equal(threadMessageBody(h.replies[0].text), 'Finished during shutdown.');
   });
 
   test('the reply is undeliverable when the sending thread is gone, archived or in the trash, or AI navigation is off', async () => {
     const cases: Array<[string, () => void, string]> = [
-      ['archived thread', () => getDb().prepare("UPDATE nodes SET status = 'archived' WHERE id = 'n-a'").run(), 'sender_archived'],
+      ['archived thread', () => getDb().prepare("UPDATE nodes SET status = 'archived' WHERE id = 'n-a'").run(), 'archived'],
       ['archived tree', () => {
         saveTree({ id: 't-a', workspace_id: WS, root_node_id: 'n-a', name: null, archived_at: 5, pinned_at: null, last_active_at: 1, created_at: 1 });
         getDb().prepare("UPDATE nodes SET tree_id = 't-a' WHERE id = 'n-a'").run();
-      }, 'sender_archived'],
-      ['archived branch', () => getDb().prepare("UPDATE nodes SET deleted_at = 5, deletion_group_id = 'arch-1' WHERE id = 'n-a'").run(), 'sender_archived'],
-      ['thread in the trash', () => getDb().prepare("UPDATE nodes SET deleted_at = 5, deletion_group_id = 'del-1' WHERE id = 'n-a'").run(), 'sender_trashed'],
+      }, 'archived'],
+      ['archived branch', () => getDb().prepare("UPDATE nodes SET deleted_at = 5, deletion_group_id = 'arch-1' WHERE id = 'n-a'").run(), 'archived'],
+      ['thread in the trash', () => getDb().prepare("UPDATE nodes SET deleted_at = 5, deletion_group_id = 'del-1' WHERE id = 'n-a'").run(), 'trashed'],
       ['archived tree moved to the trash', () => {
         saveTree({ id: 't-a', workspace_id: WS, root_node_id: 'n-a', name: null, archived_at: 5, pinned_at: null, last_active_at: 1, created_at: 1 });
         getDb().prepare("UPDATE nodes SET tree_id = 't-a', deleted_at = 6, deletion_group_id = 'del-1' WHERE id = 'n-a'").run();
-      }, 'sender_trashed'],
+      }, 'trashed'],
       ['archived workspace', () => getDb().prepare('UPDATE workspaces SET archived_at = 5 WHERE id = ?').run(WS), 'workspace_archived'],
       ['workspace in the trash', () => getDb().prepare('UPDATE workspaces SET deleted_at = 5 WHERE id = ?').run(WS), 'workspace_trashed'],
-      ['purged thread', () => getDb().prepare('UPDATE nodes SET purged_at = 5 WHERE id = ?').run('n-a'), 'sender_gone'],
+      ['purged thread', () => getDb().prepare('UPDATE nodes SET purged_at = 5 WHERE id = ?').run('n-a'), 'gone'],
       ['AI navigation off', () => getDb().prepare('UPDATE workspaces SET settings = ? WHERE id = ?').run(JSON.stringify({ aiGlobalContext: false }), WS), 'navigation_disabled'],
     ];
     for (const [label, mutate, detail] of cases) {
@@ -1355,9 +1434,12 @@ describe('thread reply wakes: delivery and startup recovery', () => {
       wake('t-1');
       persistTurn('n-b', 't-1', { answer: 'Reply.' });
       mutate();
-      assert.equal(await deliverThreadWake('t-1', h.deps, { recovery: true }), 'undeliverable', label);
+      assert.equal(fireThreadWake('t-1', h.deps), 'delivering', label);
+      await until(() => getThreadWake('t-1')?.state === 'undeliverable', label);
       assert.equal(getThreadWake('t-1')?.detail, detail, label);
+      assert.deepEqual([getWake(threadReplyTurnId('t-1'))?.state, getWake(threadReplyTurnId('t-1'))?.detail], ['undeliverable', detail], label);
       assert.equal(h.replies.length + h.ensured.length, 0, `${label}: no session opens and nothing starts`);
+      assert.equal(h.wakes.undeliverable.length, 0, `${label}: silently`);
     }
   });
 
@@ -1368,7 +1450,8 @@ describe('thread reply wakes: delivery and startup recovery', () => {
     recordUntrustedSource({ nodeId: 'n-b', turnId: 't-web' }, { tool: 'web_fetch', runtimeId: 'kiro' });
     wake('t-local');
     persistTurn('n-b', 't-local', { answer: 'Read the repo.' });
-    await recoverThreadMessageWakes(h.deps);
+    for (const id of ['t-web', 't-local']) fireThreadWake(id, h.deps);
+    await until(() => h.replies.length === 2, 'both replies');
     assert.deepEqual(getTurnTrust({ nodeId: 'n-a', turnId: threadReplyTurnId('t-web') }).sources,
       [{ tool: 'send_to_thread', runtimeId: 'kiro', detail: 'thread:n-b' }]);
     assert.equal(getTurnTrust({ nodeId: 'n-a', turnId: threadReplyTurnId('t-local') }).untrusted, false);
@@ -1377,12 +1460,13 @@ describe('thread reply wakes: delivery and startup recovery', () => {
   test('a reply turn carries on the asking turn: untrusted when that turn read untrusted content, or is unknown', async () => {
     persistTurn('n-a', 'turn-web', { origin: 'person', startedAt: 2 });
     recordUntrustedSource({ nodeId: 'n-a', turnId: 'turn-web' }, { tool: 'web_fetch', runtimeId: 'kiro' });
+    const h = wakeHarness();
     for (const [id, callerTurnId] of [['t-asker-web', 'turn-web'], ['t-asker-unknown', null]] as const) {
       wake(id, callerTurnId);
       persistTurn('n-b', id, { answer: 'Nothing untrusted on this side.' });
+      fireThreadWake(id, h.deps);
     }
-    const h = wakeHarness();
-    assert.equal((await recoverThreadMessageWakes(h.deps, { staggerMs: 0 })).delivered, 2);
+    await until(() => h.replies.length === 2, 'both replies');
     assert.deepEqual(getTurnTrust({ nodeId: 'n-a', turnId: threadReplyTurnId('t-asker-web') }).sources,
       [{ tool: 'send_to_thread', runtimeId: 'kiro', detail: 'turn:turn-web' }]);
     assert.deepEqual(getTurnTrust({ nodeId: 'n-a', turnId: threadReplyTurnId('t-asker-unknown') }).sources,
@@ -1398,113 +1482,107 @@ describe('thread reply wakes: delivery and startup recovery', () => {
     const front = new Promise<void>((resolve) => { reachFront = resolve; });
     let queued = 0;
     // The sender is busy: its reply waits behind the running turn, as in ChatHub's queue.
-    const deps: ThreadMessagingDeps = {
-      ...h.deps,
-      startTurn: async (args) => {
-        queued += 1;
-        await front;
-        if (args.shouldStart && !args.shouldStart()) throw new Error(`requested turn ${args.turnId} was withdrawn before it started`);
-        return h.deps.startTurn(args);
-      },
+    const plain = h.control.startReply;
+    h.control.startReply = async (args) => {
+      queued += 1;
+      await front;
+      return plain(args);
     };
-    const delivery = deliverThreadWake('t-queued-stop', deps, { recovery: true });
+    fireThreadWake('t-queued-stop', h.deps);
     await until(() => queued === 1, 'the reply queued');
     assert.equal(getThreadWake('t-queued-stop')?.state, 'delivering');
+    // As server.ts orders ChatHub.cancel's listeners: the dispatcher's, then the registration's.
+    h.wakes.dispatcher.callerStopped('turn-busy');
     settleStoppedThreadWakes('turn-busy');
+    const id = threadReplyTurnId('t-queued-stop');
+    assert.deepEqual([getWake(id)?.state, getWake(id)?.detail], ['withdrawn', 'caller_stopped']);
+    assert.deepEqual(registration('t-queued-stop'), ['undeliverable', 'caller_cancelled'], 'settled with the wakes row');
     reachFront();
-    assert.equal(await delivery, 'undeliverable');
-    assert.equal(getThreadWake('t-queued-stop')?.detail, 'caller_cancelled');
-    assert.equal(h.replies.length, 0);
+    await settled();
+    assert.equal(h.replies.length, 0, 'the queued reply is withdrawn before it starts');
 
-    // The reply turn began before the Stop: the wake is the reply's, and stays delivered.
+    // The reply turn began before the Stop: the wake is the reply's, and its begin records it delivered.
     wake('t-began-stop', 'turn-other');
-    assert.equal(claimThreadWake('t-began-stop'), true);
+    persistTurn('n-b', 't-began-stop', { answer: 'Reply.' });
+    assert.equal(oweThreadReply('t-began-stop'), true);
     persistTurn('n-a', threadReplyTurnId('t-began-stop'), { end: 'active' });
+    h.wakes.dispatcher.callerStopped('turn-other');
     settleStoppedThreadWakes('turn-other');
     assert.equal(getThreadWake('t-began-stop')?.state, 'delivering');
+    assert.equal(getWake(threadReplyTurnId('t-began-stop'))?.state, 'pending', 'not withdrawn: its turn exists');
   });
 
-  test('a sender session that does not open, or a reply turn that does not begin, is retried at the next startup, three times at most', async () => {
-    assert.equal(THREAD_WAKE_MAX_ATTEMPTS, 3);
+  test(`a sender session that does not open, or a reply turn that does not begin, is retried with backoff, ${WAKE_MAX_ATTEMPTS} times at most, then dropped with a notice`, async () => {
     const h = wakeHarness();
     wake('t-retry');
     persistTurn('n-b', 't-retry', { answer: 'Reply.' });
+    const opens = h.control.openSender;
     let opened = 0;
-    const noSession: ThreadMessagingDeps = { ...h.deps, ensureSession: async () => { opened += 1; return null; } };
-    assert.equal(await deliverThreadWake('t-retry', noSession), 'pending');
-    const fields = () => { const record = getThreadWake('t-retry')!; return [record.state, record.attempts, record.detail]; };
-    assert.deepEqual(fields(), ['pending', 1, 'session_unavailable']);
-    assert.deepEqual(await recoverThreadMessageWakes(noSession, { staggerMs: 0 }), { delivered: 0, undeliverable: 0, open: 1, failed: 0 });
-    assert.deepEqual(fields(), ['pending', 2, 'session_unavailable']);
-    assert.deepEqual(await recoverThreadMessageWakes(noSession, { staggerMs: 0 }), { delivered: 0, undeliverable: 1, open: 0, failed: 0 });
-    assert.deepEqual(fields(), ['undeliverable', 3, 'session_unavailable']);
-    assert.equal(opened, 3);
+    h.control.openSender = async () => { opened += 1; return null; };
+    const id = threadReplyTurnId('t-retry');
+    fireThreadWake('t-retry', h.deps);
+    await until(() => getWake(id)?.attempts === 1, 'the first failure');
+    assert.deepEqual([getWake(id)?.state, getWake(id)?.detail], ['pending', 'session_unavailable']);
+    assert.equal(getThreadWake('t-retry')?.state, 'delivering', 'still owed');
+    assert.equal(h.wakes.timers.length, 1, 'one retry armed');
+    const delay = h.wakes.timers[0]!.ms;
+    assert.ok(delay >= WAKE_BACKOFF_INITIAL_MS * (1 - WAKE_BACKOFF_JITTER) && delay <= WAKE_BACKOFF_INITIAL_MS * (1 + WAKE_BACKOFF_JITTER),
+      `a minute, within the jitter: ${delay}ms`);
+    for (let attempt = 2; attempt <= WAKE_MAX_ATTEMPTS; attempt += 1) {
+      h.wakes.runTimers();
+      await until(() => getWake(id)?.attempts === attempt, `failure ${attempt}`);
+    }
+    assert.deepEqual([getWake(id)?.state, getWake(id)?.detail], ['undeliverable', 'attempts_exhausted: session_unavailable']);
+    assert.deepEqual(registration('t-retry'), ['undeliverable', 'attempts_exhausted: session_unavailable']);
+    assert.equal(opened, WAKE_MAX_ATTEMPTS);
+    assert.deepEqual(h.wakes.undeliverable.map((entry) => [entry.wake.id, entry.detail]), [[id, 'session_unavailable']], 'one notice');
+    assert.equal(h.wakes.timers.length, 0);
 
+    h.control.openSender = opens;
     wake('t-begin');
     persistTurn('n-b', 't-begin', { answer: 'Reply.' });
-    const failing: ThreadMessagingDeps = { ...h.deps, startTurn: async () => { throw new Error('runtime busy'); } };
-    assert.equal(await deliverThreadWake('t-begin', failing), 'pending');
-    assert.match(getThreadWake('t-begin')!.detail!, /^begin_failed: runtime busy/);
-    assert.deepEqual(await recoverThreadMessageWakes(h.deps, { staggerMs: 0 }), { delivered: 1, undeliverable: 0, open: 0, failed: 0 });
+    const plain = h.control.startReply;
+    h.control.startReply = async () => { throw new Error('runtime busy'); };
+    fireThreadWake('t-begin', h.deps);
+    await until(() => getWake(threadReplyTurnId('t-begin'))?.attempts === 1, 'the failed begin');
+    assert.match(getWake(threadReplyTurnId('t-begin'))!.detail!, /^begin_failed: runtime busy/);
+    h.control.startReply = plain;
+    h.wakes.runTimers();
+    await until(() => getThreadWake('t-begin')?.state === 'delivered', 'the retried reply');
     assert.deepEqual(h.replies.map((reply) => reply.turnId), [threadReplyTurnId('t-begin')]);
   });
 
-  test('while the process shuts down a delivery starts nothing and leaves the wake open, uncounted', async () => {
+  test('while the process shuts down nothing is scheduled or starts, and the wake stays owed, uncounted', async () => {
     const h = wakeHarness();
     wake('t-closing');
     persistTurn('n-b', 't-closing', { answer: 'Reply.' });
-    let shuttingDown = true;
-    const deps: ThreadMessagingDeps = { ...h.deps, isShuttingDown: () => shuttingDown };
-    assert.equal(await deliverThreadWake('t-closing', deps, { recovery: true }), 'pending');
-    assert.equal(h.ensured.length, 0, 'no session opens');
+    const id = threadReplyTurnId('t-closing');
+    h.control.shuttingDown = true;
+    assert.equal(fireThreadWake('t-closing', h.deps, { targetEnded: true }), 'delivering', 'owed for the next boot');
+    await settled();
+    assert.deepEqual([getWake(id)?.state, getWake(id)?.attempts], ['pending', 0]);
+    assert.equal(h.ensured.length, 0, 'not scheduled');
     // Shutdown begins while the sender's session opens, or makes it fail.
-    for (const ensureSession of [
-      async (input: Parameters<ThreadMessagingDeps['ensureSession']>[0]) => { shuttingDown = true; return h.deps.ensureSession(input); },
-      async () => { shuttingDown = true; throw new Error('runtime disposed'); },
+    const opens = h.control.openSender;
+    for (const openSender of [
+      async (input: Parameters<ThreadMessagingDeps['ensureSession']>[0]) => { h.control.shuttingDown = true; return opens(input); },
+      async () => { h.control.shuttingDown = true; throw new Error('runtime disposed'); },
     ]) {
-      shuttingDown = false;
-      assert.equal(await deliverThreadWake('t-closing', { ...deps, ensureSession }, { recovery: true }), 'pending');
-      assert.deepEqual([getThreadWake('t-closing')?.state, getThreadWake('t-closing')?.attempts], ['pending', 0]);
+      h.control.shuttingDown = false;
+      h.control.openSender = openSender;
+      h.wakes.scheduleWake(id);
+      await settled();
+      assert.deepEqual([getWake(id)?.state, getWake(id)?.attempts], ['pending', 0]);
+      assert.equal(h.wakes.timers.length, 0, 'no retry armed');
     }
     assert.equal(h.replies.length, 0);
-    shuttingDown = false;
-    assert.equal(await deliverThreadWake('t-closing', deps, { recovery: true }), 'delivered');
+    h.control.shuttingDown = false;
+    h.control.openSender = opens;
+    h.wakes.scheduleWake(id);
+    await until(() => getThreadWake('t-closing')?.state === 'delivered', 'the reply after all');
   });
 
-  test('startup delivers one wake at a time, a pause apart, and a busy sender holds up no other', async () => {
-    seedNode('n-c', { title: 'Third' });
-    persistTurn('n-c', 'turn-c', { origin: 'person', startedAt: 1 });
-    wake('t-seq-1');
-    createThreadWake({
-      targetTurnId: 't-seq-2', requestedTurnId: threadReplyTurnId('t-seq-2'), ownerUserId: null, workspaceId: WS,
-      callerNodeId: 'n-c', callerTurnId: 'turn-c', targetNodeId: 'n-b', hop: 2,
-    });
-    persistTurn('n-b', 't-seq-1', { answer: 'One.' });
-    persistTurn('n-b', 't-seq-2', { answer: 'Two.' });
-    const events: Array<[string, number]> = [];
-    const deps: ThreadMessagingDeps = {
-      ...wakeHarness().deps,
-      ensureSession: async (input) => {
-        events.push([`open ${input.nodeId}`, Date.now()]);
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        return { id: input.nodeId, runtimeId: 'kiro' } as unknown as AgentSession;
-      },
-      startTurn: (args) => {
-        events.push([`queue ${args.nodeId}`, Date.now()]);
-        // n-a is busy: its reply waits behind a turn that does not end here.
-        return args.nodeId === 'n-a'
-          ? new Promise<StartedRequestedSelfTurn>(() => {})
-          : Promise.resolve({ turnId: args.turnId, assistantId: `self-${args.nodeId}-${args.turnId}`, done: Promise.resolve(), existing: false });
-      },
-    };
-    void recoverThreadMessageWakes(deps, { staggerMs: 60 });
-    await until(() => getThreadWake('t-seq-2')?.state === 'delivered', 'the second reply');
-    assert.deepEqual(events.map(([event]) => event), ['open n-a', 'queue n-a', 'open n-c', 'queue n-c']);
-    assert.ok(events[2][1] - events[1][1] >= 50, `a pause between the two: ${events[2][1] - events[1][1]}ms`);
-    assert.equal(getThreadWake('t-seq-1')?.state, 'delivering', 'the busy sender\'s reply is still queued');
-  });
-
-  test('the table is indexed for its lookups, and startup deletes settled wakes after 14 days', async () => {
+  test('the table is indexed for its lookups, and boot deletes settled wakes after 14 days', () => {
     const indexes = (getDb().prepare("PRAGMA index_list('thread_message_wakes')").all() as Array<{ name: string }>).map((row) => row.name);
     for (const name of ['idx_thread_message_wakes_open', 'idx_thread_message_wakes_caller_node', 'idx_thread_message_wakes_caller_turn']) {
       assert.ok(indexes.includes(name), name);
@@ -1512,8 +1590,7 @@ describe('thread reply wakes: delivery and startup recovery', () => {
     // settleStoppedTurnWakes' lookup by the stopped turn.
     const plan = getDb().prepare(`EXPLAIN QUERY PLAN UPDATE thread_message_wakes
       SET state = 'undeliverable', detail = 'caller_cancelled', updated_at = ?
-      WHERE caller_turn_id = ? AND state IN ('pending', 'delivering')
-        AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.turn_id = thread_message_wakes.requested_turn_id)`)
+      WHERE caller_turn_id = ? AND state = 'pending'`)
       .all(1, 'turn-caller') as Array<{ detail: string }>;
     assert.ok(plan.some((step) => step.detail.includes('idx_thread_message_wakes_caller_turn')), JSON.stringify(plan));
 
@@ -1526,11 +1603,13 @@ describe('thread reply wakes: delivery and startup recovery', () => {
         targetTurnId: id, requestedTurnId: threadReplyTurnId(id), ownerUserId: null, workspaceId: WS,
         callerNodeId: 'n-a', callerTurnId: null, targetNodeId: 'n-b', hop: 2,
       }, now - ageDays * day);
-      if (state !== 'pending') settleThreadWake(id, state, 'test', now - ageDays * day);
+      if (state !== 'pending') {
+        getDb().prepare("UPDATE thread_message_wakes SET state = ?, detail = 'test' WHERE target_turn_id = ?").run(state, id);
+      }
     }
-    await recoverThreadMessageWakes(null, { now });
+    assert.equal(reconcileWakesAtBoot({ now }).threadWakesPruned, 2);
     const left = (getDb().prepare('SELECT target_turn_id FROM thread_message_wakes ORDER BY target_turn_id').all() as Array<{ target_turn_id: string }>)
       .map((row) => row.target_turn_id);
-    assert.deepEqual(left, ['t-old-open', 't-recent'], 'open wakes stay, whatever their age');
+    assert.deepEqual(left, ['t-old-open', 't-recent'], 'an open wake is not pruned, whatever its age');
   });
 });

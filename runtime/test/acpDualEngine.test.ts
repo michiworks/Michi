@@ -145,8 +145,7 @@ test('v2 compact waits for its own completion notification, locks the session, a
     await assert.rejects(c.forkSession('parent'), /active/);
     status('parent', 'completed');
     assert.equal((await compact).success, true);
-    assert.equal(internal.sessionInFlight.size, 0);
-    assert.equal(internal.compactions.size, 0);
+    assert.equal(c.isSessionBusy('parent'), false);
     assert.equal(c.needsSessionRecovery('parent'), false);
 });
 
@@ -157,8 +156,7 @@ test('v2 compact timeout quarantines the session and blocks subsequent prompts',
     await assert.rejects(c.compact('parent', undefined, 10), /completion timed out/);
     assert.equal(c.needsSessionRecovery('parent'), true);
     await assert.rejects(c.prompt('parent', 'must not start').next(), /needs recovery/);
-    assert.equal(internal.compactions.size, 0);
-    assert.equal(internal.sessionInFlight.size, 0);
+    assert.equal(c.isSessionBusy('parent'), false);
 });
 
 for (const failure of ['refused', 'failed', 'released', 'shutdown']) {
@@ -177,8 +175,7 @@ for (const failure of ['refused', 'failed', 'released', 'shutdown']) {
             if (failure === 'shutdown') await c.shutdown();
             await rejected;
         }
-        assert.equal(internal.compactions.size, 0);
-        assert.equal(internal.sessionInFlight.size, 0);
+        assert.equal(c.isSessionBusy('parent'), false);
     });
 }
 
@@ -205,5 +202,5 @@ test('v3 compact immediately after done waits for native steer cleanup', async (
     await cleanup;
     assert.equal((await compact).success, true);
     assert.equal(compactionCalls, 1);
-    assert.equal(internal.sessionInFlight.size, 0);
+    assert.equal(c.isSessionBusy('parent'), false);
 });

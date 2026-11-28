@@ -77,16 +77,14 @@
   .terminal-topbar .companion-topbar-btn__new { top: calc(var(--glyph-inset) - 3px); right: calc(var(--glyph-inset) - 3px); }
   /* The bar sizes its glyphs in CSS, so strokes are drawn in screen px: at icons.tsx's STROKE_PX. */
   .terminal-topbar svg :is(path, line, rect, circle, ellipse, polyline, polygon) { vector-effect: non-scaling-stroke; stroke-width: var(--icon-stroke); }
-  /* The sidebar toggle and + sit in 40px boxes, glyphs centred, and the title starts at the +'s box:
-     glyph to glyph was twice glyph to title. Moving the + left by half the toggle's side margin (its
-     frame spans 13 of its 16 units) makes both gaps equal; the boxes and the title stay where they are. */
-  .terminal-topbar .topbar-new-chat svg { translate: calc((40px - var(--pt-icon) * 13 / 16) / -4) 0; }
-  /* Balance the chevron's visible gaps when it sits between the sidebar and the shifted +. */
-  .terminal-topbar-controls:has(.t-sidebar-toggle):has(.topbar-new-chat) [aria-label='Go back'] svg { translate: -2.5px 0; }
+  /* Match the space after + to the sidebar glyph’s inset so the title and
+     neighbouring icons have balanced gaps around their centred touch targets. */
+  .terminal-topbar-controls:has(.t-sidebar-toggle) .topbar-new-chat { margin-right: calc((40px - var(--pt-icon) * 13 / 16) / 2); }
   .terminal-topbar .workspace-toolbar__trigger { color: var(--term-mid); }
   .mobile-pane-trigger { color: var(--term-mid); }
   .mobile-pane-trigger svg { width: var(--pt-switch); height: var(--pt-switch); }
-  [data-testid='topbar-background-work'] { --bgw-height: 44px; --bgw-min-width: 40px; --bgw-count-size: var(--fs-md); }
+  .terminal-topbar .topbar-background-work { min-height: 44px; min-width: 40px; font-size: var(--fs-md); }
+  .background-work-status { display: none; }
 /* The composer, the workflow cards (chat and drawer, multi-model ones
    included), the drawer's subagent card,
    the shell notice and its tab, the branch anchors list, the interrupted-task
@@ -196,6 +194,7 @@
 @media (max-width: 700px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
   .terminal-composer .t-toolbar-chip, .terminal-composer .t-action-btn { min-height: 40px; }
   .terminal-composer .t-action-btn, .terminal-composer .t-toolbar-chip.is-icon-only { min-width: 40px; }
+  .terminal-composer .composer-steer { min-width: 40px; min-height: 40px; }
   /* Send/Stop paint a 32px plate in their 40px hit square (index.css). */
   .terminal-composer .t-action-btn { --composer-send-inset: 4px; }
 }
@@ -259,6 +258,19 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
 .terminal-composer[data-collapsed] .terminal-composer__toolbar .t-toolbar-chip:not(.composer-attach) { display: none !important; }
 .terminal-composer[data-collapsed] .terminal-composer__toolbar > div:not(.composer-context-ring) { display: contents !important; }
 .terminal-composer[data-collapsed] .composer-attach { order: 0; }
+.terminal-composer[data-collapsed] .composer-steer-count {
+  display: block;
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  padding-inline: 2px;
+  background: var(--term-surface);
+  color: var(--term-waiting-text);
+  border: 1px solid color-mix(in srgb, var(--term-waiting) 35%, var(--term-line));
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--fs-xs);
+}
+.terminal-composer[data-collapsed] .composer-steer,
 .terminal-composer[data-collapsed] .terminal-composer__toolbar .t-action-btn { order: 2; }
 /* Context usage shows once the composer opens, beside send/stop: at rest it
    sat between + and the hint, and moved when the composer opened. */
@@ -337,20 +349,9 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
   .home-compose .terminal-composer__prompt { display: none !important; }
 }
 
-/* Phone model picker: one icon with the effort's initial; the full name stays
-   in its accessible label, tooltip and menu. */
+/* Phone model picker: one icon, the maker's mark; the model's name and
+   effort stay in its accessible label, tooltip and menu. */
 .composer-model-trigger.is-icon { position: relative; flex: none !important; width: 40px; min-width: 40px !important; max-width: 40px !important; padding: 0 !important; justify-content: center; }
-.composer-model-trigger.is-icon .composer-model-trigger-effort {
-  position: absolute;
-  top: 5px;
-  right: 3px;
-  margin: 0;
-  padding: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  line-height: 1;
-  color: var(--term-accent-text);
-}
 
 /* Phone text size (Settings → Appearance → Text size: 小 / 中 / 大).
    prefs.tsx writes html[data-phone-text]; no attribute means 's', the
@@ -435,4 +436,8 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
   .interrupted-notice-item { min-height: 44px; gap: 12px; padding-block: 6px; }
   .interrupted-notice-item-title { min-height: 24px; }
   .interrupted-notice-item-meta { white-space: normal; }
+  .ask-notice-row { min-height: 44px; align-items: center; }
+  /* An approval's title opens its conversation: a 40px target, the line keeps its height
+     (its heading lets it out, index.css). */
+  .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
 }

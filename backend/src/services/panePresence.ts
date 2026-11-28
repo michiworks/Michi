@@ -750,14 +750,6 @@ export class PanePresenceRegistry {
     }
   }
 
-  /** True while a lease is remembered as "recently expired" (within its tombstone window) rather
-   *  than having no record of it at all. Exposed for tests; not part of the read API any other
-   *  task consumes. */
-  hasTombstone(rendererLeaseId: string): boolean {
-    this.sweepExpired();
-    return this.tombstones.has(rendererLeaseId);
-  }
-
   /** Test/diagnostic helper: true if a lease is currently live (not expired, not tombstoned, not
    *  unknown). */
   hasLiveLease(rendererLeaseId: string): boolean {

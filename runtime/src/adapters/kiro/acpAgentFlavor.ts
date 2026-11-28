@@ -80,11 +80,12 @@ export interface AcpAgentFlavor {
          * A chat permission request for the tool through which the agent
          * reaches the host's MCP tools, when the agent has one (Kiro Crew's
          * relay): the host tool it runs, by Kiro's name for that tool
-         * (`@michi/<tool>`), for the host's policy and grants. Undefined: no
-         * such request, or one whose input names no tool. Absent: the agent
-         * calls the host's tools directly.
+         * (`@michi/<tool>`), and the arguments it runs that tool with, for
+         * the host's policy and grants. Undefined: no such request, or one
+         * whose input names no tool. Absent: the agent calls the host's tools
+         * directly.
          */
-        relayedHostTool?(toolCall: Record<string, any> | undefined, meta: Record<string, any> | undefined): string | undefined;
+        relayedHostTool?(toolCall: Record<string, any> | undefined, meta: Record<string, any> | undefined): { name: string; input: Record<string, unknown> } | undefined;
     };
     /**
      * How a launch-override agent reports that it is signed out. Absent: no

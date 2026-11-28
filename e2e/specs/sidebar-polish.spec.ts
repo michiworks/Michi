@@ -6,7 +6,7 @@ import { areaButton } from '../fixtures/shell';
  * Sidebar polish contracts:
  *  - keyboard focus reveals the row menu instead of leaving it at opacity 0
  *  - workspace actions get a delayed, styled HoverTip instead of native title
- *  - scrollbars are quiet until the pointer enters and linger 700ms after leaving
+ *  - only the sidebar's edge reveals the resize grip; scrolling reveals the scroll thumb
  *  - the collapsed wide sidebar leaves the 48px area rail
  */
 async function bootSidebar(page: Page, { reduceMotion = false }: { reduceMotion?: boolean } = {}) {
@@ -60,7 +60,7 @@ async function bootSidebar(page: Page, { reduceMotion = false }: { reduceMotion?
   await expect(page.locator('.terminal-sidebar')).toBeVisible();
 }
 
-test('sidebar polish: focus reveal, HoverTip, scrollbar linger', async ({ page }, info) => {
+test('sidebar polish: focus reveal, HoverTip, resize grip', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await bootSidebar(page);
@@ -68,23 +68,14 @@ test('sidebar polish: focus reveal, HoverTip, scrollbar linger', async ({ page }
   const sidebar = page.locator('.terminal-sidebar');
   const thumb = sidebar.locator('.sb-scroller__thumb').first();
 
-  // ── scrollbars start quiet, appear on entry, linger 700ms after leaving ──
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'quiet');
-  await expect.poll(() => thumb.evaluate(el => getComputedStyle(el).opacity)).toBe('0');
-
-  await sidebar.hover();
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'visible');
-  await expect.poll(() => thumb.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
-
-  await page.mouse.move(4, 4);
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'visible');
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'quiet', { timeout: 2000 });
-
-  // Re-entering cancels the pending hide instead of letting it fire.
-  await sidebar.hover();
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'visible');
-  await page.waitForTimeout(500);
-  await expect(sidebar).toHaveAttribute('data-scrollbars', 'visible');
+  const handle = sidebar.getByRole('separator', { name: 'Resize sidebar' });
+  const grip = handle.locator('.resize-handle__grip');
+  await expect(grip).toHaveCSS('opacity', '0');
+  await sidebar.hover({ position: { x: 40, y: 200 } });
+  await expect(grip).toHaveCSS('opacity', '0');
+  await expect(thumb).toHaveCSS('opacity', '0');
+  await handle.hover();
+  await expect(grip).toHaveCSS('opacity', '1');
 
   // ── keyboard focus reveals the row menu ────────────────────────────────
   const kebab = sidebar.locator('.row-kebab button').first();
@@ -141,7 +132,7 @@ test("the sidebar list's own thumb takes the outer 2px, beside the rows' rails, 
   expect(await view.evaluate(el => el.offsetWidth - el.clientWidth)).toBe(0);
 
   await sidebar.hover({ position: { x: 40, y: 200 } });
-  await expect.poll(() => thumb.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+  await expect(thumb).toHaveCSS('opacity', '0');
   const viewBox = (await view.boundingBox())!;
   const before = (await thumb.boundingBox())!;
   // Rows draw their running rail from 2px in (ThreadRow, BranchRow, WorkspaceRow).
@@ -149,8 +140,10 @@ test("the sidebar list's own thumb takes the outer 2px, beside the rows' rails, 
   expect(before.x).toBeCloseTo(viewBox.x + viewBox.width - 2, 0);
 
   await page.mouse.wheel(0, 120);
+  await expect(thumb).toHaveCSS('opacity', '1');
   await expect.poll(() => view.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(before.y);
+  await expect(thumb).toHaveCSS('opacity', '0');
 });
 
 test('collapsed sidebar leaves the 48px area rail with every area', async ({ page }, info) => {
@@ -192,4 +185,57 @@ test('reduce motion turns the app-pref transitions into near-zero', async ({ pag
     getComputedStyle(el).transitionDuration.split(',').map(value => Number.parseFloat(value))
   ));
   expect(Math.max(...durations)).toBeLessThan(0.001);
+});
+
+test('a workspace header stays under the pointer while it opens and folds', async ({ page }) => {
+  await installMockApi(page);
+  await page.addInitScript(() => {
+    const ids = ['a', 'b', 'c'];
+    // Recent, so all three list as workspaces rather than under Earlier.
+    const now = Date.now();
+    const nodes = Object.fromEntries(ids.map(id => [`root-${id}`, {
+      nodeId: `root-${id}`, kind: 'chat', chatId: null, projectId: `ws-${id}`,
+      title: `Thread ${id}`, status: 'idle', followUps: [],
+      messages: [{ id: `m-${id}`, role: 'user', text: id, toolCalls: [], createdAt: now }],
+    }]));
+    localStorage.setItem('michi:migrated', '1');
+    localStorage.setItem('michi:v1:state', JSON.stringify({
+      version: 6, activeProjectId: 'ws-a', nodes,
+      projects: ids.map(id => ({
+        id: `ws-${id}`, name: `Workspace ${id}`, chatIds: [`root-${id}`], edges: [],
+        trees: [{ id: `tree-${id}`, rootNodeId: `root-${id}`, name: `Thread ${id}`, createdAt: now, lastActiveAt: now }],
+        activeTreeId: `tree-${id}`, artifacts: [], createdAt: now,
+      })),
+    }));
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({
+      sidebarView: 'structure', sidebarCollapsed: false, onboardingCompletedAt: 1,
+      sidebarRowStyle: 'rounded-inset', sidebarDensity: 'comfortable',
+      sidebarExpanded: { workspaces: { 'ws-a': false, 'ws-b': false, 'ws-c': false }, threads: {}, branches: {} },
+    }));
+  });
+  await page.goto('/');
+  const block = page.getByTestId('workspace-row-ws-b');
+  const header = (id: string) =>
+    page.getByTestId(`workspace-row-ws-${id}`).getByRole('button', { name: `Workspace ${id}`, exact: true });
+  const top = async (id: string) => (await header(id).boundingBox())!.y;
+  // Air between workspace b's block and the next header.
+  const gapAfterB = async () => {
+    const b = (await block.boundingBox())!;
+    return (await top('c')) - (b.y + b.height);
+  };
+  await expect(header('b')).toHaveAttribute('aria-expanded', 'false');
+  const folded = await top('b');
+  const foldedGap = await gapAfterB();
+
+  await header('b').click();
+  await expect(header('b')).toHaveAttribute('aria-expanded', 'true');
+  await expect(block.getByText('Thread b')).toBeVisible();
+  expect(await top('b')).toBeCloseTo(folded, 1);
+  // Folded workspaces stack; an open one's threads still sit apart from the next.
+  expect(await gapAfterB()).toBeGreaterThan(foldedGap);
+
+  await header('b').click();
+  await expect(header('b')).toHaveAttribute('aria-expanded', 'false');
+  expect(await top('b')).toBeCloseTo(folded, 1);
+  expect(await gapAfterB()).toBeCloseTo(foldedGap, 1);
 });

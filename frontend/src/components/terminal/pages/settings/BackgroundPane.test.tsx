@@ -58,12 +58,13 @@ describe('scheduled job defaults', () => {
     render(<BackgroundPane />);
     const toggle = await screen.findByRole('switch', { name: 'Ask before agents create scheduled jobs' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText(/saves a new job right away/)).toBeTruthy();
+    await waitFor(() => expect(toggle).toHaveProperty('disabled', false));
     api.save.mockResolvedValueOnce({ sessionMode: 'persistent', requireCreateApproval: true });
     fireEvent.click(toggle);
     expect(api.save).toHaveBeenLastCalledWith({ requireCreateApproval: true });
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
-    expect(screen.getByText(/saves it only after you approve/)).toBeTruthy();
+    // The name says what it does; the tip holds what off allows.
+    expect(toggle.closest('.settings-row')!.querySelector('.settings-row__desc')).toBeNull();
   });
 });
 
@@ -74,7 +75,7 @@ describe('the background service, moved to Settings › Notifications', () => {
     await screen.findByRole('radio', { name: 'One ongoing thread' });
     expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();
     expect(screen.queryByText(/Your Mac still pauses Michi/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage scheduled jobs' }));
     expect(onOpenScheduled).toHaveBeenCalledOnce();
   });
 
@@ -87,19 +88,15 @@ describe('the background service, moved to Settings › Notifications', () => {
       render(<SettingsOpenContext.Provider value={open}><BackgroundPane onOpenScheduled={vi.fn()} /></SettingsOpenContext.Provider>);
       await screen.findByRole('radio', { name: 'One ongoing thread' });
       const row = (await screen.findByText(KEEP_RUNNING_LABEL)).closest('.settings-row') as HTMLElement;
-      expect(row.textContent).toContain('Robin can still notify you');
-      expect(row.textContent).toContain('Settings › Notifications › When Michi’s windows are closed');
-      // The service's switch itself is not here any more; the job-creation approval switch is.
-      expect(screen.queryByRole('switch', { name: KEEP_RUNNING_LABEL })).toBeNull();
-      expect(screen.getByRole('switch', { name: 'Ask before agents create scheduled jobs' })).toBeTruthy();
-      fireEvent.click(within(row).getByRole('button', { name: 'Open' }));
-      expect(open).toHaveBeenCalledWith('notifications', KEEP_RUNNING_LABEL);
+      expect(row.textContent).toContain('lets Robin notify you');
+      fireEvent.click(within(row).getByRole('button', { name: KEEP_RUNNING_LABEL }));
+      expect(open).toHaveBeenCalledWith('machines', KEEP_RUNNING_LABEL);
     } finally {
       resetCompanionStoreForTests();
     }
   });
 
-  it('leaves the link out where Settings › Notifications doesn’t show the switch: a browser, or a desktop that isn’t a Mac and has no service', async () => {
+  it('leaves the link out where Settings › Machines doesn’t show the switch: a browser, or a desktop that isn’t a Mac and has no service', async () => {
     const view = render(<BackgroundPane onOpenScheduled={vi.fn()} />);
     await screen.findByRole('radio', { name: 'One ongoing thread' });
     expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();

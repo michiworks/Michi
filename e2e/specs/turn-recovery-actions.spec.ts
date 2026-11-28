@@ -206,6 +206,88 @@ for (const missingTail of [false, true]) {
 }
 
 const RESTARTED = 'Michi restarted while this task was running. Review the partial output above, then resume.';
+
+test('reopening a remote chat after an update offers Resume without sending the interrupted request', async ({ page }) => {
+  const connection = { id: 'r', name: 'Remote', transport: 'ssh', sshHost: 'mock', hasToken: true, createdAt: 1, updatedAt: 1 };
+  const prefix = '/api/backend-connections/r/proxy';
+  const now = Date.now();
+  const title = 'Interrupted remote chat';
+  let restarted = false;
+  const workspace = {
+    workspace: { id: 'ws', name: 'Remote workspace', active_tree_id: 'tree', created_at: now },
+    trees: [{ id: 'tree', workspace_id: 'ws', root_node_id: 'node', created_at: now, last_active_at: now }],
+    nodes: [{ id: 'node', workspace_id: 'ws', tree_id: 'tree', title, kind: 'chat', runtime_id: 'mock', acp_session_id: 'node',
+      status: 'error', message_count: 2, last_applied_turn_id: 'old', last_applied_seq: 3, created_at: now }],
+    edges: [], messages: [], contexts: [],
+  };
+  const messages = [
+    { id: 'u1', node_id: 'node', seq: 0, role: 'user', content: 'Review both files', created_at: now },
+    { id: 'a1', node_id: 'node', seq: 1, role: 'assistant', content: 'Reviewed the first file.', created_at: now },
+  ];
+  const posts: Array<{ turnId: string; nodeId: string; text: string; displayText: string }> = [];
+  await installMockApi(page, { custom: async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/backend-connections') {
+      await route.fulfill({ json: { connections: [connection] } }); return true;
+    }
+    if (path.endsWith('/message') && route.request().method() === 'POST') {
+      expect(path).toBe(`${prefix}/chats/node/message`);
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      const ids = { turnId: body.turnId, nodeId: 'node', assistantId: 'a2' };
+      await route.fulfill({ contentType: 'text/event-stream', body: sseBody([
+        { event: 'turn_start', data: { ...ids, seq: 0, userText: body.displayText } },
+        { event: 'chunk', data: { ...ids, seq: 1, text: 'Reviewed the second file.' } },
+        { event: 'done', data: { ...ids, seq: 2, stopReason: 'end_turn', persisted: true } },
+      ]) });
+      return true;
+    }
+    if (!path.startsWith(prefix)) return false;
+    switch (path.slice(prefix.length)) {
+      case '/workspaces/all': {
+        const nodes = restarted ? [{ ...workspace.nodes[0], last_turn_id: 'old', last_turn_status: 'error',
+          last_turn_error: 'backend_restarted', last_turn_completed_at: now }] : workspace.nodes;
+        await route.fulfill({ json: { workspaces: [{ ...workspace, nodes }] } }); break;
+      }
+      case '/workspaces/ws/trees/tree/messages':
+        await route.fulfill({ json: { messages, pages: [{ nodeId: 'node', total: 2, before: null }],
+          turns: [{ node_id: 'node', turn_id: 'old', status: 'error', error: restarted ? 'backend_restarted' : null, last_seq: 3, completed_at: now }] } }); break;
+      case '/interrupted-turns':
+        await route.fulfill({ json: { items: !restarted || posts.length ? [] : [{ turnId: 'old', nodeId: 'node', workspaceId: 'ws',
+          workspaceName: 'Remote workspace', title, interruptedAt: now }] } }); break;
+      case '/health': await route.fulfill({ json: { service: 'michi-backend', status: 'healthy' } }); break;
+      case '/ready': await route.fulfill({ json: { status: 'ready' } }); break;
+      case '/agent/status': await route.fulfill({ json: { runtime: 'mock', label: 'Mock', hasRequiredKey: true, capabilities: {},
+        availableRuntimes: [{ id: 'mock', label: 'Mock', available: true }] } }); break;
+      case '/nodes/node/ensure-session': await route.fulfill({ json: { chatId: 'node', currentModeId: null } }); break;
+      case '/chats/background/subscribe': await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); break;
+      default: await route.fulfill({ json: { ok: true } });
+    }
+    return true;
+  } });
+  await page.goto('/');
+  await page.getByTestId('workspace-row-remote:r:ws').getByText(title, { exact: true }).click();
+  const pane = page.locator('.terminal-pane[data-node-id="remote:r:node"]');
+  await expect(pane.getByTestId('error-tail-retry')).toHaveText('Check original turn');
+  restarted = true;
+  await page.reload();
+  const notice = page.getByRole('button', { name: `Resume ${title}`, exact: true });
+  await expect(notice).toBeVisible();
+  await page.getByTitle(`Open ${title}`, { exact: true }).click();
+  await expect(pane.getByText(messages[1].content, { exact: true })).toBeVisible();
+  await expect(pane.getByTestId('error-tail-retry')).toHaveText('Resume');
+  expect(posts).toHaveLength(0);
+  await pane.getByTestId('error-tail-retry').click();
+  await expect(pane.getByText('Reviewed the second file.', { exact: true })).toBeVisible();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ nodeId: 'node', displayText: 'Resume the interrupted turn' });
+  expect(posts[0].turnId).not.toBe('old');
+  expect(posts[0].text).toContain(`Interrupted request:\n${messages[0].content}`);
+  expect(posts[0].text).toContain(`Partial response before the interruption:\n${messages[1].content}`);
+  await expect(pane.locator('.terminal-message-user')).toHaveCount(2);
+  await expect(pane.locator('.terminal-message-assistant')).toHaveCount(2);
+});
+
 const savedTurnStates = {
   // Completed before the restart; only the in-memory replay is gone.
   completed: { replayCode: 'turn_replay_unavailable', replayError: 'The live reply is no longer available.',

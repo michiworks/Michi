@@ -97,6 +97,7 @@ export interface NodeAttentionFacts {
   completionSeq: number;
   seenCompletionSeq: number;
   lastCompletedTurnId: string | null;
+  answerText: string | null;
 }
 
 /** A workspace as a record's target: `gone` once purged (or missing), `hidden` in the trash or archived. */
@@ -343,19 +344,23 @@ export class AttentionRepository {
   // ── Facts the records are decided from ──────────────────────────────────
 
   /** Null for a node that is gone: purged, missing, or in a purged workspace. */
-  nodeFacts(nodeId: string): NodeAttentionFacts | null {
+  nodeFacts(nodeId: string, completedTurnId?: string): NodeAttentionFacts | null {
     const row = getDb().prepare(`SELECT n.id, n.workspace_id, n.title, n.status, n.deleted_at, n.maintenance_job_id,
         n.scheduled_only_job_id, n.completion_seq, n.seen_completion_seq, n.last_completed_turn_id, w.owner_user_id,
         w.settings AS workspace_settings, t.archived_at AS tree_archived_at, w.deleted_at AS workspace_deleted_at,
         w.archived_at AS workspace_archived_at, CASE WHEN t.root_node_id = n.id THEN t.name END AS thread_name,
-        (SELECT f.content FROM messages f WHERE f.node_id = n.id AND f.role = 'user' ORDER BY f.seq LIMIT 1) AS first_user
+        (SELECT f.content FROM messages f WHERE f.node_id = n.id AND f.role = 'user' ORDER BY f.seq LIMIT 1) AS first_user,
+        CASE WHEN n.last_completed_turn_id = ? THEN (
+          SELECT m.content FROM turns completed JOIN messages m ON m.id = completed.assistant_message_id
+          WHERE completed.turn_id = n.last_completed_turn_id AND completed.node_id = n.id AND m.node_id = n.id
+        ) END AS answer_text
       FROM nodes n JOIN workspaces w ON w.id = n.workspace_id LEFT JOIN trees t ON t.id = n.tree_id
-      WHERE n.id = ? AND n.purged_at IS NULL AND w.purged_at IS NULL`).get(nodeId) as {
+      WHERE n.id = ? AND n.purged_at IS NULL AND w.purged_at IS NULL`).get(completedTurnId ?? null, nodeId) as {
         id: string; workspace_id: string; title: string | null; status: string | null; deleted_at: number | null;
         maintenance_job_id: string | null; scheduled_only_job_id: string | null; completion_seq: number; seen_completion_seq: number;
         last_completed_turn_id: string | null; owner_user_id: string | null; workspace_settings: string | null;
         tree_archived_at: number | null; workspace_deleted_at: number | null; workspace_archived_at: number | null; thread_name: string | null;
-        first_user: string | null;
+        first_user: string | null; answer_text: string | null;
       } | undefined;
     if (!row) return null;
     const ownerUserId = attentionOwnerOf(row.owner_user_id);
@@ -375,12 +380,19 @@ export class AttentionRepository {
       completionSeq: row.completion_seq,
       seenCompletionSeq: row.seen_completion_seq,
       lastCompletedTurnId: row.last_completed_turn_id,
+      answerText: row.answer_text,
     };
   }
 
   /** What the node's latest reply asks through chat blocks, for its owner (pages/chatBlockWait.ts); null when it shows none. */
   chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk | null {
     return chatBlockAsk(ownerUserId, nodeId);
+  }
+
+  /** The turn's reply (its assistant message); null for a turn not stored. */
+  turnReplyId(turnId: string): string | null {
+    const row = getDb().prepare('SELECT assistant_message_id AS id FROM turns WHERE turn_id = ?').get(turnId) as { id: string | null } | undefined;
+    return row?.id ?? null;
   }
 
   /** The turn was sent by a Scheduled Job, which reports its own runs. */

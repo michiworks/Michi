@@ -16,6 +16,7 @@ import {
   actOnHomeReminder, blockLine, chatHubLiveWait, FAILED_WAIT_MS, homeConversations, homeSections, lastQuestion, markSpacesHomeLooked, STALLED_AFTER_MS,
   threadCards, type HomeLiveWaitReader,
 } from '../src/services/pages/homeSections';
+import { oweWake, settleWake } from '../src/services/wakes/wakeStore';
 import { seedConversation, type SeedTurn } from './helpers/homeConversations';
 import { applyWorkspaceCommands } from '../src/services/domainCommands';
 import { oneValueChange, spaceActivity } from '../src/services/pages/homeActivity';
@@ -212,6 +213,26 @@ test('a reply whose form, poll or buttons wait on you is Waiting on you until th
   assert.equal(cards.get(quiet)?.state, 'stalled');
 });
 
+test('a latest turn agents handed each other that showed the user nothing is not done and asks nothing; its card still waits', () => {
+  const message = { threadMessage: { fromNodeId: 'peer', fromTitle: 'Peer', hop: 1 } };
+  const reply = { threadMessage: { fromNodeId: 'peer', kind: 'reply', hop: 2 } };
+  const silent = chat({ status: 'completed', reply: 'Handed back to the peer.', userMetadata: message, startedAt: NOW - 5_000 });
+  const asking = chat({ status: 'completed', reply: 'Which branch should I use?', userMetadata: reply, startedAt: NOW - 4_000 });
+  const carded = chat({ status: 'completed', reply: 'Before I plan:', replyBlocks: showing(TRIP_FORM), userMetadata: message, startedAt: NOW - 3_000 });
+  // Its finalize counted it: it called show_to_user (or a person steered into it).
+  const shown = chat({ status: 'completed', reply: 'The peer says: done.', userMetadata: reply, counted: true, startedAt: NOW - 2_000 });
+  const plan = chat({ status: 'completed', reply: 'Answer A', startedAt: NOW - 1_500,
+    userMetadata: { threadMessage: { fromNodeId: 'peer', plan: { runId: 'mm_1', step: 'answer' } } } });
+  const person = chat({ status: 'completed', reply: 'All set.', startedAt: NOW - 1_000 });
+  const failed = chat({ status: 'error', error: 'boom', userMetadata: message, startedAt: NOW - 500 });
+  const sections = read();
+  assert.deepEqual(ids(sections.done), [person, plan, shown]);
+  assert.deepEqual(ids(sections.waiting), [failed, carded], 'a failure waits on you as before, and so does a card');
+  for (const id of [silent, asking]) assert.ok(![...ids(sections.waiting), ...ids(sections.stalled), ...ids(sections.done)].includes(id), id);
+  const cards = new Map(threadCards({ ownerUserId: OWNER, workspaceId: 'ws', nodeIds: [silent, asking], now: NOW }).map((card) => [card.nodeId, card.state]));
+  assert.deepEqual([cards.get(silent), cards.get(asking)], ['done', 'done'], 'a thread card says how it stands, asking the user nothing');
+});
+
 test('a card nobody answered is let go once it is abandoned, as Today lets it go; the question mark its text ends with asks nothing', () => {
   const text = 'Before I plan:\n\nWhen?\n- Mon\n- Tue?';
   const quiet = chat({ status: 'completed', reply: text, replyBlocks: showing(WHEN_POLL), startedAt: NOW - CHAT_BLOCK_WAIT_MAX_AGE_MS + DAY });
@@ -288,6 +309,22 @@ test('Just done lists normal completions after the last look, with the first lin
   markSpacesHomeLooked(OWNER, NOW);
   assert.equal(homeSections({ ownerUserId: OWNER, now: NOW }).done.total, 0);
   assert.ok(!ids(read(undefined, NOW - DAY).done).includes(before));
+});
+
+test('Just done leaves out a chat Michi still owes a wake, until the wake has begun or settled', () => {
+  const owed = chat({ status: 'completed', reply: 'Started two Runs.', startedAt: NOW - DAY / 2 });
+  const begun = chat({ status: 'completed', reply: 'Both Runs finished.', startedAt: NOW - DAY / 2 });
+  const owe = (id: string, nodeId: string) => oweWake({
+    id, ownerUserId: OWNER, workspaceId: 'ws', targetNodeId: nodeId, sourceKind: 'run_end', sourceRef: `watch-${id}`, callerTurnId: null,
+  });
+  owe('agent-watch-1', owed);
+  // The wake's own turn is the chat's latest: it began, so nothing is owed any more.
+  owe(`${begun}-t0`, begun);
+  assert.deepEqual(ids(read().done), [begun]);
+  const all = homeConversations({ ownerUserId: OWNER, now: NOW, since: LONG_AGO });
+  assert.equal(all.items.find((item) => item.id === `conversation:${owed}`)?.state, null);
+  assert.equal(settleWake('agent-watch-1', 'withdrawn', 'consumed_by_wait'), true);
+  assert.deepEqual(ids(read().done).sort(), [begun, owed].sort());
 });
 
 test('Just done leaves out a conversation you had on screen since it completed, by its stored view mark', () => {

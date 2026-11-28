@@ -58,7 +58,7 @@ function pageReceiptLine(writes: readonly TurnPageReceipt[]): { verb: string; me
     const more = merged.appliedCount - 1;
     return { verb: 'Updated', meta: joined('added a task board', more > 0 ? count(more, 'more change') : null, waiting) };
   }
-  return { verb: 'Updated', meta: joined(count(merged.appliedCount + merged.proposedCount, 'place'), waiting) };
+  return { verb: 'Updated', meta: joined(count(merged.appliedCount + merged.proposedCount, 'change'), waiting) };
 }
 
 export function PageReceiptRow({ writes, workspaceId, backendConnectionId, boardPageId }: {

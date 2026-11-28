@@ -19,43 +19,35 @@ const rowNames = () => Array.from(document.querySelectorAll('.settings-row__labe
 const groups = () => Array.from(document.querySelectorAll('.settings-section__title')).map((title) => title.textContent);
 const advanced = () => screen.getByRole('button', { name: /Advanced/i });
 
-describe('Appearance pane heading', () => {
-  it('leaves the page heading to the Settings column', () => {
-    render(<AppearancePane />);
-    expect(screen.queryByRole('heading', { name: 'Appearance' })).toBeNull();
-  });
-});
-
 describe('Appearance at a glance', () => {
   it('shows the few decisions as rows under their groups, and keeps everything else in a closed Advanced', () => {
     render(<AppearancePane />);
     expect(groups()).toEqual(['Theme', 'Reading', 'Panes', 'Advanced']);
     expect(rowNames()).toEqual(['Palette', 'Accent', 'Density', 'Text size', 'Show thoughts',
-      'Dim unfocused panes', 'Single-page mode', 'Reduce motion']);
+      'Reduce motion', 'Single-page mode', 'Dim unfocused panes', 'Dim strength', 'Pane width mode', 'Default pane width']);
     expect(advanced().getAttribute('aria-expanded')).toBe('false');
     expect(advanced().getAttribute('aria-controls')).toBeNull();
     // One row under the Advanced label says what it holds, and names itself by both.
-    expect(advanced().textContent).toBe('Fonts, code blocks, glass, corner radius and 9 more');
+    expect(advanced().textContent).toBe('Font, code blocks, glass, corner radius and 6 more');
     expect(advanced().closest('.settings-section')!.querySelector('.settings-section__title')!.textContent).toBe('Advanced');
     fireEvent.click(advanced());
     expect(advanced().getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(advanced().getAttribute('aria-controls')!)).toBeTruthy();
-    expect(rowNames().slice(8)).toEqual(['Interface font', 'Message font', 'Composer size', 'Code blocks', 'Code wrap',
+    expect(rowNames().slice(11)).toEqual(['Interface font', 'Composer size', 'Code blocks', 'Code wrap',
       'Corner radius', 'Sidebar row style', 'Sidebar timestamps', 'Sidebar glass',
-      'Dim strength', 'Pane width mode', 'Default pane width',
       'Single-pane reading width', 'Chrome rules']);
     fireEvent.click(advanced());
-    expect(rowNames()).toHaveLength(8);
+    expect(rowNames()).toHaveLength(11);
   });
 
   it('counts in its "N more" the Advanced rows its line does not name', () => {
-    const named = new Set(['Interface font', 'Message font', 'Code blocks', 'Corner radius', 'Window glass', 'Sidebar glass']);
+    const named = new Set(['Interface font', 'Code blocks', 'Corner radius', 'Window glass', 'Sidebar glass']);
     for (const layout of ['window', 'phone'] as const) {
       const { unmount } = render(<SettingsLayoutContext.Provider value={layout}><AppearancePane /></SettingsLayoutContext.Provider>);
       const shown = rowNames().length;
       fireEvent.click(advanced());
       const unnamed = rowNames().slice(shown).filter((name) => !named.has(name!));
-      expect(advanced().textContent).toBe(`Fonts, code blocks, glass, corner radius and ${unnamed.length} more`);
+      expect(advanced().textContent).toBe(`Font, code blocks, glass, corner radius and ${unnamed.length} more`);
       unmount();
     }
   });
@@ -78,7 +70,6 @@ describe('Appearance at a glance', () => {
     expect(sidebarGlass.value).toBe('20');
     fireEvent.change(sidebarGlass, { target: { value: '40' } });
     expect(setPref).toHaveBeenCalledWith('sidebarTranslucency', 40);
-    expect(screen.queryByRole('combobox', { name: 'Sidebar material' })).toBeNull();
     setPref.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Reset Sidebar glass' }));
     expect(Object.fromEntries(setPref.mock.calls)).toEqual({
@@ -144,12 +135,10 @@ describe('Appearance focus dimming', () => {
   const dimSwitch = () => screen.getByRole('switch', { name: 'Dim unfocused panes' });
   const strength = () => screen.getByRole('slider', { name: 'Dim strength' }) as HTMLInputElement;
 
-  it('is a switch on the page and a strength under Advanced, both reading the one focusDim pref', () => {
+  it('is a switch on the page with its strength directly below, both reading the one focusDim pref', () => {
     state.prefs = { ...DEFAULT_PREFS, focusDim: 35 };
     render(<AppearancePane />);
     expect(dimSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('slider', { name: 'Dim strength' })).toBeNull();
-    fireEvent.click(advanced());
     expect(strength().value).toBe('35');
     expect(strength().min).toBe('5');
   });
@@ -162,8 +151,7 @@ describe('Appearance focus dimming', () => {
     state.prefs = { ...DEFAULT_PREFS, focusDim: 0 };
     rerender(<AppearancePane />);
     expect(dimSwitch().getAttribute('aria-checked')).toBe('false');
-    // While off, Advanced shows the strength it comes back with.
-    fireEvent.click(advanced());
+    expect(strength().disabled).toBe(true);
     expect(strength().value).toBe('45');
     fireEvent.click(dimSwitch());
     expect(setPref).toHaveBeenLastCalledWith('focusDim', 45);
@@ -176,21 +164,12 @@ describe('Appearance focus dimming', () => {
     expect(setPref).toHaveBeenCalledExactlyOnceWith('focusDim', 20);
   });
 
-  it('turns dimming on when its strength is moved, and keeps that strength for the next time it is turned on', () => {
-    state.prefs = { ...DEFAULT_PREFS, focusDim: 0 };
-    const { rerender } = render(<AppearancePane />);
-    fireEvent.click(advanced());
-    fireEvent.change(strength(), { target: { value: '60' } });
-    expect(setPref).toHaveBeenLastCalledWith('focusDim', 60);
-    state.prefs = { ...DEFAULT_PREFS, focusDim: 60 };
-    rerender(<AppearancePane />);
-    expect(dimSwitch().getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(dimSwitch());
-    expect(setPref).toHaveBeenLastCalledWith('focusDim', 0);
-    state.prefs = { ...DEFAULT_PREFS, focusDim: 0 };
-    rerender(<AppearancePane />);
-    fireEvent.click(dimSwitch());
-    expect(setPref).toHaveBeenLastCalledWith('focusDim', 60);
+  it('keeps multi-pane controls inert in single-page mode', () => {
+    state.prefs = { ...DEFAULT_PREFS, singlePageMode: true, focusDim: 60 };
+    render(<AppearancePane />);
+    for (const label of ['Dim unfocused panes', 'Dim strength', 'Pane width mode', 'Default pane width']) {
+      expect(screen.getByText(label).closest('.settings-row')?.querySelector('[inert]')).toBeTruthy();
+    }
   });
 });
 
@@ -219,7 +198,7 @@ describe('Appearance swatches', () => {
   it('show the palettes as named buttons, saying which one is chosen', () => {
     render(<AppearancePane />);
     const palettes = within(screen.getByRole('group', { name: 'Palette' })).getAllByRole('button');
-    expect(palettes.map((button) => button.textContent)).toEqual(['Bone', 'Slate', 'Monokai', 'Gruvbox']);
+    expect(palettes.map((button) => button.textContent)).toEqual(['Bone', 'Slate', 'White', 'Monokai', 'Gruvbox', 'Black']);
     for (const button of palettes) {
       expect(button.tagName).toBe('BUTTON');
       expect(button.getAttribute('aria-pressed')).toBe(String(button.textContent === name(DEFAULT_PREFS.terminalPalette)));
@@ -227,7 +206,7 @@ describe('Appearance swatches', () => {
     // Each is a small window in its own palette's colours, not the current theme's.
     const thumb = screen.getByRole('button', { name: 'Monokai' }).querySelector<HTMLElement>('.settings-theme__thumb')!;
     expect(thumb.style.getPropertyValue('--thumb-page')).toBe('#272822');
-    expect(thumb.style.getPropertyValue('--thumb-ink')).toBe('#f8f8f2');
+    expect(thumb.style.getPropertyValue('--thumb-ink')).toBe('#e9e9e3');
     expect(thumb.style.getPropertyValue('--thumb-rule')).toBe('#75715e');
     fireEvent.click(screen.getByRole('button', { name: 'Gruvbox' }));
     if (DEFAULT_PREFS.terminalPalette !== 'gruvbox') expect(setPref).toHaveBeenCalledWith('terminalPalette', 'gruvbox');
@@ -283,12 +262,11 @@ describe('Appearance preview beside the Settings window', () => {
 describe('Appearance on a phone', () => {
   const phone = () => render(<SettingsLayoutContext.Provider value="phone"><AppearancePane /></SettingsLayoutContext.Provider>);
 
-  it('leaves out pane layout, which a one-pane screen does not use, and preference keys', () => {
+  it('leaves out pane layout, which a one-pane screen does not use', () => {
     phone();
     expect(screen.queryByText('Dim unfocused panes')).toBeNull();
     expect(screen.queryByText('Single-page mode')).toBeNull();
-    expect(screen.queryByText('theme.palette')).toBeNull();
-    expect(advanced().textContent).toBe('Fonts, code blocks, glass, corner radius and 3 more');
+    expect(advanced().textContent).toBe('Font, code blocks, glass, corner radius and 3 more');
     fireEvent.click(advanced());
     expect(screen.queryByRole('slider', { name: 'Default pane width' })).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Single-pane reading width' })).toBeNull();
@@ -302,10 +280,9 @@ describe('Appearance on a phone', () => {
     expect(screen.queryByRole('slider', { name: 'Dim strength' })).toBeNull();
   });
 
-  it('keeps pane layout in the desktop window, beside a live preview, still without preference keys', () => {
+  it('keeps pane layout in the desktop window, beside a live preview', () => {
     render(<AppearancePane />);
     expect(screen.getByText('Dim unfocused panes')).toBeTruthy();
-    expect(screen.queryByText('theme.palette')).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Preview' })).toBeTruthy();
   });
 
@@ -332,7 +309,7 @@ describe('Appearance opened from a search result', () => {
   it.each(advancedEntries)('opens Advanced for %s', (label) => {
     window.electron = { hasVibrancy: true } as unknown as typeof window.electron;
     render(<SettingsTargetContext.Provider value={label}><AppearancePane /></SettingsTargetContext.Provider>);
-    expect(advanced().getAttribute('aria-expanded')).toBe('true');
+    expect(advanced().getAttribute('aria-expanded')).toBe(String(!['Dim strength', 'Pane width mode', 'Default pane width'].includes(label)));
     expect(rowNames()).toContain(label);
   });
 

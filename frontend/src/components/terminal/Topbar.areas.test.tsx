@@ -27,11 +27,6 @@ const crumb = () => document.querySelector('.terminal-topbar-breadcrumb')?.textC
 beforeEach(() => { window.localStorage.clear(); });
 
 describe('Settings and Scheduled topbar', () => {
-  it('reads Settings › the open section', () => {
-    renderTopbar({ page: 'settings', areaCrumb: 'Meta agent' });
-    expect(crumb()).toBe('SETTINGS›Meta agent');
-  });
-
   it('reads Scheduled › Meta agent · Maintain Spaces on its page, and Scheduled alone on the job list', () => {
     const view = renderTopbar({ page: 'scheduled', areaCrumb: 'Meta agent · Maintain Pages' });
     expect(crumb()).toBe('SCHEDULED›Meta agent · Maintain Pages');

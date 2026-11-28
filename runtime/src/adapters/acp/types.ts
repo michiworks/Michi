@@ -55,40 +55,6 @@ export interface AcpInitializeResult {
 /** When the shared runtime should attach the Michi HTTP MCP slot. */
 export type AcpMcpAttach = "always" | "ifAdvertised" | "never";
 
-export function acpAgentCapabilities(init?: AcpInitializeResult | null): AcpAgentCapabilities {
-    const caps = init?.agentCapabilities;
-    return caps && typeof caps === "object" ? caps : {};
-}
-
-export function acpSupportsLoadSession(init?: AcpInitializeResult | null): boolean {
-    return acpAgentCapabilities(init).loadSession === true;
-}
-
-export function acpSupportsHttpMcp(init?: AcpInitializeResult | null): boolean {
-    return acpAgentCapabilities(init).mcpCapabilities?.http === true;
-}
-
-export function acpSupportsImagePrompt(init?: AcpInitializeResult | null): boolean {
-    return acpAgentCapabilities(init).promptCapabilities?.image === true;
-}
-
-/**
- * `policy` is the profile's mcpAttach; unset means "ifAdvertised", whatever
- * the runtime. A runtime that always attaches says so in its profile. The
- * third parameter is accepted for callers written against the public client
- * and is not read.
- */
-export function acpShouldAttachMcp(
-    policy: AcpMcpAttach | undefined,
-    init: AcpInitializeResult | null | undefined,
-    _runtimeId?: string,
-): boolean {
-    const resolved: AcpMcpAttach = policy ?? "ifAdvertised";
-    if (resolved === "always") return true;
-    if (resolved === "never") return false;
-    return acpSupportsHttpMcp(init);
-}
-
 export interface AcpUserAnswer {
     question: string;
     answer: string;

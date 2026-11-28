@@ -232,7 +232,7 @@ test.describe('chat stream', () => {
       ]));
 
       await expect(page.getByText('好的。', { exact: true })).toBeVisible();
-      const section = page.getByRole('region', { name: 'Suggested follow-ups' });
+      const section = page.getByRole('region', { name: 'Explore further' });
       await expect(section.locator('.t-followup-row')).toHaveCount(3);
       if (doneTiming === 'after') {
         await page.evaluate(body => window.shortAnswerTest!.stream!.enqueue(new TextEncoder().encode(body)), sseBody([done]));

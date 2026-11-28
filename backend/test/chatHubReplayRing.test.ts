@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ChatStreamEvent, DurableTurnSnapshot } from 'michi-shared';
+import { NO_APPLIED_TURN_CURSOR, type ChatStreamEvent, type DurableTurnSnapshot } from 'michi-shared';
 import { ChatHub } from '../src/agents/chatHub';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 
@@ -78,21 +78,20 @@ describe('ChatHub replay ring', () => {
     assert.notEqual(replayed[1]?.data.turnId, turnAChunk.data.turnId);
   });
 
-  it('evicts completed replay logs after the retention window', async () => {
+  it('evicts completed replay logs after the retention window', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const chatHub = hub(20);
+    const ended = new Promise<void>((resolve) => {
+      chatHub.subscribe('chat-expiring', { send: (event) => { if (event.event === 'done') resolve(); }, close: () => {} });
+    });
     chatHub.startSelfTurn({
       chatId: 'chat-expiring',
       nodeId: 'node-expiring',
       events: iterator([{ kind: 'turn_end', stopReason: 'end_turn' }]),
     });
-    const deadline = Date.now() + 2_000;
-    while (
-      ((chatHub as any).turns.has('chat-expiring')
-        || (chatHub as any).retainedTurns.has('chat-expiring'))
-      && Date.now() < deadline
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await ended;
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(20);
 
     const replayed: ChatStreamEvent[] = [];
     chatHub.subscribe('chat-expiring', {
@@ -203,6 +202,47 @@ describe('ChatHub replay ring', () => {
     assert.deepEqual(gaps, ['chat-gap-tail']);
     assert.deepEqual(replayed.map((event) => event.event), ['chunk', 'done']);
     assert.equal((replayed[0].data as { text?: string }).text, 'tail');
+  });
+
+  it('sends a window that names a chat without its running turn a gap, then the tail and the live frames', async () => {
+    const chatHub = hub();
+    const first: ChatStreamEvent[] = [];
+    chatHub.subscribeBackground({ send: (_chatId, event) => first.push(event), close: () => {} });
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    chatHub.startSelfTurn({
+      chatId: 'chat-child',
+      nodeId: 'node-child',
+      events: (async function* (): AsyncIterableIterator<NormalizedEvent> {
+        yield { kind: 'chunk', text: 'persisted' };
+        yield { kind: 'chunk', text: 'tail' };
+        await finished;
+        yield { kind: 'turn_end', stopReason: 'end_turn' };
+      })(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const persisted = first.find((event) => event.event === 'chunk' && event.data.text === 'persisted')!;
+    const gaps: Array<{ chatId: string; turnId: string; seq: number }> = [];
+    const replayed: ChatStreamEvent[] = [];
+
+    // A spawned child's window: it holds the chat but applied none of the turn.
+    chatHub.subscribeBackground(
+      {
+        send: (_chatId, event) => replayed.push(event),
+        gap: (chatId, cursor) => gaps.push({ chatId, ...cursor }),
+        close: () => {},
+      },
+      {
+        cursors: { 'chat-child': NO_APPLIED_TURN_CURSOR },
+        durableCursors: { 'chat-child': { turnId: persisted.data.turnId!, seq: persisted.data.seq! } },
+      },
+    );
+
+    assert.deepEqual(gaps, [{ chatId: 'chat-child', turnId: persisted.data.turnId, seq: persisted.data.seq }]);
+    assert.deepEqual(replayed.map((event) => (event.data as { text?: string }).text ?? event.event), ['tail']);
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(replayed.at(-1)?.event, 'done');
   });
 
   it('emits every gap barrier before replaying frames from another chat', async () => {

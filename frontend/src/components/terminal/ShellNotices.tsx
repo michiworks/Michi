@@ -31,9 +31,10 @@ function noticeBoxes(stack: HTMLElement): Box[] {
 }
 
 /**
- * The corner where Michi keeps what waits on the user: an agent's question
- * (AskUserNotice), tasks that stopped before finishing (InterruptedTurnsNotice)
- * and remote sign-ins that background work needs (RemoteSignInNotices).
+ * The corner where Michi keeps what waits on the user: the agents' questions
+ * and tool approvals, one queue oldest first (AskUserNotice), tasks that
+ * stopped before finishing (InterruptedTurnsNotice) and remote sign-ins that
+ * background work needs (RemoteSignInNotices).
  * Pinned under the topbar's right end, where toasts appear, but unlike a
  * toast a notice stays until its state resolves: the question is answered,
  * the task resumed or dismissed. Each can be shrunk to a tab; something new

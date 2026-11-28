@@ -43,6 +43,19 @@ export interface PlanSnapshotQuery {
   branch?: { parentNodeId: string; boundaryMessageId?: string };
 }
 
+/**
+ * Optional: what a runtime's native-storage sweep asks of the host before it
+ * removes a session's files. Absent, a sweep treats every chat as live and
+ * every Run Attempt as active, and removes neither.
+ */
+export interface NativeStorageLookups {
+  /** A chat node: a trashed one is `live` (it can be restored); a purged or missing one is `gone`. */
+  chatNodeState(nodeId: string): 'live' | 'gone';
+  runAttemptState(attemptId: string): 'active' | 'terminal' | 'gone';
+  /** A Run: `terminal` once it has finished. Its Attempts may share native files, which then are of no use. */
+  runState(runId: string): 'active' | 'terminal' | 'gone';
+}
+
 /** Result shape returned by the Pi read-only global-context tools. */
 export interface GlobalContextResultLike {
   status: string;

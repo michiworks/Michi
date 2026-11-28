@@ -1,6 +1,6 @@
 import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { shortcutGroups } from '../pages/settings/ShortcutsPane';
-import { HIDE_DOCK_LABEL, KEEP_RUNNING_LABEL, OPEN_AT_LOGIN_LABEL, TRAY_LABEL, WINDOWS_CLOSED_TITLE } from '../pages/settings/residencyCopy';
+import { HIDE_DOCK_LABEL, KEEP_RUNNING_LABEL, OPEN_AT_LOGIN_LABEL, TRAY_LABEL, TRAY_SECTION_TITLE } from '../pages/settings/residencyCopy';
 import { PAGES_UPKEEP_TITLE, settingsPageLabel, type SettingsPage } from './settingsPages';
 
 /**
@@ -37,17 +37,18 @@ const UPKEEP_WORDS = ['meta agent', 'pages upkeep', 'maintenance'] as const;
 export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
   return [
     ...entries('runtime', 'Model', [
-      { label: 'Runtime', description: 'Applies to new chats. Existing chats keep the runtime they started with.', keywords: ['claude', 'kiro', 'codex', 'pi', 'crew', 'agent'] },
-      { label: 'Reasoning effort', description: 'Models that support it receive this preference.', keywords: ['thinking', 'effort', 'low', 'high', 'max'] },
+      { label: 'Runtime', description: 'Applies to new chats.', keywords: ['claude', 'kiro', 'codex', 'pi', 'crew', 'agent'] },
+      { label: 'Reasoning effort', description: 'Some providers ignore it.', keywords: ['thinking', 'effort', 'low', 'high', 'max'] },
       { label: 'Native Resume', description: 'Reopen chats in the runtime’s own session.', keywords: ['resume', 'session'] },
       { label: 'Native Fork', description: 'Branch chats in the runtime’s own session.', keywords: ['fork', 'branch', 'session'] },
-      { label: 'Prompt cache', runtime: 'claude', description: 'Claude chats: replies within this time of the last one reuse the cache.',
+      { label: 'Prompt cache', runtime: 'claude', description: 'One-hour cache writes cost more.',
         keywords: ['cache', 'prompt cache', 'ttl', 'claude', '1 hour', '5 minutes', 'latency', 'cost'] },
     ]),
     ...entries('runtime', 'Chats', [
       { label: 'Your instructions', description: 'How agents work with you, in every new chat on every runtime.',
         keywords: ['instructions', 'system prompt', 'custom instructions', 'preferences', 'style', 'tone', 'rules'] },
-      { label: 'Generate follow-up questions', keywords: ['suggestions', 'follow up'] },
+      { label: 'Follow-up questions', keywords: ['suggestions', 'follow up', 'explore further', 'count'] },
+      { label: 'Expand on phone', keywords: ['follow up', 'explore further', 'mobile', 'collapsed'] },
       { label: 'Use global permissions', description: 'One permission mode for all chats, or one per chat.', keywords: ['permissions', 'ask', 'trust', 'yolo', 'approve', 'approval'] },
     ]),
     ...entries('runtime', 'Claude subagent defaults', [
@@ -73,11 +74,11 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Goals', description: 'What you are working toward.', keywords: [...AGENT_WORDS, 'goals', 'progress'] },
     ]),
     ...entries('companion', PAGES_UPKEEP_TITLE, [
-      { label: PAGES_UPKEEP_TITLE, description: 'Keeps your workspace homes and the Pages Home up to date.', keywords: [...AGENT_WORDS, ...UPKEEP_WORDS] },
-      { label: 'Keep workspace homes up to date', description: 'Each workspace’s home page.', keywords: [...UPKEEP_WORDS, 'workspace homes', 'home page'] },
-      { label: 'Keep the Pages Home up to date', description: 'The overview on the Pages Home.', keywords: [...UPKEEP_WORDS, 'pages home', 'overview'] },
+      { label: PAGES_UPKEEP_TITLE, description: 'Keeps your workspace overviews and the summary in Pages up to date.', keywords: [...AGENT_WORDS, ...UPKEEP_WORDS] },
+      { label: 'Keep workspace overviews up to date', description: 'Each workspace’s Overview page.', keywords: [...UPKEEP_WORDS, 'workspace homes', 'home page', 'overview'] },
+      { label: 'Keep the summary in Pages up to date', description: 'The summary at the top of Pages.', keywords: [...UPKEEP_WORDS, 'pages home', 'summary'] },
       { label: 'First read', description: 'How far back Pages upkeep reads a workspace the first time.', keywords: [...UPKEEP_WORDS, 'first run', 'days', 'history'] },
-      { label: 'Recommendations on Home', description: 'Pages recommendations or your custom Home page with the composer.', keywords: ['home', 'pages recommendations', 'recommendations', 'suggestions', 'composer'] },
+      { label: 'Recommendations on Home', description: 'Off shows only the composer, even with a custom Home page.', keywords: ['home', 'pages recommendations', 'recommendations', 'suggestions', 'composer'] },
     ]),
     ...entries('memory', 'Memory', [
       { label: 'Use memory', description: 'On or off. Michi remembers what you tell it.', keywords: ['remember', 'memories', 'forget', 'turn off'] },
@@ -92,51 +93,50 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ]),
     ...entries('machines', 'Connected machines', [
       { label: 'Connected machines', description: 'Work locally or connect a remote machine.', keywords: ['remote', 'ssh', 'server', 'connect remote', 'tunnel'] },
+      { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs, phone access and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled', 'quit', 'local'] },
     ]),
     ...entries('machines', 'Phone access', [
-      { label: 'Phone access', description: 'Open this machine’s Michi on your phone.', keywords: ['mobile', 'qr', 'tunnel', 'sign-in link', 'connect phone'] },
+      { label: 'Phone access', keywords: ['open on your phone', 'mobile', 'qr', 'tunnel', 'sign-in link', 'connect phone'] },
     ]),
     ...entries('appearance', 'Theme', [
-      { label: 'Palette', description: 'Bone, Slate, Monokai or Gruvbox.', keywords: ['theme', 'dark', 'light', 'bone', 'slate', 'monokai', 'gruvbox', 'color', 'theme.palette'] },
-      { label: 'Accent', description: 'The highlight color of the current palette.', keywords: ['accent hue', 'color', 'colour', 'rust', 'theme.accent'] },
+      { label: 'Palette', description: 'Bone, Slate, White, Monokai, Gruvbox or Black.', keywords: ['theme', 'dark', 'light', 'bone', 'slate', 'white', 'monokai', 'gruvbox', 'black', 'color', 'theme.palette'] },
+      { label: 'Accent', keywords: ['accent hue', 'highlight', 'color', 'colour', 'rust', 'theme.accent'] },
     ]),
     ...entries('appearance', 'Reading', [
       { label: 'Density', description: 'Spacing of sidebar rows and messages.', keywords: ['sidebar density', 'message density', 'spacing', 'compact', 'comfortable', 'airy', 'theme.sidebarDensity'] },
       { label: 'Text size', description: 'Message text, in pixels.', keywords: ['font size', 'message size', 'bigger', 'smaller', 'theme.messageFontSize'] },
       { label: 'Show thoughts', description: 'Thinking and plan blocks in replies, on this device.', keywords: ['thinking', 'reasoning', 'plan', 'thoughts'] },
-    ]),
-    ...entries('appearance', 'Panes', [
-      { label: 'Dim unfocused panes', description: 'Lowers the other panes when two or more are open.', keywords: ['dim', 'focus dimming', 'unfocused', 'panes', 'theme.focusDim'] },
-      { label: 'Single-page mode', description: 'One pane at a time; the thread’s other panes become tabs.', keywords: ['tabs', 'panes', 'layout.singlePage'] },
       { label: 'Reduce motion', description: 'Turns off drawer slides and pane transitions, and shows streamed text as it arrives.', keywords: ['animation', 'motion', 'a11y.reduceMotion', 'accessibility'] },
     ]),
-    ...entries('appearance', 'Advanced', [
-      { label: 'Interface font', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'theme.uiFont'] },
-      { label: 'Message font', keywords: ['font', 'serif', 'theme.messageFont'] },
-      { label: 'Composer size', keywords: ['font size', 'text size', 'theme.composerFontSize'] },
-      { label: 'Code blocks', description: 'Hairline or Header.', keywords: ['code block style', 'language label', 'hairline', 'header', 'theme.codeBlockStyle'] },
-      { label: 'Code wrap', description: 'Wrap long lines in code blocks instead of scrolling sideways.', keywords: ['code', 'wrap', 'theme.codeWrap'] },
-      { label: 'Corner radius', keywords: ['rounded', 'radius', 'theme.cornerRadius'] },
-      { label: 'Sidebar row style', keywords: ['sidebar', 'cards', 'theme.sidebarRowStyle'] },
-      { label: 'Sidebar timestamps', description: 'Show last-active time on thread rows.', keywords: ['sidebar', 'time', 'theme.sidebarTimestamps'] },
-      { label: 'Window glass', description: 'See the desktop through the sidebar (macOS app). Turn off if drawers or ⌘K flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'theme.windowGlass'], vibrancy: true },
-      { label: 'Sidebar glass', description: 'How much shows through the sidebar, and Reset to the tuned look.', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
-      { label: 'Dim strength', description: 'How much Dim unfocused panes lowers the other panes.', keywords: ['dim', 'focus dimming', 'unfocused', 'strength', 'theme.focusDim'] },
+    ...entries('appearance', 'Panes', [
+      { label: 'Single-page mode', description: 'One pane at a time; the thread’s other panes become tabs.', keywords: ['tabs', 'panes', 'layout.singlePage'] },
+      { label: 'Dim unfocused panes', keywords: ['dim', 'focus dimming', 'unfocused', 'panes', 'theme.focusDim'] },
+      { label: 'Dim strength', keywords: ['dim', 'focus dimming', 'unfocused', 'strength', 'theme.focusDim'] },
       { label: 'Pane width mode', keywords: ['panes', 'width', 'layout.paneWidthMode'] },
       { label: 'Default pane width', keywords: ['panes', 'width', 'layout.paneWidth'] },
+    ]),
+    ...entries('appearance', 'Advanced', [
+      { label: 'Interface font', description: 'Menus, labels and message text.', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'message font', 'theme.uiFont', 'theme.messageFont'] },
+      { label: 'Composer size', keywords: ['font size', 'text size', 'theme.composerFontSize'] },
+      { label: 'Code blocks', description: 'Hairline or Header.', keywords: ['code block style', 'language label', 'hairline', 'header', 'theme.codeBlockStyle'] },
+      { label: 'Code wrap', keywords: ['code', 'wrap', 'scroll', 'theme.codeWrap'] },
+      { label: 'Corner radius', keywords: ['rounded', 'radius', 'theme.cornerRadius'] },
+      { label: 'Sidebar row style', keywords: ['sidebar', 'cards', 'theme.sidebarRowStyle'] },
+      { label: 'Sidebar timestamps', keywords: ['sidebar', 'time', 'last active', 'theme.sidebarTimestamps'] },
+      { label: 'Window glass', description: 'Turn off if drawers or ⌘K flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
+      { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
       { label: 'Single-pane reading width', keywords: ['reading', 'width', 'layout.singlePaneWidth'] },
-      { label: 'Chrome rules', description: 'Hairline rules between panes.', keywords: ['lines', 'borders', 'theme.rules'] },
+      { label: 'Chrome rules', description: 'Lines between panes.', keywords: ['lines', 'hairline', 'borders', 'theme.rules'] },
     ]),
     ...entries('notifications', undefined, [
       { label: 'Notify me', description: 'One level for every notification: all, only when something needs you, or off.', keywords: ['notifications', 'notify', 'alerts', 'approval', 'questions', 'needs you', ...AGENT_WORDS] },
       { label: 'Sounds', description: 'A short tone when an agent needs you or finishes.', keywords: ['notification sounds', 'sound', 'audio', 'chime', 'tone', 'beep'] },
     ]),
-    ...entries('notifications', WINDOWS_CLOSED_TITLE, [
-      { label: WINDOWS_CLOSED_TITLE, description: 'Stay in the menu bar, and notify you while no window is open.', keywords: ['tray', 'menu bar', 'background', 'quit', 'dock'] },
+    ...entries('notifications', TRAY_SECTION_TITLE, [
+      { label: TRAY_SECTION_TITLE, description: 'Stay in the menu bar, and notify you while no window is open.', keywords: ['tray', 'menu bar', 'notification area', 'windows closed', 'dock'] },
       { label: TRAY_LABEL, description: 'Closing the last window keeps Michi running.', keywords: ['tray', 'menu bar', 'notification area', 'resident'] },
       { label: HIDE_DOCK_LABEL, keywords: ['dock', 'macos'] },
       { label: OPEN_AT_LOGIN_LABEL, keywords: ['startup', 'login', 'windows'] },
-      { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled'] },
     ]),
     ...entries('links', 'Browser', [
       { label: 'Open links in', description: 'Michi Browser or your system browser.', keywords: ['browser', 'links', 'open_url', 'external'] },
@@ -152,10 +152,13 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Archived threads', description: 'Unarchive threads and nodes, or move them to Trash.', keywords: ['archive', 'unarchive', 'hidden'] },
     ]),
     ...entries('backup', undefined, [
-      { label: 'Backup and restore', description: 'Export workspaces, conversations and Agent data, or restore them.', keywords: ['export', 'import', 'restore', 'json'] },
+      { label: 'Backup and restore', description: 'Export chosen workspaces, conversations and Agent data, or restore them.', keywords: ['export', 'import', 'restore', 'json', 'tool output'] },
     ]),
     ...entries('scheduled', 'Background', [
       { label: 'Default scheduled job thread', description: 'One ongoing thread, or a new thread each run.', keywords: ['scheduled', 'jobs', 'cron'] },
+    ]),
+    ...entries('update', undefined, [
+      { label: 'Michi on this machine', keywords: ['check for updates', 'update now', 'version', 'revision'] },
     ]),
     // Digest's shortcut is found through the Digest switch above, on or off.
     ...shortcutGroups(name).flatMap((group) => group.bindings.filter((binding) => !binding.digest).map((binding) => ({
@@ -164,9 +167,14 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ...entries('account', undefined, [{ label: 'Account', description: 'Who is signed in, and Sign out.', keywords: ['sign out', 'email'] }]),
     ...entries('delegation', undefined, [
       { label: 'Applies to', description: 'Your defaults, this workspace’s policy or this chat’s.', keywords: ['delegation', 'subagent', 'policy', 'scope'] },
-      { label: 'Claude subagents', description: 'Prompt only, or redirect Claude’s own subagents to the policy.', keywords: ['task tool', 'agent tool', 'redirect', 'native'] },
-      { label: 'Profiles', description: 'The runtime, model, reasoning and speed a subagent runs on.', keywords: ['codex', 'ultrafast', 'speed', 'tier', 'subagent'] },
-      { label: 'Rules', description: 'Which profile each kind of task goes to.', keywords: ['task class', 'research', 'execution', 'worktree', 'read-only'] },
+      { label: 'Routes', description: 'Which runtime and model each kind of task goes to, and what it may change.', keywords: ['rules', 'profiles', 'task class', 'research', 'execution', 'worktree', 'read-only', 'codex', 'ultrafast', 'speed', 'tier', 'subagent'] },
+      { label: 'Built-in subagents', description: 'Allow each runtime’s own subagents, or have agents use the routes.', keywords: ['claude subagents', 'task tool', 'agent tool', 'redirect', 'native', 'spawn agent'] },
+      { label: 'Limits', description: 'Runs at once, and the time, attempts and tokens each Run may use.', keywords: ['concurrency', 'timeout', 'tokens', 'attempts', 'budget'] },
+      { label: 'Notes for the agent', description: 'How to tell one kind of task from another.', keywords: ['guidance', 'instructions'] },
+    ]),
+    ...entries('workflows', undefined, [
+      { label: 'Library', description: 'Workflow templates from this repo, your folder and Michi; run one with /name.', keywords: ['workflow', 'template', 'recipe', 'script', 'slash'] },
+      { label: 'Trust', description: 'Which workflows run without a plan card.', keywords: ['trust', 'revoke', 'plan card', 'recipe'] },
     ]),
     ...entries('experimental', undefined, [
       { label: 'Unified pages', description: 'Saved Artifacts become pages, found with the page picker and @.', keywords: ['pages', 'artifacts', 'page picker', 'experimental'] },

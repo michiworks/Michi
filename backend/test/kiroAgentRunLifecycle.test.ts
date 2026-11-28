@@ -22,6 +22,7 @@ import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { AcpAgentRuntime, KiroConcurrencyError } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
 import type { KiroSessionBinding } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
+import type { AcpAgentSession } from 'michi-runtime/internal/adapters/kiro/AcpAgentSession';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import type {
     RuntimeSessionOwner,
@@ -122,7 +123,7 @@ describe('AcpAgentRuntime.rebindRunSession', () => {
         assert.equal(session.nativeSessionId, 'acp-original-sid');
         assert.deepEqual(session.owner, owner);
         assert.equal(session.runtimeProfileHash, 'hash-abc');
-        assert.equal((session as any).enableFollowUps, false);
+        assert.equal((session as AcpAgentSession).getEnableFollowUps(), false);
         assert.equal(rt.acquiredSessions.get('attempt-1'), session);
 
         // Binding record stored.
@@ -250,18 +251,16 @@ describe('AcpAgentRuntime idle cleanup', () => {
         // Release the session — should schedule idle cleanup.
         await runtime.releaseSession('attempt-idle', owner);
 
-        // Session maps should be cleared.
-        assert.equal(rt.sessionCwd.has('acp-idle-sid'), false);
-
-        // Idle timer should be scheduled.
-        assert.ok(rt.idleTimers.has('/tmp/worktree-idle'));
+        // The session is forgotten; the process waits for the idle TTL.
+        assert.equal(runtime.getBinding('attempt-idle'), undefined);
+        assert.equal(shutdownCalled, false, 'not before the idle TTL');
 
         // Wait for the idle timer to fire.
         await new Promise(resolve => setTimeout(resolve, 100));
 
         // Process should have been shut down.
         assert.ok(shutdownCalled);
-        assert.ok(!rt.pool.has('/tmp/worktree-idle'));
+        assert.equal(runtime.getClient('/tmp/worktree-idle'), undefined);
     });
 
     test('creating a new session cancels the idle timer for its cwd', async () => {
@@ -270,21 +269,22 @@ describe('AcpAgentRuntime idle cleanup', () => {
 
         (rt as any).idleTtlMs = 50;
 
-        // Manually set an idle timer.
-        const timer = setTimeout(() => {}, 50000);
-        rt.idleTimers.set('/tmp/worktree-reuse', timer);
-
         const client = fakeClient('/tmp/worktree-reuse');
+        let shutdownCalled = false;
+        client.shutdown = async () => { shutdownCalled = true; };
         rt.pool.set('/tmp/worktree-reuse', client);
+        rt.scheduleIdleCleanup('/tmp/worktree-reuse');
+
         // Creating a session should cancel the idle timer.
         try {
             await runtime.newSession({
                 cwd: '/tmp/worktree-reuse',
                 owner: makeOwner('run-reuse', 'attempt-reuse'),
             });
-            assert.ok(!rt.idleTimers.has('/tmp/worktree-reuse'));
+            await new Promise(resolve => setTimeout(resolve, 100));
+            assert.equal(shutdownCalled, false, 'the process is kept for the new session');
+            assert.ok(runtime.getClient('/tmp/worktree-reuse'));
         } finally {
-            clearTimeout(timer);
             await runtime.shutdown();
         }
     });

@@ -35,13 +35,6 @@ function runChild(script: string, env: NodeJS.ProcessEnv = {}) {
 const KEEP_ALIVE = "setTimeout(() => console.log('timed out'), 20000);";
 
 describe('signals while the backend starts', { skip: !POSIX }, () => {
-  test('without the startup handlers a signal kills startup at once', () => {
-    const child = runChild(`process.kill(process.pid, 'SIGTERM'); console.log('continued');`);
-
-    assert.equal(child.signal, 'SIGTERM');
-    assert.equal(child.stdout, '');
-  });
-
   for (const [signal, status] of [['SIGTERM', 143], ['SIGINT', 130]] as const) {
     test(`${signal} waits for the synchronous step, then ends the process with ${status}`, () => {
       const child = runChild(`

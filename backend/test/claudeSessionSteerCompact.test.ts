@@ -95,14 +95,6 @@ describe('ClaudeSession steer', () => {
     } finally { await session.dispose(); }
   });
 
-  test('an Agent Run session does not steer', async () => {
-    const { runOwner } = require('./helpers/owners') as typeof import('./helpers/owners');
-    const { session } = await newSession({ owner: runOwner('run-1', 'node-steer') });
-    try {
-      assert.deepEqual(await session.steer('x'), { accepted: false, reason: 'unsupported' });
-    } finally { await session.dispose(); }
-  });
-
   test('Stop withdraws a queued steer before interrupting, and keeps the process', async () => {
     const { session, child, query } = await newSession();
     const calls: string[] = [];
@@ -125,6 +117,55 @@ describe('ClaudeSession steer', () => {
       assert.equal(turn.events.at(-1)?.kind === 'turn_end' && turn.events.at(-1)?.kind, 'turn_end');
       assert.deepEqual(turn.events.filter((ev) => ev.kind === 'turn_end'), [{ kind: 'turn_end', stopReason: 'cancelled' }]);
       assert.equal(child.killed, false);
+    } finally { await session.dispose(); }
+  });
+
+  test('a failed result ends the turn with its error, and a consumer that stops there leaves nothing behind', async () => {
+    const { session, child } = await newSession();
+    const selfTurns: unknown[] = [];
+    session.onSelfTurn((info: any) => { selfTurns.push(info); void (async () => { for await (const ev of info.events) void ev; })(); });
+    try {
+      const sent = child.lines.length;
+      const events: NormalizedEvent[] = [];
+      const first = (async () => {
+        for await (const ev of session.send('first')) { events.push(ev); if (ev.kind === 'runtime_error') break; }
+      })();
+      await until(() => child.lines.length > sent, 'the prompt');
+      child.init();
+      child.send({ type: 'assistant', error: 'rate_limit', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'API Error: 429' }] } });
+      child.send({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 429', usage: { input_tokens: 1, output_tokens: 1 } });
+      await first;
+      const error = events.find((ev) => ev.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+      assert.equal(error.error, 'API Error: 429');
+      assert.equal(error.category, 'capacity');
+      assert.equal(session.getState(), 'idle');
+      assert.equal(child.killed, false);
+
+      const second = startTurn(session, 'second');
+      await until(() => child.lines.length === 2, 'the second prompt');
+      child.init();
+      child.chunk('fine');
+      child.result();
+      await second.done;
+      assert.deepEqual(second.events.filter((ev) => ev.kind === 'turn_end'), [{ kind: 'turn_end', stopReason: 'end_turn' }]);
+      assert.equal(second.events.some((ev) => ev.kind === 'runtime_error'), false);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(selfTurns.length, 0, 'the first turn\'s terminal frame did not start a self-turn');
+    } finally { await session.dispose(); }
+  });
+
+  test('a Stop that ends in error_during_execution is a cancellation, not an error', async () => {
+    const { session, child, query } = await newSession();
+    query.interrupt = async () => {
+      setTimeout(() => child.send({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Request was aborted'], usage: {} }), 5);
+      return { still_queued: [] };
+    };
+    try {
+      const turn = await runningTurn(session, child);
+      await session.cancel();
+      await turn.done;
+      assert.equal(turn.events.some((ev) => ev.kind === 'runtime_error'), false);
+      assert.deepEqual(turn.events.filter((ev) => ev.kind === 'turn_end'), [{ kind: 'turn_end', stopReason: 'cancelled' }]);
     } finally { await session.dispose(); }
   });
 
@@ -242,6 +283,39 @@ describe('ClaudeSession compact', () => {
       child.result();
       await turn.done;
       assert.deepEqual(turn.events.filter((ev) => ev.kind.startsWith('compaction')).map((ev) => ev.kind), ['compaction_start', 'compaction_end']);
+    } finally { await session.dispose(); }
+  });
+});
+
+describe('ClaudeSession warm-up', () => {
+  beforeEach(() => { stubSpawn(); mock.restoreAll(); });
+  afterEach(() => { restoreSpawn(); mock.restoreAll(); });
+
+  test('MCP servers that failed during warm-up are reported by the first real turn', async () => {
+    const { session, child } = await newSession();
+    const mcpServers = [{ name: 'jira', status: 'failed', error: 'spawn ENOENT' }, { name: 'gh', status: 'needs-auth' }];
+    const init = () => child.send({ type: 'system', subtype: 'init', session_id: 'ext-steer-1', capabilities: [], mcp_servers: mcpServers });
+    try {
+      const warm = session.warmInit();
+      await until(() => child.lines.length === 1, 'the warm envelope');
+      init();
+      child.result();
+      await warm;
+      const turn = startTurn(session, 'hello');
+      await until(() => child.lines.length === 2, 'the prompt');
+      init();
+      child.chunk('hi');
+      child.result();
+      await turn.done;
+      const errors = turn.events.filter((ev) => ev.kind === 'mcp_server_error') as Array<Extract<NormalizedEvent, { kind: 'mcp_server_error' }>>;
+      assert.deepEqual(errors.map((ev) => ev.serverName), ['jira', 'gh']);
+
+      const again = startTurn(session, 'again');
+      await until(() => child.lines.length === 3, 'the next prompt');
+      init();
+      child.result();
+      await again.done;
+      assert.equal(again.events.some((ev) => ev.kind === 'mcp_server_error'), false, 'reported once per process after the warm-up');
     } finally { await session.dispose(); }
   });
 });

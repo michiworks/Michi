@@ -82,8 +82,6 @@ test('load retains snapshots while dropping replay text and updates observers', 
     stop(); mcp('connected'); assert.equal(states.length, 1);
 });
 
-for (const order of ['mode-first', 'config-first'])
-
 test('V3 effort and tools use session configuration and tool snapshots', async () => {
     const { c, internal, calls } = fixture(); await c.newSession();
     assert.equal((await c.executeCommand('sid', 'effort', { value: 'high' })).success, true);

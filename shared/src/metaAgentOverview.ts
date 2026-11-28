@@ -17,10 +17,13 @@ export type MetaAgentOverviewState = 'running' | 'paused' | 'error';
  * started with tools outside the Meta agent's list; `runtime-missing`: its CLI
  * is not installed; `signed-out`: it is not signed in or has no API key;
  * `quota`: a usage or rate limit; `needs-attention`: a batch of conversations
- * could not be read; `other`: anything else, with the error's first line.
+ * could not be read; `workspace-data`: the workspace's stored conversations
+ * refused the write (a graph integrity check), which a retry repeats until an
+ * update or restart; `other`: anything else, with the error's first line.
  */
 export type MetaAgentStopReason =
-  | 'runtime-unsupported' | 'restriction-check' | 'runtime-missing' | 'signed-out' | 'quota' | 'needs-attention' | 'other';
+  | 'runtime-unsupported' | 'restriction-check' | 'runtime-missing' | 'signed-out' | 'quota' | 'needs-attention'
+  | 'workspace-data' | 'other';
 
 /** Background maintenance stopped by errors, as opposed to paused by the user. */
 export interface MetaAgentStop {

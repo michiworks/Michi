@@ -60,6 +60,8 @@ export interface NativePageDocumentProps {
   renderThreads?(block: Extract<PageBlock, { type: 'threads' }>): React.ReactNode;
   /** Task boards: the page's workspace's task database in the view a `task-view` block names, at the top or inside a container. */
   renderTaskView?(block: { viewId?: string; title?: string }, compact?: boolean, readOnly?: boolean): React.ReactNode;
+  /** A workspace home's page cards, where its home-section block (section pages) sits; without it that block draws nothing. */
+  renderPagesSection?(): React.ReactNode;
   addEntries?(afterId: string, anchor: HTMLElement | null): MichiMenuEntry[];
   /** What the "+" at the foot of a container's section offers (a task board); `insert` puts a block last in that section. */
   slotAddEntries?(insert: (block: MichiPageBlock) => void): MichiMenuEntry[];
@@ -289,6 +291,7 @@ function NativePageDocumentContent({
   renderComponent,
   renderThreads,
   renderTaskView,
+  renderPagesSection,
   addEntries,
   slotAddEntries,
   onStartConversation,
@@ -424,7 +427,7 @@ function NativePageDocumentContent({
           const { id, rev, sources: _sources, edit: _edit, ...content } = block;
           void perform([{ op: 'update', id, block: content, expectRev: rev }]);
         } },
-        { id: 'archive', label: 'Archive', glyph: <ArchiveIcon />, disabled: pending, title: 'Remove from this page and keep its history', onSelect: () => { actions.focusNeighbor(); void perform([{ op: 'delete', id: block.id, expectRev: block.rev }]); } },
+        { id: 'archive', label: 'Remove', glyph: <ArchiveIcon />, disabled: pending, title: 'Remove from this page and keep its history', onSelect: () => { actions.focusNeighbor(); void perform([{ op: 'delete', id: block.id, expectRev: block.rev }]); } },
         { divider: true, id: 'clipboard' },
         { id: 'copy', label: 'Copy text', glyph: <CopyIcon />, onSelect: () => { copy(nativeText(block), 'the text'); } },
       ];
@@ -441,6 +444,7 @@ function NativePageDocumentContent({
       openCompanionPanel(send ? { target, send: prompt } : { target, draft: prompt });
       return true;
     } } : {}),
+    openPage: onOpenPage,
     renderNativePageLink: (displayBlock) => {
       const id = typeof displayBlock.pageId === 'string' ? displayBlock.pageId : '';
       const target = page.blocks.find((block) => block.type === 'page-link' && block.pageId === id);
@@ -475,10 +479,11 @@ function NativePageDocumentContent({
 
   const renderBlock = useCallback((displayBlock: MichiPageBlock, blockCtx: MichiBlockCtx) => {
     const native = displayBlock.id ? nativeById.get(displayBlock.id) : undefined;
+    if (native?.type === 'home-section' && native.section === 'pages') return <>{renderPagesSection?.()}</>;
     if (native?.type === 'home-section') return <><NativeHomeSection connectionId={backendConnectionIdForWorkspace(page.workspaceId)} />{native.interaction && <div className="page-view-block-entry"><PageViewEntry action={native.interaction.action}>{native.interaction.label}</PageViewEntry></div>}</>;
     if (native?.type === 'component' && renderComponent) return <>{renderComponent(native)}{native.interaction && <div className="page-view-block-entry"><PageViewEntry action={native.interaction.action}>{native.interaction.label}</PageViewEntry></div>}</>;
     return <MichiBlock block={displayBlock} ctx={blockCtx} />;
-  }, [nativeById, renderComponent, page.id, page.workspaceId, readOnly]);
+  }, [nativeById, renderComponent, renderPagesSection, page.id, page.workspaceId, readOnly]);
 
   const frameFor = useCallback((block: PageBlock, index: number) => {
     const display = michiBlocks[index];

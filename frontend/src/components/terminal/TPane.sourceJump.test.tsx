@@ -4,7 +4,7 @@
  * and Open leaves it out. Real TPane with stubbed children, as in
  * TPane.scrollSave.test.tsx.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, cleanup, act, fireEvent } from '@testing-library/react';
 
@@ -89,6 +89,16 @@ vi.mock('../../state/chatStore', async () => {
 });
 vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
 vi.mock('../../services/api', () => ({
+  // agentDomain (under the pane's Agent Run controls) builds its default API from these when it loads.
+  listAgentRuns: vi.fn(async () => ({ runs: [] })),
+  spawnAgentRun: vi.fn(),
+  getAgentRunDetail: vi.fn(),
+  getAgentRunEvents: vi.fn(),
+  subscribeAgentRuns: vi.fn(() => () => {}),
+  sendAgentRunInput: vi.fn(),
+  cancelAgentRun: vi.fn(),
+  // A queued message keeps its place on the chat (personWaitingBeacon).
+  notePersonWaiting: vi.fn(async () => new Response(null, { status: 204 })),
   listAgentModels: vi.fn(async () => []),
   saveAgentOptions: vi.fn(async () => {}),
   getWebUploadCwd: vi.fn(async () => null),
@@ -111,7 +121,8 @@ vi.mock('./PaneMessageList', () => ({
   ),
 }));
 vi.mock('./ComposerShell', () => ({ ComposerShell: React.forwardRef((p: any, _r: any) => p.input) }));
-vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null }));
+// No queued messages here, so nothing to steer.
+vi.mock('./PaneComposerPreBlocks', () => ({ PaneComposerPreBlocks: () => null, queueSteer: () => null }));
 vi.mock('./PaneComposerActions', () => ({ PaneComposerActions: () => null }));
 vi.mock('./PaneComposerToolbarLeft', () => ({ PaneComposerToolbarLeft: () => null }));
 vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: () => null }));
@@ -126,6 +137,11 @@ vi.mock('../MentionEditor', () => ({ default: React.forwardRef((_p, ref) => {
 vi.mock('../SelectionActions', () => ({ default: () => null }));
 vi.mock('../UploadProgressBar', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: toastMock }));
+
+// The first import of the pane transforms its whole tree; take it once here,
+// under the hook's timeout, so no test pays it and runs past its own. A test
+// that times out keeps running in the background and breaks the next ones.
+beforeAll(async () => { await import('./TPane'); });
 
 async function load() {
   vi.resetModules();
@@ -335,8 +351,7 @@ describe('TPane: jump to a message older than its loaded page', () => {
 /**
  * The unread replies reach past the loaded page: the pane holds the oldest
  * loaded message while it reads back to the first of them, then lands on its
- * question at UNSEEN_TOP_FRACTION (message n sits at n * 100px; 30% of the
- * 500px viewport is 150px).
+ * question below the 30px top fade (message n sits at n * 100px).
  */
 describe('TPane: unread replies older than the loaded page', () => {
   beforeEach(() => {
@@ -375,11 +390,11 @@ describe('TPane: unread replies older than the loaded page', () => {
     expect(history.loadOlderUntil).toHaveBeenCalledExactlyOnceWith('node1', expect.any(Function), expect.objectContaining({ maxPages: 5 }));
     await expect(history.loadOlderUntil.mock.results[0].value).resolves.toMatchObject({ found: true });
     // m3 asked what m4, the first of the two unread replies, answers.
-    expect(geom.scrollTop).toBe(150);
+    expect(geom.scrollTop).toBe(270);
   });
 
   it.each([
-    ['the reader scrolls the transcript meanwhile', 350, async () => { fireEvent.wheel(geom.scroller!); }],
+    ['the reader scrolls the transcript meanwhile', 470, async () => { fireEvent.wheel(geom.scroller!); }],
     ['a jump arrives meanwhile', 100, async (nav: Awaited<ReturnType<typeof open>>) => {
       history.loadOlderUntil.mockImplementationOnce(async () => { history.from = 0; return { found: true, pages: 2, more: false }; });
       nav.requestMessageJump('node1', 'm2');
@@ -395,7 +410,7 @@ describe('TPane: unread replies older than the loaded page', () => {
     }));
     const nav = await open();
     // Held on m5, the oldest message loaded, while the older page comes.
-    expect(geom.scrollTop).toBe(350);
+    expect(geom.scrollTop).toBe(470);
     await act(async () => { await interrupt(nav); });
     await act(async () => { finishRead(); await vi.advanceTimersByTimeAsync(50); });
     expect((history.loadOlderUntil.mock.calls[0][2] as { signal: AbortSignal }).signal.aborted).toBe(true);

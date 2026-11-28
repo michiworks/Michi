@@ -14,6 +14,16 @@ export const SINGLE_PANE_EXIT = { exit: 110, exitLayout: 180 } as const;
  */
 export const PANE_DOCK_RELEASE_EVENT = 'michi:pane-dock-release';
 
+/** Detail of PANE_DOCK_RELEASE_EVENT: `animate: false` when the room is taken under the opaque panel. */
+export interface PaneDockReleaseDetail { animate?: boolean }
+
+/**
+ * Sent on window in the commit the docked Michi panel takes its room: each
+ * pane strip measures its new width at once, so the first painted frame
+ * already has the panes at their new widths.
+ */
+export const PANE_DOCK_CLAIM_EVENT = 'michi:pane-dock-claim';
+
 /**
  * How a new pane's content settles inside its entry surface while the pane
  * track slides it in: it rises 4px over the track's time. Reveal populated

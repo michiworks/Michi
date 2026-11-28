@@ -1,4 +1,5 @@
 import React, { useContext, useId } from 'react';
+import { ChevronRightIcon } from '../../icons';
 import { InfoTip } from '../../../ui/InfoTip';
 import { SettingsPageLabelContext } from './settingsPhone';
 
@@ -8,7 +9,7 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 function onlyRowLabel(children: React.ReactNode): React.ReactNode {
   const items = React.Children.toArray(children);
   const [only] = items;
-  return items.length === 1 && React.isValidElement<{ label?: React.ReactNode }>(only) && only.type === SettingsRow ? only.props.label : null;
+  return items.length === 1 && React.isValidElement<{ label?: React.ReactNode }>(only) && (only.type === SettingsRow || only.type === SettingsNavRow) ? only.props.label : null;
 }
 
 /**
@@ -51,7 +52,7 @@ export function SettingsSection({ title, aside, intro, className, children }: {
  * right (under the name when the section is narrow). `children` span the
  * full width below, for a radio list or notes about the control.
  */
-export function SettingsRow({ label, labelFor, labelId, tip, description, control, children, className }: {
+export function SettingsRow({ label, labelFor, labelId, tip, description, control, children, className, disabled, reason, status }: {
   label: React.ReactNode;
   /** Beside settings-row, for a row with a layout of its own (a row that opens as a whole). */
   className?: string;
@@ -62,20 +63,42 @@ export function SettingsRow({ label, labelFor, labelId, tip, description, contro
   /** For a group (radiogroup, fieldset) labelled by the name. */
   labelId?: string;
   description?: React.ReactNode;
+  disabled?: boolean;
+  reason?: React.ReactNode;
+  status?: React.ReactNode;
   control?: React.ReactNode;
   children?: React.ReactNode;
 }) {
-  const name = labelFor
+  const name = labelFor && !disabled
     ? <label className="settings-row__label" htmlFor={labelFor} id={labelId}>{label}</label>
     : <div className="settings-row__label" id={labelId}>{label}</div>;
   return (
-    <div className={className ? `settings-row ${className}` : 'settings-row'}>
+    <div data-disabled={disabled || undefined} className={className ? `settings-row ${className}` : 'settings-row'}>
       <div className="settings-row__text">
         {tip ? <div className="settings-row__head">{name}<InfoTip text={tip} /></div> : name}
         {description != null && description !== false && <div className="settings-row__desc">{description}</div>}
+        {reason != null && reason !== false && <div className="settings-row__reason">{reason}</div>}
       </div>
-      {control != null && control !== false && <div className="settings-row__control">{control}</div>}
-      {children != null && children !== false && <div className="settings-row__body">{children}</div>}
+      {React.Children.toArray([control, status]).length > 0 && <div className="settings-row__control" inert={disabled}>
+        {status != null && status !== false && <span className="settings-row__status">{status}</span>}{control}
+      </div>}
+      {React.Children.toArray(children).length > 0 && <div className="settings-row__body">{children}</div>}
     </div>
   );
+}
+
+export function SettingsNavRow({ label, description, tip, value, onOpen }: {
+  label: React.ReactNode;
+  description?: React.ReactNode;
+  tip?: string;
+  value?: React.ReactNode;
+  onOpen: () => void;
+}) {
+  return <SettingsRow className="settings-nav-row" tip={tip} description={description}
+    label={<button className="settings-nav-row__button" type="button" onClick={onOpen}>{label}</button>}
+    status={value} control={<ChevronRightIcon size={14} />} />;
+}
+
+export function SettingsFormFooter({ children }: { children: React.ReactNode }) {
+  return <div className="settings-form-footer">{children}</div>;
 }

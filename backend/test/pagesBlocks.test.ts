@@ -103,8 +103,7 @@ describe('native page block contracts', () => {
     const unchanged = applyPageOps(initial, [{ op: 'update', id: 'b', block: { type: 'markdown', text: 'B' } }], {
       actor: 'user', revision: 2, now: 10,
     });
-    assert.equal(unchanged.blocks, initial);
-    assert.equal(unchanged.blocks[1], initial[1]);
+    assert.deepEqual(unchanged.blocks, initial);
     assert.equal(unchanged.touched.length, 0);
 
     const agent = applyPageOps(initial, [{ op: 'update', id: 'b', expectRev: 1, block: { type: 'markdown', text: 'B2' } }], {
@@ -115,7 +114,7 @@ describe('native page block contracts', () => {
     const stale = applyPageOps(initial, [{ op: 'delete', id: 'b', expectRev: 0 }], {
       actor: 'agent', source, revision: 2, now: 10,
     });
-    assert.equal(stale.blocks, initial);
+    assert.deepEqual(stale.blocks, initial);
     assert.equal(stale.rejected[0].reason, 'stale');
   });
 

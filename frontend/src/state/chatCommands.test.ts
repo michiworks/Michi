@@ -30,6 +30,17 @@ it('drains commands and skills one at a time, merging the ordinary messages betw
   expect(nextQueuedBatch([queued('/context why', { slash: { entry: picked, runtimeId: 'kiro' } }), queued('more')], entries)).toHaveLength(1);
 });
 
+it('passes the context usage of a completed compaction through, and reports one that ended without compacting as failed', async () => {
+  vi.mocked(compactChat).mockResolvedValue({ started: true, completed: true, detail: 'Compacted.', contextUsagePercentage: 12 });
+  expect(await executeComposerCommand('node', { name: 'compact' })).toEqual({ success: true, message: 'Compacted.', contextUsagePercentage: 12 });
+  vi.mocked(compactChat).mockResolvedValue({ started: true, completed: false, detail: 'Codex compaction failed.' });
+  expect(await executeComposerCommand('node', { name: 'compact' })).toMatchObject({ success: false, message: 'Codex compaction failed.' });
+  vi.mocked(compactChat).mockResolvedValue({ started: true, completed: false });
+  expect(await executeComposerCommand('node', { name: 'compact' })).toMatchObject({ success: false, message: 'Compaction failed.' });
+  vi.mocked(compactChat).mockResolvedValue({ started: true });
+  expect(await executeComposerCommand('node', { name: 'compact' })).toMatchObject({ message: 'Compaction completed.' });
+});
+
 it('runs compact through Michi and other commands through the runtime, with visible results and failures', async () => {
   vi.mocked(compactChat).mockResolvedValue({ started: true, detail: 'Completed' });
   expect(await executeComposerCommand('node', { name: 'compact', value: 'keep decisions' })).toEqual({ success: true, message: 'Completed' });
@@ -42,6 +53,11 @@ it('runs compact through Michi and other commands through the runtime, with visi
   expect(executeChatCommand).toHaveBeenLastCalledWith('node', 'model', { value: 'claude-sonnet-4-6' });
   vi.mocked(executeChatCommand).mockResolvedValue({ success: false, message: 'Unsupported by server' });
   expect((await executeComposerCommand('node', { name: 'unknown' })).message).toBe('Unsupported by server');
+});
+
+it('words the bare "unsupported" detail of a chat that cannot compact', async () => {
+  vi.mocked(compactChat).mockResolvedValue({ started: false, detail: 'unsupported' });
+  expect(await executeComposerCommand('node', { name: 'compact' })).toEqual({ success: false, message: 'This chat’s runtime cannot compact right now.' });
 });
 
 it('drains a block answer alone, so it stays one message', () => {

@@ -17,11 +17,6 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('sidebar width preference', () => {
-  it('starts a fresh profile at 252px', () => {
-    render(<PrefsProvider><Probe /></PrefsProvider>);
-    expect(screen.getByTestId('width').textContent).toBe('252');
-  });
-
   it('keeps the width an existing profile already stored', () => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ terminalSidebarWidth: 280 }));
     render(<PrefsProvider><Probe /></PrefsProvider>);

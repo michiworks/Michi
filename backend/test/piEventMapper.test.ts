@@ -1,6 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  formatPiTurnFailure,
   mapAgentEvent,
   type MapperContext,
 } from "../src/agents/pi/eventMapper";
@@ -194,5 +195,57 @@ describe("Pi event mapper tool payloads", () => {
   test("shows a tool call whose arguments JSON cannot encode", () => {
     const [event] = Array.from(mapAgentEvent({ type: "tool_execution_start", toolCallId: "t1", toolName: "count", args: { n: 10n } }, context()));
     assert.equal(event.kind === "tool_call" && event.inputJson, "[object Object]");
+  });
+});
+
+describe("Pi event mapper failures and live context", () => {
+  const assistant = (stopReason: string, extra: Record<string, unknown> = {}) =>
+    ({ type: "message_end", message: { role: "assistant", stopReason, content: [], ...extra } });
+  const kinds = (events: Iterable<{ kind: string }>) => Array.from(events).map((e) => e.kind);
+
+  test("an aborted model call that is not a Stop ends the turn as an error; a later stop clears it", () => {
+    const ctx = context();
+    Array.from(mapAgentEvent(assistant("aborted", { errorMessage: "" }), ctx));
+    const events = Array.from(mapAgentEvent({ type: "agent_end" }, ctx));
+    assert.deepEqual(events.find((e) => e.kind === "runtime_error"), {
+      kind: "runtime_error", error: "The model request was aborted before it finished.",
+    });
+    assert.deepEqual(events.at(-1), { kind: "turn_end", stopReason: "error" });
+
+    const recovered = context();
+    Array.from(mapAgentEvent(assistant("aborted"), recovered));
+    Array.from(mapAgentEvent(assistant("stop"), recovered));
+    assert.deepEqual(Array.from(mapAgentEvent({ type: "agent_end" }, recovered)).at(-1), { kind: "turn_end" });
+  });
+
+  test("formatPiTurnFailure keeps the message, formats JSON bodies and falls back when empty", () => {
+    assert.equal(formatPiTurnFailure("raw"), "raw");
+    assert.equal(formatPiTurnFailure(new Error("")), "The model failed without returning an error message.");
+    assert.equal(formatPiTurnFailure(new Error('429 {"error":{"message":"rate limited"}}')), "429: rate limited");
+  });
+
+  test("each model call updates the context meter; failed calls and unknown windows do not", () => {
+    const ctx = { ...context(), contextWindow: 100_000 };
+    const events = Array.from(mapAgentEvent(assistant("stop", { usage: { input: 1000, cacheRead: 59_000, output: 500 } }), ctx));
+    assert.deepEqual(events, [{ kind: "context_usage", contextUsagePercentage: 60.5 }]);
+
+    assert.deepEqual(Array.from(mapAgentEvent(assistant("error", { errorMessage: "x", usage: { input: 0, output: 0 } }), ctx)), []);
+    const noWindow = { ...context(), contextWindow: undefined };
+    assert.deepEqual(Array.from(mapAgentEvent(assistant("stop", { usage: { input: 1000, output: 5 } }), noWindow)), []);
+  });
+
+  test("compaction reports the new context size before compaction_end", () => {
+    const ctx = { ...context(), contextWindow: 100_000 };
+    const events = Array.from(mapAgentEvent({ type: "compaction_end", result: { estimatedTokensAfter: 12_000 } }, ctx));
+    assert.deepEqual(kinds(events), ["context_usage", "compaction_end"]);
+    assert.equal((events[0] as any).contextUsagePercentage, 12);
+  });
+
+  test("a failed compaction warns before compaction_end; a Stop does not", () => {
+    const failed = Array.from(mapAgentEvent({ type: "compaction_end", aborted: false, errorMessage: "summary failed" }, context()));
+    assert.deepEqual(failed[0], { kind: "warning", source: "pi", category: "runtime", code: "PI_COMPACTION_FAILED", message: "summary failed" });
+    assert.deepEqual(kinds(failed), ["warning", "compaction_end"]);
+    const stopped = Array.from(mapAgentEvent({ type: "compaction_end", aborted: true, errorMessage: "aborted" }, context()));
+    assert.deepEqual(kinds(stopped), ["compaction_end"]);
   });
 });

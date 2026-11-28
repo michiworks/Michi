@@ -9,7 +9,7 @@ import { CREW_KIRO_FLAVOR } from 'michi-runtime/internal/adapters/crew/crewFlavo
 import { RUNTIME_FACTORIES } from '../src/agents/runtimeFactories';
 import { CREW_HARNESS } from 'michi-runtime/internal/adapters/crew/crewDescriptor';
 import { staticRuntimeDescriptor } from '../src/agents/runtimeStaticDescriptors';
-import { crewAvailability, crewIntegrationStatus, resolveCrewAcpLaunch, resolveCrewAcpLaunchDetailed } from 'michi-runtime/internal/adapters/crew/crewLaunch';
+import { crewAvailability, crewIntegrationStatus, resolveCrewAcpLaunchDetailed } from 'michi-runtime/internal/adapters/crew/crewLaunch';
 import { CREW_APP_VERSION, crewAppNeedsSync } from 'michi-runtime/internal/adapters/crew/crewAppVersion';
 import { AcpClient, ACPError } from 'michi-runtime/internal/adapters/kiro/acpClient';
 import { NativeResumeUnavailableError } from '../src/services/nativeResume';
@@ -96,17 +96,6 @@ describe('crew runtime registration', () => {
     assert.deepEqual(d, CREW_HARNESS);
     assert.deepEqual(staticRuntimeDescriptor('crew').harness, CREW_HARNESS);
   });
-
-  test('engine stays v2 under MICHI_KIRO_ENGINE=v3', () => {
-    process.env.MICHI_KIRO_ENGINE = 'v3';
-    const kiro = RUNTIME_FACTORIES.find((f) => f.id === 'kiro')!;
-    assert.equal((kiro.create({ bridge, mcpPort: 0, defaultCwd: '/tmp/default', host: michiTestHost() }) as AcpAgentRuntime).engine, 'v3');
-    assert.equal(createCrew().engine, 'v2');
-  });
-
-  test('crew runtime has no sidecar title generator', async () => {
-    assert.equal(await createCrew().generateTitle({ userText: 'hello' } as any), null);
-  });
 });
 
 describe('resolveCrewAcpLaunch', () => {
@@ -118,26 +107,6 @@ describe('resolveCrewAcpLaunch', () => {
     const resolved = resolveCrewAcpLaunchDetailed({ acpBinOverride: missing, bundledScript });
     assert.equal(resolved.launch, null);
     assert.match(resolved.detail ?? '', /MICHI_CREW_ACP_BIN=.*not an executable/);
-  });
-
-  test('bundle is used before source and runs under this node', () => {
-    const dir = tempDir();
-    const bundledScript = path.join(dir, 'crewAcp.js');
-    const sourceMain = path.join(dir, 'main.ts');
-    fs.writeFileSync(bundledScript, '');
-    fs.writeFileSync(sourceMain, '');
-    const launch = resolveCrewAcpLaunch({ bundledScript, sourceMain });
-    assert.equal(launch?.bin, process.execPath);
-    assert.deepEqual(launch?.args('m1'), [bundledScript, 'acp', '--agent-engine', 'v2', '--model', 'm1']);
-  });
-
-  test('source main runs under ts-node when no bundle exists', () => {
-    const dir = tempDir();
-    const sourceMain = path.join(dir, 'main.ts');
-    fs.writeFileSync(sourceMain, '');
-    const launch = resolveCrewAcpLaunch({ bundledScript: path.join(dir, 'crewAcp.js'), sourceMain });
-    assert.equal(launch?.bin, process.execPath);
-    assert.deepEqual(launch?.args(), ['--require', require.resolve('ts-node/register'), sourceMain, 'acp', '--agent-engine', 'v2']);
   });
 });
 
@@ -192,17 +161,6 @@ describe('crewAvailability', () => {
     assert.equal(crewAppNeedsSync('0.10.0', '0.6.0'), false);
     assert.equal(crewAppNeedsSync('0.5.9', '0.6.0'), true);
     assert.equal(crewAppNeedsSync('malformed'), true);
-  });
-
-  test('unavailable when no adapter resolves, even with a secret', () => {
-    const dir = tempDir();
-    const result = crewAvailability({
-      kirocrewHome: crewHomeWithSecret(),
-      bundledScript: path.join(dir, 'crewAcp.js'),
-      sourceMain: path.join(dir, 'main.ts'),
-    });
-    assert.equal(result.available, false);
-    assert.match(result.detail ?? '', /adapter not found/);
   });
 
   test('crew runtime reports availability from env and refuses to spawn when unavailable', async () => {
@@ -329,14 +287,18 @@ describe('crew native fork and sessions', () => {
   test('crew newSession returns a session with the crew runtime id', async () => {
     const runtime = createCrew();
     const rt = runtime as any;
-    rt.ensureClient = async () => ({});
+    let prompt = '';
+    rt.ensureClient = async () => ({ async *prompt(_sid: string, text: string) {
+      prompt = text;
+      yield { sessionUpdate: 'turn_end', stopReason: 'end_turn' };
+    } });
     rt.warmNextSession = () => {};
     rt.openSession = async () => ({ sid: 'crew-sid' });
     const session = await runtime.newSession({ cwd: '/tmp/a', sessionId: 'node-crew' });
     assert.equal(session.runtimeId, 'crew');
     assert.equal(session.nativeSessionId, 'crew-sid');
-    const preamble = (session as any).firstMessagePreamble;
-    assert.equal(preamble, '', 'stable instructions belong to the Crew template');
+    for await (const _event of session.send('go')) { /* drain */ }
+    assert.match(prompt, /^go/, 'stable instructions belong to the Crew template');
   });
 });
 

@@ -10,7 +10,6 @@
  * This module imports nothing from workflowRuns.ts, which imports it.
  */
 import { isChatPermissionMode, type ChatPermissionMode } from './chatPermissions';
-import type { PresetV1 } from './multiModelPreset';
 import { clampText } from './text';
 
 export const MULTI_MODEL_PHASES = ['proposed', 'running', 'completed', 'failed', 'cancelled', 'interrupted'] as const;
@@ -444,12 +443,6 @@ export interface ReadyModelsDto {
   runtimes: ReadyRuntimeOption[];
   /** The calling chat's own runtime/model, when known. */
   current?: { runtimeId: string; providerId: string | null; modelId: string | null };
-  /**
-   * list_ready_models only, while workflow plans are on: the workflow
-   * presets the chat may propose by name, last so the agent reads them after
-   * the models. parseReadyModelsDto drops them; the plan card has no use for them.
-   */
-  presets?: Array<Pick<PresetV1, 'name' | 'whenToUse' | 'args'>>;
 }
 
 const READY_LIMITS = { runtimes: 12, providers: 8, models: 40 } as const;
@@ -520,9 +513,9 @@ export interface MultiModelProposalResult {
 }
 
 /**
- * The propose tool's result for a workflow plan (shape 'graph'), as the
- * receipt reads it: the plan itself comes with the run, so of the rest
- * only the plan revision this call proposed.
+ * The propose tool's result for a workflow plan (shape 'graph', plan v2),
+ * which a reply from before workflow plans retired holds: the receipt shows
+ * that run's card.
  */
 export interface MultiModelGraphProposalResult {
   status: 'proposed';

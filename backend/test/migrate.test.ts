@@ -131,6 +131,13 @@ test('all real migrations apply on a fresh database and a second pass is a no-op
   assert.ok(objectExists(db, 'index', 'idx_turns_node_completion'));
   assert.ok(columns(db, 'scheduled_jobs').includes('conversation_cursor'));
   assert.ok(columns(db, 'nodes').includes('fresh_context'));
+  assert.deepEqual(columns(db, 'wakes'), [
+    'id', 'owner_user_id', 'workspace_id', 'target_node_id', 'source_kind', 'source_ref', 'caller_turn_id',
+    'state', 'detail', 'attempts', 'not_before', 'created_at', 'updated_at',
+  ]);
+  for (const index of ['idx_wakes_pending', 'idx_wakes_target', 'idx_wakes_caller_turn', 'idx_wakes_source']) {
+    assert.ok(objectExists(db, 'index', index), index);
+  }
   const ledger = db.prepare('SELECT * FROM schema_migrations ORDER BY version').all();
   runMigrations(db, migrationsDir);
   assert.deepEqual(db.prepare('SELECT * FROM schema_migrations ORDER BY version').all(), ledger);
@@ -139,4 +146,31 @@ test('all real migrations apply on a fresh database and a second pass is a no-op
   const bare = memoryDb();
   runMigrations(bare, migrationsDir);
   assert.deepEqual(versions(bare), expected);
+});
+
+test('0121_wakes adds the wakes table to a 0119 database without touching existing rows', () => {
+  const migrationsDir = path.join(__dirname, '../src/db/migrations');
+  const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+  const before0121 = files.slice(0, files.indexOf('0121_wakes.sql'));
+  assert.equal(before0121[before0121.length - 1], '0119_active_tree_follows_deleted_tree.sql');
+  const before = fixture(Object.fromEntries(before0121.map((f) => [f, fs.readFileSync(path.join(migrationsDir, f), 'utf8')])));
+  const db = memoryDb();
+  db.exec('PRAGMA foreign_keys = ON');
+  runMigrations(db, before);
+  assert.equal(objectExists(db, 'table', 'wakes'), false);
+  db.exec(`INSERT INTO workspaces (id, name, created_at, updated_at) VALUES ('ws', 'W', 1, 1);
+    INSERT INTO nodes (id, workspace_id, created_at) VALUES ('node', 'ws', 1);`);
+
+  runMigrations(db, migrationsDir);
+
+  assert.ok(versions(db).includes('0121_wakes'));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wakes').get()!.n, 0);
+  db.exec(`INSERT INTO wakes (id, workspace_id, target_node_id, source_kind, source_ref, created_at, updated_at)
+    VALUES ('wake', 'ws', 'node', 'run_end', 'watch', 1, 1)`);
+  const row = db.prepare('SELECT owner_user_id, state, attempts, not_before FROM wakes').get();
+  assert.deepEqual({ ...row }, { owner_user_id: null, state: 'pending', attempts: 0, not_before: null });
+  assert.throws(() => db.exec("UPDATE wakes SET state = 'delivered'"), /CHECK constraint failed/);
+  assert.throws(() => db.exec('UPDATE wakes SET attempts = -1'), /CHECK constraint failed/);
+  db.exec("DELETE FROM nodes WHERE id = 'node'");
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wakes').get()!.n, 0);
 });

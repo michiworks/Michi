@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import ActivityView from './ActivityView';
+import { ACTIVITY_PREVIEW_LIMIT } from './activityTruncation';
 import { ChatProvider, useChatActions, useChatStore } from '../../state/chatStore';
 import { PREFS_KEY, PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
@@ -314,5 +315,30 @@ describe('ActivityView re-sort', () => {
     fireEvent.click(screen.getByText('Thread B'));
     await waitFor(() => expect(scroll).toHaveBeenCalled());
     expect(scroll.mock.calls.at(-1)?.[0]).toEqual({ block: 'nearest', behavior: 'auto' });
+  });
+
+  it('renders and scrolls to a thread past the cap when it is opened from elsewhere', async () => {
+    const scroll = Element.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>;
+    renderActivity({}, {}, ({ nodes, projects }) => {
+      const p2 = projects[1];
+      for (let i = 0; i < ACTIVITY_PREVIEW_LIMIT; i++) {
+        nodes[`rootN${i}`] = chat(`rootN${i}`, 'p2', `Newer ${i}`);
+        p2.chatIds.push(`rootN${i}`);
+        p2.trees.push({ id: `tN${i}`, rootNodeId: `rootN${i}`, createdAt: 0, lastActiveAt: Date.now() - 4_000 - i });
+      }
+      p2.trees.push({ id: 'tOld', rootNodeId: 'rootOld', createdAt: 0, lastActiveAt: 0 });
+      nodes.rootOld = chat('rootOld', 'p2', 'Old thread');
+      p2.chatIds.push('rootOld');
+    });
+    await screen.findByText('Child of A');
+    expect(row('rootOld')).toBeNull();
+
+    act(() => {
+      actionsRef.current!.openPaneInTree('p2', 'tOld', 'rootOld');
+      actionsRef.current!.selectProject('p2');
+      actionsRef.current!.activateTree('tOld', 'p2');
+      actionsRef.current!.setFocusedNodeId('rootOld');
+    });
+    await waitFor(() => expect(scroll.mock.contexts).toContain(row('rootOld')));
   });
 });

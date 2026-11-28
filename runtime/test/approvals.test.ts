@@ -2,7 +2,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RuntimeSessionOwner } from '../src/contract/types';
 import type { PermissionDecisionRequest, PermissionPolicyPort } from '../src/contract/host';
-import * as root from '../src';
 import { ApprovalCoordinator, approvalCoversTool, chatApprovalOptions } from '../src/core/approvals';
 import { headless, interactive } from './owners';
 
@@ -33,12 +32,6 @@ function port(options: { decision?: 'allow' | 'ask' | 'deny'; chatOwner?: string
 }
 
 describe('ApprovalCoordinator', () => {
-  it('the package root exports it', () => {
-    assert.equal(root.ApprovalCoordinator, ApprovalCoordinator);
-    assert.equal(root.approvalCoversTool, approvalCoversTool);
-    assert.equal(root.chatApprovalOptions, chatApprovalOptions);
-  });
-
   it('tells the host each approval of a named tool, and nothing for a refusal, a headless grant or a host that does not listen', () => {
     const told: Array<{ owner: RuntimeSessionOwner; ownerUserId?: string | null; toolName: string }> = [];
     const host = port();
@@ -205,7 +198,7 @@ describe('chatApprovalOptions', () => {
     assert.deepEqual(chatApprovalOptions('bash'), [
       { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' },
       { optionId: 'allow_once', name: 'Allow Once', kind: 'allow_once' },
-      { optionId: 'allow_always', name: 'Trust this tool', kind: 'allow_always' },
+      { optionId: 'allow_always', name: 'Always allow this tool', kind: 'allow_always' },
       { optionId: 'allow_session', name: 'Trust all tools for this session', kind: 'allow_session' },
     ]);
     assert.equal(chatApprovalOptions().find((option) => option.kind === 'allow_always')?.disabled, true);

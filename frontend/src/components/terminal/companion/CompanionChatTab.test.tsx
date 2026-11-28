@@ -22,6 +22,7 @@ import { noteCompanionPostReply, resetCompanionRepliesForTests, takeCompanionPos
 import { ensureCompanionTurnSource } from '../../../state/companion/companionTurnSource';
 import { assistantInfo, companionItem, companionSnapshot } from '../../../test/companionFixtures';
 import { CompanionChatTab, companionLinkRenderer, companionSpeaker } from './CompanionChatTab';
+import { turnTaintNoteAt } from '../../../state/companion/turnTaintNote';
 
 // What the shell does by importing the panel: V's sends carry their context, tab mounted or not.
 ensureCompanionTurnSource();
@@ -104,7 +105,7 @@ vi.mock('../TPane', () => ({
           <div key={message.id} data-message={message.id}>
             {message.role === 'assistant' && <span data-label="">{decorations?.assistantLabelFor?.(message) ?? decorations?.assistantLabel}</span>}
             <p>{message.text}</p>
-            {decorations?.afterMessage?.(message)}
+            {decorations?.afterMessage?.(message, { taintNote: turnTaintNoteAt(messages, index) })}
           </div>
         )))}
         {/* The follow-up rows as FollowUpRow draws them: picking one sends it (TPane's own path). */}
@@ -141,6 +142,13 @@ function show(overrides: Parameters<typeof companionSnapshot>[0] | null = {}) {
   });
   return render(<Tab />);
 }
+
+/** A receipt's rows as [verb, object, note], the ledger's columns. */
+const receiptRows = (list: HTMLElement) => within(list).getAllByRole('listitem').map((row) => [
+  row.querySelector('.receipt-row__verb')?.textContent ?? null,
+  row.querySelector('.receipt-row__object')?.textContent ?? null,
+  row.querySelector('.receipt-row__meta')?.textContent ?? null,
+]);
 
 const POST: CompanionPostMetadata = {
   runId: 'r1', kind: 'heartbeat',
@@ -183,7 +191,7 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     expect(pane()).toContain('Something from before v2.');
   });
 
-  it('labels posts by kind and receipts what a check-in changed, with Undo all', async () => {
+  it('labels posts by kind and receipts what a check-in changed in the ledger, reasons behind ›, with Undo all', async () => {
     mocks.undo.mockResolvedValue({ reverted: ['pc1', 'c1', 'c2'], conflicts: [] });
     conversation([
       message('u-1', 'user', 'hi'),
@@ -193,13 +201,21 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     show({ items: [companionItem('i1', { title: 'CR 1' })] });
     const post = screen.getByTestId('tpane').querySelector('[data-message="cmp-post-r1"]') as HTMLElement;
     expect(post.querySelector('[data-label]')?.textContent).toBe('Michi · check-in');
-    const receipt = within(post).getByRole('group', { name: 'What Michi changed' });
-    expect(receipt.textContent).toContain('Tasks: 3 changes, 1 proposal to review');
-    expect(receipt.textContent).toContain('Dismissed “CR 1” on Today — merged yesterday');
-    expect(receipt.textContent).toContain('Reworded a goal');
+    const receipt = within(post).getByRole('list', { name: 'What Michi changed' });
+    expect(receiptRows(receipt)).toEqual([
+      ['Updated', 'Tasks', '3 changes · 1 to review'],
+      ['Dismissed', 'CR 1', 'Today'],
+      ['Reworded', 'A goal', null],
+    ]);
+    // The reason is one press away, in words (no tooltip).
+    const why = within(receipt).getByRole('button', { name: 'Show reason' });
+    expect(why.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(why);
+    expect(why.getAttribute('aria-expanded')).toBe('true');
+    expect(within(receipt).getByText('merged yesterday')).toBeTruthy();
     const brief = screen.getByTestId('tpane').querySelector('[data-message="cmp-post-r2"]') as HTMLElement;
     expect(brief.querySelector('[data-label]')?.textContent).toBe('Michi · morning brief');
-    expect(within(brief).queryByRole('group')).toBeNull();
+    expect(within(brief).queryByRole('list')).toBeNull();
     fireEvent.click(within(receipt).getByRole('button', { name: 'Undo all' }));
     await waitFor(() => expect(mocks.undo).toHaveBeenCalledWith('r1'));
     await waitFor(() => expect(within(receipt).getByText('Undone')).toBeTruthy());
@@ -214,7 +230,7 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     expect(screen.getByRole('button', { name: 'Undo all' })).toBeTruthy();
   });
 
-  it('receipts a follow-up the check-in sent itself, and offers no Undo all when it only sent (D21)', () => {
+  it('receipts a follow-up the check-in sent itself, and offers no Undo when it only sent (D21)', () => {
     conversation([
       message('cmp-post-r3', 'assistant', 'Nudged the worker.', { companionPost: { runId: 'r3', kind: 'worker_report', changes: [
         { kind: 'send', id: 'n-w1', title: 'Fix the flaky test', applied: 1, proposed: 0 },
@@ -227,23 +243,44 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     ]);
     show();
     const only = screen.getByTestId('tpane').querySelector('[data-message="cmp-post-r3"]') as HTMLElement;
-    const receipt = within(only).getByRole('group', { name: 'What Michi changed' });
-    expect([...receipt.querySelectorAll('li')].map((line) => line.textContent)).toEqual([
-      'Sent a follow-up to “Fix the flaky test”',
-      'Sent a follow-up to a conversation',
+    const receipt = within(only).getByRole('list', { name: 'What Michi changed' });
+    expect(receiptRows(receipt)).toEqual([
+      ['Sent', 'Fix the flaky test', 'Follow-up'],
+      ['Sent', 'A conversation', 'Follow-up'],
     ]);
-    expect(receipt.textContent).not.toContain('goal');
-    expect(within(receipt).queryByRole('button', { name: 'Undo all' })).toBeNull();
+    expect(within(only).queryByRole('button', { name: /^Undo/ })).toBeNull();
     const mixed = screen.getByTestId('tpane').querySelector('[data-message="cmp-post-r4"]') as HTMLElement;
-    expect(within(mixed).getByRole('group').textContent).toContain('Sent a follow-up to “Fix the flaky test”');
-    expect(within(mixed).getByRole('button', { name: 'Undo all' })).toBeTruthy();
+    expect(receiptRows(within(mixed).getByRole('list'))).toEqual([['Sent', 'Fix the flaky test', 'Follow-up'], ['Added', 'A goal', null]]);
+    // One change it can take back: Undo, as the list's last line.
+    expect(within(mixed).getByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it('names an item it has no title for by its reason, and puts a single change’s Undo on its row', async () => {
+    let finish!: () => void;
+    mocks.undo.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ reverted: ['c1'], conflicts: [] }); }));
+    conversation([message('cmp-post-r5', 'assistant', 'Raised it.', { companionPost: { runId: 'r5', kind: 'heartbeat', changes: [
+      { kind: 'item', id: 'gone', applied: 1, proposed: 0, action: 'raise', reason: 'Pritesh can’t pull the code yet' },
+    ] } })]);
+    show();
+    const receipt = screen.getByRole('list', { name: 'What Michi changed' });
+    expect(receiptRows(receipt)).toEqual([['Raised', 'Pritesh can’t pull the code yet', 'Today']]);
+    const row = within(receipt).getByRole('listitem');
+    fireEvent.click(within(row).getByRole('button', { name: 'Undo' }));
+    // While it runs (ST-13): "…", aria-busy, and a second press does nothing.
+    const busy = within(row).getByRole('button', { name: 'Undo…' });
+    expect(busy.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(busy);
+    expect(mocks.undo).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(row.querySelector('.receipt-row__meta')?.textContent).toBe('Today · Undone'));
+    expect(within(row).queryByRole('button', { name: /^Undo/ })).toBeNull();
   });
 
   it('shows Undone when the run says everything was undone', () => {
     conversation([message('cmp-post-r1', 'assistant', 'Tidied.', { companionPost: POST })]);
     show({ activity: [{ id: 'r1', kind: 'heartbeat', trigger: 'timer', outcome: 'spoke', detail: null, startedAt: 1, finishedAt: 2, undoneAt: 3 }] });
     expect(screen.getByText('Undone')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Undo all' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
   });
 
   it('names a post before its metadata is in, the welcome by name alone, and the first-look narration', () => {
@@ -266,19 +303,22 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     expect(reply.remoteMedia).toBe(false);
   });
 
-  it('shows the route’s lines under a user message: rules unreadable, check-in material', () => {
+  it('shows the route’s lines under a user message: rules unreadable, and why it asks first, once', () => {
     conversation([
       message('u-1', 'user', 'what changed?', { companionTurn: { rulesUnavailable: true, startTaint: 'checkin' } }),
-      message('u-2', 'user', 'plain'),
-      // A later message on the same live session (w2-fix D1) says why it asks too.
-      message('u-3', 'user', 'and now?', { companionTurn: { carriedTaint: 'checkin' } }),
+      // Later messages of that session ask for the same reason: no line.
+      message('u-2', 'user', 'and that one?', { companionTurn: { carriedTaint: 'checkin' } }),
+      message('u-3', 'user', 'plain'),
+      // A session that read the material through a tool, with no message that brought it in: its first message says so.
+      message('u-4', 'user', 'and now?', { companionTurn: { carriedTaint: 'checkin' } }),
+      message('u-5', 'user', 'and then?', { companionTurn: { carriedTaint: 'checkin' } }),
     ]);
     show();
-    const notes = screen.getAllByRole('note').map((note) => note.textContent);
-    expect(notes).toEqual([
-      'Michi couldn’t read your rules, so it won’t act on its own this turn.',
-      'Anything that would leave this machine asks first: this turn includes check-in material.',
-      'Anything that would leave this machine asks first: this conversation read check-in material earlier.',
+    const notes = screen.getAllByRole('note');
+    expect(notes.map((note) => [note.closest('[data-message]')?.getAttribute('data-message'), note.textContent, note.getAttribute('title')])).toEqual([
+      ['u-1', 'Michi couldn’t read your rules: no actions this turn', null],
+      ['u-1', 'Check-in material · asks before anything leaves', null],
+      ['u-4', 'Read check-in material earlier · asks before anything leaves', null],
     ]);
   });
 
@@ -289,7 +329,7 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     const view = show();
     conversation([{ ...asked, companionTurn: { startTaint: 'checkin' } }, { ...post, companionPost: POST }]);
     view.rerender(<Tab />);
-    const shown = () => [screen.getByRole('note').closest('.companion-turn-notes')!, screen.getByRole('group', { name: 'What Michi changed' })]
+    const shown = () => [screen.getByRole('note').closest('.companion-turn-notes')!, screen.getByRole('list', { name: 'What Michi changed' }).closest('.companion-receipt')!]
       .map((block) => (block.parentElement as HTMLElement).style.opacity);
     expect(shown()).toEqual(['0', '0']);
     view.unmount();
@@ -423,14 +463,16 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     conversation([message('cmp-post-r1', 'assistant', 'Tidied.', { companionPost: POST })]);
     show({ items: [] });
     // A message rendered once, as a memoized MessageBlock keeps it.
-    const kept = render(<>{mocks.decorations!.afterMessage!(mocks.nodes['companion-node'].messages[0])}</>);
-    expect(within(kept.container).getByText(/an item on Today/)).toBeTruthy();
+    const kept = render(<>{mocks.decorations!.afterMessage!(mocks.nodes['companion-node'].messages[0], { taintNote: null })}</>);
+    const object = () => kept.container.querySelectorAll('.receipt-row__object')[1]?.textContent;
+    // No title yet: its reason names it.
+    expect(object()).toBe('merged yesterday');
     act(() => updateCompanionSnapshot((snapshot) => ({
       ...snapshot,
       items: [companionItem('i1', { title: 'CR 1' })],
       activity: [{ id: 'r1', kind: 'heartbeat', trigger: 'timer', outcome: 'spoke', detail: null, startedAt: 1, finishedAt: 2, undoneAt: 3 }],
     })));
-    expect(within(kept.container).getByText(/Dismissed “CR 1” on Today/)).toBeTruthy();
+    expect(object()).toBe('CR 1');
     expect(within(kept.container).getByText('Undone')).toBeTruthy();
   });
 

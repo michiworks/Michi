@@ -8,7 +8,7 @@ Applies to: bundled product documentation served by the current backend. Source 
 | --- | --- |
 | `getting-started` | Installing/launching and completing the first task |
 | `concepts-and-context` | Understanding trees, branches, references, instructions, Michi Memory, and your agent (⌘J) with its check-ins and Today |
-| `common-workflows` | Researching alternatives, asking several models, implementing, reviewing and handing off |
+| `common-workflows` | Researching alternatives, asking several models, implementing, reviewing, running a prompt on a schedule and handing off |
 | `runtimes` | Choosing/configuring Kiro CLI, Crew, Pi, Claude, Codex or the opt-in Antigravity runtime |
 | `runtime-capabilities` | Comparing supported integration behavior and limits |
 | `skills` | Keeping skills in the Michi library, using runtime skills and running skills with / |

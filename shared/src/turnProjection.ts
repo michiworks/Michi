@@ -1,4 +1,5 @@
 import type { ChatStreamEvent, DurableMessageMetadata, PlanEntry, ToolCallStreamPayload, UserInputQuestion, UserInputAnswer } from './chatStreamEvents';
+import { imagePixelSize } from './chatStreamEvents';
 import { extractKiroSteering, mergeSteeringReports } from './kiroSteering';
 import { turnEndMarkOf } from './turnEnd';
 import {
@@ -57,7 +58,8 @@ export function normalizeUserInputQuestions(interactionId: string, questions: Us
   return questions.map((question, index) => ({ id: question.id ?? `${interactionId}:q:${index}`, question: question.question,
     ...(question.header !== undefined ? { header: question.header } : {}), multiSelect: question.multiSelect,
     options: question.options.map(option => ({ label: option.label, ...(option.description !== undefined ? { description: option.description } : {}) })),
-    ...(question.field !== undefined ? { field: question.field } : {}) }));
+    ...(question.field !== undefined ? { field: question.field } : {}),
+    ...(question.approval !== undefined ? { approval: question.approval } : {}) }));
 }
 
 export function normalizeUserInputAnswers(questions: UserInputQuestion[], answers: UserInputAnswer[]): UserInputAnswer[] {
@@ -78,7 +80,7 @@ export type DurableAssistantBlock =
   | ({ id: string; kind: 'thinking'; rawText: string; streaming?: boolean } & DurableTextBlockTiming)
   | { id: string; kind: 'tool'; toolCallId: string; section: 'answer' | 'thinking'; rawOffset: number }
   | { id: string; kind: 'user-input'; requestId: number; interaction?: DurableUserInput; section: 'answer'; rawOffset: number }
-  | { id: string; kind: 'image'; workspaceId: string; path: string; caption?: string; mimeType: string; size: number }
+  | { id: string; kind: 'image'; workspaceId: string; path: string; caption?: string; mimeType: string; size: number; width?: number; height?: number }
   /** Rich blocks the agent showed (show_blocks); each block keeps the id Michi gave it. */
   | { id: string; kind: 'blocks'; blocks: unknown[]; title?: string; fallbackText: string };
 
@@ -847,6 +849,7 @@ export function applyTurnEvent(
         caption: streamEvent.data.caption,
         mimeType: streamEvent.data.mimeType,
         size: streamEvent.data.size,
+        ...imagePixelSize(streamEvent.data),
       });
       next = { ...next, assistantMessage: { ...next.assistantMessage, blocks } };
       break;

@@ -10,7 +10,7 @@ describe('PermissionBanner source label', () => {
     input.focus();
     rerender(<><input aria-label="Message" /><PermissionBanner
       permission={{ requestId: 1, title: 'Approve bash?', options: [
-        { optionId: 'once', kind: 'allow_once', name: 'Allow Once' },
+        { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
       ] }}
       onRespond={vi.fn()}
       readOnly={readOnly}
@@ -21,7 +21,7 @@ describe('PermissionBanner source label', () => {
       expect(screen.queryByRole('button')).toBeNull();
       expect(screen.getByRole('status').textContent).toContain('Viewing only');
     } else {
-      const allow = screen.getByRole('button', { name: 'Allow Once' });
+      const allow = screen.getByRole('button', { name: 'Allow once' });
       expect(allow.tabIndex).toBe(0);
       allow.focus();
       expect(document.activeElement).toBe(allow);
@@ -32,11 +32,11 @@ describe('PermissionBanner source label', () => {
     const onRespond = vi.fn();
     render(<PermissionBanner permission={{ requestId: 4, title: 'shell', options: [
       { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
-      { optionId: 'once', kind: 'allow_once', name: 'Allow Once' },
-      { optionId: 'tool', kind: 'allow_always', name: 'Trust this tool' },
+      { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'tool', kind: 'allow_always', name: 'Always allow this tool' },
       { optionId: 'session', kind: 'allow_session', name: 'Trust all tools for this session' },
     ] }} onRespond={onRespond} />);
-    for (const [name, id] of [['Deny', 'deny'], ['Allow Once', 'once'], ['Trust this tool', 'tool'], ['Trust all tools for this session', 'session']]) {
+    for (const [name, id] of [['Deny', 'deny'], ['Allow once', 'once'], ['Always allow this tool', 'tool'], ['Trust all tools for this session', 'session']]) {
       fireEvent.click(screen.getByRole('button', { name }));
       expect(onRespond).toHaveBeenLastCalledWith(id);
     }
@@ -50,10 +50,10 @@ describe('PermissionBanner source label', () => {
   it('does not allow tool trust when no stable tool identity is available', () => {
     const onRespond = vi.fn();
     render(<PermissionBanner permission={{ requestId: 4, title: 'Run command', options: [
-      { optionId: 'tool', kind: 'allow_always', name: 'Trust this tool', disabled: true },
+      { optionId: 'tool', kind: 'allow_always', name: 'Always allow this tool', disabled: true },
     ] }} onRespond={onRespond} />);
-    expect((screen.getByRole('button', { name: /^Trust this tool/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Trust this tool' }));
+    expect((screen.getByRole('button', { name: /^Always allow this tool/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow this tool' }));
     expect(onRespond).not.toHaveBeenCalled();
   });
   it('names the answers of Michi\'s own prompts (Pi\'s follow-up approval), and keeps a runtime\'s by kind', () => {
@@ -73,7 +73,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'reject_once', kind: 'reject_once', name: 'Deny' },
       { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
     ] }} onRespond={vi.fn()} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow Once']);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow once']);
     ordinary.unmount();
 
     // A runtime's own names stay by kind.
@@ -81,7 +81,7 @@ describe('PermissionBanner source label', () => {
       { optionId: 'no', kind: 'reject_once', name: 'No, and tell Codex what to do differently' },
       { optionId: 'yes', kind: 'allow_once', name: 'Yes' },
     ] }} onRespond={vi.fn()} />);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow Once']);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Deny', 'Allow once']);
   });
 
   it('renders Codex approval source', () => {

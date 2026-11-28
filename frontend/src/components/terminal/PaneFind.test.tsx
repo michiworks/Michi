@@ -3,7 +3,8 @@ import React, { useRef } from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import PaneFind from './PaneFind';
 import { MessageBlock } from './MessageBlock';
-import type { ChatMessage } from '../../state/chatTypes';
+import { FindQueryContext, usePaneFindFolds } from './findFolds';
+import type { AssistantBlock, ChatMessage, ToolCallState } from '../../state/chatTypes';
 import { MetaChatDecorationsContext } from '../../state/metaChat/metaChatDecorations';
 
 const flashed = vi.hoisted(() => [] as Range[]);
@@ -48,6 +49,36 @@ function Pane({ messages, open = true, before, children, onVisitMatch }: {
     </>
   );
 }
+
+/** TPane's wiring: the transcript's shut blocks mount what may hold the query. */
+function FoldPane({ messages, open = true }: { messages: ChatMessage[]; open?: boolean }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const folds = usePaneFindFolds(open);
+  return (
+    <>
+      <div ref={rootRef}>
+        <FindQueryContext.Provider value={folds.query}>{messages.map((m) => <Frame key={m.id} m={m} />)}</FindQueryContext.Provider>
+      </div>
+      <PaneFind open={open} rootRef={rootRef} onClose={() => {}} onSearch={folds.onSearch} searched={folds.searched} />
+    </>
+  );
+}
+
+const bash = (id: string, output: string): ToolCallState => ({
+  id, title: 'Bash', kind: 'bash', status: 'completed', startedAt: 1_000, endedAt: 2_000,
+  inputJson: JSON.stringify({ command: `git ${id}` }), output,
+});
+/** `after`: the answer text before it, which places it. */
+const toolBlock = (tool: ToolCallState, after = ''): AssistantBlock =>
+  ({ id: `b-${tool.id}`, kind: 'tool', toolCallId: tool.id, section: 'answer', rawOffset: after.length });
+const turn = (id: string, blocks: AssistantBlock[], toolCalls: ToolCallState[], streaming = false): ChatMessage =>
+  ({ id, role: 'assistant', text: '', toolCalls, blocks, streaming }) as ChatMessage;
+const answerBlock = (id: string, rawText: string): AssistantBlock => ({ id, kind: 'answer', rawText });
+
+const isShut = (range: Range) => !!range.startContainer.parentElement?.closest('[hidden]');
+const stepRow = (command: string) => [...document.querySelectorAll<HTMLButtonElement>('button.agent-line--step')]
+  .find((row) => row.textContent?.includes(command))!;
+const groupRow = () => document.querySelector<HTMLButtonElement>('button[data-toolgroup-header]')!;
 
 const input = () => screen.getByPlaceholderText(/find in pane/i);
 const counter = () => document.querySelector('.t-pane-find-counter')?.textContent;
@@ -189,6 +220,152 @@ describe('PaneFind', () => {
     await waitFor(() => expect(counter()).toBe('2 / 3'));
     expect(painted()).toHaveLength(3);
     expect(painted().every((range) => range.startContainer.isConnected)).toBe(true);
+  });
+
+  it('counts a hit inside a shut tool call, mounting only the bodies that hold the query', async () => {
+    const tools = [bash('t1', 'nothing here'), bash('t2', 'src/HoverBar.tsx')];
+    const said = 'Looking for the HoverBar.';
+    const m = turn('a1', [answerBlock('p', said), ...tools.map((tool) => toolBlock(tool, said))], tools);
+    render(<FoldPane messages={[m]} />);
+    expect(groupRow().getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('.agent-line-steps')).toBeNull();
+
+    await search('HoverBar');
+    expect(counter()).toBe('1 / 2');
+    expect(painted().map(isShut)).toEqual([false, true]);
+    // The group's steps and the one payload with the hit, never the other call's.
+    expect(document.querySelectorAll('.agent-line-payload')).toHaveLength(1);
+    expect(groupRow().getAttribute('aria-expanded')).toBe('false');
+
+    await search('zzz');
+    expect(counter()).toBe('0 / 0');
+    expect(document.querySelector('.agent-line-steps')).toBeNull();
+  });
+
+  it('opens the shut blocks around a hit it visits, flashes it, and leaves them open after closing', async () => {
+    const tools = [bash('t1', 'nothing here'), bash('t2', 'src/HoverBar.tsx')];
+    const said = 'Looking for the HoverBar.';
+    const m = turn('a1', [answerBlock('p', said), ...tools.map((tool) => toolBlock(tool, said))], tools);
+    const view = render(<FoldPane messages={[m]} />);
+    await search('hoverbar');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+
+    expect(counter()).toBe('2 / 2');
+    const visited = flashed.at(-1)!;
+    expect(visited.toString()).toBe('HoverBar');
+    expect(visited.startContainer.isConnected).toBe(true);
+    expect(isShut(visited)).toBe(false);
+    expect(scrolled.at(-1)!.textContent).toBe('src/HoverBar.tsx');
+    expect(groupRow().getAttribute('aria-expanded')).toBe('true');
+    expect(stepRow('git t2').getAttribute('aria-expanded')).toBe('true');
+    expect(stepRow('git t1').getAttribute('aria-expanded')).toBe('false');
+    expect(painted()).toHaveLength(2);
+
+    view.rerender(<FoldPane messages={[m]} open={false} />);
+    expect(groupRow().getAttribute('aria-expanded')).toBe('true');
+    expect(stepRow('git t2').getAttribute('aria-expanded')).toBe('true');
+    expect(document.body.textContent).toContain('src/HoverBar.tsx');
+  });
+
+  it('reaches a hit nested in a shut step, in a shut group, in a finished turn\'s work fold', async () => {
+    const tools = [bash('t1', 'clean'), bash('t2', 'src/HoverBar.tsx'), bash('t3', 'merged')];
+    const m = turn('a2', [
+      toolBlock(tools[0]), toolBlock(tools[1]),
+      answerBlock('n', 'Both checks passed.'),
+      toolBlock(tools[2], 'Both checks passed.'),
+      answerBlock('f', 'Moved the HoverBar into the row.'),
+    ], tools);
+    render(<FoldPane messages={[m]} />);
+    const work = screen.getByRole('button', { name: /Worked for/ });
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+
+    await search('hoverbar');
+    // Document order: the folded work comes before the final answer.
+    expect(counter()).toBe('1 / 2');
+    expect(painted().map(isShut)).toEqual([true, false]);
+
+    fireEvent.keyDown(input(), { key: 'Enter' }); // the answer
+    expect(isShut(flashed.at(-1)!)).toBe(false);
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(input(), { key: 'Enter' }); // wraps to the folded one
+    expect(counter()).toBe('1 / 2');
+    expect(flashed.at(-1)!.toString()).toBe('HoverBar');
+    expect(isShut(flashed.at(-1)!)).toBe(false);
+    expect(work.getAttribute('aria-expanded')).toBe('true');
+    expect(groupRow().getAttribute('aria-expanded')).toBe('true');
+    expect(stepRow('git t2').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps its place in shut blocks while a reply streams more calls into them', async () => {
+    const tools = [bash('t1', 'src/HoverBar.tsx'), bash('t2', 'src/HoverBar.css')];
+    const live = (calls: ToolCallState[]) => turn('a3', calls.map((call) => toolBlock(call)), calls, true);
+    const view = render(<FoldPane messages={[live(tools)]} />);
+    await search('hoverbar');
+    expect(counter()).toBe('1 / 2');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(counter()).toBe('2 / 2');
+    const visited = flashed.at(-1)!;
+
+    view.rerender(<FoldPane messages={[live([...tools, bash('t3', 'src/HoverBar.test.tsx')])]} />);
+    await waitFor(() => expect(counter()).toBe('2 / 3'));
+    expect(painted().map(isShut)).toEqual([true, false, true]);
+    expect(visited.startContainer.isConnected).toBe(true);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(counter()).toBe('3 / 3');
+    expect(stepRow('git t3').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens a shut disclosure that renders its body anew, at once, on the hit it visits', async () => {
+    // A multi-model plan's result: one line whose Show opens the body (Reveal).
+    const result = {
+      ...message('u2', 'user', '### Codex (Fork)\nMove the HoverBar into the row.'),
+      threadMessage: { fromNodeId: 'caller', fromTitle: 'Memory timing', hop: 2, plan: { runId: 'wfr_1', step: 'synthesis', branches: 3 } },
+    } as ChatMessage;
+    render(<FoldPane messages={[result]} />);
+    const show = screen.getByRole('button', { name: 'Show' });
+    await search('hoverbar');
+    expect(counter()).toBe('1 / 1');
+    expect(painted().map(isShut)).toEqual([true]);
+
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(show.textContent).toBe('Hide');
+    const visited = flashed.at(-1)!;
+    expect(visited.toString()).toBe('HoverBar');
+    expect(visited.startContainer.isConnected).toBe(true);
+    expect(isShut(visited)).toBe(false);
+    // Settled, not tweened open from 1px.
+    const body = visited.startContainer.parentElement!.closest<HTMLElement>('[data-reveal="disclosure"]')!;
+    expect(body.style.height).not.toBe('1px');
+    expect(painted()).toEqual([visited]);
+  });
+
+  it('opens a long message whose clamp hides the hit it visits, not one whose hit shows', async () => {
+    const text = `HoverBar first. HoverBar second. ${'filler '.repeat(60)}HoverBar last.`;
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(500);
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 180 } as DOMRect);
+    // jsdom lays nothing out: the last hit sits under the clamp.
+    const rangeRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
+    Range.prototype.getBoundingClientRect = function getBoundingClientRect(this: Range) {
+      return { top: 0, bottom: this.startOffset > 100 ? 300 : 20 } as DOMRect;
+    };
+    try {
+      render(<Pane messages={[message('u1', 'user', text)]} />);
+      const toggle = screen.getByRole('button', { name: 'Show more' });
+      await search('hoverbar');
+      expect(counter()).toBe('1 / 3');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.keyDown(input(), { key: 'Enter' });
+      expect(counter()).toBe('3 / 3');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      height.mockRestore();
+      width.mockRestore();
+      box.mockRestore();
+      if (rangeRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', rangeRect);
+      else delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+    }
   });
 
   it('clears its highlight when closed', async () => {

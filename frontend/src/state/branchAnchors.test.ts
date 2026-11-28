@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildAnchorMap,
-  findQuoteRange,
   cleanupOrphanedAnchors,
   computeSurvivingMessageIds,
 } from './branchAnchors';
@@ -97,12 +96,6 @@ describe('buildAnchorMap', () => {
       { source: 'A', target: 'B', kind: 'digest-source', anchorMessageId: 'm1', createdAt: 100 },
     ] as unknown as ProjectEdge[];
     expect(buildAnchorMap('A', edges, { A: parent, B: child }).size).toBe(0);
-  });
-});
-
-describe('findQuoteRange', () => {
-  it('finds the first occurrence', () => {
-    expect(findQuoteRange('hello world hello', 'hello')).toEqual({ start: 0, end: 5 });
   });
 });
 

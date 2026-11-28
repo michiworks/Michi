@@ -4,7 +4,12 @@ import { ConnectionsPane } from './ConnectionsPane';
 import type { Project } from '../../../../state/chatTypes';
 import { setKnownBackendConnections } from '../../../../config/backendConnections';
 import { backendEntityId } from '../../../../config/backendIdentity';
+import type { BackgroundServiceStatus } from 'michi-shared';
+import { KEEP_RUNNING_LABEL } from './residencyCopy';
+import { SettingsLayoutContext } from './settingsPhone';
 
+const phoneAccess = vi.hoisted(() => ({ props: [] as Array<{ localStopsOnQuit?: boolean }> }));
+vi.mock('./MobileAccessPanel', () => ({ MobileAccessPanel: (props: { localStopsOnQuit?: boolean }) => { phoneAccess.props.push(props); return null; } }));
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -12,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   workspaces: vi.fn(),
+  sync: vi.fn(),
 }));
 
 vi.mock('../../../../services/api', () => ({
@@ -19,11 +25,11 @@ vi.mock('../../../../services/api', () => ({
   testBackendConnection: mocks.test,
   saveBackendConnection: mocks.save,
   deleteBackendConnection: mocks.remove,
+  setBackendConnectionSettingsSync: mocks.sync,
 }));
 
 vi.mock('../../../../services/api/remoteWorkspaces', () => ({ fetchRemoteWorkspaces: mocks.workspaces }));
 // Phone setup has its own API and lifecycle tests; keep connection editing isolated.
-vi.mock('./MobileAccessPanel', () => ({ MobileAccessPanel: () => null }));
 
 const desktop = { id: 'remote-1', name: 'Build box', transport: 'ssh' as const, sshHost: 'build+', hasToken: true, createdAt: 1, updatedAt: 1 };
 const other = { id: 'remote-2', name: 'Other machine', transport: 'direct' as const, apiUrl: 'https://example.com/api', hasToken: true, createdAt: 1, updatedAt: 1 };
@@ -52,6 +58,7 @@ describe('ConnectionsPane', () => {
     });
     mocks.remove.mockReset().mockResolvedValue(undefined);
     mocks.workspaces.mockReset().mockResolvedValue([]);
+    mocks.sync.mockReset();
   });
 
   it('keeps Local visible and validates before saving a remote backend', async () => {
@@ -204,6 +211,7 @@ describe('ConnectionsPane', () => {
     await vi.waitFor(() => expect(mocks.workspaces).toHaveBeenCalledWith(desktop.id, expect.any(AbortSignal)));
     const signal = mocks.workspaces.mock.calls[0][1] as AbortSignal;
     pick(desktop.name, 'Edit');
+    expect(screen.getByRole('region', { name: 'Edit connection' }).closest('li')?.getAttribute('aria-label')).toBe(desktop.name);
     fireEvent.change(screen.getByLabelText('SSH host'), { target: { value: 'replacement' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('New host workspace');
@@ -341,4 +349,131 @@ describe('ConnectionsPane', () => {
     expect((screen.getByLabelText('SSH host') as HTMLInputElement).value).toBe('build+');
   });
 
+  describe('Sync settings', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('is a switch on each remote machine, not on Local; turning it on asks once whose settings, then syncs with that one', async () => {
+      mocks.list.mockResolvedValue([desktop]);
+      mocks.sync.mockResolvedValue({ ...desktop, syncSettings: true });
+      render(<ConnectionsPane projects={[]} />);
+      const machine = await screen.findByRole('listitem', { name: desktop.name });
+      expect(within(screen.getByRole('listitem', { name: 'Local' })).queryByRole('switch')).toBeNull();
+      const toggle = within(machine).getByRole('switch', { name: 'Sync settings' });
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+      fireEvent.click(toggle);
+      const choice = within(machine).getByRole('group', { name: 'Settings to keep for Build box' });
+      expect(document.activeElement).toBe(within(choice).getByRole('button', { name: 'Use this machine’s settings' }));
+      // It moves once the machines have synced (ST-33), not on the press.
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(mocks.sync).not.toHaveBeenCalled();
+
+      mocks.list.mockResolvedValue([{ ...desktop, syncSettings: true }]);
+      fireEvent.click(within(choice).getByRole('button', { name: 'Use Build box’s settings' }));
+      await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+      expect(mocks.sync).toHaveBeenCalledWith(desktop.id, { enabled: true, source: 'remote' });
+      expect(within(machine).queryByRole('group', { name: 'Settings to keep for Build box' })).toBeNull();
+      expect(document.activeElement).toBe(toggle);
+
+      mocks.sync.mockResolvedValue({ ...desktop });
+      mocks.list.mockResolvedValue([desktop]);
+      fireEvent.click(toggle);
+      expect(within(machine).queryByRole('group')).toBeNull();
+      await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+      expect(mocks.sync).toHaveBeenLastCalledWith(desktop.id, { enabled: false });
+    });
+
+    it('takes this machine’s settings when asked to, and Cancel or Escape asks nothing', async () => {
+      mocks.list.mockResolvedValue([desktop]);
+      mocks.sync.mockResolvedValue({ ...desktop, syncSettings: true });
+      render(<ConnectionsPane projects={[]} />);
+      const machine = await screen.findByRole('listitem', { name: desktop.name });
+      const toggle = within(machine).getByRole('switch', { name: 'Sync settings' });
+      fireEvent.click(toggle);
+      fireEvent.click(within(machine).getByRole('button', { name: 'Cancel' }));
+      expect(within(machine).queryByRole('group')).toBeNull();
+      expect(document.activeElement).toBe(toggle);
+      fireEvent.click(toggle);
+      fireEvent.keyDown(within(machine).getByRole('group'), { key: 'Escape' });
+      expect(within(machine).queryByRole('group')).toBeNull();
+      expect(mocks.sync).not.toHaveBeenCalled();
+
+      mocks.list.mockResolvedValue([{ ...desktop, syncSettings: true }]);
+      fireEvent.click(toggle);
+      fireEvent.click(within(machine).getByRole('button', { name: 'Use this machine’s settings' }));
+      await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+      expect(mocks.sync).toHaveBeenCalledWith(desktop.id, { enabled: true, source: 'this' });
+    });
+
+    it('shows why it could not turn on, on the row for a moment, and stays off', async () => {
+      vi.useFakeTimers();
+      mocks.list.mockResolvedValue([desktop]);
+      mocks.sync.mockRejectedValue(new Error('Build box runs an older Michi. Update it, then try again.'));
+      render(<ConnectionsPane projects={[]} />); await act(async () => {});
+      const sync = screen.getByRole('listitem', { name: desktop.name }).querySelector<HTMLElement>('.remote-machine__sync')!;
+      const toggle = within(sync).getByRole('switch', { name: 'Sync settings' });
+      fireEvent.click(toggle);
+      fireEvent.click(within(sync).getByRole('button', { name: 'Use this machine’s settings' })); await act(async () => {});
+      expect(within(sync).getByRole('alert').textContent).toBe('Build box runs an older Michi. Update it, then try again.');
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(within(sync).queryByRole('group')).toBeNull();
+      expect(document.activeElement).toBe(toggle);
+      await act(() => vi.advanceTimersByTimeAsync(7900));
+      expect(within(sync).getByRole('alert')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(within(sync).queryByRole('alert')).toBeNull();
+    });
+  });
+
+  describe('Keep Michi running after you quit', () => {
+    /** The desktop bridge's background service, as Electron main answers it. */
+    function service(initial: BackgroundServiceStatus) {
+      let status = initial;
+      const bridge = {
+        chooseFolder: vi.fn(), saveMarkdown: vi.fn(),
+        getBackgroundServiceStatus: vi.fn(async () => status),
+        setBackgroundServiceEnabled: vi.fn(async (enabled: boolean) => { status = { ...status, enabled, running: enabled }; return status; }),
+      };
+      (window as unknown as { electron?: unknown }).electron = bridge;
+      return bridge;
+    }
+    beforeEach(() => { phoneAccess.props.length = 0; });
+    afterEach(() => { delete (window as unknown as { electron?: unknown }).electron; });
+
+    it('sits on Local alone, turns on once confirmed, and tells Phone access whether this computer’s backend stops on quit', async () => {
+      const bridge = service({ supported: true, enabled: false, running: false, port: null });
+      mocks.list.mockResolvedValue([desktop]);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+      render(<ConnectionsPane projects={[]} />);
+      const local = screen.getByRole('listitem', { name: 'Local' });
+      const keep = await within(local).findByRole('switch', { name: KEEP_RUNNING_LABEL });
+      expect(within(await screen.findByRole('listitem', { name: 'Build box' })).queryByText(KEEP_RUNNING_LABEL)).toBeNull();
+      expect(phoneAccess.props.at(-1)).toMatchObject({ localStopsOnQuit: true });
+      fireEvent.click(within(local).getByRole('button', { name: 'More about this setting' }));
+      expect(local.textContent).toContain('so scheduled jobs run on time, phone access stays on and Michi can notify you.');
+
+      fireEvent.click(keep);
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+      expect(bridge.setBackgroundServiceEnabled).not.toHaveBeenCalled();
+      fireEvent.click(keep);
+      await vi.waitFor(() => expect(bridge.setBackgroundServiceEnabled).toHaveBeenCalledWith(true));
+      expect(confirm.mock.calls[1]![0]).toContain('Michi can still notify you');
+      await vi.waitFor(() => expect(within(local).getByRole('switch', { name: KEEP_RUNNING_LABEL }).getAttribute('aria-checked')).toBe('true'));
+      expect(phoneAccess.props.at(-1)).toMatchObject({ localStopsOnQuit: false });
+    });
+
+    it('is left out without the desktop app and on a phone', async () => {
+      const view = render(<ConnectionsPane projects={[]} />);
+      expect(await screen.findByText('Local')).toBeTruthy();
+      expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();
+      expect(phoneAccess.props.at(-1)).toMatchObject({ localStopsOnQuit: false });
+      view.unmount();
+      const bridge = service({ supported: true, enabled: false, running: false, port: null });
+      render(<SettingsLayoutContext.Provider value="phone"><ConnectionsPane projects={[]} /></SettingsLayoutContext.Provider>);
+      expect(await screen.findByText('Local')).toBeTruthy();
+      await vi.waitFor(() => expect(bridge.getBackgroundServiceStatus).toHaveBeenCalled());
+      expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();
+      expect(phoneAccess.props.at(-1)).toMatchObject({ localStopsOnQuit: false });
+    });
+  });
 });

@@ -12,7 +12,7 @@ function request(toolName: unknown, title: unknown, rawInput: unknown = '') {
 }
 const CALL_TITLE = '@michi-crew-runtime:michi/michi_call_tool';
 const call = (input: unknown, title = CALL_TITLE) => request(CREW_RELAY_CALL_TOOL, title, typeof input === 'string' ? input : JSON.stringify(input));
-const named = ({ toolCall, meta }: ReturnType<typeof request>) => crewRelayedHostTool(toolCall, meta);
+const named = ({ toolCall, meta }: ReturnType<typeof request>) => crewRelayedHostTool(toolCall, meta)?.name;
 
 test('the relay serves the two tools Crew permission naming reads, and the Crew flavor names its requests by them', async () => {
     const { tools } = await createCrewMcpHandlers().listTools();
@@ -25,7 +25,7 @@ test('a relay call is named for the Michi tool its input names, a listing for th
     assert.equal(named(call({ tool: 'memory_save', arguments: { body: 'x' } })), '@michi/memory_save');
     assert.equal(named(call({ tool: 'edit_page', arguments: {} })), '@michi/edit_page', 'named, whatever the policy says');
     assert.equal(named(call({ tool: 'read_node', arguments: {}, sessionKey: 'other' })), '@michi/read_node', 'the relay reads only tool and arguments');
-    assert.equal(crewRelayedHostTool({ title: CALL_TITLE, rawInput: { tool: 'list_threads', arguments: {} } }, { toolName: CREW_RELAY_CALL_TOOL }),
+    assert.equal(crewRelayedHostTool({ title: CALL_TITLE, rawInput: { tool: 'list_threads', arguments: {} } }, { toolName: CREW_RELAY_CALL_TOOL })?.name,
         '@michi/list_threads', 'an input object');
     assert.equal(named(request(CREW_RELAY_LIST_TOOL, '@michi-crew-runtime:michi/michi_list_tools')), '@michi/michi_list_tools');
     for (const title of ['@my-app:michi/michi_call_tool', '@michi/michi_call_tool', 'Calling @michi-crew-runtime:michi/michi_call_tool (read_node)']) {
@@ -48,6 +48,19 @@ test('a request is a relay call only when the Gateway names the relay tool and i
     ];
     for (const [label, req] of cases) assert.equal(named(req), undefined, label);
     assert.equal(crewRelayedHostTool(undefined, undefined), undefined);
+});
+
+test('a relay call is decided on the arguments the relay runs, never the rest of its input', () => {
+    const relayed = (input: unknown) => { const { toolCall, meta } = call(input); return crewRelayedHostTool(toolCall, meta); };
+    assert.deepEqual(relayed({ tool: 'spawn_agent', arguments: { taskClass: 'simple_research', task: 't' } }),
+        { name: '@michi/spawn_agent', input: { taskClass: 'simple_research', task: 't' } });
+    // Keys beside tool and arguments run nothing, so they are not the call's arguments.
+    const ephemeral = { ephemeralDefinition: { name: 'x', runtimeProfile: { runtimeId: 'claude' } }, task: 't' };
+    assert.deepEqual(relayed({ tool: 'spawn_agent', taskClass: 'simple_research', arguments: ephemeral }), { name: '@michi/spawn_agent', input: ephemeral });
+    assert.deepEqual(crewRelayedHostTool({ title: CALL_TITLE, rawInput: { tool: 'read_node', arguments: { nodeId: 'n-1' } } }, { toolName: CREW_RELAY_CALL_TOOL }),
+        { name: '@michi/read_node', input: { nodeId: 'n-1' } }, 'an input object');
+    const list = request(CREW_RELAY_LIST_TOOL, '@michi-crew-runtime:michi/michi_list_tools', '{"tool":"spawn_agent","arguments":{}}');
+    assert.deepEqual(crewRelayedHostTool(list.toolCall, list.meta), { name: '@michi/michi_list_tools', input: {} }, 'a listing runs no arguments');
 });
 
 test('a relay call whose input the relay would refuse names no Michi tool', () => {

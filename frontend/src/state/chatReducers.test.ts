@@ -130,6 +130,33 @@ describe('permission expiry', () => {
   });
 });
 
+describe('when a wait began', () => {
+  const ask = (requestId: number, since: number) => ({ requestId, interactionId: `t:input:${requestId}`, questions: [], answers: [], since });
+
+  it('keeps the first frame’s time when the same request is sent again', () => {
+    let state: Record<string, ChatNodeState> = { n1: makeNode() };
+    state = reduceNodes(state, { type: 'permission-request', nodeId: 'n1', permission: { requestId: 3, title: 'Run tests', options: [], since: 100 } });
+    state = reduceNodes(state, { type: 'permission-request', nodeId: 'n1', permission: { requestId: 3, title: 'Run tests', options: [], since: 900 } });
+    expect(state.n1.pendingPermission?.since).toBe(100);
+    state = reduceNodes(state, { type: 'user-input-request', nodeId: 'n1', userInput: ask(4, 200) });
+    state = reduceNodes(state, { type: 'user-input-request', nodeId: 'n1', userInput: ask(4, 950) });
+    expect(state.n1.pendingUserInput?.since).toBe(200);
+  });
+
+  it('takes the frame’s time over a restored ask that had none, and a new time for a reused number', () => {
+    let state: Record<string, ChatNodeState> = { n1: makeNode({ pendingUserInput: { ...ask(4, 0), since: undefined } }) };
+    state = reduceNodes(state, { type: 'user-input-request', nodeId: 'n1', userInput: ask(4, 300) });
+    expect(state.n1.pendingUserInput?.since).toBe(300);
+    state = reduceNodes(state, { type: 'user-input-resolved', nodeId: 'n1', requestId: 4 });
+    state = reduceNodes(state, { type: 'user-input-request', nodeId: 'n1', userInput: { ...ask(4, 800), interactionId: undefined } });
+    expect(state.n1.pendingUserInput?.since).toBe(800);
+    state = reduceNodes(state, { type: 'permission-request', nodeId: 'n1', permission: { requestId: 3, title: 'Run tests', options: [], since: 100 } });
+    state = reduceNodes(state, { type: 'permission-resolved', nodeId: 'n1', requestId: 3 });
+    state = reduceNodes(state, { type: 'permission-request', nodeId: 'n1', permission: { requestId: 3, title: 'Push', options: [], since: 700 } });
+    expect(state.n1.pendingPermission?.since).toBe(700);
+  });
+});
+
 describe('reduceNodes agent-spawn', () => {
   const spawn = (blocks: NonNullable<ChatNodeState['messages'][number]['blocks']>) => {
     const next = reduceNodes({ n1: makeNode({ messages: [{ id: 'a1', role: 'assistant', text: '', toolCalls: [], blocks, streaming: true, createdAt: 1 }] }) }, {
@@ -158,5 +185,15 @@ describe('reduceNodes agent-spawn', () => {
       { id: 'a1-b-1', kind: 'tool', toolCallId: 't1', section: 'thinking', rawOffset: 7 },
     ]);
     expect(message.blocks?.[2]).toEqual({ id: 'a1-b-2', kind: 'tool', toolCallId: message.toolCalls[0]!.id, section: 'thinking', rawOffset: 7 });
+  });
+});
+
+describe('reduceNodes image-block', () => {
+  it('stores the picture size on the image block', () => {
+    const next = reduceNodes({ n1: makeNode() }, {
+      type: 'image-block', nodeId: 'n1', assistantId: 'a1', path: 'wide.png', mimeType: 'image/png', size: 10, width: 1392, height: 186,
+    });
+    const block = next.n1.messages[0].blocks?.find((b) => b.kind === 'image');
+    expect(block && block.kind === 'image' && [block.width, block.height]).toEqual([1392, 186]);
   });
 });

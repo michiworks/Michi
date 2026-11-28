@@ -258,6 +258,39 @@ test('forwards the memory change feed as GET, and nothing else under memories', 
   assert.equal(f.requests.length, 1);
 });
 
+// The unified runs feed (routes/runsFeed.ts), local or through a remote connection: only its
+// exact path is allowlisted, as GET, and the route still checks the owner and workspace.
+test('forwards the runs feed as GET, and none of its lookalikes', async (t) => {
+  const f = await fixture(t);
+  const { socket, frames } = await f.connect();
+  const allowed = ['/api/runs/subscribe?workspaceId=w-1', '/api/backend-connections/remote-1/proxy/runs/subscribe?workspaceId=w-1'];
+  allowed.forEach((path, i) => socket.send(JSON.stringify({ type: 'open', id: `ok-${i}`, path, method: 'GET' })));
+  await until(() => allowed.every((_, i) => frames.some((frame) => frame.type === 'data' && frame.id === `ok-${i}`)));
+  assert.deepEqual(frames.filter((frame) => frame.type === 'headers'), allowed.map((_, i) => ({ type: 'headers', id: `ok-${i}`, status: 200 })));
+  assert.deepEqual(f.requests.map((request) => request.path), allowed);
+  assert.ok(f.requests.every((request) => request.cookie === 'fixture=session'));
+  const rejected = [
+    { path: '/api/runs/subscribe', method: 'POST' },
+    { path: '/api/runs', method: 'GET' },
+    { path: '/api/runs/run-1', method: 'GET' },
+    { path: '/api/runs/run-1/subscribe', method: 'GET' },
+    { path: '/api/runs/subscribe/', method: 'GET' },
+    { path: '/api/runs/subscribe/extra', method: 'GET' },
+    { path: '/api/runs/subscribers', method: 'GET' },
+    { path: '/api/runs%2Fsubscribe', method: 'GET' },
+    { path: '/api/xruns/subscribe', method: 'GET' },
+    { path: '/api/runs-subscribe', method: 'GET' },
+    { path: '/api/workspaces/w-1/runs/subscribe', method: 'GET' },
+    { path: '/api/backend-connections/remote-1/proxy/runs', method: 'GET' },
+    { path: '/api/backend-connections/remote-1/runs/subscribe', method: 'GET' },
+    { path: '/api/backend-connections/remote-1/proxy/runs/subscribe', method: 'POST' },
+  ];
+  rejected.forEach((open, i) => socket.send(JSON.stringify({ type: 'open', id: `no-${i}`, ...open })));
+  await until(() => frames.filter((frame) => frame.type === 'error').length === rejected.length);
+  assert.ok(frames.filter((frame) => frame.type === 'error').every((frame) => frame.id.startsWith('no-')));
+  assert.equal(f.requests.length, allowed.length);
+});
+
 // The Companion's renderer feed (routes/companion.ts): only its exact path is allowlisted, and
 // the route keeps its own local-only guard. The desktop notifier's feed (routes/attention.ts) is
 // read by the Electron main process over plain HTTP, so it is deliberately not reachable through

@@ -162,8 +162,9 @@ export function createPiExtensionUi(host: PiExtensionUiHost): PiExtensionUi {
             report(extension, 'select', 'the user typed an answer that is not one of the options; returned the cancel value');
             return undefined;
         },
+        // A confirm is an approval: Yes and No answer at once.
         confirm: async (title: unknown, message: unknown, dialog?: unknown) =>
-            await ask(caller(), 'confirm', question(questionText(title, message), [YES, NO]), dialog) === YES,
+            await ask(caller(), 'confirm', { ...question(questionText(title, message), [YES, NO]), approval: { approve: YES, decline: NO } }, dialog) === YES,
         input: (title: unknown, placeholder?: unknown, dialog?: unknown) =>
             ask(caller(), 'input', question(questionText(title, placeholder)), dialog),
         editor: (title: unknown, prefill?: unknown) => {

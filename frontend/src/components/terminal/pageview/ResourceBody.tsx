@@ -9,7 +9,7 @@
  * Shared by the viewer (lane B) and the picker and result cards (lane C): keep
  * the props as they are; add, don't change.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { fileKindForPath, type PageKind } from 'michi-shared';
 import { ArtifactReadError, artifactImageUrl, downloadArtifactFile, fetchArtifactContent } from '../../../services/api/artifacts';
 import { openPreferredUrl } from '../../../services/openUrl';
@@ -18,6 +18,7 @@ import { filePreviewKind } from '../../../lib/filePreviewKind';
 import { FilePdfPreview } from '../FileDocumentPreview';
 import FileMarkdownView from '../FileMarkdownView';
 import { Button } from '../../ui/controls';
+import { NOTE_BRIDGE_SCRIPT } from './noteBridge';
 import './pageview.css';
 
 export type ResourceSource = { kind: 'file'; path: string } | { kind: 'link'; url: string };
@@ -69,7 +70,7 @@ function ScaledFrame({ srcdoc, title }: { srcdoc: string; title: string }) {
   );
 }
 
-export function ResourceBody({ workspaceId, source, mode, markdownSource = false, onMissing }: {
+export function ResourceBody({ workspaceId, source, mode, markdownSource = false, onMissing, notes }: {
   workspaceId: string;
   source: ResourceSource;
   mode: ResourceMode;
@@ -77,6 +78,17 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   markdownSource?: boolean;
   /** Called with whether the file is gone, as soon as that is known. */
   onMissing?: (missing: boolean) => void;
+  /**
+   * The viewer's pinned notes (full mode only): the HTML frame carries the notes bridge (noteBridge.ts), and the
+   * frame, the rendered Markdown and the image are handed over as they mount, with the file's text once read.
+   */
+  notes?: {
+    frameRef: Ref<HTMLIFrameElement>;
+    docRef: Ref<HTMLDivElement>;
+    imageRef: Ref<HTMLImageElement>;
+    onText: (text: string) => void;
+    onFrameLoad: () => void;
+  };
 }) {
   const [attempt, setAttempt] = useState(0);
   const [imageGone, setImageGone] = useState(false);
@@ -86,9 +98,12 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   const preview = filePreviewKind(path);
   const showFile = kind === 'file' && mode !== 'thumb' && (preview === 'pdf' || preview === 'text');
   const text = useResourceText(workspaceId, path, kind === 'html' || kind === 'markdown' || showFile, attempt, preview === 'pdf');
-  const srcdoc = useMemo(() => (text.kind === 'ready' && kind === 'html' ? artifactPreviewSrcdoc(text.text) : null), [text, kind]);
+  const bridged = !!notes && mode === 'full';
+  const srcdoc = useMemo(() => (text.kind === 'ready' && kind === 'html' ? artifactPreviewSrcdoc(text.text, bridged ? NOTE_BRIDGE_SCRIPT : '') : null), [text, kind, bridged]);
   const missing = text.kind === 'missing' || imageGone;
   useEffect(() => { onMissing?.(missing); }, [missing, onMissing]);
+  const onText = notes?.onText;
+  useEffect(() => { if (text.kind === 'ready') onText?.(text.text); }, [text, onText]);
 
   if (source.kind === 'link') {
     return (
@@ -109,7 +124,11 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
     );
   }
   if (kind === 'image') {
-    return <div className="pv-image" data-mode={mode}><img src={artifactImageUrl(workspaceId, path)} alt={name} onError={() => setImageGone(true)} /></div>;
+    return (
+      <div className="pv-image" data-mode={mode}>
+        <img ref={mode === 'full' ? notes?.imageRef : undefined} src={artifactImageUrl(workspaceId, path)} alt={name} onError={() => setImageGone(true)} />
+      </div>
+    );
   }
   if (kind === 'file' && !showFile) {
     if (mode === 'thumb') return <div className="pv-thumb-state">{name}</div>;
@@ -127,7 +146,10 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   }
   if (srcdoc) {
     if (mode === 'thumb') return <ScaledFrame srcdoc={srcdoc} title={name} />;
-    return <iframe className="pv-frame" data-mode={mode} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcdoc} />;
+    return (
+      <iframe ref={bridged ? notes.frameRef : undefined} className="pv-frame" data-mode={mode} title={name} sandbox="allow-scripts" referrerPolicy="no-referrer"
+        srcDoc={srcdoc} onLoad={bridged ? notes.onFrameLoad : undefined} />
+    );
   }
   const body = text.kind === 'ready' ? text.text : '';
   if (mode === 'thumb') {
@@ -137,7 +159,7 @@ export function ResourceBody({ workspaceId, source, mode, markdownSource = false
   if (markdownSource || showFile) return <pre className="pv-source term-scrollbar">{body}</pre>;
   return (
     <div className="pv-doc term-scrollbar" data-mode={mode}>
-      <FileMarkdownView text={body} />
+      <div ref={mode === 'full' ? notes?.docRef : undefined} className="pv-doc__text"><FileMarkdownView text={body} /></div>
     </div>
   );
 }

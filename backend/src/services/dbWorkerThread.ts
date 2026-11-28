@@ -1,5 +1,5 @@
 import { DomainError, serializeDomainError } from './domainErrors';
-import { assertActiveTree, assertEdgePlacement, assertNodePlacement, assertTreeRoot, type NodePlacementLookup } from './nodePlacement';
+import { REPOINT_ACTIVE_TREE_SQL, assertEdgePlacement, assertNodePlacement, assertTreeRoot, settleActiveTree, type NodePlacementLookup } from './nodePlacement';
 import { assertGraphNodeInput, requiredGraphId as requiredId } from './graphCommandValidation';
 import type { TreeRowChange } from './graphCommandTypes';
 import { readDefaultChatServiceTier } from './chatServiceTierPreferences';
@@ -379,7 +379,7 @@ function ensureDurableGraphNode(input: Record<string, unknown>): Record<string, 
       assertTreeRoot(workspaceId, { id: tree.id as string, workspace_id: workspaceId, root_node_id: tree.rootNodeId as string }, placement);
     }
     const ws = getRow('SELECT * FROM workspaces WHERE id = ? AND purged_at IS NULL', workspaceId);
-    assertActiveTree(ws?.active_tree_id as string | null | undefined, () => allRows('SELECT id FROM trees WHERE workspace_id = ?', workspaceId));
+    settleActiveTree(workspaceId, ws?.active_tree_id as string | null | undefined, placement, () => { run(REPOINT_ACTIVE_TREE_SQL, workspaceId); });
 
     for (const edge of edges) {
       if (edge.targetNodeId !== nodeId) {

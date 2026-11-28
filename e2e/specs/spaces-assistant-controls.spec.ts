@@ -8,8 +8,8 @@ import { openArea } from '../fixtures/shell';
 const evidence = resolve('.artifacts/hover-ask');
 const previousAnswer = 'Start with the desktop acceptance checks, then confirm the release notes.';
 
-// DESIGN-v2 §1.2–§1.4: the Spaces assistant window and its sidebar row are gone; a
-// block's Ask opens the one panel about the block, whose menu starts over and keeps History.
+// DESIGN-v2 §1.2–§1.4: a block's Ask opens the one panel about the block, whose menu
+// starts over and keeps History.
 for (const palette of ['bone', 'monokai']) test(`native hover actions, Ask <name> and the panel's New conversation in ${palette}`, async ({ page }) => {
   mkdirSync(evidence, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 960 });
@@ -61,10 +61,6 @@ for (const palette of ['bone', 'monokai']) test(`native hover actions, Ask <name
   await page.goto('/');
   await expect(page.locator('.home-page')).toBeVisible();
   await openArea(page, 'spaces');
-  // No window of its own, and no Assistant row or history in the sidebar.
-  await expect(page.locator('.meta-chat-area, button.meta-chat-pill')).toHaveCount(0);
-  await expect(page.locator('.spaces-side').getByRole('button', { name: 'Assistant', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Assistant conversations' })).toHaveCount(0);
   await page.locator('.spaces-side').getByRole('button', { name: /^Release review/ }).click();
   const home = page.getByRole('main', { name: 'Release review', exact: true });
   const block = home.locator('[data-block-id="review-block"]');

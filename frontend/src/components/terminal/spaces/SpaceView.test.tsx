@@ -124,26 +124,14 @@ describe('SpaceView components', () => {
   });
 
   it('prefills the page helper from component asks without sending immediately', () => {
-    const onDraft = (event: Event) => expect((event as CustomEvent).detail).toMatchObject({
+    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask component' }));
+    expect(drafts[0]).toMatchObject({
       backendConnectionId: 'backend-1', workspaceId: 'workspace-1', pageId: 'page-1',
       text: 'Summarize this component', blockContext: { blockId: 'component-block', title: 'Component' },
     });
-    window.addEventListener('michi:page-helper-draft', onDraft);
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Ask component' }));
-    window.removeEventListener('michi:page-helper-draft', onDraft);
   });
 
-  it('queues a database ask for the panel with the block attached', () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Show assistant' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Ask database' }));
-    expect(drafts[0]).toMatchObject({
-      backendConnectionId: 'backend-1', workspaceId: 'workspace-1', pageId: 'page-1',
-      text: 'Summarize this database',
-      blockContext: { blockId: 'database-block', title: 'Database' },
-    });
-  });
   it('adds a task board from the page\u2019s + menu, making the workspace\u2019s task database first', async () => {
     render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Task board' }));

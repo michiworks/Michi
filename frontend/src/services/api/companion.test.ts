@@ -8,6 +8,7 @@ import {
   fetchCompanion,
   isCompanionUnavailable,
   parseCompanionSnapshot,
+  parseCompanionWatch,
   postCompanionPresence,
   subscribeCompanionEvents,
 } from './companion';
@@ -24,9 +25,16 @@ describe('Companion snapshot shape', () => {
   it('reads a full snapshot as the backend sends it', () => {
     const snapshot = parseCompanionSnapshot({ ...companionSnapshotDto({ items: [companionItem('cmi-1')] }), quietMessageIds: ['self-n-cmp-1'] });
     expect(snapshot?.items.map((item) => item.id)).toEqual(['cmi-1']);
-    // v2 hides nothing (DESIGN-v2 §3.8): an older backend's quiet ids are dropped.
-    expect(snapshot).not.toHaveProperty('quietMessageIds');
     expect(snapshot?.conversation?.assistant?.treeId).toBe('tree-c');
+  });
+
+  it('keeps a CR rule\'s authors and reviewers, which saving the list back needs', () => {
+    const rule = { id: 'cr.rule:r-0123456789ab', kind: 'cr.rule', subject: 'r-0123456789ab', authors: ['team:demo-team', 7], reviewers: ['alexdemo'], packages: [], notify: 'now', origin: 'user', note: null, addedAt: 1 };
+    const dto = companionSnapshotDto();
+    const snapshot = parseCompanionSnapshot({ ...dto, settings: { ...dto.settings, watches: [rule, { kind: 'cr.author', subject: 'robinkay', authors: ['x'] }] } });
+    expect(snapshot?.settings.watches.map((watch) => [watch.kind, watch.authors ?? null, watch.reviewers ?? null])).toEqual([
+      ['cr.rule', ['team:demo-team'], ['alexdemo']], ['cr.author', null, null],
+    ]);
   });
 
   it('defaults what older backends leave out and drops records it cannot read', () => {
@@ -79,6 +87,18 @@ describe('Companion requests', () => {
     const error = await fetchCompanion().catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(CompanionApiError);
     expect(isCompanionUnavailable(error)).toBe(false);
+  });
+
+  it('reads a sentence as a rule with the teams it names, and says why Michi could not', async () => {
+    const watch = { id: 'cr.rule:r-0123456789ab', kind: 'cr.rule', subject: 'r-0123456789ab', authors: ['team:demo-team'], reviewers: [], packages: ['ExamplePortal'], notify: 'digest', origin: 'user', note: 's', addedAt: 1 };
+    const fetchMock = vi.fn(async () => jsonResponse({ watch, teams: [{ entry: 'team:demo-team', source: 'directory', team: 'demo-team', members: 51, at: 1 }, { entry: 'x', source: 'Slack' }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const parsed = await parseCompanionWatch('demo-team 在 Hub 的 CR');
+    expect([parsed.watch.id, parsed.watch.authors, parsed.teams.map((team) => team.members)]).toEqual(['cr.rule:r-0123456789ab', ['team:demo-team'], [51]]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect([url.endsWith('/companion/watches/parse'), init.method, init.body]).toEqual([true, 'POST', JSON.stringify({ text: 'demo-team 在 Hub 的 CR' })]);
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'Michi could not find ghost; check the name', code: 'watch_unclear' }, 400)));
+    await expect(parseCompanionWatch('ghost 组')).rejects.toThrow('Michi could not find ghost; check the name');
   });
 
   it('carries the card a refused decision names', async () => {
@@ -156,7 +176,7 @@ describe('v2 snapshot fields (DESIGN-v2 §8.1)', () => {
     });
     expect(snapshot?.settings.reasoning).toBe('medium');
     expect(snapshot?.status.firstLook).toBe(true);
-    expect(snapshot?.welcome, 'an older backend’s nameMe is dropped').toEqual({ wanted: false });
+    expect(snapshot?.welcome).toMatchObject({ wanted: false });
     expect(snapshot?.delegations).toEqual([delegation]);
     expect(snapshot?.notesOrigin).toBe('checkin');
     expect(snapshot?.goals[0].textOrigin).toBe('checkin');

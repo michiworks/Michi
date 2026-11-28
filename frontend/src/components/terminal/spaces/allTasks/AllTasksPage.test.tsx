@@ -6,7 +6,14 @@ import { editPageDatabase } from '../../../../services/api/pages';
 import { fetchThreadStates } from '../../../../services/api/spacesHome';
 import { fetchAllTasks, fetchTaskOrigin, saveAllTasksViews } from '../../../../services/api/taskDatabase';
 import { notifyPageChanged } from '../../../../state/pages/pageEvents';
+import { setKnownBackendConnections } from '../../../../config/backendConnections';
 import AllTasksPage from './AllTasksPage';
+
+const chat = vi.hoisted(() => ({ projects: null as Array<{ id: string; name: string }> | null }));
+vi.mock('../../../../state/chatStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../state/chatStore')>()),
+  useOptionalChatProjects: () => (chat.projects ? { projects: chat.projects } : null),
+}));
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('../../../../services/api/pages', async (importOriginal) => ({
@@ -53,6 +60,7 @@ const setStatus = async (title: string, status: string) => {
 };
 
 beforeEach(() => {
+  chat.projects = null;
   vi.mocked(fetchAllTasks).mockReset().mockResolvedValue(allTasks());
   vi.mocked(fetchThreadStates).mockReset().mockResolvedValue([]);
   vi.mocked(fetchTaskOrigin).mockReset().mockResolvedValue({ by: 'you', conversations: 0, at: AGO });
@@ -79,6 +87,35 @@ describe('All tasks', () => {
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Done' })).getByText('Ship the release')).toBeTruthy());
     await waitFor(() => expect(drawer.querySelector('.michi-db-peek__origin')?.textContent).toBe('Created by you · 1m ago'));
     expect(fetchTaskOrigin).toHaveBeenCalledWith({ backendConnectionId: 'local', workspaceId: 'ws-a', databaseId: 'db-a', rowId: 'r1' });
+  });
+
+  it('adds a remote machine\'s tasks under its name, and writes a change through that connection', async () => {
+    setKnownBackendConnections([{ id: 'box', name: 'Devbox', transport: 'ssh', hasToken: false, createdAt: 1, updatedAt: 1 }]);
+    chat.projects = [{ id: 'ws-a', name: 'Alpha' }, { id: 'remote:box:ws-r', name: 'Far' }];
+    // fetchAllTasks names a remote connection's databases and workspaces as this renderer does.
+    vi.mocked(fetchAllTasks).mockImplementation(async (connectionId) => (connectionId === 'box' ? {
+      sources: [{ workspaceId: 'remote:box:ws-r', workspaceName: 'Far', databaseId: 'remote:box:db-r', revision: 5, statuses }],
+      rows: [{ databaseId: 'remote:box:db-r', row: row('r1', { task: 'Check the devbox build', status: 'todo' }) }],
+      views: [], viewsRevision: 9,
+    } : allTasks()));
+    vi.mocked(editPageDatabase).mockResolvedValue({
+      database: { ...alphaAfter, id: 'remote:box:db-r', workspaceId: 'remote:box:ws-r', revision: 6, rows: [row('r1', { task: 'Check the devbox build', status: 'done' }, 2)] },
+      changes: { applied: [{ batchId: 'b-r' }] },
+    } as never);
+    render(<AllTasksPage />);
+    expect(await screen.findByText('3 tasks')).toBeTruthy();
+    expect(fetchAllTasks).toHaveBeenCalledWith('box', expect.anything());
+    expect(cardOf('Check the devbox build').querySelector('.michi-card__workspace')?.textContent).toBe('Far · Devbox');
+
+    await setStatus('Check the devbox build', 'Done');
+    await waitFor(() => expect(editPageDatabase).toHaveBeenCalledWith(
+      'remote:box:db-r',
+      { revision: 5, ops: [{ op: 'row.update', id: 'r1', values: { status: 'done' }, expectRev: 1 }] },
+      { backendConnectionId: 'box', workspaceId: 'remote:box:ws-r' },
+    ));
+    await waitFor(() => expect(notifyPageChanged).toHaveBeenCalledWith({ backendConnectionId: 'box', workspaceId: 'remote:box:ws-r', databaseId: 'remote:box:db-r' }));
+    await waitFor(() => expect(fetchTaskOrigin).toHaveBeenCalledWith({ backendConnectionId: 'box', workspaceId: 'remote:box:ws-r', databaseId: 'remote:box:db-r', rowId: 'r1' }));
+    setKnownBackendConnections([]);
   });
 
   it('says a task changed meanwhile, and reads every task again', async () => {

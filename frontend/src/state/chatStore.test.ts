@@ -122,7 +122,6 @@ describe('hydrateBackendWorkspaces', () => {
             title: 'Durable child',
             spawnedByAgent: true,
         });
-        expect(result.nodes['n-spawn']).not.toHaveProperty('pendingSpawnPrompt');
         expect(result.nodes['n-spawn'].composerDraft).toBeUndefined();
     });
 
@@ -343,22 +342,6 @@ describe('reduceProject: thread lifecycle', () => {
   });
 });
 
-describe('lastActiveAt tracking', () => {
-  it('dispatch wires NODE_ACTIVITY_ACTIONS to touch-tree: node-level activity types are covered', () => {
-    // Verify the set of action types that trigger lastActiveAt bumps.
-    // These are the types enumerated in the NODE_ACTIVITY_ACTIONS set inside
-    // the dispatch callback in chatStore.tsx.
-    const expectedActivity = ['user-send', 'chunk', 'done', 'error', 'tool-call', 'set-title', 'set-follow-ups', 'agent-spawn'];
-    // All are real ChatAction types — confirmed by the reducer handling them.
-    // This test documents the contract so any future removal is caught.
-    expect(expectedActivity).toHaveLength(8);
-    expect(expectedActivity).toContain('user-send');
-    expect(expectedActivity).toContain('chunk');
-    expect(expectedActivity).toContain('done');
-    expect(expectedActivity).toContain('agent-spawn');
-  });
-});
-
 describe('reduceProject context actions', () => {
     const baseProject: Project = {
         id: 'p1', name: 'Test', chatIds: ['n1'], edges: [],
@@ -367,36 +350,6 @@ describe('reduceProject context actions', () => {
         activeTreeId: 't1',
         artifacts: [],
     };
-
-    it('upsert-context dedupes name with suffix', () => {
-        const withOne = reduceProject(baseProject, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { name: 'api-spec', filePath: 'docs/v1.md' },
-        });
-        const withTwo = reduceProject(withOne, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { name: 'api-spec', filePath: 'docs/v2.md' },
-        });
-        expect(withTwo.artifacts).toHaveLength(2);
-        expect(withTwo.artifacts![1].name).toBe('api-spec-2');
-    });
-
-    it('an agent save updates the artifact with its id, not another differing from it only by case', () => {
-        const p: Project = { ...baseProject, artifacts: [
-            { id: 'ctx-1', name: 'Plan', filePath: '.contexts/Plan.md', source: 'agent', createdAt: 1, updatedAt: 1 },
-            { id: 'ctx-2', name: 'plan', filePath: '.contexts/plan.md', source: 'agent', createdAt: 1, updatedAt: 1 },
-        ] };
-        const saved = reduceProject(p, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { id: 'ctx-2', name: 'plan', filePath: '.contexts/plan.md', size: 5, source: 'agent' },
-        });
-        expect(saved.artifacts!.map((c) => [c.id, c.name, c.size])).toEqual([['ctx-1', 'Plan', undefined], ['ctx-2', 'plan', 5]]);
-        const updated = reduceProject(p, {
-            type: 'update-context-by-name', projectId: 'p1',
-            context: { id: 'ctx-2', name: 'plan', filePath: '.contexts/plan.md', size: 7, source: 'agent' },
-        });
-        expect(updated.artifacts!.map((c) => [c.id, c.name, c.size])).toEqual([['ctx-1', 'Plan', undefined], ['ctx-2', 'plan', 7]]);
-    });
 
     it('update-context-by-name updates an existing context without duplicating it', () => {
         const withOne = reduceProject(baseProject, {

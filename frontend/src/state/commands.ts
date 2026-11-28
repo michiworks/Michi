@@ -37,7 +37,7 @@ export type CommandGroup = 'recent' | 'nav' | 'action' | 'workspace' | 'chat' | 
  *  components/terminal/icons.tsx (see commandIcons.tsx); this module stays
  *  JSX-free. */
 export type CommandIcon =
-  | 'agent' | 'home' | 'branches' | 'map' | 'digest' | 'pages' | 'workspace' | 'trash'
+  | 'agent' | 'home' | 'branches' | 'map' | 'digest' | 'pages' | 'workspace' | 'folder' | 'trash'
   | 'archive' | 'settings' | 'profile' | 'plus' | 'shield' | 'shield-off'
   | 'thread' | 'weave' | 'export' | 'close' | 'pause' | 'play' | 'chat' | 'threads' | 'clock' | 'skill' | 'ghost';
 
@@ -112,8 +112,6 @@ export type PageId =
   | 'archived'
   | 'skills'
   | 'profile'
-  | 'agents'
-  | 'agent-manage'
   | 'threads'
   | 'spaces'
   | 'space'
@@ -127,6 +125,8 @@ export interface CommandContext {
   hasActiveProject: boolean;
   setPage: (p: PageId) => void;
   fanoutFromSelection: () => void;
+  /** Whether the selection may be merged (chats of one thread). Absent counts as yes. */
+  canMergeSelection?: boolean;
   digestFromSelection: () => void;
   /** Settings › Digest. Off (or absent) drops the Digest nav and selection commands. */
   digestEnabled?: boolean;
@@ -156,7 +156,6 @@ export interface CommandContext {
   activeTreeId: string | null;
   liveTrees: Array<{ id: string; name: string }>;
   archivedTrees: Array<{ id: string; name: string }>;
-  customAgentsEnabled: boolean;
   /** Opens All tasks in Pages; absent where nothing answers it. */
   openAllTasks?: () => void;
   /** The agent (DESIGN-v2 §1.2); absent when this backend has none. */
@@ -215,11 +214,6 @@ export function buildCommands(ctx: CommandContext): Command[] {
       });
     }
   }
-  // Kept in ACTION rather than NAV so the long-standing fixed nav-command
-  // ordering/shortcut contract remains unchanged; it still routes to a page.
-  if (ctx.customAgentsEnabled) {
-    out.push({ id: 'agents.open', group: 'action', icon: 'agent', label: 'Open Agent Library', run: () => ctx.setPage('agents') });
-  }
   if (ctx.companion) out.push(...companionCommands(ctx.companion));
   if (ctx.hasActiveProject) {
     out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Go to home', keys: kbd('shift', 'mod', 'H'), run: () => ctx.setPage('home') });
@@ -232,7 +226,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
       { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Open Pages', run: () => ctx.setPage('spaces') },
       ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'threads', label: 'Go to all tasks', run: ctx.openAllTasks } satisfies Command] : []),
       { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Open scheduled jobs',   run: () => ctx.setPage('scheduled') },
-      { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Open trash',            run: () => ctx.setPage('trash') },
+      { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Open Trash',            run: () => ctx.setPage('trash') },
       { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Open archived',          run: () => ctx.setPage('archived') },
       { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Open settings',         keys: kbd('mod', ','), run: () => ctx.setPage('settings') },
     );
@@ -266,7 +260,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   out.push({ id: 'skills.open', group: 'action', icon: 'skill', label: 'Open Skills', run: () => ctx.setPage('skills') });
   if (ctx.selection.size >= 2) {
     out.push(
-      { id: 'action.weave',  group: 'action', icon: 'weave', label: `Weave ${ctx.selection.size} chats`,        run: ctx.fanoutFromSelection },
+      ...(ctx.canMergeSelection === false ? [] : [{ id: 'action.weave', group: 'action', icon: 'weave', label: `Merge ${ctx.selection.size} chats`, run: ctx.fanoutFromSelection } satisfies Command]),
       ...(ctx.digestEnabled ? [{ id: 'action.digest', group: 'action', icon: 'digest', label: `Digest from ${ctx.selection.size} chats`, keys: kbd('shift', 'mod', 'D'), run: ctx.digestFromSelection } satisfies Command] : []),
       { id: 'action.export', group: 'action', icon: 'export', label: `Export ${ctx.selection.size} selected`,                 run: ctx.exportSelection },
       { id: 'action.clear',  group: 'action', icon: 'close', label: 'Clear selection',                          keys: 'esc',  run: ctx.clearSelection },
@@ -276,7 +270,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     out.push({
       id: `workspace.switch.${w.id}`,
       group: 'workspace',
-      icon: 'workspace',
+      icon: 'folder',
       // Its name alone: the Workspaces section and the row's end say what it is.
       label: w.name,
       ...(w.remoteNote ? { meta: w.remoteNote } : {}),
@@ -300,22 +294,106 @@ export function buildCommands(ctx: CommandContext): Command[] {
   return out;
 }
 
-export function filterCommands(cmds: Command[], query: string): Command[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return cmds;
-  return cmds.filter((c) => [c.label, c.meta, c.where].some((text) => !!text?.toLowerCase().includes(q)));
+export type MatchRange = [start: number, end: number];
+
+/** Letters and digits make up a word; anything else ends one. */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+/**
+ * Scripts written without spaces between words: there any character may
+ * start one, so "设置" finds "跨机器设置同步".
+ */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+const startsWord = (text: string, at: number) =>
+  at === 0 || !WORD_CHAR.test(text.charAt(at - 1)) || UNSPACED.test(text.charAt(at));
+
+/** The first place `word` starts a word of `text`, or -1. */
+function wordStart(text: string, word: string): number {
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    if (startsWord(text, at)) return at;
+  }
+  return -1;
 }
 
 /**
- * Where `query` sits in `text`, for the palette to mark: the first match,
- * found as filterCommands finds it. Null when it is not there (the row
- * matched on its workspace instead).
+ * The word's letters in order, the first starting a word and all within a
+ * short span: "shpr" finds "Share project", "ost" "Open settings".
  */
-export function matchRange(text: string, query: string): [start: number, end: number] | null {
-  const q = query.trim().toLowerCase();
+function abbreviation(text: string, word: string): MatchRange[] | null {
+  if (word.length < 2) return null;
+  const first = word.charAt(0);
+  for (let start = text.indexOf(first); start !== -1; start = text.indexOf(first, start + 1)) {
+    if (!startsWord(text, start)) continue;
+    const ranges: MatchRange[] = [[start, start + 1]];
+    let at = start;
+    for (let i = 1; i < word.length; i++) {
+      at = text.indexOf(word.charAt(i), at + 1);
+      // A later start has fewer letters after it: it cannot find them either.
+      if (at === -1) return null;
+      const last = ranges[ranges.length - 1];
+      if (last[1] === at) last[1] = at + 1;
+      else ranges.push([at, at + 1]);
+    }
+    if (at - start < word.length * 3) return ranges;
+  }
+  return null;
+}
+
+/**
+ * How well one word of a query matches a row. The name counts most, and a
+ * word starting it first. Its meta and workspace match only where a word
+ * starts, so "test" never finds "latest" there.
+ */
+function scoreWord(name: string, aside: readonly string[], word: string): { score: number; ranges: MatchRange[] } | null {
+  const at = wordStart(name, word);
+  if (at === 0) return { score: 100, ranges: [[0, word.length]] };
+  if (at > 0) return { score: 80, ranges: [[at, at + word.length]] };
+  const inside = word.length >= 3 ? name.indexOf(word) : -1;
+  if (inside !== -1) return { score: 50, ranges: [[inside, inside + word.length]] };
+  if (aside.some((text) => wordStart(text, word) !== -1)) return { score: 30, ranges: [] };
+  const loose = abbreviation(name, word);
+  return loose ? { score: 10, ranges: loose } : null;
+}
+
+const queryWords = (query: string) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+const asideOf = (c: Command) => [c.meta, c.where].flatMap((text) => (text ? [text.toLowerCase()] : []));
+
+/**
+ * How well `c` matches `query`: every word has to match somewhere, and the
+ * scores of its words add up. Null when a word matches nothing.
+ */
+export function commandScore(c: Command, query: string): number | null {
+  const name = c.label.toLowerCase();
+  const aside = asideOf(c);
+  let total = 0;
+  for (const word of queryWords(query)) {
+    const match = scoreWord(name, aside, word);
+    if (!match) return null;
+    total += match.score;
+  }
+  return total;
+}
+
+/** The rows that match `query`, best first; rows that match as well keep their order. */
+export function rankCommands(cmds: Command[], query: string): Command[] {
+  if (queryWords(query).length === 0) return cmds;
+  return cmds
+    .map((command, order) => ({ command, order, score: commandScore(command, query) }))
+    .filter((row): row is { command: Command; order: number; score: number } => row.score !== null)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .map((row) => row.command);
+}
+
+/**
+ * Where the words of `query` sit in `text`, for the palette to mark, found as
+ * rankCommands finds them; a word that matched in `aside` marks nothing.
+ * Ranges may overlap.
+ */
+export function matchRanges(text: string, query: string, aside: readonly string[] = []): MatchRange[] {
   const lower = text.toLowerCase();
   // Lowercasing changes a few letters' length (İ): mark nothing then.
-  if (!q || lower.length !== text.length) return null;
-  const start = lower.indexOf(q);
-  return start < 0 ? null : [start, start + q.length];
+  if (lower.length !== text.length) return [];
+  const asideLower = aside.map((entry) => entry.toLowerCase());
+  return queryWords(query).flatMap((word) => scoreWord(lower, asideLower, word)?.ranges ?? []);
 }

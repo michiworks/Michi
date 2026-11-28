@@ -32,7 +32,7 @@ describe('Settings pages', () => {
 
   it('groups pages by what they are about: the agent, the workspace, the app and its data', () => {
     expect(SETTINGS_GROUPS.map((group) => [group.title, group.pages])).toEqual([
-      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation']],
+      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows']],
       ['Workspace', ['machines', 'scheduled', 'links']],
       ['App', ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental']],
       ['Data', ['trash', 'archived', 'backup']],
@@ -75,6 +75,8 @@ describe('Settings search', () => {
     expect(search('accent hue')[0]).toMatchObject({ label: 'Accent', path: 'App › Appearance › Theme' });
     expect(search('notify')[0]).toMatchObject({ page: 'notifications', path: 'App › Notifications' });
     expect(search('qr')[0]).toMatchObject({ page: 'machines', label: 'Phone access', path: 'Workspace › Machines' });
+    // The row on the page is named Open on your phone.
+    expect(search('open on your phone')[0]).toMatchObject({ label: 'Phone access' });
     expect(search('telemetry')).toEqual([]);
     expect(search('slash commands')[0]).toMatchObject({ page: 'skills', label: 'Library', path: 'Agent › Skills' });
     expect(search('plugin skills')[0]).toMatchObject({ page: 'skills', label: 'Runtime skills' });
@@ -128,6 +130,11 @@ describe('Settings search', () => {
       const shown = new Set(Array.from(document.querySelectorAll('.settings-row__label')).map((label) => label.textContent));
       const missing = settingsSearchIndex('Michi').filter((entry) => entry.page === 'appearance' && !shown.has(entry.label)).map((entry) => entry.label);
       expect(missing).toEqual([]);
+      // An Appearance row without a description has none in search either.
+      const bare = Array.from(document.querySelectorAll('.settings-row'))
+        .filter((row) => !row.querySelector('.settings-row__desc')).map((row) => row.querySelector('.settings-row__label')?.textContent);
+      const described = settingsSearchIndex('Michi').filter((entry) => entry.page === 'appearance' && entry.description && bare.includes(entry.label)).map((entry) => entry.label);
+      expect(described).toEqual([]);
     } finally {
       delete window.electron;
     }
@@ -146,7 +153,7 @@ describe('Settings search', () => {
     const upkeep = search('meta agent', ALL_PAGES, 'Robin');
     expect(upkeep.every((result) => result.page === 'companion')).toBe(true);
     expect(upkeep.map((result) => result.path)).toContain('Agent › Robin › Pages');
-    expect(upkeep.map((result) => result.label)).toEqual(expect.arrayContaining(['Background work', 'Robin', 'Pages', 'First read', 'Keep workspace homes up to date']));
+    expect(upkeep.map((result) => result.label)).toEqual(expect.arrayContaining(['Background work', 'Robin', 'Pages', 'First read', 'Keep workspace overviews up to date']));
     // What a result shows (its name, description and path) never says Meta agent.
     for (const entry of settingsSearchIndex('Robin')) expect(`${entry.label} ${entry.description ?? ''} ${entry.group ?? ''}`).not.toMatch(/meta agent/i);
   });
@@ -158,10 +165,10 @@ describe('Settings search', () => {
     expect(search('notification sounds')[0]).toMatchObject({ page: 'notifications', label: 'Sounds' });
   });
 
-  it('names the agent’s two shortcuts by its name, and finds the moved background switch under Notifications', () => {
+  it('names the agent’s two shortcuts by its name, and finds the background switch under Machines', () => {
     expect(search('today', ['shortcuts'], 'Robin').map((result) => result.label)).toContain('Robin: Today');
     expect(search('open robin', ['shortcuts'], 'Robin')[0]).toMatchObject({ label: 'Open Robin', path: 'App › Keyboard shortcuts › Navigation (terminal)' });
-    expect(search('keep michi running')[0]).toMatchObject({ page: 'notifications', path: 'App › Notifications › When Michi’s windows are closed' });
+    expect(search('keep michi running')[0]).toMatchObject({ page: 'machines', path: 'Workspace › Machines › Connected machines' });
     expect(search('tray')[0]).toMatchObject({ page: 'notifications' });
   });
 });

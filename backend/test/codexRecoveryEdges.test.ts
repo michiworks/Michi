@@ -14,6 +14,7 @@ import { michiTestHost } from './helpers/michiTestHost';
 import { chatOwner, runOwner } from './helpers/owners';
 import { codexTestOptions } from './helpers/codexTestOptions';
 import { michiCodexHostText } from '../src/agents/michiCodexOptions';
+import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 function deferred<T>() {
@@ -347,8 +348,7 @@ test('late permission and user-input continuations cannot persist grants or leak
     client: client.transport, host: michiTestHost(), hostText: michiCodexHostText(), bridge, mcpRegistry: registry() });
   session.wireNotifications();
   t.after(() => session.dispose());
-  let grants = 0;
-  session.onAlwaysAllow = () => { grants++; };
+  const grant = t.mock.method(michiPermissionPolicy, 'grant', () => {});
   const first = drain(session.send('A'));
   await tick();
   const params = { threadId: session.threadId, turnId: currentTurn(session) };
@@ -360,7 +360,7 @@ test('late permission and user-input continuations cannot persist grants or leak
   // Native completion wins before the async allow/input continuations run.
   complete(client, session);
   await Promise.all([permission, input, first]);
-  assert.equal(grants, 0);
+  assert.equal(grant.mock.callCount(), 0);
   assert.deepEqual(permissionResponse, { decision: 'decline' });
   assert.deepEqual(inputResponse, { answers: {} });
   const second = drain(session.send('B'));

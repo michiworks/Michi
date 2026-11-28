@@ -134,9 +134,10 @@ function changedKeys(base: Keyed, mine: Keyed): string[] {
   return [...new Set([...Object.keys(base), ...Object.keys(mine)])].filter((key) => base[key] !== mine[key]);
 }
 
-/** The cached messages answer for the remote's node: same count, same latest turn, no turn running. */
+/** A restart can settle the same turn without adding a message. Its outcome must match as well. */
 function cachedMessagesMatch(cached: ChatNodeState, fresh: ChatNodeState): boolean {
-  return cached.status !== 'streaming' && fresh.status !== 'streaming'
+  return cached.status !== 'streaming' && cached.status === fresh.status
+    && cached.errorTurnId === fresh.errorTurnId && cached.errorKind === fresh.errorKind
     && (cached.messageCount ?? cached.messages.length) === (fresh.messageCount ?? 0)
     && (cached.lastAppliedTurnId ?? null) === (fresh.lastAppliedTurnId ?? null);
 }

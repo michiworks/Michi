@@ -70,7 +70,6 @@ test.describe('answer meta line', () => {
 
   test('shows the latest answer\'s line, reveals earlier ones on hover or focus, at 12px', async ({ page }) => {
     await seed(page);
-    await expect(page.locator('[data-msg-id="a2"]')).not.toContainText('> michi');
     const latest = actionsOf(page, 'a2');
     await expect.poll(() => opacity(latest)).toBe(1);
     const text = page.locator('[data-msg-id="a2"] .t-answer-meta__text');
@@ -87,7 +86,7 @@ test.describe('answer meta line', () => {
     await page.mouse.move(5, 890);
     await expect.poll(() => opacity(earlier)).toBe(0);
     // A keyboard landing on its buttons shows them (keyboard focus only: a tap must not).
-    const copy = page.locator('[data-msg-id="a1"] button[aria-label="copy message"]');
+    const copy = page.locator('[data-msg-id="a1"] button[data-message-action="copy"]');
     await copy.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -100,7 +99,7 @@ test.describe('answer meta line', () => {
     await page.getByText('And the best seats?').hover();
     const row = page.locator('[data-msg-id="u2"] .t-msg-actions');
     await expect.poll(() => opacity(row)).toBe(1);
-    const rowBox = (await page.locator('[data-msg-id="u2"] button[aria-label="copy message"]').boundingBox())!;
+    const rowBox = (await page.locator('[data-msg-id="u2"] button[data-message-action="copy"]').boundingBox())!;
     const firstLine = await page.getByText('The paid seats on the riverbank').evaluate((el) => {
       const range = document.createRange();
       range.selectNodeContents(el);

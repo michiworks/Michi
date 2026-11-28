@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { BorderBtn } from '../../primitives';
+import { Button } from '../../../ui/controls';
 import { signOutAndReset } from '../../../../services/signOut';
 import { SettingsRow, SettingsSection } from './SettingsSection';
+
+import { SettingsErrorRow } from './SettingsStatus';
 
 export function AccountPane({ user }: { user: { email: string; name?: string; image?: string | null } }) {
   const [busy, setBusy] = useState(false);
@@ -31,12 +33,10 @@ export function AccountPane({ user }: { user: { email: string; name?: string; im
           </span>
         }
         control={
-          <BorderBtn onClick={onSignOut} disabled={busy}>
-            {busy ? 'Signing out…' : 'Sign out'}
-          </BorderBtn>
+          <Button size="sm" onClick={onSignOut} busy={busy} busyLabel="Signing out…">Sign out</Button>
         }
       >
-        {error && <p className="settings-row__note" role="alert">{error}</p>}
+        {error && <SettingsErrorRow message={error} onRetry={onSignOut} />}
       </SettingsRow>
     </SettingsSection>
   );

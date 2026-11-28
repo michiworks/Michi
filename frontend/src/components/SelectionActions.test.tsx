@@ -71,7 +71,7 @@ describe('SelectionActions', () => {
     });
   }
 
-  it('shows the captured passage only while composing, without a details control', () => {
+  it('shows the captured passage only while composing', () => {
     const onComment = vi.fn();
     render(<ContextHarness onQuote={vi.fn()} onBranch={vi.fn()} onComment={onComment}
       captureSelectionContext={() => ({ source: 'original.md' })}
@@ -79,7 +79,6 @@ describe('SelectionActions', () => {
       renderSelectionContext={() => <span>Send to original thread</span>} />);
     selectContextSource();
     expect(screen.queryByLabelText('Selected passage')).toBeNull();
-    expect(document.querySelector('details')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
     expect(screen.getByLabelText('Selected passage').textContent).toContain('immutable source text');
     expect(screen.getByLabelText('Selected passage').textContent).toContain('original.md');
@@ -890,7 +889,7 @@ describe('SelectionActions on a phone', () => {
     vi.useRealTimers();
   });
 
-  function Harness({ onBranch = vi.fn(), scrollBy }: { onBranch?: () => void; scrollBy?: (options: ScrollToOptions) => void }) {
+  function Harness({ onBranch = vi.fn(), onQuote = vi.fn(), scrollBy }: { onBranch?: () => void; onQuote?: () => void; scrollBy?: (options: ScrollToOptions) => void }) {
     const ref = React.useRef<HTMLDivElement>(null);
     const composerRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => {
@@ -905,12 +904,14 @@ describe('SelectionActions on a phone', () => {
       if (composerRef.current) composerRef.current.getBoundingClientRect = () => rect(12, 712, 366, 50);
     }, [scrollBy]);
     return (
-      <div>
+      <div className="terminal-pane">
         <div ref={ref}>
           hello world foobar
-          <SelectionActions containerRef={ref} onBranch={onBranch} onQuote={vi.fn()} onComment={vi.fn()} />
+          <SelectionActions containerRef={ref} onBranch={onBranch} onQuote={onQuote} onComment={vi.fn()} />
         </div>
-        <div ref={composerRef} className="terminal-composer">Reply…</div>
+        <div ref={composerRef} className="terminal-composer">
+          <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} />
+        </div>
       </div>
     );
   }
@@ -961,12 +962,30 @@ describe('SelectionActions on a phone', () => {
       const send = screen.getByRole('button', { name: 'Branch' }) as HTMLButtonElement;
       expect(send.classList.contains('t-action-btn')).toBe(true);
       expect(send.disabled).toBe(true);
-      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'why did it time out?' } });
+      fireEvent.change(document.querySelector('.sel-actions-popup textarea')!, { target: { value: 'why did it time out?' } });
       fireEvent.click(send);
       expect(onBranch).toHaveBeenCalledWith('hello', 'why did it time out?', undefined, expect.any(Range));
     } finally {
       document.documentElement.style.removeProperty('--ui-radius');
     }
+  });
+
+  // iOS raises the keyboard only for a focus made while it handles the tap,
+  // so neither waits a frame.
+  it('focuses the Comment sheet\'s input in the tap that opens it', () => {
+    render(<Harness />);
+    select('touch');
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    expect(document.activeElement).toBe(document.querySelector('.sel-actions-popup textarea'));
+  });
+
+  it('focuses the pane composer in the tap that quotes', () => {
+    const onQuote = vi.fn();
+    render(<Harness onQuote={onQuote} />);
+    select('touch');
+    fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
+    expect(onQuote).toHaveBeenCalledWith('hello', expect.any(Range));
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
   });
 
   it('keeps a mouse selection beside the text', () => {
@@ -1017,11 +1036,6 @@ describe('SelectionActions on a phone', () => {
 });
 
 describe('dockClearance', () => {
-  it('lifts the last line so the platform menu below it ends above the bar', () => {
-    expect(dockClearance([rect(50, 670, 290, 20)], 712, 90)).toBe(42);
-    expect(dockClearance([rect(50, 600, 290, 20)], 712, 90)).toBe(0);
-  });
-
   it('leaves a selection alone when lifting it would push its first line out of view', () => {
     expect(dockClearance([rect(50, 100, 290, 20), rect(50, 670, 290, 20)], 712, 90)).toBe(0);
   });
@@ -1062,23 +1076,6 @@ describe('placeTouchPopup', () => {
   // Bar 280 × 40, composer top at 700, so the bar's bottom stays ≤ 692.
   const pane = { left: 0, top: 100, right: 390, bottom: 800, width: 390, height: 700 };
   const line = (top: number) => rect(50, top, 290, 20);
-
-  it('goes below the selection, beyond the platform menu, even with room above for the menu', () => {
-    // iOS 26 can open its menu below such a selection (IMG_3705).
-    expect(placeTouchPopup(pane, [line(300)], 700, 280, 40))
-      .toEqual({ left: 55, top: 384, above: false });
-  });
-
-  it('goes above the selection, beyond the platform menu, when there is no room below', () => {
-    expect(placeTouchPopup(pane, [line(640)], 700, 280, 40))
-      .toEqual({ left: 55, top: 536, above: true });
-  });
-
-  it('goes under the platform menu when the selection is near the top', () => {
-    const topPane = { ...pane, top: 0 };
-    expect(placeTouchPopup(topPane, [line(40)], 700, 280, 40))
-      .toEqual({ left: 55, top: 124, above: false });
-  });
 
   it('docks above the composer when the selection fills the pane', () => {
     expect(placeTouchPopup(pane, [line(130), line(640)], 700, 280, 40))

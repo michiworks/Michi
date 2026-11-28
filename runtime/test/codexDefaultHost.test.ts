@@ -1,6 +1,8 @@
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import type { NormalizedEvent } from '../src/contract/events';
 import type { RuntimeHost } from '../src/contract/host';
 import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract/mcp';
@@ -72,6 +74,8 @@ function fakeAppServer(userServers: string[] = []) {
     requests,
     find: (method: string, threadId?: string) =>
       requests.find((r) => r.method === method && (threadId === undefined || r.params.threadId === threadId)),
+    /** A notification of the thread's running turn. */
+    notify: (threadId: string, method: string, params: Record<string, unknown>) => emit(threadId, method, { threadId, turnId: `turn-${threadId}`, ...params }),
     endTurn: (threadId: string) => emit(threadId, 'turn/completed', { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } }),
     /** What the runtime answers a server request of the thread's running turn. */
     ask: (method: string, threadId: string, params: Record<string, unknown> = {}) => new Promise<unknown>((resolve) => {
@@ -97,7 +101,7 @@ function slotProvider(created: McpSlotCallbacks[]): McpSlotProvider {
 const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
 
 /** A Codex runtime on the fake app-server, without Michi's host or host text unless given. */
-function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: CodexHostText; userServers?: string[] } = {}) {
+function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: CodexHostText; userServers?: string[]; cwd?: string } = {}) {
   const server = fakeAppServer(options.userServers);
   const slots: McpSlotCallbacks[] = [];
   const runtime = new CodexRuntime(
@@ -118,7 +122,7 @@ function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: 
   });
   /** Opens a chat and sends it `text`; resolves once its turn has started. */
   const chat = async (sessionId: string, text: string, toolProfile?: RuntimeToolProfile) => {
-    const session = await runtime.newSession({ sessionId, cwd: os.tmpdir(), model: 'test-model', ...(toolProfile ? { toolProfile } : {}) }) as CodexSession;
+    const session = await runtime.newSession({ sessionId, cwd: options.cwd ?? os.tmpdir(), model: 'test-model', ...(toolProfile ? { toolProfile } : {}) }) as CodexSession;
     const threadStart = server.requests.filter((r) => r.method === 'thread/start' && !r.params.ephemeral).at(-1)!;
     const threadId = `thread-${server.requests.filter((r) => r.method === 'thread/start').indexOf(threadStart) + 1}`;
     threadIds.push(threadId);
@@ -256,5 +260,33 @@ describe('CodexRuntime under createDefaultHost', () => {
     assert.deepEqual(threadStart.params.config.memories, CODEX_MEMORIES_OFF);
     assert.deepEqual(titleStart?.params.config.memories, CODEX_MEMORIES_OFF);
     assert.deepEqual(titleStart?.params.config.features, CODEX_THREAD_FEATURES_OFF);
+  });
+
+  it('shows an image a chat generated before the turn ends, but not in the assistant', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-img-session-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const cwd = path.join(root, 'work');
+    const generated = path.join(root, 'home', 'generated_images', 'thread-1');
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(generated, { recursive: true });
+    const saved = path.join(generated, 'ig_1.png');
+    fs.writeFileSync(saved, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
+    const { server, chat } = codexRuntime(t, { cwd });
+    const item = { id: 'ig_1', type: 'imageGeneration', status: 'completed', result: '', revisedPrompt: 'a fox', savedPath: saved };
+
+    const restricted = await chat('chat-image-restricted', 'draw', { allowedToolNames: ['read_node'], restricted: true });
+    server.notify(restricted.threadId, 'item/completed', { item });
+    server.endTurn(restricted.threadId);
+    for (let i = 0; i < 200 && !restricted.events.some((event) => event.kind === 'turn_end'); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(restricted.events.filter((event) => event.kind === 'host_event'), []);
+
+    const ordinary = await chat('chat-image', 'draw');
+    server.notify(ordinary.threadId, 'item/completed', { item });
+    server.endTurn(ordinary.threadId);
+    for (let i = 0; i < 200 && !ordinary.events.some((event) => event.kind === 'turn_end'); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    const kinds = ordinary.events.map((event) => event.kind);
+    assert.ok(kinds.indexOf('host_event') >= 0 && kinds.indexOf('host_event') < kinds.indexOf('turn_end'), 'the image block comes before turn_end');
+    const shown = ordinary.events.find((event) => event.kind === 'host_event');
+    assert.deepEqual(shown, { kind: 'host_event', type: 'image', payload: { path: '.attachments/codex-images/ig_1.png', mimeType: 'image/png', size: 70, caption: 'a fox', width: 1, height: 1 } });
   });
 });

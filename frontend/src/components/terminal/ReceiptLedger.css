@@ -1,21 +1,26 @@
-/* What a reply changed, under it: one bordered list, a row per thing.
-   The rows, and the boxes they grow in with (RevealList), share the list's
-   columns (subgrid), so verbs and Views line up. */
+/* What a reply changed, under it: one square bordered list on the shared card
+   grammar, a row per thing: its kind's icon, the verb in the quieter ink, the
+   title in full, then the count and View at the right. The rows, and the
+   boxes they grow in with (RevealList), share the list's columns (subgrid),
+   so verbs and Views line up. The 12px of side padding are two thin gutter
+   columns beside the 10px gap (a subgrid's own padding would squeeze the
+   first column instead). */
 .receipt-ledger {
-  max-width: min(100%, 640px);
+  max-width: 100%;
   margin: 8px 0 4px;
   container-type: inline-size;
 }
 .receipt-ledger__list {
   display: grid;
-  grid-template-columns: 14px max-content minmax(0, 1fr) auto auto;
+  grid-template-columns: 2px 16px max-content minmax(0, 1fr) auto auto 2px;
   column-gap: 10px;
   margin: 0;
   padding: 0;
   border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
+  border-radius: 0;
+  background: var(--term-surface);
   font-family: var(--ui-font);
-  font-size: 12px;
+  font-size: var(--fs-md);
   color: var(--term-fg);
 }
 .receipt-row {
@@ -23,30 +28,33 @@
   display: grid;
   grid-template-columns: subgrid;
   align-items: center;
-  min-height: 30px;
-  padding: 5px 8px 5px 10px;
+  min-height: 40px;
+  padding: 8px 0;
 }
 .receipt-ledger__list > * + * .receipt-row { border-top: 1px solid var(--term-line); }
-.receipt-row__glyph { grid-column: 1; color: var(--term-digest); }
-.receipt-row__verb { grid-column: 2; color: var(--term-muted); }
+.receipt-row__glyph { grid-column: 2; color: var(--term-mid); }
+.receipt-row[data-receipt='companion'] .receipt-row__glyph { color: var(--term-digest); }
+.receipt-row__verb { grid-column: 3; color: var(--term-mid); }
 .receipt-row__object {
-  grid-column: 3;
+  grid-column: 4;
+  color: var(--term-fg);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .receipt-row__meta {
-  grid-column: 4;
+  grid-column: 5;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
   color: var(--term-muted);
+  font-variant-numeric: tabular-nums;
 }
 .receipt-row__actions {
-  grid-column: 5;
+  grid-column: 6;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -62,8 +70,16 @@
   text-underline-offset: 2px;
   cursor: pointer;
 }
-.receipt-row__link:hover,
-.receipt-row__link:focus-visible { color: var(--term-fg); }
+@media (hover: hover) {
+  .receipt-row__link:hover { color: var(--term-fg); }
+}
+.receipt-row__link:active { color: var(--term-fg); }
+.receipt-row__link:focus-visible {
+  color: var(--term-fg);
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.receipt-row__link[aria-disabled='true'] { opacity: 0.5; cursor: progress; }
 .receipt-row__toggle {
   display: grid;
   place-items: center;
@@ -76,11 +92,18 @@
   color: var(--term-faint);
   cursor: pointer;
 }
-.receipt-row__toggle:hover,
-.receipt-row__toggle:focus-visible { color: var(--term-fg); background: var(--term-hover-bg); }
+@media (hover: hover) {
+  .receipt-row__toggle:hover { color: var(--term-fg); background: var(--term-hover-bg, var(--term-alt)); }
+}
+.receipt-row__toggle:active { color: var(--term-fg); background: var(--term-hover-bg, var(--term-alt)); }
+.receipt-row__toggle:focus-visible {
+  color: var(--term-fg);
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
 .receipt-row__toggle svg { transition: transform var(--t-soft) var(--t-ease); }
 .receipt-row__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.receipt-row__details { grid-column: 2 / -1; min-width: 0; }
+.receipt-row__details { grid-column: 3 / -2; min-width: 0; }
 
 /* A row's details: label and value columns. */
 .receipt-row__facts {
@@ -95,11 +118,26 @@
 
 /* A narrow pane: the note drops under the name, details stack. */
 @container (max-width: 480px) {
-  .receipt-ledger__list { grid-template-columns: 14px max-content minmax(0, 1fr) auto; }
+  .receipt-ledger__list { grid-template-columns: 2px 16px max-content minmax(0, 1fr) auto 2px; }
   .receipt-row { row-gap: 1px; }
-  .receipt-row__meta { grid-column: 3; grid-row: 2; text-align: left; }
-  .receipt-row__actions { grid-column: 4; grid-row: 1 / span 2; }
+  .receipt-row__meta { grid-column: 4; grid-row: 2; text-align: left; }
+  .receipt-row__actions { grid-column: 5; grid-row: 1 / span 2; }
   .receipt-row__details { grid-row: 3; }
   .receipt-row__facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .receipt-row__facts dt { margin-top: 5px; font-size: 11px; }
+}
+
+/* The list's own action (a check-in's Undo all): its last line, on the right. */
+.receipt-ledger__foot {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px;
+  border-top: 1px solid var(--term-line);
+}
+/* A finger's rows and targets (ST-21): rows 44px, the link and the chevron 40px around their glyphs. */
+@media (hover: none) and (pointer: coarse) {
+  .receipt-row { min-height: 44px; }
+  .receipt-row__link, .receipt-row__toggle { position: relative; }
+  .receipt-row__link::after, .receipt-row__toggle::after { content: ''; position: absolute; inset: -10px -8px; }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyTreeMessages, hydrateBackendWorkspaces, mapMessageRow } from './chatHydration';
-import { selectPendingAskUsers } from './askUserSelectors';
+import { selectPendingWaits } from './askUserSelectors';
 import type { ChatNodeState } from './chatTypes';
 
 const question = { id: 'q1', question: 'Ship the status email now?', multiSelect: false, options: [{ label: 'Yes' }, { label: 'Not yet' }] };
@@ -31,7 +31,7 @@ describe('a question asked before this renderer was watching', () => {
   it('is restored as the pending request of a running turn, so it can be answered and is announced', () => {
     const { nodes } = hydrateBackendWorkspaces([workspace('streaming', 'pending')]);
     expect(nodes.n1.pendingUserInput).toEqual({ requestId: 3, interactionId: 'turn-1:input:3', questions: [question], answers: [] });
-    expect(selectPendingAskUsers(nodes)).toMatchObject([{ nodeId: 'n1', requestId: 3, question: 'Ship the status email now?' }]);
+    expect(selectPendingWaits(nodes)).toMatchObject([{ kind: 'question', nodeId: 'n1', requestId: 3, text: 'Ship the status email now?' }]);
   });
 
   it('is not restored once answered, or when the turn is no longer running', () => {

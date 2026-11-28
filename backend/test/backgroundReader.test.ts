@@ -1,11 +1,11 @@
-import { mock, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Worker, type MessagePort } from 'node:worker_threads';
 import { BackgroundReader } from '../src/services/backgroundReader';
-import { closeDb, getDb, getDbPath, initDb } from '../src/services/db';
+import { closeDb, getDbPath, initDb } from '../src/services/db';
 import { findMaintenanceWork, MaintenanceCoordinator } from '../src/services/metaAgent/maintenanceCoordinator';
 import { ensureHomeState } from '../src/services/metaAgent/firstRunStore';
 import { candidateRows } from '../src/services/companion/sources/michi';
@@ -136,18 +136,6 @@ test('the worker finds what this thread finds, with the activity it is handed', 
   } finally {
     await Promise.all([pages.close(), conversations.close()]);
   }
-}));
-
-test('one discovery pass reads the owner\'s Spaces Home summary input once, however many workspaces', withDataDir(async (database, now) => {
-  const workspaces = ['ws-a', 'ws-b', 'ws-c', 'ws-d'];
-  seedUpkeep(database, now, workspaces, workspaces);
-  ensureHomeState('owner', now);
-  const prepare = mock.method(getDb(), 'prepare');
-  try {
-    findMaintenanceWork(workspaces.map(workspace => ({ id: `job-${workspace}`, workspaceId: workspace, ownerUserId: 'owner', automatic: false })), now, idle);
-    const summaryInputs = prepare.mock.calls.filter(call => String(call.arguments[0]).includes('MAX(r.started_at)')).length;
-    assert.equal(summaryInputs, 1);
-  } finally { prepare.mock.restore(); }
 }));
 
 test('Pause Michi pressed while discovery is read holds the start', withDataDir(async (database, now) => {

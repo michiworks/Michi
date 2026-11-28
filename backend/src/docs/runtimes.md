@@ -29,6 +29,8 @@ An idle Kiro chat gives back its live session after 15 minutes (`MICHI_KIRO_SESS
 
 Keep the official local Crew Gateway running and install/enable Michi Crew Runtime. Required setup includes Michi MCP and sessionApproval consent. Chats, model selection, approvals, Memory, resume and forks are used in Michi after setup. Read the `crew` document for the complete install and Sync procedure.
 
+Kiro Crew 0.13 keeps App secrets in a sealed store, so Michi signs in as the local owner through the Gateway, registers the installed App and keeps the secret it gets back in memory only; Kiro Crew 0.12 and older still use the App folder's secret. An App enabled before 0.13 shows **Reconnect Crew** in the composer (or fails with "token exchange failed (HTTP 403): invalid secret"): choose it, or turn michi-crew-runtime off and on in Crew Apps, so Kiro Crew records the owner's enable again. Hosted (cloud) backends do not offer it.
+
 The factory pins Crew's own engine independently of the Kiro CLI engine. Keep the default michi-crew template for the complete integration. Other templates may lack Michi instructions or MCP access.
 
 Crew Memory modes are Read & learn, Read only and Off. The default applies to new Crew chats and is Read only until you choose another, since Michi Memory learns from Michi's chats; established chats keep their mode and forks inherit it. Crew App callers cannot perform same-turn steer: busy messages queue for the next turn. The adapter does not support image/audio attachments. These are integration limits, not claims that native Crew lacks those features.
@@ -40,6 +42,8 @@ Pi calls provider APIs in-process and does not require a separate agent CLI. Con
 API-key providers need credentials. Amazon Bedrock supports an AWS Profile, Bearer Token, Access Keys, or the SDK default credential chain, with a region and optional credential refresh command. Existing AWS credential environment variables take precedence over saved Bedrock configuration. Do not request secrets in chat; use the provider settings or local credential mechanism.
 
 Pi's composer offers Ask / Trust. Unknown or external MCP tools require approval in Ask. Filesystem tools are provided by Michi.
+
+Pi MCP servers: list them in `piMcpServers` in `config.json`, or in `MICHI_PI_MCP_SERVERS` (a JSON array, or comma-separated command shorthand). A stdio entry is `{"serverName", "command", "args", "env", "cwd"}`. A remote entry is `{"type": "http", "url": "https://host/mcp", "headers": {...}, "headersFromEnv": {"Authorization": "MY_TOKEN_VAR"}}`: Michi speaks streamable HTTP and falls back to legacy SSE for older servers. The URL must be https (http only for localhost) and carry no credentials. Put secrets in `headersFromEnv`, which names an environment variable read when the server connects, rather than in `config.json`. An entry with both `command` and `url` is ignored. OAuth and server prompts are not supported yet. Cloud mode refuses external MCP servers. Background runs treat a remote server's tools as read-only only when `backgroundToolOverrides` says so, not from the server's own hint.
 
 ## Claude
 

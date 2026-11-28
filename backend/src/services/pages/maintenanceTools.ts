@@ -6,10 +6,12 @@ import {
   type HomeToolContext,
 } from '../metaAgent/firstRunTools';
 import { readMaintenanceSourceMessages, assertMaintenanceSourceCoverageComplete } from './maintenanceRepository';
-import { fitMaintenancePageRead, getDatabase, getMaintenanceDatabasePage, getMaintenancePageBlocks, liveTaskDatabaseId, type MaintenancePageRead } from './repository';
+import { fitMaintenancePageRead, getDatabase, getMaintenanceDatabasePage, getMaintenancePageBlocks, getPage, liveTaskDatabaseId, type MaintenancePageRead } from './repository';
 import { threadStates } from './homeSections';
 import { listTasks } from './taskList';
 import { pageLayoutContext } from './layoutRules';
+import { pageBudgetStatus, type PageBudgetStatus } from './pageBudget';
+import { listEditTasks, moveBlocksToTopicPage, previewHomePage, writeEditTasks } from '../metaAgent/homeEditTools';
 import {
   assertMaintenanceAuthority, assertMaintenanceResourceCurrent, freezeMaintenanceResourcePayload, getMaintenancePlan, getMaintenanceReceipt,
   maintenanceAuthority, maintenanceOperationKey, maintenancePayloadHash, persistMaintenanceReceiptInTransaction,
@@ -208,7 +210,8 @@ export function createMaintenanceTools(
     {
       name: 'maintenance_read_page',
       description: 'Read a routed page from offset: as many blocks as fit in 64 KB, at most limit (default: the rest of the page). Continue with nextOffset until null. '
-        + 'layoutPreferences.text is the user\'s instruction document for this page only; follow it together with layoutRules when you write the page. A rule with a sectionLimit is applied by Michi itself and remains authoritative.',
+        + 'layoutPreferences.text is the user\'s instruction document for this page only; follow it together with layoutRules when you write the page. A rule with a sectionLimit is applied by Michi itself and remains authoritative. '
+        + 'textBudget is the whole page\'s text size against its budget (characters other than whitespace): a write that leaves the page over budget and longer than it was is refused.',
       parameters: schema({ sourceTurnId: string, pageId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: PAGE_LIMITS.blocks } }, ['sourceTurnId', 'pageId']),
       execute: (raw) => invoke(() => {
         const args = closedArgs(raw, ['sourceTurnId', 'pageId', 'offset', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context);
@@ -250,14 +253,15 @@ export function createMaintenanceTools(
         + 'Route that database for this source with maintenance_route_source first; until then this call fails. '
         + 'Returns at most 20 compact tasks, newest change first: id and rev (for maintenance_write_database), task, status, statusSetBy '
         + '("user": the user set it, so your change to it becomes a suggestion), next, conversationIds, waitingConversationIds (waiting on the user now), '
-        + 'goneConversationIds (deleted or moved away: unlink them) and hasNotes. more is true when more tasks match; narrow the search.',
+        + 'goneConversationIds (deleted or moved away: unlink them) and hasNotes. more is true when more tasks match; narrow the search, or pass nextCursor as cursor to read on. '
+        + 'In the editor pass it needs no routing and lists the workspace\'s tasks by statuses and query.',
       parameters: schema({
         sourceTurnId: string, nodeId: string, query: { type: 'string', minLength: 1, maxLength: 200 },
         statuses: { type: 'array', maxItems: 10, items: { type: 'string', minLength: 1, maxLength: 200 } },
-        limit: { type: 'integer', minimum: 1, maximum: MAINTENANCE_TASK_LIMIT },
+        limit: { type: 'integer', minimum: 1, maximum: MAINTENANCE_TASK_LIMIT }, cursor: { type: 'string', maxLength: 400 },
       }, ['sourceTurnId']),
       execute: (raw) => invoke(() => {
-        const args = closedArgs(raw, ['sourceTurnId', 'nodeId', 'query', 'statuses', 'limit']); const context = requireContext(); assertMaintenanceAuthority(context);
+        const args = closedArgs(raw, ['sourceTurnId', 'nodeId', 'query', 'statuses', 'limit', 'cursor']); const context = requireContext(); assertMaintenanceAuthority(context);
         return listMaintenanceTasks(context, args, currentTime());
       }),
     },
@@ -279,7 +283,8 @@ export function createMaintenanceTools(
     },
     {
       name: 'maintenance_write_database',
-      description: 'Make one final write call for this source turn and database: first read all relevant rows and columns (including bodies when needed), then include all intended related changes in this 1-50-operation atomic batch. Preserve unrelated values and update matching rows instead of adding duplicates. Use row.add (writer assigns ID), row.update with the current row rev as expectRev, or row.delete with the current row rev as expectRev. Protected parts of edits appear in result.proposed and remain unchanged; proposals are durable handling and final for this database in this run. After a successful applied/proposed response, do not call this writer or maintenance_no_change for this database; only an exact retry replays the receipt. Values keys must be exact column IDs from the database read. Example: {"op":"row.update","id":"row-123","expectRev":3,"values":{"column-status":"In progress"}}.',
+      description: 'Make one final write call for this source turn and database: first read all relevant rows and columns (including bodies when needed), then include all intended related changes in this 1-50-operation atomic batch. Preserve unrelated values and update matching rows instead of adding duplicates. Use row.add (writer assigns ID), row.update with the current row rev as expectRev, or row.delete with the current row rev as expectRev. Protected parts of edits appear in result.proposed and remain unchanged; proposals are durable handling and final for this database in this run. After a successful applied/proposed response, do not call this writer or maintenance_no_change for this database; only an exact retry replays the receipt. Values keys must be exact column IDs from the database read. Example: {"op":"row.update","id":"row-123","expectRev":3,"values":{"column-status":"In progress"}}. '
+        + 'In the editor pass it writes the workspace\'s task database with row.update only, and may be called again for the next batch.',
       parameters: schema({ sourceTurnId: string, databaseId: string, ops: maintenanceDatabaseOps }, ['sourceTurnId', 'databaseId', 'ops']),
       execute: (raw) => invoke(() => { const args = closedArgs(raw, ['sourceTurnId', 'databaseId', 'ops']); const context = requireContext(); assertMaintenanceAuthority(context); return writer.database(context, args.sourceTurnId as string, args.databaseId as string, args.ops); }),
     },
@@ -315,6 +320,23 @@ export function createMaintenanceTools(
       parameters: schema({ workspaceId: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: PAGE_LIMITS.blocks } }, []),
       execute: homeOnly,
     },
+    {
+      name: 'maintenance_move_blocks',
+      description: 'Editor pass only: move whole blocks from the page this pass edits (the home or a topic page) onto another topic page (the workspace\'s other pages, listed as topicPages), word for word with their sources. '
+        + 'Name an existing topic page with toPageId, or, from the home only, make a new one titled toTitle. The page records the removals in its change history, so a person can undo them. '
+        + 'A block a person added stays. Returns the topic page and the edited page\'s new size against its budget.',
+      parameters: schema({ sourceTurnId: string, pageId: string,
+        blockIds: { type: 'array', minItems: 1, maxItems: PAGE_LIMITS.blocks, items: string },
+        toPageId: string, toTitle: { type: 'string', minLength: 1, maxLength: PAGE_LIMITS.title } }, ['sourceTurnId', 'pageId', 'blockIds']),
+      execute: editorOnly,
+    },
+    {
+      name: 'maintenance_preview_page',
+      description: 'Editor pass only: show the home page or one of its topic pages as a reader meets it (one line per top-level block: hidden, folded or its opening text), '
+        + 'with its size against its budget, the largest blocks and the home\'s topic pages. On the page this pass edits, ops (the same form as maintenance_write_page) plans a write without making it, so you can check the page you would leave before the final write.',
+      parameters: schema({ sourceTurnId: string, pageId: string, ops: maintenancePageOps }, ['sourceTurnId', 'pageId']),
+      execute: editorOnly,
+    },
   ];
   if (definitions.map((tool) => tool.name).join('|') !== MAINTENANCE_CORE_TOOL_NAMES.join('|')) {
     throw new Error('Maintenance tools differ from the approved maintenance profile');
@@ -341,12 +363,14 @@ export function createMaintenanceTools(
   } }));
 }
 
-/** A page read carries the page's layout rules, within the same 64 KB bound. */
-function withLayoutRules<T extends MaintenancePageRead>(read: T, ownerUserId: string): T & ReturnType<typeof pageLayoutContext> {
-  return fitMaintenancePageRead(read, pageLayoutContext(read.page.id, ownerUserId));
+/** A page read carries the page's layout rules and the whole page's text budget, within the same 64 KB bound. */
+function withLayoutRules<T extends MaintenancePageRead>(read: T, ownerUserId: string): T & ReturnType<typeof pageLayoutContext> & { textBudget: PageBudgetStatus } {
+  return fitMaintenancePageRead(read, { ...pageLayoutContext(read.page.id, ownerUserId),
+    textBudget: pageBudgetStatus(read.page.id, getPage(read.page.id, ownerUserId).blocks) });
 }
 
 const homeOnly = () => failure(new PageWriteError(409, 'invalid', 'This tool is only available while Pages upkeep writes a home page'));
+const editorOnly = () => failure(new PageWriteError(409, 'invalid', 'This tool is only available while Pages upkeep tidies a workspace home'));
 
 /** The tools a first-time generation or Spaces Home summary run uses, bound to its home run. */
 const HOME_RUN_TOOLS: Record<string, (context: HomeToolContext, args: Record<string, unknown>, now: number) => unknown> = {
@@ -357,6 +381,11 @@ const HOME_RUN_TOOLS: Record<string, (context: HomeToolContext, args: Record<str
   read_node_overview: readHistoryOverview,
   read_node: readHistoryNode,
   maintenance_read_workspace_home: readWorkspaceHome,
+  maintenance_move_blocks: moveBlocksToTopicPage,
+  maintenance_preview_page: previewHomePage,
+  // The editor pass tidies the workspace's tasks without routing a conversation.
+  maintenance_list_tasks: listEditTasks,
+  maintenance_write_database: writeEditTasks,
 };
 
 /** The tools a watch check uses, bound to its check (watchTools.ts); a check routes nothing and reads no history. */
@@ -371,7 +400,7 @@ const WATCH_RUN_TOOLS: Record<string, (context: MaintenanceExecutionContext, arg
   maintenance_no_change: recordWatchNoChange,
 };
 
-interface TaskQuery { nodeId?: string; query?: string; statuses?: string[]; limit: number }
+interface TaskQuery { nodeId?: string; query?: string; statuses?: string[]; limit: number; cursor?: string }
 
 function taskQuery(args: Record<string, unknown>): TaskQuery {
   const words = (value: unknown, name: string): string | undefined => {
@@ -389,7 +418,9 @@ function taskQuery(args: Record<string, unknown>): TaskQuery {
   if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > MAINTENANCE_TASK_LIMIT) {
     throw new PageWriteError(400, 'invalid', `limit must be between 1 and ${MAINTENANCE_TASK_LIMIT}`);
   }
-  return { ...(nodeId ? { nodeId } : {}), ...(query ? { query } : {}), ...(args.statuses ? { statuses: args.statuses as string[] } : {}), limit: limit as number };
+  if (args.cursor !== undefined && (typeof args.cursor !== 'string' || !args.cursor || args.cursor.length > 400)) throw new PageWriteError(400, 'invalid', 'Invalid cursor');
+  return { ...(nodeId ? { nodeId } : {}), ...(query ? { query } : {}), ...(args.statuses ? { statuses: args.statuses as string[] } : {}), limit: limit as number,
+    ...(typeof args.cursor === 'string' ? { cursor: args.cursor } : {}) };
 }
 
 /** The routed task database's tasks for one source: compact, at most 20, within the 64 KB read bound. */
@@ -421,12 +452,12 @@ function listWatchTasks(context: MaintenanceExecutionContext, args: Record<strin
 
 /** Compact tasks of the workspace's task database, which must still be at `revision`. */
 function taskListing(context: MaintenanceExecutionContext, databaseId: string, revision: number, search: TaskQuery, now: number) {
-  const { nodeId, query, statuses, limit } = search;
+  const { nodeId, query, statuses, limit, cursor } = search;
   const database = getDatabase(databaseId, context.ownerUserId);
   if (database.workspaceId !== context.workspaceId || database.revision !== revision) throw new PageWriteError(409, 'stale_revision', 'Database changed since routing; read it again from the first page; that read refreshes its revision (a continuation read cannot)');
   const found = listTasks({
     ownerUserId: context.ownerUserId, scope: { kind: 'workspace', workspaceId: context.workspaceId }, now, limit,
-    ...(nodeId ? { nodeId } : {}), ...(query ? { query } : {}), ...(statuses ? { statuses } : {}),
+    ...(nodeId ? { nodeId } : {}), ...(query ? { query } : {}), ...(statuses ? { statuses } : {}), ...(cursor ? { cursor } : {}),
   });
   // At most 20 tasks of at most 20 conversations each: one state read.
   const linked = [...new Set(found.items.flatMap((item) => item.conversationIds))];
@@ -438,7 +469,7 @@ function taskListing(context: MaintenanceExecutionContext, databaseId: string, r
     conversationIds: item.conversationIds, waitingConversationIds: item.waitingConversationIds,
     goneConversationIds: item.conversationIds.filter((id) => !here.has(id)), hasNotes: item.hasNotes, updatedAt: item.updatedAt,
   }));
-  let result = { databaseId, revision: database.revision, columns: TASK_COLUMN, tasks, more: found.nextCursor !== null };
+  let result = { databaseId, revision: database.revision, columns: TASK_COLUMN, tasks, more: found.nextCursor !== null, nextCursor: found.nextCursor };
   while (result.tasks.length && Buffer.byteLength(JSON.stringify(result), 'utf8') > MAINTENANCE_READ_MAX_BYTES) {
     result = { ...result, tasks: result.tasks.slice(0, -1), more: true };
   }

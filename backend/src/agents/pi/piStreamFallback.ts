@@ -16,13 +16,30 @@ export function streamSimpleWithFallback(
     options: any,
     /** Bedrock: an auth error before any output refreshes credentials and retries the same model once. */
     authRetry?: { isAuthError(ev: any): boolean; refresh(): Promise<boolean> },
+    /** Visibility for silent recovery: onRetry names what is being tried; onRecovered fires once output (or the final error) arrives. */
+    hooks?: { onRetry?(detail: string): void; onRecovered?(): void },
 ): any /* AssistantMessageEventStream */ {
     const outer = piMod.createAssistantMessageEventStream();
     const attempts = models.length > 0 ? models : [undefined];
     let authRetried = false;
+    let announced = false;
+    let recovered = false;
+    const announce = (detail: string) => {
+        if (options?.signal?.aborted) return;
+        announced = true;
+        recovered = false;
+        hooks?.onRetry?.(detail);
+    };
+    const emit = (ev: any) => {
+        if (announced && !recovered && !options?.signal?.aborted) {
+            recovered = true;
+            hooks?.onRecovered?.();
+        }
+        outer.push(ev);
+    };
     const fail = (error: unknown, modelId = '') => {
         const aborted = options?.signal?.aborted || (error as { name?: string })?.name === 'AbortError';
-        outer.push({
+        emit({
             type: 'error',
             reason: aborted ? 'aborted' : 'error',
             error: {
@@ -50,11 +67,13 @@ export function streamSimpleWithFallback(
                 let terminalSeen = false;
                 for await (const ev of inner) {
                     if (ev?.type === 'error' && (options?.signal?.aborted || ev.reason === 'aborted' || ev.error?.stopReason === 'aborted')) {
-                        outer.push({ ...ev, reason: 'aborted', error: { ...ev.error, stopReason: 'aborted' } });
+                        // emit() skips the hook on a user Stop; a provider abort after an announced retry ends it.
+                        emit({ ...ev, reason: 'aborted', error: { ...ev.error, stopReason: 'aborted' } });
                         return;
                     }
                     if (ev?.type === 'error' && !yieldedAny && authRetry && !authRetried && authRetry.isAuthError(ev)) {
                         authRetried = true;
+                        announce('Refreshing AWS credentials');
                         const refresh = authRetry.refresh();
                         retrySameModel = options?.signal ? await abortable(refresh, options.signal) : await refresh;
                         if (retrySameModel) break;
@@ -62,10 +81,11 @@ export function streamSimpleWithFallback(
                     // Still no output + error + more models to try → switch
                     if (ev?.type === "error" && !yieldedAny && i < attempts.length - 1) {
                         lastError = ev;
+                        announce(`Switching to ${attempts[i + 1]?.name ?? attempts[i + 1]?.id}`);
                         break;
                     }
                     yieldedAny = true;
-                    outer.push(ev);
+                    emit(ev);
                     terminalSeen ||= ev?.type === 'done' || ev?.type === 'error';
                     // push of done/error event auto-resolves outer.result()
                 }
@@ -81,12 +101,13 @@ export function streamSimpleWithFallback(
                     return;
                 }
                 lastError = err;
+                announce(`Switching to ${attempts[i + 1]?.name ?? attempts[i + 1]?.id}`);
             }
         }
 
         // All attempts exhausted without yielding any content
         if (lastError && typeof lastError === "object" && "type" in lastError) {
-            outer.push(lastError);
+            emit(lastError);
         } else {
             fail(lastError ?? new Error('All model attempts failed'));
         }

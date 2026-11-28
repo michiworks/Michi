@@ -50,7 +50,6 @@ test('a v3 session worker shares its parent\'s host and slot provider', async (t
   const worker = (runtime as unknown as { sessionWorkers: Map<string, AcpAgentRuntime> }).sessionWorkers.get('attempt-1');
   assert.ok(worker instanceof AcpAgentRuntime && worker !== runtime, 'the Run opened on a session worker');
   assert.equal(worker.host, host, 'same host');
-  assert.equal((worker as unknown as { mcpRegistry: unknown }).mcpRegistry, registry, 'same slot provider');
 
   const slotId = worker.getBinding(session.id)?.slotId;
   assert.ok(slotId && registry.slots.has(slotId), 'the worker allocated its slot from the parent\'s provider');

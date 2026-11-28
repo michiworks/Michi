@@ -109,4 +109,10 @@ export type NormalizedEvent =
      * whether the turn's output was saved.
      */
     | { kind: "runtime_error"; error: string; recoveryRequired?: boolean; code?: string; category?: RuntimeErrorCategory; retryable?: boolean }
-    | { kind: "turn_end"; stopReason?: string };
+    /**
+     * `structuredOutput`: set only in a session given an outputSchema
+     * (RuntimeSessionBootstrapOptions) by a runtime whose structured output
+     * is native: the value the turn ended with, or null when its answer was
+     * no JSON object. The host validates it.
+     */
+    | { kind: "turn_end"; stopReason?: string; structuredOutput?: unknown };

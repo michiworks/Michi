@@ -3,11 +3,13 @@ import type { ComponentHost, PageBlock, PageComponentSource } from 'michi-shared
 import { subscribePageChanges } from '../../../../state/pages/pageEvents';
 import { backendEntityId } from '../../../../config/backendIdentity';
 import { SandboxFrame } from './SandboxFrame';
+import { componentFrameHeight } from './componentFrameHeight';
 import { ComponentSourceAttribution } from './ComponentSourceAttribution';
 import { useComponentCapability } from './useComponentCapability';
 import { useComponentSource } from './useComponentSource';
 import { startVisiblePoll } from '../../../../state/visiblePoll';
 import './components.css';
+import { SkeletonBlock } from '../../../ui/Loading';
 
 export interface CustomBlockProps {
   block: Extract<PageBlock, { type: 'component' }>;
@@ -82,7 +84,11 @@ function CustomBlockContent({ block, pageId, workspaceId, connectionId, onAskDra
   if (readOnly) return <div className="page-component-fallback" role="status"><strong>{source?.name ?? 'Component'}</strong><p>This page is read-only, so the component is paused.</p></div>;
   if (stopped) return <div className="page-component-fallback" role="status"><strong>{source?.name ?? 'Component'}</strong><p>This component was stopped. Reopen the page to run it again.</p></div>;
   if ((!source || data === null) && (sourceError || error)) return <div className="page-component-fallback" role="status"><strong>{source?.name ?? 'Unavailable component'}</strong><p>{sourceError ?? error}</p></div>;
-  if (!source || data === null) return <div className="page-component-loading" role="status">Loading component…</div>;
+  // The host's frame with a bar of the block's height, so neither this read nor the frame's own load moves the page.
+  if (!source || data === null) return <div className="page-component-host" aria-busy="true">
+    <div className="page-component-host-label" aria-hidden="true">Component</div>
+    <SkeletonBlock className="page-component-loading" label="Loading component…" height={componentFrameHeight({ initialHeight: block.height })} />
+  </div>;
   const displayed = displayedSource ?? source;
   return <div className="page-component-host" data-component-id={block.componentId} data-component-version={displayed.version}>
     <div className="page-component-host-label">{displayed.name} · v{displayed.version}<ComponentSourceAttribution source={displayed.provenance} onOpenSource={onOpenSource} /></div>

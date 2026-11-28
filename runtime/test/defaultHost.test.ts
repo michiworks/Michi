@@ -15,7 +15,6 @@ import {
 import { assertHostPorts, createDefaultHost } from '../src/core/defaultHost';
 import { claudeSpawnPolicy } from '../src/adapters/claude/claudeRestrictedProfile';
 import { codexThreadSandbox } from '../src/adapters/codex/codexRestrictedProfile';
-import * as root from '../src/index';
 import { headless, interactive } from './owners';
 
 const chat = interactive('n1');
@@ -50,12 +49,6 @@ describe('ownerMode', () => {
 });
 
 describe('createDefaultHost', () => {
-  it('is exported from the package root', () => {
-    assert.equal(root.createDefaultHost, createDefaultHost);
-    assert.equal(root.assertHostPorts, assertHostPorts);
-    assert.equal(root.ownerMode, ownerMode);
-  });
-
   it('config returns the overrides, or empty values', async () => {
     const bare = createDefaultHost().config;
     assert.equal(bare.defaultModel('claude'), '');

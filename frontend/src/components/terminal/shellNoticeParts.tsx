@@ -55,10 +55,16 @@ function writeShrunk(storageKey: string, keys: readonly string[] | null): void {
  * Shrunk to its tab until something it did not show yet arrives: `keys` are
  * the notice's current items, and shrinking remembers the ones it had then,
  * for this window across reloads (sessionStorage). `startShrunk` keeps it a
- * tab, whatever arrives, until the user opens it. `focus` says where the
- * keyboard goes after the user shrank or opened it.
+ * tab, whatever arrives, until the user opens it. An item `quiet` names (one
+ * the user already has in front of them) arrives without opening it, and
+ * counts as shown from then on. `focus` says where the keyboard goes after
+ * the user shrank or opened it.
  */
-export function useNoticeMinimized(keys: readonly string[], { storageKey, startShrunk = false }: { storageKey: string; startShrunk?: boolean }): {
+export function useNoticeMinimized(keys: readonly string[], { storageKey, startShrunk = false, quiet }: {
+  storageKey: string;
+  startShrunk?: boolean;
+  quiet?: (key: string) => boolean;
+}): {
   minimized: boolean;
   /** `moveFocus: false` when the notice gets out of the way of something the user opened. */
   minimize: (moveFocus?: boolean) => void;
@@ -69,7 +75,18 @@ export function useNoticeMinimized(keys: readonly string[], { storageKey, startS
   const key = `michi:notice:${storageKey}`;
   const [shrunkWith, setShrunkWith] = useState<Shrunk>(() => readShrunk(key, startShrunk));
   const [focus, setFocus] = useState<'tab' | 'card' | null>(null);
-  const minimized = shrunkWith === 'until-opened' || (shrunkWith !== null && keys.every((item) => shrunkWith.has(item)));
+  const shrunk = shrunkWith !== null && shrunkWith !== 'until-opened' ? shrunkWith : null;
+  const quietNew = shrunk && quiet ? keys.filter((item) => !shrunk.has(item) && quiet(item)) : [];
+  const minimized = shrunkWith === 'until-opened' || (shrunk !== null && keys.every((item) => shrunk.has(item) || quietNew.includes(item)));
+  const quietKey = quietNew.join('\n');
+  useEffect(() => {
+    if (!quietKey || !shrunk) return;
+    const next = [...shrunk, ...quietKey.split('\n')];
+    setShrunkWith(new Set(next));
+    writeShrunk(key, next);
+    // Only a new quiet arrival changes what the tab holds.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quietKey]);
   return {
     minimized,
     minimize: (moveFocus = true) => {
@@ -87,15 +104,20 @@ export function useNoticeMinimized(keys: readonly string[], { storageKey, startS
   };
 }
 
-/** Says `text` once when `keys` gains an item it did not have (not for the items already there on mount). */
-export function useAnnounceNew(keys: readonly string[], text: () => string): void {
+/**
+ * Says `text` once when `keys` gains an item it did not have (not for the
+ * items already there on mount), given the new ones. An item `quiet` names
+ * (one the user already has in front of them) says nothing, now or later.
+ */
+export function useAnnounceNew(keys: readonly string[], text: (fresh: readonly string[]) => string, quiet?: (key: string) => boolean): void {
   const announce = React.useContext(NoticeAnnounceContext);
   const seen = useRef<ReadonlySet<string> | null>(null);
   useEffect(() => {
     const before = seen.current;
     seen.current = new Set(keys);
-    if (before && keys.some((key) => !before.has(key))) announce(text());
-    // `text` reads the current items; only a change of the item set says anything.
+    const fresh = before ? keys.filter((key) => !before.has(key) && !quiet?.(key)) : [];
+    if (fresh.length > 0) announce(text(fresh));
+    // `text` and `quiet` read the current items; only a change of the item set says anything.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys.join('\n'), announce]);
 }
@@ -118,12 +140,16 @@ function useFocusOnMount(ref: React.RefObject<HTMLElement | null>, wanted: boole
   }, []);
 }
 
-/** A notice's first line: icon, title (and its count), a status pill, the shrink control. */
-export function NoticeHeader({ tone, icon, title, count, status, cardId, minimizeLabel, onMinimize, focusTitle, onFocused }: {
+/** A notice's first line: icon, title (and its count, or how long it has waited), a status pill, the shrink control. */
+export function NoticeHeader({ tone, icon, title, titleAction, count, meta, status, cardId, minimizeLabel, onMinimize, focusTitle, onFocused }: {
   tone: NoticeTone;
   icon: React.ReactNode;
   title: string;
+  /** The title opens what the card is about, for the keyboard as for the mouse. */
+  titleAction?: { label: string; onClick: () => void };
   count?: number;
+  /** A short fact after the title in the count's style, with its words for a screen reader. */
+  meta?: { text: string; spoken: string };
   status?: React.ReactNode;
   /** The card the shrink control collapses (aria-controls). */
   cardId: string;
@@ -138,8 +164,24 @@ export function NoticeHeader({ tone, icon, title, count, status, cardId, minimiz
   return (
     <div className="shell-notice-head">
       <span aria-hidden className={`shell-notice-icon-mark shell-notice-icon-mark--${tone}`}>{icon}</span>
-      <h3 ref={heading} tabIndex={-1} className="shell-notice-title" title={title}>{title}</h3>
+      <h3 ref={heading} tabIndex={-1} className="shell-notice-title" title={title}>
+        {titleAction ? (
+          <button
+            type="button"
+            className="shell-notice-title-btn"
+            aria-label={titleAction.label}
+            onClick={(event) => { event.stopPropagation(); titleAction.onClick(); }}
+          >
+            {title}
+          </button>
+        ) : title}
+      </h3>
       {count !== undefined && <NoticeCount tone={tone} count={count} />}
+      {meta && (
+        <span className={`shell-notice-count shell-notice-count--${tone}`}>
+          <span aria-hidden>{meta.text}</span><span className="sr-only">{meta.spoken}</span>
+        </span>
+      )}
       <span className="shell-notice-spacer" />
       {status}
       <button

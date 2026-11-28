@@ -154,23 +154,6 @@ describe('WorkspaceTree', () => {
     }
   });
 
-  // This test passes in isolation but is flaky when run with other tests in this
-  // file due to React state and localStorage hydration ordering. The behavior
-  // (snapshotBeforeSwitch pinning the outgoing workspace) is tested indirectly
-  // by the more comprehensive "clicking an expanded but inactive workspace"
-  // test below, which also exercises cross-workspace expansion.
-  it.skip('clicking a collapsed workspace expands it (and the previous active workspace stays expanded)', async () => {
-    renderTree();
-    // Wait for initial render to stabilize
-    expect(await screen.findByText('Active thread')).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByText('Other workspace')); });
-    expect(await screen.findByText('P2 thread')).toBeTruthy();
-    // Previously-active workspace must remain expanded across the switch.
-    // Use findByText (waitFor internally) since React 18 batching in the full
-    // suite can delay rendering of the pinned workspace state.
-    expect(await screen.findByText('Active thread')).toBeTruthy();
-  });
-
   it('clicking an expanded but inactive workspace activates without collapsing; a second click on the now-active workspace collapses', async () => {
     renderTree();
     // 1. Expand p2 (collapsed → expanded). p2 is now active + expanded.
@@ -340,8 +323,8 @@ describe('WorkspaceTree', () => {
   it('puts the way to Workspaces at the right end of the Projects header as "All N ›"', async () => {
     const onOpenWorkspaces = vi.fn();
     renderTreeWith(fixture(), { onOpenWorkspaces });
-    const header = await screen.findByTestId('section-label-projects');
-    expect(header.firstChild?.textContent).toBe('Projects');
+    const header = await screen.findByTestId('section-label-workspaces');
+    expect(header.firstChild?.textContent).toBe('Workspaces');
     const all = within(header).getByRole('button', { name: 'All 2 workspaces' });
     expect(all.textContent).toBe('All 2 ›');
     expect(all.hasAttribute('aria-current')).toBe(false);
@@ -355,7 +338,7 @@ describe('WorkspaceTree', () => {
     renderTreeWith({ nodes, projects }, { onOpenWorkspaces: vi.fn() });
     const pinned = await screen.findByTestId('section-label-pinned');
     expect(within(pinned).getByRole('button', { name: 'All 2 workspaces' })).toBeTruthy();
-    expect(within(screen.getByTestId('section-label-projects')).queryByRole('button')).toBeNull();
+    expect(within(screen.getByTestId('section-label-workspaces')).queryByRole('button')).toBeNull();
   });
 
   it('folds workspaces left alone for 30 days into a closed Earlier group, in their own order, and remembers it open', async () => {
@@ -382,7 +365,7 @@ describe('WorkspaceTree', () => {
     const names = () => [...document.querySelectorAll('[data-testid^="workspace-row-"]')].map((row) => row.getAttribute('data-testid'));
     expect(names()).toEqual(['workspace-row-p1', 'workspace-row-p2']);
     // Earlier sits at the end of Projects.
-    expect(screen.getByTestId('section-label-projects').nextElementSibling?.lastElementChild?.contains(toggle)).toBe(true);
+    expect(screen.getByTestId('section-label-workspaces').nextElementSibling?.lastElementChild?.contains(toggle)).toBe(true);
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');

@@ -16,6 +16,8 @@ export interface ReplyFollowUps {
    * backend's Waiting on you reads the same rule (pages/chatBlockWait.ts).
    */
   usersAfter: number;
+  /** The first of those messages, which a card answered in the chat links to. */
+  firstAfterId?: string;
   /** Its blocks whose answer waits in the composer queue. */
   queued: ReadonlySet<string>;
 }
@@ -42,11 +44,12 @@ export function chatBlockFollowUps(node: ChatNodeState | undefined): ChatBlockFo
   if (!node) return NO_FOLLOW_UPS;
   const replies = new Map<string, ReplyFollowUps>();
   let usersAfter = 0;
+  let firstAfterId: string | undefined;
   for (let i = node.messages.length - 1; i >= 0; i--) {
     const m = node.messages[i];
     if (m.role === 'user') {
-      if (isPersonChatMessage(m)) usersAfter += 1;
-    } else if (showsBlocks(m)) replies.set(m.id, { usersAfter, queued: NO_IDS });
+      if (isPersonChatMessage(m)) { usersAfter += 1; firstAfterId = m.id; }
+    } else if (showsBlocks(m)) replies.set(m.id, { usersAfter, ...(firstAfterId ? { firstAfterId } : {}), queued: NO_IDS });
   }
   for (const entry of node.pendingQueued ?? []) {
     const reply = entry.blockAnswer && replies.get(entry.blockAnswer.messageId);
@@ -63,7 +66,7 @@ export function sameChatBlockFollowUps(a: ChatBlockFollowUps, b: ChatBlockFollow
   if (a.streaming !== b.streaming || a.replies.size !== b.replies.size) return false;
   for (const [id, x] of a.replies) {
     const y = b.replies.get(id);
-    if (!y || x.usersAfter !== y.usersAfter || !sameIds(x.queued, y.queued)) return false;
+    if (!y || x.usersAfter !== y.usersAfter || x.firstAfterId !== y.firstAfterId || !sameIds(x.queued, y.queued)) return false;
   }
   return true;
 }

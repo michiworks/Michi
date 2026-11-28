@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   opened: vi.fn(),
   newChat: vi.fn(),
   openConversation: vi.fn(async () => true),
+  homeReads: [] as string[],
+  offline: new Set<string>(),
 }));
 
 vi.mock('../../../../state/metaAgent/spacesFirstRun', async (importOriginal) => ({
@@ -30,8 +32,12 @@ vi.mock('../../../../state/metaAgent/spacesFirstRun', async (importOriginal) => 
   markWorkspaceHomeOpened: mocks.opened,
 }));
 
+vi.mock('../../../../state/metaAgent/remoteSpaces', () => ({ useOfflineConnections: () => mocks.offline }));
 vi.mock('../../../../state/pages/useSpacesHome', () => ({
-  useWorkspaceHome: () => ({ data: mocks.home, status: mocks.homeStatus, error: null, stale: false, refresh: vi.fn() }),
+  useWorkspaceHome: (_workspaceId: string, connectionId: string) => {
+    mocks.homeReads.push(connectionId);
+    return { data: mocks.home, status: mocks.homeStatus, error: null, stale: false, refresh: vi.fn() };
+  },
   useSpaceActivity: () => ({ data: mocks.activity, status: 'ready', error: null, stale: false, refresh: vi.fn() }),
   useHomeSections: () => ({ data: mocks.sections, status: 'ready', error: null, stale: false, refresh: vi.fn() }),
 }));
@@ -54,7 +60,7 @@ vi.mock('../../../../state/chatStore', () => ({
   useOptionalChatProjects: () => null,
   useStructuralSelector: (select: (nodes: unknown) => unknown) => select(mocks.nodes),
   useChatProjects: () => ({
-    projects: [{ id: 'ws-1', name: 'rabbitholes', chatIds: mocks.chatIds, trees: mocks.trees, edges: mocks.edges }],
+    projects: [{ id: 'ws-1', name: 'sample-notes', chatIds: mocks.chatIds, trees: mocks.trees, edges: mocks.edges }],
     agentStatus: { availableRuntimes: [{ id: 'claude', label: 'Claude' }] },
   }),
 }));
@@ -68,8 +74,10 @@ vi.mock('../PageChangeTargets', () => ({ PageChangeTargets: () => null }));
 const noTargeting = vi.hoisted(() => ({ selectedBlockIds: [] as string[], selectOnClick: false }));
 vi.mock('../NativePageDocument', () => ({
   useCompanionTargeting: () => noTargeting,
-  default: ({ page, visibleBlocks = page.blocks, onStartConversation }: { page: PageDto; visibleBlocks?: PageDto['blocks']; onStartConversation?(text: string, workspaceId: string): void }) => <div data-testid="segment">
-    {visibleBlocks.map((block) => <p key={block.id}>{'text' in block ? block.text : block.id}</p>)}
+  default: ({ page, visibleBlocks = page.blocks, onStartConversation, renderPagesSection }: { page: PageDto; visibleBlocks?: PageDto['blocks']; onStartConversation?(text: string, workspaceId: string): void; renderPagesSection?(): unknown }) => <div data-testid="segment">
+    {visibleBlocks.map((block) => block.type === 'home-section' && block.section === 'pages'
+      ? <div key={block.id} data-testid="pages-block">{renderPagesSection?.() as React.ReactNode}</div>
+      : <p key={block.id}>{'text' in block ? block.text : block.id}</p>)}
     {!page.blocks.length && <div data-testid="empty-editor" />}
     {onStartConversation && visibleBlocks.length > 0 && <button type="button" onClick={() => onStartConversation('Run the rollback case', page.workspaceId)}>Start a conversation</button>}
   </div>,
@@ -83,9 +91,10 @@ vi.mock('./homeLinks', async (importOriginal) => ({
 }));
 
 import WorkspaceHomeView, { workspaceConversations } from './WorkspaceHome';
+import { setKnownBackendConnections } from '../../../../config/backendConnections';
 
 const page = (blocks: PageBlock[]): PageDto => ({
-  id: 'wh', workspaceId: 'ws-1', parentId: null, position: 0, title: 'rabbitholes', color: null, updatedAt: Date.now() - 12 * 60_000, updatedBy: 'agent',
+  id: 'wh', workspaceId: 'ws-1', parentId: null, position: 0, title: 'sample-notes', color: null, updatedAt: Date.now() - 12 * 60_000, updatedBy: 'agent',
   pendingProposals: 0, helperNodeId: null, revision: 1, viewVersion: 1, blocks,
 });
 const block = (id: string, text: string) => ({ id, rev: 1, type: 'markdown', text, sources: [{ nodeId: 'n', turnId: 't', assistantId: 'a' }] }) as PageBlock;
@@ -114,6 +123,8 @@ beforeEach(() => {
   mocks.revealBackendNode.mockReset().mockResolvedValue(true);
   mocks.selectProject.mockReset();
   mocks.dialog.mockReset();
+  mocks.homeReads = [];
+  mocks.offline = new Set();
 });
 
 describe('Workspace home', () => {
@@ -123,35 +134,34 @@ describe('Workspace home', () => {
     mocks.page = null;
     mocks.homeStatus = 'loading';
     const { rerender } = view();
-    expect(screen.getByRole('status').textContent).toBe('Loading…');
+    expect(screen.getByRole('status').textContent).toBe('Loading the overview…');
     mocks.home = read.home;
     mocks.page = read.page;
     mocks.homeStatus = 'ready';
     rerender(<WorkspaceHomeView workspaceId="ws-1" backendConnectionId="local" onOpenPage={vi.fn()} />);
-    const main = screen.getByRole('main', { name: 'rabbitholes' });
+    const main = screen.getByRole('main', { name: 'sample-notes' });
     expect(main.hasAttribute('data-arriving')).toBe(true);
     // The skeleton fades out from where it was, hidden from assistive technology; the kicker both show stays.
     expect(main.querySelector('.spaces-arrival-ghost .michi-doc-skeleton')).toBeTruthy();
     expect(main.querySelector('.spaces-arrival-ghost')?.getAttribute('aria-hidden')).toBe('true');
-    expect(main.querySelector('.spaces-home__head [data-still]')?.textContent).toBe('rabbitholes · workspace home');
+    expect(main.querySelector('.spaces-home__head [data-still]')?.textContent).toBe('sample-notes · Overview');
     cleanup();
     view();
-    expect(screen.getByRole('main', { name: 'rabbitholes' }).hasAttribute('data-arriving')).toBe(false);
+    expect(screen.getByRole('main', { name: 'sample-notes' }).hasAttribute('data-arriving')).toBe(false);
     expect(document.querySelector('.spaces-arrival-ghost')).toBeNull();
   });
 
   it('shows one page update time below the title and keeps the read source after the lead', () => {
     mocks.home = { ...(mocks.home as WorkspaceHomeDto), incremental: { readThrough: 1301, tidiedAt: Date.now() - 5 * 60_000 } };
     view();
-    expect(screen.getByText('rabbitholes · workspace home')).toBeTruthy();
-    const title = screen.getByRole('heading', { level: 1, name: 'rabbitholes' });
+    expect(screen.getByText('sample-notes · Overview')).toBeTruthy();
+    const title = screen.getByRole('heading', { level: 1, name: 'sample-notes' });
     const updated = screen.getByText('Updated 12m ago');
     expect(title.closest('header')?.contains(updated)).toBe(true);
     expect(title.compareDocumentPosition(updated) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(updated.getAttribute('datetime')).toBe(new Date((mocks.page as PageDto).updatedAt).toISOString());
     // The cursor where incremental reading has got to now, not where the first read started.
     const source = screen.getByText('From 38 conversations · read through #1301');
-    expect(screen.queryByText(/organized/)).toBeNull();
     const lead = screen.getByText('Michi merged into dev.');
     const metrics = screen.getByText('Metrics');
     expect(lead.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -186,7 +196,7 @@ describe('Workspace home', () => {
     const doc = document.querySelector('.spaces-home__doc')!;
     const sheet = screen.getByTestId('sheet-slot');
     expect(doc.firstElementChild).toBe(sheet);
-    const scope = { backendConnectionId: 'local', pageId: 'wh', workspaceId: 'ws-1', workspaceName: 'rabbitholes', pageTitle: 'rabbitholes' };
+    const scope = { backendConnectionId: 'local', pageId: 'wh', workspaceId: 'ws-1', workspaceName: 'sample-notes', pageTitle: 'sample-notes' };
     expect(JSON.parse(sheet.getAttribute('data-scope')!)).toEqual(scope);
     const cards = screen.getByTestId('progress-cards');
     expect(JSON.parse(cards.getAttribute('data-scope')!)).toEqual(scope);
@@ -236,7 +246,7 @@ describe('Workspace home', () => {
       r3: { kind: 'chat', title: 'Incremental edge cases', status: 'idle' },
       r4: { kind: 'chat', title: 'Archived', status: 'idle' },
     };
-    const thread = (nodeId: string) => ({ id: `conversation:${nodeId}`, kind: 'conversation', workspaceId: 'ws-1', workspaceName: 'rabbitholes', title: '', at: 1, summary: '', agentClaim: false,
+    const thread = (nodeId: string) => ({ id: `conversation:${nodeId}`, kind: 'conversation', workspaceId: 'ws-1', workspaceName: 'sample-notes', title: '', at: 1, summary: '', agentClaim: false,
       target: { kind: 'conversation', nodeId, workspaceId: 'ws-1', messageId: null } });
     mocks.sections = { waiting: { items: [thread('r2')], total: 1 }, stalled: { items: [thread('r3'), thread('r1')], total: 2 }, done: { items: [], total: 0 }, conversations: { available: true } };
     view();
@@ -264,14 +274,41 @@ describe('Workspace home', () => {
     expect(count()).toBe(8);
   });
 
-  it('says Spaces doesn’t support a remote connection’s workspace, and reads or queues nothing for it', () => {
-    mocks.retry.mockReset();
+  it('draws the page cards where the page places them, once, and none after the person removed that block', () => {
+    const pages = { id: 'p', rev: 1, type: 'home-section', section: 'pages' } as PageBlock;
+    mocks.home = { ...home([block('l', 'Michi merged into dev.'), pages, block('m', 'Metrics')], run('done')), pagesBlock: true };
+    mocks.page = (mocks.home as WorkspaceHomeDto).page;
+    const { unmount } = view();
+    expect(screen.getAllByRole('heading', { name: 'Pages in this workspace' })).toHaveLength(1);
+    const placed = screen.getByTestId('pages-block');
+    expect(placed.querySelector('h2')?.textContent).toBe('Pages in this workspace');
+    // Between the blocks around it, not at the foot of the page.
+    expect(placed.compareDocumentPosition(screen.getByText('Metrics')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    unmount();
+    mocks.home = { ...home([block('l', 'Michi merged into dev.'), block('m', 'Metrics')], run('done')), pagesBlock: true };
+    mocks.page = (mocks.home as WorkspaceHomeDto).page;
+    view();
+    expect(screen.queryByRole('heading', { name: 'Pages in this workspace' })).toBeNull();
+  });
+
+  it('shows a remote workspace’s home as its machine wrote it, read through that connection', () => {
     render(<WorkspaceHomeView workspaceId="ws-1" backendConnectionId="remote-box" onOpenPage={vi.fn()} />);
-    expect(screen.getByRole('heading', { level: 1, name: 'rabbitholes' })).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toBe('Pages doesn’t support remote connections yet.rabbitholes is on a remote connection. Pages upkeep reads only the workspaces on this computer, so it doesn’t write a home for this one. Its conversations are still in Conversations.');
-    expect(screen.queryByText('Related conversations')).toBeNull();
-    expect(screen.queryByText('Pages in this workspace')).toBeNull();
-    expect(mocks.retry).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { level: 1, name: 'sample-notes' })).toBeTruthy();
+    expect(screen.getByText('Michi merged into dev.')).toBeTruthy();
+    expect(screen.getByText('Pages in this workspace')).toBeTruthy();
+    expect(mocks.homeReads).toEqual(expect.arrayContaining(['remote-box']));
+    expect(mocks.homeReads).not.toContain('local');
+  });
+
+  it('says an offline machine is offline instead of showing the home last read from it', () => {
+    setKnownBackendConnections([{ id: 'remote-box', name: 'Devbox', transport: 'ssh', hasToken: false, createdAt: 1, updatedAt: 1 }]);
+    mocks.offline = new Set(['remote-box']);
+    render(<WorkspaceHomeView workspaceId="ws-1" backendConnectionId="remote-box" onOpenPage={vi.fn()} />);
+    expect(screen.getByRole('heading', { level: 1, name: 'sample-notes' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Devbox is offline.');
+    expect(screen.queryByText('Michi merged into dev.')).toBeNull();
+    expect(mocks.homeReads).toEqual([]);
+    setKnownBackendConnections([]);
   });
 
   it('leaves Pages upkeep’s maintenance runs and page helpers out of Related conversations', () => {
@@ -341,7 +378,7 @@ describe('Workspace home', () => {
     mocks.home = home([], run('reading'));
     mocks.page = (mocks.home as WorkspaceHomeDto).page;
     view();
-    expect(screen.getByRole('status').textContent).toContain('Michi is reading rabbitholes’s 38 past conversations and writes them here when it is done.');
+    expect(screen.getByRole('status').textContent).toContain('Michi is reading sample-notes’s 38 past conversations and writes them here when it is done.');
     expect(screen.queryByTestId('empty-editor')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Pages in this workspace' })).toBeNull();
     expect(mocks.opened).not.toHaveBeenCalled();
@@ -350,10 +387,10 @@ describe('Workspace home', () => {
   it('follows the live first-run status when it is newer than the page’s own copy', () => {
     mocks.home = home([], run('queued', { updatedAt: 1 }));
     mocks.page = (mocks.home as WorkspaceHomeDto).page;
-    mocks.live = { requestedAt: 1, workspaces: [{ workspaceId: 'ws-1', workspaceName: 'rabbitholes', homePageId: 'wh', hiddenAt: null, firstRun: run('reading', { updatedAt: 5 }) }],
+    mocks.live = { requestedAt: 1, workspaces: [{ workspaceId: 'ws-1', workspaceName: 'sample-notes', homePageId: 'wh', hiddenAt: null, firstRun: run('reading', { updatedAt: 5 }) }],
       summary: { state: 'waiting', summarizedAt: null }, haltedReason: null };
     view();
-    expect(screen.getByRole('status').textContent).toContain('is reading rabbitholes’s 38 past conversations');
+    expect(screen.getByRole('status').textContent).toContain('is reading sample-notes’s 38 past conversations');
   });
 
   it('marks the home opened once its first read is written', () => {
@@ -375,7 +412,7 @@ describe('Workspace home', () => {
     mocks.home = home([], run('queued'));
     mocks.page = (mocks.home as WorkspaceHomeDto).page;
     const first = view();
-    expect(screen.getByText('Queued: rabbitholes has 38 past conversations to read.')).toBeTruthy();
+    expect(screen.getByText('Queued: sample-notes has 38 past conversations to read.')).toBeTruthy();
     first.unmount();
     mocks.home = home([], run('failed', { error: 'Quota reached' }));
     mocks.page = (mocks.home as WorkspaceHomeDto).page;

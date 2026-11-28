@@ -13,7 +13,7 @@ import { isCheckinIdentityJob } from '../companion/checkinIdentity';
 import { memoryExtractionHasWork } from '../memory/extractionRun';
 import { humanTurnRunning, lastHumanActivityAt } from '../memory/typedText';
 import { michiPause } from '../michiPause';
-import { isSignInFailure } from './stopReason';
+import { isSignInFailure, isWorkspaceDataFailure } from './stopReason';
 import { HomeSummaryDiscovery, applyHomeSummaryDiscoveryWrites, type HomeSummaryDiscoveryWrites } from './homeSummaryDiscovery';
 import { getMetaAgentSettings } from './settings';
 
@@ -25,11 +25,14 @@ const SIGN_IN_RETRY_MS = 60 * 60_000;
 /**
  * Stopped after repeated failures (the scheduler's auto-pause). A sign-in or
  * credential failure clears up outside Michi, so that stop holds only for
- * SIGN_IN_RETRY_MS after its last failure; the scheduler lifts it for the
- * run, and one more failure stops it again (scheduler.ts).
+ * SIGN_IN_RETRY_MS after its last failure. A workspace-data failure repeats
+ * until the data or Michi changes, so that stop holds until a process started
+ * after it (`startedAt`), as an update or restart does. The scheduler lifts
+ * either for the run, and one more failure stops it again (scheduler.ts).
  */
-function heldByAutoPause(record: ScheduledJobRecord, now: number): boolean {
+function heldByAutoPause(record: ScheduledJobRecord, now: number, startedAt: number): boolean {
   if (!record.autoPaused) return false;
+  if (isWorkspaceDataFailure(record.lastError)) return record.updatedAt >= startedAt;
   return !isSignInFailure(record.lastError) || now < record.updatedAt + SIGN_IN_RETRY_MS;
 }
 
@@ -188,10 +191,12 @@ export class MaintenanceCoordinator {
   /**
    * `signInRenewedAt`: when this computer's sign-in was last seen renewed (authStatus.ts).
    * `discover`: Pages upkeep discovery, by default on this thread.
+   * `startedAt`: when this process's scheduler started, on the scheduler's clock.
    */
   constructor(private readonly signInRenewedAt: () => number | null = () => null,
     private readonly discover: MaintenanceDiscovery = async (records, now, activity) => findMaintenanceWork(records, now, activity),
-    private readonly elapsedClock: () => number = () => performance.now()) {}
+    private readonly elapsedClock: () => number = () => performance.now(),
+    private readonly startedAt: number = Date.now()) {}
   wake(scope?: 'memory'): void {
     if (scope === 'memory') this.memoryWake = true;
     else this.nextCheckAt = 0;
@@ -228,7 +233,7 @@ export class MaintenanceCoordinator {
       if (!record.enabled) { this.asked.delete(record.id); return false; }
       // A sign-in renewed since the run stopped on it skips the hold and the backoff; Pause Michi still holds it (hasWork).
       const renewed = signInRenewedSince(record, renewedAt);
-      if (!renewed && heldByAutoPause(record, now)) { this.asked.delete(record.id); return false; }
+      if (!renewed && heldByAutoPause(record, now, this.startedAt)) { this.asked.delete(record.id); return false; }
       const retryMs = Math.min(60 * 60_000, MAINTENANCE_CHECK_INTERVAL_MS * 2 ** Math.min(6, Math.max(0, record.consecutiveFailures - 1)));
       return !(!manual && !renewed && record.consecutiveFailures > 0 && record.lastRunAt !== null && now < record.updatedAt + retryMs);
     });
@@ -266,7 +271,10 @@ export class MaintenanceCoordinator {
       if (pages.has(record.id) && work.has(record.id) && changedDuringDiscovery(record, !manual, activity)) continue;
       try {
         if (!(pages.has(record.id) ? work.has(record.id) : maintenanceExecutionHasWork(record, now, !manual))) { this.asked.delete(record.id); continue; }
-        if (start(record, manual)) { this.asked.delete(record.id); break; }
+        // Cleared before the start, so a home run that asks again for the batch after it (scheduler.launch) keeps that ask.
+        this.asked.delete(record.id);
+        if (start(record, manual)) break;
+        if (manual) this.asked.add(record.id);
       } catch (error) {
         log.warn('scheduler', 'maintenance discovery failed', { workspaceId: record.workspaceId, error: String(error) });
       }

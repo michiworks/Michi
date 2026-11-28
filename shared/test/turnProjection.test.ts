@@ -36,6 +36,20 @@ function event(
 }
 
 describe('durable turn projector', () => {
+  test('an image block keeps the picture size its event carried, and only a whole one', () => {
+    const turn = createDurableTurn({
+      turnId: 'img-turn', assistantId: 'img-a', nodeId: 'img-node', workspaceId: 'ws-1', displayUserText: 'show it', startedAt: 100,
+    });
+    const shown = [
+      { path: 'wide.png', mimeType: 'image/png', size: 9, width: 1392, height: 186, seq: 1 },
+      { path: 'old.png', mimeType: 'image/png', size: 9, seq: 2 },
+      { path: 'odd.png', mimeType: 'image/png', size: 9, width: 12.5, height: 186, seq: 3 },
+    ].reduce((snapshot, data) => applyTurnEvent(snapshot, parseChatStreamEvent('image', JSON.stringify(data))!), turn);
+    const images = shown.assistantMessage.blocks.filter((b) => b.kind === 'image');
+    assert.deepEqual(images.map((b) => [b.path, b.width, b.height]), [['wide.png', 1392, 186], ['old.png', undefined, undefined], ['odd.png', undefined, undefined]]);
+    assert.equal('width' in images[1], false, 'a message saved without a size stores none');
+  });
+
   test('creates a tool block when an update arrives before the initial call', () => {
     const initial = createDurableTurn({
       turnId: 'turn-3',
@@ -316,6 +330,13 @@ test('normalized user-input questions keep their field', () => {
   const field = { key: 't', label: 'Time', type: 'time' as const };
   assert.deepEqual(normalizeUserInputQuestions('i', [{ question: 'When?', options: [], multiSelect: false, field }]),
     [{ id: 'i:q:0', question: 'When?', multiSelect: false, options: [], field }]);
+});
+
+test('normalized user-input questions keep their approval', () => {
+  const approval = { approve: 'Delete', decline: 'Cancel', danger: true };
+  const options = [{ label: 'Delete' }, { label: 'Cancel' }];
+  assert.deepEqual(normalizeUserInputQuestions('i', [{ question: 'Delete “Digest”?', options, multiSelect: false, approval }]),
+    [{ id: 'i:q:0', question: 'Delete “Digest”?', multiSelect: false, options, approval }]);
 });
 
 describe('blocks a reply shows (show_blocks)', () => {

@@ -38,10 +38,6 @@ export class WorkspaceSyncQueue {
     return this.states.get(workspaceId)?.inFlight === true;
   }
 
-  hasPending(workspaceId: string): boolean {
-    return this.states.get(workspaceId)?.pending !== undefined;
-  }
-
   whenIdle(workspaceId: string): Promise<void> {
     const state = this.states.get(workspaceId);
     if (!state?.inFlight) return Promise.resolve();

@@ -2,7 +2,7 @@
  * Behavior tests for the single-node archive feature. Archive reuses the trim
  * engine wholesale; the only differences are (a) the deletionGroupId lands in
  * the `arch-` lane and (b) the archived lane is exempt from trash-only flows
- * (⌘Z restoreLastDeletion, emptyTrash). This file pins those differences while
+ * (emptyTrash). This file pins those differences while
  * trimNode.behavior.test.tsx covers the shared reparent/restore algorithm.
  */
 
@@ -63,26 +63,6 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe('archiveNode (single-node archive)', () => {
   beforeEach(() => {
     localStorage.clear();
-  });
-
-  it('⌘Z restoreLastDeletion ignores the archived lane', async () => {
-    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
-    await act(async () => { await result.current.store.createProject('test', undefined); });
-    await waitFor(() => expect(result.current.store.activeProject).toBeTruthy());
-
-    let rootId = '';
-    await act(async () => { rootId = (await result.current.store.createThread()) ?? ''; });
-    let aId = '';
-    await act(async () => { aId = await result.current.store.createBlankChild(rootId); });
-
-    act(() => { result.current.store.archiveNode(aId); });
-    expect(result.current.nodes[aId].deletedAt).toBeTruthy();
-
-    // ⌘Z should find nothing in the trash lane and leave the archived node alone.
-    let restored: string | null = 'sentinel';
-    act(() => { restored = result.current.store.restoreLastDeletion(); });
-    expect(restored).toBeNull();
-    expect(result.current.nodes[aId].deletedAt).toBeTruthy();
   });
 
   it('emptyTrash does not purge archived nodes', async () => {

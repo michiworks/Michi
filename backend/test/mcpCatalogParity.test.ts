@@ -1,3 +1,4 @@
+import { RUN_EXTERNAL_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -12,6 +13,7 @@ import { buildPiTools } from '../src/agents/pi/piTools';
 import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { AGENT_RUN_TOOL_NAMES } from '../src/agents/runToolBridge';
+import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { chatOwner, runOwner } from './helpers/owners';
 
 const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null };
@@ -60,14 +62,15 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
   const pi: any = await loadPiAi();
   const owner = runOwner('run-fixture', 'attempt-fixture');
   const invoker = { invoke: async () => ({ ok: true }) } as any;
-  const profile = { allowedToolNames: ['submit_agent_result'], runWorkerTools: { submitAgentResult: () => ({}) } };
-  const commonOpts = { bridge: {} as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
+  const runPermissionBroker = { decide: async () => 'deny' };
+  const profile = { allowedToolNames: ['submit_agent_result', ...RUN_EXTERNAL_TOOL_NAMES], runWorkerTools: { submitAgentResult: () => ({}) } };
+  const commonOpts = { bridge: { spawnBranches: callbacks.onSpawnBranches } as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
     imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type: (await loadPiTypebox()).Type, agentRunTools: invoker,
     owner: chatOwner('node-fixture') };
-  const piTools = [...buildPiTools(commonOpts), ...buildPiTools({ ...commonOpts, owner, toolProfile: profile } as any)];
+  const piTools = [...buildPiTools(commonOpts), ...buildPiTools({ ...commonOpts, owner, runPermissionBroker, toolProfile: profile } as any)];
   const mcpTools = await catalog(t, { agentRuns: invoker });
-  const runTools = await catalog(t, { owner, onSubmitAgentResult: () => ({}) });
-  for (const name of ['list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates', 'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread', 'list_tasks', 'open_task_database', 'list_artifacts', 'search_artifacts', 'delete_artifact', ...AGENT_RUN_TOOL_NAMES, 'submit_agent_result']) {
+  const runTools = await catalog(t, { owner, exposedToolNames: new Set(profile.allowedToolNames), runPermissionBroker, onSubmitAgentResult: () => ({}) });
+  for (const name of ['list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates', 'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread', 'show_to_user', 'list_tasks', 'open_task_database', 'list_artifacts', 'search_artifacts', 'delete_artifact', ...AGENT_RUN_TOOL_NAMES, 'submit_agent_result']) {
     const mcp = [...mcpTools, ...runTools].find(tool => tool.name === name)!;
     const tool = piTools.find(tool => tool.name === name)!;
     assert.ok(mcp, `${name} missing in real MCP listTools`); assert.ok(tool, `${name} missing in Pi tools`);
@@ -86,14 +89,12 @@ test('real SDK catalogs and real TypeBox schemas share navigation, Agent Run and
   assert.equal(piArgs(1.5).limit, 1);
 });
 
-test('with workflow plans on, MCP and Pi give the pane tools the same workflow run fields', async t => {
-  const saved = process.env.MICHI_WORKFLOW_PLANS;
-  process.env.MICHI_WORKFLOW_PLANS = '1';
+test('with Workflows on, MCP and Pi give the pane tools the same workflow run fields', async t => {
+  scriptWorkflowsFeature.apply({ enableScriptWorkflows: true, enableAgentRuns: true });
   configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: '/tmp/mcp-parity' });
   t.after(() => {
     __resetRuntimeDeps();
-    if (saved === undefined) delete process.env.MICHI_WORKFLOW_PLANS;
-    else process.env.MICHI_WORKFLOW_PLANS = saved;
+    scriptWorkflowsFeature.apply(null);
   });
   const piTools = buildPiTools({ bridge: {} as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
     imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type: (await loadPiTypebox()).Type, owner: chatOwner('node-fixture') });

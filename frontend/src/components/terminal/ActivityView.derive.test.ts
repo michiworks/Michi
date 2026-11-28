@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deriveActivityData } from './ActivityView';
-import type { ChatNodeState, Project } from '../../state/chatTypes';
+import type { ChatNodeState, Project, ProjectEdge } from '../../state/chatTypes';
+import { NodeStatusIndex } from '../../state/nodeStatusIndex';
 
 const node = (nodeId: string, extra: Partial<ChatNodeState> = {}) => ({
   nodeId, chatId: null, projectId: 'p1', kind: 'chat', messages: [], followUps: [], status: 'idle', ...extra,
@@ -113,5 +114,38 @@ describe('deriveActivityData', () => {
     const replying = { ...nodes, old: node('old', { status: 'streaming' }) };
     expect(buckets(deriveActivityData([project], replying, undefined, 'old', shown)))
       .toEqual([['t-old', 'now'], ['t-read', 'today']]);
+  });
+
+  // The node status index's candidates only skip walks that find nothing.
+  it('buckets the same with the unread candidates as without them', () => {
+    let seed = 5;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    for (let round = 0; round < 300; round += 1) {
+      const pick = () => ids[Math.floor(rand() * ids.length)];
+      const nodes: Record<string, ChatNodeState> = {};
+      for (const id of ids) {
+        if (rand() < 0.15) continue;
+        nodes[id] = node(id, {
+          ...(rand() < 0.35 ? { completionSeq: 2, seenCompletionSeq: rand() < 0.3 ? 2 : 1 } : {}),
+          ...(rand() < 0.15 ? { status: 'streaming' as const } : {}),
+          ...(rand() < 0.15 ? { deletedAt: 1 } : {}),
+          ...(rand() < 0.1 ? { pageId: 'page' } : {}),
+          ...(rand() < 0.1 ? { kind: 'digest' as const } : {}),
+        });
+      }
+      const edges: ProjectEdge[] = Array.from({ length: Math.floor(rand() * 10) }, () => ({
+        source: pick(), target: pick(), kind: (['branch', 'merge', 'link', undefined] as const)[Math.floor(rand() * 4)],
+      }));
+      const project: Project = {
+        id: 'p1', name: 'One', createdAt: 0, activeTreeId: null, chatIds: ids, edges,
+        trees: [pick(), pick(), pick()].map((root, i) => ({ id: `t-${i}-${root}`, rootNodeId: root, createdAt: 0, lastActiveAt: i, ...(rand() < 0.2 ? { archivedAt: 1 } : {}) })),
+      };
+      const focus = rand() < 0.5 ? pick() : null;
+      const candidates = NodeStatusIndex.of(nodes).unreadCandidates().candidates;
+      const buckets = (items: ReturnType<typeof deriveActivityData>) => items.map((item) => `${item.tree.id}:${item.bucket}`);
+      expect(buckets(deriveActivityData([project], nodes, undefined, focus, undefined, candidates)))
+        .toEqual(buckets(deriveActivityData([project], nodes, undefined, focus)));
+    }
   });
 });

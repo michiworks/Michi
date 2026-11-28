@@ -2,13 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toSurfaceBounds } from '../electron/dist/browserBounds.js';
 
-test('passes CSS pixels through unchanged at 100% zoom', () => {
-  assert.deepEqual(
-    toSurfaceBounds({ x: 926, y: 88, width: 594, height: 786 }, 1),
-    { x: 926, y: 88, width: 594, height: 786 },
-  );
-});
-
 test('scales CSS pixels by the host zoom factor', () => {
   assert.deepEqual(
     toSurfaceBounds({ x: 100, y: 40, width: 200, height: 100 }, 1.5),

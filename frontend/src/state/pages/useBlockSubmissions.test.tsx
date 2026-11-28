@@ -11,6 +11,7 @@ const signature = blockSubmissionSignature(poll);
 const stored = { blockId: 'blk-1', signature, value: [1], text: 'Tue', submittedAt: 5 };
 // Stable across renders, as a host built with useMemo is.
 const PAGE: BlockSubmissionHost = { kind: 'page', pageId: 'remote:host:pg-1' };
+const LOCAL_PAGE: BlockSubmissionHost = { kind: 'page', pageId: 'pg-remount' };
 
 describe('useBlockSubmissions', () => {
   it('loads a remote page host by its server ids and finds a block by id and signature', async () => {
@@ -27,13 +28,55 @@ describe('useBlockSubmissions', () => {
     expect(ctx.submissionFor({ ...poll, options: ['Wed'] })).toBeUndefined();
   });
 
+  it('reopens ready and merges a submission stored during the new list read', async () => {
+    const more = { ...stored, blockId: 'more' };
+    let finish!: (response: Response) => void;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(200, { submissions: [stored] }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(json(201, { submission: more }))
+      .mockImplementation(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetchMock);
+    const mount = () => renderHook(() => useBlockSubmissions('local', 'ws-remount', LOCAL_PAGE));
+    const first = mount();
+    await waitFor(() => expect(first.result.current.ready).toBe(true));
+    first.unmount();
+    const second = mount();
+    expect(second.result.current.ready).toBe(true);
+    expect(second.result.current.find('blk-1', signature)).toEqual(stored);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { await second.result.current.submit('more', signature, [1], 'Tue'); });
+    second.unmount();
+    await act(async () => { finish(json(200, { submissions: [] })); });
+    const third = mount();
+    expect(third.result.current.ready).toBe(true);
+    expect(third.result.current.byBlock.size).toBe(1);
+    expect(third.result.current.find('more', signature)).toEqual(more);
+  });
+
+  it('keeps the submissions read before when a refresh fails', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(json(200, { submissions: [stored] }))
+      .mockResolvedValueOnce(json(500, { error: 'down' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const host: BlockSubmissionHost = { kind: 'page', pageId: 'pg-refresh-fails' };
+    const first = renderHook(() => useBlockSubmissions('local', 'ws-refresh', host));
+    await waitFor(() => expect(first.result.current.ready).toBe(true));
+    first.unmount();
+    const second = renderHook(() => useBlockSubmissions('local', 'ws-refresh', host));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(second.result.current).toMatchObject({ ready: true, unavailable: false });
+    expect(second.result.current.find('blk-1', signature)).toEqual(stored);
+  });
+
   it('records a submission, and on 409 holds the stored one and reports nothing recorded', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json(200, { submissions: [] }))
       .mockResolvedValueOnce(json(201, { submission: stored }))
       .mockResolvedValueOnce(json(409, { code: 'already_submitted', submission: { ...stored, signature: 'other', value: [0] } }));
     vi.stubGlobal('fetch', fetchMock);
-    const { result } = renderHook(() => useBlockSubmissions('host', 'remote:host:ws-1', PAGE));
+    const { result } = renderHook(() => useBlockSubmissions('host', 'remote:host:ws-write', PAGE));
     await waitFor(() => expect(result.current.ready).toBe(true));
     let recorded: boolean | undefined;
     await act(async () => { recorded = await blockSubmissionCtx(result.current, true).recordSubmission!(poll, signature, [1], 'Tue'); });

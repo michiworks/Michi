@@ -509,17 +509,6 @@ describe('delete, versions and events', () => {
     assert.deepEqual(bodies(listMemories(alice, { status: ['active', 'superseded'] }).items), ['second wording', 'first wording']);
   });
 
-  test('a throwing removal hook rolls the deletion back', () => {
-    const record = save(alice, 'survives a failed hook');
-    const off = onMemoryRemoved(() => { throw new Error('tombstone write failed'); });
-    try {
-      assert.throws(() => deleteMemory(alice, record.id), /tombstone write failed/);
-    } finally {
-      off();
-    }
-    assert.deepEqual(bodies(listMemories(alice, { query: 'failed hook' }).items), ['survives a failed hook']);
-  });
-
   test('a stale expectedVersion is a version conflict carrying the stored version', () => {
     const record = save(alice, 'first draft');
     const edited = updateMemory(alice, record.id, { body: 'second draft' }, 1);

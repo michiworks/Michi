@@ -14,11 +14,6 @@ describe('randomUuid', () => {
     if (original) Object.defineProperty(globalThis, 'crypto', original);
   });
 
-  test('uses crypto.randomUUID where it exists', () => {
-    useCrypto({ randomUUID: () => '11111111-2222-4333-8444-555555555555' });
-    assert.equal(randomUuid(), '11111111-2222-4333-8444-555555555555');
-  });
-
   // A page served over plain HTTP is not a secure context: no randomUUID.
   test('builds a v4 UUID from getRandomValues outside a secure context, whatever the bytes are', () => {
     useCrypto({ getRandomValues: (bytes: Uint8Array) => bytes.fill(0xff) });

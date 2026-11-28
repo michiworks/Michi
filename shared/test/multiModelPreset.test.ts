@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { isPresetName, parsePresetDraftResult, validatePresetBody } from '../src/index';
+import { isPresetName, validatePresetBody } from '../src/index';
 
 function body(): Record<string, unknown> {
   return {
@@ -63,13 +63,5 @@ describe('workflow presets', () => {
     assert.match(result.problems[4].fix, /Add the argument "task"/);
     assert.ok(result.problems.every((problem) => problem.fix.length > 0));
     assert.deepEqual(validatePresetBody({ ...body(), plan: { lanes: [] } }).ok, false);
-  });
-
-  test('a draft\'s propose result names its run and the draft\'s revision', () => {
-    const result = { status: 'preset_proposed', runId: 'wfr_1', draftRevision: 2, overwrites: { name: 'review-loop', revision: 1 }, next: 'End your turn.' };
-    assert.deepEqual(parsePresetDraftResult(result), { status: 'preset_proposed', runId: 'wfr_1', draftRevision: 2 });
-    for (const patch of [{ status: 'proposed' }, { runId: 'mm_1' }, { draftRevision: 0 }, { draftRevision: '2' }]) {
-      assert.equal(parsePresetDraftResult({ ...result, ...patch }), null, JSON.stringify(patch));
-    }
   });
 });

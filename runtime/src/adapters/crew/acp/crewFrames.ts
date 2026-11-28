@@ -58,8 +58,9 @@ function permissionNotice(frame: CrewChatFrame, text: string, dashboardUrl?: str
 
 /**
  * Translate one Gateway frame. Returns null for frames Michi should not see
- * (`assistant` repeats the streamed chunks; `system`, `user`, `done` and
- * unknown types carry nothing to render). Tool rows are joined by CrewTurn.
+ * (`assistant` repeats the streamed chunks; `error` fails the prompt, see the
+ * ACP server's runTurn; `system`, `user`, `done` and unknown types carry
+ * nothing to render). Tool rows are joined by CrewTurn.
  */
 export function translateFrame(frame: CrewChatFrame, dashboardUrl?: string): AcpUpdate | null {
     const text = frameText(frame.content);
@@ -69,8 +70,6 @@ export function translateFrame(frame: CrewChatFrame, dashboardUrl?: string): Acp
             return textChunk(isThinking(frame.cls) ? 'agent_thought_chunk' : 'agent_message_chunk', text);
         case 'permission':
             return permissionNotice(frame, text, dashboardUrl);
-        case 'error':
-            return messageNotice(`\n\n**Crew error:** ${text}\n`);
         case 'compacting':
             return textChunk('agent_thought_chunk', 'Compacting conversation…');
         case 'notice':

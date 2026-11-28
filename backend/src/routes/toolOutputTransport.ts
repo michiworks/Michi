@@ -37,9 +37,9 @@ export const PARSED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
   'read_node', 'read_node_overview', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
   'read_settings', 'update_settings', 'michi_docs',
   'list_scheduled_jobs', 'create_scheduled_job', 'update_scheduled_job', 'run_scheduled_job', 'delete_scheduled_job',
-  'propose_multi_model_plan', 'propose_delegation_policy',
+  'propose_multi_model_plan', 'propose_delegation_policy', 'propose_workflow', 'run_workflow',
   'companion_items', 'companion_item', 'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes',
-  'companion_goal_progress', 'companion_propose', 'companion_set_name',
+  'companion_goal_progress', 'companion_edit_watch', 'companion_propose', 'companion_set_name',
   'companion_set_notifications', 'companion_set_email_addresses', 'companion_set_email_filter', 'companion_cr_detail', 'companion_pipeline_detail', 'companion_email_read', 'companion_email_search', 'companion_headline', 'nothing_to_do',
   'memory_save', 'memory_update', 'memory_delete',
   // Unified pages: a save's result card finds its page through the @name in the input, or the output's pageId line.
@@ -131,11 +131,13 @@ export function projectToolOutput(output: string, titles: readonly unknown[], in
 /**
  * Tools whose whole input a frontend parser reads, by the toolMatch rule: the
  * parsed-output tools (Meta chat lines read their inputs, state/metaChat/
- * toolLines.ts) and file edits under their tool names. Every file write or
- * edit counts too, named by FILE_MUTATION_WORDS. test/toolOutputTransport.test.ts
- * fails when a parser names a tool missing here.
+ * toolLines.ts), file edits under their tool names, and show_to_user, whose
+ * input is the message the window draws after a folded turn
+ * (agents/showToUser.ts). Every file write or edit counts too, named by
+ * FILE_MUTATION_WORDS. test/toolOutputTransport.test.ts fails when a parser
+ * names a tool missing here.
  */
-export const PARSED_INPUT_TOOLS: ReadonlySet<string> = new Set([...PARSED_OUTPUT_TOOLS, 'multiedit', 'notebookedit']);
+export const PARSED_INPUT_TOOLS: ReadonlySet<string> = new Set([...PARSED_OUTPUT_TOOLS, 'multiedit', 'notebookedit', 'show_to_user']);
 
 /**
  * A title's first word or a kind that makes a call a file write or edit, by

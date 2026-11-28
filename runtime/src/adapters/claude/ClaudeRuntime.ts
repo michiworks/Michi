@@ -79,6 +79,8 @@ const CLAUDE_CAPABILITIES: AgentCapabilities = {
   nativeResumeSettings: ['model', 'reasoning'],
   // Applied in place (flag settings), so it is not a native resume setting.
   ultracode: true,
+  // A headless session's outputFormat (claudeSdkTransport), whose value the result envelope carries.
+  structuredOutput: 'native',
 };
 
 // ---- ClaudeRuntime -----------------------------------------------------------
@@ -354,6 +356,7 @@ export class ClaudeRuntime implements AgentRuntime {
         replayHistory: opts.replayHistory, toolProfile: opts.toolProfile,
         permissionBroker: opts.permissionBroker, profileHash: opts.profileHash ?? null,
         reasoning: opts.reasoning ?? null,
+        ...(opts.outputSchema && ownerMode(owner) === 'headless' ? { outputSchema: opts.outputSchema } : {}),
       });
       if (opts.enableFollowUps === false) session.setEnableFollowUps(false);
       return session;
@@ -376,6 +379,7 @@ export class ClaudeRuntime implements AgentRuntime {
       profileHash: opts.profileHash ?? null,
       reasoning: opts.reasoning ?? null,
       ...(opts.ephemeral ? { ephemeral: true } : {}),
+      ...(opts.outputSchema && ownerMode(owner) === 'headless' ? { outputSchema: opts.outputSchema } : {}),
     });
   }
 
@@ -422,6 +426,7 @@ export class ClaudeRuntime implements AgentRuntime {
       profileHash: opts.profileHash ?? null,
       reasoning: opts.reasoning ?? null,
       enableFollowUps: opts.enableFollowUps,
+      ...(opts.outputSchema && ownerMode(owner) === 'headless' ? { outputSchema: opts.outputSchema } : {}),
     });
   }
 

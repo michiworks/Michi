@@ -28,6 +28,7 @@ import { homeWorkCounts } from '../../../state/home/homeWork';
 import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { useTemporaryChatDraft } from '../../../state/temporaryChatDraft';
 import { loadChatHomeDocument, loadedChatHomeDocument } from '../home/useHomePreload';
+import { LoadingNote } from '../../ui/Loading';
 
 const ChatHomeDocument = lazy(loadChatHomeDocument);
 
@@ -239,9 +240,9 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
   // draft, and the head above it keeps one height so it stays in place on screen too. A temporary
   // chat's Home says what that chat will and won't do instead, with nothing under the composer.
   const defaultLayout = !temporary && !recommendations;
-  // The greeting the user chose (edit_home) stands; otherwise Q45: Michi's latest line while it is on, else the time of day.
+  // The greeting the user chose (edit_home) stands; otherwise Michi's latest line while it is on and still true, else the time of day.
   const greeting = homeCards.greetingCustomized ? homeCards.greeting
-    : { text: homeGreetingText(clock, michiOn ? companion.snapshot?.headline ?? null : null), detail: null };
+    : { text: homeGreetingText(clock, michiOn ? companion.snapshot?.headline ?? null : null, companion.snapshot?.items), detail: null };
 
   return (
     <div
@@ -255,7 +256,8 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
         background: 'var(--term-page-bg, var(--term-bg))',
       }}
     >
-      <div className="home-page" aria-busy={pending || undefined} data-arriving={arriving || undefined}>
+      {/* data-recentres: centred in the column, it slides to its new place as the docked Michi panel closes (uncoverPage). */}
+      <div className="home-page" data-recentres="" aria-busy={pending || undefined} data-arriving={arriving || undefined}>
         <div className="home-head">
           {temporary ? <TemporaryChatGreeting /> : defaultLayout ? (
             <h1 className="home-default-headline">
@@ -272,7 +274,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
           {!temporary && (pending || arriving) && <HomeCardGridSkeleton count={3} leaving={!pending} />}
           {temporary || pending ? null : contentMode === 'default' ? (recommendations ? grid : null) : contentMode === 'page' ? (
             homeCards.contentPage ? PreloadedDocument ? <PreloadedDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
-              : <Suspense fallback={<p role="status">Loading Home content…</p>}>
+              : <Suspense fallback={<LoadingNote label="Loading Home content…" />}>
                 <ChatHomeDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
               </Suspense> : <p role="status">Your Home page is unavailable. Ask the agent to choose another page or restore the default Home.</p>
           ) : null}

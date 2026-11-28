@@ -39,11 +39,11 @@ test('a reply\'s saved page shows as its card and opens as the HTML itself, with
 
   // Notes: the review the agent wrote, and one more from the person.
   await viewer(page).getByRole('button', { name: /^Notes/ }).click();
-  const notes = page.getByRole('region', { name: /^Notes on / }).or(page.locator('.pv-notes'));
-  await expect(notes.first()).toContainText(REVIEW_NOTE);
-  await notes.first().getByRole('textbox', { name: 'Add a note' }).fill('Make the review step brighter.');
-  await notes.first().getByRole('button', { name: 'Add note', exact: true }).click();
-  await expect(notes.first()).toContainText('Make the review step brighter.');
+  const notes = page.getByRole('dialog', { name: 'Notes', exact: true });
+  await expect(notes).toContainText(REVIEW_NOTE);
+  await notes.getByRole('textbox', { name: 'Add a note' }).fill('Make the review step brighter.');
+  await notes.getByRole('button', { name: 'Add note', exact: true }).click();
+  await expect(notes).toContainText('Make the review step brighter.');
   // The file block is untouched: still the HTML.
   await expect(page.frameLocator('[data-saved-page] iframe').locator('#proto')).toBeVisible();
 });
@@ -76,7 +76,7 @@ test('a moved file shows as missing while its notes stay on the page', async ({ 
   await page.locator('.pg-card__open').first().click();
   await expect(viewer(page)).toContainText('card.html is missing');
   await viewer(page).getByRole('button', { name: /^Notes/ }).click();
-  await expect(page.locator('.pv-notes')).toContainText(REVIEW_NOTE);
+  await expect(page.getByRole('dialog', { name: 'Notes', exact: true })).toContainText(REVIEW_NOTE);
 });
 
 test('@ lists pages by title', async ({ page }) => {
@@ -99,16 +99,18 @@ test('an older backend keeps the Artifacts drawer', async ({ page }) => {
 
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  test('the saved page fills the screen and its notes sit under the file', async ({ page }) => {
+  test('the saved page fills the screen and its notes open over the file, leaving it its room', async ({ page }) => {
     await installUnifiedPages(page);
     await openChat(page);
     await page.locator('.pg-card__open').first().click();
     await expect(viewer(page)).toBeVisible();
     const box = await viewer(page).boundingBox();
     expect(box!.width).toBeGreaterThan(380);
+    const before = await viewer(page).locator('.pv-body').boundingBox();
     await viewer(page).getByRole('button', { name: /^Notes/ }).click();
-    const notes = await page.locator('.pv-notes').boundingBox();
-    const body = await viewer(page).locator('.pv-body').boundingBox();
-    expect(notes!.y).toBeGreaterThan(body!.y);
+    const notes = await page.getByRole('dialog', { name: 'Notes', exact: true }).boundingBox();
+    const after = await viewer(page).locator('.pv-body').boundingBox();
+    expect(notes!.width).toBeGreaterThan(360);
+    expect(after).toEqual(before);
   });
 });

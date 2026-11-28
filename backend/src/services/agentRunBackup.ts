@@ -23,6 +23,7 @@ import {
   type PortableContextEntryV1,
   type ResultBundleV1,
   type StructuredRunErrorV1,
+  type WakeDtoV1,
 } from 'michi-shared';
 import { getDb, runInTransaction } from './db';
 import { AgentDefinitionsRepository, encodeList } from './agentDefinitionsRepository';
@@ -216,9 +217,13 @@ function portableContext(run: AgentRunDtoV1): AgentRunBackupFragmentV2['runs'][n
 function portableRun(run: AgentRunDtoV1): AgentRunBackupFragmentV2['runs'][number] {
   const resultBundle = run.resultBundle ? portableJson(run.resultBundle) as unknown as AgentRunDtoV1['resultBundle'] : null;
   const effectiveDefinition = portableEffectiveDefinition(run.effectiveDefinition);
+  // Its stop reason is read from its Attempts, which the backup carries.
+  const { stopReason: _fromAttempts, ...stored } = run;
   return {
-    ...run,
+    ...stored,
     task: portableText(run.task),
+    // As the import reads it (importAgentRunBackup); a title such as "/compact …" reads as a host path.
+    ...(run.title ? { title: portableText(run.title) } : {}),
     effectiveDefinition,
     contextManifest: portableContext(run),
     executionEnvironment: { ...run.executionEnvironment, cwd: null },
@@ -269,6 +274,24 @@ function watchDelivery(watch: AgentRunWatchDtoV1, deliveryStatus: string | null,
 export interface ExportAgentRunBackupOptions {
   /** Limits owner-full backup exports to the Workspaces present in the surrounding backup. */
   workspaceIds?: ReadonlySet<string>;
+  /** False leaves out the Runs and all they own (attempts, events, interactions, Watches, wakes); definitions stay. */
+  includeRuns?: boolean;
+}
+
+/** The owner's run_end and run_question wakes of the exported Watches and Runs, oldest first. */
+function exportedWakes(ownerUserId: string, watchIds: ReadonlySet<string>, runIds: ReadonlySet<string>): WakeDtoV1[] {
+  const rows = getDb().prepare(`SELECT id, source_kind, source_ref, target_node_id, caller_turn_id, state, detail, attempts, created_at
+    FROM wakes WHERE owner_user_id = ? AND source_kind IN ('run_end', 'run_question') ORDER BY created_at, id`).all(ownerUserId) as Array<{
+      id: string; source_kind: 'run_end' | 'run_question'; source_ref: string; target_node_id: string;
+      caller_turn_id: string | null; state: WakeDtoV1['state']; detail: string | null; attempts: number; created_at: number;
+    }>;
+  return rows
+    .filter((row) => row.source_kind === 'run_end' ? watchIds.has(row.source_ref) : runIds.has(row.source_ref.split(':')[0]))
+    .map((row) => ({
+      version: 1, id: row.id, sourceKind: row.source_kind, sourceRef: row.source_ref, targetNodeId: row.target_node_id,
+      callerTurnId: row.caller_turn_id, state: row.state, detail: row.detail === null ? null : portableText(row.detail),
+      attempts: row.attempts, createdAt: row.created_at,
+    }));
 }
 
 export function exportAgentRunBackup(ownerUserId: string, workspaceId: string | null,
@@ -284,10 +307,13 @@ export function exportAgentRunBackup(ownerUserId: string, workspaceId: string | 
     .filter((definition) => workspaceId !== null || !options.workspaceIds
       || definition.scope === 'global'
       || (definition.workspaceId !== null && options.workspaceIds.has(definition.workspaceId)));
-  const runRows = workspaceId === null
-    ? db.prepare('SELECT id FROM agent_runs WHERE owner_user_id = ? ORDER BY id').all(ownerUserId)
-    : db.prepare('SELECT id FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ? ORDER BY id').all(ownerUserId, workspaceId);
-  const runDtos = (runRows as Array<{ id: string }>).map((row) => runs.getRun(ownerUserId, row.id))
+  const includeRuns = options.includeRuns !== false;
+  const runRows = !includeRuns ? [] : (workspaceId === null
+    ? db.prepare('SELECT id, workspace_id FROM agent_runs WHERE owner_user_id = ? ORDER BY id').all(ownerUserId)
+    : db.prepare('SELECT id, workspace_id FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ? ORDER BY id').all(ownerUserId, workspaceId)) as Array<{ id: string; workspace_id: string }>;
+  // Before the Runs load: an export of a few Workspaces need not read every Run's events.
+  const runDtos = runRows.filter((row) => workspaceId !== null || !options.workspaceIds || options.workspaceIds.has(row.workspace_id))
+    .map((row) => runs.getRun(ownerUserId, row.id))
     .filter((value): value is AgentRunDtoV1 => value !== null)
     .filter((run) => workspaceId !== null || !options.workspaceIds || options.workspaceIds.has(run.workspaceId));
   const attempts = runDtos.flatMap((run) => runs.listAttempts(ownerUserId, run.id));
@@ -296,14 +322,22 @@ export function exportAgentRunBackup(ownerUserId: string, workspaceId: string | 
   const interactions = runDtos.flatMap((run) => runs.listInteractions(ownerUserId, run.id))
     .map((interaction) => ({ ...interaction, request: portableJson(interaction.request),
       response: interaction.response === null ? null : portableJson(interaction.response) }));
-  const watchRows = (workspaceId === null
+  const watchRows = (!includeRuns ? [] : workspaceId === null
     ? db.prepare("SELECT id, delivery_status, delivered_at FROM agent_run_watches WHERE owner_user_id = ? AND status IN ('active','fired','cancelled') ORDER BY id").all(ownerUserId)
     : db.prepare("SELECT id, delivery_status, delivered_at FROM agent_run_watches WHERE owner_user_id = ? AND workspace_id = ? AND status IN ('active','fired','cancelled') ORDER BY id").all(ownerUserId, workspaceId)) as Array<{
       id: string;
       delivery_status: string | null;
       delivered_at: number | null;
     }>;
-  const watchesWithDelivery = watchRows.map((row) => ({ row, watch: runs.getWatch(ownerUserId, row.id) }))
+  // A wake Watch whose Parent chat was purged keeps its turn id without the chat and no longer parses: it is left out.
+  const readableWatch = (id: string): AgentRunWatchDtoV1 | null => {
+    try {
+      return runs.getWatch(ownerUserId, id);
+    } catch {
+      return null;
+    }
+  };
+  const watchesWithDelivery = watchRows.map((row) => ({ row, watch: readableWatch(row.id) }))
     .filter((value): value is typeof value & { watch: AgentRunWatchDtoV1 } => value.watch !== null)
     .filter(({ watch }) => workspaceId !== null || !options.workspaceIds || options.workspaceIds.has(watch.workspaceId));
   const watches = watchesWithDelivery.map(({ watch }) => watch);
@@ -339,6 +373,7 @@ export function exportAgentRunBackup(ownerUserId: string, workspaceId: string | 
     watches,
     deliveries: watchesWithDelivery.map(({ watch, row }) =>
       watchDelivery(watch, row.delivery_status, row.delivered_at)),
+    wakes: exportedWakes(ownerUserId, new Set(watches.map((watch) => watch.id)), new Set(runDtos.map((run) => run.id))),
   });
   assertPortableAgentRunBackup(fragment);
   return fragment;
@@ -443,6 +478,8 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
         kind: run.executionEnvironment.kind,
         cwd: '.',
         sourceWorkspaceId: workspaceId,
+        ...(run.executionEnvironment.base ? { base: run.executionEnvironment.base } : {}),
+        ...(run.executionEnvironment.baseRef ? { baseRef: run.executionEnvironment.baseRef } : {}),
         ...(run.executionEnvironment.baseCommit ? { baseCommit: run.executionEnvironment.baseCommit } : {}),
         snapshotHash: run.executionEnvironment.snapshotHash,
         createdAt: run.executionEnvironment.createdAt,
@@ -472,8 +509,8 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
         agent_name_snapshot, handoff_search_text, context_manifest, expected_result,
         execution_environment, status, waiting_reason, active_attempt_id, result_bundle,
         latest_event_seq, next_attempt_index, created_at, updated_at, started_at,
-        completed_at, archived_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, -1, 0, ?, ?, ?, ?, ?, ?)`)
+        completed_at, archived_at, expires_at, title
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, -1, 0, ?, ?, ?, ?, ?, ?, ?)`)
         .run(importedRunId, options.ownerUserId, workspaceId, definitionId,
           definitionId ? run.definitionRevision : null, JSON.stringify(effective), run.invocationMode,
           run.completionMode, null, parentNodeId,
@@ -482,7 +519,8 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
           normalizeAgentRunSearchText(handoffSearchText(result as unknown as ResultBundleV1 | null)),
           JSON.stringify(contextManifest),
           expectedResult ? JSON.stringify(expectedResult) : null, JSON.stringify(environment), status,
-          result ? JSON.stringify(result) : null, run.createdAt, now, run.startedAt, completedAt, archivedAt, run.expiresAt);
+          result ? JSON.stringify(result) : null, run.createdAt, now, run.startedAt, completedAt, archivedAt, run.expiresAt,
+          run.title ? portableText(run.title) : null);
     }
 
     const attemptsByRun = new Map<string, number>();
@@ -572,6 +610,9 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
           interaction.createdAt, pending ? now : interaction.resolvedAt);
     }
 
+    // No wakes rows are imported (fragment.wakes is a record only): every
+    // imported Watch is cancelled and undeliverable under fresh ids, so the
+    // wake an old or new backup lists is undeliverable here either way.
     for (const rawWatch of fragment.watches) {
       const watch = parseAgentRunWatchDtoV1(rawWatch);
       if (fragment.scope === 'workspace' && watch.workspaceId !== fragment.workspaceId) continue;

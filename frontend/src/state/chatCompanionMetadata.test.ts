@@ -11,7 +11,6 @@ import { createBackgroundTurnBinding } from './observeChatStream';
 import { runChatStream } from './chatStreamRunner';
 import { reduceNodes } from './chatReducers';
 import { mapMessageRow } from './chatHydration';
-import { serializeMessageRowsForNode } from './workspacePersistence';
 import type { ChatAction, ChatNodeState } from './chatTypes';
 
 const POST = { runId: 'r1', kind: 'heartbeat', changes: [{ kind: 'item', id: 'i1', applied: 1, proposed: 0, action: 'snooze', reason: 'later' }] };
@@ -28,24 +27,18 @@ function store(initial: ChatNodeState) {
 }
 
 describe('companion metadata after a reload (mapMessageRow)', () => {
-  it('survives a write-back of a user message that also quotes something (F1a-review)', () => {
+  it('reads companion metadata back from a user message that also quotes something (F1a-review)', () => {
     const refs = [{ kind: 'post', messageId: 'cmp-post-r1' }];
     const user = mapMessageRow({ id: 'u1', node_id: 'v', role: 'user', content: 'hi', metadata: JSON.stringify({
       quotedText: 'a line', companionTurn: { carriedTaint: 'checkin' }, companionRefs: refs,
     }) });
-    expect(user.companionTurn).toEqual({ carriedTaint: 'checkin' });
-    const [row] = serializeMessageRowsForNode({ v: node([user]) }, 'v');
-    expect(JSON.parse(row!.metadata!)).toMatchObject({ quotedText: 'a line', companionTurn: { carriedTaint: 'checkin' }, companionRefs: refs });
-    // Without anything else to write, the route's own metadata is still written back, not erased.
-    const plain = mapMessageRow({ id: 'u2', node_id: 'v', role: 'user', content: 'hi', metadata: JSON.stringify({ companionTurn: { startTaint: 'collector' } }) });
-    expect(JSON.parse(serializeMessageRowsForNode({ v: node([plain]) }, 'v')[0]!.metadata!)).toMatchObject({ companionTurn: { startTaint: 'collector' } });
+    expect(user).toMatchObject({ quotedText: 'a line', companionTurn: { carriedTaint: 'checkin' }, companionRefs: refs });
   });
 
-  it('writes back which block a user message answered, so it stays one line after a reload', () => {
+  it('reads back which block a user message answered, so it stays one line after a reload', () => {
     const blockAnswer = { messageId: 'a-1', blockId: 'cb-form', title: 'Trip' };
     const user = mapMessageRow({ id: 'u3', node_id: 'v', role: 'user', content: 'Plan it', metadata: JSON.stringify({ blockAnswer }) });
     expect(user.blockAnswer).toEqual(blockAnswer);
-    expect(JSON.parse(serializeMessageRowsForNode({ v: node([user]) }, 'v')[0]!.metadata!)).toMatchObject({ blockAnswer });
   });
 
   it('reads companionPost from an assistant row and companionTurn from a user row', () => {

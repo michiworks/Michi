@@ -54,6 +54,22 @@ export function subagentToolInfo(tool: ToolCallState): SubagentToolInfo | null {
   };
 }
 
+// The refusal the backend words for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
+const REDIRECTED = /Your own subagent tool is off in this chat/;
+// The CLI puts its own words before a hook's reason ("PreToolUse:Agent hook error: …"): the refusal opens the output, give or take those.
+const REDIRECT_HEAD = 120;
+
+/**
+ * The delegation policy turned the runtime's own subagent call away and told
+ * the agent which spawn_agent call to make instead: it did not run, and
+ * nothing failed. A failure in status only, as a declined call is. Only a
+ * subagent call is ever refused this way: another tool whose failure prints
+ * the sentence (a search for it, a test that expects it) failed.
+ */
+export function isRedirected(tool: ToolCallState): boolean {
+  return isFailedStatus(tool.status) && !!subagentToolInfo(tool) && REDIRECTED.test((tool.output ?? '').slice(0, REDIRECT_HEAD));
+}
+
 /**
  * A tool that delegates: a recognised subagent tool, or any tool a roster
  * entry names as its parent (Kiro V2 crews report under "Spawning agent crew").

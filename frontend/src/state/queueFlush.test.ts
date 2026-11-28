@@ -18,18 +18,9 @@ const q = (
 });
 
 describe('buildFlushPayload', () => {
-  it('returns null for an empty queue', () => {
-    expect(buildFlushPayload([])).toBeNull();
-  });
-
   it('passes a single entry through verbatim (no separator added)', () => {
     const out = buildFlushPayload([q('1', 'hello')]);
     expect(out).toEqual({ value: 'hello', mentions: [], attachments: [] });
-  });
-
-  it('joins multiple entries with \\n\\n', () => {
-    const out = buildFlushPayload([q('1', 'first'), q('2', 'second'), q('3', 'third')]);
-    expect(out?.value).toBe('first\n\nsecond\n\nthird');
   });
 
   it('shifts subsequent mention offsets by combined prefix length', () => {

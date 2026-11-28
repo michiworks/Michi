@@ -7,10 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  applyTurnEvent, createDurableTurn, META_AGENT_FIRST_RUN_HELD_PREFIX, META_AGENT_HELD_WRITE_TOOLS, PAGE_WRITE_TOOL_NAMES,
+  applyTurnEvent, createDurableTurn, META_AGENT_FIRST_RUN_HELD_PREFIX, META_AGENT_HELD_WRITE_TOOLS,
   type ChatStreamEvent, type PageWriteResult,
 } from 'michi-shared';
-import { PAGE_TOOL_NAMES } from '../src/agents/pageToolNames';
 import type { AgentRuntime, AgentSession } from '../src/agents/types';
 import { registerRuntime } from '../src/agents/registry';
 import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
@@ -234,7 +233,7 @@ afterEach(() => {
   if (priorCloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = priorCloud;
 });
 
-test('first run writes each workspace home newest first, then the Spaces Home but no Home cards, and stays quiet without new input', async () => {
+test('first run writes each workspace home newest first, then the Spaces Home, and stays quiet without new input', async () => {
   // Created B first: the run order follows conversation activity, not creation.
   workspace('ws-b', 'Workspace B', 1); workspace('ws-a', 'Workspace A', 2); workspace('ws-empty', 'Empty', 3); workspace('ws-stale', 'Stale', 4);
   conversation('ws-b', 'Older plan', now - 2 * DAY);
@@ -261,10 +260,9 @@ test('first run writes each workspace home newest first, then the Spaces Home bu
       // Exploration does not become to-dos, but every decided step does, deadlines first.
       assert.match(run.job.prompt, /write next-steps only for steps someone decided to take/);
       assert.match(run.job.prompt, /When such a step has a deadline or holds up other work, put next-steps right after the callout/);
-      assert.doesNotMatch(run.job.prompt, /title "Next steps"|title "Progress"|2 to 4 real counts/);
       assert.doesNotMatch(run.job.prompt, /Compare decisions across workspaces/);
       // The workspace home lists its conversations itself, so the agent writes no second list of them.
-      assert.doesNotMatch(run.job.prompt, /Related conversations/);
+      assert.match(run.job.prompt, /lists the workspace's conversations itself: do not add a heading or a list of them/);
       assert.equal(run.hooks.maintenanceContext?.sources.length, 0);
       assert.equal(run.hooks.conversationBatch, undefined);
       const record = () => { const p = getFirstRun('ws-a', OWNER)!; progress.push(`${p.state}:${p.readCount}/${p.total}`); };
@@ -336,10 +334,6 @@ test('first run writes each workspace home newest first, then the Spaces Home bu
     const spacesHome = getPage(ensureSpacesHomePageId(OWNER), OWNER);
     assert.equal(spacesHome.blocks[0]?.type, 'callout');
     assert.equal(spacesFirstRunStatus(OWNER, now).summary.state, 'done');
-    // The chat Home's greeting and cards are Today's and the brief's now (D13): the summary asks for none, and a reply
-    // that still ends with them stores nothing.
-    assert.doesNotMatch(model.started[2]!.job.prompt, /greeting and cards/);
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS n FROM home_cards').get() as { n: number }).n, 0);
 
     // Nothing new: the minute ticks open no model turn, the next day neither.
     for (let i = 0; i < 3; i += 1) { now += 61_000; await sched.tick(); await until(() => idle(sched)); }
@@ -1073,9 +1067,6 @@ test('while the first run writes, window page changes wait for it and come back 
     for (const name of META_AGENT_HELD_WRITE_TOOLS) {
       const answer = await tool(name).execute(ctx('w1'), { pageId: homeOf('ws-a'), action: 'add', text: 'Keep it short' });
       assert.ok(answer.content[0]!.text.startsWith(META_AGENT_FIRST_RUN_HELD_PREFIX), name);
-    }
-    for (const name of PAGE_TOOL_NAMES) {
-      assert.equal(tool(name).sequential === true, (PAGE_WRITE_TOOL_NAMES as readonly string[]).includes(name), name);
     }
     const read = await tool('read_page').execute(ctx('w1'), { pageId: homeOf('ws-a') });
     assert.doesNotMatch(read.content[0]!.text, /HELD/, 'reading goes ahead');

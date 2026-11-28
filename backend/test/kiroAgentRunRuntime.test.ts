@@ -159,19 +159,30 @@ describe('AcpAgentRuntime chat preamble and tool profile', () => {
     test("a primary Agent's allow-list reaches the preamble; an ordinary chat names the artifact tools", async () => {
         const runtime = new AcpAgentRuntime({ bridge, defaultCwd: '/tmp/default', host: michiTestHost(), engine: 'v2' });
         let next = 0;
+        const prompts = new Map<string, string>();
         (runtime as any).ensureClient = async () => ({
             newSession: async () => ({ sessionId: `acp-chat-${++next}`, modes: {}, models: {} }),
+            async *prompt(sid: string, text: string) {
+                prompts.set(sid, text);
+                yield { sessionUpdate: 'turn_end', stopReason: 'end_turn' };
+            },
         });
-        const preambleOf = (session: unknown) => (session as { firstMessagePreamble: string | null }).firstMessagePreamble ?? '';
+        // The preamble goes out ahead of the chat's first message.
+        const preambleOf = async (session: { nativeSessionId?: string | null; send(text: string): AsyncIterable<unknown> }) => {
+            for await (const _event of session.send('hi')) { /* drain */ }
+            return prompts.get(session.nativeSessionId!) ?? '';
+        };
         try {
             const primary = await runtime.newSession({
                 sessionId: 'node-primary', cwd: '/tmp/cwd', toolProfile: { allowedToolNames: ['read', 'list_threads'] },
             });
             const ordinary = await runtime.newSession({ sessionId: 'node-ordinary', cwd: '/tmp/cwd' });
-            assert.match(preambleOf(primary), /save_artifact/);
-            assert.doesNotMatch(preambleOf(primary), /list_artifacts|search_artifacts|delete_artifact/);
+            const primaryPrompt = await preambleOf(primary);
+            const ordinaryPrompt = await preambleOf(ordinary);
+            assert.match(primaryPrompt, /save_artifact/);
+            assert.doesNotMatch(primaryPrompt, /list_artifacts|search_artifacts|delete_artifact/);
             for (const tool of ['list_artifacts', 'search_artifacts', 'delete_artifact']) {
-                assert.match(preambleOf(ordinary), new RegExp(tool));
+                assert.match(ordinaryPrompt, new RegExp(tool));
             }
         } finally {
             await runtime.shutdown();

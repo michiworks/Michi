@@ -2,6 +2,7 @@ import type { CompanionBucket, CompanionSourceKind } from 'michi-shared';
 import type { ToolCallState } from '../chatTypes';
 import { normalizeToolResultEnvelope, normalizeTurnToolName } from '../../lib/turnPageReceipt';
 import { metaAgentToolLine, type ToolLineNames } from '../metaChat/toolLines';
+import { companionWatchLabel } from './companionView';
 
 /**
  * How the Companion's chat words its tool calls: what it did in plain words
@@ -19,6 +20,7 @@ const OWN_TOOLS = [
   'companion_update_item',
   'companion_save_notes',
   'companion_goal_progress',
+  'companion_edit_watch',
   'companion_propose',
   'companion_set_name',
   'companion_set_notifications',
@@ -70,6 +72,7 @@ const PROPOSAL_WORDS: Record<string, string> = {
   'goal.remove': 'removing a goal',
   'source.update': 'a source change',
   'pipeline.watch': 'a pipeline to watch',
+  'watches.update': 'a change to what it watches',
   'conversation.start': 'a new conversation',
   'reminder.add': 'a reminder',
   'watch.add': 'a watch',
@@ -150,6 +153,26 @@ function ownLine(name: OwnTool, input: Record<string, unknown>, doing: boolean, 
       const goal = id ? names.goal(id) : null;
       return `${say('Noting progress on', 'Noted progress on')} ${goal ? quoted(goal) : 'a goal'}`;
     }
+    case 'companion_edit_watch': {
+      const kind = str(input.kind);
+      const subject = str(input.subject);
+      const id = str(input.id);
+      switch (input.action) {
+        case 'list': return say('Looking at what it watches', 'Looked at what it watches');
+        case 'add': {
+          const names = (value: unknown) => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : []);
+          const packages = names(input.packages);
+          if (kind === 'cr.rule') return `${say('Watching', 'Now watching')} ${clip(companionWatchLabel({ kind, subject: '', packages, authors: names(input.authors), reviewers: names(input.reviewers) }))}`;
+          return `${say('Watching', 'Now watching')} ${kind && subject ? clip(companionWatchLabel({ kind: kind as 'cr.author', subject, packages })) : 'something new'}`;
+        }
+        case 'remove': return `${say('Stopping watching', 'Stopped watching')} ${id ? clip(companionWatchLabel(id)) : 'something'}`;
+        case 'preset': {
+          const scope = id === 'cr.review' ? 'reviews waiting on you' : id === 'pipeline.favorites' ? 'your favorite pipelines' : 'a scope';
+          return input.on === false ? `${say('Stopping watching', 'Stopped watching')} ${scope}` : `${say('Watching', 'Now watching')} ${scope}`;
+        }
+        default: return say('Changing what it watches', 'Changed what it watches');
+      }
+    }
     case 'companion_propose': return `${say('Suggesting', 'Suggested')} ${PROPOSAL_WORDS[str(input.kind) ?? ''] ?? 'a change'}`;
     case 'companion_set_name': {
       const next = str(input.name);
@@ -225,6 +248,8 @@ export function companionToolLine(tool: ToolCallState, names: CompanionToolLineN
   if (memory) return memoryLine(memory, tool, !tool.status || RUNNING.has(tool.status));
   const name = ownTool(tool);
   if (!name) return metaAgentToolLine(tool, names);
+  // A refused change (a turn that read outside material goes on a card instead) changed nothing.
+  if (name === 'companion_edit_watch' && tool.status === 'failed') return 'Couldn’t change what it watches';
   return ownLine(name, parse(tool.inputJson), !tool.status || RUNNING.has(tool.status), names);
 }
 
@@ -238,6 +263,7 @@ function phrase(name: OwnTool | 'michi' | 'tasks' | 'docs', tools: readonly Tool
     case 'companion_update_item': return n === 1 ? 'updated an item' : `updated ${n} items`;
     case 'companion_save_notes': return 'saved its notes';
     case 'companion_goal_progress': return 'noted goal progress';
+    case 'companion_edit_watch': return tools.every((tool) => parse(tool.inputJson).action === 'list') ? 'looked at what it watches' : 'changed what it watches';
     case 'companion_propose': return n === 1 ? 'suggested a change' : `suggested ${n} changes`;
     case 'companion_set_name': return 'changed its name';
     case 'companion_set_notifications': return 'changed your notifications';

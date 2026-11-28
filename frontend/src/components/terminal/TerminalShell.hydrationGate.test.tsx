@@ -6,7 +6,7 @@
  * `projects` is momentarily empty.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import TerminalShell from './TerminalShell';
 import { PrefsProvider } from '../../state/prefs';
 
@@ -79,7 +79,7 @@ describe('TerminalShell hydration gate', () => {
     // Neither view of a list it does not have yet, nor its way to Workspaces.
     expect(screen.queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^All \d+ workspaces$/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New thread' }));
     expect(screen.getByRole('status', { name: 'Loading workspaces' })).toBeTruthy();
   });
 
@@ -90,7 +90,8 @@ describe('TerminalShell hydration gate', () => {
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByRole('status', { name: 'Loading workspaces' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Runtime & model' }));
-    expect(await screen.findByText('Loading workspaces…')).toBeTruthy();
+    // A page that needs workspaces holds its rows' place with skeleton rows until they load.
+    expect(await within(screen.getByRole('dialog', { name: 'Settings' })).findByRole('status', { name: 'Loading' })).toBeTruthy();
   });
 
   it('blocks workspace commands and dialogs while hydration is pending', () => {

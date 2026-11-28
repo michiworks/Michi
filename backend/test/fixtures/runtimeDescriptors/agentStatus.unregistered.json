@@ -247,9 +247,9 @@
         "notes": "SDK automatic retries disabled; Michi owns retry policy"
       },
       "sessionFork": {
-        "availability": "michi_simulated",
-        "confidence": "projected",
-        "notes": "Michi node tree is authoritative; Pi JSONL is resume detail"
+        "availability": "native",
+        "confidence": "native",
+        "notes": "Scoped SDK JSONL branched from the parent leaf when its checkpoint matches SQLite; historical anchors use the text prefix"
       },
       "nativeResume": {
         "availability": "native",

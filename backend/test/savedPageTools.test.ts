@@ -108,6 +108,33 @@ describe('artifact tools and read_page on Artifacts\' pages', () => {
     assert.equal('pageId' in off.artifacts[0], false);
   });
 
+  test('an agent pins a note with edit_page, rewording keeps the pin, and read_page shows both and counts only open notes', async () => {
+    artifact('proto', 'proto.html', '<main><button id="confirm">Confirm</button></main>');
+    const pageId = savedPageIdFor('proto');
+    getDb().prepare('INSERT INTO trees(id,workspace_id,root_node_id,last_active_at,created_at) VALUES (?,?,?,?,?)').run('tree', 'ws-a', 'n-chat', 1, 1);
+    getDb().prepare("INSERT INTO nodes(id,workspace_id,tree_id,kind,status,created_at) VALUES (?,?,?,'chat','running',1)").run('n-chat', 'ws-a', 'tree');
+    getDb().prepare("INSERT INTO turns(turn_id,node_id,assistant_message_id,status,started_at,updated_at) VALUES ('turn','n-chat','assistant','active',1,1)").run();
+    const agent: PageToolCaller = { ...caller, cwd, getActivePageTurnAttribution: () => ({ turnId: 'turn', assistantId: 'assistant' }) };
+    const anchor = { kind: 'element', selector: '#confirm', tag: 'button', text: 'Confirm', x: 0.5, y: 0.5 };
+    const edit = async (ops: unknown[]) => {
+      const result = await runPageTool('edit_page', agent, { pageId, ops }) as { structuredContent?: Record<string, any>; content: Array<{ text: string }> };
+      return result.structuredContent ?? JSON.parse(result.content[0]!.text) as Record<string, any>;
+    };
+    const read = () => runPageTool('read_page', agent, { pageId }).structuredContent as Record<string, any>;
+    const added = await edit([{ op: 'insert', after: 'saved-source', block: { type: 'markdown', text: 'Give it 8px more', anchor } }]);
+    assert.equal(added.result.applied.length, 1, JSON.stringify(added));
+    let note = read().blocks[1];
+    assert.deepEqual(note.anchor, anchor);
+    await edit([{ op: 'update', id: note.id, expectRev: note.rev, block: { type: 'markdown', text: 'Give it 12px more' } }]);
+    note = read().blocks[1];
+    assert.deepEqual([note.text, note.anchor], ['Give it 12px more', anchor]);
+    await edit([{ op: 'update', id: note.id, expectRev: note.rev, block: { type: 'markdown', text: 'Give it 12px more', resolved: true } }]);
+    const page = read();
+    assert.equal(page.blocks[1].resolved, true);
+    assert.equal(page.savedPage.notesCount, 0);
+    assert.match(page.savedPage.note, /anchor/);
+  });
+
   test('read_page gives a Markdown page\'s text, up to its cap, and only the path of an HTML page', () => {
     artifact('notes', '.contexts/notes.md', '# Notes\nFirst line');
     artifact('big', '.contexts/big.md', 'x'.repeat(SAVED_PAGE_TEXT_MAX_BYTES + 10));

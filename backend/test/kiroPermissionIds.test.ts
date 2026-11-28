@@ -86,13 +86,13 @@ test('numeric and UUID IDs cannot overwrite pending permissions; automatic cance
     const writes: any[] = [];
     internal.proc = { stdin: { destroyed: false, write: (line: string) => writes.push(JSON.parse(line)) } };
     for (const id of [-1, 'uuid-a', -2, 'uuid-b']) internal.dispatch({ id, method: 'session/request_permission', params: { sessionId: 'native' } });
-    assert.equal(internal.pendingPermissions.size, 4);
     c.cancelPermissionsForSession('native');
     internal.dispatch({ id: 'uuid-unknown', method: 'session/request_permission', params: { sessionId: 'unknown' } });
     internal.quarantinedSessions.add('native');
     internal.dispatch({ id: 'uuid-late', method: 'session/request_permission', params: { sessionId: 'native' } });
     assert.deepEqual(writes.map((r) => r.id), [-1, 'uuid-a', -2, 'uuid-b', 'uuid-unknown', 'uuid-late']);
-    assert.equal(internal.pendingPermissions.size, 0);
+    assert.equal(c.isSessionBusy('native'), false, 'nothing left pending');
+    assert.equal(c.isSessionBusy('unknown'), false);
 });
 
 test('a restarted agent numbering its requests from 1 again gets new permission IDs', async () => {

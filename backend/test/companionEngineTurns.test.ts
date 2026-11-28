@@ -10,7 +10,7 @@ import { enableSyntheticCompanionSources } from './helpers/companionSources';
  * away mode; the wake (interrupting and needs-you items) with its minute of
  * batching and ten-minute spacing, digest alone waiting for the next
  * heartbeat, and its reply's notice; no turn hearing of a source the user
- * turned off; no daily turn budget;
+ * turned off;
  * preemption by a composing beacon; "working" as the Companion's own work;
  * worker reports and closing delegations (on the real Michi source), and a
  * "Worker finished" notice the gate holds back; the user's rules failing
@@ -53,7 +53,6 @@ import {
   markDelegationSent,
   recordCompanionView,
   recordDelegation,
-  recordRun,
   setCompanionMeta,
   setCompanionMetaNumber,
   startRun,
@@ -557,20 +556,6 @@ describe('Companion engine: model turns', () => {
     patchCompanionSettings({ paused: true });
     await at(T0 + 7 * HOUR, { away: true });
     assert.equal(heartbeats().length, 3, 'paused: none');
-  });
-
-  test('no daily turn budget: after more turns than the old budget allowed, a wake is still a turn of its own', async () => {
-    await at(T0);
-    welcomed(localAt(4, 8, 0));
-    for (let i = 0; i < 40; i += 1) {
-      recordRun({ kind: 'heartbeat', trigger: 'schedule', startedAt: T0 - HOUR + i, outcome: 'spoke', finishedAt: T0 - HOUR + i + 1 });
-    }
-    cr.objects.set('cr:A:mine', { version: 'v1' });
-    await at(T0 + 5 * MINUTE);
-    await at(T0 + 7 * MINUTE);
-    await at(T0 + 20 * MINUTE);
-    assert.deepEqual(kinds(runner), ['wake']);
-    assert.equal(listRuns(50).some((run) => run.outcome === 'skipped' && /budget/i.test(run.detail ?? '')), false);
   });
 
   test('a composing beacon preempts the running hidden turn; its material waits for the next turn', async () => {

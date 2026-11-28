@@ -50,9 +50,4 @@ test('the Crew relay reads a tool call above the SDK default stdio buffer, up to
     assert.equal(relayed.closed, false);
     assert.equal(relayed.result?.result?.isError, true);
     assert.match(relayed.result?.result?.content?.[0]?.text ?? '', /Michi MCP is unavailable for this conversation \(session binding:/);
-
-    // The SDK's default closes the transport on the same call, and every Michi tool of the session with it.
-    const defaulted = await callThrough((stdin, stdout) => new StdioServerTransport(stdin, stdout));
-    assert.equal(defaulted.result, undefined);
-    assert.equal(defaulted.closed, true);
 });

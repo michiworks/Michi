@@ -1,7 +1,19 @@
+import type { PrepareExecutionEnvironmentInput } from '../src/agents/runs/executionEnvironment';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
+import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
+import { DefaultExecutionEnvironmentProvider } from '../src/agents/runs/executionEnvironment';
+import { GitWorktreeEnvironment } from '../src/agents/runs/gitWorktreeEnvironment';
+import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
+import { RuntimeRunExecutor } from '../src/agents/runs/runtimeRunExecutor';
+import type { RunWorkerToolProfile } from '../src/agents/runs/runWorkerTools';
+import type { AgentRuntime } from '../src/agents/types';
 
 const hash = 'a'.repeat(64);
 const permission = { version: 1 as const, preset: 'custom' as const,
@@ -40,7 +52,8 @@ class MemoryRepo {
       task: input.task, contextManifest: input.contextManifest, expectedResult: input.expectedResult,
       executionEnvironment: input.executionEnvironment, status: AgentRunStatus.Queued, waitingReason: null,
       activeAttemptId: null, resultBundle: null, latestEventSeq: 0, createdAt: now, startedAt: null,
-      completedAt: null, archivedAt: null, expiresAt: input.expiresAt } as AgentRunDtoV1;
+      completedAt: null, archivedAt: null, expiresAt: input.expiresAt,
+      ...(input.workflow ? { workflowRunId: input.workflow.runId } : {}) } as AgentRunDtoV1;
     this.runs.set(id, run); this.events.set(id, [{ version: 1, runId: id, seq: 0, attemptId: null,
       type: input.initialEvent.type, payload: input.initialEvent.payload, createdAt: now }]); return run;
   }
@@ -67,8 +80,10 @@ class MemoryRepo {
   heartbeat(owner: string, id: string, lease: string) { return (this.getRun(owner, id) as any)?.leaseToken === lease; }
   createAttempt(input: any) { const attempt = { id: `attempt-${this.nextAttempt++}`, attemptIndex: this.nextAttempt - 2,
     profileIndex: input.profileIndex, status: 'preparing', recoveryEnvelope: input.recoveryEnvelope ?? null }; const list = this.attempts.get(input.runId) ?? [];
-    list.push(attempt); this.attempts.set(input.runId, list); return attempt; }
-  checkpointAttempt() { return true; }
+    list.push(attempt); this.attempts.set(input.runId, list);
+    this.runs.get(input.runId)!.activeAttemptId = attempt.id; return attempt; }
+  checkpoints: Array<{ attemptId: string; token: unknown }> = [];
+  checkpointAttempt(_owner: string, _id: string, attemptId: string, _lease: string, token: unknown) { this.checkpoints.push({ attemptId, token }); return true; }
   appendEventAndProject(owner: string, id: string, expected: number, event: any, patch: any = {}) {
     const run = this.getRun(owner, id)!; assert.equal(run.latestEventSeq, expected);
     return this.append(owner, run, event.type, event.payload, patch, event.attemptId ?? null);
@@ -126,6 +141,21 @@ class MemoryRepo {
       kind, status: 'pending' as const, request, response: null, createdAt: 1, resolvedAt: null };
     this.interactions.set(interaction.id, interaction); return interaction;
   }
+  requestWaitingInteraction(owner: string, runId: string, attemptId: string, kind: any, request: any) {
+    const interaction = this.createInteraction(owner, runId, attemptId, kind, request);
+    return this.append(owner, this.runs.get(runId)!, AgentRunEventType.InteractionRequested,
+      { version: 1, interactionId: interaction.id, kind }, { status: AgentRunStatus.Waiting, waitingReason: kind }, attemptId);
+  }
+  resolveWaitingInteraction(owner: string, runId: string, interactionId: string, attemptId: string, lease: string, response: any) {
+    const run = this.getRun(owner, runId);
+    if (!run || run.activeAttemptId !== attemptId || (run as any).leaseToken !== lease
+      || this.interactions.get(interactionId)?.status !== 'pending') return null;
+    const interaction = this.resolveInteraction(owner, interactionId, 'resolved', response);
+    const event = this.append(owner, run, AgentRunEventType.InteractionResolved,
+      { version: 1, interactionId, status: 'resolved' }, { status: AgentRunStatus.Running, waitingReason: null }, attemptId);
+    return { interaction, event };
+  }
+  latestPermissionDenial() { return null; }
   getInteraction(_owner: string, id: string) { return this.interactions.get(id) ?? null; }
   listInteractions(_owner: string, runId: string) { return [...this.interactions.values()].filter((item) => item.runId === runId); }
   resolveInteraction(_owner: string, id: string, status: any, response: any) { const item = this.interactions.get(id); if (!item) return null;
@@ -189,6 +219,75 @@ function spawnInput() {
 }
 
 describe('AgentRunCoordinator', () => {
+  for (const scenario of ['submitted', 'inferred after restart', 'change set error'] as const) {
+    test(`a finished worktree Run records its result (${scenario})`, async (t) => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'michi-run-result-'));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const cwd = path.join(root, 'checkout');
+      const dataRoot = path.join(root, 'data');
+      await mkdir(cwd);
+      const git = (dir: string, ...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+      git(cwd, 'init', '-q');
+      git(cwd, 'config', 'user.email', 'worker@example.test');
+      git(cwd, 'config', 'user.name', 'Worker');
+      git(cwd, 'commit', '--allow-empty', '-qm', 'base');
+      await writeFile(path.join(cwd, 'parent-draft.txt'), 'existing work');
+
+      const runtime: AgentRuntime = {
+        id: 'pi', label: 'test worker', descriptor: UNKNOWN_RUNTIME_DESCRIPTOR,
+        capabilities: { modes: false, permissions: true, models: true, providerModels: false, reasoning: true,
+          supportedReasoningLevels: [], nativeResume: false, apiKeys: false, warmSessions: false, saveContext: false, spawnBranches: false },
+        async warm() {}, async shutdown() {}, releaseSession() {},
+        async newSession(opts) {
+          const { sessionId, owner } = opts;
+          assert.ok(sessionId && owner);
+          return { id: sessionId, owner, runtimeId: 'pi',
+            getHistory: () => [], getPendingAssistant: () => undefined, async cancel() {},
+            async *send() {
+              await writeFile(path.join(opts.cwd, 'own.txt'), 'committed work');
+              git(opts.cwd, 'add', 'own.txt');
+              git(opts.cwd, 'commit', '-qm', 'worker edit');
+              await writeFile(path.join(opts.cwd, 'new.txt'), 'untracked work');
+              if (scenario === 'submitted') {
+                (opts.toolProfile as RunWorkerToolProfile).runWorkerTools.submitAgentResult(owner,
+                  { status: 'completed', handoff: { conclusion: 'Done', artifactsOrChanges: 'Wrote output' } });
+              }
+              yield { kind: 'chunk', text: 'Finished editing' };
+              yield { kind: 'turn_end', stopReason: 'end_turn' };
+            },
+          };
+        },
+      };
+      const fixture = setup();
+      const ports = { ...fixture.ports,
+        environments: new DefaultExecutionEnvironmentProvider({ worktrees: new GitWorktreeEnvironment({ dataRoot, nextId: () => 'lease-1' }) }),
+        executor: new RuntimeRunExecutor({ resolveRuntime: () => runtime, adapters: [new PiRunAdapter()] }),
+        workspaces: { resolve: () => ({ cwd, permissionPolicy: permission }) },
+      };
+      const coordinator = new AgentRunCoordinator(ports);
+      const queued = await coordinator.spawn({ ...spawnInput(), ephemeralDefinition: { ...effective(), runtimeProfile: { version: 1, runtimeId: 'pi' } } });
+      if (scenario === 'change set error') {
+        await unlink(path.join(dataRoot, 'agent-runs', 'environment-leases', 'lease-1', 'baseline.commit'));
+      }
+      const worker = scenario === 'inferred after restart' ? new AgentRunCoordinator(ports) : coordinator;
+      const finished = await worker.start('owner', queued.id);
+      assert.equal(finished?.status, AgentRunStatus.Completed);
+      const bundle = finished.resultBundle;
+      assert.ok(bundle);
+      assert.deepEqual(fixture.repository.listEvents('owner', queued.id).find((event) => event.type === AgentRunEventType.ResultBundleUpdated)?.payload, bundle);
+      assert.equal(bundle.source, scenario === 'submitted' ? 'submitted' : 'inferred');
+      if (scenario === 'change set error') {
+        assert.equal(bundle.changeSet, undefined);
+        assert.equal(bundle.handoff.conclusion, 'Finished editing');
+      } else {
+        assert.deepEqual(bundle.changeSet?.changedFiles, ['new.txt', 'own.txt']);
+        assert.equal(bundle.changeSet?.worktreeId, 'lease-1');
+        assert.match(bundle.handoff.artifactsOrChanges, /2 files changed/);
+        if (scenario === 'submitted') assert.match(bundle.handoff.artifactsOrChanges, /Wrote output/);
+      }
+    });
+  }
+
   test('spawn forwards the exact nested Parent Attempt into durable creation', async () => {
     const fixture = setup(); const coordinator = new AgentRunCoordinator(fixture.ports);
     const queued = await coordinator.spawn({ ...spawnInput(), invocationMode: 'delegated',
@@ -206,6 +305,29 @@ describe('AgentRunCoordinator', () => {
     assert.equal(fixture.starts, 1);
     fixture.completion!.resolve({ status: 'completed', resultBundle: result() });
     assert.equal((await pending)?.status, AgentRunStatus.Completed);
+  });
+
+  test('terminal Runs drop their prepared environment, including cancellation before claim', async () => {
+    const fixture = setup();
+    const released: string[] = [];
+    const prepare = fixture.ports.environments.prepare;
+    fixture.ports.environments.prepare = async (input: PrepareExecutionEnvironmentInput) => {
+      const lease = await prepare(input);
+      lease.snapshot.writable = ['docs'];
+      lease.snapshot.access = 'read_write';
+      lease.cleanup = async (id: string) => { released.push(id); return { removed: false }; };
+      return lease;
+    };
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const started = await coordinator.spawn(spawnInput());
+    const cancelled = await coordinator.spawn({ ...spawnInput(), operationId: 'cancel-before-start' });
+    const prepared = coordinator['prepared'];
+    assert.equal(prepared.size, 2);
+    await coordinator.start('owner', started.id);
+    assert.deepEqual([...prepared.keys()], [cancelled.id]);
+    await coordinator.cancel('owner', cancelled.id, null);
+    assert.equal(prepared.size, 0);
+    assert.deepEqual(released, [spawnInput().operationId, 'cancel-before-start']);
   });
 
   test('a throwing event listener neither stops the Run from settling nor starves the listeners after it', async () => {
@@ -254,6 +376,31 @@ describe('AgentRunCoordinator', () => {
     assert.equal(fixture.repository.attempts.get(run.id)?.at(-1)?.recoveryEnvelope?.failureBoundary, 'restart');
   });
 
+  test('a recovering Pi Run resumes from its latest Attempt\'s scope token and checkpoints the new Attempt with it', async () => {
+    const fixture = setup();
+    const token = { v: 1, engine: 'pi-sdk', scopeAttemptId: 'attempt-first', scopeProfileHash: 'hash-first' };
+    // Pi's session names its scope from the start, so the driver checkpoints the token before the first turn.
+    const resume = fixture.ports.executor.resume;
+    fixture.ports.executor.resume = async (spec: any, resumed: any, emit: any) => {
+      await emit({ type: AgentRunEventType.Checkpoint, payload: { version: 1, runtimeId: 'pi' }, nativeResumeToken: resumed });
+      return resume(spec, resumed, emit);
+    };
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const queued = await coordinator.spawn(spawnInput());
+    const run = fixture.repository.runs.get(queued.id)!;
+    run.status = AgentRunStatus.Recovering;
+    fixture.repository.attempts.set(run.id, [{
+      id: 'attempt-first', attemptIndex: 0, profileIndex: 0, status: 'failed', recoveryEnvelope: null, nativeResumeToken: token,
+    }]);
+    assert.equal((await coordinator.start('owner', run.id))?.status, AgentRunStatus.Completed);
+    assert.equal(fixture.starts, 0);
+    assert.equal(fixture.resumes, 1);
+    assert.deepEqual(fixture.resumedToken, token);
+    const second = fixture.repository.attempts.get(run.id)!.at(-1)!;
+    assert.notEqual(second.id, 'attempt-first');
+    assert.deepEqual(fixture.repository.checkpoints, [{ attemptId: second.id, token }]);
+  });
+
   test('responding to a durable interaction resumes and settles the same Attempt', async () => {
     const fixture = setup(
       { status: 'waiting', kind: 'permission', request: { version: 1, tool: 'bash' } },
@@ -264,13 +411,38 @@ describe('AgentRunCoordinator', () => {
     assert.equal((await coordinator.start('owner', queued.id))?.status, AgentRunStatus.Waiting);
     const interaction = [...fixture.repository.interactions.values()][0];
     assert.ok(interaction);
-    const resolved = await coordinator.respondInteraction('owner', queued.id, interaction.id,
-      { version: 1, text: 'allow_once' }, 'respond-1');
+    const [resolved, duplicate] = await Promise.all([
+      coordinator.respondInteraction('owner', queued.id, interaction.id, { version: 1, text: 'allow_once' }, 'respond-1'),
+      coordinator.respondInteraction('owner', queued.id, interaction.id, { version: 1, text: 'deny' }, 'respond-2'),
+    ]);
+    assert.equal(duplicate, null);
     assert.equal(resolved?.status, 'resolved');
     await Promise.resolve(); await Promise.resolve();
     assert.equal(coordinator.check('owner', queued.id)?.status, AgentRunStatus.Completed);
     assert.deepEqual(fixture.inputs, [{ text: 'allow_once', mode: 'queued' }]);
   });
+
+  for (const scenario of ['manual permission', 'workflow permission', 'delegated user question'] as const) {
+    test(`${scenario} can retry a rejected answer and uses its original answer semantics`, async () => {
+      const kind = scenario === 'delegated user question' ? 'user_input' : 'permission';
+      const fixture = setup({ status: 'waiting', kind, request: { version: 1 } });
+      const coordinator = new AgentRunCoordinator(fixture.ports);
+      const run = await coordinator.spawn({
+        ...spawnInput(), ...(scenario === 'manual permission' ? {} : {
+          invocationMode: 'delegated', parentRunId: 'parent', parentAttemptId: 'parent-attempt',
+        }), ...(scenario === 'workflow permission' ? { workflow: { runId: 'workflow', effectKey: 'step' } } : {}),
+      });
+      await coordinator.start('owner', run.id);
+      const [interaction] = fixture.repository.listInteractions('owner', run.id);
+      const response = kind === 'permission' ? 'allow_always' : 'Use the second file';
+      fixture.setInputError(new Error('answer not accepted'));
+      await assert.rejects(coordinator.respondInteraction('owner', run.id, interaction.id, response, 'reply'), /answer not accepted/);
+      assert.equal(interaction.status, 'pending');
+      fixture.setInputError(null);
+      assert.equal((await coordinator.respondInteraction('owner', run.id, interaction.id, response, 'reply'))?.status, 'resolved');
+      assert.deepEqual(fixture.inputs, [{ text: response, mode: 'queued' }]);
+    });
+  }
 
   test('only an explicit answer answers a permission; other input waits as steering until the user answers', async () => {
     const fixture = setup(
@@ -402,7 +574,7 @@ describe('AgentRunCoordinator', () => {
     const fixture = setup({ status: 'waiting', kind: 'permission', request: { version: 1, tool: 'bash' } });
     const first = new AgentRunCoordinator(fixture.ports); const queued = await first.spawn(spawnInput());
     assert.equal((await first.start('owner', queued.id))?.status, AgentRunStatus.Waiting);
-    // A restart: the new coordinator holds no handle, and heartbeats skip waiting Runs, so the old lease ran out.
+    // A restart: the new coordinator holds no handle and the old process stopped sending heartbeats.
     const recreated = new AgentRunCoordinator({ ...fixture.ports, instanceId: 'coordinator-2' });
     fixture.clock.value += 60_000;
     const interaction = [...fixture.repository.interactions.values()][0];

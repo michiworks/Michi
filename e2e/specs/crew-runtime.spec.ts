@@ -39,7 +39,6 @@ test('Crew renders native tool/title metadata and offers fork with common approv
   });
   await bootWithWorkspace(page, 'Crew validation');
   await expect(page.getByRole('button', { name: /^Permissions:/ }).first()).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Crew memory' })).toHaveCount(0);
   await page.locator(COMPOSER_EDITOR).first().fill('Read probe.txt');
   await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
   await expect(page.getByText('Crew read the requested file.')).toBeVisible();

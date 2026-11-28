@@ -14,11 +14,14 @@ import {
   saveBackendConnection,
 } from '../services/backendConnections';
 import { sshTunnelManager, type SshTunnelManager } from '../services/sshTunnelManager';
+import { isUiOnlyRemoteRoute, isUiRequest, sendUiTokenRequired } from './middleware/uiToken';
 import { requireLocalControlRequest } from './middleware/localControl';
 import { RemoteDesktopError, RemoteDesktopSetup, parseRemoteHost } from '../services/remoteDesktopSetup';
 import { RemoteDiagnosticLog, readRemoteDiagnostic } from '../services/remoteDiagnostics';
 import { RemoteServiceRecovery } from '../services/remoteServiceRecovery';
 import { isPhoneRequest, VIA_HEADER } from '../services/accessLog';
+import { SettingsSyncError, type SettingsSyncer } from '../services/settingsSyncer';
+import { jsonConfigErrorResponse } from './jsonConfigErrorResponse';
 
 // The window header lets a remote's structure frames name this window as their origin.
 const FORWARDED_REQUEST_HEADERS = ['accept', 'content-type', 'range', 'last-event-id', ...MICHI_REQUEST_HEADERS] as const;
@@ -60,7 +63,13 @@ function connectionInput(body: Record<string, unknown> | undefined, fallbackName
   };
 }
 
-export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunnelManager; remoteSetup?: RemoteDesktopSetup; proxyHeaderTimeoutMs?: number } = {}): express.Router {
+const SETTINGS_SYNC_STATUS = { not_found: 404, unreachable: 409, unsupported: 409, failed: 502 } as const;
+
+export function setupBackendConnectionRoutes(options: {
+  tunnelManager?: SshTunnelManager; remoteSetup?: RemoteDesktopSetup; proxyHeaderTimeoutMs?: number;
+  /** Settings › Machines › Sync settings; absent where this backend syncs nothing (cloud). */
+  settingsSyncer?: Pick<SettingsSyncer, 'enable' | 'disable'>;
+} = {}): express.Router {
   const router = express.Router();
   const tunnelManager = options.tunnelManager ?? sshTunnelManager;
   const remoteSetup = options.remoteSetup ?? new RemoteDesktopSetup({ tunnelManager });
@@ -284,10 +293,31 @@ export function setupBackendConnectionRoutes(options: { tunnelManager?: SshTunne
     res.status(deleted ? 200 : 404).json(deleted ? { ok: true } : { error: 'Connection not found' });
   });
 
+  // Turning on asks whose settings both machines keep: `this` machine's or the `remote`'s.
+  router.post('/backend-connections/:id/settings-sync', async (req, res) => {
+    const syncer = options.settingsSyncer;
+    if (!syncer) return res.status(404).json({ error: 'Settings sync is not available here' });
+    const enabled = req.body?.enabled;
+    const source = req.body?.source;
+    if (typeof enabled !== 'boolean' || (enabled && source !== 'this' && source !== 'remote')) {
+      return res.status(400).json({ error: 'Expected { enabled, source: "this" | "remote" }' });
+    }
+    try {
+      const connection = enabled ? await syncer.enable(req.params.id, source) : syncer.disable(req.params.id);
+      res.json({ connection });
+    } catch (error) {
+      if (error instanceof SettingsSyncError) return res.status(SETTINGS_SYNC_STATUS[error.code]).json({ error: error.message, code: error.code });
+      const mapped = jsonConfigErrorResponse(error);
+      res.status(mapped?.status ?? 500).json(mapped?.body ?? { error: 'Couldn’t change settings sync.' });
+    }
+  });
+
   router.all('/backend-connections/:id/proxy/*splat', async (req, res) => {
+    const suffix = proxySuffix(req.params.splat);
+    // The bearer token added below passes the remote's own UI check: this desktop's UI token is checked here instead.
+    if (isUiOnlyRemoteRoute(req.method, suffix) && !isUiRequest(req, res)) return sendUiTokenRequired(res);
     const connection = await getProxyBackendConnection(req.params.id);
     if (!connection) return res.status(404).json({ error: 'Connection not found' });
-    const suffix = proxySuffix(req.params.splat);
     const queryIndex = req.originalUrl.indexOf('?');
     const query = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
     const headers = new Headers();

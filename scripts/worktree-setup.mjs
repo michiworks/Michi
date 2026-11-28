@@ -8,7 +8,11 @@
 //     michi-<pkg>              except workspace packages, which link to ../<pkg> in the worktree
 //   backend/node_modules/            real directory of links to <main>/backend/node_modules entries, so a
 //                                    workspace package nested there also points at the worktree
-//   frontend|shared|runtime/node_modules   links to <main>/<pkg>/node_modules
+//   shared|runtime/node_modules      links to <main>/<pkg>/node_modules
+//
+// Tool caches (.cache, .vite, .vite-temp, .vitest) are never linked: Vite and Vitest write them under the
+// nearest node_modules, and a link would put those writes in the main checkout, outside a sandboxed Agent
+// Run's worktree. Each worktree makes its own on first use.
 //
 // With plain links to <main>/node_modules, tests and tsc in the worktree load the main checkout's
 // runtime/ and shared/ source. The default main checkout is the one that owns the worktree's git
@@ -25,7 +29,8 @@ import { pathToFileURL } from 'node:url';
 import { checkResolution, MARKER } from './preflight.mjs';
 
 const GIT = existsSync('/usr/bin/git') ? '/usr/bin/git' : 'git';
-const REAL_DIRS = ['backend'];
+const REAL_DIRS = ['backend', 'frontend'];
+const CACHE_ENTRIES = new Set(['.cache', '.vite', '.vite-temp', '.vitest']);
 
 function git(cwd, ...args) {
   return execFileSync(GIT, ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -68,6 +73,7 @@ function linkEntries(source, dest, workspaceDirs, worktree, changes) {
   ensureDir(dest, changes);
   const wanted = new Set();
   for (const name of readdirSync(source)) {
+    if (CACHE_ENTRIES.has(name)) continue;
     const scoped = name.startsWith('@') ? readdirSync(join(source, name)).map((entry) => `${name}/${entry}`) : [];
     if (!scoped.some((entry) => workspaceDirs.has(entry))) {
       wanted.add(name);

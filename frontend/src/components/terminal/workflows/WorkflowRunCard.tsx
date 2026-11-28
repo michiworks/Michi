@@ -5,19 +5,24 @@ import {
   NODE_STATUS_COLOR,
   RUNTIME_LABEL,
   RUN_NOUN,
-  WORKFLOW_CHIP,
-  WORKFLOW_NEEDS_YOU_CHIP,
   WORKFLOW_STATUS_LABEL,
-  formatWorkflowTokens,
+  workflowChipOf,
   workflowElapsedLabel,
   workflowNow,
+  workflowRuntimes,
+  workflowStartedByLabel,
+  workflowTokensLabel,
 } from './workflowPresentation';
+import { StepRunChildren, useCardRuns, workflowStepRunId } from './StepRunChildren';
 import { WorkflowApprovals } from './WorkflowApprovals';
+import { RuntimeDot, RuntimeNames } from './RuntimeDot';
+import { worktreeChangesLine } from './WorktreeChanges';
 import type { WorkflowPendingKind } from '../../../state/workflowDomain';
 import { FadeOnChange, RevealOnShow } from '../agentBlockMotion';
 import { useNow } from '../../../hooks/useNow';
 import { buttonAt, useFocusAfterAction } from '../../../hooks/useFocusAfterAction';
 import { cardClickOpens } from '../../../lib/cardClick';
+import { HoverTip } from '../../ui/Popover';
 import { WorkflowIcon } from '../icons';
 import { SEGMENT_COLOR } from '../backgroundWork/workCardParts';
 import './runChip.css';
@@ -25,8 +30,8 @@ import './WorkflowRunCard.css';
 
 /**
  * A workflow launched by this message, under the chip that launched it.
- * Same rounded card and status chip as the drawer's run card: a WORKFLOW
- * eyebrow with the status and elapsed time, the name on its own lines, a
+ * The shared card shell and the drawer's status chip: the workflow's icon, its
+ * name and the status with the elapsed time on one row, a
  * progress strip of the run's agents/steps, the live "now" strip, and a
  * footer. The card carries no run controls (they live in the run's detail);
  * a click anywhere on it opens the run, and its › is the keyboard target.
@@ -100,46 +105,60 @@ export function WorkflowRunCard({ run, pending, error, onOpen, onAnswer }: {
   onOpen?: () => void;
   onAnswer?: (approvalId: string, optionId: string) => void;
 }) {
+  const stepRuns = useCardRuns(run);
   const live = !isWorkflowRunTerminal(run.status);
   const now = useNow(1_000, live);
-  const doing = workflowNow(run);
-  const needsYou = !!run.approvals?.length;
-  const chip = needsYou ? WORKFLOW_NEEDS_YOU_CHIP : WORKFLOW_CHIP[run.status];
-  const tokens = formatWorkflowTokens(run.usage?.totalTokens);
+  const doing = workflowNow(run, now);
+  const chip = workflowChipOf(run);
+  const needsYou = chip.kind === 'needs-you';
+  const waiting = chip.kind === 'waiting';
+  const tokens = workflowTokensLabel(run);
+  // A script run names the runtimes its steps use (U1); Claude's and Kiro's name their own.
+  const runtimes = run.runtime === 'michi' ? workflowRuntimes(run) : [];
+  const startedBy = workflowStartedByLabel(run);
   return (
     <article
       data-testid="workflow-run-card"
-      aria-label={`Workflow ${run.name}, ${needsYou ? 'needs approval' : WORKFLOW_STATUS_LABEL[run.status]}`}
+      aria-label={`Workflow ${run.name}, ${needsYou ? 'needs approval' : waiting ? 'waiting' : WORKFLOW_STATUS_LABEL[run.status]}`}
       className={onOpen ? 'workflow-run-card workflow-run-card--opens' : 'workflow-run-card'}
       // A tap here opens the run; it does not reveal the message's actions (index.css's touch rule for them).
       data-tap-target={onOpen ? 'true' : undefined}
       onClick={onOpen ? (event) => { if (cardClickOpens(event)) onOpen(); } : undefined}
     >
       <div className="workflow-run-card__top">
-        <span className="workflow-run-card__eyebrow">
-          <WorkflowIcon size="sm" className="workflow-run-card__icon" />
-          Workflow
-        </span>
+        <HoverTip label="Workflow"><span className="workflow-run-card__icon-wrap"><WorkflowIcon size="lg" className="workflow-run-card__icon" /></span></HoverTip>
+        <h3 className="workflow-run-card__name">{run.name}</h3>
         {/* A new status fades in in its colour; sections that appear later grow in. */}
         <FadeOnChange
-          k={needsYou ? 'needs-you' : run.status}
+          k={chip.kind}
           className="run-chip"
           style={{ color: chip.color, background: chip.fill }}
         >
-          {live ? <span className={run.status === 'running' && !needsYou ? 'term-dot-i term-dot-i--run' : 'term-dot-i'} aria-hidden /> : null}
+          {waiting ? <span aria-hidden>◷</span>
+            : live ? <span className={run.status === 'running' && !needsYou ? 'term-dot-i term-dot-i--run' : 'term-dot-i'} aria-hidden /> : null}
           {chip.label}
           <span className="run-chip__time">{workflowElapsedLabel(run, now)}</span>
         </FadeOnChange>
       </div>
-      <h3 className="workflow-run-card__title">{run.name}</h3>
       {run.description && run.description !== run.name && (
         <p className="workflow-run-card__description">{run.description}</p>
       )}
+      {run.overrides?.map((line) => (
+        <p key={line} data-testid="workflow-override" className="workflow-run-card__detail wf-notice">{line}</p>
+      ))}
       <ProgressRow run={run} />
+      {run.nodes.map((node) => {
+        const id = workflowStepRunId(run.id, node, stepRuns);
+        return id && <StepRunChildren key={node.id} runId={id} workspaceId={run.workspaceId} step={node.title} />;
+      })}
       <RevealOnShow show={!!doing}>
-        <div data-testid="workflow-now" className="workflow-run-card__now">
-          <span aria-hidden className="workflow-run-card__caret">❯</span>
-          {doing?.step && <span data-testid="workflow-now-step" className="workflow-run-card__step">{doing.step}</span>}
+        <div data-testid="workflow-now" className="workflow-run-card__now" data-wait={doing?.wait ? '' : undefined}>
+          <span aria-hidden className="workflow-run-card__caret">{doing?.wait ? '◷' : '❯'}</span>
+          {doing?.step && (
+            <span data-testid="workflow-now-step" className="workflow-run-card__step">
+              {doing.runtime ? <span className="wf-rt-model"><RuntimeDot runtimeId={doing.runtime} />{doing.step}</span> : doing.step}
+            </span>
+          )}
           <span className="workflow-run-card__doing" style={run.status === 'paused' ? { color: 'var(--term-waiting-text)' } : undefined}>{doing?.detail}</span>
         </div>
       </RevealOnShow>
@@ -149,12 +168,16 @@ export function WorkflowRunCard({ run, pending, error, onOpen, onAnswer }: {
       <RevealOnShow show={!live && !!run.statusDetail && run.status !== 'completed'}>
         <p className="workflow-run-card__detail" style={{ color: run.status === 'failed' ? 'var(--term-danger-text)' : 'var(--term-muted)' }}>{run.statusDetail}</p>
       </RevealOnShow>
+      <RevealOnShow show={!live && !!run.changes}>
+        {run.changes && <p data-testid="workflow-changes-line" className="workflow-run-card__detail" style={{ color: 'var(--term-mid)' }}>{worktreeChangesLine(run.changes)}</p>}
+      </RevealOnShow>
       <RevealOnShow show={!!error}>
         <div role="alert" className="workflow-run-card__detail" style={{ fontSize: 'var(--fs-xs)', color: 'var(--term-danger-text)' }}>{error}</div>
       </RevealOnShow>
       <div className="workflow-run-card__foot">
-        <span>{RUNTIME_LABEL[run.runtime]}</span>
+        {runtimes.length > 0 ? <RuntimeNames runtimes={runtimes} /> : <span>{RUNTIME_LABEL[run.runtime]}</span>}
         {tokens && (<><span aria-hidden className="workflow-run-card__sep">·</span><span className="workflow-run-card__mono">{tokens}</span></>)}
+        {startedBy && (<><span aria-hidden className="workflow-run-card__sep">·</span><span data-testid="workflow-started-by">{startedBy}</span></>)}
         {onOpen && (
           <button type="button" onClick={onOpen} aria-label={`Open workflow ${run.name}`} className="workflow-run-card__open">
             <span aria-hidden>›</span>

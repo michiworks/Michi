@@ -190,6 +190,9 @@
 .michi-menu-glyph { flex: 0 0 var(--m-iconSize); width: var(--m-iconSize); font-size: var(--m-iconSize); text-align: center; color: var(--term-mid); }
 .michi-menu-glyph > svg { display: block; margin: 0 auto; }
 .michi-menu-keys { flex-shrink: 0; min-width: 12px; text-align: right; color: var(--term-muted); font-family: var(--font-mono); font-variant-numeric: slashed-zero; font-size: var(--m-captionSize); }
+/* A row that opens a submenu ends in its chevron, and stays lit while the submenu is open. */
+.michi-menu-chevron { flex-shrink: 0; display: inline-flex; margin-right: -2px; color: var(--term-muted); }
+:is(.michi-menu, .michi-menu-scope) .ui-menu-item[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); }
 /* Where a row leads, at its end: the palette's Recent rows name their workspace. */
 .michi-menu-where { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .michi-menu-pinned { flex-shrink: 0; border-top: 1px solid var(--term-line); margin-top: 4px; padding-top: 4px; }
@@ -210,6 +213,14 @@
 .michi-menu-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .michi-menu-autocomplete { display: flex; flex-direction: column; overflow: hidden; }
 .michi-menu-autocomplete .michi-menu-list { max-height: var(--m-maxHeight); }
+/* Hold the list's content height during filtering. The scrollbox itself
+   can still shrink to leave its footer visible when the viewport gets shorter. */
+.michi-menu-autocomplete .michi-menu-list::before {
+  content: '';
+  float: left;
+  width: 0;
+  height: var(--held-list-height);
+}
 .michi-menu-badge { flex-shrink: 0; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-muted); font-size: var(--m-captionSize); border: 1px solid var(--term-line); padding: 0 4px; border-radius: var(--m-itemRadius); }
 .michi-menu-command { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .michi-menu-footer { flex-shrink: 0; margin-top: 4px; padding: 4px var(--m-rowX); border-top: 1px solid var(--term-line); color: var(--term-muted); font-size: var(--m-captionSize); font-weight: 400; }

@@ -40,7 +40,7 @@ describe('PaneMessageList: a failed plan step', () => {
     const planStep = controls({ retry: vi.fn() });
     render(list(branch, planStep, onRetryTurn));
     fireEvent.click(screen.getByTestId('error-tail-retry'));
-    for (const button of screen.getAllByRole('button', { name: 'retry this turn' })) fireEvent.click(button);
+    for (const button of screen.getAllByRole('button', { name: /^Retry this turn:/ })) fireEvent.click(button);
     expect(planStep.retry).toHaveBeenCalledTimes(3);
     expect(onRetryTurn).not.toHaveBeenCalled();
   });
@@ -49,7 +49,7 @@ describe('PaneMessageList: a failed plan step', () => {
     const onRetryTurn = vi.fn();
     const planStep = controls();
     render(list(branch, planStep, onRetryTurn));
-    expect(screen.queryByRole('button', { name: 'retry this turn' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Retry this turn:/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open plan' }));
     expect(planStep.openPlan).toHaveBeenCalledTimes(1);
     expect(onRetryTurn).not.toHaveBeenCalled();

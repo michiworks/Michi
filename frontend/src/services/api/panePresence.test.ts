@@ -222,10 +222,6 @@ describe('allocateSurfaceRegistration (POST /api/panes/presence/allocate)', () =
     fetchMock.mockImplementation(async () => jsonResponse(400, { code: 'INVALID_ARGUMENT', message: 'bad kind' }));
     await expect(allocateSurfaceRegistration(LOCAL, WORKSPACE, 'terminal')).rejects.toThrow(/allocateSurfaceRegistration failed: 400/);
   });
-
-  it('is not part of the PanePresenceTransport interface (production mounting owns allocation)', () => {
-    expect((panePresenceTransport as unknown as Record<string, unknown>).allocateSurfaceRegistration).toBeUndefined();
-  });
 });
 
 describe('panePresence response contract hardening', () => {

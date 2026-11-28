@@ -84,6 +84,8 @@ type RunGrantableToolName = Exclude<AgentRunToolName, 'propose_delegation_policy
 const RUN_GRANTABLE_TOOL_NAMES = AGENT_RUN_TOOL_NAMES.filter((name): name is RunGrantableToolName => name !== 'propose_delegation_policy');
 
 const AGENT_RUN_TOOL_DESCRIPTIONS: Record<RunGrantableToolName, string> = {
+  external_list_tools: 'List configured external MCP tools, schemas and read-only status.',
+  external_call_tool: 'Call a configured external MCP tool through the Run permission broker.',
   list_agents: 'List enabled Agents available to this Workspace.',
   spawn_agent: 'Start one durable Agent Run without creating a conversation branch.',
   check_agent: 'Read the latest durable status and compact handoff for one Agent Run.',
@@ -98,9 +100,11 @@ function agentRunToolSchema(name: RunGrantableToolName): JsonValue {
   const string = { type: 'string' };
   const object = { type: 'object', additionalProperties: true };
   const definitions: Record<RunGrantableToolName, Record<string, JsonValue>> = {
+    external_list_tools: { server: string },
+    external_call_tool: { server: string, tool: string, arguments: object },
     list_agents: {},
     spawn_agent: { agentId: string, ephemeralDefinition: object, task: string, contextManifest: object,
-      permissionRestriction: object, environment: object, expectedResult: object, completionMode: string, runTtlMs: { type: 'number' } },
+      permissionRestriction: object, environment: object, baseRef: string, expectedResult: object, completionMode: string, runTtlMs: { type: 'number' } },
     check_agent: { runId: string },
     wait_agent: { runId: string, watchId: string, timeoutMs: { type: 'number' }, untilTerminal: { type: 'boolean' } },
     send_agent_input: { runId: string, text: string, mode: string, expectedAttemptId: string, interactionId: string },
@@ -108,7 +112,7 @@ function agentRunToolSchema(name: RunGrantableToolName): JsonValue {
     watch_agent_runs: { runIds: { type: 'array', items: string }, condition: object, completionMode: string },
     update_agent_watch: { watchId: string, addRunIds: { type: 'array', items: string }, condition: object },
   };
-  return { type: 'object', properties: definitions[name], additionalProperties: false };
+  return { type: 'object', properties: definitions[name], ...(name === 'external_call_tool' ? { required: ['server', 'tool'] } : {}), additionalProperties: false };
 }
 
 /** Opt-in catalog source used only when the production session-bound Agent

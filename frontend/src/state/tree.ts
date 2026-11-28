@@ -53,18 +53,29 @@ export function buildBranchChildrenOf(
  * Merge edges (kind='merge') are ignored so multi-parent merge nodes don't
  * double up in the structure tree. Orphan edges (source unreachable from
  * the root) are naturally ignored by the DFS.
+ *
+ * `allChildrenOf`, when given, is `buildBranchChildrenOf(edges)` for these
+ * same edges with no liveness filter (a shared table, see
+ * branchChildrenCache.ts); `isAlive` is then applied while walking, which
+ * drops the same edges building a filtered table would.
  */
 export function buildTree(
   rootId: string,
   edges: readonly TreeEdge[],
   isAlive?: NodeAlive,
+  allChildrenOf?: ReadonlyMap<string, readonly string[]>,
 ): TreeNode {
-  const childrenOf = buildBranchChildrenOf(edges, isAlive);
+  const childrenOf = allChildrenOf ?? buildBranchChildrenOf(edges, isAlive);
+  const liveChildren = (nodeId: string): readonly string[] => {
+    const all = childrenOf.get(nodeId) ?? [];
+    if (!allChildrenOf || !isAlive) return all;
+    return isAlive(nodeId) ? all.filter((id) => isAlive(id)) : [];
+  };
 
   const visited = new Set<string>();
   const visit = (nodeId: string, depth: number): TreeNode => {
     visited.add(nodeId);
-    const childIds = (childrenOf.get(nodeId) ?? []).filter((cid) => !visited.has(cid));
+    const childIds = liveChildren(nodeId).filter((cid) => !visited.has(cid));
     return {
       nodeId,
       depth,
@@ -172,6 +183,9 @@ function treeIndexFor(project: TreeTopology): TreeIndex {
  * runs over an index built once per topology rather than rescanning every
  * tree and edge for each node.
  */
+/** Merge takes chats of one thread (owner, 2026-11-24): the store's refusal and the menus' reason. */
+export const MERGE_ONE_THREAD = 'Merge needs chats from one thread.';
+
 export function findTreeIdForNode(nodeId: string, project: TreeTopology): string | null {
   const index = treeIndexFor(project);
   const known = index.resolved.get(nodeId);

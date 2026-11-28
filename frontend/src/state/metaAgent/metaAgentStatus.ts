@@ -1,4 +1,4 @@
-import type { MetaAgentGuardStatus, MetaAgentOverview, MetaAgentStop, SpacesFirstRunStatus } from 'michi-shared';
+import type { MetaAgentCursorRow, MetaAgentGuardStatus, MetaAgentOverview, MetaAgentStop, SpacesFirstRunStatus } from 'michi-shared';
 import type { MetaAgentInfo } from '../../services/api/metaAgent';
 import { metaAgentGuardFailures, type MetaAgentStatus as MetaAgentReadStatus } from './useMetaAgent';
 import { firstRunActive } from './spacesFirstRun';
@@ -63,6 +63,31 @@ export const UPKEEP_HEADLINE: Record<Exclude<MetaAgentStatusKind, 'first-run' | 
   stopped: 'Pages upkeep stopped',
   paused: 'Pages upkeep is paused',
 };
+
+/**
+ * Where a stop holds. `othersRun`: some other workspace's upkeep keeps going
+ * (auto-pause is per workspace). `names`: then, the workspaces it stopped,
+ * unless its message already names them; a stop of every running workspace
+ * needs no names.
+ */
+export function upkeepStopScope(stop: MetaAgentStop, cursors: readonly MetaAgentCursorRow[] = []): { names: string[]; othersRun: boolean } {
+  const ids = new Set(stop.workspaceIds);
+  if (ids.size === 0) return { names: [], othersRun: false };
+  const othersRun = cursors.some((row) => !ids.has(row.workspaceId) && row.state !== 'paused');
+  const stopped = cursors.filter((row) => ids.has(row.workspaceId)).map((row) => row.workspaceName);
+  return { names: othersRun && !stopped.some((name) => stop.message.includes(name)) ? stopped : [], othersRun };
+}
+
+/** "Pages upkeep stopped", or "… in a, b +2" for the workspaces a stop holds. */
+export function upkeepStoppedHeadline(stop: MetaAgentStop | null | undefined, cursors?: readonly MetaAgentCursorRow[]): string {
+  const names = stop ? upkeepStopScope(stop, cursors).names : [];
+  if (names.length === 0) return UPKEEP_HEADLINE.stopped;
+  const more = names.length > 2 ? ` +${names.length - 2}` : '';
+  return `${UPKEEP_HEADLINE.stopped} in ${names.slice(0, 2).join(', ')}${more}`;
+}
+
+/** A retry repeats a workspace-data stop until Michi restarts (maintenanceCoordinator.ts tries it then). */
+export const upkeepRetryHelps = (stop: MetaAgentStop | null | undefined): boolean => stop?.reason !== 'workspace-data';
 
 const SETTINGS_FIXES: ReadonlySet<MetaAgentStatusKind> = new Set(['guard-failed', 'unsupported', 'stopped']);
 

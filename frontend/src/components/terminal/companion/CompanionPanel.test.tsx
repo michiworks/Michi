@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanionRunDto } from 'michi-shared';
 import {
   getCompanionPanelState,
-  isCompanionPanelShowing,
   openCompanionPanel,
   resetCompanionPanelForTests,
   setCompanionTarget,
@@ -122,6 +121,26 @@ describe('the panel (DESIGN-v2 §1)', () => {
     expect(screen.queryByRole('button', { name: 'Needs you (2)' })).toBeNull();
   });
 
+  it('docked under the topbar puts the name and status in it, and the tabs, ⋯ and × in the panel’s one row', async () => {
+    const topbar = document.createElement('div');
+    topbar.className = 'terminal-topbar';
+    topbar.innerHTML = '<div data-companion-caption-host></div>';
+    document.body.append(topbar);
+    try {
+      render(<CompanionPanelHost narrow={false} />);
+      await open({ tab: 'today' });
+      expect(topbar.querySelector('[data-companion-caption]')!.textContent).toBe('SidekickWatching · not checked yet');
+      const head = panel()!.querySelector<HTMLElement>('.companion-head')!;
+      expect(head.querySelector('.companion-head__top')).toBeNull();
+      const bar = within(head.querySelector<HTMLElement>('.companion-head__bar')!);
+      expect(bar.getByRole('tablist')).toBeTruthy();
+      expect(bar.getByRole('button', { name: 'Sidekick menu' })).toBeTruthy();
+      expect(bar.getByRole('button', { name: 'Close Sidekick' })).toBeTruthy();
+    } finally {
+      topbar.remove();
+    }
+  });
+
   it('on a phone keeps the name and tabs in one row, with the status in words only for a check-in or Auth expired', async () => {
     const view = render(<CompanionPanelHost narrow />);
     await open({ tab: 'chat' });
@@ -183,16 +202,7 @@ describe('the panel (DESIGN-v2 §1)', () => {
     expect(document.activeElement).toBe(more);
   });
 
-  it('counts V as in view only while the panel shows its Chat', async () => {
-    render(<CompanionPanelHost narrow={false} />);
-    await open({ tab: 'chat' });
-    expect(isCompanionPanelShowing('companion-node')).toBe(true);
-    expect(isCompanionPanelShowing('other')).toBe(false);
-    fireEvent.click(screen.getByRole('tab', { name: /Today/ }));
-    expect(isCompanionPanelShowing('companion-node')).toBe(false);
-  });
-
-  it('closes on Escape and gives focus back to where it was before it opened, sinking out as an inert ghost', async () => {
+  it('closes on Escape and gives focus back to where it was before it opened, leaving docked as a ghost its shield keeps from the pointer', async () => {
     render(<><button type="button">On the page</button><button type="button" data-companion-button="">Michi</button><CompanionPanelHost narrow={false} /></>);
     screen.getByRole('button', { name: 'On the page' }).focus();
     await open();
@@ -201,8 +211,10 @@ describe('the panel (DESIGN-v2 §1)', () => {
     fireEvent.keyDown(tab, { key: 'Escape' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'On the page' }));
     const leaving = panel()!;
-    expect(leaving.hasAttribute('inert')).toBe(true);
+    // Not inert docked: that would restyle its whole conversation in the frame Esc lands (TR-03, TR-25).
+    expect(leaving.hasAttribute('inert')).toBe(false);
     expect(leaving.getAttribute('aria-hidden')).toBe('true');
+    expect(leaving.querySelector('.companion-panel__shield')).not.toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
   });
 
@@ -211,7 +223,7 @@ describe('the panel (DESIGN-v2 §1)', () => {
     await open({ tab: 'today' });
     fireEvent.click(screen.getAllByRole('button', { name: 'More actions for CR-1 has 1 comment waiting for your reply' })[0]);
     fireEvent.click(screen.getByRole('menuitem', { name: /^Ask / }));
-    expect(getCompanionPanelState().tab).toBe('chat');
+    await waitFor(() => expect(getCompanionPanelState().tab).toBe('chat'));
     // The Chat tab takes the request; it is queued with the item as a chip and the bare prompt.
     const { takeCompanionRequests } = await import('../../../state/companion/companionPanel');
     expect(takeCompanionRequests()).toEqual([{ draft: 'Tell me more about this.', attachments: [{ kind: 'companion_item', id: 'a', title: 'CR-1 needs attention' }] }]);

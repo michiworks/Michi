@@ -1,187 +1,151 @@
 /**
- * A saved page's notes (docs/features/unified-pages.md): the blocks after its
- * `saved-source` block (the file or link), written by the person or by a
- * conversation's agent. Notes belong to the whole page (plan D7); the file
- * itself never changes. The backend's sync owns `saved-source` and rewrites
- * it, so this panel only ever inserts: a Markdown block after the page's
- * current last block. Editing and deleting a note are not here yet.
+ * A saved page's notes as a list (docs/features/unified-pages.md, "Pinned
+ * notes"), opened from the viewer's Notes button over the file, which it never
+ * pushes aside. Newest first with the field on top; the three latest open
+ * notes show and the rest fold into Earlier; notes whose spot the file no
+ * longer has, and done notes, fold into their own rows. A pinned note names
+ * its spot, and the name takes you there. Notes belong to the page; the file
+ * itself never changes.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { SAVED_SOURCE_BLOCK_ID, PAGE_BLOCK_LIMITS, type PageBlock, type PageDto, type PageEditOp } from 'michi-shared';
+import { useMemo, useState } from 'react';
+import { noteAnchorKey, type PageBlock } from 'michi-shared';
 import type { PageApplyResult } from '../../../state/pages/usePage';
-import MarkdownContent from '../../MarkdownContent';
-import { TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../../markdownProse';
-import { pageBlockTarget } from '../spaces/metaChat/blockTarget';
-import { relativeTime } from '../../../lib/relativeTime';
-import { isImeComposing } from '../../../lib/ime';
-import { kbd } from '../../../lib/platform';
-import { Button } from '../../ui/controls';
+import { CloseIcon, ChevronRightIcon, NoteIcon, PinIcon } from '../icons';
 import { HoverTip } from '../../ui/Popover';
-import { CloseIcon, NoteIcon } from '../icons';
+import { NoteField, NoteRuns, type NoteActions } from './NoteItems';
+import { addNote, editNote, isDone, markDone, noteAnchor, removeNote, spotLabel, type NoteWrite } from './noteModel';
+import type { SpotPlaces } from './useNoteSpots';
 
+/** Open notes shown before the rest fold into Earlier. */
+const LATEST = 3;
 
-/** The notes of a saved page: every block after its `saved-source` block (all of them while the sync restores a deleted one). */
-export function savedPageNotes(page: Pick<PageDto, 'blocks'>): PageBlock[] {
-  const source = page.blocks.findIndex((block) => block.id === SAVED_SOURCE_BLOCK_ID);
-  return source < 0 ? [...page.blocks] : page.blocks.slice(source + 1);
-}
-
-/** Who wrote a note: an agent's carries the conversation it came from; the person's carries none. */
-function noteAuthor(note: PageBlock, conversationTitle: (nodeId: string) => string | undefined): string {
-  const nodeId = note.sources?.[0]?.nodeId;
-  if (nodeId === undefined) return 'You';
-  return (nodeId && conversationTitle(nodeId)?.trim()) || 'A conversation';
-}
-
-function noteText(note: PageBlock): string {
-  return note.type === 'markdown' ? note.text : pageBlockTarget(note).content;
-}
-
-const ADD_KEYS = kbd('mod', 'enter');
-/** How long a note refused as stale waits for the page read again before it shows Retry. */
-const STALE_RETRY_WAIT_MS = 8_000;
-
-const FAILURE: Record<Exclude<PageApplyResult, 'ok'>, string> = {
+export const NOTE_FAILURE: Record<Exclude<PageApplyResult, 'ok'>, string> = {
   stale: 'The page kept changing while your note was saved. Your text is kept.',
-  gone: 'This page is no longer available. Your text is kept.',
-  failed: 'Couldn’t add the note. Your text is kept.',
+  gone: 'This page or note is no longer available.',
+  failed: 'Couldn’t save the note. Your text is kept.',
 };
 
-export function PageNotes({ id, page, apply, readOnly, conversationTitle, onClose }: {
-  /** The panel's id, which the viewer's Notes button controls. */
+/** Done, Edit and Delete for notes, through `write`; `onFailure` hears how a refused change ended. */
+export function noteActions(write: (change: NoteWrite) => Promise<PageApplyResult>, onFailure: (message: string | null) => void): Required<NoteActions> {
+  const run = async (change: NoteWrite) => {
+    const result = await write(change);
+    onFailure(result === 'ok' ? null : NOTE_FAILURE[result]);
+    return result === 'ok';
+  };
+  return {
+    onDone: (note, done) => { void run(markDone(note.id, done)); },
+    onEdit: (note, text) => run(editNote(note.id, text)),
+    onDelete: (note) => { void run(removeNote(note.id)); },
+  };
+}
+
+export function PageNotes({ id, notes, readOnly, pinnable, places, conversationTitle, write, onReveal, onRepin, onClose, sheet = false }: {
+  /** The list's id, which the viewer's Notes button controls. */
   id: string;
-  page: PageDto;
-  /** usePage().apply: saves edits made against a revision and says how it ended; on 'stale' it reads the page again. */
-  apply: (ops: PageEditOp[], revision: number) => Promise<PageApplyResult>;
+  notes: readonly PageBlock[];
   readOnly: boolean;
+  /** Whether this file takes pins here (its kind, and the backend). */
+  pinnable: boolean;
+  places: SpotPlaces | null;
   conversationTitle: (nodeId: string) => string | undefined;
+  write: (change: NoteWrite) => Promise<PageApplyResult>;
+  onReveal: (key: string) => void;
+  /** Pins the notes of a spot the file lost to a new one; absent where notes cannot be pinned. */
+  onRepin?: (key: string) => void;
   onClose: () => void;
+  /** Inside a phone's bottom sheet, which is the dialog itself. */
+  sheet?: boolean;
 }) {
-  const notes = savedPageNotes(page);
-  const [draft, setDraft] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [earlier, setEarlier] = useState(false);
+  const [showLost, setShowLost] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  /** A note refused as stale, waiting for the page read again: it is saved once more against that read. */
-  const [staleRetry, setStaleRetry] = useState<{ text: string; revision: number } | null>(null);
-  const listRef = useRef<HTMLOListElement>(null);
-  const pageRef = useRef(page);
-  pageRef.current = page;
-  /** Set by a note this panel added: the list shows its end once the note is in it. */
-  const revealAddedRef = useRef(false);
-  /** One save at a time, even for two presses in one frame. */
-  const savingRef = useRef(false);
-  const title = page.title || 'this page';
+  const actions = useMemo(() => (readOnly ? {} : noteActions(write, setFailure)), [readOnly, write]);
 
-  useLayoutEffect(() => {
-    if (!revealAddedRef.current) return;
-    revealAddedRef.current = false;
-    const list = listRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [notes.length]);
+  const newest = useMemo(() => [...notes].reverse(), [notes]);
+  const lostKey = (note: PageBlock) => {
+    const anchor = noteAnchor(note);
+    return anchor && places?.get(noteAnchorKey(anchor))?.fit === 'lost' ? noteAnchorKey(anchor) : null;
+  };
+  const open = newest.filter((note) => !isDone(note) && !lostKey(note));
+  const lost = newest.filter((note) => !isDone(note) && lostKey(note));
+  const done = newest.filter(isDone);
+  const shown = earlier ? open : open.slice(0, LATEST);
 
-  const settle = useCallback((result: PageApplyResult) => {
-    savingRef.current = false;
-    setAdding(false);
-    if (result === 'ok') {
-      revealAddedRef.current = true;
-      setDraft('');
-    } else {
-      setFailure(FAILURE[result]);
+  const where = (note: PageBlock) => {
+    const anchor = noteAnchor(note);
+    if (!anchor) return null;
+    const key = noteAnchorKey(anchor);
+    const lost = lostKey(note);
+    if (lost && onRepin && !readOnly) {
+      return (
+        <span className="pv-where__row">
+          <span className="pv-where" data-lost="">{spotLabel(anchor)}</span>
+          <button type="button" className="pv-repin" onClick={() => onRepin(lost)}><PinIcon size="sm" />Pin again</button>
+        </span>
+      );
     }
-  }, []);
-
-  /** Inserts after the page's current last block. Every Artifact save moves the revision on, so a
-   *  first refusal as stale waits for the page read again and tries once more. */
-  const save = useCallback(async (text: string, retried: boolean) => {
-    const current = pageRef.current;
-    const after = current.blocks.at(-1)?.id ?? null;
-    const result = await apply([{ op: 'insert', block: { type: 'markdown', text }, after }], current.revision);
-    if (result === 'stale' && !retried) setStaleRetry({ text, revision: current.revision });
-    else settle(result);
-  }, [apply, settle]);
-
-  useEffect(() => {
-    if (!staleRetry) return undefined;
-    if (readOnly) {
-      setStaleRetry(null);
-      settle('stale');
-      return undefined;
-    }
-    if (page.revision === staleRetry.revision) {
-      const timer = window.setTimeout(() => { setStaleRetry(null); settle('stale'); }, STALE_RETRY_WAIT_MS);
-      return () => window.clearTimeout(timer);
-    }
-    setStaleRetry(null);
-    void save(staleRetry.text, true).catch(() => settle('failed'));
-    return undefined;
-  }, [page.revision, readOnly, save, settle, staleRetry]);
-
-  const submit = () => {
-    const text = draft.trim();
-    if (!text || savingRef.current || readOnly) return;
-    savingRef.current = true;
-    setAdding(true);
-    setFailure(null);
-    void save(text, false).catch(() => settle('failed'));
+    if (lost || isDone(note)) return <span className="pv-where" data-lost={lost ? '' : undefined}>{spotLabel(anchor)}</span>;
+    return <button type="button" className="pv-where" onClick={() => onReveal(key)}>{spotLabel(anchor)}</button>;
   };
 
   return (
-    <aside id={id} className="pv-notes" aria-label={`Notes on ${title}`}>
-      <header className="pv-notes__head">
-        <h2 className="pv-notes__title">Notes</h2>
-        <span className="pv-notes__count">{notes.length}</span>
+    <div id={id} className="pv-list" data-sheet={sheet || undefined} {...(sheet ? {} : { role: 'dialog', 'aria-label': 'Notes' })}>
+      <header className="pv-list__head">
+        <h2 className="pv-list__title">Notes</h2>
+        <span className="pv-count" data-zero={open.length + lost.length === 0 || undefined}>{open.length + lost.length}</span>
         <HoverTip label="Close notes">
-          <button type="button" className="t-icon-btn pv-notes__close" aria-label="Close notes" onClick={onClose}><CloseIcon size="sm" /></button>
+          <button type="button" className="t-icon-btn pv-list__close" aria-label="Close notes" onClick={onClose}><CloseIcon size="sm" /></button>
         </HoverTip>
       </header>
-      {notes.length === 0 ? (
-        <div className="pv-notes__empty">
-          <NoteIcon size={30} />
-          <p>{readOnly ? 'This page has no notes.' : 'Notes you add stay on this page. The file itself is not changed.'}</p>
-        </div>
-      ) : (
-        <ol ref={listRef} className="pv-notes__list term-scrollbar">
-          {notes.map((note) => {
-            const at = note.edit?.at;
-            return (
-              <li key={note.id} className="pv-note" data-note-id={note.id}>
-                <div className="pv-note__meta">
-                  <span className="pv-note__author">{noteAuthor(note, conversationTitle)}</span>
-                  {at !== undefined && <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{relativeTime(at)}</time>}
-                </div>
-                <MarkdownContent text={noteText(note)} className={TERM_PROSE_CLASS} features={UNTRUSTED_MARKDOWN} />
-              </li>
-            );
-          })}
-        </ol>
-      )}
       {!readOnly && (
-        <form className="pv-notes__add" aria-busy={adding || undefined} onSubmit={(event) => { event.preventDefault(); submit(); }}>
-          <textarea
-            className="ui-input pv-notes__field"
-            rows={2}
-            value={draft}
-            maxLength={PAGE_BLOCK_LIMITS.text}
-            readOnly={adding}
-            placeholder="Add a note…"
-            aria-label="Add a note"
-            aria-invalid={failure ? true : undefined}
-            aria-describedby={failure ? `${id}-failure` : undefined}
-            onChange={(event) => { setDraft(event.target.value); setFailure(null); }}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || isImeComposing(event)) return;
-              event.preventDefault();
-              submit();
-            }}
-          />
-          {failure && <p id={`${id}-failure`} className="pv-notes__failure" role="alert">{failure}</p>}
-          <div className="pv-notes__actions">
-            <HoverTip label="Add note" kbd={ADD_KEYS}>
-              <Button type="submit" variant="primary" size="sm" disabled={!draft.trim()} busy={adding} busyLabel="Adding…">{failure ? 'Retry' : 'Add note'}</Button>
-            </HoverTip>
-          </div>
-        </form>
+        <div className="pv-list__add">
+          <NoteField label="Add a note" placeholder="Add a note to the page…" failure={failure}
+            onSubmit={async (text) => {
+              const result = await write(addNote(text));
+              setFailure(result === 'ok' ? null : NOTE_FAILURE[result]);
+              if (result === 'ok') setEarlier(false);
+              return result === 'ok';
+            }} />
+        </div>
       )}
-    </aside>
+      <div className="pv-list__body term-scrollbar">
+        {notes.length === 0 ? (
+          <div className="pv-list__empty">
+            <NoteIcon size={26} />
+            <p>{readOnly ? 'This page has no notes.' : pinnable ? 'Pin a note on the file, or add one to the page. The file itself is not changed.' : 'Notes you add stay on this page. The file itself is not changed.'}</p>
+          </div>
+        ) : (
+          <>
+            {open.length === 0 && <p className="pv-list__none">Nothing open.</p>}
+            <NoteRuns notes={shown} conversationTitle={conversationTitle} actions={actions} extra={where} />
+            {open.length > LATEST && (
+              <Fold open={earlier} onToggle={() => setEarlier((on) => !on)} label={earlier ? 'Show fewer' : `Earlier · ${open.length - LATEST}`} />
+            )}
+            {lost.length > 0 && (
+              <>
+                <Fold open={showLost} onToggle={() => setShowLost((on) => !on)} label={`Spot not found · ${lost.length}`}
+                  title="The file changed, and these notes’ spots are no longer in it." />
+                {showLost && <NoteRuns notes={lost} conversationTitle={conversationTitle} actions={actions} extra={where} />}
+              </>
+            )}
+            {done.length > 0 && (
+              <>
+                <Fold open={showDone} onToggle={() => setShowDone((on) => !on)} label={`Done · ${done.length}`} />
+                {showDone && <NoteRuns notes={done} conversationTitle={conversationTitle} actions={actions} extra={where} done />}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Fold({ open, onToggle, label, title }: { open: boolean; onToggle: () => void; label: string; title?: string }) {
+  return (
+    <button type="button" className="pv-fold" aria-expanded={open} title={title} onClick={onToggle}>
+      <ChevronRightIcon size="sm" />{label}
+    </button>
   );
 }

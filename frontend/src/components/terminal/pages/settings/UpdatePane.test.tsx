@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SelfUpdateCheck, SelfUpdateJob, SelfUpdateStatus } from 'michi-shared';
@@ -115,4 +116,18 @@ it('resumes following an update that is already running when the page opens', as
   expect(screen.getByText(/Switching to the new build\. Running chats are interrupted/)).toBeTruthy();
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(mocks.status).toHaveBeenCalledTimes(2);
+});
+
+it('shows a resolved update check after StrictMode remounts effects', async () => {
+  render(<StrictMode><UpdatePane /></StrictMode>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Check for updates' }));
+  expect(await screen.findByText('23 new commits')).toBeTruthy();
+});
+
+it('retries a failed status read', async () => {
+  mocks.status.mockRejectedValueOnce(new Error('Unavailable'));
+  render(<UpdatePane />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+  await screen.findByRole('button', { name: 'Check for updates' });
+  expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -76,6 +77,213 @@ afterEach(() => {
 });
 
 describe('GitWorktreeEnvironment', () => {
+  test('nested workspace scopes govern both live and persisted worktree changes', async () => {
+    write('pkg/README', 'base');
+    const { provider, worktrees } = environment();
+    const lease = await provider.prepare({ ...input('scoped', { version: 1, kind: 'git_worktree', writable: ['docs'] }),
+      workspaceCwd: path.join(repo, 'pkg') });
+    const cwd = lease.snapshot.cwd;
+    assert.deepEqual(lease.snapshot.writable, ['pkg/docs']);
+    assert.ok(fs.statSync(path.join(cwd, 'pkg/docs')).isDirectory());
+    writeIn(cwd, 'pkg/docs/index.md', 'change');
+    assert.deepEqual((await lease.buildChangeSet())?.changedFiles, ['pkg/docs/index.md']);
+    fs.unlinkSync(path.join(cwd, 'staged.txt'));
+    for (const collect of [lease.buildChangeSet, () => worktrees.buildChangeSet(lease.snapshot)]) {
+      await assert.rejects(collect, { code: 'unsupported_change', message: /staged\.txt/ });
+    }
+  });
+
+  test('the handoff cherry-picks exactly the Run delta onto a clean integration worktree', async () => {
+    const initial = Array.from({ length: 24 }, (_, i) => `line ${i}\n`).join('');
+    write('unstaged.txt', initial);
+    git(repo, 'commit', '-am', 'multiline base');
+    write('staged.txt', 'inherited staged\n');
+    git(repo, 'add', 'staged.txt');
+    write('unstaged.txt', initial.replace('line 0\n', 'inherited edit\n'));
+    write('draft.txt', 'inherited untracked\n');
+    const { provider, worktrees } = environment();
+    const lease = await provider.prepare(input('run-result'));
+    const cwd = lease.snapshot.cwd;
+    const target = { worktreePath: cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    writeIn(cwd, 'committed.txt', 'Run commit\n');
+    git(cwd, 'add', '-A'); // The worker accidentally committed the checkout's inherited changes too.
+    git(cwd, 'commit', '-m', 'worker checkpoint');
+    writeIn(cwd, 'unstaged.txt', fs.readFileSync(path.join(cwd, 'unstaged.txt'), 'utf8').replace('line 20\n', 'Run edit\n'));
+    writeIn(cwd, 'staged-output.txt', 'initial staged contents\n');
+    git(cwd, 'add', 'staged-output.txt');
+    writeIn(cwd, 'staged-output.txt', 'final contents\n');
+    fs.writeFileSync(path.join(cwd, 'new.bin'), Buffer.from([0, 255, 2]));
+    fs.unlinkSync(path.join(cwd, 'binary.bin'));
+    const indexBytes = (checkout: string) => fs.readFileSync(git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index').toString().trim());
+    const heads = [git(repo, 'rev-parse', 'HEAD'), git(cwd, 'rev-parse', 'HEAD')];
+    const indexes = [indexBytes(repo), indexBytes(cwd)];
+    const result = await worktrees.gitHandoff(target, 'run-result', null);
+    assert.equal(result.status, 'ready');
+    assert.deepEqual([git(repo, 'rev-parse', 'HEAD'), git(cwd, 'rev-parse', 'HEAD')], heads);
+    assert.deepEqual([indexBytes(repo), indexBytes(cwd)], indexes);
+    assert.deepEqual(split(git(repo, 'diff-tree', '-r', '--no-commit-id', '--name-only', '-z', result.commitId)),
+      ['binary.bin', 'committed.txt', 'new.bin', 'staged-output.txt', 'unstaged.txt']);
+    writeIn(cwd, 'late.txt', 'after completion\n');
+    assert.deepEqual(await environment().worktrees.gitHandoff(target, 'run-result', null), result);
+    git(repo, 'gc', '--prune=now'); // The result must stay reachable for as long as the lease exists.
+    const integration = path.join(root, 'integration');
+    git(repo, 'worktree', 'add', '--detach', integration, target.baseCommit);
+    git(integration, 'cherry-pick', result.commitId);
+    assert.equal(fs.readFileSync(path.join(integration, 'staged.txt'), 'utf8'), 'base staged\n');
+    assert.equal(fs.readFileSync(path.join(integration, 'unstaged.txt'), 'utf8'), initial.replace('line 20\n', 'Run edit\n'));
+    assert.equal(fs.readFileSync(path.join(integration, 'staged-output.txt'), 'utf8'), 'final contents\n');
+    assert.deepEqual(fs.readFileSync(path.join(integration, 'new.bin')), Buffer.from([0, 255, 2]));
+    assert.equal(fs.existsSync(path.join(integration, 'draft.txt')), false);
+    await lease.cleanup('run-result');
+    assert.deepEqual(await worktrees.gitHandoff(target, 'run-result', null),
+      { status: 'unavailable', reason: 'The Run worktree has been removed.' });
+    git(repo, 'gc', '--prune=now');
+    assert.throws(() => git(repo, 'cat-file', '-e', result.commitId), 'no permanent handoff ref after cleanup');
+  });
+
+  test('unchanged, unrecorded, and review-only worktrees never publish a commit', async () => {
+    write('draft.txt', 'inherited draft');
+    const { provider, worktrees } = environment(['none', 'legacy']);
+    const lease = await provider.prepare(input('run-a'));
+    const target = { worktreePath: lease.snapshot.cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    assert.deepEqual(await worktrees.gitHandoff(target, 'run-a', null), { status: 'no_changes' });
+    assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-runs').length, 0);
+    const legacy = await provider.prepare(input('run-b'));
+    target.worktreePath = legacy.snapshot.cwd;
+    fs.unlinkSync(path.join(dataRoot, 'agent-runs', 'environment-leases', legacy.leaseId, 'baseline.commit'));
+    writeIn(target.worktreePath, 'output.txt', 'result');
+    assert.deepEqual(await worktrees.gitHandoff(target, 'run-b', 'partial'),
+      { status: 'review_only', reason: 'partial', worktreePath: target.worktreePath });
+    const unavailable = await worktrees.gitHandoff(target, 'run-b', null);
+    assert.equal(unavailable.status, 'unavailable');
+    assert.equal(unavailable.worktreePath, target.worktreePath);
+    assert.match(unavailable.reason, /starting files/);
+    assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-runs').length, 0);
+  });
+
+  test('handoff enforces the same symlink and gitlink checks as Apply before pinning any commit', async () => {
+    const { provider, worktrees } = environment();
+    const lease = await provider.prepare(input('run-unsupported'));
+    const cwd = lease.snapshot.cwd;
+    const target = { worktreePath: cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    fs.symlinkSync('../outside', path.join(cwd, 'link'));
+    const symlink = await worktrees.gitHandoff(target, 'run-unsupported', null);
+    assert.equal(symlink.status, 'unavailable');
+    assert.match(symlink.reason, /symlink/);
+    fs.unlinkSync(path.join(cwd, 'link'));
+    git(cwd, 'clone', '-q', '--local', repo, 'nested');
+    const gitlink = await worktrees.gitHandoff(target, 'run-unsupported', null);
+    assert.equal(gitlink.status, 'unavailable');
+    assert.match(gitlink.reason, /nested Git repository/);
+    assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-runs').length, 0);
+    assert.equal(git(repo, 'status', '--porcelain').length, 0);
+  });
+
+  test('a named branch, annotated tag and commit start clean at the same commit', async () => {
+    const commit = git(repo, 'rev-parse', 'HEAD').toString().trim();
+    git(repo, 'branch', 'feat/review');
+    git(repo, 'tag', '-a', 'v1', '-m', 'release');
+    write('staged.txt', 'later commit');
+    git(repo, 'commit', '-am', 'advance main');
+    write('staged.txt', 'staged edit');
+    git(repo, 'add', 'staged.txt');
+    write('unstaged.txt', 'unstaged edit');
+    write('draft.txt', 'untracked edit');
+
+    const { provider } = environment();
+    const hashes = new Set<string>();
+    for (const baseRef of ['feat/review', 'v1', commit]) {
+      const lease = await provider.prepare(input('run-ref', { version: 1, kind: 'git_worktree', baseRef }));
+      for (const metadata of [lease.snapshot, lease.provenance]) {
+        assert.equal(metadata.base, 'head');
+        assert.equal(metadata.baseRef, baseRef);
+        assert.equal(metadata.baseCommit, commit);
+      }
+      assert.equal(git(lease.snapshot.cwd, 'rev-parse', 'HEAD').toString().trim(), commit);
+      assert.equal(git(lease.snapshot.cwd, 'status', '--porcelain').length, 0);
+      hashes.add(lease.snapshot.snapshotHash);
+      await lease.cleanup('run-ref');
+    }
+    assert.equal(hashes.size, 1);
+  });
+
+  test('unknown and invalid refs fail before a worktree is created', async () => {
+    const { provider } = environment();
+    const before = git(repo, 'worktree', 'list', '--porcelain');
+    const prepare = (baseRef: string) => provider.prepare(input('run-ref', { version: 1, kind: 'git_worktree', baseRef }));
+    await assert.rejects(() => prepare('feat/missing'), {
+      code: 'base_ref_not_found', message: 'no branch, tag or commit named feat/missing in this repository',
+    });
+    for (const baseRef of ['-x', 'a..b']) await assert.rejects(() => prepare(baseRef), /invalid worktree baseRef/);
+    assert.deepEqual(git(repo, 'worktree', 'list', '--porcelain'), before);
+    assert.deepEqual(fs.readdirSync(path.join(dataRoot, 'agent-runs', 'worktrees')), []);
+  });
+
+  test('a head worktree excludes checkout edits and applies only its own change', async () => {
+    write('staged.txt', 'other staged edit');
+    git(repo, 'add', 'staged.txt');
+    write('unstaged.txt', 'other unstaged edit');
+    write('untracked.txt', 'other untracked file');
+    const before = git(repo, 'status', '--porcelain');
+    const { provider, worktrees } = environment();
+    const lease = await provider.prepare(input('run-head', { version: 1, kind: 'git_worktree', base: 'head' }));
+    const worktreePath = lease.snapshot.cwd;
+    assert.equal(lease.snapshot.base, 'head');
+    assert.equal(lease.provenance.base, 'head');
+    assert.equal(git(worktreePath, 'status', '--porcelain').length, 0);
+    assert.equal(fs.readFileSync(path.join(worktreePath, 'staged.txt'), 'utf8'), 'base staged\n');
+    assert.equal(fs.readFileSync(path.join(worktreePath, 'unstaged.txt'), 'utf8'), 'base unstaged\n');
+    assert.equal(fs.existsSync(path.join(worktreePath, 'untracked.txt')), false);
+    const baseline = fs.readFileSync(path.join(dataRoot, 'agent-runs', 'environment-leases', lease.leaseId, 'baseline.commit'), 'utf8');
+    assert.deepEqual(git(repo, 'rev-parse', `${baseline}^{tree}`), git(repo, 'rev-parse', 'HEAD^{tree}'));
+    const target = { worktreePath, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    assert.deepEqual(await worktrees.listChanges(target), []);
+    fs.writeFileSync(path.join(worktreePath, 'own.txt'), 'own change');
+    assert.equal((await worktrees.applyChanges(target)).status, 'applied');
+    assert.equal(fs.readFileSync(path.join(repo, 'own.txt'), 'utf8'), 'own change');
+    assert.deepEqual(git(repo, 'status', '--porcelain', '--', ':!own.txt'), before);
+  });
+
+  test('pins the starting tree when an inherited binary patch exceeds the Git output limit', async () => {
+    const maxOutputBytes = 4096;
+    const binary = randomBytes(maxOutputBytes);
+    binary[0] = 0;
+    write('inherited.bin', binary);
+    const worktrees = new GitWorktreeEnvironment({ dataRoot, maxOutputBytes });
+    const lease = await worktrees.prepareWorktree(input('run-binary'));
+    const worktreePath = lease.snapshot.cwd;
+    const baseCommit = lease.snapshot.baseCommit!;
+    const metadataPath = path.join(dataRoot, 'agent-runs', 'environment-leases', lease.leaseId);
+    const commit = fs.readFileSync(path.join(metadataPath, 'baseline.commit'), 'utf8');
+    const ref = `refs/michi/agent-run-baselines/${createHash('sha256').update(worktreePath).digest('hex')}`;
+    assert.equal(git(repo, 'rev-parse', '--verify', ref).toString().trim(), commit);
+    assert.equal(git(repo, 'rev-parse', `${commit}^`).toString().trim(), baseCommit);
+    assert.ok(git(repo, 'diff-tree', '-r', '-p', '--binary', '--full-index', baseCommit, `${commit}^{tree}`).length > maxOutputBytes);
+    assert.equal(fs.existsSync(path.join(metadataPath, 'baseline.patch')), false);
+    writeIn(worktreePath, 'result.txt', 'Run edit\n');
+    assert.deepEqual(await worktrees.listChanges({ worktreePath, baseCommit, targetCwd: repo }),
+      [{ path: 'result.txt', added: 1, removed: 0 }]);
+    assert.deepEqual(await worktrees.discardWorktree(worktreePath), { removed: true });
+    assert.equal(git(repo, 'for-each-ref', ref).length, 0);
+  });
+
+  test('reads a legacy checkout baseline patch and reports a missing baseline', async () => {
+    write('draft.txt', 'inherited draft\n');
+    const { worktrees } = environment();
+    const lease = await worktrees.prepareWorktree(input('run-legacy'));
+    const target = { worktreePath: lease.snapshot.cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    const metadataPath = path.join(dataRoot, 'agent-runs', 'environment-leases', lease.leaseId);
+    const commitPath = path.join(metadataPath, 'baseline.commit');
+    const patchPath = path.join(metadataPath, 'baseline.patch');
+    const commit = fs.readFileSync(commitPath, 'utf8');
+    fs.writeFileSync(patchPath, git(repo, 'diff-tree', '-r', '-p', '--binary', '--full-index', target.baseCommit, `${commit}^{tree}`));
+    fs.unlinkSync(commitPath);
+    writeIn(target.worktreePath, 'result.txt', 'Run edit\n');
+    assert.deepEqual(await worktrees.listChanges(target), [{ path: 'result.txt', added: 1, removed: 0 }]);
+    fs.unlinkSync(patchPath);
+    await assert.rejects(worktrees.listChanges(target), (error) => errorCode(error) === 'baseline_missing');
+  });
+
   test('reproduces staged, unstaged, binary, and safe untracked state outside the Parent repository', async () => {
     write('staged.txt', 'staged change\n');
     git(repo, 'add', 'staged.txt');
@@ -128,7 +336,7 @@ describe('GitWorktreeEnvironment', () => {
     await second.cleanup('run-b');
   });
 
-  test('resolves auto policy without ever falling back to shared writes', async () => {
+  test('uses a worktree for Git writes and writes in place only for a writable non-Git workspace', async () => {
     const { provider } = environment(['lease-auto']);
     const readLease = await provider.prepare({ ...input('read-run', { version: 1, kind: 'auto' }), permissionPolicy: readPolicy });
     assert.equal(readLease.snapshot.kind, 'shared_workspace');
@@ -141,7 +349,10 @@ describe('GitWorktreeEnvironment', () => {
 
     const nonGit = path.join(root, 'plain');
     fs.mkdirSync(nonGit);
-    await assert.rejects(provider.prepare({ ...input('non-git', { version: 1, kind: 'auto' }), workspaceCwd: nonGit }), (error) => errorCode(error) === 'git_required');
+    const plain = await provider.prepare({ ...input('non-git', { version: 1, kind: 'auto' }), workspaceCwd: nonGit });
+    assert.equal(plain.snapshot.kind, 'shared_workspace');
+    assert.equal(plain.access, 'read_write');
+    assert.equal(plain.snapshot.cwd, fs.realpathSync(nonGit));
     await assert.rejects(provider.prepare({ ...input('denied', { version: 1, kind: 'shared_workspace', access: 'read_write' }), permissionPolicy: readPolicy }), (error) => errorCode(error) === 'permission_denied');
     const explicit = await provider.prepare(input('explicit', { version: 1, kind: 'shared_workspace', access: 'read_write' }));
     assert.equal(explicit.snapshot.kind, 'shared_workspace');
@@ -169,6 +380,29 @@ describe('GitWorktreeEnvironment', () => {
     await assert.rejects(inRepository.prepareWorktree(input('inside-run')), (error) => errorCode(error) === 'path_escape');
     assert.equal(fs.existsSync(path.join(repo, '.michi')), false);
   });
+
+  for (const failure of ['commit-tree', 'baseline.commit']) {
+    test(`cleans up a failed baseline snapshot at ${failure}`, async () => {
+      const leaseId = 'lease-fail';
+      const metadataPath = path.join(dataRoot, 'agent-runs', 'environment-leases', leaseId);
+      const runner: GitCommandRunner = async (cwd, args, env) => {
+        if (args[0] === 'commit-tree') {
+          if (failure === 'commit-tree') throw new Error('synthetic commit failure');
+          fs.mkdirSync(path.join(metadataPath, 'baseline.commit'));
+        }
+        return execFileSync('git', args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      };
+      const worktrees = new GitWorktreeEnvironment({ dataRoot, nextId: () => leaseId, git: runner });
+      const registrations = git(repo, 'worktree', 'list', '--porcelain');
+      await assert.rejects(worktrees.prepareWorktree(input('run-fail')), {
+        code: 'snapshot_failed', message: "could not record the Run's starting files",
+      });
+      assert.deepEqual(git(repo, 'worktree', 'list', '--porcelain'), registrations);
+      assert.deepEqual(fs.readdirSync(path.join(dataRoot, 'agent-runs', 'worktrees')), []);
+      assert.equal(fs.existsSync(metadataPath), false);
+      assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-run-baselines').length, 0);
+    });
+  }
 
   test('turns patch application failure into a structured error and removes partial resources', async () => {
     write('unstaged.txt', 'will fail\n');

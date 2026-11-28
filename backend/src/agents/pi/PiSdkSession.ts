@@ -2,7 +2,8 @@ import { getRuntimeDeps } from "../runtimeDeps";
 import { isRunOwner } from "../ownerMapping";
 import type { AgentSession, CompactResult } from "../types";
 import { PiSession, type PiSessionDeps } from "./PiSession";
-import { createPiSdkHarness, invalidatePiSdkTranscript, type PiSdkFeatures } from './piSdkHarness';
+import { createPiSdkHarness, invalidatePiSdkTranscript, isPiEphemeralSession, piSdkScopeOf, type PiSdkFeatures } from './piSdkHarness';
+import type { JsonValue } from 'michi-shared';
 import { sessionReplayRows, type ReplayRow, type TimedReplayEntry } from '../sessionReplayView';
 import { getCompanionSettings } from '../../services/companion/settings';
 
@@ -28,9 +29,41 @@ export function piHostHistory(rows: readonly ReplayRow[]): TimedReplayEntry[] {
   return sessionReplayRows(rows, { name: () => getCompanionSettings().displayName });
 }
 
+/** What a Run Attempt records so a later one can resume its transcript (parsePiRunResumeToken). */
+export interface PiRunResumeToken { v: 1; engine: 'pi-sdk'; scopeAttemptId: string; scopeProfileHash: string | null }
+
+const RUN_TOKEN_PREFIX = 'pi-run:v1:';
+
+/** The token's fields when `value` is a well-formed one; null otherwise (never throws). */
+export function parsePiRunResumeToken(value: unknown): PiRunResumeToken | null {
+  const token = value as Partial<PiRunResumeToken> | null;
+  if (!token || typeof token !== 'object' || token.v !== 1 || token.engine !== 'pi-sdk'
+    || typeof token.scopeAttemptId !== 'string' || !token.scopeAttemptId
+    || (token.scopeProfileHash !== null && typeof token.scopeProfileHash !== 'string')) return null;
+  return { v: 1, engine: 'pi-sdk', scopeAttemptId: token.scopeAttemptId, scopeProfileHash: token.scopeProfileHash };
+}
+
 export class PiSdkSession extends PiSession {
   private sdkHarness: any;
-  constructor(id: string, private readonly sdkDeps: PiSessionDeps) { super(id, sdkDeps); }
+  /** A Run's session names its transcript scope: the Attempt's own, or the one it resumed. Chats name none. */
+  readonly nativeSessionId: string | null;
+  private readonly runScopeToken: PiRunResumeToken | null;
+  constructor(id: string, private readonly sdkDeps: PiSessionDeps) {
+    super(id, sdkDeps);
+    if (isRunOwner(this.owner) && !isPiEphemeralSession(sdkDeps)) {
+      const scope = piSdkScopeOf(id, sdkDeps);
+      this.runScopeToken = { v: 1, engine: 'pi-sdk', scopeAttemptId: scope.id, scopeProfileHash: scope.profileHash };
+      this.nativeSessionId = `${RUN_TOKEN_PREFIX}${scope.id}`;
+    } else {
+      this.runScopeToken = null;
+      this.nativeSessionId = null;
+    }
+  }
+
+  /** The scope token of a Run session; null for a chat, which resumes by its node id. */
+  getNativeResumeToken(): JsonValue {
+    return this.runScopeToken ? { ...this.runScopeToken } : null;
+  }
 
   protected override async createHarness(core: any, options: any, features: PiSdkFeatures): Promise<any> {
     return this.sdkHarness = await createPiSdkHarness(this.id, this.sdkDeps, core, options, features);

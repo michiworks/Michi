@@ -96,11 +96,6 @@ test('two managers are isolated, including their session directories', () => {
   assert.equal(right.sessions.get('n'), undefined);
 });
 
-test('the manager exposes the directory it was given', () => {
-  const sessions = createSessionDirectory({ enforceUserOwnership: () => false });
-  assert.equal(createRuntimeManager({ sessions }).sessions, sessions);
-});
-
 function stateful(id: string): AgentSession {
   return {
     id, runtimeId: 'kiro', getHistory: () => [], getPendingAssistant: () => undefined,

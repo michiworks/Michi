@@ -72,6 +72,9 @@ describe('AgentCapabilityCatalog', () => {
       new BuiltinAgentCapabilitySource(), new AgentRunToolCapabilitySource(),
     ], () => true);
     assert.ok(enabled.list('owner-a', 'ws-a').some((item) => item.id === 'spawn_agent'));
+    for (const name of ['external_list_tools', 'external_call_tool']) {
+      assert.ok(enabled.list('owner-a', 'ws-a').some(item => item.id === name));
+    }
     const snapshot = enabled.resolve({
       ownerUserId: 'owner-a', workspaceId: 'ws-a', definitionScope: 'workspace',
       toolRefs: ['spawn_agent'], skillRefs: [], mcpServerRefs: [],

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ToolCallState } from '../../../state/chatTypes';
 import { michiToolNamed, normalizeToolResultEnvelope } from '../../../lib/turnPageReceipt';
-import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
+import { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import {
   answerDelegationDraft, fetchDelegationDraft, proposedDelegationDraftId, type DelegationDraftView,
 } from '../../../services/api/delegationPolicies';
-import { SubagentIcon } from '../icons';
-import { DelegationPolicyCard, POLICY_CHANGED } from './DelegationPolicyCard';
+import { Button } from '../../ui/controls';
+import { uiOnlyRefusalMessage } from '../pages/settings/uiOnlyRefusal';
+import { DelegationKindIcon, DelegationPolicyCard, POLICY_CHANGED } from './DelegationPolicyCard';
 
 const TOOL_NAMES = ['propose_delegation_policy'] as const;
 
@@ -22,13 +23,14 @@ function draftIds(tools: readonly ToolCallState[]): string[] {
 
 type Load = 'loading' | 'failed' | 'retrying';
 
-/** A draft that could not be fetched: one line, not an empty space under the reply. */
+/** A draft that could not be fetched: one row, not an empty space under the reply. */
 function LoadError({ retrying, onRetry }: { retrying: boolean; onRetry: () => void }) {
   return (
-    <article className="mm-card is-compact" data-testid="delegation-policy-card-error" aria-label="Delegation policy, couldn't load">
-      <span className="eb"><span className="ic"><SubagentIcon /></span>Delegation policy</span>
-      <span className="msg">Couldn&apos;t load it</span>
-      <button type="button" className="linkbtn" disabled={retrying} onClick={onRetry}>{retrying ? 'Loading…' : 'Retry'}</button>
+    <article className="workflow-run-card mm-card is-compact" data-testid="delegation-policy-card-error" aria-label="Delegation policy, couldn't load">
+      <DelegationKindIcon />
+      <h3 className="title ellip">Delegation</h3>
+      <span className="gone">Couldn&apos;t load it</span>
+      <Button variant="ghost" size="sm" disabled={retrying} onClick={onRetry}>{retrying ? 'Loading…' : 'Retry'}</Button>
     </article>
   );
 }
@@ -58,6 +60,7 @@ const ConnectedDraftCard = React.memo(function ConnectedDraftCard({ draftId, con
       // Answered meanwhile (another window): the card shows that answer.
       const draft = result.ok ? result.value : 'answered' in result.refusal ? result.refusal.answered : null;
       if (draft) setView((previous) => previous && { ...previous, draft });
+      else if (!result.ok && 'uiOnly' in result.refusal) setError(uiOnlyRefusalMessage({ remote: !isLocalConnectionId(connectionId) }));
       else setError(POLICY_CHANGED);
     }, () => setError(action === 'confirm' ? 'Could not save. Try again.' : 'Could not discard. Try again.'))
       .finally(() => setPending(undefined));

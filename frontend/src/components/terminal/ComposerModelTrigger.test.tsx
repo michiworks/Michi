@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerModelTrigger } from './ComposerModelTrigger';
 import type { AgentCapabilities } from '../../services/api';
@@ -44,6 +44,35 @@ describe('ComposerModelTrigger — Ultracode', () => {
   });
 });
 
+describe("ComposerModelTrigger — maker's mark", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const media = () => vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+
+  it("puts the model's mark before its name on the chip", () => {
+    media();
+    trigger();
+    const chip = screen.getByRole('button', { name: /Model settings/ });
+    const mark = chip.querySelector('[data-model-mark]');
+    expect(mark?.getAttribute('data-model-mark')).toBe('claude');
+    expect(mark?.nextElementSibling?.className).toBe('t-chip-label');
+  });
+
+  it("shows only the mark on a phone: Kiro's for Kiro, the chip when the maker is unknown, and no effort", () => {
+    vi.stubGlobal('innerWidth', 390);
+    media();
+    const kiro = trigger({ resolvedBinding: { runtime: 'kiro', model: 'opus', reasoning: 'high', provider: undefined, source: 'node' } });
+    const chip = screen.getByRole('button', { name: /Model settings/ });
+    expect(chip.className).toMatch(/is-icon/);
+    expect(chip.querySelector('[data-model-mark]')?.getAttribute('data-model-mark')).toBe('kiro');
+    expect(chip.querySelector('.composer-model-trigger-effort')).toBeNull();
+    expect(chip.textContent).toBe('');
+    expect(chip.getAttribute('aria-label')).toMatch(/High effort/);
+    kiro.unmount();
+    trigger({ resolvedBinding: { runtime: 'custom', model: 'default', reasoning: undefined, provider: undefined, source: 'node' }, providerModels: [] });
+    expect(screen.getByRole('button', { name: /Model settings/ }).querySelector('[data-model-mark]')?.getAttribute('data-model-mark')).toBe('chip');
+  });
+});
+
 describe('ComposerModelTrigger — speed tier', () => {
   beforeEach(() => { vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })); });
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -82,5 +111,27 @@ describe('ComposerModelTrigger — tray', () => {
     tray.unmount();
     trigger({ toolbarTier: 2 });
     expect(screen.getByRole('button', { name: /Model settings/ }).className).toMatch(/is-icon/);
+  });
+});
+
+describe('ComposerModelTrigger — phone keyboard', () => {
+  beforeEach(() => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); delete (window as { visualViewport?: unknown }).visualViewport; });
+
+  it('leaves focus in the field a press finds the keyboard up for', () => {
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    trigger();
+    const chip = screen.getByRole('button', { name: /Model settings/ });
+    field.focus();
+    expect(fireEvent.mouseDown(chip)).toBe(true);
+    viewport.height = window.innerHeight - 300;
+    expect(fireEvent.mouseDown(chip)).toBe(false);
+    field.remove();
   });
 });

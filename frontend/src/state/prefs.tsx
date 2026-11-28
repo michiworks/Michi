@@ -1,9 +1,9 @@
 import React, { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PALETTES, type TerminalPalette } from '../components/terminal/tokens';
-import { fetchPrefs, savePrefs } from '../services/api';
+import { fetchPrefs, savePrefs, type PrefsSave } from '../services/api';
 // The level PUT lives with the other prefs calls (W3-F3-review #2): tests that keep a provider
 // mounted mock this module, and the shared test setup answers its path for those that do not.
-import { putChatNotificationLevel, savePermissionSettings, type ChatNotificationLevelWrite } from '../services/api/prefs';
+import { putChatNotificationLevel, saveUiOnlyPrefs, savePermissionSettings, type ChatNotificationLevelWrite, type UiOnlyPrefsWrite } from '../services/api/prefs';
 import { setAttentionPreferences } from '../services/attention/policy';
 import {
   isChatNotificationLevel,
@@ -11,10 +11,12 @@ import {
   SERVER_PREF_KEYS,
   CHAT_SETTINGS_CHANGED_EVENT,
   SERVER_PREF_DEFAULTS,
+  UI_ONLY_SERVER_PREFS,
   isMessageTextSize,
   type ChatNotificationLevel,
   type ChatPermissionSettings,
   type ChatPermissionMode,
+  type PrefsWrite,
   type ServerPrefKey,
 } from 'michi-shared';
 import { SIDEBAR_ROW_STYLES, type SidebarRowStyle } from '../components/terminal/sidebarRowStyle';
@@ -40,9 +42,9 @@ export type SidebarView = 'structure' | 'activity';
  *    language label. */
 export type CodeBlockStyle = 'hairline' | 'header';
 
-/** UI font presets the user can A/B test. Each preset resolves to a full
- *  CSS font-family stack in the effect that sets `--ui-font`. Order matches
- *  the picker order in Settings → Interface font. */
+/** UI font presets the user can A/B test. Each preset sets `--ui-face`,
+ *  from which index.css builds the sans stacks, and `--font-mono`. Order
+ *  matches the picker order in Settings → Interface font. */
 export type UiFont = 'IBM Plex Sans' | 'Inter' | 'Geist';
 
 export const UI_FONT_OPTS: readonly UiFont[] = [
@@ -64,6 +66,9 @@ export type PhoneTextSize = 's' | 'm' | 'l';
 
 const PHONE_TEXT_SIZE_OPTS: readonly PhoneTextSize[] = ['s', 'm', 'l'] as const;
 
+/** How a diff lays its two sides out (DiffView). */
+export type DiffLayout = 'unified' | 'split';
+
 export interface Prefs {
   /** Show Pages recommendations and custom content on Home. */
   homeRecommendations: boolean;
@@ -75,11 +80,12 @@ export interface Prefs {
    *  Resolve via `resolveAccent(prefs, palette)` from `tokens.ts`. */
   terminalAccentOverrides: Partial<Record<TerminalPalette, string>>;
   /** Interface font — every UI element (sidebar, tabs, dialogs, buttons, kbd
-   *  hints, badges, code blocks). Drives --ui-font. Message bodies are
-   *  controlled separately by the .terminal-message CSS scope. */
+   *  hints, badges, code blocks). Drives --ui-face (index.css builds
+   *  --ui-font and --message-latin-font from it), --font-mono and
+   *  --message-code-font. */
   uiFont: UiFont;
-  /** Message body Latin font — assistant prose + user bubble. Drives
-   *  --message-latin-font and --message-code-font. CJK stays PingFang. */
+  /** Message body Latin font, no longer read: message text follows uiFont
+   *  (owner, 2026-11-24). Kept so saved prefs still parse. */
   messageFont: MessageFont;
   /** Body text size for chat messages (user + assistant). Drives --message-body-size. */
   messageFontSize: number;
@@ -171,10 +177,19 @@ export interface Prefs {
   enableKiroSidecarTitles: boolean;
   /** When true, ask kiro to end every reply by calling set_follow_ups. Disable to skip the 2-5s tail latency when you don't use follow-up suggestions. */
   enableFollowUps: boolean;
+  /** How many of an answer's follow-ups show, 1–3 (Settings shows 0 for
+   *  enableFollowUps off). Display only: the agent still writes three. */
+  followUpCount: number;
+  /** On a phone, follow-ups start open; folded otherwise. */
+  expandFollowUpsOnPhone: boolean;
   /** Settings › Experimental: chats may hand work to Agent Runs. */
   enableAgentRuns: boolean;
+  /** Settings › Experimental: script workflows; on only with Agent Runs. Only the Michi app changes it (UI_ONLY_SERVER_PREFS). */
+  enableScriptWorkflows: boolean;
   /** Settings › Experimental: Artifacts become pages (docs/features/unified-pages.md). */
   enableUnifiedPages: boolean;
+  /** Michi reads a new revision of a CR waiting on the user's review by itself (off by default). */
+  reviewAutoRead: boolean;
   /** Settings › Runtime & model › Your instructions: how agents should work with
    *  the user, given to new chats on every runtime. Empty: none. */
   userInstructions: string;
@@ -219,6 +234,10 @@ export interface Prefs {
    *  fresh install with no workspaces. Existing users (any workspace) are
    *  auto-migrated to "done" so upgrades don't pop the wizard. */
   onboardingCompletedAt: number | null;
+  /** Every diff's layout, line wrapping and whitespace folding (DiffView): one choice for all. */
+  diffLayout: DiffLayout;
+  diffWrap: boolean;
+  diffIgnoreWhitespace: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -240,6 +259,9 @@ export const DEFAULT_PREFS: Prefs = {
   sidebarThreadLimit: 5,
   workspaceOrder: [],
   onboardingCompletedAt: null,
+  diffLayout: 'unified',
+  diffWrap: false,
+  diffIgnoreWhitespace: false,
 };
 
 /**
@@ -290,8 +312,12 @@ export const PREF_STORAGE = {
   quoteMaxLines: 'local',
   enableKiroSidecarTitles: 'server',
   enableFollowUps: 'server',
+  followUpCount: 'server',
+  expandFollowUpsOnPhone: 'server',
   enableAgentRuns: 'server',
+  enableScriptWorkflows: 'server',
   enableUnifiedPages: 'server',
+  reviewAutoRead: 'server',
   userInstructions: 'server',
   claudePromptCacheTtl: 'server',
   claudeSubagentModel: 'server',
@@ -305,6 +331,10 @@ export const PREF_STORAGE = {
   sidebarExpanded: 'local',
   workspaceOrder: 'local',
   onboardingCompletedAt: 'local',
+  // Split needs a wide window: a phone and a desktop each keep their own.
+  diffLayout: 'local',
+  diffWrap: 'local',
+  diffIgnoreWhitespace: 'local',
 } as const satisfies Record<keyof Prefs, 'server' | 'local' | 'permissions'>;
 
 export function normalizeKiroSidecarTitlesPreference(value: unknown): boolean {
@@ -348,8 +378,10 @@ export const PREFS_KEY = 'michi:v1:prefs';
 const VALID_PALETTES: ReadonlySet<TerminalPalette> = new Set([
   'bone',
   'slate',
+  'white',
   'monokai',
   'gruvbox',
+  'black',
 ]);
 
 const MESSAGE_FONT_OPTS: readonly MessageFont[] = ['Source Serif 4', 'Geist'];
@@ -379,6 +411,8 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   delete (merged as { bypassPermissions?: unknown }).bypassPermissions;
   merged.linkOpenTarget = merged.linkOpenTarget === 'external' ? 'external' : 'internal';
   merged.paneWidthMode = normalizePaneWidthMode(merged.paneWidthMode);
+  if (![1, 2, 3].includes(merged.followUpCount)) merged.followUpCount = DEFAULT_PREFS.followUpCount;
+  if (typeof merged.expandFollowUpsOnPhone !== 'boolean') merged.expandFollowUpsOnPhone = DEFAULT_PREFS.expandFollowUpsOnPhone;
   delete (merged as { theme?: string }).theme;
   if (!VALID_PALETTES.has(merged.terminalPalette)) {
     merged.terminalPalette = DEFAULT_PREFS.terminalPalette;
@@ -484,7 +518,9 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   }
   if (typeof merged.digestEnabled !== 'boolean') merged.digestEnabled = DEFAULT_PREFS.digestEnabled;
   if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
+  if (typeof merged.enableScriptWorkflows !== 'boolean') merged.enableScriptWorkflows = DEFAULT_PREFS.enableScriptWorkflows;
   if (typeof merged.enableUnifiedPages !== 'boolean') merged.enableUnifiedPages = DEFAULT_PREFS.enableUnifiedPages;
+  if (typeof merged.reviewAutoRead !== 'boolean') merged.reviewAutoRead = DEFAULT_PREFS.reviewAutoRead;
   if (typeof merged.userInstructions !== 'string') merged.userInstructions = DEFAULT_PREFS.userInstructions;
   if (merged.claudePromptCacheTtl !== '1h' && merged.claudePromptCacheTtl !== '5m') {
     merged.claudePromptCacheTtl = DEFAULT_PREFS.claudePromptCacheTtl;
@@ -521,6 +557,9 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   ) {
     merged.onboardingCompletedAt = DEFAULT_PREFS.onboardingCompletedAt;
   }
+  if (merged.diffLayout !== 'unified' && merged.diffLayout !== 'split') merged.diffLayout = DEFAULT_PREFS.diffLayout;
+  if (typeof merged.diffWrap !== 'boolean') merged.diffWrap = DEFAULT_PREFS.diffWrap;
+  if (typeof merged.diffIgnoreWhitespace !== 'boolean') merged.diffIgnoreWhitespace = DEFAULT_PREFS.diffIgnoreWhitespace;
   return merged;
 }
 
@@ -533,6 +572,9 @@ function serverPrefsOf(prefs: Prefs, held: (key: ServerPrefKey) => boolean = () 
 
 // By value: a copy read from localStorage holds its own {} of accent overrides.
 const samePref = (a: unknown, b: unknown) => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
+
+/** The values a save found held instead of the sent ones; none when it reported none. */
+const conflictsOf = (outcome: PrefsSave): Record<string, unknown> => (outcome as Partial<PrefsSave>).conflicts ?? {};
 
 /** The server prefs that differ from those the backend holds; null when none do. */
 function unsavedServerPrefs(prefs: Prefs, saved: ServerPrefs): Record<string, unknown> | null {
@@ -633,6 +675,14 @@ interface PrefsContextValue {
   setPermissionSettings(settings: ChatPermissionSettings): Promise<void>;
   /** Saves a server pref now and shows it once the backend took it (ST-33); false when it did not. */
   saveServerPref<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<boolean>;
+  /**
+   * saveServerPref of a text the user writes whole (CHECKED_TEXT_PREFS): `changed`
+   * when the backend held a text this window did not have. That text is shown
+   * then, and saving again replaces it.
+   */
+  saveServerText<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<'saved' | 'changed' | 'failed'>;
+  /** saveServerPref of a pref only the Michi app may change (UI_ONLY_SERVER_PREFS), saying whether the backend refused it as not the app's. */
+  saveUiOnlyServerPref<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<UiOnlyPrefsWrite>;
   reset(): void;
   /** Reset only the terminal appearance fields to defaults. */
   resetTerminal(): void;
@@ -666,6 +716,13 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   const [backendRead, setBackendRead] = useState<'pending' | 'read' | 'failed'>('pending');
   // Server prefs the backend holds, as far as this window knows; saves send the rest.
   const savedRef = useRef<ServerPrefs>({});
+  // Why an unsaved server pref differs from savedRef, for PrefsWrite: a seed is this browser's
+  // cached value for a pref the backend lacked at the first read; a failed value was sent once and
+  // not saved, so sending it again is automatic. Anything else is a change made here.
+  const seedsRef = useRef(new Map<ServerPrefKey, unknown>());
+  const failedRef = useRef(new Map<ServerPrefKey, unknown>());
+  // Bumped when a save of server prefs settles, so a read it overtook is not taken as newer.
+  const serverWriteRevision = useRef(0);
 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
@@ -706,6 +763,11 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       // value only when it is not, so an untouched default does not become the
       // value every other browser takes.
       savedRef.current = serverPrefsOf(backend);
+      if (hadLocal) {
+        const shown = prefsRef.current;
+        seedsRef.current = new Map(SERVER_PREF_KEYS.filter((key) => !(key in remote)
+          && samePref(shown[key], initialPrefs[key]) && !samePref(initialPrefs[key], backend[key])).map((key) => [key, initialPrefs[key]]));
+      }
       setPrefs((prev) => {
         const read = hadLocal
           ? { ...prev, ...normalizePermissionPrefs(remote), ...serverPrefsOf(backend, (key) => key in remote) }
@@ -721,14 +783,28 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let disposed = false;
-    // The level the backend holds, when it is not the one this window last knew there (Michi's
-    // companion_set_notifications, or another window): taken, unless a change made here is unsaved.
-    const adoptLevel = (remote: Record<string, unknown>) => {
-      const level = remote.notifications;
-      const known = savedRef.current.notifications;
-      if (!isChatNotificationLevel(level) || level === known) return;
-      savedRef.current = { ...savedRef.current, notifications: level };
-      setPrefs((prev) => (prev.notifications === known ? { ...prev, notifications: level } : prev));
+    // Each server pref the backend holds that is not what this window last knew there (another
+    // window, an agent, a machine whose settings were merged in): taken unless changed here since.
+    // A value this window would only send automatically (a seed, a resend) is not such a change:
+    // the backend no longer lacks the pref or holds its base, so it would refuse it. A change made
+    // here and not saved yet stays, and goes over the value now known.
+    const adoptServerPrefs = (remote: Record<string, unknown>) => {
+      const backend = normalizePrefs(remote);
+      const known = savedRef.current;
+      // A key the backend lacks is a value no one chose there, not a change (a seed may still go).
+      const changed = SERVER_PREF_KEYS.filter((key) => key in remote && !samePref(backend[key], known[key]));
+      if (changed.length === 0) return;
+      const yielding = new Map(changed.map((key) => [key, [known[key],
+        ...[seedsRef.current, failedRef.current].filter((sent) => sent.has(key)).map((sent) => sent.get(key))]]));
+      for (const key of changed) {
+        seedsRef.current.delete(key);
+        failedRef.current.delete(key);
+      }
+      savedRef.current = { ...known, ...serverPrefsOf(backend, (key) => changed.includes(key)) };
+      setPrefs((prev) => {
+        const taken = changed.filter((key) => (yielding.get(key) ?? []).some((value) => samePref(prev[key], value)));
+        return taken.length > 0 ? { ...prev, ...serverPrefsOf(backend, (key) => taken.includes(key)) } : prev;
+      });
     };
     let refreshSequence = 0;
     const refresh = () => {
@@ -738,15 +814,15 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       }
       const sequence = ++refreshSequence;
       const revision = permissionWriteRevision.current;
+      const writes = serverWriteRevision.current;
       void fetchPrefs().then((remote) => {
         if (disposed || sequence !== refreshSequence || !remote) return;
-        adoptLevel(remote);
-        const size = remote.messageFontSize;
-        const known = savedRef.current.messageFontSize;
-        if (isMessageTextSize(size) && known !== undefined && known !== size) {
-          savedRef.current = { ...savedRef.current, messageFontSize: size };
-          setPrefs(prev => prev.messageFontSize === known ? { ...prev, messageFontSize: size } : prev);
+        // A save settled meanwhile: this answer may be from before it, so it is read again.
+        if (writes !== serverWriteRevision.current) {
+          refresh();
+          return;
         }
+        adoptServerPrefs(remote);
         if (revision !== permissionWriteRevision.current) return;
         // An incomplete answer is not the backend's setting.
         if (typeof remote.globalPermissions !== 'boolean' || !isChatPermissionMode(remote.permissionMode)) return;
@@ -769,6 +845,46 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // The PrefsWrite of `unsaved`: each value as a seed, an automatic resend or an edit (seedsRef, failedRef),
+  // with what this window took the backend to hold for the last two.
+  const writeOf = useCallback((unsaved: Record<string, unknown>): PrefsWrite => {
+    const parts: Required<PrefsWrite> = { edits: {}, auto: {}, seeds: {}, base: {} };
+    for (const [key, value] of Object.entries(unsaved) as [ServerPrefKey, unknown][]) {
+      if (seedsRef.current.has(key) && samePref(seedsRef.current.get(key), value)) {
+        parts.seeds[key] = value;
+        continue;
+      }
+      const resend = failedRef.current.has(key) && samePref(failedRef.current.get(key), value);
+      (resend ? parts.auto : parts.edits)[key] = value;
+      parts.base[key] = savedRef.current[key];
+    }
+    return Object.fromEntries(Object.entries(parts).filter(([, part]) => Object.keys(part).length > 0));
+  }, []);
+
+  // What a save of `sent` came to. Not saved: each value goes again with the next save, as a resend.
+  // Saved: the backend holds each sent value, or for a conflict the value it held instead, which
+  // is shown unless the pref changed here since.
+  const settle = useCallback((sent: Record<string, unknown>, outcome: PrefsSave | null) => {
+    const keys = Object.keys(sent) as ServerPrefKey[];
+    if (!outcome) {
+      for (const key of keys) if (!seedsRef.current.has(key)) failedRef.current.set(key, sent[key]);
+      return;
+    }
+    for (const key of keys) {
+      seedsRef.current.delete(key);
+      failedRef.current.delete(key);
+    }
+    const conflicts = conflictsOf(outcome);
+    const held = serverPrefsOf(normalizePrefs(conflicts), (key) => key in conflicts);
+    serverWriteRevision.current += 1;
+    savedRef.current = { ...savedRef.current, ...sent, ...held };
+    if (Object.keys(held).length === 0) return;
+    setPrefs((prev) => {
+      const taken = Object.entries(held).filter(([key]) => samePref(prev[key as ServerPrefKey], sent[key]));
+      return taken.length > 0 ? { ...prev, ...Object.fromEntries(taken) } : prev;
+    });
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !keepLocalCopy) return;
     const handle = setTimeout(() => {
@@ -780,12 +896,10 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
       if (backendRead === 'pending') return;
       const unsaved = unsavedServerPrefs(prefs, savedRef.current);
       if (!unsaved) return;
-      void savePrefs(unsaved).then((saved) => {
-        if (saved) savedRef.current = { ...savedRef.current, ...unsaved };
-      });
+      void savePrefs(writeOf(unsaved)).then((outcome) => settle(unsaved, outcome));
     }, 500);
     return () => clearTimeout(handle);
-  }, [prefs, backendRead, keepLocalCopy]);
+  }, [prefs, backendRead, keepLocalCopy, writeOf, settle]);
 
   // DESIGN-v2 §5.2: while no Michi window is open, the backend sends the approval, question and
   // reply notices this window would have, by this same level. It gets the level at start (once
@@ -872,56 +986,41 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Resolve preset → full CSS font-family stack. Sans presets all share
-    // the same `--ui-cjk-font` tail so CJK text renders identically across
-    // them; only the Latin glyphs change. Mono preset has no CJK tail —
+    // Resolve preset → its face. index.css builds the sans stacks from
+    // --ui-face, with the CJK tail of the nearest lang, so only the Latin
+    // glyphs change between presets. Mono preset has no CJK tail —
     // CJK in mono looks broken, so we drop it.
     // --cjk-alias (index.css, fonts.css) draws CJK at full size ahead of system-ui.
-    const sansTail = `var(--cjk-alias), system-ui, -apple-system, sans-serif, var(--ui-cjk-font)`;
     const plexMono = `'IBM Plex Mono', var(--cjk-alias), Menlo, ui-monospace, monospace`;
-    // Each preset declares both its UI stack and its paired mono stack.
+    // Each preset declares both its UI face and its paired mono stack.
     // Mono is used by code blocks, tool calls, tabular numbers — Geist
     // pairs with Geist Mono; the others fall back to IBM Plex Mono.
-    const [stack, monoStack]: [string, string] = (() => {
+    const [face, monoStack]: [string, string] = (() => {
       switch (prefs.uiFont) {
         case 'IBM Plex Sans':
-          return [`'IBM Plex Sans', ${sansTail}`, plexMono];
+          return [`'IBM Plex Sans'`, plexMono];
         case 'Inter':
-          return [`'Inter', ${sansTail}`, plexMono];
+          return [`'Inter'`, plexMono];
         // 'Geist', the default. PrefsProvider is outside the error boundary: never throw here.
         default:
-          return [`'Geist', ${sansTail}`, `'Geist Mono', ${plexMono}`];
+          return [`'Geist'`, `'Geist Mono', ${plexMono}`];
       }
     })();
-    document.documentElement.style.setProperty('--ui-font', stack);
+    document.documentElement.style.setProperty('--ui-face', face);
     document.documentElement.style.setProperty('--font-mono', monoStack);
   }, [prefs.uiFont]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    // Resolve the message-font preset → Latin body stack + paired code stack.
-    // CJK is untouched: .terminal-message appends `, var(--message-cjk-font)`.
-    // Code (inline + fenced blocks) is always monospace so diagrams/tables
-    // stay aligned: 'Geist' pairs Geist Sans prose with Geist Mono; 'Source
-    // Serif 4' pairs the serif body with IBM Plex Mono.
-    const [latin, code]: [string, string] = (() => {
-      switch (prefs.messageFont) {
-        case 'Source Serif 4':
-          return [
-            `'Source Serif 4', Georgia, serif`,
-            `'IBM Plex Mono', 'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace`,
-          ];
-        // 'Geist', the default, as for the interface font.
-        default:
-          return [
-            `'Geist', var(--cjk-alias), system-ui, -apple-system, sans-serif`,
-            `'Geist Mono', var(--cjk-alias), 'IBM Plex Mono', Menlo, ui-monospace, monospace`,
-          ];
-      }
-    })();
-    document.documentElement.style.setProperty('--message-latin-font', latin);
+    // Message text follows the interface font (owner, 2026-11-24, Q14): the
+    // body takes --ui-face (index.css builds --message-latin-font from it)
+    // and code its paired mono, as the interface does. messageFont is no
+    // longer read.
+    const code = prefs.uiFont === 'IBM Plex Sans' || prefs.uiFont === 'Inter'
+      ? `'IBM Plex Mono', 'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace`
+      : `'Geist Mono', var(--cjk-alias), 'IBM Plex Mono', Menlo, ui-monospace, monospace`;
     document.documentElement.style.setProperty('--message-code-font', code);
-  }, [prefs.messageFont]);
+  }, [prefs.uiFont]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -939,12 +1038,34 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     setPrefs((prev) => ({ ...prev, globalPermissions: saved.global, permissionMode: saved.mode, permissionApproveForMe: saved.mode === 'ask' && saved.approveForMe === true }));
   }, []);
 
-  const saveServerPref = useCallback(async <K extends ServerPrefKey>(key: K, value: Prefs[K]) => {
-    if (!await savePrefs({ [key]: value })) return false;
+  // A pref only the UI may change goes with this window's UI token (backend/src/routes/middleware/uiToken.ts).
+  const saveUiOnlyServerPref = useCallback(async <K extends ServerPrefKey>(key: K, value: Prefs[K]) => {
+    const write = await saveUiOnlyPrefs({ [key]: value });
+    if (write !== 'saved') return write;
+    serverWriteRevision.current += 1;
     savedRef.current = { ...savedRef.current, [key]: value };
     setPrefs((prev) => ({ ...prev, [key]: value }));
-    return true;
+    return write;
   }, []);
+
+  const saveServerText = useCallback(async <K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<'saved' | 'changed' | 'failed'> => {
+    if (UI_ONLY_SERVER_PREFS.includes(key)) return await saveUiOnlyServerPref(key, value) === 'saved' ? 'saved' : 'failed';
+    const outcome = await savePrefs({ edits: { [key]: value }, base: { [key]: savedRef.current[key] } });
+    if (!outcome) return 'failed';
+    seedsRef.current.delete(key);
+    failedRef.current.delete(key);
+    const conflicts = conflictsOf(outcome);
+    const changed = key in conflicts;
+    const shown = changed ? normalizePrefs({ [key]: conflicts[key] })[key] : value;
+    serverWriteRevision.current += 1;
+    savedRef.current = { ...savedRef.current, [key]: shown };
+    setPrefs((prev) => ({ ...prev, [key]: shown }));
+    return changed ? 'changed' : 'saved';
+  }, [saveUiOnlyServerPref]);
+
+  const saveServerPref = useCallback(async <K extends ServerPrefKey>(key: K, value: Prefs[K]) => (
+    await saveServerText(key, value) === 'saved'
+  ), [saveServerText]);
 
   const reset = useCallback(() => {
     setPrefs((prev) => ({ ...DEFAULT_PREFS, globalPermissions: prev.globalPermissions, permissionMode: prev.permissionMode, permissionApproveForMe: prev.permissionApproveForMe }));
@@ -977,8 +1098,8 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ prefs, setPref, setPermissionSettings, saveServerPref, reset, resetTerminal }),
-    [prefs, setPref, setPermissionSettings, saveServerPref, reset, resetTerminal],
+    () => ({ prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref, reset, resetTerminal }),
+    [prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref, reset, resetTerminal],
   );
 
   return (
@@ -1042,6 +1163,39 @@ export function usePanelWidth(key: string): {
     setPref?.('panelWidths', rest);
   }, [key, setPref, widths]);
   return useMemo(() => (ctx ? { width: widths?.[key], set, reset } : null), [ctx, widths, key, set, reset]);
+}
+
+export interface DiffViewPrefs {
+  layout: DiffLayout;
+  wrap: boolean;
+  ignoreWhitespace: boolean;
+}
+
+/**
+ * Every diff's layout, wrapping and whitespace folding, and their setter. Outside a PrefsProvider
+ * (isolated mounts) the choice lives in the calling component.
+ */
+export function useDiffViewPrefs(): DiffViewPrefs & { set(patch: Partial<DiffViewPrefs>): void } {
+  const ctx = usePrefsContext();
+  const [isolated, setIsolated] = useState<DiffViewPrefs>({
+    layout: DEFAULT_PREFS.diffLayout,
+    wrap: DEFAULT_PREFS.diffWrap,
+    ignoreWhitespace: DEFAULT_PREFS.diffIgnoreWhitespace,
+  });
+  const setPref = ctx?.setPref;
+  const layout = ctx ? ctx.prefs.diffLayout : isolated.layout;
+  const wrap = ctx ? ctx.prefs.diffWrap : isolated.wrap;
+  const ignoreWhitespace = ctx ? ctx.prefs.diffIgnoreWhitespace : isolated.ignoreWhitespace;
+  const set = useCallback((patch: Partial<DiffViewPrefs>) => {
+    if (!setPref) {
+      setIsolated((previous) => ({ ...previous, ...patch }));
+      return;
+    }
+    if (patch.layout !== undefined) setPref('diffLayout', patch.layout);
+    if (patch.wrap !== undefined) setPref('diffWrap', patch.wrap);
+    if (patch.ignoreWhitespace !== undefined) setPref('diffIgnoreWhitespace', patch.ignoreWhitespace);
+  }, [setPref]);
+  return useMemo(() => ({ layout, wrap, ignoreWhitespace, set }), [layout, wrap, ignoreWhitespace, set]);
 }
 
 /** Home also supports isolated previews outside the app provider. */

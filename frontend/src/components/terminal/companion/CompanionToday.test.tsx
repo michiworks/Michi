@@ -7,6 +7,9 @@ import { getCompanionPanelState, openCompanionPanel, resetCompanionPanelForTests
 import { resetCompanionStoreForTests } from '../../../state/companion/companionStore';
 import { companionItem, companionSnapshot } from '../../../test/companionFixtures';
 import { CompanionToday } from './CompanionToday';
+import { ChatNodeStoreContext } from '../../../state/chatStore';
+import type { ChatNodeState } from '../../../state/chatTypes';
+import { noteEndedWaits, resetEndedWaitsForTest } from '../../../state/endedWaits';
 
 const mocks = vi.hoisted(() => ({
   seen: vi.fn(),
@@ -62,24 +65,54 @@ beforeEach(() => {
   hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   for (const mock of [mocks.seen, mocks.act, mocks.check, mocks.addReminder, mocks.setReminder, mocks.toast, mocks.toast.error]) mock.mockReset();
 });
-afterEach(() => hasFocus.mockRestore());
+afterEach(() => { hasFocus.mockRestore(); resetEndedWaitsForTest(); });
 
 describe('the Today tab', () => {
   it('counts what waits on the user and is those rows: the header can never disagree with them', () => {
     today();
     expect(screen.getByRole('heading', { name: '2 waiting on you' })).toBeTruthy();
-    const waiting = screen.getByRole('region', { name: 'Waiting on you' });
+    const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
     // Nothing is waiting behind a fold here: the two rows are the two things.
-    expect(within(waiting).queryByRole('button', { name: /more waiting on you/ })).toBeNull();
+    expect(within(waiting).queryByRole('button', { name: /more need you/ })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Today’s brief' })).toBeNull();
+  });
+
+  it('lets a conversation’s approval go in the commit that answers it in this window', () => {
+    const approving = { nodeId: 'n1', messages: [], pendingPermission: { requestId: 1, title: 'git push', options: [] } } as unknown as ChatNodeState;
+    let nodes: Record<string, ChatNodeState> = { n1: approving };
+    let version = 0;
+    const listeners = new Set<() => void>();
+    const store = {
+      getNode: (id: string) => nodes[id], getNodes: () => nodes, subscribeNode: () => () => {}, subscribe: () => () => {},
+      getStructureVersion: () => version,
+      subscribeStructure: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    const waiting = companionItem('w', { source: 'michi', subtype: 'michi_waiting', severity: 'digest', title: 'Push dev', summary: 'Waiting for your approval: git push',
+      facts: { wait: 'approval', nodeId: 'n1', waitingSince: Date.now() - 8 * 60_000 } });
+    render(
+      <ChatNodeStoreContext.Provider value={store}>
+        <CompanionToday snapshot={companionSnapshot({ items: [waiting, ...items] })} arrivals={{}} onOpenItem={vi.fn()} onAsk={vi.fn()} onOpenSettings={vi.fn()} />
+      </ChatNodeStoreContext.Provider>,
+    );
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).getByText('Push dev')).toBeTruthy();
+
+    // The chat store's dispatch: it notes the end, then tells structural readers.
+    act(() => {
+      nodes = { n1: { ...approving, pendingPermission: null } };
+      noteEndedWaits('n1', approving, nodes.n1);
+      version += 1;
+      listeners.forEach((listener) => listener());
+    });
+    expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Push dev')).toBeNull();
+    expect(screen.getByRole('heading', { name: '2 waiting on you' })).toBeTruthy();
   });
 
   it('says it plainly when nothing waits', () => {
     today({ items: [] });
     expect(screen.getByRole('heading', { name: 'Nothing is waiting on you' })).toBeTruthy();
-    expect(screen.queryByRole('region', { name: 'Waiting on you' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
   it('folds the user’s own work and the rest away, and every folded row keeps its step', () => {
@@ -112,11 +145,11 @@ describe('the Today tab', () => {
         companionItem('r', { subtype: 'cr_review_requested', title: 'Review requested: CR-9', severity: 'digest', facts: { cr: 'CR-9', idleWorkdays: 2 } }),
       ],
     });
-    const waiting = screen.getByRole('region', { name: 'Waiting on you' });
+    const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(screen.getByRole('heading', { name: '4 waiting on you' })).toBeTruthy();
     expect(within(waiting).queryByText('CR-9 is waiting for your review')).toBeNull();
-    const spill = within(waiting).getByRole('button', { name: /more waiting on you/ });
-    expect(spill.textContent).toContain('1 more waiting on you');
+    const spill = within(waiting).getByRole('button', { name: /more need you/ });
+    expect(spill.textContent).toContain('1 more need you');
     expect(spill.textContent).toContain('1 row');
     fireEvent.click(spill);
     // The folded row is the same row, with the same step.

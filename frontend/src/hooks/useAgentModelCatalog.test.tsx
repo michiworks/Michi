@@ -4,14 +4,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../services/api', () => ({
   listAgentModels: vi.fn(),
 }));
+vi.mock('../services/api/agentRuntime', () => ({
+  peekAgentModels: vi.fn(),
+  peekRuntimeCatalog: vi.fn(),
+}));
 
 import { listAgentModels } from '../services/api';
+import { peekAgentModels, peekRuntimeCatalog } from '../services/api/agentRuntime';
 import { useAgentModelCatalog } from './useAgentModelCatalog';
 import { CATALOG_MAX_AGE_MS } from '../services/catalogRequestCache';
 
 describe('useAgentModelCatalog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(listAgentModels).mockReset();
+    vi.mocked(peekAgentModels).mockReset();
+    vi.mocked(peekRuntimeCatalog).mockReset();
   });
 
   afterEach(() => {
@@ -95,5 +103,36 @@ describe('useAgentModelCatalog', () => {
     view.rerender({ enabled: true });
     await waitFor(() => expect(view.result.current.models[0]?.id).toBe('new'));
     expect(listAgentModels).toHaveBeenLastCalledWith({ runtime: 'codex', provider: undefined, refresh: true, connectionId: 'local' });
+  });
+
+  it('shows a switched-to runtime\'s cached list at once while its own request runs', async () => {
+    let answer!: (value: { models: Array<{ id: string }>; sanitizedModel: string | null }) => void;
+    vi.mocked(listAgentModels).mockResolvedValueOnce({ models: [{ id: 'opus' }], sanitizedModel: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    vi.mocked(peekRuntimeCatalog).mockImplementation((_base, runtime, provider) => runtime === 'codex' && provider === 'openai'
+      ? { models: [{ id: 'gpt' }], providers: [], capabilities: { models: true } } as any : undefined);
+    const renders: Array<{ loading: boolean; models: string[] }> = [];
+    const view = renderHook(({ runtime, provider }) => {
+      const catalog = useAgentModelCatalog({ enabled: true, runtime, provider });
+      renders.push({ loading: catalog.loading, models: catalog.models.map(({ id }) => id) });
+      return catalog;
+    }, { initialProps: { runtime: 'claude', provider: 'anthropic' } });
+    await waitFor(() => expect(view.result.current.models).toEqual([{ id: 'opus' }]));
+    const before = renders.length;
+    view.rerender({ runtime: 'codex', provider: 'openai' });
+    expect(renders.slice(before).every(({ loading, models }) => !loading && models[0] === 'gpt')).toBe(true);
+    // The request still runs: it corrects a saved model the list no longer has.
+    await waitFor(() => expect(listAgentModels).toHaveBeenLastCalledWith({ runtime: 'codex', provider: 'openai', refresh: false, connectionId: 'local' }));
+    await act(async () => answer({ models: [{ id: 'gpt' }, { id: 'gpt-mini' }], sanitizedModel: 'gpt' }));
+    expect(view.result.current.models).toEqual([{ id: 'gpt' }, { id: 'gpt-mini' }]);
+  });
+
+  it('prefers the runtime\'s own last answer to a composer catalog of it', () => {
+    vi.mocked(listAgentModels).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(peekAgentModels).mockReturnValue({ models: [{ id: 'own' }], sanitizedModel: null } as any);
+    vi.mocked(peekRuntimeCatalog).mockReturnValue({ models: [{ id: 'composer' }], providers: [], capabilities: {} } as any);
+    const { result } = renderHook(() => useAgentModelCatalog({ enabled: true, runtime: 'kiro' }));
+    expect(result.current).toMatchObject({ loading: false, models: [{ id: 'own' }] });
+    expect(peekAgentModels).toHaveBeenCalledWith('kiro', undefined, 'local');
   });
 });

@@ -1,4 +1,5 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { SettingsFormFooter } from './SettingsSection';
 import { ChevronLeftIcon } from '../../icons';
 import {
   formatSkillFile, readSkillFileInfo, SKILL_NAME_MAX, validateLibrarySkill, withSkillFileFields, type SkillSummary,
@@ -38,6 +39,8 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
   const [tried, setTried] = useState(false);
   const [takenHere, setTakenHere] = useState<string | null>(null);
   const [refused, setRefused] = useState<string[]>([]);
+  const refusal = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (refused.length) refusal.current?.focus(); }, [refused]);
   const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const base = useId();
@@ -67,7 +70,10 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
       onSaved(editing ? await updateLibrarySkill(name, { content }, target) : await createLibrarySkill(name, { content }, target));
       notifySkillsChanged();
     } catch (reason) {
-      if (reason instanceof SkillsApiError && reason.code === 'name_taken') setTakenHere(name);
+      if (reason instanceof SkillsApiError && reason.code === 'name_taken') {
+        setTakenHere(name);
+        document.getElementById(fieldId('name'))?.focus();
+      }
       else if (reason instanceof SkillsApiError && reason.code === 'invalid_skill') setRefused(reason.problems.length > 0 ? reason.problems : [reason.message]);
       else setRefused([`Couldn’t ${editing ? 'save' : 'create'} the skill: ${errorText(reason)}.`]);
     } finally {
@@ -104,6 +110,7 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
     <p className="settings-history__detail-kind">{editing
       ? 'Other frontmatter keys in SKILL.md are kept as they are.'
       : `Saved to ${root ?? 'your library'}${machine ? ` on ${machine}` : ''}. Every runtime can use it.`}</p>
+    {refused.length > 0 && <div ref={refusal} tabIndex={-1} className="settings-history__error" role="alert"><ul>{[...new Set(refused)].map((text) => <li key={text}>{text}</li>)}</ul></div>}
     <div className="settings-section"><div className="settings-section__body">
       {!editing && field('name', 'Name', 'Lowercase letters, digits and hyphens. You run it as /name.', (props) =>
         <input {...props} className="ui-input" maxLength={SKILL_NAME_MAX} autoFocus spellCheck={false} autoComplete="off" placeholder="release-notes" />)}
@@ -115,10 +122,11 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
       {field('body', 'Instructions', 'Markdown. $ARGUMENTS is what you type after the command.', (props) =>
         <textarea {...props} className="ui-input skills-mono" rows={12} spellCheck={false} />)}
     </div></div>
-    {refused.length > 0 && <div className="settings-history__error" role="alert"><ul>{[...new Set(refused)].map((text) => <li key={text}>{text}</li>)}</ul></div>}
-    <div className="settings-history__detail-actions">
+
+    <SettingsFormFooter>
+      {refused.length > 0 && <span>{refused.length} {refused.length === 1 ? 'problem' : 'problems'}</span>}
       <Button type="submit" variant="primary" busy={saving} busyLabel={editing ? 'Saving…' : 'Creating…'}>{editing ? 'Save' : 'Create skill'}</Button>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-    </div>
+    </SettingsFormFooter>
   </form>;
 }

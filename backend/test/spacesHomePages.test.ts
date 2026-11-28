@@ -281,3 +281,22 @@ test('Waiting uses normal page move/delete operations and is never reinserted af
   closeDb(); initDb();
   assert.deepEqual(getSpacesHome(LOCAL).page.blocks.map(block => block.id), [note.id]);
 });
+
+test('a workspace home gets its page cards as a block once it has content, at the end, and a removed one stays removed', () => {
+  const empty = getWorkspaceHome('ws', LOCAL, 10);
+  assert.equal(empty.pagesBlock, undefined, 'an empty home is being written for the first time: the frame keeps the list');
+  assert.deepEqual(empty.page.blocks, []);
+  applyUserPageEdits({ pageId: empty.page.id, ownerUserId: LOCAL, revision: empty.page.revision, now: 11, ops: [
+    { op: 'insert', after: null, block: { type: 'callout', text: 'Where things stand' } },
+  ] });
+  const placed = getWorkspaceHome('ws', LOCAL, 12);
+  assert.equal(placed.pagesBlock, true);
+  assert.deepEqual(placed.page.blocks.map((block) => block.type === 'home-section' ? `home-section:${block.section}` : block.type), ['callout', 'home-section:pages']);
+  // Read again: no second block.
+  assert.equal(getWorkspaceHome('ws', LOCAL, 13).page.blocks.length, 2);
+  const section = placed.page.blocks[1]!;
+  applyUserPageEdits({ pageId: placed.page.id, ownerUserId: LOCAL, revision: getPage(placed.page.id, LOCAL).revision, now: 14, ops: [{ op: 'delete', id: section.id }] });
+  const removed = getWorkspaceHome('ws', LOCAL, 15);
+  assert.equal(removed.pagesBlock, true, 'the person removed it: the frame draws no list either');
+  assert.deepEqual(removed.page.blocks.map((block) => block.type), ['callout']);
+});

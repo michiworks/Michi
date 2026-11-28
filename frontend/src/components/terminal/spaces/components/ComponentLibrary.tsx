@@ -8,6 +8,7 @@ import { ComponentPreview } from './ComponentPreview';
 import { ComponentSourceAttribution } from './ComponentSourceAttribution';
 import { useVisiblePoll } from '../../../../state/visiblePoll';
 import './components.css';
+import { SkeletonList } from '../../../ui/Loading';
 
 export interface ComponentLibraryProps { workspaceId: string; connectionId: string; onClose?: () => void; onSaved?: (component: PageComponent) => void; onInsert?: (component: PageComponent, version: number) => void | Promise<void>; onInsertBlock?: (block: PageBlockInput) => Promise<void>; onOpenSource?: (source: PageComponentSource) => void | boolean | Promise<void | boolean> }
 const blank: PageComponentInput = { name: 'new-widget', description: 'A short description of this component.', code: 'const main = document.createElement("main");\nconst heading = document.createElement("h2");\nconst label = document.createElement("p");\nconst button = document.createElement("button");\nbutton.textContent = "Ask about this";\nbutton.addEventListener("click", () => call("ask.draft", `Tell me about ${label.textContent}`));\nmain.append(heading, label, button);\nroot.appendChild(main);\nconst render = (nextProps, nextData) => { heading.textContent = nextProps.title ?? "Hello"; label.textContent = nextData.label ?? "Sample"; };\nrender(props, data);\nglobalThis.onMichiComponentUpdate = render;' };
@@ -138,7 +139,7 @@ function ComponentLibrarySession({ workspaceId, connectionId, onClose, onSaved, 
         {items.map(item => <button type="button" key={item.id} aria-current={selected?.id === item.id ? 'true' : undefined} onClick={() => void choose(item)}>
           <strong>{item.name}</strong><span>{item.description}</span><small>{item.enabled ? `v${item.activeVersion} · enabled` : 'Disabled'} · {item.versions} versions</small>
         </button>)}
-        {!items.length && listed === 'loading' && <p className="page-component-empty" role="status">Loading components…</p>}
+        {!items.length && listed === 'loading' && <SkeletonList variant="card" label="Loading components…" />}
         {!items.length && listed === 'ready' && <p className="page-component-empty">No components saved yet.</p>}
         <button type="button" className="page-component-new" onClick={() => { setEditing(true); draftDirty.current = false; versionChosen.current = false; setRequiresVersionReview(false); setSelected(null); setSelectedVersion(null); setDraft(blank); setReferences([]); }}>＋ New component</button>
       </nav>

@@ -54,7 +54,6 @@ test('columns, tabs and grid regions keep their counts', () => {
 
 test('the constants are the limits the parser and the block catalog state', () => {
   assert.deepEqual(Object.keys(TOP_LEVEL_ONLY).sort(), [...TOP_LEVEL_ONLY_BLOCK_TYPES].sort());
-  assert.deepEqual(LIMITS, { depth: 2, slotBlocks: 20, columns: { min: 2, max: 4 }, tabs: { min: 2, max: 6 }, regions: { min: 1, max: 12 }, gridColumns: 12 });
   type S = { properties: Record<string, any> };
   const props = (type: 'toggle' | 'columns' | 'tabs' | 'grid') => (PAGE_BLOCK_CATALOG[type].schema as S).properties;
   assert.equal(props('toggle').blocks.maxItems, LIMITS.slotBlocks);

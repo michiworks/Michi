@@ -27,6 +27,7 @@ import { firstRunClosed, firstRunOver, noteFirstRunProgress, noteFirstRunSummary
 import { getDb } from '../db';
 import { HomeSummaryDiscovery } from './homeSummaryDiscovery';
 import { isSignInFailure } from './stopReason';
+import { homeEditDue, noteHomeEditEnded, planHomeEdit, workspaceHomePageId } from './homeEdit';
 
 const IN_PROGRESS = new Set(['queued', 'reading', 'writing']);
 const retryableFirstRun = (progress: FirstRunProgressDto) => progress.state === 'failed' && isSignInFailure(progress.error);
@@ -275,13 +276,15 @@ export function homeMaintenancePending(workspaceId: string, ownerUserId: string,
   if (!state || state.haltedReason) return false;
   const progress = getFirstRun(workspaceId, ownerUserId);
   if (owner.behaviour().writeWorkspaceHomes && progress && (IN_PROGRESS.has(progress.state) || retryableFirstRun(progress))) return true;
+  if (owner.behaviour().writeWorkspaceHomes && homeEditDue(workspaceId, ownerUserId, now, manual)) return true;
   return owner.summaryDue(manual);
 }
 
 /**
  * Decides what a managed maintenance run does before any batch is read: this
- * workspace's pending first-time generation, else a due Spaces Home summary,
- * else (null) the ordinary incremental batch. The writing settings are read
+ * workspace's pending first-time generation, else a due editor pass of its
+ * home (homeEdit.ts), else a due Spaces Home summary, else (null) the ordinary
+ * incremental batch. The writing settings are read
  * here, so a run already started finishes as it began.
  */
 export function planHomeRun(input: PlanHomeRunInput): HomeRunPlan | null {
@@ -310,6 +313,12 @@ export function planHomeRun(input: PlanHomeRunInput): HomeRunPlan | null {
     return { kind: 'first-run', id: run.id, targetPageId: homePageId, prompt: firstRunPrompt({ runId: run.id,
       workspaceName: home?.workspaceName ?? input.workspaceId, workspaceId: input.workspaceId, homePageId,
       ownerUserId: input.ownerUserId, total: progress.total, startedAt: progress.startedAt }) };
+  }
+  if (behaviour.writeWorkspaceHomes && !state.haltedReason) {
+    const workspaceName = listWorkspaceHomes(input.ownerUserId).find((entry) => entry.workspaceId === input.workspaceId)?.workspaceName ?? input.workspaceId;
+    const edit = planHomeEdit({ workspaceId: input.workspaceId, workspaceName, ownerUserId: input.ownerUserId, jobId: input.jobId,
+      runId: input.runId, now: input.now, manual: input.manual });
+    if (edit) return edit;
   }
   if (!behaviour.maintainSpacesHome) return null;
   const summary = homeSummaryInput(input.ownerUserId);
@@ -348,6 +357,8 @@ export function failHomeRun(id: string, ownerUserId: string, error: string, now:
     noteFirstRunProgress(ownerUserId, now);
     return;
   }
+  // An editor pass that failed is tried again on the automatic cadence, or at once by a person's Run now (homeEditDue).
+  if (run.kind === 'home-edit') return;
   const state = getHomeState(ownerUserId);
   if (!state || !run.fingerprint) return;
   const repeat = state.summaryFailedFingerprint === run.fingerprint;
@@ -369,17 +380,33 @@ export function settleHomeRun(input: SettleHomeRunInput): { status: SettleHomeRu
   if (!run) return { status: 'failed', summary: null, error: 'Home run record is missing' };
   if (run.state === 'written' || run.state === 'no_change') {
     if (run.kind === 'home-summary') completeSummary(run.fingerprint, input.ownerUserId, input.turnId, input.now);
+    else if (run.kind === 'home-edit') noteHomeEditEnded(run, input.ownerUserId, input.now);
     else noteFirstRunProgress(input.ownerUserId, input.now);
+    const topic = run.kind === 'home-edit' ? editedTopicTitle(run.workspaceId, run.targetPageId, input.ownerUserId) : null;
     const summary = run.kind === 'first-run'
       ? (run.state === 'written' ? 'Wrote the workspace home' : 'Workspace home needs no change')
-      : (run.state === 'written' ? 'Updated the Spaces Home' : 'Spaces Home needs no change');
+      : run.kind === 'home-edit'
+        ? (topic !== null
+          ? (run.state === 'written' ? `Tidied the topic page “${topic}”` : `Topic page “${topic}” already reads well`)
+          : (run.state === 'written' ? 'Tidied the workspace home' : 'Workspace home already reads well'))
+        : (run.state === 'written' ? 'Updated the Spaces Home' : 'Spaces Home needs no change');
     return { status: input.status, summary, error: input.status === 'succeeded' ? null : input.error };
   }
   const error = input.status === 'succeeded'
-    ? (run.kind === 'first-run' ? 'Pages upkeep finished without writing this workspace\'s home' : 'Pages upkeep finished without updating the Spaces Home')
+    ? (run.kind === 'first-run' ? 'Pages upkeep finished without writing this workspace\'s home'
+      : run.kind === 'home-edit' ? (editedTopicTitle(run.workspaceId, run.targetPageId, input.ownerUserId) !== null
+        ? 'Pages upkeep finished without tidying this topic page' : 'Pages upkeep finished without tidying this workspace\'s home')
+        : 'Pages upkeep finished without updating the Spaces Home')
     : input.error ?? 'Pages upkeep stopped before finishing';
   failHomeRun(run.id, input.ownerUserId, error, input.now);
   return { status: input.status === 'succeeded' ? 'failed' : input.status, summary: null, error };
+}
+
+/** The title of the topic page an editor pass edited; null when it edited the workspace home. */
+function editedTopicTitle(workspaceId: string, pageId: string, ownerUserId: string): string | null {
+  if (workspaceHomePageId(workspaceId, ownerUserId) === pageId) return null;
+  const row = getDb().prepare('SELECT title FROM pages WHERE id=? AND owner_user_id=?').get(pageId, ownerUserId) as { title: string } | undefined;
+  return row?.title ?? null;
 }
 
 function completeSummary(fingerprint: string | null, ownerUserId: string, turnId: string | null, now: number): void {

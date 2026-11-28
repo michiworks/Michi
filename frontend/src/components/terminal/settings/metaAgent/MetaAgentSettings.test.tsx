@@ -146,7 +146,7 @@ describe('Settings › <name> › Model › Background work', () => {
     expect(toggle().getAttribute('aria-checked')).toBe('false');
   });
 
-  it('allows a speed choice while following conversations and explains an unavailable saved tier', async () => {
+  it('allows a speed choice while following conversations and shows nothing for an unavailable saved tier', async () => {
     catalog.value.models = [{ ...MODELS[0], serviceTiers: [{ id: 'ultrafast', name: 'Ultrafast' }] }, MODELS[1]];
     await mount(followOn('codex', MODELS[0].id), 'runtime');
     expect(screen.getByRole('switch', { name: 'Background work Ultrafast' })).toBeTruthy();
@@ -154,7 +154,8 @@ describe('Settings › <name> › Model › Background work', () => {
     await mount({ ...CUSTOM_CODEX, settings: { ...CUSTOM_CODEX.settings, modelId: 'gpt-mini', serviceTier: 'ultrafast' },
       resolved: { ...CUSTOM_CODEX.resolved, modelId: 'gpt-mini' } }, 'runtime');
     expect(screen.queryByRole('switch', { name: 'Background work Ultrafast' })).toBeNull();
-    expect(screen.getByRole('status').textContent).toContain('background work uses standard speed');
+    expect(screen.queryByText(/standard speed/)).toBeNull();
+    expect(() => row('Speed')).toThrow();
   });
 
   it('is Same as conversations by default: one row, no runtime, model or reasoning of its own', async () => {
@@ -163,8 +164,6 @@ describe('Settings › <name> › Model › Background work', () => {
     expect(Array.from(choice().options).map((option) => option.textContent)).toEqual(['Same as conversations', 'Custom']);
     expect(screen.queryByRole('combobox', { name: 'Background work runtime' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Background work model' })).toBeNull();
-    // No "Saved" tick and no descriptions under the choices.
-    expect(document.body.textContent).not.toMatch(/Saved|Same as your chats|follow it from their next run/);
   });
 
   it('pins what it runs on now when Custom is chosen, then offers the supported available runtimes as rows', async () => {
@@ -239,8 +238,7 @@ describe('Settings › <name> › Model › Background work', () => {
     expect(screen.queryByText('Kiro isn’t installed on this computer.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'How to install' }));
     expect(screen.getByText('npm install -g @anthropic-ai/claude-code', { selector: 'code' })).toBeTruthy();
-    // No Pi explanation; with nothing unavailable to explain, no note under Runtime.
-    expect(screen.queryByText(/Pi runs inside Michi/)).toBeNull();
+    // With nothing unavailable to explain, no note under Runtime.
     cleanup();
     await mount(CUSTOM_CODEX);
     expect(row('Runtime').querySelector('.settings-row__note')).toBeNull();
@@ -372,6 +370,32 @@ describe('Settings › <name> › Pages upkeep stopped by errors', () => {
     expect(document.activeElement).toBe(choice());
   });
 
+  const cursor = (workspaceId: string, workspaceName: string, state: 'error' | 'synced' | 'paused') =>
+    ({ workspaceId, workspaceName, cursor: 0, unread: 0, lastRunAt: null, state });
+
+  it('names the workspace it stopped and says the others keep updating', async () => {
+    api.fetchOverview.mockResolvedValue({ ...stopped('other', 'The model refused'),
+      cursors: [cursor('w1', 'sample-project', 'error'), cursor('w2', 'michi', 'synced')] });
+    await mount();
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText('Pages upkeep stopped in sample-project')).toBeTruthy();
+    expect(alert.textContent).toContain('The model refused. Pages won’t update in the background until it runs again. Other workspaces keep updating.');
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  it('a workspace-data stop offers no Retry: it waits for the next restart', async () => {
+    api.fetchOverview.mockResolvedValue({ ...stopped('other', ''),
+      stopped: { reason: 'workspace-data', message: 'Conversation data in sample-project is out of step', detail: 'active tree must belong to the same workspace', workspaceIds: ['w1'] },
+      cursors: [cursor('w1', 'sample-project', 'error'), cursor('w2', 'michi', 'paused')] });
+    await mount();
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText('Pages upkeep stopped')).toBeTruthy();
+    expect(alert.textContent).toContain('Conversation data in sample-project is out of step. Retrying won’t help. Michi tries again after its next restart.');
+    expect(alert.textContent).not.toContain('Other workspaces keep updating');
+    expect(within(alert).queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(within(alert).queryByRole('button', { name: 'Change runtime' })).toBeNull();
+  });
+
   it('leaves a failed tool check to its own red box', async () => {
     api.fetchOverview.mockResolvedValue({ ...stopped('other', AUTH), stopped: { reason: 'restriction-check', message: 'Its tool check failed', workspaceIds: [] } });
     await mount({ ...followOn('kiro'), guard: { maintenance: failed(), chat: null } });
@@ -381,22 +405,19 @@ describe('Settings › <name> › Pages upkeep stopped by errors', () => {
 });
 
 describe('Settings › <name> › Pages', () => {
-  it('is three rows with their defaults; no Reading or Writing heads, Never read or Blocks you edited, no pause switch or usage', async () => {
+  it('is three rows with their defaults', async () => {
     await mount({ ...FOLLOW, usageToday: { checks: 342, modelCalls: 9, tokens: 41_200 } }, 'pages');
     expect(Array.from(document.querySelectorAll('.settings-row__label')).map((label) => label.textContent))
-      .toEqual(['Keep workspace homes up to date', 'Keep the Pages Home up to date', 'First read']);
-    expect(screen.queryByRole('switch', { name: 'Background updates' }), 'turning Michi off stops it').toBeNull();
-    expect(screen.queryByRole('heading')).toBeNull();
+      .toEqual(['Keep workspace overviews up to date', 'Keep the summary in Pages up to date', 'First read']);
     const range = screen.getByRole('combobox', { name: 'First read' }) as HTMLSelectElement;
     expect(range.disabled).toBe(false);
     expect(range.value).toBe('30');
     expect([...range.options].map((option) => option.textContent)).toEqual(['7 days', '30 days', '90 days']);
-    for (const name of ['Keep workspace homes up to date', 'Keep the Pages Home up to date']) {
+    for (const name of ['Keep workspace overviews up to date', 'Keep the summary in Pages up to date']) {
       const control = screen.getByRole('switch', { name });
       expect(control.getAttribute('aria-checked'), `${name} is on by default`).toBe('true');
       expect(control).toHaveProperty('disabled', false);
     }
-    expect(document.body.textContent).not.toMatch(/\bOn\b|\bOff\b|Never read|Blocks you edited|Always on/);
   });
 
   it('says what First read never reads behind its “?”, with the agent’s name', async () => {
@@ -408,7 +429,6 @@ describe('Settings › <name> › Pages', () => {
       await mount(FOLLOW, 'pages');
       fireEvent.click(within(row('First read')).getByRole('button', { name: 'More about this setting' }));
       expect(row('First read').textContent).toContain('It never reads scheduled-job output, your conversation with Robin, or archived and deleted conversations.');
-      expect(document.body.textContent).not.toMatch(/meta agent/i);
     } finally {
       resetCompanionStoreForTests();
     }
@@ -417,16 +437,16 @@ describe('Settings › <name> › Pages', () => {
   it('saves the write switches and the first-read range', async () => {
     await mount(FOLLOW, 'pages');
     api.updateMetaAgentSettings.mockResolvedValue({ ...FOLLOW, settings: { ...FOLLOW.settings, writeWorkspaceHomes: false } });
-    fireEvent.click(screen.getByRole('switch', { name: 'Keep workspace homes up to date' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep workspace overviews up to date' }));
     await flush();
     expect(lastPatch()).toEqual({ writeWorkspaceHomes: false });
-    expect(screen.getByRole('switch', { name: 'Keep workspace homes up to date' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'Keep workspace overviews up to date' }).getAttribute('aria-checked')).toBe('false');
 
     api.updateMetaAgentSettings.mockResolvedValue({ ...FOLLOW, settings: { ...FOLLOW.settings, writeWorkspaceHomes: false, maintainSpacesHome: false } });
-    fireEvent.click(screen.getByRole('switch', { name: 'Keep the Pages Home up to date' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep the summary in Pages up to date' }));
     await flush();
     expect(lastPatch()).toEqual({ maintainSpacesHome: false });
-    expect(screen.getByRole('switch', { name: 'Keep the Pages Home up to date' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'Keep the summary in Pages up to date' }).getAttribute('aria-checked')).toBe('false');
 
     api.updateMetaAgentSettings.mockResolvedValue({ ...FOLLOW, settings: { ...FOLLOW.settings, firstRunDays: 7 } });
     fireEvent.change(screen.getByRole('combobox', { name: 'First read' }), { target: { value: '7' } });
@@ -455,17 +475,17 @@ describe('Settings › <name> › Pages', () => {
 describe('Settings › <name> › Pages upkeep without a backend', () => {
   it('shows a quiet notice on 404', async () => {
     await mount(new MetaAgentApiError(404, 'Not found'), 'runtime');
-    expect(screen.getByRole('status').textContent).toContain('does not run Pages upkeep yet');
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getByRole('combobox')).toHaveProperty('disabled', true);
+    expect(screen.queryByText(/does not run Pages upkeep yet/)).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('reports other failures with a retry', async () => {
-    await mount(new MetaAgentApiError(500, 'Database is locked'), 'runtime');
+    await mount(new MetaAgentApiError(500, 'Database is locked'));
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t load Pages upkeep: Database is locked.');
     api.fetchMetaAgent.mockReset();
     api.fetchMetaAgent.mockResolvedValue(FOLLOW);
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await flush();
     expect(choice()).toBeTruthy();
   });

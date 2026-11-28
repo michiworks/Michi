@@ -273,12 +273,6 @@ describe('scheduled job routes', () => {
     assert.deepEqual((await request('GET', '/api/scheduled-jobs')).body.scheduler.blockedExecutions, []);
   });
 
-  test('has no notifier stream of its own: scheduled runs notify through attention', async () => {
-    await startServer(true);
-    assert.equal((await request('GET', '/api/scheduled-jobs/notifications/stream')).status, 404);
-    assert.equal((await request('POST', '/api/scheduled-jobs/runs/run-1/notified')).status, 404);
-  });
-
   test('rejects foreign origins, cross-site requests and rebound hosts', async (t) => {
     withDevRenderer(t);
     await startServer(true);

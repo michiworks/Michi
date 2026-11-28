@@ -98,12 +98,6 @@ describe("workspaceSandbox with injected deps", () => {
     }
   });
 
-  test("agents/tools/pathSandbox keeps only the path containment helpers", () => {
-    for (const name of ["getUserSandboxRoot", "assertCwdAllowed", "deriveSandboxCwd", "NotFoundError"]) {
-      assert.equal(name in pathSandbox, false, `${name} belongs to services/workspaceSandbox`);
-    }
-  });
-
   test("a sandbox or user root replaced by a symlink is not the user's: the cloud file root refuses it", (t) => {
     const dataDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "michi-workspace-sandbox-")));
     const cloud = process.env.MICHI_CLOUD;

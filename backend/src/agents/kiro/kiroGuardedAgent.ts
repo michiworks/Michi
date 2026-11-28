@@ -16,6 +16,11 @@
  * a guarded turn needs it and before a chat kiro-cli starts for the user's
  * default agent and every agent already copied (kiro-cli lists its agents when
  * it starts).
+ *
+ * A read-only Agent Run (A2, 2026-11-24) runs on a stricter copy,
+ * `michi-guarded-ro--<agent>.json`, or the stand-in `michi-guarded-ro.json`,
+ * which pre-approve no tool that reads files either, so every read reaches
+ * the Run's permission broker as an ACP permission request.
  */
 
 import fs from 'node:fs';
@@ -26,6 +31,8 @@ import { writeFileAtomicSync } from 'michi-runtime/internal/core/atomicFile';
 import { agentSpawnEnv } from '../agentSpawnEnv';
 
 export const KIRO_GUARDED_AGENT_PREFIX = 'michi-guarded';
+/** The read-only Run copies' prefix, and the name of their stand-in. */
+export const KIRO_READ_ONLY_AGENT_PREFIX = 'michi-guarded-ro';
 const SEPARATOR = '--';
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$/;
 /** Agents to scan per folder when finding one by name; folders hold a few dozen. */
@@ -46,6 +53,12 @@ const BUILTIN_AGENTS: ReadonlySet<string> = new Set(['kiro_default', 'default', 
 
 /** Tools and capabilities that only read: a copy keeps pre-approving them, or every read would ask. */
 const READ_TOOLS: ReadonlySet<string> = new Set(['fs_read', 'read', 'glob', 'grep', 'ls', 'code', 'introspect', 'todo_list', 'thinking', 'knowledge']);
+/**
+ * Of those, the ones that read no file: a read-only Run's copy keeps
+ * pre-approving only these. Not `introspect`: kiro-cli 3.5 maps it onto
+ * v3's fs_read capability when it upgrades an agent.
+ */
+const NO_FILE_TOOLS: ReadonlySet<string> = new Set(['todo_list', 'thinking']);
 
 type AgentConfig = Record<string, unknown>;
 
@@ -65,22 +78,28 @@ function kiroSettingsFile(agentsDir: string): string {
   return path.join(path.dirname(agentsDir), 'settings', 'cli.json');
 }
 
-export function isKiroGuardedAgent(modeId: string): boolean {
-  return modeId === KIRO_GUARDED_AGENT_PREFIX || modeId.startsWith(`${KIRO_GUARDED_AGENT_PREFIX}${SEPARATOR}`);
+function isReadOnlyCopy(modeId: string): boolean {
+  return modeId === KIRO_READ_ONLY_AGENT_PREFIX || modeId.startsWith(`${KIRO_READ_ONLY_AGENT_PREFIX}${SEPARATOR}`);
 }
 
-/** The agent a copy was made from; null for the copy of Kiro's default. */
+export function isKiroGuardedAgent(modeId: string): boolean {
+  return modeId === KIRO_GUARDED_AGENT_PREFIX || modeId.startsWith(`${KIRO_GUARDED_AGENT_PREFIX}${SEPARATOR}`) || isReadOnlyCopy(modeId);
+}
+
+/** The agent a copy was made from; null for the copy of Kiro's default and for the read-only stand-in. */
 export function kiroGuardedAgentBase(modeId: string): string | null {
   if (!isKiroGuardedAgent(modeId)) return modeId;
-  const base = modeId.slice(KIRO_GUARDED_AGENT_PREFIX.length + SEPARATOR.length);
+  const prefix = isReadOnlyCopy(modeId) ? KIRO_READ_ONLY_AGENT_PREFIX : KIRO_GUARDED_AGENT_PREFIX;
+  const base = modeId.slice(prefix.length + SEPARATOR.length);
   return base || null;
 }
 
-/** The copy's name for `base`; throws for a name Kiro could not take as a file name. */
-export function kiroGuardedAgentName(base: string | null): string {
-  if (base === null) return KIRO_GUARDED_AGENT_PREFIX;
+/** The copy's name for `base`, or its read-only Run copy's; throws for a name Kiro could not take as a file name. */
+export function kiroGuardedAgentName(base: string | null, readOnly = false): string {
+  const prefix = readOnly ? KIRO_READ_ONLY_AGENT_PREFIX : KIRO_GUARDED_AGENT_PREFIX;
+  if (base === null) return prefix;
   if (!SAFE_NAME.test(base) || isKiroGuardedAgent(base)) throw new Error(`the Kiro agent "${base}" cannot be copied under a file name`);
-  return `${KIRO_GUARDED_AGENT_PREFIX}${SEPARATOR}${base}`;
+  return `${prefix}${SEPARATOR}${base}`;
 }
 
 function readJson(file: string): AgentConfig | null {
@@ -176,6 +195,43 @@ export function kiroGuardedAgentConfig(config: AgentConfig, name: string, base: 
   return copy;
 }
 
+/**
+ * The read-only Run copy of an agent config: as the guarded copy, pre-approving
+ * only tools that read no file (NO_FILE_TOOLS), and keeping no permission rule
+ * that approves, reads included. It always has a `permissions` block: kiro-cli
+ * 3.5's v3 engine lists only agents with one (a v2-only config "needs
+ * upgrading"), and with no rule that allows it asks before every read
+ * (probed 2026-11-24). v2 still reads files in the cwd without asking.
+ */
+export function kiroReadOnlyAgentConfig(config: AgentConfig, name: string, base: string): AgentConfig {
+  const permissions = config.permissions && typeof config.permissions === 'object' ? config.permissions as Record<string, unknown> : {};
+  return {
+    ...kiroGuardedAgentConfig(config, name, base),
+    description: `Michi's copy of ${base} for read-only Agent Runs: nothing pre-approved that reads files, so Michi decides every read. Pick ${base} itself to use it.`,
+    allowedTools: (Array.isArray(config.allowedTools) ? config.allowedTools : []).filter(noFileTool),
+    permissions: { ...permissions, rules: rulesOf(config).filter((rule) => !approvingRule(rule)) },
+  };
+}
+
+function noFileTool(entry: unknown): boolean {
+  return typeof entry === 'string' && NO_FILE_TOOLS.has(entry.replace(/^@builtin\//, ''));
+}
+
+/** The read-only Run stand-in, for an agent without a file to copy: all tools, nothing pre-approved that reads files. */
+function readOnlyStandIn(): AgentConfig {
+  return {
+    name: KIRO_READ_ONLY_AGENT_PREFIX,
+    description: 'Michi\'s agent for read-only Agent Runs: nothing pre-approved that reads files, so Michi decides every read.',
+    tools: ['*'],
+    allowedTools: [...NO_FILE_TOOLS],
+    toolsSettings: {},
+    includeMcpJson: true,
+    resources: ['file://AGENTS.md', 'file://README.md', 'file://.kiro/steering/**/*.md'],
+    // v3 lists only an agent with permissions (kiroReadOnlyAgentConfig); none of its rules allows.
+    permissions: { rules: [] },
+  };
+}
+
 /** An agent Kiro knows that has no file Michi can read (a projected or markdown one): all tools, nothing pre-approved but reads. */
 function genericGuardedConfig(name: string, base: string): AgentConfig {
   return {
@@ -218,6 +274,24 @@ export function ensureKiroGuardedAgent(requested: string | null, cwd: string, ag
   return name;
 }
 
+/**
+ * The agents a read-only Agent Run on `requested` (null: the user's default
+ * agent) may run on, best first, written or kept: its read-only copy when it
+ * has a config file Michi can read, then the stand-in, which
+ * prepareKiroGuardedAgents writes before every kiro-cli starts, so Kiro
+ * lists it even when the copy was made after. Throws when it cannot write.
+ */
+export function ensureKiroReadOnlyAgent(requested: string | null, cwd: string, agentsDir: string = kiroUserAgentsDir()): string[] {
+  writeCopy(agentsDir, KIRO_READ_ONLY_AGENT_PREFIX, readOnlyStandIn());
+  const base = requested ?? userDefaultAgent(agentsDir);
+  if (base === null || BUILTIN_AGENTS.has(base) || isKiroGuardedAgent(base)) return [KIRO_READ_ONLY_AGENT_PREFIX];
+  const config = baseAgentConfig(base, cwd, agentsDir);
+  if (!config) return [KIRO_READ_ONLY_AGENT_PREFIX];
+  const name = kiroGuardedAgentName(base, true);
+  writeCopy(agentsDir, name, kiroReadOnlyAgentConfig(config, name, base));
+  return [name, KIRO_READ_ONLY_AGENT_PREFIX];
+}
+
 /** The default agent the user's kiro-cli starts chats on (`chat.defaultAgent`), or null. */
 function userDefaultAgent(agentsDir: string): string | null {
   try {
@@ -232,7 +306,8 @@ function userDefaultAgent(agentsDir: string): string | null {
 /**
  * Before a chat kiro-cli starts in `cwd`: the copies it should list, written
  * or refreshed: the user's default agent's (a conversation Michi starts runs
- * on it, guarded from its first turn) and every copy already made. Never throws.
+ * on it, guarded from its first turn) and every copy already made, each also
+ * as a read-only Run copy, and the read-only stand-in. Never throws.
  */
 export function prepareKiroGuardedAgents(cwd: string, agentsDir: string = kiroUserAgentsDir()): void {
   const bases = new Set<string>();
@@ -240,19 +315,22 @@ export function prepareKiroGuardedAgents(cwd: string, agentsDir: string = kiroUs
   if (fallback) bases.add(fallback);
   try {
     for (const file of fs.readdirSync(agentsDir)) {
-      if (!file.endsWith('.json') || !file.startsWith(`${KIRO_GUARDED_AGENT_PREFIX}${SEPARATOR}`)) continue;
+      if (!file.endsWith('.json') || !isKiroGuardedAgent(file.slice(0, -'.json'.length))) continue;
       const base = kiroGuardedAgentBase(file.slice(0, -'.json'.length));
       if (base) bases.add(base);
     }
   } catch { /* no folder yet */ }
+  try { ensureKiroReadOnlyAgent(null, cwd, agentsDir); } catch { /* a read-only Run that needs it fails closed */ }
   for (const base of bases) {
     try { ensureKiroGuardedAgent(base, cwd, agentsDir); } catch { /* the turn that needs it fails closed */ }
+    try { ensureKiroReadOnlyAgent(base, cwd, agentsDir); } catch { /* a read-only Run that needs it fails closed */ }
   }
 }
 
 /** Michi's guarded agents for the Kiro adapter (KiroAdapterOptions.guardedAgent). */
 export const michiKiroGuardedAgent: KiroGuardedAgentOptions = {
   ensure: (base, cwd, fallback) => ensureKiroGuardedAgent(base, cwd, undefined, fallback),
+  ensureReadOnly: (base, cwd) => ensureKiroReadOnlyAgent(base, cwd),
   isGuarded: isKiroGuardedAgent,
   baseOf: kiroGuardedAgentBase,
   prepare: (cwd) => prepareKiroGuardedAgents(cwd),

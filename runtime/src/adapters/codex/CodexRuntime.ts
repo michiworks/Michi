@@ -51,10 +51,13 @@ import { codexRuntimeSkills, codexSkillInput, hostSkillFolders, type CodexSkillI
 import { CodexSession } from './CodexSession';
 import { completeCodexStructured } from './codexStructured';
 import {
-  CODEX_RESTRICTED_TURN_POLICY, CODEX_RUN_FEATURES_OFF, CODEX_SHELL_FEATURES_OFF, codexRestrictedMcpCheck, codexRestrictedThreadConfig,
+  CODEX_RESTRICTED_TURN_POLICY, CODEX_RUN_FEATURES_OFF, CODEX_WEB_SEARCH_OFF, CODEX_SHELL_FEATURES_OFF, codexRestrictedMcpCheck, codexRestrictedThreadConfig,
   codexThreadSandbox,
 } from './codexRestrictedProfile';
 import { CodexAuthMissingError, configureCodexBinaryCache, findCodexBinary, preflightCodexAuth } from './codexBinary';
+import {
+  CODEX_PRIVATE_LOOPBACK_FEATURES, assertCodexRunPermissionProfile, codexRunPermissionsConfig, type CodexRunProfileOptions,
+} from './codexRunPermissionProfile';
 import { NativeResumeUnavailableError } from '../../contract/errors';
 import type { RuntimeModelCache } from '../../core/runtimeModelCache';
 import { CODEX_METADATA_OUTPUT_MODE } from './codexTurnMetadata';
@@ -90,6 +93,8 @@ const CODEX_CAPABILITIES: AgentCapabilities = {
   spawnBranches: true,
   nativeResume: true,
   nativeResumeSettings: ['model', 'reasoning'],
+  // A headless session's turns take its outputSchema (codexTurnStartParams).
+  structuredOutput: 'native',
 };
 
 // ---- Approval alias map (spec §5.1) -----------------------------------------
@@ -116,6 +121,8 @@ export const CODEX_BACKGROUND_IDLE_CAP_MS = 6 * 60 * 60_000;
 const RECOVERY_TIMEOUT_MESSAGE = 'Codex native recovery exceeded 20 seconds. Original thread retained; please retry.';
 /** skills/list and skills/extraRoots/set: well under the RPC default, so neither holds up a start or a recovery for long. */
 const SKILLS_RPC_TIMEOUT_MS = 10_000;
+/** Test Connection: app-server's start and its login read. */
+const HEALTH_TIMEOUT_MS = 10_000;
 /** How long a skill turn waits for the listing that says whether Codex can run the skill itself. */
 const SKILL_LOOKUP_TIMEOUT_MS = 5_000;
 
@@ -143,6 +150,19 @@ function restrictedConfig(config: Record<string, unknown>, subagentLimit: boolea
   if (subagentLimit) return config;
   const features = config.features && typeof config.features === 'object' ? config.features as Record<string, unknown> : {};
   return { ...config, features: { ...features, multi_agent_v2: false } };
+}
+
+/**
+ * thread/start and thread/resume `sandbox` of a session; none for a
+ * Run under its permission profile, which Codex takes instead
+ * (codexRunPermissionProfile.ts).
+ */
+function codexThreadSandboxParam(session: CodexSession): { sandbox?: 'read-only' | 'workspace-write' } {
+  return session.runPermissionProfile ? {} : { sandbox: codexThreadSandbox(session.readOnlySandbox) };
+}
+
+function runProfileOptions(session: CodexSession): CodexRunProfileOptions {
+  return { writableRoots: session.workspaceWritableRoots, privateLoopback: session.privateLoopback, workspaceWrite: session.readWriteRun };
 }
 
 // ---- CodexRuntime ------------------------------------------------------------
@@ -455,6 +475,25 @@ export class CodexRuntime implements AgentRuntime {
     });
   }
 
+  // ---- health --------------------------------------------------------------
+
+  /**
+   * "Test Connection": the binary exists, app-server answers and the login is
+   * still there. The shared app-server is never restarted (every session
+   * uses it); the login is re-read every time, so a `codex login` made since
+   * clears the unavailable state.
+   */
+  async checkHealth(_cwd: string, _opts?: { model?: string | null }): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      findCodexBinary(this.binaryPath);
+      await this.client.ensureStarted(HEALTH_TIMEOUT_MS);
+      const missing = await this.readNativeAuth(HEALTH_TIMEOUT_MS, true);
+      return missing ? { ok: false, detail: missing } : { ok: true };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   // ---- warm ----------------------------------------------------------------
 
   async warm(_cwd: string, _opts?: { model?: string | null }): Promise<void> {
@@ -475,23 +514,36 @@ export class CodexRuntime implements AgentRuntime {
   private async startClient(timeoutMs?: number): Promise<void> {
     await this.client.ensureStarted(timeoutMs);
     if (!this.authFileMissing || this.nativeAuthChecked) return;
+    const missing = await this.readNativeAuth(timeoutMs);
+    if (missing) throw new CodexAuthMissingError(missing);
+  }
+
+  /**
+   * Asks the running app-server whether its provider still needs a login and
+   * records the answer (authError, nativeAuthChecked). Returns the missing-login
+   * message, or null when logged in, or when this app-server cannot say.
+   * Throws for an RPC failure only when `strict` (Test Connection).
+   */
+  private async readNativeAuth(timeoutMs?: number, strict = false): Promise<string | null> {
     let result: unknown;
     try {
       result = await this.client.request('account/read', { refreshToken: false }, timeoutMs);
     } catch (err) {
       // Older app-servers may not answer; the thread itself will report a real auth failure.
+      if (strict && !codexMethodMissing(err, 'account/read')) throw err;
       this.host.observability.log('warn', 'chat', 'codex account/read failed; continuing without an auth check', {
         error: err instanceof Error ? err.message : String(err),
       });
       this.nativeAuthChecked = true;
-      return;
+      return null;
     }
     this.nativeAuthChecked = true;
     if (codexAccountLoginMissing(result)) {
-      this.authError = `Codex needs a login for its configured provider (${this.authFileMissing}). Run \`codex login\`, or set CODEX_HOME if your credentials are stored elsewhere.`;
-      throw new CodexAuthMissingError(this.authError);
+      this.authError = `Codex needs a login for its configured provider (${this.authFileMissing ?? 'account/read'}). Run \`codex login\`, or set CODEX_HOME if your credentials are stored elsewhere.`;
+      return this.authError;
     }
     this.authError = undefined;
+    return null;
   }
 
   // ---- modes ---------------------------------------------------------------
@@ -766,7 +818,12 @@ export class CodexRuntime implements AgentRuntime {
         toolProfile: opts.toolProfile,
         permissionBroker: opts.permissionBroker,
         workspaceAccess: opts.workspaceAccess,
+        workspaceWritableRoots: opts.workspaceWritableRoots,
+        workspacePrivateLoopback: opts.workspacePrivateLoopback,
+        readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
         nativeShell: opts.nativeShell,
+        nativeWebSearch: opts.nativeWebSearch,
+        ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
         // An ephemeral thread has no rollout to resume: its turn fails instead.
         recover: opts.ephemeral
           ? async () => { throw new Error('This Codex session keeps no native record and is not restored after its app-server stopped.'); }
@@ -800,7 +857,7 @@ export class CodexRuntime implements AgentRuntime {
         developerInstructions: this.buildDeveloperInstructions(enableFollowUps, owner, opts.toolProfile),
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(session.readOnlySandbox),
+        ...codexThreadSandboxParam(session),
         config,
         ...(effort ? { reasoningEffort: String(effort) } : {}),
         // Not materialized on disk (P3: no rollout, path null). Its memory
@@ -922,7 +979,12 @@ export class CodexRuntime implements AgentRuntime {
       toolProfile: opts.toolProfile,
       permissionBroker: opts.permissionBroker,
       workspaceAccess: opts.workspaceAccess,
+      workspaceWritableRoots: opts.workspaceWritableRoots,
+      workspacePrivateLoopback: opts.workspacePrivateLoopback,
+      readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
       nativeShell: opts.nativeShell,
+      nativeWebSearch: opts.nativeWebSearch,
+      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
       recover: (s) => this.recoverSession(s),
       skillInput: (skill, cwd) => this.skillInputFor(skill, cwd),
       serviceTiers: (model) => this.serviceTierIds(model),
@@ -939,7 +1001,7 @@ export class CodexRuntime implements AgentRuntime {
         developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, owner, opts.toolProfile),
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(session.readOnlySandbox),
+        ...codexThreadSandboxParam(session),
         config,
         ...(effort ? { reasoningEffort: String(effort) } : {}),
       }) as Promise<Record<string, unknown>>, (resumeResult) => {
@@ -1024,7 +1086,7 @@ export class CodexRuntime implements AgentRuntime {
         model: session.currentModelId || undefined,
         developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, session.owner, session.metaAgentToolProfile),
         approvalPolicy: 'on-request', approvalsReviewer: 'user',
-        sandbox: codexThreadSandbox(session.readOnlySandbox),
+        ...codexThreadSandboxParam(session),
         config,
         ...(session.effort ? { reasoningEffort: session.effort } : {}),
       }, remaining()) as Promise<{ thread?: { id?: string }; threadId?: string }>, (result) => {
@@ -1058,8 +1120,11 @@ export class CodexRuntime implements AgentRuntime {
         ...CODEX_THREAD_FEATURES_OFF,
         ...(session.shellOff ? CODEX_SHELL_FEATURES_OFF : {}),
         ...(session.agentRun ? CODEX_RUN_FEATURES_OFF : {}),
+        ...(session.privateLoopback ? CODEX_PRIVATE_LOOPBACK_FEATURES : {}),
       },
+      ...(session.webSearchOff ? CODEX_WEB_SEARCH_OFF : {}),
       ...(session.keepsNativeMemory() ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
+      ...(session.runPermissionProfile ? codexRunPermissionsConfig(session.readOnlyDeniedPaths ?? [], runProfileOptions(session)) : {}),
     };
   }
 
@@ -1105,7 +1170,11 @@ export class CodexRuntime implements AgentRuntime {
     const profile = session.metaAgentToolProfile;
     const toolset = this.host.profile.toolset?.(profile) ?? 'restricted';
     if (!session.isAssistant) {
-      await this.openIsolatedThread(session, cwd, base, open, bind, client);
+      // A read-only Run's thread opens only under its permission profile (codexRunPermissionProfile.ts).
+      await this.openIsolatedThread(session, cwd, base, open, (result) => {
+        bind(result);
+        if (session.runPermissionProfile) assertCodexRunPermissionProfile(result, runProfileOptions(session));
+      }, client);
       return;
     }
     const disable = codexConfiguredMcpServers(await client.request('config/read', { cwd }));
@@ -1446,6 +1515,23 @@ export class CodexRuntime implements AgentRuntime {
     await this.client.shutdown();
   }
 
+  /** The session owning a thread: its own, or a sub-agent it is running. Children are not registered in threadToSession. */
+  private sessionForThread(threadId: string): CodexSession | null {
+    const own = this.threadToSession.get(threadId);
+    if (own) return own;
+    // A thread two sessions claim is nobody's to answer for.
+    const owners = [...this.sessions.values()].filter((s) => s.ownsChildThread(threadId));
+    return owners.length === 1 ? owners[0]! : null;
+  }
+
+  /** A known sub-agent's request declined because its parent's turn is over: say so, so the silent decline can be diagnosed. */
+  private logDeclinedChild(session: CodexSession | null, threadId: string | null): void {
+    if (!session || !threadId || this.threadToSession.has(threadId)) return;
+    this.host.observability.log('info', 'chat', 'codex declined a sub-agent\'s request: its parent turn is not live', {
+      nodeId: session.id, childThreadId: threadId,
+    });
+  }
+
   // ---- User input handler ---------------------------------------------------
 
   private handleUserInputRequest(
@@ -1454,8 +1540,9 @@ export class CodexRuntime implements AgentRuntime {
     signal?: AbortSignal,
   ): void {
     const threadId = typeof params['threadId'] === 'string' ? params['threadId'] : null;
-    const session = threadId ? this.threadToSession.get(threadId) : null;
+    const session = threadId ? this.sessionForThread(threadId) : null;
     if (!session || !session.acceptsControl(params)) {
+      this.logDeclinedChild(session, threadId);
       respond({ answers: {} });
       return;
     }
@@ -1479,9 +1566,10 @@ export class CodexRuntime implements AgentRuntime {
     signal?: AbortSignal,
   ): void {
     const threadId = typeof params['threadId'] === 'string' ? params['threadId'] : null;
-    const session = threadId ? this.threadToSession.get(threadId) : null;
+    const session = threadId ? this.sessionForThread(threadId) : null;
     // The Meta agent's own tools never elicit; anything else is declined.
     if (!session || !session.acceptsControl(params) || session.isMetaAgent) {
+      this.logDeclinedChild(session, threadId);
       respond({ action: 'decline', content: null, _meta: null });
       return;
     }
@@ -1497,8 +1585,12 @@ export class CodexRuntime implements AgentRuntime {
     signal?: AbortSignal,
   ): void {
     const threadId = typeof params['threadId'] === 'string' ? params['threadId'] : null;
-    const session = threadId ? this.threadToSession.get(threadId) : null;
-    if (!session || !session.acceptsControl(params)) { respond({ decision: 'decline' }); return; }
+    const session = threadId ? this.sessionForThread(threadId) : null;
+    if (!session || !session.acceptsControl(params)) {
+      this.logDeclinedChild(session, threadId);
+      respond({ decision: 'decline' });
+      return;
+    }
 
     // The Michi assistant never runs a command or changes a file, whatever the chat's mode.
     if (session.isAssistant) { respond({ decision: 'decline' }); return; }

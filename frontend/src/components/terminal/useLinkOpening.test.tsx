@@ -8,6 +8,7 @@ import { markRemoteFirstPaint, resetRemoteFirstPaint } from '../../state/remoteF
 
 const mocks = vi.hoisted(() => ({
   openBrowserPane: vi.fn(), openExternal: vi.fn(), browserCreate: vi.fn(),
+  openOutlookMessage: vi.fn<(id: string) => Promise<boolean>>(),
   onOpenUrl: vi.fn((_handler: (url: string) => void) => vi.fn()),
   prefs: { linkOpenTarget: 'internal' },
   project: { id: 'p', activeTreeId: 'tree', backendConnectionId: 'local' },
@@ -23,6 +24,7 @@ const surfaceClick = vi.fn((event: React.MouseEvent) => event.preventDefault());
 function Harness() {
   useLinkOpening();
   return <><a href="https://example.com/a">Link</a><a href="#section">Anchor</a>
+    <a href="https://outlook.office365.com/mail/deeplink/read/A%2B%2FB%3D">Message</a>
     <div data-handles-links="" onClick={surfaceClick}><a href="https://example.com/c">Composer link</a></div></>;
 }
 
@@ -48,6 +50,42 @@ describe('preferred link opening', () => {
     act(() => openPreferredUrl('javascript:alert(1)'));
     expect(mocks.openBrowserPane).not.toHaveBeenCalled();
     expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+  const mail = 'https://outlook.office.com/owa/?ItemID=A%2B%2FB%3D&exvsurl=1&viewmodel=ReadMessageItem';
+  it('hands the message on an existing email card to Outlook once', async () => {
+    mocks.openOutlookMessage.mockResolvedValueOnce(true);
+    render(<Harness />);
+    await act(async () => openPreferredUrl(mail));
+    expect(mocks.openOutlookMessage.mock.calls).toEqual([['A+/B=']]);
+    expect(mocks.openBrowserPane).not.toHaveBeenCalled();
+    expect(mocks.openExternal).not.toHaveBeenCalled();
+  });
+  it('opens a message linked from chat through the same desktop handler', async () => {
+    mocks.openOutlookMessage.mockResolvedValueOnce(true);
+    const { getByText } = render(<Harness />);
+    await act(async () => { fireEvent.click(getByText('Message')); });
+    expect(mocks.openOutlookMessage.mock.calls).toEqual([['A+/B=']]);
+    expect(mocks.openBrowserPane).not.toHaveBeenCalled();
+  });
+  it('falls back to the chosen browser when native opening is unavailable', async () => {
+    mocks.openOutlookMessage.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('IPC unavailable'));
+    const view = render(<Harness />);
+    await act(async () => openPreferredUrl(mail));
+    expect(mocks.openBrowserPane.mock.calls).toEqual([[mail]]);
+    mocks.prefs.linkOpenTarget = 'external';
+    view.rerender(<Harness />);
+    await act(async () => openPreferredUrl(mail));
+    expect(mocks.openExternal.mock.calls).toEqual([[mail]]);
+  });
+  it('keeps Outlook calendar, compose and lookalike links in the browser', () => {
+    render(<Harness />);
+    const links = [
+      'https://outlook.office.com/calendar/view/day', mail.replace('ReadMessageItem', 'Compose'),
+      mail.replace('outlook.office.com', 'outlook.office.com.example.org'),
+    ];
+    act(() => links.forEach(openPreferredUrl));
+    expect(mocks.openBrowserPane.mock.calls).toEqual(links.map(url => [url]));
+    expect(mocks.openOutlookMessage).not.toHaveBeenCalled();
   });
   it('leaves links inside a data-handles-links surface to that surface', () => {
     const { getByText } = render(<Harness />);

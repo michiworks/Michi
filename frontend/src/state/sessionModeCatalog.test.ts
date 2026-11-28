@@ -14,3 +14,16 @@ it('a Claude chat lists its own Default and Plan modes even when the workspace c
   // An Agent Run session reports no modes.
   expect(sessionModeCatalog({ runtimeId: 'claude', availableModes: [] }, catalog, 'claude')).toEqual([]);
 });
+
+it("lists nothing for a pane whose runtime has no live modes and is not the loaded catalog's", () => {
+  const kiro = [{ id: 'vibe', name: 'Default' }];
+  expect(sessionModeCatalog(undefined, kiro, 'kiro', 'pi')).toEqual([]);
+  expect(sessionModeCatalog(undefined, kiro, 'kiro', 'kiro')).toBe(kiro);
+});
+
+it('ignores a session snapshot that belongs to another runtime', () => {
+  const kiro = [{ id: 'vibe', name: 'Default' }];
+  const codex = [{ id: 'plan', name: 'Plan' }];
+  expect(sessionModeCatalog({ runtimeId: 'kiro', availableModes: kiro }, [], 'codex', 'codex')).toEqual([]);
+  expect(sessionModeCatalog({ runtimeId: 'kiro', availableModes: kiro }, codex, 'codex', 'codex')).toBe(codex);
+});

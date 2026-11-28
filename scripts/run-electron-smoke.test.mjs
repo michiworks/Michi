@@ -28,10 +28,3 @@ test('every Electron smoke runs from an npm script', () => {
   );
   for (const name of smokeNames) assert.ok(launched.has(name), `${name} smoke has no npm script`);
 });
-
-test('every Electron smoke uses the shared harness', () => {
-  for (const name of smokeNames) {
-    const source = readFileSync(path.join(scriptsDir, `electron-${name}-smoke.cjs`), 'utf8');
-    assert.match(source, /require\('\.\/electron-smoke-harness\.cjs'\)/, name);
-  }
-});

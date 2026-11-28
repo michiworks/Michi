@@ -12,8 +12,8 @@ const ALLOW: NativeSubagentPolicy = { mode: 'allow' };
 function redirectMessage(policy: DelegationPolicyV1): string {
   const classes = policy.rules.map((rule) => `${rule.taskClass}${rule.when ? ` (${rule.when})` : ''}`).join('; ');
   const example = JSON.stringify({ taskClass: policy.rules[0]?.taskClass, task: '<a self-contained task>' });
-  return `Your own subagent tool is off in this chat: its delegation policy (the ${policy.scope} setting) hands this work to Michi's Agent Runs. `
-    + `Call spawn_agent ${example} instead, with one of these task classes: ${classes}. Do work no class covers yourself.`;
+  return `Your own subagent tool is off in this chat: its delegation policy (the ${policy.scope} setting) uses Michi's Agent Runs. `
+    + `For long or parallel work, call spawn_agent ${example} instead, with one of these task classes: ${classes}. Handle quick tasks, unclassified work and tasks needing this session’s access yourself.`;
 }
 
 /**

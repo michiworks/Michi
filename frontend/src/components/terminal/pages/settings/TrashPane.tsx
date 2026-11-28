@@ -5,7 +5,7 @@ import { ChatIcon, ClockIcon, CloseIcon, DocIcon, FolderIcon, SearchIcon, TrashI
 import { toast } from 'sonner';
 import { useChatStore, useChatNodesSnapshot } from '../../../../state/chatStore';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
-import { listPageTrash, purgePage, restorePage, type PageTrashEntry } from '../../../../services/api/pages';
+import { purgePage, restorePage } from '../../../../services/api/pages';
 import { notifyPageChanged } from '../../../../state/pages/pageEvents';
 import { usePrefs } from '../../../../state/prefs';
 import type { PageId } from '../../../../state/commands';
@@ -27,7 +27,7 @@ import { useSettingsPhone } from './settingsPhone';
 import { useNow } from '../../../../hooks/useNow';
 import {
   ConversationPreview, findRowButton, HistoryContents, HistoryDetail, HistoryEmpty, HistoryFilter, HistoryGroup, HistoryLoading, HistoryRow, HistorySearch,
-  HistoryToolbar, SelectionBar,
+  HistoryToolbar, SelectionBar, usePageTrash,
 } from './HistoryList';
 import { useFocusAfterChange } from './useFocusAfterChange';
 
@@ -47,7 +47,19 @@ const shortDate = (ts: number) => new Date(ts).toLocaleDateString(undefined, { m
  * time groups, with how long Trash keeps threads and a way to empty it.
  * Opening an item shows it read-only as a level of the page.
  */
-export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
+type TrashProps = { onNav?: (page: PageId) => void };
+export function TrashPane({ pages, ...props }: TrashProps & { pages?: ReturnType<typeof usePageTrash> }) {
+  return pages ? <TrashContents {...props} pages={pages} /> : <StandaloneTrash {...props} />;
+}
+
+function StandaloneTrash(props: TrashProps) {
+  const { projects } = useChatStore();
+  const workspaces = useMemo(() => withoutSystemWorkspaces(projects), [projects]);
+  const pages = usePageTrash(workspaces);
+  return <TrashContents {...props} pages={pages} />;
+}
+
+function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof usePageTrash> }) {
   const { projects, hydrated, restoreDeletion, purgeDeletionAsync, emptyTrashAsync, revealNode, restoreProject, purgeProject, selectProject } = useChatStore();
   const nodes = useChatNodesSnapshot();
   const { prefs, setPref } = usePrefs();
@@ -63,7 +75,7 @@ export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
   const [menu, setMenu] = useState<{ key: string; anchor: HTMLButtonElement } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pageTrash, setPageTrash] = useState<ReadonlyMap<string, PageTrashEntry[]>>(new Map());
+  const { pageTrash, setPageTrash } = pages;
   const operation = useRef(false);
   const mounted = useRef(true);
   const root = useRef<HTMLDivElement>(null);
@@ -77,17 +89,6 @@ export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
   }, []);
   // The assistant's system workspace keeps its own history out of Trash.
   const workspaces = useMemo(() => withoutSystemWorkspaces(projects), [projects]);
-  useEffect(() => {
-    let live = true;
-    const controller = new AbortController();
-    Promise.all(workspaces.filter(project => !project.deletedAt).map(async project => {
-      try {
-        return [project.id, await listPageTrash(project.id, { backendConnectionId: project.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, workspaceId: project.id, signal: controller.signal })] as const;
-      } catch { return [project.id, [] as PageTrashEntry[]] as const; }
-    })).then(results => { if (live) setPageTrash(new Map(results)); });
-    return () => { live = false; controller.abort(); };
-  }, [workspaces]);
-
   const sections = useMemo(() => buildTrashSections(workspaces, nodes), [workspaces, nodes]);
   const pageEntries = useMemo(() => buildPageTrashEntries(workspaces, pageTrash), [workspaces, pageTrash]);
   // A deleted workspace is one item; its own deleted threads open from its detail.
@@ -304,7 +305,7 @@ export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
   let list: React.ReactNode;
   if (!hydrated) list = <HistoryLoading label="Loading Trash" />;
   else if (!total) list = <HistoryEmpty icon={TrashIcon} title="Trash is empty">
-    Deleted threads, pages and workspaces come here first. {ttl > 0 ? `Threads stay ${plural(ttl, 'day')}, then they’re deleted for good.` : 'Nothing is deleted until you empty Trash.'}
+    Deleted threads, pages and workspaces appear here.
   </HistoryEmpty>;
   else if (!visible.length) list = <HistoryEmpty icon={SearchIcon} title="No matching items"
     action={<Button size="sm" onClick={() => { setQuery(''); setFilter('all'); search.current?.focus(); }}>Show all items</Button>}>
@@ -313,18 +314,18 @@ export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
   else list = groupByBucket(visible, entryDeletedAt, now).map(group => <HistoryGroup key={group.bucket} title={group.bucket} count={group.items.length}>{group.items.map(row)}</HistoryGroup>);
 
   return <div className="settings-history" ref={root} aria-busy={busy || !hydrated}>
-    <p className="settings-history__lede">Deleted threads, pages and workspaces. Restoring puts an item back in its workspace, where it was.</p>
+    {total > 0 && <p className="settings-history__lede">Restore deleted items to their original workspace.</p>}
     <SettingsSection title="Cleanup">
       <SettingsRow label="Delete automatically" labelFor={ttlId}
-        description="Threads in Trash longer than this are deleted for good. Pages and workspaces stay until you delete them."
+        description="Deletes threads for good; pages and workspaces stay."
         control={<select id={ttlId} className="ui-select settings-row__select" value={ttl > 0 ? ttl : 0} disabled={busy}
           onChange={event => { void changeRetention(Number(event.target.value)); }}>
           {retentionOptions.map(days => <option key={days} value={days}>After {plural(days, 'day')}</option>)}
           <option value={0}>Never</option>
         </select>} />
-      <SettingsRow label="Empty Trash"
+      {total > 0 && <SettingsRow label="Empty Trash"
         description={total ? `Permanently delete all ${plural(total, 'item')}, including what’s inside deleted workspaces.` : 'Nothing to delete.'}
-        control={<Button danger disabled={!hydrated || !total || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />
+        control={<Button danger disabled={!hydrated || !total || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />}
     </SettingsSection>
     {hydrated && total > 0 && <HistoryToolbar selecting={selecting} onClearSelection={clearSelection}>
       {selecting ? <SelectionBar count={shownSelected.length} total={visible.length} onCancel={clearSelection} cancelRef={cancelRef}
@@ -342,7 +343,7 @@ export function TrashPane({ onNav }: { onNav?: (page: PageId) => void }) {
         {phone && <Button ref={selectRef} onClick={() => setPhoneSelecting(true)}>Select</Button>}
       </>}
     </HistoryToolbar>}
-    {hydrated && total > 0 && (filter === 'expiring'
+    {hydrated && visible.length > 0 && !needle && (filter === 'expiring'
       ? <div className="settings-history__notice" role="status"><ClockIcon aria-hidden="true" /><span>Showing threads deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('all')}>Show all</Button></div>
       : expiring.length > 0 && <div className="settings-history__notice"><ClockIcon aria-hidden="true" /><span>{plural(expiring.length, 'thread')} will be deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('expiring')}>Show them</Button></div>)}
     {error && <ErrorBar text={error} onDismiss={() => setError(null)} />}
@@ -394,7 +395,7 @@ function TrashItem({ entry, nodes, ttl, now, busy, onBack, onRestore, onDelete, 
       <Button danger disabled={busy} aria-label={`Delete ${entryTitle(entry)} permanently`} onClick={onDelete}><TrashIcon aria-hidden="true" />Delete permanently…</Button>
     </>}>
     {entry.kind === 'thread' && <>
-      <ConversationPreview key={entry.group.root.nodeId} node={entry.group.root}
+      <ConversationPreview key={entry.group.root.nodeId} node={entry.group.root} project={entry.project}
         messageCount={nodeMessageCount(entry.group.root)} />
       {entry.group.members.length > 1 && <HistoryContents title="Nodes" items={entry.group.members.map(node => ({
         id: node.nodeId, icon: ChatIcon, label: node.title || 'Untitled node', note: node.nodeId === entry.group.root.nodeId ? 'Root' : undefined,

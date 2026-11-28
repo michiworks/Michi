@@ -145,6 +145,22 @@ describe('ChatHub sidecar title generation', () => {
     await done;
   });
 
+  it('forwards the chat owner and the session id to the generator', async () => {
+    const requests: SidecarTitleRequest[] = [];
+    const hub = makeHub({ titleGenerator: async (request) => { requests.push(request); return null; } });
+    const { session, finish } = holdingSession();
+    const { done } = await hub.startTurn({
+      chatId: 'chat-owner', nodeId: 'node-owner', text: 'wire', displayText: 'Who owns this?',
+      session, ownerUserId: 'user-7', enableKiroSidecarTitle: true,
+    });
+    await flush();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].ownerUserId, 'user-7');
+    assert.equal(requests[0].session.id, 'session-1');
+    finish();
+    await done;
+  });
+
   it('skips generation when the node already has a title', async () => {
     let calls = 0;
     const hub = makeHub({
@@ -260,13 +276,5 @@ describe('ChatHub sidecar title generation', () => {
     await done;
     assert.equal(seen.some((event) => event.event === 'error'), false);
     assert.equal(seen.at(-1)?.event, 'done');
-  });
-
-  it('does nothing when the generator is disabled', async () => {
-    const hub = makeHub({ titleGenerator: null });
-    const { session, finish } = holdingSession();
-    const { done } = await hub.startTurn({ chatId: 'chat-7', nodeId: 'node-7', text: 'hello', session, enableKiroSidecarTitle: true });
-    finish();
-    await done;
   });
 });

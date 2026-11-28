@@ -277,7 +277,7 @@ export class ScheduledJobScheduler {
     this.leaseTtlMs = deps.leaseTtlMs ?? 90_000;
     this.maxConcurrentRuns = Math.max(1, Math.floor(deps.maxConcurrentRuns ?? 2));
     this.cancelGraceMs = deps.cancelGraceMs ?? 15_000;
-    this.maintenance = new MaintenanceCoordinator(deps.signInRenewedAt ?? authRenewedAt, deps.maintenanceDiscovery, deps.clock);
+    this.maintenance = new MaintenanceCoordinator(deps.signInRenewedAt ?? authRenewedAt, deps.maintenanceDiscovery, deps.clock, this.clock());
   }
 
   private registerWorkspacePurge(): void {
@@ -1049,8 +1049,8 @@ export class ScheduledJobScheduler {
         const plan = planHomeRun({ workspaceId: job.workspaceId, ownerUserId: job.ownerUserId ?? LOCAL_AGENT_OWNER_ID,
           jobId: job.id, runId: run.id, now: this.clock(), manual });
         if (plan?.kind === 'refuse') throw new Error(plan.error);
-        // The owner's summary took this manual run: the workspace's own work follows it, manually too.
-        if (manual && plan?.kind === 'home-summary') this.maintenance.ask(job.id);
+        // The owner's summary or the home's editor pass took this manual run: the workspace's own work follows it, manually too.
+        if (manual && (plan?.kind === 'home-summary' || plan?.kind === 'home-edit')) this.maintenance.ask(job.id);
         if (plan) active.homeRun = plan;
         // A due watch check runs before conversation work; its interval counts from this start.
         else active.watchRun = planWatchRun({ workspaceId: job.workspaceId, ownerUserId: job.ownerUserId ?? LOCAL_AGENT_OWNER_ID,

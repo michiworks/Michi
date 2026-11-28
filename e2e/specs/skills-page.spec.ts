@@ -90,7 +90,6 @@ const row = (scope: Locator, section: RegExp, name: string) => region(scope, sec
 test('browses each source, opens a library skill, edits it and turns it off', async ({ page }) => {
   const backend = skillBackend();
   await boot(page, backend.handle);
-  await expect(page.locator('.terminal-sidebar').getByRole('button', { name: 'Skills', exact: true })).toHaveCount(0);
   const settings = await openSkills(page);
   for (const name of [/^Library/, /^Claude/, /^Codex/]) await expect(region(settings, name)).toBeVisible();
   await expect(region(settings, /^Library/)).toContainText(LIBRARY_ROOT);

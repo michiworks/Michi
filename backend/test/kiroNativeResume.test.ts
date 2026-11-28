@@ -51,7 +51,7 @@ test('failed ACP native load removes only the queue it allocated', async () => {
   internals.sessionQueues.set('existing', priorQueue);
   internals.send = async () => { throw new Error('load failed'); };
   await assert.rejects(client.loadSession('new', '/tmp'));
-  assert.equal(internals.sessionQueues.has('new'), false);
+  assert.equal(client.hasSession('new'), false);
   await assert.rejects(client.loadSession('existing', '/tmp'));
-  assert.equal(internals.sessionQueues.get('existing'), priorQueue);
+  assert.equal(client.hasSession('existing'), true);
 });

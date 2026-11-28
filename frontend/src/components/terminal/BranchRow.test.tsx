@@ -173,7 +173,7 @@ describe('BranchRow unread dot', () => {
       renderBranch(false);
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
       expect(rail('parent').dataset.rail).toBe('unread');
-      const star = row('parent').querySelector('svg[aria-label="pinned"]') as SVGElement;
+      const star = row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star.style.position).toBe('absolute');
       // 12px left of the title, which the row's 24px padding puts at 24px.
       expect(row('parent').style.paddingLeft).toBe('24px');

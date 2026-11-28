@@ -3,6 +3,7 @@ import { PageWriteError, invalidatePages, newPageId, pagesTransaction } from '..
 import { getPage, savePageContent } from '../pages/repository';
 import { planAgentEdits, writeChanges } from '../pages/pageWrites';
 import { sha256Canonical } from '../pages/canonicalJson';
+import { assertWithinPageBudget } from '../pages/pageBudget';
 
 const MAX_OPS = PAGE_LIMITS.opsPerEdit;
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -38,6 +39,8 @@ export interface HomeWriteInput {
   /** What the run read: its conversations (first run) or the workspace homes (Spaces Home summary). */
   read: ChangeReadScope | null;
   now: number;
+  /** The editor pass: the page must fit its text budget, not only stop growing past it (pageBudget.ts). */
+  strictBudget?: boolean;
 }
 
 /**
@@ -60,6 +63,7 @@ export function writeHomePage(input: HomeWriteInput): PageWriteResult {
     const page = getPage(input.pageId, input.ownerUserId, { write: true });
     const planned = planAgentEdits({ page, ownerUserId: input.ownerUserId, source: blockSource, rawOps: ops, now: input.now, atomic: true });
     if (!planned.records.length) throw new PageWriteError(400, 'invalid', 'The operation set made no change; record an explicit no-change decision');
+    assertWithinPageBudget(page.id, page.blocks, planned.working, input.strictBudget === true);
     const updated = same(planned.working, page.blocks) ? page
       : savePageContent(page.id, input.ownerUserId, { ...page, blocks: planned.working, revision: page.revision + 1 },
         { source, now: input.now, expectedRevision: page.revision });

@@ -43,14 +43,14 @@
         ],
         "historyReplay": "messages",
         "backgroundTurns": false,
-        "titles": "none",
+        "titles": "sidecar",
         "ephemeralSessions": "native"
       },
       "run": {
         "toolMode": "allowlist",
         "steering": "native",
         "immediateSteering": "next_turn",
-        "supportsNativeResume": false
+        "supportsNativeResume": true
       }
     },
     "claude": {
@@ -365,14 +365,14 @@
         ],
         "historyReplay": "messages",
         "backgroundTurns": false,
-        "titles": "none",
+        "titles": "sidecar",
         "ephemeralSessions": "native"
       },
       "run": {
         "toolMode": "allowlist",
         "steering": "native",
         "immediateSteering": "next_turn",
-        "supportsNativeResume": false
+        "supportsNativeResume": true
       }
     }
   }

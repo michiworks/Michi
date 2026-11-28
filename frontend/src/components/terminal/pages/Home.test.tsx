@@ -273,12 +273,12 @@ describe('TerminalHome', () => {
     expect(recentTitles()).toEqual([]);
   });
 
-  it('sends Full summary on Pages Home to the Pages Home', async () => {
+  it('sends Full summary in Pages to the Pages Home', async () => {
     api.fetchHomeCards.mockResolvedValue(chosen());
     await renderHome();
     const onNav = vi.fn();
     window.addEventListener('michi:nav-page', onNav);
-    fireEvent.click(screen.getByRole('button', { name: /Full summary on Pages Home/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Full summary in Pages/ }));
     window.removeEventListener('michi:nav-page', onNav);
     expect((onNav.mock.calls[0]![0] as CustomEvent).detail).toEqual({ page: 'spaces' });
   });
@@ -363,13 +363,14 @@ describe('TerminalHome', () => {
       expect(strip.querySelectorAll('.home-work__count')).toHaveLength(0);
     });
 
-    it('greets with Michi\'s latest line while it is on and the line is fresh (Q45)', async () => {
-      const headline = { text: 'Two reviews came back; the nightly passed.', at: Date.now() - 60_000, kind: 'heartbeat' as const };
-      resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on(), headline } });
+    it('greets with Michi\'s latest line while it is on and Today is as the line described it (Q08)', async () => {
+      const headline = { text: 'Two reviews came back; the nightly passed.', at: Date.now() - 4 * 3_600_000, kind: 'heartbeat' as const };
+      const before = companionItem('cr-1', { changedAt: headline.at - 60_000 });
+      resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on({ items: [before] }), headline } });
       const fresh = await renderHome();
       expect(greetingText()).toBe('_ Two reviews came back; the nightly passed.');
       fresh.unmount();
-      resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on(), headline: { ...headline, at: Date.now() - 4 * 3_600_000 } } });
+      resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on({ items: [before, companionItem('cr-2', { changedAt: headline.at + 60_000 })] }), headline } });
       const stale = await renderHome();
       expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
       stale.unmount();

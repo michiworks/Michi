@@ -37,6 +37,25 @@ export type NativeToolMode = 'allowlist' | 'runtime_default';
 export type SteeringStrategy = 'native' | 'next_turn' | 'none';
 
 /**
+ * How a read-only Run of the runtime is kept from credential stores and
+ * Michi's own data (A2, runs/readOnlyRunReach.ts):
+ *
+ * - `'runtime_sandbox'`: the runtime's own sandbox denies those locations to
+ *   everything it runs (the session's `readOnlyDeniedPaths`), and the
+ *   runtime refuses to open a read-only session it cannot hold to them. Its
+ *   reads elsewhere do not ask. A call it asks to run outside its sandbox
+ *   reaches the Run's permission broker, which refuses those locations and
+ *   asks for the rest. Codex (its permission profile).
+ *
+ * - `'host_guard'`: every file and shell call reaches the Run's permission
+ *   broker, which refuses those locations and asks before a read outside
+ *   the cwd and the folders read freely. Shell calls are judged by their
+ *   command line. Claude (its PreToolUse hook), Kiro (a guarded agent that
+ *   pre-approves no reads) and Pi (its tool_call handler).
+ */
+export type ReadOnlyIsolation = 'runtime_sandbox' | 'host_guard';
+
+/**
  * Shared metadata contract for every runtime that can execute durable Agent
  * Runs. The adapter is intentionally thin — runtime-specific session, process,
  * tool, and permission mechanics stay in each Runtime implementation.
@@ -76,6 +95,9 @@ export interface RuntimeRunAdapter {
 
   /** Native steering that requires a live prompt uses a new turn after interruption. */
   readonly immediateSteering?: 'next_turn';
+
+  /** How a read-only Run of this runtime is kept from credentials. See `ReadOnlyIsolation`. */
+  readonly readOnlyIsolation: ReadOnlyIsolation;
 
   /**
    * Validates that a live `AgentRuntime` is compatible with this adapter's

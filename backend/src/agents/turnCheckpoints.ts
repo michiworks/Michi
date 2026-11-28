@@ -26,7 +26,7 @@ export interface CheckpointPacing {
 }
 
 /** The rewrite rate the interval keeps a turn under, once past the minimum interval. */
-export const CHECKPOINT_BYTES_PER_SECOND = 256 * 1024;
+const CHECKPOINT_BYTES_PER_SECOND = 256 * 1024;
 
 export const TURN_CHECKPOINT_PACING: Readonly<CheckpointPacing> = {
   minIntervalMs: 1_500,

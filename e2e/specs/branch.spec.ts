@@ -4,14 +4,12 @@ import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 test.describe('branch', () => {
   test('clicking branch button after typing creates a child chat', async ({ page }) => {
-    let sessionEnsureCalls = 0;
+    const ensuredNodeIds = new Set<string>();
     await installMockApi(page, {
       custom: async (route) => {
-        if (
-          route.request().method() === 'POST' &&
-          /\/api\/nodes\/[^/]+\/ensure-session$/.test(new URL(route.request().url()).pathname)
-        ) {
-          sessionEnsureCalls += 1;
+        const ensured = /\/api\/nodes\/([^/]+)\/ensure-session$/.exec(new URL(route.request().url()).pathname);
+        if (route.request().method() === 'POST' && ensured) {
+          ensuredNodeIds.add(ensured[1]);
         }
         return false; // let built-in handler respond
       },
@@ -35,14 +33,6 @@ test.describe('branch', () => {
     await expect(page.getByText('branch from here').first()).toBeVisible({ timeout: 5_000 });
 
     // Two distinct chats should have been created (root + branched).
-    expect(sessionEnsureCalls).toBeGreaterThanOrEqual(2);
-  });
-
-  // Slash-command branch trigger ("/btw ..." or "/branch ..." per AGENTS.md).
-  test.fixme('typing "/btw " prefix routes to a new branch on Enter', async ({ page }) => {
-    // TODO: confirm exact prefix parsing in TPane.onSubmit, then test
-    // `/btw hello` creates a child even without ⌘+Enter.
-    await installMockApi(page);
-    await bootWithWorkspace(page);
+    await expect.poll(() => ensuredNodeIds.size).toBe(2);
   });
 });

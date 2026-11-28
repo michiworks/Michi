@@ -65,7 +65,7 @@ test('off, Michi says once where to turn it on, and Pages\' Ask still opens its 
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();
   await expect(panel.getByText(answer)).toBeVisible();
-  await expect(panel.getByRole('status').first()).toHaveText('Off');
+  await expect(page.locator('[data-companion-caption]').getByRole('status')).toHaveText('Off');
   await expect(page.locator('[data-companion-button]')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('michi-off-pages-ask.png') });
   // ⌘J still does nothing while off: it does not close the panel either.

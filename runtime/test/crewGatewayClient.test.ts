@@ -577,3 +577,85 @@ test('official permission cards without meta.mid use their timestamp and native 
     await client.approve('own', request, true);
     assert.equal(gw.requests.filter(r => r.url.endsWith('/approve')).length, 1, 'a new transcript card is never substituted');
 });
+
+/** An App an older Kiro Crew installed (with its folder secret when given), on a host whose Gateway published its local secret. */
+function upgradedHome(t: TestContext, port: number, legacy: string | null): string {
+    const home = tempHome(t, legacy);
+    const dir = path.join(home, 'apps', APP);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'installed.json'), JSON.stringify({ enabled: true, resources: 'gateway', lifecycle: 'gateway' }));
+    fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({ version: CREW_APP_VERSION, displayName: 'Michi Crew Runtime' }));
+    fs.mkdirSync(path.join(home, 'run'));
+    fs.writeFileSync(path.join(home, 'run', `gateway-${port}-127.0.0.1.secret`), 'local');
+    return home;
+}
+
+/** Kiro Crew 0.13: the folder secret is refused, registration returns the sealed one, and the exchange needs the owner's enable. */
+function crew013() {
+    const state = { enabled: false, registrations: 0, exchanged: [] as string[] };
+    const handler: Handler = (req, res) => {
+        if (req.url === '/api/token/local?ttl=2m') return json(res, 200, { token: 'owner-link' });
+        if (req.url === '/api/apps/register?token=owner-link') {
+            state.registrations += 1;
+            return json(res, 201, { ok: true, secret: 'sealed' });
+        }
+        if (req.url === `/api/apps/${APP}/token`) {
+            const secret = String(req.headers['x-app-secret']);
+            state.exchanged.push(secret);
+            if (secret === 'sealed' && state.enabled) return json(res, 200, { token: `tok-${state.exchanged.length}` });
+            return json(res, 403, { error: 'invalid secret', hint: 'An app installed before this version must be turned off and on once in the App Store.' });
+        }
+        if (req.url === '/api/models') return json(res, 200, [{ modelId: 'm1', name: 'Model 1' }]);
+        json(res, 404, {});
+    };
+    return { state, handler };
+}
+
+test('on Kiro Crew 0.13 a refused folder secret gives way to the registered one, which stays in memory', async (t) => {
+    const crew = crew013();
+    crew.state.enabled = true;
+    const gw = await stubGateway(t, crew.handler);
+    const home = upgradedHome(t, gw.port, 'folder-secret');
+    let clock = 0;
+    const client = new CrewGatewayClient({ baseUrl: gw.baseUrl, appName: APP, kirocrewHome: home }, { now: () => clock });
+
+    assert.equal((await client.listModels()).length, 1);
+    assert.deepEqual(crew.state.exchanged, ['folder-secret', 'sealed']);
+    assert.equal(crew.state.registrations, 1);
+    assert.equal(fs.readFileSync(path.join(home, 'apps', APP, '.app_secret'), 'utf8').trim(), 'folder-secret',
+        'Michi writes no secret; Kiro Crew removes the folder file itself');
+
+    clock = 51 * 60 * 1000;
+    await client.listModels();
+    assert.deepEqual(crew.state.exchanged.slice(2), ['sealed'], 'the refresh reuses the registered secret');
+    assert.equal(crew.state.registrations, 1);
+});
+
+test('an App enabled before Kiro Crew 0.13 asks to reconnect, then signs in once the owner has', async (t) => {
+    const crew = crew013();
+    const gw = await stubGateway(t, crew.handler);
+    const client = createCrewGateway({ baseUrl: gw.baseUrl, appName: APP, kirocrewHome: upgradedHome(t, gw.port, null) });
+
+    await assert.rejects(client.listModels(), (error: unknown) => {
+        assert.ok(error instanceof CrewGatewayError);
+        assert.equal(error.code, 'crew_app_reconnect_required');
+        assert.match(error.message, /Reconnect Crew/);
+        assert.doesNotMatch(error.message, BANNED);
+        return true;
+    });
+    assert.deepEqual(crew.state.exchanged, ['sealed'], 'no folder secret: straight to registration');
+
+    crew.state.enabled = true;
+    assert.equal((await client.listModels()).length, 1);
+    assert.equal(crew.state.registrations, 1);
+});
+
+test('other token exchange refusals keep the Gateway hint and never register', async (t) => {
+    const gw = await stubGateway(t, (req, res) => {
+        if (req.url === `/api/apps/${APP}/token`) return json(res, 403, { error: 'app disabled', hint: 'Enable it in Crew Apps.' });
+        json(res, 500, {});
+    });
+    const client = createCrewGateway({ baseUrl: gw.baseUrl, appName: APP, kirocrewHome: upgradedHome(t, gw.port, 'folder-secret') });
+    await assert.rejects(client.listModels(), /token exchange failed \(HTTP 403\): app disabled\. Enable it in Crew Apps\./);
+    assert.deepEqual(gw.requests.map((r) => r.url), [`/api/apps/${APP}/token`]);
+});

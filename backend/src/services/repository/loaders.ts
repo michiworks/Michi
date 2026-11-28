@@ -420,15 +420,21 @@ function rowBytes(row: MessageRow): number {
 
 type PageStatements = { recent: StatementSync; older: StatementSync };
 
+/** Rows a turn page reads first; each further read takes twice as many. */
+const TURN_PAGE_FIRST_CHUNK = 16;
+
 /**
  * One node's turn page (TreeMessagePageOptions.maxBytes), newest first. Rows
  * are read a chunk at a time and projected as they are read, so a turn past
- * the budget costs at most one budget of work.
+ * the budget costs at most one budget of work. Chunks start small and double:
+ * a row is read whole (its tool calls can be megabytes), and a node whose
+ * budget its newest rows fill must not be read to the message limit.
  */
 function readTurnPage(nodeId: string, statements: PageStatements, options: {
   limit: number; maxBytes: number; before?: MessagePageCursor; project: (row: MessageRow) => MessageRow;
 }): MessageRow[] {
-  const chunk = Math.min(options.limit, MAX_PAGE_MESSAGES) + 1;
+  const maxChunk = Math.min(options.limit, MAX_PAGE_MESSAGES) + 1;
+  let chunk = Math.min(TURN_PAGE_FIRST_CHUNK, maxChunk);
   const selected: MessageRow[] = [];
   let selectedBytes = 0;
   let turn: MessageRow[] = [];
@@ -460,6 +466,7 @@ function readTurnPage(nodeId: string, statements: PageStatements, options: {
     if (rows.length < chunk) break;
     const last = rows[rows.length - 1];
     cursor = { seq: last.seq, id: last.id };
+    chunk = Math.min(chunk * 2, maxChunk);
   }
   // The start of the history: what came before its first user message.
   selected.push(...turn);

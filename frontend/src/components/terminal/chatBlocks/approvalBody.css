@@ -1,0 +1,89 @@
+/* ── An approval's presentation (ApprovalBody), on the ask card and in the
+   Needs you notice: the action in the quieter ink and what it acts on; a
+   weekly time as a strip of the days it runs; the other facts as chips, what
+   then runs without asking in the waiting hue and what a delete loses in the
+   danger hue; the long text approved folded under them. ── */
+.ask-approval-verb { font-weight: 500; color: var(--term-muted); }
+.ask-approval-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.ask-approval-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.ask-approval-week {
+  display: inline-flex;
+  gap: 3px;
+}
+.ask-approval-week > span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--term-faint);
+}
+.ask-approval-week > span[data-on] {
+  border-color: var(--term-accent-btn-bg);
+  background: var(--term-accent-btn-bg);
+  color: var(--term-accent-btn-fg);
+}
+.ask-approval-clock {
+  font-size: var(--fs-3xl);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ask-approval-clock small {
+  margin-left: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--term-muted);
+}
+.ask-approval-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ask-approval-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+}
+.ask-approval-fact > svg { flex: none; color: var(--term-muted); }
+.ask-approval-fact b { font-weight: 600; color: var(--term-fg); }
+.ask-approval-fact[data-tone='warn'] { background: var(--term-waiting-f); color: var(--term-waiting-text); }
+.ask-approval-fact[data-tone='danger'] { background: color-mix(in srgb, var(--term-danger) 12%, var(--term-surface)); color: var(--term-danger-text); }
+.ask-approval-fact[data-tone] > svg,
+.ask-approval-fact[data-tone] b { color: inherit; }
+.ask-approval-text {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-bg);
+  line-height: 1.5;
+}
+.ask-approval-text .ask-card-detail-value { color: var(--term-mid); }
+.ask-approval-text.is-code .ask-card-detail-value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+}
+/* In the Needs you notice: the risks under its line. */
+.ask-notice-facts { margin-top: 6px; }

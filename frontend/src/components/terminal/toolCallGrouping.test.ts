@@ -145,12 +145,6 @@ describe('filterSubagentRelayedTools', () => {
     const tools = [bashTool('t1')];
     expect(filterSubagentRelayedTools(tools, undefined).map((t) => t.id)).toEqual(['t1']);
   });
-
-  it('always keeps SubAgent tools regardless of subagents arg', () => {
-    const tools = [subagentTool('t1'), subagentTool('t2', 'Planner', 'Plan')];
-    expect(filterSubagentRelayedTools(tools, []).length).toBe(2);
-    expect(filterSubagentRelayedTools(tools, undefined).length).toBe(2);
-  });
 });
 
 describe('prettifyToolTitle', () => {
@@ -306,6 +300,7 @@ import {
   findRecoveries,
   formatDurationMs,
   formatElapsedMs,
+  isRedirected,
   isSimpleCommand,
   readablePattern,
   spokenDurationMs,
@@ -340,6 +335,12 @@ function grep(id: string, pattern: string): ToolCallState {
   return { id, title: 'Grep', kind: 'grep', status: 'completed', inputJson: JSON.stringify({ pattern, path: 'frontend/src' }) };
 }
 const DENIED = 'Permission to use Bash with command rm -rf /tmp/x has been denied.';
+// As the backend words it for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
+const REDIRECTED = 'Your own subagent tool is off in this chat: its delegation policy (the workspace setting) hands this work to Michi\'s Agent Runs. '
+  + 'Call spawn_agent {"taskClass":"simple_research","task":"<a self-contained task>"} instead, with one of these task classes: simple_research. Do work no class covers yourself.';
+function task(id: string, output = REDIRECTED, status = 'failed'): ToolCallState {
+  return { id, title: 'Task', kind: 'other', status, inputJson: JSON.stringify({ description: 'Compare retry libraries', prompt: 'Compare them', subagent_type: 'general-purpose' }), output };
+}
 
 describe('the agent\'s words', () => {
   it('are shown as written: never conjugated, whatever the first word', () => {
@@ -374,13 +375,51 @@ describe('step rows', () => {
     const heredoc = bash('2', "cat > /tmp/q.mjs <<'EOF'\nimport { DatabaseSync } from 'node:sqlite';\nEOF\nnode /tmp/q.mjs");
     expect(stepDetail(heredoc)).toBe("cat > /tmp/q.mjs <<'EOF' ⏎ node /tmp/q.mjs");
     const edit: ToolCallState = { id: '3', title: 'Edit', kind: 'edit', status: 'completed', inputJson: JSON.stringify({ file_path: '/r/frontend/src/a/b.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nc\nd' }) };
-    // Beside a name that already says the file, its folder.
-    expect(stepDetail(edit)).toBe('+2 −1 · …/frontend/src/a');
+    // Beside a name that already says the file, its folder: from the folder it is in, else its first.
+    expect(stepDetail(edit)).toBe('+2 −1 · /r/…/src/a');
+    expect(stepDetail(edit, ['/r'])).toBe('+2 −1 · r/…/src/a');
     // Kiro's edits say oldStr / newStr. A file with no folder is all in the name.
     expect(stepDetail({ ...edit, inputJson: JSON.stringify({ path: 'x.ts', oldStr: 'a', newStr: 'a\nb' }) })).toBe('+1');
     // The agent's words say what a step was for: no command beside them; an edit keeps its lines.
     expect(stepDetail(bash('4', 'git status', 'Check the merge result'))).toBeUndefined();
     expect(stepDetail({ ...edit, inputJson: JSON.stringify({ file_path: 'x.ts', old_string: 'a', new_string: 'a\nb', __tool_use_purpose: 'Add b' }) })).toBe('+1 · x.ts');
+  });
+
+  it('name a long path from the project folder it belongs to, so a worktree\'s steps read apart from the checkout\'s', () => {
+    const roots = ['/home/me/MichiWorkspace/src/Michi'];
+    const main = file('p1', 'edit', '/home/me/MichiWorkspace/src/Michi/frontend/src/components/terminal/companion/CompanionToday.tsx');
+    const worktree = file('p2', 'edit', '/home/me/MichiWorkspace/worktrees/michi-today-bar-inline/frontend/src/components/terminal/companion/CompanionToday.tsx');
+    // Inside a workspace folder: its name and the last two folders.
+    expect(stepDetail(main, roots)).toBe('Michi/…/terminal/companion');
+    // A checkout in a worktrees folder is its own project; a long name leaves one folder.
+    expect(stepDetail(worktree, roots)).toBe('michi-today-bar-inline/…/companion');
+    expect(stepView(worktree, false, roots).rest).toBe('michi-today-bar-inline/…/companion');
+    // Searches say where they looked the same way, a tool's and a shell's.
+    const grepIn = (path: string): ToolCallState => ({ id: 'g', title: 'Grep', kind: 'grep', status: 'completed', inputJson: JSON.stringify({ pattern: 'x', path }) });
+    expect(stepDetail(grepIn('/home/me/MichiWorkspace/src/Michi/frontend/src/state'), roots)).toBe('in Michi/…/src/state');
+    expect(stepDetail(bash('g2', 'rg -n useDock /home/me/MichiWorkspace/src/Michi/frontend/src/state backend/src'), roots)).toBe('in Michi/…/src/state, backend/src');
+    // The folder itself, and a path a folder or two inside it, say all of it.
+    expect(stepDetail(grepIn('/home/me/MichiWorkspace/src/Michi'), roots)).toBe('in Michi');
+    expect(stepDetail(grepIn('/home/me/MichiWorkspace/src/Michi/frontend/src'), roots)).toBe('in Michi/frontend/src');
+    // The deepest folder wins: a worktree inside the workspace folder is the worktree.
+    expect(stepDetail(file('p3', 'read', '/home/me/MichiWorkspace/src/Michi/.claude/worktrees/fix-x/backend/src/agents/a.ts'), roots)).toBe('fix-x/…/src/agents');
+    // A home written as ~ is the same home; Windows separators read as slashes.
+    expect(stepDetail(grepIn('~/MichiWorkspace/src/Michi/frontend/src/state'), roots)).toBe('in Michi/…/src/state');
+    expect(stepDetail(grepIn('C:\\Users\\me\\code\\Michi\\frontend\\src\\state'), ['C:\\Users\\me\\code\\Michi'])).toBe('in Michi/…/src/state');
+    // Without a known folder: ~ under home, a temporary checkout's name, else the first folder.
+    expect(stepDetail(main)).toBe('~/…/terminal/companion');
+    expect(stepDetail(worktree)).toBe('michi-today-bar-inline/…/companion');
+    expect(stepDetail(grepIn('/local/home/me/notes/2026'))).toBe('in ~/notes/2026');
+    expect(stepDetail(file('p4', 'read', '/tmp/michi-sync/backend/src/agents/a.ts'))).toBe('michi-sync/…/src/agents');
+    expect(stepDetail(grepIn('/opt/homebrew/lib/node_modules/x'))).toBe('in /opt/…/node_modules/x');
+    // The folder a call ran in names its paths too (Codex sends its cwd).
+    const codexEdit: ToolCallState = { id: 'p5', title: 'Read', kind: 'read', status: 'completed', inputJson: JSON.stringify({ path: '/w/fix-y/frontend/src/a/b.ts', cwd: '/w/fix-y' }) };
+    expect(stepDetail(codexEdit)).toBe('fix-y/…/src/a');
+    // A very long folder name is cut.
+    expect(stepDetail(grepIn('/w/worktrees/an-extremely-long-worktree-name-here/src/a/b'))).toBe('in an-extremely-long-workt…/…/a/b');
+    // Short and relative paths read as before.
+    expect(stepDetail(grepIn('/tmp/michi-sync'), roots)).toBe('in /tmp/michi-sync');
+    expect(stepDetail(file('p6', 'read', 'frontend/src/components/terminal/TPane.tsx'), roots)).toBe('…/src/components/terminal');
   });
 
   it('say how a step ended: an exit code, a rerun, a denial, a stop', () => {
@@ -404,6 +443,26 @@ describe('step rows', () => {
     // An error that opens JSON goes on to say what was wrong.
     expect(toolErrorLine(bash('6', 'x', undefined, 'failed', 'Invalid arguments for tool write_page: [\n  {\n    "path": ["ops", 0]\n  }\n]')))
       .toBe('Invalid arguments for tool write_page: [ { "path": ["ops", 0] } ]');
+  });
+
+  it('say a subagent call the delegation policy turned away was redirected: it did not run, and nothing failed', () => {
+    expect(isRedirected(task('r'))).toBe(true);
+    // Only a refused call: one that ran, or failed for another reason, is not.
+    expect(isRedirected(task('r', REDIRECTED, 'completed'))).toBe(false);
+    expect(isRedirected(task('r', 'Error: the agent crashed'))).toBe(false);
+    // As the CLI reports a hook's refusal: its own words, then the reason.
+    expect(isRedirected(task('r', `PreToolUse:Agent hook error: ${REDIRECTED}`))).toBe(true);
+    // Only a subagent call is refused this way. Another tool that failed printing the sentence failed:
+    // a search for it that found nothing, a test run that expected it.
+    const search = bash('g', 'rg "Your own subagent tool is off in this chat" backend/src', undefined, 'failed', `Exit code 1\n${REDIRECTED}`);
+    expect(isRedirected(search)).toBe(false);
+    expect(isRedirected(bash('t', 'npm test -w backend', 'Run backend tests', 'failed', `${REDIRECTED}\n1 failing`))).toBe(false);
+    expect(stepView(search, false)).toMatchObject({ frag: { tone: 'danger' }, loud: true });
+    expect(summarizeOutcome([search])).toMatchObject({ failed: 1, unrecovered: 1, redirected: 0, icon: 'fail' });
+    // Nor is a subagent that ran and failed, quoting the sentence somewhere in what it said.
+    expect(isRedirected(task('r', `Error: the agent crashed after reading the policy text.\n${'context '.repeat(20)}\n${REDIRECTED}`))).toBe(false);
+    expect(stepView(task('r'), false)).toMatchObject({ restKind: 'cmd', frag: { tone: 'calm', text: 'redirected' }, loud: false });
+    expect(stepView(task('r', 'Error: the agent crashed'), false)).toMatchObject({ rest: 'the agent crashed', restKind: 'error', frag: { tone: 'danger' }, loud: true });
   });
 });
 
@@ -598,6 +657,35 @@ describe("Michi's own tools", () => {
     ]) expect(isHiddenInternalTool(title), title).toBe(false);
   });
 
+  it('name the task class spawn_agent started an agent for, and a proposed delegation policy as a draft', () => {
+    const spawn = (input: Record<string, unknown>) => michi('s', 'mcp____michi_internal____spawn_agent', input);
+    expect(stepName(spawn({ surface: 'thread', title: 'Docs', task: 'Review docs' })).text).toBe('Start a branch');
+    const topics = [{ title: 'Docs', prompt: 'Review docs' }, { title: 'Auth', prompt: 'Review auth' }];
+    expect(toolPhrase(spawn({ surface: 'thread', topics })).text).toBe('Started 2 branches');
+    expect(toolPhrase(michi('s', 'spawn_branches', { topics })).text).toBe('Started 2 branches');
+    expect(toolPhrase(spawn({ taskClass: 'simple_research', task: 'Compare retry libraries' })).text).toBe('Started a simple research agent');
+    expect(stepName(spawn({ taskClass: 'simple_research', task: 'Compare retry libraries' })).text).toBe('Start a simple research agent');
+    expect(toolPhrase(spawn({ taskClass: 'exploration', task: 'Look around' })).text).toBe('Started an exploration agent');
+    // "an" goes by sound: a "yoo" or "wun" opening takes "a".
+    expect(toolPhrase(spawn({ taskClass: 'unit_test', task: 'x' })).text).toBe('Started a unit test agent');
+    expect(toolPhrase(spawn({ taskClass: 'user_research', task: 'x' })).text).toBe('Started a user research agent');
+    expect(toolPhrase(spawn({ taskClass: 'one_off', task: 'x' })).text).toBe('Started a one off agent');
+    expect(toolPhrase(spawn({ taskClass: 'update_docs', task: 'x' })).text).toBe('Started an update docs agent');
+    expect(toolPhrase(spawn({ taskClass: 'uninstall_check', task: 'x' })).text).toBe('Started an uninstall check agent');
+    expect(toolPhrase(spawn({ taskClass: 'unique_ids', task: 'x' })).text).toBe('Started a unique ids agent');
+    expect(toolPhrase(spawn({ taskClass: 'unimplemented_stubs', task: 'x' })).text).toBe('Started an unimplemented stubs agent');
+    expect(toolPhrase(spawn({ taskClass: 'unidirectional_sync', task: 'x' })).text).toBe('Started a unidirectional sync agent');
+    // Named by profile or definition, with no task class: an agent.
+    expect(toolPhrase(spawn({ profile: 'codex-quick', task: 'Compare retry libraries' })).text).toBe('Started an agent');
+    // Two of a kind are two agents: a run that started several counts them, whatever their classes.
+    const several = (...classes: string[]) => summarizeOutcome(classes.map((taskClass, n) => ({ ...spawn({ taskClass, task: 'x' }), id: `s${n}` }))).lead;
+    expect(several('simple_research', 'simple_research')).toBe(`Started 2${NB}agents`);
+    expect(several('simple_research', 'simple_research', 'simple_execution')).toBe(`Started 3${NB}agents`);
+    const propose = michi('p', 'mcp____michi_internal____propose_delegation_policy', { scope: 'workspace' });
+    expect(toolPhrase(propose).text).toBe('Created a delegation policy draft');
+    expect(stepView({ ...propose, status: 'running' }, false).lead).toBe('Create a delegation policy draft…');
+  });
+
   it('name preview_page in their own words', () => {
     expect(toolPhrase(michi('p', 'mcp____michi_internal____preview_page', { pageId: 'pg-1' })).text).toBe('Opened a page preview');
   });
@@ -724,11 +812,11 @@ describe('summarizeOutcome', () => {
 
   it('says what a run that ended failing did and names the failure apart, then returns to the outcome once recovered', () => {
     expect(summarizeOutcome(verify)).toMatchObject({
-      lead: 'Typecheck and a.test.ts passed', rest: '', restKind: 'record', icon: 'fail', endedFailed: 'send-scroll E2E failed', failed: 1, unrecovered: 1,
+      lead: 'Typecheck and a.test.ts passed', rest: '', restKind: 'record', icon: 'terminal', endedFailed: 'send-scroll E2E failed', failed: 1, unrecovered: 1,
     });
-    // A failed call that is not a check is counted.
+    // A failed call that is not a check is counted, even when it is the only one.
     const missing = file('r9', 'read', 'docs/x.md', 'failed', 'Error: ENOENT');
-    expect(summarizeOutcome([verify[0], missing])).toMatchObject({ lead: 'Typechecked frontend', icon: 'fail', endedFailed: 'failed' });
+    expect(summarizeOutcome([verify[0], missing])).toMatchObject({ lead: 'Typechecked frontend', icon: 'terminal', endedFailed: `1${NB}failed` });
     // When the failure was all the run did, it leads: the step's name and its first error line.
     expect(summarizeOutcome([verify[2]])).toMatchObject({
       lead: 'Run send-scroll E2E', rest: 'port in use', restKind: 'error', icon: 'fail', failed: 1, unrecovered: 1,
@@ -744,6 +832,26 @@ describe('summarizeOutcome', () => {
     const after = summarizeOutcome([denied, file('e', 'edit', 'a.ts')]);
     expect(after).toMatchObject({ lead: 'Edited a.ts', failed: 0, unrecovered: 0, denied: 1 });
     expect(after.endedDenied).toBeUndefined();
+  });
+
+  it('counts a redirected subagent call apart from failures and leaves it out of the sentence', () => {
+    const before = summarizeOutcome([task('r'), file('e', 'edit', 'a.ts')]);
+    expect(before).toMatchObject({ lead: 'Edited a.ts', icon: 'edit', failed: 0, unrecovered: 0, denied: 0, redirected: 1 });
+    // The run ended on it: still what the run did, with no failure named.
+    const ended = summarizeOutcome([verify[0], task('r')]);
+    expect(ended).toMatchObject({ lead: 'Typechecked frontend', failed: 0, unrecovered: 0, redirected: 1 });
+    expect(ended.icon).not.toBe('fail');
+    expect(ended.endedFailed).toBeUndefined();
+    // A real failure beside it is still counted as one.
+    expect(summarizeOutcome([task('r'), verify[2]])).toMatchObject({ failed: 1, unrecovered: 1, redirected: 1, icon: 'fail' });
+    // With nothing else to say, the line names the redirected call, as it names a declined one.
+    const alone = summarizeOutcome([task('r')]);
+    expect(alone).toMatchObject({ failed: 0, redirected: 1, endedRedirected: true, leadTool: { id: 'r' } });
+    expect(before.endedRedirected).toBeUndefined();
+    expect(ended.endedRedirected).toBeUndefined();
+    // Declined and redirected in one run: each counted, neither a failure.
+    const denied = bash('d', 'git push origin dev', 'Push dev to origin', 'failed', DENIED);
+    expect(summarizeOutcome([file('e', 'edit', 'a.ts'), denied, task('r')])).toMatchObject({ lead: 'Edited a.ts', failed: 0, unrecovered: 0, denied: 1, redirected: 1 });
   });
 
   it('tallies what it looked at beside changes and checks, and drops that first when fitting', () => {

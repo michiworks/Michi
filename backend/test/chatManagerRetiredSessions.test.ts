@@ -1,7 +1,9 @@
 /**
  * The live sessions of archived and deleted chats (alone, with their thread
  * or with their workspace) are released (ChatManager.releaseRetiredSessions),
- * and their open thread reply wakes settle (settleRetiredSenderWakes).
+ * and their thread reply wakes settle: before they fired, their record
+ * (settleRetiredSenderWakes); after, their wakes row with it
+ * (WakeDispatcher.structureChanged).
  */
 import { afterEach, beforeEach, describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +21,10 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
 import { acquireSessionRestoreLock } from '../src/services/nativeResume';
 import { ChatManager } from '../src/services/chatManager';
-import { createThreadWake, getThreadWake } from '../src/services/threadMessageWakeStore';
+import { createThreadWake, getThreadWake, oweThreadReply } from '../src/services/threadMessageWakeStore';
+import { getWake } from '../src/services/wakes/wakeStore';
+import { recordingWakeHub } from './helpers/agentRunWakes';
+import { threadReplyWakeHarness } from './helpers/threadReplyWakes';
 import { chatOwner } from './helpers/owners';
 
 let tmpDir: string;
@@ -146,11 +151,12 @@ describe('ChatManager.releaseRetiredSessions', () => {
     assert.ok(peekLiveSession('other'));
   });
 
-  test('the open reply wakes of an archived or trashed sender settle; a begun reply and a live sender\'s wake stay', () => {
+  test('the reply wakes of an archived or trashed sender settle, fired or not; a begun reply and a live sender\'s wake stay', () => {
     chat('archived-sender', 'ws-a', { tree: 't-1' });
     chat('trashed-sender', 'ws-a', { tree: 't-2', deletedGroup: 'trash-1' });
     chat('live-sender', 'ws-a', { tree: 't-2' });
     chat('begun-sender', 'ws-a', { tree: 't-1' });
+    chat('fired-sender', 'ws-a', { tree: 't-1' });
     retire();
     const wake = (targetTurnId: string, callerNodeId: string) => createThreadWake({
       targetTurnId, requestedTurnId: `reply-${targetTurnId}`, ownerUserId: null, workspaceId: 'ws-a',
@@ -159,16 +165,30 @@ describe('ChatManager.releaseRetiredSessions', () => {
     wake('turn-a', 'archived-sender');
     wake('turn-b', 'trashed-sender');
     wake('turn-c', 'live-sender');
+    // Fired: the target ended, so the reply's wakes row is owed; one reply turn already began.
     wake('turn-d', 'begun-sender');
+    assert.equal(oweThreadReply('turn-d'), true);
     getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at) VALUES ('reply-turn-d', 'begun-sender', 'a-d', 'active', 1, 1)`).run();
+    wake('turn-e', 'fired-sender');
+    assert.equal(oweThreadReply('turn-e'), true);
+    // As server.ts subscribes to structure frames: the wake dispatcher, then the records that have not fired.
+    const { dispatcher } = threadReplyWakeHarness({ hub: recordingWakeHub(), ensureSession: async () => null, openAt: false });
+    const retiring = (changes: WorkspaceStructureChange[]) => {
+      dispatcher.structureChanged(frame(changes));
+      settleRetiredSenderWakes(frame(changes));
+    };
 
-    settleRetiredSenderWakes(frame([{ entity: 'tree', op: 'unarchived', workspaceId: 'ws-a', treeId: 't-1' }]));
+    retiring([{ entity: 'tree', op: 'unarchived', workspaceId: 'ws-a', treeId: 't-1' }]);
     assert.equal(getThreadWake('turn-a')!.state, 'pending', 'a frame that retires nothing settles nothing');
+    assert.equal(getWake('reply-turn-e')!.state, 'pending');
 
-    settleRetiredSenderWakes(frame([{ entity: 'tree', op: 'archived', workspaceId: 'ws-a', treeId: 't-1' }]));
+    retiring([{ entity: 'tree', op: 'archived', workspaceId: 'ws-a', treeId: 't-1' }]);
     assert.deepEqual([getThreadWake('turn-a')!.state, getThreadWake('turn-a')!.detail], ['undeliverable', 'sender_archived']);
     assert.deepEqual([getThreadWake('turn-b')!.state, getThreadWake('turn-b')!.detail], ['undeliverable', 'sender_trashed']);
     assert.equal(getThreadWake('turn-c')!.state, 'pending');
-    assert.equal(getThreadWake('turn-d')!.state, 'pending', 'its delivery settles it delivered');
+    assert.equal(getThreadWake('turn-d')!.state, 'delivering', 'its begin records it delivered');
+    assert.equal(getWake('reply-turn-d')!.state, 'pending');
+    assert.deepEqual([getWake('reply-turn-e')!.state, getWake('reply-turn-e')!.detail], ['undeliverable', 'archived']);
+    assert.deepEqual([getThreadWake('turn-e')!.state, getThreadWake('turn-e')!.detail], ['undeliverable', 'archived'], 'settled with its wakes row');
   });
 });

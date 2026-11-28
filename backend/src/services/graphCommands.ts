@@ -1,7 +1,8 @@
 import { DomainError } from './domainErrors';
-import { assertActiveTree, assertEdgePlacement, assertNodePlacement, assertTreeRoot } from './nodePlacement';
+import { assertEdgePlacement, assertNodePlacement, assertTreeRoot, settleActiveTree } from './nodePlacement';
 import { assertGraphNodeInput, requiredGraphId as requiredId } from './graphCommandValidation';
-import { nodePlacementRepository } from './nodePlacementRepository';
+import { nodePlacementRepository, repointActiveTree } from './nodePlacementRepository';
+import { log } from './logger';
 import { getDb, runInTransaction } from './db';
 import { recordStructureChange, recordTreeRowChange } from './structureEvents';
 import {
@@ -218,7 +219,9 @@ export function ensureDurableGraphNode(
     if (input.tree) {
       assertTreeRoot(workspaceId, { id: input.tree.id, workspace_id: workspaceId, root_node_id: input.tree.rootNodeId }, nodePlacementRepository);
     }
-    assertActiveTree(getWorkspace(workspaceId)?.active_tree_id, () => listTrees(workspaceId));
+    if (settleActiveTree(workspaceId, getWorkspace(workspaceId)?.active_tree_id, nodePlacementRepository, () => repointActiveTree(workspaceId))) {
+      log.warn('workspace', 'active tree no longer existed: landed on another', { workspaceId });
+    }
 
     for (const edge of input.edges) {
       if (edge.targetNodeId !== nodeId) {

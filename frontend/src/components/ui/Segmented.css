@@ -1,0 +1,37 @@
+/* Segmented (Segmented.tsx): a few short choices side by side. Square like
+   the settings controls, 26px tall in a 1px rule; the chosen one takes a
+   faint ink fill, or with tone="accent" the accent button's fill and ink.
+   Surfaces size it where they sit (Settings.css's stacked drawer,
+   ChatBlocksView.css's chat form). */
+.ui-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+}
+.ui-segmented__option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 12px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ui-segmented__option + .ui-segmented__option { border-left: 1px solid var(--term-line); }
+.ui-segmented__option:has(:checked) { background: color-mix(in srgb, var(--term-fg) 10%, transparent); color: var(--term-fg); }
+/* The accent fill runs to the frame's rounded corners, not past them. */
+.ui-segmented[data-tone='accent'] { overflow: hidden; }
+.ui-segmented[data-tone='accent'] .ui-segmented__option:has(:checked) { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+.ui-segmented__option:has(:focus-visible) { z-index: 1; outline: var(--focus-ring); outline-offset: -2px; }
+.ui-segmented__option:has(:disabled) { cursor: not-allowed; }
+.ui-segmented[aria-disabled='true'] { opacity: 0.5; }
+.ui-segmented__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+@media (hover: hover) and (pointer: fine) { .ui-segmented__option:not(:has(:disabled, :checked)):hover { color: var(--term-fg); } }

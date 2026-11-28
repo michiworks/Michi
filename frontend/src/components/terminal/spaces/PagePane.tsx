@@ -15,7 +15,6 @@ import { PageChangeTargets } from './PageChangeTargets';
 import { pageChangeHandlers } from './nativePageHost';
 import { pageBlockTarget } from './metaChat/blockTarget';
 import { DocumentHeader, DocumentShell } from '../content/page/DocumentShell';
-import { pageBackground } from '../../../lib/pageBackground';
 import { MaximizeIcon } from '../icons';
 import { toast } from 'sonner';
 import { CustomBlock } from './components/CustomBlock';
@@ -23,7 +22,7 @@ import { openNativePageRoute } from './SpacesPage';
 import { LiveThreadCards } from './NativeThreadCards';
 import PageView from '../pageview/PageView';
 import './spaces.css';
-import { Button } from '../../ui/controls';
+import { DocumentSkeleton } from '../../ui/Loading';
 
 /** Why a page cannot be written in this pane, or null when it can. */
 function pageReadOnlyReason(owner: Project | undefined, pageState: Pick<UsePageResult, 'status' | 'stale'>): string | null {
@@ -131,9 +130,31 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
     'data-workspace-id': item.workspaceId,
     'data-backend-connection-id': item.backendConnectionId,
   } as const;
-  if (pageState.status === 'loading' && !page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p role="status">Loading page…</p></section>;
-  if (pageState.status === 'error' && !page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p className="spaces-error" role="alert">{pageState.error || 'This page could not be loaded.'}</p><Button size="sm" onClick={pageState.refresh}>Retry</Button></section>;
-  if (!page) return <section className="page-pane" aria-label="Native Page" {...paneIdentity}><p role="alert">This page is unavailable.</p></section>;
+  // Before the page answers, the pane already has its frame: the header with the title the pane was opened
+  // with, and bars where the page will be (ST-14), so the read lands in place.
+  if (!page) {
+    const title = item.title || 'Page';
+    const body = pageState.status === 'loading'
+      ? <DocumentSkeleton onRetry={pageState.refresh} resetKey={item.pageId} />
+      : pageState.status === 'error'
+        ? <p className="michi-doc-unknown michi-doc-retry" role="alert">{pageState.error || 'This page could not be loaded.'} <button type="button" className="michi-doc-link-btn" onClick={pageState.refresh}>Retry</button></p>
+        : <p className="michi-doc-unknown" role="alert">This page is unavailable. It may have been deleted or disconnected from its backend.</p>;
+    return (
+      <section className="page-pane" aria-label={title} aria-busy={pageState.status === 'loading' || undefined} {...paneIdentity}>
+        <header className="page-pane-header">
+          <div className="page-pane-heading">
+            <span className="page-pane-tag">Page</span>
+            <strong title={title}>{title}</strong>
+          </div>
+          <div className="page-pane-actions">
+            <button type="button" className="space-helper-icon" onClick={openStandalone} aria-label="Open standalone" title="Open standalone"><MaximizeIcon /></button>
+          </div>
+        </header>
+        {/* Unsheeted: a page that loads in a pane is most often a saved one, which fills the pane under its header. */}
+        <div className="page-pane-pending">{body}</div>
+      </section>
+    );
+  }
 
   const ownerName = owner?.name || item.workspaceId;
   const isCrossWorkspace = item.projectId !== item.workspaceId
@@ -167,7 +188,7 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
       </header>
       {readOnlyReason && <p className="page-pane-notice" role="status">{readOnlyReason}</p>}
       {pageState.error && <p className="page-pane-notice" role="alert">{pageState.error}</p>}
-      <DocumentShell label={`${page.title || 'Untitled page'} document`} compact background={pageBackground('space')}>
+      <DocumentShell label={`${page.title || 'Untitled page'} document`} compact>
         <DocumentHeader caption={rootTitle ? `Page · ${rootTitle}` : `Page · ${ownerName}`} title={page.title || 'Untitled page'} />
         <NativePageDocument
           page={page}

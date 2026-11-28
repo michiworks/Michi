@@ -1,15 +1,19 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PageBlock, PageDto } from 'michi-shared';
+import { noteAnchorKey, type NoteAnchor, type PageBlock, type PageDto } from 'michi-shared';
 import type { PageApplyResult } from '../../../state/pages/usePage';
 
 vi.mock('../../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <div data-testid="markdown">{text}</div> }));
 
-import { PageNotes, savedPageNotes } from './PageNotes';
+import { PageNotes } from './PageNotes';
+import { savedPageNotes } from './noteModel';
+import { useNoteWriter } from './useNoteWriter';
+import type { SpotPlaces } from './useNoteSpots';
 
 // The backend's saved page (lane A): its first block is always `saved-source`, the file or link.
 const SOURCE = { id: 'saved-source', rev: 1, type: 'file', path: 'docs/plan.md', title: 'Plan' } as PageBlock;
-const note = (id: string, text: string) => ({ id, rev: 2, type: 'markdown', text }) as PageBlock;
+const note = (id: string, text: string, extra: Record<string, unknown> = {}) => ({ id, rev: 2, type: 'markdown', text, ...extra }) as PageBlock;
+const agent = { sources: [{ nodeId: 'node-review', turnId: 't', assistantId: 'a' }] };
 
 const page = (notes: PageBlock[] = [], revision = 7): PageDto => ({
   id: 'pg-ctx-1', workspaceId: 'ws', parentId: null, position: 0, title: 'Launch plan', color: null,
@@ -19,13 +23,19 @@ const page = (notes: PageBlock[] = [], revision = 7): PageDto => ({
 
 type Apply = (...args: unknown[]) => Promise<PageApplyResult>;
 
-function notesFor(apply: Apply, shown: PageDto, readOnly = false) {
-  return <PageNotes id="notes" page={shown} apply={apply} readOnly={readOnly} conversationTitle={() => undefined} onClose={vi.fn()} />;
+function Notes({ shown, apply, readOnly = false, places = null, onReveal = vi.fn(), onRepin }: {
+  shown: PageDto; apply: Apply; readOnly?: boolean; places?: SpotPlaces | null; onReveal?: (key: string) => void; onRepin?: (key: string) => void;
+}) {
+  const write = useNoteWriter(shown, apply as never, readOnly);
+  return <PageNotes id="notes" notes={savedPageNotes(shown)} readOnly={readOnly} pinnable places={places}
+    conversationTitle={(id) => (id === 'node-review' ? 'Design review' : undefined)} write={write} onReveal={onReveal} onRepin={onRepin} onClose={vi.fn()} />;
 }
 
 const field = () => screen.getByRole('textbox', { name: 'Add a note' }) as HTMLTextAreaElement;
-const addButton = () => screen.getByRole('button', { name: /Add note|Adding…|Retry/ });
+const send = () => screen.getByRole('button', { name: 'Add note' }) as HTMLButtonElement;
 const insert = (text: string, after: string) => [{ op: 'insert', block: { type: 'markdown', text }, after }];
+const shownTexts = () => screen.queryAllByTestId('markdown').map((el) => el.textContent);
+const STALE = 'The page kept changing while your note was saved. Your text is kept.';
 
 describe('PageNotes', () => {
   afterEach(() => { vi.useRealTimers(); });
@@ -35,112 +45,143 @@ describe('PageNotes', () => {
     expect(savedPageNotes({ blocks: [note('n1', 'First')] }).map((block) => block.id)).toEqual(['n1']);
   });
 
-  it('says what goes here while a page has no notes, and adds one with ⌘↵ after saved-source', async () => {
+  it('says what goes here while a page has no notes, and adds one with Enter after saved-source', async () => {
     const apply = vi.fn<Apply>(async () => 'ok');
-    render(notesFor(apply, page()));
-    expect(screen.getByText('Notes you add stay on this page. The file itself is not changed.')).toBeTruthy();
-    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    render(<Notes shown={page()} apply={apply} />);
+    expect(screen.getByText(/Pin a note on the file, or add one to the page/)).toBeTruthy();
+    expect(send().disabled).toBe(true);
     fireEvent.change(field(), { target: { value: '  Ship Friday  ' } });
-    fireEvent.keyDown(field(), { key: 'Enter' });
+    fireEvent.keyDown(field(), { key: 'Enter', shiftKey: true });
     expect(apply).not.toHaveBeenCalled();
-    fireEvent.keyDown(field(), { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(field(), { key: 'Enter' });
     await waitFor(() => expect(apply).toHaveBeenCalledWith(insert('Ship Friday', 'saved-source'), 7));
     await waitFor(() => expect(field().value).toBe(''));
   });
 
-  it('adds with Ctrl+Enter or the button after the newest note, and holds the field while it saves', async () => {
+  it('holds the field while a note saves, and adds it once however often it is sent', async () => {
     let finish!: (result: PageApplyResult) => void;
     const apply = vi.fn<Apply>(() => new Promise<PageApplyResult>((resolve) => { finish = resolve; }));
-    render(notesFor(apply, page([note('n1', 'First')])));
+    render(<Notes shown={page([note('n1', 'First')])} apply={apply} />);
     fireEvent.change(field(), { target: { value: 'Second' } });
-    fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true });
+    fireEvent.click(send());
     expect(apply).toHaveBeenCalledWith(insert('Second', 'n1'), 7);
-    const busy = addButton();
-    expect(busy.getAttribute('aria-busy')).toBe('true');
-    expect(busy.getAttribute('aria-disabled')).toBe('true');
-    expect(busy.textContent).toContain('Adding…');
     expect(field().readOnly).toBe(true);
-    // Presses while it saves add nothing twice.
-    fireEvent.click(busy);
-    fireEvent.keyDown(field(), { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(field(), { key: 'Enter' });
     expect(apply).toHaveBeenCalledTimes(1);
     await act(async () => { finish('ok'); });
     expect(field().value).toBe('');
     expect(field().readOnly).toBe(false);
-    expect(addButton().getAttribute('aria-busy')).toBeNull();
   });
 
-  // An Artifact save moves the page's revision on, so an insert can come back stale_revision (409).
+  // An Artifact save moves the page's revision on, so a write can come back stale_revision (409).
   it('saves a note refused as stale once more against the page read again, after its new last block', async () => {
     const apply = vi.fn<Apply>().mockResolvedValueOnce('stale').mockResolvedValueOnce('ok');
-    const view = render(notesFor(apply, page([note('n1', 'First')], 7)));
+    const view = render(<Notes shown={page([note('n1', 'First')], 7)} apply={apply} />);
     fireEvent.change(field(), { target: { value: 'Mine' } });
-    fireEvent.click(addButton());
+    fireEvent.click(send());
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
-    // Still saving, the text kept, while usePage reads the page again.
-    expect(addButton().getAttribute('aria-busy')).toBe('true');
     expect(field().value).toBe('Mine');
     expect(screen.queryByRole('alert')).toBeNull();
-
-    view.rerender(notesFor(apply, page([note('n1', 'First'), note('agent', 'From the agent')], 9)));
+    view.rerender(<Notes shown={page([note('n1', 'First'), note('agent', 'From the agent', agent)], 9)} apply={apply} />);
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith(insert('Mine', 'agent'), 9));
     await waitFor(() => expect(field().value).toBe(''));
-    expect(apply).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows the failure with Retry when it is stale twice, keeping the text, and Retry saves it again', async () => {
+  it('says so when it is stale twice, keeping the text, and sending again saves it', async () => {
     const apply = vi.fn<Apply>().mockResolvedValueOnce('stale').mockResolvedValueOnce('stale').mockResolvedValueOnce('ok');
-    const view = render(notesFor(apply, page([], 7)));
+    const view = render(<Notes shown={page([], 7)} apply={apply} />);
     fireEvent.change(field(), { target: { value: 'Keep me' } });
-    fireEvent.click(addButton());
+    fireEvent.click(send());
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
-    view.rerender(notesFor(apply, page([], 8)));
-    const alert = await screen.findByRole('alert');
-    expect(apply).toHaveBeenCalledTimes(2);
-    expect(alert.textContent).toBe('The page kept changing while your note was saved. Your text is kept.');
+    view.rerender(<Notes shown={page([], 8)} apply={apply} />);
+    expect((await screen.findByRole('alert')).textContent).toBe(STALE);
     expect(field().value).toBe('Keep me');
     expect(field().getAttribute('aria-invalid')).toBe('true');
-    expect(field().getAttribute('aria-describedby')).toBe(alert.id);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(send());
     await waitFor(() => expect(apply).toHaveBeenLastCalledWith(insert('Keep me', 'saved-source'), 8));
-    await waitFor(() => expect(field().value).toBe(''));
-    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('gives up waiting for the page read again, and shows Retry with the text kept', async () => {
+  it('gives up waiting for the page read again, keeping the text', async () => {
     vi.useFakeTimers();
     const apply = vi.fn<Apply>().mockResolvedValueOnce('stale');
-    render(notesFor(apply, page([], 7)));
+    render(<Notes shown={page([], 7)} apply={apply} />);
     fireEvent.change(field(), { target: { value: 'Keep me' } });
-    fireEvent.click(addButton());
+    fireEvent.click(send());
     await act(async () => { await Promise.resolve(); });
-    expect(addButton().getAttribute('aria-busy')).toBe('true');
     await act(async () => { vi.advanceTimersByTime(8_000); });
-    expect(screen.getByRole('alert').textContent).toBe('The page kept changing while your note was saved. Your text is kept.');
-    expect(screen.getByRole('button', { name: 'Retry' }).getAttribute('aria-busy')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe(STALE);
     expect(field().value).toBe('Keep me');
     expect(apply).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the text and says why when a note could not be added, until the text changes', async () => {
-    const apply = vi.fn<Apply>().mockResolvedValueOnce('failed');
-    render(notesFor(apply, page()));
-    fireEvent.change(field(), { target: { value: 'Keep me' } });
-    fireEvent.click(addButton());
-    expect((await screen.findByRole('alert')).textContent).toBe('Couldn’t add the note. Your text is kept.');
-    expect(apply).toHaveBeenCalledTimes(1);
-    expect(field().value).toBe('Keep me');
-    fireEvent.change(field(), { target: { value: 'Keep me!' } });
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add note' })).toBeTruthy();
+  it('shows the newest first, one name over a run, and folds all but the three latest into Earlier', () => {
+    render(<Notes shown={page([
+      note('n1', 'One'), note('n2', 'Two', agent), note('n3', 'Three'), note('n4', 'Four'), note('n5', 'Five', agent),
+    ])} apply={vi.fn<Apply>()} />);
+    expect(shownTexts()).toEqual(['Five', 'Four', 'Three']);
+    expect([...document.querySelectorAll('.pv-run__name')].map((el) => el.textContent)).toEqual(['Design review', 'You']);
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier · 2' }));
+    expect(shownTexts()).toEqual(['Five', 'Four', 'Three', 'Two', 'One']);
+    expect(screen.getByRole('button', { name: 'Show fewer' }).getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('lists notes read-only with no add field, rendering other block kinds as their text', () => {
-    render(notesFor(vi.fn<Apply>(), page([note('n1', '**Bold** note'), { id: 'n2', rev: 2, type: 'heading', text: 'A heading' } as PageBlock]), true));
-    expect(screen.getAllByTestId('markdown').map((el) => el.textContent)).toEqual(['**Bold** note', 'A heading']);
+  it('marks a note done keeping its pin, folds it under Done, and opens it again', async () => {
+    const anchor: NoteAnchor = { kind: 'point', x: 0.25, y: 0.5 };
+    const apply = vi.fn<Apply>(async () => 'ok');
+    const view = render(<Notes shown={page([note('n1', 'Brighter', { anchor })])} apply={apply} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith([{ op: 'update', id: 'n1', block: { type: 'markdown', text: 'Brighter', anchor, resolved: true } }], 7));
+
+    view.rerender(<Notes shown={page([note('n1', 'Brighter', { anchor, resolved: true })], 8)} apply={apply} />);
+    expect(screen.getByText('Nothing open.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Done · 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open again' }));
+    await waitFor(() => expect(apply).toHaveBeenLastCalledWith([{ op: 'update', id: 'n1', block: { type: 'markdown', text: 'Brighter', anchor } }], 8));
+  });
+
+  it('edits only the person\'s own notes, and deletes any', async () => {
+    const apply = vi.fn<Apply>(async () => 'ok');
+    render(<Notes shown={page([note('mine', 'Mine'), note('theirs', 'Theirs', agent)])} apply={apply} />);
+    const theirs = document.querySelector<HTMLElement>('[data-note-id="theirs"]')!;
+    expect(within(theirs).queryByRole('button', { name: 'Edit note' })).toBeNull();
+    fireEvent.click(within(theirs).getByRole('button', { name: 'Delete note' }));
+    await waitFor(() => expect(apply).toHaveBeenCalledWith([{ op: 'delete', id: 'theirs' }], 7));
+
+    const mine = document.querySelector<HTMLElement>('[data-note-id="mine"]')!;
+    fireEvent.click(within(mine).getByRole('button', { name: 'Edit note' }));
+    const edit = screen.getByRole('textbox', { name: 'Edit note' });
+    fireEvent.change(edit, { target: { value: 'Mine, fixed' } });
+    fireEvent.keyDown(edit, { key: 'Enter' });
+    await waitFor(() => expect(apply).toHaveBeenLastCalledWith([{ op: 'update', id: 'mine', block: { type: 'markdown', text: 'Mine, fixed' } }], 7));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit note' })).toBeNull());
+  });
+
+  it('names a pinned note\'s spot and goes there, and folds notes whose spot the file lost', () => {
+    const here: NoteAnchor = { kind: 'text', exact: 'the review step', prefix: 'After a pick ' };
+    const gone: NoteAnchor = { kind: 'element', selector: '#old', tag: 'button', text: 'Old button', x: 0.5, y: 0.5 };
+    const onReveal = vi.fn();
+    const places: SpotPlaces = new Map([[noteAnchorKey(here), { fit: 'pinned', x: 1, y: 1, shown: true }], [noteAnchorKey(gone), { fit: 'lost' }]]);
+    const onRepin = vi.fn();
+    render(<Notes shown={page([note('n1', 'Here', { anchor: here }), note('n2', 'Gone', { anchor: gone }), note('n3', 'Page-wide')])} apply={vi.fn<Apply>()}
+      places={places} onReveal={onReveal} onRepin={onRepin} />);
+    expect(shownTexts()).toEqual(['Page-wide', 'Here']);
+    fireEvent.click(screen.getByRole('button', { name: '“the review step”' }));
+    expect(onReveal).toHaveBeenCalledWith(noteAnchorKey(here));
+    fireEvent.click(screen.getByRole('button', { name: 'Spot not found · 1' }));
+    expect(shownTexts()).toEqual(['Page-wide', 'Here', 'Gone']);
+    expect(screen.getByText('“Old button”').getAttribute('data-lost')).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin again' }));
+    expect(onRepin).toHaveBeenCalledWith(noteAnchorKey(gone));
+    expect(document.querySelector('.pv-count')?.textContent).toBe('3');
+  });
+
+  it('lists notes read-only with no field or actions, rendering other block kinds as their text', () => {
+    render(<Notes shown={page([note('n1', '**Bold** note'), { id: 'n2', rev: 2, type: 'heading', text: 'A heading' } as PageBlock])} apply={vi.fn<Apply>()} readOnly />);
+    expect(shownTexts()).toEqual(['A heading', '**Bold** note']);
     expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getByText('2')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark done' })).toBeNull();
+    expect(document.querySelector('.pv-count')?.textContent).toBe('2');
   });
 });

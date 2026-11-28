@@ -145,7 +145,7 @@ describe('Custom Agent Definition HTTP router', () => {
     assert.equal(created.payload.definition.status, AgentDefinitionStatus.Draft);
     assert.equal(created.payload.definition.revision, 1);
     assert.deepEqual(created.payload.retention, {
-      defaultRunTtlMs: null, maxRunTtlMs: 31_536_000_000, indefiniteByDefault: true,
+      defaultRunTtlMs: 14 * 24 * 60 * 60 * 1_000, maxRunTtlMs: 31_536_000_000, indefiniteByDefault: false,
     });
     const oversizedOperation = await fetch(`${baseUrl}/agents`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-test-user': 'owner-a', 'x-idempotency-key': 'x'.repeat(257) }, body: JSON.stringify(definition()) });
     assert.equal(oversizedOperation.status, 400);

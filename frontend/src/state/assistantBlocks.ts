@@ -71,7 +71,12 @@ export function assistantAnswerRawText(m: ChatMessage): string {
 }
 
 export function assistantAnswerVisibleText(m: ChatMessage): string {
-  return stripSentinelsStreamingSafe(extractKiroSteering(assistantAnswerRawText(m)).text).visibleText;
+  return answerVisibleText(assistantAnswerRawText(m));
+}
+
+/** Raw answer text as it shows, without steering reports and metadata sentinels. */
+export function answerVisibleText(raw: string): string {
+  return stripSentinelsStreamingSafe(extractKiroSteering(raw).text).visibleText;
 }
 
 export function assistantPersistenceContent(m: ChatMessage): string {
@@ -157,6 +162,17 @@ export function finalizeAssistantBlocks(message: ChatMessage): ChatMessage {
 
 export function hasAssistantBlocks(m: ChatMessage): boolean {
   return m.role === 'assistant' && isValidAssistantBlocks(m.blocks);
+}
+
+/** The first `max` characters of a reply's raw answer or thoughts, read block by block without joining the rest. */
+export function assistantRawHead(m: ChatMessage, section: 'answer' | 'thinking', max: number): string {
+  if (!hasAssistantBlocks(m)) return ((section === 'answer' ? m.text : m.thought) ?? '').slice(0, max);
+  let head = '';
+  for (const b of m.blocks ?? []) {
+    if (head.length >= max) break;
+    if (b.kind === section) head += b.rawText.slice(0, max - head.length);
+  }
+  return head;
 }
 
 /** One-time compatibility projection for pre-parser persisted replies. */

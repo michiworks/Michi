@@ -54,26 +54,6 @@ test("launch spec runs the bundled backend as a loopback service", () => {
   assert.equal(spec.stderrPath, "/Users/test/.michi/logs/service.err.log");
 });
 
-test("the service does not forward retired external Desk configuration", () => {
-  const spec = service.buildServiceLaunchSpec({
-    ...baseSpecInput,
-    baseEnv: {
-      ...baseSpecInput.baseEnv,
-      MICHI_DESK_URL: "http://127.0.0.1:4318",
-      AGENT_DESK_DATA_DIR: "/Users/test/michi-data",
-      AGENT_DESK_TOKEN_FILE: "/Users/test/michi-data/api-token",
-      MICHI_DESK: "0",
-    },
-  });
-  assert.equal(spec.env.MICHI_DESK_URL, undefined);
-  assert.equal(spec.env.AGENT_DESK_DATA_DIR, undefined);
-  assert.equal(spec.env.AGENT_DESK_TOKEN_FILE, undefined);
-  assert.equal(spec.env.MICHI_DESK, undefined);
-  assert.equal(spec.env.HOME, "/Users/test", "runtime tools retain the user home");
-  assert.equal(spec.env.MICHI_BIND_HOST, "127.0.0.1", "the service remains local");
-  assert.equal(spec.env.MICHI_REMOTE_ACCESS, "0");
-});
-
 test("a fresh service leaves runtime selection to onboarding", () => {
   const spec = service.buildServiceLaunchSpec(baseSpecInput);
   assert.equal(spec.env.MICHI_DEFAULT_RUNTIME, undefined);

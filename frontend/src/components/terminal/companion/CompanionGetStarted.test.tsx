@@ -67,7 +67,7 @@ describe('CompanionGetStarted', () => {
   it('offers the card with the outside sources unticked; Start sends what it shows, and nothing runs before it', async () => {
     render(<CompanionGetStarted getStarted={OFFER} settings={newUserSettings()} name="Michi" />);
     expect(screen.getByText(/I’m Michi\./)).toBeTruthy();
-    const homes = screen.getByRole('checkbox', { name: /Keep workspace homes up to date \(reads the last 30 days\)/ }) as HTMLInputElement;
+    const homes = screen.getByRole('checkbox', { name: /Keep workspace overviews up to date \(reads the last 30 days\)/ }) as HTMLInputElement;
     const watch = screen.getByRole('checkbox', { name: 'Watch: Michi conversations' }) as HTMLInputElement;
     expect([homes.checked, watch.checked]).toEqual([true, false]);
     expect(await screen.findByText(/Learn from conversations: Off/)).toBeTruthy();
@@ -84,7 +84,7 @@ describe('CompanionGetStarted', () => {
   it('ticked Watch turns the sources on, unticked from all on turns them off; Not now puts it off', async () => {
     const view = render(<CompanionGetStarted getStarted={OFFER} settings={newUserSettings()} name="Michi" />);
     fireEvent.click(screen.getByRole('checkbox', { name: /Watch:/ }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Keep workspace homes/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Keep workspace overviews/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(mocks.start).toHaveBeenCalledWith({ homes: false, watch: true }));
     view.unmount();
@@ -109,7 +109,7 @@ describe('CompanionGetStarted', () => {
     expect(mocks.later).not.toHaveBeenCalled();
   });
 
-  it('after Start the same card shows the first run, then "Workspace homes are ready · Open Pages"', () => {
+  it('after Start the same card shows the first run, then "Workspace overviews are ready · Open Pages"', () => {
     const started: CompanionGetStartedDto = { ...OFFER, state: 'started', at: 5, homes: true, watch: null };
     mocks.firstRun = status([home('reading', 12)], false);
     const view = render(<CompanionGetStarted getStarted={started} settings={newUserSettings()} name="Michi" />);
@@ -118,7 +118,7 @@ describe('CompanionGetStarted', () => {
 
     mocks.firstRun = status([home('done', 40)], true);
     view.rerender(<CompanionGetStarted getStarted={started} settings={newUserSettings()} name="Michi" />);
-    expect(screen.getByRole('status').textContent).toBe('Workspace homes are ready · Open Pages');
+    expect(screen.getByRole('status').textContent).toBe('Workspace overviews are ready · Open Pages');
     fireEvent.click(screen.getByRole('button', { name: 'Open Pages' }));
     expect(mocks.nav).toHaveBeenCalledTimes(1);
   });

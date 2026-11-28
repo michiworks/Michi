@@ -6,3 +6,101 @@
   .ui-overlay-close.lightbox-close:hover { background: var(--sel-bar-hover); color: var(--sel-bar-fg); }
 }
 .ui-overlay-close.lightbox-close:active { background: var(--sel-bar-hover); color: var(--sel-bar-fg); }
+
+/* The viewer: a click on the backdrop closes it; a drag pans a zoomed image,
+   so the page's own pinch, pan and text selection stay out of the way (the
+   info bar's text stays selectable). The bottom padding keeps the image and
+   its info clear of the toolbar. */
+.lightbox {
+  cursor: zoom-out;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+}
+
+.lightbox-image {
+  max-width: 92vw;
+  max-height: min(82vh, calc(100dvh - 200px));
+  object-fit: contain;
+  border-radius: var(--ui-radius);
+  box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+  cursor: default;
+  transform-origin: center;
+}
+.lightbox-image[data-pannable] { cursor: grab; }
+.lightbox-image[data-pannable]:active { cursor: grabbing; }
+/* Buttons and keys step the zoom with a glide; wheel, pinch and drag follow
+   the hand at once. Reduce motion's catch-all cuts the glide. */
+.lightbox-image[data-zoom-step] { transition: transform var(--t-move) var(--t-ease); }
+
+/* Info and toolbar stay over a zoomed image. */
+.lightbox-info {
+  position: relative;
+  z-index: var(--z-raised);
+  max-width: 92vw;
+  color: rgba(255,255,255,0.92);
+  text-align: center;
+  cursor: default;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The toolbar is a dark bar (--sel-bar-*), legible on the backdrop in every palette. */
+.lightbox-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  transform: translateX(-50%);
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--sel-bar-bg);
+  color: var(--sel-bar-fg);
+  border: 1px solid var(--sel-bar-line);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--sel-bar-shadow);
+  color-scheme: var(--sel-bar-color-scheme);
+  font-family: var(--ui-font);
+  font-size: var(--fs-md);
+  cursor: default;
+}
+.lightbox-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--t-quick) ease;
+}
+.lightbox-tool svg { color: var(--sel-bar-mid); }
+@media (hover: hover) {
+  .lightbox-tool:hover:not([aria-disabled='true']) { background: var(--sel-bar-hover); }
+}
+.lightbox-tool:active:not([aria-disabled='true']) { background: color-mix(in srgb, var(--sel-bar-fg) 12%, transparent); }
+.lightbox-tool:focus-visible { outline: 2px solid var(--sel-bar-fg); outline-offset: -2px; }
+.lightbox-tool[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.lightbox-tool[aria-busy='true'] { opacity: 0.5; cursor: progress; }
+.lightbox-zoom-level { min-width: 52px; font-variant-numeric: tabular-nums; }
+.lightbox-toolbar-sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 4px 2px;
+  background: var(--sel-bar-line);
+}
+@media (pointer: coarse) {
+  .lightbox-tool { min-width: 40px; height: 40px; }
+}

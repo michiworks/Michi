@@ -51,6 +51,9 @@ mkdirSync(dist, { recursive: true });
 // live at dist/db/... . Without this, runMigrations' readdirSync hits ENOENT
 // and (per its catch) silently no-ops — every schema change stays unapplied.
 function copyAssets() {
+  copyTree(createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm"), join(dist, "quickjs.wasm"));
+  // The script workflow sandbox reads it beside the bundle (services/workflows/runner/vmPool.ts).
+  copyTree(resolve(root, "src/services/workflows/runner/prelude.js"), join(dist, "workflowPrelude.js"));
   const piRoot = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
   copyTree(join(piRoot, 'package.json'), join(dist, 'pi-sdk/package.json'));
   copyTree(resolve(root, 'src/agents/pi/PI-LICENSE.txt'), join(dist, 'pi-sdk/LICENSE.txt'));
@@ -127,8 +130,12 @@ const bundles = [
   { entry: "src/services/metaAgentMetricsWorker.ts", outfile: resolve(dist, "metaAgentMetricsWorker.js") },
   // Background discovery worker thread (services/backgroundReader.ts), loaded by name.
   { entry: "src/services/backgroundReadWorker.ts", outfile: resolve(dist, "backgroundReadWorker.js") },
+  // Backup sizes and streamed exports (services/backupArchiveRunner.ts), loaded by name.
+  { entry: "src/services/backupArchiveWorker.ts", outfile: resolve(dist, "backupArchiveWorker.js") },
   // Message search worker thread (services/searchReader.ts), loaded by name.
   { entry: "src/services/searchWorker.ts", outfile: resolve(dist, "searchWorker.js") },
+  // Script workflow sandbox worker thread (services/workflows/runner/vmPool.ts), loaded by name.
+  { entry: "src/services/workflows/runner/worker.ts", outfile: resolve(dist, "workflowRunnerWorker.js") },
   // Database worker thread, loaded by `new Worker('dist/dbWorkerThread.js')`.
   { entry: "src/services/dbWorkerThread.ts", outfile: resolve(dist, "dbWorkerThread.js") },
   // Crew ACP adapter — its own process, launched by the `crew` runtime as

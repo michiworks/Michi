@@ -12,14 +12,14 @@ export function chatPermissionModeForRuntime(mode: ChatPermissionMode, runtimeId
   return mode === 'yolo' && !supportsChatYolo(runtimeId) ? 'trust' : mode;
 }
 
-/** Runtimes whose Backend reports Approve for me (Kiro V3). */
+/** Runtimes whose Backend reports Approve for me (Kiro V3, Pi). */
 export function approveForMeRuntimeIds(status: Pick<AgentStatus, 'availableRuntimes'> | null | undefined): string[] {
   return (status?.availableRuntimes ?? []).filter((runtime) => runtime.approveForMe === true).map((runtime) => runtime.id);
 }
 
 /**
  * The choice a chat shows and runs with on its runtime. Approve for me is
- * Ask with Kiro's classifier, so a runtime without it shows (and is) Ask.
+ * Ask with the runtime's own approval rules, so a runtime without it shows (and is) Ask.
  */
 export function chatPermissionChoiceForRuntime(choice: ChatPermissionChoice, runtimeId: string, approveForMe: boolean): ChatPermissionChoice {
   if (choice === 'approve') return approveForMe ? 'approve' : 'ask';

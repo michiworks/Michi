@@ -49,6 +49,14 @@ const QUOTA = [
 // The maintenance reader's own errors for a batch it cannot read.
 const UNREADABLE = [/\bno longer readable\b/, /\btoo large or unavailable\b/];
 
+// The graph write paths' integrity checks (nodePlacement.ts, graphCommands.ts,
+// domainCommands.ts): the workspace's stored conversations refused the write,
+// and the same run refuses it the same way until the data or Michi changes.
+const WORKSPACE_DATA = [
+  /\bmust belong to (the same|route) (workspace|tree)\b/, /\bbelongs to a different workspace\b/,
+  /\bwas replayed with (different graph identity|a different root)\b/, /\bgraph prerequisite\b/, /\bnode\.treeid must match tree\.id\b/,
+];
+
 const MAX_LINE = 200;
 
 /** The first non-empty line of an error, without the scheduler's auto-pause suffix. */
@@ -92,6 +100,7 @@ export function classifyMetaAgentRunError(error: string, input: { runtimeId: str
   if (matches(text, REJECTED)) return { reason: 'signed-out', message: `${label}'s credentials were rejected`, firstLine };
   if (matches(text, QUOTA) || KIRO_QUOTA_MARKERS.some((marker) => text.includes(marker))) return { reason: 'quota', message: `${label} reached its usage or rate limit`, firstLine };
   if (matches(text, UNREADABLE)) return { reason: 'needs-attention', message: `A conversation in ${input.workspaceName} could not be read`, firstLine };
+  if (matches(text, WORKSPACE_DATA)) return { reason: 'workspace-data', message: `Conversation data in ${input.workspaceName} is out of step`, firstLine };
   return { reason: 'other', message: firstLine, firstLine };
 }
 
@@ -102,4 +111,14 @@ export function classifyMetaAgentRunError(error: string, input: { runtimeId: str
  */
 export function isSignInFailure(error: string | null | undefined): boolean {
   return !!error && classifyMetaAgentRunError(error, { runtimeId: '', workspaceName: '' }).reason === 'signed-out';
+}
+
+/**
+ * Whether a run failed on the workspace's stored data (`workspace-data` above).
+ * Retrying in the same process repeats the refusal, so a maintenance execution
+ * stopped by it is tried again once Michi restarts, as an update does
+ * (maintenanceCoordinator.ts).
+ */
+export function isWorkspaceDataFailure(error: string | null | undefined): boolean {
+  return !!error && classifyMetaAgentRunError(error, { runtimeId: '', workspaceName: '' }).reason === 'workspace-data';
 }

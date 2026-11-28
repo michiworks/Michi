@@ -8,7 +8,7 @@ import {
 import type { SpacesFirstRunStatus } from '../../../../services/api/spacesHome';
 import type { MetaAgentUpdateState } from '../../../../state/metaAgent/metaAgentUpdate';
 import { firstRunProgress, isFirstRunInProgress } from '../../../../state/metaAgent/spacesFirstRun';
-import { UPKEEP_HEADLINE } from '../../../../state/metaAgent/metaAgentStatus';
+import { UPKEEP_HEADLINE, upkeepRetryHelps, upkeepStoppedHeadline } from '../../../../state/metaAgent/metaAgentStatus';
 import { CheckIcon, CloseIcon } from '../../icons';
 import { formatMichiAgo } from '../../content/michiFormat';
 import { useCompanionName } from '../../../../state/companion/companionName';
@@ -109,11 +109,11 @@ function continuesFrom(startSeq: number): string {
 function summaryText(firstRun: SpacesFirstRunStatus, homes: number, reading: boolean): string {
   if (firstRun.haltedReason) return 'Stopped until the restriction check passes';
   switch (firstRun.summary.state) {
-    case 'done': return `Written · read ${plural(homes, 'workspace home')}, not conversations`;
-    case 'running': return `Reading ${plural(homes, 'workspace home')}`;
+    case 'done': return `Written · read ${plural(homes, 'workspace overview')}, not conversations`;
+    case 'running': return `Reading ${plural(homes, 'workspace overview')}`;
     case 'due': return 'Starts on the next round';
     case 'held': return 'Waiting for Pages upkeep to resume';
-    case 'waiting': return reading || homes === 0 ? 'Waits for every workspace home' : 'Updates within the hour';
+    case 'waiting': return reading || homes === 0 ? 'Waits for every workspace overview' : 'Updates within the hour';
   }
 }
 
@@ -266,8 +266,8 @@ export function MetaAgentStatusLine({
   if (mode === 'stopped' && stop) {
     return <div className="spaces-home-status" data-mode="stopped" role="status">
       <Line mark={<Dot tone="danger" />}>
-        <span className="spaces-home-status__error">{UPKEEP_HEADLINE.stopped}: {stop.message}</span>
-        {onRetry && <><Sep /><RetryButton onRetry={onRetry} /></>}
+        <span className="spaces-home-status__error">{upkeepStoppedHeadline(stop, cursors ?? undefined)}: {stop.message}</span>
+        {onRetry && upkeepRetryHelps(stop) && <><Sep /><RetryButton onRetry={onRetry} /></>}
         {onOpenSettings && RUNTIME_REASONS.has(stop.reason) && <><Sep /><button type="button" className="spaces-home-link" onClick={onOpenSettings}>Change runtime</button></>}
         <Sep />{toggle}
       </Line>
@@ -286,7 +286,7 @@ export function MetaAgentStatusLine({
     const progress = firstRunProgress(firstRun);
     const doing = progress.current
       ? <>writing <b>{progress.current.workspaceName}</b>’s home</>
-      : firstRun?.summary.state === 'running' ? 'writing the Pages Home'
+      : firstRun?.summary.state === 'running' ? 'writing the summary in Pages'
       : firstRun?.summary.state === 'held' ? 'waiting for Pages upkeep to resume' : 'waiting for its turn';
     const fraction = progress.total > 0 ? progress.read / progress.total : 0;
     return <div className="spaces-home-status" data-mode="first-run">
@@ -307,7 +307,7 @@ export function MetaAgentStatusLine({
   const runtime = runtimePart(status);
   if (runtime) parts.push(runtime);
   const roundNote = updateNote(update);
-  const note = roundNote ?? (homeUpdating && mode === 'normal' ? 'updating the Pages Home…' : null);
+  const note = roundNote ?? (homeUpdating && mode === 'normal' ? 'updating the summary in Pages…' : null);
   const working = update?.phase === 'running' || (roundNote === null && note !== null);
   const retrying = mode === 'normal' ? cursors?.find((row) => row.problem && !row.problem.stopped)?.problem : undefined;
   return (

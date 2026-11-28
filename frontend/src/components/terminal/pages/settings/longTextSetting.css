@@ -1,0 +1,100 @@
+/* A long text setting (LongTextSetting.tsx): its preview, the field that opens
+   in place in the window, and the full-screen editor on a phone. */
+
+.long-text-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.long-text-alert { display: block; margin-top: 4px; }
+
+/* ── Window: in place, growing with the text from seven lines to 60% of the window ── */
+.long-text-editor { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.long-text-field {
+  display: block;
+  width: 100%;
+  min-height: calc(7 * 1.55em + 14px);
+  max-height: 60vh;
+  padding: 6px 10px;
+  overflow-y: auto;
+  resize: vertical;
+  font-size: var(--fs-md);
+  line-height: 1.55;
+  field-sizing: content;
+}
+.long-text-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.long-text-count {
+  margin-left: auto;
+  color: var(--term-waiting-text);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.long-text-count[data-full] { color: var(--term-danger-text); }
+
+/* ── Phone: the whole screen, sized to what the keyboard leaves ──
+   The opaque layer covers the page under the keyboard too, so nothing shows
+   through its translucent bar; the panel is the part above the keyboard.
+   On the scrim's rung, over the Settings drawer: the Discard sheet's scrim,
+   later in the page, dims it. */
+.long-text-screen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal-scrim);
+  background: var(--term-surface);
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+}
+.long-text-screen__panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  outline: none;
+}
+.long-text-screen__panel[data-keyboard] { padding-bottom: 0; }
+.long-text-screen__bar {
+  display: grid;
+  flex: none;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 12px 0 6px;
+  border-bottom: 1px solid var(--term-line);
+}
+.long-text-screen__close { width: 44px; height: 44px; color: var(--term-mid); }
+.long-text-screen__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.long-text-screen__save { min-width: 64px; min-height: 40px; border-radius: var(--ui-radius-pill); font-size: var(--fs-xl); }
+.long-text-screen__note { flex: none; margin: 10px 16px 0; }
+.long-text-screen__field {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  outline: 2px solid transparent;
+  resize: none;
+  background: transparent;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+  font-size: var(--fs-2xl);
+  line-height: 1.6;
+}
+.long-text-screen__field::placeholder { color: var(--term-faint); }
+.long-text-screen__foot { display: flex; flex: none; justify-content: flex-end; padding: 0 16px; }
+.long-text-screen__foot:has(.long-text-count) { min-height: 30px; align-items: center; }

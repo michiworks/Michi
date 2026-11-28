@@ -16,8 +16,8 @@ import { listPageComponents } from './api/pageComponents';
 import { pagesFetch } from './api/pages';
 
 import { fetchStream } from './api/streamTransport';
-import { answerWorkflowApproval, getWorkflowRun, subscribeWorkflowRuns } from './api/workflowRuns';
-import { fetchReadyModels, startMultiModelRun } from './api/multiModelRuns';
+import { answerWorkflowApproval, getWorkflowRun, readBackgroundTaskOutput, stopBackgroundTask, subscribeWorkflowRuns } from './api/workflowRuns';
+import { startMultiModelRun } from './api/multiModelRuns';
 import { cardStages, nodeTree } from '../components/terminal/backgroundWork/workflowStages';
 
 describe('remote connection data isolation', () => {
@@ -151,6 +151,25 @@ describe('remote connection data isolation', () => {
     expect(ended).toHaveBeenCalledWith({ nodeId, subagents: [{ sessionId: 'toolu_a', outcome: 'cancelled' }] });
     const raw = frames[0];
     expect(mapBackendPayload(mapBackendPayload(raw, connectionId, 'renderer'), connectionId, 'server')).toEqual(raw);
+  });
+
+  it('scopes the node ids that key background commands, and names the server node when reading or stopping one', async () => {
+    const task = { taskId: 'b1', kind: 'shell', description: 'Build', status: 'running', startedAt: 5, live: true };
+    const frame = { version: 1, event: 'background_tasks', run: null, backgroundTasks: { snapshot: true, nodes: { n1: [task] } }, emittedAt: 1 };
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => (url.includes('/background-tasks/')
+      ? Response.json(url.endsWith('/output') ? { output: 'ok', totalBytes: 2, truncated: false } : { ok: true })
+      : new Response(`event: background_tasks\ndata: ${JSON.stringify(frame)}\n\n`)));
+    vi.stubGlobal('fetch', fetch);
+    const onBackgroundTasks = vi.fn();
+    await new Promise<void>((resolve) => subscribeWorkflowRuns(workspaceId, { onRun: vi.fn(), onBackgroundTasks, onDisconnect: () => resolve() }));
+    expect(onBackgroundTasks).toHaveBeenCalledWith({ snapshot: true, nodes: { [nodeId]: [task] } });
+    expect(await readBackgroundTaskOutput(workspaceId, nodeId, 'b1')).toEqual({ output: 'ok', totalBytes: 2, truncated: false });
+    await stopBackgroundTask(workspaceId, nodeId, 'b1');
+    const taskCalls = fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/background-tasks/'));
+    expect(taskCalls.map((url) => url.slice(url.indexOf('/background-tasks/')))).toEqual([
+      '/background-tasks/n1/b1/output',
+      '/background-tasks/n1/b1/stop',
+    ]);
   });
 
   it('marks a broken stream unavailable but preserves intentional observer cancellation', async () => {
@@ -405,13 +424,6 @@ describe('remote connection data isolation', () => {
       expect(fetch.mock.calls.map(([url]) => url)).toEqual([
         `${base}/workflow-runs/wfr_1`, `${base}/workflow-runs/wfr_1/approvals/ap1`, `${base}/multi-model-runs/wfr_1/start`,
       ]);
-    });
-
-    it('asks the remote for the ready models of its own workspace id', async () => {
-      const fetch = vi.fn(async (_url: string) => Response.json({ version: 1, runtimes: [] }));
-      vi.stubGlobal('fetch', fetch);
-      await expect(fetchReadyModels(connectionId, workspaceId)).resolves.toEqual({ version: 1, runtimes: [] });
-      expect(new URL(fetch.mock.calls[0][0]).searchParams.get('workspaceId')).toBe('ws');
     });
   });
 });

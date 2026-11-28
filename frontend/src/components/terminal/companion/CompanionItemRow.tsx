@@ -12,15 +12,16 @@ import {
   type CompanionSourceKind,
 } from 'michi-shared';
 import { Button } from '../../ui/controls';
-import { ActionMenu, type ActionMenuEntry } from '../../ui/ActionMenu';
+import type { ActionMenuEntry } from '../../ui/ActionMenu';
 import { BottomSheet } from '../../ui/BottomSheet';
+import { CjkWrap } from '../../ui/CjkWrap';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import ContextMenu, { MenuPresence, menuOpenKey, type MenuSection } from '../../ContextMenu';
 import { useFresh } from '../../../motion/useFresh';
 import { TRANSITION } from '../../../motion/tokens';
 import { useRowSwipe } from '../../../hooks/useRowSwipe';
 import { actOnCompanionItem } from '../../../state/companion/companionStore';
-import { recordUndo } from '../../../state/undoStack';
+import { recordUndo, type UndoToast } from '../../../state/undoStack';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { companionSnoozeTimes } from '../../../state/companion/companionView';
 import type { CompanionTodayEntry, CompanionTodayTag } from '../../../state/companion/companionToday';
@@ -29,8 +30,9 @@ import { CompanionGlyph } from './CompanionGlyph';
 import { CompanionVisibleText } from './CompanionVisibleText';
 import { HoverBar, IntentComposer, IntentPopover, WorkLine, companionWorkWords, useComposerOpen, useCompanionWork, workRuns } from './CompanionItemWork';
 import {
-  AlarmIcon, ArrowUpRightIcon, BellOffIcon, BellRingIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, HandIcon, HelpIcon,
-  MailIcon, MoreIcon, PullRequestIcon, WarningIcon, WorkflowIcon,
+  AlarmIcon, ArrowUpRightIcon, BellOffIcon, BellRingIcon, CalendarClockIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon,
+  DocIcon, FileSearchIcon, HandIcon, HelpIcon, ListChecksIcon, MailIcon, MessageSquarePlusIcon, MessageSquareTextIcon, MoreIcon, NotebookPenIcon,
+  PanelRightIcon, PenLineIcon, PullRequestIcon, ReplyIcon, SearchCodeIcon, ThumbsDownIcon, ThumbsUpIcon, WarningIcon, WorkflowIcon,
   type IconComponent,
 } from '../icons';
 
@@ -51,6 +53,19 @@ const SOURCE_LABEL: Record<Exclude<CompanionSourceKind, 'system'>, string> = {
   calendar: 'Calendar',
 };
 
+/** What an item shows as its icon: its source's, a due reminder's bell. */
+const iconOf = (item: Pick<CompanionItemDto, 'source' | 'subtype'>): IconComponent =>
+  (item.source === 'system' && item.subtype === 'reminder_due' ? BellRingIcon : SOURCE_ICON[item.source]);
+
+/**
+ * Whether lines shown together come from more than one source (owner,
+ * 2026-11-24): then each carries its icon, as a row does. Lines of one kind
+ * under a row or a fold that already shows it carry none: it would repeat.
+ */
+export function companionLinesMix(entries: readonly CompanionTodayEntry[]): boolean {
+  return new Set(entries.map((entry) => iconOf(entry.items[0]))).size > 1;
+}
+
 /** Where an item comes from; the agent's own items carry its name (DESIGN-v2 §1.5). */
 const sourceLabel = (source: CompanionSourceKind, name: string): string => (source === 'system' ? name : SOURCE_LABEL[source]);
 
@@ -68,15 +83,55 @@ const TRAY_WIDTH = 144;
 const ENTRANCE = { opacity: 0, y: 4 } as const;
 const SETTLED = { opacity: 1, y: 0 } as const;
 
+type ToastMarkKind = 'done' | 'later' | 'muted';
+const TOAST_MARKS: Record<ToastMarkKind, IconComponent> = { done: CheckIcon, later: AlarmIcon, muted: BellOffIcon };
+
+/** The round mark an Undo toast starts with (index.css `.app-toast-mark`): green for done, yellow for later, quiet for hidden. */
+function ToastMark({ kind }: { kind: ToastMarkKind }) {
+  const Icon = TOAST_MARKS[kind];
+  return <span className="app-toast-mark" data-kind={kind} aria-hidden="true"><Icon /></span>;
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'unknown error';
 }
 
-/** A menu opened from the ⋯ button (anchored to it), or by a right click or long press (where it happened). */
-type Menu = { kind: 'more' | 'reasons'; anchor: HTMLButtonElement | null; at?: { x: number; y: number } };
+/** A menu opened from a ⋯ button (`anchor`, the menu under it), or by a right click or long press (where it happened). */
+type Menu = { anchor: HTMLButtonElement | null; at?: { x: number; y: number } };
 
-/** A menu entry, with the key that does the same on the row (shown in a right click's menu). */
-type Entry = ActionMenuEntry & { keys?: string };
+/** The menu a ⋯ opens: under the button, its left edge on the button's, the menu keeping itself on screen. */
+const underButton = (anchor: HTMLButtonElement): Menu => {
+  const box = anchor.getBoundingClientRect();
+  return { anchor, at: { x: box.left, y: box.bottom + 4 } };
+};
+
+/**
+ * A menu entry, with the key that does the same on the row and, on the first
+ * entry of a group, the group's heading (the agent's name over its steps).
+ * One with a submenu opens it beside the menu (its own onSelect is unused).
+ */
+type Entry = ActionMenuEntry & { keys?: string; section?: string; submenu?: Entry[] };
+
+/** What each of Michi's steps looks like in the menu (the mock's, 2026-11-23). */
+const INTENT_ICON: Readonly<Record<string, IconComponent>> = {
+  review: SearchCodeIcon,
+  summarize_cr: DocIcon,
+  address: PenLineIcon,
+  draft_replies: ReplyIcon,
+  self_review: ListChecksIcon,
+  nudge: MessageSquareTextIcon,
+  find_cause: FileSearchIcon,
+  draft_reply: ReplyIcon,
+  summarize_mail: DocIcon,
+  suggest_fix: CalendarClockIcon,
+  prep_notes: NotebookPenIcon,
+};
+
+/** Wide enough for its longest line ("Retrying or rolling back stays yours") beside a key. */
+const MENU_WIDTH = 300;
+
+/** Michi's own entries carry its accent, as its ✦ does on the row. */
+const michiGlyph = (Icon: IconComponent) => <span className="companion-menu__michi"><Icon size="sm" /></span>;
 
 /** What the whole row offers the user, for one item or for several of one kind. */
 interface EntryHandlers {
@@ -86,7 +141,8 @@ interface EntryHandlers {
   snoozeHour(): Promise<unknown>;
   mute(): Promise<unknown>;
   feedbackUp(): Promise<unknown>;
-  menuItems(kind: Menu['kind'], openReasons: () => void): Entry[];
+  /** The row's menu, or (for a phone's sheet) the reasons it was not helpful. */
+  menuItems(kind: 'menu' | 'reasons'): Entry[];
 }
 
 /** What a single item's menu offers besides its own steps: Michi's, the row's way in, and why it is here. */
@@ -118,12 +174,12 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
   // What an error names is what the user reads on the row, not the item's raw title.
   const subject = many ? `${items.length} items` : `“${entry.title}”`;
 
-  const act = async (action: CompanionItemAction, done?: { text: string; undo: boolean }) => {
+  const act = async (action: CompanionItemAction, done?: { text: string; undo: boolean; toast?: UndoToast }) => {
     setBusy(true);
     try {
       await Promise.all(items.map((item) => actOnCompanionItem(item.id, action)));
       if (done?.undo) {
-        recordUndo({ label: done.text, toast: true, undo: () => Promise.all(items.map((item) => actOnCompanionItem(item.id, { action: 'restore' }))) });
+        recordUndo({ label: done.text, toast: done.toast ?? true, undo: () => Promise.all(items.map((item) => actOnCompanionItem(item.id, { action: 'restore' }))) });
       } else if (done) toast(done.text);
     } catch (error) {
       toast.error(`Couldn’t update ${subject}: ${errorText(error)}`);
@@ -131,23 +187,34 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
       setBusy(false);
     }
   };
+  // The toast says what happened in a word or two and then which row it was
+  // (owner, 2026-11-23): "Done  [Kotobuki…] Add Timeout". Undo history keeps
+  // the full sentence (text).
+  const said = (one: string, several: string, mark: ToastMarkKind): UndoToast => ({
+    title: many ? `${items.length} ${several}` : one,
+    description: entry.title,
+    icon: <ToastMark kind={mark} />,
+  });
 
-  const done = () => act({ action: 'dismiss' }, { text: many ? `Marked ${items.length} done` : 'Marked done', undo: true });
+  const done = () => act({ action: 'dismiss' }, { text: many ? `Marked ${items.length} done` : 'Marked done', undo: true, toast: said('Done', 'done', 'done') });
   const snooze = (until: number, label: string) =>
-    act({ action: 'snooze', until }, { text: many ? `Snoozed ${items.length} ${label}` : `Snoozed ${label}`, undo: true });
+    act({ action: 'snooze', until }, {
+      text: many ? `Snoozed ${items.length} ${label}` : `Snoozed ${label}`,
+      undo: true,
+      toast: said(label.charAt(0).toUpperCase() + label.slice(1), label, 'later'),
+    });
   const snoozeTomorrow = () => snooze(companionSnoozeTimes(Date.now()).tomorrow, 'until tomorrow');
   const snoozeHour = () => snooze(companionSnoozeTimes(Date.now()).hour, 'for an hour');
-  const mute = () => act({ action: 'mute' }, { text: many ? 'They won’t show again' : 'It won’t show again', undo: true });
+  const mute = () => act({ action: 'mute' }, { text: many ? 'They won’t show again' : 'It won’t show again', undo: true, toast: said('Won’t show again', 'won’t show again', 'muted') });
   const feedbackUp = () => act({ action: 'feedback', feedback: items[0]?.feedback === 'up' ? null : 'up' });
 
-  const menuItems = (kind: Menu['kind'], openReasons: () => void): Entry[] => {
-    if (kind === 'reasons') {
-      return COMPANION_FEEDBACK_REASONS.map((reason) => ({
-        id: reason.value,
-        label: reason.label,
-        onSelect: () => { void act({ action: 'feedback', feedback: 'down', reason: reason.value }, { text: `Thanks — ${name} will take that into account`, undo: false }); },
-      }));
-    }
+  const reasons = (): Entry[] => COMPANION_FEEDBACK_REASONS.map((reason) => ({
+    id: reason.value,
+    label: reason.label,
+    onSelect: () => { void act({ action: 'feedback', feedback: 'down', reason: reason.value }, { text: `Thanks — ${name} will take that into account`, undo: false }); },
+  }));
+  const menuItems = (kind: 'menu' | 'reasons'): Entry[] => {
+    if (kind === 'reasons') return reasons();
     const times = companionSnoozeTimes(Date.now());
     if (many) {
       return [
@@ -157,70 +224,76 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
       ];
     }
     const item = items[0];
+    const yours = companionYourStep(item);
     const michi: Entry[] = [
       ...(extra.intents ?? []).map((intent, index): Entry => ({
-        id: `intent:${intent.id}`, label: intent.label, keys: index === 0 ? 'M' : undefined, onSelect: () => extra.onIntent?.(intent),
+        id: `intent:${intent.id}`, label: intent.label, keys: index === 0 ? 'M' : undefined, icon: michiGlyph(INTENT_ICON[intent.id] ?? ChatIcon),
+        onSelect: () => extra.onIntent?.(intent),
       })),
-      ...(extra.onSeeWork ? [{ id: 'work', label: `See ${name}’s work`, onSelect: extra.onSeeWork }] : []),
-      ...(extra.onAsk ? [{ id: 'ask', label: `Ask ${name}`, keys: 'A', onSelect: extra.onAsk }] : []),
+      ...(extra.onSeeWork ? [{ id: 'work', label: `See ${name}’s work`, icon: michiGlyph(PanelRightIcon), onSelect: extra.onSeeWork }] : []),
+      ...(extra.onAsk ? [{ id: 'ask', label: `Ask ${name}…`, keys: 'A', icon: michiGlyph(MessageSquarePlusIcon), onSelect: extra.onAsk }] : []),
+      // What stays the user's, said where Michi's steps are (it is never one of them).
+      ...(yours && (extra.intents?.length || extra.onSeeWork) ? [{ id: 'yours', label: `${yours} stays yours`, icon: <HandIcon size="sm" />, disabled: true, onSelect: () => {} }] : []),
     ];
     const daily: Entry[] = [
-      ...(extra.onOpen ? [{ id: 'open', label: 'Open', keys: '↵', onSelect: extra.onOpen }] : []),
-      { id: 'done', label: 'Done', keys: 'D', onSelect: () => { void done(); } },
-      { id: 'tomorrow', label: 'Snooze until tomorrow 9:00', keys: 'T', onSelect: () => { void snooze(times.tomorrow, 'until tomorrow'); } },
+      ...(extra.onOpen ? [{ id: 'open', label: 'Open', keys: '↵', icon: <ArrowUpRightIcon size="sm" />, onSelect: extra.onOpen }] : []),
+      { id: 'done', label: 'Done', keys: 'D', icon: <CheckIcon size="sm" />, onSelect: () => { void done(); } },
+      { id: 'tomorrow', label: 'Tomorrow 9:00', keys: 'T', icon: <AlarmIcon size="sm" />, onSelect: () => { void snooze(times.tomorrow, 'until tomorrow'); } },
     ];
     const rest: Entry[] = [
-      { id: 'hour', label: 'Snooze for 1 hour', onSelect: () => { void snoozeHour(); } },
-      { id: 'mute', label: 'Don’t show this again', onSelect: () => { void mute(); } },
-      ...(item.triage && item.triageNotice !== 'sent' ? [{ id: 'missed', label: 'Should have told me', onSelect: () => { void act({ action: 'feedback', feedback: 'down', reason: 'should_have_told_me' }, { text: 'Feedback recorded', undo: false }); } }] : []),
-      ...(extra.why ? [{ id: 'why', label: extra.why.shown ? 'Hide why' : `Why ${name} put it here`, onSelect: extra.why.toggle }] : []),
-      { id: 'up', label: item.feedback === 'up' ? 'Helpful ✓' : 'Helpful', onSelect: () => { void feedbackUp(); } },
-      { id: 'down', label: item.feedback === 'down' && item.feedbackReason !== 'should_have_told_me' ? 'Not helpful ✓' : 'Not helpful…',
-        onSelect: () => {
-          if (item.feedback === 'down' && item.feedbackReason !== 'should_have_told_me') { void act({ action: 'feedback', feedback: null }); return; }
-          openReasons();
-        } },
+      { id: 'hour', label: 'Snooze for 1 hour', icon: <AlarmIcon size="sm" />, onSelect: () => { void snoozeHour(); } },
+      { id: 'mute', label: 'Don’t show this again', icon: <BellOffIcon size="sm" />, onSelect: () => { void mute(); } },
+      ...(extra.why ? [{ id: 'why', label: extra.why.shown ? 'Hide why' : `Why ${name} put it here`, icon: <HelpIcon size="sm" />, onSelect: extra.why.toggle }] : []),
+      ...(item.triage && item.triageNotice !== 'sent' ? [{ id: 'missed', label: 'Should have told me', icon: <BellRingIcon size="sm" />, onSelect: () => { void act({ action: 'feedback', feedback: 'down', reason: 'should_have_told_me' }, { text: 'Feedback recorded', undo: false }); } }] : []),
+      { id: 'up', label: item.feedback === 'up' ? 'Helpful ✓' : 'Helpful', icon: <ThumbsUpIcon size="sm" />, onSelect: () => { void feedbackUp(); } },
+      // Marked not helpful, it takes the mark back; else why opens beside it.
+      item.feedback === 'down' && item.feedbackReason !== 'should_have_told_me'
+        ? { id: 'down', label: 'Not helpful ✓', icon: <ThumbsDownIcon size="sm" />, onSelect: () => { void act({ action: 'feedback', feedback: null }); } }
+        : { id: 'down', label: 'Not helpful', icon: <ThumbsDownIcon size="sm" />, onSelect: () => {}, submenu: reasons() },
     ];
-    const group = (entries: Entry[], first: boolean): Entry[] => entries.map((one, index) => (index === 0 && !first ? { ...one, dividerBefore: true } : one));
-    return [...group(michi, true), ...group(daily, michi.length === 0), ...group(rest, false)];
+    const group = (entries: Entry[], first: boolean, section?: string): Entry[] => entries.map((one, index) => (index === 0
+      ? { ...one, ...(first ? {} : { dividerBefore: true }), ...(section ? { section } : {}) }
+      : one));
+    // What Today's record shows nobody reaches for opens from one line (owner, 2026-11-24), beside the menu on hover (2026-11-26).
+    const more: Entry[] = [{ id: 'rest', label: 'More', icon: <MoreIcon size="sm" />, onSelect: () => {}, submenu: rest }];
+    return [...group(michi, true, name), ...group(daily, michi.length === 0), ...group(more, false)];
   };
 
   return { busy, done, snoozeTomorrow, snoozeHour, mute, feedbackUp, menuItems };
 }
 
-/** The entries as a context menu's sections: a divider starts a new one. */
+/** The entries as a context menu's sections: a divider starts a new one, under the heading its first entry names; icons lead. */
 function menuSections(entries: readonly Entry[]): MenuSection[] {
   const sections: MenuSection[] = [];
   for (const entry of entries) {
-    if (entry.dividerBefore || sections.length === 0) sections.push({ items: [] });
-    sections[sections.length - 1].items.push({ id: entry.id, label: String(entry.label), run: entry.onSelect, disabled: entry.disabled, danger: entry.danger, keys: entry.keys });
+    if (entry.dividerBefore || sections.length === 0) sections.push({ items: [], trailingGlyph: false, ...(entry.section ? { label: entry.section } : {}) });
+    sections[sections.length - 1].items.push({
+      id: entry.id, label: String(entry.label), run: entry.onSelect, disabled: entry.disabled, danger: entry.danger, keys: entry.keys,
+      ...(entry.icon ? { glyph: entry.icon } : {}),
+      ...(entry.submenu ? { submenu: menuSections(entry.submenu) } : {}),
+    });
   }
   return sections;
 }
 
 /**
- * The entry's menu, from its ⋯ (a button menu) or from a right click or a
- * long press on the row (a context menu where it happened; on a phone the
- * row lifts out with the menu beside it). Both list the same entries.
+ * The entry's menu, from its ⋯ (under the button), a right click (where it
+ * happened) or a long press (on a phone the row lifts out with the menu
+ * beside it): the same context menu, so every way in looks the same.
  */
-function EntryMenus({ entry, handlers, menu, setMenu, host }: {
-  entry: CompanionTodayEntry;
+function EntryMenus({ handlers, menu, setMenu, host }: {
   handlers: EntryHandlers;
   menu: Menu | null;
   setMenu: React.Dispatch<React.SetStateAction<Menu | null>>;
   host: React.RefObject<HTMLElement | null>;
 }) {
   if (!menu) return <MenuPresence>{null}</MenuPresence>;
-  // The reason list opens where the menu was.
-  const openReasons = () => { const { anchor, at } = menu; requestAnimationFrame(() => setMenu({ kind: 'reasons', anchor, at })); };
-  const items = handlers.menuItems(menu.kind, openReasons);
-  const close = () => setMenu((current) => (current?.kind === menu.kind ? null : current));
-  const label = menu.kind === 'reasons' ? 'Why wasn’t it helpful?' : `More actions for ${entry.title}`;
+  const items = handlers.menuItems('menu');
+  const close = () => setMenu((current) => (current === menu ? null : current));
   return (
     <MenuPresence>
-      {menu.at
-        ? <ContextMenu key={menuOpenKey(menu)} x={menu.at.x} y={menu.at.y} anchor={host.current} sections={menuSections(items)} onClose={close} />
-        : menu.anchor && <ActionMenu key={menuOpenKey(menu)} anchor={menu.anchor} liftTarget={host.current} label={label} items={items} onClose={close} />}
+      {menu.at && <ContextMenu key={menuOpenKey(menu)} x={menu.at.x} y={menu.at.y} anchor={host.current} trigger={menu.anchor} className="companion-menu"
+        width={MENU_WIDTH} sections={menuSections(items)} onClose={close} />}
     </MenuPresence>
   );
 }
@@ -313,13 +386,14 @@ function SwipeLayers({ onAsk, intent, onIntent, onTomorrow, busy }: {
   onTomorrow(): void;
   busy: boolean;
 }) {
+  const name = useCompanionName();
   return (
     <>
       <span className="companion-row__reveal companion-row__reveal--done" aria-hidden="true"><CheckIcon />Done</span>
       <span className="companion-row__tray" data-swipe-tray="" aria-hidden="true">
         {intent && onIntent
           ? <button type="button" tabIndex={-1} className="companion-row__tray-ask" disabled={busy} onClick={onIntent}><CompanionGlyph />{intent.label}</button>
-          : onAsk && <button type="button" tabIndex={-1} className="companion-row__tray-ask" disabled={busy} onClick={onAsk}><CompanionGlyph />Ask</button>}
+          : onAsk && <button type="button" tabIndex={-1} className="companion-row__tray-ask" disabled={busy} onClick={onAsk}><CompanionGlyph />Ask {name}</button>}
         <button type="button" tabIndex={-1} className="companion-row__tray-later" disabled={busy} onClick={onTomorrow}><AlarmIcon />Tomorrow</button>
       </span>
     </>
@@ -336,9 +410,6 @@ const subscribeHover = (notify: () => void) => {
 function useFinePointer(): boolean {
   return useSyncExternalStore(subscribeHover, () => window.matchMedia?.(HOVER_QUERY)?.matches ?? false, () => false);
 }
-
-/** Leaving the row for its bar (or back) takes a moment; the bar stays that long. */
-const BAR_LEAVE_MS = 90;
 
 /**
  * A phone's sheet for one item (owner, 2026-11-23, Q2): a tap on the row
@@ -371,17 +442,17 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
   return (
     <BottomSheet open={open} onClose={close} labelledBy={titleId}>
       <div className="ui-sheet__section companion-sheet__head">
-        <h2 id={titleId} className="ui-sheet__title">{entry.title}</h2>
-        {entry.summary && <p className="ui-sheet__body"><CompanionVisibleText text={entry.summary} /></p>}
+        <h2 id={titleId} className="ui-sheet__title"><CjkWrap text={entry.title} /></h2>
+        {entry.summary && <p className="ui-sheet__body"><CompanionVisibleText text={entry.summary} wrap /></p>}
       </div>
       {item.work && work && (
         <button type="button" className="companion-sheet__work" data-state={item.work.state} onClick={run(() => work.openWork(item))}>
           <span className="companion-sheet__work-head"><CompanionGlyph size="sm" />{name} · {item.work.label}{item.work.stale && <span className="companion-work__stale">Older</span>}</span>
-          <span className="companion-sheet__work-text"><CompanionVisibleText text={companionWorkWords(item, item.work)} /></span>
+          <span className="companion-sheet__work-text"><CompanionVisibleText text={companionWorkWords(item, item.work)} wrap /></span>
         </button>
       )}
       {composing
-        ? <div className="ui-sheet__section"><IntentComposer item={item} intent={composing} autoFocus={false} onDone={close} /></div>
+        ? <div className="ui-sheet__section"><IntentComposer item={item} intent={composing} autoFocus={false} inSheet onDone={close} onCancel={() => setComposing(null)} /></div>
         : (
           <div className="companion-sheet__steps">
             <button type="button" className="companion-sheet__step" disabled={!onOpen} onClick={onOpen ? run(onOpen) : undefined}>
@@ -403,10 +474,10 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
             <>
               <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.snoozeHour(); })}><AlarmIcon />In 1 hour</button>
               <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.mute(); })}><BellOffIcon />Don’t show this again</button>
-              {why && <p className="ui-sheet__body companion-sheet__why"><HelpIcon size="sm" aria-hidden="true" /> <CompanionVisibleText text={why} /></p>}
+              {why && <p className="ui-sheet__body companion-sheet__why"><HelpIcon size="sm" aria-hidden="true" /> <CompanionVisibleText text={why} wrap /></p>}
               <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.feedbackUp(); })}><CheckIcon />{item.feedback === 'up' ? 'Helpful ✓' : 'Helpful'}</button>
               <button type="button" className="ui-sheet__action" aria-expanded={reasons} onClick={() => setReasons((shown) => !shown)}><WarningIcon />Not helpful…</button>
-              {reasons && handlers.menuItems('reasons', () => {}).map((reason) => (
+              {reasons && handlers.menuItems('reasons').map((reason) => (
                 <button key={reason.id} type="button" className="ui-sheet__action companion-sheet__reason" onClick={run(reason.onSelect)}>{reason.label}</button>
               ))}
             </>
@@ -423,8 +494,8 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
  * for a group, its members), the menu from ⋯, a right click or a long
  * press, a reminder's Done, why Michi put it here when asked, and the
  * swipes. There are no buttons under the words (owner, 2026-11-22): the row
- * is the button. Under a mouse its bar comes up on hover, on the row's top
- * edge (Q1): the item's ✦, Done and ⋯. On a phone a tap brings up its sheet
+ * is the button. Under a mouse its bar comes up on hover in the row's
+ * trailing slot, over its time (B, 2026-11-26): the item's ✦, Done and ⋯. On a phone a tap brings up its sheet
  * (Q2). Its keys: M the ✦, D Done, T Tomorrow, A Ask, ⇧F10 the menu.
  */
 function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAsk }: Pick<CompanionRowProps, 'open' | 'onToggle' | 'onOpen' | 'onAsk'>) {
@@ -454,21 +525,13 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
   });
   const [menu, setMenu] = useState<Menu | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
-  // The bar under a mouse: up while the pointer is over the row or the bar, and while its ⋯ menu is open.
-  const [hovered, setHoveredOn] = useState<HTMLElement | null>(null);
-  const leaveTimer = useRef<number | undefined>(undefined);
   function setComposing(intent: CompanionIntent | null) {
-    // The bar goes with the press that opened the message: its row's pointer has moved on by the time it closes.
-    if (intent) setHoveredOn(null);
     setComposingState(intent && hostRef.current ? { intent, anchor: hostRef.current } : null);
   }
   const primary = quick[0];
   const startPrimary = primary ? () => (phone ? setSheet(true) : setComposing(primary)) : undefined;
   const closeTray = useRowSwipe(hostRef, !handlers.busy && single !== null, { left: () => handlers.snoozeTomorrow(), right: () => handlers.done() }, { trayLeft: TRAY_WIDTH });
 
-  const enter = () => { window.clearTimeout(leaveTimer.current); if (hostRef.current) setHoveredOn(hostRef.current); };
-  const leave = () => { window.clearTimeout(leaveTimer.current); leaveTimer.current = window.setTimeout(() => setHoveredOn(null), BAR_LEAVE_MS); };
-  React.useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
   // A phone's tap brings up the sheet of a single item (Q2); a group's still opens its members.
   const sheetable = phone && single !== null;
@@ -490,8 +553,8 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
   const tools = (
     <span className="companion-tools">
       <Button size="sm" variant="ghost" className="companion-tool companion-more t-reveal" disabled={handlers.busy} aria-haspopup="menu"
-        aria-expanded={menu !== null && !menu.at} aria-label={`More actions for ${entry.title}`}
-        onClick={(event) => { const anchor = event.currentTarget; setMenu((current) => (current && !current.at ? null : { kind: 'more', anchor })); }}>
+        aria-expanded={menu !== null && menu.anchor !== null && !menu.anchor.closest('.companion-bar')} aria-label={`More actions for ${entry.title}`}
+        onClick={(event) => { const anchor = event.currentTarget; setMenu((current) => (current?.anchor === anchor ? null : underButton(anchor))); }}>
         <MoreIcon />
       </Button>
     </span>
@@ -510,7 +573,7 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
     event.preventDefault();
     // A phone's long press is its sheet, as its tap is.
     if (sheetable) { setSheet(true); return; }
-    setMenu({ kind: 'more', anchor: null, at: { x: event.clientX, y: event.clientY } });
+    setMenu({ anchor: null, at: { x: event.clientX, y: event.clientY } });
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -519,7 +582,7 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault();
       const box = target.getBoundingClientRect();
-      setMenu({ kind: 'more', anchor: null, at: { x: box.left + 48, y: box.bottom - 6 } });
+      setMenu({ anchor: null, at: { x: box.left + 48, y: box.bottom - 6 } });
       return;
     }
     if (event.shiftKey || !single) return;
@@ -530,36 +593,38 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
     run();
   };
 
-  const why = single && whyShown && entry.reason ? <p className="companion-row__why"><CompanionVisibleText text={entry.reason} /></p> : null;
+  const why = single && whyShown && entry.reason ? <p className="companion-row__why"><CompanionVisibleText text={entry.reason} wrap /></p> : null;
   const swipe = single
     ? <SwipeLayers busy={handlers.busy} onAsk={ask && (() => { closeTray(); ask(); })} intent={primary}
       onIntent={primary && (() => { closeTray(); setSheet(true); })} onTomorrow={() => { void handlers.snoozeTomorrow(); }} />
     : null;
-  const menus = <EntryMenus entry={entry} handlers={handlers} menu={menu} setMenu={setMenu} host={hostRef} />;
+  const menus = <EntryMenus handlers={handlers} menu={menu} setMenu={setMenu} host={hostRef} />;
 
-  const barMenu = menu !== null && !menu.at && !!menu.anchor?.closest('.companion-bar');
-  const [barHost, setBarHost] = useState<HTMLElement | null>(null);
-  // The row the bar was last up on, kept while its menu is open after the pointer left for it.
-  React.useEffect(() => { if (hovered) setBarHost(hovered); }, [hovered]);
-  const barAnchor = hovered ?? (barMenu ? barHost : null);
-  const bar = fine && !phone && !composerOpen && barAnchor
+  const doneLabel = entry.action?.kind === 'done' ? entry.action.label : 'Done';
+  // The bar its ⋯ opened a menu from stays up while the pointer is over the menu (companion.css).
+  const barMenu = menu !== null && !!menu.anchor?.closest('.companion-bar');
+  const bar = fine && !phone && !composerOpen
     ? (
-      <HoverBar anchor={barAnchor} onPointerEnter={enter} onPointerLeave={leave}>
+      <HoverBar lit={hit !== null}>
         {primary && (
           <button type="button" className="companion-bar__btn companion-bar__btn--michi" disabled={handlers.busy} onClick={() => setComposing(primary)}
             title={`${primary.label} (M)`}>
             <CompanionGlyph size="sm" />{primary.label}
           </button>
         )}
-        {single && entry.action?.kind !== 'done' && (
-          <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-label={`Done: ${entry.title}`} title="Done (D)"
-            onClick={() => { setHoveredOn(null); void handlers.done(); }}>
+        {/* The bar covers the row's trailing slot, a reminder's Done with it, so it carries Done for every item. */}
+        {single && (
+          <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-label={`${doneLabel}: ${entry.title}`} title={`${doneLabel} (D)`}
+            onClick={() => { void handlers.done(); }}>
             <CheckIcon size="sm" />
           </button>
         )}
         <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-haspopup="menu" aria-label={`More actions for ${entry.title}`} title="More"
-          aria-expanded={menu !== null && !menu.at}
-          onClick={(event) => { const anchor = event.currentTarget; setMenu((current) => (current && !current.at ? null : { kind: 'more', anchor })); }}>
+          aria-expanded={menu !== null && menu.anchor !== null && !!menu.anchor.closest('.companion-bar')}
+          onClick={(event) => {
+            const anchor = event.currentTarget;
+            setMenu((current) => (current?.anchor === anchor ? null : underButton(anchor)));
+          }}>
           <MoreIcon size="sm" />
         </button>
       </HoverBar>
@@ -572,18 +637,16 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
     ? <ItemSheet entry={entry} item={single} handlers={handlers} intents={quick} open={sheet} onClose={() => setSheet(false)}
       onOpen={openItem} onAsk={ask} why={entry.reason ?? null} />
     : null;
-  // A finger's touch is no hover (its tap would bring the bar up under it); a mouse's or a pen's is.
-  const hostEvents = { onContextMenu, onKeyDown, onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType !== 'touch') enter(); },
-    onPointerLeave: (event: React.PointerEvent) => { if (event.pointerType !== 'touch') leave(); } };
+  const hostProps = { onContextMenu, onKeyDown, 'data-bar': bar ? '' : undefined, 'data-bar-menu': barMenu ? '' : undefined };
 
-  return { single, group, expanded, hostRef, hit, tools, finish, why, swipe, menus, bar, composer, itemSheet, hostEvents, onContextMenu };
+  return { single, group, expanded, hostRef, hit, tools, finish, why, swipe, menus, bar, composer, itemSheet, hostProps, onContextMenu };
 }
 
 /**
  * One row of "Waiting on you": where it is from, what waits and since when,
  * who it is from and its facts as tags, its summary on one line. A click
  * anywhere opens it (a group's row opens its members in place); under a
- * pointer its bar comes up on its top edge (the item's ✦, Done, ⋯), and ⋯
+ * pointer its bar comes up in place of its time (the item's ✦, Done, ⋯), and ⋯
  * or a right click opens its menu. The conversation Michi started for it
  * shows under its words (WorkLine). An item a check-in brought back says so
  * ("Brought back by <name> — …", DESIGN-v2 §2.7). On a phone a tap or a
@@ -602,7 +665,7 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
   const name = useCompanionName();
   const view = useEntryView(entry, { open, onToggle, onOpen, onAsk });
   const head = entry.items[0];
-  const Icon = head.source === 'system' && head.subtype === 'reminder_due' ? BellRingIcon : SOURCE_ICON[head.source];
+  const Icon = iconOf(head);
 
   return (
     <motion.div
@@ -616,7 +679,7 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
       animate={SETTLED}
       transition={TRANSITION.enter}
     >
-      <div ref={view.hostRef} className="companion-row__host" {...view.hostEvents}>
+      <div ref={view.hostRef} className="companion-row__host" {...view.hostProps}>
         <div className="companion-row__head t-reveal-host" data-context-target="" data-opens={view.hit ? '' : undefined}>
           <span className="companion-row__icon" data-source={head.source} title={sourceLabel(head.source, name)}>
             <Icon aria-label={sourceLabel(head.source, name)} />
@@ -643,18 +706,19 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
             {view.group && <ChevronRightIcon size="sm" className="companion-row__chev" aria-hidden="true" />}
           </div>
           {view.hit}
+          {view.bar}
         </div>
         {view.swipe}
       </div>
       {view.group && view.expanded && (
         <div className="companion-members">
           {entry.members?.map((member) => (
-            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored} />
+            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored}
+              withIcon={companionLinesMix(entry.members ?? [])} />
           ))}
         </div>
       )}
       {view.menus}
-      {view.bar}
       {view.composer}
       {view.itemSheet}
     </motion.div>
@@ -667,14 +731,24 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
  * its summary under it, and the same click, menu and swipes in less weight.
  * Folded away is not out of reach (owner, 2026-11-17).
  */
-export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk, focused, restored }: CompanionRowProps) {
+export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk, focused, restored, withIcon = false }: CompanionRowProps & {
+  /** Its source's icon in the gutter: the lines around it come from more than one source (companionLinesMix). */
+  withIcon?: boolean;
+}) {
   const name = useCompanionName();
   const view = useEntryView(entry, { open, onToggle, onOpen, onAsk });
+  const head = entry.items[0];
+  const Icon = iconOf(head);
   return (
     <div className="companion-line" data-item-id={view.single?.id}
       data-item-ids={entry.items.map((item) => item.id).join(' ')} data-focused={focused ? '' : undefined}>
-      <div ref={view.hostRef} className="companion-row__host" {...view.hostEvents}>
-        <div className="companion-line__head t-reveal-host" data-context-target="" data-opens={view.hit ? '' : undefined}>
+      <div ref={view.hostRef} className="companion-row__host" {...view.hostProps}>
+        <div className="companion-line__head t-reveal-host" data-context-target="" data-opens={view.hit ? '' : undefined} data-icon={withIcon ? '' : undefined}>
+          {withIcon && (
+            <span className="companion-line__icon" data-source={head.source} title={sourceLabel(head.source, name)}>
+              <Icon aria-label={sourceLabel(head.source, name)} />
+            </span>
+          )}
           <div className="companion-row__main">
             <div className="companion-row__line">
               <People people={entry.people ?? []} />
@@ -698,18 +772,19 @@ export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk,
             {view.group && <ChevronRightIcon size="sm" className="companion-row__chev" aria-hidden="true" />}
           </div>
           {view.hit}
+          {view.bar}
         </div>
         {view.swipe}
       </div>
       {view.group && view.expanded && (
         <div className="companion-members">
           {entry.members?.map((member) => (
-            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored} />
+            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored}
+              withIcon={companionLinesMix(entry.members ?? [])} />
           ))}
         </div>
       )}
       {view.menus}
-      {view.bar}
       {view.composer}
       {view.itemSheet}
     </div>

@@ -161,13 +161,44 @@ export function ensureWorkspaceHomePageId(workspaceId: string, ownerUserId: stri
 
 export function getWorkspaceHome(workspaceId: string, ownerUserId: string, now = Date.now()): WorkspaceHomeDto {
   const pageId = ensureWorkspaceHomePageId(workspaceId, ownerUserId, now);
+  const pagesBlock = placePagesSection(pageId, ownerUserId, now);
   const record = pageRecord(pageId, ownerUserId);
   const firstRun = getFirstRun(workspaceId, ownerUserId);
   return {
     role: 'workspace-home', workspaceId, page: presentPage(getPage(pageId, ownerUserId), ownerUserId), layoutRules: parseLayoutRules(record.layout_rules),
     hiddenAt: record.hidden_at, firstRun, firstRunDays: firstRun ? firstRunWindowDays(workspaceId, ownerUserId) : null,
     incremental: incrementalReading(workspaceId, pageId, ownerUserId),
+    ...(pagesBlock ? { pagesBlock: true as const } : {}),
   };
+}
+
+/**
+ * The workspace's page list used to be drawn by the home's frame below every
+ * block. Once per home it becomes a home-section block at the end of the page,
+ * where the list was, so a person or the editor pass can move it and a person
+ * can remove it; the marker keeps a removed one from coming back.
+ */
+function placePagesSection(pageId: string, ownerUserId: string, now: number): boolean {
+  const marker = `home_pages_block:${pageId}`;
+  if (db().prepare('SELECT 1 FROM meta WHERE key=?').get(marker)) return true;
+  // An empty home is still being written for the first time, and its frame shows that; the list joins it once it has content.
+  if (!getPage(pageId, ownerUserId).blocks.length) return false;
+  try {
+    pagesTransaction(() => {
+      const page = getPage(pageId, ownerUserId, { write: true });
+      if (!page.blocks.some((block) => block.type === 'home-section' && block.section === 'pages')) {
+        applyUserPageEdits({ pageId, ownerUserId, revision: page.revision, now, ops: [
+          { op: 'insert', after: page.blocks.at(-1)?.id ?? null, block: { type: 'home-section', section: 'pages' } },
+        ] });
+      }
+      db().prepare('INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)').run(marker, '1');
+    });
+    return true;
+  } catch (error) {
+    // A home that cannot be written now (an archived workspace) keeps the frame's list.
+    if (error instanceof PageWriteError) return false;
+    throw error;
+  }
 }
 
 /** The maintenance cursor, and the last change an agent (not a person) made to the home page. */

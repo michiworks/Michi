@@ -1,5 +1,6 @@
 import React from 'react';
 import { homeRecentStatus, type HomeRecentThread } from '../../../state/home/homeRecent';
+import { CjkWrap } from '../../ui/CjkWrap';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { ChevronRightIcon, ICON_PX } from '../icons';
 import './homeCards.css';
@@ -24,8 +25,8 @@ export function HomeRecent({ threads, now, name, onOpen }: {
           <button key={`${thread.projectId}:${thread.treeId}`} type="button" className="home-card home-card--recent" data-tone="accent"
             data-testid="home-recent" style={{ ['--home-card-index' as string]: index } as React.CSSProperties} onClick={() => onOpen(thread)}>
             <span className="home-card__kind"><ChevronRightIcon size="sm" /><span className="home-card__label">{thread.workspaceName}</span></span>
-            <span className="home-card__title">{thread.title}</span>
-            {thread.overview && <span className="home-card__overview">{thread.overview}</span>}
+            <span className="home-card__title"><CjkWrap text={thread.title} /></span>
+            {thread.overview && <span className="home-card__overview"><CjkWrap text={thread.overview} /></span>}
             <span className="home-card__status" data-state={thread.running ? 'running' : thread.unread ? 'done' : undefined}>
               {thread.startedByMichi ? <CompanionGlyph size={ICON_PX.sm} /> : thread.unread && !thread.running ? <i className="home-card__dot" aria-hidden="true" /> : null}
               {homeRecentStatus(thread, now, name)}

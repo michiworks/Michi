@@ -387,12 +387,6 @@ describe('workspace domain commands', () => {
       assert.deepEqual(contexts(), []);
     });
 
-    test('a batch with nothing deleted answers no goneContextIds', () => {
-      const result = upsert('create', 'ctx-a', 'notes');
-      assert.equal('goneContextIds' in result, false);
-      assert.deepEqual(result.applied, [{ type: 'context.upsert', id: 'ctx-a' }]);
-    });
-
     test('an artifact saved again under the deleted name, with a new id, is created', () => {
       upsert('create', 'ctx-a', 'notes');
       remove('delete', 'ctx-a');

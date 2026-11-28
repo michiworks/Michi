@@ -1,15 +1,18 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
+import type { ReviewDraftRecord } from 'michi-shared';
 import type { PendingComment } from '../../state/chatTypes';
 import { DRAFT_SOURCE, replyQuoteKey } from '../../state/replyQuotes';
 import { isImeComposing } from '../../lib/ime';
+import { keyboardInsetOf } from '../../hooks/useKeyboardInset';
 import { useBackLayer } from '../../lib/backStack';
 import { useFresh } from '../../motion/useFresh';
 import { PopoverSurface } from '../ui/Popover';
 import { useAnchoredPosition } from '../ui/useAnchoredPosition';
-import { CommentGlyph, CtxRemoveButton, oneLine, ReplyGlyph, sourceMeta } from './ContextItem';
-import { CloseIcon, EditIcon } from './icons';
+import { CtxRemoveButton, oneLine, sourceMeta } from './ContextItem';
+import { ChatIcon, CloseIcon, EditIcon, ReplyIcon } from './icons';
 import { focusPaneComposer } from './paneFocus';
+import { REVIEW_KIND_LABEL, ReviewDraftGlyph, reviewDraftText, reviewDraftTitle, reviewDraftTone, reviewDraftWhere } from './review/reviewDraftMeta';
 
 /**
  * What travels with the next send, as one row of chips in the composer
@@ -19,6 +22,11 @@ import { focusPaneComposer } from './paneFocus';
  * fit across the composer and the rest scroll sideways, so the composer
  * never grows past this one row. A chip opens the full list as a card above
  * the composer, where a note is edited and a passage read whole.
+ *
+ * Review drafts (state/reviewDrafts.ts) come first, one chip each: the kind's
+ * glyph in the tone of where it goes (review service accent, Michi the comment tone,
+ * local the digest tone), its `file:line`, its words; × takes one back. They
+ * go out with the tray's own Send (reviewSend), not with the message.
  */
 
 /** The quote's key among the tray's items; comments go by their ids. */
@@ -43,7 +51,14 @@ export interface ContextTrayProps {
   onEditComment: (commentId: string, body: string) => void;
   onRemoveComment: (commentId: string) => void;
   onDismissQuote: () => void;
+  /** The chat's live review drafts, oldest first. */
+  reviewDrafts?: readonly ReviewDraftRecord[];
+  onRemoveReviewDraft?: (draftId: string) => void;
+  /** The review drafts' one Send, at the tray's end while there are any. */
+  reviewSend?: ReactNode;
 }
+
+const NO_REVIEW_DRAFTS: readonly ReviewDraftRecord[] = [];
 
 export function ContextTray({
   comments,
@@ -54,14 +69,18 @@ export function ContextTray({
   onEditComment,
   onRemoveComment,
   onDismissQuote,
+  reviewDrafts = NO_REVIEW_DRAFTS,
+  onRemoveReviewDraft,
+  reviewSend,
 }: ContextTrayProps) {
   const [tray, setTray] = useState<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLOListElement>(null);
   const [card, setCard] = useState<{ key: string; editing: boolean } | null>(null);
   const openKey = card?.key;
   const cardId = useId();
-  const keys = comments.map((c) => c.id);
+  const keys = [...reviewDrafts.map((d) => d.id), ...comments.map((c) => c.id)];
   if (quotedText) keys.push(QUOTE);
+  const reviewCount = reviewDrafts.length;
   const count = keys.length;
   const edges = useOverflowEdges(rowRef, keys.join('\n'));
   useWheelScrollsRow(rowRef, count > 0);
@@ -116,12 +135,19 @@ export function ContextTray({
   return (
     <div
       ref={setTray}
-      className="t-ctx-tray"
+      className={`t-ctx-tray${reviewSend && reviewCount > 0 ? ' has-review-send' : ''}`}
       role="group"
       aria-label="Sent with your message"
       data-overflow={edges || undefined}
     >
       <ol ref={rowRef} className="t-ctx-tray-row">
+        {reviewDrafts.map((d, i) => (
+          <ReviewTrayChip
+            key={d.id}
+            draft={d}
+            onRemove={onRemoveReviewDraft ? () => removeChip(i, () => onRemoveReviewDraft(d.id)) : undefined}
+          />
+        ))}
         {comments.map((c, i) => (
           <CommentTrayChip
             key={c.id}
@@ -129,7 +155,7 @@ export function ContextTray({
             open={openKey === c.id}
             cardId={cardId}
             onOpen={() => toggle(c.id)}
-            onRemove={() => removeChip(i, () => onRemoveComment(c.id))}
+            onRemove={() => removeChip(reviewCount + i, () => onRemoveComment(c.id))}
           />
         ))}
         {quotedText && (
@@ -141,10 +167,11 @@ export function ContextTray({
             open={openKey === QUOTE}
             cardId={cardId}
             onOpen={() => toggle(QUOTE)}
-            onRemove={() => removeChip(comments.length, onDismissQuote)}
+            onRemove={() => removeChip(reviewCount + comments.length, onDismissQuote)}
           />
         )}
       </ol>
+      {reviewSend && reviewCount > 0 && <div className="t-ctx-tray-send">{reviewSend}</div>}
       <AnimatePresence>
         {card && (
           <ContextCard
@@ -179,9 +206,9 @@ function commentName(comment: PendingComment): string {
   return oneLine(comment.body) || oneLine(comment.quotedText);
 }
 
-/** The row's chip buttons, in order. */
+/** The row's chip buttons, in order: each chip's opener, or a review chip's ×. */
 function chipButtons(row: HTMLElement | null): HTMLButtonElement[] {
-  return row ? [...row.querySelectorAll<HTMLButtonElement>('.t-ctx-chip-open')] : [];
+  return row ? [...row.querySelectorAll<HTMLButtonElement>('.t-ctx-chip-open, .t-ctx-chip.is-review .t-ctx-chip-x')] : [];
 }
 
 /**
@@ -281,6 +308,48 @@ function TrayChip({ itemKey, kind, fresh, open, cardId, label, title, mark, head
   );
 }
 
+/**
+ * A review draft: its glyph in the tone of where it goes, where it sits and
+ * its words, the rest in its tooltip. Nothing to open; × takes it back,
+ * except while its write may have landed (sending, unknown).
+ */
+function ReviewTrayChip({ draft, onRemove }: { draft: ReviewDraftRecord; onRemove?: () => void }) {
+  const fresh = useFresh(draft.createdAt);
+  const where = reviewDraftWhere(draft);
+  const text = reviewDraftText(draft);
+  const held = draft.state === 'sending' || draft.state === 'unknown';
+  return (
+    <li
+      className="t-ctx-chip is-review t-reveal-host"
+      data-ctx-key={draft.id}
+      data-tone={reviewDraftTone(draft.kind)}
+      data-state={draft.state}
+      data-fresh={fresh || undefined}
+      aria-busy={draft.state === 'sending' || undefined}
+      title={reviewDraftTitle(draft)}
+    >
+      <span className="t-ctx-chip-body">
+        <span className="t-ctx-chip-head">
+          <span className="t-ctx-chip-mark" aria-hidden><ReviewDraftGlyph kind={draft.kind} size="md" /></span>
+          {where && <span className="t-ctx-chip-excerpt">{where}</span>}
+        </span>
+        <span className="t-ctx-chip-text">{text}</span>
+      </span>
+      {onRemove && (
+        <button
+          type="button"
+          className="t-ctx-chip-x t-reveal"
+          aria-label={`Remove ${REVIEW_KIND_LABEL[draft.kind]}${text === REVIEW_KIND_LABEL[draft.kind] ? '' : `: ${text}`}`}
+          aria-disabled={held || undefined}
+          onClick={held ? undefined : onRemove}
+        >
+          <CloseIcon size="sm" />
+        </button>
+      )}
+    </li>
+  );
+}
+
 function CommentTrayChip({ comment, open, cardId, onOpen, onRemove }: {
   comment: PendingComment;
   open: boolean;
@@ -300,7 +369,7 @@ function CommentTrayChip({ comment, open, cardId, onOpen, onRemove }: {
       cardId={cardId}
       label={`Comment: ${named}`}
       title={`Edit comment\n"${comment.quotedText}"\n\n${comment.body}`}
-      mark={<CommentGlyph />}
+      mark={<ChatIcon size="md" />}
       head={<>
         <span className="t-ctx-chip-excerpt">{oneLine(comment.quotedText)}</span>
         <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon size="sm" /></span>
@@ -333,7 +402,7 @@ function QuoteTrayChip({ text, meta, afterMount, open, cardId, onOpen, onRemove 
       cardId={cardId}
       label={`Quote: ${passage}`}
       title={text}
-      mark={<ReplyGlyph />}
+      mark={<ReplyIcon size="md" />}
       head={<span className="t-ctx-chip-label">{meta ? `Replying to · ${meta}` : 'Replying to'}</span>}
       text={passage}
       removeLabel="Dismiss quote"
@@ -403,13 +472,23 @@ function ContextCard({
       if (!presentRef.current || !anchor) return;
       if (!anchor.isConnected) { onCloseRef.current(false); return; }
       const rect = anchor.getBoundingClientRect();
-      const top = Math.max(PAD, (anchor.closest('.terminal-pane')?.getBoundingClientRect().top ?? 0) + PAD);
+      // iOS lays its keyboard over the page and pans the page only as far as
+      // it judges the focused note needs, which can leave the note under the
+      // keyboard. The card keeps to what the visual viewport shows instead.
+      const viewport = window.visualViewport;
+      const covered = viewport ? keyboardInsetOf(viewport) : 0;
+      const top = Math.max(
+        PAD,
+        (anchor.closest('.terminal-pane')?.getBoundingClientRect().top ?? 0) + PAD,
+        (viewport?.offsetTop ?? 0) + PAD,
+      );
+      const bottom = Math.max(window.innerHeight - rect.top, covered) + GAP;
       const width = Math.min(rect.width, window.innerWidth - PAD * 2);
       const next: CardPlace = {
         left: Math.max(PAD, Math.min(window.innerWidth - width - PAD, rect.left)),
-        bottom: window.innerHeight - rect.top + GAP,
+        bottom,
         width,
-        maxHeight: Math.max(MIN_CARD_HEIGHT, rect.top - GAP - top),
+        maxHeight: Math.max(MIN_CARD_HEIGHT, window.innerHeight - bottom - top),
       };
       setPlace((current) => (current
         && current.left === next.left && current.bottom === next.bottom
@@ -428,6 +507,14 @@ function ContextCard({
     row?.scrollIntoView?.({ block: 'nearest' });
     if (target === QUOTE || !row) sinkRef.current?.focus({ preventScroll: true });
   }, [target, placed]);
+
+  // A card the keyboard shortened keeps the note being edited in view.
+  const maxHeight = place?.maxHeight;
+  useLayoutEffect(() => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLTextAreaElement) || !surfaceRef.current?.contains(field)) return;
+    field.closest<HTMLElement>('[data-ctx-key]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [maxHeight]);
 
   useEffect(() => {
     if (!present) return;
@@ -514,7 +601,7 @@ function ContextCard({
         {quotedText && (
           <div className="t-ctx is-quote t-reveal-host" data-ctx-key={QUOTE} data-target={target === QUOTE || undefined}>
             <span className="t-ctx-mark" title="Replying to this passage">
-              <ReplyGlyph />
+              <ReplyIcon size="md" />
               <span className="sr-only">Replying to selection</span>
             </span>
             <div className="t-ctx-line">
@@ -568,7 +655,7 @@ function PendingCommentRow({ comment, target, editing, onStartEdit, onFinishEdit
   };
 
   const passage = <>
-    <span className="t-ctx-mark" aria-hidden><CommentGlyph /></span>
+    <span className="t-ctx-mark" aria-hidden><ChatIcon size="md" /></span>
     <span className="t-ctx-line">
       <span className="t-ctx-excerpt">{oneLine(quotedText)}</span>
       {meta && <span className="t-ctx-meta">{meta}</span>}

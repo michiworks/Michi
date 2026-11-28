@@ -32,13 +32,15 @@ export default defineConfig({
     // stale Vite optimized-dependency cache.
     alias: {
       'michi-shared': fileURLToPath(new URL('../shared/src/index.ts', import.meta.url)),
+      // The browser-safe part of michi-review: the Review pane's diff logic.
+      'michi-review/diff': fileURLToPath(new URL('../review/src/diff/index.ts', import.meta.url)),
     },
     // shared/src and zod-to-json-schema would otherwise bundle their own zod
     // installs next to frontend's; resolve every zod import from frontend.
     dedupe: ['zod'],
   },
   optimizeDeps: {
-    exclude: ['michi-shared'],
+    exclude: ['michi-shared', 'michi-review'],
     // Pre-bundle motion so the first dev load doesn't trigger a re-optimise reload.
     include: ['motion/react'],
   },

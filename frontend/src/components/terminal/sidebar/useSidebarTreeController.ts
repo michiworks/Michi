@@ -131,7 +131,7 @@ export function useSidebarTreeController({
   phoneDrawer?: boolean;
 }) {
   const { projects, activeProjectId, activeProject, selection, treeSelection, focusedNodeId } = useChatProjects();
-  const { focusedPane } = useChatPanes();
+  const { focusedPane, openPanes, tabPanes, paneItems } = useChatPanes();
   const {
     selectProject,
     activateTree,
@@ -152,6 +152,7 @@ export function useSidebarTreeController({
     archiveTree,
     pinNode,
     unpinNode,
+    zoomPane,
   } = useChatActions();
   const { prefs, setPref } = usePrefs();
   const nodes = useChatNodesSnapshot();
@@ -317,7 +318,9 @@ export function useSidebarTreeController({
    *  click always opens and focuses the root, even on the active thread (a
    *  branch may hold the focus), then: a collapsed thread expands, the open
    *  active one collapses, an open inactive one stays open. In the phone
-   *  drawer it only opens: there only the caret folds (ST-36). */
+   *  drawer it only opens: there only the caret folds (ST-36). The second
+   *  click of a double-click opens again but doesn't fold back what the
+   *  first one unfolded: the double-click zooms (zoomRow). */
   const clickThreadRow = useCallback(
     (tree: Tree, project: Project, event: React.MouseEvent | undefined, row: ThreadRowClick) => {
       if (event && (event.metaKey || event.ctrlKey || event.shiftKey)) {
@@ -325,6 +328,7 @@ export function useSidebarTreeController({
         return;
       }
       openThreadRoot(tree, project);
+      if (event && event.detail > 1) return;
       if (!phoneDrawer && row.hasBranches && (!row.expanded || row.isActive)) toggleThread(tree.id);
     },
     [selectThread, openThreadRoot, toggleThread, phoneDrawer],
@@ -379,11 +383,25 @@ export function useSidebarTreeController({
     [openPane, setFocusedNodeId, onActivate],
   );
 
+  /** Double-click on a row: the conversation its first click opened fills the
+   *  pane strip, as a double-click on the pane's caption does. Nothing to zoom
+   *  on a phone or in single-page mode (one conversation shows at a time), or
+   *  while it is the strip's only pane. It must already be in this slot's
+   *  strip, or zooming would open it in the wrong thread's slot. */
+  const zoomRow = useCallback(
+    (nodeId: string) => {
+      if (phoneDrawer || tabPanes) return;
+      const strip = openPanes.filter((id) => paneItems[id]?.kind !== 'browser');
+      if (strip.length > 1 && strip.includes(nodeId)) zoomPane(nodeId);
+    },
+    [phoneDrawer, tabPanes, openPanes, paneItems, zoomPane],
+  );
+
   const isBranchSelected = useCallback((nodeId: string) => selection.has(nodeId), [selection]);
 
   // ── Reveal the focused pane ──
   // Expand the owning workspace, thread and every ancestor branch so the row
-  // becomes visible, then scroll it into view. Runs only when focusedPane
+  // becomes visible, then scroll it into view on desktop. Runs only when focusedPane
   // changes; the ref holds the latest projects so a manual collapse/expand by
   // the user isn't undone by unrelated updates (e.g. background streams).
   // The phone drawer needs the workspace alone: its current thread opens
@@ -445,6 +463,9 @@ export function useSidebarTreeController({
       }
       return next;
     });
+
+    // Opening the phone drawer browses the list from its own scroll position.
+    if (drawer) return;
 
     // Wait two frames so the expansion-driven re-render commits before we
     // query the DOM — collapsed rows aren't in the document until React
@@ -533,6 +554,7 @@ export function useSidebarTreeController({
     clickThreadRow,
     selectBranch,
     focusNode,
+    zoomRow,
     isBranchSelected,
     // branch context menu
     menu,

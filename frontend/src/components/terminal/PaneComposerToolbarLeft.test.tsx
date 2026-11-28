@@ -62,11 +62,11 @@ describe('PaneComposerToolbarLeft', () => {
   test('offers attach and mention, and leaves both out where they do nothing (the assistant)', () => {
     const view = renderToolbar();
     expect(screen.getByRole('button', { name: 'Attach file' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Mention context or node' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mention a chat or artifact' })).toBeTruthy();
     view.unmount();
     renderToolbar({ contextTools: false });
     expect(screen.queryByRole('button', { name: 'Attach file' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Mention context or node' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mention a chat or artifact' })).toBeNull();
   });
 
   test('keeps attach focusable without a workspace, ignoring clicks and saying why on keyboard focus', async () => {
@@ -116,5 +116,17 @@ describe('PaneComposerToolbarLeft', () => {
     expect(onOpenModelMenu).toHaveBeenLastCalledWith(expect.objectContaining({ preferBelow: true, y: 126 }));
     cleanup();
     home.remove();
+  });
+
+  test('the chip follows the chat\'s runtime: no modes there hides it although the default runtime has them', () => {
+    const live = { availableModesCount: 2, currentModeId: 'dev' };
+    renderToolbar({ ...live, modesSupported: false });
+    expect(screen.queryByTitle(/^Switch agent/)).toBeNull();
+    cleanup();
+    renderToolbar({ ...live, modesSupported: true });
+    expect(screen.getByTitle(/^Switch agent/)).toBeTruthy();
+    cleanup();
+    renderToolbar(live);
+    expect(screen.getByTitle(/^Switch agent/)).toBeTruthy();
   });
 });

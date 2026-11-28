@@ -3,7 +3,7 @@ import { AnimatePresence } from 'motion/react';
 import { Dot } from './primitives';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { kbd } from '../../lib/platform';
-import { describeRunningWork, type RunningWorkCounts } from '../../state/backgroundWork';
+import { describeRunningWork, runningWorkTotal, type RunningWorkCounts } from '../../state/backgroundWork';
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { HoverTip } from '../ui/Popover';
 import type { PaneItemKind } from '../../state/paneItems';
@@ -50,6 +50,8 @@ interface Props {
   hiddenPanes?: readonly ZoomHiddenPane[];
   /** Zoom this pane, or end the zoom with null. Absent where panes cannot zoom. */
   onZoom?: (id: string | null) => void;
+  /** Controls of the pane's own after its title (a chat's Review toggle). */
+  extra?: React.ReactNode;
 }
 
 export default function PaneCaption({
@@ -74,6 +76,7 @@ export default function PaneCaption({
   canZoom = false,
   hiddenPanes = NO_HIDDEN_PANES,
   onZoom,
+  extra,
 }: Props) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const zoomable = !!onZoom && (zoomed || canZoom);
@@ -180,6 +183,7 @@ export default function PaneCaption({
         {kind === 'chat' && backgroundWork && (
           <BackgroundWorkBadge nodeId={nodeId} counts={backgroundWork} />
         )}
+        {extra}
         {isDigest && (
           <span
             style={{
@@ -284,7 +288,7 @@ export default function PaneCaption({
               items: [
                 ...(onZoom ? [{
                   id: 'zoom',
-                  label: zoomed ? 'Exit Zoom' : 'Zoom Pane',
+                  label: zoomed ? 'Exit zoom' : 'Zoom pane',
                   keys: PANE_ZOOM_KEYS,
                   disabled: !zoomable,
                   run: toggleZoom,
@@ -292,7 +296,7 @@ export default function PaneCaption({
                 { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => onClose(nodeId) },
                 {
                   id: 'close-others',
-                  label: 'Close Others',
+                  label: 'Close others',
                   keys: 'O',
                   disabled: !canCloseOthers,
                   run: () => onCloseOthers(nodeId),
@@ -315,7 +319,7 @@ export default function PaneCaption({
 function BackgroundWorkBadge({ nodeId, counts }: { nodeId: string; counts: RunningWorkCounts }) {
   const label = describeRunningWork(counts);
   if (!label) return null;
-  const total = counts.subagents + counts.workflows;
+  const total = runningWorkTotal(counts);
   const waiting = !!counts.waiting;
   return (
     <button

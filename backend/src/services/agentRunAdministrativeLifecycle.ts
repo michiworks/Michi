@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AGENT_RUN_TERMINAL_STATUSES } from 'michi-shared';
 import type { AgentRunCleanupResources } from '../agents/runs/ports';
 import { getDb, runInTransaction } from './db';
+import { deleteAgentRunHeaders } from './runs/runDualWrite';
 import {
   AGENT_OWNER_DELETION_LEASE_MS,
   acquireAgentOwnerDeletion,
@@ -133,8 +134,11 @@ export class AgentRunAdministrativeLifecycle {
         now,
       );
     }
+    // The owner's Agent Run wakes go with their Watches and Runs; nothing could render them.
+    db.prepare(`DELETE FROM wakes WHERE owner_user_id = ? AND source_kind IN ('run_end', 'run_question')`).run(prepared.ownerUserId);
     db.prepare('DELETE FROM agent_run_watches WHERE owner_user_id = ?').run(prepared.ownerUserId);
     db.prepare('DELETE FROM agent_runs WHERE owner_user_id = ?').run(prepared.ownerUserId);
+    deleteAgentRunHeaders(prepared.ownerUserId, actualRunIds);
     db.prepare('DELETE FROM agent_definitions WHERE owner_user_id = ?').run(prepared.ownerUserId);
   }
 

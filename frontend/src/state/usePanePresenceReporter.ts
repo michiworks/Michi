@@ -99,17 +99,16 @@ export interface PanePresenceBackendSlots {
 
 /** Maps a bare/prefixed UI pane id to the shape presence needs to submit it. `uiPaneId` is kept
  *  distinct from the public `paneId` this hook computes (`node:`/`run:`/`surface:` — design
- *  §4.1.1) because the UI's own id space (bare nodeId, `pane:agent-run:<enc>:<enc>`, `pane:file:
+ *  §4.1.1) because the UI's own id space (bare nodeId, `pane:file:
  *  <hash>`, …) is not the same string. */
 export interface PanePresenceViewSource {
-  /** How to resolve the pane's public identity. Chat panes and agent-run panes map onto an
-   *  existing persistent object (`node:{nodeId}` / `run:{runId}` — backend routing remains in
-   *  the connection/workspace arguments, while the shared codec percent-encodes the runId). Every other `pane:*` kind has no
+  /** How to resolve the pane's public identity. Chat panes map onto an
+   *  existing persistent object (`node:{nodeId}` — backend routing remains in
+   *  the connection/workspace arguments). Every other `pane:*` kind has no
    *  persistent object and must be registered as a `surface`, using a registrationId the SERVER
    *  allocated — never invented client-side. */
   target:
     | { kind: 'node'; nodeId: string }
-    | { kind: 'agent-run'; backendConnectionId: string; runId: string }
     | { kind: 'surface'; registrationId: string };
   surfaceTitle?: string | null;
 }
@@ -234,9 +233,7 @@ function computeViewsForConnection(
 
       const target: PaneTarget = source.target.kind === 'node'
         ? { kind: 'node', nodeId: source.target.nodeId }
-        : source.target.kind === 'agent-run'
-          ? { kind: 'agent_run', runId: source.target.runId }
-          : { kind: 'surface', registrationId: source.target.registrationId };
+        : { kind: 'surface', registrationId: source.target.registrationId };
       const paneId = encodePaneId(target);
 
       const openedAtClient = openedAtClientByPaneId.get(paneId) ?? now;

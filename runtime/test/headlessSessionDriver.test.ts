@@ -120,6 +120,42 @@ test('a native session runs one turn, finalizes its text, and releases once', as
   assert.equal(session.returns, 1, 'the driver closes the turn iterator at turn_end');
 });
 
+test('nextTurn sends the host\'s own turns as given, one after another, before it finalizes', async () => {
+  for (const steering of ['native', 'next_turn'] as const) {
+    const session = new ScriptedSession(async function* (_session, turn) { yield chunk(`t${turn} `); yield turnEnd(); });
+    const asks = ['again: fix it', 'again: last try', null];
+    const { handle, releases } = drive(session, { steering, nextTurn: () => asks.shift() ?? null });
+    assert.deepEqual(await handle.completion, { status: 'completed', result: 'result:t1 t2 t3 ' }, steering);
+    assert.deepEqual(session.sent, ['task', 'again: fix it', 'again: last try'], 'no supplemental prefix on a host turn');
+    assert.equal(session.log.filter((entry) => entry === 'finalize').length, 1);
+    assert.equal(releases(), 1);
+  }
+});
+
+test('nextTurn is not asked once the session is told to finish, and a host turn that pauses waits like any turn', async () => {
+  const finishing = new ScriptedSession(async function* () { yield chunk('a'); yield turnEnd(); });
+  let asked = 0;
+  const first = drive(finishing, { nextTurn: () => { asked += 1; return 'more'; } });
+  await first.handle.finish();
+  assert.deepEqual(await first.handle.completion, { status: 'completed', result: 'result:a' });
+  assert.equal(asked, 0);
+  assert.deepEqual(finishing.sent, ['task']);
+
+  const asking = new ScriptedSession(async function* (_session, turn) {
+    if (turn === 2) yield { kind: 'permission_request', requestId: 7, title: 'Run it?', options: [] };
+    yield chunk(`t${turn}`);
+    yield turnEnd();
+  });
+  asking.respondToPermission = (requestId, optionId) => { asking.log.push(`answer:${requestId}:${optionId}`); };
+  const turns = ['retry', null];
+  const second = drive(asking, { nextTurn: () => turns.shift() ?? null });
+  const waiting = await second.handle.completion;
+  assert.equal(waiting.status, 'waiting');
+  await second.handle.input('allow');
+  assert.deepEqual(await second.handle.continueAfterInput(), { status: 'completed', result: 'result:t1t2' });
+  assert.deepEqual(asking.sent, ['task', 'retry']);
+});
+
 test('a host can drive a session with only the required options', async () => {
   const session = new ScriptedSession(async function* () { yield chunk('done'); yield turnEnd(); });
   session.runtimeId = 'scripted';

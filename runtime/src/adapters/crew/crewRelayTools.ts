@@ -16,8 +16,8 @@ const RELAY_TITLE = /(?:^|\s)@(?:[a-z0-9][a-z0-9-]{0,63}:)?michi\/(michi_list_to
 /** An MCP tool name, not prose. */
 const TOOL_NAME = /^[A-Za-z_][\w-]*$/;
 
-/** The tool a relay call's input names, when the relay would run it: `{"tool": <name>, "arguments": {...}}`. */
-function calledTool(input: unknown): string | undefined {
+/** The tool a relay call's input names and its arguments, when the relay would run it: `{"tool": <name>, "arguments": {...}}`. */
+function calledTool(input: unknown): { tool: string; args: Record<string, unknown> } | undefined {
     let call = input;
     if (typeof call === 'string') {
         try { call = JSON.parse(call); } catch { return undefined; }
@@ -25,24 +25,28 @@ function calledTool(input: unknown): string | undefined {
     if (!call || typeof call !== 'object' || Array.isArray(call)) return undefined;
     const { tool, arguments: args } = call as { tool?: unknown; arguments?: unknown };
     return typeof tool === 'string' && TOOL_NAME.test(tool) && !!args && typeof args === 'object' && !Array.isArray(args)
-        ? tool : undefined;
+        ? { tool, args: args as Record<string, unknown> } : undefined;
 }
 
 /**
  * The Michi tool a Crew permission request runs through the relay, by Kiro's
- * name for a Michi tool (`@michi/<tool>`), for Michi's chat policy and
- * grants (AcpAgentFlavor.tools.relayedHostTool). The Gateway names the relay
- * tool itself in `_meta.toolName`, bare, and titles the request with its App's
+ * name for a Michi tool (`@michi/<tool>`), and the arguments the relay runs
+ * it with, for Michi's chat policy and grants
+ * (AcpAgentFlavor.tools.relayedHostTool). The Gateway names the relay tool
+ * itself in `_meta.toolName`, bare, and titles the request with its App's
  * server, which tells it from another server's tool of the same name. A call
- * runs the tool its input names; a listing runs none and is named
- * `@michi/michi_list_tools`. Undefined for any other request and for a call
- * whose input the relay would refuse.
+ * runs the tool its input names with that input's `arguments` only, as the
+ * relay does (crewMcpRelay.ts): the rest of the input runs nothing. A
+ * listing runs none and is named `@michi/michi_list_tools`, with no
+ * arguments. Undefined for any other request and for a call whose input the
+ * relay would refuse.
  */
-export function crewRelayedHostTool(toolCall: Record<string, any> | undefined, meta: Record<string, any> | undefined): string | undefined {
+export function crewRelayedHostTool(toolCall: Record<string, any> | undefined, meta: Record<string, any> | undefined): { name: string; input: Record<string, unknown> } | undefined {
     const relay = meta?.toolName;
     if (relay !== CREW_RELAY_LIST_TOOL && relay !== CREW_RELAY_CALL_TOOL) return undefined;
     const title = typeof toolCall?.title === 'string' ? RELAY_TITLE.exec(toolCall.title) : null;
     if (title?.[1] !== relay) return undefined;
-    const tool = relay === CREW_RELAY_LIST_TOOL ? relay : calledTool(toolCall?.rawInput);
-    return tool && `@michi/${tool}`;
+    if (relay === CREW_RELAY_LIST_TOOL) return { name: `@michi/${relay}`, input: {} };
+    const called = calledTool(toolCall?.rawInput);
+    return called && { name: `@michi/${called.tool}`, input: called.args };
 }

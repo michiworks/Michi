@@ -1,5 +1,6 @@
 import { parseWorkflowRunDto, type WorkflowRunDtoV1 } from 'michi-shared';
 import { getDb } from './db';
+import { writeRunSource } from './runs/runDualWrite';
 import { workspaceOwnerMatches } from './agentOwner';
 
 /**
@@ -31,7 +32,7 @@ function parseRow(row: { run_json: string } | undefined): WorkflowRunDtoV1 | nul
 
 export class SqliteWorkflowRunStore implements WorkflowRunStore {
   upsert(ownerUserId: string, run: WorkflowRunDtoV1): void {
-    getDb().prepare(`
+    writeRunSource(run.id, () => getDb().prepare(`
       INSERT INTO workflow_runs (id, owner_user_id, workspace_id, node_id, runtime, native_id, status, run_json, started_at, updated_at)
       VALUES (?, ?, ?, (SELECT id FROM nodes WHERE id = ?), ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -43,7 +44,7 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
     `).run(
       run.id, ownerUserId, run.workspaceId, run.nodeId, run.runtime, run.nativeId, run.status,
       JSON.stringify(run), run.startedAt, run.updatedAt,
-    );
+    ));
   }
 
   get(ownerUserId: string, id: string): WorkflowRunDtoV1 | null {

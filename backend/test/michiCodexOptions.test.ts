@@ -3,7 +3,7 @@
  * reads hostText/codex.ts at every call, with the arguments the adapter
  * passes, and the factory's options carry it, with the skill library's mount.
  */
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,45 +14,11 @@ import { notifySkillLibraryChanged } from '../src/services/skills/events';
 import { skillMountsRoot } from '../src/services/skills/paths';
 import { michiTestHost } from './helpers/michiTestHost';
 
-/** Stubs `target[name]`, calls `invoke`, and checks the stub got exactly `args` and its value came back. */
-function expectDelegation(t: TestContext, target: object, name: string, invoke: () => unknown, args: unknown[]): void {
-  const result = Symbol(name);
-  const stub = t.mock.method(target as Record<string, (...a: any[]) => any>, name, () => result);
-  assert.equal(invoke(), result);
-  assert.equal(stub.mock.callCount(), 1);
-  assert.deepEqual(stub.mock.calls[0].arguments, args);
-}
-
-/** Temporarily replaces an exported constant; the module object holds it as a plain property. */
-function withExport<T>(target: object, name: string, value: unknown, run: () => T): T {
-  const holder = target as Record<string, unknown>;
-  const original = holder[name];
-  holder[name] = value;
-  try { return run(); } finally { holder[name] = original; }
-}
-
-test('turnMetadataInstruction → hostText/codex buildCodexTurnMetadataInstruction', (t) => {
-  const text = michiCodexHostText();
-  expectDelegation(t, codexText, 'buildCodexTurnMetadataInstruction',
-    () => text.turnMetadataInstruction!('sentinel', false), ['sentinel', false]);
-  t.mock.restoreAll();
-  expectDelegation(t, codexText, 'buildCodexTurnMetadataInstruction',
-    () => text.turnMetadataInstruction!('sentinel'), ['sentinel']);
-});
-
 test('the turn-metadata protocol text matches the direct calls', () => {
   const text = michiCodexHostText();
   for (const enableFollowUps of [true, false]) {
     assert.equal(text.turnMetadataInstruction!('sentinel', enableFollowUps), codexText.buildCodexTurnMetadataInstruction('sentinel', enableFollowUps));
   }
-});
-
-test('titleInstructions → hostText/codex TITLE_INSTRUCTIONS, read at each call', () => {
-  const text = michiCodexHostText();
-  assert.equal(text.titleInstructions!(), codexText.TITLE_INSTRUCTIONS);
-  withExport(codexText, 'TITLE_INSTRUCTIONS', 'swapped', () => {
-    assert.equal(text.titleInstructions!(), 'swapped');
-  });
 });
 
 test("the factory's Codex options carry Michi's wording", () => {

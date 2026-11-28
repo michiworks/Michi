@@ -125,7 +125,7 @@ describe('remote workspace edges', () => {
     const before = { ...project, edges: [] };
     const delta = accumulateWorkspaceDirtyDelta(before, project, {}, {}, emptyWorkspaceDirtyDelta());
     const { commands } = buildExplicitWorkspaceCommands(project, {}, delta, new Map());
-    expect(commands.map((command) => [command.type, command.payload.id])).toEqual([['edge.upsert', serializedEdgeId(removed)]]);
-    expect([...delta.edgeUpsertIds]).toEqual([serializeEdgeRow(project, removed).id]);
+    expect(mapBackendPayload(commands, connection, 'server').map((command) => [command.type, command.payload.id]))
+      .toEqual([['edge.upsert', 'branch-n-1b2c3d4e-0000-4000-8000-000000000001-n-1b2c3d4e-0000-4000-8000-000000000002']]);
   });
 });

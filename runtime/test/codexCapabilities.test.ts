@@ -7,15 +7,14 @@ import type { RuntimeHost } from '../src/contract/host';
 import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract/mcp';
 import type { NormalizedEvent } from '../src/contract/events';
 import { createDefaultHost } from '../src/core/defaultHost';
-import type { CodexAppServerClient, ServerRequestHandler } from '../src/adapters/codex/CodexAppServerClient';
+import { CodexRpcError, type CodexAppServerClient, type ServerRequestHandler } from '../src/adapters/codex/CodexAppServerClient';
 import { CodexRuntime } from '../src/adapters/codex/CodexRuntime';
 import type { CodexSession } from '../src/adapters/codex/CodexSession';
 import { CodexAuthMissingError, resetCodexBinaryCacheForTest } from '../src/adapters/codex/codexBinary';
 import { createCodexTranslator } from '../src/adapters/codex/codexEventTranslator';
 import {
-  buildCodexCollaborationMode, CODEX_HOST_MCP_SERVER, CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexAccountLoginMissing,
+  CODEX_HOST_MCP_SERVER, codexAccountLoginMissing,
 } from '../src/adapters/codex/codexProtocol';
-import { CODEX_RESTRICTED_FEATURES_OFF } from '../src/adapters/codex/codexRestrictedProfile';
 
 // Wire shapes below are the ones codex 0.165.0 sent in .probe/codex (item0c,
 // item2, item3b): account/read, collaborationMode/list, plan items.
@@ -27,6 +26,10 @@ interface FakeOptions {
   modeList?: unknown | Error;
   resumeMode?: string | null;
   models?: unknown[];
+  /** ensureStarted rejects with this (a failed spawn). */
+  startError?: Error;
+  /** account/read rejects with this. */
+  accountError?: Error;
 }
 
 function fakeAppServer(options: FakeOptions = {}) {
@@ -34,15 +37,17 @@ function fakeAppServer(options: FakeOptions = {}) {
   const turnIds = new Map<string, string>();
   const handlers = new Map<string, Set<(method: string, params: Record<string, unknown>) => void>>();
   let threads = 0;
+  let shutdowns = 0;
   const emit = (threadId: string, method: string, params: Record<string, unknown>) => {
     for (const handler of handlers.get(threadId) ?? []) handler(method, params);
   };
   const client = {
-    ensureStarted: async () => {},
+    ensureStarted: async () => { if (options.startError) throw options.startError; },
     request: async (method: string, params: Record<string, any>) => {
       requests.push({ method, params });
       switch (method) {
         case 'account/read':
+          if (options.accountError) throw options.accountError;
           return options.accountRead ?? { account: { type: 'amazonBedrock', usesCodexManagedCredentials: false }, requiresOpenaiAuth: false };
         case 'collaborationMode/list':
           if (options.modeList instanceof Error) throw options.modeList;
@@ -81,13 +86,14 @@ function fakeAppServer(options: FakeOptions = {}) {
     onGlobalNotification: () => () => {},
     onServerRequest: (_handler: ServerRequestHandler) => {},
     onExit: () => () => {},
-    shutdown: async () => {},
+    shutdown: async () => { shutdowns += 1; },
     isRunning: () => true,
   };
   const turnStarts = (threadId: string) => requests.filter((r) => r.method === 'turn/start' && r.params.threadId === threadId);
   return {
     client: client as unknown as CodexAppServerClient,
     requests,
+    shutdowns: () => shutdowns,
     turnStarts,
     count: (method: string) => requests.filter((r) => r.method === method).length,
     endTurn: (threadId: string) => emit(threadId, 'turn/completed', { threadId, turn: { id: turnIds.get(threadId), status: 'completed' } }),
@@ -189,6 +195,82 @@ describe('Codex auth: a missing auth.json is a hint, app-server decides', () => 
   });
 });
 
+describe('Codex Test Connection (checkHealth)', () => {
+  const missingLogin = { account: null, requiresOpenaiAuth: true, workspaceRouting: null };
+  const loggedIn = { account: { type: 'chatgpt', email: 'a@b.c' }, requiresOpenaiAuth: true };
+
+  it('reports the missing login, and checkAvailability agrees', async (t) => {
+    const { server, runtime } = codexRuntime(t, { accountRead: missingLogin });
+    const health = await runtime.checkHealth(os.tmpdir());
+    assert.equal(health.ok, false);
+    assert.match(health.detail ?? '', /codex login/);
+    assert.equal(runtime.checkAvailability().available, false);
+    assert.deepEqual(server.requests.find((r) => r.method === 'account/read')!.params, { refreshToken: false });
+  });
+
+  it('reads the login again every time: a login made since clears the unavailable state', async (t) => {
+    const options: FakeOptions = { accountRead: missingLogin };
+    const { runtime } = codexRuntime(t, options);
+    assert.equal((await runtime.checkHealth(os.tmpdir())).ok, false);
+    assert.equal(runtime.checkAvailability().available, false);
+    options.accountRead = loggedIn;
+    assert.deepEqual(await runtime.checkHealth(os.tmpdir()), { ok: true });
+    assert.deepEqual(runtime.checkAvailability(), { available: true });
+  });
+
+  it('is not ok when app-server cannot be started', async (t) => {
+    const { runtime } = codexRuntime(t, { startError: new Error('spawn codex ENOENT') });
+    assert.deepEqual(await runtime.checkHealth(os.tmpdir()), { ok: false, detail: 'spawn codex ENOENT' });
+  });
+
+  it('is not ok when the login cannot be read, but an older app-server without account/read passes', async (t) => {
+    const failing = codexRuntime(t, { accountError: new Error('request timed out') });
+    assert.deepEqual(await failing.runtime.checkHealth(os.tmpdir()), { ok: false, detail: 'request timed out' });
+    const older = codexRuntime(t, { accountError: new CodexRpcError('account/read', -32601, 'Method not found') });
+    assert.deepEqual(await older.runtime.checkHealth(os.tmpdir()), { ok: true });
+  });
+
+  it('is not ok when the codex binary is missing', async (t) => {
+    const server = fakeAppServer();
+    // Nothing on PATH: a codex installed on this machine must not be found.
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-capabilities-empty-'));
+    const savedPath = process.env.PATH;
+    process.env.PATH = emptyDir;
+    // And no standard install location either (as codexBinary.test.ts does).
+    const origExistsSync = fs.existsSync;
+    (fs as typeof fs & { existsSync: typeof fs.existsSync }).existsSync = () => false;
+    resetCodexBinaryCacheForTest();
+    t.after(() => {
+      (fs as typeof fs & { existsSync: typeof fs.existsSync }).existsSync = origExistsSync;
+      if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath;
+      resetCodexBinaryCacheForTest();
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    });
+    const runtime = new CodexRuntime(
+      { host: createDefaultHost({ logLevel: 'silent' }), bridge, mcpSlots: slotProvider(), binaryPath: path.join(os.tmpdir(), 'no-such-dir', 'codex') },
+      { client: server.client },
+    );
+    t.after(() => runtime.shutdown());
+    const health = await runtime.checkHealth(os.tmpdir());
+    assert.equal(health.ok, false);
+    assert.ok(health.detail);
+    assert.equal(server.count('account/read'), 0);
+  });
+
+  it('never restarts the shared app-server while a session exists', async (t) => {
+    const { server, runtime } = codexRuntime(t, { accountRead: loggedIn });
+    await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'test-model' });
+    assert.deepEqual(await runtime.checkHealth(os.tmpdir()), { ok: true });
+    assert.equal(server.shutdowns(), 0);
+  });
+});
+
+describe('Codex login failures are tagged for the auth banner', () => {
+  it('CodexAuthMissingError carries the auth error kind', () => {
+    assert.equal((new CodexAuthMissingError('x') as unknown as { acpErrorKind: string }).acpErrorKind, 'login_required');
+  });
+});
+
 describe('Codex collaboration modes', () => {
   it('reports modes as a capability and lists Default and Plan from collaborationMode/list once', async (t) => {
     const { server, runtime } = codexRuntime(t);
@@ -224,7 +306,9 @@ describe('Codex collaboration modes', () => {
     // …and leaving Plan means sending Default explicitly.
     await session.setMode('default');
     const back = await runTurn(server, session);
-    assert.deepEqual(back.turnStart.params.collaborationMode, buildCodexCollaborationMode('default', 'test-model', 'low'));
+    assert.deepEqual(back.turnStart.params.collaborationMode, {
+      mode: 'default', settings: { model: 'test-model', reasoning_effort: 'low', developer_instructions: null },
+    });
   });
 
   it('refuses unknown modes and modes for the restricted assistant', async (t) => {
@@ -325,8 +409,9 @@ describe('Codex goals stay off in every Michi thread', () => {
       const request = server.requests.find((r) => r.method === method)!;
       assert.equal(request.params.config.features.goals, false, `${method} turns goals off`);
     }
-    assert.deepEqual(server.requests.find((r) => r.method === 'thread/start')!.params.config.features, CODEX_THREAD_FEATURES_OFF);
-    assert.equal(CODEX_RESTRICTED_FEATURES_OFF.goals, false);
+    assert.deepEqual(server.requests.find((r) => r.method === 'thread/start')!.params.config.features, { goals: false });
+    await runtime.newSession({ sessionId: 'chat-r', cwd: os.tmpdir(), model: 'test-model', toolProfile: { allowedToolNames: ['read_node'], restricted: true } });
+    assert.equal(server.requests.filter((r) => r.method === 'thread/start').at(-1)!.params.config.features.goals, false, 'restricted thread/start turns goals off');
   });
 });
 
@@ -345,7 +430,7 @@ describe('Codex memories in the sessions of a host that keeps memory itself', ()
     const host = createDefaultHost({ logLevel: 'silent', nodes: [oldChat], ports: { config: { features: { workflows: () => false, nativeMemory } } } });
     const server = await opened(t, host);
     for (const method of ['thread/start', 'thread/fork', 'thread/resume']) {
-      assert.deepEqual(server.requests.find((r) => r.method === method)!.params.config.memories, CODEX_MEMORIES_OFF, method);
+      assert.deepEqual(server.requests.find((r) => r.method === method)!.params.config.memories, { generate_memories: false, use_memories: false }, method);
     }
     // New and forked threads take their memory mode from the config; a resumed one keeps the mode it started with.
     assert.deepEqual(server.requests.filter((r) => r.method === 'thread/memoryMode/set').map((r) => r.params), [{ threadId: 'thread-old', mode: 'disabled' }]);

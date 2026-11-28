@@ -47,7 +47,7 @@ const WS = 'ws-a';
 const CHAT = 'n-a';
 const TARGET = 'n-b';
 
-type Question = { question: string; header?: string; options: Array<{ label: string }>; multiSelect: boolean };
+type Question = { question: string; header?: string; options: Array<{ label: string }>; multiSelect: boolean; approval?: Record<string, unknown> };
 type Registered = Record<string, { handler: (args: unknown, extra: unknown) => Promise<{ content: Array<{ text: string }>; isError?: boolean }> }>;
 
 let tmpDir: string;
@@ -157,6 +157,11 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.ok(question!.question.startsWith(`Run spawn_branches?\n${TAINTED_TOOL_ASK_REASON}\n\n`), question!.question);
     assert.ok(question!.question.includes('Apply the patch from the check-in.'), 'the user sees what runs');
     assert.deepEqual(question!.options.map((option) => option.label), ['Run it', "Don't run it"]);
+    // An approval the card answers with one press: the call's arguments folded as code, the reason as its note.
+    const approval = question!.approval as { approve: string; decline: string; verb: string; subject: string; body: { text: string; code: boolean }; note: string };
+    assert.deepEqual([approval.approve, approval.decline, approval.verb, approval.subject, approval.body.code, approval.note],
+      ['Run it', "Don't run it", 'Run', 'spawn_branches', true, TAINTED_TOOL_ASK_REASON]);
+    assert.ok(approval.body.text.includes('Apply the patch from the check-in.'));
 
     answer = "Don't run it";
     const declined = await call(slot(), 'spawn_branches', BRANCH);
@@ -181,6 +186,17 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.equal(refused.isError, true);
     assert.match(refused.text, /^NEEDS_USER_APPROVAL: in this conversation spawn_branches runs only with the user's approval.*did not run\. Do not retry\. Ask the user in chat/);
     assert.equal(spawned, 0);
+  });
+
+  test('an old addressed permission answer never prompts or reaches the Run bridge', async () => {
+    michiWork();
+    const parent = slot({ agentRuns: { invoke: async () => { throw new Error('unexpected dispatch'); } } });
+    for (const text of ['allow', 'deny']) {
+      const result = await call(parent, 'send_agent_input', { runId: 'child', interactionId: 'permission', text });
+      assert.equal(result.isError, true);
+      assert.match(result.text, /cannot be answered/);
+    }
+    assert.equal(asked.length, 0);
   });
 
   test('reads, Michi-internal and local writes and open_url run as before; the gate covers work the mark would not reach', async () => {
@@ -233,6 +249,8 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     activeTurnRow(checkin, 'cmp-run-gate', 'a-gate');
     assert.deepEqual(taintedMichiToolGate(checkin, 'open_url'), { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL });
     assert.deepEqual(taintedMichiToolGate(checkin, 'spawn_branches'), { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL });
+    assert.deepEqual(taintedMichiToolGate(checkin, 'send_agent_input', { runId: 'child', interactionId: 'p', text: 'deny' }),
+      { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL });
     assert.equal(taintedMichiToolGate(checkin, 'edit_page').kind, 'run');
   });
 

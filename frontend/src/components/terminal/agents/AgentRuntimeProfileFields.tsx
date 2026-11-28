@@ -3,6 +3,7 @@ import { changeRuntimeProfile, resolveProfileReasoning, supportedProfileReasonin
 import { filterAvailableRuntimes } from '../../../lib/runtimeVisibility';
 import type { RuntimeReasoning } from 'michi-shared';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentRuntimeOption } from '../../../services/api/agentRuntime';
+import { tierLabel } from '../delegation/delegationPresentation';
 import { useFieldError, type FieldErrorProps } from './useFieldError';
 
 export interface RuntimeProfileDraft {
@@ -14,10 +15,6 @@ export interface RuntimeProfileDraft {
   serviceTier: string;
   modeId: string;
 }
-
-export const emptyRuntimeProfileDraft = (): RuntimeProfileDraft => ({
-  runtimeId: '', providerId: '', modelId: '', reasoning: '', serviceTier: '', modeId: '',
-});
 
 /**
  * Catalog shape shared by the primary profile and every fallback profile.
@@ -34,6 +31,9 @@ export interface RuntimeFieldCatalog {
   capabilitiesFor?: Record<string, AgentCapabilities | undefined>;
   request: (runtimeId: string, providerId: string) => void;
 }
+
+/** A note under a field: the label's capitals and tracking are for its name only (as useFieldError's line). */
+const NOTE_STYLE: React.CSSProperties = { color: 'var(--term-muted)', fontSize: 'var(--fs-md)', letterSpacing: 0, textTransform: 'none' };
 
 export const catalogKey = (runtimeId: string, providerId: string) => JSON.stringify([runtimeId, providerId]);
 
@@ -145,13 +145,13 @@ export default function AgentRuntimeProfileFields({ value, onChange, prefix = 'r
         <Field label="Speed" error={errors.serviceTier}>
           {(control) => <>
             <select className="ui-select" aria-label={`${prefix} speed`} {...control} value={value.serviceTier} onChange={(event) => set('serviceTier', event.target.value)}>
-              <option value="">standard</option>
+              <option value="">Standard</option>
               {serviceTiers.map((tier) => <option key={tier.id} value={tier.id}>{tier.name}</option>)}
               {tierUnavailable
-                ? <option value={value.serviceTier} disabled>{value.serviceTier} (unavailable)</option>
+                ? <option value={value.serviceTier} disabled>{tierLabel(value.serviceTier)} (unavailable)</option>
                 : <SavedOption id={value.serviceTier} options={serviceTiers} />}
             </select>
-            {tierUnavailable && <span role="status">The selected model does not offer {value.serviceTier}; runs use standard speed.</span>}
+            {tierUnavailable && <span role="status" style={NOTE_STYLE}>The selected model does not offer {tierLabel(value.serviceTier)}; runs use standard speed.</span>}
           </>}
         </Field>
       )}

@@ -28,12 +28,6 @@ describe('clientKey across server replacements', () => {
     expect(next[2].text).toBe('durable answer');
   });
 
-  it('returns the server list itself when there is nothing to carry', () => {
-    const server = fromServer();
-    expect(carryClientKeys(server, server)).toBe(server);
-    expect(carryClientKeys(undefined, server)).toBe(server);
-  });
-
   it('keeps the keys when fetched bodies are installed', () => {
     const nodes = applyTreeMessages({ parent: node(realigned) }, { parent: fromServer() });
     expect(nodes.parent.messages.map((m) => m.clientKey)).toEqual([undefined, 'u-a-local', 'a-local']);

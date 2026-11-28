@@ -1,0 +1,201 @@
+{
+  "about": "Parity of the backend's running-work list (services/runningWork) with the window's own derivation (frontend/src/state/runningWork.ts nodesWithRunningSubagents plus its open workflow runs). Read by backend/test/runningWorkParity.test.ts, which drives the real registry, workflow hub and index with each step's events and checks `listed` (the index) and `liveness` (the registry's workspace feed), and by frontend/src/state/runningWorkParity.test.ts, which works `old` out of each step's rosters, liveness and runs, and feeds the list to the window's store, frame by frame as the backend sends it, to check `shown`. `shown` is `listed` unless the window's feed is reconnecting, or the step names why the window drops a conversation its own copy has seen settle (`windowSettles`: listed for its subagents alone, and none of them still pending there); `old` is `shown` unless the step names its `difference`. All conversations are chats in workspace `ws`, idle, owned by the local user.",
+  "workspace": "ws",
+  "cases": [
+    {
+      "name": "a background agent still running",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        }
+      ]
+    },
+    {
+      "name": "an adapter that does not say which of its agents run: all of them do",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        }
+      ]
+    },
+    {
+      "name": "an agent that finished while idle, carried until a turn reports it",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        },
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": [] } }],
+          "afterGrace": true,
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": [],
+          "old": ["n1"],
+          "difference": "Intended. The runtime knows the agent finished; its outcome waits for the next turn (Claude's own follow-up turn, Codex's next send). The roster still has no outcome and the process still tracks it, so the old derivation reads it as running until that turn lands."
+        },
+        {
+          "events": [{ "report": { "node": "n1", "ids": [] } }],
+          "afterGrace": true,
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true, "outcome": "completed" }] } },
+          "liveness": { "ids": {} },
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "a turn reports the agent's outcome",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        },
+        {
+          "events": [{ "report": { "node": "n1", "ids": [] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true, "outcome": "completed" }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"],
+          "shown": [],
+          "windowSettles": "The backend's list still holds it for the registry's removal grace (REMOVAL_GRACE_MS, 2 s), but it is listed for its subagents alone and the window's copy already has their outcome (from the chat stream), so the window drops it at once, as the old derivation does."
+        },
+        {
+          "events": [],
+          "afterGrace": true,
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true, "outcome": "completed" }] } },
+          "liveness": { "ids": {} },
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "the process that ran the agent ends before it reports back",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        },
+        {
+          "events": [{ "end": { "node": "n1", "ends": [{ "sessionId": "bg1", "outcome": "cancelled" }] } }],
+          "afterGrace": true,
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": {} },
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "the window's feed reconnects while the process ends",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        },
+        {
+          "window": "disconnected",
+          "events": [{ "end": { "node": "n1", "ends": [{ "sessionId": "bg1", "outcome": "cancelled" }] } }],
+          "afterGrace": true,
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "stale": true, "ids": { "n1": ["bg1"] } },
+          "listed": [],
+          "shown": ["n1"]
+        },
+        {
+          "window": "reconnected",
+          "events": [],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true, "outcome": "cancelled" }] } },
+          "liveness": { "ids": {} },
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "the backend restarts",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }, { "run": { "id": "r1", "node": "n2", "status": "running" } }],
+          "nodes": {
+            "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] },
+            "n2": { "roster": [] }
+          },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "runs": [{ "id": "r1", "node": "n2", "status": "running" }],
+          "listed": ["n1", "n2"]
+        },
+        {
+          "window": "reconnected",
+          "events": [{ "restart": true }],
+          "nodes": {
+            "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] },
+            "n2": { "roster": [] }
+          },
+          "liveness": { "ids": {} },
+          "runs": [{ "id": "r1", "node": "n2", "status": "cancelled" }],
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "a workflow run: running, paused, then done; a plan waiting for Start is not running work",
+      "steps": [
+        {
+          "events": [{ "run": { "id": "r1", "node": "n3", "status": "running" } }, { "run": { "id": "r2", "node": "n4", "status": "running", "proposed": true } }],
+          "nodes": { "n3": { "roster": [] }, "n4": { "roster": [] } },
+          "liveness": { "ids": {} },
+          "runs": [{ "id": "r1", "node": "n3", "status": "running" }, { "id": "r2", "node": "n4", "status": "running", "proposed": true }],
+          "listed": ["n3"]
+        },
+        {
+          "events": [{ "run": { "id": "r1", "node": "n3", "status": "paused" } }],
+          "nodes": { "n3": { "roster": [] }, "n4": { "roster": [] } },
+          "liveness": { "ids": {} },
+          "runs": [{ "id": "r1", "node": "n3", "status": "paused" }, { "id": "r2", "node": "n4", "status": "running", "proposed": true }],
+          "listed": ["n3"]
+        },
+        {
+          "events": [{ "run": { "id": "r1", "node": "n3", "status": "completed" } }],
+          "nodes": { "n3": { "roster": [] }, "n4": { "roster": [] } },
+          "liveness": { "ids": {} },
+          "runs": [{ "id": "r1", "node": "n3", "status": "completed" }, { "id": "r2", "node": "n4", "status": "running", "proposed": true }],
+          "listed": []
+        }
+      ]
+    },
+    {
+      "name": "a conversation trashed and restored while its agent runs",
+      "steps": [
+        {
+          "events": [{ "report": { "node": "n1", "ids": ["bg1"], "running": ["bg1"] } }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        },
+        {
+          "events": [{ "trash": "n1" }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }], "deleted": true } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": []
+        },
+        {
+          "events": [{ "restore": "n1" }],
+          "nodes": { "n1": { "roster": [{ "sessionId": "bg1", "status": "terminated", "background": true }] } },
+          "liveness": { "ids": { "n1": ["bg1"] } },
+          "listed": ["n1"]
+        }
+      ]
+    }
+  ]
+}

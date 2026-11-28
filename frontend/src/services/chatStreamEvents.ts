@@ -73,7 +73,7 @@ export interface StreamHandlers {
   onImage?: (data: ChatStreamPayloads['image']) => void;
   onBlocks?: (data: ChatStreamPayloads['blocks'] & ChatStreamEnvelope) => void;
   onPermissionResolved?: (data: ChatStreamPayloads['permission_resolved']) => void;
-  onPermissionRequest?: (data: ChatStreamPayloads['permission_request']) => void;
+  onPermissionRequest?: (data: ChatStreamPayloads['permission_request'] & ChatStreamEnvelope) => void;
   onUserInputRequest?: (data: ChatStreamPayloads['user_input_request'] & ChatStreamEnvelope) => void;
   onUserInputResolved?: (data: ChatStreamPayloads['user_input_resolved'] & ChatStreamEnvelope) => void;
   onSubagentListUpdate?: (data: ChatStreamPayloads['subagent_list_update']) => void;

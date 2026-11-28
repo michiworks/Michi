@@ -9,7 +9,7 @@ Applies to: ordinary desktop/web chats, including remote workspaces. Agent Runs 
 | Thinking/reasoning | Model is working | Check reasoning level and progress |
 | Active tool call | Command, network request or tool running | Inspect that call's output/duration |
 | Approval card | Permission decision needed | Review and answer it |
-| Ask User card | Information needed | Answer the question; Trust does not answer it for you |
+| Ask User card | Information needed | Answer the question, or write your answer as a message (the card then reads **Answered in chat**); Trust does not answer it for you |
 | Queued message | Input awaits a boundary or later turn | Check the queue before sending a copy |
 | Disconnected view | Lost backend/stream connection | Reopen the same chat; check the connection |
 | Complete-looking answer, briefly busy send | Runtime still owns/cleans up the turn | Allow normal cleanup |
@@ -40,8 +40,8 @@ Steering does not instantly roll back an executing command. If execution must st
 | Stop a chat | Requests targeted cancellation; prior file/external changes remain |
 | Close a chat pane | Closes the view; does not delete history or request cancellation |
 | Refresh/reload | Detaches subscriptions, then rehydrates/reconnects |
-| Close a desktop window | Does not itself send cancellation; process lifetime depends on platform/app. On macOS and Windows, with **Keep Michi in the menu bar** (Windows: notification area; on by default, Settings → Notifications → When Michi's windows are closed), closing the last window keeps Michi and its backend running |
-| Quit the local app | An app-owned backend stops with the app, and its local execution ends; saved history remains. On macOS, with **Keep Michi running after you quit** (Settings → Notifications → When Michi's windows are closed) on, the backend keeps running after you quit, and so do its turns, scheduled jobs and SSH tunnels |
+| Close a desktop window | Does not itself send cancellation; process lifetime depends on platform/app. On macOS and Windows, with **Keep Michi in the menu bar** (Windows: notification area; on by default, Settings → Notifications → Menu bar), closing the last window keeps Michi and its backend running |
+| Quit the local app | An app-owned backend stops with the app, and its local execution ends; saved history remains. On macOS, with **Keep Michi running after you quit** (Settings → Machines → Local) on, the backend keeps running after you quit, and so do its turns, scheduled jobs and SSH tunnels |
 | Quit desktop using a remote workspace | Does not stop the remote backend or its turns. For an SSH machine, the local tunnel stops only when the local backend stops (not in macOS background-service mode) |
 | Restart a backend | Interrupts running processes; durable records support recovery, not uninterrupted work |
 

@@ -1,55 +1,96 @@
-/* Settings › Delegation (DelegationPane): a policy's profiles and rules as
-   cards of labelled fields, the memory editor's box (memory.css). */
-.delegation-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  background: var(--settings-card);
-}
-.delegation-item__fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 8px 12px;
-}
-.delegation-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.delegation-field[data-wide] { grid-column: 1 / -1; }
-.delegation-field__label {
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
-}
-.delegation-item__actions { display: flex; justify-content: flex-end; }
-.delegation-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-.delegation-empty .settings-section__status { margin: 0; }
-.delegation-limit.ui-input { width: 120px; }
-.delegation-guidance.ui-input { resize: vertical; line-height: 1.5; }
-.delegation-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 24px;
-}
-.delegation-actions__state {
-  margin-left: auto;
-  color: var(--term-muted);
-  font-size: var(--fs-md);
-}
-.delegation-actions + .settings-row__note p { margin: 0; }
+/* Settings › Delegation (DelegationPane). Sections, rows and the levels come
+   from SettingsSection and history.css (Skills' list and detail); the one
+   thing of its own is a route's row: where it goes as a chip (runtime,
+   model, reasoning bars, speed) and its last 7 days of Runs as bars. */
 
-/* A phone: one field per line, at the touch height the memory fields use. */
-.terminal-settings[data-stacked] .delegation-item__fields { grid-template-columns: minmax(0, 1fr); }
-.terminal-settings[data-stacked] .delegation-item :is(.ui-input, .ui-select) { height: 40px; }
+.delegation-scope { align-items: start; }
+.delegation-scope .settings-row__desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── A route's row ── */
+.settings-history__row.delegation-route { grid-template-columns: 28px minmax(0, 1fr) auto 52px; }
+.delegation-route .settings-history__meta > span { white-space: nowrap; }
+.delegation-route[data-static] .settings-history__open { cursor: default; }
+.delegation-route .settings-history__kind[data-access='write'] { color: var(--term-mauve); }
+/* Where it goes and its Runs take no clicks: the row's button under them opens it. */
+.delegation-route__target,
+.delegation-usage { position: relative; z-index: 1; pointer-events: none; }
+.delegation-route__target { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.delegation-route__arrow { color: var(--term-faint); font-size: var(--fs-md); }
+.delegation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-surface);
+  color: var(--term-fg);
+  font-size: var(--fs-md);
+  white-space: nowrap;
+}
+.delegation-chip__runtime { color: var(--term-muted); }
+.delegation-chip__model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.delegation-chip svg { flex: none; color: var(--term-mid); }
+.delegation-meter { display: inline-flex; flex: none; align-items: flex-end; gap: 2px; height: 10px; }
+.delegation-meter i { width: 3px; border-radius: 1px; background: var(--term-alt2); }
+.delegation-meter i:nth-child(1) { height: 4px; }
+.delegation-meter i:nth-child(2) { height: 6px; }
+.delegation-meter i:nth-child(3) { height: 8px; }
+.delegation-meter i:nth-child(4) { height: 10px; }
+.delegation-meter i[data-on] { background: var(--term-mid); }
+.delegation-usage { display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 4px; }
+.delegation-usage__bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 14px; }
+.delegation-usage__bars i { width: 3px; height: calc(var(--h) * 1px); border-radius: 1px 1px 0 0; background: var(--term-line-s); }
+.delegation-usage b { min-width: 12px; color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 400; text-align: right; }
+.delegation-usage[data-none] b { color: var(--term-faint); }
+/* Delegate tasks is off: the routes stay, where they go recedes to faint ink. */
+.delegation-settings[data-off] .delegation-chip { border-style: dashed; background: transparent; }
+.delegation-settings[data-off] :is(.delegation-chip, .delegation-chip__runtime, .delegation-chip svg) { color: var(--term-faint); }
+.delegation-settings[data-off] .delegation-meter i[data-on] { background: var(--term-faint); }
+.delegation-routes__foot { margin: 6px 4px 0; color: var(--term-muted); font-size: var(--fs-md); }
+
+/* A phone: where it goes sits under the route's name. */
+.terminal-settings[data-stacked] .settings-history__row.delegation-route { grid-template-columns: 28px minmax(0, 1fr) auto; row-gap: 6px; }
+.terminal-settings[data-stacked] .delegation-route__target { grid-column: 2 / -1; grid-row: 2; }
+.terminal-settings[data-stacked] .delegation-usage { grid-column: 3; grid-row: 1; }
+.terminal-settings[data-stacked] .delegation-chip { max-width: 100%; }
+
+/* ── The list's other rows ── */
+.terminal-settings[data-cards] .delegation-policy .settings-nav-row { grid-template-columns: auto minmax(0, 1fr); }
+.delegation-policy .settings-nav-row .settings-row__status { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.delegation-policy .settings-nav-row .settings-row__control > svg { flex: none; }
+.delegation-delete { color: var(--term-danger-text); font-size: var(--fs-md); }
+.delegation-delete[aria-disabled='true'] { opacity: .5; cursor: not-allowed; }
+.delegation-start { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.settings-row .delegation-start { justify-content: flex-end; }
+
+/* ── A route's level ── */
+.delegation-field { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; }
+.delegation-field + .delegation-field { border-top: 1px solid var(--term-line); }
+.delegation-folder-list, .delegation-folder-input { display: flex; gap: 8px; }
+.delegation-folder-list { flex-wrap: wrap; margin-bottom: 4px; }
+.delegation-folder { max-width: 100%; height: auto; padding: 0 2px 0 6px; }
+.delegation-folder .t-icon-btn { flex: none; min-width: 24px; min-height: 24px; }
+.delegation-folder-input .ui-input { flex: 1; min-width: 0; }
+.delegation-folder-input .ui-btn { flex: none; min-height: 24px; }
+@media (pointer: coarse) {
+  .delegation-folder .t-icon-btn, .delegation-folder-input .ui-btn { min-width: 40px; min-height: 40px; }
+}
+.delegation-field .settings-row__desc { margin: 0 0 4px; }
+.delegation-field .settings-row__desc code { font-family: var(--message-code-font); font-size: var(--fs-sm); color: var(--term-mid); }
+.delegation-field textarea.ui-input,
+.delegation-notes.ui-input { resize: vertical; line-height: 1.5; }
+.terminal-settings[data-stacked] .delegation-field .ui-input { font-size: 16px; }
+.delegation-footer__end { margin-left: auto; }
+.delegation-problems { color: var(--term-danger-text); font-size: var(--fs-md); }
+.delegation-problems p { margin: 0; }
+.terminal-settings[data-page='delegation'] .settings-form-footer { flex-wrap: wrap; justify-content: flex-start; }
+/* In the window the footer covers the page's bottom padding, as a detail's actions do (history.css). */
+.terminal-settings--window .delegation-settings .settings-form-footer { bottom: -36px; margin-top: 24px; margin-bottom: -36px; padding-bottom: 16px; }
+/* The policy's rows follow the routes' card as one section follows another. */
+.delegation-settings > .settings-history__group + .settings-section { margin-top: 28px; }
+
+/* ── This machine's AWS profiles ── */

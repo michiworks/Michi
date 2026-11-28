@@ -6,6 +6,7 @@ import { ModalShell } from './ui/ModalShell';
 import { CompanionGlyph } from './terminal/companion/CompanionGlyph';
 import { CheckIcon, ICON_PX } from './terminal/icons';
 import { Button } from './ui/controls';
+import { ErrorDetails } from './ui/ErrorDetails';
 import { isLocalConnectionId } from '../config/backendIdentity';
 import { useChatProjects } from '../state/chatStore';
 import { usePrefs } from '../state/prefs';
@@ -43,7 +44,8 @@ export default function ApiKeyGate() {
   const [selectedProvider, setSelectedProvider] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // What failed, and the backend's or the network's own words for Details.
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [verifyResult, setVerifyResult] = useState<VerifyProviderKeyResult | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const reopenWithNextStatusRef = useRef(false);
@@ -165,14 +167,14 @@ export default function ApiKeyGate() {
       if (key.trim()) {
         const result = await saveProviderKey(selectedProviderInfo.id, key.trim());
         if (!result.ok) {
-          setError(result.error);
+          setError({ title: 'Couldn’t save the key', detail: result.error });
           return;
         }
       }
       // Reload status; if hasRequiredKey is now true the modal will unmount.
       refreshAgentStatus();
     } catch (err: any) {
-      setError(err?.message ?? 'Something went wrong. Please try again.');
+      setError({ title: 'Couldn’t save the key', detail: err?.message });
     } finally {
       setSaving(false);
     }
@@ -190,7 +192,7 @@ export default function ApiKeyGate() {
       });
       setVerifyResult(result);
     } catch (err: any) {
-      setVerifyResult({ ok: false, error: err?.message ?? 'Unable to verify API key' });
+      setVerifyResult({ ok: false, error: err?.message });
     } finally {
       setVerifying(false);
     }
@@ -274,21 +276,23 @@ export default function ApiKeyGate() {
             />
           </div>
 
-          {error && <div id={errorId} role="alert" style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-danger-text)' }}>{error}</div>}
+          {error && (
+            <div>
+              <div id={errorId} role="alert" style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-danger-text)' }}>{error.title}</div>
+              <ErrorDetails text={error.detail} />
+            </div>
+          )}
 
-          {verifyResult && (
-            <div
-              id={verifyId}
-              role={verifyResult.ok ? 'status' : 'alert'}
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: 'var(--fs-md)',
-                color: verifyResult.ok ? 'var(--term-digest)' : 'var(--term-danger-text)',
-              }}
-            >
-              {verifyResult.ok
-                ? <><CheckIcon size="sm" style={{ verticalAlign: -2, marginRight: 6 }} />{`Verified · ${selectedProviderInfo?.label ?? selectedProviderInfo?.id ?? ''}${verifyResult.model ? ` · ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` · ${verifyResult.latencyMs}ms` : ''}`}</>
-                : verifyResult.error ?? 'Verification failed.'}
+          {verifyResult?.ok && (
+            <div id={verifyId} role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', color: 'var(--term-digest)' }}>
+              <CheckIcon size="sm" style={{ verticalAlign: -2, marginRight: 6 }} />
+              {`Verified · ${selectedProviderInfo?.label ?? selectedProviderInfo?.id ?? ''}${verifyResult.model ? ` · ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` · ${verifyResult.latencyMs}ms` : ''}`}
+            </div>
+          )}
+          {verifyResult?.ok === false && (
+            <div>
+              <div id={verifyId} role="alert" style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-danger-text)' }}>Couldn’t verify the key</div>
+              <ErrorDetails text={verifyResult.error} />
             </div>
           )}
         </div>

@@ -1,4 +1,6 @@
 import React, { useId, useState } from 'react';
+import { isAgentRunSessionId } from '../agentRuns/agentRunSubagent';
+import { AgentRunDetailFoot, AgentRunDetailHead } from '../agentRuns/AgentRunControls';
 import { formatTokenCount } from 'michi-shared';
 import type { SubagentActivity, SubagentInfo } from '../../../state/chatTypes';
 import MarkdownContent from '../../MarkdownContent';
@@ -199,7 +201,8 @@ export function subagentDetailDomId(subagent: SubagentInfo): string {
   return `subagent-detail-${subagent.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
-export function SubagentDetail({ subagent, active, style }: {
+export function SubagentDetail({ subagent, active, style, id }: {
+  id?: string;
   subagent: SubagentInfo;
   /**
    * Whether the conversation counts it as running (isSubagentRunningIn). A
@@ -212,6 +215,7 @@ export function SubagentDetail({ subagent, active, style }: {
 }) {
   const activityCount = (subagent.activity?.length ?? 0) + (subagent.activityDropped ?? 0);
   const running = subagent.status === 'working' && active !== false;
+  const agentRun = isAgentRunSessionId(subagent.sessionId);
   // Reads "stopped" (SUBAGENT_TONE_LABEL), so its error is a reason, not a failure.
   const stopped = subagentTone(subagent, active) === 'cancelled';
   const sections: Array<{ label: string; tone?: string; body: React.ReactNode }> = [];
@@ -249,12 +253,15 @@ export function SubagentDetail({ subagent, active, style }: {
       ? { text: running ? 'Waiting for the first step…' : 'The runtime reported no detail for this subagent.', color: 'var(--term-muted)' }
       : undefined;
   return (
-    <div id={subagentDetailDomId(subagent)} data-testid="subagent-detail" style={{ fontFamily: 'var(--ui-font)', minWidth: 0, ...style }}>
+    <div id={id ?? subagentDetailDomId(subagent)} data-testid="subagent-detail" style={{ fontFamily: 'var(--ui-font)', minWidth: 0, ...style }}>
+      {/* An Agent Run's runtime, speed and where it works, and its approvals, above what it did. */}
+      {agentRun && <AgentRunDetailHead sessionId={subagent.sessionId} />}
       {sections.map((section, index) => (
         <Section key={section.label} label={section.label} tone={section.tone} first={index === 0}>{section.body}</Section>
       ))}
       {note && <div style={{ marginTop: sections.length ? 10 : 4, fontSize: 'var(--fs-sm)', lineHeight: 1.5, color: note.color }}>{note.text}</div>}
       <MetaLine subagent={subagent} />
+      {agentRun && <AgentRunDetailFoot sessionId={subagent.sessionId} />}
     </div>
   );
 }

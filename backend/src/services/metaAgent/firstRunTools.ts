@@ -5,6 +5,7 @@ import { assertMaintenanceAuthority } from '../pages/maintenanceRepository';
 import { fitMaintenancePageRead, getMaintenancePageBlocks } from '../pages/repository';
 import { getFirstRun, updateFirstRun } from '../pages/firstRun';
 import { listWorkspaceHomes } from '../pages/homePages';
+import { pageRole } from '../pages/pageBudget';
 import { readNode, readNodeOverview, type ReadNodeOpts } from '../globalContext';
 import {
   finishHomeRun, firstRunReadNodeIds, getHomeRun, HOME_RUN_ID_PREFIX, recordFirstRunReads, type HomeRunKind, type HomeRunRecord,
@@ -13,6 +14,7 @@ import { FIRST_RUN_LIST_PAGE, firstRunWindowDays, historyListPage, listHistoryCo
 import { homeWritePayloadHash, writeHomePage } from './firstRunWriter';
 import { citedOps, forgetHomeRunReads, noteReadHome, noteReadMessages, readHomeCount, withoutSources, type DroppedSource } from './firstRunSources';
 import { noteFirstRunProgress } from './firstRunHold';
+import { isTopicPageOf, listTopicPages, workspaceHomePageId } from './homeEdit';
 
 /** The trusted run binding a maintenance send carries (MaintenanceExecutionContext). */
 export interface HomeToolContext {
@@ -161,6 +163,11 @@ export function readTargetPage(context: HomeToolContext, args: Record<string, un
     ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
   });
   if (run.kind === 'first-run' && run.state === 'active') advanceFirstRun(context.workspaceId, context.ownerUserId, 'writing', now);
+  // The editor pass sees the home's topic pages, other than the page it edits, on its first read.
+  const homePageId = run.kind === 'home-edit' ? workspaceHomePageId(run.workspaceId, context.ownerUserId) : null;
+  if (homePageId && (args.offset === undefined || args.offset === 0)) {
+    return fitMaintenancePageRead(page, { topicPages: listTopicPages(homePageId, context.ownerUserId).filter((topic) => topic.pageId !== pageId) });
+  }
   return page;
 }
 
@@ -207,7 +214,7 @@ export function writeTargetPage(context: HomeToolContext, args: Record<string, u
     const current = homeRunFor(context)!;
     stillOpen(current);
     const page = writeHomePage({ ownerUserId: context.ownerUserId, pageId, ops: sources.ops, execution: context.execution,
-      jobId: context.jobId, evidence: sources.evidence, read: sources.read, now });
+      jobId: context.jobId, evidence: sources.evidence, read: sources.read, now, strictBudget: run.kind === 'home-edit' });
     const written: PageWriteResult & { sourceNotes?: string[] } = sources.notes.length ? { ...page, sourceNotes: sources.notes } : page;
     if (!finishHomeRun(run.id, { state: 'written', payloadHash, result: written }, now)) throw new PageWriteError(409, 'stale_revision', 'This home run already finished');
     finishProgress(run, context, now);
@@ -238,12 +245,17 @@ export function recordTargetNoChange(context: HomeToolContext, args: Record<stri
   return recorded;
 }
 
-/** A first run writes a user workspace's home; a summary writes the Spaces Home. */
+/**
+ * A first run writes a user workspace's home, and an editor pass that home or
+ * one of its topic pages upkeep made; a summary writes the Spaces Home.
+ */
 function targetIsHome(run: HomeRunRecord): boolean {
   const row = getDb().prepare('SELECT w.settings,p.role FROM pages p JOIN workspaces w ON w.id=p.workspace_id WHERE p.id=? AND p.owner_user_id=?')
     .get(run.targetPageId, run.ownerUserId) as { settings: string | null; role: string | null } | undefined;
   if (!row) return false;
-  return run.kind === 'first-run'
-    ? row.role === 'workspace-home' && !isSystemWorkspaceSettings(row.settings)
-    : row.role === 'spaces-home';
+  if (run.kind === 'home-summary') return row.role === 'spaces-home';
+  if (isSystemWorkspaceSettings(row.settings)) return false;
+  if (row.role === 'workspace-home') return true;
+  const homePageId = run.kind === 'home-edit' ? workspaceHomePageId(run.workspaceId, run.ownerUserId) : null;
+  return !!homePageId && isTopicPageOf(homePageId, run.targetPageId, run.ownerUserId) && pageRole(run.targetPageId) === 'topic-page';
 }

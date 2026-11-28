@@ -1,10 +1,10 @@
 /**
- * Tests for mcpToolBridge — verifying JSON Schema → TypeBox conversion,
- * namespacing, allowlist filtering, and tool execution proxy.
+ * Tests for mcpToolBridge — verifying namespacing, allowlist filtering,
+ * and tool execution proxy.
  */
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { buildMcpToolsForPi, mcpInputSchemaToTypebox, parseMcpToolName } from "../src/agents/pi/mcpToolBridge";
+import { buildMcpToolsForPi, parseMcpToolName } from "../src/agents/pi/mcpToolBridge";
 import type { McpClientManager, McpToolInfo, McpToolResult } from "../src/services/mcpClientManager";
 
 // Minimal TypeBox stand-in (same pattern as piTools.test.ts)
@@ -73,43 +73,6 @@ describe("mcpToolName / parseMcpToolName", () => {
 });
 
 describe("buildMcpToolsForPi", () => {
-    test("preserves row-operation unions and typed database value maps", () => {
-        const inputSchema = {
-            type: "object",
-            properties: {
-                ops: {
-                    type: "array",
-                    maxItems: 50,
-                    items: {
-                        oneOf: [
-                            { type: "object", properties: { op: { type: "string", enum: ["row.add"] }, values: {
-                                type: "object", additionalProperties: { anyOf: [
-                                    { type: "string" }, { type: "number" }, { type: "null" },
-                                ] },
-                            } }, required: ["op", "values"], additionalProperties: false },
-                            { type: "object", properties: { op: { type: "string", enum: ["row.delete"] }, id: { type: "string", maxLength: 200 }, expectRev: { type: "integer", minimum: 1 } },
-                                required: ["op", "id", "expectRev"], additionalProperties: false },
-                        ],
-                    },
-                },
-            },
-            required: ["ops"],
-        };
-        const schema = mcpInputSchemaToTypebox(inputSchema, Type);
-
-        assert.equal(schema, inputSchema);
-        const operationUnion = schema.properties.ops.items;
-        assert.equal(schema.properties.ops.maxItems, 50);
-        const addOperation = operationUnion.oneOf[0];
-        assert.equal(addOperation.additionalProperties, false);
-        assert.ok(addOperation.properties.values);
-        assert.deepEqual(addOperation.properties.values.additionalProperties.anyOf, [
-            { type: "string" }, { type: "number" }, { type: "null" },
-        ]);
-        assert.deepEqual(operationUnion.oneOf[1].properties.expectRev, { type: "integer", minimum: 1 });
-        assert.deepEqual(operationUnion.oneOf[1].properties.id, { type: "string", maxLength: 200 });
-    });
-
     test("tool execute propagates isError from MCP result", async () => {
         const mgr = new FakeManager();
         mgr.addServer("sample", [

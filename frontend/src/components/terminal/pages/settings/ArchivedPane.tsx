@@ -178,7 +178,7 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
         <Button variant="primary" onClick={() => unarchive([detail])}><ArchiveRestoreIcon aria-hidden="true" />Unarchive</Button>
         <Button onClick={() => moveToTrash([detail])}><TrashIcon aria-hidden="true" />Move to Trash</Button>
       </>}>
-      {detail.root && <ConversationPreview key={detail.root.nodeId} node={detail.root}
+      {detail.root && <ConversationPreview key={detail.root.nodeId} node={detail.root} project={detail.project}
         messageCount={nodeMessageCount(detail.root)} />}
     </HistoryDetail>
   </div>;
@@ -186,7 +186,7 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
   let list: React.ReactNode;
   if (!hydrated) list = <HistoryLoading label="Loading archived threads" />;
   else if (!entries.length) list = <HistoryEmpty icon={ArchiveIcon} title="Nothing archived">
-    Archive a thread from its menu in the sidebar to keep it out of the way without deleting it. Archived threads never expire.
+    Archive a thread from its sidebar menu to keep it here.
   </HistoryEmpty>;
   else if (!matching.length) list = <HistoryEmpty icon={SearchIcon} title="No matching threads"
     action={<Button size="sm" onClick={() => { setQuery(''); setWorkspaceId(null); search.current?.focus(); }}>Show all threads</Button>}>
@@ -198,7 +198,7 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
   </HistoryGroup>);
 
   return <div className="settings-history" ref={root} aria-busy={!hydrated}>
-    <p className="settings-history__lede">Threads you archived are out of the sidebar but keep everything, and they never expire. Unarchive one to put it back in its workspace.</p>
+    {entries.length > 0 && <p className="settings-history__lede">Archived threads stay here until you unarchive them.</p>}
     {hydrated && entries.length > 0 && <HistoryToolbar selecting={selecting} onClearSelection={clearSelection}>
       {selecting ? <SelectionBar count={shownSelected.length} total={matching.length} onCancel={clearSelection} cancelRef={cancelRef}
         onToggleAll={() => setSelected(shownSelected.length === matching.length ? new Set() : new Set(matching.map(entry => entry.key)))}>

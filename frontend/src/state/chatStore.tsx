@@ -13,8 +13,9 @@ import { createBackgroundCatchUp, type BackgroundCatchUpActions } from './backgr
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { allocateNodeIdsLocal, ensureSession, fetchAgentStatus, fetchAgentStatusAfterFirstPaint, fetchBackgroundCursors, fetchNodeWorkspace, fetchReady, fetchTreeMessagePage, fetchWorkspaceStructure, listAgentModels, setChatMode, respondToPermission, cancelPermission, respondToUserInput, skipUserInput, cancelChatAndObserve, reattachTurnReplay, steerChat } from '../services/api';
 import { bindPendingPrimaryAgent, type AgentStatus, type TreeMessagePage } from '../services/api';
+import { scopeScheduledJobRunEvent, scopeScheduledJobsChangedEvent } from '../services/api/scheduledJobs';
 import { DeferredToolCalls, DeferredToolCallsContext } from './deferredToolCalls';
-import { activeTreeRootNodeId, findTreeIdForNode, descendants, resolveBranchParent, isBranchEdge } from './tree';
+import { activeTreeRootNodeId, findTreeIdForNode, descendants, resolveBranchParent, isBranchEdge, MERGE_ONE_THREAD } from './tree';
 import { useMessageHistory, type MessageHistoryActions } from './useMessageHistory';
 import { PaneShownContext } from '../hooks/paneShown';
 export { activeTreeRootNodeId } from './tree';
@@ -27,8 +28,9 @@ import { inspectOriginalTurn, turnErrorAction } from './turnErrorRecovery';
 import { buildResumePrompt, interruptionCauseOfKind } from './turnInterruption';
 import { createBackgroundTurnBinding } from './observeChatStream';
 import { createBackgroundTurnTransport } from './backgroundTurnTransport';
+import { requireRunningWorkConnections } from './runningWorkStore';
 import type { ReplayGapInstall } from '../services/api/stream';
-import { visibleMessageText } from './assistantBlocks';
+import { assistantPersistenceContent, visibleMessageText } from './assistantBlocks';
 import * as perf from '../services/perf';
 import { startupMarkOnce } from '../services/startupTrace';
 import { TreePrefetchContext } from './treePrefetch';
@@ -51,9 +53,12 @@ export { WINDOW_ID } from '../config/windowIdentity';
 import { useFocusedNodeSeen, useShownNodesSeen } from './useCompletionSeen';
 import { useShownFailuresSeen } from './useFailureSeen';
 import { usePanePresenceIntegration } from './usePanePresenceIntegration';
-import { agentRunPaneId, DEFAULT_BROWSER_URL, pagePaneId, normalizeBrowserUrl, parseSourceLocation, singletonPaneId, uniquePaneId, type PaneItem, type PaneLauncherChoice } from './paneItems';
-import type { AgentResourceIdentity } from './agentIdentity';
-import { knownAgentRunName } from './agentRunNotifications';
+import {
+  DEFAULT_BROWSER_URL, DEFAULT_REVIEW_VIEW, pagePaneId, normalizeBrowserUrl, parseSourceLocation, reviewPaneSourceKey, singletonPaneId, uniquePaneId,
+  type PaneItem, type PaneLauncherChoice, type ReviewPaneItem, type ReviewPaneSource,
+} from './paneItems';
+import { boundReviewPaneId } from './boundReviewPanes';
+import { knownAgentRunParentNodeId, openAgentRun } from './agentRunNotifications';
 import { getElectron } from '../lib/electronBridge';
 import { closeTerminal } from '../services/api/terminals';
 import { TERMINAL_CLIENT_ID, terminalPaneFields, terminalTargetForPane, terminalTargetForWorkspace } from './terminalTarget';
@@ -63,7 +68,7 @@ import { useAgentModeCatalog } from '../hooks/useAgentModeCatalog';
 import { useWorkspacePrewarm } from '../hooks/useWorkspacePrewarm';
 import { useArtifactWatch } from '../hooks/useArtifactWatch';
 import { isPhoneLayout } from '../hooks/usePhoneLayout';
-import { NODE_ACTIVITY_ACTIONS, reduceNodes, reduceProject, sentMessages } from './chatReducers';
+import { NODE_ACTIVITY_ACTIONS, reduceNodes, reduceProject, sentMessages, touchNodeTree } from './chatReducers';
 import { clearSendPreview, showSendPreview } from './sendPreview';
 import { prependToDraft } from './composerDraft';
 import {
@@ -87,16 +92,21 @@ import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isVisibleConversationNode } from './conversationVisibility';
 import { selectableTreeIds } from './sidebarSelectors';
 import { rememberUserWorkspace, userWorkspaceToReturnTo } from './assistant/userWorkspace';
-import { isNodeShownInWindow, isPaneShownInWindow } from './attention/targetVisibility';
-import { isServerAttentionActive, subscribeServerAttention, type AttentionIntent as ServerAttentionIntent } from '../services/serverAttention';
+import { isNodeShownInWindow } from './attention/targetVisibility';
+import { isConversationAttentionRecord, isServerAttentionActive, subscribeServerAttention, type AttentionIntent as ServerAttentionIntent } from '../services/serverAttention';
 import { activeServerAttentionRecord } from '../services/serverAttentionStore';
+import { rendererTimeOf } from '../services/backendClock';
 import { getCompanionAssistant, isCompanionNodeId, noteCompanionTurnEnded } from './companion/companionStore';
 import { closeCompanionPanel, getCompanionPanelState, openCompanionPanel, useCompanionPanelShownNodeIds } from './companion/companionPanel';
 import { requestOpenCompanionTarget, requestOpenScheduledRun } from './attentionOpenRequests';
-import { isAwaitingUserInput } from './askUserSelectors';
+import { heldByWaitQueue } from './askUserSelectors';
+import { noteEndedWaits } from './endedWaits';
 import { companionNameNow } from './companion/companionName';
 import { companionPostRunId, isCheckinNodeId, type SkillMessageMetadata } from 'michi-shared';
 import { captureMetaAgentTurnContext, mergeMetaAgentTurnContexts, withCarriedRefs } from '../services/api/assistant';
+import { usePersonWaitingBeacon } from './personWaitingBeacon';
+import { NodeChangeTracker, touchedNodeIds } from './nodeChanges';
+import { NodeStatusIndex, NodeStatusIndexContext } from './nodeStatusIndex';
 import { takeSourceJumpInto } from './sourceNav/sourceNav';
 import { refreshMetaAgent } from './metaAgent/useMetaAgent';
 import { quoteSourceOf } from './assistant/assistantContext';
@@ -121,12 +131,14 @@ import { abortableDelay, sleep } from '../utils/sleep';
 import {
   BackgroundGapRetries,
   backgroundReplayCursor,
+  nextTurnSeq,
   installBackendWorkspaceNode,
   readAndInstallNode,
   reconcileBackgroundWorkspaceSnapshot,
   type BackgroundReplayGap,
 } from './backgroundGapReconcile';
 import { SCHEDULED_JOB_RUN_WINDOW_EVENT, SCHEDULED_JOBS_CHANGED_WINDOW_EVENT, latestTurnIsScheduled } from './scheduledRunNotice';
+import { latestReplyIsSilentCollaboration } from './completionFacts';
 import type { StreamHandlers } from '../services/chatStreamEvents';
 import type { CreateChildChatOptions } from './chatTypes';
 import { backendEntityId, mapBackendPayload, remoteEntityIdentity } from '../config/backendIdentity';
@@ -304,7 +316,6 @@ export const HIGH_FREQ_ACTIONS: ReadonlySet<ChatAction['type']> = new Set([
 ]);
 
 interface AgentRunPaneActions {
-  openAgentRunPane: (identity: AgentResourceIdentity, workspaceId: string, title?: string) => string;
   openPagePane: (page: { pageId: string; workspaceId: string; backendConnectionId: string; title?: string }) => string;
   /**
    * Show a node where it lives: its workspace and thread, on the Dashboard,
@@ -313,7 +324,7 @@ interface AgentRunPaneActions {
    */
   revealNode: (nodeId: string, opts?: { workspaceId?: string; messageId?: string }) => boolean;
   /** Open a thread the backend created (scheduled run); false if it cannot be found. */
-  revealBackendNode: (workspaceId: string, nodeId: string) => Promise<boolean>;
+  revealBackendNode: (workspaceId: string, nodeId: string, treeIdHint?: string | null) => Promise<boolean>;
 }
 
 interface WorkspaceSnapshotActions {
@@ -785,7 +796,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // lands on the Dashboard. Assigned below, once the nav actions exist; held in
   // a ref because the stream handlers are built earlier in this component.
   const revealNodeRef = useRef<(nodeId: string) => boolean>(() => false);
-  const openAgentRunPaneRef = useRef<(identity: AgentResourceIdentity, workspaceId: string, title?: string) => string>(() => '');
   // Threads created by scheduled runs. In the desktop app their notifications
   // come from Electron main (with click-to-open), so per-turn renderer
   // notifications for them are suppressed to avoid duplicates.
@@ -809,15 +819,27 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const sendMessageRef = useRef<(nodeId: string, text: string, meta?: UserSendMeta) => void>(() => {});
 
   const nodesRef = useRef(nodes);
+  // A person's queued messages keep their place ahead of agent turns queued on the chat (personWaitingBeacon).
+  usePersonWaitingBeacon(nodes);
   // Draft edits keep structural subscribers quiet, but still need durable saves.
   const dirtyDraftNodeIdsRef = useRef(new Set<string>());
-  const lastNotifiedNodesRef = useRef(nodes);
+  // The nodes changed since the last commit's notifications: the ids each
+  // dispatch's action names, or a full comparison after any other write.
+  const nodeChangesRef = useRef<NodeChangeTracker | null>(null);
+  nodeChangesRef.current ??= new NodeChangeTracker(nodes);
+  // Which nodes stream, ask, failed, are trashed or unread, kept from the
+  // nodes that change (see nodeStatusIndex.ts); read through nodeStatusHooks.
+  const statusIndexRef = useRef<NodeStatusIndex | null>(null);
+  statusIndexRef.current ??= new NodeStatusIndex(() => nodesRef.current);
   const nodeSubscribersRef = useRef<Map<string, Set<() => void>>>(new Map());
   const storeSubscribersRef = useRef<Set<() => void>>(new Set());
   // Bumps on every non-HIGH_FREQ dispatch. Streamed-token commits keep it
   // still so structural consumers (useStructuralSelector, Task 4) skip work
   // each frame. Locked by chatStore.structural.test.tsx.
   const structureVersionRef = useRef(0);
+  // For writes that bypass dispatch: they must move it whenever they change a
+  // structural field or which nodes exist (structuralWrites.test.tsx).
+  const bumpStructureVersion = useCallback(() => { structureVersionRef.current += 1; }, []);
   const lastNotifiedStructureVersionRef = useRef(0);
   const structureSubscribersRef = useRef<Set<() => void>>(new Set());
   /**
@@ -837,24 +859,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }
     listeners.forEach((listener) => listener());
   }, []);
-
-  const notifyChangedNodeSubscribers = useCallback(
-    (
-      prev: Record<string, ChatNodeState>,
-      next: Record<string, ChatNodeState>,
-    ) => {
-      if (prev === next) return;
-      const changed = new Set<string>();
-      for (const id of Object.keys(prev)) {
-        if (prev[id] !== next[id]) changed.add(id);
-      }
-      for (const id of Object.keys(next)) {
-        if (!(id in prev)) changed.add(id);
-      }
-      if (changed.size > 0) notifyNodeSubscribers(changed);
-    },
-    [notifyNodeSubscribers],
-  );
 
   const nodeStore = useMemo<ChatNodeStoreValue>(
     () => ({
@@ -943,10 +947,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }
     if (item?.kind === 'browser') getElectron()?.browserDestroy?.(item.surfaceId);
     if (item) removePaneItem(paneId);
+    // A chat's bound Review closes with it (paneState drops it from the slot).
+    const review = boundReviewPaneId(paneId);
+    if (paneItemsRef.current[review]) removePaneItem(review);
 
-    const remaining = openPanes.filter((id) => id !== paneId);
+    const remaining = openPanes.filter((id) => id !== paneId && id !== review);
     closePaneState(paneId);
-    if (focusedPane === paneId) viewPane(paneAfterClose(slotPanes ?? [], paneId));
+    if (focusedPane === paneId || focusedPane === review) viewPane(paneAfterClose((slotPanes ?? []).filter((id) => id !== review), paneId));
     else if (focusedNodeId === paneId) viewPane(focusedPane);
     // The assistant's hidden workspace is active only while its conversation
     // is open as a pane: closing that pane (×, ⌘W, ⌘J back to the panel)
@@ -988,11 +995,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // structureSubscribersRef) are also intentionally omitted — refs are stable
   // by definition and adding them would make the gate self-defeating.
   useEffect(() => {
-    const prev = lastNotifiedNodesRef.current;
+    const changes = nodeChangesRef.current!;
     const next = nodesRef.current;
-    if (prev === next) return;
-    lastNotifiedNodesRef.current = next;
-    notifyChangedNodeSubscribers(prev, next);
+    if (changes.from === next) return;
+    // Per animation frame while a reply streams: only the nodes the
+    // dispatches since the last commit named, unless something else wrote.
+    const changed = changes.take(next).ids;
+    if (changed.size > 0) notifyNodeSubscribers(changed);
     storeSubscribersRef.current.forEach((l) => l());
 
     // Structural channel: only fire when the version actually advanced since
@@ -1003,7 +1012,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       lastNotifiedStructureVersionRef.current = v;
       structureSubscribersRef.current.forEach((l) => l());
     }
-  }, [nodes, notifyChangedNodeSubscribers]);
+    // Each status slice tells its readers only when it changed.
+    statusIndexRef.current!.commit();
+  }, [nodes, notifyNodeSubscribers]);
 
   // One tree read pool for the provider: hydration hands it the visible remote
   // thread's boot read, the lazy loader and self-heal read through it, and every
@@ -1093,6 +1104,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       && backendConnectionIdForWorkspace(a.projectId) === agentStatusConnectionRef.current
       ? { ...a, serviceTier: agentStatusRef.current?.defaultServiceTier ?? undefined } : a);
     nodesRef.current = next;
+    const touched = touchedNodeIds(a);
+    nodeChangesRef.current!.note(previous, next, touched);
+    statusIndexRef.current!.note(previous, next, touched);
+    // Before the structural version moves: Today reads it in the commit that clears the wait.
+    if ('nodeId' in a) noteEndedWaits(a.nodeId, previous[a.nodeId], next[a.nodeId]);
     if ('nodeId' in a && previous[a.nodeId]?.composerDraft !== next[a.nodeId]?.composerDraft) {
       dirtyDraftNodeIdsRef.current.add(a.nodeId);
     }
@@ -1120,15 +1136,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const nodeId =
         'nodeId' in a ? a.nodeId : 'parentNodeId' in a ? a.parentNodeId : undefined;
       if (!nodeId) return;
-      const now = Date.now();
-      setProjects((prev) =>
-        prev.map((p) => {
-          if (!p.chatIds.includes(nodeId)) return p;
-          const treeId = findTreeIdForNode(nodeId, p);
-          if (!treeId) return p;
-          return reduceProject(p, { type: 'touch-tree', treeId, now });
-        }),
-      );
+      // No new forest when the touch changes nothing: every projects consumer would re-render for it.
+      const forest = touchNodeTree(projectsRef.current, nodeId, next[nodeId]?.projectId, Date.now());
+      if (forest !== projectsRef.current) setProjects(forest);
     }
   }, []);
 
@@ -1278,6 +1288,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     return true;
   }, [commitBackendInstall, pendingBackendDeletes]);
 
+  // The backends' running-work lists answer only once every connection the
+  // workspaces name sent one, a remote still shown from the cache included
+  // (runningWorkStore).
+  const runningWorkConnectionsKey = useMemo(
+    () => Array.from(new Set([LOCAL_BACKEND_CONNECTION_ID, ...projects.map(projectConnectionId)])).sort().join('|'),
+    [projects],
+  );
+  useEffect(() => { requireRunningWorkConnections(runningWorkConnectionsKey.split('|')); }, [runningWorkConnectionsKey]);
+
   // A remote shown from the local cache opens its feed once its own metadata
   // replaced the copy (that install changes `projects`): the feed's opening
   // cursor is then checked against a real hydration read, as at any boot.
@@ -1299,6 +1318,17 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         const project = projectsRef.current.find((candidate) => candidate.id === node.projectId);
         return (project ? projectConnectionId(project) : LOCAL_BACKEND_CONNECTION_ID) === connectionId;
       };
+      const nodeForChat = (chatId: string, envelopeNodeId?: string): ChatNodeState | undefined => {
+        const byEnvelope = envelopeNodeId ? nodesRef.current[envelopeNodeId] : undefined;
+        return byEnvelope && (byEnvelope.chatId === chatId || byEnvelope.nodeId === chatId) && belongsToConnection(byEnvelope)
+          ? byEnvelope
+          : Object.values(nodesRef.current).find(
+              (candidate) => candidate.chatId === chatId && belongsToConnection(candidate),
+            );
+      };
+      // The holes this feed reopened for. One the reopened feed brings again
+      // is let through, as before, rather than reopened for again and again.
+      const resyncedHoles = new Set<string>();
       const transport = createBackgroundTurnTransport({
         connectionId,
         cursorSnapshot: () => {
@@ -1313,14 +1343,25 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           return cursors;
         },
         onReplayGap: reconcileBackgroundGap,
-        // Scheduling is local-only; remote feeds never carry these frames.
-        onScheduledJobRun: connectionId === LOCAL_BACKEND_CONNECTION_ID
-          ? (event) => scheduledJobRunHandlerRef.current(event)
-          : undefined,
+        resyncFor: ({ chatId, nodeId, turnId, seq }) => {
+          const node = chatId ? nodeForChat(chatId, nodeId) : undefined;
+          // A chat this window does not hold is discovered; one it streams in
+          // the foreground is that stream's.
+          if (!node || !turnId || typeof seq !== 'number' || cancelFns.current[node.nodeId]) return false;
+          const next = nextTurnSeq(node, turnId);
+          if (seq <= next) return false;
+          const hole = `${chatId}\u0000${turnId}\u0000${next}`;
+          if (resyncedHoles.has(hole)) return false;
+          if (resyncedHoles.size >= 256) resyncedHoles.clear();
+          resyncedHoles.add(hole);
+          return true;
+        },
+        // Each machine runs its own jobs; a remote frame's job and run ids are scoped to its connection.
+        onScheduledJobRun: (event) => scheduledJobRunHandlerRef.current(scopeScheduledJobRunEvent(connectionId, event)),
         // The Scheduled page refreshes on this.
-        onScheduledJobsChanged: connectionId === LOCAL_BACKEND_CONNECTION_ID
-          ? (event) => window.dispatchEvent(new CustomEvent(SCHEDULED_JOBS_CHANGED_WINDOW_EVENT, { detail: event }))
-          : undefined,
+        onScheduledJobsChanged: (event) => window.dispatchEvent(new CustomEvent(SCHEDULED_JOBS_CHANGED_WINDOW_EVENT, {
+          detail: scopeScheduledJobsChangedEvent(connectionId, event),
+        })),
         onWorkspaceStructureChanged: (event) => structureFeedHandlerRef.current(connectionId, event),
         // Back after a disconnect, the backend may be another build: what it
         // advertised is read again before it is relied on (workspacePersistence).
@@ -1330,12 +1371,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           if (connectionId === agentStatusConnectionRef.current) window.dispatchEvent(new Event('michi:reload-agent-status'));
         },
         handlersForChat: (chatId, envelopeNodeId) => {
-          const byEnvelope = envelopeNodeId ? nodesRef.current[envelopeNodeId] : undefined;
-          const node = byEnvelope && (byEnvelope.chatId === chatId || byEnvelope.nodeId === chatId) && belongsToConnection(byEnvelope)
-            ? byEnvelope
-            : Object.values(nodesRef.current).find(
-                (candidate) => candidate.chatId === chatId && belongsToConnection(candidate),
-              );
+          const node = nodeForChat(chatId, envelopeNodeId);
           // A conversation another device started after this window loaded:
           // install it from the backend so it shows up without a reload.
           if (!node) return unknownBackendChatRef.current(connectionId, chatId, envelopeNodeId);
@@ -1648,12 +1684,22 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             nodeId: target.nodeId ? backendEntityId(conn, target.nodeId) : null, workspaceId, backendConnectionId: conn };
       }
     };
+    /** A wait the record tells of that AskUserNotice already shows. */
+    const heldServerWait = (intent: ServerAttentionIntent, target: ReturnType<typeof localTarget>): boolean => {
+      const kind = intent.reason === 'question' ? 'question' : intent.reason === 'approval' ? 'approval' : null;
+      if (!kind) return false;
+      if (target.type === 'scheduled_run') return target.nodeId !== null && heldByWaitQueue(nodesRef.current[target.nodeId], kind);
+      return target.type === 'node' && isConversationAttentionRecord(intent) && heldByWaitQueue(nodesRef.current[target.nodeId], kind);
+    };
     const inView = (target: ReturnType<typeof localTarget>): boolean => {
       switch (target.type) {
         case 'node':
           return isNodeShownInWindow(target.nodeId, openPanesRef.current);
-        case 'agent_run':
-          return isPaneShownInWindow(agentRunPaneId(target.backendConnectionId, target.runId), openPanesRef.current);
+        case 'agent_run': {
+          // A Run shows in the conversation that started it.
+          const parent = knownAgentRunParentNodeId({ backendConnectionId: target.backendConnectionId, id: target.runId });
+          return parent !== null && isNodeShownInWindow(backendEntityId(target.backendConnectionId, parent), openPanesRef.current);
+        }
         case 'scheduled_run':
           return target.nodeId !== null && isNodeShownInWindow(target.nodeId, openPanesRef.current);
         case 'agent': {
@@ -1679,14 +1725,17 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         return;
       }
       if (target.type === 'scheduled_run' && serverTarget.type === 'scheduled_run') {
-        if (local) requestOpenScheduledRun({ runId: serverTarget.runId, jobId: serverTarget.jobId, workspaceId: serverTarget.workspaceId, nodeId: serverTarget.nodeId });
-        else if (target.nodeId) revealNodeRef.current(target.nodeId);
+        // Any machine's run opens where it shows, by renderer ids (a remote one's scoped to its connection).
+        const scoped = (id: string) => backendEntityId(target.backendConnectionId, id);
+        requestOpenScheduledRun({
+          runId: scoped(serverTarget.runId), jobId: scoped(serverTarget.jobId), workspaceId: scoped(serverTarget.workspaceId),
+          nodeId: serverTarget.nodeId === null ? null : scoped(serverTarget.nodeId),
+        });
         return;
       }
       if (target.type !== 'agent_run') return;
-      // The pane is named for its agent (the notice's title says what happened), else the default.
-      const run = { backendConnectionId: target.backendConnectionId, id: target.runId };
-      openAgentRunPaneRef.current(run, target.workspaceId, knownAgentRunName(run));
+      // In its conversation's Background work drawer, as that conversation's subagent.
+      openAgentRun({ backendConnectionId: target.backendConnectionId, id: target.runId }, target.workspaceId);
     };
     return subscribeServerAttention((intent, presentation) => {
       const target = localTarget(intent.target);
@@ -1703,14 +1752,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         osNotification: presentation.claimed ? 'auto' : 'never',
         isTargetVisible: () => inView(target),
         isStillCurrent: () => activeServerAttentionRecord(target.backendConnectionId, intent.serverId) !== undefined,
-        // A question this window holds is in AskUserNotice already: no toast saying it again.
-        showToast: () => !(intent.reason === 'question' && target.type === 'node'
-          && isAwaitingUserInput(nodesRef.current[target.nodeId])),
+        // A question or tool approval this window holds is in AskUserNotice already: no
+        // toast saying it again. Only the conversation's own record (a workflow's waits
+        // are not in the notice), or a scheduled run's record of its thread's wait.
+        showToast: () => !heldServerWait(intent, target),
         onOpen: () => {
           try {
             openTarget(target, intent.target);
           } catch (error) {
-            // Its workspace is not loaded in this window (openAgentRunPane selects a loaded one itself).
+            // Its workspace is not loaded in this window.
             console.warn('[attention] could not open the notice target', error);
           }
         },
@@ -1810,12 +1860,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       if (treeId) {
         for (const child of spawned) appendPaneInTree(projectId, treeId, child.nodeId);
       }
-      // The backend started each child's first turn before this frame, so its
-      // turn_start may have come while this window did not have the child yet.
-      // An empty child is read as the backend has it; a running turn is read when it ends.
-      for (const child of spawned) {
-        if ((nodesRef.current[child.nodeId]?.messages.length ?? 0) > 0) continue;
-        void installBackendNodeRef.current(projectId, child.nodeId, true).catch(() => {});
+      // The backend started each child's first turn before this frame, so the
+      // feed brought its first frames while this window did not hold the
+      // child. Reopened now, it names the children, and the backend sends each
+      // a replay gap: its turn so far, then the frames after it, live.
+      const transport = backgroundTransportRef.current.get(owningProject ? projectConnectionId(owningProject) : LOCAL_BACKEND_CONNECTION_ID);
+      if (transport) {
+        transport.resync();
+      } else {
+        for (const child of spawned) void installBackendNodeRef.current(projectId, child.nodeId, true).catch(() => {});
       }
     },
     onPermissionResolved: (data) => {
@@ -1823,13 +1876,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       dismissAnsweredAttention(nodeId);
     },
     onPermissionRequest: (data) => {
-      dispatch({ type: 'permission-request', nodeId, permission: data });
+      dispatch({ type: 'permission-request', nodeId, permission: { ...data, since: rendererTimeOf(data.observedAt, data.assistantId) } });
       // The agent's conversation V notifies like any other, under its name (DESIGN-v2 §1.5).
+      // In the window, the Needs you notice (AskUserNotice) shows the approval: no toast repeats it.
       presentNodeAttention(nodeId, {
         kind: 'needs_input',
         ...approvalAttentionCopy(data.title),
         ...(isAssistantConversation(projectsRef.current, nodeId) ? { title: companionNoticeTitle('approval') } : {}),
         isStillCurrent: () => nodesRef.current[nodeId]?.pendingPermission?.requestId === data.requestId,
+        showToast: () => !heldByWaitQueue(nodesRef.current[nodeId], 'approval'),
       });
     },
     onUserInputRequest: (data) => {
@@ -1837,7 +1892,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         type: 'user-input-request',
         nodeId,
         assistantId: data.assistantId,
-        userInput: { requestId: data.requestId, interactionId: data.interactionId, questions: data.questions, answers: [] },
+        userInput: { requestId: data.requestId, interactionId: data.interactionId, questions: data.questions, answers: [], since: rendererTimeOf(data.observedAt, data.assistantId) },
       });
       // The ask card renders inline in one pane's transcript, invisible when
       // that pane is closed or in another thread; the policy speaks unless
@@ -1854,7 +1909,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           return !!nodesRef.current[nodeId]
             && !(pending?.requestId === data.requestId && (pending.resolved || pending.interrupted));
         },
-        showToast: () => !isAwaitingUserInput(nodesRef.current[nodeId]),
+        showToast: () => !heldByWaitQueue(nodesRef.current[nodeId], 'question'),
       });
     },
     onUserInputResolved: (data) => {
@@ -1981,6 +2036,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         ...(skill ? { skill } : {}),
         ...(metaAgentContext !== undefined ? { metaAgentContext } : {}),
         ...(meta?.blockAnswer ? { blockAnswer: meta.blockAnswer } : {}),
+        ...(meta?.agentRunWake ? { agentRunWake: meta.agentRunWake } : {}),
       });
       // A send that has to wait shows at once, as a running turn the pane can
       // Stop. A `/name`, which may run as a command instead, and a skill's
@@ -2213,6 +2269,32 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         });
       };
 
+      const setupController = new AbortController();
+      // A card's answer goes once it is stored (UserSendMeta.sendAfter). It
+      // waits as the sends above do, shown and holding other sends back,
+      // while the session is made ready: the store and ensure-session share
+      // one round trip. A store that lost or failed ends the send unseen.
+      let ensuring: ReturnType<typeof ensureRuntimeSession> | undefined;
+      if (meta?.sendAfter) {
+        preparingSends.current.add(nodeId);
+        previewSend();
+        if (!command) {
+          ensuring = ensureRuntimeSession(setupController.signal);
+          ensuring.catch(() => {}); // read where it is awaited, below
+        }
+        let go = false;
+        try { go = await meta.sendAfter; } catch { go = false; }
+        finally { if (!stopped) preparingSends.current.delete(nodeId); }
+        const now = nodesRef.current[nodeId];
+        if (stopped || !go || !now || now.status === 'streaming') {
+          setupController.abort();
+          if (stopped) return;
+          if (!go || !now) { endPreview(); return; }
+          rejectSend();
+          return;
+        }
+      }
+
       if (command) {
         commandsInFlightRef.current.add(nodeId);
         dispatch({ type: 'command-result', nodeId, result: { command: command.name, status: 'running', message: 'Running…' } });
@@ -2230,6 +2312,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           return executeComposerCommand(nodeId, command);
         })().then((result) => {
           if (result.sessionState) dispatch({ type: 'session-state', nodeId, state: result.sessionState });
+          if (typeof result.contextUsagePercentage === 'number') {
+            dispatch({ type: 'context-usage', nodeId, contextUsagePercentage: result.contextUsagePercentage });
+          }
           dispatch({ type: 'command-result', nodeId, result: { command: command.name,
             status: result.success ? 'completed' : 'error', message: result.message } });
           commandsInFlightRef.current.delete(nodeId);
@@ -2271,7 +2356,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       let outgoingText = wireText;
       const tEnsureStart = perf.now();
       // The empty assistant's loading dots cover session setup as well.
-      const setupController = new AbortController();
       let setupCancelled = false;
       const cancelSetup = () => {
         if (setupCancelled) return;
@@ -2292,7 +2376,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       try {
         if (!owningProject) throw new Error('workspace not found for node');
         if (meta?.permissionMode && !n.permissionMode) dispatch({ type: 'set-permission-mode', nodeId, mode: meta.permissionMode, approveForMe: meta.approveForMe });
-        const ensured = await ensureRuntimeSession(setupController.signal);
+        const ensured = await (ensuring ?? ensureRuntimeSession(setupController.signal));
         // Aborting the HTTP wait does not undo the server's native binding.
         // A late response must never send the cancelled prompt or bind over a newer turn.
         if (setupCancelled) return;
@@ -2348,6 +2432,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           message: branchMessage ?? ((err as Error).name === 'TimeoutError'
             ? 'Session connection timed out. The original session binding is retained; please retry.'
             : (err as Error).message || 'failed to ensure chat session'),
+          // A login problem the backend tagged: the pane offers Test Connection.
+          ...(branchCode === 'auth' || branchCode === 'login_required' ? { errorKind: branchCode } : {}),
         });
         delete assistantTextBufs.current[assistantId];
         return;
@@ -2405,6 +2491,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           ...(meta?.mentions?.length ? { mentions: meta.mentions } : {}),
           ...(metaAgentContext?.refs?.length ? { companionRefs: metaAgentContext.refs } : {}),
           ...(meta?.blockAnswer ? { blockAnswer: meta.blockAnswer } : {}),
+          ...(meta?.agentRunWake ? { agentRunWake: meta.agentRunWake } : {}),
         },
         ...(skillSend ? { skill: { id: skillSend.skill.id, name: skillSend.skill.name, args: skillArgs } } : {}),
         ...(skillSend && slashRuntimeId ? {
@@ -2443,6 +2530,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setProjects,
     setActiveProjectId,
     setNodes,
+    bumpStructureVersion,
   });
 
   const createChildChat = useCallback(
@@ -2579,6 +2667,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           throw new Error('cross-workspace merge');
         }
       }
+      const sourceProject = projects.find((p) => p.id === projectId)!;
+      const sourceTrees = new Set(sourceNodeIds.map((sid) => findTreeIdForNode(sid, sourceProject)));
+      if (sourceTrees.size !== 1 || sourceTrees.has(null)) {
+        toast.error(MERGE_ONE_THREAD);
+        throw new Error('cross-thread merge');
+      }
       const nodeId = newNodeId(projectId);
       const treeId = backendEntityId(backendConnectionIdForWorkspace(projectId), `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
       const now = Date.now();
@@ -2653,11 +2747,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // it. Null when there is nothing left to rerun.
   const completeNodeHistory = useCallback(
     async (nodeId: string, fromIndex?: number): Promise<{ node: ChatNodeState; fromIndex?: number } | null> => {
-      const anchor = fromIndex === undefined ? undefined : nodesRef.current[nodeId]?.messages[fromIndex]?.id;
+      const before = nodesRef.current[nodeId];
+      const anchor = fromIndex === undefined ? undefined : before?.messages[fromIndex]?.id;
       try { await ensureCompleteHistory([nodeId]); }
       catch (error) { toast.error((error as Error).message); return null; }
       const node = nodesRef.current[nodeId];
       if (!node || node.status === 'streaming') return null;
+      // The page may already contain another turn. A click on the old
+      // interruption must not continue (or rerun) the one that replaced it.
+      if (before?.errorTurnId && interruptionCauseOfKind(before.errorKind) && before.errorTurnId !== node.errorTurnId) return null;
       if (fromIndex === undefined) return { node };
       const found = node.messages.findIndex(message => message.id === anchor);
       return found < 0 ? null : { node, fromIndex: found };
@@ -2799,6 +2897,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       void startStream(nodeId, wire, undefined, {
         ...meta,
         ...(sourceMsg.skill ? { skill: sourceMsg.skill } : {}),
+        // Michi's wake prompt sent again is still Michi's, not the person's.
+        ...(sourceMsg.agentRunWake ? { agentRunWake: sourceMsg.agentRunWake } : {}),
         // A model/effort picked after the failure applies to the retry,
         // the same way it would to a fresh send.
         ...binding,
@@ -2957,16 +3057,17 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }
   }, [dispatch]);
 
-  const resolvePermission = useCallback((nodeId: string, optionId: string) => {
+  const resolvePermission = useCallback((nodeId: string, optionId: string): Promise<boolean> => {
     const node = nodesRef.current[nodeId];
-    if (!node?.chatId || !node.pendingPermission) return;
+    if (!node?.chatId || !node.pendingPermission) return Promise.resolve(false);
     const requestId = node.pendingPermission.requestId;
-    if (!node.pendingPermission.options.some((option) => option.optionId === optionId && !option.disabled)) return;
-    void respondToPermission(node.chatId, requestId, optionId)
+    if (!node.pendingPermission.options.some((option) => option.optionId === optionId && !option.disabled)) return Promise.resolve(false);
+    return respondToPermission(node.chatId, requestId, optionId)
       .then(() => {
         if (nodesRef.current[nodeId]?.pendingPermission?.requestId === requestId) dispatch({ type: 'permission-resolved', nodeId });
+        return true;
       })
-      .catch(() => toast.error('Failed to send permission response'));
+      .catch(() => { toast.error('Couldn’t send your answer. Try again.'); return false; });
   }, [dispatch]);
 
   const denyPermission = useCallback((nodeId: string) => {
@@ -3268,6 +3369,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     nodesRef,
     setProjects,
     setNodes,
+    bumpStructureVersion,
     sameTree,
     newNodeId,
     ensureCompleteHistory,
@@ -3289,28 +3391,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     return item.id;
   }, [openPaneInTree, registerPaneItem]);
 
-  const openAgentRunPane = useCallback((
-    identity: AgentResourceIdentity,
-    workspaceId: string,
-    title = 'Agent Run',
-  ): string => {
-    const project = projectsRef.current.find((candidate) => candidate.id === workspaceId && !candidate.deletedAt);
-    if (!project) throw new Error('Agent Run workspace is not available');
-    if (activeProjectIdRef.current !== workspaceId) selectProject(workspaceId);
-    const id = agentRunPaneId(identity.backendConnectionId, identity.id);
-    const item: PaneItem = {
-      id,
-      kind: 'agent-run',
-      projectId: workspaceId,
-      treeId: null,
-      title,
-      createdAt: Date.now(),
-      backendConnectionId: identity.backendConnectionId,
-      runId: identity.id,
-    };
-    return revealPane(item, { projectId: workspaceId, treeId: project.activeTreeId });
-  }, [revealPane, selectProject]);
-  openAgentRunPaneRef.current = openAgentRunPane;
 
   const openPagePane = useCallback((page: { pageId: string; workspaceId: string; backendConnectionId: string; title?: string }): string => {
     const host = projectsRef.current.find((candidate) => candidate.id === activeProjectIdRef.current && !candidate.deletedAt);
@@ -3418,6 +3498,64 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       anchorNodeId,
     });
   }, [activeProjectId, revealPane]);
+
+  /** The Review pane on the active workspace's checkout, where a workflow's Apply put its changes (U12). */
+  const openReviewPane = useCallback((): string => {
+    if (!activeProjectId) throw new Error('No active project');
+    const project = projectsRef.current.find((candidate) => candidate.id === activeProjectId);
+    return revealPane({
+      id: uniquePaneId('review'),
+      kind: 'review',
+      projectId: activeProjectId,
+      treeId: project?.activeTreeId ?? null,
+      title: 'Review',
+      createdAt: Date.now(),
+    });
+  }, [activeProjectId, revealPane]);
+
+  /**
+   * Open `chatNodeId`'s Review beside it in the active slot, focused: on
+   * `source` (else the one it shows), at `options.file` (null: the Overview).
+   * The chat opens first when it is not open. Null when the chat is not in the
+   * active workspace or there is nothing to review.
+   */
+  const openBoundReview = useCallback((chatNodeId: string, source?: ReviewPaneSource, options?: { file?: string | null }): string | null => {
+    const node = nodesRef.current[chatNodeId];
+    if (!node || node.deletedAt || node.projectId !== activeProjectIdRef.current) return null;
+    const project = projectsRef.current.find((candidate) => candidate.id === node.projectId && !candidate.deletedAt);
+    if (!project) return null;
+    const id = boundReviewPaneId(chatNodeId);
+    const current = paneItemsRef.current[id];
+    const prior = current?.kind === 'review' ? current : undefined;
+    const nextSource = source ?? prior?.source;
+    if (!nextSource) return null;
+    const sameSource = !!prior?.source && reviewPaneSourceKey(prior.source) === reviewPaneSourceKey(nextSource);
+    const view = { ...(prior?.view ?? DEFAULT_REVIEW_VIEW) };
+    if (options && 'file' in options) {
+      if (options.file) view.file = options.file;
+      else delete view.file;
+    } else if (!sameSource) delete view.file;
+    const item: ReviewPaneItem = {
+      id,
+      kind: 'review',
+      projectId: project.id,
+      treeId: project.activeTreeId,
+      title: 'Review',
+      createdAt: prior?.createdAt ?? Date.now(),
+      ...(prior?.width !== undefined ? { width: prior.width } : {}),
+      boundNodeId: chatNodeId,
+      // A CR whose pair the pane already resolved keeps it when reopened by id alone.
+      source: sameSource && prior?.source ? prior.source : nextSource,
+      view,
+    };
+    registerPaneItem(item);
+    // The chat first: the slot keeps a Review only beside its chat.
+    openPaneInTree(project.id, project.activeTreeId, chatNodeId);
+    openPaneInTree(project.id, project.activeTreeId, id);
+    setFocusedNodeIdState(null);
+    navPageEvent.dispatch({ page: 'dashboard' });
+    return id;
+  }, [openPaneInTree, registerPaneItem]);
 
   /** A conversation takes a launcher's slot and width, with focus; the launcher goes. */
   const takeLauncherSlot = useCallback((paneId: string, nodeId: string, width: number | undefined) => {
@@ -3542,7 +3680,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [openFilePane],
   );
 
-  const bumpStructureVersion = useCallback(() => { structureVersionRef.current += 1; }, []);
   const {
     deleteSubtree,
     deleteNode: deleteNodeRaw,
@@ -3755,6 +3892,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     if (scheduledNodeIdsRef.current.has(nodeId)) return;
     const node = nodesRef.current[nodeId];
     if (latestTurnIsScheduled(node?.messages)) return;
+    // Agents handing work to each other: only what one showed the user (show_to_user) calls them.
+    if (latestReplyIsSilentCollaboration(node)) return;
     // A check-in's post and first-run narration: the Companion's own notices
     // carry them, by its level (DESIGN-v2 §3.3). A reply in V does notify,
     // under the agent's name (the panel showing V counts as in view).
@@ -3767,7 +3906,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // Even the focused pane: with the window in the background, nobody sees it finish.
     presentNodeAttention(nodeId, {
       kind: 'finished',
-      ...completionAttentionCopy(threadName || node?.title),
+      ...completionAttentionCopy(threadName || node?.title, last?.role === 'assistant' ? assistantPersistenceContent(last) : undefined),
       ...(companion ? { title: companionNoticeTitle('reply') } : {}),
       // A queued follow-up that already started makes "finished" untrue.
       isStillCurrent: () => {
@@ -3783,7 +3922,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
    * e.g. a scheduled run or a conversation started on another device.
    * Resolves false when its workspace is not loaded.
    */
-  const installBackendNode = useCallback((workspaceId: string, nodeId: string, refresh: boolean): Promise<boolean> => {
+  const installBackendNode = useCallback((workspaceId: string, nodeId: string, refresh: boolean, treeIdHint?: string | null): Promise<boolean> => {
     const key = `${workspaceId}\u0000${nodeId}\u0000${refresh ? 'refresh' : 'install'}`;
     if (!refresh) {
       const finalRefresh = backendNodeInstallsRef.current.get(`${workspaceId}\u0000${nodeId}\u0000refresh`);
@@ -3799,9 +3938,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     const { signal } = request;
     const work = (async () => {
       if (nodesRef.current[nodeId] && !refresh) return true;
+      const project = projectsRef.current.find(candidate => candidate.id === workspaceId);
       const read = await readAndInstallNode({
         workspaceId,
         nodeId,
+        treeIdHint: (project ? findTreeIdForNode(nodeId, project) : null) ?? treeIdHint,
         attempts: BACKEND_NODE_INSTALL_ATTEMPTS,
         signal,
         readTimeoutMs: GAP_READ_TIMEOUT_MS,
@@ -3846,9 +3987,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   installBackendNodeRef.current = installBackendNode;
 
   /** Open a backend-created thread (from a notification), installing it first if needed. */
-  const revealBackendNode = useCallback(async (workspaceId: string, nodeId: string): Promise<boolean> => {
+  const revealBackendNode = useCallback(async (workspaceId: string, nodeId: string, treeIdHint?: string | null): Promise<boolean> => {
     if (!nodesRef.current[nodeId]) {
-      const installed = await installBackendNode(workspaceId, nodeId, false).catch(() => false);
+      const installed = await installBackendNode(workspaceId, nodeId, false, treeIdHint).catch(() => false);
       if (!installed || !nodesRef.current[nodeId]) return false;
     }
     return revealNode(nodeId, { workspaceId });
@@ -3898,7 +4039,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       if (nodesRef.current[nodeId]) return true;
       discoveredBackendNodesRef.current.set(nodeId, where.workspaceId);
       if (projectsRef.current.some((project) => project.id === where.workspaceId)) {
-        return installBackendNode(where.workspaceId, nodeId, false);
+        return installBackendNode(where.workspaceId, nodeId, false, where.treeId);
       }
       // Its workspace is new here too. A remote connection's new workspaces
       // arrive with that connection's own load.
@@ -3927,7 +4068,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     if (!event.nodeId) return;
     // Install on start so the run streams live; refresh on finish so the
     // final transcript is exact even if early frames arrived before install.
-    void installBackendNode(event.workspaceId, event.nodeId, event.phase === 'finished').catch(() => {});
+    void installBackendNode(event.workspaceId, event.nodeId, event.phase === 'finished', event.treeId).catch(() => {});
   }, [installBackendNode]);
   scheduledJobRunHandlerRef.current = handleScheduledJobRun;
 
@@ -4180,12 +4321,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
+      openReviewPane,
+      openBoundReview,
       adoptTerminalPane,
       adoptBackendTerminal,
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
-      openAgentRunPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4325,12 +4467,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
+      openReviewPane,
+      openBoundReview,
       adoptTerminalPane,
       adoptBackendTerminal,
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
-      openAgentRunPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4480,12 +4623,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
+      openReviewPane,
+      openBoundReview,
       adoptTerminalPane,
       adoptBackendTerminal,
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
-      openAgentRunPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4577,12 +4721,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openArtifactPane,
       openLauncherPane,
       activateLauncherPane,
+      openReviewPane,
+      openBoundReview,
       adoptTerminalPane,
       adoptBackendTerminal,
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
-      openAgentRunPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4604,7 +4749,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             <TreePrefetchContext.Provider value={prefetchTreeForNode}>
               <NodeMessagesContext.Provider value={ensureNodeMessages}>
                 <DeferredToolCallsContext.Provider value={deferredToolCallsRef.current}>
-                  <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
+                  <ChatContext.Provider value={value}>
+                    <NodeStatusIndexContext.Provider value={statusIndexRef.current}>{children}</NodeStatusIndexContext.Provider>
+                  </ChatContext.Provider>
                 </DeferredToolCallsContext.Provider>
               </NodeMessagesContext.Provider>
             </TreePrefetchContext.Provider>
@@ -4745,6 +4892,29 @@ export function useChatNodesSnapshot(): Record<string, ChatNodeState> {
 }
 
 /**
+ * `nodes`, a {@link useChatNodesSnapshot} read, held while the structure
+ * version stays still: the map the first render at the current version read.
+ * Like that hook it does not subscribe, so it renders nothing by itself;
+ * streamed tokens (HIGH_FREQ_ACTIONS) leave it the same object, so memos and
+ * callbacks keyed on it keep their identity while a turn streams. Outside a
+ * ChatProvider it returns `nodes`.
+ *
+ * Read only structural fields from it (see {@link useStructuralSelector} and
+ * chatReducers.structural.test.ts, which lists the fields): a node's message
+ * text in it can be older than the store's.
+ */
+export function useStructuralSnapshot(nodes: Record<string, ChatNodeState>): Record<string, ChatNodeState> {
+  const store = useContext(ChatNodeStoreContext);
+  const held = useRef<{ store: ChatNodeStoreValue; version: number; nodes: Record<string, ChatNodeState> } | null>(null);
+  if (!store) return nodes;
+  const version = store.getStructureVersion();
+  const last = held.current;
+  if (last && last.store === store && last.version === version) return last.nodes;
+  held.current = { store, version, nodes };
+  return nodes;
+}
+
+/**
  * Subscribe to a derived value computed from the full nodes map. Re-renders
  * only when the selector's output changes per `equalityFn` (default: `Object.is`).
  *
@@ -4764,7 +4934,25 @@ export function useNodesSelector<T>(
 ): T {
   const store = useContext(ChatNodeStoreContext);
   if (!store) throw new Error('useNodesSelector must be used within ChatProvider');
+  return useNodesSelection(store, selector, equalityFn);
+}
 
+/**
+ * {@link useNodesSelector} that also renders outside a ChatProvider
+ * (provider-free component tests), where its selector sees no nodes.
+ */
+export function useOptionalNodesSelector<T>(
+  selector: (nodes: Record<string, ChatNodeState>) => T,
+  equalityFn: (a: T, b: T) => boolean = Object.is,
+): T {
+  return useNodesSelection(useContext(ChatNodeStoreContext) ?? EMPTY_NODE_STORE, selector, equalityFn);
+}
+
+function useNodesSelection<T>(
+  store: Pick<ChatNodeStoreValue, 'getNodes' | 'subscribe'>,
+  selector: (nodes: Record<string, ChatNodeState>) => T,
+  equalityFn: (a: T, b: T) => boolean,
+): T {
   // Hold the latest selector / equalityFn in refs so a stable getSnapshot
   // reads the most recent versions. Pattern mirrors react-redux `useSelector`.
   const selectorRef = useRef(selector);
@@ -4837,6 +5025,7 @@ export function useOptionalStructuralSelector<T>(
 
 const NO_NODES: Record<string, ChatNodeState> = {};
 const NO_STRUCTURE_CHANGES = () => () => {};
+const EMPTY_NODE_STORE: Pick<ChatNodeStoreValue, 'getNodes' | 'subscribe'> = { getNodes: () => NO_NODES, subscribe: NO_STRUCTURE_CHANGES };
 
 function useStructuralSelection<T>(
   store: ChatNodeStoreValue | null,

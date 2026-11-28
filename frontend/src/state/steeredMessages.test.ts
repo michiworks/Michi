@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { applyTurnEvent, createDurableTurn, type ChatStreamEvent } from 'michi-shared';
 import { reduceNodes } from './chatReducers';
 import { mapMessageRow } from './chatHydration';
-import { serializeMessageRowsForNode } from './workspacePersistence';
 import { createBackgroundTurnBinding } from './observeChatStream';
 import { dispatchChatStreamEvent } from '../services/chatStreamEvents';
 import type { ChatNodeState } from './chatTypes';
@@ -37,8 +36,6 @@ describe('steered user messages', () => {
     const { arrivedAt, ...live } = state.n.messages[1];
     expect(arrivedAt).toEqual(expect.any(Number));
     expect(mapMessageRow({ id: message.id, role: message.role, content: message.content, metadata: message.metadata, created_at: message.createdAt })).toEqual(live);
-    const persisted = serializeMessageRowsForNode(state, 'n').find((row) => row.id === 'steer-1')!;
-    expect(mapMessageRow(persisted)).toEqual(live);
     expect(applyTurnEvent(turn, { ...event, data: { ...receipt, seq: 3 } }).steeredMessages).toHaveLength(1);
   });
 

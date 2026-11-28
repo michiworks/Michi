@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { runtimeShortLabel, type SkillCatalogResponse } from 'michi-shared';
+import { presetSkillId, runtimeShortLabel, type SkillCatalogResponse, type SkillSummary, type WorkflowTemplateSummaryV1 } from 'michi-shared';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
 import { fetchSkillCatalog, isSkillsUnavailable, SKILLS_CHANGED_EVENT } from '../services/api/skills';
+import { listWorkflowTemplates } from '../services/api/workflowScripts';
+import { noteWorkflowScriptsAnswer, workflowScriptsAvailability } from './workflowScriptsAvailability';
 import type { SlashSkillCatalog } from './slashEntries';
 
 /**
@@ -22,6 +24,12 @@ import type { SlashSkillCatalog } from './slashEntries';
  *
  * Runtime labels come from the same answers and from /agent/status, so no
  * client keeps a table of them.
+ *
+ * With Settings › Experimental › Workflows on, the backend's workflow
+ * templates (GET /workflows) join the workflow presets: `/name` lists each
+ * template that runs by that name, and runs as a preset entry does (the
+ * same skill id, `preset:<name>`). A backend with Workflows off, or from
+ * before them, adds none.
  */
 
 interface CatalogEntry {
@@ -52,6 +60,27 @@ const STALE_MS = 30_000;
 /** While the runtime is still listing, ask again this long after each answer, at most PENDING_FOLLOW_UPS times. */
 const PENDING_RETRY_MS = 1000;
 const PENDING_FOLLOW_UPS = 6;
+
+/** What the / menu says provides a workflow template. */
+const WORKFLOW_SOURCE_LABEL = 'Workflow';
+
+/**
+ * The templates `/name` runs as / entries: the one that wins its name (not
+ * shadowed), run like a workflow preset, after the presets of the same name.
+ */
+function templateSkills(templates: readonly WorkflowTemplateSummaryV1[] | null, skills: readonly SkillSummary[]): SkillSummary[] {
+  if (!templates) return [];
+  const taken = new Set(skills.map((skill) => skill.id));
+  return templates.flatMap((template): SkillSummary[] => {
+    const id = presetSkillId(template.name);
+    if (template.shadowedBy || taken.has(id)) return [];
+    taken.add(id);
+    return [{
+      id, name: template.name, description: template.whenToUse ?? template.description ?? '', origin: 'builtin', sourceLabel: WORKFLOW_SOURCE_LABEL,
+      userInvocable: true, modelInvocable: false, enabled: true,
+    }];
+  });
+}
 
 const entries = new Map<string, CatalogEntry>();
 const labels = new Map<string, string>();
@@ -153,13 +182,20 @@ export function loadSkillCatalog(workspaceId: string, runtimeId: string): Promis
       }, PENDING_RETRY_MS);
     }
   };
-  const done = fetchSkillCatalog({ workspaceId, runtimeId, signal: controller.signal }).then(
-    (response) => {
+  // The templates never hold the catalog back: a backend without them, or with Workflows off, answers none.
+  const connectionId = backendConnectionIdForWorkspace(workspaceId);
+  const templates = workflowScriptsAvailability(connectionId) === 'missing' ? Promise.resolve(null)
+    : listWorkflowTemplates(connectionId, workspaceId, controller.signal).catch((error: unknown) => {
+      noteWorkflowScriptsAnswer(connectionId, error);
+      return null;
+    });
+  const done = Promise.all([fetchSkillCatalog({ workspaceId, runtimeId, signal: controller.signal }), templates]).then(
+    ([response, workflows]) => {
       if (entry.request?.controller !== controller) return;
       entry.request = null;
       rememberRuntimeLabels(backendConnectionIdForWorkspace(workspaceId), response.runtimes);
       recordAnswer(missingOf(response, runtimeId));
-      publish(entry, { skills: response.skills, commands: response.commands ?? [] });
+      publish(entry, { skills: [...response.skills, ...templateSkills(workflows, response.skills)], commands: response.commands ?? [] });
     },
     (error: unknown) => {
       if (entry.request?.controller !== controller) return;

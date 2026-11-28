@@ -185,7 +185,7 @@ export function setupSkillRoutes(): express.Router {
     const runtime = getRuntime(runtimeId);
     if (!runtime) throw notFound('Runtime not found');
     const cwd = workspaceFolder(req, workspaceId);
-    res.json(await runtimeSkillCatalog(runtime, { cwd: cwd ?? null, ownerUserId: owner(req), workspaceId }));
+    res.json(await runtimeSkillCatalog(runtime, { cwd: cwd ?? null, ownerUserId: owner(req) }));
   }));
 
   router.get('/skills/detail', route(async (req, res) => {

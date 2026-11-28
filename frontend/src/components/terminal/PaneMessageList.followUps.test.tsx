@@ -23,12 +23,11 @@ function list(overrides: Partial<ChatNodeState> = {}, disabled = false, enableFo
 }
 
 describe('PaneMessageList follow-ups presentation', () => {
-  it('renders an unnumbered section and collapses without removing its suggestions', () => {
+  it('renders a section and collapses without removing its suggestions', () => {
     render(list());
-    const section = screen.getByRole('region', { name: 'Suggested follow-ups' });
+    const section = screen.getByRole('region', { name: 'Explore further' });
     expect(within(section).getByRole('heading', { name: 'Explore further' })).toBeTruthy();
     expect(section.querySelectorAll('.t-followup-row')).toHaveLength(3);
-    expect(section.querySelector('.t-followup-num, .t-followup-text svg')).toBeNull();
     // The whole heading line is the toggle.
     const toggle = within(section).getByRole('button', { name: 'Explore further' });
     expect(toggle.closest('h3')).toBe(within(section).getByRole('heading', { name: 'Explore further' }));
@@ -43,18 +42,70 @@ describe('PaneMessageList follow-ups presentation', () => {
     expect(within(section).getAllByRole('button', { name: /Continue follow-up/ })).toHaveLength(3);
   });
 
-  it('keeps loading free of numbered or actionable suggestions', () => {
+  it("moves the toggle to the end of the answer's meta line, with the count, and draws no heading", () => {
+    const answered = {
+      status: 'idle' as const,
+      messages: [
+        { id: 'u1', role: 'user' as const, text: 'Why?', toolCalls: [], createdAt: 1 },
+        { id: 'a1', role: 'assistant' as const, text: 'Because.', toolCalls: [], createdAt: 2 },
+      ],
+    };
+    render(list(answered));
+    const section = screen.getByRole('region', { name: 'Explore further' });
+    expect(section.getAttribute('data-heading')).toBe('meta');
+    expect(within(section).queryByRole('heading')).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Explore further, 3' });
+    expect(toggle.closest('.t-answer-meta')).not.toBeNull();
+    expect(toggle.querySelector('.t-followups-count')!.textContent).toBe('3');
+    const content = document.getElementById(toggle.getAttribute('aria-controls')!)!;
+    expect(section.contains(content)).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(content.hidden).toBe(true);
+  });
+
+  it('shows as many follow-ups as Settings asks for', () => {
+    render(<PaneMessageList
+      node={node} prefs={{ ...prefs, followUpCount: 1 }} contentStyle={{}} streaming={false}
+      onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    />);
+    expect(screen.getAllByRole('button', { name: /^Continue follow-up/ })).toHaveLength(1);
+  });
+
+  describe('on a phone', () => {
+    const width = window.innerWidth;
+    beforeEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }); });
+    afterEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: width }); });
+
+    it('starts folded, and open when Settings says so', () => {
+      const { unmount } = render(list());
+      const toggle = screen.getByRole('button', { name: 'Explore further' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.hidden).toBe(true);
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      unmount();
+
+      render(<PaneMessageList
+        node={node} prefs={{ ...prefs, expandFollowUpsOnPhone: true }} contentStyle={{}} streaming={false}
+        onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+      />);
+      expect(screen.getByRole('button', { name: 'Explore further' }).getAttribute('aria-expanded')).toBe('true');
+    });
+  });
+
+  it('keeps loading free of actionable suggestions', () => {
     render(list({ status: 'streaming', followUps: [], followUpsGenerating: true }));
-    const section = screen.getByRole('region', { name: 'Suggested follow-ups' });
+    const section = screen.getByRole('region', { name: 'Explore further' });
     expect(section.getAttribute('aria-busy')).toBe('true');
     expect(within(section).getByRole('status').textContent).toBe('Preparing next steps…');
     expect(section.querySelectorAll('.t-followup-skeleton')).toHaveLength(3);
-    expect(section.querySelector('.t-followup-row, .t-followup-num')).toBeNull();
+    expect(section.querySelector('.t-followup-row')).toBeNull();
   });
 
   it('shows no follow-ups after a failed turn', () => {
     render(list({ status: 'error', error: 'Claude authentication failed.' }));
-    expect(screen.queryByRole('region', { name: 'Suggested follow-ups' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Explore further' })).toBeNull();
   });
 
   it('keeps send and branch callbacks independent through the real section', () => {
@@ -72,7 +123,7 @@ describe('PaneMessageList follow-ups presentation', () => {
 
 describe('PaneMessageList follow-ups arrival', () => {
   const answer = { id: 'answer', role: 'assistant' as const, text: 'Done.', toolCalls: [] };
-  const rows = () => [...screen.getByRole('region', { name: 'Suggested follow-ups' }).querySelectorAll<HTMLElement>('.t-followup-row')];
+  const rows = () => [...screen.getByRole('region', { name: 'Explore further' }).querySelectorAll<HTMLElement>('.t-followup-row')];
   const arriving = () => rows().map((row) => row.hasAttribute('data-arriving'));
 
   it('renders restored follow-ups settled', () => {
@@ -93,8 +144,8 @@ describe('PaneMessageList follow-ups arrival', () => {
   it('never replays the pop when the follow-ups are collapsed and expanded again', () => {
     const { rerender } = render(list({ status: 'streaming', followUps: [], messages: [answer] }));
     rerender(list({ messages: [answer] }));
-    fireEvent.click(screen.getByRole('button', { name: 'Explore further' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Explore further' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore further, 3' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore further, 3' }));
     expect(arriving()).toEqual([false, false, false]);
   });
 });
@@ -152,11 +203,11 @@ describe('PaneMessageList follow-ups after a short streamed answer', () => {
     rerender(list(currentNode));
 
     expect(screen.queryByText('好的。')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Suggested follow-ups' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Explore further' })).toBeNull();
 
     if (doneTiming === 'before') {
       finish();
-      expect(screen.queryByRole('region', { name: 'Suggested follow-ups' })).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Explore further' })).toBeNull();
       // The meta line waits for the typewriter too.
       expect(metaLine()).toBeNull();
     }
@@ -169,12 +220,12 @@ describe('PaneMessageList follow-ups after a short streamed answer', () => {
     }
 
     expect(screen.getByText('好的。')).toBeTruthy();
-    const section = screen.getByRole('region', { name: 'Suggested follow-ups' });
+    const section = screen.getByRole('region', { name: 'Explore further' });
     expect(section.querySelectorAll('.t-followup-row')).toHaveLength(3);
     if (doneTiming === 'after') {
       finish();
       // Final metadata extraction must preserve the section and its entry animation.
-      expect(screen.getByRole('region', { name: 'Suggested follow-ups' })).toBe(section);
+      expect(screen.getByRole('region', { name: 'Explore further' })).toBe(section);
     }
     expect(metaLine()).not.toBeNull();
   });

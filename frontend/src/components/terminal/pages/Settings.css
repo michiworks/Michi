@@ -255,38 +255,7 @@
 .settings-radio__option.is-active .settings-radio__label { color: var(--term-fg); }
 .settings-radio__description { display: block; margin-top: 2px; font-size: var(--fs-md); line-height: 1.55; color: var(--term-muted); }
 
-/* Segmented: a few short choices side by side, in a row's control slot.
-   Square like the other settings controls, 28px tall in a 1px rule; the
-   chosen one takes a faint ink fill. */
-.settings-segmented {
-  display: inline-flex;
-  flex-wrap: wrap;
-  max-width: 100%;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-sm);
-}
-.settings-segmented__option {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 0 12px;
-  color: var(--term-muted);
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.settings-segmented__option + .settings-segmented__option { border-left: 1px solid var(--term-line); }
-.settings-segmented__option:has(:checked) { background: color-mix(in srgb, var(--term-fg) 10%, transparent); color: var(--term-fg); }
-.settings-segmented__option:has(:focus-visible) { z-index: 1; outline: var(--focus-ring); outline-offset: -2px; }
-.settings-segmented__option:has(:disabled) { cursor: not-allowed; }
-.settings-segmented[aria-disabled='true'] { opacity: 0.5; }
-.settings-segmented__input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
-@media (hover: hover) and (pointer: fine) { .settings-segmented__option:not(:has(:disabled)):hover { color: var(--term-fg); } }
+/* Segmented is the shared primitive (ui/Segmented.css); the stacked drawer sizes it below. */
 
 /* Switches are the shared Switch (index.css .ui-switch), drawn here as everywhere. */
 
@@ -320,6 +289,8 @@
 /* Palette: each one a small window in its own colours, its name under it;
    the current one is ringed in the accent. */
 .settings-themes { display: grid; grid-template-columns: repeat(4, minmax(0, 88px)); gap: 10px; margin-top: 2px; }
+/* Palettes: the light row, then the dark one. */
+.settings-themes--palettes { grid-template-columns: repeat(3, minmax(0, 88px)); }
 .settings-theme {
   display: flex;
   flex-direction: column;
@@ -439,26 +410,14 @@
 .settings-account__email { color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; overflow-wrap: anywhere; }
 
 /* Shortcuts: one section per group, a row per binding. */
-.settings-shortcut-row {
-  display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: 9px 0;
-}
-.settings-shortcut-row + .settings-shortcut-row { border-top: 1px solid var(--term-line); }
-.settings-shortcut-row__keys {
-  justify-self: start;
+.settings-shortcut-row__keys { display: flex; justify-content: flex-end; gap: 4px; }
+.settings-shortcut-row__keys kbd {
   padding: 2px 6px;
   border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
   background: var(--term-alt);
   color: var(--term-fg);
   font-size: var(--fs-sm);
-}
-.settings-shortcut-row__label { color: var(--term-fg); font-size: var(--fs-lg); line-height: 1.5; }
-
-@container settings-section (max-width: 320px) {
-  .settings-shortcut-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 
 /* ── Cards: the phone drawer and the desktop window ───────────────
@@ -509,8 +468,8 @@
   white-space: nowrap;
 }
 /* A page with one group already names it in its title. */
-.terminal-settings[data-cards] .terminal-settings-content > .settings-section:only-of-type > .settings-section__head:not(:has(.settings-section__aside)) { margin-bottom: 0; }
-.terminal-settings[data-cards] .terminal-settings-content > .settings-section:only-of-type .settings-section__title,
+.terminal-settings[data-cards] .terminal-settings-content > .settings-section:only-of-type:not(.self-update) > .settings-section__head:not(:has(.settings-section__aside)) { margin-bottom: 0; }
+.terminal-settings[data-cards] .terminal-settings-content > .settings-section:only-of-type:not(.self-update) .settings-section__title,
 .terminal-settings[data-cards] .settings-backup__title {
   position: absolute;
   width: 1px;
@@ -547,6 +506,7 @@
 .terminal-settings[data-cards] .remote-machine__name { font-size: var(--fs-lg); font-weight: 500; line-height: 1.5; }
 .terminal-settings[data-cards] .remote-machine__sub,
 .terminal-settings[data-cards] .remote-machine__status,
+.terminal-settings[data-cards] .remote-machine__sync,
 .terminal-settings[data-cards] .remote-connections__hint { font-size: var(--fs-md); }
 
 /* Compact buttons keep their padding, not a smaller face. */
@@ -741,18 +701,23 @@
 /* A machine's ⋯ at finger size. */
 .terminal-settings--drawer[data-stacked] .remote-machine { grid-template-columns: 18px minmax(0, 1fr) auto 40px; }
 .terminal-settings--drawer[data-stacked] .remote-machine__more { width: 40px; height: 40px; }
+.terminal-settings--drawer[data-stacked] .remote-machine__sync-choice .ui-btn { min-height: 40px; }
 /* Switches at finger size, with a larger hit area than they draw. */
 .terminal-settings--drawer[data-stacked] .ui-switch { zoom: 1.4; }
 .terminal-settings--drawer[data-stacked] .ui-switch::after { content: ''; position: absolute; inset: -10px -6px; }
 /* Accent hues wrap under the row's name, from its left edge. */
 .terminal-settings--drawer[data-stacked] .settings-hues { gap: 10px; }
 .terminal-settings--drawer[data-stacked] .settings-hue { width: 32px; height: 32px; }
-/* Choices and sliders take the full width under the row's name, at finger size. */
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control > :is(.settings-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
-.terminal-settings--drawer[data-stacked] .settings-row__control:has(> :is(.settings-segmented, .settings-range)) { justify-content: stretch; }
-.terminal-settings--drawer[data-stacked] .settings-row__control > .settings-range--row { width: 100%; }
-.terminal-settings--drawer[data-stacked] .settings-row__control > .settings-segmented { display: flex; width: 100%; }
-.terminal-settings--drawer[data-stacked] .settings-segmented__option { flex: 1 0 auto; justify-content: center; min-height: 40px; font-size: var(--fs-md); }
+/* Fields, choices and sliders take the full width under the row's name, at finger size. */
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control { justify-content: stretch; }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control > :not(.settings-row__status) { width: 100%; max-width: 100%; min-width: 0; }
+/* Text fields at 16px, which iOS does not zoom; not radios, checkboxes or sliders. */
+.terminal-settings--drawer[data-stacked] :is(select, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number'])) { min-height: 40px; font-size: max(16px, var(--fs-2xl)); }
+.terminal-settings--drawer[data-stacked] .settings-row .ui-btn { min-height: 40px; }
+/* A choice never wraps one option onto a second line: it scrolls instead. */
+.terminal-settings--drawer[data-stacked] .ui-segmented { display: flex; flex-wrap: nowrap; overflow-x: auto; }
+.terminal-settings--drawer[data-stacked] .ui-segmented__option { flex: 1 0 auto; justify-content: center; min-height: 40px; font-size: var(--fs-md); }
 .terminal-settings--drawer[data-stacked] .settings-radio__option { min-height: 48px; padding-block: 10px; }
 .terminal-settings--drawer[data-stacked] .settings-radio__input { width: 18px; height: 18px; }
 .terminal-settings--drawer[data-stacked] .settings-radio__label { font-size: var(--fs-md); }
@@ -761,7 +726,7 @@
    the body (--fs-md), and the uppercase group labels at --fs-xs. */
 .terminal-settings--drawer[data-stacked] :is(.settings-section__intro, .settings-section__intro p, .settings-backup__intro p, .settings-section__status,
   .settings-row__note, .settings-history__empty p, .info-tip__text, .remote-machine__sub, .remote-machine__status,
-  .remote-connections__hint) { font-size: var(--fs-sm); }
+  .remote-machine__sync, .remote-connections__hint) { font-size: var(--fs-sm); }
 .terminal-settings--drawer[data-stacked] .settings-section__title { font-size: var(--fs-xs); }
 
 /* ── Window ───────────────────────────────────────────────────────
@@ -943,12 +908,12 @@
   transition: background-color var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
-  .terminal-settings--window .settings-row:has(> .settings-row__control):hover::before { background: var(--term-hover-bg, var(--term-alt)); }
+  .terminal-settings--window .settings-row:not([data-disabled]):has(> .settings-row__control):hover::before { background: var(--term-hover-bg, var(--term-alt)); }
 }
-.terminal-settings--window .settings-row:not(:has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled { position: static; display: inline-flex; align-items: flex-start; }
-.terminal-settings--window .settings-row:not(:has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled .ui-switch__knob { position: relative; }
-.terminal-settings--window .settings-row:not(:has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled::after { inset: 0; }
-.terminal-settings--window .settings-row:not(:has(> .settings-row__body)):has(> .settings-row__control .ui-switch:enabled) :is(a, button, input, select, textarea, label):not(.ui-switch) { position: relative; z-index: 1; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled { position: static; display: inline-flex; align-items: flex-start; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled .ui-switch__knob { position: relative; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled::after { inset: 0; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)):has(> .settings-row__control .ui-switch:enabled) :is(a, button, input, select, textarea, label):not(.ui-switch) { position: relative; z-index: 1; }
 
 /* Rows: under each group's heading its settings are rows divided by hairlines,
    the name and what it does on the left and the control on the right, with
@@ -996,9 +961,9 @@
 .settings-window__tip { margin: 6px 4px 0; color: var(--term-muted); font-size: var(--fs-md); }
 
 /* Appearance: its live preview beside the window when the screen has room,
-   under its settings when not. 288px = SETTINGS_PREVIEW_WIDTH. */
+   under its settings when not. 240px = SETTINGS_PREVIEW_WIDTH: beside a centred window from 1424px wide. */
 .appearance-pane[data-preview] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
-.settings-window__aside > .appearance-preview { width: 288px; padding: 14px 16px 16px; }
+.settings-window__aside > .appearance-preview { width: 240px; padding: 14px 14px 16px; }
 .appearance-preview__title {
   margin: 0 4px 7px;
   color: var(--term-muted);
@@ -1067,7 +1032,25 @@
 .settings-backup__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-backup__preview { margin-top: 20px; padding: 16px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); }
 .settings-backup__preview strong { overflow-wrap: anywhere; font-size: var(--fs-md); }
-.settings-backup [role='alert'] { color: var(--term-fg); }
+.settings-backup [role='alert'] { color: var(--term-danger-text); }
+
+/* ── Move to another Michi (ProfileTransferSection.tsx) ───────────── */
+.settings-profile p { color: var(--term-muted); font-size: var(--fs-md); line-height: 1.6; margin: 8px 0 0; }
+.settings-profile [role='alert'] { color: var(--term-danger-text); }
+.settings-profile__panel { display: grid; gap: 8px; margin-top: 12px; }
+.settings-profile__panel strong { overflow-wrap: anywhere; font-size: var(--fs-md); }
+.settings-profile__form { grid-template-columns: max-content minmax(0, 320px); align-items: center; column-gap: 12px; }
+.settings-profile__form > :is(strong, .settings-profile__hint, .settings-backup__actions) { grid-column: 1 / -1; }
+.settings-profile__form label { color: var(--term-mid); font-size: var(--fs-md); }
+.settings-profile .settings-profile__hint { margin: 0; color: var(--term-muted); font-size: var(--fs-sm); }
+.settings-profile__sections { display: grid; margin: 4px 0 8px; padding: 0; list-style: none; }
+.settings-profile__section { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--term-line); }
+.settings-profile__section:first-child { border-top: 0; }
+.settings-profile__section-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.settings-profile__section-name { color: var(--term-fg); font-size: var(--fs-md); }
+.settings-profile__section[data-empty] .settings-profile__section-name { color: var(--term-muted); }
+.settings-profile__counts { color: var(--term-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.settings-profile__note { padding: 1px 6px; border-radius: var(--ui-radius-sm); background: var(--term-alt); color: var(--term-mid); font-size: var(--fs-sm); }
 
 /* ── Runtime & model (ModelPane.tsx) ──────────────────────────────
    Model: a trigger shaped like the rows' selects that opens the catalog,
@@ -1133,3 +1116,52 @@ a.settings-row__link { text-decoration: none; }
   .settings-section .settings-row:has(> .settings-row__control > .settings-key-status) { grid-template-columns: minmax(0, 1fr); }
   .settings-section .settings-row__control:has(> .settings-key-status) { justify-content: flex-start; flex-wrap: wrap; }
 }
+
+.settings-row__reason { margin-top: 2px; color: var(--term-muted); font-size: var(--fs-sm); }
+.settings-row__status { color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; }
+.settings-row__status--warn { color: var(--term-waiting-text); }
+.settings-row[data-disabled] :is(.settings-row__label, .settings-row__desc, .settings-row__status) { color: var(--term-faint); }
+.settings-row[data-disabled] > .settings-row__control { opacity: 0.5; }
+.settings-nav-row { position: relative; min-height: 40px; }
+.settings-nav-row__button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.settings-nav-row__button::after { content: ''; position: absolute; inset: 0; }
+.settings-nav-row__button:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; }
+.settings-nav-row .info-tip { position: relative; z-index: 1; }
+.settings-nav-row .settings-row__control { color: var(--term-muted); }
+.settings-skeleton-row { display: grid; grid-template-columns: 1fr auto; gap: 5px 16px; align-content: center; min-height: 52px; }
+.settings-skeleton-row + .settings-skeleton-row { border-top: 1px solid var(--term-line); }
+.settings-skeleton-row > span { background: color-mix(in srgb, var(--term-fg) 8%, transparent); border-radius: var(--ui-radius-sm); }
+.settings-skeleton-row__label { width: 38%; height: 9px; }
+.settings-skeleton-row__desc { grid-column: 1; width: 26%; height: 7px; }
+.settings-skeleton-row__control { grid-column: 2; grid-row: 1 / span 2; align-self: center; width: 96px; height: 26px; }
+.settings-empty-inline, .settings-error-row, .settings-form-footer { display: flex; align-items: center; gap: 8px; }
+.settings-empty-inline { min-height: 44px; color: var(--term-muted); }
+.settings-empty-inline > svg { flex: none; width: 14px; height: 14px; color: var(--term-faint); }
+.settings-error-row { min-height: 52px; color: var(--term-danger-text); }
+.settings-error-row::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--term-danger); }
+.settings-error-row .ui-btn { flex: none; margin-inline-start: auto; }
+/* With Details: the dot, message and button, then the raw text under the message. */
+.settings-error-row--details { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; align-content: center; }
+.settings-error-row--details > .ui-error-details { grid-column: 2 / -1; }
+.settings-form-footer { justify-content: flex-end; padding-block: 12px; border-top: 1px solid var(--term-line); background: var(--term-surface); }
+.terminal-settings--window .terminal-settings-content .settings-form-footer { position: sticky; bottom: 0; z-index: 2; margin-inline: -32px; padding-inline: 32px; }
+.terminal-settings :is(pre, code, textarea) { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
+
+.model-pane .settings-row__select.ui-select { width: 180px; }
+.terminal-settings--drawer[data-stacked] .model-pane .settings-model-combo__trigger.ui-select { width: 100%; max-width: 100%; }
+.terminal-settings--drawer[data-stacked] .model-pane .settings-key-editor > .ui-input { flex: 1 0 100%; }
+.terminal-settings--drawer[data-stacked] .model-pane .settings-key-editor > .ui-btn { flex: 1 1 0; }
+.appearance-pane .settings-range--row { display: grid; width: 276px; grid-template-columns: minmax(0, 1fr) 50px 64px; }
+.appearance-full-width { display: flex; align-items: center; gap: 4px; }
+.appearance-row-thumb { display: grid; gap: 4px; width: 60px; padding: 6px 0; background: var(--term-alt); }
+.appearance-row-thumb i { height: 8px; background: var(--term-line); }
+.appearance-row-thumb[data-style$='inset'] i { margin-inline: 6px; }
+.appearance-row-thumb[data-style='rounded-inset'] i { border-radius: var(--ui-radius-sm); }
+.appearance-row-thumb[data-style='classic'] i { border-left: 2px solid var(--term-accent); }
+.terminal-settings--drawer[data-stacked] .settings-hues { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.settings-backup .settings-backup__preview { padding: 0; margin: 0; border: 0; }
+
+.settings-window__close { position: absolute; top: 12px; right: 12px; z-index: 1; background: var(--term-surface); }
+.settings-titlebar .settings-window__close { position: static; flex: none; margin-top: 4px; width: 28px; height: 28px; }
+.settings-titlebar:has(.settings-window__close) h1 { flex: 1; }
+.terminal-settings--window :is(.settings-window__count, .settings-history__detail > h1) { padding-right: 36px; }

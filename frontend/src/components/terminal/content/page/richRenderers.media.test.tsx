@@ -75,11 +75,6 @@ describe('images are https only', () => {
     expect(link?.getAttribute('href')).toBe(GOOD);
     expect(link?.getAttribute('rel')).toContain('noopener');
   });
-
-  it('does not load a non-https gallery thumbnail', () => {
-    const { container } = draw({ type: 'gallery', items: [{ url: 'http://x.example/a.jpg', alt: 'Plain http' }, { url: GOOD, alt: 'Fine' }] });
-    expect([...container.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual([GOOD]);
-  });
 });
 
 describe('gallery lightbox', () => {

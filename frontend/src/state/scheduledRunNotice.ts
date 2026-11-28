@@ -3,7 +3,7 @@ import type { ChatMessage } from './chatTypes';
 /**
  * Whether the thread's latest turn was sent by the scheduler (a scheduled job
  * or Space maintenance). Such runs report completion through their job's own
- * notify setting, so the generic "Streaming finished" notice must stay quiet,
+ * notify setting, so the thread completion notice must stay quiet,
  * including after a reload or on a feed that carries no scheduled-run events.
  */
 export function latestTurnIsScheduled(messages: readonly ChatMessage[] | undefined): boolean {

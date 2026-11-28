@@ -143,6 +143,15 @@ const SCENARIOS: Record<string, Step[]> = {
       { id: 'cross-link-link', sourceNodeId: 'cross-link-other', targetNodeId: 'cross-link-child', kind: 'link', createdAt: T0 + 10 },
     ] }) },
   ],
+  'an active tree deleted elsewhere': [
+    { ensure: rootOf('dangling-active') },
+    { ensure: childOf('dangling-active', 'child', { workspace: { ...rootOf('dangling-active').workspace, activeTreeId: 'dangling-active-gone' } }) },
+  ],
+  'an active tree of another workspace': [
+    { ensure: rootOf('foreign-active') },
+    { ensure: rootOf('foreign-other') },
+    { ensure: childOf('foreign-active', 'child', { workspace: { ...rootOf('foreign-active').workspace, activeTreeId: 'foreign-other-tree' } }) },
+  ],
   'a tree replayed with another root': [
     { ensure: rootOf('reroot') },
     { ensure: childOf('reroot', 'child', { tree: { ...rootOf('reroot').tree!, rootNodeId: 'reroot-child' } }) },
@@ -173,6 +182,8 @@ const EXPECTED_DIFFERENCES: Record<string, string[]> = {
   'a child of a maintenance, Scheduled-only parent': [],
   'a child of a temporary chat': [],
   'a link edge across trees': [],
+  'an active tree deleted elsewhere': [],
+  'an active tree of another workspace': [],
   'a tree replayed with another root': [],
   'resume bindings': [],
 };
@@ -306,6 +317,12 @@ test('graph write paths: the scenarios write what they describe', () => {
   assert.equal(create.rows.edges.get('create-child-edge')?.fork_boundary_message_id, 'm-1');
   assert.deepEqual(main.get('a tree replayed with another root')!.outcomes, ['ok', 'rejected tree_identity_mismatch']);
   assert.deepEqual(main.get('a link edge across trees')!.outcomes, ['ok', 'ok', 'rejected edge_tree_mismatch']);
+  const dangling = main.get('an active tree deleted elsewhere')!;
+  assert.deepEqual(dangling.outcomes, ['ok', 'ok']);
+  assert.equal(dangling.rows.workspaces.get('dangling-active-ws')!.active_tree_id, 'dangling-active-tree');
+  const foreign = main.get('an active tree of another workspace')!;
+  assert.deepEqual(foreign.outcomes, ['ok', 'ok', 'rejected active_tree_workspace_mismatch']);
+  assert.equal(foreign.rows.nodes.has('foreign-active-child'), false);
   assert.equal(worker.get('a link edge across trees')!.rows.nodes.has('cross-link-child'), false);
   const replayedEdge = worker.get('an edge replayed with another anchor')!.rows.edges.get('edge-replay-child-edge')!;
   assert.deepEqual(

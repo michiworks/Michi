@@ -18,7 +18,7 @@ export interface McpSlotProviderOptions {
  */
 const NO_HOST_EVENTS: SessionToolSink = { emit: () => {} };
 /** Rebindable fields an undefined value clears. */
-const REBIND_OPTIONAL_FIELDS = ['owner', 'exposedToolNames', 'agentRuns', 'agentRunToolNames', 'onSubmitAgentResult'] as const;
+const REBIND_OPTIONAL_FIELDS = ['owner', 'exposedToolNames', 'agentRuns', 'agentRunToolNames', 'runPermissionBroker', 'askRunPermission', 'onSubmitAgentResult'] as const;
 /** Rebindable fields McpSlot requires; an undefined value leaves them alone. */
 const REBIND_REQUIRED_FIELDS = ['parentChatId', 'nodeId', 'workspaceId', 'ownerUserId'] as const;
 
@@ -113,7 +113,7 @@ export function createMcpSlotProvider(mcpHost: McpHost<McpSlot>, options: McpSlo
     },
 
     createSessionGroup(catalog) {
-      const copy: McpSlot = { ...catalog };
+      const copy: McpSlot = { ...catalog, sessionGroupCatalog: true };
       // Only the group serves the copy: its own <basePath>/<id> must not run tools with it.
       const catalogSlot = mcpHost.createSlot({
         sessionKey: copy.parentChatId, cwd: copy.cwd, binding: copy, sink: NO_HOST_EVENTS, routable: false,

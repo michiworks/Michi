@@ -28,11 +28,12 @@ import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
 import { Button, Switch } from '../../../ui/controls';
 import { MetaAgentGuardAlert } from './MetaAgentGuardAlert';
 import { META_AGENT_PAGE_POLL_MS, useMetaAgentOverview } from '../../../../state/metaAgent/useMetaAgentOverview';
-import { metaAgentStatus } from '../../../../state/metaAgent/metaAgentStatus';
+import { metaAgentStatus, upkeepRetryHelps, upkeepStoppedHeadline, upkeepStopScope } from '../../../../state/metaAgent/metaAgentStatus';
 import { retryStoppedMetaAgent } from '../../../../state/metaAgent/metaAgentUpdate';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { UPKEEP_HEADLINE } from '../../scheduled/metaAgent/metaAgentCopy';
 import { metaAgentRuntimeLabel, runtimeUnavailableText } from './runtimeCopy';
+import { SettingsEmpty, SettingsErrorRow, SettingsSkeleton } from '../../pages/settings/SettingsStatus';
 import { SettingsRow } from '../../pages/settings/SettingsSection';
 import { BACKGROUND_WORK_LABEL } from '../../rail/settingsPages';
 import { smoothScrollBehavior } from '../../../../hooks/useReducedMotion';
@@ -64,20 +65,11 @@ export function BackgroundWorkSettings() {
 function MetaAgentLoader({ part }: { part: FormPart }) {
   const { status, info, error } = useMetaAgent();
   if (info) return <MetaAgentForm info={info} part={part} />;
-  return (
-    <>
-      {status === 'loading' && <p className="settings-row__note" role="status">Loading…</p>}
-      {status === 'unavailable' && (
-        <p className="settings-row__note" role="status">This Michi backend does not run Pages upkeep yet. Its settings appear here once it does.</p>
-      )}
-      {status === 'error' && (
-        <p className="settings-row__note" role="alert">
-          Couldn’t load Pages upkeep{error ? `: ${error}` : ''}.{' '}
-          <button type="button" className="settings-row__link" onClick={() => { void refreshMetaAgent(); }}>Try again</button>
-        </p>
-      )}
-    </>
-  );
+  if (status === 'loading') return <SettingsSkeleton rows={part === 'runtime' ? 1 : 3} />;
+  if (part === 'runtime') return <SettingsRow label={BACKGROUND_WORK_LABEL} disabled status="Unavailable"
+    control={<select aria-label={BACKGROUND_WORK_LABEL} className="ui-select meta-runtime-select" disabled><option>Unavailable</option></select>} />;
+  if (status === 'error') return <SettingsErrorRow message={`Couldn’t load Pages upkeep${error ? `: ${error}` : ''}.`} onRetry={() => { void refreshMetaAgent(); }} />;
+  return <SettingsEmpty size="inline">This Michi backend does not run Pages upkeep yet.</SettingsEmpty>;
 }
 
 /** The local backend's agent status: what the global runtime settings are now. */
@@ -151,14 +143,14 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
       <StoppedAlert info={info} onChangeRuntime={changeRuntime} />
       <SettingsRow label={BACKGROUND_WORK_LABEL} labelFor={choiceId} tip="Check-ins and Pages upkeep run on this. Your conversations stay on Settings › Runtime & model."
         control={(
-          <select ref={choiceRef} id={choiceId} className="ui-select settings-row__select" value={custom ? 'custom' : 'same'} disabled={saving}
+          <select ref={choiceRef} id={choiceId} className="ui-select settings-row__select meta-runtime-select" value={custom ? 'custom' : 'same'} disabled={saving}
             onChange={(event) => { if (event.target.value === 'custom') chooseCustom(); else chooseFollow(); }}>
             <option value="same">Same as conversations</option>
             <option value="custom">Custom</option>
           </select>
         )}>
-        {!info.availability.available && (
-          <p className="settings-row__note" role="status">
+        {!custom && !info.availability.available && (
+          <p className="settings-row__note meta-set__warning" role="status"><span aria-hidden="true">⚠ </span>
             {info.availability.reason ?? `${name} cannot run on ${metaAgentRuntimeLabel(resolved.runtimeId)}.`}
             {!custom && <>{' '}<button type="button" className="settings-row__link" disabled={saving} onClick={chooseCustom}>Use a custom runtime</button></>}
           </p>
@@ -172,16 +164,16 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
 
   return (
     <>
-      <SettingsRow label="Keep workspace homes up to date"
-        control={<Switch on={settings.writeWorkspaceHomes !== false} disabled={saving} aria-label="Keep workspace homes up to date"
+      <SettingsRow label="Keep workspace overviews up to date"
+        control={<Switch on={settings.writeWorkspaceHomes !== false} disabled={saving} aria-label="Keep workspace overviews up to date"
           onChange={(on) => { void save({ writeWorkspaceHomes: on }); }} />} />
-      <SettingsRow label="Keep the Pages Home up to date"
-        control={<Switch on={settings.maintainSpacesHome !== false} disabled={saving} aria-label="Keep the Pages Home up to date"
+      <SettingsRow label="Keep the summary in Pages up to date"
+        control={<Switch on={settings.maintainSpacesHome !== false} disabled={saving} aria-label="Keep the summary in Pages up to date"
           onChange={(on) => { void save({ maintainSpacesHome: on }); }} />} />
       <SettingsRow label="First read" labelFor={firstReadId}
         tip={`How far back it reads a workspace the first time, up to 1,000 conversations; a change applies to workspaces it reads after it. It never reads scheduled-job output, your conversation with ${name}, or archived and deleted conversations.`}
         control={(
-          <select id={firstReadId} className="ui-select settings-row__select" value={firstRunDays} disabled={saving}
+          <select id={firstReadId} className="ui-select settings-row__select meta-runtime-select" value={firstRunDays} disabled={saving}
             onChange={(event) => { void save({ firstRunDays: Number(event.target.value) as MetaAgentFirstRunDays }); }}>
             {META_AGENT_FIRST_RUN_DAYS.map((days) => <option key={days} value={days}>{days} days</option>)}
           </select>
@@ -202,19 +194,13 @@ function BackgroundSpeed({ settings, resolved, saving, onSave }: {
     runtime: resolved.runtimeId, provider: resolved.providerId });
   const model = resolveComposerModel({ runtime: resolved.runtimeId, provider: resolved.providerId ?? undefined,
     model: resolved.modelId ?? undefined, reasoning: resolved.reasoning ?? undefined, source: 'global' }, null, catalog.models, catalog.providers);
-  const tiers = model?.serviceTiers ?? [];
-  const unavailable = settings.serviceTier && !tiers.some((tier) => tier.id === settings.serviceTier);
+  // A tier the model does not offer shows no row; the saved choice returns with a model that offers it.
   return <>
-    {tiers.map((tier) => (
+    {(model?.serviceTiers ?? []).map((tier) => (
       <SettingsRow key={tier.id} label={tier.name}
         control={<Switch on={settings.serviceTier === tier.id} disabled={saving} aria-label={`Background work ${tier.name}`}
           onChange={(on) => onSave({ serviceTier: on ? tier.id : null })} />} />
     ))}
-    {unavailable && model && !catalog.loading && !catalog.error && (
-      <SettingsRow label="Speed">
-        <p className="settings-row__note" role="status">The selected model does not offer {settings.serviceTier}; background work uses standard speed.</p>
-      </SettingsRow>
-    )}
   </>;
 }
 
@@ -224,7 +210,7 @@ function UnavailableHint({ id, reason }: { id: string; reason: string | undefine
   const { text, install, detail } = runtimeUnavailableText(id, reason);
   const more = install.length > 0 || detail !== null;
   return (
-    <p className="settings-row__note">
+    <p className="settings-row__note meta-set__warning"><span aria-hidden="true">⚠ </span>
       {text}
       {more && (
         <>
@@ -296,7 +282,7 @@ function CustomRuntime({ settings, resolved, agentStatus, saving, onSave }: {
     <>
       <SettingsRow label="Runtime" labelFor={ids.runtime}
         control={(
-          <select id={ids.runtime} className="ui-select settings-row__select" aria-label="Background work runtime" value={runtimeId} disabled={saving}
+          <select id={ids.runtime} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work runtime" value={runtimeId} disabled={saving}
             // A model belongs to one runtime: switching starts from the new runtime's defaults.
             onChange={(event) => { if (event.target.value !== runtimeId) onSave({ runtimeId: event.target.value, providerId: null, modelId: null, reasoning: null }); }}>
             {runtimes.map((id) => <option key={id} value={id}>{metaAgentRuntimeLabel(id)}</option>)}
@@ -307,7 +293,7 @@ function CustomRuntime({ settings, resolved, agentStatus, saving, onSave }: {
       {(catalog.providers.length > 1 || providerMissing) && (
         <SettingsRow label="Provider" labelFor={ids.provider}
           control={(
-            <select id={ids.provider} className="ui-select settings-row__select" aria-label="Background work provider" value={settings.providerId ?? ''} disabled={saving}
+            <select id={ids.provider} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work provider" value={settings.providerId ?? ''} disabled={saving}
               onChange={(event) => onSave({ providerId: event.target.value || null, modelId: null, reasoning: null })}>
               <option value="">{defaultProvider}</option>
               {providerMissing && <option value={settings.providerId!}>{settings.providerId}</option>}
@@ -317,7 +303,7 @@ function CustomRuntime({ settings, resolved, agentStatus, saving, onSave }: {
       )}
       <SettingsRow label="Model" labelFor={ids.model}
         control={(
-          <select id={ids.model} className="ui-select settings-row__select" aria-label="Background work model" value={settings.modelId ?? ''} disabled={saving}
+          <select id={ids.model} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work model" value={settings.modelId ?? ''} disabled={saving}
             onChange={(event) => saveModel(event.target.value || null)}>
             <option value="">{defaultModel}</option>
             {modelMissing && <option value={settings.modelId!}>{modelDisplayLabel(runtimeId, settings.modelId!, catalog.models)}</option>}
@@ -334,7 +320,7 @@ function CustomRuntime({ settings, resolved, agentStatus, saving, onSave }: {
       {effort.adjustable && (
         <SettingsRow label="Reasoning" labelFor={ids.reasoning}
           control={(
-            <select id={ids.reasoning} className="ui-select settings-row__select" aria-label="Background work reasoning" value={pickedLevel ?? ''} disabled={saving}
+            <select id={ids.reasoning} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work reasoning" value={pickedLevel ?? ''} disabled={saving}
               onChange={(event) => onSave({ reasoning: (event.target.value || null) as AgentReasoning | null })}>
               <option value="">{defaultReasoning}</option>
               {effort.levels.map((level: AgentReasoning) => <option key={level} value={level}>{REASONING_LABELS[level] ?? level}</option>)}
@@ -371,23 +357,31 @@ function StoppedAlert({ info, onChangeRuntime }: { info: MetaAgentInfo; onChange
       .catch((reason: unknown) => { toast.error(reason instanceof Error && reason.message ? reason.message : 'Couldn’t retry Pages upkeep'); })
       .finally(() => { if (mounted.current) setBusy(false); });
   };
+  const stop = status.kind === 'stopped' ? status.stop : null;
+  const cursors = load.overview.cursors;
+  // A workspace-data stop is not the runtime's doing, and a retry repeats it until Michi restarts.
+  const retryHelps = upkeepRetryHelps(stop);
+  const then = !retryHelps ? 'Retrying won’t help. Michi tries again after its next restart.'
+    // The backend tries a sign-in stop again on its own (maintenanceCoordinator.ts SIGN_IN_RETRY_MS).
+    : stop?.reason === 'signed-out' ? 'It tries again every hour, or press Retry once sign-in works.'
+    : 'Pages won’t update in the background until it runs again.';
+  const others = stop && upkeepStopScope(stop, cursors).othersRun ? ' Other workspaces keep updating.' : '';
   return (
     <div className="meta-set__alert" role="alert">
       <WarningIcon className="meta-set__alert-icon" size="lg" aria-hidden="true" />
       <div className="meta-set__alert-body">
-        <b>{status.kind === 'stopped' ? UPKEEP_HEADLINE.stopped : UPKEEP_HEADLINE.unsupported}</b>
-        <p>{sentence(status.reason ?? 'The reason is unknown')} {status.stop?.reason === 'signed-out'
-          // The backend tries a sign-in stop again on its own (maintenanceCoordinator.ts SIGN_IN_RETRY_MS).
-          ? 'It tries again every hour, or press Retry once sign-in works.'
-          : 'Pages won’t update in the background until it runs again.'}</p>
+        <b>{status.kind === 'stopped' ? upkeepStoppedHeadline(stop, cursors) : UPKEEP_HEADLINE.unsupported}</b>
+        <p>{sentence(status.reason ?? 'The reason is unknown')} {then}{others}</p>
         {status.stop?.detail && <p className="meta-set__alert-detail">{status.stop.detail}</p>}
       </div>
-      <div className="meta-set__alert-actions">
-        {status.kind === 'stopped' && (
-          <Button variant="primary" size="sm" disabled={busy} onClick={retry}>{busy ? 'Retrying…' : 'Retry'}</Button>
-        )}
-        <Button size="sm" onClick={onChangeRuntime}>Change runtime</Button>
-      </div>
+      {retryHelps && (
+        <div className="meta-set__alert-actions">
+          {status.kind === 'stopped' && (
+            <Button variant="primary" size="sm" disabled={busy} onClick={retry}>{busy ? 'Retrying…' : 'Retry'}</Button>
+          )}
+          <Button size="sm" onClick={onChangeRuntime}>Change runtime</Button>
+        </div>
+      )}
     </div>
   );
 }

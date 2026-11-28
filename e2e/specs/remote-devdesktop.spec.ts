@@ -114,7 +114,6 @@ for (const palette of ['bone', 'gruvbox']) {
     await expect(settings.locator('.remote-machine__status').getByText('Connected', { exact: true })).toHaveCount(2);
     const add = settings.getByRole('button', { name: 'Connect remote', exact: true });
     await expect(add).toBeVisible();
-    await expect(settings.getByText('SSH launch:', { exact: false })).toHaveCount(0);
     await expect.poll(() => settings.locator('.terminal-settings-content').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     // Controls use the shared UI font, including the host input in the expanded form.
     const font = await settings.getByRole('heading', { level: 1, name: 'Machines', exact: true }).evaluate(el => getComputedStyle(el).fontFamily);

@@ -146,6 +146,14 @@ export function attentionIntentOf(connectionId: string, record: AttentionNotific
   };
 }
 
+/**
+ * The conversation's own record (the backend keys it `node:<id>`): its tool
+ * approvals and questions, not a workflow's waits that also name the conversation.
+ */
+export function isConversationAttentionRecord(intent: Pick<AttentionIntent, 'key' | 'target'>): boolean {
+  return intent.target.type === 'node' && intent.key === `server:${intent.target.backendConnectionId}:node:${intent.target.nodeId}`;
+}
+
 function windowIsFocused(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus();
 }

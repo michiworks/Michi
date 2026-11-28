@@ -343,7 +343,8 @@ test('a session group serves a copy of the catalog slot that has no URL of its o
   const internals = mcpSlotProviderInternals(provider);
   const copy = internals.sessionGroupCatalog(groupId)!;
   assert.notEqual(copy.binding, catalog);
-  assert.deepEqual(copy.binding, catalog);
+  assert.deepEqual(copy.binding, { ...catalog, sessionGroupCatalog: true }, 'the copy says it is a group\'s catalog');
+  assert.equal(catalog.sessionGroupCatalog, undefined);
   assert.notEqual(copy.slotId, catalog.slotId);
   assert.throws(() => copy.endpoint(), /routable: false/);
   assert.equal(await post(provider.endpoint(copy.slotId).url), 404);

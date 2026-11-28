@@ -29,7 +29,6 @@ describe('WorkspaceSyncQueue', () => {
 
     expect(started).toEqual(['first']);
     expect(queue.isInFlight('ws-1')).toBe(true);
-    expect(queue.hasPending('ws-1')).toBe(true);
 
     first.resolve();
     await vi.waitFor(() => expect(started).toEqual(['first', 'second']));

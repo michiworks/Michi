@@ -96,7 +96,7 @@ for (const width of [1280, 390]) {
       const settings = settingsMain(page);
       await expect(settings).toBeVisible();
       await selectSettingsSection(page, 'Runtime (global)');
-      await expect(settings.getByRole('status')).toHaveText('Loading workspaces…');
+      await expect(settings.getByRole('status', { name: 'Loading' })).toBeVisible();
       await selectSettingsSection(page, 'Appearance');
       await expect(settings.getByRole('status')).toHaveCount(0);
       await page.screenshot({ path: info.outputPath(`shell-first-settings-${width}.png`) });

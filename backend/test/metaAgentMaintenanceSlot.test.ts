@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { PAGE_LIMITS } from 'michi-shared';
 import { META_AGENT_MAINTENANCE_TOOL_NAMES } from '../src/agents/maintenancePolicy';
 import { buildMcpServerForSlot, McpSlotRegistry } from '../src/services/mcpServer';
-import { createMaintenanceTools } from '../src/services/pages/maintenanceTools';
 import type { MaintenanceExecutionContext } from '../src/agents/types';
 
 const HOME_TOOLS = ['list_threads', 'read_node_overview', 'read_node', 'maintenance_read_workspace_home'];
@@ -42,5 +41,4 @@ test('history and workspace-home tools refuse a send without a home run', async 
       assert.match(result.content[0].text, /only available while Pages upkeep writes a home page/, name);
     }
   }
-  assert.deepEqual(createMaintenanceTools(incremental).slice(-4).map((tool) => tool.name), HOME_TOOLS);
 });

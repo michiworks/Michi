@@ -3,12 +3,15 @@ import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
   AtSign, Bell, BellOff, BellRing, Brain, Calendar, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
-  CircleAlert, CircleStop, Code, Columns2, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FilePlus, Flag, FolderInput, Gauge, Ghost,
+  CircleAlert, Code, Columns2, CornerDownRight, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FilePlus, Flag, FolderInput, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound,
-  Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LoaderCircle, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
-  Minus, Monitor, MoveRight, Palette, Pause, Pin, PinOff, Play, Quote, Rows3, Ruler, Scissors, Server, ServerOff,
-  Settings, SlidersHorizontal, Split, SquareCheck, SquareTerminal, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
-  TriangleAlert, Type, Undo2, Workflow,
+  Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
+  Minus, Monitor, MoveRight, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, Rows3, Ruler, Scissors, Server, ServerOff,
+  Settings, SlidersHorizontal, Space, Split, SquareCheck, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
+  TriangleAlert, Type, Undo2, Workflow, WrapText,
+  CalendarClock, FileSearch, ListChecks, MessageSquarePlus, MessageSquareText, NotebookPen, PanelRight, PenLine,
+  SearchCode, ThumbsDown, ThumbsUp, ZoomIn, ZoomOut,
+  Users,
 } from 'lucide-react';
 
 /**
@@ -29,7 +32,7 @@ export const iconPx = (size: IconSize = 'md'): number => (typeof size === 'numbe
  */
 export const STROKE_PX = 1.25;
 /** The strokeWidth that draws STROKE_PX for an SVG on a `grid`-unit viewBox shown at `px`. */
-export const strokeFor = (px: number, grid = 16): number => (STROKE_PX * grid) / px;
+const strokeFor = (px: number, grid = 16): number => (STROKE_PX * grid) / px;
 
 export type IconProps = Omit<React.SVGProps<SVGSVGElement>, 'ref' | 'width' | 'height' | 'strokeWidth'> & {
   size?: IconSize;
@@ -45,23 +48,29 @@ export type IconComponent = (props: IconProps) => React.ReactElement;
 const HOUSE_VIEWBOX = '1 1 14 14';
 const HOUSE_GRID = 14;
 
-const base = (size: IconSize | undefined, rest: Omit<IconProps, 'size'>): React.SVGProps<SVGSVGElement> => {
+const box = (size: IconSize | undefined, viewBox: string, rest: Omit<IconProps, 'size'>): React.SVGProps<SVGSVGElement> => {
   const px = iconPx(size);
   return {
     width: px,
     height: px,
-    viewBox: HOUSE_VIEWBOX,
-    overflow: 'visible',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: strokeFor(px, HOUSE_GRID),
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
+    viewBox,
     'aria-hidden': rest['aria-label'] ? undefined : true,
     focusable: 'false',
     ...rest,
   };
 };
+
+const base = (size: IconSize | undefined, rest: Omit<IconProps, 'size'>, grid?: number): React.SVGProps<SVGSVGElement> => ({
+  overflow: grid === undefined ? 'visible' : undefined,
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: strokeFor(iconPx(size), grid ?? HOUSE_GRID),
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  ...box(size, grid === undefined ? HOUSE_VIEWBOX : `0 0 ${grid} ${grid}`, rest),
+});
+
+type FilledIconProps = IconProps & { filled?: boolean };
 
 /** A Lucide shape at Michi's sizes and stroke. Only this file imports lucide-react. */
 export function fromLucide(L: LucideIcon, displayName: string): (props: IconProps & Omit<LucideProps, 'ref' | 'size' | 'strokeWidth' | 'absoluteStrokeWidth'>) => React.ReactElement {
@@ -119,12 +128,13 @@ export function BranchesIcon({ size, ...rest }: IconProps) {
 }
 
 export function DigestIcon({ size, ...rest }: IconProps) {
-  // Dog-eared note — a sheet with a folded corner: one written brief, not a menu.
+  // A dog-eared brief with a filled title block.
   return (
     <svg {...base(size, rest)}>
       <path d="M4 2.5h5.4l2.6 2.6v8.4H4z" />
       <path d="M9.4 2.5v2.6h2.6" />
-      <path d="M6 8.2h4M6 10.4h2.6" />
+      <rect x="5.9" y="7" width="4.2" height="1.7" rx=".4" fill="currentColor" stroke="none" />
+      <path d="M5.9 10.9h3" />
     </svg>
   );
 }
@@ -142,14 +152,14 @@ export function ClockIcon({ size, ...rest }: IconProps) {
 export function WorkspacesIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
-      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+      <path d="M4.4 3.2h2.3l.9.9h4.6a1 1 0 0 1 1 1" />
+      <path d="M2 6.4a1 1 0 0 1 1-1h2.6a1 1 0 0 1 .7.3l.8.8a1 1 0 0 0 .7.3h4.1a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
     </svg>
   );
 }
 
 export function AllThreadsIcon({ size, ...rest }: IconProps) {
-  // WorkspacesIcon's frame ruled into a header and a column: every thread,
-  // laid out as one library.
+  // A frame ruled into a header and a column for the thread library.
   return (
     <svg {...base(size, rest)}>
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
@@ -158,11 +168,22 @@ export function AllThreadsIcon({ size, ...rest }: IconProps) {
   );
 }
 
+const FOLDER_OUTLINE = 'M2 4.5a1 1 0 0 1 1-1h3.2a1 1 0 0 1 .7.3l1 1a1 1 0 0 0 .7.3H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z';
+
 export function FolderIcon({ size, ...rest }: IconProps) {
   // Closed folder — a collapsed workspace in the sidebar.
   return (
     <svg {...base(size, rest)}>
-      <path d="M2 4.5a1 1 0 0 1 1-1h3.2a1 1 0 0 1 .7.3l1 1a1 1 0 0 0 .7.3H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z" />
+      <path d={FOLDER_OUTLINE} />
+    </svg>
+  );
+}
+
+export function FolderPlusIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest)}>
+      <path d={FOLDER_OUTLINE} />
+      <path d="M8 6.9v3.4M6.3 8.6h3.4" />
     </svg>
   );
 }
@@ -192,6 +213,9 @@ export function ArtifactsIcon({ size, ...rest }: IconProps) {
 /** The gear. (The house drawing was a circle with eight rays, which reads as a sun.) */
 export const SettingsIcon = fromLucide(Settings, 'SettingsIcon');
 
+/** A team (a CR rule's team, Settings › Watching). */
+export const UsersIcon = fromLucide(Users, 'UsersIcon');
+
 export function UserIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
@@ -210,11 +234,47 @@ export function CopyIcon({ size, ...rest }: IconProps) {
   );
 }
 
+// ── Smart links: what a link leaving Michi points at, and where it stands ──
+// Drawn on a 14-unit grid at 14px (the smart-link mock's glyphs), so the
+// stroke is STROKE_PX like every house drawing.
+const LINK_GRID = 14;
+
 export function RetryIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
       <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L13.5 5.5" />
       <path d="M13.5 2v3.5H10" />
+    </svg>
+  );
+}
+
+export function UpdateIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest)}>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M8 5v5.6" />
+      <path d="M5.6 8.3 8 10.7l2.4-2.4" />
+    </svg>
+  );
+}
+
+export function ShuffleIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M2.5 4.6h1.9c1.4 0 2.2.7 2.9 1.9l1.6 3c.7 1.2 1.5 1.9 2.9 1.9h1.6" />
+      <path d="M2.5 11.4h1.9c1 0 1.7-.4 2.3-1.1" />
+      <path d="M9.3 5.7c.6-.7 1.3-1.1 2.3-1.1h1.8" />
+      <path d="M12 3.1l1.5 1.5L12 6.1" />
+      <path d="M12 9.9l1.5 1.5-1.5 1.5" />
+    </svg>
+  );
+}
+
+export function DiscoverIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest)}>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M10.3 5.7 9 9 5.7 10.3 7 7z" />
     </svg>
   );
 }
@@ -249,6 +309,16 @@ export function CheckIcon({ size, ...rest }: IconProps) {
   );
 }
 
+export function CheckCheckIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      <path d="M1.5 8.5l3 3 6-6.5" />
+      <path d="M7 11l.7.7 6-6.7" />
+    </svg>
+  );
+}
+
+/** Leaves Michi for the system browser, OS file manager or another app. */
 export function ExternalLinkIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
@@ -259,10 +329,33 @@ export function ExternalLinkIcon({ size, ...rest }: IconProps) {
   );
 }
 
+export function ReplyIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M3.5 3v4a3 3 0 0 0 3 3H13" />
+      <path d="M10 7l3 3-3 3" />
+    </svg>
+  );
+}
+
+const CHEVRON_LEFT_PATH = 'M10 3L5 8l5 5';
+/** The back-swipe indicator builds its DOM outside React. */
+export const BACK_SWIPE_CHEVRON_MARKUP = `<svg width="${ICON_PX.lg}" height="${ICON_PX.lg}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="${strokeFor(ICON_PX.lg)}" stroke-linecap="round" stroke-linejoin="round"><path d="${CHEVRON_LEFT_PATH}"/></svg>`;
+
 export function ChevronLeftIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
-      <path d="M10 3L5 8l5 5" />
+      <path d={CHEVRON_LEFT_PATH} />
+    </svg>
+  );
+}
+
+export function TurningChevronRightIcon({ size, groupClassName, ...rest }: IconProps & { groupClassName: string }) {
+  return (
+    <svg {...box(size, '0 0 12 12', rest)}>
+      <g className={groupClassName}>
+        <path d="M4.5 3 7.5 6 4.5 9" fill="none" stroke="currentColor" strokeWidth={strokeFor(iconPx(size), 12)} strokeLinecap="round" strokeLinejoin="round" />
+      </g>
     </svg>
   );
 }
@@ -275,8 +368,22 @@ export function ChevronRightIcon({ size, ...rest }: IconProps) {
   );
 }
 
+function FilledCloseIcon({ size, ...rest }: IconProps) {
+  const maskId = `home-ws-clear-${React.useId().replace(/:/g, '')}`;
+  return (
+    <svg {...box(size, '0 0 16 16', rest)}>
+      <mask id={maskId}>
+        <circle cx="8" cy="8" r="7" fill="white" />
+        <path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="black" strokeWidth={strokeFor(iconPx(size))} strokeLinecap="round" />
+      </mask>
+      <circle cx="8" cy="8" r="7" fill="currentColor" mask={`url(#${maskId})`} />
+    </svg>
+  );
+}
+
 /** Close, dismiss, cancel: an X. */
-export function CloseIcon({ size, ...rest }: IconProps) {
+export function CloseIcon({ size, filled, ...rest }: FilledIconProps) {
+  if (filled) return <FilledCloseIcon size={size} {...rest} />;
   return (
     <svg {...base(size, rest)}>
       <path d="M4 4l8 8M12 4l-8 8" />
@@ -480,14 +587,61 @@ export function ShieldOffIcon({ size, ...rest }: IconProps) {
   );
 }
 
-/** Multi-model fork: two branches joining into one. */
+export function ShieldAskIcon({ size, ...rest }: IconProps) {
+  // Ask: the shield with a question mark; tools that need approval ask first.
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M8 1.8l5 2v4.1c0 3-2.1 5.1-5 6.3-2.9-1.2-5-3.3-5-6.3V3.8z" />
+      <path d="M6.5 6.4a1.6 1.6 0 1 1 2.3 1.4c-.5.3-.8.6-.8 1.1" />
+      <path d="M8 10.7v.1" />
+    </svg>
+  );
+}
+
+export function BoltIcon({ size, ...rest }: IconProps) {
+  // YOLO: full access, nothing asks.
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M9 1.6 3.6 9h4.1l-.9 5.4L12.4 7H8.3l.7-5.4z" />
+    </svg>
+  );
+}
+
+/** A multi-model plan shows one prompt fanned out to several models. */
 export function ForkIcon({ size = 'sm', ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
-      <circle cx="4" cy="3" r="1.6" />
-      <circle cx="12" cy="3" r="1.6" />
-      <circle cx="8" cy="13" r="1.6" />
-      <path d="M4 4.6v1c0 2.2 4 2.6 4 5.8M12 4.6v1c0 2.2-4 2.6-4 5.8" />
+      <circle cx="3.4" cy="8" r="1.5" />
+      <circle cx="12.6" cy="3.4" r="1.3" />
+      <circle cx="12.6" cy="8" r="1.3" />
+      <circle cx="12.6" cy="12.6" r="1.3" />
+      <path d="M4.9 8h6.4" />
+      <path d="M4.8 7.3c2.6-.2 3.6-3.9 6.5-3.9" />
+      <path d="M4.8 8.7c2.6.2 3.6 3.9 6.5 3.9" />
+    </svg>
+  );
+}
+
+const SPINNER_RADIUS = 5.25;
+const SPINNER_ARC = 'M8 2.75a5.25 5.25 0 0 1 5.25 5.25';
+
+/** The caller animates the spinner with its own spin class. */
+export function SpinnerIcon({ size, style, variant, groupClassName, ...rest }: IconProps & { variant?: 'line'; groupClassName?: string }) {
+  if (variant === 'line') {
+    const strokeWidth = strokeFor(iconPx(size));
+    return (
+      <svg {...box(size, '0 0 16 16', rest)} style={style}>
+        <g className={groupClassName}>
+          <circle cx="8" cy="8" r={SPINNER_RADIUS} fill="none" stroke="var(--term-line-s)" strokeWidth={strokeWidth} opacity={0.6} />
+          <path d={SPINNER_ARC} fill="none" stroke="var(--term-run)" strokeWidth={strokeWidth} strokeLinecap="round" />
+        </g>
+      </svg>
+    );
+  }
+  return (
+    <svg {...base(size, rest)} viewBox="0 0 16 16" strokeWidth={strokeFor(iconPx(size))} style={{ transformOrigin: 'center', ...style }}>
+      <circle cx="8" cy="8" r={SPINNER_RADIUS} opacity={0.3} />
+      <path d={SPINNER_ARC} />
     </svg>
   );
 }
@@ -501,10 +655,135 @@ export function ChevronDownIcon({ size, ...rest }: IconProps) {
 }
 
 /** Stop: a square (an interrupted or stopped run). */
-export function StopIcon({ size, ...rest }: IconProps) {
+export function StopIcon({ size, filled, ...rest }: FilledIconProps) {
+  if (filled) {
+    return (
+      <svg fill="currentColor" {...box(size, '0 0 16 16', rest)}>
+        <rect x="3" y="3" width="10" height="10" rx="1.5" />
+      </svg>
+    );
+  }
   return (
     <svg {...base(size, rest)}>
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+    </svg>
+  );
+}
+
+const OutlinePlayIcon = fromLucide(Play, 'PlayIcon');
+export function PlayIcon({ size, filled, ...rest }: FilledIconProps) {
+  if (!filled) return <OutlinePlayIcon size={size} {...rest} />;
+  return (
+    <svg fill="currentColor" {...box(size, '0 0 16 16', rest)}>
+      <path d="M4.5 3.2v9.6a.6.6 0 0 0 .92.5l7-4.8a.6.6 0 0 0 0-1l-7-4.8a.6.6 0 0 0-.92.5z" />
+    </svg>
+  );
+}
+
+export function SendIcon({ size, queued, ...rest }: IconProps & { queued?: boolean }) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      <path d="M8 13V3" strokeDasharray={queued ? '1.6 2' : undefined} />
+      <path d="M3.5 7.5L8 3l4.5 4.5" />
+    </svg>
+  );
+}
+
+export function TerminalIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      <path d="M3.5 4.75 6.25 7.5 3.5 10.25" />
+      <path d="M8 11h4.5" />
+    </svg>
+  );
+}
+
+export function GitPushIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      <path d="M4.75 5.75 8 2.5l3.25 3.25" />
+      <path d="M8 2.75v7.75" />
+      <path d="M3.75 13.25h8.5" />
+    </svg>
+  );
+}
+
+export function GitCommitIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      <circle cx="8" cy="8" r="2.5" />
+      <path d="M1.75 8h3.75M10.5 8h3.75" />
+    </svg>
+  );
+}
+
+export function GlobeIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, { strokeLinecap: 'butt', ...rest }, 24)}>
+      <circle cx="12" cy="12" r="9" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+      <path d="M3 12h18" />
+    </svg>
+  );
+}
+
+export function KeyboardHideIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 24)}>
+      <rect x="3" y="3.5" width="18" height="11" rx="2" />
+      <path d="M7 7.5h.01M10.5 7.5h.01M14 7.5h.01M17 7.5h.01M8 11h8" />
+      <path d="m9 18 3 2.5 3-2.5" />
+    </svg>
+  );
+}
+
+export function PaneSwitchIcon({ size, liveLineClassName, ...rest }: IconProps & { liveLineClassName?: string }) {
+  return (
+    <svg {...base(size, rest, 24)}>
+      <path d="M4 6h16M10 18h10" />
+      <path className={liveLineClassName} d="M10 12h10" />
+    </svg>
+  );
+}
+
+export function GripChevronsIcon() {
+  return (
+    <svg width="10" height="18" viewBox="0 0 10 18" fill="none" stroke="currentColor" strokeWidth={strokeFor(10, 10)} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 6.5 5 3.5 8 6.5M2 11.5 5 14.5 8 11.5" />
+    </svg>
+  );
+}
+
+export function SidebarIcon({ size, filled, ...rest }: FilledIconProps) {
+  if (filled) {
+    return (
+      <svg {...box(size, '0 0 16 16', rest)}>
+        <path fill="currentColor" fillRule="evenodd" d="M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12V4A1.5 1.5 0 0 1 3 2.5ZM7 4v8h5.5a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.5-.5Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...base(size, rest, 16)}>
+      <rect x="2" y="3" width="12" height="10" />
+      <line x1="6" y1="3" x2="6" y2="13" />
+    </svg>
+  );
+}
+
+/** Lucide's ghost outline filled in, with its eyes cut out (evenodd). */
+const FILLED_GHOST_PATH = [
+  'M7.528 20.472a1.6 1.6 0 012.277 0l1.057 1.056a1.6 1.6 0 002.276 0l1.057-1.056a1.6 1.6 0 012.277 0',
+  'l1.114 1.114a1.4 1.4 0 002.414-1V10a8 8 0 00-16 0v10.586a1.4 1.4 0 002.414 1z',
+  'M7.9 10.1a1.1 1.1 0 0 1 2.2 0v.8a1.1 1.1 0 0 1-2.2 0z',
+  'M13.9 10.1a1.1 1.1 0 0 1 2.2 0v.8a1.1 1.1 0 0 1-2.2 0z',
+].join('');
+
+const OutlineGhostIcon = fromLucide(Ghost, 'GhostIcon');
+export function GhostIcon({ size, filled, ...rest }: FilledIconProps) {
+  if (!filled) return <OutlineGhostIcon size={size} {...rest} />;
+  return (
+    <svg {...box(size, '0 0 24 24', rest)}>
+      <path fill="currentColor" fillRule="evenodd" d={FILLED_GHOST_PATH} />
     </svg>
   );
 }
@@ -540,6 +819,7 @@ export const ArrowDownIcon = fromLucide(ArrowDown, 'ArrowDownIcon');
 export const ArrowLeftIcon = fromLucide(ArrowLeft, 'ArrowLeftIcon');
 export const ArrowRightIcon = fromLucide(ArrowRight, 'ArrowRightIcon');
 export const ArrowUpIcon = fromLucide(ArrowUp, 'ArrowUpIcon');
+/** Opens a pane, page, thread or Manage inside Michi. */
 export const ArrowUpRightIcon = fromLucide(ArrowUpRight, 'ArrowUpRightIcon');
 export const AtSignIcon = fromLucide(AtSign, 'AtSignIcon');
 export const BellIcon = fromLucide(Bell, 'BellIcon');
@@ -553,12 +833,40 @@ export const CollapseAllIcon = fromLucide(ChevronsDownUp, 'CollapseAllIcon');
 export const ExpandAllIcon = fromLucide(ChevronsUpDown, 'ExpandAllIcon');
 export const CircleIcon = fromLucide(Circle, 'CircleIcon');
 export const CircleChevronDownIcon = fromLucide(CircleChevronDown, 'CircleChevronDownIcon');
-export const CircleStopIcon = fromLucide(CircleStop, 'CircleStopIcon');
 export const CodeIcon = fromLucide(Code, 'CodeIcon');
 /** Side by side. */
 export const ColumnsIcon = fromLucide(Columns2, 'ColumnsIcon');
+export const CornerDownRightIcon = fromLucide(CornerDownRight, 'CornerDownRightIcon');
 export const CornerUpLeftIcon = fromLucide(CornerUpLeft, 'CornerUpLeftIcon');
 export const CpuIcon = fromLucide(Cpu, 'CpuIcon');
+
+/*
+ * Makers' marks for the model picker, one colour (currentColor) like every
+ * other icon here; they name whose model a chat runs. Claude and Gemini are
+ * simple-icons (CC0), OpenAI is lobe-icons' mono mark (MIT, LobeHub), and
+ * Kiro's ghost is the figure of kiro.dev/icon.svg with its eyes cut out.
+ * Each fills about as much of its box as a Lucide shape does.
+ */
+const markBox = (size: IconSize | undefined, viewBox: string, rest: Omit<IconProps, 'size'>): React.SVGProps<SVGSVGElement> => ({
+  fill: 'currentColor',
+  ...box(size, viewBox, rest),
+});
+
+export function ClaudeMarkIcon({ size, ...rest }: IconProps) {
+  return <svg {...markBox(size, '-1.5 -1.5 27 27', rest)}><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" /></svg>;
+}
+
+export function OpenAIMarkIcon({ size, ...rest }: IconProps) {
+  return <svg {...markBox(size, '-1.5 -1.5 27 27', rest)}><path fillRule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z" /></svg>;
+}
+
+export function GeminiMarkIcon({ size, ...rest }: IconProps) {
+  return <svg {...markBox(size, '-1.5 -1.5 27 27', rest)}><path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81" /></svg>;
+}
+
+export function KiroMarkIcon({ size, ...rest }: IconProps) {
+  return <svg {...markBox(size, '160 160 880 880', rest)}><path fillRule="evenodd" d="M398.554 818.914C316.315 1001.03 491.477 1046.74 620.672 940.156C658.687 1059.66 801.052 970.473 852.234 877.795C964.787 673.567 919.318 465.357 907.64 422.374C827.637 129.443 427.623 128.946 358.8 423.865C342.651 475.544 342.402 534.18 333.458 595.051C328.986 625.86 325.507 645.488 313.83 677.785C306.873 696.424 297.68 712.819 282.773 740.645C259.915 783.881 269.604 867.113 387.87 823.883L399.051 818.914H398.554Z M636.123 549.353C603.328 549.353 598.359 510.097 598.359 486.742C598.359 465.623 602.086 448.977 609.293 438.293C615.504 428.852 624.697 424.131 636.123 424.131C647.555 424.131 657.492 428.852 664.447 438.541C672.398 449.474 676.623 466.12 676.623 486.742C676.623 525.998 661.471 549.353 636.375 549.353H636.123Z M771.24 549.353C738.445 549.353 733.477 510.097 733.477 486.742C733.477 465.623 737.203 448.977 744.41 438.293C750.621 428.852 759.814 424.131 771.24 424.131C782.672 424.131 792.609 428.852 799.564 438.541C807.516 449.474 811.74 466.12 811.74 486.742C811.74 525.998 796.588 549.353 771.492 549.353H771.24Z" /></svg>;
+}
 export const DiffIcon = fromLucide(Diff, 'DiffIcon');
 export const ErrorIcon = fromLucide(CircleAlert, 'ErrorIcon');
 export const EyeIcon = fromLucide(Eye, 'EyeIcon');
@@ -568,9 +876,20 @@ export const FlagIcon = fromLucide(Flag, 'FlagIcon');
 export const FolderInputIcon = fromLucide(FolderInput, 'FolderInputIcon');
 export const GanttIcon = fromLucide(ChartGantt, 'GanttIcon');
 export const GaugeIcon = fromLucide(Gauge, 'GaugeIcon');
-export const GhostIcon = fromLucide(Ghost, 'GhostIcon');
 export const GripIcon = fromLucide(GripVertical, 'GripIcon');
 export const HandIcon = fromLucide(Hand, 'HandIcon');
+// What Today's ✦ steps look like in an item's menu (companionIntents.ts), and the menu's thumbs.
+export const CalendarClockIcon = fromLucide(CalendarClock, 'CalendarClockIcon');
+export const FileSearchIcon = fromLucide(FileSearch, 'FileSearchIcon');
+export const ListChecksIcon = fromLucide(ListChecks, 'ListChecksIcon');
+export const MessageSquarePlusIcon = fromLucide(MessageSquarePlus, 'MessageSquarePlusIcon');
+export const MessageSquareTextIcon = fromLucide(MessageSquareText, 'MessageSquareTextIcon');
+export const NotebookPenIcon = fromLucide(NotebookPen, 'NotebookPenIcon');
+export const PanelRightIcon = fromLucide(PanelRight, 'PanelRightIcon');
+export const PenLineIcon = fromLucide(PenLine, 'PenLineIcon');
+export const SearchCodeIcon = fromLucide(SearchCode, 'SearchCodeIcon');
+export const ThumbsDownIcon = fromLucide(ThumbsDown, 'ThumbsDownIcon');
+export const ThumbsUpIcon = fromLucide(ThumbsUp, 'ThumbsUpIcon');
 export const BackupIcon = fromLucide(HardDriveDownload, 'BackupIcon');
 export const HashIcon = fromLucide(Hash, 'HashIcon');
 export const HelpIcon = fromLucide(CircleHelp, 'HelpIcon');
@@ -596,9 +915,9 @@ export const MoveRightIcon = fromLucide(MoveRight, 'MoveRightIcon');
 export const NoteIcon = fromLucide(StickyNote, 'NoteIcon');
 export const PaletteIcon = fromLucide(Palette, 'PaletteIcon');
 export const PauseIcon = fromLucide(Pause, 'PauseIcon');
+export const PilcrowIcon = fromLucide(Pilcrow, 'PilcrowIcon');
 export const PinIcon = fromLucide(Pin, 'PinIcon');
 export const PinOffIcon = fromLucide(PinOff, 'PinOffIcon');
-export const PlayIcon = fromLucide(Play, 'PlayIcon');
 export const PullRequestIcon = fromLucide(GitPullRequest, 'PullRequestIcon');
 export const QuoteIcon = fromLucide(Quote, 'QuoteIcon');
 export const RowsIcon = fromLucide(Rows3, 'RowsIcon');
@@ -608,8 +927,6 @@ export const ServerIcon = fromLucide(Server, 'ServerIcon');
 export const ServerOffIcon = fromLucide(ServerOff, 'ServerOffIcon');
 export const SlidersIcon = fromLucide(SlidersHorizontal, 'SlidersIcon');
 export const SortIcon = fromLucide(ArrowUpDown, 'SortIcon');
-/** Spinning loader; the caller adds the spin animation it already uses. */
-export const SpinnerIcon = fromLucide(LoaderCircle, 'SpinnerIcon');
 export const SquareCheckIcon = fromLucide(SquareCheck, 'SquareCheckIcon');
 export const SquareCloseIcon = fromLucide(SquareX, 'SquareCloseIcon');
 export const StarIcon = fromLucide(Star, 'StarIcon');
@@ -617,8 +934,11 @@ export const StarOffIcon = fromLucide(StarOff, 'StarOffIcon');
 export const TableIcon = fromLucide(Table2, 'TableIcon');
 export const TagIcon = fromLucide(Tag, 'TagIcon');
 export const TagsIcon = fromLucide(Tags, 'TagsIcon');
-export const TerminalIcon = fromLucide(SquareTerminal, 'TerminalIcon');
 export const TypeIcon = fromLucide(Type, 'TypeIcon');
 export const UndoIcon = fromLucide(Undo2, 'UndoIcon');
 export const WarningIcon = fromLucide(TriangleAlert, 'WarningIcon');
+export const WhitespaceIcon = fromLucide(Space, 'WhitespaceIcon');
 export const WorkflowIcon = fromLucide(Workflow, 'WorkflowIcon');
+export const WrapTextIcon = fromLucide(WrapText, 'WrapTextIcon');
+export const ZoomInIcon = fromLucide(ZoomIn, 'ZoomInIcon');
+export const ZoomOutIcon = fromLucide(ZoomOut, 'ZoomOutIcon');

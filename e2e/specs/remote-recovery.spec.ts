@@ -81,7 +81,6 @@ test('a remote that reconnects during startup never shows an unavailable indicat
   await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
   const indicator = page.getByRole('button', { name: /Remote connection details:/ });
   await expect(indicator).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Remote connection issues' })).toHaveCount(0);
   online = true;
   await expect(page.getByRole('complementary').getByText('Remote recovered', { exact: true })).toBeVisible();
   await page.clock.fastForward(recoveryGraceMs);
@@ -113,9 +112,7 @@ for (const hasLocalRuntime of [true, false]) {
     } });
     await page.goto('/');
     await expect(page.getByRole('button', { name: 'Local project', exact: true }).first()).toBeVisible();
-    const notice = page.getByRole('region', { name: 'Remote connection issues' });
     await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
-    await expect(notice).toHaveCount(0);
     const indicator = page.getByRole('button', { name: 'Remote connection details: build+ is unavailable' });
     await expect(indicator).toHaveCount(0);
     await page.clock.fastForward(recoveryGraceMs);
@@ -150,7 +147,6 @@ for (const hasLocalRuntime of [true, false]) {
     online = true;
     await issue.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(issue).toBeHidden();
-    await expect(notice).toHaveCount(0);
     if (hasLocalRuntime) await expect(page.locator('html')).toHaveAttribute('data-native-surfaces-visible', 'true');
     await expect(page.getByRole('complementary').getByText('Remote recovered', { exact: true })).toBeVisible();
   });
@@ -176,9 +172,7 @@ test('multiple outages stay quiet during startup, then show only an icon while r
     return false;
   } });
   await page.goto('/');
-  const notice = page.getByRole('region', { name: 'Remote connection issues' });
   await expect.poll(() => Math.min(attempts['remote-c'] ?? 0, attempts['remote-d'] ?? 0)).toBeGreaterThanOrEqual(2);
-  await expect(notice).toHaveCount(0);
   const indicator = page.getByRole('button', { name: 'Remote connection details: 2 remotes unavailable' });
   await expect(indicator).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('remote-startup-quiet.png') });
@@ -187,13 +181,11 @@ test('multiple outages stay quiet during startup, then show only an icon while r
   await page.clock.fastForward(recoveryGraceMs);
   await expect(indicator).toBeVisible();
   await expect(indicator).toHaveText('');
-  await expect(notice).toHaveCount(0);
   expect((await sidebar.boundingBox())!.y).toBe(startupY);
   await page.screenshot({ path: testInfo.outputPath('remote-icon-only.png') });
   const previousAttempts = { ...attempts };
   await expect.poll(() => attempts['remote-c']).toBeGreaterThan(previousAttempts['remote-c']);
   await expect.poll(() => attempts['remote-d']).toBeGreaterThan(previousAttempts['remote-d']);
-  await expect(notice).toHaveCount(0);
   await indicator.click();
   const drawer = page.getByRole('dialog', { name: 'Remote connections' });
   await expect(drawer.getByRole('heading', { name: 'build+', exact: true })).toBeVisible();
@@ -211,7 +203,6 @@ test('multiple outages stay quiet during startup, then show only an icon while r
   await drawer.getByRole('region', { name: 'Remote recovery: build+' }).getByRole('button', { name: 'Try again' }).click();
   await expect(drawer.getByRole('region', { name: 'Remote recovery: build+' })).toHaveCount(0);
   await expect(drawer.getByRole('heading', { name: 'build-', exact: true })).toBeVisible();
-  await expect(notice).toHaveCount(0);
   recovered.add('remote-d');
   await drawer.getByRole('region', { name: 'Remote recovery: build-' }).getByRole('button', { name: 'Try again' }).click();
   await expect(drawer).toBeHidden();
@@ -232,10 +223,8 @@ test('long remote names and diagnostics fit a narrow dark window, with both clos
     return false;
   } });
   await page.goto('/');
-  const notice = page.getByRole('region', { name: 'Remote connection issues' });
   await expect.poll(() => attempts).toBeGreaterThanOrEqual(2);
   await page.clock.fastForward(recoveryGraceMs);
-  await expect(notice).toHaveCount(0);
   await page.getByRole('button', { name: /Remote connection details:/ }).click();
   const drawer = page.getByRole('dialog', { name: 'Remote connections' });
   await drawer.getByText('Connection details', { exact: true }).click();
@@ -247,7 +236,6 @@ test('long remote names and diagnostics fit a narrow dark window, with both clos
   // 620px is the phone layout, where a drawer's header control is Back.
   await drawer.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.locator('.drawer-shell-panel')).toHaveCount(0);
-  await expect(notice).toHaveCount(0);
   await page.getByRole('button', { name: /Remote connection details:/ }).click();
   await expect(drawer).toBeVisible();
   await page.locator('.drawer-shell-scrim').click({ position: { x: 5, y: 300 } });

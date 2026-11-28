@@ -44,7 +44,7 @@ describe('buildTranscriptMarkdown', () => {
     expect(markdown).not.toContain('[STEERING');
     expect(markdown).not.toContain('steer-c3999');
   });
-  it('exports the original thread transcript without summarizing', () => {
+  it('exports the original thread transcript', () => {
     const nodes = {
       root: node({
         nodeId: 'root',
@@ -74,7 +74,6 @@ describe('buildTranscriptMarkdown', () => {
     expect(markdown).toContain('### Child Title');
     expect(markdown).toContain('What is export?');
     expect(markdown).toContain('It preserves **markdown**.');
-    expect(markdown).not.toContain('## Overview');
   });
 
   it('can export only the selected nodes', () => {

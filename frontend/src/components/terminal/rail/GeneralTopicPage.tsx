@@ -24,7 +24,7 @@ export default function GeneralTopicPage({ page, workspaceReady, onNav }: {
     case 'machines':
       return workspaceReady ? <ConnectionsPane projects={projects}
         onOpenWorkspace={id => { setManageWorkspaceId(id); onNav('workspace-manage'); }} />
-        : <div role="status">Loading workspaces…</div>;
+        : <div className="settings-section__status" role="status">Loading workspaces…</div>;
     case 'notifications': return <NotificationsPane />;
     case 'links': return <BrowserSettingsPane />;
     case 'scheduled': return <BackgroundPane onOpenScheduled={() => onNav('scheduled')} />;
