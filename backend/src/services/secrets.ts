@@ -115,4 +115,25 @@ export function storeProviderApiKey(provider: string, key: string | null, userId
   else clearUserProviderKey(userId, provider);
 }
 
+/**
+ * Base URL saved for a provider whose endpoint the user chooses (the custom
+ * OpenAI-compatible provider). It is not a secret; it lives beside the keys
+ * so one file holds a provider's whole connection.
+ */
+export function getStoredProviderBaseUrl(provider: string): string | null {
+  const urls = readDiskFile()?.providerBaseUrls;
+  const value = urls && typeof urls === "object" ? (urls as Record<string, unknown>)[provider] : undefined;
+  return typeof value === "string" && value ? value : null;
+}
+
+export function setProviderBaseUrl(provider: string, baseUrl: string | null): void {
+  updateJsonConfig(CONFIG_PATH, (disk) => {
+    const urls = (disk.providerBaseUrls && typeof disk.providerBaseUrls === "object" && !Array.isArray(disk.providerBaseUrls))
+      ? { ...disk.providerBaseUrls } : {};
+    if (baseUrl) urls[provider] = baseUrl;
+    else delete urls[provider];
+    return { ...disk, providerBaseUrls: urls };
+  });
+}
+
 // TODO: macOS Keychain backing (keytar/security CLI) goes here.

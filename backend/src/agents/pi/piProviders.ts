@@ -7,7 +7,7 @@ import {
     type LiveProviderModel,
     type ModelDiscoveryDialect,
 } from "./providerModelDiscovery";
-import { getProviderApiKey } from "../../services/secrets";
+import { getProviderApiKey, getStoredProviderBaseUrl } from "../../services/secrets";
 import type { PiModelInfo } from "./piModelTypes";
 import { isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
 import { GEMINI_ARGON_ID, GEMINI_ARGON_MAX_OUTPUT, argonThinkingLevelMap, geminiArgonModel, isGeminiArgon, isOpenRouterArgon } from './geminiArgonModel';
@@ -50,6 +50,11 @@ export interface PiProviderInfo {
      * Defaults to `'api-key'` when unset.
      */
     credentialMode?: "api-key" | "aws-credential-chain";
+    /**
+     * The user supplies the endpoint: the base URL comes from this env var
+     * or the saved setting, and the catalog from that endpoint's `/models`.
+     */
+    customBaseUrlEnvVar?: string;
 }
 
 /**
@@ -74,6 +79,7 @@ export interface VerifyPiProviderKeyResult {
 }
 
 export const OPENROUTER_FREE_PROVIDER_ID = "openrouter-free";
+export const OPENAI_COMPATIBLE_PROVIDER_ID = "openai-compatible";
 
 // Locked model + fallback for the built-in "OpenRouter Free Trial" provider.
 // Overridable per-deployment via env so the free model can be swapped
@@ -245,6 +251,39 @@ export const PI_PROVIDERS: PiProviderInfo[] = [
         requiresUserKey: false,
     },
     {
+        id: "opencode",
+        name: "OpenCode Zen",
+        apiKeyLabel: "OpenCode API key",
+        envVars: ["OPENCODE_API_KEY"],
+        defaultModel: "claude-sonnet-5-5",
+        // Zen serves each model family from its own base URL (Anthropic,
+        // Gemini, OpenAI dialects), so pi-ai's catalog is the only source.
+        supportsReasoning: true,
+        keyUrl: "https://opencode.ai/auth",
+    },
+    {
+        id: "opencode-go",
+        name: "OpenCode Go",
+        apiKeyLabel: "OpenCode API key",
+        envVars: ["OPENCODE_API_KEY"],
+        defaultModel: "glm-5.3",
+        // Same mixed-dialect layout as Zen: static catalog only.
+        supportsReasoning: true,
+        keyUrl: "https://opencode.ai/auth",
+    },
+    {
+        // Any endpoint that speaks the OpenAI Chat Completions API: AIHubMix,
+        // OpenCode Zen, a LiteLLM or vLLM proxy, Ollama, LM Studio.
+        id: OPENAI_COMPATIBLE_PROVIDER_ID,
+        name: "OpenAI-compatible",
+        apiKeyLabel: "API key",
+        envVars: ["OPENAI_COMPATIBLE_API_KEY"],
+        // No catalog of its own: the endpoint's `/models` lists what it serves.
+        defaultModel: "",
+        supportsReasoning: false,
+        customBaseUrlEnvVar: "OPENAI_COMPATIBLE_BASE_URL",
+    },
+    {
         id: OPENROUTER_FREE_PROVIDER_ID,
         name: "OpenRouter Free Trial",
         apiKeyLabel: "Built-in OpenRouter trial",
@@ -303,6 +342,53 @@ export function getModelAttemptIds(provider: string, requested?: string | null):
     return [requested || selectDefaultModelId(info)];
 }
 
+/**
+ * Base URL of a custom-endpoint provider: the environment wins, then the saved
+ * setting. Trailing slashes are dropped so `${baseUrl}/models` stays one URL.
+ */
+export function getProviderBaseUrl(provider: string): string | null {
+    const info = getProviderInfo(provider);
+    if (!info?.customBaseUrlEnvVar) return null;
+    let value = process.env[info.customBaseUrlEnvVar]?.trim() || null;
+    if (!value) {
+        try {
+            value = getStoredProviderBaseUrl(provider);
+        } catch {
+            value = null;
+        }
+    }
+    return value ? value.replace(/\/+$/, "") : null;
+}
+
+/** Whether the base URL comes from the environment, which a saved one cannot override. */
+export function providerBaseUrlFromEnv(provider: string): boolean {
+    const envVar = getProviderInfo(provider)?.customBaseUrlEnvVar;
+    return !!(envVar && process.env[envVar]?.trim());
+}
+
+/**
+ * A base URL the user may save: absolute http(s), no credentials in it.
+ * Returns the normalized URL, or an error message.
+ */
+export function normalizeProviderBaseUrl(raw: string): { ok: true; baseUrl: string } | { ok: false; error: string } {
+    let url: URL;
+    try {
+        url = new URL(raw.trim());
+    } catch {
+        return { ok: false, error: "Enter a full URL, such as https://api.example.com/v1" };
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+        return { ok: false, error: "Base URL must start with http:// or https://" };
+    }
+    if (url.username || url.password) {
+        return { ok: false, error: "Put the key in the API key field, not in the URL" };
+    }
+    if (url.search || url.hash) {
+        return { ok: false, error: "Base URL cannot have a query string or fragment" };
+    }
+    return { ok: true, baseUrl: url.toString().replace(/\/+$/, "") };
+}
+
 export function isSupportedProvider(provider: unknown): provider is string {
     return typeof provider === "string" && !!getProviderInfo(provider);
 }
@@ -337,6 +423,7 @@ export async function listPiModels(provider: string): Promise<PiModelInfo[]> {
         throw new Error(`Unsupported provider: ${provider}`);
     }
     const info = getProviderInfo(provider)!;
+    if (info.customBaseUrlEnvVar) return listCustomEndpointModels(info);
     if (info.modelLocked) {
         const upstreamProvider = getUpstreamProviderId(provider);
         const piMod = await loadPiAi();
@@ -371,6 +458,69 @@ export async function listPiModels(provider: string): Promise<PiModelInfo[]> {
     const staticModels = rawModels.map((m) => toPiModelInfo(piMod, m, info.supportsReasoning));
     if (!info.discovery && !info.floatingModel) return staticModels;
     return mergeCatalogWithDiscovery(info, piMod, rawModels, staticModels);
+}
+
+/**
+ * The models a custom endpoint lists under `/models`. The cache key carries
+ * the base URL, so a changed endpoint never answers from the old one's list.
+ */
+async function discoverCustomEndpointModels(info: PiProviderInfo, baseUrl: string): Promise<LiveProviderModel[]> {
+    const models = await withinDiscoveryBudget(
+        discoverProviderModels({
+            provider: customEndpointCacheKey(info.id, baseUrl),
+            baseUrl,
+            dialect: "openai",
+            apiKey: resolveDiscoveryApiKey(info.id),
+        }),
+        () => cachedDiscoveredModels(customEndpointCacheKey(info.id, baseUrl)),
+    );
+    return models ?? [];
+}
+
+function customEndpointCacheKey(provider: string, baseUrl: string): string {
+    return `${provider} ${baseUrl}`;
+}
+
+async function listCustomEndpointModels(info: PiProviderInfo): Promise<PiModelInfo[]> {
+    const baseUrl = getProviderBaseUrl(info.id);
+    if (!baseUrl) return [];
+    const live = await discoverCustomEndpointModels(info, baseUrl);
+    return live.map((model) => ({
+        model_id: model.id,
+        model_name: model.name || model.id,
+        context_window_tokens: model.contextWindow,
+        // The endpoint does not say which models think or how to ask them to.
+        supportsReasoning: false,
+        supportedReasoningLevels: [],
+    }));
+}
+
+/**
+ * Descriptor for a model on a custom endpoint. Nothing is known about it
+ * beyond its id, so it gets the conservative Chat Completions settings that
+ * proxies and local servers accept: no developer role, no `store`, no
+ * reasoning parameters, `max_tokens`.
+ */
+function customEndpointModel(info: PiProviderInfo, modelId: string): Record<string, unknown> {
+    const baseUrl = getProviderBaseUrl(info.id);
+    if (!baseUrl) throw new Error(`${info.name} base URL not configured`);
+    if (!modelId) throw new Error(`Choose a model for ${info.name}`);
+    const live = cachedDiscoveredModels(customEndpointCacheKey(info.id, baseUrl))?.find((model) => model.id === modelId);
+    return {
+        id: modelId,
+        name: live?.name || modelId,
+        api: "openai-completions",
+        provider: info.id,
+        baseUrl,
+        reasoning: false,
+        input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        contextWindow: live?.contextWindow ?? 128_000,
+        maxTokens: live?.maxTokens ?? 16_384,
+        // `max_tokens` is the field every compatible server accepts; some
+        // proxies and local servers reject `max_completion_tokens`.
+        compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: "max_tokens" },
+    };
 }
 
 function toPiModelInfo(
@@ -555,6 +705,17 @@ export async function resolveProviderModel(provider: string, requested?: string)
     }
     if (info.modelLocked) return info.defaultModel;
 
+    // The endpoint is the only authority on its ids, and its list may be
+    // unreachable right now: keep the user's choice rather than snap it away.
+    if (info.customBaseUrlEnvVar) {
+        if (requested) return requested;
+        const models = await listPiModels(provider);
+        if (models[0]) return models[0].model_id;
+        throw new Error(getProviderBaseUrl(provider)
+            ? `${info.name} listed no models; choose one in Settings`
+            : `${info.name} base URL not configured`);
+    }
+
     // OpenRouter: allow arbitrary model ID passthrough. The upstream API
     // will validate/reject unknown IDs itself. This lets users type any
     // newly-added model slug (e.g. "stealth/ox-alpha") even before the
@@ -675,6 +836,8 @@ function dynamicOpenRouterModel(modelId: string, info?: OpenRouterModelInfo): Re
 export async function resolvePiModel(provider: string, modelId: string): Promise<any> {
     const info = getProviderInfo(provider);
     if (!info) throw new Error(`Unsupported provider: ${provider}`);
+
+    if (info.customBaseUrlEnvVar) return customEndpointModel(info, modelId);
 
     const upstreamProvider = getUpstreamProviderId(provider);
 
