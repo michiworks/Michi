@@ -12,6 +12,7 @@ import {
   getProviderApiKey,
   storeProviderApiKey,
   listProviderKeyPresence,
+  setProviderBaseUrl,
 } from "../services/secrets";
 import {
   listUserProviderKeys,
@@ -21,7 +22,7 @@ import { listRuntimes, getRuntime } from "../agents/registry";
 import { staticRuntimeDescriptor } from "../agents/runtimeStaticDescriptors";
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
 import { hasProviders } from "../agents/types";
-import { providerRequiresUserKey } from "../agents/pi/piProviders";
+import { getProviderInfo, normalizeProviderBaseUrl, providerBaseUrlFromEnv, providerRequiresUserKey } from "../agents/pi/piProviders";
 import { evaluateProviderReadiness } from "../services/providerReadiness";
 import {
   hasBedrockCredentials,
@@ -371,6 +372,35 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     }
     storeProviderApiKey(req.params.provider, null, req.user?.id as string | undefined);
     res.json({ ok: true });
+  });
+
+  /**
+   * Base URL of a provider whose endpoint the user chooses. An empty value
+   * clears it. In cloud mode only the operator may point the server at a URL.
+   */
+  router.post("/agent/provider-endpoint", requireOperatorInCloud, (req: Request, res: Response) => {
+    const provider = typeof req.body?.provider === "string" ? req.body.provider.trim() : "";
+    const raw = typeof req.body?.baseUrl === "string" ? req.body.baseUrl.trim() : "";
+    if (!getProviderInfo(provider)?.customBaseUrlEnvVar) {
+      res.status(400).json({ ok: false, error: "Provider does not take a custom endpoint" });
+      return;
+    }
+    if (providerBaseUrlFromEnv(provider)) {
+      res.status(400).json({ ok: false, error: "Base URL is set by the environment" });
+      return;
+    }
+    if (!raw) {
+      setProviderBaseUrl(provider, null);
+      res.json({ ok: true, baseUrl: null });
+      return;
+    }
+    const normalized = normalizeProviderBaseUrl(raw);
+    if (!normalized.ok) {
+      res.status(400).json({ ok: false, error: normalized.error });
+      return;
+    }
+    setProviderBaseUrl(provider, normalized.baseUrl);
+    res.json({ ok: true, baseUrl: normalized.baseUrl });
   });
 
   // Web-search credentials use their own namespace in the existing encrypted

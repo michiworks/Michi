@@ -47,6 +47,8 @@ import {
     getModelAttemptIds,
     listPiModels,
     listProviderInfos,
+    getProviderBaseUrl,
+    providerBaseUrlFromEnv,
     selectDefaultModelId,
     verifyPiProviderKey,
 } from "./piProviders";
@@ -481,6 +483,9 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             supportsReasoning: p.supportsReasoning,
             requiresUserKey: p.requiresUserKey,
             modelLocked: p.modelLocked,
+            ...(p.customBaseUrlEnvVar ? {
+                customEndpoint: { baseUrl: getProviderBaseUrl(p.id), fromEnv: providerBaseUrlFromEnv(p.id) },
+            } : {}),
         }));
     }
 

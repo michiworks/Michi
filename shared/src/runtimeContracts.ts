@@ -65,6 +65,12 @@ export interface AgentProviderInfo extends ModelReasoningCapabilities {
   hasKey?: boolean;
   requiresUserKey?: boolean;
   modelLocked?: boolean;
+  /** Set when the user chooses this provider's endpoint (OpenAI-compatible). */
+  customEndpoint?: {
+    baseUrl: string | null;
+    /** The environment supplies the base URL, so Settings cannot change it. */
+    fromEnv: boolean;
+  };
 }
 
 /**
