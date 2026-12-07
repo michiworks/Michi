@@ -231,8 +231,13 @@ planning modes and other capabilities depend on the selected runtime.
 Pi supports providers including OpenAI, Anthropic, Google AI, DeepSeek, xAI,
 OpenRouter and Amazon Bedrock. Configure credentials in **Settings → Runtime &
 model** or the backend environment. Bedrock supports an AWS profile, bearer
-token, access keys or the SDK's default credential chain. On personal backends,
-existing provider environment variables take precedence over saved credentials.
+token, access keys or the SDK's default credential chain. OpenCode Zen and
+OpenCode Go use an OpenCode API key. **OpenAI-compatible** connects any endpoint
+that serves Chat Completions (AIHubMix, a LiteLLM or vLLM proxy, Ollama, LM
+Studio): set its base URL and key in Settings, or `OPENAI_COMPATIBLE_BASE_URL`
+and `OPENAI_COMPATIBLE_API_KEY`; its models come from the endpoint's `/models`.
+On personal backends, existing provider environment variables take precedence
+over saved credentials.
 
 Pi web search can use Jina Search or Tavily, configured under **Settings →
 Runtime & model → Web search** where supported. Provider models are discovered
