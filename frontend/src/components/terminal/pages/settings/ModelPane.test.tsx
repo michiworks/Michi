@@ -13,6 +13,7 @@ const clearWebSearchKey = vi.hoisted(() => vi.fn());
 const saveProviderKey = vi.hoisted(() => vi.fn());
 const clearProviderKey = vi.hoisted(() => vi.fn());
 const verifyProviderKey = vi.hoisted(() => vi.fn());
+const saveProviderEndpoint = vi.hoisted(() => vi.fn());
 const confirmDialog = vi.hoisted(() => vi.fn());
 const warmRuntimeCatalog = vi.hoisted(() => vi.fn());
 const peekRuntimeCatalog = vi.hoisted(() => vi.fn());
@@ -31,6 +32,7 @@ vi.mock('../../../../services/api', () => ({
   saveProviderKey,
   clearProviderKey,
   verifyProviderKey,
+  saveProviderEndpoint,
   warmRuntimeCatalog,
 }));
 
@@ -69,6 +71,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
     clearWebSearchKey.mockReset().mockResolvedValue({ ok: true });
     saveProviderKey.mockReset().mockResolvedValue({ ok: true });
     clearProviderKey.mockReset().mockResolvedValue({ ok: true });
+    saveProviderEndpoint.mockReset().mockResolvedValue({ ok: true, baseUrl: 'https://aihubmix.com/v1' });
     verifyProviderKey.mockReset().mockResolvedValue({ ok: true, model: 'gemini-4-argon', latencyMs: 142 });
     confirmDialog.mockReset().mockResolvedValue(true);
     warmRuntimeCatalog.mockReset().mockResolvedValue(undefined);
@@ -274,6 +277,34 @@ describe('ModelPane Kiro sidecar title setting', () => {
     await waitFor(() => expect(verifyProviderKey).toHaveBeenCalledExactlyOnceWith('google', { key: 'first-key', model: 'gemini-4-argon' }));
     fireEvent.click(save);
     await waitFor(() => expect(saveProviderKey).toHaveBeenCalledExactlyOnceWith('google', 'first-key'));
+  });
+
+  it('saves the base URL of an OpenAI-compatible endpoint and reloads its models', async () => {
+    const provider = keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', keyLabel: 'API key', defaultModel: '',
+      keyUrl: undefined, supportsReasoning: false, hasKey: false, customEndpoint: { baseUrl: null, fromEnv: false } });
+    agentStatus = { ...keyStatus(provider), model: '', capabilities: { apiKeys: true, models: true } };
+    render(<ModelPane activeProjectId={null} />);
+    await waitFor(() => expect(listAgentModels).toHaveBeenCalledOnce());
+    const save = screen.getByRole('button', { name: 'Save URL' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: ' https://aihubmix.com/v1/ ' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(saveProviderEndpoint).toHaveBeenCalledExactlyOnceWith('openai-compatible', 'https://aihubmix.com/v1/'));
+    await waitFor(() => expect(listAgentModels).toHaveBeenCalledTimes(2));
+    expect(listAgentModels).toHaveBeenLastCalledWith(expect.objectContaining({ provider: 'openai-compatible', refresh: true }));
+    expect(refreshAgentStatus).toHaveBeenCalled();
+    expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe('https://aihubmix.com/v1');
+    expect(screen.getByText('Key required')).toBeTruthy();
+  });
+
+  it('shows a base URL the environment sets without letting Settings change it', () => {
+    const provider = keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', customEndpoint: { baseUrl: 'http://localhost:11434/v1', fromEnv: true } });
+    agentStatus = keyStatus(provider);
+    render(<ModelPane activeProjectId={null} />);
+    expect(screen.getByText('Set by OPENAI_COMPATIBLE_BASE_URL.')).toBeTruthy();
+    const input = screen.getByDisplayValue('http://localhost:11434/v1') as HTMLInputElement;
+    expect(input.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Save URL' })).toBeNull();
   });
 
   it('reports a key save or clear that throws and frees its button', async () => {

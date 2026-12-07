@@ -262,6 +262,25 @@ export async function saveProviderKey(
   return res.json();
 }
 
+/** Saves the base URL of a provider whose endpoint the user chooses; '' clears it. */
+export async function saveProviderEndpoint(
+  provider: string,
+  baseUrl: string,
+): Promise<{ ok: true; baseUrl: string | null } | { ok: false; error: string }> {
+  invalidateAgentStatus();
+  const res = await backendFetch(`${activeBackendApiBase()}/agent/provider-endpoint`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, baseUrl }),
+  });
+  invalidateAgentStatus();
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ error: `status ${res.status}` }));
+    return { ok: false, error: body.error ?? `status ${res.status}` };
+  }
+  return res.json();
+}
+
 export async function clearProviderKey(
   provider: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {

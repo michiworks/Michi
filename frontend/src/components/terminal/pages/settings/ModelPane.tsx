@@ -11,6 +11,7 @@ import { usePrefs } from '../../../../state/prefs';
 import {
   clearProviderKey,
   saveAgentOptions,
+  saveProviderEndpoint,
   saveProviderKey,
   saveWebSearchKey,
   clearWebSearchKey,
@@ -146,6 +147,11 @@ export function ModelPane({
         {agentStatus && (agentStatus.workflowRuntimes ?? []).filter((runtimeId) => runtimeId === agentStatus.runtime).map((runtimeId) => (
           <WorkflowsToggle key={`${runtimeId}-workflows`} status={agentStatus} runtimeId={runtimeId} onChanged={refreshAgentStatus} />
         ))}
+
+        {showApiKeys && provider?.customEndpoint && (
+          <ProviderEndpointRow key={`${provider.id}-endpoint`} provider={provider}
+            onChanged={() => { refreshAgentStatus(); catalog.retry(); }} />
+        )}
 
         {showApiKeys && agentStatus && provider && providerRequiresUserKey(provider) && (
           <ProviderKeyControls key={provider.id} provider={provider} status={agentStatus} onChanged={refreshAgentStatus} />
@@ -588,6 +594,47 @@ function KeyField({ onSave, ...props }: Omit<React.ComponentProps<'input'>, 'typ
         }
       }}
     />
+  );
+}
+
+/** Base URL of a provider whose endpoint the user chooses (OpenAI-compatible). */
+function ProviderEndpointRow({ provider, onChanged }: { provider: AgentProviderInfo; onChanged: () => void }) {
+  const saved = provider.customEndpoint?.baseUrl ?? '';
+  const fromEnv = !!provider.customEndpoint?.fromEnv;
+  const [draft, setDraft] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputId = useId();
+  useEffect(() => { setDraft(saved); }, [saved]);
+
+  const save = async () => {
+    if (saving || draft.trim() === saved) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await saveProviderEndpoint(provider.id, draft.trim());
+      if (!result.ok) { setError(result.error); return; }
+      setDraft(result.baseUrl ?? '');
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save base URL');
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <SettingsRow label="Base URL" labelFor={fromEnv ? undefined : inputId} disabled={fromEnv}
+      description="The endpoint's OpenAI-compatible root, the part before /chat/completions."
+      reason={fromEnv ? 'Set by OPENAI_COMPATIBLE_BASE_URL.' : undefined}
+      control={!fromEnv && <Button variant="primary" disabled={draft.trim() === saved} busy={saving} busyLabel="Saving…"
+        onClick={() => void save()}>Save URL</Button>}>
+      <input id={inputId} className="ui-input" type="url" inputMode="url" autoComplete="off" spellCheck={false}
+        disabled={fromEnv} value={fromEnv ? saved : draft} placeholder="https://api.example.com/v1"
+        onChange={(event) => { setDraft(event.target.value); setError(null); }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); void save(); }
+        }} />
+      {error && <p role="alert" className="settings-row__note">{error}</p>}
+    </SettingsRow>
   );
 }
 
