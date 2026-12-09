@@ -114,6 +114,16 @@ describe('ApiKeyGate', () => {
     expect(select.value).toBe('cerebras');
   });
 
+  it('leaves custom endpoints to Settings and only lists single-key providers', async () => {
+    const custom = { ...cerebras, id: 'openai-compatible', label: 'OpenAI-compatible', customEndpoint: {} };
+    store.agentStatus = status({ providers: [cerebras, custom], provider: custom.id, hasRequiredKey: false });
+    view = render(<ApiKeyGate />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    setStore({ agentStatus: status({ providers: [cerebras, custom], provider: cerebras.id, hasRequiredKey: false }) });
+    expect(await screen.findByRole('combobox')).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /OpenAI-compatible/ })).toBeNull();
+  });
+
   it('stays closed on a silent reload even when the new provider has no key', async () => {
     view = render(<ApiKeyGate />);
 

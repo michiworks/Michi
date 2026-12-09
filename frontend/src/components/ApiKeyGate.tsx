@@ -80,7 +80,7 @@ export default function ApiKeyGate() {
   // clobber a different provider the user picked inside this form.
   useEffect(() => {
     if (!status) return;
-    const providers = (status.providers ?? []).filter(providerRequiresUserKey);
+    const providers = (status.providers ?? []).filter(p => p.hasChatModels !== false && providerRequiresUserKey(p) && !p.customEndpoint);
     if (providers.length === 0) return;
     if (status.provider && providers.some((p) => p.id === status.provider)) {
       setSelectedProvider(status.provider);
@@ -140,10 +140,12 @@ export default function ApiKeyGate() {
   if (!status.capabilities.apiKeys) return closed;
   if (dismissed) return closed;
   const activeProvider = (status.providers ?? []).find((p) => p.id === status.provider);
+  // This provider needs its address and model alongside the key in Settings.
+  if (activeProvider?.customEndpoint) return closed;
   const activeNeedsKey = !!activeProvider && shouldPromptForProviderKey(activeProvider);
   if (status.hasRequiredKey && !activeNeedsKey) return closed;
 
-  const providers = (status.providers ?? []).filter(providerRequiresUserKey);
+  const providers = (status.providers ?? []).filter(p => p.hasChatModels !== false && providerRequiresUserKey(p) && !p.customEndpoint);
   const selectedProviderInfo =
     providers.find((p) => p.id === selectedProvider) ||
     providers.find((p) => p.id === status.provider) ||

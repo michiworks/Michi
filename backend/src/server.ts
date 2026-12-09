@@ -133,7 +133,7 @@ import { installStartupSignalHandlers } from './services/startupSignals';
 import { clearBootFailure, recordBootFailure } from './services/bootFailure';
 import { shutdownWhenParentDisconnects } from './services/parentDisconnect';
 import { scanGraphIntegrity } from './services/graphIntegrity';
-import { getAgentConfig, loadAgentConfig, updateAgentConfig, reconcileRuntimeWithRegistered, resolveModel, resolveReasoning } from './services/agentConfig';
+import { getAgentConfig, loadAgentConfig, updateAgentConfig, reconcileRuntimeWithRegistered, resolveModel, resolveProvider, resolveReasoning } from './services/agentConfig';
 import { setProviderEnvBindings, getProviderApiKey } from './services/secrets';
 import { getWarmStatus, markReady, markFailed } from './services/readyState';
 import { getRuntime, listRuntimes, registerRuntime } from './agents/registry';
@@ -438,7 +438,7 @@ configureRuntimeDeps({
   },
   providerKeys: { getProviderApiKey },
   globalContext: { listThreads, searchMessages, readNode, readNodeOverview },
-  agentConfig: { getAgentConfig, resolveModel, resolveReasoning },
+  agentConfig: { getAgentConfig, resolveProvider, resolveModel, resolveReasoning },
 });
 
 // The listener's address once bound: a host name such as localhost binds one of its addresses.

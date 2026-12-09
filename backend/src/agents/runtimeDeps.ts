@@ -6,6 +6,7 @@ import type {
   HistoryStore, GlobalContextProvider, NativeStorageLookups, ProviderKeyStore, AgentConfigResolver,
 } from "./ports";
 import type { AgentSession } from "./types";
+import { getEnvProviderApiKey, OPENROUTER_FREE_PROVIDER_ID } from "./pi/piProviders";
 import type { AgentSessionState, ChatPermissionMode } from 'michi-shared';
 
 export interface RuntimeDeps {
@@ -46,7 +47,9 @@ export function configureRuntimeDeps(next: {
     dataDir: next.dataDir ?? (process.env.AGENT_RUNTIME_DATA_DIR || path.join(os.homedir(), ".agent-runtime")),
     globalContext: next.globalContext,
     nativeStorage: next.nativeStorage,
-    providerKeys: next.providerKeys ?? { getProviderApiKey: (p) => process.env[`${p.toUpperCase().replace(/-/g, "_")}_API_KEY`] ?? null },
+    providerKeys: next.providerKeys ?? {
+      getProviderApiKey: (provider, userId) => !userId || provider === OPENROUTER_FREE_PROVIDER_ID ? getEnvProviderApiKey(provider) : null,
+    },
     agentConfig: next.agentConfig,
     chatPermissions: next.chatPermissions,
     onSessionStateChanged: next.onSessionStateChanged,

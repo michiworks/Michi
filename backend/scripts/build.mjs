@@ -8,6 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { build, context } from "esbuild";
 import { michiBuildInfo } from "../../scripts/build-info.mjs";
 import { BuildReadiness } from "./buildReadiness.mjs";
+import { describeNativeProviders } from "../src/agents/pi/piNativeAi.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
@@ -94,6 +95,7 @@ const baseOptions = {
   legalComments: "none",
   define: {
     __MICHIBUNDLE__: "true",
+    __MICHI_PI_NATIVE_PROVIDERS__: JSON.stringify(describeNativeProviders()),
   },
   external: [
     "node:*",

@@ -151,7 +151,8 @@ export function ComposerModelPicker({
   // Opened while the phone's keyboard is up (its trigger kept the field's
   // focus): picking leaves focus there, so the keyboard stays up.
   const [typingField] = useState(() => phone ? keyboardField() : null);
-  const searchable = !phone && page === 'model' && providerModels.length > 7;
+  const searchable = page === 'provider' ? !typingField && providers.length > 7 : !phone && page === 'model' && providerModels.length > 7;
+  const searchLabel = page === 'provider' ? 'Search providers' : 'Search models';
   const effort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, providers);
   const serviceTiers = serviceTier !== undefined && onSaveServiceTier
     ? resolveComposerModel(resolvedBinding, agentStatus, providerModels, providers)?.serviceTiers ?? [] : [];
@@ -186,9 +187,9 @@ export function ComposerModelPicker({
     if (typingField) return;
     const target = page === 'overview'
       ? bodyRef.current?.querySelector<HTMLButtonElement>(`[data-picker-page="${returnTarget.current}"]`)
-      : searchRef.current ?? bodyRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]');
+      : (!phone ? searchRef.current : null) ?? bodyRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]:not(:disabled)');
     (target ?? bodyRef.current?.querySelector<HTMLElement>(focusableSelector))?.focus({ preventScroll: true });
-  }, [page, typingField]);
+  }, [page, phone, typingField]);
 
   useLayoutEffect(() => {
     if (saving) return;
@@ -395,7 +396,10 @@ export function ComposerModelPicker({
       )}
     </div>
   );
-  const filteredModels = providerModels.filter((model) => `${model.label ?? ''} ${model.id} ${model.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const customProvider = providers.find((provider) => provider.customEndpoint);
+  const filteredProviders = providers.filter((provider) => provider !== customProvider && `${provider.label} ${provider.id}`.toLowerCase().includes(needle));
+  const filteredModels = providerModels.filter((model) => `${model.label ?? ''} ${model.id} ${model.description ?? ''}`.toLowerCase().includes(needle));
   const summaryRow = (target: PickerPage, label: string, value: string) => (
     <button type="button" className="composer-picker-row composer-picker-summary" data-picker-page={target}
       aria-label={`Select ${label.toLowerCase()}: ${value}`} onClick={() => navigate(target)} disabled={listSaving}>
@@ -428,11 +432,12 @@ export function ComposerModelPicker({
         {page !== 'overview' && (
           <div className="composer-picker-header">
             <button type="button" className="composer-picker-icon" aria-label="Back to model settings" title="Back" onClick={() => navigate('overview')}><ChevronLeftIcon /></button>
+            {page === 'provider' && <span className="composer-picker-caption">Providers · {providers.length}</span>}
           </div>
         )}
         {searchable && (
           <div className="michi-menu-search">
-            <input ref={searchRef} type="search" aria-label="Search models" placeholder="Search models" value={query} onChange={(event) => { cancel(); setQuery(event.target.value); }} />
+            <input ref={searchRef} type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={(event) => { cancel(); setQuery(event.target.value); }} />
           </div>
         )}
         <div ref={contentRef} className="composer-picker-content" data-page={page}>
@@ -469,12 +474,24 @@ export function ComposerModelPicker({
             </div>
           ) : (
             <div role="menu" aria-label="Providers" className="composer-picker-options">
-              {providers.map((provider) => option(provider.id, provider.label || provider.id, provider.id === resolvedBinding.provider, () => onSaveProvider?.(provider.id), provider.hasKey === false ? 'No API key configured' : undefined))}
+              {filteredProviders.map((provider) => {
+                const unavailable = provider.hasChatModels === false;
+                const note = unavailable ? 'No chat models' : provider.hasKey === false ? 'No API key configured' : undefined;
+                return option(provider.id, provider.label || provider.id, provider.id === resolvedBinding.provider,
+                  () => onSaveProvider?.(provider.id), note, unavailable);
+              })}
+              {needle && !filteredProviders.length && <div className="composer-picker-status" role="status">No matching providers</div>}
             </div>
           )}
           {listSaving && <div role="status" className="composer-picker-status">Saving…</div>}
           {saveError && <div role="alert" className="composer-picker-status composer-picker-error">{saveError}</div>}
         </div>
+        {page === 'provider' && customProvider && (
+          <div role="menu" aria-label="Custom endpoint" className="composer-picker-custom">
+            {option(customProvider.id, customProvider.label, customProvider.id === resolvedBinding.provider,
+              () => onSaveProvider?.(customProvider.id), 'Custom endpoint')}
+          </div>
+        )}
       </div>
     </PopoverSurface>
   );

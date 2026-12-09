@@ -115,7 +115,7 @@ export default function ProfilePage({ onNav }: { onNav?: (p: PageId) => void } =
           digestEnabled={prefs.digestEnabled === true}
           providerCount={
             agentStatus?.providers
-              ?.filter(providerRequiresUserKey)
+              ?.filter(p => providerRequiresUserKey(p) && !p.customEndpoint)
               .filter((p) => p.hasKey).length ?? 0
           }
         />
@@ -447,7 +447,7 @@ function ApiKeysSection({
   unreachable: boolean;
   onChanged: () => void;
 }) {
-  const providers = (status?.providers ?? []).filter(providerRequiresUserKey);
+  const providers = (status?.providers ?? []).filter(p => providerRequiresUserKey(p) && !p.customEndpoint);
   const saved = providers.filter((p) => p.hasKey);
   const missing = providers.filter((p) => !p.hasKey);
   const [pendingId, setPendingId] = useState<string | null>(null);

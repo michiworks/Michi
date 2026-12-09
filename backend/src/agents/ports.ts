@@ -99,6 +99,7 @@ export interface AgentConfigLike {
 }
 export interface AgentConfigResolver {
   getAgentConfig(userId?: string): AgentConfigLike;
+  resolveProvider?(runtimeId: string, userId?: string): string;
   resolveModel(runtimeId: string, userId?: string): string;
   resolveReasoning(runtimeId: string, userId?: string): AgentReasoning | undefined;
 }

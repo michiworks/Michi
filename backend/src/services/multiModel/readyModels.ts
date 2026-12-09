@@ -8,13 +8,14 @@
  * decision goes through the registry and capabilities; no runtime id is
  * compared here.
  */
-import { MULTI_MODEL_LIMITS, shortRuntimeLabel, type MultiModelModelPick, type ReadyModelOption, type ReadyModelsDto, type ReadyProviderOption, type ReadyRuntimeOption } from 'michi-shared';
+import { MULTI_MODEL_LIMITS, OPENAI_COMPATIBLE_PROVIDER_ID, shortRuntimeLabel, type MultiModelModelPick, type ReadyModelOption, type ReadyModelsDto, type ReadyProviderOption, type ReadyRuntimeOption } from 'michi-shared';
 import { MultiModelError } from '../../agents/multiModelTool';
 import { listRuntimes } from '../../agents/registry';
 import { withDeadline } from '../../agents/runtimeLifecycle';
 import type { RuntimeCatalogCache } from '../../agents/runtimeModelCache';
 import { hasProviders, type AgentProviderInfo, type AgentRuntime, type ModelInfo } from '../../agents/types';
 import { resolveModel, resolveProvider, resolveReasoning } from '../agentConfig';
+import { providerHasNoChatModels } from '../../agents/pi/piProviders';
 import { hasBedrockCredentials } from '../bedrockCredentials';
 import { log } from '../logger';
 import { evaluateProviderReadiness } from '../providerReadiness';
@@ -47,11 +48,14 @@ function defaultReadyProviders(providers: readonly AgentProviderInfo[], userId: 
   const keyPresence: Record<string, boolean> = userId
     ? Object.fromEntries(listUserProviderKeys(userId).map((row) => [row.provider, true]))
     : listProviderKeyPresence(providers.map((provider) => provider.id));
+  if (userId && providers.some(provider => provider.customEndpoint)) {
+    keyPresence[OPENAI_COMPATIBLE_PROVIDER_ID] = !!getProviderApiKey(OPENAI_COMPATIBLE_PROVIDER_ID, userId);
+  }
   return evaluateProviderReadiness(providers, {
     keyPresence,
     resolveOperatorKey: (providerId) => getProviderApiKey(providerId, userId),
     hasAwsCredentials: hasBedrockCredentials(),
-  }).providers.filter((provider) => provider.hasKey);
+  }).providers.filter((provider) => provider.hasKey && !providerHasNoChatModels(provider.id));
 }
 
 function configUserId(ownerUserId: string | null): string | undefined {
@@ -282,7 +286,7 @@ export class ReadyModelsService {
     const providers: ReadyProviderOption[] = await Promise.all(ready.map(async (provider) => {
       const defaultModel = provider === defaultProvider && provider.id === configuredProvider ? configuredModel : provider.defaultModel || null;
       providerDefaults.set(provider.id, defaultModel);
-      const models = chatModels(await this.models(runtime, provider.id, all), defaultModel).map((model) => modelOption(model, defaultModel));
+      const models = chatModels(await this.models(runtime, provider.id, all, userId), defaultModel).map((model) => modelOption(model, defaultModel));
       catalogs.set(provider.id, models);
       return { providerId: provider.id, label: clampLabel(provider.label || provider.id), models: models.slice(0, MAX_MODELS) };
     }));
@@ -302,13 +306,14 @@ export class ReadyModelsService {
   }
 
   /** The full list, cache-first; a failing or slow list leaves [] (only the default can then be picked). */
-  private async models(runtime: AgentRuntime, provider: string | undefined, providers: AgentProviderInfo[]): Promise<ModelInfo[]> {
-    const cached = this.deps.catalogCache?.loadCatalog(runtime.id, provider);
+  private async models(runtime: AgentRuntime, provider: string | undefined, providers: AgentProviderInfo[], ownerUserId?: string): Promise<ModelInfo[]> {
+    const cache = provider === OPENAI_COMPATIBLE_PROVIDER_ID ? null : this.deps.catalogCache;
+    const cached = cache?.loadCatalog(runtime.id, provider);
     if (cached && cached.models.length > 0) return cached.models;
     if (!runtime.listModels) return [];
     try {
-      const models = await withDeadline(runtime.listModels({ provider }), this.listTimeoutMs, `${runtime.id} model list timed out`);
-      this.deps.catalogCache?.saveCatalog(runtime.id, { models, providers }, provider);
+      const models = await withDeadline(runtime.listModels({ provider, ...(ownerUserId && { ownerUserId }) }), this.listTimeoutMs, `${runtime.id} model list timed out`);
+      cache?.saveCatalog(runtime.id, { models, providers }, provider);
       return models;
     } catch (error) {
       log.warn('chat', 'multi-model model list failed', { runtimeId: runtime.id, provider, error: error instanceof Error ? error.message : String(error) });

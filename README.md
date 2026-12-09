@@ -434,6 +434,20 @@ Electron startup also reads `~/.michi/.env`. Frontend values in
 [configuration guide](backend/src/docs/configuration.md) for precedence and
 platform-specific exceptions.
 
+The **Provider** list under **Settings → Runtime & model** includes every provider
+registered by the bundled Pi SDK. Providers with no chat models are visible and disabled.
+
+For AIHubMix or another Chat Completions service, select **Pi** and then
+**OpenAI-compatible**. Enter the Base URL (including the API prefix, such as
+`/v1`), model ID and API key, then choose **Save endpoint**. To pick from a
+service's `/models` catalog, leave the model ID blank, save, and select a
+model under **Model**. A hand-entered ID works even without a catalog.
+Changing the URL requires a key for the new URL.
+
+On a personal backend, `OPENAI_COMPATIBLE_BASE_URL` and
+`OPENAI_COMPATIBLE_API_KEY` can configure the endpoint together. On a cloud
+backend, the administrator controls the URL and each account uses its own key.
+
 Common backend overrides:
 
 ```bash

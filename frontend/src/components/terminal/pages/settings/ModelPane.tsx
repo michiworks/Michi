@@ -33,6 +33,7 @@ import { useAgentModelCatalog } from '../../../../hooks/useAgentModelCatalog';
 import { useWarmRuntimeCatalogs } from '../../../../hooks/useRuntimeCatalog';
 import { useKeyEditor } from '../../../../hooks/useKeyEditor';
 import { filterVisibleRuntimes } from '../../../../lib/runtimeVisibility';
+import { CustomEndpointRows } from './CustomEndpointRows';
 import { BedrockConfigPanel } from './BedrockConfigPanel';
 import { approveForMeRuntimeIds, supportsChatYolo } from '../../../../lib/chatPermissionModes';
 import { resolveReasoningOptions, chatPermissionChoiceParts, type ChatPermissionChoice } from 'michi-shared';
@@ -148,7 +149,13 @@ export function ModelPane({
         ))}
 
         {showApiKeys && agentStatus && provider && providerRequiresUserKey(provider) && (
-          <ProviderKeyControls key={provider.id} provider={provider} status={agentStatus} onChanged={refreshAgentStatus} />
+          provider.customEndpoint
+            ? <CustomEndpointRows key={JSON.stringify([apiBase, provider.customEndpoint, agentStatus.model])}
+              provider={provider} model={agentStatus.model} onChanged={() => {
+                catalog.retry();
+                refreshAgentStatus();
+              }} />
+            : <ProviderKeyControls key={provider.id} provider={provider} status={agentStatus} onChanged={refreshAgentStatus} />
         )}
 
         {agentStatus?.runtime === 'claude' && <ClaudePromptCacheRow />}
@@ -329,13 +336,13 @@ function ProviderPicker({
         onChange={async (e) => {
           const nextId = e.target.value;
           const provider = providers.find((p) => p.id === nextId);
-          if (!provider) return;
+          if (!provider || provider.hasChatModels === false) return;
           setSaving(true);
           setError(null);
           // Switching provider also resets the model to that provider's default.
           const result = await saveAgentOptions({
             provider: provider.id,
-            model: provider.defaultModel,
+            ...(provider.defaultModel && { model: provider.defaultModel }),
             expectedRuntime: status.runtime,
           });
           setSaving(false);
@@ -353,8 +360,8 @@ function ProviderPicker({
         }}
       >
         {providers.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.label}
+          <option key={p.id} value={p.id} disabled={p.hasChatModels === false}>
+            {p.label}{p.hasChatModels === false ? ' (no chat models)' : ''}
           </option>
         ))}
       </select>}>

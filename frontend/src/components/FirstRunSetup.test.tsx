@@ -99,6 +99,18 @@ describe('FirstRunSetup', () => {
     expect(mocks.setPref).toHaveBeenCalledWith('onboardingCompletedAt', expect.any(Number));
   });
 
+  it('opens the endpoint fields in Settings when the selected provider needs more than a key', () => {
+    mocks.store.agentStatus = { ...status('pi', true), provider: 'openai-compatible', providers: [
+      { id: 'openai-compatible', label: 'OpenAI-compatible', keyLabel: 'API key', envVars: [],
+        supportsReasoning: false, defaultModel: '', hasKey: false, customEndpoint: {} },
+    ] };
+    const opened = vi.fn();
+    window.addEventListener('michi:open-settings-section', opened, { once: true });
+    render(<FirstRunSetup />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set up endpoint →' }));
+    expect(opened.mock.calls[0][0].detail).toEqual({ section: 'runtime', setting: 'Base URL' });
+  });
+
   it('does not allow a stale unavailable runtime to complete setup', () => {
     mocks.store.agentStatus = status('kiro');
     render(<FirstRunSetup />);

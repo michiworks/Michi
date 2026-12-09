@@ -9,7 +9,10 @@ import {
 } from "./providerModelDiscovery";
 import { getProviderApiKey } from "../../services/secrets";
 import type { PiModelInfo } from "./piModelTypes";
-import { isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
+import { OPENAI_COMPATIBLE_PROVIDER_ID, isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
+import { createHash } from 'node:crypto';
+import { readCustomPiEndpoint, type PiEndpoint } from '../../services/customPiEndpoint';
+import { customEndpointFetch } from './customEndpointFetch';
 import { GEMINI_ARGON_ID, GEMINI_ARGON_MAX_OUTPUT, argonThinkingLevelMap, geminiArgonModel, isGeminiArgon, isOpenRouterArgon } from './geminiArgonModel';
 
 export interface PiProviderInfo {
@@ -19,7 +22,7 @@ export interface PiProviderInfo {
     envVars: string[];
     /**
      * Concrete catalog entry used as the descriptor template and the offline
-     * fallback. `/models` also falls back to it when nothing better is known.
+     * fallback. Empty when the SDK provider has no chat models.
      */
     defaultModel: string;
     /**
@@ -63,6 +66,7 @@ export interface VerifyPiProviderKeyOptions {
     timeoutMs?: number;
     /** Internal callers (PiRuntime) may pass apiKey directly when no body key was given. */
     apiKey?: string;
+    endpoint?: PiEndpoint;
 }
 
 export interface VerifyPiProviderKeyResult {
@@ -84,7 +88,7 @@ export const OPENROUTER_FREE_PRIMARY_MODEL =
 export const OPENROUTER_FREE_FALLBACK_MODEL =
     process.env.OPENROUTER_FREE_FALLBACK_MODEL || "openrouter/free";
 
-export const PI_PROVIDERS: PiProviderInfo[] = [
+const MICHI_PROVIDERS: PiProviderInfo[] = [
     {
         id: "anthropic",
         name: "Anthropic",
@@ -245,6 +249,14 @@ export const PI_PROVIDERS: PiProviderInfo[] = [
         requiresUserKey: false,
     },
     {
+        id: OPENAI_COMPATIBLE_PROVIDER_ID,
+        name: "OpenAI-compatible",
+        apiKeyLabel: "Endpoint API key",
+        envVars: [],
+        defaultModel: "",
+        supportsReasoning: false,
+    },
+    {
         id: OPENROUTER_FREE_PROVIDER_ID,
         name: "OpenRouter Free Trial",
         apiKeyLabel: "Built-in OpenRouter trial",
@@ -258,6 +270,27 @@ export const PI_PROVIDERS: PiProviderInfo[] = [
         keyUrl: "https://openrouter.ai/settings/keys",
     },
 ];
+
+// Settings, startup env bindings and persisted config all read synchronously.
+// The production build embeds just these rows. Source execution (Node 22.19+)
+// reads the same registry through the ESM bridge.
+declare const __MICHIBUNDLE__: boolean | undefined;
+declare const __MICHI_PI_NATIVE_PROVIDERS__: PiProviderInfo[];
+const nativeProviders: PiProviderInfo[] = typeof __MICHIBUNDLE__ !== "undefined" && __MICHIBUNDLE__
+    ? __MICHI_PI_NATIVE_PROVIDERS__
+    : require("./piNativeAi.mjs").describeNativeProviders();
+const michiIds = new Set(MICHI_PROVIDERS.map(provider => provider.id));
+const additionalProviders = nativeProviders.filter(provider => !michiIds.has(provider.id));
+export const PI_PROVIDERS: PiProviderInfo[] = [
+    ...MICHI_PROVIDERS,
+    ...additionalProviders,
+];
+const withoutChatModels = new Set(additionalProviders.filter(p => !p.defaultModel).map(p => p.id));
+
+/** Only a registered SDK provider with a known-empty chat catalog is unavailable. */
+export function providerHasNoChatModels(provider: string): boolean {
+    return withoutChatModels.has(provider);
+}
 
 export function listProviderInfos(): PiProviderInfo[] {
     return PI_PROVIDERS;
@@ -279,6 +312,14 @@ export function providerUsesAwsCredentials(provider: string): boolean {
     return getProviderInfo(provider)?.credentialMode === "aws-credential-chain";
 }
 
+/** Vertex treats these placeholders as a request for the host's ADC. Only
+ * pass explicit credentials to a keyed stream or the SDK session's auth store. */
+export function explicitPiApiKey(provider: string, key: unknown): string | null {
+    const value = typeof key === "string" ? key.trim() : "";
+    if (provider === "google-vertex" && (value === "gcp-vertex-credentials" || /^<[^>]+>$/.test(value))) return null;
+    return value || null;
+}
+
 /**
  * The model a user gets when they have not chosen one: the provider's own
  * floating alias when it documents one, otherwise the pinned catalog entry.
@@ -292,6 +333,7 @@ export function selectDefaultModelId(info: PiProviderInfo): string {
 export function getModelAttemptIds(provider: string, requested?: string | null): string[] {
     const info = getProviderInfo(provider);
     if (!info) return requested ? [requested] : [];
+    if (providerHasNoChatModels(provider)) return [];
     if (info.modelLocked) {
         return info.fallbackModel
             ? [info.defaultModel, info.fallbackModel]
@@ -332,11 +374,29 @@ export function getProviderEnvBindings(): Array<{ provider: string; envVars: str
     return PI_PROVIDERS.map((p) => ({ provider: p.id, envVars: p.envVars }));
 }
 
-export async function listPiModels(provider: string): Promise<PiModelInfo[]> {
+export async function listPiModels(provider: string, userId?: string): Promise<PiModelInfo[]> {
     if (!isSupportedProvider(provider)) {
         throw new Error(`Unsupported provider: ${provider}`);
     }
     const info = getProviderInfo(provider)!;
+    if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+        const endpoint = readCustomPiEndpoint(userId);
+        if (!endpoint) return [];
+        const ids = new Map<string, LiveProviderModel>();
+        if (endpoint.modelId) ids.set(endpoint.modelId, { id: endpoint.modelId });
+        if (endpoint.apiKey) {
+            // A new key on the same host may expose a different private catalog.
+            const scope = createHash('sha256').update(JSON.stringify([userId, endpoint.baseUrl, endpoint.apiKey])).digest('hex');
+            const key = `${provider}:${scope}`;
+            const models = await withinDiscoveryBudget(discoverProviderModels({
+                provider: key, baseUrl: endpoint.baseUrl, dialect: 'openai', apiKey: endpoint.apiKey,
+                fetch: customEndpointFetch(endpoint.baseUrl, 'models'),
+            }), () => cachedDiscoveredModels(key));
+            for (const row of models ?? []) ids.set(row.id, row);
+        }
+        return [...ids.values()].map(row => ({ model_id: row.id, model_name: row.name || row.id,
+            context_window_tokens: row.contextWindow, supportsReasoning: false, supportedReasoningLevels: [] }));
+    }
     if (info.modelLocked) {
         const upstreamProvider = getUpstreamProviderId(provider);
         const piMod = await loadPiAi();
@@ -548,12 +608,18 @@ function piModelReasoning(piMod: Awaited<ReturnType<typeof loadPiAi>>, model: an
     return { supportsReasoning, supportedReasoningLevels: levels, ...(levels.includes('high') ? { defaultReasoning: 'high' as const } : {}) };
 }
 
-export async function resolveProviderModel(provider: string, requested?: string): Promise<string> {
+export async function resolveProviderModel(provider: string, requested?: string, endpoint?: PiEndpoint): Promise<string> {
     const info = getProviderInfo(provider);
     if (!info) {
         throw new Error(`Unsupported provider: ${provider}`);
     }
+    if (providerHasNoChatModels(provider)) throw new Error(`${info.name} has no chat models`);
     if (info.modelLocked) return info.defaultModel;
+    if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+        const model = requested || endpoint?.modelId;
+        if (!model) throw new Error('Enter the endpoint model ID in Settings.');
+        return model;
+    }
 
     // OpenRouter: allow arbitrary model ID passthrough. The upstream API
     // will validate/reject unknown IDs itself. This lets users type any
@@ -672,9 +738,24 @@ function dynamicOpenRouterModel(modelId: string, info?: OpenRouterModelInfo): Re
  * catalog therefore may not exist in pi-ai yet. Build the compatible model
  * descriptor from live metadata instead of passing undefined into pi-agent-core.
  */
-export async function resolvePiModel(provider: string, modelId: string): Promise<any> {
+export async function resolvePiModel(provider: string, modelId: string, endpoint?: PiEndpoint): Promise<any> {
     const info = getProviderInfo(provider);
     if (!info) throw new Error(`Unsupported provider: ${provider}`);
+    if (providerHasNoChatModels(provider)) throw new Error(`${info.name} has no chat models`);
+    if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+        if (!endpoint) throw new Error('Set the OpenAI-compatible endpoint in Settings.');
+        const id = modelId || endpoint.modelId;
+        if (!id) throw new Error('Enter the endpoint model ID in Settings.');
+        // SDK sessions preflight against a registered provider. The endpoint
+        // speaks OpenAI's chat API and Michi supplies its own bound transport.
+        return {
+            id, name: id, api: 'openai-completions', provider: 'openai', baseUrl: endpoint.baseUrl,
+            reasoning: false, input: ['text'], pricingKnown: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128_000, maxTokens: 16_384,
+            compat: { supportsDeveloperRole: false, supportsStore: false, supportsUsageInStreaming: false,
+                supportsStrictMode: false, sendSessionAffinityHeaders: false, maxTokensField: 'max_tokens' },
+        };
+    }
 
     const upstreamProvider = getUpstreamProviderId(provider);
 
@@ -796,7 +877,7 @@ export async function verifyPiProviderKey(
 
     // Bedrock: authenticate via AWS credential chain, not a single API key.
     const isAwsCred = providerUsesAwsCredentials(provider);
-    const apiKey = isAwsCred ? null : (opts.apiKey ?? opts.key);
+    const apiKey = isAwsCred ? null : explicitPiApiKey(provider, opts.apiKey ?? opts.key);
     let bedrock: BedrockAuth | null = null;
 
     if (isAwsCred) {
@@ -823,7 +904,7 @@ export async function verifyPiProviderKey(
     }
     let modelId: string;
     try {
-        modelId = await resolveProviderModel(provider, opts.model);
+        modelId = await resolveProviderModel(provider, opts.model, opts.endpoint);
     } catch (err) {
         return {
             ok: false,
@@ -835,7 +916,7 @@ export async function verifyPiProviderKey(
     }
 
     const piMod = await loadPiAi();
-    const model = await resolvePiModel(provider, modelId);
+    const model = await resolvePiModel(provider, modelId, opts.endpoint);
     const argon = isGeminiArgon(model) || (provider === 'openrouter' && isOpenRouterArgon(modelId));
     const timeoutMs = opts.timeoutMs ?? (argon ? 60_000 : 15_000);
     const started = Date.now();
@@ -862,6 +943,7 @@ export async function verifyPiProviderKey(
         const context = { messages, tools: [] };
         const options = {
             ...(apiKey ? { apiKey } : {}),
+            ...(opts.endpoint && { fetch: customEndpointFetch(opts.endpoint.baseUrl, 'chat/completions') }),
             ...bedrock?.streamOptions,
             reasoning: "low",
             // Argon always thinks; a 16-token budget ends before it answers.

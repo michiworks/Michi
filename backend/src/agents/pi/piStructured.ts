@@ -2,12 +2,13 @@ import { parseJsonAnswer } from 'michi-runtime/internal/core/structuredAnswer';
 import type { StructuredCompletion, StructuredCompletionOptions } from '../types';
 import { refreshBedrockCredentialsIfNeeded } from '../../services/bedrockCredentialManager';
 import { resolveBedrockCredentials } from '../../services/bedrockCredentials';
-import { getRuntimeDeps } from '../runtimeDeps';
 import { abortable } from '../runtimeLifecycle';
 import { loadPiAi } from './piAi';
 import { TITLE_INSTRUCTIONS, buildTitleInput, cleanGeneratedTitle } from '../../services/titleGeneration';
 import { log } from '../../services/logger';
 import { getProviderInfo, providerUsesAwsCredentials, resolvePiModel } from './piProviders';
+import { resolvePiRequestTarget } from './piRequestTarget';
+import { customEndpointFetch } from './customEndpointFetch';
 
 /**
  * PiRuntime.completeStructured: one request to the provider, with no tools
@@ -18,7 +19,6 @@ import { getProviderInfo, providerUsesAwsCredentials, resolvePiModel } from './p
  * caller's provider and model, else the user's configured ones.
  */
 
-const RUNTIME_ID = 'pi';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT_TOKENS = 16_000;
 const TITLE_MAX_TOKENS = 256;
@@ -41,9 +41,8 @@ async function completePiText(opts: PiTextOptions): Promise<{ text: string; mode
   opts.signal?.throwIfAborted();
   // As for a Pi turn: a local backend uses the desktop's own configuration and keys.
   const ownerUserId = process.env.MICHI_CLOUD === '1' ? opts.ownerUserId ?? undefined : undefined;
-  const deps = getRuntimeDeps();
-  const provider = opts.provider?.trim() || deps.agentConfig.getAgentConfig(ownerUserId).provider;
-  const modelId = opts.model?.trim() || deps.agentConfig.resolveModel(RUNTIME_ID, ownerUserId);
+  const { provider, modelIds: [modelId], endpoint, apiKey } = resolvePiRequestTarget(opts.provider?.trim(), opts.model?.trim(), ownerUserId);
+  if (modelId === undefined) throw new Error(`${provider} has no chat models`);
   const controller = new AbortController();
   const stop = () => controller.abort();
   opts.signal?.addEventListener('abort', stop, { once: true });
@@ -64,12 +63,12 @@ async function completePiText(opts: PiTextOptions): Promise<{ text: string; mode
         credentials.secretAccessKey = creds.secretAccessKey;
       }
     } else {
-      const apiKey = deps.providerKeys.getProviderApiKey(provider, ownerUserId);
       if (!apiKey) throw new Error(`${getProviderInfo(provider)?.name ?? provider} API key not configured`);
       credentials.apiKey = apiKey;
+      if (endpoint) credentials.fetch = customEndpointFetch(endpoint.baseUrl, 'chat/completions');
     }
     const piMod: any = await abortable(loadPiAi(), controller.signal);
-    const model = await abortable(resolvePiModel(provider, modelId), controller.signal);
+    const model = await abortable(resolvePiModel(provider, modelId, endpoint), controller.signal);
     const reasoning = getProviderInfo(provider)?.supportsReasoning === false ? 'off' : piMod.clampThinkingLevel(model, opts.reasoning ?? 'low');
     const context = {
       systemPrompt: opts.system,

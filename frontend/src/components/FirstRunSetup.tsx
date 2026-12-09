@@ -1,3 +1,4 @@
+import { requestSettings } from './terminal/rail/settingsRequests';
 import React, { useEffect, useId, useState } from 'react';
 import { ModalShell } from './ui/ModalShell';
 import { CompanionGlyph } from './terminal/companion/CompanionGlyph';
@@ -57,7 +58,9 @@ export default function FirstRunSetup() {
   const runtimes = filterVisibleRuntimes(status?.availableRuntimes ?? []);
   const activeRuntime = runtimes.find((r) => r.id === status?.runtime);
   const hasModelPicker = status?.capabilities.models === true;
-  const needsKey = !!status && status.capabilities.apiKeys && !status.hasRequiredKey;
+  const provider = status?.providers?.find(item => item.id === status.provider);
+  const needsEndpoint = !!provider?.customEndpoint && (!provider.hasKey || !status?.model);
+  const needsKey = !!status && status.capabilities.apiKeys && (!status.hasRequiredKey || needsEndpoint);
 
   // Hooks must run every render — gate via `enabled`, not early return.
   const modelCatalog = useAgentModelCatalog({
@@ -91,6 +94,7 @@ export default function FirstRunSetup() {
     if (!canContinue) return;
     setPref('onboardingCompletedAt', Date.now());
     refreshAgentStatus();
+    if (needsEndpoint) requestSettings('runtime', 'Base URL');
   };
 
   const selectRuntime = async (id: string) => {
@@ -109,7 +113,8 @@ export default function FirstRunSetup() {
     }
   };
 
-  const primaryLabel = !activeRuntime ? 'Choose a runtime' : needsKey ? `Set up ${activeLabel} key →` : `Start with ${activeLabel} →`;
+  const primaryLabel = !activeRuntime ? 'Choose a runtime' : needsEndpoint ? 'Set up endpoint →'
+    : needsKey ? `Set up ${activeLabel} key →` : `Start with ${activeLabel} →`;
 
   return (
     <ModalShell open dismissible={canContinue} onClose={complete} title="Setup" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={480}>
@@ -205,8 +210,10 @@ export default function FirstRunSetup() {
           >
             <WarningIcon aria-hidden style={{ color: 'var(--term-select)', flexShrink: 0, marginTop: 3 }} />
             <span>
-              <b>{activeLabel} runs on your own AI provider.</b> Add an API key to continue — we'll walk you
-              through it. Stored locally on this device.
+              {needsEndpoint ? 'Set the Base URL, model ID and endpoint API key in Settings.' : <>
+                <b>{activeLabel} runs on your own AI provider.</b> Add an API key to continue — we'll walk you
+                through it. Stored locally on this device.
+              </>}
             </span>
           </div>
         )}

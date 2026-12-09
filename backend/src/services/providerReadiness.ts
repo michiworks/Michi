@@ -1,5 +1,5 @@
 import type { AgentProviderInfo } from '../agents/types';
-import { providerUsesAwsCredentials } from '../agents/pi/piProviders';
+import { providerHasNoChatModels, providerUsesAwsCredentials } from '../agents/pi/piProviders';
 
 interface ProviderReadinessOptions {
   keyPresence: Readonly<Record<string, boolean>>;
@@ -33,6 +33,6 @@ export function evaluateProviderReadiness(
 
   return {
     providers: providersWithStatus,
-    hasRequiredKey: providersWithStatus.some((provider) => provider.hasKey),
+    hasRequiredKey: providersWithStatus.some((provider) => provider.hasKey && !providerHasNoChatModels(provider.id)),
   };
 }

@@ -1,8 +1,9 @@
-import { isReasoningLevel, REASONING_LEVELS } from 'michi-shared';
+import { isReasoningLevel, OPENAI_COMPATIBLE_PROVIDER_ID, REASONING_LEVELS } from 'michi-shared';
+import { readCustomPiEndpoint } from './customPiEndpoint';
 import { getRuntime } from '../agents/registry';
 import { hasProviders, type AgentReasoning, type AgentRuntime } from '../agents/types';
 import { getModelReasoningOptions } from '../agents/modelReasoning';
-import { getProviderInfo } from '../agents/pi/piProviders';
+import { getProviderInfo, providerHasNoChatModels, selectDefaultModelId } from '../agents/pi/piProviders';
 import { getAgentConfig, resolveModel, resolveProvider, updateAgentConfig, updateAgentModelForRuntime, updateAgentReasoningForRuntime } from './agentConfig';
 import { isWebSearchFeatureEnabled, isWebSearchProviderId } from './searchProviders';
 import { notifyChatSettingChanged } from './chatSettingEvents';
@@ -140,6 +141,9 @@ export async function applyAgentOptions(body: Record<string, unknown>, userId?: 
   const providerInfo = runtimeForModel?.capabilities.providerModels
     ? getProviderInfo(providerForModel)
     : undefined;
+  if (providerInfo && providerHasNoChatModels(providerInfo.id)) {
+    return { status: 400, body: { ok: false, error: `${providerInfo.name} has no chat models` } };
+  }
   if (providerInfo?.modelLocked) {
     if (modelToSet !== undefined && modelToSet !== providerInfo.defaultModel) {
       return { status: 400, body: {
@@ -153,7 +157,8 @@ export async function applyAgentOptions(body: Record<string, unknown>, userId?: 
   }
   if (providerInfo && patch.provider !== undefined && modelToSet === undefined
     && patch.provider !== resolveProvider(effectiveRuntime, userId)) {
-    modelToSet = providerInfo.defaultModel;
+    modelToSet = providerInfo.id === OPENAI_COMPATIBLE_PROVIDER_ID
+      ? readCustomPiEndpoint(userId)?.modelId ?? '' : selectDefaultModelId(providerInfo);
   }
   // Check only the id the client sent; the defaults filled in above come
   // from the provider. An id from another runtime's catalog would otherwise
@@ -162,7 +167,7 @@ export async function applyAgentOptions(body: Record<string, unknown>, userId?: 
   if (requestedModel !== undefined && runtimeForModel?.capabilities.models) {
     const scopedProvider = runtimeForModel.capabilities.providerModels ? providerForModel : undefined;
     try {
-      if (!await isModelListed(runtimeForModel, requestedModel, scopedProvider)) {
+      if (scopedProvider !== OPENAI_COMPATIBLE_PROVIDER_ID && !await isModelListed(runtimeForModel, requestedModel, scopedProvider)) {
         return { status: 400, body: { ok: false, error: `This model is not available for ${runtimeForModel.label}.` } };
       }
     } catch {

@@ -2,6 +2,8 @@ import { readJsonConfig, updateJsonConfig } from "./jsonConfigStore";
 import { getMichiCredentialConfigPaths } from "./configPaths";
 import type { ProviderEnvBinding } from "../agents/types";
 import { clearUserProviderKey, getUserProviderKey, setUserProviderKey } from "./userKeys";
+import { OPENAI_COMPATIBLE_PROVIDER_ID } from 'michi-shared';
+import { readCustomPiEndpoint } from './customPiEndpoint';
 
 const { configPath: CONFIG_PATH } = getMichiCredentialConfigPaths();
 
@@ -70,6 +72,7 @@ function readEnvKey(provider: string): string | null {
  *      then disk-stored key in ~/.michi/config.json.
  */
 export function getProviderApiKey(provider: string, userId?: string): string | null {
+  if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) return readCustomPiEndpoint(userId)?.apiKey || null;
   if (userId && SERVER_MANAGED_PROVIDER_IDS.has(provider)) {
     return readEnvKey(provider);
   }

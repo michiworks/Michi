@@ -227,6 +227,40 @@ describe('ComposerModelPicker', () => {
     expect(onSaveProvider).toHaveBeenCalledExactlyOnceWith('openrouter');
   });
 
+  it('lists a provider with no chat models without letting it become the chat default', () => {
+    const onSaveProvider = vi.fn();
+    render(<ComposerModelPicker {...baseProps} onSaveProvider={onSaveProvider}
+      catalogCapabilities={{ ...baseProps.agentStatus!.capabilities, providerModels: true }}
+      providers={[{ id: 'classifiers', label: 'Classifiers', keyLabel: 'Key', envVars: [], defaultModel: '', supportsReasoning: false, hasChatModels: false }]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Select provider/ }));
+    const row = screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /Classifiers/ });
+    expect(row.disabled).toBe(true);
+    expect(row.textContent).toContain('No chat models');
+    fireEvent.click(row);
+    expect(onSaveProvider).not.toHaveBeenCalled();
+  });
+
+  it('filters a long provider catalog by display name and provider ID, including unconfigured providers', () => {
+    const providers = Array.from({ length: 9 }, (_, index) => ({
+      id: `vendor-${index}`, label: `Service ${index}`, keyLabel: 'Key', envVars: [],
+      defaultModel: 'model', supportsReasoning: true, hasKey: false,
+    }));
+    const onSaveProvider = vi.fn();
+    render(<ComposerModelPicker {...baseProps} providers={providers} onSaveProvider={onSaveProvider}
+      catalogCapabilities={{ ...baseProps.agentStatus!.capabilities, providerModels: true }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Select provider/ }));
+    const search = screen.getByRole('searchbox', { name: 'Search providers' });
+    fireEvent.change(search, { target: { value: 'missing' } });
+    expect(screen.getByRole('status').textContent).toBe('No matching providers');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(providers.length);
+    fireEvent.change(search, { target: { value: 'SERVICE 5' } });
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1);
+    fireEvent.change(search, { target: { value: 'vendor-8' } });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Service 8/ }));
+    expect(onSaveProvider).toHaveBeenCalledExactlyOnceWith('vendor-8');
+  });
+
   it("keeps a phone's keyboard up while picking, and lowers it for a tap elsewhere", () => {
     vi.useFakeTimers();
     vi.stubGlobal('innerWidth', 390);

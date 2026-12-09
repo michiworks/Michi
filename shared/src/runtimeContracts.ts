@@ -54,6 +54,15 @@ export interface AgentCapabilities {
   structuredOutput?: 'native' | 'tool';
 }
 
+export const OPENAI_COMPATIBLE_PROVIDER_ID = 'openai-compatible';
+
+export interface CustomPiEndpointInput {
+  baseUrl: string;
+  modelId: string;
+  /** Omit to retain the credential bound to this URL. Null clears it. */
+  apiKey?: string | null;
+}
+
 export interface AgentProviderInfo extends ModelReasoningCapabilities {
   id: string;
   label: string;
@@ -65,6 +74,10 @@ export interface AgentProviderInfo extends ModelReasoningCapabilities {
   hasKey?: boolean;
   requiresUserKey?: boolean;
   modelLocked?: boolean;
+  /** False when this catalog lists the provider but it has no chat models. */
+  hasChatModels?: boolean;
+  /** Catalogs carry only the marker. The caller's status includes the settings. */
+  customEndpoint?: { baseUrl?: string; urlEditable?: boolean; keyFromEnv?: boolean };
 }
 
 /**
@@ -257,6 +270,7 @@ export function normalizeAgentModel(value: unknown): AgentModelInfo | undefined 
 function provider(value: unknown): AgentProviderInfo | undefined {
   const raw = object(value);
   if (!raw || !string(raw.id) || !raw.id || !string(raw.label)) return undefined;
+  const endpoint = object(raw.customEndpoint);
   return {
     id: raw.id, label: raw.label, keyLabel: string(raw.keyLabel) ? raw.keyLabel : '',
     envVars: entries(raw.envVars, (item) => string(item) ? item : undefined),
@@ -264,6 +278,11 @@ function provider(value: unknown): AgentProviderInfo | undefined {
     ...reasoning(raw), supportsReasoning: raw.supportsReasoning === true,
     ...optional('keyUrl', raw.keyUrl, string), ...optional('hasKey', raw.hasKey, boolean),
     ...optional('requiresUserKey', raw.requiresUserKey, boolean), ...optional('modelLocked', raw.modelLocked, boolean),
+    ...optional('hasChatModels', raw.hasChatModels, boolean),
+    ...(endpoint ? { customEndpoint: {
+      ...optional('baseUrl', endpoint.baseUrl, string), ...optional('urlEditable', endpoint.urlEditable, boolean),
+      ...optional('keyFromEnv', endpoint.keyFromEnv, boolean),
+    } } : {}),
   };
 }
 

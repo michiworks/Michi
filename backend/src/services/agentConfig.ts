@@ -1,4 +1,4 @@
-import { isReasoningLevel } from 'michi-shared';
+import { isReasoningLevel, type CustomPiEndpointInput } from 'michi-shared';
 import { readJsonConfig, updateJsonConfig } from "./jsonConfigStore";
 import { EventEmitter } from "node:events";
 import path from "path";
@@ -7,9 +7,11 @@ import type { RuntimeId, AgentReasoning } from "../agents/types";
 import { getUserAgentConfig, upsertUserAgentConfig } from "./dbRepository";
 import { DEFAULT_MODELS } from "../agents/agentConfig";
 import { resolveDefaultPiProvider } from "./resolveProvider";
-import { getProviderInfo, selectDefaultModelId } from "../agents/pi/piProviders";
+import { getProviderInfo, providerHasNoChatModels, selectDefaultModelId } from "../agents/pi/piProviders";
 import { isWebSearchFeatureEnabled, isWebSearchProviderId, type WebSearchProviderId } from "./searchProviders";
 import { getMichiConfigPaths } from './configPaths';
+import { writeCustomPiEndpoint } from './customPiEndpoint';
+import { runInTransaction } from './db';
 
 export interface AgentConfig {
   runtime: RuntimeId;
@@ -381,6 +383,23 @@ export interface ModelChangedEvent {
  */
 export const agentConfigEvents = new EventEmitter();
 
+/** Save a Settings endpoint with the model new Pi chats select, in one durable write. */
+export function saveSelectedPiEndpoint(input: CustomPiEndpointInput, runtime: string, userId?: string): void {
+  const previous = getAgentConfig(userId).modelByRuntime[runtime];
+  let model: string;
+  if (process.env.MICHI_CLOUD === '1') {
+    model = runInTransaction(() => {
+      const endpoint = writeCustomPiEndpoint(input, userId);
+      updateAgentConfig({ modelByRuntime: { [runtime]: endpoint.modelId } }, userId);
+      return endpoint.modelId;
+    });
+  } else {
+    model = writeCustomPiEndpoint(input, undefined, runtime).modelId;
+    current = { ...current, modelByRuntime: { ...current.modelByRuntime, [runtime]: model } };
+  }
+  if (model !== previous) agentConfigEvents.emit('model_changed', { runtime, model } as ModelChangedEvent);
+}
+
 export function updateAgentModelForRuntime(runtimeId: string, modelId: string, userId?: string): AgentConfig {
   if (process.env.MICHI_CLOUD === '1' && userId) {
     const existing = getAgentConfig(userId);
@@ -429,6 +448,9 @@ export function resolveModel(runtimeId: string, userId?: string): string {
   const cfg = getAgentConfig(userId);
   const provider = runtimeId === 'pi' ? getProviderInfo(resolveProvider(runtimeId, userId)) : undefined;
   if (provider?.modelLocked) return provider.defaultModel;
+  if (provider && providerHasNoChatModels(cfg.providerByRuntime[runtimeId] ?? cfg.provider)) {
+    return selectDefaultModelId(provider);
+  }
   const userOverride = cfg.modelByRuntime[runtimeId];
   if (userOverride) return userOverride;
   if (provider) return selectDefaultModelId(provider);

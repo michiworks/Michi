@@ -10,7 +10,7 @@
  *   4. openrouter-free as final fallback (no key required)
  */
 
-import { PI_PROVIDERS, OPENROUTER_FREE_PROVIDER_ID } from "../agents/pi/piProviders";
+import { getProviderInfo, PI_PROVIDERS, OPENROUTER_FREE_PROVIDER_ID, providerHasNoChatModels } from "../agents/pi/piProviders";
 import { getProviderApiKey } from "./secrets";
 
 /**
@@ -30,7 +30,7 @@ export function resolveDefaultPiProvider(
   // key here snaps Settings back to DeepSeek (or whichever key is saved)
   // and the provider picker looks dead.
   const lastUsed = providerByRuntime?.pi;
-  if (lastUsed && isKnownPiProvider(lastUsed)) {
+  if (lastUsed && isChatProvider(lastUsed)) {
     return lastUsed;
   }
 
@@ -38,16 +38,16 @@ export function resolveDefaultPiProvider(
   if (
     globalProvider &&
     globalProvider !== OPENROUTER_FREE_PROVIDER_ID &&
-    isKnownPiProvider(globalProvider) &&
-    hasValidKey(globalProvider, userId)
+    isChatProvider(globalProvider) &&
+    getProviderApiKey(globalProvider, userId)
   ) {
     return globalProvider;
   }
 
   // 3. First Pi provider that has a configured key
   for (const provider of PI_PROVIDERS) {
-    if (provider.id === OPENROUTER_FREE_PROVIDER_ID) continue;
-    if (hasValidKey(provider.id, userId)) {
+    if (provider.id === OPENROUTER_FREE_PROVIDER_ID || providerHasNoChatModels(provider.id)) continue;
+    if (getProviderApiKey(provider.id, userId)) {
       return provider.id;
     }
   }
@@ -56,10 +56,6 @@ export function resolveDefaultPiProvider(
   return OPENROUTER_FREE_PROVIDER_ID;
 }
 
-function isKnownPiProvider(id: string): boolean {
-  return PI_PROVIDERS.some((p) => p.id === id);
-}
-
-function hasValidKey(provider: string, userId?: string): boolean {
-  return !!getProviderApiKey(provider, userId);
+function isChatProvider(id: string): boolean {
+  return !!getProviderInfo(id) && !providerHasNoChatModels(id);
 }

@@ -11,6 +11,7 @@ const listAgentModels = vi.hoisted(() => vi.fn());
 const saveWebSearchKey = vi.hoisted(() => vi.fn());
 const clearWebSearchKey = vi.hoisted(() => vi.fn());
 const saveProviderKey = vi.hoisted(() => vi.fn());
+const saveCustomPiEndpoint = vi.hoisted(() => vi.fn());
 const clearProviderKey = vi.hoisted(() => vi.fn());
 const verifyProviderKey = vi.hoisted(() => vi.fn());
 const confirmDialog = vi.hoisted(() => vi.fn());
@@ -29,6 +30,7 @@ vi.mock('../../../../services/api', () => ({
   saveWebSearchKey,
   clearWebSearchKey,
   saveProviderKey,
+  saveCustomPiEndpoint,
   clearProviderKey,
   verifyProviderKey,
   warmRuntimeCatalog,
@@ -142,6 +144,54 @@ describe('ModelPane Kiro sidecar title setting', () => {
     expect(model.textContent).toContain('GPT-5.4');
     expect(model.textContent).not.toContain('Loading');
     await waitFor(() => expect(listAgentModels).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: 'codex', provider: 'openai' })));
+  });
+
+  it('selects a custom endpoint before its model is known and disables providers with no chat models', async () => {
+    agentStatus = keyStatus();
+    agentStatus.providers.push(keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', customEndpoint: {}, defaultModel: '' }),
+      keyProvider({ id: 'typesafe', label: 'TypeSafe', hasChatModels: false, defaultModel: '' }));
+    render(<ModelPane activeProjectId={null} />);
+    const picker = screen.getByRole('combobox', { name: 'Provider' });
+    expect(within(picker).getByRole('option', { name: /TypeSafe/ })).toHaveProperty('disabled', true);
+    fireEvent.change(picker, { target: { value: 'openai-compatible' } });
+    expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ provider: 'openai-compatible', expectedRuntime: 'pi' });
+    await waitFor(() => expect(picker).toHaveProperty('disabled', false));
+  });
+
+  it('saves a hand-entered endpoint and model when the provider has no catalog', async () => {
+    agentStatus = keyStatus(keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', hasKey: false, customEndpoint: {} }));
+    agentStatus.model = '';
+    agentStatus.capabilities.models = true;
+    saveCustomPiEndpoint.mockResolvedValue({ ok: true });
+    render(<ModelPane activeProjectId={null} />);
+    await waitFor(() => expect(listAgentModels).toHaveBeenCalledOnce());
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://models.example/v1' } });
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'private/model-7' } });
+    const key = screen.getByLabelText('Endpoint API key');
+    expect(key).toHaveProperty('type', 'password');
+    fireEvent.change(key, { target: { value: 'synthetic-key' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save endpoint' }));
+    await waitFor(() => expect(saveCustomPiEndpoint).toHaveBeenCalledWith({
+      baseUrl: 'https://models.example/v1', modelId: 'private/model-7', apiKey: 'synthetic-key',
+    }));
+    await waitFor(() => expect(key).toHaveProperty('value', ''));
+    await waitFor(() => expect(listAgentModels).toHaveBeenCalledTimes(2));
+  });
+
+  it('clears the saved endpoint key and asks for a new one when changing the URL', async () => {
+    const baseUrl = 'https://configured.example/v1';
+    agentStatus = keyStatus(keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', customEndpoint: { baseUrl } }));
+    agentStatus.model = 'private-model';
+    saveCustomPiEndpoint.mockReset().mockResolvedValue({ ok: true });
+    render(<ModelPane activeProjectId={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear key' }));
+    await waitFor(() => expect(saveCustomPiEndpoint).toHaveBeenCalledWith({ baseUrl, modelId: 'private-model', apiKey: null }));
+    expect(confirmDialog).toHaveBeenCalledOnce();
+    fireEvent.change(screen.getByLabelText('Endpoint API key'), { target: { value: 'replacement' } });
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://changed.example/v1' } });
+    expect(screen.getByLabelText('Endpoint API key')).toHaveProperty('value', '');
+    expect(screen.getByRole('button', { name: 'Save endpoint' })).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
   });
 
   it('puts the select back on the saved runtime when a runtime pick fails', async () => {

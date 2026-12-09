@@ -4,6 +4,7 @@ import { crewRoutes } from "./crew";
 import {
   getAgentConfig,
   updateAgentModelForRuntime,
+  saveSelectedPiEndpoint,
   resolveModel,
   resolveReasoning,
   resolveProvider,
@@ -13,10 +14,7 @@ import {
   storeProviderApiKey,
   listProviderKeyPresence,
 } from "../services/secrets";
-import {
-  listUserProviderKeys,
-  getUserProviderKey,
-} from "../services/userKeys";
+import { listUserProviderKeys } from "../services/userKeys";
 import { listRuntimes, getRuntime } from "../agents/registry";
 import { staticRuntimeDescriptor } from "../agents/runtimeStaticDescriptors";
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
@@ -29,8 +27,11 @@ import {
   saveBedrockConfig,
   clearBedrockConfig,
 } from "../services/bedrockCredentials";
-import { isOwnerScopedAccess } from "../services/accessPolicy";
-import { requireAdmin } from "./middleware/admin";
+import { isOwnerScopedAccess, requestOwnerUserId } from "../services/accessPolicy";
+import { isAdminRequest, requireAdmin } from "./middleware/admin";
+import { requireRequestAccess } from './middleware/sessionAccess';
+import { OPENAI_COMPATIBLE_PROVIDER_ID } from 'michi-shared';
+import { readCustomPiEndpoint } from '../services/customPiEndpoint';
 import { isWebSearchFeatureEnabled, isWebSearchProviderId } from "../services/searchProviders";
 import {
   clearWebSearchApiKey,
@@ -86,12 +87,12 @@ export function chooseSanitizedModel(
 }
 
 /** Refresh dynamic runtimes before answering; provider catalogs still use their own scope. */
-async function listRuntimeModels(runtime: AgentRuntime, provider: string | undefined, refresh: boolean): Promise<ModelInfo[]> {
+async function listRuntimeModels(runtime: AgentRuntime, provider: string | undefined, refresh: boolean, ownerUserId?: string): Promise<ModelInfo[]> {
   if (refresh && runtime.refreshModels) {
     const models = await runtime.refreshModels();
     if (!runtime.capabilities.providerModels) return models;
   }
-  return runtime.listModels ? runtime.listModels({ provider }) : [];
+  return runtime.listModels ? runtime.listModels({ provider, ...(ownerUserId && { ownerUserId }) }) : [];
 }
 
 /** Bedrock credentials are shared by every account: in cloud mode only an admin manages them. */
@@ -109,7 +110,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
   // Custom Agents has no toggle route on purpose: the feature is switched on
   // only by the backend's environment (see customAgentsFeatureGate). Status
   // just reports it so clients know which optional routes exist.
-  router.get("/agent/status", async (_req: Request, res: Response) => {
+  router.get("/agent/status", requireRequestAccess, async (_req: Request, res: Response) => {
     const userId = (_req as any).user?.id as string | undefined;
     const cfg = getAgentConfig(userId);
     const webSearchFeatureEnabled = isWebSearchFeatureEnabled();
@@ -215,7 +216,15 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
             listUserProviderKeys(userId).map((r) => [r.provider, true]),
           )
         : listProviderKeyPresence(list.map((p) => p.id));
-      const readiness = evaluateProviderReadiness(list, {
+      if (list.some(p => p.customEndpoint)) {
+        const endpoint = readCustomPiEndpoint(userId);
+        presence[OPENAI_COMPATIBLE_PROVIDER_ID] = !!endpoint?.apiKey;
+        providers = list.map(p => p.customEndpoint ? { ...p, defaultModel: endpoint?.modelId ?? '', customEndpoint: {
+          baseUrl: endpoint?.baseUrl ?? '', urlEditable: !endpoint?.urlFromEnv && (!isOwnerScopedAccess() || isAdminRequest(_req)),
+          keyFromEnv: !!endpoint?.keyFromEnv,
+        } } : p);
+      }
+      const readiness = evaluateProviderReadiness(providers ?? list, {
         keyPresence: presence,
         resolveOperatorKey: (providerId) => getProviderApiKey(providerId, userId),
         hasAwsCredentials: hasBedrockCredentials(),
@@ -261,7 +270,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     res.json(status);
   });
 
-  router.post("/agent/options", async (req: Request, res: Response) => {
+  router.post("/agent/options", requireRequestAccess, async (req: Request, res: Response) => {
     const result = await applyAgentOptions(req.body ?? {}, req.user?.id);
     res.status(result.status).json(result.body);
   });
@@ -269,7 +278,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
   // Runtime-scoped catalog for the Agent editor and per-node composer pickers:
   // providers, models, and capabilities for ANY registered runtime, independent
   // of the currently active chat runtime. Cache-first with background revalidate.
-  router.get("/agent/runtime-catalog", async (req: Request, res: Response) => {
+  router.get("/agent/runtime-catalog", requireRequestAccess, async (req: Request, res: Response) => {
     const runtimeId = typeof req.query.runtime === "string" ? req.query.runtime.trim() : "";
     const runtime = runtimeId ? getRuntime(runtimeId) : null;
     if (!runtime) {
@@ -280,9 +289,10 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       ? typeof req.query.provider === "string" ? req.query.provider : resolveProvider(runtimeId, req.user?.id)
       : undefined;
     const refresh = req.query.refresh === "1";
+    const cache = provider === OPENAI_COMPATIBLE_PROVIDER_ID ? null : catalogCache;
 
     // Cache-first: return cached catalog immediately when available.
-    const cached = refresh ? null : catalogCache?.loadCatalog(runtimeId, provider);
+    const cached = refresh ? null : cache?.loadCatalog(runtimeId, provider);
     if (cached) {
       res.json({
         providers: cached.providers,
@@ -294,7 +304,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
         try {
           const freshProviders = hasProviders(runtime) ? await runtime.listProviders() : [];
           const freshModels = await listRuntimeModels(runtime, provider, true);
-          catalogCache!.saveCatalog(runtimeId, { models: freshModels, providers: freshProviders }, provider);
+          cache!.saveCatalog(runtimeId, { models: freshModels, providers: freshProviders }, provider);
         } catch { /* best effort */ }
       })();
       return;
@@ -302,12 +312,12 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
 
     // Cache miss: synchronous fetch, then cache.
     const providers = hasProviders(runtime) ? await runtime.listProviders() : [];
-    const models = await listRuntimeModels(runtime, provider, refresh);
-    catalogCache?.saveCatalog(runtimeId, { models, providers }, provider);
+    const models = await listRuntimeModels(runtime, provider, refresh, req.user?.id);
+    cache?.saveCatalog(runtimeId, { models, providers }, provider);
     res.json({ providers, models, capabilities: runtime.capabilities });
   });
 
-  router.get("/agent/models", async (req: Request, res: Response) => {
+  router.get("/agent/models", requireRequestAccess, async (req: Request, res: Response) => {
     const userId = req.user?.id as string | undefined;
     const cfg = getAgentConfig(userId);
     if (typeof req.query.expectedRuntime === "string" && req.query.expectedRuntime !== cfg.runtime) {
@@ -326,14 +336,14 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const provider = active.capabilities.providerModels && typeof req.query.provider === "string"
       ? req.query.provider
       : effectiveProvider;
-    const models = await listRuntimeModels(active, provider, req.query.refresh === "1");
+    const models = await listRuntimeModels(active, provider, req.query.refresh === "1", userId);
 
     // Sanitize-and-persist: if the persisted model id is missing or not
     // present in the freshly-fetched list, fall back to the runtime's
     // first reported model and write it back so disk self-heals. Moved
     // here from /agent/status so /agent/status can stay sync-fast.
     let sanitizedModel: string | null = null;
-    if (active.capabilities.models && provider === effectiveProvider) {
+    if (active.capabilities.models && provider === effectiveProvider && provider !== OPENAI_COMPATIBLE_PROVIDER_ID) {
       sanitizedModel = chooseSanitizedModel(
         models,
         resolveModel(cfg.runtime, userId),
@@ -344,9 +354,32 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     res.json({ models, sanitizedModel });
   });
 
+  router.post('/agent/provider-endpoint', requireRequestAccess, (req, res) => {
+    const owner = requestOwnerUserId(req);
+    const cfg = getAgentConfig(owner);
+    if (!getRuntime(cfg.runtime)?.capabilities.providerModels || resolveProvider(cfg.runtime, owner) !== OPENAI_COMPATIBLE_PROVIDER_ID) {
+      res.status(409).json({ ok: false, error: 'Select OpenAI-compatible in New chats before saving.' });
+      return;
+    }
+    try {
+      if (isOwnerScopedAccess() && !isAdminRequest(req) && req.body?.baseUrl !== readCustomPiEndpoint(owner)?.baseUrl) {
+        res.status(403).json({ ok: false, error: 'Only a cloud administrator can change the endpoint URL.' });
+        return;
+      }
+      saveSelectedPiEndpoint(req.body ?? {}, cfg.runtime, owner);
+      res.json({ ok: true });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: (error as Error).message });
+    }
+  });
+
   router.post("/agent/provider-key", (req: Request, res: Response) => {
     const provider = typeof req.body?.provider === "string" ? req.body.provider.trim() : "";
     const key = typeof req.body?.key === "string" ? req.body.key.trim() : "";
+    if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+      res.status(400).json({ ok: false, error: 'Save the key with its Base URL in Settings.' });
+      return;
+    }
     if (!provider) {
       res.status(400).json({ ok: false, error: "Missing provider" });
       return;
@@ -365,6 +398,10 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
   });
 
   router.delete("/agent/provider-key/:provider", (req: Request<{ provider: string }>, res: Response) => {
+    if (req.params.provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+      res.status(400).json({ ok: false, error: 'Manage this endpoint in Settings.' });
+      return;
+    }
     if (!providerRequiresUserKey(req.params.provider)) {
       res.status(400).json({ ok: false, error: "Provider uses a built-in server key" });
       return;
@@ -412,7 +449,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     res.json({ ok: true });
   });
 
-  router.post("/agent/provider-key/verify", async (req: Request, res: Response) => {
+  router.post("/agent/provider-key/verify", requireRequestAccess, async (req: Request, res: Response) => {
     const userId = req.user?.id as string | undefined;
     const cfg = getAgentConfig(userId);
     const active = getRuntime(cfg.runtime);
@@ -421,17 +458,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       return;
     }
     try {
-      // Cloud mode: if the request body omits a key, fall back to the
-      // user's stored encrypted key (legacy desktop verifyProviderKey
-      // already does the disk fallback). This keeps "verify the key I
-      // just saved" working without sending the plaintext back over the
-      // wire.
-      let body = req.body ?? {};
-      if (userId && !body.key && body.provider) {
-        const key = getUserProviderKey(userId, body.provider) ?? undefined;
-        if (key) body = { ...body, key };
-      }
-      const result = await active.verifyProviderKey(body);
+      const result = await active.verifyProviderKey(req.body ?? {}, userId);
       res.json(result);
     } catch (err) {
       res.status(400).json({ ok: false, error: (err as Error).message });

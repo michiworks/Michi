@@ -692,7 +692,7 @@ export interface AgentRuntime {
    * host's own commands are not included. Absent: none.
    */
   hostCommands?(): AgentCommand[];
-  listModels?(opts?: { provider?: string }): Promise<ModelInfo[]>;
+  listModels?(opts?: { provider?: string; ownerUserId?: string }): Promise<ModelInfo[]>;
   /** Refresh a dynamic model catalog from the underlying runtime. */
   refreshModels?(): Promise<ModelInfo[]>;
   /**
@@ -811,7 +811,7 @@ export interface VerifyProviderKeyResult {
  */
 export interface AgentRuntimeWithProviders extends AgentRuntime {
   listProviders(): Promise<AgentProviderInfo[]>;
-  verifyProviderKey(opts: VerifyProviderKeyOptions): Promise<VerifyProviderKeyResult>;
+  verifyProviderKey(opts: VerifyProviderKeyOptions, ownerUserId?: string): Promise<VerifyProviderKeyResult>;
 }
 
 export function hasProviders(runtime: AgentRuntime): runtime is AgentRuntimeWithProviders {

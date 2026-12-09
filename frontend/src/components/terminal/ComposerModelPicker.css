@@ -59,6 +59,7 @@
 .composer-picker-row:disabled > svg,
 .composer-picker-row:disabled .composer-picker-caption { color: inherit; }
 .composer-picker-body[aria-busy='true'] :is(.composer-picker-row, .composer-picker-range):disabled { cursor: progress; }
+.composer-picker-custom { flex-shrink: 0; border-top: 1px solid var(--term-line); margin-top: auto; padding-top: 4px; }
 .composer-picker-header { display: flex; flex-shrink: 0; align-items: center; padding-bottom: 6px; margin: 0 var(--m-separatorInset) 4px; border-bottom: 1px solid var(--term-line); }
 .composer-picker-icon { display: inline-flex; flex: 0 0 30px; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: var(--m-itemRadius); background: transparent; color: var(--term-fg); cursor: pointer; }
 .composer-picker-icon > svg { width: var(--m-iconSize); height: var(--m-iconSize); }

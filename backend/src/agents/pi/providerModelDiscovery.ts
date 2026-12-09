@@ -39,6 +39,7 @@ export interface ModelDiscoveryRequest {
     baseUrl: string;
     dialect: ModelDiscoveryDialect;
     apiKey?: string | null;
+    fetch?: typeof fetch;
 }
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -178,7 +179,7 @@ function parseDiscoveryBody(dialect: ModelDiscoveryDialect, body: unknown): Live
 
 async function fetchLiveModels(request: ModelDiscoveryRequest, signal: AbortSignal): Promise<LiveProviderModel[] | null> {
     const apiKey = request.apiKey ?? "";
-    const res = await fetch(discoveryUrlFor(request.baseUrl), {
+    const res = await (request.fetch ?? fetch)(discoveryUrlFor(request.baseUrl), {
         headers: apiKey ? headersFor(request.dialect, apiKey) : {},
         signal,
     });

@@ -25,7 +25,8 @@ import type {
 } from "../types";
 import type { AgentToolBridge } from "../toolBridge";
 import { chatNodeOf, chatOwner, isRunOwner, runIdOfOwner } from "../ownerMapping";
-import type { PlanEntry } from "michi-shared";
+import { OPENAI_COMPATIBLE_PROVIDER_ID, type PlanEntry } from "michi-shared";
+import { configuredPiProvider, resolvePiRequestTarget } from './piRequestTarget';
 import { PendingSessionAcquisitions, assertSessionReusable, sessionIdentity } from "../sessionAcquisition";
 import { PiSession, type PiSessionDeps } from "./PiSession";
 import { PI_MODES } from "./piModes";
@@ -44,9 +45,9 @@ import { isAssistantProfile, isCompanionProfile } from "../../assistant/policy";
 import { isMaintenanceProfile } from '../maintenancePolicy';
 import { renderBranchContext } from "../../services/branchBoundary";
 import {
-    getModelAttemptIds,
     listPiModels,
     listProviderInfos,
+    providerHasNoChatModels,
     selectDefaultModelId,
     verifyPiProviderKey,
 } from "./piProviders";
@@ -448,11 +449,10 @@ export class PiRuntime implements AgentRuntimeWithProviders {
     /** Pi's shared library is supplied by Michi; no runtime-owned skills are discovered. */
     async listSkills(_opts: ListRuntimeSkillsOptions): Promise<RuntimeSkillListing> { return { skills: [] }; }
 
-    async listModels(opts?: { provider?: string }): Promise<ModelInfo[]> {
-        const cfg = getRuntimeDeps().agentConfig.getAgentConfig();
-        const provider = opts?.provider ?? cfg.provider;
+    async listModels(opts?: { provider?: string; ownerUserId?: string }): Promise<ModelInfo[]> {
+        const provider = opts?.provider ?? configuredPiProvider(opts?.ownerUserId);
         try {
-            const models = await listPiModels(provider);
+            const models = await listPiModels(provider, opts?.ownerUserId);
             return models.map((m) => ({
                 id: m.model_id,
                 label: m.model_name,
@@ -477,10 +477,12 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             // The UI selects this entry in the model picker, so it has to name
             // the model users actually get (the floating alias when there is one).
             defaultModel: selectDefaultModelId(p),
+            ...(providerHasNoChatModels(p.id) ? { hasChatModels: false } : {}),
             keyUrl: p.keyUrl,
             supportsReasoning: p.supportsReasoning,
             requiresUserKey: p.requiresUserKey,
             modelLocked: p.modelLocked,
+            ...(p.id === OPENAI_COMPATIBLE_PROVIDER_ID && { customEndpoint: {} }),
         }));
     }
 
@@ -488,11 +490,10 @@ export class PiRuntime implements AgentRuntimeWithProviders {
      * Used by /api/agent/provider-key/verify. Falls back to the disk-stored
      * key when the body omits one (e.g. a "verify the key I just saved" flow).
      */
-    async verifyProviderKey(body: VerifyProviderKeyOptions): Promise<VerifyProviderKeyResult> {
-        const cfg = getRuntimeDeps().agentConfig.getAgentConfig();
-        const provider = body.provider ?? cfg.provider;
-        const apiKey = body.key ?? getRuntimeDeps().providerKeys.getProviderApiKey(provider) ?? undefined;
-        return verifyPiProviderKey({ provider, key: apiKey, model: body.model });
+    async verifyProviderKey(body: VerifyProviderKeyOptions, ownerUserId?: string): Promise<VerifyProviderKeyResult> {
+        const { provider, modelIds: [model], endpoint, apiKey } = resolvePiRequestTarget(body.provider, body.model, ownerUserId);
+        const key = provider === OPENAI_COMPATIBLE_PROVIDER_ID ? apiKey : body.key ?? apiKey;
+        return verifyPiProviderKey({ provider, endpoint, key: key ?? undefined, model });
     }
 
     /** One provider request with no tools and no session (piStructured.ts). */
@@ -514,13 +515,9 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             const session = live as Partial<Pick<PiSession, 'provider' | 'currentModelId'>> | undefined;
             // A local backend uses the desktop's own configuration and keys.
             const ownerUserId = process.env.MICHI_CLOUD === '1' ? opts.ownerUserId ?? undefined : undefined;
-            const deps = getRuntimeDeps();
-            const provider = session?.provider || deps.agentConfig.getAgentConfig(ownerUserId).provider;
-            // A provider that locks its model (the free trial) keeps it for titles too, as for turns.
-            const model = getModelAttemptIds(provider, override || session?.currentModelId || deps.agentConfig.resolveModel(this.id, ownerUserId))[0];
             return await withTitleTimeout(
                 (signal) => generatePiTitle({
-                    userText: opts.userText, contextText: opts.contextText, provider, model, ownerUserId,
+                    userText: opts.userText, contextText: opts.contextText, provider: session?.provider, model: override || session?.currentModelId, ownerUserId,
                     timeoutMs: DEFAULT_TITLE_TIMEOUT_MS,
                     signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
                 }),

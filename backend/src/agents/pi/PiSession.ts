@@ -32,13 +32,15 @@ import type {
 import { imageMimeType, prepareAttachments, type ResolvedAttachment } from "../attachments";
 import type { NormalizedEvent, PermissionOption } from "../../services/chatEvents";
 import type { AgentSessionState, PlanEntry } from "michi-shared";
+import { resolvePiRequestTarget } from './piRequestTarget';
+import { customEndpointFetch } from './customEndpointFetch';
 import type { AgentToolBridge } from "../toolBridge";
 import { isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import { resolveAgentRunToolsForSession } from "../toolBridge";
 import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { getRuntimeDeps } from "../runtimeDeps";
 import { getProviderInfo, providerUsesAwsCredentials } from "./piProviders";
-import { getModelAttemptIds, getUpstreamProviderId, resolvePiModel } from "./piProviders";
+import { getUpstreamProviderId, resolvePiModel } from "./piProviders";
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from "./piAi";
 import { isGeminiArgon, isOpenRouterArgon } from './geminiArgonModel';
 import { buildPiTools, buildPiAgentRunTools, piSpawnBranches, piToolResultErrorOverride } from "./piTools";
@@ -598,44 +600,33 @@ export class PiSession implements AgentSession {
             ? this.ownerUserId ?? undefined
             : undefined;
         const deps = getRuntimeDeps();
-        const cfg = deps.agentConfig.getAgentConfig(ownerUserId);
-        const provider = this.requestedProvider ?? cfg.provider;
+        const { provider, modelIds, endpoint, apiKey } = resolvePiRequestTarget(this.requestedProvider, this.requestedModel, ownerUserId);
+        if (!modelIds.length) throw new Error(`${provider} has no chat models`);
         const upstreamProvider = getUpstreamProviderId(provider);
-        const requestedModel = this.requestedModel ?? deps.agentConfig.resolveModel(this.runtimeId, ownerUserId);
-        const modelAttemptIds = getModelAttemptIds(provider, requestedModel);
 
         // Resolve authentication: AWS credential chain for Bedrock, API key for everything else.
         const isAwsCred = providerUsesAwsCredentials(provider);
-        let apiKey: string | null = null;
         let bedrock: BedrockAuth | null = null;
 
         if (isAwsCred) {
             bedrock = await abortable(prepareBedrockAuth(), signal);
             if (!bedrock) throw new Error(BEDROCK_NOT_CONFIGURED);
-        } else {
-            apiKey = deps.providerKeys.getProviderApiKey(provider, ownerUserId);
-            if (!apiKey) {
-                const name = getProviderInfo(provider)?.name ?? provider;
-                // Tailor the error so cloud users see "set your key in Settings"
-                // rather than the desktop-flavored "API key not configured".
-                const hint = ownerUserId
-                    ? `${name} API key not set for your account — add it in Settings.`
-                    : `${name} API key not configured`;
-                throw new Error(hint);
-            }
+        } else if (!apiKey) {
+            const name = getProviderInfo(provider)?.name ?? provider;
+            const hint = ownerUserId
+                ? `${name} API key not set for your account — add it in Settings.`
+                : `${name} API key not configured`;
+            throw new Error(hint);
         }
 
         const piMod: any = await abortable(loadPiAi(), signal);
         const piAgentCore: any = await abortable(loadPiAgentCore(), signal);
         const { Type } = await abortable(loadPiTypebox(), signal);
-        const modelIds = modelAttemptIds.length > 0
-            ? modelAttemptIds
-            : [requestedModel];
         const modelAttempts = await abortable(Promise.all(
-            modelIds.map((modelId) => resolvePiModel(provider, modelId)),
+            modelIds.map((modelId) => resolvePiModel(provider, modelId, endpoint)),
         ), signal);
         const model = modelAttempts[0];
-        this.currentModelId = (model as any).id ?? requestedModel ?? null;
+        this.currentModelId = (model as any).id ?? modelIds[0];
         const thinkingLevel = (() => {
             if (getProviderInfo(provider)?.supportsReasoning === false) return 'off';
             const requested = this.requestedReasoning ?? deps.agentConfig.resolveReasoning(this.runtimeId, ownerUserId);
@@ -648,7 +639,8 @@ export class PiSession implements AgentSession {
             // bearer token or inherit a prior provider's headers/environment.
             const { apiKey: _sdkKey, headers: _sdkHeaders, env: _sdkEnv, ...options } = o ?? {};
             return streamSimpleWithFallback(piMod, upstreamProvider, modelAttempts, c,
-                { ...options, ...(apiKey ? { apiKey } : {}), ...bedrock?.streamOptions }, bedrock?.authRetry, {
+                { ...options, ...(apiKey ? { apiKey } : {}), ...bedrock?.streamOptions,
+                    ...(endpoint && { fetch: customEndpointFetch(endpoint.baseUrl, 'chat/completions') }) }, bedrock?.authRetry, {
                 onRetry: (detail) => this.activePush?.({ kind: 'retry_start', detail }),
                 onRecovered: () => this.activePush?.({ kind: 'retry_end' }),
             });
@@ -875,7 +867,9 @@ export class PiSession implements AgentSession {
         this.agent.state.model = model;
         this.agent.state.thinkingLevel = thinkingLevel;
         this.agent.streamFunction = turnStreamFn;
-        if (this.agent.configureAuth) await this.agent.configureAuth(model.provider, apiKey);
+        // The SDK recognizes its OpenAI provider for preflight. Only our
+        // URL-bound stream closure receives a custom endpoint's real credential.
+        if (this.agent.configureAuth) await this.agent.configureAuth(model.provider, endpoint ? null : apiKey);
         return { model, modelAttempts, provider };
     }
 
