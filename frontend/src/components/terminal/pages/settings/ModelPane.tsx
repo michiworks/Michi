@@ -350,8 +350,8 @@ function WebSearchKeyControls({
   const clearKey = async () => {
     if (!hasKey) return;
     if (!(await confirmDialog({
-      title: 'Clear search API key',
-      message: `Clear the saved ${provider.label} API key?`,
+      title: `Clear the saved ${provider.label} API key?`,
+      message: 'It is deleted from Michi. To use it again, you have to paste it again.',
       confirmLabel: 'Clear',
     }))) return;
     await editor.clear();
@@ -437,8 +437,8 @@ function ProviderKeyControls({
   const clearKey = async () => {
     if (!hasKey) return;
     if (!(await confirmDialog({
-      title: 'Clear API key',
-      message: `Clear the saved ${provider.label} API key?`,
+      title: `Clear the saved ${provider.label} API key?`,
+      message: 'It is deleted from Michi. To use it again, you have to paste it again.',
       confirmLabel: 'Clear',
     }))) return;
     await editor.clear();

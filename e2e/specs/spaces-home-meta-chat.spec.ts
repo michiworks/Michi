@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { areaButton, openArea } from '../fixtures/shell';
+import { areaButton, companionHead, openArea } from '../fixtures/shell';
 import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
 
 const assistantWorkspace = {
@@ -77,7 +77,7 @@ test('Pages opens on its Home, a workspace home opens from the sidebar, and ⌘J
   expect(pageBox!.x + pageBox!.width).toBeLessThanOrEqual(panelBox!.x + 1);
 
   // ⌘J from inside closes it; ⌘J brings it back.
-  await panel.getByRole('tab', { name: /Chat/ }).focus();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).focus();
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+j');

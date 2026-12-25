@@ -46,6 +46,8 @@ export interface BackendNodeInstallResult {
   adoptions: StructureAdoption[];
   /** What else it brought in that the backend already holds, for noteBackendInstalled. */
   installed: BackendInstalledEntities | null;
+  /** A thread that would arrive came as an outline (structureMerge): nothing was applied, read the structure whole. */
+  needsWholeRead?: true;
 }
 
 export interface BackgroundGapReconcileResult extends BackendNodeInstallResult {
@@ -100,6 +102,9 @@ function mergeContexts(
   return { artifacts: result, probes };
 }
 
+/** What an install answers when its result `needsWholeRead`. */
+export const NEEDS_WHOLE_READ = Symbol('needs-whole-read');
+
 const NO_REMOVALS = { workspaceIds: new Set<string>(), treeIds: new Set<string>(), nodeIds: new Set<string>() };
 
 /**
@@ -139,6 +144,7 @@ function installNode(
       currentProjects, currentNodes, snapshots: [{ workspaceId: local.id, raw: rawWorkspace }],
       connectionId, removals: NO_REMOVALS, readStartedAt, guards,
     });
+    if (merged?.needsWholeRead) return { projects, nodes, adoptions, installed, needsWholeRead: true };
     if (merged) ({ projects, nodes, adoptions } = merged);
     if (!currentNodes[nodeId]) installed = { projectId: local.id, newProject: false, nodeIds: [nodeId], treeIds: [], edgeIds: [] };
   }
@@ -394,18 +400,24 @@ export interface NodeInstallReadOptions<T> {
   busy(): boolean;
   /** Called while busy: resolves true once the node is not, false when it stopped waiting. */
   idle(): Promise<boolean>;
-  fetchStructure(workspaceId: string, signal: AbortSignal): Promise<unknown | null>;
+  /** `wholeNodeIds`: the only threads needed as whole rows (an outline read); absent, all of them. */
+  fetchStructure(workspaceId: string, signal: AbortSignal, wholeNodeIds?: readonly string[]): Promise<unknown | null>;
   fetchPage(workspaceId: string, treeId: string, connectionId: string | undefined, signal: AbortSignal,
     page: { nodeId: string; limit: number }): Promise<TreeMessagePage>;
-  /** Runs synchronously once the reads still answer for the store, so nothing changes it in between. */
-  install(read: NodeInstallRead): T;
+  /**
+   * Runs synchronously once the reads still answer for the store, so nothing changes it in between.
+   * NEEDS_WHOLE_READ: it applied nothing and runs again over a whole structure read.
+   */
+  install(read: NodeInstallRead): T | typeof NEEDS_WHOLE_READ;
 }
 
 /**
  * Read a node's workspace structure and one page of the node, in parallel
  * when its tree is known, and install them. A page that disagrees with
  * its structure read, or a local change to the node or its project during
- * the reads, reads again. 'gone' when there is nothing to install (the
+ * the reads, reads again. The structure is an outline read naming this node
+ * until an install needs more; the assistant's system workspace, whose merge
+ * takes whole rows only, is read whole. 'gone' when there is nothing to install (the
  * workspace, node or thread is not there, or `idle` stopped waiting);
  * 'exhausted' when every attempt raced. Rejects with an AbortError once
  * `signal` aborts.
@@ -416,6 +428,7 @@ export async function readAndInstallNode<T>(options: NodeInstallReadOptions<T>):
   // Set once a page disagreed with its structure read: the node must still
   // be in that thread when the structure is read again.
   let pageTreeId: string | undefined;
+  let outline = true;
   for (let attempt = 0; attempt < options.attempts; attempt++) {
     // An idle node is read at once, before anything else can change it.
     if (options.busy() && !await options.idle()) return 'gone';
@@ -428,7 +441,8 @@ export async function readAndInstallNode<T>(options: NodeInstallReadOptions<T>):
     const fetchPage = (treeId: string) => options.fetchPage(workspaceId, treeId, connectionId, signal,
       { nodeId, limit: nodePageLimit(options.node()) });
     const [structure, hintedPage] = await Promise.all([
-      options.fetchStructure(workspaceId, AbortSignal.any([signal, AbortSignal.timeout(options.readTimeoutMs)])),
+      options.fetchStructure(workspaceId, AbortSignal.any([signal, AbortSignal.timeout(options.readTimeoutMs)]),
+        outline && !isSystemWorkspace(projectBefore) ? [nodeId] : undefined),
       options.treeIdHint ? fetchPage(options.treeIdHint).catch(() => null) : null,
     ]);
     throwIfAborted();
@@ -446,7 +460,12 @@ export async function readAndInstallNode<T>(options: NodeInstallReadOptions<T>):
     // flight: read again across a stable node and project structure.
     if (options.busy() || !sameGapTargetNode(nodeBefore, options.node())
       || !sameProjectStructure(projectBefore, options.project())) continue;
-    return { installed: options.install({ structure, page, readStartedAt, connectionId: connectionId ?? LOCAL_BACKEND_CONNECTION_ID }) };
+    const installed = options.install({ structure, page, readStartedAt, connectionId: connectionId ?? LOCAL_BACKEND_CONNECTION_ID });
+    if (installed !== NEEDS_WHOLE_READ) return { installed };
+    // At most once, and no race: it does not count as an attempt.
+    if (!outline) throw new Error('A whole structure read came back as an outline');
+    outline = false;
+    attempt--;
   }
   return 'exhausted';
 }

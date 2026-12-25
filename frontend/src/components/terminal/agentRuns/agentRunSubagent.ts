@@ -107,6 +107,38 @@ function runToolCalls(events: readonly AgentRunEventV1[]): ToolCallState[] {
   return [...byId.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }
 
+/** What a Run did and wrote, in order: consecutive pieces of its text joined, each call where it began. */
+export type RunTimelineItem =
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'tool'; key: string; tool: ToolCallState };
+
+const timelines = new WeakMap<readonly AgentRunEventV1[], readonly RunTimelineItem[]>();
+
+export function agentRunTimeline(events: readonly AgentRunEventV1[]): readonly RunTimelineItem[] {
+  const cached = timelines.get(events);
+  if (cached) return cached;
+  const tools = new Map(runToolCalls(events).map((tool) => [tool.id, tool]));
+  const items: RunTimelineItem[] = [];
+  for (const event of events) {
+    const payload = record(event.payload);
+    if (event.type === AgentRunEventType.Assistant) {
+      if (typeof payload?.text !== 'string' || !payload.text) continue;
+      const last = items[items.length - 1];
+      if (last?.kind === 'text') last.text += payload.text;
+      else items.push({ kind: 'text', key: `text-${event.seq}`, text: payload.text });
+    } else if (event.type === AgentRunEventType.ToolCall || event.type === AgentRunEventType.ToolCallUpdate) {
+      const id = payload && text(payload.toolCallId);
+      const tool = id ? tools.get(id) : undefined;
+      if (!id || !tool) continue;
+      tools.delete(id);
+      items.push({ kind: 'tool', key: id, tool });
+    }
+  }
+  const shown = items.filter((item) => item.kind === 'tool' || item.text.trim());
+  timelines.set(events, shown);
+  return shown;
+}
+
 /** A step as the drawer lists it: its verb as the label ("Search"), the rest and where it ran as the argument. */
 function activityOf(tool: ToolCallState, roots: readonly string[]): SubagentActivity {
   const name = stepName(tool).text;

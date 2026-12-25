@@ -1,3 +1,4 @@
+import { isAgentRunChatTurn, AGENT_RUN_CHAT_RESTARTED } from '../agentRunChatIdentity';
 import type { DurableTurnSnapshot } from 'michi-shared';
 import { prepareCached, runInTransaction } from '../db';
 import { BACKEND_RESTARTED_ERROR } from '../turnPersistence.recipes';
@@ -145,7 +146,7 @@ export function recoverInterruptedTurns(now = Date.now()): number {
     `);
     for (const turn of interrupted) {
       const stopped = turn.stop_reason === 'cancelled';
-      updateTurn.run(stopped ? 'cancelled' : 'error', stopped ? null : BACKEND_RESTARTED_ERROR, now, now, turn.turn_id);
+      updateTurn.run(stopped ? 'cancelled' : 'error', stopped ? null : isAgentRunChatTurn(turn.turn_id) ? AGENT_RUN_CHAT_RESTARTED : BACKEND_RESTARTED_ERROR, now, now, turn.turn_id);
       updateNode.run(stopped ? 'idle' : 'error', turn.node_id);
     }
     return interrupted.length;

@@ -45,6 +45,32 @@
   pointer-events: none;
 }
 
+/* A level inside the drawer: "‹ All" where the title stands, its chevron on
+   the title's edge. */
+.drawer-shell-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  margin-left: -6px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-muted);
+  font: 400 var(--fs-md)/1.4 var(--ui-font);
+  cursor: pointer;
+}
+.drawer-shell-level > svg { flex: none; }
+.drawer-shell-level > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-shell-level:active { color: var(--term-fg); }
+.drawer-shell-level:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+@media (hover: hover) {
+  .drawer-shell-level:hover { color: var(--term-fg); }
+}
+.drawer-shell-panel[data-phone] .drawer-shell-level { min-height: 44px; }
+
 /* Back control for a drawer that fills a phone screen: the chevron and the
    title are one finger-sized target. The Back button stretches over the
    title (ST-20) and the target draws its fill and focus ring. Negative

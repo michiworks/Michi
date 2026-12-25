@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import type { PageBlock } from 'michi-shared';
 import { installMockApi } from '../fixtures/mockApi';
 import { createSpacesHomeMock } from '../fixtures/spacesHomeFixtures';
-import { openArea } from '../fixtures/shell';
+import { companionHead, openArea } from '../fixtures/shell';
 
 const evidence = resolve('.artifacts/spaces-assistant-polish');
 const workspace = (id: string, name: string) => ({
@@ -91,7 +91,7 @@ for (const palette of ['bone', 'monokai']) test(`Pages and the Michi panel stay 
   await expect(panel.getByRole('button', { name: 'Summarize this page in 3 lines' })).toHaveCount(0);
   await expect(home).toBeVisible();
   await page.screenshot({ animations: 'disabled', path: resolve(evidence, `assistant-${palette}.png`) });
-  await panel.getByRole('button', { name: 'Close Michi', exact: true }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi', exact: true }).click();
   await expect(panel).toHaveCount(0);
   // The panel sinks out as an inert copy; the page gets its width back once that has gone.
   await expect(page.locator('aside[data-companion-panel]')).toHaveCount(0);

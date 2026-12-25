@@ -611,6 +611,11 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
    two; should those alone be wider than the pane, the table scrolls inside its frame. */
 .michi-doc-table td:not([data-one-line]) { overflow-wrap: anywhere; }
 .michi-doc-table td[data-one-line] { white-space: nowrap; }
+/* Beside those, a column of sentences keeps a width to read at in a pane; the table scrolls when they do not all fit.
+   A phone fits the table to the screen instead. */
+@media (min-width: 701px) {
+  .page-pane .michi-doc-table td:not([data-one-line], [data-type='number'], [data-type='progress'], [data-type='date']) { min-width: 150px; }
+}
 .michi-doc-table tbody tr:last-child td { border-bottom: 0; }
 .michi-doc-table td[data-type='number'],
 .michi-doc-table td[data-type='progress'],
@@ -1086,7 +1091,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   background: var(--term-surface);
   color: var(--term-mauve);
   font-size: var(--fs-2xs);
-  /* Its text and 2px: 15px on the desktop, 14px on a phone (--fs-2xs is 12px there). */
+  /* Its text and 2px: 15px. */
   line-height: calc(var(--fs-2xs) + 2px);
   white-space: nowrap;
   transition: opacity var(--t-quick) var(--t-ease);

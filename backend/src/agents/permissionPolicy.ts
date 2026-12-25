@@ -23,11 +23,12 @@
 import { getRuntimeDeps } from "./runtimeDeps";
 import type { RuntimeDeps } from './runtimeDeps';
 import type { RuntimeSessionOwner } from './types';
-import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
+import { WORK_TOOL, isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { chatNodeOf } from './ownerMapping';
 import { guardForApprovals, isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
 import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
+import { STEPS_TOOL } from './stepsTool';
 import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, startsUncarriedWork, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
 import { delegationInjector, isThreadSpawn } from './delegationInjection';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
@@ -147,6 +148,10 @@ const QUESTION_TOOLS = michiToolNames(['ask_user', 'show_blocks']);
 // watching it, so no permission card stands in front of it.
 const SHOW_TO_USER_TOOLS = michiToolNames(['show_to_user']);
 
+// The steps of the reply under way (agents/stepsTool.ts): it only draws the
+// list in the reply, several times a turn.
+const STEPS_TOOLS = michiToolNames([STEPS_TOOL]);
+
 // Michi Memory reads, writes and deletes (agents/memoryTools.ts) under every
 // runtime's name for them: Pi's, Claude's and Codex's MCP name, Kiro's; in
 // ordinary chats and in the assistant's conversation (V) alike. They reach
@@ -174,9 +179,12 @@ const MICHI_READ_ONLY_TOOLS = michiToolNames([
 const TURN_METADATA_TOOLS = michiToolNames([
     'set_follow_ups', 'report_conversation_no_change',
 ]);
-// The tool enforces its own bound Bot, live request and tier ceiling. Asking
-// permission to judge an approval would block the review itself in Ask.
-const BOT_REVIEW_TOOLS = michiToolNames(['judge_approval']);
+// A Bot's own tasks and questions (agents/botTools.ts): each acts only for
+// the Bot the conversation is bound to, and what a task then does is asked
+// for there. A prompt to tick off a step would be noise. A routine is asked
+// about as any scheduled job made in a turn Michi drove is.
+const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set([WORK_TOOL.edit]);
+const BOT_WORK_TOOLS = michiToolNames(Object.values(WORK_TOOL).filter((name) => name !== WORK_TOOL.routine && name !== WORK_TOOL.edit));
 
 /** Michi's own tools a chat runs without a prompt in every mode, guarded
  * turns included. Tools that write pages, artifacts or files, reach the web,
@@ -184,8 +192,8 @@ const BOT_REVIEW_TOOLS = michiToolNames(['judge_approval']);
  * are not here; nor are the Artifacts tools, which are matched as Michi's
  * own only (isMichiTool). */
 const CHAT_SELF_SCOPED_TOOLS: ReadonlySet<string> = new Set([
-    ...THREAD_MESSAGE_TOOLS, ...QUESTION_TOOLS, ...SHOW_TO_USER_TOOLS, ...MEMORY_SELF_SCOPED_TOOLS, ...MICHI_READ_ONLY_TOOLS, ...TURN_METADATA_TOOLS,
-    ...BOT_REVIEW_TOOLS,
+    ...THREAD_MESSAGE_TOOLS, ...QUESTION_TOOLS, ...SHOW_TO_USER_TOOLS, ...STEPS_TOOLS, ...MEMORY_SELF_SCOPED_TOOLS, ...MICHI_READ_ONLY_TOOLS, ...TURN_METADATA_TOOLS,
+    ...BOT_WORK_TOOLS,
 ]);
 
 /**
@@ -478,6 +486,9 @@ export function resolveChatPolicy(owner: RuntimeSessionOwner, ownerUserId: strin
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return 'allow';
     if (backgroundRefusal(owner, toolName, detail, nativeRequest, hostTool)) return 'deny';
     if (forcedChatDecision(owner, toolName, detail, nativeRequest, hostTool)) return 'ask';
+    if (isBotSessionOwner(owner) && isMichiTool(FILE_EDIT_TOOLS, toolName, nativeRequest, hostTool)) {
+        return modePolicy(owner, ownerUserId, toolName, nativeRequest, mode, nodeId, hostTool, detail.input);
+    }
     if (chatTurnGuard(owner)?.michiDriven) return 'allow';
     return modePolicy(owner, ownerUserId, toolName, nativeRequest, mode, nodeId, hostTool, detail.input);
 }

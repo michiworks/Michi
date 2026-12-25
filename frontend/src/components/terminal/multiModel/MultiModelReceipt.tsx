@@ -104,7 +104,7 @@ const ConnectedMultiModelRunCard = React.memo(function ConnectedMultiModelRunCar
   if (isCompareScriptRun(resource.value)) {
     return <CompareRunCard run={resource.value} identity={identity} pending={pending} error={error} readOnly={readOnly} onOpenDrawer={onOpenDrawer} />;
   }
-  if (!resource.value.multiModel) return <WorkflowRunCard run={resource.value} pending={pending} error={error} />;
+  if (!resource.value.multiModel) return <WorkflowRunCard run={resource.value} error={error} />;
   return <MultiModelRunCard run={resource.value} identity={identity} pending={pending} error={error} readOnly={readOnly} onOpenDrawer={onOpenDrawer} />;
 });
 

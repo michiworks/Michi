@@ -225,10 +225,10 @@ export function runStatusTone(status: ScheduledJobRunStatus | null): StatusTone 
 }
 
 /**
- * The desktop's lists (the Scheduled page's Last run cell, the Scheduled
+ * The lists (the Scheduled page's Last run cell, the Scheduled
  * sidebar) say "Needs you" for a last run that failed or timed out (owner
  * 2026-12-23). This is what a screen reader hears after those words, so the
- * reason is not lost. A job's detail and the phone keep RUN_STATUS_LABELS.
+ * reason is not lost. A job's detail keeps RUN_STATUS_LABELS.
  */
 export const NEEDS_YOU_LABEL = 'Needs you';
 export function needsYouReason(status: ScheduledJobRunStatus): string {

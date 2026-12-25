@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useNoticeCornerBeside } from './noticeCorner';
+import { useNoticeCornerBelow, useNoticeCornerBeside } from './noticeCorner';
 
 const inset = () => document.documentElement.style.getPropertyValue('--shell-notices-inset');
 
@@ -31,5 +31,24 @@ describe('useNoticeCornerBeside', () => {
     expect(inset()).toBe('840px');
     view.unmount();
     expect(inset(), 'the page left').toBe('');
+  });
+});
+
+function Page({ head }: { head: number }) {
+  useNoticeCornerBelow(head);
+  return null;
+}
+
+describe('useNoticeCornerBelow', () => {
+  const clear = () => document.documentElement.style.getPropertyValue('--shell-notices-clear');
+
+  it('starts the corner below the page’s head while the page has one there', () => {
+    const view = render(<Page head={60} />);
+    expect(clear()).toBe('60px');
+    view.rerender(<Page head={0} />);
+    expect(clear(), 'a wide window: nothing under the corner').toBe('');
+    view.rerender(<Page head={48} />);
+    view.unmount();
+    expect(clear(), 'the page left').toBe('');
   });
 });

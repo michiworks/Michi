@@ -24,7 +24,7 @@ export interface SpaceOutlineProps {
   onTrash(page: PageSummaryDto): void;
 }
 
-/** A list's heading: a small heading (index.css .t-small-heading); the phone sets it in caps (mobile.css). */
+/** A list's heading: a small heading (index.css .t-small-heading). */
 const CAP_CLASS = 't-small-heading space-outline__cap';
 const capStyle: React.CSSProperties = {
   padding: '0 16px 8px',

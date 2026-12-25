@@ -1,4 +1,4 @@
-.remote-auth { padding: 16px; font-family: var(--ui-font); font-size: var(--fs-md); color: var(--term-mid); line-height: 1.5; overflow-y: auto; }
+.remote-auth { padding: 8px 20px 20px; font-family: var(--ui-font); font-size: var(--fs-md); color: var(--term-mid); line-height: 1.5; overflow-y: auto; }
 .remote-auth p { margin: 0 0 12px; }
 .remote-auth__terminal { display: flex; height: min(300px, 40vh); min-height: 160px; padding: 8px; overflow: hidden; background: var(--term-pane-bg); border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); }
 /* FitAddon sizes rows and columns from the xterm parent's computed height and width,

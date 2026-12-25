@@ -152,7 +152,7 @@ test('Trash confirms destructive actions, preserves failed rows, and empties all
   await expect(page.getByRole('menuitem', { name: 'Preview', exact: true })).toBeFocused();
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
-  await page.getByRole('dialog', { name: 'Delete permanently?' }).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Delete “.*” permanently\?$/ }).getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(menuTrigger).toBeFocused();
   expect(calls.purges).toHaveLength(0);
 
@@ -161,7 +161,7 @@ test('Trash confirms destructive actions, preserves failed rows, and empties all
   await row.hover();
   await menuTrigger.click();
   await page.getByRole('menuitem', { name: 'Delete permanently…' }).click();
-  await page.getByRole('dialog', { name: 'Delete permanently?' }).getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Delete “.*” permanently\?$/ }).getByRole('button', { name: 'Delete permanently', exact: true }).click();
   await expect(settings.getByRole('alert')).toContainText('Could not delete this item');
   await expect(settings.getByRole('button', { name: 'Michi implementation notes', exact: true })).toBeVisible();
   await expect(menuTrigger).toBeFocused();
@@ -171,7 +171,7 @@ test('Trash confirms destructive actions, preserves failed rows, and empties all
   await row.hover();
   await menuTrigger.click();
   await page.getByRole('menuitem', { name: 'Delete permanently…' }).click();
-  await page.getByRole('dialog', { name: 'Delete permanently?' }).getByRole('button', { name: 'Delete permanently', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Delete “.*” permanently\?$/ }).getByRole('button', { name: 'Delete permanently', exact: true }).click();
   await expect(rows).toHaveCount(4);
 
   // Two at once: one confirmation, then both go.

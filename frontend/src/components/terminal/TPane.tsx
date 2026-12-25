@@ -1,6 +1,5 @@
 import { saveChatModelSelection } from '../../services/api/sessions';
 import { CommandOutputQuoteContext } from '../CodeBlockRunContext';
-import { useFirstAppearance } from './paneStatusMotion';
 import { sessionModeCatalog, sessionSnapshotModes } from '../../state/sessionModeCatalog';
 import { runtimeCompactCommand, runtimeHarnessFor, runtimeModesSupported } from '../../state/runtimeOptions';
 import { usePaneModeCatalog } from '../../hooks/usePaneModeCatalog';
@@ -66,7 +65,8 @@ import { appendComposerLine, mergeComposerDraft, prependToDraft } from '../../st
 import { composeQueuedBatch } from '../../state/queueFlush';
 import UploadProgressBar from '../UploadProgressBar';
 import PermissionBanner from './PermissionBanner';
-import { useAgentRunPermission } from './agentRuns/AgentRunControls';
+import { longestWaiting, useAgentRunPermission } from './agentRuns/AgentRunControls';
+import { useWorkflowPermission } from './workflows/useWorkflowPermission';
 import { permissionCopy, permissionTool } from './permissionCopy';
 import { markAskAnsweredInChat } from './askAnsweredInChat';
 import MergeBanner from './MergeBanner';
@@ -74,6 +74,8 @@ import PaneFind from './PaneFind';
 import { useProgressiveMount } from './progressiveMount';
 import { FindQueryContext, usePaneFindFolds } from './findFolds';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
+import type { PaneComposerParts } from './paneComposer';
+import { withoutProcess } from './bots/work/botReply';
 import { isPhoneLayout, usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { closeCompanionPanel } from '../../state/companion/companionPanel';
 import { navPageEvent } from '../../state/appEvents';
@@ -449,6 +451,19 @@ type ComposerDraftState = { value: string; mentions: MentionRecord[] };
 
 const EMPTY_COMPOSER_DRAFT: ComposerDraftState = { value: '', mentions: [] };
 
+/** The message list in the scrolling transcript, under the header where the pane has one (`transcriptHeader`). */
+function transcriptList(scroller: HTMLElement): Element | null {
+  const first = scroller.firstElementChild;
+  return first?.hasAttribute('data-pane-transcript-header') ? first.nextElementSibling : first;
+}
+
+/** Watches what makes the transcript taller: its list, and its header. */
+function observeTranscript(observer: ResizeObserver, scroller: HTMLElement): void {
+  const list = transcriptList(scroller);
+  if (list) observer.observe(list);
+  if (list !== scroller.firstElementChild && scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+}
+
 function messageRenderStats(node: ChatNodeState | undefined) {
   if (!node) return { messages: 0, chars: 0, codeFences: 0 };
   let chars = 0;
@@ -469,7 +484,7 @@ function messageRenderStats(node: ChatNodeState | undefined) {
   };
 }
 
-function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null, composerPreBlocks, composerFocusToken = 0, composerDisabled = false, spacesAssistant = false, assistantSource, readOnly = false, permissionControl = true, capabilities, transcriptHeader, permissionNote }: {
+function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null, composerPreBlocks, composerFocusToken = 0, composerDisabled = false, spacesAssistant = false, assistantSource, readOnly = false, permissionControl = true, capabilities, transcriptHeader, composer }: {
   nodeId: string;
   contentMaxWidth?: number | null;
   /** Rendered outside the pane grid (the ⌘J assistant panel): clicks and
@@ -506,8 +521,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   capabilities?: PaneCapabilities;
   /** Shown above the first message and scrolled with the transcript (a Bot task's source, goal and Steps). */
   transcriptHeader?: React.ReactNode;
-  /** Beside the command and folder of this conversation's own approval card (a Bot's reason, D16). */
-  permissionNote?: React.ReactNode;
+  /** Draws another composer in the place of the pane's own, from the pane's parts (paneComposer.ts). Keep it stable. */
+  composer?: (parts: PaneComposerParts) => React.ReactNode;
 }) {
   const renderStartedAt = perf.enabled() ? perf.now() : 0;
   const {
@@ -566,12 +581,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   } = useChatProjects();
   const { focusedPane } = useChatPanes();
   const { prefs } = usePrefs();
+  const quiet = capabilities?.process === 'hidden';
+  const listPrefs = useMemo(() => (quiet ? { ...prefs, showThoughts: false, enableSteps: false } : prefs), [quiet, prefs]);
   // Never dimmed as an unfocused pane when embedded: it isn't one of the grid's panes.
   const { style: paneShellStyle, recede, surface: paneSurface, receded: paneReceded } = usePaneShellStyle(nodeId, { dim: !embedded });
   const n = useChatNode(nodeId);
   const sendPreview = useSendPreview(nodeId);
   // What the transcript shows: a send still on its way included (sendPreview.ts).
-  const shownNode = useMemo(() => withSendPreview(n, sendPreview), [n, sendPreview]);
+  const shownNode = useMemo(() => {
+    const node = withSendPreview(n, sendPreview);
+    return quiet && node ? withoutProcess(node) : node;
+  }, [n, sendPreview, quiet]);
   const activeProject = embedded && n
     ? projects?.find((project) => project.id === n.projectId) ?? shellActiveProject
     : shellActiveProject;
@@ -949,6 +969,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     return { ok: false, detail: 'no active workspace' };
   }, [activeProject?.cwd, activeProject?.id, paneRuntime]);
 
+  const composerDropRef = useRef<((files: File[]) => void) | null>(null);
   const handleDrop = useCallback(async (e: React.DragEvent) => {
     if (!isFileDrag(e)) return;
     e.preventDefault();
@@ -960,6 +981,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (files.length === 0) return;
 
     if (!embedded) focusPane(nodeId);
+    if (composerDropRef.current) { composerDropRef.current(files); return; }
     await attachFiles(files);
   }, [attachFiles, attachmentRestricted, embedded, endDrag, focusPane, nodeId]);
 
@@ -1173,7 +1195,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // commits (composer room, measured rows).
     const ro = new ResizeObserver(() => fillShortHistory());
     ro.observe(el);
-    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    observeTranscript(ro, el);
     return () => ro.disconnect();
   }, [fillShortHistory]);
   // What the reader sees, taken as the view moves, so a change of the
@@ -1211,7 +1233,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // A message clips its paint to its frame. Keep the room there so the sliding
     // answer remains visible. Pane-level disclosures such as follow-ups use the column.
     const frame = controlled?.closest<HTMLElement>('.terminal-message-frame');
-    const box = frame && el.contains(frame) ? frame : el.firstElementChild;
+    const box = frame && el.contains(frame) ? frame : transcriptList(el);
     if (!(box instanceof HTMLElement)) return;
     // The tap changed the layout. A subsequent wheel or drag marks fresh scroll intent.
     userScrollIntentUntilRef.current = 0;
@@ -1359,7 +1381,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => apply());
       ro.observe(el);
-      if (el.firstElementChild) ro.observe(el.firstElementChild);
+      observeTranscript(ro, el);
     }
     el.addEventListener('wheel', finish, { passive: true });
     el.addEventListener('touchstart', finish, { passive: true });
@@ -1525,16 +1547,21 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // node arrives) and then held: a banner that was pending at mount keeps
   // its 12px clearance while it leaves. Mocked shells that drop the ref keep
   // the guess.
-  // A request one of its Agent Runs waits on takes the same slot as the chat's own.
-  const runPermission = useAgentRunPermission(nodeId, n ? backendConnectionIdForWorkspace(n.projectId) : undefined);
-  const permissionErrorFade = useFirstAppearance(!!runPermission?.error);
+  // A request one of its Agent Runs or workflows waits on takes the same slot
+  // after the chat's own, the longest wait first.
+  const agentRunPermission = useAgentRunPermission(nodeId, n ? backendConnectionIdForWorkspace(n.projectId) : undefined);
+  const workflowPermission = useWorkflowPermission(nodeId);
+  const runPermission = longestWaiting(agentRunPermission, workflowPermission);
   const [composerAttached, setComposerAttached] = useState<boolean | null>(null);
+  // `composer` can put one shell in another's place while the slot stays filled; the height is then the new one's.
+  const [composerEl, setComposerEl] = useState<HTMLElement | null>(null);
   const composerGuessRef = useRef<boolean | null>(null);
   if (composerGuessRef.current === null && n) composerGuessRef.current = !n.pendingPermission && !runPermission;
   const composerMounted = readOnly ? false : composerAttached ?? composerGuessRef.current ?? true;
   const composerHandleRef = useCallback((handle: ComposerShellHandle | null) => {
     composerHandle.current = handle;
     setComposerAttached(handle !== null);
+    setComposerEl(handle?.el ?? null);
   }, []);
   // The commit that swaps the leaving banner for the composer still has the
   // banner's 12px clearance (composerMounted flips in the next, synchronous
@@ -1685,7 +1712,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       ro.disconnect();
       animationEndCallbacks.delete(measure);
     };
-  }, [composerMounted]);
+  }, [composerMounted, composerEl]);
 
   // The floating card covers the transcript's bottom, so when it grows (a
   // phone composer opening from its one-row rest, a quote bar, more lines,
@@ -1936,7 +1963,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       // siblings (follow-ups placeholder, mcp errors, subagent banner)
       // get tracked too. Skip aria-hidden children so decoration doesn't
       // push the tail past the real content.
-      const inner = el.firstElementChild;
+      const inner = transcriptList(el);
       let contentBottom = 0;
       if (inner) {
         for (const c of Array.from(inner.children) as HTMLElement[]) {
@@ -1974,7 +2001,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // a long answer stays below the fold (send-scroll.spec.ts).
     if (followSawStreamingRef.current && !streaming) tailSettleUntilRef.current = performance.now() + TAIL_SETTLE_MS;
     followSawStreamingRef.current = streaming;
-    const pinsLive = streaming || !!shownNode?.followUpsGenerating || (shownNode?.followUps.length ?? 0) > 0;
+    // The cards of a Bot's talk (quiet) go on growing after its reply, as the tasks they show move.
+    const pinsLive = streaming || !!shownNode?.followUpsGenerating || (shownNode?.followUps.length ?? 0) > 0 || quiet;
     const settling = !pinsLive && performance.now() < tailSettleUntilRef.current;
     const shouldPinTail = pinsLive || settling;
     // The settling pin checks its window when the ResizeObserver runs it, so it
@@ -2005,6 +2033,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     lastBlockSig,
     composerRoom,
     anchorsByMessage,
+    quiet,
   ]);
 
   // When the pane's width changes (e.g. opening a sibling shrinks the grid
@@ -2041,7 +2070,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       pin();
     });
     ro.observe(el);
-    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    observeTranscript(ro, el);
     animationEndCallbacks.add(pinDeferred);
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
@@ -2659,6 +2688,19 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const listening = dictation.listening;
   // The CRs this chat follows, read again when a turn ends or a wake arrives.
   // Not in an embedded chat (the Michi panel's, a Space's): no Review opens beside it.
+  // Where a message joins the running reply by itself (paneCapabilities midReply), it goes once the reply has
+  // begun: until then its turn takes no input. Each batch is tried once; refused, it waits as any queued one.
+  const replyBegun = n?.messages.some((m) => m.role === 'assistant' && m.streaming && !!(m.blocks?.length || m.toolCalls.length || m.text)) === true;
+  const joining = capabilities?.midReply === 'steer' && n && replyBegun
+    ? queueSteer(n.pendingQueued ?? [], slashEntries, steersRunningTurn(n), !!n.queueErrored, steeringQueued)?.ids.join('\n') ?? '' : '';
+  const joinTriedRef = useRef('');
+  const steerQueuedRef = useRef<((queueIds: readonly string[], byItself?: boolean) => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (!joining || joinTriedRef.current === joining) return;
+    joinTriedRef.current = joining;
+    void steerQueuedRef.current?.(joining.split('\n'), true);
+  }, [joining]);
+
   if (!n) {
     return (
       <div
@@ -2710,8 +2752,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     ? availableModes.find((m) => m.id === n.currentModeId)
     : undefined;
 
-  /** Steers queued messages into the running turn as the one message they would be sent as. */
-  const steerQueued = async (queueIds: readonly string[]) => {
+  /**
+   * Steers queued messages into the running turn as the one message they would be sent as.
+   * byItself: nobody pressed Steer, so a refusal says nothing; the queue's caption tells when they go.
+   */
+  const steerQueued = async (queueIds: readonly string[], byItself = false) => {
     const ids = new Set(queueIds);
     const batch = (nLatestRef.current?.pendingQueued ?? []).filter((queued) => ids.has(queued.id));
     const message = composeQueuedBatch(batch);
@@ -2735,13 +2780,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           attachments: payload.attachments.length ? payload.attachments.map((attachment) => ({ ...attachment })) : undefined,
         },
       }, batch.map((queued) => queued.id));
-      if (!accepted && stillRunning()) toast.error(`Steer was not accepted.${remain}`);
+      if (!accepted && !byItself && stillRunning()) toast.error(`Steer was not accepted.${remain}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : `Steer failed.${stillRunning() ? remain : ''}`);
+      if (!byItself) toast.error(error instanceof Error ? error.message : `Steer failed.${stillRunning() ? remain : ''}`);
     } finally {
       setSteeringQueued(false);
     }
   };
+  steerQueuedRef.current = steerQueued;
 
   // An unsent message back in the composer (a rejected send, a dequeued one)
   // brings its attachments, comments and / pick, in front of the draft's own.
@@ -2965,6 +3011,141 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     e.preventDefault();
     reorderPane(fromId, nodeId);
   };
+  const composerShell: PaneComposerParts['shell'] = {
+    ref: composerHandleRef,
+    onInputActivity: () => prewarmSession?.(nodeId),
+    position: 'absolute',
+    contentMaxWidth: contentMaxWidth ?? null,
+    dragHover,
+    toolbarRef: composerToolbarRef,
+    recededSurface: paneReceded ? paneSurface : undefined,
+    onKeyboardLift: setComposerLift,
+    onDragEnter: (e: React.DragEvent<HTMLDivElement>) => {
+      // Always preventDefault so the browser doesn't navigate to a
+      // dropped file in pure-browser dev mode.
+      e.preventDefault();
+      e.stopPropagation();
+      if (!canAttach) return;
+      setDragHover(true);
+    },
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!canAttach) return;
+      e.dataTransfer.dropEffect = 'copy';
+    },
+    onDragLeave: (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      // Ignore leaves into our own descendants — only clear when truly leaving.
+      if (composerHandle.current?.el?.contains(e.relatedTarget as Node | null)) return;
+      setDragHover(false);
+    },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragHover(false);
+      void handleDrop(e);
+    },
+    preBlocks: (
+    <>
+      {typeof composerPreBlocks === 'function' ? composerPreBlocks(draftHasText) : composerPreBlocks}
+      {dictation.notice}
+      <ChatCommandResult result={n.commandResult} onDismiss={dismissCommandResult} />
+      <UploadProgressBar progress={uploadProgress} />
+      <PaneComposerPreBlocks
+        node={n}
+        quoteMaxLines={prefs.quoteMaxLines}
+        quotedText={quotedText}
+        pendingAttachments={pendingAttachments}
+        workspaceId={activeProject?.id}
+        slashEntries={slashEntries}
+        steeringQueued={steeringQueued}
+        steer={phone ? steerAction : undefined}
+        onSendQueuedNow={() => sendQueuedNow(nodeId)}
+        onRestoreQueued={(queueId) => {
+          // Restore the entry to the composer so the user can edit or
+          // branch it, in front of what was typed since, as a rejected
+          // send comes back. Order: read entry, splice from queue, populate draft.
+          const entry = (n.pendingQueued ?? []).find((x) => x.id === queueId);
+          if (!entry) return;
+          dequeueMessage(nodeId, queueId);
+          const legacyCommentPrefix = !entry.comments?.length && entry.commentBlock ? entry.commentBlock + '\n\n' : '';
+          const restored = mergeComposerDraft(
+            { ...prependToDraft(legacyCommentPrefix, { value: entry.value, mentions: entry.mentions }),
+              quotedText: entry.quotedText, quoteSource: entry.quoteSource },
+            { ...latestDraftRef.current, quotedText: latestQuotedTextRef.current ?? undefined, quoteSource: latestQuoteSourceRef.current },
+          );
+          if (restored) persistComposerDraft(restored, restored.quotedText ?? null, restored.quoteSource ?? null);
+          restoreUnsentExtras({
+            attachments: entry.attachments.map((a, idx) => ({
+              id: `att-restored-${Date.now()}-${idx}`,
+              name: a.name,
+              absPath: a.absPath,
+              relPath: a.relPath,
+            })),
+            comments: entry.comments,
+            slash: entry.slash,
+          });
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+        onEditPendingComment={(commentId, body) => editPendingComment(nodeId, commentId, body)}
+        onRemovePendingComment={(commentId) => removePendingComment(nodeId, commentId)}
+        onDismissQuote={() => setQuotedText(null)}
+        onRemovePendingAttachment={removePendingAttachment}
+        attachmentBlock={attachmentBlock}
+        onSwitchModel={streaming || !modelSwitcher ? undefined : switchModelFrom}
+      />
+    </>
+    ),
+  };
+  const composerField = (placeholder?: string) => (
+    <div style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex' }}>
+      <LazyMentionEditor
+        ref={inputRef}
+        placeholder={listening && !phone ? "Listening…" : draftHasText ? undefined : placeholder}
+        value={draft.value}
+        mentions={draft.mentions}
+        onChange={setDraft}
+        className="hide-sb"
+        artifacts={mentionContexts}
+        pageScope={mentionPageScope}
+        getMentionCandidates={getMentionCandidates}
+        currentNodeId={nodeId}
+        slashEntries={slashEntries}
+        onSlashOpen={loadSlashCatalog}
+        onSlashPick={(entry) => { slashPickRef.current = entry ? { entry, runtimeId: slashRuntimeId } : null; }}
+        availableModes={agentSwitcher ? availableModes : undefined}
+        currentModeId={n.currentModeId}
+        onSwitchAgent={(modeId) => { if (agentSwitcher) switchAgent(nodeId, modeId).catch(() => {}); }}
+        onSubmit={({ branch, steer }) => {
+          if (dictation.active) { void dictation.finishAndSend(); return; }
+          if (steer && composerEmpty && steerTarget && !steerTarget.busy) void steerQueued(steerTarget.ids);
+          else void onSubmit(branch);
+        }}
+        onPaste={(e) => { void handlePaste(e as unknown as React.ClipboardEvent<HTMLTextAreaElement>); }}
+      />
+    </div>
+  );
+  const composerActions = (
+    <PaneComposerActions
+      dictation={composerDisabled ? undefined : dictation.button}
+      steer={phone ? undefined : steerAction}
+      allowBranch={!composerBranchesOff}
+      draftHasText={draftHasText}
+      sendMode={sendMode}
+      streaming={streaming}
+      sendDisabled={sendDisabled}
+      sendBlockedReason={attachmentBlock ? ATTACHMENT_BLOCK_SEND_TIP : undefined}
+      onBranch={() => void onSubmit(true)}
+      onSend={dictation.submitOr(() => void onSubmit())}
+      onStop={() => cancelStream(nodeId)}
+      contextUsagePercentage={composer ? undefined : n.contextUsagePercentage}
+      usageSummary={n.usageSummary}
+      stopHint={claudeWorkflowRunning ? 'Also stops the running workflow.' : undefined}
+    />
+  );
+
   const bottomRoom = `calc(${composerMounted ? composerRoom + COMPOSER_CLEARANCE : COMPOSER_BOTTOM_INSET}px + var(${DOCK_ROOM_VAR}, 0px))`;
 
   return (
@@ -3180,12 +3361,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // opened under the composer scrolls clear of it (agentBlockMotion).
           scrollPaddingTop: PANE_TOP_FADE,
           scrollPaddingBottom: bottomRoom,
-          // What a card's footer covers the card with while it stays in view (ChatBlocksView.css).
-          '--pane-surface': paneSurface,
           fontSize: 'var(--pane-font-size)',
           lineHeight: 'var(--pane-leading)',
           color: 'var(--term-fg)',
-        } as React.CSSProperties}
+        }}
       >
         <ChatBlocksHostContext.Provider value={chatBlocksHost}>
         <ReplyQuoteEditContext.Provider value={replyQuoteEdit}>
@@ -3197,12 +3376,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         <PaneMessageList
           node={shownNode ?? n}
           messageTimes={capabilities?.messageTimes}
+          threadTurns={capabilities?.threadTurns}
           unreadFrom={unreadStart?.firstId}
           mountFrom={mount.from}
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
           mergeSources={mergeSources}
-          prefs={prefs}
+          prefs={listPrefs}
+          quiet={quiet}
           contentStyle={innerWrap}
           streaming={streaming}
           onRetryTurn={handleRetryTurn}
@@ -3255,13 +3436,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             copy={permissionCopy(n.pendingPermission, permissionTool(n.messages, n.pendingPermission.toolCallId), activeProject?.cwd)}
             onRespond={(optionId) => { returnFromPermission(); resolvePermission(nodeId, optionId); }}
             contentStyle={innerWrap}
-            note={permissionNote}
           />
         </PermissionSlot>
       ) : runPermission ? (
         <PermissionSlot key="permission" room={composerHeight + 12} onLeave={recordSlotSwap}>
-          <PermissionBanner key={runPermission.key} permission={runPermission.permission} onRespond={(optionId) => { returnFromPermission(); runPermission.respond(optionId); }} contentStyle={innerWrap} />
-          {runPermission.error && <div data-pane-notice-arrived={permissionErrorFade || undefined} role="alert" className="agent-run-changes__note agent-run-changes__note--error" style={{ padding: '0 var(--pane-gutter) 12px', background: 'var(--term-alt)' }}><div style={innerWrap}>{runPermission.error}</div></div>}
+          <PermissionBanner
+            key={runPermission.key}
+            permission={runPermission.permission}
+            error={runPermission.error}
+            onRespond={(optionId) => { returnFromPermission(); runPermission.respond(optionId); }}
+            contentStyle={innerWrap}
+          />
         </PermissionSlot>
       ) : readOnly ? null : (
       <ComposerSlot key="composer">
@@ -3287,125 +3472,15 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           pointerEvents: 'none',
         }}
       />
+      {composer ? composer({ shell: composerShell, field: composerField, actions: composerActions, onAttach: canAttach ? () => void onPickFile() : undefined,
+        onStop: streaming ? () => cancelStream(nodeId) : undefined, dropRef: composerDropRef }) : (
       <ComposerShell
-        ref={composerHandleRef}
-        onInputActivity={() => prewarmSession?.(nodeId)}
-        position="absolute"
-        contentMaxWidth={contentMaxWidth ?? null}
-        dragHover={dragHover}
-        toolbarRef={composerToolbarRef}
+        {...composerShell}
         collapsible
         hasContent={draftHasText}
         holdOpen={!!agentMenu || !!modelMenu || dictation.phase !== 'idle' || !!dictation.error}
         collapsedHint={listening ? "Listening…" : "Reply…"}
-        recededSurface={paneReceded ? paneSurface : undefined}
-        onKeyboardLift={setComposerLift}
-        onDragEnter={(e) => {
-          // Always preventDefault so the browser doesn't navigate to a
-          // dropped file in pure-browser dev mode.
-          e.preventDefault();
-          e.stopPropagation();
-          if (!canAttach) return;
-          setDragHover(true);
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (!canAttach) return;
-          e.dataTransfer.dropEffect = 'copy';
-        }}
-        onDragLeave={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          // Ignore leaves into our own descendants — only clear when truly leaving.
-          if (composerHandle.current?.el?.contains(e.relatedTarget as Node | null)) return;
-          setDragHover(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setDragHover(false);
-          void handleDrop(e);
-        }}
-        preBlocks={
-          <>
-            {typeof composerPreBlocks === 'function' ? composerPreBlocks(draftHasText) : composerPreBlocks}
-            {dictation.notice}
-            <ChatCommandResult result={n.commandResult} onDismiss={dismissCommandResult} />
-            <UploadProgressBar progress={uploadProgress} />
-            <PaneComposerPreBlocks
-              node={n}
-              quoteMaxLines={prefs.quoteMaxLines}
-              quotedText={quotedText}
-              pendingAttachments={pendingAttachments}
-              workspaceId={activeProject?.id}
-              slashEntries={slashEntries}
-              steeringQueued={steeringQueued}
-              steer={phone ? steerAction : undefined}
-              onSendQueuedNow={() => sendQueuedNow(nodeId)}
-              onRestoreQueued={(queueId) => {
-                // Restore the entry to the composer so the user can edit or
-                // branch it, in front of what was typed since, as a rejected
-                // send comes back. Order: read entry, splice from queue, populate draft.
-                const entry = (n.pendingQueued ?? []).find((x) => x.id === queueId);
-                if (!entry) return;
-                dequeueMessage(nodeId, queueId);
-                const legacyCommentPrefix = !entry.comments?.length && entry.commentBlock ? entry.commentBlock + '\n\n' : '';
-                const restored = mergeComposerDraft(
-                  { ...prependToDraft(legacyCommentPrefix, { value: entry.value, mentions: entry.mentions }),
-                    quotedText: entry.quotedText, quoteSource: entry.quoteSource },
-                  { ...latestDraftRef.current, quotedText: latestQuotedTextRef.current ?? undefined, quoteSource: latestQuoteSourceRef.current },
-                );
-                if (restored) persistComposerDraft(restored, restored.quotedText ?? null, restored.quoteSource ?? null);
-                restoreUnsentExtras({
-                  attachments: entry.attachments.map((a, idx) => ({
-                    id: `att-restored-${Date.now()}-${idx}`,
-                    name: a.name,
-                    absPath: a.absPath,
-                    relPath: a.relPath,
-                  })),
-                  comments: entry.comments,
-                  slash: entry.slash,
-                });
-                requestAnimationFrame(() => inputRef.current?.focus());
-              }}
-              onEditPendingComment={(commentId, body) => editPendingComment(nodeId, commentId, body)}
-              onRemovePendingComment={(commentId) => removePendingComment(nodeId, commentId)}
-              onDismissQuote={() => setQuotedText(null)}
-              onRemovePendingAttachment={removePendingAttachment}
-              attachmentBlock={attachmentBlock}
-              onSwitchModel={streaming || !modelSwitcher ? undefined : switchModelFrom}
-            />
-          </>
-        }
-        input={
-          <div style={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex' }}>
-            <LazyMentionEditor
-              ref={inputRef}
-              placeholder={listening && !phone ? "Listening…" : undefined}
-              value={draft.value}
-              mentions={draft.mentions}
-              onChange={setDraft}
-              className="hide-sb"
-              artifacts={mentionContexts}
-              pageScope={mentionPageScope}
-              getMentionCandidates={getMentionCandidates}
-              currentNodeId={nodeId}
-              slashEntries={slashEntries}
-              onSlashOpen={loadSlashCatalog}
-              onSlashPick={(entry) => { slashPickRef.current = entry ? { entry, runtimeId: slashRuntimeId } : null; }}
-              availableModes={agentSwitcher ? availableModes : undefined}
-              currentModeId={n.currentModeId}
-              onSwitchAgent={(modeId) => { if (agentSwitcher) switchAgent(nodeId, modeId).catch(() => {}); }}
-              onSubmit={({ branch, steer }) => {
-                if (dictation.active) { void dictation.finishAndSend(); return; }
-                if (steer && composerEmpty && steerTarget && !steerTarget.busy) void steerQueued(steerTarget.ids);
-                else void onSubmit(branch);
-              }}
-              onPaste={(e) => { void handlePaste(e as unknown as React.ClipboardEvent<HTMLTextAreaElement>); }}
-            />
-          </div>
-        }
+        input={composerField()}
         toolbarLeft={
           <PaneComposerToolbarLeft
             canAttach={canAttach}
@@ -3450,25 +3525,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             ultracode={ultracode}
             serviceTier={serviceTier}
           />}
-          <PaneComposerActions
-            dictation={composerDisabled ? undefined : dictation.button}
-            steer={phone ? undefined : steerAction}
-            allowBranch={!composerBranchesOff}
-            draftHasText={draftHasText}
-            sendMode={sendMode}
-            streaming={streaming}
-            sendDisabled={sendDisabled}
-            sendBlockedReason={attachmentBlock ? ATTACHMENT_BLOCK_SEND_TIP : undefined}
-            onBranch={() => void onSubmit(true)}
-            onSend={dictation.submitOr(() => void onSubmit())}
-            onStop={() => cancelStream(nodeId)}
-            contextUsagePercentage={n.contextUsagePercentage}
-            usageSummary={n.usageSummary}
-            stopHint={claudeWorkflowRunning ? 'Also stops the running workflow.' : undefined}
-          />
+          {composerActions}
           </>
         }
       />
+      )}
       </ComposerSlot>
       )}
       </AnimatePresence>

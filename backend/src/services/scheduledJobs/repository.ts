@@ -16,6 +16,7 @@ import {
 import { getDb, runInTransaction } from '../db';
 
 interface JobRow {
+  bot_id: string | null;
   execution_kind: 'scheduled' | 'maintenance';
   id: string;
   owner_user_id: string | null;
@@ -71,6 +72,7 @@ interface RunRow {
 
 /** Everything the scheduler needs to persist about a job. */
 export interface ScheduledJobRecord {
+  botId?: string | null;
   /** Maintenance uses this ledger for fenced execution and historical receipts, never its schedule. */
   executionKind?: 'scheduled' | 'maintenance';
   conversationCursor?: number | null;
@@ -137,6 +139,7 @@ function parseScheduleColumn(raw: string): ScheduledJobSchedule {
 
 function toRecord(row: JobRow): ScheduledJobRecord {
   return {
+    botId: row.bot_id ?? null,
     id: row.id,
     executionKind: row.execution_kind,
     conversationCursor: row.conversation_cursor ?? null,
@@ -269,6 +272,7 @@ export type JobUpdate = Partial<Omit<ScheduledJobRecord, 'id' | 'ownerUserId' | 
 };
 
 const UPDATE_COLUMNS: Record<keyof JobUpdate, string> = {
+  botId: 'bot_id',
   executionKind: 'execution_kind',
   conversationCursor: 'conversation_cursor',
   workspaceId: 'workspace_id',
@@ -341,8 +345,8 @@ export class ScheduledJobsRepository {
         id, owner_user_id, workspace_id, name, prompt, schedule, runtime_id, provider_id, model_id, reasoning,
         permission_mode, session_mode, persistent_node_id, notify, enabled, auto_paused, consecutive_failures,
         timeout_seconds, next_run_at, last_run_at, last_status, last_error, created_at, updated_at, conversation_cursor, execution_kind,
-        visibility, run_mode
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        visibility, run_mode, bot_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.id, record.ownerUserId, record.workspaceId, record.name, record.prompt, JSON.stringify(record.schedule),
       record.runtimeId, record.providerId, record.modelId, record.reasoning,
@@ -353,6 +357,7 @@ export class ScheduledJobsRepository {
       record.conversationCursor ?? null, record.executionKind ?? 'scheduled',
       record.visibility ?? 'workspace',
       record.runMode ?? 'interactive',
+      record.botId ?? null,
     );
   }
 
@@ -465,6 +470,7 @@ export class ScheduledJobsRepository {
     summary: string | null;
     error: string | null;
     notify: boolean;
+    afterFinish?: (run: ScheduledJobRunRecord) => void;
     conversationProgress?: { after: number; nextAfter: number; workspaceId: string; claimedBy: string;
       maintenanceConfigRevision?: number; maintenancePlanId?: string | null; maintenanceOwnerUserId?: string };
   }): boolean {
@@ -526,6 +532,7 @@ export class ScheduledJobsRepository {
          WHERE id = ? AND status = 'running'
       `).run(outcome.status, outcome.finishedAt, outcome.summary, outcome.error,
         outcome.notify ? 1 : 0, outcome.notify ? 1 : 0, runId);
+      if (Number(result.changes) > 0) fields.afterFinish?.(this.getRun(runId)!);
       return Number(result.changes) > 0;
     });
   }

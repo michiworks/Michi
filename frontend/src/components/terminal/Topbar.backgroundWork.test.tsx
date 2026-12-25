@@ -230,7 +230,9 @@ describe('Topbar background work button', () => {
     await send(0, AgentRunEventType.RunStatusChanged, { from: null, to: 'queued' });
     expect(button()?.getAttribute('aria-label')).toBe('Background work · Queued 1');
     view.rerender(ui(true, 'map'));
-    expect(screen.getByRole('button', { name: 'Fixture review, Queued' }).textContent).toContain('Queued');
+    const listed = () => screen.getByTestId('background-work-row');
+    expect(listed().textContent).toContain('Fixture review');
+    expect(listed().dataset.state).toBe('running');
     await send(1, AgentRunEventType.RunStatusChanged, { from: 'queued', to: 'preparing' });
     await send(2, AgentRunEventType.RunStatusChanged, { from: 'preparing', to: 'running' });
     view.rerender(ui(true));
@@ -242,7 +244,9 @@ describe('Topbar background work button', () => {
     expect(button()?.textContent).toBe('Running1');
     await send(3, AgentRunEventType.InteractionRequested, { interactionId: 'p', kind: 'permission' });
     expect(button()?.getAttribute('aria-label')).toBe('Background work · Waiting 1');
-    expect(screen.getByRole('button', { name: 'Fixture review, Waiting' })).toBeTruthy();
+    // Its approval goes to its parent, so it is no card for the person.
+    expect(listed().dataset.state).toBe('running');
+    expect(screen.queryByTestId('background-work-card')).toBeNull();
     expect(screen.queryByText(/Waiting for parent approval/)).toBeNull();
     await send(4, AgentRunEventType.InteractionResolved, { interactionId: 'p', status: 'resolved' });
     await send(5, AgentRunEventType.PermissionDenied, { version: 1, tool: 'Write', reason: 'Outside the worktree.' });
@@ -251,14 +255,13 @@ describe('Topbar background work button', () => {
     expect(caption()?.getAttribute('aria-label')).toBe('Background work · Running 1 · Restricted 1 · Write · Outside the worktree.');
     expect(caption()?.textContent).toBe('1·1');
     view.rerender(ui(true, 'map'));
-    const row = screen.getByRole('button', { name: 'Fixture review, Running · Restricted' });
-    act(() => row.click());
-    expect(screen.getByRole('group', { name: 'Restricted' }).textContent).toContain('Outside the worktree.');
+    act(() => listed().click());
+    expect(screen.getByTestId('background-work-restricted').textContent).toContain('Outside the worktree.');
     expect(screen.queryByRole('button', { name: /^(Allow|Deny)$/ })).toBeNull();
-    act(() => row.click());
+    act(() => screen.getByRole('button', { name: 'Back to All' }).click());
     await send(6, AgentRunEventType.InteractionRequested, { interactionId: 'i', kind: 'user_input' });
     expect(button()?.getAttribute('aria-label')).toContain('Needs you 1 · Restricted 1');
-    expect(screen.getByRole('button', { name: 'Fixture review, Waiting · Restricted: Has a question for you' })).toBeTruthy();
+    expect(screen.getByTestId('background-work-card').dataset.reason).toBe('asks');
     const scrollIntoView = Element.prototype.scrollIntoView;
     try {
       Element.prototype.scrollIntoView = vi.fn(); // jsdom does not lay out the selected tab.
@@ -286,11 +289,10 @@ describe('Topbar background work button', () => {
       panes.focusedPane = 'n1';
       view.rerender(ui(true));
       expect(button()?.getAttribute('aria-label')).toBe('Background work · Done 1 · Restricted 1 · Write · Read-only workspace.');
-      // Every subagent finished before the drawer opened, so their band starts closed (79cb8d45f).
-      const band = screen.getByTestId('background-subagent-band');
-      expect(band.getAttribute('aria-expanded')).toBe('false');
-      act(() => band.click());
-      expect(screen.getByRole('button', { name: 'Fixture review, Done · Restricted' })).toBeTruthy();
+      // It finished before the drawer opened: it is behind the done line.
+      expect(screen.queryByTestId('background-work-row')).toBeNull();
+      act(() => screen.getByTestId('background-work-done').click());
+      expect(listed().dataset.state).toBe('done');
       expect(screen.queryByText('Wrong workspace')).toBeNull();
     } finally {
       if (scrollIntoView) Element.prototype.scrollIntoView = scrollIntoView;

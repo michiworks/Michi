@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -173,7 +174,7 @@ function copyDatabaseFile(db: DatabaseSync, dbPath: string, temp: string): boole
       try {
         // A commit that slipped in before the lock left pages only in the WAL.
         if (fileSize(`${dbPath}-wal`) !== 0) fallback = 'another connection wrote to the database';
-        else fs.copyFileSync(dbPath, temp, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+        else copyFileInChild(dbPath, temp);
       } finally {
         db.exec('ROLLBACK');
       }
@@ -201,6 +202,24 @@ function copyDatabaseFile(db: DatabaseSync, dbPath: string, temp: string): boole
   removeCopy(temp);
   log.info('boot', 'pre-migration snapshot uses VACUUM INTO instead of a file copy', { db: dbPath, reason: fallback });
   return false;
+}
+
+/**
+ * Copy a database this process has open, from a process of its own. POSIX drops
+ * every lock a process holds on a file when it closes any descriptor of that
+ * file, so a copy made here would silently take SQLite's lock away: the next
+ * program to open and close the database would find nobody using it and delete
+ * the WAL this backend is still writing to.
+ */
+function copyFileInChild(from: string, to: string): void {
+  const flags = fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE;
+  // Loaded for the copy only: every module that reads the database would load the agent layer with it.
+  const { agentSpawnEnv } = require('../agents/agentSpawnEnv') as typeof import('../agents/agentSpawnEnv');
+  execFileSync(process.execPath, ['-e', `require('node:fs').copyFileSync(process.argv[1], process.argv[2], ${flags})`, from, to], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+    env: { ...agentSpawnEnv(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+  });
 }
 
 /** The main database's file; empty (null) for an in-memory or temporary database. */

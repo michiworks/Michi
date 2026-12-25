@@ -1,20 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import {
-  SUBAGENT_UNTRACKED_ERROR,
-  type MultiModelRunView,
-  type WorkflowRunDtoV1,
+  AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, SUBAGENT_UNTRACKED_ERROR,
+  type AgentRunDtoV1, type AgentRunInteractionDtoV1, type MultiModelRunView, type WorkflowRunDtoV1,
 } from 'michi-shared';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from '../../../state/chatTypes';
 import { WorkflowDomainProvider, type WorkflowDomainApi } from '../../../state/workflowDomain';
 import BackgroundWorkDrawer from './BackgroundWorkDrawer';
 import type { OpenBackgroundWorkDetail } from './backgroundWorkEvents';
-import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
+import { AgentDomainProvider, useOptionalAgentDomain, type AgentDomainApi, type AgentDomainContextValue } from '../../../state/agentDomain';
+import { openedWork } from '../../../state/needsYou';
+import { resetRunChangesForTest } from '../agentRuns/runChanges';
 import { startedCompareRun } from '../multiModel/compareRunTestData';
-
-/** Text a reader sees: a swapping label or BusyLabel keeps its other layer aria-hidden. */
-const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
 
 const project = vi.hoisted(() => {
   const initial = () => ({
@@ -41,6 +39,18 @@ vi.mock('../../../services/api/multiModelRuns', async () => {
   const actual = await vi.importActual<typeof import('../../../services/api/multiModelRuns')>('../../../services/api/multiModelRuns');
   return { ...actual, fetchReadyModels: vi.fn(async () => ({ version: 1, runtimes: [] })) };
 });
+
+const actions = vi.hoisted(() => ({
+  getAgentRunChanges: vi.fn(), settleAgentRunChanges: vi.fn(), openAgentRunAsChat: vi.fn(), respondAgentRunInteraction: vi.fn(async () => undefined),
+}));
+vi.mock('../../../services/api/agentRunActions', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../services/api/agentRunActions')>(),
+  getAgentRunChanges: actions.getAgentRunChanges, settleAgentRunChanges: actions.settleAgentRunChanges, openAgentRunAsChat: actions.openAgentRunAsChat,
+}));
+vi.mock('../../../services/api', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../services/api')>(),
+  respondAgentRunInteraction: actions.respondAgentRunInteraction,
+}));
 
 function subagent(patch: Partial<SubagentInfo> & { sessionId: string }): SubagentInfo {
   return { sessionName: '', agentName: '', initialQuery: '', status: 'working', group: '', dependsOn: [], ...patch };
@@ -135,17 +145,37 @@ function setup(request: OpenBackgroundWorkDetail, initialRuns: WorkflowRunDtoV1[
       return () => {};
     }),
   };
+  const agentApi: AgentDomainApi = {
+    subscribe: vi.fn(() => () => {}), listRuns: vi.fn(async () => []), getEvents: vi.fn(async () => []), cancelRun: vi.fn(async () => undefined as never),
+    getDetail: vi.fn(async ({ id }: { id: string }) => {
+      const resource = agents!.state.runs[JSON.stringify(['local', id])];
+      return { backendConnectionId: 'local', value: { run: resource.value, events: agents!.state.eventsByRun[JSON.stringify(['local', id])] ?? [], interactions: agents!.state.interactionsByRun[JSON.stringify(['local', id])] ?? [], attempts: [], delegation: null } };
+    }),
+  };
+  let agents: AgentDomainContextValue | null = null;
+  function Capture() { agents = useOptionalAgentDomain(); return null; }
   const onClose = vi.fn();
   const closeAtOnce = vi.fn();
   const ui = (detail: OpenBackgroundWorkDetail, seq: number) => (
     <ChatNodeStoreContext.Provider value={store.value}>
-      <WorkflowDomainProvider api={api}>
-        <BackgroundWorkDrawer open motion="instant" onClose={onClose} closeAtOnce={closeAtOnce} request={detail} requestSeq={seq} />
-      </WorkflowDomainProvider>
+      <AgentDomainProvider api={agentApi}>
+        <WorkflowDomainProvider api={api}>
+          <Capture />
+          <BackgroundWorkDrawer open motion="instant" onClose={onClose} closeAtOnce={closeAtOnce} request={detail} requestSeq={seq} />
+        </WorkflowDomainProvider>
+      </AgentDomainProvider>
     </ChatNodeStoreContext.Provider>
   );
   const result = render(ui(request, 1));
-  return { ...result, store, api, handlers, onClose, closeAtOnce, reopen: (detail: OpenBackgroundWorkDetail, seq: number) => result.rerender(ui(detail, seq)) };
+  /** The conversation's own Runs, as the agent domain hears of them. */
+  const giveRuns = async (...values: Array<{ run: AgentRunDtoV1; interactions?: AgentRunInteractionDtoV1[] }>) => {
+    await act(async () => {
+      for (const { run: value, interactions = [] } of values) {
+        agents!.dispatch({ type: 'replace-run-feed', resource: { backendConnectionId: 'local', value }, events: [], interactions });
+      }
+    });
+  };
+  return { ...result, giveRuns, agentApi, store, api, handlers, onClose, closeAtOnce, reopen: (detail: OpenBackgroundWorkDetail, seq: number) => result.rerender(ui(detail, seq)) };
 }
 
 const scrollIntoView = vi.fn();
@@ -154,1054 +184,586 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = scrollIntoView;
   project.current = project.initial();
   project.actions = null;
+  // Not after a test: closing the drawer marks the item it was on.
+  openedWork.resetForTest();
+  resetRunChangesForTest();
 });
 afterEach(() => {
   vi.useRealTimers();
   delete (Element.prototype as Partial<Element>).scrollIntoView;
+  for (const mock of Object.values(actions)) mock.mockReset();
 });
 
-const subagentRows = () => screen.queryAllByTestId('background-subagent-row');
-const rowIds = () => subagentRows().map((row) => row.getAttribute('data-subagent-id'));
-const rowLabel = (row: HTMLElement) => within(row).getAllByRole('button')[0].getAttribute('aria-label');
+/** A Run the root chat started. */
+function agentRun(id: string, patch: Partial<AgentRunDtoV1> = {}): AgentRunDtoV1 {
+  return {
+    version: 1, id, workspaceId: 'ws', parentNodeId: 'root', parentMessageId: 'a2', parentRunId: null, parentTurnId: null, parentToolCallId: null,
+    invocationMode: AgentRunInvocationMode.Delegated, task: `Task of ${id}`, title: id, status: AgentRunStatus.Running, latestEventSeq: -1, createdAt: 10,
+    startedAt: 10, completedAt: null, archivedAt: null, waitingReason: null, definitionId: null, activeAttemptId: 'at', resultBundle: null,
+    effectiveDefinition: { name: 'reviewer', runtimeProfile: { runtimeId: 'codex' } }, executionEnvironment: { kind: 'git_worktree', cwd: '/w' }, ...patch,
+  } as AgentRunDtoV1;
+}
+const RUN_KEY = JSON.stringify(['local', 'wfr_1']);
+const section = (id: 'needs' | 'running' | 'done') => screen.queryAllByTestId('background-work-section').find((element) => element.dataset.section === id);
+/** What an item is keyed by: its session, run or task. */
+const idOf = (element: Element) => {
+  const id = (JSON.parse(element.getAttribute('data-work-key')!) as string[]).at(-1)!;
+  return id.startsWith('[') ? (JSON.parse(id) as string[])[1] : id.replace(/^agent-run:local:/, '');
+};
+const rows = (within_: HTMLElement | undefined = screen.getByTestId('background-work-list')) => Array.from(within_?.querySelectorAll('[data-testid="background-work-row"]') ?? []) as HTMLElement[];
+const rowIds = (id?: 'running' | 'done') => rows(id && (section(id) ?? document.createElement('div'))).map(idOf);
+const cards = () => screen.queryAllByTestId('background-work-card').map((card) => [idOf(card.querySelector('[data-work-key]')!), card.dataset.reason]);
+const card = (name: string) => screen.getByRole('article', { name });
+const openRow = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const back = (name = 'Back to All') => fireEvent.click(screen.getByRole('button', { name }));
 const scopeButton = () => screen.getByRole('button', { name: /^Show background work for/ });
-/** The scope is a menu beside the title. */
 function chooseScope(name: 'This chat' | 'Whole thread') {
   fireEvent.click(scopeButton());
   fireEvent.click(screen.getByRole('menuitemradio', { name }));
 }
-/** A workflow card's stages, as [name, state]: Claude's phases, or a Kiro run's top-level nodes. */
-const stageList = (card: HTMLElement) => within(card).getAllByTestId('workflow-stage').map((stage) => [stage.getAttribute('data-stage-name'), stage.getAttribute('data-stage-state')]);
-const stageButton = (card: HTMLElement, name: string) => within(card).getAllByTestId('workflow-stage').find((stage) => stage.getAttribute('data-stage-name') === name)!;
-/** The stage a card is on: its band open while the card is open on it; clicking it closes the card. */
-const currentStage = (card: HTMLElement) => within(card).getAllByTestId('workflow-stage').find((stage) => stage.hasAttribute('data-current'))!;
-const nodeIds = (card: HTMLElement) => within(card).queryAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'));
-/** An open stage of several agents keeps their rows behind Show outputs. */
-const showOutputs = (card: HTMLElement) => fireEvent.click(within(card).getByTestId('workflow-outputs-toggle'));
+const stageList = () => Array.from(document.querySelectorAll('.bgw-stage')).map((stage) => [stage.getAttribute('data-stage-name'), stage.getAttribute('data-stage-state')]);
+const stageButton = (name: string) => within(document.querySelector<HTMLElement>(`.bgw-stage[data-stage-name="${name}"]`)!).getByTestId('workflow-stage');
+const nodeIds = () => screen.queryAllByTestId('workflow-node').map((node) => node.getAttribute('data-node-id'));
+/** The root chat with no turn running, so what failed or left changes is nobody's yet. */
+function quietNodes(startedAt?: number): Record<string, ChatNodeState> {
+  const all = nodes();
+  all.root = { ...all.root, status: 'idle', messages: all.root.messages.map((message, index) => (index === 3 ? { ...message, subagents: [], createdAt: startedAt } : message)) };
+  return all;
+}
 
-describe('BackgroundWorkDrawer', () => {
-  it('lists this conversation\'s work: a card per workflow, a line per subagent, running first', () => {
+describe('the list', () => {
+  it('has a section for what runs and one line for what is done, each item one row', () => {
     setup({ nodeId: 'root' });
     const dialog = screen.getByRole('dialog', { name: 'Background work' });
-    expect(within(dialog).getByRole('button', { name: 'Show background work for: This chat' }).getAttribute('aria-haspopup')).toBe('menu');
-    expect(within(dialog).getByTestId('background-work-running').textContent).toBe('3 running');
-    // The earlier turn's finished agent is hidden; its background one still runs.
-    expect(rowIds()).toEqual(['old-bg', 'latest-running', 'latest-done']);
-    const [background, running, done] = subagentRows();
-    expect(background.textContent).toContain('Scanner');
-    expect(background.textContent).toContain('Scan the repo.');
-    expect(background.textContent).toContain('in background');
-    expect(background.getAttribute('data-active')).toBe('true');
-    expect(running.textContent).toContain('Explore');
-    // What it does now and what it returned open with its detail: a row is its task, its type and its time.
-    expect(running.textContent).not.toContain('Read src/auth.ts');
-    expect(running.textContent).not.toMatch(/now ❯|working/);
-    expect(rowLabel(running)).toBe('Explore, Running');
-    expect(done.textContent).not.toContain('Plan ready');
-    expect(done.textContent).toContain('3.2s');
-    expect(rowLabel(done)).toBe('Planner, Done');
-    // Rows stay one line until expanded.
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
-
-    const workflow = screen.getByTestId('background-workflow-row');
-    expect(workflow.getAttribute('aria-label')).toBe('Workflow probe, running');
-    expect(within(workflow).getByTestId('background-workflow-title').textContent).toBe('Probe');
-    expect(within(workflow).getByTestId('background-workflow-status').textContent).toContain('Running');
-    // Its stages, a mark and a name each, the one at work current; its rows stay closed until asked for.
-    expect(stageList(workflow)).toEqual([['alpha', 'done'], ['beta', 'running']]);
-    expect(currentStage(workflow).getAttribute('data-stage-name')).toBe('beta');
-    expect(currentStage(workflow).getAttribute('aria-expanded')).toBe('false');
-    expect(within(workflow).queryAllByTestId('workflow-node')).toHaveLength(0);
+    expect(within(dialog).getByText('Background work')).toBeTruthy();
+    expect(section('needs')).toBeUndefined();
+    // Workflows, then agents as they started. The earlier turn's finished agent is not listed; its background one still runs.
+    expect(section('running')!.getAttribute('aria-label')).toBe('Running, 3');
+    expect(rowIds('running')).toEqual(['wfr_1', 'old-bg', 'latest-running']);
+    expect(rows(section('running'))[0].textContent).toContain('2 of 2');
+    // A row is a name and a time, not what the agent does.
+    expect(rows(section('running'))[2].textContent).toMatch(/^Running: Explore/);
+    expect(rows(section('running'))[2].textContent).not.toContain('Read src/auth.ts');
+    // Done is folded until asked for.
+    const done = screen.getByTestId('background-work-done');
+    expect(done.textContent).toBe('1 done');
+    expect(rowIds('done')).toEqual([]);
+    fireEvent.click(done);
+    expect(rowIds('done')).toEqual(['latest-done']);
+    fireEvent.click(done);
+    expect(rowIds('done')).toEqual([]);
   });
 
-  it('expands and scrolls to the focused subagent, even a finished one from an earlier turn', () => {
-    setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'old-done' } });
-    expect(rowIds()).toEqual(['old-bg', 'latest-running', 'old-done', 'latest-done']);
-    const row = subagentRows()[2];
-    expect(within(row).getByRole('button').getAttribute('aria-expanded')).toBe('true');
-    expect(within(row).getByTestId('subagent-task').textContent).toBe('Summarize the archive.');
-    expect(within(row).getByTestId('subagent-result').textContent).toContain('Archive summarized.');
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView.mock.contexts[0]).toBe(row);
-
-    // One expanded at a time; a click toggles.
-    fireEvent.click(within(subagentRows()[0]).getByRole('button'));
-    expect(screen.getAllByTestId('subagent-detail')).toHaveLength(1);
-    expect(within(subagentRows()[0]).getByTestId('subagent-detail')).toBeTruthy();
-    fireEvent.click(within(subagentRows()[0]).getByRole('button'));
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
+  it('puts what needs the person on top: what asks, then failures, then changes', async () => {
+    actions.getAgentRunChanges.mockImplementation(async ({ id }: { id: string }) => ({ version: 1, runId: id, status: id === 'clean' ? 'discarded' : 'pending', files: [{ path: 'a.ts', added: 3, removed: 1 }], conflicts: [] }));
+    const { giveRuns } = setup({ nodeId: 'root' }, [run({ approvals: [{ id: 'appr', nodeId: 'beta', title: 'Read beta.txt', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 1 }] })], quietNodes());
+    await giveRuns(
+      { run: agentRun('changed', { status: AgentRunStatus.Completed, completedAt: 90, activeAttemptId: null }) },
+      { run: agentRun('clean', { status: AgentRunStatus.Completed, completedAt: 95, activeAttemptId: null }) },
+      { run: agentRun('broken', { status: AgentRunStatus.Failed, completedAt: 80, activeAttemptId: null, stopReason: { code: 'x', message: 'Ran out of context' } }) },
+      { run: agentRun('asker', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.UserInput }),
+        interactions: [{ version: 1, id: 'i1', runId: 'asker', attemptId: 'at', kind: 'user_input', status: 'pending', request: { question: 'Wrap or scroll?' }, response: null, createdAt: 20, resolvedAt: null }] },
+    );
+    expect(section('needs')!.getAttribute('aria-label')).toBe('Needs you, 4');
+    expect(cards()).toEqual([['asker', 'asks'], ['wfr_1', 'asks'], ['broken', 'failed'], ['changed', 'changes']]);
+    expect(card('asker').textContent).toContain('Wrap or scroll?');
+    expect(card('broken').textContent).toContain('Ran out of context');
+    expect(card('changed').textContent).toContain('1 file +3 −1');
+    expect(within(card('changed')).getByRole('button', { name: 'Apply' })).toBeTruthy();
+    // No other item asks for changes: only what could be on a card is read.
+    expect(rowIds()).not.toContain('changed');
   });
 
-  it('switches to the whole thread, grouped by conversation', () => {
+  it('does not ask about a failure while the conversation works, or once it went on', async () => {
+    const broken = agentRun('broken', { status: AgentRunStatus.Failed, completedAt: 80, activeAttemptId: null });
+    const { giveRuns, store } = setup({ nodeId: 'root' }, [], { ...quietNodes(), root: { ...quietNodes().root, status: 'streaming' } });
+    await giveRuns({ run: broken });
+    expect(cards()).toEqual([]);
+    expect(screen.getByTestId('background-work-done').textContent).toBe('1 done, 1 failed');
+    act(() => store.set(quietNodes(50)));
+    expect(cards()).toEqual([['broken', 'failed']]);
+    act(() => store.set(quietNodes(200)));
+    expect(cards()).toEqual([]);
+  });
+
+  it('drops a failure from what needs you once you have been inside it', async () => {
+    const { giveRuns } = setup({ nodeId: 'root' }, [], quietNodes());
+    await giveRuns({ run: agentRun('broken', { status: AgentRunStatus.Failed, completedAt: 80, activeAttemptId: null }) });
+    // A click beside the buttons goes inside, too.
+    fireEvent.click(card('broken'));
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Failed');
+    back();
+    expect(cards()).toEqual([]);
+    // It was asked about while the drawer was open, so it stays in view.
+    expect(rowIds('done')).toEqual(['broken']);
+  });
+
+  it('answers on the card without going inside', async () => {
+    const pending = run({ approvals: [{ id: 'appr_1', nodeId: 'beta', title: 'Read beta.txt', detail: 'cat beta.txt', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 1 }] });
+    const { api } = setup({ nodeId: 'root' }, [pending]);
+    expect(card('Probe').textContent).toContain('cat beta.txt');
+    await act(async () => { fireEvent.click(within(card('Probe')).getByRole('button', { name: 'Allow once' })); });
+    expect(api.answer).toHaveBeenCalledWith('local', 'wfr_1', 'appr_1', 'allow');
+    expect(cards()).toEqual([]);
+    expect(rowIds('running')).toContain('wfr_1');
+  });
+
+  it('applies a Run\'s changes from its card, and Review goes inside', async () => {
+    const changes = { version: 1, runId: 'changed', status: 'pending', files: [{ path: 'a.ts', added: 3, removed: 1 }], conflicts: [] };
+    actions.getAgentRunChanges.mockResolvedValue(changes);
+    actions.settleAgentRunChanges.mockResolvedValue({ ...changes, status: 'applied' });
+    const { giveRuns } = setup({ nodeId: 'root' }, [], quietNodes());
+    await giveRuns({ run: agentRun('changed', { status: AgentRunStatus.Completed, completedAt: 90, activeAttemptId: null }) });
+    fireEvent.click(within(card('changed')).getByRole('button', { name: 'Review' }));
+    expect(within(screen.getByTestId('background-work-changes')).getByText('a.ts')).toBeTruthy();
+    await act(async () => { fireEvent.click(within(screen.getByTestId('background-work-changes')).getByRole('button', { name: 'Apply' })); });
+    expect(actions.settleAgentRunChanges).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'changed' }, 'ws', 'apply');
+  });
+
+  it('opens a failed Run as a chat, and closes at once', async () => {
+    // The backend has just made the chat: this window reads it before it can show it.
+    let arrive = (_shown: boolean) => {};
+    project.actions = { revealBackendNode: vi.fn(() => new Promise<boolean>((resolve) => { arrive = resolve; })) };
+    actions.openAgentRunAsChat.mockResolvedValue({ version: 1, runId: 'broken', workspaceId: 'ws', nodeId: 'new-chat', treeId: 't', parentNodeId: 'root', created: true });
+    const { giveRuns, closeAtOnce } = setup({ nodeId: 'root' }, [], quietNodes());
+    await giveRuns({ run: agentRun('broken', { status: AgentRunStatus.Failed, completedAt: 80, activeAttemptId: null }) });
+    await act(async () => { fireEvent.click(within(card('broken')).getByRole('button', { name: 'Open as chat' })); });
+    expect(actions.openAgentRunAsChat).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'broken' }, 'ws', expect.any(String));
+    expect(project.actions.revealBackendNode).toHaveBeenCalledWith('ws', 'new-chat', 't');
+    expect(closeAtOnce).not.toHaveBeenCalled();
+    await act(async () => { arrive(true); });
+    expect(closeAtOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows six running rows and folds the rest, unless only one is over', async () => {
+    const { giveRuns } = setup({ nodeId: 'root' }, [], quietNodes());
+    // old-bg runs already.
+    await giveRuns(...Array.from({ length: 6 }, (_, index) => ({ run: agentRun(`r${index}`) })));
+    expect(rowIds('running')).toHaveLength(7);
+    expect(screen.queryByTestId('background-work-more')).toBeNull();
+    await giveRuns({ run: agentRun('r6') });
+    expect(rowIds('running')).toHaveLength(6);
+    const more = screen.getByTestId('background-work-more');
+    expect(more.textContent).toBe('2 more');
+    fireEvent.click(more);
+    expect(rowIds('running')).toHaveLength(8);
+    expect(section('running')!.getAttribute('aria-label')).toBe('Running, 8');
+  });
+
+  it('lists the whole thread in one go, naming the other conversations', () => {
     setup({ nodeId: 'root' });
+    expect(rowIds()).not.toContain('child-agent');
     chooseScope('Whole thread');
-    const groups = screen.getAllByTestId('background-work-group');
-    // Quiet branch has nothing to show; the unloaded one says it is loading.
-    expect(groups.map((group) => group.getAttribute('data-node-id'))).toEqual(['root', 'child', 'unloaded']);
-    expect(within(groups[0]).getByTestId('background-work-group-title').textContent).toBe('Root chat');
-    expect(groups[0].textContent).toContain('this conversation');
-    expect(within(groups[1]).getByTestId('background-subagent-row').textContent).toContain('Running the suite');
-    expect(within(groups[2]).getByRole('status', { name: 'Loading background work…' })).toBeTruthy();
-    expect(screen.getByTestId('background-work-running').textContent).toBe('4 running');
-  });
-
-  it('scopes the whole thread to the requested conversation\'s thread, not the active one', () => {
-    project.current = { ...project.initial(), activeTreeId: 'other' };
-    setup({ nodeId: 'child' });
-    fireEvent.pointerDown(scopeButton(), { pointerType: 'mouse' });
-    chooseScope('Whole thread');
-    expect(scopeButton().querySelector('[data-leaving]')?.textContent).toBe('This chat');
-    expect(screen.getAllByTestId('background-work-group').map((group) => group.getAttribute('data-node-id'))).toEqual(['root', 'child', 'unloaded']);
+    expect(rowIds('running')).toEqual(['wfr_1', 'child-agent', 'old-bg', 'latest-running']);
+    const text = Object.fromEntries(rows().map((row) => [idOf(row), row.textContent]));
+    expect(text['child-agent']).toContain('Child branch');
+    expect(text['latest-running']).not.toContain('Root chat');
+    // The other thread is not this one's.
     expect(rowIds()).not.toContain('other-agent');
   });
 
-  it('expands a workflow run with its steps, controls and approvals', async () => {
-    const pending = run({
-      approvals: [{ id: 'appr_1', nodeId: 'beta', title: 'Read beta.txt', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 1 }],
-    });
-    const { api } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }, [pending]);
-    const row = screen.getByTestId('background-workflow-row');
-    expect(row.getAttribute('aria-label')).toBe('Workflow probe, needs approval');
-    expect(within(row).getByTestId('background-workflow-status').textContent).toContain('Needs you');
-    expect(screen.getByTestId('background-work-waiting').textContent).toBe('1 needs you');
-    // The focus opens the card on the stage that waits on you: the step the approval names.
-    expect(stageList(row)).toEqual([['alpha', 'done'], ['beta', 'waiting']]);
-    expect(currentStage(row).getAttribute('aria-expanded')).toBe('true');
-    const agents = within(row).getByTestId('background-workflow-agents');
-    expect(within(agents).getAllByTestId('workflow-node').map((node) => [node.getAttribute('data-node-id'), node.getAttribute('data-node-status')]))
-      .toEqual([['beta', 'waiting']]);
-    // The full run is fetched for the expanded view.
+  it('is scoped by the requested conversation\'s thread, not the active one, and offers no scope where there is no choice', () => {
+    project.current = { ...project.initial(), activeTreeId: 'other' };
+    const { reopen } = setup({ nodeId: 'child' });
+    chooseScope('Whole thread');
+    expect(rowIds()).toContain('latest-running');
+    // A new request starts on its own conversation again.
+    reopen({ nodeId: 'child' }, 2);
+    expect(rowIds()).toEqual(['child-agent']);
+    reopen({ nodeId: 'other-root' }, 3);
+    expect(screen.queryByRole('button', { name: /^Show background work for/ })).toBeNull();
+    expect(rowIds()).toEqual(['other-agent']);
+  });
+
+  it('keeps an agent that finishes while open in view, and folds afresh on the next open', () => {
+    const { store, reopen } = setup({ nodeId: 'busy' }, []);
+    expect(rowIds()).toEqual(['run-1']);
+    act(() => store.set({ ...nodes(), busy: busyChat({ status: 'terminated', outcome: 'completed' }) }));
+    expect(section('running')).toBeUndefined();
+    expect(rowIds('done')).toEqual(['run-1']);
+    expect(screen.getByTestId('background-work-done').textContent).toBe('4 done, 1 failed');
+    reopen({ nodeId: 'busy' }, 2);
+    expect(rowIds('done')).toEqual([]);
+  });
+
+  it('says a background agent no live process tracks has stopped, with no clock', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(601_000);
+    const { handlers, reopen } = setup({ nodeId: 'root' });
+    expect(rows().find((row) => idOf(row) === 'old-bg')!.textContent).toContain('10m');
+    act(() => handlers[0].onBackgroundSubagents?.({ snapshot: true, nodes: { child: ['child-agent'] } }));
+    expect(rowIds('running')).toEqual(['wfr_1', 'latest-running']);
+    const row = rows(section('done')).find((element) => idOf(element) === 'old-bg')!;
+    expect(row.dataset.state).toBe('stopped');
+    expect(row.textContent).not.toContain('10m');
+    fireEvent.click(row);
+    expect(screen.getByTestId('background-work-error').textContent).toBe(SUBAGENT_UNTRACKED_ERROR);
+    // Why it stopped, not a failure.
+    expect(screen.getByTestId('background-work-error').dataset.tone).toBeUndefined();
+    // Opening again applies the history rule: earlier-turn work that stopped is not listed.
+    reopen({ nodeId: 'root' }, 2);
+    fireEvent.click(screen.getByTestId('background-work-done'));
+    expect(rowIds()).toEqual(['wfr_1', 'latest-running', 'latest-done']);
+  });
+
+  it('says so when nothing runs, and that a conversation is loading', () => {
+    const { reopen } = setup({ nodeId: 'idle' });
+    expect(screen.getByText('Nothing running in this chat')).toBeTruthy();
+    chooseScope('Whole thread');
+    expect(rowIds()).toContain('wfr_1');
+    reopen({ nodeId: 'unloaded' }, 2);
+    expect(screen.getByRole('status', { name: 'Loading background work…' })).toBeTruthy();
+  });
+
+  it('closes the scope menu on Escape without closing the drawer', () => {
+    const { onClose } = setup({ nodeId: 'root' });
+    fireEvent.click(scopeButton());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('inside an item', () => {
+  it('takes the whole drawer and goes back to the list as it was: scrolled, unfolded, on its row', () => {
+    setup({ nodeId: 'root' });
+    fireEvent.click(screen.getByTestId('background-work-done'));
+    const list = screen.getByTestId('background-work-list');
+    Object.defineProperty(list, 'scrollTop', { value: 120, writable: true });
+    fireEvent.scroll(list);
+    openRow(/^Running: Explore/);
+    expect(screen.queryByTestId('background-work-list')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Explore' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back to All' }));
+    back();
+    expect(screen.getByTestId('background-work-list').scrollTop).toBe(120);
+    expect(rowIds('done')).toEqual(['latest-done']);
+    expect(idOf(document.activeElement!)).toBe('latest-running');
+  });
+
+  it('lands inside the item a request names, even one from an earlier turn, and the next request starts over', () => {
+    const { reopen } = setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'old-done' } });
+    expect(screen.getByTestId('background-work-task').textContent).toContain('Summarize the archive.');
+    expect(screen.getByTestId('background-work-result').textContent).toBe('Archive summarized.');
+    back();
+    // The badge names none: always the list.
+    fireEvent.click(screen.getByTestId('background-work-done'));
+    expect(rowIds('done')).toContain('old-done');
+    openRow(/^Running: Explore/);
+    reopen({ nodeId: 'root' }, 2);
+    expect(rowIds()).toEqual(['wfr_1', 'old-bg', 'latest-running']);
+    reopen({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'latest-done' } }, 3);
+    expect(screen.getByTestId('background-work-result').textContent).toContain('Plan ready');
+  });
+
+  it("shows a runtime's own agent without Open as chat or Stop", () => {
+    setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'latest-running' } });
+    expect(screen.getByTestId('background-work-steps').textContent).toContain('src/auth.ts');
+    expect(screen.queryByRole('button', { name: /Open as chat|Stop/ })).toBeNull();
+  });
+
+  it('stops a Run and opens it as a chat from inside', async () => {
+    const { giveRuns, agentApi } = setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'agent-run:local:live' } });
+    await giveRuns({ run: agentRun('live') });
+    expect(screen.getByTestId('background-work-task').textContent).toBe('Task of live');
+    actions.openAgentRunAsChat.mockRejectedValueOnce(new Error('private diagnostic'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open as chat' })); });
+    expect(screen.getByRole('alert').firstChild?.textContent).toBe('Couldn’t open it as a chat');
+    // Made, but not to be shown here: said, and the drawer stays.
+    actions.openAgentRunAsChat.mockResolvedValueOnce({ version: 1, runId: 'live', workspaceId: 'ws', nodeId: 'new-chat', treeId: 't', parentNodeId: 'root', created: true });
+    project.actions = { revealBackendNode: vi.fn(async () => false) };
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open as chat' })); });
+    expect(screen.getByRole('alert').firstChild?.textContent).toBe('Couldn’t open it as a chat');
+    expect(screen.getByTestId('background-work-agent')).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop' })); });
+    expect(agentApi.cancelRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers at the foot of a Run that asks', async () => {
+    const { giveRuns } = setup({ nodeId: 'root', focus: { kind: 'subagent', sessionId: 'agent-run:local:asker' } });
+    await giveRuns({ run: agentRun('asker', { status: AgentRunStatus.Waiting, waitingReason: AgentRunWaitingReason.UserInput }),
+      interactions: [{ version: 1, id: 'i1', runId: 'asker', attemptId: 'at', kind: 'user_input', status: 'pending', request: { question: 'Wrap or scroll?' }, response: null, createdAt: 20, resolvedAt: null }] });
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Waiting for you');
+    const ask = screen.getByTestId('background-work-ask');
+    expect(ask.textContent).toContain('Wrap or scroll?');
+    fireEvent.change(within(ask).getByRole('textbox'), { target: { value: 'Wrap' } });
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: 'Send reply' })); });
+    expect(actions.respondAgentRunInteraction).toHaveBeenCalledWith(expect.objectContaining({ identity: { backendConnectionId: 'local', id: 'asker' } }), 'i1', expect.objectContaining({ version: 1 }));
+  });
+});
+
+describe('inside a workflow', () => {
+  const claudeRun = (patch: Partial<WorkflowRunDtoV1> = {}) => run({
+    runtime: 'claude', actions: ['stop'],
+    nodes: [
+      { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'running' },
+      { id: 'agent:0', parentId: 'phase:0', kind: 'agent', title: 'investigate:sdk-cli', status: 'running', currentTool: 'Read probe.log', prompt: 'Map the SDK.', startedAt: 50 },
+      { id: 'agent:1', parentId: 'phase:0', kind: 'agent', title: 'investigate:risks', status: 'failed', error: '429 rate_limit_error', startedAt: 50, endedAt: 2_050 },
+      { id: 'agent:2', parentId: 'phase:0', kind: 'agent', title: 'investigate:adapter', status: 'completed', result: 'One injection point.', startedAt: 50, endedAt: 3_050 },
+      { id: 'agent:3', parentId: 'phase:0', kind: 'agent', title: 'investigate:docs', status: 'completed', startedAt: 50, endedAt: 4_050 },
+      { id: 'phase:1', kind: 'phase', title: 'Verify', status: 'queued' },
+    ],
+    ...patch,
+  });
+  const inside = (value: WorkflowRunDtoV1) => setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: RUN_KEY } }, [value]);
+
+  it('stands open on the stage at work: failed first, then running, the done ones behind a line', () => {
+    inside(claudeRun());
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Stage 1 of 2');
+    expect(stageList()).toEqual([['Investigate', 'running'], ['Verify', 'queued']]);
+    expect(stageButton('Investigate').getAttribute('aria-expanded')).toBe('true');
+    expect(stageButton('Investigate').textContent).toContain('2 of 4');
+    expect(nodeIds()).toEqual(['agent:1', 'agent:0']);
+    expect(screen.getByTestId('workflow-done-fold').textContent).toBe('2 done');
+    fireEvent.click(screen.getByTestId('workflow-done-fold'));
+    expect(nodeIds()).toEqual(['agent:1', 'agent:0', 'agent:2', 'agent:3']);
+    // A stage not begun has nothing to open.
+    expect(stageButton('Verify').tagName).not.toBe('BUTTON');
+  });
+
+  it('goes into an agent and back to the workflow as it was', () => {
+    inside(claudeRun());
+    fireEvent.click(screen.getByTestId('workflow-done-fold'));
+    fireEvent.click(screen.getByRole('button', { name: /adapter/ }));
+    expect(screen.getByRole('heading', { name: 'adapter' })).toBeTruthy();
+    expect(screen.getByTestId('workflow-node-detail').textContent).toContain('One injection point.');
+    back('Back to Probe');
+    expect(nodeIds()).toEqual(['agent:1', 'agent:0', 'agent:2', 'agent:3']);
+    fireEvent.click(screen.getByRole('button', { name: /risks/ }));
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Failed');
+    expect(screen.getByTestId('workflow-node-detail').textContent).toContain('429 rate_limit_error');
+    back('Back to Probe');
+    back();
+    expect(screen.getByTestId('background-work-list')).toBeTruthy();
+  });
+
+  it("shows what the workflow kept of an agent whose own Run cannot be read", async () => {
+    inside(claudeRun({ nodes: [
+      { id: 'phase:0', kind: 'phase', title: 'Fix', status: 'running' },
+      { id: 'agent:0', parentId: 'phase:0', kind: 'agent', title: 'invoice.ts', status: 'failed', error: 'Tests failed after the edit', open: { run: 'gone' } },
+      { id: 'agent:1', parentId: 'phase:0', kind: 'agent', title: 'refund.ts', status: 'running' },
+    ] }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /invoice/ })); });
+    expect(screen.queryByText('This agent is no longer here')).toBeNull();
+    expect(screen.getByTestId('background-work-step').textContent).toContain('Tests failed after the edit');
+  });
+
+  it.each([['applied', 'Applied'], ['discarded', 'Discarded'], ['pending', 'Changes']] as const)('says what became of its changes: %s', (status, title) => {
+    inside(claudeRun({ status: 'completed', endedAt: 5_000, actions: [], changes: { status, worktrees: 1, files: [{ path: 'a.ts', added: 2, removed: 1 }] } }));
+    expect(screen.getByRole('heading', { name: new RegExp(`^${title} 1 file`) })).toBeTruthy();
+  });
+
+  it('puts agents past twelve behind a line', () => {
+    const value = claudeRun();
+    value.nodes = [value.nodes[0], ...Array.from({ length: 15 }, (_, index) => ({ id: `a${index}`, parentId: 'phase:0', kind: 'agent' as const, title: `a${index}`, status: 'running' as const }))];
+    inside(value);
+    expect(nodeIds()).toHaveLength(12);
+    expect(screen.getByTestId('workflow-more-rows').textContent).toBe('3 more');
+    fireEvent.click(screen.getByTestId('workflow-more-rows'));
+    expect(nodeIds()).toHaveLength(15);
+  });
+
+  it('is answered at its foot and stopped from its head', async () => {
+    const { api } = inside(run({ approvals: [{ id: 'appr_1', nodeId: 'beta', title: 'Read beta.txt', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 1 }] }));
+    // The full run is read for its page.
     expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
-
-    // The approval is on the card itself, not behind the steps.
-    await act(async () => { fireEvent.click(within(row).getByRole('button', { name: 'Allow once' })); });
+    expect(stageList()).toEqual([['alpha', 'done'], ['beta', 'waiting']]);
+    await act(async () => { fireEvent.click(within(screen.getByTestId('background-work-ask')).getByRole('button', { name: 'Allow once' })); });
     expect(api.answer).toHaveBeenCalledWith('local', 'wfr_1', 'appr_1', 'allow');
-    expect(within(row).queryByTestId('workflow-approval')).toBeNull();
-
-    await act(async () => { fireEvent.click(within(row).getByRole('button', { name: 'Stop workflow probe' })); });
+    expect(screen.queryByTestId('background-work-ask')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Stop' })); });
     expect(api.act).toHaveBeenCalledWith('local', 'wfr_1', 'stop');
-    expect(within(row).getByTestId('background-workflow-status').textContent).toContain('Stopped');
-    expect(screen.queryByTestId('background-work-waiting')).toBeNull();
-    expect(within(row).queryByRole('button', { name: 'Stop workflow probe' })).toBeNull();
+    expect(screen.getByTestId('background-work-head').textContent).toContain('Stopped');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
-  it('opens a finished run on the stage that failed, and lists a watch with its loop', () => {
-    const watched = run({
-      status: 'failed', actions: [],
-      nodes: [
-        { id: 'wait-loop', kind: 'loop', title: 'wait-loop', status: 'completed' },
-        { id: 'ticker', kind: 'watch', title: 'ticker', parentId: 'wait-loop', status: 'completed' },
-        { id: 'react', kind: 'step', title: 'react', parentId: 'wait-loop', status: 'completed' },
-        { id: 'survey', kind: 'parallel', title: 'survey', status: 'failed' },
-        { id: 'count-lines', kind: 'step', title: 'count-lines', parentId: 'survey', status: 'completed' },
-        { id: 'missing-file', kind: 'step', title: 'missing-file', parentId: 'survey', status: 'failed', error: 'No such file' },
-      ],
-    });
-    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }, [watched]);
-    const card = screen.getByTestId('background-workflow-row');
-    expect(stageList(card)).toEqual([['wait-loop', 'done'], ['survey', 'failed']]);
-    expect(currentStage(card).getAttribute('aria-label')).toBe('survey, failed, 2 steps, 1 failed');
-    // Its outputs closed, its counts say one failed (the band above says how many in all); open, a failure first, then what finished.
-    expect(nodeIds(card)).toEqual([]);
-    expect(within(card).getByTestId('workflow-stage-counts').textContent).toBe('1 failed1 done');
-    showOutputs(card);
-    expect(nodeIds(card)).toEqual(['missing-file', 'count-lines']);
-    // The watch is listed with its loop.
-    fireEvent.click(stageButton(card, 'wait-loop'));
-    expect(nodeIds(card)).toEqual(['ticker', 'react']);
-  });
-
-  it('tells a Kiro loop round by its rows: the inner loop\'s attempt and why the last failed, the step at work a column in', () => {
-    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }, [run({
+  it("follows a loop: its attempt, why the last one failed, and the step at work under it", () => {
+    inside(run({
       nodes: [
         { id: 'items', kind: 'loop', title: 'items', status: 'running', loop: { maxIterations: 12, until: 'all done' } },
         { id: 'pick', kind: 'step', title: 'pick', parentId: 'items', status: 'completed', iteration: 2, result: 'Item 3/12' },
         { id: 'fix', kind: 'loop', title: 'fix', parentId: 'items', status: 'running', loop: { maxIterations: 3, until: 'tests pass' } },
         { id: 'code', kind: 'step', title: 'code', parentId: 'fix', status: 'completed', iteration: 1 },
-        { id: 'e2e', kind: 'step', title: 'e2e', parentId: 'fix', status: 'running', iteration: 1, statusMessage: 'Run the e2e specs', rounds: [{ iteration: 0, status: 'failed', error: '2 tests failed' }] },
-        { id: 'record', kind: 'step', title: 'record', parentId: 'items', status: 'completed', iteration: 1, result: 'Item 2/12 done' },
+        { id: 'e2e', kind: 'step', title: 'e2e', parentId: 'fix', status: 'running', iteration: 1, rounds: [{ iteration: 0, status: 'failed', error: '2 tests failed' }] },
       ],
-    })]);
-    const card = screen.getByTestId('background-workflow-row');
-    expect(currentStage(card).getAttribute('aria-label')).toBe('items, running, 3/12');
-    const loop = within(card).getByTestId('workflow-loop');
-    expect(within(loop).getByRole('button').getAttribute('aria-label')).toBe('fix, running, attempt 2/3: attempt 1: 2 tests failed');
-    // record finished last round; this round it is still to come.
-    expect(within(card).getAllByTestId('workflow-node').map((node) => [node.getAttribute('data-node-id'), node.getAttribute('data-node-status')]))
-      .toEqual([['pick', 'completed'], ['e2e', 'running'], ['record', 'queued']]);
-    fireEvent.click(within(loop).getByRole('button'));
-    expect(nodeIds(card)).toEqual(['pick', 'code', 'e2e', 'record']);
-  });
-
-  it('updates live while open', () => {
-    const { store, handlers, reopen } = setup({ nodeId: 'root' });
-    act(() => handlers[0].onRun(run({ revision: 2, nodes: [{ id: 'gamma', kind: 'step', title: 'gamma', status: 'running', currentTool: 'Write out.txt' }] })));
-    expect(stageList(screen.getByTestId('background-workflow-row'))).toEqual([['gamma', 'running']]);
-    const next = nodes();
-    next.root = chat('root', 'Root chat', [
-      ...next.root.messages,
-      user('u3'),
-      assistant('a3', { subagents: [subagent({ sessionId: 'fresh', agentName: 'Fresh', currentTool: 'Glob' })] }),
-    ], { status: 'streaming' });
-    act(() => store.set(next));
-    // The new turn is now the latest and its agent shows. What the drawer
-    // already listed stays while it is open; the previous turn's working
-    // entry no longer runs and reads as ended.
-    expect(rowIds()).toEqual(['old-bg', 'fresh', 'latest-done', 'latest-running']);
-    const stale = subagentRows()[3];
-    expect(stale.getAttribute('data-active')).toBeNull();
-    expect(stale.textContent).toContain('ended');
-    expect(stale.textContent).not.toContain('now ❯');
-    // A new request applies the history rule again.
-    reopen({ nodeId: 'root' }, 2);
-    expect(rowIds()).toEqual(['old-bg', 'fresh']);
-  });
-
-  it('keeps an expanded earlier-turn workflow run and an earlier-turn agent listed when they finish', async () => {
-    const { store, handlers, reopen } = setup({ nodeId: 'root' });
-    // The earlier turn's background agent finishes while expanded.
-    fireEvent.click(within(subagentRows()[0]).getByRole('button'));
-    const next = nodes();
-    next.root = chat('root', 'Root chat', next.root.messages.map((message) => message.id === 'a1'
-      ? { ...message, subagents: [oldDone, { ...oldBackground, outcome: 'completed' as const, result: 'Scan finished.' }] }
-      : message), { status: 'streaming' });
-    act(() => store.set(next));
-    expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
-    const agent = subagentRows()[1];
-    expect(agent.getAttribute('data-active')).toBeNull();
-    // A row leads with what the agent was asked to do.
-    expect(rowLabel(agent)).toBe('Scan the repo., Done');
-    expect(within(agent).getAllByRole('button')[0].getAttribute('aria-expanded')).toBe('true');
-    expect(within(agent).getByTestId('subagent-result').textContent).toContain('Scan finished.');
-
-    // The earlier turn's workflow run finishes while expanded.
-    const shown = () => currentStage(screen.getByTestId('background-workflow-row'));
-    fireEvent.click(shown());
-    await act(async () => {});
-    act(() => handlers[0].onRun(run({ status: 'completed', actions: [], result: 'All read.', revision: 2, nodes: [{ id: 'alpha', kind: 'step', title: 'alpha', status: 'completed', result: 'ALPHA' }] })));
-    const workflow = screen.getByTestId('background-workflow-row');
-    expect(workflow.getAttribute('data-active')).toBeNull();
-    expect(within(workflow).getByTestId('workflow-result').textContent).toContain('All read.');
-    // The chat card's word for it: Done, with a check.
-    expect(visibleText(within(workflow).getByTestId('background-workflow-status'))).toMatch(/^Done/);
-    expect(workflow.getAttribute('aria-label')).toMatch(/, done$/);
-    expect(shown().getAttribute('aria-expanded')).toBe('true');
-    expect(within(workflow).getByTestId('background-workflow-agents')).toBeTruthy();
-    // The finished agent stays too, though no longer expanded.
-    expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
-    expect(screen.getByTestId('background-work-running').textContent).toBe('1 running');
-
-    // Opening again applies the history rule: finished earlier-turn work is hidden.
-    reopen({ nodeId: 'root' }, 2);
-    expect(rowIds()).toEqual(['latest-running', 'latest-done']);
-    expect(screen.queryByTestId('background-workflow-row')).toBeNull();
-  });
-
-  it('mounts the cards past the first screen as they scroll into view, and reads a summary whole once its card is on screen', async () => {
-    // jsdom has no viewport: the test says when an element is on screen.
-    const watched = new Map<Element, IntersectionObserverCallback>();
-    const original = globalThis.IntersectionObserver;
-    globalThis.IntersectionObserver = class {
-      readonly root = null;
-      readonly rootMargin = '0px';
-      readonly thresholds = [0];
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(target: Element) { watched.set(target, this.callback); }
-      unobserve(target: Element) { watched.delete(target); }
-      disconnect() { for (const [target, callback] of watched) if (callback === this.callback) watched.delete(target); }
-      takeRecords(): IntersectionObserverEntry[] { return []; }
-    } as unknown as typeof IntersectionObserver;
-    const show = (target: Element) => act(() => watched.get(target)?.([{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
-    try {
-      const calls = Array.from({ length: 6 }, (_, i) => `tool-wf${i}`);
-      const latest = nodes();
-      latest.root = chat('root', 'Root chat', latest.root.messages.map((message) => (message.id === 'a2'
-        ? { ...message, toolCalls: calls.map((id) => ({ id, title: 'Workflow', status: 'completed' as const })) }
-        : message)), { status: 'streaming' });
-      const whole = (i: number) => run({ id: `wfr_${i}`, nativeId: `wf_${i}`, name: `probe-${i}`, parentToolCallId: calls[i], status: 'completed', actions: [], nodes: [], startedAt: 100 + i, endedAt: 200, result: JSON.stringify({ docs: [{ file: `doc-${i}.md`, rules: i }] }) });
-      // The snapshot's summaries: a preview that leaves the doc out.
-      const { api, reopen } = setup({ nodeId: 'root' }, calls.map((_, i) => ({ ...whole(i), partial: true as const, result: '{"docs":["… 1 more"]}' })), latest);
-      vi.mocked(api.get).mockImplementation(async (_backend, id) => whole(Number(id.split('_')[1])));
-      const cards = () => screen.getAllByTestId('background-workflow-row');
-      expect(cards().map((card) => card.getAttribute('aria-label'))).toEqual([0, 1, 2, 3].map((i) => `Workflow probe-${i}, done`));
-      const placeholders = screen.getAllByTestId('background-workflow-placeholder');
-      expect(placeholders.map((placeholder) => placeholder.textContent)).toEqual(['Workflow · Kiro CLIProbe 4', 'Workflow · Kiro CLIProbe 5']);
-
-      // A summary says what it leaves out is still there, then shows it once on screen.
-      expect(within(cards()[0]).getByTestId('result-omitted').textContent).toBe('⋯ 1 more');
-      await act(async () => { show(cards()[0]); });
-      expect(api.get).toHaveBeenCalledTimes(1);
-      expect(api.get).toHaveBeenCalledWith('local', 'wfr_0');
-      expect(within(cards()[0]).getByTestId('result-value').textContent).toContain('doc-0.md');
-
-      // A placeholder that scrolls into view mounts its card for good.
-      const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-        return { height: this.dataset.testid === 'background-workflow-row' ? 264 : 0, width: 0, left: 0, right: 0, top: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
-      });
-      try { show(placeholders[0]); } finally { bounds.mockRestore(); }
-      expect(cards()).toHaveLength(5);
-      reopen({ nodeId: 'child' }, 2);
-      reopen({ nodeId: 'root' }, 3);
-      expect(screen.getAllByTestId('background-workflow-placeholder')[0].style.minHeight).toBe('264px');
-      // Opened on the last card, every card above it mounts at once.
-      reopen({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_5']) } }, 4);
-      expect(cards()).toHaveLength(6);
-      expect(screen.queryByTestId('background-workflow-placeholder')).toBeNull();
-    } finally {
-      globalThis.IntersectionObserver = original;
-    }
-  });
-
-  it('keeps finished earlier-turn work listed across a scope switch', () => {
-    const { store, handlers } = setup({ nodeId: 'root' });
-    // The earlier turn's background agent and workflow run finish while the drawer is open.
-    const next = nodes();
-    next.root = chat('root', 'Root chat', next.root.messages.map((message) => message.id === 'a1'
-      ? { ...message, subagents: [oldDone, { ...oldBackground, outcome: 'completed' as const, result: 'Scan finished.' }] }
-      : message), { status: 'streaming' });
-    act(() => store.set(next));
-    act(() => handlers[0].onRun(run({ status: 'completed', actions: [], result: 'All read.', revision: 2 })));
-    expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
-    expect(screen.getByTestId('background-workflow-row').textContent).toContain('All read.');
-
-    chooseScope('Whole thread');
-    const root = () => screen.getAllByTestId('background-work-group').find((group) => group.getAttribute('data-node-id') === 'root')!;
-    expect(within(root()).getAllByTestId('background-subagent-row').map((row) => row.getAttribute('data-subagent-id')))
-      .toEqual(['latest-running', 'old-bg', 'latest-done']);
-    expect(within(root()).getByTestId('background-workflow-row').textContent).toContain('All read.');
-
-    chooseScope('This chat');
-    expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
-    expect(screen.getByTestId('background-workflow-row').textContent).toContain('All read.');
-  });
-
-  it('shows a background agent a restart interrupted as stopped, with its error', () => {
-    const { store } = setup({ nodeId: 'root' });
-    const next = nodes();
-    next.root = chat('root', 'Root chat', next.root.messages.map((message) => message.id === 'a1'
-      ? { ...message, subagents: [oldDone, { ...oldBackground, outcome: 'cancelled' as const, endedAt: 40_000, error: 'Interrupted: Michi restarted while this subagent was running\nexit code 143' }] }
-      : message), { status: 'streaming' });
-    act(() => store.set(next));
-    const row = subagentRows().find((element) => element.getAttribute('data-subagent-id') === 'old-bg')!;
-    expect(row.getAttribute('data-active')).toBeNull();
-    const toggle = within(row).getByRole('button');
-    expect(toggle.getAttribute('aria-label')).toBe('Scan the repo., Stopped: Interrupted: Michi restarted while this subagent was running');
-    expect(within(row).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
-    expect(toggle.textContent).not.toContain('exit code 143');
-    expect(toggle.textContent).not.toContain('working');
-    expect(toggle.textContent).not.toContain('in background');
-    // Its recorded length, not a live clock.
-    expect(toggle.textContent).toContain('39s');
-    expect(screen.getByTestId('background-work-running').textContent).toBe('2 running');
-
-    fireEvent.click(toggle);
-    const detail = within(row).getByTestId('subagent-detail');
-    expect(detail.textContent).toContain('Interrupted: Michi restarted while this subagent was running');
-    expect(detail.textContent).not.toContain('Still running after this turn ended');
-    // Its length is on the row only: the detail keeps no clock of its own.
-    expect(detail.textContent).not.toContain('39s');
-  });
-
-  it('shows a background agent no live process tracks as stopped, after the running ones', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(601_000);
-    const { handlers, reopen } = setup({ nodeId: 'root' });
-    expect(rowIds()).toEqual(['old-bg', 'latest-running', 'latest-done']);
-    expect(screen.getByTestId('background-work-running').textContent).toBe('3 running');
-    // The feed tracks no background agent of this conversation: the
-    // process that ran old-bg ended before it reported back.
-    act(() => handlers[0].onBackgroundSubagents?.({ snapshot: true, nodes: { child: ['child-agent'] } }));
-    // Still listed (the drawer showed it), no longer in the running group.
-    expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
-    expect(screen.getByTestId('background-work-running').textContent).toBe('2 running');
-    const row = subagentRows()[1];
-    expect(row.getAttribute('data-active')).toBeNull();
-    const toggle = within(row).getByRole('button');
-    expect(toggle.getAttribute('aria-label')).toBe(`Scan the repo., Stopped: ${SUBAGENT_UNTRACKED_ERROR}`);
-    expect(within(row).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
-    expect(toggle.textContent).not.toMatch(/in background|working|❯/);
-    // No live clock: the 10m since it started is not shown, and nothing ticks.
-    expect(toggle.textContent).not.toContain('10m');
-    const text = toggle.textContent;
-    act(() => { vi.advanceTimersByTime(2_000); });
-    expect(within(subagentRows()[1]).getByRole('button').textContent).toBe(text);
-
-    fireEvent.click(toggle);
-    const detail = within(subagentRows()[1]).getByTestId('subagent-detail');
-    expect(detail.textContent).toContain(SUBAGENT_UNTRACKED_ERROR);
-    expect(detail.textContent).not.toContain('Still running after this turn ended');
-
-    // Opening again applies the history rule: earlier-turn work that stopped is hidden.
-    reopen({ nodeId: 'root' }, 2);
-    expect(rowIds()).toEqual(['latest-running', 'latest-done']);
-  });
-
-  it('writes a workflow\'s start and log times as chat does, whatever the browser\'s locale', () => {
-    useZhCnDefaultLocale();
-    try {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date(2026, 10, 9, 18, 0));
-      const at = new Date(2026, 10, 9, 15, 4, 7).getTime();
-      const { unmount } = setup({ nodeId: 'root' }, [run({ startedAt: at, log: [{ at, text: 'Read beta.txt.', nodeId: 'beta' }] })]);
-      const card = screen.getByTestId('background-workflow-row');
-      // An open card's last line says when it started.
-      fireEvent.click(currentStage(card));
-      expect(card.textContent).toContain('started 15:04');
-      fireEvent.click(within(card).getByRole('button', { name: 'Log 1' }));
-      expect(within(card).getByRole('list', { name: 'Workflow messages' }).textContent).toBe('15:04:07betaRead beta.txt.');
-      unmount();
-      setup({ nodeId: 'root' }, [run({ startedAt: new Date(2026, 10, 7, 15, 4).getTime() })]);
-      fireEvent.click(currentStage(screen.getByTestId('background-workflow-row')));
-      expect(screen.getByTestId('background-workflow-row').textContent).toContain('started 11/7 15:04');
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it('times a background agent from its start on a live clock, not by its launch turn', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(601_000);
-    setup({ nodeId: 'root' });
-    const background = subagentRows()[0];
-    // Launched at 1s; its launch turn lasted 12s.
-    expect(background.textContent).toContain('10m');
-    expect(background.textContent).not.toContain('12s');
-    act(() => { vi.advanceTimersByTime(2_000); });
-    expect(subagentRows()[0].textContent).toContain('10m 2s');
-    fireEvent.click(within(subagentRows()[0]).getByRole('button'));
-    // One clock: the row's.
-    expect(within(subagentRows()[0]).getByTestId('subagent-detail').textContent).not.toContain('10m');
-  });
-
-  it('presents a working entry the conversation no longer runs as ended', () => {
-    const { store } = setup({ nodeId: 'root' });
-    // The turn ended in an error before its roster was closed.
-    act(() => store.set({ ...nodes(), root: { ...nodes().root, status: 'error' } }));
-    const row = subagentRows().find((element) => element.getAttribute('data-subagent-id') === 'latest-running')!;
-    expect(row.getAttribute('data-active')).toBeNull();
-    // No now line, no clock, an ended label.
-    expect(within(row).getByRole('button').textContent).toBe('Exploreended');
-    fireEvent.click(within(row).getByRole('button'));
-    expect(within(row).getByTestId('subagent-detail').textContent).not.toContain('now ❯');
-    expect(screen.getByTestId('background-work-running').textContent).toBe('2 running');
-  });
-
-  it('a new open request resets the scope and expands its focus', () => {
-    const { reopen } = setup({ nodeId: 'root' });
-    chooseScope('Whole thread');
-    reopen({ nodeId: 'child', focus: { kind: 'subagent', sessionId: 'child-agent' } }, 2);
-    expect(scopeButton().textContent).toContain('This chat');
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(rowIds()).toEqual(['child-agent']);
-    expect(within(subagentRows()[0]).getByTestId('subagent-detail')).toBeTruthy();
-  });
-
-  it('folds finished subagents behind a Finished band while others run', () => {
-    setup({ nodeId: 'busy' }, []);
-    expect(rowIds()).toEqual(['run-1']);
-    expect(screen.getAllByTestId('background-subagent-card')).toHaveLength(1);
-    expect(screen.getByTestId('background-subagent-band').getAttribute('aria-label')).toBe('Subagents, 1 running');
-    const fold = screen.getByTestId('background-work-fold');
-    expect(fold.getAttribute('aria-expanded')).toBe('false');
-    expect(fold.getAttribute('aria-label')).toBe('3 finished subagents, 1 failed');
-    expect(fold.textContent).toContain('Finished');
-    expect(fold.textContent).toContain('3 · 1 failed');
-
-    fireEvent.click(fold);
-    expect(fold.getAttribute('aria-expanded')).toBe('true');
-    expect(rowIds()).toEqual(['run-1', 'done-1', 'done-2', 'done-3']);
-    fireEvent.click(fold);
-    expect(rowIds()).toEqual(['run-1']);
-  });
-
-  it('closes the subagents band with the row it hides, and opens it again', () => {
-    setup({ nodeId: 'busy', focus: { kind: 'subagent', sessionId: 'run-1' } }, []);
-    const band = screen.getByTestId('background-subagent-band');
-    expect(band.getAttribute('aria-expanded')).toBe('true');
-    expect(within(subagentRows()[0]).getByTestId('subagent-detail')).toBeTruthy();
-    fireEvent.click(band);
-    expect(band.getAttribute('aria-expanded')).toBe('false');
-    expect(rowIds()).toEqual([]);
-    fireEvent.click(band);
-    expect(rowIds()).toEqual(['run-1']);
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
-  });
-
-  it('keeps an agent that finishes while open in view, and folds afresh on the next open', () => {
-    const { store, reopen } = setup({ nodeId: 'busy' }, []);
-    act(() => store.set({ ...nodes(), busy: busyChat({ status: 'terminated', outcome: 'completed', result: 'Ran.' }) }));
-    // It finished while the user watched: still shown, not folded away.
-    expect(rowIds()).toEqual(['run-1']);
-    expect(rowLabel(subagentRows()[0])).toBe('Runner, Done');
-    expect(screen.getByTestId('background-work-fold').getAttribute('aria-label')).toBe('3 finished subagents, 1 failed');
-    expect(screen.getByTestId('background-subagent-band').getAttribute('aria-expanded')).toBe('true');
-    // Nothing runs on the next open: one closed band, everything unfolded under it.
-    reopen({ nodeId: 'busy' }, 2);
-    const band = screen.getByTestId('background-subagent-band');
-    expect(band.getAttribute('aria-expanded')).toBe('false');
-    expect(band.getAttribute('aria-label')).toBe('Subagents, 4, 1 failed');
-    expect(rowIds()).toEqual([]);
-    fireEvent.click(band);
-    expect(rowIds()).toEqual(['run-1', 'done-1', 'done-2', 'done-3']);
-    expect(screen.queryByTestId('background-work-fold')).toBeNull();
-  });
-
-  it('does not fold what was showing when new work starts', () => {
-    const settled = busyChat({ status: 'terminated', outcome: 'completed' });
-    const { store } = setup({ nodeId: 'busy' }, [], { ...nodes(), busy: settled });
-    const band = screen.getByTestId('background-subagent-band');
-    fireEvent.click(band);
-    expect(rowIds()).toEqual(['run-1', 'done-1', 'done-2', 'done-3']);
-    act(() => store.set({
-      ...nodes(),
-      busy: busyChat({ status: 'terminated', outcome: 'completed' }, [user('u2'), assistant('b2', { subagents: [subagent({ sessionId: 'fresh', agentName: 'Fresh' })] })]),
     }));
-    expect(rowIds()).toEqual(['fresh', 'run-1', 'done-1', 'done-2', 'done-3']);
-    expect(screen.queryByTestId('background-work-fold')).toBeNull();
+    const loop = screen.getByTestId('workflow-loop');
+    expect(loop.textContent).toContain('attempt 2/3');
+    expect(loop.textContent).toContain('2 tests failed');
+    expect(nodeIds()).toContain('e2e');
   });
 
-  it('opens the closed band of finished agents when one starts, and keeps it open once it ends', () => {
-    const settled = { ...nodes(), busy: busyChat({ status: 'terminated', outcome: 'completed' }) };
-    const { store } = setup({ nodeId: 'busy' }, [], settled);
-    const band = () => screen.getByTestId('background-subagent-band');
-    expect(band().getAttribute('aria-expanded')).toBe('false');
-    const fresh = (status?: 'terminated') => busyChat({ status: 'terminated', outcome: 'completed' }, [
-      user('u2'), assistant('b2', { subagents: [subagent({ sessionId: 'fresh', agentName: 'Fresh', ...(status ? { status, outcome: 'completed' } : {}) })] }),
-    ]);
-    act(() => store.set({ ...nodes(), busy: fresh() }));
-    expect(band().getAttribute('aria-expanded')).toBe('true');
-    expect(rowIds()[0]).toBe('fresh');
-    act(() => store.set({ ...nodes(), busy: fresh('terminated') }));
-    expect(band().getAttribute('aria-expanded')).toBe('true');
-    expect(rowIds()).toContain('fresh');
+  it('shows the result and keeps inputs and log behind ⋯', () => {
+    inside(run({
+      status: 'completed', actions: [], result: '**All read.**', definition: '{"files":["alpha","beta"]}', endedAt: 950,
+      nodes: [{ id: 'alpha', kind: 'step', title: 'alpha', status: 'completed', result: 'ALPHA' }], log: [{ at: 60, text: 'alpha done', nodeId: 'alpha' }],
+    }));
+    const result = screen.getByTestId('workflow-result');
+    expect(result.textContent).toContain('All read.');
+    // .prose gives it the palette's colours (proseColors.css.test.js).
+    expect(result.querySelector('.prose')).toBeTruthy();
+    expect(screen.queryByTestId('workflow-definition')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Inputs' }));
+    expect(screen.getByTestId('workflow-definition').textContent).toBe('{"files":["alpha","beta"]}');
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log, 1' }));
+    expect(screen.getByRole('list', { name: 'Workflow messages' }).textContent).toContain('alpha done');
   });
 
-  it('opens the closed band on a focused agent and keeps it open when the agent collapses', () => {
-    const settled = { ...nodes(), busy: busyChat({ status: 'terminated', outcome: 'completed' }) };
-    setup({ nodeId: 'busy', focus: { kind: 'subagent', sessionId: 'done-2' } }, [], settled);
-    const band = screen.getByTestId('background-subagent-band');
-    expect(band.getAttribute('aria-expanded')).toBe('true');
-    const focused = () => subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'done-2')!;
-    expect(within(focused()).getByTestId('subagent-task').textContent).toBe('Try it.');
-    fireEvent.click(within(focused()).getByRole('button'));
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
-    expect(band.getAttribute('aria-expanded')).toBe('true');
-    // Closing the band collapses the agent it hides.
-    fireEvent.click(within(focused()).getByRole('button'));
-    fireEvent.click(band);
-    expect(rowIds()).toEqual([]);
-    fireEvent.click(band);
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
+  it('lays out a JSON result by its shape, with the text behind JSON', () => {
+    inside(claudeRun({ status: 'completed', actions: [], result: '{"docs": [{"file": "/tmp/out/tokens.md", "rules": 34}, {"file": "/tmp/out/motion.md", "rules": 8}]}' }));
+    const result = screen.getByTestId('workflow-result');
+    expect(within(result).getAllByRole('row').map((row) => row.textContent)).toEqual(['FileRules', '/tmp/out/tokens.md34', '/tmp/out/motion.md8']);
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(result.textContent).toContain('"rules": 34');
   });
 
-  it('opens the fold on a focused finished agent and keeps it open until closed', () => {
-    setup({ nodeId: 'busy', focus: { kind: 'subagent', sessionId: 'done-2' } }, []);
-    const fold = screen.getByTestId('background-work-fold');
-    expect(fold.getAttribute('aria-expanded')).toBe('true');
-    expect(rowIds()).toEqual(['run-1', 'done-1', 'done-2', 'done-3']);
-    const focused = () => subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'done-2')!;
-    expect(within(focused()).getByTestId('subagent-task').textContent).toBe('Try it.');
-
-    // Collapsing the agent leaves the fold open.
-    fireEvent.click(within(focused()).getByRole('button'));
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
-    expect(rowIds()).toEqual(['run-1', 'done-1', 'done-2', 'done-3']);
-
-    // Closing the fold collapses the agent it hides.
-    fireEvent.click(within(focused()).getByRole('button'));
-    fireEvent.click(fold);
-    expect(rowIds()).toEqual(['run-1']);
-    fireEvent.click(fold);
-    expect(screen.queryByTestId('subagent-detail')).toBeNull();
+  it('shows a report alone, the rest behind JSON', () => {
+    inside(claudeRun({ status: 'completed', actions: [], result: JSON.stringify({ report: '# Findings\n\nAll read.', verdict: 'Checked twice.' }) }));
+    const result = screen.getByTestId('workflow-result');
+    expect(within(result).getByRole('heading', { name: 'Findings' })).toBeTruthy();
+    expect(result.textContent).not.toContain('Checked twice.');
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(result.textContent).toContain('Checked twice.');
   });
 
-  it("leaves a failed agent's error to its opened detail, and keeps its first line on the collapsed row", () => {
-    setup({ nodeId: 'busy', focus: { kind: 'subagent', sessionId: 'done-2' } }, []);
-    const focused = () => subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'done-2')!;
-    const toggle = () => within(focused()).getAllByRole('button')[0];
-    // Opened, the detail under the row has the whole error: the row does not repeat it.
-    expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    expect(within(focused()).getByTestId('subagent-error').textContent).toBe('Boom.');
-    expect(within(focused()).queryByTestId('subagent-summary-text')).toBeNull();
-    expect(toggle().getAttribute('aria-label')).toBe('Try it., Failed');
-
-    fireEvent.click(toggle());
-    expect(within(focused()).queryByTestId('subagent-detail')).toBeNull();
-    const summary = within(focused()).getByTestId('subagent-summary-text');
-    expect(summary.getAttribute('data-summary-tone')).toBe('error');
-    expect(summary.textContent).toBe('Boom.');
-    expect(toggle().getAttribute('aria-label')).toBe('Try it., Failed: Boom.');
+  it('says a failed run\'s reason, with Try again, on its card and inside', async () => {
+    const failed = run({ parentToolCallId: 'tool-new', status: 'failed', statusDetail: 'The runtime ended', actions: ['retry'], endedAt: 90 });
+    const latest = quietNodes();
+    latest.root = { ...latest.root, messages: latest.root.messages.map((message) => (message.id === 'a2' ? { ...message, toolCalls: [{ id: 'tool-new', title: 'Workflow', status: 'completed' }] } : message)) };
+    const { api } = setup({ nodeId: 'root' }, [failed], latest);
+    expect(cards()).toEqual([['wfr_1', 'failed']]);
+    expect(card('Probe').textContent).toContain('The runtime ended');
+    expect(within(card('Probe')).getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.click(card('Probe'));
+    expect(screen.getByTestId('background-work-workflow').textContent).toContain('The runtime ended');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(api.act).toHaveBeenCalledWith('local', 'wfr_1', 'retry');
   });
+});
 
-  describe('finished workflows', () => {
-    /** Three runs of the latest turn: wf_run running, wf_a and wf_b finished (wf_b failed). */
-    const runs = (finished = ['wf_a', 'wf_b']) => [
-      run({ id: 'wf_run', nativeId: 'wf_run', name: 'running', nodeId: 'busy', parentToolCallId: 'tool-run', startedAt: 10 }),
-      ...finished.map((id, index) => run({ id, nativeId: id, name: id, nodeId: 'busy', parentToolCallId: `tool-${id}`, status: index === 1 ? 'failed' : 'completed', actions: [], startedAt: 20 + index })),
-    ];
-    const busyWithRuns = () => ({
-      ...nodes(),
-      busy: chat('busy', 'Busy chat', [user('u1'), assistant('b1', { toolCalls: ['tool-run', 'tool-wf_a', 'tool-wf_b'].map((id) => ({ id, title: 'Workflow', status: 'completed' as const })) })], { status: 'streaming' }),
-    });
-    const cardNames = () => screen.queryAllByTestId('background-workflow-row').map((card) => card.getAttribute('data-run-key'));
-    const key = (id: string) => JSON.stringify(['local', id]);
-
-    it('fold behind one line while another runs, and open and close on a click', () => {
-      setup({ nodeId: 'busy' }, runs(), busyWithRuns());
-      expect(cardNames()).toEqual([key('wf_run')]);
-      const fold = screen.getByTestId('background-work-fold');
-      expect(fold.getAttribute('aria-expanded')).toBe('false');
-      expect(fold.getAttribute('aria-label')).toBe('2 finished workflows, 1 failed');
-      fireEvent.click(fold);
-      expect(fold.getAttribute('aria-expanded')).toBe('true');
-      expect(cardNames()).toEqual([key('wf_run'), key('wf_a'), key('wf_b')]);
-      fireEvent.click(fold);
-      expect(cardNames()).toEqual([key('wf_run')]);
-    });
-
-    it('stay inline when only one finished', () => {
-      setup({ nodeId: 'busy' }, runs(['wf_a']), busyWithRuns());
-      expect(cardNames()).toEqual([key('wf_run'), key('wf_a')]);
-      expect(screen.queryByTestId('background-work-fold')).toBeNull();
-    });
-
-    it('open the fold on a focused finished run and keep it open until closed, which collapses the run', () => {
-      setup({ nodeId: 'busy', focus: { kind: 'workflow', runKey: key('wf_b') } }, runs(), busyWithRuns());
-      const fold = screen.getByTestId('background-work-fold');
-      expect(fold.getAttribute('aria-expanded')).toBe('true');
-      const focused = () => screen.getAllByTestId('background-workflow-row').find((card) => card.getAttribute('data-run-key') === key('wf_b'))!;
-      expect(currentStage(focused()).getAttribute('aria-expanded')).toBe('true');
-
-      // Collapsing the run leaves the fold open.
-      fireEvent.click(currentStage(focused()));
-      expect(currentStage(focused()).getAttribute('aria-expanded')).toBe('false');
-      expect(cardNames()).toEqual([key('wf_run'), key('wf_a'), key('wf_b')]);
-
-      // Closing the fold collapses the run it hides.
-      fireEvent.click(currentStage(focused()));
-      fireEvent.click(fold);
-      expect(cardNames()).toEqual([key('wf_run')]);
-      fireEvent.click(fold);
-      expect(currentStage(focused()).getAttribute('aria-expanded')).toBe('false');
-    });
+describe('a multi-model run', () => {
+  const runKey = RUN_KEY;
+  const branch = (key: string, status: 'waiting' | 'running'): MultiModelRunView['threads'][number] => ({
+    key, runtimeId: 'codex', providerId: null, modelId: null, reasoning: null, runtimeLabel: `Codex ${key}`, modelLabel: 'GPT-6.1 Sol',
+    context: 'fresh', promptPreview: 'Weigh it.', childNodeId: 'child', steps: [{ kind: 'answer', round: 0, status, startedAt: 50 }],
   });
-
-  it('says so when nothing runs', () => {
-    setup({ nodeId: 'idle' }, []);
-    expect(screen.getByText('Nothing is running in this conversation.')).toBeTruthy();
-    expect(screen.queryByTestId('background-work-running')).toBeNull();
-  });
-
-  it('lists what a partly loaded conversation holds instead of loading for good', () => {
-    const partial = { ...nodes(), idle: { ...nodes().idle, messagesLoaded: false, historyBefore: { seq: 1, id: 'u1' } } as ChatNodeState };
-    setup({ nodeId: 'idle' }, [], partial);
-    expect(screen.queryByRole('status')).toBeNull();
-    expect(screen.getByText('Nothing is running in this conversation.')).toBeTruthy();
-  });
-
-  describe('a multi-model run', () => {
-    const runKey = JSON.stringify(['local', 'wfr_1']);
-    const branch = (key: string, status: 'waiting' | 'running'): MultiModelRunView['threads'][number] => ({
-      key, runtimeId: 'codex', providerId: null, modelId: null, reasoning: null, runtimeLabel: `Codex ${key}`, modelLabel: 'GPT-6.1 Sol',
-      context: 'fresh', promptPreview: 'Weigh it.', childNodeId: 'child', steps: [{ kind: 'answer', round: 0, status, startedAt: 50 }],
-    });
-    function planRun(patch: Partial<MultiModelRunView> = {}): WorkflowRunDtoV1 {
-      return run({
-        runtime: 'michi', parentToolCallId: null, name: 'Extraction timing', nodes: [], actions: [],
-        approvals: [{ id: 'appr_1', nodeId: 't1@0', title: 'Approve Bash?', detail: 'rg -n x', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 60 }],
-        multiModel: {
-          version: 1, phase: 'running', title: 'Extraction timing', askPreview: 'Per turn or idle?', callerNodeId: 'root', callerMessageId: 'a1',
-          callerRuntimeId: 'claude', callerRuntimeLabel: 'Claude Code', callerModelLabel: 'Opus 5.5', permissionMode: 'ask', reviewRounds: 0,
-          threads: [branch('t1', 'waiting'), branch('t2', 'running')], synthesis: { status: 'pending' }, startedAt: 50,
-          ...patch,
-        },
-      });
-    }
-
-    it('is a multi-model card, opened on the row the card was clicked at, whose pane actions close the drawer at once', () => {
-      project.actions = { revealNode: vi.fn(() => true), openPanesSideBySide: vi.fn() };
-      const { onClose, closeAtOnce } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
-      const card = screen.getByTestId('background-workflow-row');
-      expect(card.textContent).toContain('Multi-model · 2 branches');
-      expect(card.getAttribute('data-background-work-key')).toBe(JSON.stringify(['root', 'workflow', runKey]));
-      expect(screen.getByTestId('background-work-waiting').textContent).toBe('1 needs you');
-      const rows = within(card).getAllByTestId('multi-model-row');
-      expect(rows.map((entry) => entry.querySelector('button')?.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
-
-      fireEvent.click(within(rows[1]).getByRole('button', { name: 'Open branch →' }));
-      expect(project.actions.revealNode).toHaveBeenCalledWith('child', { messageId: undefined });
-      expect(closeAtOnce).toHaveBeenCalledTimes(1);
-      fireEvent.click(within(card).getByRole('button', { name: 'Side by side' }));
-      expect(project.actions.openPanesSideBySide).toHaveBeenCalledWith('root', ['child', 'child']);
-      expect(closeAtOnce).toHaveBeenCalledTimes(2);
-      expect(onClose).not.toHaveBeenCalled();
-    });
-
-    it('closes the Replace model picker on Escape without closing the drawer', async () => {
-      const failed = planRun();
-      failed.multiModel!.threads[1] = { ...failed.multiModel!.threads[1], steps: [{ kind: 'answer', round: 0, status: 'failed', startedAt: 50, endedAt: 90, error: 'Boom' }] };
-      const { onClose } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [failed]);
-      await act(async () => { fireEvent.click(within(screen.getByTestId('multi-model-failed')).getByRole('button', { name: 'Replace model' })); });
-      const name = 'Replace Codex t2 · GPT-6.1 Sol · ready models only';
-      expect(screen.getByRole('dialog', { name })).toBeTruthy();
-      fireEvent.keyDown(window, { key: 'Escape' });
-      expect(screen.queryByRole('dialog', { name })).toBeNull();
-      expect(onClose).not.toHaveBeenCalled();
-      fireEvent.keyDown(window, { key: 'Escape' });
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
-
-    it('opens the row a new open request names while the card stays mounted', () => {
-      const { reopen } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
-      const expandedRows = () => within(screen.getByTestId('background-workflow-row')).getAllByTestId('multi-model-row')
-        .map((entry) => entry.querySelector('button')?.getAttribute('aria-expanded'));
-      expect(expandedRows()).toEqual(['false', 'true']);
-      reopen({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't1', step: 0 } }, 2);
-      expect(expandedRows()).toEqual(['true', 'false']);
-    });
-
-    // Where the in-chat card is read-only, its drawer card is too: navigation and approvals, no plan or run controls.
-    function expectReadOnly() {
-      const card = screen.getByTestId('background-workflow-row');
-      for (const name of ['Stop', 'Stop all', 'Retry', 'Replace model']) {
-        expect(within(card).queryByRole('button', { name }), name).toBeNull();
-      }
-      expect(within(card).getByRole('button', { name: 'Allow once' })).toBeTruthy();
-      expect(within(card).getByRole('button', { name: 'Open branch →' })).toBeTruthy();
-      expect(within(card).getByRole('button', { name: 'Side by side' })).toBeTruthy();
-    }
-
-    it('is read-only for a Scheduled-only thread', () => {
-      project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
-      const scheduled = nodes();
-      scheduled.root = { ...scheduled.root, scheduledOnlyJobId: 'job-1' };
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()], scheduled);
-      expectReadOnly();
-    });
-
-    it('is read-only for an archived thread', () => {
-      project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
-      Object.assign(project.current.trees[0], { archivedAt: 1 });
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
-      expectReadOnly();
-    });
-
-    it('keeps the controls of a thread that is not read-only', () => {
-      project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
-      const card = screen.getByTestId('background-workflow-row');
-      for (const name of ['Allow once', 'Stop', 'Stop all']) expect(within(card).getByRole('button', { name }), name).toBeTruthy();
-    });
-
-    it('does not list a plan waiting for Start', () => {
-      setup({ nodeId: 'idle' }, [{ ...planRun({ phase: 'proposed', startedAt: undefined }), nodeId: 'idle', status: 'paused', approvals: [] }]);
-      expect(screen.getByText('Nothing is running in this conversation.')).toBeTruthy();
-    });
-
-    it('is the compare skin for a Compare on the workflow engine, not a workflow card', () => {
-      const compare = startedCompareRun({ nodeId: 'root' });
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', compare.id]) } }, [compare]);
-      const row = screen.getByTestId('background-workflow-row');
-      expect(within(row).getByTestId('multi-model-card').querySelector('[data-key="synth"]')).toBeTruthy();
-      expect(within(row).queryAllByTestId('workflow-stage')).toHaveLength(0);
-    });
-  });
-
-  describe('a workflow card', () => {
-    const MODEL = 'global.anthropic.claude-opus-5-5';
-    const runKey = JSON.stringify(['local', 'wfr_1']);
-    type Node = WorkflowRunDtoV1['nodes'][number];
-    const agent = (id: string, title: string, phase: string, patch: Partial<Node> & Pick<Node, 'status'>): Node => ({ id, parentId: phase, kind: 'agent', title, model: MODEL, startedAt: 50, ...patch });
-    function claudeRun(patch: Partial<WorkflowRunDtoV1> = {}): WorkflowRunDtoV1 {
-      return run({
-        runtime: 'claude', name: 'claude-runtime-ultracode-feasibility', description: 'Investigate session-level Ultracode, then verify each slice',
-        actions: ['stop'], usage: { totalTokens: 796_000, toolUses: 254 },
-        nodes: [
-          { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'running' },
-          agent('agent:0', 'investigate:sdk-cli', 'phase:0', { status: 'running', currentTool: 'Bash cd /tmp && ls', prompt: 'Map the SDK.', usage: { totalTokens: 107_000 }, toolCount: 36 }),
-          agent('agent:1', 'investigate:risks', 'phase:0', { status: 'failed', error: '429 rate_limit_error\nexit code 1', endedAt: 2_050 }),
-          agent('agent:2', 'investigate:adapter', 'phase:0', { status: 'completed', result: 'One injection point.', endedAt: 3_050 }),
-          { id: 'phase:1', kind: 'phase', title: 'Verify', status: 'queued' },
-        ],
+  function planRun(patch: Partial<MultiModelRunView> = {}): WorkflowRunDtoV1 {
+    return run({
+      runtime: 'michi', parentToolCallId: null, name: 'Extraction timing', nodes: [], actions: [],
+      approvals: [{ id: 'appr_1', nodeId: 't1@0', title: 'Approve Bash?', detail: 'rg -n x', options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }], requestedAt: 60 }],
+      multiModel: {
+        version: 1, phase: 'running', title: 'Extraction timing', askPreview: 'Per turn or idle?', callerNodeId: 'root', callerMessageId: 'a1',
+        callerRuntimeId: 'claude', callerRuntimeLabel: 'Claude Code', callerModelLabel: 'Opus 5.5', permissionMode: 'ask', reviewRounds: 0,
+        threads: [branch('t1', 'waiting'), branch('t2', 'running')], synthesis: { status: 'pending' }, startedAt: 50,
         ...patch,
-      });
-    }
-    const card = () => screen.getByTestId('background-workflow-row');
-    const leaf = (id: string) => within(card()).getAllByTestId('workflow-node').find((node) => node.getAttribute('data-node-id') === id)!;
-
-    it('shows the live purpose without command chrome, and keeps the command in the expanded detail', () => {
-      const value = claudeRun();
-      value.nodes[1] = { ...value.nodes[1], statusMessage: 'Checking session isolation' };
-      const { handlers } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [value]);
-      showOutputs(card());
-      const row = () => within(leaf('agent:0')).getByRole('button');
-      expect(row().textContent).toContain('Checking session isolation');
-      expect(row().textContent).not.toContain('Bash');
-      expect(row().textContent).not.toContain('cd /tmp');
-      fireEvent.click(row());
-      expect(within(leaf('agent:0')).getByTestId('workflow-node-detail').textContent).toContain('Bash cd /tmp && ls');
-      act(() => handlers[0].onRun({ ...value, revision: 2, nodes: value.nodes.map((node) => node.id === 'agent:0'
-        ? { ...node, statusMessage: undefined, currentTool: 'Read probe.log' } : node) }));
-      expect(row().textContent).toContain('Task: Map the SDK.');
-      expect(row().textContent).not.toContain('Checking session isolation');
+      },
     });
+  }
 
-    it('says what the run is, where it is and who works on it, the shared model once', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(601_000);
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun()]);
-      expect(within(card()).getByTestId('background-workflow-title').textContent).toBe('Claude runtime ultracode feasibility');
-      expect(within(card()).getByTestId('background-workflow-title').getAttribute('title')).toBe('claude-runtime-ultracode-feasibility');
-      expect(card().textContent).toContain('Investigate session-level Ultracode, then verify each slice');
-      expect(stageList(card())).toEqual([['Investigate', 'running'], ['Verify', 'queued']]);
-      expect(currentStage(card()).getAttribute('aria-label')).toBe('Investigate, running, 1/3, 1 failed');
-      expect(within(card()).getByRole('button', { name: 'Stop workflow claude-runtime-ultracode-feasibility' })).toBeTruthy();
-      // Open on its stage, the card counts its agents and keeps their outputs closed until asked for.
-      expect(within(card()).getByTestId('workflow-stage-counts').textContent).toBe('1 failed1 done1 running');
-      expect(nodeIds(card())).toEqual([]);
-      showOutputs(card());
-      // The phase's agents, named without the phase: the failure first, then what runs, then what finished.
-      expect(within(card()).getAllByTestId('workflow-node').map((node) => node.querySelector('button')!.getAttribute('aria-label'))).toEqual([
-        'risks, failed: 429 rate_limit_error',
-        'sdk-cli, running: Task: Map the SDK.',
-        'adapter, done: One injection point.',
-      ]);
-      // The failed row is in sight, so the card does not say it again; another stage shown, it does.
-      expect(card().textContent).not.toContain('× 1 agent failed');
-      // Every row's figure is its time, live while it runs; its tokens are in its detail.
-      expect(leaf('agent:0').textContent).toContain('10m 1s');
-      expect(leaf('agent:0').textContent).not.toContain('107k');
-      // A failure longer than its line opens on its error.
-      expect(within(leaf('agent:1')).getByTestId('workflow-node-detail').textContent).toContain('exit code 1');
-      // Every agent runs one model: the card says it, once.
-      expect(card().textContent!.split('Opus 5.5')).toHaveLength(2);
-      expect(card().textContent).not.toContain(MODEL);
-      expect(card().textContent).toContain('796k tokens · 254 tools');
-      // Verify has not begun: nothing under it to open, so its band is a line, and a click keeps Investigate open.
-      const verify = stageButton(card(), 'Verify');
-      expect(verify.tagName).toBe('DIV');
-      expect(verify.hasAttribute('aria-expanded')).toBe(false);
-      fireEvent.click(verify);
-      expect(currentStage(card()).getAttribute('data-stage-name')).toBe('Investigate');
-      expect(within(card()).getByTestId('background-workflow-agents')).toBeTruthy();
-      // Closed, the card says the failure it no longer shows.
-      fireEvent.click(currentStage(card()));
-      expect(card().textContent).toContain('× 1 agent failed');
-      expect(card().textContent).toContain('risks · 429 rate_limit_error');
-    });
+  it('is a multi-model card, opened on the row the card was clicked at, whose pane actions close the drawer at once', () => {
+    project.actions = { revealNode: vi.fn(() => true), openPanesSideBySide: vi.fn() };
+    const { onClose, closeAtOnce } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
+    const page = screen.getByTestId('background-work-multi');
+    expect(screen.getByRole('heading', { name: 'Extraction timing' })).toBeTruthy();
+    const rows = within(page).getAllByTestId('multi-model-row');
+    expect(rows.map((entry) => entry.querySelector('button')?.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
 
-    it('opens an agent in place, and shows one phase at a time, its failure first', () => {
-      const finished = claudeRun();
-      finished.nodes = [
-        { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'failed' },
-        agent('agent:0', 'investigate:sdk-cli', 'phase:0', { status: 'completed', result: 'Settings work.', endedAt: 4_050 }),
-        agent('agent:1', 'investigate:risks', 'phase:0', { status: 'failed', error: 'Boom.', endedAt: 2_050 }),
-        { id: 'phase:1', kind: 'phase', title: 'Verify', status: 'running' },
-        agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', prompt: 'Verify the SDK claim.', startedAt: 4_050 }),
-      ];
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [finished]);
-      expect(stageList(card())).toEqual([['Investigate', 'failed'], ['Verify', 'running']]);
-      expect(nodeIds(card())).toEqual(['agent:3']);
-      fireEvent.click(stageButton(card(), 'Investigate'));
-      expect(stageButton(card(), 'Investigate').getAttribute('aria-label')).toBe('Investigate, failed, 2 agents, 1 failed');
-      showOutputs(card());
-      expect(nodeIds(card())).toEqual(['agent:1', 'agent:0']);
-      fireEvent.click(stageButton(card(), 'Verify'));
-
-      const verifier = within(leaf('agent:3')).getByRole('button');
-      expect(verifier.getAttribute('aria-expanded')).toBe('false');
-      fireEvent.click(verifier);
-      const detail = within(leaf('agent:3')).getByTestId('workflow-node-detail');
-      expect(detail.textContent).toContain('Verify the SDK claim.');
-      expect(detail.textContent).toContain('Read probe.log');
-    });
-
-    it('lays out a JSON result by its shape, with the stored text behind JSON', () => {
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({ status: 'completed', actions: [], result: '{"docs": [{"file": "/tmp/out/tokens.md", "rules": 34}, {"file": "/tmp/out/mot…' })]);
-      const result = within(card()).getByTestId('workflow-result');
-      expect(within(result).getAllByRole('row').map((row) => row.textContent)).toEqual(['FileRules', '/tmp/out/tokens.md34', '/tmp/out/mot…—']);
-      expect(within(result).getByTestId('result-cut').textContent).toContain('The run keeps the first 128,000 characters of its result.');
-      const toggle = within(card()).getByRole('button', { name: 'JSON' });
-      fireEvent.click(toggle);
-      expect(toggle.getAttribute('aria-pressed')).toBe('true');
-      expect(within(result).queryByTestId('result-value')).toBeNull();
-      expect(result.textContent).toContain('"rules": 34');
-    });
-
-    it('shows a result with a report as the report alone, the rest behind JSON', () => {
-      const result = JSON.stringify({ report: '# Findings\n\nAll read.', verdict: { confirmed: [{ claim: 'Checked twice.' }] } }, null, 2);
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({ status: 'completed', actions: [], result })]);
-      const shown = within(card()).getByTestId('workflow-result');
-      expect(within(shown).getByRole('heading', { name: 'Findings' })).toBeTruthy();
-      expect(shown.textContent).not.toContain('Checked twice.');
-      fireEvent.click(within(card()).getByRole('button', { name: 'JSON' }));
-      expect(shown.textContent).toContain('Checked twice.');
-    });
-
-    it('keeps a JSON result off its row and lays it out in the detail, cut short as Claude previews it', () => {
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({
-        nodes: [
-          { id: 'phase:0', kind: 'phase', title: 'Integrate', status: 'running' },
-          agent('agent:0', 'integrate:backend', 'phase:0', { status: 'running', currentTool: 'Read a.ts' }),
-          agent('agent:1', 'integrate:frontend', 'phase:0', { status: 'completed', result: '{"area":"frontend","changed":[{"path":"a.ts","why":"Item {1}, in …', endedAt: 2_050 }),
-        ],
-      })]);
-      showOutputs(card());
-      const row = within(leaf('agent:1')).getByRole('button');
-      expect(row.getAttribute('aria-label')).toBe('frontend, done');
-      expect(leaf('agent:1').textContent).not.toContain('{');
-      fireEvent.click(row);
-      const value = within(within(leaf('agent:1')).getByTestId('workflow-node-detail')).getByTestId('result-value');
-      expect(value.textContent).toMatch(/^frontendChanged · 1\+a\.ts/);
-      expect(within(value).getByText('Why').nextElementSibling?.textContent).toBe('Item {1}, in …');
-      expect(within(value).getByTestId('result-cut').textContent).toContain("Claude shares a preview of each agent's result.");
-    });
-
-    it("gives a phase's one agent, named as the phase, its line alone with its time", () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(191_050);
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({
-        nodes: [
-          { id: 'phase:0', kind: 'phase', title: 'Synthesize', status: 'running' },
-          agent('agent:0', 'synthesize', 'phase:0', { status: 'running', currentTool: 'Bash sed -n 1p a.md' }),
-        ],
-      })]);
-      expect(within(leaf('agent:0')).getByRole('button').getAttribute('aria-label')).toBe('synthesize, running: Working…');
-      // The band says its name; the row says what it does and for how long, the stage no second time.
-      expect(leaf('agent:0').textContent).toBe('Working…3m 11s');
-      expect(card().querySelector('.wf-stage-time')).toBeNull();
-    });
-
-    it("keeps a phase's one agent's time on its row alone", () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(191_050);
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({
-        nodes: [
-          { id: 'phase:0', kind: 'phase', title: 'Shell', status: 'running' },
-          agent('agent:0', 'shell+build tools', 'phase:0', { status: 'running', currentTool: 'Bash npx shiki' }),
-        ],
-      })]);
-      expect(within(leaf('agent:0')).getByRole('button').textContent).toContain('3m 11s');
-      expect(card().querySelector('.wf-stage-time')).toBeNull();
-    });
-
-    it('keeps the time of a stage of several agents beside Show outputs', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(191_050);
-      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun()]);
-      expect(card().querySelector('.wf-stage-time')?.textContent).toBe('3m 11s');
-      showOutputs(card());
-      expect(card().querySelector('.wf-stage-time')?.textContent).toBe('3m 11s');
-    });
-
-    it('opens a closed card on the phase clicked, shows another when picked, and closes on the one it shows', () => {
-      setup({ nodeId: 'root' }, [claudeRun({
-        nodes: [
-          { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'completed' },
-          agent('agent:0', 'investigate:sdk-cli', 'phase:0', { status: 'completed', result: 'Settings work.', endedAt: 4_050 }),
-          { id: 'phase:1', kind: 'phase', title: 'Verify', status: 'running' },
-          agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', startedAt: 4_050 }),
-        ],
-      })]);
-      const investigate = () => within(card()).getByRole('button', { name: 'Investigate, done' });
-      const verify = () => within(card()).getByRole('button', { name: 'Verify, running, 0/1' });
-      const pressed = () => [investigate(), verify()].map((phase) => phase.getAttribute('aria-expanded'));
-      expect(pressed()).toEqual(['false', 'false']);
-      expect(nodeIds(card())).toEqual([]);
-      fireEvent.click(investigate());
-      expect(pressed()).toEqual(['true', 'false']);
-      expect(nodeIds(card())).toEqual(['agent:0']);
-      fireEvent.click(verify());
-      expect(pressed()).toEqual(['false', 'true']);
-      expect(nodeIds(card())).toEqual(['agent:3']);
-      fireEvent.click(verify());
-      expect(pressed()).toEqual(['false', 'false']);
-      expect(nodeIds(card())).toEqual([]);
-    });
-
-    it('opens the phase an agent failed in from the failure line', () => {
-      const failing = claudeRun();
-      failing.nodes = [
-        { id: 'phase:0', kind: 'phase', title: 'Investigate', status: 'failed' },
-        agent('agent:0', 'investigate:sdk-cli', 'phase:0', { status: 'completed', result: 'Settings work.', endedAt: 4_050 }),
-        agent('agent:1', 'investigate:risks', 'phase:0', { status: 'failed', error: 'Boom.', endedAt: 2_050 }),
-        { id: 'phase:1', kind: 'phase', title: 'Verify', status: 'running' },
-        agent('agent:3', 'verify:sdk-cli', 'phase:1', { status: 'running', currentTool: 'Read probe.log', startedAt: 4_050 }),
-      ];
-      setup({ nodeId: 'root' }, [failing]);
-      expect(nodeIds(card())).toEqual([]);
-      fireEvent.click(within(card()).getByRole('button', { name: 'View' }));
-      expect(currentStage(card()).getAttribute('data-stage-name')).toBe('Investigate');
-      expect(currentStage(card()).getAttribute('aria-expanded')).toBe('true');
-      expect(within(leaf('agent:1')).getByTestId('workflow-node-detail').textContent).toContain('Boom.');
-      // Its row in sight, the failure line steps back.
-      expect(within(card()).queryByRole('button', { name: 'View' })).toBeNull();
-    });
-
-    it('leads a finished run with its result and keeps its inputs and log behind the footer', () => {
-      // Launched by the latest reply, so it stays listed once finished.
-      const latest = nodes();
-      latest.root = chat('root', 'Root chat', latest.root.messages.map((message) => (message.id === 'a2'
-        ? { ...message, toolCalls: [{ id: 'tool-wf2', title: 'Workflow', status: 'completed' }] }
-        : message)), { status: 'streaming' });
-      const { api } = setup({ nodeId: 'root' }, [run({
-        parentToolCallId: 'tool-wf2', status: 'completed', actions: [], result: '**All read.**', definition: '{"files":["alpha","beta"]}', endedAt: 950,
-        nodes: [{ id: 'alpha', kind: 'step', title: 'alpha', status: 'completed', result: 'ALPHA' }],
-        log: [{ at: 60, text: 'alpha done', nodeId: 'alpha' }],
-      })], latest);
-      expect(within(card()).getByTestId('workflow-result').textContent).toContain('All read.');
-      // The result is .prose, which index.css gives the palette's colours (proseColors.css.test.js).
-      expect(within(card()).getByTestId('workflow-result').querySelector('.prose')).toBeTruthy();
-      expect(stageList(card())).toEqual([['alpha', 'done']]);
-      expect(api.get).not.toHaveBeenCalled();
-      // Open, the card's last line holds its inputs and log; the bulk snapshot may trim them, so the full run is fetched.
-      fireEvent.click(currentStage(card()));
-      expect(api.get).toHaveBeenCalledWith('local', 'wfr_1');
-      fireEvent.click(within(card()).getByRole('button', { name: 'Inputs' }));
-      expect(within(card()).getByTestId('workflow-definition').textContent).toBe('{"files":["alpha","beta"]}');
-      fireEvent.click(within(card()).getByRole('button', { name: 'Log 1' }));
-      expect(within(card()).queryByTestId('workflow-definition')).toBeNull();
-      expect(within(card()).getByRole('list', { name: 'Workflow messages' }).textContent).toContain('alpha done');
-    });
-
-    it('closes the scope menu on Escape without closing the drawer', () => {
-      const { onClose } = setup({ nodeId: 'root' });
-      fireEvent.click(scopeButton());
-      expect(screen.getByRole('menuitemradio', { name: 'This chat' }).getAttribute('aria-checked')).toBe('true');
-      expect(screen.getByRole('menuitemradio', { name: 'Whole thread' }).getAttribute('aria-checked')).toBe('false');
-      fireEvent.keyDown(window, { key: 'Escape' });
-      expect(screen.queryByRole('menu')).toBeNull();
-      expect(onClose).not.toHaveBeenCalled();
-      fireEvent.keyDown(window, { key: 'Escape' });
-      expect(onClose).toHaveBeenCalledTimes(1);
-    });
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Open branch →' }));
+    expect(project.actions.revealNode).toHaveBeenCalledWith('child', { messageId: undefined });
+    expect(closeAtOnce).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(page).getByRole('button', { name: 'Side by side' }));
+    expect(project.actions.openPanesSideBySide).toHaveBeenCalledWith('root', ['child', 'child']);
+    expect(closeAtOnce).toHaveBeenCalledTimes(2);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  describe('on a phone', () => {
-    const desktopWidth = window.innerWidth;
-    beforeEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }); });
-    afterEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: desktopWidth }); });
+  it('closes the Replace model picker on Escape without closing the drawer', async () => {
+    const failed = planRun();
+    failed.multiModel!.threads[1] = { ...failed.multiModel!.threads[1], steps: [{ kind: 'answer', round: 0, status: 'failed', startedAt: 50, endedAt: 90, error: 'Boom' }] };
+    const { onClose } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [failed]);
+    await act(async () => { fireEvent.click(within(screen.getByTestId('multi-model-failed')).getByRole('button', { name: 'Replace model' })); });
+    const name = 'Replace Codex t2 · GPT-6.1 Sol · ready models only';
+    expect(screen.getByRole('dialog', { name })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 
-    it('gives each subagent row its name and time on one line, its type under it', () => {
-      setup({ nodeId: 'root' });
+  it('opens the row a new open request names while the card stays mounted', () => {
+    const { reopen } = setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
+    const expandedRows = () => within(screen.getByTestId('background-workflow-row')).getAllByTestId('multi-model-row')
+      .map((entry) => entry.querySelector('button')?.getAttribute('aria-expanded'));
+    expect(expandedRows()).toEqual(['false', 'true']);
+    reopen({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't1', step: 0 } }, 2);
+    expect(expandedRows()).toEqual(['true', 'false']);
+  });
 
-      const running = subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'latest-running')!;
-      expect(running.getAttribute('data-stacked')).toBe('true');
-      // Nothing under it: what it does now opens with its detail.
-      expect(running.querySelectorAll('[data-row-line]')).toHaveLength(1);
-      expect(running.textContent).not.toContain('Read src/auth.ts');
-      const background = subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'old-bg')!;
-      const [head, sub] = Array.from(background.querySelectorAll('[data-row-line]'));
-      expect(head.textContent).toContain('Scan the repo.');
-      expect(sub.textContent).toBe('Scanner');
+  // Where the in-chat card is read-only, its drawer card is too: navigation and approvals, no plan or run controls.
+  function expectReadOnly() {
+    const page = screen.getByTestId('background-work-multi');
+    for (const name of ['Stop', 'Stop all', 'Retry', 'Replace model']) {
+      expect(within(page).queryByRole('button', { name }), name).toBeNull();
+    }
+    expect(within(page).getByRole('button', { name: 'Allow once' })).toBeTruthy();
+    expect(within(page).getByRole('button', { name: 'Open branch →' })).toBeTruthy();
+    expect(within(page).getByRole('button', { name: 'Side by side' })).toBeTruthy();
+  }
 
-      // A workflow is the same card, full width.
-      const workflow = screen.getByTestId('background-workflow-row');
-      expect(within(workflow).getByTestId('background-workflow-title').textContent).toBe('Probe');
-      expect(stageList(workflow)).toEqual([['alpha', 'done'], ['beta', 'running']]);
+  it('is read-only for a Scheduled-only thread', () => {
+    project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
+    const scheduled = nodes();
+    scheduled.root = { ...scheduled.root, scheduledOnlyJobId: 'job-1' };
+    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()], scheduled);
+    expectReadOnly();
+  });
 
-      // Still one button per item, expanding in place.
-      fireEvent.click(within(running).getByRole('button', { expanded: false }));
-      expect(within(running).getByTestId('subagent-detail')).toBeTruthy();
-    });
+  it('is read-only for an archived thread', () => {
+    project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
+    Object.assign(project.current.trees[0], { archivedAt: 1 });
+    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
+    expectReadOnly();
+  });
+
+  it('keeps the controls of a thread that is not read-only', () => {
+    project.actions = { selectProject: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), activateTree: vi.fn(), setFocusedNodeId: vi.fn(), openPanesSideBySide: vi.fn() };
+    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey, threadKey: 't2', step: 0 } }, [planRun()]);
+    const page = screen.getByTestId('background-work-multi');
+    for (const name of ['Allow once', 'Stop', 'Stop all']) expect(within(page).getByRole('button', { name }), name).toBeTruthy();
+  });
+
+  it('does not list a plan waiting for Start', () => {
+    setup({ nodeId: 'idle' }, [{ ...planRun({ phase: 'proposed', startedAt: undefined }), nodeId: 'idle', status: 'paused', approvals: [] }]);
+    expect(screen.getByText('Nothing running in this chat')).toBeTruthy();
+  });
+
+  it('is the compare skin for a Compare on the workflow engine, not a workflow card', () => {
+    const compare = startedCompareRun({ nodeId: 'root' });
+    setup({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', compare.id]) } }, [compare]);
+    const row = screen.getByTestId('background-work-multi');
+    expect(within(row).getByTestId('multi-model-card').querySelector('[data-key="synth"]')).toBeTruthy();
+    expect(within(row).queryAllByTestId('workflow-stage')).toHaveLength(0);
+  });
+});
+
+describe('on a phone', () => {
+  const desktopWidth = window.innerWidth;
+  beforeEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }); });
+  afterEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: desktopWidth }); });
+
+  it('is the same list with a ×, and Back goes one level up', () => {
+    const { onClose } = setup({ nodeId: 'root' });
+    expect(screen.getByRole('dialog', { name: 'Background work' }).hasAttribute('data-phone')).toBe(true);
+    expect(rowIds()).toEqual(['wfr_1', 'old-bg', 'latest-running']);
+    openRow(/^Running: Explore/);
+    back();
+    expect(screen.getByTestId('background-work-list')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

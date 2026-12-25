@@ -5,9 +5,8 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 
 /**
  * Finished workflow runs arrive on the stream as summaries (`partial`): the
- * Background work drawer mounts the cards of its first screen, reads a
- * summary card's run whole once the card is on screen, and mounts the cards
- * further down as they scroll into view.
+ * Background work drawer lists them from the summaries and reads a run whole
+ * once it is opened.
  */
 
 const COUNT = 12;
@@ -62,29 +61,29 @@ test('the finished summary keeps both counts inline and opens from the whole row
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
   const message = page.locator('[data-msg-id="answer"]');
-  const head = message.getByRole('button', { name: 'Workflows: 4 done, 1 stopped' });
+  const head = message.getByRole('button', { name: 'Workflows 4 done, 1 stopped' });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(head).toBeVisible();
     const header = await head.boundingBox();
     const done = await head.getByText('4 done', { exact: true }).boundingBox();
     const stopped = await head.getByText('1 stopped', { exact: true }).boundingBox();
-    const check = await head.locator('[data-status="completed"] svg').boundingBox();
-    const chevron = await head.locator('.workflow-fold__chevron').boundingBox();
+    const icon = await head.locator('.work-row__glyph svg').boundingBox();
+    const chevron = await head.locator('.work-row__chev').boundingBox();
     expect(Math.abs(done!.y - stopped!.y)).toBeLessThan(2);
-    expect(Math.abs(check!.y + check!.height / 2 - done!.y - done!.height / 2)).toBeLessThan(2);
-    expect(chevron!.x - stopped!.x - stopped!.width).toBeLessThan(20);
+    expect(Math.abs(icon!.y + icon!.height / 2 - done!.y - done!.height / 2)).toBeLessThan(2);
+    expect(header!.x + header!.width - chevron!.x - chevron!.width).toBeLessThan(6);
     await head.click({ position: { x: header!.width - 4, y: header!.height / 2 } });
     const rows = message.getByRole('list', { name: 'Finished workflow runs' }).getByRole('button');
     await expect(rows).toHaveCount(5);
-    await expect(rows.first()).toHaveAccessibleName('Open workflow audit-4, stopped');
+    await expect(rows.first()).toHaveAccessibleName(/^Stopped: Audit 4/);
     await head.press('Space');
     await expect(head).toHaveAttribute('aria-expanded', 'false');
     await expect(rows).toHaveCount(0);
   }
 });
 
-test('the drawer mounts its first screen, reads summaries whole on screen and mounts the rest on scroll', async ({ page }) => {
+test('the drawer lists finished runs from their summaries, and reads a run whole when it is opened', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const fetched: string[] = [];
   const errors: string[] = [];
@@ -112,32 +111,28 @@ test('the drawer mounts its first screen, reads summaries whole on screen and mo
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
 
-  // The drawer opened from the oldest run's line: its card is at the top.
+  // The drawer opened from the oldest run's line: inside it, read whole.
   const message = page.locator('[data-msg-id="answer"]');
-  await message.getByRole('button', { name: /^Workflows: / }).click();
-  await message.getByRole('button', { name: 'Open workflow audit-0, completed' }).click();
+  await message.getByRole('button', { name: /^Workflows / }).click();
+  await message.getByRole('button', { name: /^Done: Audit 0/ }).click();
+  await message.getByRole('button', { name: 'Open in Background work' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
-  const cards = drawer.getByTestId('background-workflow-row');
-  const placeholders = drawer.getByTestId('background-workflow-placeholder');
-  await expect(cards.first()).toHaveAttribute('aria-label', 'Workflow audit-0, done');
-  await expect(placeholders).toHaveCount(COUNT - 4);
-
-  // The card on screen reads its run whole: the finding replaces the preview.
-  await expect(cards.first().getByTestId('result-value')).toContainText('WHOLE_0');
+  const run = drawer.getByTestId('background-work-workflow');
+  await expect(run.getByTestId('background-work-head')).toContainText('Audit 0');
+  await expect(run.getByTestId('result-value')).toContainText('WHOLE_0');
   expect(fetched).toContain('wfr_0');
   expect(fetched).not.toContain(`wfr_${COUNT - 1}`);
 
-  // Scrolling down mounts the rest, and each reads its run once on screen.
-  const list = drawer.getByTestId('background-work-list');
-  const atBottom = () => list.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 1);
-  for (let step = 0; step < 30 && (await placeholders.count() > 0 || !await atBottom()); step += 1) {
-    await list.evaluate((element) => element.scrollBy(0, element.clientHeight * 0.8));
-    await page.waitForTimeout(50);
-  }
-  await expect(placeholders).toHaveCount(0);
-  await expect(cards).toHaveCount(COUNT);
-  await expect(cards.last().getByTestId('result-value')).toContainText(`WHOLE_${COUNT - 1}`);
-  expect(new Set(fetched).size).toBeLessThanOrEqual(COUNT);
+  // The list needs no run whole: its rows are drawn from the summaries.
+  const before = fetched.length;
+  await drawer.getByRole('button', { name: 'Back to All' }).click();
+  await drawer.getByTestId('background-work-done').click();
+  await expect(drawer.getByTestId('background-work-row')).toHaveCount(COUNT);
+  await drawer.getByTestId('background-work-row').last().scrollIntoViewIfNeeded();
+  expect(fetched).toHaveLength(before);
+  await drawer.getByTitle(`Audit ${COUNT - 1}`, { exact: true }).click();
+  await expect(run.getByTestId('result-value')).toContainText(`WHOLE_${COUNT - 1}`);
+  expect(new Set(fetched).size).toBeLessThanOrEqual(3);
   expect(errors).toEqual([]);
 });
 
@@ -221,11 +216,12 @@ test("the drawer opened on a run keeps its header in view when the run's clipped
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
   // The one finished run is a line under the reply, not a card.
-  await page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-line').getByRole('button', { name: 'Open workflow audit-0, completed' }).click();
+  const line = page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-line');
+  await line.getByRole('button', { name: /^Done: Audit 0/ }).click();
+  await line.getByRole('button', { name: 'Open in Background work' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
-  const card = drawer.getByTestId('background-workflow-row');
-  await expect(card.getByRole('button', { name: 'Show full result' })).toBeVisible();
-  // Opening on the card scrolls the list to it; the panel itself stays put.
+  await expect(drawer.getByTestId('background-work-workflow').getByTestId('workflow-result')).toBeVisible();
+  // Only the page inside scrolls; the panel itself stays put.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await drawer.evaluate((element) => element.scrollTop)).toBe(0);
   const panel = await drawer.boundingBox();

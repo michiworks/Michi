@@ -11,21 +11,21 @@ import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { DUR, EASE } from '../../motion/tokens';
 import { useFresh } from '../../motion/useFresh';
 import { useApprovalArm } from './approvalArm';
-import { approvalDesktopChoices, permissionWeightLook } from './permissionCopy';
+import { approvalChoices, permissionWeightLook } from './permissionCopy';
 import { isImeComposing } from '../../lib/ime';
 import MarkdownContent from '../MarkdownContent';
 import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../markdownProse';
-import { ChatIcon, CheckIcon } from './icons';
-import { NeedsYouChip } from './chatBlocks/NeedsYouChip';
-import { WORKFLOW_NEEDS_YOU_CHIP } from './workflows/workflowPresentation';
-import { ApprovalBody, drawsApproval } from './chatBlocks/ApprovalBody';
+import { CardBody, CardHead, QaRow } from './chatBlocks/ChatBlockCard';
+import { CHAT_BLOCK_STRINGS } from './chatBlocks/chatBlockLocale';
+import { ApprovalBody, ApprovalTitle, drawsApproval } from './chatBlocks/ApprovalBody';
 import { ApprovalTextDiff } from './chatBlocks/ApprovalTextDiff';
 import { Button } from '../ui/controls';
 import { QuestionContext } from './chatBlocks/QuestionContext';
-import { areShortOptions, askOf, recommendedOf } from './chatBlocks/questionText';
+import { askOf, recommendedOf } from './chatBlocks/questionText';
 import { tileStyle } from './chatBlocks/cardTiles';
 import { InlineMarkdownParagraphs } from './content/page/blocks/text';
 import { answerOf, blankValue, isMissing, type FieldRaw } from './content/page/vendor-blocks/src/desk/blocks/catalog/interactive/fieldValues';
+import './ChatBlocksView.css';
 import './UserInputBanner.css';
 
 /** A question's form field (a number, a slider, a time...): Mantine, loaded the first time a card has one. */
@@ -308,50 +308,57 @@ function questionName(text: string, shape: QuestionShape): string {
   }
 }
 
+/** How a question's title reads: bold where it is one, as prose or Markdown where the whole question stands there. */
+const TITLE_CLASS: Partial<Record<QuestionShape['kind'], string>> = { markdown: 'ask-card-qtext ask-card-qmarkdown', prose: 'ask-card-qprose' };
+
 /**
- * The question's body under its top row, first match wins: an approval's
- * title and facts; Michi's own message approval, its message whole in a box;
- * fenced code as Markdown; a long question's ask with its context under it;
- * a long text with no ask as prose; anything else as the title.
+ * What stands beside the waiting mark: an approval's title line, a long
+ * question's ask, else the whole question (fenced code as Markdown, a long
+ * text with no ask as prose).
  */
-function QuestionBody({ text, shape, focusable, onResize }: {
-  text: string;
+function QuestionTitle({ text, shape }: { text: string; shape: QuestionShape }) {
+  switch (shape.kind) {
+    case 'facts':
+    case 'message': return shape.title;
+    case 'markdown': return <MarkdownContent text={text} className={TERM_PROSE_CLASS} style={INHERIT_PROSE_STYLE} features={QUESTION_MARKDOWN} />;
+    default: return <InlineMarkdownParagraphs text={shape.kind === 'ask' ? shape.ask : text} />;
+  }
+}
+
+/** What a question says under its title: an approval's facts, the whole message Michi asks to send, a long question's context. */
+function QuestionBody({ shape, focusable, onResize }: {
   shape: QuestionShape;
   focusable: boolean;
   onResize?: () => void;
 }) {
   switch (shape.kind) {
     case 'facts': return (
-      <>
-        <span className="ask-card-qtitle">{shape.title}</span>
-        <div className="ask-card-details">
-          {shape.details.map((detail, i) => detail.label ? detail.quoted && detail.before !== undefined ? (
-            <div key={i} className="ask-card-detail is-diff">
-              <ApprovalTextDiff label={detail.label} before={detail.before} after={detail.value} />
-            </div>
-          ) : (
-            <div key={i} className={`ask-card-detail${detail.quoted ? ' is-quoted' : ''}`}>
-              <span className="ask-card-detail-label">{detail.label}</span>
-              {detail.before === undefined ? (
-                <DetailText className="ask-card-detail-value" text={detail.value} focusable={focusable} onResize={onResize} />
-              ) : (
-                <ChangeValue
-                  before={detail.before}
-                  after={detail.value}
-                  focusable={focusable}
-                  onResize={onResize}
-                />
-              )}
-            </div>
-          ) : (
-            <div key={i} className="ask-card-detail is-note">{detail.value}</div>
-          ))}
-        </div>
-      </>
+      <div className="ask-card-details">
+        {shape.details.map((detail, i) => detail.label ? detail.quoted && detail.before !== undefined ? (
+          <div key={i} className="ask-card-detail is-diff">
+            <ApprovalTextDiff label={detail.label} before={detail.before} after={detail.value} />
+          </div>
+        ) : (
+          <div key={i} className={`ask-card-detail${detail.quoted ? ' is-quoted' : ''}`}>
+            <span className="ask-card-detail-label">{detail.label}</span>
+            {detail.before === undefined ? (
+              <DetailText className="ask-card-detail-value" text={detail.value} focusable={focusable} onResize={onResize} />
+            ) : (
+              <ChangeValue
+                before={detail.before}
+                after={detail.value}
+                focusable={focusable}
+                onResize={onResize}
+              />
+            )}
+          </div>
+        ) : (
+          <div key={i} className="ask-card-detail is-note">{detail.value}</div>
+        ))}
+      </div>
     );
     case 'message': return (
       <>
-        <span className="ask-card-qtitle">{shape.title}</span>
         {shape.notes && <QuestionContext text={shape.notes} focusable={focusable} onResize={onResize} />}
         {/* What the user approves is exactly what the other thread gets: never folded. */}
         <div className="ask-card-msg">
@@ -362,46 +369,14 @@ function QuestionBody({ text, shape, focusable, onResize }: {
         </div>
       </>
     );
-    case 'markdown': return (
-      <div className="ask-card-qtext ask-card-qmarkdown">
-        <MarkdownContent text={text} className={TERM_PROSE_CLASS} style={INHERIT_PROSE_STYLE} features={QUESTION_MARKDOWN} />
-      </div>
-    );
-    case 'ask': return (
-      <>
-        <div className="ask-card-qtitle"><InlineMarkdownParagraphs text={shape.ask} /></div>
-        <QuestionContext text={shape.context} focusable={focusable} onResize={onResize} />
-      </>
-    );
-    case 'prose': return <div className="ask-card-qprose"><InlineMarkdownParagraphs text={text} /></div>;
-    default: return <div className="ask-card-qtitle"><InlineMarkdownParagraphs text={text} /></div>;
+    case 'ask': return <QuestionContext text={shape.context} focusable={focusable} onResize={onResize} />;
+    default: return null;
   }
 }
 
-/**
- * The waiting state first, then the question at the card's full width.
- */
-function QuestionHeader({ text, header, shape, multiSelect, focusable, onResize }: {
-  text: string;
-  header?: string;
-  shape: QuestionShape;
-  multiSelect?: boolean;
-  focusable: boolean;
-  onResize?: () => void;
-}) {
-  return (
-    <div className="ask-card-qheader">
-      <div className="ask-card-meta">
-        <span className="ask-card-status">
-          <span className="ask-card-status-dot" aria-hidden="true" />
-          {WORKFLOW_NEEDS_YOU_CHIP.label}
-        </span>
-        {header && <span className="ask-card-kicker">{header}</span>}
-      </div>
-      <QuestionBody text={text} shape={shape} focusable={focusable} onResize={onResize} />
-      {multiSelect && <span className="ask-card-hint">Select all that apply</span>}
-    </div>
-  );
+/** The question beside the waiting mark, on the chat cards' head (CardHead). */
+function QuestionHead({ text, shape }: { text: string; shape: QuestionShape }) {
+  return <CardHead waiting title={<QuestionTitle text={text} shape={shape} />} titleClass={TITLE_CLASS[shape.kind] ?? 'ask-card-qtitle'} />;
 }
 
 /**
@@ -721,30 +696,24 @@ function shownAnswer(q: UserInputRequest['questions'][number], answer: string): 
 }
 
 /**
- * Each question as one row on the card grammar: a check, the question in the
- * quieter ink → the answer in full. Nothing answered (skipped, the turn
- * ended, answered in the chat) says so in muted words, after a muted mark.
- * A long question without a header goes by its ask.
+ * Each question as the chat cards' answered row (QaRow): a muted check, the
+ * question → the answer in full. Nothing answered (skipped, the turn ended,
+ * answered in the chat) says so in muted words, after a muted mark. A long
+ * question without a header goes by its ask. What is stored of a question has
+ * no time, so the row shows none.
  */
 function ReceiptBody({ userInput, answeredInChat = false }: { userInput: UserInputRequest; answeredInChat?: boolean }) {
   const { questions, answers } = userInput;
   return questions.map((q, i) => {
     const answer = answers.length ? shownAnswer(q, answerFor(userInput, q, i)) : '';
-    const quiet = !answer
-      ? (answers.length ? '(skipped)' : userInput.interrupted ? '(not answered before the turn ended)' : answeredInChat ? 'Answered in chat' : '(skipped)')
-      : null;
+    const inChat = answeredInChat && !answers.length;
+    const quiet = answer ? null
+      : !answers.length && userInput.interrupted ? 'Not answered before the turn ended'
+        : inChat ? CHAT_BLOCK_STRINGS.answeredInChat : CHAT_BLOCK_STRINGS.skipped;
     // An approval goes by what it acted on; declining it takes the quiet mark, as nothing happened.
     const question = q.approval?.subject || q.header || askOf(q.question)?.ask || q.question;
     const declined = !!q.approval && answer === q.approval.decline;
-    return (
-      <div key={q.id ?? i} className="ask-qa-pair">
-        {quiet || declined ? (answeredInChat && !answers.length ? <ChatIcon size="sm" className="ask-qa-mark" /> : <span className="ask-qa-mark ask-qa-mark--dot" aria-hidden="true"><span className="term-dot-i" /></span>)
-          : <CheckIcon size="sm" className="ask-qa-check" />}
-        <span className="ask-qa-question" title={question}>{question}</span>
-        <span className="ask-qa-sep" aria-hidden="true">→</span>
-        <span className={`ask-qa-answer${quiet ? ' skipped' : ''}`} title={answer || undefined}>{quiet ?? answer}</span>
-      </div>
-    );
+    return <QaRow key={q.id ?? i} question={question} answer={quiet ?? answer} quiet={!!quiet} mark={inChat ? 'chat' : quiet || declined ? 'none' : 'done'} />;
   });
 }
 
@@ -765,8 +734,10 @@ export function ResolvedUserInput({ userInput, answeredInChat = false }: { userI
   }, [requestId, interactionId]);
 
   return (
-    <div ref={cardRef} className="ask-card ask-resolved">
-      <div className="ask-card-body"><ReceiptBody userInput={userInput} answeredInChat={answeredInChat} /></div>
+    <div className="ask-frame">
+      <div ref={cardRef} className="ask-card chat-ground ask-resolved">
+        <div className="ask-card-body"><ReceiptBody userInput={userInput} answeredInChat={answeredInChat} /></div>
+      </div>
     </div>
   );
 }
@@ -788,11 +759,10 @@ export default function UserInputBanner(props: UserInputBannerProps) {
 
 /**
  * Michi's own approval of one action. Its choices are the buttons, in the
- * permission slot's order and weights. On the desktop (owner 2026-12-23,
- * permissionCopy approvalDesktopChoices): the approving one as the primary
- * (danger for a delete), the decline beside it, then any other (send, and
- * stop asking) as small words. On the phone: the quiet decline, the approving
- * one, then any other. None takes the focus.
+ * permission slot's order and weights, on the desktop and the phone (owner
+ * 2026-12-23, permissionCopy approvalChoices): the approving one as the
+ * primary (danger for a delete), the decline beside it, then any other
+ * (send, and stop asking) as small words. None takes the focus.
  * Another message in the chat still answers it as it answers any question
  * (Answered in chat).
  */
@@ -805,15 +775,10 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
   const mayAnswer = useApprovalArm(userInput.interactionId ?? userInput.requestId, enter);
   const busy = sending !== null ? true : undefined;
   const others = question.options.map((option) => option.label).filter((label) => label !== approval.approve && label !== approval.decline);
-  const phone = usePhoneLayout();
-  const choices = phone
-    ? [approval.decline, approval.approve, ...others].map((label) => ({
-      label, variant: label === approval.decline ? 'ghost' as const : label === approval.approve ? 'primary' as const : 'secondary' as const, className: 'ask-approval-choice',
-    }))
-    : approvalDesktopChoices(approval, others).map(({ label, weight }) => {
-      const look = permissionWeightLook(weight);
-      return { label, variant: look.variant, className: `ask-approval-choice ${look.className}` };
-    });
+  const choices = approvalChoices(approval, others).map(({ label, weight }) => {
+    const look = permissionWeightLook(weight);
+    return { label, variant: look.variant, className: `ask-approval-choice ${look.className}` };
+  });
 
   const choose = (label: string, event: React.MouseEvent) => {
     // Only a single click answers, and not one that lands as the card arrives.
@@ -822,50 +787,51 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
   };
 
   return (
-    <motion.div
-      ref={cardRef}
-      className="ask-card ask-approval"
-      data-answering={busy ? 'true' : undefined}
-      initial={enter ? { opacity: 0, y: 6 } : false}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: DUR.decay, ease: ASK_EASE }}
-    >
-      <div className="ask-card-qheader">
-        <div className="ask-card-meta">
-          <span className="ask-card-kicker">{question.header || 'Approval'}</span>
-          <NeedsYouChip />
-        </div>
+    <div className="ask-frame">
+      <motion.div
+        ref={cardRef}
+        className="ask-card chat-ground ask-approval"
+        data-answering={busy ? 'true' : undefined}
+        initial={enter ? { opacity: 0, y: 6 } : false}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: DUR.decay, ease: ASK_EASE }}
+      >
         {drawsApproval(approval)
-          ? <ApprovalBody approval={approval} folded={approval.body && <DetailText className="ask-card-detail-value" text={approval.body.text} focusable />} />
-          : <QuestionBody text={question.question} shape={shape} focusable />}
-      </div>
-      {!readOnly && (
-        <div className="ask-card-footer">
-          {approval.note && drawsApproval(approval) && <span className="ask-approval-note" title={approval.note}>{approval.note}</span>}
-          <div className="ask-card-actions" role="group" aria-label={approval.subject ? `${approval.verb ?? 'Approve'} ${approval.subject}` : questionName(question.question, shape)}>
-            {choices.map(({ label, variant, className }) => {
-              const approving = label === approval.approve;
-              return (
-                <Button
-                  key={label}
-                  variant={variant}
-                  danger={approving && approval.danger}
-                  size="decision"
-                  className={className}
-                  busy={sending === label}
-                  busyLabel={`${label}…`}
-                  aria-disabled={busy}
-                  data-ask-fade={busy && sending !== label ? '' : undefined}
-                  onClick={(event) => choose(label, event)}
-                >
-                  {label}
-                </Button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </motion.div>
+          ? <CardHead waiting title={<ApprovalTitle approval={approval} />} titleClass="ask-card-qtitle" />
+          : <QuestionHead text={question.question} shape={shape} />}
+        <CardBody>
+          {drawsApproval(approval)
+            ? <ApprovalBody approval={approval} folded={approval.body && <DetailText className="ask-card-detail-value" text={approval.body.text} focusable />} />
+            : <QuestionBody shape={shape} focusable />}
+          {!readOnly && (
+            <div className="ask-card-footer">
+              {approval.note && drawsApproval(approval) && <span className="ask-approval-note" title={approval.note}>{approval.note}</span>}
+              <div className="ask-card-actions" role="group" aria-label={approval.subject ? `${approval.verb ?? 'Approve'} ${approval.subject}` : questionName(question.question, shape)}>
+                {choices.map(({ label, variant, className }) => {
+                  const approving = label === approval.approve;
+                  return (
+                    <Button
+                      key={label}
+                      variant={variant}
+                      danger={approving && approval.danger}
+                      size="decision"
+                      className={className}
+                      busy={sending === label}
+                      busyLabel={`${label}…`}
+                      aria-disabled={busy}
+                      data-ask-fade={busy && sending !== label ? '' : undefined}
+                      onClick={(event) => choose(label, event)}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </CardBody>
+      </motion.div>
+    </div>
   );
 }
 
@@ -1184,197 +1150,192 @@ function QuestionAsk({ nodeId, userInput, onSubmit, onSkip, readOnly = false }: 
   };
 
   return (
-    <motion.div
-      ref={cardRef}
-      className="ask-card ask-question-card"
-      data-answering={answering ? 'true' : undefined}
-      initial={enter ? { opacity: 0, y: 6 } : false}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: DUR.decay, ease: ASK_EASE }}
-    >
-      <div
-        ref={viewportRef}
-        className="ask-viewport"
-        style={viewH != null ? { height: viewH } : undefined}
-        data-animate={slideAnim ? 'true' : undefined}
-        aria-live="polite"
+    <div className="ask-frame">
+      <motion.div
+        ref={cardRef}
+        className="ask-card chat-ground ask-question-card"
+        data-answering={answering ? 'true' : undefined}
+        initial={enter ? { opacity: 0, y: 6 } : false}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: DUR.decay, ease: ASK_EASE }}
       >
         <div
-          className="ask-track"
-          style={{ transform: `translate3d(${-trackX}px, 0, 0)` }}
+          ref={viewportRef}
+          className="ask-viewport"
+          style={viewH != null ? { height: viewH } : undefined}
           data-animate={slideAnim ? 'true' : undefined}
+          aria-live="polite"
         >
-          {questions.map((question, qi) => {
-            const active = qi === safeIdx;
-            const qSelections = selections.get(qi) ?? new Set<string>();
-            const qOther = otherTexts.get(qi) ?? '';
-            /** Other is part of the answer (its text may be kept while it is off). */
-            const otherOn = otherAnswer(qi).length > 0;
-            return (
-              <div
-                key={qi}
-                ref={(el) => { questionRefs.current[qi] = el; }}
-                className="ask-question"
-                style={qWidth ? { width: qWidth } : undefined}
-                data-active={active ? 'true' : undefined}
-                aria-hidden={active ? undefined : true}
-                inert={active ? undefined : true}
-                tabIndex={-1}
-              >
-                <QuestionHeader
-                  text={question.question}
-                  header={question.header}
-                  shape={shapes[qi]}
-                  multiSelect={question.multiSelect}
-                  focusable={active}
-                  onResize={bumpContent}
-                />
-                {question.field ? (
-                  // Sending tints the field as it tints a chosen option.
-                  <div className="ask-card-field" style={answering ? { ...FILL_HOST, pointerEvents: 'none' } : undefined}>
-                    {answering && <AnswerFill />}
-                    <Suspense fallback={<div className="ask-card-field-pending" aria-hidden />}>
-                      <AskFieldControl
-                        field={question.field}
-                        value={fieldRaw(qi)}
-                        onChange={(value) => { if (active) setFieldRaw(qi, value); }}
-                        disabled={readOnly || !active}
-                        onEnter={() => {
-                          if (!isLastQuestion) { if (!fieldMissing(qi)) goToStep(safeIdx + 1); } else if (!requiredFieldMissing) handleSubmit();
-                        }}
-                      />
-                    </Suspense>
-                  </div>
-                ) : (
+          <div
+            className="ask-track"
+            style={{ transform: `translate3d(${-trackX}px, 0, 0)` }}
+            data-animate={slideAnim ? 'true' : undefined}
+          >
+            {questions.map((question, qi) => {
+              const active = qi === safeIdx;
+              const qSelections = selections.get(qi) ?? new Set<string>();
+              const qOther = otherTexts.get(qi) ?? '';
+              /** Other is part of the answer (its text may be kept while it is off). */
+              const otherOn = otherAnswer(qi).length > 0;
+              /** Square boxes say that several can be picked. */
+              const kind = question.multiSelect ? 'checkbox' : 'radio';
+              return (
                 <div
-                  className="ask-card-options"
-                  role={question.multiSelect ? 'group' : 'radiogroup'}
-                  aria-label={questionName(question.question, shapes[qi])}
-                  data-flow={areShortOptions(question.options.map((opt) => ({ ...opt, label: recommendedOf(opt.label).label }))) ? '' : undefined}
-                  style={tileStyle(question.options.length + 1)}
-                  tabIndex={active && !readOnly ? 0 : -1}
-                  onKeyDown={(event) => { if (active) handleOptionKey(event); }}
+                  key={qi}
+                  ref={(el) => { questionRefs.current[qi] = el; }}
+                  className="ask-question"
+                  style={qWidth ? { width: qWidth } : undefined}
+                  data-active={active ? 'true' : undefined}
+                  aria-hidden={active ? undefined : true}
+                  inert={active ? undefined : true}
+                  tabIndex={-1}
                 >
-                  {question.options.map((opt, index) => {
-                    const chosen = qSelections.has(opt.label);
-                    const fading = answering && !chosen;
-                    // Shown without its Recommended mark; the answer sent is the label as written.
-                    const shown = recommendedOf(opt.label);
-                    return (
-                      <motion.button
-                        key={opt.label}
-                        type="button"
-                        role={question.multiSelect ? 'checkbox' : 'radio'}
-                        aria-checked={chosen}
-                        tabIndex={active ? 0 : -1}
-                        className={`ask-card-opt${chosen ? ' selected' : ''}`}
-                        data-ask-choice=""
-                        onClick={() => { if (active) toggleOption(opt.label); }}
-                        disabled={readOnly}
-                        aria-disabled={busy}
-                        data-ask-fade={fading ? '' : undefined}
-                        style={answering ? (chosen ? FILL_HOST : { pointerEvents: 'none' }) : undefined}
-                        initial={false}
-                        animate={{ opacity: fading ? 0 : 1 }}
-                        transition={{ duration: DUR.soft, ease: 'linear' }}
+                  <QuestionHead text={question.question} shape={shapes[qi]} />
+                  <CardBody>
+                    <QuestionBody shape={shapes[qi]} focusable={active} onResize={bumpContent} />
+                    {question.field ? (
+                      // Sending tints the field as it tints a chosen option.
+                      <div className="ask-card-field" style={answering ? { ...FILL_HOST, pointerEvents: 'none' } : undefined}>
+                        {answering && <AnswerFill />}
+                        <Suspense fallback={<div className="ask-card-field-pending" aria-hidden />}>
+                          <AskFieldControl
+                            field={question.field}
+                            value={fieldRaw(qi)}
+                            onChange={(value) => { if (active) setFieldRaw(qi, value); }}
+                            disabled={readOnly || !active}
+                            onEnter={() => {
+                              if (!isLastQuestion) { if (!fieldMissing(qi)) goToStep(safeIdx + 1); } else if (!requiredFieldMissing) handleSubmit();
+                            }}
+                          />
+                        </Suspense>
+                      </div>
+                    ) : (
+                      <div
+                        className="ask-card-options t-cb-tiles"
+                        role={question.multiSelect ? 'group' : 'radiogroup'}
+                        aria-label={questionName(question.question, shapes[qi])}
+                        aria-description={question.multiSelect ? CHAT_BLOCK_STRINGS.pickAny : undefined}
+                        style={tileStyle(question.options.length + 1)}
+                        tabIndex={active && !readOnly ? 0 : -1}
+                        onKeyDown={(event) => { if (active) handleOptionKey(event); }}
                       >
-                        {answering && chosen && <AnswerFill />}
-                        <span className="ask-card-key" aria-hidden="true">{index + 1}</span>
-                        <span className="ask-card-opt-label">
-                          <span className="ask-card-opt-name">
-                            <InlineMarkdownParagraphs text={shown.label} />
-                          </span>
-                          {opt.description && <span className="ask-card-opt-desc"><InlineMarkdownParagraphs text={opt.description} /></span>}
-                        </span>
-                        {question.multiSelect && <span className="ask-card-pick" aria-hidden="true">{chosen && <CheckIcon size="sm" />}</span>}
-                        {shown.recommended && <span className="ask-card-rec">Recommended</span>}
-                      </motion.button>
-                    );
-                  })}
-                  <motion.div
-                    className={`ask-card-opt ask-card-opt-other${qOther.trim() ? ' has-text' : ''}${otherOn ? ' selected' : ''}`}
-                    onClick={(e) => {
-                      if (!active) return;
-                      (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus();
-                      if (!readOnly && !answeringRef.current && !question.multiSelect && qOther.trim()) chooseOther(qi);
-                    }}
-                    data-ask-fade={answering && !otherOn ? '' : undefined}
-                    style={answering ? (otherOn ? FILL_HOST : { pointerEvents: 'none' }) : undefined}
-                    initial={false}
-                    animate={{ opacity: answering && !otherOn ? 0 : 1 }}
-                    transition={{ duration: DUR.soft, ease: 'linear' }}
-                  >
-                    {answering && otherOn && <AnswerFill />}
-                    <span className="ask-card-key" aria-hidden="true">{question.options.length + 1}</span>
-                    <input
-                      type="text"
-                      // With no options this is the whole answer, not an alternative.
-                      placeholder={question.options.length ? 'Other…' : 'Type your answer…'}
-                      aria-label={question.options.length ? 'Other' : 'Answer'}
-                      data-ask-choice=""
-                      value={qOther}
-                      tabIndex={active ? 0 : -1}
-                      onChange={(e) => { if (active) setOtherText(e.target.value); }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
-                          e.preventDefault();
-                          if (isLastQuestion) handleSubmit();
-                          else {
-                            focusAfterStep.current = true;
-                            goToStep(safeIdx + 1);
-                          }
-                        }
-                      }}
-                      disabled={readOnly}
-                      aria-disabled={busy}
-                    />
-                    {question.multiSelect && <span className="ask-card-pick" aria-hidden="true">{otherOn && <CheckIcon size="sm" />}</span>}
-                  </motion.div>
+                        {question.options.map((opt) => {
+                          const chosen = qSelections.has(opt.label);
+                          const fading = answering && !chosen;
+                          // Shown without its Recommended mark; the answer sent is the label as written.
+                          const shown = recommendedOf(opt.label);
+                          return (
+                            <motion.button
+                              key={opt.label}
+                              type="button"
+                              role={question.multiSelect ? 'checkbox' : 'radio'}
+                              aria-checked={chosen}
+                              tabIndex={active ? 0 : -1}
+                              className="t-cb-opt ask-card-opt"
+                              data-on={chosen ? '' : undefined}
+                              data-ask-choice=""
+                              onClick={() => { if (active) toggleOption(opt.label); }}
+                              disabled={readOnly}
+                              aria-disabled={busy}
+                              data-ask-fade={fading ? '' : undefined}
+                              style={answering ? (chosen ? FILL_HOST : { pointerEvents: 'none' }) : undefined}
+                              initial={false}
+                              animate={{ opacity: fading ? 0 : 1 }}
+                              transition={{ duration: DUR.soft, ease: 'linear' }}
+                            >
+                              {answering && chosen && <AnswerFill />}
+                              <span className="t-cb-ind" data-kind={kind} aria-hidden="true" />
+                              <span className="t-cb-opt__text">
+                                <span>
+                                  <span className="ask-card-opt-name"><InlineMarkdownParagraphs text={shown.label} /></span>
+                                  {shown.recommended && <span className="t-cb-rec">{CHAT_BLOCK_STRINGS.recommended}</span>}
+                                </span>
+                                {opt.description && <span className="t-cb-opt__desc ask-card-opt-desc"><InlineMarkdownParagraphs text={opt.description} /></span>}
+                              </span>
+                            </motion.button>
+                          );
+                        })}
+                        <motion.div
+                          className="t-cb-opt t-cb-own ask-card-opt-other"
+                          data-on={otherOn ? '' : undefined}
+                          onClick={(e) => {
+                            if (!active) return;
+                            (e.currentTarget.querySelector('input') as HTMLInputElement | null)?.focus();
+                            if (!readOnly && !answeringRef.current && !question.multiSelect && qOther.trim()) chooseOther(qi);
+                          }}
+                          data-ask-fade={answering && !otherOn ? '' : undefined}
+                          style={answering ? (otherOn ? FILL_HOST : { pointerEvents: 'none' }) : undefined}
+                          initial={false}
+                          animate={{ opacity: answering && !otherOn ? 0 : 1 }}
+                          transition={{ duration: DUR.soft, ease: 'linear' }}
+                        >
+                          {answering && otherOn && <AnswerFill />}
+                          {/* With no options there is nothing to pick between: only the box to type in. */}
+                          {question.options.length > 0 && <span className="t-cb-ind" data-kind={kind} aria-hidden="true" />}
+                          <input
+                            type="text"
+                            className="t-cb-own__input"
+                            // With no options this is the whole answer, not an alternative.
+                            placeholder={question.options.length ? 'Other…' : 'Type your answer…'}
+                            aria-label={question.options.length ? 'Other' : 'Answer'}
+                            data-ask-choice=""
+                            value={qOther}
+                            tabIndex={active ? 0 : -1}
+                            onChange={(e) => { if (active) setOtherText(e.target.value); }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
+                                e.preventDefault();
+                                if (isLastQuestion) handleSubmit();
+                                else {
+                                  focusAfterStep.current = true;
+                                  goToStep(safeIdx + 1);
+                                }
+                              }
+                            }}
+                            disabled={readOnly}
+                            aria-disabled={busy}
+                          />
+                        </motion.div>
+                      </div>
+                    )}
+                  </CardBody>
                 </div>
-                )}
-                {!question.field && !readOnly && (
-                  <div className="ask-card-shortcuts">
-                    <span><kbd>↑↓</kbd> Move</span>
-                    <span aria-hidden="true">·</span>
-                    <span><kbd>{question.options.length === 0 ? '1' : `1–${Math.min(9, question.options.length + 1)}`}</kbd> Pick</span>
-                    <span aria-hidden="true">·</span>
-                    <span><kbd>↵</kbd> {qi < questions.length - 1 ? 'Next' : 'Send'}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {!readOnly && (
-        <div className="ask-card-footer">
-          {isMultiQuestion && (
-            <div className="ask-card-steps">
-              <span className="ask-card-count">{safeIdx + 1} / {questions.length}</span>
-              <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Previous question" aria-disabled={busy}
-                onClick={() => goToStep(safeIdx - 1)} disabled={safeIdx === 0}>‹</button>
-              <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Next question" aria-disabled={busy}
-                onClick={() => goToStep(safeIdx + 1)} disabled={isLastQuestion}>›</button>
-            </div>
-          )}
-          <div className="ask-card-actions">
-            <button type="button" className="ui-btn ui-btn--ghost ui-btn--decision ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
-              <KeptLabel label={sending === 'skip' ? SKIPPING_LABEL : skipLabel} labels={[skipLabel, SKIPPING_LABEL]} />
-            </button>
-            <button
-              type="button"
-              className="ui-btn ui-btn--primary ui-btn--decision ask-card-submit"
-              aria-disabled={busy}
-              aria-busy={busy}
-              onClick={isLastQuestion ? handleSubmit : () => goToStep(safeIdx + 1)}
-              disabled={isLastQuestion ? (!hasSelection && !answered.size) || requiredFieldMissing : !hasSelection}
-            >
-              <KeptLabel label={sending === 'submit' ? SENDING_LABEL : primaryLabel} labels={primaryLabels} />
-            </button>
+              );
+            })}
           </div>
         </div>
-      )}
-    </motion.div>
+
+        {!readOnly && (
+          <CardBody>
+            <div className="ask-card-footer">
+              {isMultiQuestion && (
+                <div className="ask-card-steps">
+                  <span className="ask-card-count">{safeIdx + 1} / {questions.length}</span>
+                  <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Previous question" aria-disabled={busy}
+                    onClick={() => goToStep(safeIdx - 1)} disabled={safeIdx === 0}>‹</button>
+                  <button type="button" className="t-icon-btn ask-nav-arrow" aria-label="Next question" aria-disabled={busy}
+                    onClick={() => goToStep(safeIdx + 1)} disabled={isLastQuestion}>›</button>
+                </div>
+              )}
+              <div className="ask-card-actions">
+                <button type="button" className="ui-btn ui-btn--ghost ui-btn--decision ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
+                  <KeptLabel label={sending === 'skip' ? SKIPPING_LABEL : skipLabel} labels={[skipLabel, SKIPPING_LABEL]} />
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn--primary ui-btn--decision ask-card-submit"
+                  aria-disabled={busy}
+                  aria-busy={busy}
+                  onClick={isLastQuestion ? handleSubmit : () => goToStep(safeIdx + 1)}
+                  disabled={isLastQuestion ? (!hasSelection && !answered.size) || requiredFieldMissing : !hasSelection}
+                >
+                  <KeptLabel label={sending === 'submit' ? SENDING_LABEL : primaryLabel} labels={primaryLabels} />
+                </button>
+              </div>
+            </div>
+          </CardBody>
+        )}
+      </motion.div>
+    </div>
   );
 }

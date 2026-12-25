@@ -1,10 +1,7 @@
 import React, { useId } from 'react';
-import type { MichiPageBlock } from 'michi-shared';
 import type { BlockProps, BlockRenderer } from './blockTypes';
-import type { PageBlock, PageBlockWithSources } from './vendor-blocks/shared/desk-blocks';
-import { validateBlock } from './vendor-blocks/shared/desk-catalog/index';
+import type { PageBlock } from './vendor-blocks/shared/desk-blocks';
 import type { BlockProps as DeskBlockProps } from './vendor-blocks/src/desk/blocks/types';
-import { ChartBlock } from './vendor-blocks/src/desk/blocks/catalog/chart/ChartBlock';
 import { GaugeBlock, LeaderboardBlock, RatingBlock, RingBlock } from './vendor-blocks/src/desk/blocks/catalog/data';
 import { AgendaBlock, CalendarBlock, ClocksBlock, CountdownBlock, GanttBlock, StepperBlock } from './vendor-blocks/src/desk/blocks/catalog/time';
 import { MEDIA_RENDERERS } from './vendor-blocks/src/desk/blocks/catalog/media';
@@ -15,36 +12,15 @@ import { MermaidBlock } from './vendor-blocks/src/desk/blocks/catalog/text/Merma
 import { TocBlock } from './vendor-blocks/src/desk/blocks/catalog/text/Toc';
 import { MichiMantine } from './mantine/MichiMantine';
 import { GalleryBlock as NativeGalleryFallback } from './blocks/media';
-import { ChartBlock as NativeChartFallback } from './blocks/chart';
+import { asRichBlock, RichChart } from './richBlock';
 import { loadableImageUrl } from '../../../../lib/pictureAddress';
 import { PageImagesContext } from './vendor-blocks/src/vendor/michi/components/MarkdownImage';
-import './richCss/chart.css';
 import './richCss/data-time.css';
 import './richCss/media.css';
 import './richCss/interactive-text.css';
 
 type Type = PageBlock['type'];
 type DeskRenderer<K extends Type> = (props: DeskBlockProps<K>) => React.ReactNode;
-
-/** The vendor catalog supplies display defaults for copied renderers. Native
- * write validation remains authoritative; this conversion never writes a page. */
-const read = new WeakMap<MichiPageBlock, Map<number, PageBlockWithSources | null>>();
-/** The block as Desk's catalog reads it at `depth`, or null; it keeps the page's own id, as Michi's page links name it. */
-export function asRichBlock(block: MichiPageBlock, depth: number): PageBlockWithSources | null {
-  let byDepth = read.get(block);
-  if (!byDepth) read.set(block, (byDepth = new Map()));
-  if (!byDepth.has(depth)) {
-    let input = block;
-    // Existing native charts keep their stored labels/values, units and revisions.
-    if (block.type === 'chart' && Array.isArray(block.labels) && Array.isArray(block.series)) {
-      const labels = block.labels;
-      input = { ...block, title: typeof block.title === 'string' && block.title.trim() ? block.title : 'Chart', series: (block.series as Array<{ label: string; values: number[] }>).map((series) => ({ label: series.label, points: series.values.map((y, i) => ({ x: labels[i], y })) })) };
-    }
-    const desk = validateBlock(input, depth);
-    byDepth.set(depth, desk && { ...desk, id: typeof block.id === 'string' ? block.id : desk.id });
-  }
-  return byDepth.get(depth) ?? null;
-}
 
 /**
  * One of Desk's renderers in Michi's registry. Its h2 gets an id of its own,
@@ -54,8 +30,6 @@ export function asRichBlock(block: MichiPageBlock, depth: number): PageBlockWith
 function fromDesk<K extends Type>(type: K, Render: DeskRenderer<K>, Fallback: BlockRenderer): BlockRenderer {
   function DeskDrawn({ block, ctx }: BlockProps) {
     const hid = useId();
-    // Repeated native labels are positional, while the rich chart groups by label.
-    if (type === 'chart' && Array.isArray(block.labels) && new Set(block.labels).size !== block.labels.length) return <NativeChartFallback block={block} ctx={ctx} />;
     if (type === 'gallery' && ctx.loadImages !== true) return <NativeGalleryFallback block={block} ctx={ctx} />;
     if (type === 'gallery' && Array.isArray(block.items) && block.items.some((item) => item && typeof item === 'object' && 'url' in item && typeof item.url === 'string' && !loadableImageUrl(item.url))) {
       return <NativeGalleryFallback block={block} ctx={{ ...ctx, loadImages: ctx.loadImages ?? true }} />;
@@ -67,7 +41,6 @@ function fromDesk<K extends Type>(type: K, Render: DeskRenderer<K>, Fallback: Bl
     return <MichiMantine><PageImagesContext.Provider value={ctx.loadImages === true}><div data-michi-block={type}>
       {type === 'gallery' && typeof block.title === 'string' && <h3 className="michi-doc-block-title">{block.title}</h3>}
       <Render block={desk as DeskBlockProps<K>['block']} ctx={ctx} hid={hid} />
-      {type === 'chart' && typeof block.unit === 'string' && <span className="michi-doc-label">{block.unit}</span>}
     </div></PageImagesContext.Provider></MichiMantine>;
   }
   DeskDrawn.displayName = `Desk(${type})`;
@@ -81,7 +54,7 @@ function fromDesk<K extends Type>(type: K, Render: DeskRenderer<K>, Fallback: Bl
  */
 export function richRenderers(fallback: BlockRenderer): Array<[Type, BlockRenderer]> {
   const entries: Array<[Type, BlockRenderer]> = [
-    ['chart', fromDesk('chart', ChartBlock, fallback)],
+    ['chart', RichChart],
     ['gauge', fromDesk('gauge', GaugeBlock, fallback)],
     ['ring', fromDesk('ring', RingBlock, fallback)],
     ['rating', fromDesk('rating', RatingBlock, fallback)],

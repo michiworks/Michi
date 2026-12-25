@@ -418,6 +418,13 @@ describe('workspace domain commands', () => {
       assert.deepEqual(contexts(), [['ctx-b', 'notes']]);
     });
 
+    test('an upsert that does not say where the artifact came from leaves what is known', () => {
+      const origin = () => { const row = listContexts('ws-1')[0]!; return [row.origin_node_id, row.origin_message_id]; };
+      upsert('create', 'ctx-a', 'notes', { origin_node_id: 'branch' });
+      upsert('pin', 'ctx-a', 'notes', { pinned_at: 9 });
+      assert.deepEqual(origin(), ['branch', null]);
+    });
+
     test('a stale upsert whose origin thread was purged since is gone, not a conflict', () => {
       upsert('create', 'ctx-a', 'notes', { origin_node_id: 'branch' });
       remove('delete', 'ctx-a');

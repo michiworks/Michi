@@ -29,11 +29,11 @@ function show(userInput = request, readOnly = false) {
 }
 
 describe('question card keyboard', () => {
-  it('numbers the choices and Other, and marks only the recommendation supplied by the agent', () => {
+  it('draws a round box before each choice and Other, and marks only the recommendation supplied by the agent', () => {
     const { container } = show();
-    expect([...container.querySelectorAll('.ask-card-key')].map(el => el.textContent)).toEqual(['1', '2', '3', '4']);
-    expect(screen.getByRole('radio', { name: 'Small' }).querySelector('.ask-card-rec')).toBeNull();
-    expect(screen.getByRole('radio', { name: /Medium/ }).querySelector('.ask-card-rec')?.textContent).toBe('Recommended');
+    expect([...container.querySelectorAll('.t-cb-ind')].map(el => el.getAttribute('data-kind'))).toEqual(['radio', 'radio', 'radio', 'radio']);
+    expect(screen.getByRole('radio', { name: 'Small' }).querySelector('.t-cb-rec')).toBeNull();
+    expect(screen.getByRole('radio', { name: /Medium/ }).querySelector('.t-cb-rec')?.textContent).toBe('Recommended');
     expect(screen.getByPlaceholderText('Other…')).toBeTruthy();
   });
 
@@ -122,7 +122,6 @@ describe('question card keyboard', () => {
     act(() => group().focus());
     fireEvent.keyDown(group(), { key: '9' });
     expect(fireEvent.keyDown(group(), { key: '0' })).toBe(true);
-    expect(document.querySelector('.ask-card-shortcuts')?.textContent).toContain('1–9');
     fireEvent.keyDown(group(), { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledWith([{ question: 'Which size?', answer: 'Size 9' }]);
   });
@@ -134,21 +133,23 @@ describe('question card keyboard', () => {
     fireEvent.keyDown(group, { key: '1' });
     fireEvent.keyDown(group, { key: '3' });
     fireEvent.keyDown(group, { key: '1' });
-    expect(screen.getByRole('checkbox', { name: 'Large' }).querySelector('.ask-card-pick svg')).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Small' }).querySelector('.ask-card-pick svg')).toBeNull();
+    // Square boxes say that several can be picked; a screen reader is told.
+    expect(group.getAttribute('aria-description')).toBe('Pick any');
+    expect(screen.getByRole('checkbox', { name: 'Large' }).querySelector('.t-cb-ind')!.getAttribute('data-kind')).toBe('checkbox');
+    expect(screen.getByRole('checkbox', { name: 'Large' }).hasAttribute('data-on')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Small' }).hasAttribute('data-on')).toBe(false);
     fireEvent.keyDown(group, { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledWith([{ question: 'Which size?', answer: 'Large' }]);
     fireEvent.keyDown(group, { key: '2' });
     expect(screen.getByRole('checkbox', { name: /Medium/ }).getAttribute('aria-checked')).toBe('false');
   });
 
-  it('ignores keys and hides shortcuts in a read-only card', () => {
-    const { container, group, onSubmit } = show(request, true);
+  it('ignores keys in a read-only card', () => {
+    const { group, onSubmit } = show(request, true);
     fireEvent.keyDown(group(), { key: '2' });
     fireEvent.keyDown(group(), { key: 'Enter' });
     expect(screen.getByRole('radio', { name: /Medium/ }).getAttribute('aria-checked')).toBe('false');
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(container.querySelector('.ask-card-shortcuts')).toBeNull();
   });
 
   it('addresses only the active question after advancing', () => {

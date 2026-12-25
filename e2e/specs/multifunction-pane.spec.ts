@@ -53,6 +53,30 @@ test('new pane opens an in-pane chooser and transforms the same slot', async ({ 
   await expect(plus).toBeFocused();
 });
 
+test('a long reason for no terminals stays inside the pane', async ({ page }) => {
+  await installMockApi(page);
+  await page.route('**/api/terminals', route => route.fulfill({ json: {
+    available: false, reason: 'unsupported', terminals: [],
+    message: `Install Python 3.8 or newer, run npm run remote:install in /home/robin/.local/share/michi/devdesktop/releases/${'abcd1234'.repeat(10)}, then restart Michi.`,
+  } }));
+  await bootWithWorkspace(page);
+  await page.locator(COMPOSER_EDITOR).first().fill('open workbench');
+  await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
+  await page.getByRole('button', { name: 'New pane', exact: true }).click();
+  const launcher = page.locator('[data-pane-kind="launcher"]');
+  const terminal = launcher.getByRole('button', { name: 'Terminal' });
+  await expect(terminal).toContainText('Unavailable on this machine');
+  await terminal.click();
+  const note = launcher.getByRole('note');
+  await expect(note).toBeVisible();
+  const chooser = (await launcher.getByRole('group', { name: 'Choose pane type' }).boundingBox())!;
+  for (const part of [terminal, note]) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(chooser.x + chooser.width + 0.5);
+  }
+  expect(await note.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.screenshot({ path: test.info().outputPath('terminal-unavailable.png') });
+});
 
 test('Browser button opens a matching pinned pane with a standard topbar caption', async ({ page }) => {
   // The button exists only in the desktop app, so stand in for its native surface.

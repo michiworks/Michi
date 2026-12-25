@@ -2,7 +2,7 @@
 
 /** `threads`: conversation node ids (a task database's Conversations; only a task database has one). */
 export const MICHI_DB_COLUMN_TYPES = ['text', 'number', 'date', 'select', 'multi', 'checkbox', 'url', 'progress', 'app', 'image', 'threads'] as const;
-export const MICHI_DB_VIEW_TYPES = ['table', 'board', 'list', 'calendar', 'gallery', 'timeline', 'custom'] as const;
+export const MICHI_DB_VIEW_TYPES = ['table', 'board', 'list', 'calendar', 'gallery', 'timeline', 'plan', 'custom'] as const;
 /** `waiting`: on a Conversations column, one of them waits on the person now. */
 export const MICHI_DB_FILTER_OPS = [
   'is', 'is-not', 'contains', 'not-contains', 'empty', 'not-empty', 'gt', 'lt', 'before', 'after', 'checked', 'unchecked', 'waiting',
@@ -21,6 +21,10 @@ export interface MichiDbColumnOption {
   color?: MichiDbOptionColor;
 }
 
+export const MICHI_DB_COLUMN_LINES = [1, 2, 'all'] as const;
+/** How many lines of a text column's cell a table shows. */
+export type MichiDbColumnLines = typeof MICHI_DB_COLUMN_LINES[number];
+
 /**
  * A column. `builtin` columns of the threads database are computed from the
  * thread: only those with `editable: true` write back. Any other column is
@@ -34,6 +38,8 @@ export interface MichiDbColumn {
   builtin?: true;
   editable?: boolean;
   width?: number;
+  /** Unset: a table shows two. */
+  lines?: MichiDbColumnLines;
 }
 
 /** `start`/`end` are `YYYY-MM-DD` (a local day) or an ISO time. */
@@ -69,6 +75,7 @@ export interface MichiDbSort {
 /**
  * What a view shows. Michi validates this shape strictly (no other keys).
  * Timeline: `date` is the actual dates, `planDate` the plan (optional).
+ * Plan: `date` is the day (a row each), `group` the time of day (a select; its options are the columns, in order).
  */
 export interface MichiDbViewConfig {
   filters: MichiDbFilter[];

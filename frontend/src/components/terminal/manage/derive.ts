@@ -2,14 +2,7 @@ import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { isListedThread, isVisibleConversationNode } from '../../../state/conversationVisibility';
 import { liveDigestSources, visibleDigestMarkdown } from '../../../state/digest';
 import { sortTrees } from '../../../state/sidebarSelectors';
-import { buildBranchChildrenOf, isBranchEdge } from '../../../state/tree';
-
-export interface HeaderCounts {
-  chats: number;
-  artifacts: number;
-  branches: number;
-  lastActiveAt: number;
-}
+import { cachedBranchChildrenOf } from '../../../state/branchChildrenCache';
 
 export type TreeRow =
   | { kind: 'label'; treeId: string; title: string; lastActiveAt: number }
@@ -32,23 +25,6 @@ function isLiveChatNode(node: ChatNodeState | undefined): node is ChatNodeState 
   return !!node && node.kind === 'chat' && !node.deletedAt && isVisibleConversationNode(node);
 }
 
-const isShownTree = (tree: Project['trees'][number], nodes: Record<string, ChatNodeState>): boolean =>
-  isVisibleConversationNode(nodes[tree.rootNodeId]);
-
-export function deriveHeaderCounts(
-  project: Project,
-  nodes: Record<string, ChatNodeState>,
-): HeaderCounts {
-  const chats = project.chatIds.reduce((acc, id) => {
-    const node = nodes[id];
-    return acc + (isLiveChatNode(node) ? 1 : 0);
-  }, 0);
-  const artifacts = project.artifacts?.length ?? 0;
-  const branches = project.edges.filter((e) => isBranchEdge(e) && isVisibleConversationNode(nodes[e.target])).length;
-  const lastActiveAt = project.trees.reduce((acc, t) => (isShownTree(t, nodes) ? Math.max(acc, t.lastActiveAt) : acc), 0);
-  return { chats, artifacts, branches, lastActiveAt };
-}
-
 export function deriveTreeRows(
   project: Project,
   nodes: Record<string, ChatNodeState>,
@@ -56,7 +32,7 @@ export function deriveTreeRows(
 ): TreeRow[] {
   if (project.trees.length === 0) return [];
 
-  const childrenOf = buildBranchChildrenOf(project.edges);
+  const childrenOf = cachedBranchChildrenOf(project.edges);
 
   const norm = filter.trim().toLowerCase();
   const rows: TreeRow[] = [];
@@ -74,12 +50,6 @@ export function deriveTreeRows(
         if (isLiveChatNode(nodes[gid])) deeperCount += 1;
       }
     }
-    if (deeperCount > 0) {
-      console.warn(
-        `[WorkspaceManage] tree ${tree.id} has ${deeperCount} depth-2+ branches; rendering overflow row only`,
-      );
-    }
-
     if (norm) {
       const titles: string[] = [tree.name ?? '', rootNode.title ?? ''];
       for (const id of directBranchIds) titles.push(nodes[id]?.title ?? '');
@@ -188,8 +158,43 @@ export function deriveDigests(
   return out;
 }
 
-export function firstUserSnippet(node: ChatNodeState): string {
-  const first = node.messages.find((m) => m.role === 'user');
-  if (!first) return '';
-  return first.text.replace(/\s+/g, ' ').trim();
+/** One thread of the list: its row, its branches and how many lie deeper. */
+export interface ThreadGroup {
+  treeId: string;
+  nodeId: string;
+  title: string;
+  lastActiveAt: number;
+  pinned: boolean;
+  branches: Extract<TreeRow, { kind: 'branch' }>[];
+  deeper: number;
+}
+
+export function groupTreeRows(rows: readonly TreeRow[]): ThreadGroup[] {
+  const groups: ThreadGroup[] = [];
+  // Each thread's rows follow each other: its label, its root, then its branches.
+  let label: Extract<TreeRow, { kind: 'label' }> | undefined;
+  for (const row of rows) {
+    const current = groups[groups.length - 1];
+    if (row.kind === 'label') label = row;
+    else if (row.kind === 'root') {
+      groups.push({
+        treeId: row.treeId, nodeId: row.nodeId, title: label?.title ?? 'Untitled', lastActiveAt: label?.lastActiveAt ?? 0,
+        pinned: row.pinned, branches: [], deeper: 0,
+      });
+    } else if (row.kind === 'branch') current?.branches.push(row);
+    else if (current) current.deeper = row.count;
+  }
+  return groups;
+}
+
+export type ThreadBucket = 'Pinned' | 'Today' | 'Yesterday' | 'Earlier';
+
+/** The heading a thread stands under, by the local day it was last active (as Recent's buckets). */
+export function threadBucket(group: Pick<ThreadGroup, 'pinned' | 'lastActiveAt'>, now = Date.now()): ThreadBucket {
+  if (group.pinned) return 'Pinned';
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  if (group.lastActiveAt >= day.getTime()) return 'Today';
+  day.setDate(day.getDate() - 1);
+  return group.lastActiveAt >= day.getTime() ? 'Yesterday' : 'Earlier';
 }

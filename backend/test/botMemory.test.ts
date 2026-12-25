@@ -11,7 +11,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { applyTurnEvent, createDurableTurn, type ChatStreamEvent } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
-import { botTasks } from '../src/services/bots/tasks';
+import { workTasks } from '../src/services/bots/work/tasks';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { beginTurn, finalizeTurn } from '../src/services/dbRepository';
 import { buildMemoryPack } from '../src/services/memory/contextBuilder';
@@ -35,8 +35,8 @@ beforeEach(() => {
   seq = 0;
   now = Date.parse('2026-12-16T02:00:00.000Z');
   getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES ('ws', 'Michi-Remote', 1, 1)").run();
-  getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,shape,color,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
-    VALUES('builder',?,'Builder','builder','hex','c1','ws',?,'trust',1,1)`)
+  getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
+    VALUES('builder',?,'Builder','builder','ws',?,'trust',1,1)`)
     .run(ME, JSON.stringify({ runtimeId: 'codex', providerId: 'openai', modelId: 'gpt', reasoning: 'high' }));
   getDb().prepare("INSERT INTO nodes(id,workspace_id,bot_id,kind,status,title,created_at) VALUES('builder-main','ws','builder','chat','idle','Builder',1)").run();
   getDb().prepare("UPDATE bots SET main_node_id='builder-main' WHERE id='builder'").run();
@@ -61,18 +61,18 @@ function completed(nodeId: string, user: string, reply: string): string {
   return turnId;
 }
 
-const openTask = () => botTasks.openTask(ME, { botId: 'builder', title: 'Fix phone keyboard', goal: 'The keyboard closes after Comment', origin: 'bot', operationId: 'op-1' });
+const openTask = () => workTasks.open(ME, { botId: 'builder', title: 'Fix phone keyboard', detail: 'The keyboard closes after Comment', operationId: 'op-1' });
 
 describe('what the user tells a Bot reaches automatic memory', () => {
   test('its main chat and its task sessions are read like any conversation', async () => {
     ensureExtractionEnabledAt(ME, now - 60_000);
     const task = await openTask();
     completed('builder-main', '这周先别动 Pages，先修手机键盘', '好，这周不碰 Pages。');
-    completed(task.sessionNodeId!, '只改手机，不动桌面', '好。');
+    completed(task.nodeId!, '只改手机，不动桌面', '好。');
     const pending = (exclude: string[] = []) => pendingExtractionConversation({ ownerUserId: ME, workspaceId: 'ws', now, due: false, exclude: new Set(exclude) })?.nodeId ?? null;
     const first = pending();
     const second = first ? pending([first]) : null;
-    assert.deepEqual(new Set([first, second]), new Set(['builder-main', task.sessionNodeId]));
+    assert.deepEqual(new Set([first, second]), new Set(['builder-main', task.nodeId]));
     const read = nextConversationBatch({ ownerUserId: ME, workspaceId: 'ws', workspaceName: 'Michi-Remote', nodeId: 'builder-main', after: 0, now, maxSources: 20, budget: 80_000 });
     assert.notEqual(read, 'navigation_off');
     assert.match(JSON.stringify(read), /这周先别动 Pages/);
@@ -99,8 +99,8 @@ describe('a rule the user gave an end date', () => {
     const task = await openTask();
     const turnId = completed('builder-main', '这周先别动 Pages，先修手机键盘', '好，这周不碰 Pages。');
     saveRule(turnId, '2026-12-20');
-    assert.match(pack(task.sessionNodeId!, now + DAY), /先不动 Pages/, 'a task about something else still carries it');
-    assert.doesNotMatch(pack(task.sessionNodeId!, Date.parse('2026-12-21T12:00:00.000Z')), /先不动 Pages/, 'past its end it is gone');
+    assert.match(pack(task.nodeId!, now + DAY), /先不动 Pages/, 'a task about something else still carries it');
+    assert.doesNotMatch(pack(task.nodeId!, Date.parse('2026-12-21T12:00:00.000Z')), /先不动 Pages/, 'past its end it is gone');
   });
 
   test('a decision with no end stays out of the pinned notes, as before', async () => {
@@ -112,6 +112,6 @@ describe('a rule the user gave an end date', () => {
       turn_keys: [{ source_turn: turnId, keys: ['Pages', 'SQLite', 'Postgres', 'storage', '存储'] }], exclude_turns: [], forget: [],
     }), { ownerUserId: ME, workspaceId: 'ws', now, turns: [{ turnId, nodeId: 'builder-main', title: 'Builder', userText: 'Pages 用 SQLite 存，不换 Postgres', userAt: now }] });
     assert.equal(result.saved.length, 1, JSON.stringify(result.dropped));
-    assert.doesNotMatch(pack(task.sessionNodeId!, now + DAY), /SQLite/);
+    assert.doesNotMatch(pack(task.nodeId!, now + DAY), /SQLite/);
   });
 });

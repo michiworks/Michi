@@ -1,6 +1,7 @@
 import type { MenuItem, MenuSection } from '../components/ContextMenu';
 import { confirmDialog } from '../components/ui/ConfirmDialog';
-import type { Project } from '../state/chatTypes';
+import type { ChatNodeState, Project } from '../state/chatTypes';
+import { isSidebarListedThread } from '../state/conversationVisibility';
 import { kbd } from './platform';
 
 /** The ids of the menu's items, for surfaces that pick items by action (the
@@ -43,12 +44,25 @@ export interface WorkspaceRowActions {
 export interface BuildWorkspaceRowArgs {
   project: Project;
   actions: WorkspaceRowActions;
+  /** Its threads, archived ones too: what deleting it puts in Trash. Left out, the question says no number. */
+  threadCount?: number;
+}
+
+/** The threads a workspace takes to Trash when it is deleted: the ones its lists show, archived ones too. */
+export function threadsToTrash(project: Project, nodes: Record<string, ChatNodeState>): number {
+  return project.trees.filter((tree) => isSidebarListedThread({}, nodes[tree.rootNodeId])).length;
+}
+
+function deleteConsequence(threadCount: number | undefined): string {
+  if (threadCount === undefined) return 'All its threads go to Trash. You can restore them.';
+  if (threadCount === 0) return 'It goes to Trash. You can restore it.';
+  return threadCount === 1 ? 'Its 1 thread goes to Trash. You can restore it.' : `Its ${threadCount} threads go to Trash. You can restore them.`;
 }
 
 export function buildWorkspaceRowContextMenu(
   args: BuildWorkspaceRowArgs,
 ): MenuSection[] {
-  const { project, actions } = args;
+  const { project, actions, threadCount } = args;
   const archived = !!project.archivedAt;
   const pinned = !!project.pinnedAt;
   const sections: Array<{ items: WorkspaceRowMenuItem[] }> = [
@@ -112,8 +126,8 @@ export function buildWorkspaceRowContextMenu(
               return;
             }
             void confirmDialog({
-              title: 'Delete workspace',
-              message: `Delete "${project.name}" and all its threads? You can restore it from Trash.`,
+              title: `Delete “${project.name}”?`,
+              message: deleteConsequence(threadCount),
               confirmLabel: 'Delete',
             }).then((ok) => { if (ok) actions.deleteProject(project.id); });
           },

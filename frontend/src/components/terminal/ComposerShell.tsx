@@ -640,7 +640,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
           {caretAdornments}
           {showHint && <span className="terminal-composer__hint" aria-hidden="true">{collapsedHint}</span>}
           {!hintAsPlaceholder && (
-          // Its type and ink are index.css's (.terminal-composer__prompt): the desktop's differ from the phone's.
+          // Its type and ink are index.css's (.terminal-composer__prompt): the phone keeps the draft's type.
           <span className="terminal-composer__prompt" aria-hidden="true">
             ›_
           </span>

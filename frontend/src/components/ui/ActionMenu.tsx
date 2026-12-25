@@ -23,11 +23,13 @@ export interface ActionMenuEntry {
 }
 
 interface ActionMenuProps {
-  anchor: HTMLButtonElement;
+  anchor: HTMLElement;
   onClose: () => void;
   label: string;
   items: readonly ActionMenuEntry[];
   width?: number;
+  /** A long list scrolls past this height. */
+  maxHeight?: number;
   /** The row the menu acts on. On a phone it lifts, with the menu beside it, as the row's long press would (PhoneContextMenu). */
   liftTarget?: HTMLElement | null;
 }
@@ -60,7 +62,7 @@ function phoneSections(items: readonly ActionMenuEntry[]): MenuSection[] {
   return sections;
 }
 
-function DesktopActionMenu({ anchor, onClose, label, items, width = 208 }: ActionMenuProps) {
+function DesktopActionMenu({ anchor, onClose, label, items, width = 208, maxHeight }: ActionMenuProps) {
   const surface = React.useRef<HTMLDivElement>(null);
   const [position, setPosition] = React.useState({ left: 0, top: 0 });
   const closeRef = React.useRef(onClose);
@@ -109,7 +111,7 @@ function DesktopActionMenu({ anchor, onClose, label, items, width = 208 }: Actio
   useDismissWhenAnchorMoves(present, anchor, onClose);
   return (
     <PopoverSurface ref={surface} menuKind="context" role="menu" aria-label={label}
-      width={width} left={position.left} top={position.top}>
+      width={width} maxHeight={maxHeight} left={position.left} top={position.top}>
       {items.map((item) => <React.Fragment key={item.id}>
         {item.dividerBefore && <div className="michi-menu-divider" role="separator" />}
         <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}

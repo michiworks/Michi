@@ -1,0 +1,323 @@
+/* The Background work drawer (BackgroundWorkDrawer.tsx): its list, and the
+   page of one item. One text edge 20px in (16 on a phone), one right edge for
+   every time; grey ground for what needs the person, colour for status only. */
+.bgw {
+  --bgw-pad: 20px;
+  --bgw-ok: var(--term-digest);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--term-fg);
+  font: 400 var(--fs-xl)/20px var(--ui-font);
+}
+.bgw :is(h2, h3, p) { margin: 0; }
+.bgw-scroll { flex: 1; min-height: 0; overflow: hidden auto; padding: 4px var(--bgw-pad) 28px; }
+.bgw-actions { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.bgw-actions:empty { display: none; }
+.bgw-stop { color: var(--term-muted); }
+/* The room kept for "Stopping…" is on its left, so Stop stands by its neighbour. */
+.bgw-actions .bgw-stop { padding-inline: 8px; }
+.bgw-stop .ui-busy-label { justify-items: end; }
+.bgw-more {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
+  cursor: pointer;
+}
+.bgw-more[aria-expanded='true'] { background: var(--term-alt); color: var(--term-fg); }
+.background-work-scope {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
+  font: 400 var(--fs-sm)/1.4 var(--ui-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.background-work-scope[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
+
+/* ── Small parts ── */
+.bgw-section + .bgw-section { margin-top: 22px; }
+.bgw .bgw-section__title { padding: 6px 0 8px; color: var(--term-muted); font: 500 var(--fs-md)/18px var(--ui-font); }
+.bgw-section__title > span { margin-left: 4px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.bgw-empty { padding: 24px 0; color: var(--term-muted); }
+.bgw-note { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.bgw-note[data-tone='failed'],
+.bgw-error { color: var(--term-danger-text); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.bgw-note[data-tone='waiting'] { color: var(--term-waiting-text); }
+.bgw-notice { padding: 0 var(--bgw-pad) 8px; }
+.bgw-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-muted);
+  font: 400 var(--fs-md)/18px var(--ui-font);
+  text-align: left;
+  cursor: pointer;
+}
+.bgw-fold__failed { color: var(--term-danger-text); }
+.bgw-fold__chev { transform-box: fill-box; transform-origin: center; transition: transform var(--t-enter) ease-out; }
+.bgw-fold[aria-expanded='true'] .bgw-fold__chev { transform: rotate(90deg); }
+.bgw-link { padding: 0; border: 0; background: transparent; color: var(--term-muted); font: 400 var(--fs-md)/18px var(--ui-font); cursor: pointer; }
+.bgw-link[aria-pressed='true'] { color: var(--term-fg); }
+.bgw :is(.bgw-fold, .bgw-link, .bgw-row, .bgw-cell, .bgw-card__open, .bgw-task__more):focus-visible,
+.bgw-more:focus-visible,
+.background-work-scope:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+/* ── Faces and tiles ── */
+.bgw-face { flex: none; }
+.bgw-tile { display: grid; flex: none; place-items: center; border-radius: var(--ui-radius); background: var(--term-alt2); color: var(--term-mid); }
+
+/* ── What needs the person ── */
+.bgw-card { padding: 14px 16px 16px; border-radius: var(--ui-radius); background: var(--term-alt); cursor: pointer; }
+:is(.bgw-card, .bgw-nested) + .bgw-card { margin-top: 8px; }
+.bgw-card__open {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bgw-card__main { display: grid; gap: 1px; min-width: 0; }
+.bgw-card__title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.bgw-card__why {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.bgw-card__why[data-tone='failed'] { color: var(--term-danger-text); }
+.bgw-card__time { align-self: start; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bgw-card > .bgw-ask__detail { margin: 6px 0 0 54px; }
+.bgw-card__acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 54px; }
+.bgw-card__acts > * { min-width: 0; }
+.bgw-card__error { margin: 8px 0 0 54px; }
+/* On the grey ground a second button and a tile are filled one step up. */
+:is(.bgw-card, .bgw-ask) .ui-btn:not(.ui-btn--primary, .ui-btn--ghost),
+.bgw-actions .ui-btn:not(.ui-btn--primary, .ui-btn--ghost) { border-color: transparent; background: var(--term-field); }
+.bgw-actions .ui-btn:not(.ui-btn--primary, .ui-btn--ghost) { background: var(--term-alt2); }
+.bgw-card .bgw-tile { background: var(--term-field); }
+.bgw-actions .ui-btn { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+
+/* ── A request: on a card, or at the foot of the item ── */
+.bgw-ask__detail {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  color: var(--term-fg);
+  font: 400 var(--fs-md)/20px var(--font-mono);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bgw-ask__detail[data-prose] { font-family: var(--ui-font); }
+.bgw-ask { display: grid; flex: none; gap: 14px; max-height: 50%; overflow-y: auto; padding: 14px var(--bgw-pad) 16px; background: var(--term-alt); outline: none; }
+.bgw-ask__one { display: grid; gap: 6px; min-width: 0; }
+.bgw-ask__title { font-weight: 500; overflow-wrap: anywhere; }
+.bgw-ask__source { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+.bgw-ask__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* ── A row ── */
+.bgw-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-sizing: border-box;
+  width: calc(100% + 20px);
+  min-height: 44px;
+  margin: 0 -10px;
+  padding: 6px 10px 6px calc(10px + var(--bgw-depth, 0) * 42px);
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  text-align: left;
+}
+button.bgw-row { cursor: pointer; }
+.bgw-row[data-small] { gap: 10px; min-height: 36px; padding-block: 4px; color: var(--term-mid); }
+/* A done row's small face stands in the middle of the 28px column, so titles share one edge. */
+.bgw-row[data-small]:not([style]) { gap: 18px; padding-left: 14px; }
+.bgw-row__main { display: grid; flex: 1; gap: 7px; min-width: 0; }
+.bgw-row__line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.bgw-row__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgw-row__from { flex: 0 1000 auto; min-width: 4em; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.bgw-row__end { display: inline-flex; flex: none; gap: 8px; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bgw-row__word[data-state='failed'] { color: var(--term-danger-text); }
+.bgw-row__word[data-state='waiting'] { color: var(--term-waiting-text); }
+
+/* ── Progress: a segment per stage, a tick per agent ── */
+.bgw-bar { display: flex; gap: 4px; width: 100%; max-width: 300px; }
+.bgw-bar > span { flex: 1 1 0; min-width: 0; }
+.bgw-ticks { display: flex; gap: 2px; width: 100%; }
+.bgw-ticks > i { flex: 1 1 0; min-width: 0; height: 6px; border-radius: var(--ui-radius-pill); background: var(--term-line-s); }
+.bgw-ticks > i[data-state='completed'] { background: var(--bgw-ok); }
+.bgw-ticks > i[data-state='failed'] { background: var(--term-danger); }
+.bgw-ticks > i[data-state='running'] { background: var(--term-run); }
+.bgw-ticks > i:is([data-state='waiting'], [data-state='paused']) { background: var(--term-waiting); }
+
+/* ── Inside one item ── */
+.bgw-inside { display: flow-root; }
+.bgw-head { display: flex; align-items: center; gap: 14px; padding: 4px 0 20px; }
+.bgw-head__text { min-width: 0; }
+.bgw .bgw-head__title { color: var(--term-fg); font: 600 var(--fs-3xl)/26px var(--ui-font); overflow-wrap: anywhere; }
+.bgw-head__status { color: var(--term-muted); font-size: var(--fs-md); line-height: 20px; font-variant-numeric: tabular-nums; }
+.bgw-note--head { margin: -10px 0 16px 54px; }
+.bgw-task { display: grid; justify-items: end; gap: 4px; margin: 0 0 18px auto; max-width: 84%; width: fit-content; }
+.bgw-task__text {
+  display: -webkit-box;
+  overflow: hidden;
+  padding: 9px 15px;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  -webkit-box-orient: vertical;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bgw-task__text:not([data-open]) { max-height: 150px; box-sizing: border-box; -webkit-line-clamp: 6; }
+.bgw-task__more { padding: 4px 0; border: 0; background: transparent; color: var(--term-muted); font: 400 var(--fs-md)/18px var(--ui-font); cursor: pointer; }
+/* The steps are the conversation's own rows (AgentLineBlocks.css): here their icons never hang, and each shows its chevron. */
+.bgw-steps .agent-line-run { --agent-line-hang: 0px; }
+.bgw-steps .agent-line--step { width: calc(100% + 8px); min-height: 30px; }
+.bgw-steps .agent-line--step .agent-line__chev { opacity: 1; }
+.bgw-steps .agent-line[data-live] .agent-line__lead { color: var(--term-fg); }
+.bgw-prose { font-size: var(--fs-xl); line-height: 22px; }
+.bgw-steps .bgw-prose { padding: 10px 0 12px; }
+.bgw-end { padding: 10px 0 4px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--term-muted); }
+.bgw-end[data-tone='failed'] { color: var(--term-danger-text); }
+.bgw-result { margin-top: 12px; }
+.bgw-result__text[data-cut] { max-height: 220px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent); mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+.bgw-result__acts { display: flex; gap: 16px; margin-top: 8px; }
+.bgw .bgw-meta { margin-top: 24px; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.bgw-changes { margin-top: 18px; }
+.bgw-changes__acts { display: flex; gap: 8px; margin-top: 12px; }
+.bgw-changes .agent-run-changes__files,
+.bgw-changes .agent-run-changes__files li { border: 0; }
+.bgw-changes .agent-run-changes__files { border-radius: var(--ui-radius); background: var(--term-alt); padding: 6px 4px; }
+:is(.bgw-card, .bgw-changes) .agent-run-changes__counts { font-family: var(--ui-font); font-size: inherit; }
+/* The heading counts them already. */
+.bgw-changes[data-status='pending'] .agent-run-changes__note { display: none; }
+.bgw :is(.bgw-command, .bgw-output) {
+  margin: 0 0 10px;
+  overflow: auto;
+  padding: 10px 14px;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font: 400 var(--fs-md)/20px var(--font-mono);
+  font-variant-ligatures: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bgw .bgw-command { padding: 0; background: transparent; color: var(--term-fg); }
+.bgw-command > span { color: var(--term-faint); }
+.bgw-output { max-height: 320px; }
+.bgw-output--live { max-height: min(60vh, 640px); }
+.bgw-output__none { color: var(--term-muted); }
+.bgw-nested > .bgw-section__title { margin-top: 18px; }
+.bgw-panel { margin-top: 18px; }
+.bgw-log { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: var(--term-mid); font-size: var(--fs-md); line-height: 18px; }
+.bgw-log > li { display: flex; gap: 10px; overflow-wrap: anywhere; }
+.bgw-log > li[data-severity='error'] { color: var(--term-danger-text); }
+.bgw-log > li[data-severity='warning'] { color: var(--term-waiting-text); }
+.bgw-log__at { flex: none; color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.bgw .wf-save { margin-top: 18px; }
+
+/* ── A workflow's stages ── */
+.bgw-stage__row.work-row { column-gap: 10px; min-height: 38px; padding: 8px 0; }
+.bgw-stage__row.work-row[aria-expanded='true'] .work-row__text { font-weight: 600; }
+.bgw-stage__body { display: grid; gap: 4px; margin-left: 26px; padding-bottom: 8px; }
+.bgw-stage__body > .bgw-ticks { box-sizing: border-box; width: auto; margin: 2px 22px 6px 0; }
+.bgw-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 20px; margin-right: 22px; }
+/* Its name and time are two sizes on one baseline, so the row is centred by its padding. */
+.bgw-cell {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 0;
+  line-height: 20px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-mid);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* One agent alone has the line to itself, so its time stands under the stage's. */
+.bgw-cell:only-child { grid-column: 1 / -1; }
+.bgw-cell__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bgw-cell > .bgw-face { align-self: center; }
+.bgw-cell[data-node-status='failed'] .bgw-cell__title { color: var(--term-danger-text); }
+.bgw-cell__end { flex: none; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+/* In a stage a face says its state; whose it is, the name does. */
+.bgw-cell .bot-face { color: var(--term-run); }
+.bgw-cell .bgw-face[data-state='done'] .bot-face { color: var(--bgw-ok); }
+.bgw-cell .bgw-face[data-state='failed'] .bot-face { color: var(--term-danger-text); }
+.bgw-cell .bgw-face[data-state='waiting'] .bot-face { color: var(--term-waiting); }
+.bgw-cell:is([data-node-status='queued'], [data-node-status='cancelled'], [data-node-status='skipped']) .bot-face { color: var(--term-faint); }
+.bgw-step { display: grid; gap: 8px; min-width: 0; margin-right: 22px; }
+.bgw-inside > .bgw-step { margin-right: 0; }
+.bgw-step > .bgw-result { margin-top: 0; }
+.bgw-step > .bgw-task { margin-bottom: 4px; }
+.bgw-step__acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.bgw .bgw-step > .bgw-meta { margin-top: 4px; }
+
+@media (hover: hover) {
+  button.bgw-row:hover { background: color-mix(in srgb, var(--term-fg) 5%, transparent); }
+  :is(.bgw-fold, .bgw-link, .bgw-task__more, .bgw-more, .bgw-stop):hover { color: var(--term-fg); }
+  .bgw-cell:hover .bgw-cell__title,
+  .bgw-card__open:hover .bgw-card__title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+}
+
+/* ── A phone: the same screens, finger-sized ── */
+.drawer-shell-panel[data-phone] .bgw { --bgw-pad: 16px; }
+.drawer-shell-panel[data-phone] > .ui-overlay-header { padding-left: 16px; }
+.drawer-shell-panel[data-phone] :is(.bgw-more, .background-work-scope, .bgw-fold, .bgw-task__more, .bgw-link) { min-height: 44px; }
+.drawer-shell-panel[data-phone] .bgw-more { width: 44px; height: 44px; }
+.drawer-shell-panel[data-phone] .bgw-actions { gap: 4px; }
+.drawer-shell-panel[data-phone] .bgw-actions .ui-btn { min-height: 44px; }
+.drawer-shell-panel[data-phone] .bgw .ui-btn { min-height: 44px; }
+.drawer-shell-panel[data-phone] :is(.bgw-row, .bgw-card__open) { min-height: 44px; }
+.drawer-shell-panel[data-phone] .bgw-steps .agent-line--step { min-height: 44px; }
+.drawer-shell-panel[data-phone] .bgw-stage__row { min-height: 44px; }
+.drawer-shell-panel[data-phone] .bgw-cells { grid-template-columns: minmax(0, 1fr); }
+.drawer-shell-panel[data-phone] .bgw-cell { min-height: 44px; padding-block: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .bgw-fold__chev { transition: none; }
+}

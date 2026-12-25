@@ -1,17 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { homeWhen } from '../../../state/home/homeRecent';
-import { HOME_NOW_ROWS, type HomeNowRow, type HomeSinceYouLeft } from '../../../state/home/homeNow';
+import { HOME_NOW_ROWS, homeWhen, type HomeNowRow, type HomeSinceYouLeft } from '../../../state/home/homeNow';
+import { needYou } from '../../../lib/needYou';
 import { CheckIcon, ChevronRightIcon, SpinnerIcon } from '../icons';
 import './homeCards.css';
 
 /**
- * Under the desktop Home's composer (owner 2026-12-23, replacing the work
- * strip and the Jump back in cards there): one line when something waits on
- * the person, the conversations that finished unread ("Since you left"), and
- * the ones still running ("Still going"). Each part shows only when it has
- * something to say; with none, nothing is rendered. Every row opens its
- * conversation. Background work and Michi's own changes are not listed
- * (owner 2026-11-26).
+ * Under Home's composer, on the desktop and the phone alike (owner
+ * 2026-12-23, replacing the work strip and the Jump back in cards): one line
+ * when something waits on the person, the conversations that finished unread
+ * ("Since you left"), and the ones still running ("Still going"). Each part
+ * shows only when it has something to say; with none, nothing is rendered.
+ * Every row opens its conversation. Background work and Michi's own changes
+ * are not listed (owner 2026-11-26).
  */
 export function HomeNow({ waiting, since, going, now, onOpenToday, onOpen }: {
   /** How many things wait on the person (Today's count); 0 hides the line, as does Michi being off. */
@@ -38,9 +38,9 @@ export function HomeNow({ waiting, since, going, now, onOpenToday, onOpen }: {
   return (
     <div className="home-now">
       {waiting > 0 && (
-        <button type="button" className="home-now__wait" aria-label={`${waiting} need you, open Today`} onClick={onOpenToday}>
+        <button type="button" className="home-now__wait" aria-label={`${waiting} ${needYou(waiting)}, open Today`} onClick={onOpenToday}>
           <i aria-hidden="true" />
-          <span><b>{waiting}</b> need you</span>
+          <span><b>{waiting}</b> {needYou(waiting)}</span>
           <span className="home-now__open" aria-hidden="true">Open Today<ChevronRightIcon size="sm" /></span>
         </button>
       )}

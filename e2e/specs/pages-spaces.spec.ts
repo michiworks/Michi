@@ -1,6 +1,6 @@
 import type { PageChangeDto } from 'michi-shared';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, installMockApi, chooseOption } from '../fixtures/mockApi';
 import { createPagesMockController } from '../fixtures/pagesFixtures';
 import { openArea } from '../fixtures/shell';
 
@@ -68,8 +68,8 @@ test('create a release Space, add a nested page, edit Risks and resolve its prot
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Launch plan');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
 
   const space = page.locator('main.space-doc');
   await expect(space.locator('.michi-doc-title-row').getByRole('heading', { name: 'Launch plan', exact: true })).toBeVisible();
@@ -78,11 +78,11 @@ test('create a release Space, add a nested page, edit Risks and resolve its prot
   // makes the click retry with a forced scroll, and the scroll closes the menu.
   await expect(space).not.toHaveAttribute('data-arriving');
 
-  await space.getByRole('button', { name: 'Page actions' }).click();
+  await page.locator('.terminal-topbar').getByRole('button', { name: 'Page actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Add a page inside' }).click();
   const newPage = page.getByRole('dialog', { name: 'New page', exact: true });
   await newPage.getByLabel('Name').fill('Design notes');
-  await newPage.getByRole('button', { name: 'Create page', exact: true }).click();
+  await newPage.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(space.locator('.michi-doc-title-row').getByRole('heading', { name: 'Design notes', exact: true })).toBeVisible();
   // The new page sits under its Space in the sidebar.
   await page.locator('.spaces-side').getByRole('button', { name: 'Expand Pages E2E', exact: true }).click();
@@ -112,7 +112,7 @@ test('create a release Space, add a nested page, edit Risks and resolve its prot
   // click closes the Page actions menu.
   await expect(space.locator(`[data-block-id="${risksId}"]`).locator('.page-change-targets')).toHaveCount(0);
   await space.locator(`[data-block-id="${risksId}"]`).hover();
-  await space.getByRole('button', { name: 'Page actions' }).click();
+  await page.locator('.terminal-topbar').getByRole('button', { name: 'Page actions', exact: true }).click();
   await page.getByRole('menuitem', { name: /^Activity/ }).click();
   const activity = space.getByRole('region', { name: 'Activity', exact: true });
   await activity.locator('summary').click();
@@ -141,7 +141,7 @@ test('sidebar page menus create, rename, move and trash nested pages', async ({ 
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   const sidebar = page.locator('.spaces-side');
   await sidebar.getByRole('button', { name: 'Expand Page menus', exact: true }).click();
   const openMenu = async (title: string) => {
@@ -153,7 +153,7 @@ test('sidebar page menus create, rename, move and trash nested pages', async ({ 
     await page.getByRole('menuitem', { name: 'Add a page inside', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'New page', exact: true });
     await dialog.getByLabel('Name').fill(title);
-    await dialog.getByRole('button', { name: 'Create page', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(sidebar.getByRole('button', { name: title, exact: true })).toBeVisible();
   };
   await addPage('Release', 'Design notes');
@@ -174,7 +174,7 @@ test('sidebar page menus create, rename, move and trash nested pages', async ({ 
   await sidebar.getByRole('button', { name: 'Design decisions', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Move…', exact: true }).click();
   const move = page.getByRole('dialog', { name: 'Move page', exact: true });
-  await move.getByLabel('Move under').selectOption({ label: 'Review' });
+  await chooseOption(page, move, 'Move under', 'Review');
   await move.getByRole('button', { name: 'Move', exact: true }).click();
   await expect.poll(() => mock.pages.get('page-2')?.parentId).toBe('page-3');
   await expect(sidebar.locator('[data-page-id="page-2"]')).toHaveCSS('--page-depth', '2');
@@ -201,8 +201,8 @@ test('a failed page read keeps the last saved document visible and offers Retry'
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Cached notes');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   const space = page.locator('main.space-doc');
   await expect(space.locator('.michi-doc-title-row').getByRole('heading', { name: 'Cached notes', exact: true })).toBeVisible();
   await expect(space.locator('.michi-doc-meta')).not.toContainText('edits paused');
@@ -229,8 +229,8 @@ test('a checklist row edit is shared by its Table and Board views', async ({ pag
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Release checklist');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
 
   const space = page.locator('main.space-doc');
   const database = page.locator('[data-native-database][data-database-id="database-1"]');
@@ -261,8 +261,8 @@ test('a database revision conflict preserves the edit draft and commits it on re
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Shared checklist');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
 
   mock.failNextDatabaseEdit('database-1');
   await expect(page.locator('main.space-doc [data-native-database][data-database-id="database-1"]')).toBeVisible();
@@ -325,15 +325,14 @@ test('remote Space creation stays on the selected backend and uses server IDs in
   await page.goto('/');
   await openSpaces(page);
   const create = await newSpace(page);
-  const backendSelect = create.getByLabel('Backend');
-  await backendSelect.selectOption('pages-remote');
-  await expect(backendSelect).toHaveValue('pages-remote');
-  const workspaceSelect = create.locator('label').filter({ hasText: /^Workspace/ }).locator('select');
-  await expect(workspaceSelect.locator('option[value="remote:pages-remote:remote-ws"]')).toBeAttached();
-  await workspaceSelect.selectOption('remote:pages-remote:remote-ws');
-  await expect(workspaceSelect).toHaveValue('remote:pages-remote:remote-ws');
+  await create.getByRole('button', { name: /^Backend/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Pages server' }).click();
+  await expect(create.getByRole('button', { name: 'Backend Pages server' })).toBeVisible();
+  await create.getByRole('button', { name: /^Workspace/ }).click();
+  await page.getByRole('menuitemradio', { name: 'Remote research' }).click();
+  await expect(create.getByRole('button', { name: 'Workspace Remote research' })).toBeVisible();
   await create.getByLabel('Name').fill('Remote notes');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   await expect(page.locator('main.space-doc .michi-doc-title-row').getByRole('heading', { name: 'Remote notes', exact: true })).toBeVisible();
   expect(mock.rawPaths).toContain('/api/backend-connections/pages-remote/proxy/workspaces/remote-ws/pages');
   expect(mock.rawPaths).not.toContain('/api/workspaces/remote-ws/pages');
@@ -350,8 +349,8 @@ test('block handles persist pointer sorting, cancel drags, and expose native blo
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Sortable notes');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   const space = page.locator('main.space-doc');
   const blocks = space.locator('[data-native-page] > .michi-doc-block[data-top]');
   await expect(blocks).toHaveCount(8);
@@ -421,8 +420,8 @@ test('on a touch screen a block’s hidden chrome takes no tap until a tap selec
     await openSpaces(page);
     const create = await newSpace(page);
     await create.getByLabel('Name').fill('Touch notes');
-    await create.getByLabel('Starting point').selectOption('release');
-    await create.getByRole('button', { name: 'Create page' }).click();
+    await chooseOption(page, create, 'Start from', 'Release');
+    await create.getByRole('button', { name: 'Create', exact: true }).click();
     const blocks = page.locator('main.space-doc [data-native-page] > .michi-doc-block[data-top]');
     await expect(blocks).toHaveCount(8);
     const goal = blocks.filter({ hasText: 'Ship a clear release.' });
@@ -501,8 +500,8 @@ test('database configuration suggestions show field changes and apply only after
   await openSpaces(page);
   const create = await newSpace(page);
   await create.getByLabel('Name').fill('Ticket dashboard');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   const database = page.locator('[data-native-database][data-database-id="database-1"]');
   await database.getByRole('tab', { name: 'Table', exact: true }).click();
   const proposal = page.locator('.page-change-prop').filter({ has: page.getByRole('list', { name: 'Proposed database changes' }) });

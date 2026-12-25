@@ -1,7 +1,7 @@
 import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { SubagentInfo } from '../../../state/chatTypes';
-import { conversationSubagentState, type ConversationSubagentState } from '../../../state/backgroundWork';
+import { conversationSubagents, conversationSubagentState, type ConversationSubagentState } from '../../../state/backgroundWork';
 import { selectLiveBackgroundSubagents, useOptionalWorkflowDomain } from '../../../state/workflowDomain';
 import { shownSubagent, subagentTone, type SubagentTone } from '../subagents/subagentPresentation';
 
@@ -81,6 +81,17 @@ export function useSubagentTones(nodeId: string | null, subagents: readonly Suba
   }, [read, subagents]);
   const tones = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return useMemo(() => tones.split(' ').filter(Boolean) as SubagentTone[], [tones]);
+}
+
+/** The agent of this conversation whose step is this tool call: the one a permission request for the call holds. */
+export function useSubagentOfStep(nodeId: string | null, toolCallId: string | null): string | undefined {
+  const { subscribe, read } = useConversationSource(toolCallId ? nodeId : null);
+  const getSnapshot = useCallback(() => {
+    const { node } = read();
+    if (!node || !toolCallId) return undefined;
+    return conversationSubagents(node).find(({ subagent }) => subagent.activity?.some((item) => item.id === toolCallId))?.subagent.sessionId;
+  }, [read, toolCallId]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** How many of these roster entries are in each tone (useSubagentTones). */

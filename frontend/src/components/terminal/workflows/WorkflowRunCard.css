@@ -1,4 +1,4 @@
-/* The shell of every in-chat card (workflow, multi-model, delegation): square,
+/* The shell of the multi-model and delegation cards in the chat: square,
    unfilled on the surface it sits on, so it sinks with an unfocused pane
    (--term-lift-bg), a 1px --term-line border, 12px 14px of padding. The
    header is [kind icon] Title … [status chip]; a card that needs you adds the
@@ -14,8 +14,7 @@
   padding: 12px 14px;
 }
 
-/* A card's buttons (Start, Cancel, View script, an approval's answers, a
-   Compare's Stop): 32px and --fs-lg with a mouse, 40px on touch (ST-21); a
+/* A card's buttons (Start, Cancel, an approval's answers, a Compare's Stop): 32px and --fs-lg with a mouse, 40px on touch (ST-21); a
    small one 28px. A label longer than the card wraps inside its button: it
    keeps its one-line width until that would pass the card's edge, and its
    row wraps before it squeezes (the "no text past a button" check in
@@ -39,7 +38,7 @@
   .workflow-run-card .ui-btn--sm { min-height: 36px; }
 }
 
-/* The whole card opens the run; its › is the keyboard target. */
+/* The whole card opens the run (a Compare's). */
 .workflow-run-card--opens {
   cursor: pointer;
 }
@@ -52,387 +51,116 @@
     border-color: var(--term-line-s);
     box-shadow: var(--term-composer-shadow-muted);
   }
-  .workflow-run-card--opens:hover .workflow-run-card__open {
-    transform: translateX(2px);
-    color: var(--term-fg);
-  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workflow-run-card { transition: none; }
 }
 
-.workflow-run-card__top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+/* ── A workflow in a conversation ────────────────────────────────────────────
+   Its plan, the run and the finished line are rows (WorkRow.css): the first
+   two on the raised ground, a finished run straight under the reply. A row
+   reaches 4px past its words' column, so its mark sits on the edge. */
+.wf-chat { container-type: inline-size; }
+.wf-chat-rows { margin-inline: -4px; }
+.wf-chat > .wf-chat-rows { margin-top: -6px; }
+.wf-chat-run > .wf-chat-rows { margin-bottom: -6px; }
+.wf-chat-rows .wf-chat-title.wf-chat-title {
+  min-height: 0;
+  padding-block: 6px;
+  color: var(--term-fg);
 }
-.workflow-run-card__icon-wrap {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-.workflow-run-card__icon {
-  flex-shrink: 0;
-  color: var(--term-mauve);
-}
+.wf-chat-title [role='heading'] { font-weight: 600; }
+.wf-chat-run .wf-chat-title .work-row__glyph { color: var(--term-fg); }
+.wf-quiet { font-weight: 400; color: var(--term-muted); }
+.wf-failed { color: var(--term-danger-text); }
+.wf-waits { color: var(--term-waiting-text); }
 
-/* The run card's name, in its header's row: one line, cut with an ellipsis (its full text is the open run). */
-.workflow-run-card__name {
-  flex: 1;
-  min-width: 0;
+/* A line of its own under the title or the rows: a notice, an error. */
+.wf-line {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--term-fg);
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.35;
-}
-/* The plan card's name wraps (two lines at most) instead of cutting to one on a phone. */
-.workflow-run-card__title {
-  margin: 7px 0 0;
-  color: var(--term-fg);
-  font-size: var(--fs-xl);
-  font-weight: 600;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.workflow-run-card__description {
-  margin: 4px 0 0;
-  color: var(--term-mid);
-  font-size: var(--fs-lg);
-  line-height: 1.55;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.workflow-run-card__progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  min-width: 0;
-}
-.workflow-run-card__segments {
-  flex: 1;
-  display: flex;
-  gap: 3px;
-  min-width: 0;
-}
-.workflow-run-card__segment {
-  flex: 1;
-  height: 4px;
-  border-radius: var(--ui-radius-sm);
-  transition: background-color var(--t-enter) ease-out, opacity var(--t-enter) ease-out;
-}
-.workflow-run-card__count {
+  padding: 2px 4px 6px 28px;
   color: var(--term-muted);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.workflow-run-card__count b {
-  color: var(--term-fg);
-  font-weight: 500;
-}
-
-.workflow-run-card__now {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  margin-top: 9px;
-  padding: 8px 10px;
-  border-radius: min(6px, var(--term-composer-radius));
-  background: color-mix(in srgb, var(--term-alt) 55%, transparent);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  min-width: 0;
-}
-.workflow-run-card__caret {
-  color: var(--term-run);
-  flex-shrink: 0;
-}
-.workflow-run-card__step {
-  color: var(--term-fg);
-  flex-shrink: 0;
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.workflow-run-card__doing {
-  color: var(--term-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workflow-run-card__detail {
-  margin: 9px 0 0;
-  font-size: var(--fs-lg);
-  line-height: 1.5;
-}
-
-/* The footer is the card's action row, set off by space alone as the Compare
-   card's (.mm-foot): what ran at the left, › at the right. */
-.workflow-run-card__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 14px;
-  min-width: 0;
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
-}
-.workflow-run-card__sep {
-  opacity: 0.6;
-}
-.workflow-run-card__mono {
-  font-variant-numeric: tabular-nums;
-}
-/* The › is a borderless 32px target, 40 on touch; the whole card opens the run as well. */
-.workflow-run-card__open {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  margin: -2px 0 -2px auto;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-xl);
-  line-height: 1;
-  cursor: pointer;
-  transition: transform var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
-}
-@media (pointer: coarse) {
-  .workflow-run-card__open { width: 40px; height: 40px; margin-block: -6px; }
-}
-.workflow-run-card__open:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 1px;
-}
-
-/* The full line toggles, but the visible summary stays beside the counts. */
-.workflow-fold {
-  min-width: 0;
-  container-type: inline-size;
-  font-family: var(--ui-font);
-}
-.workflow-fold__head {
-  display: flex;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-button.workflow-fold__head { cursor: pointer; }
-.workflow-fold__summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 32px;
-  padding: 4px 8px 4px 0;
-  border-radius: var(--ui-radius-sm);
-  transition: background-color var(--t-quick) var(--t-ease);
-}
-.workflow-fold__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--term-fg);
-  font-size: var(--fs-lg);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.workflow-fold__mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--ui-radius-sm);
-  background: color-mix(in srgb, var(--term-mauve) 12%, transparent);
-  color: var(--term-mauve);
-}
-.workflow-fold__title::after {
-  content: '';
-  width: 1px;
-  height: 14px;
-  margin-inline: 4px;
-  background: var(--term-line-s);
-  opacity: .65;
-}
-.workflow-fold__counts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  min-width: 0;
-}
-.workflow-fold__count,
-.workflow-fold__status {
-  display: inline-flex;
-  align-items: center;
-}
-.workflow-fold__status {
-  gap: 4px;
-  color: var(--term-mid);
   font-size: var(--fs-md);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 18px;
+  overflow-wrap: anywhere;
 }
-.workflow-fold__status[data-status='completed'] svg { color: var(--term-digest); }
-.workflow-fold__status[data-status='cancelled'] svg { color: var(--term-muted); }
-.workflow-fold__status[data-status='failed'] { color: var(--term-danger-text); }
-.workflow-fold__chevron {
-  flex: none;
-  margin-left: 2px;
+.wf-line[data-tone='failed'] { color: var(--term-danger-text); }
+.wf-line[data-tone='waiting'] { color: var(--term-waiting-text); }
+.wf-chat > .wf-line { padding: 8px 0 0 24px; }
+
+/* What a row opens to: its times end where the rows' own do. */
+.wf-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 2px 24px 2px 4px;
   color: var(--term-muted);
-  transition: transform var(--t-soft) var(--t-ease);
+  font-size: var(--fs-md);
+  line-height: 18px;
 }
-.workflow-fold__head[aria-expanded='true'] .workflow-fold__chevron {
-  transform: rotate(90deg);
-}
-.workflow-fold__list {
-  max-width: 460px;
-  margin: 2px 0 0;
-  padding: 0 0 0 28px;
+.wf-open > ul,
+.wf-ended__list {
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
-.workflow-fold__list > li { position: relative; }
-/* The stem under the workflow icon ends at the center of the last row. */
-.workflow-fold__list > li::before,
-.workflow-fold__list > li::after {
-  content: '';
-  position: absolute;
-  left: -16px;
-  background: var(--term-line-s);
-  opacity: .65;
-}
-.workflow-fold__list > li::before { top: 0; bottom: 0; width: 1px; }
-.workflow-fold__list > li:last-child::before { bottom: 50%; }
-.workflow-fold__list > li::after { top: 50%; width: 10px; height: 1px; }
-.workflow-fold__row {
+.wf-open__line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5em 8ch 12px;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 8px 6px 4px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding-block: 4px;
+}
+.wf-open__says { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-open__time { font-variant-numeric: tabular-nums; }
+.wf-open__line[data-state='waiting'] .wf-open__state { color: var(--term-waiting-text); }
+.wf-open__line[data-state='failed'] .wf-open__state { color: var(--term-danger-text); }
+.wf-open__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  max-width: 70ch;
+  margin: 2px 0;
+  overflow: hidden;
+  color: var(--term-mid);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.wf-open__text[data-tone='failed'] { color: var(--term-danger-text); }
+.wf-ended__list .wf-chat-rows { margin-inline: 0; }
+
+/* A small text button: View script, Open in Background work. */
+.wf-text-btn {
+  position: relative;
+  align-self: flex-start;
+  min-height: 26px;
+  padding: 0;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--fs-md);
-  text-align: left;
-}
-button.workflow-fold__row { cursor: pointer; }
-button.workflow-fold__head:active .workflow-fold__summary,
-button.workflow-fold__row:active {
-  background: color-mix(in srgb, var(--term-hover-bg) 90%, var(--term-fg));
-}
-.workflow-fold__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--term-fg);
-  font-size: var(--fs-lg);
-}
-.workflow-fold__time {
-  text-align: right;
-  white-space: nowrap;
   color: var(--term-muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
+  font: 400 var(--fs-md)/18px var(--ui-font);
+  text-align: start;
+  cursor: pointer;
+  transition: color var(--t-quick) var(--t-ease);
 }
-.workflow-fold__open { color: var(--term-muted); }
-.workflow-fold__head:focus-visible,
-.workflow-fold__row:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-}
+.wf-text-btn:active { color: var(--term-fg); }
 @media (hover: hover) {
-  button.workflow-fold__head:hover .workflow-fold__summary,
-  button.workflow-fold__row:hover {
-    background: var(--term-hover-bg);
-  }
+  .wf-text-btn:hover { color: var(--term-fg); }
 }
-@container (max-width: 400px) {
-  .workflow-fold__summary, .workflow-fold__title { gap: 6px; }
-  .workflow-fold__title::after { margin-inline: 2px; }
-  .workflow-fold__counts { column-gap: 8px; }
-  .workflow-fold__row {
-    grid-template-columns: minmax(0, 1fr) 5em 7ch 12px;
-    column-gap: 4px;
-  }
-  .workflow-fold__name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-}
+.wf-text-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 @media (pointer: coarse) {
-  .workflow-fold__summary, .workflow-fold__row { min-height: 44px; }
+  .wf-text-btn { min-height: 44px; }
 }
-
-/* One finished run's line (FinishedRunLine). The counts go under the name when
-   one line is too narrow for both, and the name ends in an ellipsis when it
-   is too long for a line of its own. › stays at the line's end, out of the
-   wrap, so it never takes a line to itself. */
-.workflow-fold__summary--run {
-  position: relative;
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-button.workflow-fold__head > .workflow-fold__summary--run { padding-right: 28px; }
-.workflow-fold__summary--run .workflow-fold__title { min-width: 0; }
-.workflow-fold__run-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.workflow-fold__changes {
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-}
-.workflow-fold__summary--run .workflow-fold__open {
-  position: absolute;
-  top: 50%;
-  right: 8px;
-  transform: translateY(-50%);
-}
-/* At phone width a line with changes wraps: no rule left hanging after the name. */
-@container (max-width: 400px) {
-  .workflow-fold__summary--run .workflow-fold__title::after { display: none; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .workflow-run-card,
-  .workflow-run-card__open,
-  .workflow-fold__summary,
-  .workflow-fold__chevron { transition: none; }
+  .wf-text-btn { transition: none; }
+}
+/* A secondary button is a fill, not a frame: a step over the ground, or the ground's own where there is none. */
+.wf-chat .ui-btn:not(.ui-btn--primary) { border-color: transparent; background: var(--term-field); }
+.wf-ended .ui-btn:not(.ui-btn--primary, .ui-btn--ghost) { border-color: transparent; background: var(--term-alt); }
+@media (hover: hover) {
+  .wf-chat .ui-btn:not(.ui-btn--primary, :disabled, [aria-disabled='true']):hover { background: color-mix(in srgb, var(--term-field) 92%, var(--term-fg)); }
+  .wf-ended .ui-btn:not(.ui-btn--primary, .ui-btn--ghost, :disabled, [aria-disabled='true']):hover { background: color-mix(in srgb, var(--term-alt) 92%, var(--term-fg)); }
 }
 
 /* Workflow controls keep their resting look here, not in style={{…}}, so hover can light them. */
@@ -484,10 +212,6 @@ button.workflow-fold__head > .workflow-fold__summary--run { padding-right: 28px;
 .workflow-step-runs {
   margin-top: 4px;
   cursor: default;
-}
-.workflow-step-runs > .workflow-run-card__step {
-  max-width: 100%;
-  font-size: var(--fs-sm);
 }
 .workflow-step-runs > ul {
   margin: 0 0 0 16px;

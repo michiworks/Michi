@@ -6,7 +6,7 @@ import { SEND_GRACE_MS, chatCardPhase, isSkippedSubmission, sendGraceEnd, type C
 const NOW = Date.UTC(2026, 10, 16, 12);
 const IDLE: CardLocal = { busy: null, sent: null, unsent: false, skipped: false, error: null };
 const stored = (extra: Partial<BlockSubmission> = {}): BlockSubmission => ({ blockId: 'poll', signature: 's', value: [1], text: 'For “Day?” I pick: Mon', submittedAt: NOW - 10 * 60_000, ...extra });
-const reply = (extra: Partial<ReplyFollowUps> = {}): ReplyFollowUps => ({ usersAfter: 0, queued: new Set(), answered: new Set(), ...extra });
+const reply = (extra: Partial<ReplyFollowUps> = {}): ReplyFollowUps => ({ usersAfter: 0, queued: new Set(), ...extra });
 const input = (): CardPhaseInput => ({
   stored: undefined, local: IDLE, canSend: true, loading: false, reply: reply(), blockId: 'poll', streaming: false, now: NOW,
 });

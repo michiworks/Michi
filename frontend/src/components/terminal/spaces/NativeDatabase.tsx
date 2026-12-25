@@ -11,11 +11,12 @@ import { undoPageBatches, writtenBatchIds } from '../../../state/pages/pageUndo'
 import { recordUndo } from '../../../state/undoStack';
 import { usePageDatabase } from '../../../state/pages/usePageDatabase';
 import { DatabaseView } from '../content/db/DatabaseView';
+import { titleColumn } from '../content/db/dbModel';
+import { columnLines, tableLayout } from '../content/db/tableLayout';
+import { colWidth, lastColWidth, tableMinWidth } from '../content/db/useColumnResize';
 import { LiveThreadsContext, type LiveThreads } from '../content/db/liveThreads';
 import { TaskActivityContext, TaskUpkeepLine, type TaskActivityView } from '../content/db/taskActivity';
 import { pageDatabaseForMichiView, pageDatabaseOps } from '../content/db/nativeDatabaseAdapter';
-import { VIEW_TYPE_LABEL } from '../content/db/dbLabels';
-import { pickView } from '../content/db/dbPrefs';
 import type { DbEditOptions } from '../content/db/views/viewTypes';
 import type { MichiNoticeTone } from '../content/page/editorTypes';
 import { ChangeCard, type AcceptedPageEdit } from './ChangeCard';
@@ -34,9 +35,8 @@ export interface NativeDatabaseProps {
   compact?: boolean;
   readOnly?: boolean;
   /**
-   * `page`: a block of a Space page. The database's title and view kind head
-   * the block and the view shows bare; its bar and row controls appear while
-   * the pointer or focus is in it.
+   * `page`: a block of a Space page. The database's title heads the block, and
+   * the view's tools beside it appear while the pointer or focus is in it.
    */
   presentation?: 'full' | 'page';
   /** A task board's own title, in place of the database's. */
@@ -50,7 +50,7 @@ export interface NativeDatabaseProps {
   onOpenThread?: (item: ThreadCardItem) => void;
 }
 
-/** In its narrow form (beside the chat) a board draws as a table, and the head says so; it stays a board. */
+/** In its narrow form (beside the chat) a board draws as a table; it stays a board. */
 const narrowForm = (view: MichiDbView): MichiDbViewType => (view.type === 'board' ? 'table' : view.type);
 
 /** What Custom… puts in the assistant's box: the start of a request the person finishes. */
@@ -59,7 +59,7 @@ const customViewDraft = (title: string) => `Make a custom view of the “${title
 const conversationCount = (n: number) => `${n} conversation${n === 1 ? '' : 's'}`;
 
 /** Native Pages adapter around Michi's database views (table, board, list,
- * calendar, gallery, timeline, and custom views the assistant builds).
+ * calendar, gallery, timeline, plan, and custom views the assistant builds).
  * Reads and writes stay on the Pages API and keep its revision metadata. A
  * task database also reads where its linked conversations stand, for its
  * cells, cards, filters and details. */
@@ -200,36 +200,37 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
   const isReadOnly = ownerReadOnly || status !== 'ready' || stale;
   const asPage = presentation === 'page';
   const title = heading ?? (database.title.trim() || 'Untitled database');
-  const head = (type: keyof typeof VIEW_TYPE_LABEL | undefined) => asPage ? (
-    <div className="native-db-head">
-      <h2 className="spaces-home-h2">{title}</h2>
-      {tasks && <span className="native-db-head__count michi-doc-mono">{database.rows.length}</span>}
-      <span className="michi-tag native-db-head__tag">{VIEW_TYPE_LABEL[type ?? 'table']}</span>
-    </div>
-  ) : null;
+  const head = asPage ? <h2 className="spaces-home-h2" title={title}>{title}</h2> : null;
   if (isReadOnly) {
+    const layout = tableLayout(displayDb.columns, titleColumn(displayDb)?.id);
     return (
       <section className="michi-db" aria-label={database.title} data-native-database="" data-database-id={databaseId} data-read-only="" data-presentation={asPage ? 'page' : undefined}>
-        {head('table')}
-        <p className="michi-doc-unknown" role="status">{ownerReadOnly ? 'This database is read-only because its workspace or page is archived.' : error ?? 'This database is out of date. Refresh before editing.'}</p>
-        {!ownerReadOnly && <Button size="sm" onClick={refresh}>Refresh</Button>}
+        {head && <div className="michi-db__bar"><div className="michi-db__heading">{head}<span className="michi-db-count">{database.rows.length}</span></div></div>}
+        <div className="michi-doc-unknown native-db-note">
+          <span role="status">{ownerReadOnly ? 'This database is read-only because its workspace or page is archived.' : error ?? 'This database is out of date. Refresh before editing.'}</span>
+          {!ownerReadOnly && <Button size="sm" onClick={refresh}>Refresh</Button>}
+        </div>
         {failedDraft && (
-          <div className="michi-doc-unknown" role="group" aria-label="Unsent database edit">
+          <div className="michi-doc-unknown native-db-note" role="group" aria-label="Unsent database edit">
             <span>{failedDraft.label} remains as an unsaved draft while this database reloads.</span>
             <Button size="sm" onClick={() => setFailedDraft(null)}>Discard draft</Button>
           </div>
         )}
         <div className="michi-db-table" role="region" aria-label={`${database.title} read-only rows`}>
-          <table className="michi-db-grid">
-            <thead><tr>{database.columns.map((column) => <th key={column.id} scope="col">{column.name}</th>)}</tr></thead>
+          <table className="michi-db-grid" style={{ minWidth: tableMinWidth(layout) }}>
+            <colgroup>
+              {displayDb.columns.map((column) => <col key={column.id} style={{ width: colWidth(layout, column.id) }} />)}
+              <col style={{ width: lastColWidth(layout) }} />
+            </colgroup>
+            <thead><tr>{displayDb.columns.map((column) => <th key={column.id} scope="col" className="michi-db-th">{column.name}</th>)}<th className="michi-db-th" /></tr></thead>
             <tbody>{database.rows.map((row) => (
-              <tr key={row.id} data-row-id={row.id}>{database.columns.map((column) => {
+              <tr key={row.id} data-row-id={row.id}>{displayDb.columns.map((column) => {
                 const value = row.values[column.id];
                 const text = Array.isArray(value)
                   ? (column.type === 'threads' ? conversationCount(value.length) : value.join(', '))
                   : value == null ? '' : typeof value === 'object' ? value.start : String(value);
-                return <td key={column.id}>{text}</td>;
-              })}</tr>
+                return <td key={column.id} className="michi-db-td" data-lines={column.type === 'text' ? columnLines(column) : undefined}><div className="michi-db-text">{text}</div></td>;
+              })}<td className="michi-db-td michi-db-td--fill" /></tr>
             ))}</tbody>
           </table>
         </div>
@@ -237,15 +238,11 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
     );
   }
 
-  const activeView = pickView(displayDb.views, selectedView ?? viewId ?? null);
-  const shownType = activeView && compact ? narrowForm(activeView) : activeView?.type;
-
-  const body = (
-    <div data-native-database="" data-database-id={databaseId} data-compact={compact || undefined} data-presentation={asPage ? 'page' : undefined} data-tasks={tasks || undefined}>
-      {head(shownType)}
+  const notes = (
+    <>
       {writeNotice && <p className="michi-doc-unknown" role={writeNotice.tone === 'error' ? 'alert' : 'status'}>{writeNotice.text}</p>}
       {failedDraft && (
-        <div className="michi-doc-unknown" role="group" aria-label="Unsent database edit">
+        <div className="michi-doc-unknown native-db-note" role="group" aria-label="Unsent database edit">
           <span>{failedDraft.label} is still an unsaved draft.</span>
           <Button size="sm" onClick={() => { void save(failedDraft.ops, failedDraft.label); }}>Retry saving draft</Button>
           <Button size="sm" onClick={() => setFailedDraft(null)}>Discard draft</Button>
@@ -262,7 +259,13 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
           onOpenSource={openSource}
         />
       )}
+    </>
+  );
+  const body = (
+    <div data-native-database="" data-database-id={databaseId} data-compact={compact || undefined} data-presentation={asPage ? 'page' : undefined} data-tasks={tasks || undefined}>
       <DatabaseView
+        heading={head}
+        notes={notes}
         db={displayDb}
         edit={save}
         viewId={selectedView ?? viewId ?? null}

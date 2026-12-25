@@ -1,69 +1,60 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
-import { botDestinationIn, registerBotDestinationLookup } from '../../../state/bots/botDestination';
-import { dispatchBotRoute, useBotRoute } from '../../../state/bots/botRoute';
-import { getBotStore, useBots } from '../../../state/bots/botStore';
-import { useOptionalChatNodeReader } from '../../../state/chatStore';
+import { registerBotNodeParents } from '../../../state/bots/botDestination';
+import { botPageKey, dispatchBotRoute, getBotRoute, useBotRoute, type BotSidePage } from '../../../state/bots/botRoute';
+import { useBotProfiles, useMadeGone, useTaskTree, useWorkOpen, useWorkStatus } from '../../../state/bots/workHooks';
+import { useNodesSelector, useOptionalChatNodeReader } from '../../../state/chatStore';
 import { usePrefs } from '../../../state/prefs';
+import { useStructureComplete } from '../../../state/structureCompleteness';
+import { useNoticeCornerBelow } from '../noticeCorner';
 import { BotMode } from './BotMode';
-import { BotModeDialogs, firstBotId, useBotModeSlots } from './botModeSlots';
+import { BOT_MODE_SLOTS } from './botModeSlots';
+
+export { BotSidebar as BotModeSidebar } from './botModeSlots';
 
 /**
  * Bot mode keeps a row of controls under the topbar, where the shell's notice
- * corner sits (ShellNotices, index.css): a caption with Tasks or Close at its
- * right end, on a phone also the head of Tasks or of a task. The notices and
- * toasts start below that row. Set on the root from here, as ShellNotices sets
- * --shell-notices-height, not by `:root:has(.bot-mode)` (PF-01).
+ * corner sits (ShellNotices, index.css): a caption with an action at its
+ * right end. The notices and toasts start below that row.
  */
-const NOTICES_CLEAR_PX = { desktop: 40, phone: 48 };
+const NOTICES_CLEAR_PX = { desktop: 44, phone: 48 };
 
-/** The Bots area's main column: Bot mode on this window's route, sized as the Dashboard's panes are. */
-export default function BotModeContent({ onSearch }: { onSearch?: () => void }) {
+/** The Bots area's main column: Bot mode on this window's route. */
+export default function BotModeContent() {
+  useWorkOpen();
   const route = useBotRoute();
   const phone = usePhoneLayout();
   const { prefs } = usePrefs();
-  const slots = useBotModeSlots({ onSearch });
-  const { bots, status } = useBots();
-  // ⌘K, and a branch's row under a reply, open Bot conversations the Bot mode way while this area is on
-  // screen (D13). A branch is found by the conversation it hangs under, as this window holds it.
+  const status = useWorkStatus();
+  const bots = useBotProfiles();
   const readNode = useOptionalChatNodeReader();
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty('--shell-notices-clear', `${phone ? NOTICES_CLEAR_PX.phone : NOTICES_CLEAR_PX.desktop}px`);
-    return () => { root.style.removeProperty('--shell-notices-clear'); };
-  }, [phone]);
-  useEffect(() => registerBotDestinationLookup(
-    (nodeId) => botDestinationIn(getBotStore(), nodeId, (id) => readNode?.(id)?.parentNodeId),
-  ), [readNode]);
-  // A host whose Bot is gone (archived) leaves; a desktop with none lands on the first Bot.
+  useNoticeCornerBelow(phone ? NOTICES_CLEAR_PX.phone : NOTICES_CLEAR_PX.desktop);
+  useEffect(() => registerBotNodeParents((nodeId) => readNode?.(nodeId)?.parentNodeId), [readNode]);
+  // A Bot that is gone or archived leaves; a desktop with none lands on the first.
   useEffect(() => {
     if (status !== 'ready') return;
-    if (route.hostBotId && !bots.some((bot) => bot.id === route.hostBotId)) dispatchBotRoute({ type: 'reset' });
-    else if (!route.hostBotId && !phone) {
-      const first = firstBotId(bots);
-      if (first) dispatchBotRoute({ type: 'selectBot', botId: first });
-    }
-  }, [bots, phone, route.hostBotId, status]);
+    const live = bots.filter((bot) => bot.archivedAt === null);
+    if (route.botId && !live.some((bot) => bot.id === route.botId)) dispatchBotRoute({ type: 'gone', botId: route.botId });
+    else if (!route.botId && !route.making && !phone && live.length) dispatchBotRoute({ type: 'bot', botId: live[0].id });
+  }, [bots, phone, route.botId, route.making, status]);
+  // Only what was open before this mount: a page opened now says itself that its task is gone.
+  const [restored] = useState(() => getBotRoute().side);
   return (
     <>
-      <BotMode
-        route={route}
-        dispatch={dispatchBotRoute}
-        phone={phone}
-        slots={slots}
-        layout={{
-          widthMode: prefs.paneWidthMode,
-          defaultPaneWidth: prefs.defaultPaneWidth,
-          reduceMotion: prefersReducedMotion(prefs.reduceMotion),
-        }}
-      />
-      <BotModeDialogs />
+      {restored.filter((page) => route.side.includes(page)).map((page) => <Restored key={botPageKey(page)} page={page} />)}
+      <BotMode route={route} phone={phone} reduceMotion={prefersReducedMotion(prefs.reduceMotion)} slots={BOT_MODE_SLOTS} />
     </>
   );
 }
 
-/** The Bots area's sidebar: the Bot list, through the shell's `areaContent` slot. */
-export function BotModeSidebar({ onSearch }: { onSearch?: () => void }) {
-  return <>{useBotModeSlots({ onSearch }).botList}</>;
+/** Closes a page that came back with the window when what it showed did not. */
+function Restored({ page }: { page: BotSidePage }) {
+  const structureComplete = useStructureComplete();
+  const nodeGone = useNodesSelector((nodes) => page.kind === 'conversation' && (!nodes[page.nodeId] || !!nodes[page.nodeId].deletedAt));
+  const madeGone = useMadeGone(page.kind === 'made' ? page.pageId : null);
+  const taskGone = useTaskTree(page.kind === 'task' ? page.taskId : null).status === 'missing';
+  const gone = taskGone || madeGone || (nodeGone && structureComplete);
+  useEffect(() => { if (gone) dispatchBotRoute({ type: 'gone', page }); }, [gone, page]);
+  return null;
 }

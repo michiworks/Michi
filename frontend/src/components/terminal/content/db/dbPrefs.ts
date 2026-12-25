@@ -32,8 +32,8 @@ export interface GroupPrefs {
 }
 
 export function defaultGroupPrefs(type: MichiDbViewType): GroupPrefs {
-  // A board keeps empty columns to drop into; a table shows only groups with rows.
-  return { showCounts: true, sums: [], hideEmpty: type !== 'board' };
+  // A board and a plan keep empty columns to drop into; a table shows only groups with rows.
+  return { showCounts: true, sums: [], hideEmpty: type !== 'board' && type !== 'plan' };
 }
 
 export function readGroupPrefs(dbId: string, viewId: string, type: MichiDbViewType): GroupPrefs {

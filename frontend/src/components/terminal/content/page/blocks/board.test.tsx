@@ -56,6 +56,11 @@ describe('topic-map', () => {
     expect(screen.getByText('14d ago')).toBeTruthy();
   });
 
+  it('says one needs you, not one need you', () => {
+    draw({ type: 'topic-map', topics: [{ title: 'Release', state: 'Waiting on you', open: 1 }] });
+    expect(screen.getByLabelText('1 needs you').textContent).toBe('1');
+  });
+
   it('opens a tile\'s topic page', () => {
     const openPage = vi.fn();
     draw(block, { openPage });

@@ -1,0 +1,20 @@
+.ws-state {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-lg);
+  white-space: nowrap;
+}
+.ws-state[data-tone='waiting'] { color: var(--term-waiting-text); }
+.ws-state[data-tone='running'] { color: var(--term-run); }
+.ws-state[data-tone='failed'] { color: var(--term-danger-text); }
+.ws-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -80,9 +80,7 @@ import { approvalAnswer, approvalMark, askUserSingleUseApproval, declinedApprova
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from "./tools/types";
 import { startUnderRestoreLock } from "./requestedTurnStart";
 import { sendsElsewhere, sendToThreadElsewhere } from "../services/crossMachine/crossMachineWrites";
-import { botServices } from "../services/bots";
-import { carryBotReadScope } from "../services/bots/readScope";
-import { threadReplyTurnId } from "./threadMessageWakes";
+import { mainNodeOf } from "../services/bots/work/caller";
 
 export const SEND_TO_THREAD_TOOL = "send_to_thread";
 
@@ -277,7 +275,7 @@ function resolveTarget(caller: ThreadMessageCaller, targetNodeId: string, botId?
   if (unavailable === "archived") throw new CodedToolError("READ_ONLY", "target thread is archived");
   if (unavailable === "workspace_archived") throw new CodedToolError("READ_ONLY", "target workspace is archived");
   if (unavailable) throw new CodedToolError("NOT_FOUND", "target not found");
-  const botTarget = botId !== undefined && botServices.registry.get(paneCaller.ownerUserId, botId)?.mainNodeId === node.id;
+  const botTarget = botId !== undefined && mainNodeOf(paneCaller.ownerUserId, botId) === node.id;
   if (botId !== undefined && !botTarget) throw new CodedToolError("INVALID_TARGET", "Bot main chat is unavailable");
   if (!botTarget && !node.acp_session_id && !node.external_session_id) {
     throw new CodedToolError("NOT_STARTED", "target thread has no conversation yet; the user must start it first");
@@ -505,7 +503,7 @@ export async function sendToThreadTool(
   args: SendToThreadArgs,
   approve: ThreadMessageApprover,
   deps: ThreadMessagingDeps | null = configuredDeps,
-  options: { signal?: AbortSignal; bot?: { targetBotId: string; turnId: string; readExclusions: readonly string[] } } = {},
+  options: { signal?: AbortSignal; bot?: { targetBotId: string; turnId: string } } = {},
 ): Promise<McpTextResult> {
   // Another machine's thread, or a new thread in another machine's workspace: sent there.
   if (sendsElsewhere(args)) return sendToThreadElsewhere(caller, args, approve);
@@ -576,7 +574,7 @@ interface MessageDelivery {
   /** With wait: the call's wait slot, or null when the owner is at the limit (the call does not wait). */
   slot: PaneWaitSlot | null;
   signal?: AbortSignal;
-  bot?: { targetBotId: string; turnId: string; readExclusions: readonly string[] };
+  bot?: { targetBotId: string; turnId: string };
 }
 
 async function deliverMessage({ caller, request, chain, current, targetTitle, deps, slot, signal, bot }: MessageDelivery): Promise<McpTextResult> {
@@ -595,16 +593,12 @@ async function deliverMessage({ caller, request, chain, current, targetTitle, de
   // With wait or wake the answer reaches the sender by itself: the target must not send it again.
   const wireText = caller.assistant
     ? formatAssistantThreadMessage({ text: request.text })
-    : formatThreadMessage({ fromNodeId: current.callerNodeId, fromTitle: sourceTitle, text: request.text, replyReturns: request.wait || request.wake });
+    : formatThreadMessage({ fromNodeId: current.callerNodeId, fromTitle: sourceTitle, text: request.text, replyReturns: request.wait || request.wake, bot: !!bot });
   // The target's turn is one hand-off further from a person than this one.
   const userMetadata: DurableMessageMetadata = {
     threadMessage: { fromNodeId: current.callerNodeId, fromTitle: sanitizeThreadTitle(sourceTitle), hop: chain.hop + 1 },
   };
   const turnId = bot?.turnId ?? deps.newTurnId();
-  if (bot) {
-    carryBotReadScope(current.node.id, turnId, bot.readExclusions);
-    carryBotReadScope(current.callerNodeId, threadReplyTurnId(turnId), bot.readExclusions);
-  }
 
   // Recorded before the message goes out, so a crash from here on still
   // wakes the sender (boot reconciliation).

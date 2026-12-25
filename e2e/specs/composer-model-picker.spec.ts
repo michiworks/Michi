@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace } from '../fixtures/mockApi';
-import { installComposerModels } from '../fixtures/composerModels';
+import { installComposerModels, pickEffort } from '../fixtures/composerModels';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 async function open(page: Page) {
@@ -10,7 +10,7 @@ async function open(page: Page) {
   return picker;
 }
 
-test('a model click keeps settings open; an effort click commits and returns to the draft', async ({ page }, testInfo) => {
+test('a model or effort click applies and keeps settings open; Escape returns to the draft', async ({ page }, testInfo) => {
   const { status, ensures } = await installComposerModels(page);
   await bootWithWorkspace(page, 'Model picker');
   const editor = page.locator(COMPOSER_EDITOR).first();
@@ -27,9 +27,12 @@ test('a model click keeps settings open; an effort click commits and returns to 
     await Promise.all(element.getAnimations({ subtree: true }).filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {})));
   });
   await picker.screenshot({ path: testInfo.outputPath('desktop-picker.png') });
-  await picker.getByRole('menuitemradio', { name: 'High', exact: true }).click();
-  await expect(picker).toBeHidden();
+  await pickEffort(picker, 'High');
   await expect.poll(() => status.reasoning).toBe('high');
+  await expect(picker.getByRole('slider', { name: 'Thinking effort' })).toHaveAttribute('aria-valuetext', 'High');
+  await expect(picker).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await expect(editor).toHaveText('Keep this draft');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect.poll(() => ensures.length).toBe(1);
@@ -81,20 +84,24 @@ test('favorites survive reopening and a new pin does not move open shortcuts', a
   await expect(favorites.getByRole('menuitemradio')).toHaveCount(2);
 });
 
-test('selecting another runtime applies that model and its nearest effort without closing', async ({ page }) => {
+test('a click on a runtime switches to its first model; another model and effort apply without closing', async ({ page }) => {
   const { status } = await installComposerModels(page);
   await bootWithWorkspace(page, 'Runtime groups');
   const picker = await open(page);
   await picker.getByRole('button', { name: 'Claude', exact: true }).click();
-  await picker.getByRole('menuitemradio', { name: 'Claude Sonnet 4.6', exact: true }).click();
   await expect.poll(() => status.runtime).toBe('claude');
+  await expect.poll(() => status.model).toBe('claude-opus-4-6');
+  await expect(picker.getByRole('menuitemradio', { checked: true })).toHaveAccessibleName('Claude Opus 4.6');
+  await picker.getByRole('menuitemradio', { name: 'Claude Sonnet 4.6', exact: true }).click();
   await expect.poll(() => status.model).toBe('claude-sonnet-4-6');
   await expect(picker).toBeVisible();
-  await picker.getByRole('menuitemradio', { name: 'High', exact: true }).click();
-  await expect(picker).toBeHidden();
+  await expect(picker.getByRole('group', { name: 'Model in use' })).toContainText('Claude Sonnet 4.6');
+  await pickEffort(picker, 'High');
+  await expect.poll(() => status.reasoning).toBe('high');
+  await expect(picker).toBeVisible();
 });
 
-test('each Pi provider has its own icon; search finds models of any runtime', async ({ page }) => {
+test('each Pi provider has its own row in the left column; search finds models of any runtime', async ({ page }) => {
   await installComposerModels(page);
   await bootWithWorkspace(page, 'Provider groups');
   const picker = await open(page);
@@ -117,20 +124,21 @@ test('saving errors keep the model list available for another choice', async ({ 
   await expect(picker.getByRole('menuitemradio', { name: 'GPT-5.3 Codex', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
 
-test('one click on a runtime\'s icon shows its models and keeps it lit', async ({ page }) => {
+test('one click on a runtime shows its models, picks one and keeps the runtime lit', async ({ page }) => {
   await installComposerModels(page);
   await bootWithWorkspace(page, 'Runtime rail');
   const picker = await open(page);
   await expect(picker.locator('.composer-picker-skeletons')).toHaveCount(0);
   const groups = picker.getByRole('menu', { name: 'Models', exact: true }).getByRole('group');
   for (const [name, count] of [['Local · Pi', 12], ['Codex', 6], ['OpenAI · Pi', 12], ['Claude', 2], ['OpenRouter · Pi', 12]] as const) {
-    const icon = picker.getByRole('button', { name, exact: true });
-    await icon.click();
-    await expect(icon).toHaveAttribute('aria-pressed', 'true');
+    const row = picker.getByRole('button', { name, exact: true });
+    await row.click();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
     await expect(picker.locator('.composer-picker-rail [aria-pressed="true"]')).toHaveCount(1);
     await expect(groups).toHaveCount(1);
     await expect(groups).toHaveAccessibleName(name);
     await expect(groups.getByRole('menuitemradio')).toHaveCount(count);
+    await expect(groups.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
   }
 });
 

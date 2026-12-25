@@ -14,6 +14,7 @@ import {
 import type { ChatMessage, ChatNodeState, SubagentInfo } from './chatTypes';
 import { agentResourceKey } from './agentIdentity';
 import type { BackgroundTaskLookup, LocatedWorkflowRun, NodeBackgroundSubagentLiveness } from './workflowDomain';
+import { needsYou, workflowAsksYou } from './needsYou';
 import { buildTree, type TreeEdge, type TreeNode } from './tree';
 
 /**
@@ -478,13 +479,12 @@ export function backgroundWorkCount(work: BackgroundWork): number {
   return work.subagents.length + work.workflows.length + work.commands.length;
 }
 
-export function backgroundWorkNeedsYouCount(work: BackgroundWork): number {
-  return work.workflows.filter((item) => (item.run.value.approvals?.length ?? 0) > 0).length
-    + work.subagents.filter((item) => item.needsYou).length;
-}
+const NO_TURN = { running: false } as const;
 
-export function hasNonRunningActiveRun(items: readonly BackgroundSubagentItem[]): boolean {
-  return items.some((item) => item.active && item.runStatus && item.runStatus !== 'running');
+/** Its items that wait for an approval or an answer: needsYou's first reason, which no turn changes. */
+export function backgroundWorkNeedsYouCount(work: BackgroundWork): number {
+  return work.workflows.filter((item) => needsYou({ asks: workflowAsksYou(item.run.value) }, NO_TURN)).length
+    + work.subagents.filter((item) => needsYou({ asks: item.needsYou }, NO_TURN)).length;
 }
 
 /**

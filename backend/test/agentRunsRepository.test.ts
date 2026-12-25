@@ -685,7 +685,11 @@ describe('AgentRunsRepository', () => {
       { parentRunId: parentRun.id, parentNodeId: null, parentTurnId: null }, 'of-run');
     const notify = runs.createWatch('owner-a', 'ws-a', [member.id], condition, 'notify',
       { parentRunId: null, parentNodeId: null, parentTurnId: null }, 'notify');
+    // Only the Parent chat's wake Watch is one a wait in that chat can withdraw; active or fired, for its owner only.
+    assert.deepEqual(runs.listWakeWatchesForRun('owner-a', member.id).map((watch) => watch.id), [chat.id]);
+    assert.deepEqual(runs.listWakeWatchesForRun('owner-b', member.id), []);
     assert.deepEqual(runs.fireWatch('owner-a', chat.id), { fired: true, wakeId: chat.requestedTurnId });
+    assert.deepEqual(runs.listWakeWatchesForRun('owner-a', member.id).map((watch) => watch.status), ['fired']);
     assert.deepEqual(runs.fireWatch('owner-a', ofRun.id), { fired: true, wakeId: null });
     assert.deepEqual(runs.fireWatch('owner-a', notify.id), { fired: true, wakeId: null });
     const wake = getDb().prepare('SELECT * FROM wakes WHERE id = ?').get(chat.requestedTurnId) as Record<string, unknown>;

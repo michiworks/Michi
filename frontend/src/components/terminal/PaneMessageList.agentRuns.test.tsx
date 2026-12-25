@@ -147,22 +147,32 @@ describe('PaneMessageList Agent Runs', () => {
     }
   });
 
-  // Owner 2026-12-09: a Run its turn did not wait for is not a running step of that turn.
-  it('records a Run its turn did not wait for as started, and counts it on the Subagents line under the reply', () => {
-    withRun({ ...run, value: { ...run.value, completionMode: AgentRunCompletionMode.Wake } });
+  // Owner 2026-12-09: a Run its turn did not wait for is not a running step of that turn; 2026-12-24: the card has it.
+  it('shows a Run its turn did not wait for in the card under the reply, and on its call once it is Done', () => {
+    const wake = { ...run.value, completionMode: AgentRunCompletionMode.Wake };
+    withRun({ ...run, value: wake });
     const woken = render(list());
-    expect(screen.getByTestId('message-subagents').querySelector('.agent-line__txt')?.textContent).toBe('Subagents1 Running');
-    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
-    const line = screen.getByTestId('subagent-card');
-    expect(line.textContent).toContain('started');
-    expect(line.textContent).not.toContain('Running');
+    const card = screen.getByTestId('at-work-card');
+    // What it does now comes from the Run's own feed.
+    expect(card.querySelector('.work-row__text')?.textContent).toBe('In progress: Steer button redesign');
+    expect(card.querySelector('.work-row__second')?.textContent).toContain('Read');
+    // The call that started it has no line: only the turn's other step is left of its run.
+    expect(screen.queryByRole('button', { name: /exec agent/ })).toBeNull();
     woken.unmount();
     vi.restoreAllMocks();
 
-    // One it waits for stays the turn's own step, with no line under the reply.
+    withRun({ ...run, value: { ...wake, status: AgentRunStatus.Completed, completedAt: 5_000 } });
+    const done = render(list());
+    expect(screen.queryByTestId('at-work-card')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /exec agent/ }));
+    expect(screen.getByTestId('subagent-card').textContent).toContain('started');
+    done.unmount();
+    vi.restoreAllMocks();
+
+    // One it waits for stays the turn's own step, with no card under the reply.
     withRun({ ...run, value: { ...run.value, completionMode: AgentRunCompletionMode.Wait } });
     render(list());
-    expect(screen.queryByTestId('message-subagents')).toBeNull();
+    expect(screen.queryByTestId('at-work-card')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
     expect(screen.getByTestId('subagent-card').textContent).toContain('Running');
   });

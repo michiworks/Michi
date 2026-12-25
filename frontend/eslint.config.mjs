@@ -7,15 +7,19 @@ const VENDOR_BLOCKS = 'src/components/terminal/content/page/vendor-blocks';
 // Inline SVG belongs in the icon library, status marks, brand logos, data drawings, art and vendored blocks.
 const INLINE_SVG_FILES = [
   'src/components/terminal/icons.tsx',
+  'src/components/terminal/bots/work/BotFace.tsx',
   'src/components/terminal/companion/CompanionGlyph.tsx',
   'src/components/terminal/content/ThreadStateDot.tsx',
   'src/components/terminal/content/db/TaskStatusGlyph.tsx',
   'src/components/terminal/backgroundWork/WorkflowWorkCard.tsx',
   'src/components/terminal/ContextRing.tsx',
   'src/components/terminal/pages/Map.tsx',
+  'src/components/terminal/bots/work/TaskRoom.tsx',
   'src/components/terminal/content/page/blocks/chart.tsx',
   'src/components/terminal/content/page/blocks/data.tsx',
   'src/components/MarkdownMermaidBlock.tsx',
+  // Answer UI's Svg draws the diagram an answer's program describes, not an icon.
+  'src/components/answerUi/AnswerUiView.tsx',
   'src/components/terminal/pages/settings/MobileAccessPanel.tsx',
   'src/components/LandingPage.tsx',
   'src/components/terminal/pages/Profile.tsx',

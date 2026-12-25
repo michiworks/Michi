@@ -1,171 +1,101 @@
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { useId, useState, type CSSProperties } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
-import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { Button } from '../ui/controls';
 import { CommandDetail } from './CommandDetail';
+import { WorkRow } from './WorkRow';
 import { useApprovalArm } from './approvalArm';
-import { permissionChoices, permissionDecisionLook, permissionDesktopChoices, permissionOptionLabel as optionLabel, type PermissionCopy } from './permissionCopy';
+import { useFirstAppearance } from './paneStatusMotion';
+import { permissionSlotChoices, type PermissionCopy } from './permissionCopy';
 
-/** A request as the banner shows it: an Agent Run's requests have no runtime request number. */
-export type BannerPermission = Omit<PermissionRequest, 'requestId'> & { requestId?: number };
+/** A request as the banner shows it: an Agent Run's and a workflow's have no runtime request number. */
+export type BannerPermission = Omit<PermissionRequest, 'requestId'> & {
+  requestId?: number;
+  /** What asks, in place of the runtime's source: "for Review loop · Sonnet 5". */
+  from?: string;
+  /** The options are the asker's own answers, in its order and words (a script's ask), not a tool approval's. */
+  ownAnswers?: boolean;
+  /** An answer is on its way: the buttons keep the focus and take no other. */
+  busy?: boolean;
+};
 
 interface PermissionBannerProps {
   permission: BannerPermission;
   /** The words to show (permissionCopy): the action, then the command and folder. Absent: the request's own title and detail. */
   copy?: PermissionCopy;
   onRespond: (optionId: string) => void;
+  /** Why the last answer did not go through. */
+  error?: string | null;
   readOnly?: boolean;
-  /** The pane's reading column (TPane's innerWrap): the bar's content lines up with the transcript above it. */
+  /** The pane's reading column (TPane's innerWrap): the bar lines up with the transcript above it. */
   contentStyle?: CSSProperties;
-  /** One line beside the command and folder, such as the reason a Bot gave for its recommendation (D16). */
-  note?: ReactNode;
 }
 
-export default function PermissionBanner({ permission, copy, onRespond, readOnly = false, contentStyle, note }: PermissionBannerProps) {
+/**
+ * What the conversation waits on you to allow or answer, in the composer's
+ * place: the raised ground, the waiting mark before what is asked and by
+ * whom, the command, then the choices, all from the title's first letter.
+ */
+export default function PermissionBanner({ permission, copy, onRespond, error, readOnly = false, contentStyle }: PermissionBannerProps) {
   const headline = copy?.headline ?? permission.title;
   const detail = copy ? copy.detail : permission.detail;
-  const { reject: rejectOptions, allow: allowOptions } = permissionChoices(permission.options);
-  const hasTrustChoices = allowOptions.some((o) => o.kind === 'allow_session');
-  const hasAlwaysChoices = allowOptions.some((o) => o.kind === 'allow_always');
+  const choices = permissionSlotChoices(permission);
+  const hasTrustChoices = choices.some(({ option }) => option.kind === 'allow_session');
   const scopeId = useId();
-  // The desktop draws one primary choice (owner 2026-12-23); the phone keeps the declines first, all alike.
-  const phone = usePhoneLayout();
   // The bar takes the composer's place, and the next request takes this one's: a click answers only once
   // the request has been there a moment, and only a single one (approvalArm.ts). A request is the same
   // one as the store judges it (chatReducers samePermission): number, tool call and title.
   const mayAnswer = useApprovalArm(`${permission.requestId ?? ''}\n${permission.toolCallId ?? ''}\n${permission.title}`);
-  const scopeStyle = { color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' };
+  const errorArrived = useFirstAppearance(!!error);
+  // Which of the buttons sent the answer that is on its way.
+  const [sent, setSent] = useState<string | null>(null);
 
   return (
-    <div
-      role="group"
-      aria-label="Permission request"
-      style={{
-        // The fill runs the pane's width; the content keeps the transcript's gutter and column.
-        borderTop: '1px solid var(--term-line)',
-        padding: '12px var(--pane-gutter)',
-        background: 'var(--term-alt)',
-        flexShrink: 0,
-      }}
-    >
-      <div className="t-permission-body" style={contentStyle}>
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        style={{
-          fontSize: 'var(--fs-md)',
-          fontWeight: 600,
-          color: 'var(--term-fg)',
-          fontFamily: 'var(--ui-font)',
-        }}
-      >
-        {headline}
-        {readOnly && <span className="sr-only"> — Viewing only; another window must respond.</span>}
-        <div
-          data-testid="permission-source"
-          style={{ fontWeight: 400, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', marginTop: 4 }}
-        >
-          {permissionSourceLabel(permission.source)}
+    <div role="group" aria-label={permission.ownAnswers ? 'Answer needed' : 'Permission request'} className="t-permission">
+      <div className="chat-ground t-permission-body" style={contentStyle}>
+        <div role="status" aria-live="polite" aria-atomic="true">
+          <WorkRow mark="waiting" className="t-permission-title">
+            <span className="t-permission-name">{headline}</span>
+            {' '}
+            {/* Always there: openConversation.ts finds the request by it. */}
+            <span data-testid="permission-source" className="t-permission-source">
+              {permission.from ?? (permission.source ? permissionSourceLabel(permission.source) : null)}
+            </span>
+            {readOnly && <span className="sr-only"> — Viewing only; another window must respond.</span>}
+          </WorkRow>
         </div>
-      </div>
-      {detail && (
-        <CommandDetail
-          className="t-permission-detail"
-          style={{
-            margin: 0,
-            overflow: 'auto',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            border: '1px solid var(--term-line)',
-            borderRadius: 'var(--ui-radius)',
-            padding: '8px 10px',
-            background: 'var(--term-bg)',
-            color: 'var(--term-muted)',
-            fontFamily: 'var(--font-mono)',
-            fontSize: 'var(--fs-sm)',
-            lineHeight: 1.45,
-          }}
-        >
-          {detail}
-        </CommandDetail>
-      )}
-      {note && <div data-permission-note="" style={{ ...scopeStyle, color: 'var(--term-fg)' }}>{note}</div>}
-      {/* The desktop's Always allow says its reach in its own words. */}
-      {hasAlwaysChoices && phone && <div id={`${scopeId}-always`} style={scopeStyle}>
-        Always allow covers this tool in this chat only.
-      </div>}
-      {hasTrustChoices && <div id={`${scopeId}-trust`} style={scopeStyle}>
-        Trust covers all tools until this session is recreated or its permissions change.
-      </div>}
-      <div className="t-permission-choices">
-        {readOnly ? (
-          <div
-            style={{
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-sm)',
-              color: 'var(--term-muted)',
-            }}
-          >
-            Viewing only — another window must respond
+        {detail && <CommandDetail className="t-permission-detail">{detail}</CommandDetail>}
+        {/* Always allow says its reach in its own words; Trust keeps its line. */}
+        {hasTrustChoices && (
+          <div id={`${scopeId}-trust`} className="t-permission-note">
+            Trust covers all tools until this session is recreated or its permissions change.
           </div>
-        ) : !phone ? (
-          // Allow once, Deny, then the choices that last as small words at the row's end (permissionDesktopChoices).
-          permissionDesktopChoices(permission.options).map((o) => {
-            const look = permissionDecisionLook(o.kind);
-            return (
-              <Button
-                key={o.optionId}
-                variant={look.variant}
-                size="decision"
-                className={look.className}
-                disabled={o.disabled}
-                aria-describedby={o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
-                title={o.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
-                onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
-              >
-                {optionLabel(permission, o, { desktop: true })}
-              </Button>
-            );
-          })
-        ) : (
-        <>
-        <div className="t-permission-group t-permission-group--deny">
-          {rejectOptions.map((o) => (
+        )}
+        {error && <div role="alert" data-pane-notice-arrived={errorArrived || undefined} className="t-permission-note t-permission-note--error">{error}</div>}
+        <div className="t-permission-choices">
+          {readOnly ? (
+            <div className="t-permission-note">Viewing only — another window must respond</div>
+          ) : choices.map(({ option, label, look }) => (
             <Button
-              key={o.optionId}
-              variant="secondary"
+              key={option.optionId}
+              variant={look.variant}
               size="decision"
-              className="t-permission-choice t-permission-choice--deny"
-              disabled={o.disabled}
-              onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
+              className={look.className}
+              disabled={option.disabled}
+              busy={permission.busy && sent === option.optionId}
+              aria-disabled={permission.busy || undefined}
+              aria-describedby={option.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
+              title={option.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
+              onClick={(event) => {
+                if (permission.busy || !mayAnswer(event)) return;
+                setSent(option.optionId);
+                onRespond(option.optionId);
+              }}
             >
-              {optionLabel(permission, o)}
+              {label}
             </Button>
           ))}
         </div>
-        <div className="t-permission-group t-permission-group--allow">
-          {allowOptions.map((o) => {
-            return (
-              <Button
-                key={o.optionId}
-                variant="secondary"
-                size="decision"
-                className="t-permission-choice"
-                disabled={o.disabled}
-                aria-describedby={o.kind === 'allow_always' ? `${scopeId}-always` : o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
-                title={o.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
-                onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
-              >
-                {optionLabel(permission, o)}
-              </Button>
-            );
-          })}
-        </div>
-        </>
-        )}
-      </div>
       </div>
     </div>
   );

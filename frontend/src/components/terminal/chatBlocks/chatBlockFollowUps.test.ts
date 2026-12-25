@@ -58,15 +58,6 @@ describe('chatBlockFollowUps', () => {
     expect(answeredInChat(undefined)).toBe(false);
   });
 
-  it('names the block each answering message answers, and which blocks have such a message', () => {
-    const block = { type: 'form', id: 'form', title: 'Trip' };
-    const shown: ChatMessage = { ...showsBlocks('a1'), blocks: [{ id: 'a1-b-0', kind: 'blocks', blocks: [block], fallbackText: '' }] };
-    const follow = chatBlockFollowUps(node([shown, answers('u1', 'a1', 'form'), answers('u2', 'gone', 'form')]));
-    expect([...follow.answers]).toEqual([['u1', block]]);
-    expect([...follow.replies.get('a1')!.answered]).toEqual(['form']);
-    expect(sameChatBlockFollowUps(follow, chatBlockFollowUps(node([shown, user('u1')])))).toBe(false);
-  });
-
   it('notes answers waiting in the queue and whether the thread is answering', () => {
     const follow = chatBlockFollowUps(node([user('u1'), showsBlocks('a1')], {
       status: 'streaming',

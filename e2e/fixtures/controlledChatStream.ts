@@ -14,9 +14,12 @@ type StreamWindow = Window & { __michiControlledStream: ControlledStream };
  * route.fulfill(), ReadableStream can remain open between assertions. All SSE
  * bytes still pass through production fetchStream/readSseStream/runChatStream.
  * No real backend, provider, database or user data is accessed.
+ *
+ * `busyWhileActive`: a message sent while the stream is open is refused as the
+ * backend refuses it (409 turn_active), and still recorded.
  */
-export async function installControlledChatStream(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+export async function installControlledChatStream(page: Page, { busyWhileActive = false } = {}): Promise<void> {
+  await page.addInitScript((refuseWhileActive) => {
     const state: ControlledStream = { requests: [], controller: null, closed: true };
     (window as StreamWindow).__michiControlledStream = state;
     const realFetch = window.fetch.bind(window);
@@ -24,6 +27,10 @@ export async function installControlledChatStream(page: Page): Promise<void> {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
       if (method !== 'POST' || !/\/api\/chats\/[^/]+\/message(?:\?|$)/.test(url)) return realFetch(input, init);
+      if (!state.closed && refuseWhileActive) {
+        state.requests.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+        return new Response(JSON.stringify({ code: 'turn_active', error: 'The previous turn is still finishing' }), { status: 409, headers: { 'content-type': 'application/json' } });
+      }
       if (!state.closed) throw new Error('This fixture supports one active chat stream');
       state.requests.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
       state.closed = false;
@@ -40,7 +47,7 @@ export async function installControlledChatStream(page: Page): Promise<void> {
       }, { once: true });
       return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
     };
-  });
+  }, busyWhileActive);
 }
 
 export async function controlledStreamState(page: Page) {

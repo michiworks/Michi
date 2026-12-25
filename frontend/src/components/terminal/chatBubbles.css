@@ -23,7 +23,9 @@
 }
 
 /* A bubble is as wide as its text, up to the whole column (UX-VS-03). */
-.chat-bubbles .terminal-message-assistant > .prose {
+/* A reply still streaming is one box too, around its blocks (StreamingMarkdownContent). */
+.chat-bubbles .terminal-message-assistant > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])) {
+  display: block;
   width: fit-content;
   max-width: 100%;
   box-sizing: border-box;
@@ -33,14 +35,14 @@
 }
 /* Padded as the user's bubble is at each density (index.css,
    .terminal-message-user), so one line stands as tall in both. */
-.chat-bubbles .terminal-message-assistant[data-density='compact'] > .prose { padding: 8px 15px 9px; }
-.chat-bubbles .terminal-message-assistant[data-density='dense'] > .prose { padding: 6px 13px 7px; }
-.chat-bubbles .terminal-message-assistant > .prose:empty { display: none; }
+.chat-bubbles .terminal-message-assistant[data-density='compact'] > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])) { padding: 8px 15px 9px; }
+.chat-bubbles .terminal-message-assistant[data-density='dense'] > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])) { padding: 6px 13px 7px; }
+.chat-bubbles .terminal-message-assistant > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])):empty { display: none; }
 /* A table, code or a diagram takes the whole column. Inside the bubble it
    keeps the pane's colour, and that colour is its only frame (UX-VS-02):
    its outer border goes, its own lines inside stay. */
-.chat-bubbles .terminal-message-assistant > .prose:has(pre, table, .michi-code-block, .michi-table-feature, .michi-mermaid-frame) { width: 100%; }
-.chat-bubbles .terminal-message-assistant > .prose :is(.michi-code-block, .michi-table-feature, .michi-mermaid-frame) {
+.chat-bubbles .terminal-message-assistant > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])):has(pre, table, .michi-code-block, .michi-table-feature, .michi-mermaid-frame) { width: 100%; }
+.chat-bubbles .terminal-message-assistant > :is(.prose, [data-markdown-snapshot-chars]:not([data-markdown-snapshot-chars='0'])) :is(.michi-code-block, .michi-table-feature, .michi-mermaid-frame) {
   border-color: transparent;
   background: var(--term-pane-bg, var(--term-surface));
 }

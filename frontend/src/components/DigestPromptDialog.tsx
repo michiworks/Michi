@@ -28,14 +28,12 @@ export default function DigestPromptDialog({ open, onConfirm, onCancel }: Digest
       open={open}
       onClose={onCancel}
       title="Create digest"
-      titleGlyph="⊕"
-      accent={digest}
       width={480}
       aria-label="Create digest"
     >
       <div
         style={{
-          padding: '14px 16px 4px',
+          padding: '8px 20px 4px',
           fontFamily: 'var(--ui-font)',
           fontSize: 'var(--fs-lg)',
           color: 'var(--term-mid)',
@@ -45,7 +43,7 @@ export default function DigestPromptDialog({ open, onConfirm, onCancel }: Digest
         Summarize the selected conversations into one digest. Add optional guidance below, or leave it blank for a balanced summary.
       </div>
 
-      <div style={{ padding: '8px 14px 14px' }}>
+      <div style={{ padding: '8px 20px 14px' }}>
         <div
           className="t-field-frame"
           style={{
@@ -98,7 +96,7 @@ export default function DigestPromptDialog({ open, onConfirm, onCancel }: Digest
         </div>
       </div>
 
-      <div style={{ padding: '0 14px 16px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div style={{ padding: '0 20px 20px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>

@@ -1,4 +1,4 @@
-import type {ReactNode} from 'react';
+import {useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {AreaChart,BarChart,BubbleChart,CompositeChart,DonutChart,FunnelChart,Heatmap,LineChart,PieChart,RadarChart,SankeyChart,ScatterChart,Sparkline} from '@mantine/charts';
 import type {PageBlock} from '../../../../../shared/desk-blocks';
 import {CHART_KIND_LABELS} from '../../../../../shared/desk-catalog/index';
@@ -33,14 +33,41 @@ function rows(series:{points:{x:string;y:number}[]}[]):Row[]{
 }
 const slices=(list:{label:string;value:number}[])=>list.map((s,i)=>({name:s.label,value:s.value,color:color(i)}));
 
-const bar=(c:Of<'bar'>)=><BarChart {...look} data={rows(c.series)} dataKey="x" series={keyed(c.series)} type={c.stacked?'stacked':'default'} valueFormatter={fmt}/>;
-const line=(c:Of<'line'>)=>{const data=rows(c.series);return <LineChart {...look} data={data} dataKey="x" series={keyed(c.series)} withDots={data.length<=DOTS} valueFormatter={fmt}/>;};
-const area=(c:Of<'area'>)=>{const data=rows(c.series);return <AreaChart {...look} data={data} dataKey="x" series={keyed(c.series)} type={c.stacked?'stacked':'default'} withDots={data.length<=DOTS} valueFormatter={fmt}/>;};
-const composite=(c:Of<'composite'>)=>{const data=rows(c.series);
-  return <CompositeChart {...look} data={data} dataKey="x" series={keyed(c.series).map((s,i)=>({...s,type:c.series[i].as}))} withDots={data.length<=DOTS} valueFormatter={fmt}/>;};
+/** What a conversation changes in the drawing: no grid, a line at the base only, and the values over the bars when they fit (`values`). */
+type Chat={values:boolean;low:boolean;axis:number}|null;
+const BASE={stroke:'var(--term-line-s)'};
+/** Room at the ends, so the first and last points and their labels are whole. */
+const ENDS={left:12,right:16};
+/** As wide as the longest figure on it: the largest value and one digit more, since the axis rounds up. */
+const axisWidth=(ys:number[])=>ys.length?Math.round((Math.max(...ys.map(y=>fmt(Math.round(y)).length))+1)*8+14):60;
+/** The base line stands at zero: under the plot, or across it when a value is below zero. */
+const plain=(chat:Chat,points=false)=>chat?{gridAxis:'none' as const,yAxisProps:{width:chat.axis},xAxisProps:{axisLine:chat.low?false:BASE,...(points?{padding:ENDS}:{})},...(chat.low?{referenceLines:[{y:0,color:BASE.stroke}]}:{})}:{};
+const BAR_MAX=26,BAR_GAP=4,LABEL_ROOM=24;
+/** Bars as wide as the design's, a value over each, and no value axis beside them once the values say it. */
+const plainBars=(chat:Chat,stacked?:boolean)=>chat?{...plain(chat),maxBarWidth:BAR_MAX,barProps:stacked?undefined:{radius:[2,2,0,0] as [number,number,number,number]},
+  ...(chat.values?{withYAxis:false,withBarValueLabel:true,barLabelColor:'var(--desk-meta)',barChartProps:{barGap:BAR_GAP,margin:{top:LABEL_ROOM,left:0,right:0}}}:{barChartProps:{barGap:BAR_GAP}})}:{};
+/**
+ * Whether every bar's value can stand over it without touching the next one's: the widest value against the step from one bar to the next, at the
+ * box's width and text size. Stacked bars and values below zero take none.
+ */
+export function barValuesFit(c:ChartData,width:number,fontSize:number):boolean{
+  if(c.kind!=='bar'||c.stacked||width<=0)return false;
+  const data=rows(c.series),n=c.series.length,ys=c.series.flatMap(s=>s.points.map(p=>p.y));
+  if(!data.length||ys.some(y=>y<0))return false;
+  const slot=width/data.length,text=Math.max(...ys.map(y=>fmt(y).length))*fontSize*.62;
+  // recharts leaves a tenth of the slot free on each side; the last bar of one group and the first of the next are further apart than two in a group.
+  const step=n===1?slot:Math.min(BAR_MAX,(slot*.8-BAR_GAP*(n-1))/n)+BAR_GAP;
+  return text+4<=step;
+}
+
+const bar=(c:Of<'bar'>,chat:Chat)=><BarChart {...look} data={rows(c.series)} dataKey="x" series={keyed(c.series)} type={c.stacked?'stacked':'default'} valueFormatter={fmt} {...plainBars(chat,c.stacked)}/>;
+const line=(c:Of<'line'>,chat:Chat)=>{const data=rows(c.series);return <LineChart {...look} data={data} dataKey="x" series={keyed(c.series)} withDots={data.length<=DOTS} valueFormatter={fmt} {...plain(chat,true)}/>;};
+const area=(c:Of<'area'>,chat:Chat)=>{const data=rows(c.series);return <AreaChart {...look} data={data} dataKey="x" series={keyed(c.series)} type={c.stacked?'stacked':'default'} withDots={data.length<=DOTS} valueFormatter={fmt} {...plain(chat,true)}/>;};
+const composite=(c:Of<'composite'>,chat:Chat)=>{const data=rows(c.series);
+  return <CompositeChart {...look} data={data} dataKey="x" series={keyed(c.series).map((s,i)=>({...s,type:c.series[i].as}))} withDots={data.length<=DOTS} valueFormatter={fmt} {...plain(chat)} {...(chat?{maxBarWidth:BAR_MAX}:{})}/>;};
 // A pie and a donut are squares of their own size, so they take the box's height.
 const pie=(c:Of<'pie'>)=>{const p={data:slices(c.slices),size:H,withTooltip:true,valueFormatter:fmt};return c.donut?<DonutChart {...p}/>:<PieChart {...p}/>;};
-const scatter=(c:Of<'scatter'>)=><ScatterChart {...look} dataKey={{x:'x',y:'y'}} data={c.series.map((s,i)=>({name:label(s.label,i),color:color(i),data:s.points.map(p=>({x:p.x,y:p.y}))}))} valueFormatter={fmt}/>;
+const scatter=(c:Of<'scatter'>,chat:Chat)=><ScatterChart {...look} dataKey={{x:'x',y:'y'}} data={c.series.map((s,i)=>({name:label(s.label,i),color:color(i),data:s.points.map(p=>({x:p.x,y:p.y}))}))} valueFormatter={fmt} {...(chat?{gridAxis:'none' as const,yAxisProps:{width:chat.axis},xAxisProps:{axisLine:BASE,padding:ENDS}}:{})}/>;
 
 type Dot={s:string;c:string;x:number;y:number;z:number};
 const dotTip=({active,payload}:{active?:boolean;payload?:readonly {payload?:unknown}[]})=>{const d=active?payload?.[0]?.payload as Dot|undefined:undefined;
@@ -49,10 +76,10 @@ const dotTip=({active,payload}:{active?:boolean;payload?:readonly {payload?:unkn
 const BUBBLE_TICK={fontSize:12,fill:'currentColor'};
 /** Mantine's bubble chart draws one colour and a category x axis (a timeline of rows), so this one puts a number axis under it and colours each bubble itself;
  * a point with no size is a plain dot. */
-const bubble=(c:Of<'bubble'>)=>{
+const bubble=(c:Of<'bubble'>,chat:Chat)=>{
   const data:Dot[]=c.series.flatMap((s,i)=>s.points.map(p=>({s:label(s.label,i),c:color(i),x:p.x,y:p.y,z:p.z??1})));
   return <BubbleChart {...look} data={data} dataKey={{x:'x',y:'y',z:'z'}} range={[40,400]} valueFormatter={fmt}
-    xAxisProps={{type:'number',domain:['auto','auto'],tickFormatter:fmt}} yAxisProps={{width:48,tick:BUBBLE_TICK,tickFormatter:fmt}}
+    xAxisProps={{type:'number',domain:['auto','auto'],tickFormatter:fmt,...(chat?{axisLine:BASE,padding:ENDS}:{})}} yAxisProps={{width:48,tick:BUBBLE_TICK,tickFormatter:fmt}}
     tooltipProps={{content:dotTip}}
     scatterProps={{shape:(p:{cx?:number;cy?:number;size?:number;payload?:Dot})=><circle cx={p.cx} cy={p.cy} r={Math.sqrt((p.size??0)/Math.PI)} fill={p.payload?.c} fillOpacity={.7}/>}}/>;
 };
@@ -74,7 +101,7 @@ const sankey=(c:Of<'sankey'>)=>{
   return <SankeyChart textColor={look.textColor} height={H} data={{nodes:c.nodes.map((n,i)=>({name:n.name,color:color(i)})),links:c.links.map(l=>({source:at.get(l.source)!,target:at.get(l.target)!,value:l.value}))}} valueFormatter={fmt}/>;
 };
 
-const DRAW:{[K in Kind]:(c:Of<K>)=>ReactNode}={bar,line,area,composite,pie,scatter,bubble,radar,heatmap,funnel,sparkline,sankey};
+const DRAW:{[K in Kind]:(c:Of<K>,chat:Chat)=>ReactNode}={bar,line,area,composite,pie,scatter,bubble,radar,heatmap,funnel,sparkline,sankey};
 
 const empty=(c:ChartData)=>{switch(c.kind){
   case 'pie':return !c.slices.length;case 'funnel':return !c.steps.length;case 'heatmap':return !c.days.length;case 'sparkline':return c.values.length<2;
@@ -89,6 +116,9 @@ function legend(c:ChartData):{text:string;value?:number}[]{switch(c.kind){
   default:return c.series.length>1?c.series.map((s,i)=>({text:label(s.label,i)})):[];
 }}
 
+/** How many colours the drawing takes: a conversation gives two their own pair (displayBlocks.css). */
+const colorsOf=(c:ChartData)=>c.kind==='pie'?c.slices.length:c.kind==='sankey'?c.nodes.length:'series' in c?c.series.length:1;
+
 /** What a screen reader gets in place of the picture: the numbers of the charts that have a table's shape. */
 function Table({title,series}:{title:string;series:{label:string;points:{x:string;y:number}[]}[]}){
   return <table className="desk-sr"><caption>{title}</caption>
@@ -98,11 +128,23 @@ function Table({title,series}:{title:string;series:{label:string;points:{x:strin
 }
 
 /** The chart for a block, in a box of fixed height; the legend is ours, as recharts draws nothing (legend included) until it has measured a box. */
-export function Chart({block:c}:{block:ChartData}){
+export function Chart({block:c,conversation=false}:{block:ChartData;conversation?:boolean}){
+  const box=useRef<HTMLDivElement>(null),[values,setValues]=useState(false);
+  // In a conversation the values stand over the bars only where they fit, which the box's own width decides.
+  useLayoutEffect(()=>{
+    const el=box.current;if(!conversation||!el)return;
+    const read=()=>setValues(barValuesFit(c,el.clientWidth,parseFloat(getComputedStyle(el).fontSize)||13));
+    read();if(typeof ResizeObserver==='undefined')return;
+    const seen=new ResizeObserver(read);seen.observe(el);return()=>seen.disconnect();
+  },[c,conversation]);
   if(empty(c))return <p className="desk-quiet">{L('没有数据','No data')}</p>;
   const names=legend(c),tabular=c.kind==='bar'||c.kind==='line'||c.kind==='area'||c.kind==='composite';
-  return <div className="desk-chart">
-    <div className="desk-chart-box" data-kind={c.kind} role="img" aria-label={L(`${c.title}（${CHART_KIND_LABELS[c.kind]}）`,`${c.title} (${CHART_KIND_LABELS[c.kind]})`)}>{(DRAW[c.kind] as (c:ChartData)=>ReactNode)(c)}</div>
+  const ys='series' in c&&c.kind!=='radar'?c.series.flatMap(s=>s.points.map(p=>p.y)):[];
+  // A stack reaches the sum of its series.
+  const tops=('stacked' in c&&c.stacked&&tabular)?rows(c.series).map(r=>c.series.reduce((sum,_,i)=>sum+Math.abs(Number(r[`s${i}`]??0)),0)):[];
+  const chat:Chat=conversation?{values,low:tabular&&ys.some(y=>y<0),axis:axisWidth([...ys,...tops])}:null;
+  return <div className="desk-chart" data-colors={colorsOf(c)}>
+    <div ref={box} className="desk-chart-box" data-kind={c.kind} role="img" aria-label={L(`${c.title}（${CHART_KIND_LABELS[c.kind]}）`,`${c.title} (${CHART_KIND_LABELS[c.kind]})`)}>{(DRAW[c.kind] as (c:ChartData,chat:Chat)=>ReactNode)(c,chat)}</div>
     {names.length>0&&<ul className="desk-chart-legend">{names.map((n,i)=><li key={i}><span className="desk-chart-swatch" style={{background:c.kind==='funnel'?step(i,names.length):color(i)}} aria-hidden="true"/>{n.text}{n.value!==undefined&&<b>{fmt(n.value)}</b>}</li>)}</ul>}
     {tabular&&<Table title={c.title} series={c.series}/>}
   </div>;

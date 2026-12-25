@@ -1138,7 +1138,7 @@ it('renders durable answered and skipped cards without pending node state', () =
   expect(getByText('Color?')).not.toBeNull();
   expect(getByText('Blue')).not.toBeNull();
   expect(getByText('Continue?')).not.toBeNull();
-  expect(getByText('(skipped)')).not.toBeNull();
+  expect(getByText('Skipped')).not.toBeNull();
 });
 
 it('labels estimated USD costs with their unit and provenance', () => {

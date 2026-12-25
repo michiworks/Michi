@@ -1,0 +1,89 @@
+/* A task in the conversation (TaskCard.tsx): its head, then a line a step. A
+   line is a mark, a name and, at the right, a few words; under 480px of the
+   card's own width the words go under the name. */
+.work-card {
+  position: relative;
+  container-type: inline-size;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  color: var(--term-fg);
+  font: 400 var(--fs-xl)/20px var(--ui-font);
+}
+/* Its own rows only: an open question brings buttons with a look of their own. */
+:is(.work-card__open, .work-card__step) { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* The head's button covers the card, so a press anywhere opens the task; the steps sit above it. */
+.work-card__open::after { content: ''; position: absolute; inset: 0; border-radius: var(--ui-radius); }
+.work-card__open:focus-visible { outline: 2px solid transparent; }
+.work-card__open:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; }
+.work-card__head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px 7px; }
+.work-card__title { flex: 1; min-width: 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.work-card__count { flex: none; color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.work-card__go { flex: none; align-self: center; color: var(--term-faint); }
+.work-card__steps { padding: 0 6px 8px; }
+
+.work-line { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 31px; padding: 5px 8px; border-radius: var(--ui-radius); }
+.work-card__step { position: relative; z-index: 1; }
+.work-card[data-closed] .work-line { padding: 12px 14px; }
+.work-line__words { display: flex; flex: 1; align-items: baseline; justify-content: space-between; gap: 2px 12px; min-width: 0; }
+/* The name gives way first: the words keep their width, up to most of the line. */
+.work-line__name { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; }
+.work-line__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-line__owner { display: inline-flex; flex: none; color: var(--term-faint); }
+.work-line__value { flex: none; max-width: 65%; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.work-card__only .work-line__value { max-width: 100%; }
+/* What a finished one came to can run long: there the name keeps its width, up to most of the line. */
+.work-line:is([data-state='done'], [data-state='failed']) .work-line__name { flex: none; max-width: 65%; }
+.work-line:is([data-state='done'], [data-state='failed']) .work-line__value { flex: 0 1 auto; min-width: 0; max-width: none; }
+.work-line[data-state='needs_you'] .work-line__value { color: var(--term-waiting-text); }
+.work-line[data-state='waiting'] .work-line__title,
+.work-line[data-state='stopped'] .work-line__title { color: var(--term-muted); }
+.work-line[data-state='waiting'] .work-line__value { color: var(--term-faint); }
+.work-line[data-state='dropped'] .work-line__title { color: var(--term-muted); text-decoration: line-through; }
+
+/* A closed card: what it came to is under the name, whole. */
+.work-card[data-closed] .work-line__title { font-weight: 600; }
+.work-card[data-closed] .work-line:not([data-bare]) { align-items: flex-start; }
+.work-card[data-closed] .work-line__words { flex-direction: column; align-items: stretch; }
+.work-card[data-closed] .work-line__name { max-width: 100%; }
+.work-card[data-closed] .work-line__value { max-width: 100%; color: var(--term-mid); line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
+.work-card[data-closed] .work-line:not([data-bare]) > .work-card__go { align-self: flex-start; margin-top: 4px; }
+
+/* A line that asks, and its question open under it: a shade up from the card, so the two read as one part of it. */
+.work-question { position: relative; z-index: 1; border-radius: var(--ui-radius); }
+.work-question[data-open] { background: color-mix(in srgb, var(--term-alt2) 55%, var(--term-alt)); }
+.work-question__chev { flex: none; color: var(--term-faint); }
+.work-question__chev-g { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.work-line[aria-expanded='true'] .work-question__chev-g { transform: rotate(90deg); }
+/* DecisionCard lays its facts out by the width of the task's page; here that is this box. */
+.work-question__body { container: task-page / inline-size; margin: 0 14px 0 34px; padding: 4px 0 14px; }
+.work-question__body .decision-card__option { border-color: var(--term-line-s); }
+.work-question__body .decision-card__option:active { background: var(--term-alt2); }
+.work-question__body .decision-card__option:has(> input:checked) { border-color: var(--term-fg); background: var(--term-alt2); }
+.work-question__said { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--term-mid); }
+.work-question__said > li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-question__reads { display: block; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+
+@media (hover: hover) {
+  .work-question__body .decision-card__option:hover { background: var(--term-alt2); }
+  .work-card .work-card__step:hover { background: var(--term-alt2); }
+  .work-card__open:hover .work-card__go { color: var(--term-fg); }
+}
+.work-card .work-card__step:active { background: var(--term-alt2); }
+.work-card__step:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+@container (max-width: 479px) {
+  .work-line:not([data-bare]) { align-items: flex-start; }
+  .work-line__words { flex-direction: column; align-items: stretch; }
+  .work-line__value, .work-card__only .work-line__value { max-width: 100%; line-height: 18px; }
+  .work-line:is([data-state='done'], [data-state='failed']) .work-line__name { max-width: 100%; }
+  .work-question .work-line__value { white-space: normal; overflow-wrap: anywhere; }
+  .work-line:not([data-bare]) > .work-question__chev { margin-top: 4px; }
+  .work-question__body { margin-right: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-question__chev-g { transition: none; }
+}
+@media (pointer: coarse) {
+  .work-card__head { min-height: 44px; }
+  .work-line { min-height: 44px; }
+}

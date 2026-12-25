@@ -3,7 +3,7 @@ import { ChatNodeStoreContext } from '../state/chatStore';
 import type { ChatNodeState, Project } from '../state/chatTypes';
 import { findTreeIdForNode } from '../state/tree';
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
-import { collectCrossTreeGroups, CROSS_TREE_MENTION_CAP } from './crossTreeMentions';
+import { collectCrossTreeGroups } from './crossTreeMentions';
 import { NO_MENTION_CANDIDATES, type CrossTreeGroup, type MentionCandidates } from './mentionItems';
 
 /** The chat nodes of `nodeId`'s thread, in the workspace's order. */
@@ -16,21 +16,12 @@ function sameThreadNodes(nodes: Record<string, ChatNodeState>, project: Project,
   });
 }
 
-/**
- * The threads of every live local user workspace, each titled with its
- * workspace, CROSS_TREE_MENTION_CAP in all: what the <name> assistant mentions.
- */
+/** The threads of every live local user workspace, each titled with its workspace: what the <name> assistant mentions. */
 function localWorkspaceGroups(nodes: Record<string, ChatNodeState>, projects: readonly Project[]): CrossTreeGroup[] {
-  let count = 0;
   return projects
     .filter((project) => !project.system && !project.deletedAt && !project.archivedAt
       && backendConnectionIdForWorkspace(project.id) === LOCAL_BACKEND_CONNECTION_ID)
-    .flatMap((project) => collectCrossTreeGroups(nodes, project, null).map((group) => ({ ...group, treeTitle: `${project.name} · ${group.treeTitle}` })))
-    .flatMap((group) => {
-      const groupNodes = group.nodes.slice(0, Math.max(0, CROSS_TREE_MENTION_CAP - count));
-      count += groupNodes.length;
-      return groupNodes.length ? [{ ...group, nodes: groupNodes }] : [];
-    });
+    .flatMap((project) => collectCrossTreeGroups(nodes, project, null).map((group) => ({ ...group, treeTitle: `${project.name} · ${group.treeTitle}` })));
 }
 
 /**

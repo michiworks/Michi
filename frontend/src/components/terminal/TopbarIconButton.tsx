@@ -25,6 +25,7 @@ export function TopbarIconButton({
   disabled,
   hasPopup,
   className,
+  buttonRef,
   children,
 }: {
   onClick: () => void;
@@ -39,12 +40,15 @@ export function TopbarIconButton({
   /** The menu or dialog the button opens. */
   hasPopup?: 'menu' | 'dialog';
   className?: string;
+  /** The button itself, for what hangs from it (a menu's anchor) or returns focus to it. */
+  buttonRef?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
 }) {
   const active = on || pressed || expanded || current;
   return (
     <HoverTip label={tooltip} kbd={tooltipKbd} delayMs={TOPBAR_TIP_DELAY_MS} disabled={disabled}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={onClick}
         disabled={disabled}

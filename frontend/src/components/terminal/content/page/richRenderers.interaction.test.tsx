@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PAGE_BLOCK_CATALOG, PAGE_BLOCK_TYPES } from 'michi-shared';
 import { MichiBlock, rendererFor } from './MichiBlock';
 import { MichiMantine } from './mantine/MichiMantine';
-import { asRichBlock } from './richRenderers';
+import { asRichBlock } from './richBlock';
 import { MENU_LAYER_SELECTOR, escapeIsForPage } from '../../escapeLayers';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });

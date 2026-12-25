@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openArea } from '../fixtures/shell';
+import { companionHead, openArea } from '../fixtures/shell';
 
 /**
  * DESIGN-v2 §1.2: one panel, one conversation, reached the same way in every
@@ -73,24 +73,24 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toBeVisible();
   await expect(panel).toHaveAttribute('data-layout', 'docked');
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByText(previousAnswer)).toBeVisible();
   // Focus already in it: ⌘J closes it.
-  await panel.getByRole('tab', { name: /Chat/ }).focus();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).focus();
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toHaveCount(0);
 
   // ⇧⌘J opens it on Today.
   await page.keyboard.press('ControlOrMeta+Shift+J');
-  await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
   // Open with focus on the page: ⌘J closes it all the same (owner 2026-12-10).
   await focusPage(page);
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toHaveCount(0);
   // Closed: ⌘J opens it on Chat with focus on its tab, not in the composer (owner 2026-12-20).
   await page.keyboard.press('ControlOrMeta+j');
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toBeFocused();
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toBeFocused();
   await expect(editor).not.toBeFocused();
 
   // ⌘W with focus in the panel closes the panel, not the page under it.
@@ -104,7 +104,7 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   await focusPage(page);
   await page.keyboard.press('Escape');
   await expect(panel).toBeVisible();
-  await panel.getByRole('tab', { name: /Chat/ }).focus();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).focus();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
 
@@ -116,13 +116,15 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   await expect(panel.getByText(previousAnswer)).toBeVisible();
   await openArea(page, 'scheduled');
   await expect(panel).toBeVisible();
-  await panel.getByRole('button', { name: 'Close Michi', exact: true }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi', exact: true }).click();
   await expect(panel).toHaveCount(0);
 
-  // Scheduled's Create with agent opens the panel too, no window of its own.
-  await page.getByRole('button', { name: 'Create with agent', exact: true }).click();
+  // Scheduled's one line at the bottom ("What should run, and when?", owner 2026-12-23; it replaced Create with
+  // agent) opens the panel too, no window of its own.
+  await page.getByRole('textbox', { name: 'Describe a new job' }).fill('Every weekday at 9, summarize my CRs');
+  await page.keyboard.press('Enter');
   await expect(panel).toBeVisible();
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByText(previousAnswer)).toBeVisible();
 
   // A narrow window lays the panel over the page: there an Esc on the page closes it first.
@@ -139,23 +141,23 @@ test('the palette names the agent: Ask <name>, <name>: New conversation starts o
 
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const palette = page.getByRole('dialog', { name: 'Command palette' });
-  await palette.getByPlaceholder('Search chats, commands, messages…').fill('Michi');
+  await palette.getByPlaceholder('Find or do anything').fill('Michi');
   for (const label of ['Ask Michi', 'Michi: Today', 'Michi: Check now', 'Michi: New conversation', 'Michi: Settings']) {
     await expect(palette.getByText(label, { exact: true })).toBeVisible();
   }
 
   // New conversation: the one conversation starts over, the old one goes to History, the panel shows it.
-  await palette.getByPlaceholder('Search chats, commands, messages…').fill('Michi');
+  await palette.getByPlaceholder('Find or do anything').fill('Michi');
   await palette.getByText('Michi: New conversation', { exact: true }).click();
   await expect(panel).toBeVisible();
   await expect.poll(() => resets).toEqual([{ nodeId: 'assistant-old' }]);
   await expect(panel.getByText(previousAnswer)).toHaveCount(0);
 
   // Ask <name> opens it on Chat.
-  await panel.getByRole('button', { name: 'Close Michi', exact: true }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi', exact: true }).click();
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await palette.getByPlaceholder('Search chats, commands, messages…').fill('Ask Michi');
+  await palette.getByPlaceholder('Find or do anything').fill('Ask Michi');
   await palette.getByText('Ask Michi', { exact: true }).click();
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   expect(errors).toEqual([]);
 });

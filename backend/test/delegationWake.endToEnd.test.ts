@@ -216,8 +216,11 @@ describe('Delegation wakes its Parent chat end to end', () => {
   let parent: ParentChat;
   let tools: AgentRunToolInvoker;
   let wakes: ReturnType<typeof agentRunWakeHarness> | null = null;
+  /** The Parent's turn its tool calls come from. */
+  let callingTurn: string;
 
   beforeEach(async () => {
+    callingTurn = 'parent-turn';
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-delegation-wake-'));
     const dataDir = path.join(root, 'data');
     const repositoryCwd = path.join(root, 'workspace');
@@ -268,7 +271,7 @@ describe('Delegation wakes its Parent chat end to end', () => {
       executor,
       wakes: wakes.port,
       chatHub: parent.hub,
-      activeTurns: { resolve: () => ({ turnId: 'parent-turn', messageId: 'parent-message', toolCallId: null }) },
+      activeTurns: { resolve: () => ({ turnId: callingTurn, messageId: 'parent-message', toolCallId: null }) },
       platformPermissionPolicy: PLATFORM,
       heartbeatIntervalMs: 0,
       maintenanceIntervalMs: 0,
@@ -438,6 +441,8 @@ describe('Delegation wakes its Parent chat end to end', () => {
     const { runId, watchId } = await delegate('Denied worker');
     const denial = { tool: 'publish_report', reason: 'Publishing was outside the delegated task' };
     await executor.emit(runId, { type: AgentRunEventType.PermissionDenied, payload: { version: 1, ...denial } });
+    // Read from a later turn: the turn that delegated has not seen the result, so its wake stays owed.
+    callingTurn = 'later-turn';
     const wait = tools.invoke('wait_agent', { runId, untilTerminal: true, timeoutMs: 5000 });
     executor.settle(runId, { status: 'failed', error: { version: 1, category: 'terminal', code: 'blocked', message: 'Blocked', retryable: false }, recoveryEnvelope: null });
     const check = await tools.invoke('check_agent', { runId });
@@ -446,6 +451,21 @@ describe('Delegation wakes its Parent chat end to end', () => {
     assert.deepEqual(parent.selfTurns().map(t => t.turnId), [`agent-watch-${watchId}`]);
     assert.match(parent.selfTurns()[0].text, /Permission denied: publish_report — Publishing was outside the delegated task/);
     assert.deepEqual(assembly!.repository.listInteractions(OWNER, runId), []);
+  });
+
+  test('a turn that read the result of the Run it delegated is not woken with it again', async () => {
+    for (const tool of ['wait_agent', 'check_agent'] as const) {
+      const { runId, watchId } = await delegate(`Read with ${tool}`);
+      executor.settle(runId, { status: 'failed', error: { version: 1, category: 'terminal', code: 'blocked', message: 'Blocked', retryable: false }, recoveryEnvelope: null });
+      if (tool === 'check_agent') await waitFor(() => assembly!.repository.getRun(OWNER, runId)?.status === 'failed', 'the Run to fail');
+      const response = await tools.invoke(tool, tool === 'wait_agent' ? { runId, untilTerminal: true, timeoutMs: 5000 } : { runId });
+      assert.equal((response.run as { status: string }).status, 'failed', tool);
+      const wake = getDb().prepare('SELECT state, detail FROM wakes WHERE id = ?').get(`agent-watch-${watchId}`);
+      assert.deepEqual({ ...wake as object }, { state: 'withdrawn', detail: 'consumed_by_wait' }, tool);
+    }
+    // A wake still owed would start its turn right away.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(parent.selfTurns(), []);
   });
 
   test('an unavailable parent denies the command, whereas a genuine user question stays answerable', async () => {

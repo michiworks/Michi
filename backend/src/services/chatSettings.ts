@@ -61,6 +61,7 @@ const PREFS = {
   claudeSubagentEffort: { ...runtime('Claude subagent default effort', 'New Claude processes'), options: ['', ...CLAUDE_SUBAGENT_EFFORTS] },
   claudeCodeMode: { page: 'Experimental', name: 'Claude Code Mode', keywords: 'code mode REPL script javascript 代码模式 脚本', applies: 'New Claude chats on this computer; a chat keeps the mode it started in' },
   enableBotMode: { page: 'Experimental', name: 'Bots', keywords: 'bot mode bots 机器人', applies: 'The Bots area of Michi windows on this backend' },
+  enableSteps: { page: 'Experimental', name: 'Steps for longer work', keywords: 'steps plan todo progress 步骤 计划 进度', applies: 'New chats on this backend' },
   dictationLanguage: { ...runtime('Dictation language', 'The next dictation in any composer'),
     keywords: 'dictation voice speech language mic 听写 语音 语言', options: ['auto', ...DICTATION_LANGUAGES.map((language) => language.code)] },
   keybindings: { page: 'Keyboard shortcuts', name: 'Changed shortcuts', keywords: 'keyboard shortcut keybinding hotkey 快捷键' },

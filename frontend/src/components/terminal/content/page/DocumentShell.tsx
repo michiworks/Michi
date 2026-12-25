@@ -69,15 +69,18 @@ export function DocumentShell({
 export function DocumentHeader({
   caption,
   title,
+  titleRef,
 }: {
+  /** null: the row over the document says it. */
   caption: React.ReactNode;
   title: React.ReactNode;
+  titleRef?: React.Ref<HTMLHeadingElement>;
 }) {
   return (
     <header className="michi-doc-header">
-      <div className="michi-doc-caption michi-doc-caption--accent">{caption}</div>
+      {caption !== null && <div className="michi-doc-caption michi-doc-caption--accent">{caption}</div>}
       <div className="michi-doc-title-row">
-        <h1 className="michi-doc-title">{typeof title === 'string' ? <CjkWrap text={title} /> : title}</h1>
+        <h1 ref={titleRef} className="michi-doc-title">{typeof title === 'string' ? <CjkWrap text={title} /> : title}</h1>
       </div>
     </header>
   );

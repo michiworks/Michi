@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatNodeState, Project } from './chatTypes';
 import { installBackendWorkspaceNode } from './backgroundGapReconcile';
 import { visibleMessageText } from './assistantBlocks';
-import { quietStructureGuards as quiet, quietStructureRead as read } from '../test/structureGuardsStub';
+import { outlined, quietStructureGuards as quiet, quietStructureRead as read } from '../test/structureGuardsStub';
 
 const localProject: Project = {
   id: 'ws-1',
@@ -165,6 +165,26 @@ describe('installBackendWorkspaceNode', () => {
     expect(visibleMessageText(node.messages.at(-1)!)).toContain('partial');
     // The window's own node keeps its body and draft.
     expect(result.nodes.existing).toBe(existingNode);
+  });
+
+  it('installs the same from an outline of the threads this window holds', () => {
+    const base = { ...read, currentProjects: [localProject], currentNodes: { existing: existingNode }, nodeId: 'sched' };
+    const raw = workspace('idle', 'final answer');
+    const whole = installBackendWorkspaceNode({ ...base, rawWorkspace: raw });
+    expect(whole!.nodes.sched).toBeDefined();
+    expect(installBackendWorkspaceNode({ ...base, rawWorkspace: outlined(raw, (id) => id === 'sched') })).toEqual(whole);
+  });
+
+  it('applies nothing when another thread it lacks came as an outline', () => {
+    const currentProjects = [localProject];
+    const currentNodes = { existing: existingNode };
+    const result = installBackendWorkspaceNode({
+      ...read, currentProjects, currentNodes, nodeId: 'existing',
+      rawWorkspace: outlined(workspace('idle', 'final answer'), (id) => id === 'existing'),
+    })!;
+    expect(result.needsWholeRead).toBe(true);
+    expect(result.projects).toBe(currentProjects);
+    expect(result.nodes).toBe(currentNodes);
   });
 
   it('returns null when the workspace or node is not known locally', () => {

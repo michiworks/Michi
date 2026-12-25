@@ -24,7 +24,7 @@ function setup(extra: Partial<React.ComponentProps<typeof SidebarBranchGroup>> =
   }]));
   store.nodes.b.status = 'streaming';
   const props: React.ComponentProps<typeof SidebarBranchGroup> = {
-    children, focusedNodeId: null, onOpenTree: vi.fn(), baseIndent: 0,
+    children, focusedNodeId: null, onOpenTree: vi.fn(),
     isExpanded: () => false, isFocused: () => false, isSelected: () => false,
     onToggle: vi.fn(), onSelect: vi.fn(), onContextMenu: vi.fn(),
     getOpenState: (id) => store.nodes[id]?.status === 'streaming' ? 'streaming' : 'none',
@@ -57,11 +57,5 @@ describe('SidebarBranchGroup', () => {
   it('reveals a focused descendant beyond the cap', () => {
     setup({ focusedNodeId: 'f' });
     expect(screen.getByTestId('branch-f')).toBeTruthy();
-  });
-
-  it('leaves the phone’s flat list uncapped and in its existing order', () => {
-    setup({ phoneDrawer: true });
-    expect(screen.getAllByTestId(/^branch-/).map((row) => row.textContent)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
-    expect(screen.queryByText('Show 2 more')).toBeNull();
   });
 });

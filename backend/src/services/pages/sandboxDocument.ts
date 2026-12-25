@@ -34,6 +34,15 @@ export const COMPONENT_SANDBOX_CSP = [
   'sandbox allow-scripts',
 ].join('; ');
 
+export const COMPONENT_SANDBOX_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': COMPONENT_SANDBOX_CSP,
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+};
+
 export const COMPONENT_SANDBOX_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${COMPONENT_SANDBOX_CSP}">

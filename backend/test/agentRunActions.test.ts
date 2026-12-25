@@ -12,14 +12,22 @@ import {
   AgentRunEventType,
   AgentRunInvocationMode,
   edgeRowId,
+  AgentRunStatus,
   type EffectiveAgentDefinitionV1,
   type RuntimeProfileV1,
 } from 'michi-shared';
-import * as runtimeRegistry from '../src/agents/registry';
-import type { AgentRuntime } from '../src/agents/types';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { applyWorkspaceCommands } from '../src/services/domainCommands';
-import { AgentRunActionError, AgentRunActionsService } from '../src/services/agentRunActions';
+import { ChatHub } from '../src/agents/chatHub';
+import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
+import type { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
+import { agentRunChatTurnId } from '../src/services/agentRunChatIdentity';
+import { peekLiveSession, clearAllSessions } from '../src/agents/sessionRegistry';
+import { persistResumeBinding } from '../src/services/persistResumeBinding';
+import { rebuildInheritance } from '../src/services/sessionRestore';
+import { getNode, recoverInterruptedTurns, trimNode } from '../src/services/dbRepository';
+import { listInterruptedTurns } from '../src/services/interruptedTurns';
+import { structureEvents } from '../src/services/structureEvents';
+import { AgentRunActionsService } from '../src/services/agentRunActions';
 import { AgentRunsRepository, type CreateAgentRunInput } from '../src/services/agentRunsRepository';
 import { mountAgentRunActionRoutes } from '../src/routes/agentRunActions';
 
@@ -67,291 +75,167 @@ function runInput(operationId: string, parentNodeId: string | null): CreateAgent
   };
 }
 
-function continueRequest(fallback: 'error' | 'new_thread' = 'error') {
-  return {
-    version: 1 as const, workspaceId: 'ws-a', includeTask: true,
-    includeResult: true, includeTranscript: true, fallback,
-  };
+const request = { version: 1 as const, workspaceId: 'ws-a' };
+let hub: ChatHub;
+let events: AgentRunEventBus;
+let repository: AgentRunsRepository;
+let control: AgentRunCoordinator;
+let cancelled: string[];
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-agent-run-chat-'));
+  process.env.MICHI_DATA_DIR = tmpDir;
+  closeDb(); initDb(); idCounts = {}; server = null; cancelled = [];
+  getDb().prepare("INSERT INTO workspaces (id,name,owner_user_id,created_at,updated_at) VALUES ('ws-a','A','owner-a',1,1),('ws-b','B','owner-b',1,1)").run();
+  getDb().prepare("INSERT INTO trees (id,workspace_id,root_node_id,last_active_at,created_at) VALUES ('tree-parent','ws-a','parent-node',1,1)").run();
+  getDb().prepare("INSERT INTO nodes (id,workspace_id,tree_id,kind,title,status,created_at) VALUES ('parent-node','ws-a','tree-parent','chat','Parent','idle',1)").run();
+  getDb().prepare("INSERT INTO messages (id,node_id,role,content,seq,created_at) VALUES ('message-parent','parent-node','assistant','Parent answer',0,1)").run();
+  getDb().prepare("INSERT INTO turns (turn_id,node_id,assistant_message_id,status,last_seq,started_at,updated_at) VALUES ('turn-parent','parent-node','message-parent','completed',0,1,1)").run();
+  repository = new AgentRunsRepository();
+  events = new AgentRunEventBus();
+  control = { events, cancel: async (_owner: string, id: string) => { cancelled.push(id); return true; } } as unknown as AgentRunCoordinator;
+  hub = new ChatHub({ retentionMs: 1, titleGenerator: null, memoryInjector: null,
+    pageManifestBuilder: () => { throw new Error('A mirrored turn must not prepare a prompt'); } });
+});
+afterEach(async () => {
+  hub.prepareForShutdown(); clearAllSessions();
+  if (server) await new Promise<void>(resolve => server!.close(() => resolve()));
+  closeDb(); fs.rmSync(tmpDir, { recursive: true, force: true }); mock.restoreAll();
+});
+function actions() {
+  return new AgentRunActionsService({ runs: repository, chat: { hub, coordinator: control },
+    nextId: kind => `${kind}-${idCounts[kind] = (idCounts[kind] ?? 0) + 1}` });
 }
+function end(runId: string, status = AgentRunStatus.Completed) {
+  getDb().prepare('UPDATE agent_runs SET status=?, completed_at=? WHERE id=?').run(status, Date.now(), runId);
+}
+async function settled(nodeId: string) { await hub.whenTurnSettled(agentRunChatTurnId(nodeId)); }
 
-describe('AgentRunActionsService', () => {
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-agent-run-actions-'));
-    process.env.MICHI_DATA_DIR = tmpDir;
-    closeDb();
-    initDb();
-    idCounts = {};
-    server = null;
-    mock.method(runtimeRegistry, 'getRuntime', (id: string) => ({
-      id,
-      checkAvailability: () => ({ available: true }),
-      listModels: async () => [{ id: 'run-model' }],
-    } as AgentRuntime));
-    getDb().prepare('INSERT INTO workspaces (id, name, owner_user_id, active_tree_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)')
-      .run('ws-a', 'A', 'owner-a', 'tree-parent');
-    getDb().prepare('INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
-      .run('ws-b', 'B', 'owner-b');
-    getDb().prepare('INSERT INTO trees (id, workspace_id, root_node_id, last_active_at, created_at) VALUES (?, ?, ?, 1, 1)')
-      .run('tree-parent', 'ws-a', 'parent-node');
-    getDb().prepare(`INSERT INTO nodes
-      (id, workspace_id, tree_id, kind, status, minimized, spawned_by_agent, created_at)
-      VALUES (?, ?, ?, 'chat', 'idle', 0, 0, 1)`).run('parent-node', 'ws-a', 'tree-parent');
-    getDb().prepare("INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES (?, ?, 'assistant', 'Parent answer', 0, 1)")
-      .run('message-parent', 'parent-node');
-    getDb().prepare(`INSERT INTO turns
-      (turn_id, node_id, assistant_message_id, status, last_seq, started_at, completed_at, updated_at)
-      VALUES (?, ?, ?, 'completed', 0, 1, 1, 1)`).run('turn-parent', 'parent-node', 'message-parent');
-  });
-
-  afterEach(async () => {
-    if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
-    delete process.env.MICHI_CLOUD;
-    closeDb();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    mock.restoreAll();
-  });
-
-  function runs(): AgentRunsRepository {
-    return new AgentRunsRepository({ createId: (kind) => `${kind}-${idCounts[kind] = (idCounts[kind] ?? 0) + 1}` });
-  }
-
-  function actions(repository: AgentRunsRepository): AgentRunActionsService {
-    return new AgentRunActionsService({
-      runs: repository,
-      now: () => 5_000,
-      nextId: (kind) => `${kind}-${idCounts[kind] = (idCounts[kind] ?? 0) + 1}`,
-    });
-  }
-
-  test('creates one ordinary child Branch with only the explicitly selected Run context and leaves the Run separate', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-parented', 'parent-node'));
-    const resultBundle = {
-      version: 1, status: 'completed', source: 'submitted',
-      handoff: { conclusion: 'Lease is correct', artifactsOrChanges: 'No changes', unresolvedIssues: '' },
-      artifacts: [], resourceMutations: [], externalActions: [],
-    };
-    getDb().prepare("UPDATE agent_runs SET status = 'completed', result_bundle = ?, completed_at = 4 WHERE id = ?")
-      .run(JSON.stringify(resultBundle), run.id);
-    const service = actions(repository);
-
-    const first = await service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
-    const replay = await service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
-
-    assert.deepEqual(replay, first);
-    assert.equal(first.mode, 'branch');
+describe('Open as chat', () => {
+  test('opens the complete ended Run as one ordinary turn, deduplicates windows and survives a new service', async () => {
+    const run = repository.createRun({ ...runInput('open', 'parent-node'), title: 'Check leases' }); end(run.id);
+    const before = repository.getRun('owner-a', run.id);
+    const service = actions();
+    const [first, second] = await Promise.all([service.openAsChat('owner-a', run.id, request, 'a'), service.openAsChat('owner-a', run.id, request, 'b')]);
+    await settled(first.nodeId);
+    assert.equal(first.nodeId, second.nodeId); assert.equal(first.created, true); assert.equal(second.created, false);
+    assert.equal((await actions().openAsChat('owner-a', run.id, request, 'c')).nodeId, first.nodeId);
+    const node = getNode(first.nodeId)!;
+    assert.equal(node.title, 'Check leases'); assert.equal(node.composer_draft, null);
+    assert.equal(node.acp_session_id, null); assert.equal(node.external_session_id, null);
+    assert.equal(peekLiveSession(first.nodeId), undefined);
     assert.equal(first.parentNodeId, 'parent-node');
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM nodes WHERE parent_node_id = ?').get('parent-node') as any).count, 1);
-    assert.deepEqual(
-      { ...(getDb().prepare('SELECT source_node_id, target_node_id, kind, anchor_message_id FROM edges WHERE target_node_id = ?').get(first.nodeId) as Record<string, unknown>) },
-      { source_node_id: 'parent-node', target_node_id: first.nodeId, kind: 'branch', anchor_message_id: 'message-parent' },
-    );
-    const draft = JSON.parse((getDb().prepare('SELECT composer_draft FROM nodes WHERE id = ?').get(first.nodeId) as any).composer_draft);
-    assert.deepEqual(draft.mentions, []);
-    assert.match(draft.value, /Selected Run task[\s\S]*Check the lease implementation/);
-    assert.match(draft.value, /Selected Result Bundle[\s\S]*Lease is correct/);
-    assert.match(draft.value, /Selected Run transcript[\s\S]*Transcript evidence/);
-    assert.equal(repository.getRun('owner-a', run.id)?.parentNodeId, 'parent-node');
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM agent_runs').get() as any).count, 1);
+    const rows = getDb().prepare('SELECT role,content,metadata FROM messages WHERE node_id=? ORDER BY seq').all(first.nodeId) as Array<{role:string;content:string;metadata:string}>;
+    assert.deepEqual(rows.map(row => [row.role, row.content]), [['user', run.task], ['assistant', 'Transcript evidence']]);
+    assert.deepEqual(JSON.parse(rows[0].metadata).startedFrom, { kind:'thread', fromNodeId:'parent-node', fromTitle:'Parent', agentRun:true });
+    assert.deepEqual(repository.getRun('owner-a', run.id), before);
+    assert.equal(getDb().prepare('SELECT id FROM edges WHERE target_node_id=?').get(first.nodeId)?.id, edgeRowId('branch','parent-node',first.nodeId));
+    assert.equal(getDb().prepare('SELECT completion_seq FROM turns WHERE node_id=?').get(first.nodeId)?.completion_seq, null);
   });
 
-  function nodeProfile(nodeId: string) {
-    return { ...(getDb().prepare('SELECT runtime_id, provider_id, model_id, reasoning, service_tier FROM nodes WHERE id = ?')
-      .get(nodeId) as Record<string, unknown>) };
-  }
+  test('deleting the linked conversation permits recreation even with the same idempotency key', async () => {
+    const run = repository.createRun(runInput('delete', null)); end(run.id);
+    const first = await actions().openAsChat('owner-a', run.id, request, 'same'); await settled(first.nodeId);
+    getDb().prepare('UPDATE nodes SET deleted_at=2 WHERE id=?').run(first.nodeId);
+    const second = await actions().openAsChat('owner-a', run.id, request, 'same'); await settled(second.nodeId);
+    assert.notEqual(first.nodeId, second.nodeId); assert.equal(second.created, true); assert.equal(second.parentNodeId, null);
+  });
 
-  function attempt(repository: AgentRunsRepository, runId: string, profile: RuntimeProfileV1, profileIndex: number) {
-    return repository.createAttempt({
-      operationId: `attempt-${runId}-${profileIndex}`, ownerUserId: 'owner-a', runId, profileIndex,
-      runtimeProfile: profile, recoveryEnvelope: null,
+  test('a running view holds the chat and shutdown detaches it without cancelling or changing the Run', async () => {
+    const run = repository.createRun(runInput('running', 'parent-node'));
+    getDb().prepare("UPDATE agent_runs SET status='running', started_at=created_at WHERE id=?").run(run.id);
+    const opened = await actions().openAsChat('owner-a', run.id, request, 'open');
+    assert.equal(hub.isBusy(opened.nodeId), true); assert.equal(hub.holdsSession(opened.nodeId), true);
+    hub.prepareForShutdown(); await settled(opened.nodeId);
+    assert.deepEqual(cancelled, []); assert.equal(repository.getRun('owner-a', run.id)?.status, 'running');
+    recoverInterruptedTurns();
+    assert.deepEqual(listInterruptedTurns('owner-a').items, []);
+  });
+
+  for (const group of ['trash-test', 'arch-test']) {
+    test(`${group}: closing the mirrored chat never cancels its Run`, async () => {
+      const run = repository.createRun(runInput(group, 'parent-node'));
+      getDb().prepare("UPDATE agent_runs SET status='running', started_at=created_at WHERE id=?").run(run.id);
+      const opened = await actions().openAsChat('owner-a', run.id, request, 'open');
+      trimNode('ws-a', opened.nodeId, Date.now(), group);
+      structureEvents.flush();
+      await settled(opened.nodeId);
+      assert.deepEqual(cancelled, []);
+      assert.equal(repository.getRun('owner-a', run.id)?.status, 'running');
+      if (group === 'arch-test') {
+        const again = await actions().openAsChat('owner-a', run.id, request, 'again');
+        assert.equal(again.nodeId, opened.nodeId);
+        assert.equal(again.created, false);
+      }
     });
   }
 
-  test('continues with the last actual fallback attempt profile even after the active attempt is cleared', async () => {
-    getDb().prepare("UPDATE nodes SET runtime_id = 'codex', model_id = 'parent-model', reasoning = 'low' WHERE id = 'parent-node'").run();
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-fallback-profile', 'parent-node'));
-    attempt(repository, run.id, { version: 1, runtimeId: 'codex', modelId: 'parent-model' }, 0);
-    const latest = attempt(repository, run.id, {
-      version: 1, runtimeId: 'claude', providerId: 'run-provider', modelId: 'run-model', reasoning: 'high', serviceTier: 'fast',
-    }, 1);
-    getDb().prepare("UPDATE agent_run_attempts SET status = 'failed', completed_at = started_at WHERE id = ?").run(latest.id);
-    getDb().prepare("UPDATE agent_runs SET status = 'failed', active_attempt_id = NULL, completed_at = created_at WHERE id = ?").run(run.id);
+  test('worktree rebuild names the original folder and current application state', async () => {
+    const input = runInput('worktree', 'parent-node');
+    input.executionEnvironment = { ...input.executionEnvironment, kind:'git_worktree', cwd:'/tmp/run-worktree', baseCommit:'abc' };
+    const run = repository.createRun(input); end(run.id);
+    const opened = await actions().openAsChat('owner-a', run.id, request, 'open'); await settled(opened.nodeId);
+    for (const status of ['pending','applied','discarded']) {
+      getDb().prepare('UPDATE agent_runs SET apply_status=? WHERE id=?').run(status,run.id);
+      const result = rebuildInheritance({ nodeId: opened.nodeId, row:getNode(opened.nodeId), parentChatId:'parent-node', hasBranchContext:false,userId:'owner-a' });
+      assert.match(result.context!, new RegExp(`run-worktree.*${status}`));
+      assert.doesNotMatch(result.context!, /Parent answer/);
+      assert.equal(result.parentChatId, undefined);
+    }
+  });
 
-    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-profile');
+  test('loading the running view saves no native session to resume', async () => {
+    const run = repository.createRun(runInput('binding', 'parent-node'));
+    getDb().prepare("UPDATE agent_runs SET status='running', started_at=created_at WHERE id=?").run(run.id);
+    const opened = await actions().openAsChat('owner-a', run.id, request, 'open');
+    await persistResumeBinding(opened.nodeId, peekLiveSession(opened.nodeId)!, { runtimeId: 'pi', modelId: null, providerId: null, reasoning: null }, null);
+    assert.equal(getNode(opened.nodeId)?.acp_session_id, null);
+    assert.equal(getNode(opened.nodeId)?.fresh_context, 1);
+  });
 
-    assert.deepEqual(nodeProfile(branch.nodeId), {
-      runtime_id: 'claude', provider_id: 'run-provider', model_id: 'run-model', reasoning: 'high', service_tier: 'fast',
+  test('parent Runs and workflow steps resolve to the original conversation', async () => {
+    const parent = repository.createRun(runInput('parent-run','parent-node'));
+    const attempt = repository.createAttempt({ operationId: 'parent-attempt', ownerUserId: 'owner-a', runId: parent.id, profileIndex: 0, runtimeProfile: definition.runtimeProfile, recoveryEnvelope: null });
+    const child = repository.createRun({ ...runInput('child-run',null), invocationMode:AgentRunInvocationMode.Delegated,
+      parentRunId:parent.id, parentAttemptId: attempt.id }); end(child.id);
+    const opened = await actions().openAsChat('owner-a',child.id,request,'open-child'); await settled(opened.nodeId);
+    assert.equal(opened.parentNodeId,'parent-node');
+    getDb().prepare(`INSERT INTO multi_model_runs (id,native_id,owner_user_id,workspace_id,caller_node_id,caller_turn_id,status,plan_json,state_json,created_at,updated_at)
+      VALUES ('wf','wf','owner-a','ws-a','parent-node','turn-parent','completed','{}','{}',1,1)`).run();
+    const step = repository.createRun({ ...runInput('step',null), workflow: { runId: 'wf', effectKey: 'step' } }); end(step.id);
+    const workflow = await actions().openAsChat('owner-a',step.id,request,'open-step'); await settled(workflow.nodeId);
+    assert.equal(workflow.parentNodeId,'parent-node');
+  });
+
+  test('preserves the last actual runtime/model/tier and leaves a Run saved as an agent unchanged', async () => {
+    const run = repository.createRun(runInput('profile','parent-node'));
+    const profile: RuntimeProfileV1 = { version:1,runtimeId:'claude',modelId:'last-model',serviceTier:'fast' };
+    repository.createAttempt({ operationId:'attempt',ownerUserId:'owner-a',runId:run.id,profileIndex:1,runtimeProfile:profile,recoveryEnvelope:null }); end(run.id);
+    const opened = await actions().openAsChat('owner-a',run.id,request,'profile'); await settled(opened.nodeId);
+    assert.equal(getNode(opened.nodeId)?.runtime_id,'claude'); assert.equal(getNode(opened.nodeId)?.model_id,'last-model');
+    assert.equal(getNode(opened.nodeId)?.service_tier,'fast');
+    const before = repository.getRun('owner-a',run.id);
+    const saved = await actions().saveAsAgent('owner-a',run.id,{...request,name:'Saved'},'save');
+    const again = await actions().saveAsAgent('owner-a',run.id,{...request,name:'Saved'},'save');
+    assert.equal(saved.definition.status,AgentDefinitionStatus.Draft);
+    assert.equal(again.definition.id,saved.definition.id);
+    assert.deepEqual(repository.getRun('owner-a',run.id),before);
+  });
+
+  test('HTTP contract validates bodies, returns 201/200 and hides cross-owner/workspace ids', async () => {
+    const run = repository.createRun(runInput('http','parent-node')); end(run.id);
+    const app = express(); app.use(express.json());
+    app.use((req: express.Request, _res: express.Response, next: express.NextFunction) => {
+      req.user = { id: req.header('x-owner') ?? '', email: 'test@example.invalid' }; next();
     });
-    assert.equal(branch.parentNodeId, 'parent-node');
-  });
-
-  for (const parentNodeId of ['parent-node', null]) {
-    test(`uses the effective definition without attempts for a ${parentNodeId ? 'branch' : 'new thread'}`, async () => {
-      const repository = runs();
-      const input = runInput(`spawn-definition-${parentNodeId}`, parentNodeId);
-      input.effectiveDefinition = { ...definition, runtimeProfile: {
-        version: 1, runtimeId: 'pi', providerId: 'run-provider', modelId: 'run-model', reasoning: 'medium', serviceTier: 'fast',
-      } };
-      const run = repository.createRun(input);
-      const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-definition');
-      assert.deepEqual(nodeProfile(branch.nodeId), {
-        runtime_id: 'pi', provider_id: 'run-provider', model_id: 'run-model', reasoning: 'medium', service_tier: 'fast',
-      });
-    });
-  }
-
-  for (const unavailable of ['unregistered', 'uninstalled', 'missing-model', 'empty-catalog', 'catalog-error', 'catalog-hangs']) {
-    test(`keeps parent inheritance when the last attempt is ${unavailable}`, async () => {
-      mock.method(runtimeRegistry, 'getRuntime', () => unavailable === 'unregistered' ? undefined : ({
-        id: 'claude',
-        checkAvailability: () => ({ available: unavailable !== 'uninstalled' }),
-        listModels: async () => {
-          if (unavailable === 'catalog-error') throw new Error('catalog unavailable');
-          if (unavailable === 'catalog-hangs') return new Promise<never>(() => {});
-          return unavailable === 'empty-catalog' ? [] : [{ id: 'other-model' }];
-        },
-      } as AgentRuntime));
-      const repository = runs();
-      const run = repository.createRun(runInput(`spawn-${unavailable}`, 'parent-node'));
-      attempt(repository, run.id, { version: 1, runtimeId: 'claude', modelId: 'run-model', serviceTier: 'fast' }, 1);
-      if (unavailable === 'catalog-hangs') mock.timers.enable({ apis: ['setTimeout'] });
-      const pending = actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-unavailable');
-      if (unavailable === 'catalog-hangs') { mock.timers.tick(5_000); mock.timers.reset(); }
-      const branch = await pending;
-      assert.deepEqual(nodeProfile(branch.nodeId), {
-        runtime_id: null, provider_id: null, model_id: null, reasoning: null, service_tier: null,
-      });
-      assert.equal(branch.parentNodeId, 'parent-node');
-    });
-  }
-
-  test('names the child Branch edge as every edge writer does, so a window can delete it', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-edge', 'parent-node'));
-    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-edge');
-    const id = edgeRowId('branch', 'parent-node', branch.nodeId);
-    const edgeIds = () => getDb().prepare('SELECT id FROM edges WHERE target_node_id = ?').all(branch.nodeId).map((row: any) => row.id);
-    assert.deepEqual(edgeIds(), [id]);
-    applyWorkspaceCommands('ws-a', { operationId: 'delete-edge', ownerUserId: 'owner-a', commands: [{ type: 'edge.delete', payload: { id } }] });
-    assert.deepEqual(edgeIds(), []);
-  });
-
-  test('a Branch of a Scheduled-only or maintenance parent keeps its restriction, as every branch does', async () => {
-    getDb().prepare("UPDATE nodes SET scheduled_only_job_id = 'job-s', maintenance_job_id = 'job-m' WHERE id = 'parent-node'").run();
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-restricted', 'parent-node'));
-    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-restricted');
-    assert.deepEqual(
-      { ...(getDb().prepare('SELECT scheduled_only_job_id, maintenance_job_id FROM nodes WHERE id = ?').get(branch.nodeId) as Record<string, unknown>) },
-      { scheduled_only_job_id: 'job-s', maintenance_job_id: 'job-m' },
-    );
-    assert.equal((getDb().prepare('SELECT fork_boundary_message_id FROM edges WHERE target_node_id = ?').get(branch.nodeId) as any).fork_boundary_message_id,
-      'message-parent');
-  });
-
-  test('offers an actionable missing-Parent error and idempotently creates a new-thread fallback', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-missing-parent', 'parent-node'));
-    getDb().prepare('UPDATE nodes SET deleted_at = 10 WHERE id = ?').run('parent-node');
-    const service = actions(repository);
-
-    await assert.rejects(
-      async () => service.continueAsBranch('owner-a', run.id, continueRequest('error'), 'continue-error'),
-      (error) => error instanceof AgentRunActionError
-        && error.code === 'parent_unavailable'
-        && /new thread/.test(error.message),
-    );
-    const first = await service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
-    const replay = await service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
-    assert.deepEqual(replay, first);
-    assert.equal(first.mode, 'new_thread');
-    assert.equal(first.parentNodeId, null);
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM trees WHERE id = ?').get(first.treeId) as any).count, 1);
-    assert.equal((getDb().prepare('SELECT active_tree_id FROM workspaces WHERE id = ?').get('ws-a') as any).active_tree_id, first.treeId);
-  });
-
-  test('saves an immutable ephemeral snapshot as one Draft and scopes every action to owner and Workspace', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-save', 'parent-node'));
-    const snapshotBefore = JSON.stringify(repository.getRun('owner-a', run.id)?.effectiveDefinition);
-    const service = actions(repository);
-
-    const first = await service.saveAsAgent('owner-a', run.id, { version: 1, workspaceId: 'ws-a', name: 'Saved Researcher' }, 'save-1');
-    const replay = await service.saveAsAgent('owner-a', run.id, { version: 1, workspaceId: 'ws-a', name: 'Saved Researcher' }, 'save-1');
-    assert.equal(first.definition.id, replay.definition.id);
-    assert.equal(first.definition.status, AgentDefinitionStatus.Draft);
-    assert.equal(first.definition.workspaceId, 'ws-a');
-    assert.equal(first.definition.name, 'Saved Researcher');
-    assert.equal(JSON.stringify(repository.getRun('owner-a', run.id)?.effectiveDefinition), snapshotBefore);
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM agent_definitions').get() as any).count, 1);
-
-    await assert.rejects(
-      () => service.saveAsAgent('owner-b', run.id, { version: 1, workspaceId: 'ws-a' }, 'wrong-owner'),
-      (error) => error instanceof AgentRunActionError && error.code === 'not_found',
-    );
-    await assert.rejects(
-      async () => service.continueAsBranch('owner-a', run.id, { ...continueRequest(), workspaceId: 'ws-b' }, 'wrong-workspace'),
-      (error) => error instanceof AgentRunActionError && error.code === 'not_found',
-    );
-  });
-
-  async function serveActions(actionService: AgentRunActionsService): Promise<string> {
-    const app = express();
-    app.use(express.json());
-    app.use((req: any, _res, next) => { req.user = { id: req.header('x-test-owner') }; next(); });
-    const router = express.Router();
-    mountAgentRunActionRoutes(router, { actions: actionService, operationId: (req) => req.header('x-idempotency-key') ?? 'route-op' });
-    app.use('/api', router);
-    server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
-    return `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
-  }
-
-  test('HTTP actions hide wrong-owner and cross-Workspace references behind 404', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-route-scope', 'parent-node'));
-    const base = await serveActions(actions(repository));
-    const post = (owner: string, workspaceId: string) => fetch(`${base}/agent-runs/${run.id}/continue-as-branch`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-test-owner': owner, 'x-idempotency-key': `${owner}-${workspaceId}` },
-      body: JSON.stringify({ ...continueRequest(), workspaceId }),
-    });
-
-    assert.equal((await post('owner-b', 'ws-a')).status, 404);
-    assert.equal((await post('owner-a', 'ws-b')).status, 404);
-  });
-
-  test('HTTP actions answer an error code with the reason, and hide internal failures', async () => {
-    const repository = runs();
-    const run = repository.createRun(runInput('spawn-route-errors', 'parent-node'));
-    const base = await serveActions(actions(repository));
-    const post = async (action: string, body: unknown, operationId: string) => {
-      const response = await fetch(`${base}/agent-runs/${run.id}/${action}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-test-owner': 'owner-a', 'x-idempotency-key': operationId },
-        body: JSON.stringify(body),
-      });
-      return { status: response.status, body: await response.json() };
-    };
-
-    assert.equal((await post('continue-as-branch', continueRequest(), 'continue-once')).status, 201);
-    const reused = await post('continue-as-branch', { ...continueRequest(), includeTranscript: false }, 'continue-once');
-    assert.equal(reused.status, 409);
-    const conflict = reused.body as { error: string; message: string };
-    assert.equal(conflict.error, 'conflict');
-    assert.match(conflict.message, /reused with a different payload/);
-    assert.deepEqual(await post('save-as-agent', { version: 1 }, 'save-invalid'),
-      { status: 400, body: { error: 'invalid_request', message: 'invalid Save request' } });
-
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
-    const failing = await serveActions({
-      continueAsBranch() { throw Object.assign(new Error('no such table: nodes'), { code: 'ERR_SQLITE_ERROR' }); },
-    } as unknown as AgentRunActionsService);
-    const response = await fetch(`${failing}/agent-runs/${run.id}/continue-as-branch`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-test-owner': 'owner-a' },
-      body: JSON.stringify(continueRequest()),
-    });
-    assert.equal(response.status, 500);
-    assert.deepEqual(await response.json(), { error: 'internal_error', message: 'Internal server error' });
+    const router = express.Router(); mountAgentRunActionRoutes(router,{actions:actions(),operationId:req=>req.header('Idempotency-Key') ?? 'op'});
+    app.use(router); server=app.listen(0,'127.0.0.1'); await once(server,'listening');
+    const post = (body:unknown,owner='owner-a',key='op') => fetch(`http://127.0.0.1:${(server!.address() as AddressInfo).port}/agent-runs/${run.id}/open-as-chat`,
+      {method:'POST',headers:{'content-type':'application/json','x-owner':owner,'Idempotency-Key':key},body:JSON.stringify(body)});
+    assert.equal((await post(request)).status,201); assert.equal((await post(request)).status,200);
+    assert.equal((await post(request,'owner-b')).status,404);
+    assert.equal((await post({...request,workspaceId:'ws-b'})).status,404);
+    assert.equal((await post({version:2,workspaceId:'ws-a'})).status,400);
+    assert.equal((await post({version:1})).status,400);
   });
 });

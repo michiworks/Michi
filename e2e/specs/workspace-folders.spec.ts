@@ -71,8 +71,8 @@ test('adding the first folder sets fresh-session cwd and survives backend hydrat
 
     await page.goto('/');
     await openManage(page);
-    await page.getByRole('button', { name: '+ Add folder', exact: true }).click();
-    await expect(page.getByText('(working directory)', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Add folder', exact: true }).click();
+    await expect(page.getByRole('img', { name: 'Working directory, locked' })).toBeVisible();
     await expect.poll(() => workspaceWrites.some(row => row.cwd === selectedFolder && typeof row.folders === 'string')).toBe(true);
     const savedFolders = JSON.parse(snapshot.workspace.folders!);
     expect(savedFolders).toEqual([expect.objectContaining({ path: selectedFolder, label: 'Selected fixture folder' })]);
@@ -90,8 +90,8 @@ test('adding the first folder sets fresh-session cwd and survives backend hydrat
     await page.reload();
     await openManage(page);
     expect(workspaceReads).toBeGreaterThan(readsBeforeReload);
-    await expect(page.getByText('Selected fixture folder(working directory)', { exact: true })).toBeVisible();
-    await expect(page.getByText('(working directory)', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Folders' }).getByText('Selected fixture folder', { exact: true })).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Working directory, locked' })).toBeVisible();
     await expect(page.getByText(selectedFolder, { exact: true }).last()).toBeVisible();
     expect(JSON.parse(snapshot.workspace.folders!)).toEqual(savedFolders);
   } finally {

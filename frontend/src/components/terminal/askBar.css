@@ -1,0 +1,82 @@
+/* The one-line bar at the bottom of a page (AskBar.tsx, owner 2026-12-23).
+   It is the last thing in the page's scroller: it sticks to the scroller's
+   bottom and takes no room there (its own height back in margin), so the
+   page scrolls under it. Above its box it paints a short fade to the ground
+   the page stands on, and the same ground under the box. The host says where
+   the box sits across the page (its class) and keeps the page's bottom room.
+   Palette tokens only; the box is the composer's (ComposerShell.tsx). */
+.ask-bar {
+  --ask-bar-fade: 28px;
+  --ask-bar-box: 46px;
+  --ask-bar-gap: 16px;
+  /* What a page stands on: the window's ground, and over it the docked
+     frame's veil (index.css .terminal-body). The fade ends in the two, one
+     over the other, so it meets the page with no edge. A host that stands
+     on another ground sets the two on its class. */
+  --ask-bar-ground: var(--term-bg);
+  --ask-bar-veil: var(--term-chrome-bg, transparent);
+  position: sticky;
+  /* A phone's keyboard covers the page's bottom: AskBar lifts the bar onto it. */
+  bottom: var(--ask-bar-lift, 0px);
+  z-index: var(--z-sticky);
+  flex: none;
+  box-sizing: border-box;
+  margin-top: calc(-1 * (var(--ask-bar-fade) + var(--ask-bar-box) + var(--ask-bar-gap) + env(safe-area-inset-bottom, 0px)));
+  padding-top: var(--ask-bar-fade);
+  padding-bottom: calc(var(--ask-bar-gap) + env(safe-area-inset-bottom, 0px));
+  /* The fade lets clicks through to the page under it; the box takes its own. */
+  pointer-events: none;
+  background:
+    linear-gradient(to bottom, transparent, var(--ask-bar-veil) 45%),
+    linear-gradient(to bottom, transparent, var(--ask-bar-ground) 45%);
+}
+/* Under macOS vibrancy the reading column is the plain ground, with no veil (index.css). */
+[data-vibrancy='on'] .ask-bar { --ask-bar-veil: transparent; }
+
+.ask-bar__box {
+  pointer-events: auto;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ask-bar-box);
+  padding: 0 8px 0 12px;
+  background: var(--term-composer-bg, var(--term-bg));
+  border: var(--term-composer-border);
+  border-radius: var(--term-composer-radius, 0px);
+  box-shadow: var(--term-composer-shadow);
+  font-family: var(--ui-font);
+  cursor: text;
+}
+/* The composer's ›_: mono, quiet until the field is in use (index.css .terminal-composer__prompt). */
+.ask-bar__prompt {
+  flex: none;
+  user-select: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--term-faint);
+}
+.ask-bar__box:focus-within .ask-bar__prompt { color: var(--term-fg); }
+.ask-bar__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  /* No ring inside the box: the ›_ says the field is in use, as in the composer. */
+  outline: 0;
+  background: none;
+  color: var(--term-fg);
+  font-family: inherit;
+  font-size: var(--composer-body-size, var(--message-body-size));
+}
+.ask-bar__input::placeholder { color: var(--term-muted); opacity: 1; }
+
+/* The phone keeps its touch sizes and a field iOS does not zoom into; the rest is the desktop's. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ask-bar { --ask-bar-box: 52px; }
+  .ask-bar__input { font-size: max(16px, var(--composer-body-size, var(--message-body-size))); }
+  /* Send paints a 32px plate in a 40px hit square, as in the phone composer (mobile.css). */
+  .ask-bar__box .t-action-btn { --composer-chip-height: 40px; --composer-send-inset: 4px; }
+}

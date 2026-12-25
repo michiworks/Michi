@@ -1,0 +1,56 @@
+/* A task's steps (TaskSteps.tsx). The graph (TaskRoom.css) lays the same rows
+   out beside its lines. */
+.task-steps { display: grid; margin: 0 -10px; padding: 0; list-style: none; font-family: var(--ui-font); }
+.task-step { min-width: 0; scroll-margin-block: 12px; }
+.task-step__main { min-width: 0; }
+.task-step__head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-xl);
+  line-height: 20px;
+  text-align: start;
+}
+button.task-step__head { cursor: pointer; transition: background var(--t-quick) var(--t-ease); }
+.task-step[data-changed] .task-step__head { --task-flash: color-mix(in srgb, var(--term-run) 14%, transparent); animation: task-flash calc(2 * var(--t-slow) + var(--t-enter)) var(--t-ease); }
+@media (hover: hover) {
+  button.task-step__head:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+button.task-step__head:active { background: var(--term-hover-bg, var(--term-alt)); }
+.task-step__head:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
+.task-step__text { display: grid; min-width: 0; }
+.task-step__name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.task-step__title { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.task-step__own { flex: none; color: var(--term-faint); }
+.task-step__line { font-size: var(--fs-md); color: var(--term-muted); overflow-wrap: anywhere; }
+[data-state='working'] > .task-step__text > .task-step__line,
+.task-step[data-state='working'] > .task-step__main > .task-step__head .task-step__line { color: var(--term-mid); }
+[data-state='needs_you'] > .task-step__text > .task-step__line,
+.task-step[data-state='needs_you'] > .task-step__main > .task-step__head .task-step__line { color: var(--term-waiting-text); }
+[data-state='dropped'] > .task-step__text > .task-step__title,
+.task-step[data-state='dropped'] > .task-step__main > .task-step__head .task-step__title { font-weight: 400; color: var(--term-muted); text-decoration: line-through; }
+
+.task-step__chev { margin-top: 2px; color: var(--term-faint); }
+.task-step__chev-g { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.task-step__head[aria-expanded='true'] .task-step__chev-g { transform: rotate(90deg); }
+
+.task-step__body { display: grid; gap: 14px; padding: 4px 10px 16px 36px; }
+.task-step__again { margin: 0; font-size: var(--fs-md); color: var(--term-mid); }
+.task-step__did { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-md); line-height: 20px; color: var(--term-muted); }
+.task-step__did > li { position: relative; padding-left: 13px; overflow-wrap: anywhere; }
+.task-step__did > li::before { content: ''; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: var(--ui-radius-pill); background: var(--term-faint); }
+.task-step__inner { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-xl); line-height: 20px; }
+.task-step__inner > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; }
+
+@media (hover: none) and (pointer: coarse) {
+  .task-step__head { min-height: 44px; }
+}

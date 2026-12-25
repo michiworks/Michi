@@ -1,5 +1,12 @@
+import React from 'react';
+import { AnimatePresence } from 'motion/react';
+import { plural } from 'michi-shared';
+import { ActionMenu } from '../../ui/ActionMenu';
+import { formatMichiAge } from '../content/michiFormat';
+import { MoreIcon } from '../icons';
 import type { DigestSummary } from './derive';
 import ManageListEmpty from './ManageListEmpty';
+import './manage.css';
 
 interface Props {
   digests: DigestSummary[];
@@ -10,95 +17,58 @@ interface Props {
   onExport: (nodeId: string) => void;
 }
 
-function relative(ts: number): string {
-  if (!ts) return '—';
-  const diff = Date.now() - ts;
-  const h = Math.floor(diff / 3_600_000);
-  if (h < 1) return 'now';
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return d < 7 ? `${d}d ago` : `${Math.floor(d / 7)}w ago`;
-}
-
 export default function DigestList({ digests, filter, onClearFilter, onOpen, onRebuild, onExport }: Props) {
+  const [menu, setMenu] = React.useState<{ anchor: HTMLButtonElement; id: string } | null>(null);
   const norm = filter.trim().toLowerCase();
   const filtered = norm ? digests.filter((d) => d.title.toLowerCase().includes(norm)) : digests;
 
   if (filtered.length === 0) {
-    return <ManageListEmpty query={filter.trim()} empty="no digests yet" onClearFilter={onClearFilter} />;
+    return <ManageListEmpty query={filter.trim()} empty="No digests yet" onClearFilter={onClearFilter} />;
   }
 
   return (
-    <div>
-      {filtered.map((d) => (
-        <article
-          key={d.nodeId}
-          style={{
-            background: 'var(--term-surface)',
-            border: '1px solid var(--term-line)',
-            padding: '20px 22px',
-            marginBottom: 14,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-            <span
-              className="t-small-heading digest-list__tag"
-              style={{
-                fontSize: 'var(--fs-xs)',
-                color: 'var(--term-digest)',
-                background: 'var(--term-digest-f)',
-                padding: '2px 7px',
-                fontFamily: 'var(--ui-font)',
-              }}
-            >
-              Digest
+    <>
+      <ul className="wm-rows wm-rows--first">
+        {filtered.map((d) => (
+          <li key={d.nodeId} className="wm-row t-reveal-host" data-one-line={!d.excerpt || undefined}>
+            <button type="button" className="wm-row__open wm-row__title" title={d.title} onClick={() => onOpen(d.nodeId)}>{d.title}</button>
+            <span className="wm-row__line">{d.excerpt}</span>
+            <span className="wm-row__meta">{plural(d.sourceCount, 'source')}</span>
+            <span className="wm-row__end">
+              <span className="wm-row__age">{d.updatedAt ? formatMichiAge(d.updatedAt) : '—'}</span>
+              <button
+                type="button"
+                className="t-icon-btn t-reveal wm-row__more"
+                aria-label={`Actions for ${d.title}`}
+                aria-haspopup="menu"
+                aria-expanded={menu?.id === d.nodeId}
+                onClick={(event) => {
+                  const anchor = event.currentTarget;
+                  setMenu((open) => (open?.id === d.nodeId ? null : { anchor, id: d.nodeId }));
+                }}
+              >
+                <MoreIcon aria-hidden="true" />
+              </button>
             </span>
-            <span style={{ flex: 1 }} />
-            <span
-              style={{
-                fontSize: 'var(--fs-md)',
-                color: 'var(--term-muted)',
-                fontFamily: 'var(--ui-font)',
-              }}
-            >
-              {d.sourceCount} sources · {relative(d.updatedAt)}
-            </span>
-          </div>
-          <div
-            style={{
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-3xl)',
-              lineHeight: 1.3,
-              fontWeight: 500,
-              marginTop: 8,
-              color: 'var(--term-fg)',
-            }}
-          >
-            {d.title}
-          </div>
-          <div
-            style={{
-              marginTop: 10,
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-xl)',
-              lineHeight: 1.6,
-              color: 'var(--term-mid, var(--term-fg))',
-              display: '-webkit-box',
-              WebkitLineClamp: 3,
-              WebkitBoxOrient: 'vertical',
-              overflow: 'hidden',
-            }}
-          >
-            {d.excerpt || '(empty)'}
-          </div>
-          {/* Text buttons; the row starts at their labels, not their padding. */}
-          <div style={{ display: 'flex', gap: 6, marginTop: 10, marginLeft: -8 }}>
-            <button type="button" className="t-text-btn" onClick={() => onOpen(d.nodeId)}>→ open</button>
-            <button type="button" className="t-text-btn" onClick={() => onRebuild(d.nodeId)}>↻ rebuild</button>
-            <button type="button" className="t-text-btn" onClick={() => onExport(d.nodeId)}>⤓ export</button>
-          </div>
-        </article>
-      ))}
-    </div>
+          </li>
+        ))}
+      </ul>
+      <AnimatePresence>
+        {menu && (
+          <ActionMenu
+            anchor={menu.anchor}
+            liftTarget={menu.anchor.closest('li')}
+            label="Digest actions"
+            width={160}
+            onClose={() => setMenu(null)}
+            items={[
+              { id: 'open', label: 'Open', onSelect: () => onOpen(menu.id) },
+              { id: 'rebuild', label: 'Rebuild', onSelect: () => onRebuild(menu.id) },
+              { id: 'export', label: 'Export…', onSelect: () => onExport(menu.id) },
+            ]}
+          />
+        )}
+      </AnimatePresence>
+    </>
   );
 }

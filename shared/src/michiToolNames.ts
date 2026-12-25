@@ -71,9 +71,11 @@ export type MichiReplyRole = 'work' | 'shows' | 'records';
 
 /** Michi's tools whose calls do no work in a reply, with their role. */
 export const MICHI_NOT_WORK_TOOL_ROLES: Readonly<Record<string, Exclude<MichiReplyRole, 'work'>>> = Object.freeze({
-  show_image: 'shows', show_blocks: 'shows', ask_user: 'shows', show_to_user: 'shows',
+  show_image: 'shows', show_blocks: 'shows', steps: 'shows', ask_user: 'shows', show_to_user: 'shows',
   propose_multi_model_plan: 'shows', propose_workflow: 'shows', run_workflow: 'shows', propose_delegation_policy: 'shows',
   companion_propose: 'shows', companion_headline: 'shows', nothing_to_do: 'shows', submit_agent_result: 'shows', submit_result: 'shows',
+  task_ask: 'shows',
+  task_steps: 'records', task_step: 'records', task_change: 'records', task_wait: 'records', task_finish: 'records', suggest_task: 'records',
   memory_save: 'records', memory_update: 'records', memory_delete: 'records',
   set_follow_ups: 'records', set_branch_overview: 'records', set_title: 'records', validate_follow_ups: 'records',
   validate_turn_metadata: 'records', report_conversation_no_change: 'records',

@@ -1,18 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MetaAgentOverview, ScheduledJobBlockedExecution, ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
+import { DEFAULT_COMPANION_SETTINGS, type MetaAgentOverview, type ScheduledJobBlockedExecution, type ScheduledJobDto, type ScheduledJobRunDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
 import { StatusDot } from '../scheduled/ScheduledJobDetail';
 import { ScheduledRunPage } from '../scheduled/ScheduledRunPage';
 import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
-import TerminalScheduled from './Scheduled';
+import TerminalScheduled, { JOB_CELL_MIN_PAGE_WIDTH } from './Scheduled';
 import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun } from '../scheduled/scheduledNav';
-import { getCompanionPanelState, resetCompanionPanelForTests } from '../../../state/companion/companionPanel';
+import { requestNewScheduledJob, takeNewScheduledJobRequest } from '../../../state/newScheduledJob';
+import { getCompanionPanelState, resetCompanionPanelForTests, takeCompanionRequests } from '../../../state/companion/companionPanel';
+import { companionSnapshot } from '../../../test/companionFixtures';
 import { resetCompanionStoreForTests } from '../../../state/companion/companionStore';
 import { companionScheduleWorkspace, resetCompanionScreenForTests } from '../../../state/companion/companionScreen';
 import { resetScheduledJobsStore } from '../scheduled/useScheduledJobs';
 import { setKnownBackendConnections } from '../../../config/backendConnections';
-import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
 import { ScheduledSidebar } from '../rail/AreaSidebars';
 
 const state = vi.hoisted(() => ({
@@ -43,6 +44,9 @@ const state = vi.hoisted(() => ({
 }));
 
 const meta = vi.hoisted(() => ({ load: { kind: 'unavailable' } as unknown, nav: vi.fn() }));
+// The page's measured width (jsdom lays nothing out): room for the open job's cell beside the list unless a test narrows it.
+const layout = vi.hoisted(() => ({ width: 1280 }));
+vi.mock('../review/useElementWidth', () => ({ useElementWidth: () => layout.width }));
 // Machines unreachable for longer than the recovery grace.
 const recovery = vi.hoisted(() => ({ issues: [] as Array<{ connectionId: string }> }));
 vi.mock('../../../state/remoteRecovery', async (importOriginal) => ({
@@ -127,6 +131,8 @@ function job(overrides: Partial<ScheduledJobDto> = {}): ScheduledJobDto {
 
 beforeEach(() => {
   openScheduledHome();
+  takeNewScheduledJobRequest();
+  layout.width = 1280;
   vi.clearAllMocks();
   state.projects = [project('ws-1', 'michi'), project('ws-2', 'research')];
   state.jobs = [job(), job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch', enabled: false, nextRunAt: null, lastStatus: null, lastRunAt: null })];
@@ -150,6 +156,19 @@ beforeEach(() => {
   resetCompanionScreenForTests();
   assistantApi.reset.mockReset();
 });
+
+/** The open job's cell, beside the list (in the list's place on a phone). */
+const jobCell = () => screen.findByRole('region', { name: 'Scheduled job' });
+
+/** The New job form as ⌘K's "New scheduled job" opens it: the head has no button while the line at the bottom makes jobs. */
+function openNewJobForm(): void {
+  act(() => requestNewScheduledJob());
+}
+
+/** Michi turned off (Q29): its panel does not open. */
+function turnMichiOff(): void {
+  resetCompanionStoreForTests({ availability: 'available', snapshot: companionSnapshot({ settings: { ...structuredClone(DEFAULT_COMPANION_SETTINGS), paused: true } }) });
+}
 
 /** What an element shows: its text without the words only a screen reader hears. */
 function shown(element: Element): string {
@@ -195,7 +214,11 @@ describe('Scheduled page: Pages upkeep is not listed (Q8)', () => {
     render(<TerminalScheduled />);
     expect(await screen.findByText('Morning digest')).toBeTruthy();
     expect(screen.queryByText('Maintain Pages · michi')).toBeNull();
-    expect(screen.getByLabelText('2 jobs')).toBeTruthy();
+    // The head is the title alone (owner 2026-12-23): no count, no line about when jobs run, no gear.
+    expect(document.querySelector('.sched-heading > h1')!.textContent).toBe('Scheduled');
+    expect(screen.queryByLabelText('2 jobs')).toBeNull();
+    expect(document.querySelector('.sched-heading')!.textContent).not.toMatch(/Runs /);
+    expect(screen.queryByRole('button', { name: 'Settings › Scheduled jobs' })).toBeNull();
   });
 
   it('sends an older notification for a maintenance job to Pages', async () => {
@@ -204,6 +227,7 @@ describe('Scheduled page: Pages upkeep is not listed (Q8)', () => {
     act(() => requestScheduledJobDetail('m-1'));
     await waitFor(() => expect(meta.nav).toHaveBeenCalledWith({ page: 'spaces' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull();
   });
 });
 
@@ -241,11 +265,11 @@ describe('Scheduled page', () => {
     state.jobs = [job({ runtimeId: 'crew' })];
     render(<TerminalScheduled />);
     act(() => requestScheduledJobDetail('job-1'));
-    const dialog = await screen.findByRole('dialog');
+    const cell = await jobCell();
     // The settings wait under Details, below the runs.
-    expect(within(dialog).queryByText('Kiro Crew')).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
-    expect(await within(dialog).findByText('Kiro Crew')).toBeTruthy();
+    expect(within(cell).queryByText('Kiro Crew')).toBeNull();
+    fireEvent.click(within(cell).getByRole('button', { name: 'Details' }));
+    expect(await within(cell).findByText('Kiro Crew')).toBeTruthy();
   });
 
   it('keeps the selected run when a lifecycle refresh for the previous run returns late', async () => {
@@ -284,18 +308,6 @@ describe('Scheduled page', () => {
     expect(failed.hasAttribute('data-sign-in')).toBe(false);
     const slow = screen.getByRole('button', { name: 'Slow job' }).querySelector<HTMLElement>('.scheduled-side__failed')!;
     expect([shown(slow), slow.textContent]).toEqual(['Needs you', 'Needs you: last run timed out']);
-  });
-
-  it('the phone’s sidebar keeps the last run’s own word', async () => {
-    resetScheduledJobsStore();
-    state.jobs = [job({ id: 'failed', name: 'Failed job', lastStatus: 'failed', lastError: 'Script exited 1' })];
-    await asPhone(async () => {
-      render(<ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} />);
-      const failed = (await screen.findByRole('button', { name: 'Failed job' })).querySelector<HTMLElement>('.scheduled-side__failed')!;
-      expect(failed.textContent).toBe('Failed');
-      expect(failed.hasAttribute('data-needs-you')).toBe(false);
-      expect(failed.querySelector('.sr-only')).toBeNull();
-    });
   });
 
   it('sorts jobs by name within each workspace like the sidebar', async () => {
@@ -337,21 +349,21 @@ describe('Scheduled page', () => {
     expect(status.querySelector('[data-mark="needs-you"] svg, [data-mark="failed"]')).toBeNull();
   });
 
-  it('the phone layout keeps the last run’s own word and marks', async () => {
+  it('the phone layout marks the last run as the desktop does (owner 2026-12-23)', async () => {
     state.listRuns.mockResolvedValue([]);
     resetScheduledJobsStore();
     state.jobs = [job({ lastStatus: 'failed', consecutiveFailures: 3 }), job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch' })];
     await asPhone(async () => {
       render(<TerminalScheduled />);
       const failed = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!;
-      expect(failed.textContent).toBe('Failed ×3');
-      expect(failed.hasAttribute('data-needs-you')).toBe(false);
-      expect(failed.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('failed');
-      expect(failed.querySelector('.sched-status-dot svg')).not.toBeNull();
+      expect(failed.textContent).toBe('Needs you: last run failed ×3');
+      expect(failed.hasAttribute('data-needs-you')).toBe(true);
+      expect(failed.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('needs-you');
+      expect(failed.querySelector('.sched-status-dot svg')).toBeNull();
       const done = screen.getByRole('button', { name: 'Open Paper watch' }).closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!;
       expect(done.textContent).toBe('Succeeded');
-      expect(done.querySelector('.sched-status-dot')?.hasAttribute('data-mark')).toBe(false);
-      expect(done.querySelector('.sched-status-dot svg')).toBeNull();
+      expect(done.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('done');
+      expect(done.querySelector('.sched-status-dot svg')).not.toBeNull();
     });
   });
 
@@ -365,14 +377,14 @@ describe('Scheduled page', () => {
     expect(shown(open.closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!)).toBe('Needs you');
     state.listRuns.mockImplementation(async () => state.runs);
     fireEvent.click(open);
-    const dialog = await screen.findByRole('dialog');
-    const run = await within(dialog).findByRole('button', { name: /^Failed run from / });
+    const cell = await jobCell();
+    const run = await within(cell).findByRole('button', { name: /^Failed run from / });
     expect(run.querySelector('.sched-run-title')?.firstChild?.textContent).toBe('Failed');
     expect(run.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('failed');
     expect(run.querySelector('.sched-status-dot svg')).not.toBeNull();
     expect(run.querySelector('.sched-run-summary')?.textContent).toBe('Script exited 1');
-    expect(dialog.querySelector('.sched-detail-error')?.textContent).toBe('Script exited 1');
-    expect(within(dialog).queryByText('Needs you')).toBeNull();
+    expect(cell.querySelector('.sched-detail-error')?.textContent).toBe('Script exited 1');
+    expect(within(cell).queryByText('Needs you')).toBeNull();
   });
 
   it('keeps an active run separate from its previous failure streak', async () => {
@@ -439,7 +451,6 @@ describe('Scheduled page', () => {
     expect(screen.getByText('Succeeded')).toBeTruthy();
     expect(screen.getByText('Paused')).toBeTruthy();
     expect(screen.getByText('Never run')).toBeTruthy();
-    expect(screen.getByText('Runs while the Michi server is running')).toBeTruthy();
   });
 
   it('swaps the run icon and the last run in place when a run starts, leaving one status word and one time behind', async () => {
@@ -487,8 +498,9 @@ describe('Scheduled page', () => {
     expect(screen.queryByText(/^Next /)).toBeNull();
     expect(screen.getByText('Paused'), 'a paused job there still reads as paused').toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open Morning digest' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Workspace archived')).toBeTruthy();
+    // The archive note takes the next run's place in the cell's line of when.
+    const cell = await jobCell();
+    expect(cell.querySelector('.sched-cell-when')?.textContent).toBe('Weekdays at 09:00 · Workspace archived');
   });
 
   it('shows an overdue next run as due', async () => {
@@ -521,62 +533,93 @@ describe('Scheduled page', () => {
     expect(screen.queryByText('Next in 3h'), 'the reason takes the next run’s place').toBeNull();
   });
 
-  it('shows the empty state with a single primary create action', async () => {
+  it('the empty state keeps its icon and sentence; the line at the bottom is its one way to make a job', async () => {
+    state.jobs = [];
+    render(<TerminalScheduled />);
+    const sentence = await screen.findByText('Run a prompt on a schedule.');
+    expect(sentence.closest('.sched-empty')!.querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Describe a new job' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /New job/ })).toBeNull();
+  });
+
+  it('the empty state has a single New job where there is no line at the bottom', async () => {
+    resetCompanionStoreForTests({ assistant: { status: 'unsupported', info: null, error: null } });
     state.jobs = [];
     render(<TerminalScheduled />);
     expect(await screen.findByText('Run a prompt on a schedule.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /New job/ })).toHaveLength(1);
+    expect(screen.queryByRole('textbox', { name: 'Describe a new job' })).toBeNull();
   });
 
-  it('offers Create with agent where New job is, telling the panel the workspace New job preselects', async () => {
+  it('has the line at the bottom in place of the head’s buttons, telling the panel the workspace New job preselects', async () => {
     state.projects = [{ ...project('ws-assistant', 'Michi assistant'), system: 'assistant' }, ...state.projects];
     const { unmount } = render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    expect(screen.getByRole('button', { name: /Create with agent/ })).toBeTruthy();
+    const line = screen.getByRole('textbox', { name: 'Describe a new job' });
+    expect(line.getAttribute('placeholder')).toBe('What should run, and when?');
+    // The bar is the last thing in the list's scroller, which keeps the room for it.
+    expect(line.closest('.ask-bar')!.parentElement).toBe(document.querySelector('.terminal-scheduled[data-ask-bar]'));
+    expect(document.querySelector('.sched-heading')!.querySelector('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Create with agent/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New job/ })).toBeNull();
     expect(companionScheduleWorkspace()).toBe('ws-1');
     unmount();
     // Leaving Scheduled: its messages no longer carry a schedule.
     expect(companionScheduleWorkspace()).toBeUndefined();
 
-    // No local workspace to schedule in: neither New job nor the agent.
+    // No local workspace to schedule in: neither New job nor the line.
     state.projects = [{ ...project('ws-assistant', 'Michi assistant'), system: 'assistant' }];
     state.jobs = [];
     render(<TerminalScheduled />);
     expect(await screen.findByText('Run a prompt on a schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Create with agent/ })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Describe a new job' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New job/ })).toBeNull();
     expect(companionScheduleWorkspace()).toBeNull();
   });
 
-  it('opens the agent’s one conversation on Chat for Create with agent, never a new one (Q14)', async () => {
+  it('sends the line to the agent’s one conversation, never a new one (Q14)', async () => {
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /Create with agent/ }));
+    const line = screen.getByRole('textbox', { name: 'Describe a new job' });
+    fireEvent.change(line, { target: { value: '  Check the CI dashboard every morning at 9  ' } });
+    fireEvent.keyDown(line, { key: 'Enter' });
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
-    fireEvent.click(screen.getByRole('button', { name: /Create with agent/ }));
+    // The text goes as typed: Scheduled's own context says which workspace a new job goes in.
+    expect(takeCompanionRequests()).toEqual([{ send: 'Check the CI dashboard every morning at 9' }]);
+    expect((line as HTMLInputElement).value).toBe('');
     expect(assistantApi.reset).not.toHaveBeenCalled();
     expect(state.notice).not.toHaveBeenCalled();
   });
 
-  it('opens Settings › Scheduled jobs from the header (UX-SE-03)', async () => {
-    const opened = vi.fn();
-    const onSection = (event: Event) => opened((event as CustomEvent<{ section?: string }>).detail);
-    window.addEventListener(OPEN_SETTINGS_SECTION_EVENT, onSection);
-    try {
-      render(<TerminalScheduled />);
-      await screen.findByText('Morning digest');
-      fireEvent.click(screen.getByRole('button', { name: 'Settings › Scheduled jobs' }));
-      expect(opened.mock.calls).toEqual([[{ section: 'scheduled' }]]);
-    } finally {
-      window.removeEventListener(OPEN_SETTINGS_SECTION_EVENT, onSection);
-    }
-  });
-
-  it('has no Create with agent where this backend has no assistant', async () => {
-    resetCompanionStoreForTests({ assistant: { status: 'unsupported', info: null, error: null } });
+  it.each([
+    ['this backend has no assistant', () => resetCompanionStoreForTests({ assistant: { status: 'unsupported', info: null, error: null } })],
+    ['Michi is off', turnMichiOff],
+  ])('has no line at the bottom where %s: New job stays in the head', async (_why, arrange) => {
+    arrange();
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    expect(screen.queryByRole('button', { name: /Create with agent/ })).toBeNull();
-    expect(screen.getByRole('button', { name: /New job/ })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Describe a new job' })).toBeNull();
+    expect(document.querySelector('.terminal-scheduled')!.hasAttribute('data-ask-bar')).toBe(false);
+    expect(within(document.querySelector<HTMLElement>('.sched-heading')!).getByRole('button', { name: /New job/ })).toBeTruthy();
+    // The open job has no line to change it either: Edit alone.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Morning digest' }));
+    const cell = await jobCell();
+    expect(within(cell).queryByRole('textbox')).toBeNull();
+    expect(cell.hasAttribute('data-ask-bar')).toBe(false);
+    expect(within(cell).getByRole('button', { name: 'Edit' })).toBeTruthy();
+  });
+
+  it('opens the New job form for ⌘K’s New scheduled job, asked before or after the page mounted', async () => {
+    act(() => requestNewScheduledJob());
+    const view = render(<TerminalScheduled />);
+    expect(await screen.findByRole('dialog', { name: 'New scheduled job' })).toBeTruthy();
+    // Taken once: the form does not come back on the next visit.
+    view.unmount();
+    render(<TerminalScheduled />);
+    await screen.findByText('Morning digest');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    openNewJobForm();
+    expect(await screen.findByRole('dialog', { name: 'New scheduled job' })).toBeTruthy();
   });
 
   it('runs, pauses and filters jobs from the row', async () => {
@@ -603,7 +646,7 @@ describe('Scheduled page', () => {
     state.create.mockImplementation(async (input: Record<string, unknown>) => job({ id: 'job-3', ...input } as Partial<ScheduledJobDto>));
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Nightly CI' } });
     fireEvent.change(within(dialog).getByLabelText('Prompt'), { target: { value: 'Check the CI dashboard' } });
@@ -623,7 +666,7 @@ describe('Scheduled page', () => {
     state.create.mockImplementation(async (input: Record<string, unknown>) => job({ id: 'job-u', ...input } as Partial<ScheduledJobDto>));
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = within(await screen.findByRole('dialog'));
     expect((dialog.getByRole('radio', { name: 'Interactive' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(dialog.getByRole('radio', { name: 'Unattended' }));
@@ -646,7 +689,7 @@ describe('Scheduled page', () => {
     state.defaults.mockResolvedValueOnce({ sessionMode: 'fresh' });
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = await screen.findByRole('dialog');
     expect((within(dialog).getByRole('radio', { name: /New thread each run/ }) as HTMLInputElement).checked).toBe(true);
   });
@@ -656,7 +699,7 @@ describe('Scheduled page', () => {
     state.create.mockImplementation(async (input: Record<string, unknown>) => job({ id: 'job-5', ...input } as Partial<ScheduledJobDto>));
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = await screen.findByRole('dialog');
     const workspaces = within(dialog).getByLabelText('Workspace') as HTMLSelectElement;
     expect([...workspaces.options].map((option) => option.value)).toEqual(['ws-1', 'ws-2']);
@@ -674,7 +717,7 @@ describe('Scheduled page', () => {
     state.applyCommands.mockResolvedValue(undefined);
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Fresh' } });
     fireEvent.change(within(dialog).getByLabelText('Prompt'), { target: { value: 'Say hi' } });
@@ -689,7 +732,7 @@ describe('Scheduled page', () => {
   it('keeps the editor open and shows validation errors', async () => {
     render(<TerminalScheduled />);
     await screen.findByText('Morning digest');
-    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    openNewJobForm();
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create job' }));
     expect(await within(dialog).findByText('Give the job a name')).toBeTruthy();
@@ -703,9 +746,9 @@ describe('Scheduled page', () => {
   it('opens a run thread from the job details', async () => {
     render(<TerminalScheduled />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
-    const dialog = await screen.findByRole('dialog');
-    const run = await within(dialog).findByRole('button', { name: /Succeeded run from .*open thread/ });
-    expect(within(dialog).getByText('Nothing unusual overnight.')).toBeTruthy();
+    const cell = await jobCell();
+    const run = await within(cell).findByRole('button', { name: /Succeeded run from .*open thread/ });
+    expect(within(cell).getByText('Nothing unusual overnight.')).toBeTruthy();
     fireEvent.click(run);
     await waitFor(() => expect(state.reveal).toHaveBeenCalledWith('ws-1', 'n-1', 't-1'));
   });
@@ -718,7 +761,9 @@ describe('Scheduled page', () => {
     state.refreshWorkspace.mockResolvedValue(true);
     render(<TerminalScheduled />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
-    const detail = await screen.findByRole('dialog');
+    const detail = await jobCell();
+    // The retention note stays under the runs.
+    expect(within(detail).getByText(/Runs open here, read-only\. Michi keeps the latest/)).toBeTruthy();
     fireEvent.click(within(detail).getByRole('button', { name: 'Details' }));
     expect(within(detail).getByText('Only in Scheduled')).toBeTruthy();
     fireEvent.click(await within(detail).findByRole('button', { name: /Succeeded run from .*open run/ }));
@@ -726,8 +771,9 @@ describe('Scheduled page', () => {
     const thread = await screen.findByTestId('run-thread');
     expect(thread.dataset.node).toBe('n-1');
     expect(thread.dataset.readonly).toBe('true');
-    // A page in place of the list, not a dialog over it.
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // A page in place of the list and of the job's cell.
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('region', { name: 'Morning digest run' })).toBeTruthy();
     expect(state.reveal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /Move to workspace/ }));
@@ -742,16 +788,17 @@ describe('Scheduled page', () => {
     act(() => requestScheduledRun('job-1', 'run-1'));
     render(<TerminalScheduled />);
     fireEvent.click(await screen.findByRole('button', { name: 'Morning digest details and runs' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Scheduled job' });
-    expect(within(dialog).getByRole('heading', { name: 'Morning digest' })).toBeTruthy();
+    const cell = await jobCell();
+    expect(within(cell).getByRole('heading', { name: 'Morning digest' })).toBeTruthy();
     expect(screen.queryByTestId('run-thread')).toBeNull();
   });
 
   it('opens job details requested from a notification before the page mounted', async () => {
     act(() => requestScheduledJobDetail('job-2'));
     render(<TerminalScheduled />);
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Paper watch' })).toBeTruthy();
+    const cell = await jobCell();
+    expect(within(cell).getByRole('heading', { name: 'Paper watch' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('deletes a job after confirmation', async () => {
@@ -784,11 +831,6 @@ describe('Scheduled page', () => {
     }
   });
 
-  it('reports background mode from the scheduler', async () => {
-    state.serviceMode = true;
-    render(<TerminalScheduled />);
-    expect(await screen.findByText('Runs in the background, even when Michi is closed')).toBeTruthy();
-  });
 });
 
 describe('Scheduled page: remote machines', () => {
@@ -818,9 +860,22 @@ describe('Scheduled page: remote machines', () => {
     fireEvent.click(within(remote).getByRole('button', { name: 'Run Nightly build now' }));
     await waitFor(() => expect(state.runNow).toHaveBeenCalledWith('remote:devbox:job-r'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'New job' }));
+    openNewJobForm();
     const workspace = await screen.findByLabelText('Workspace');
     expect([...workspace.querySelectorAll('optgroup')].map((group) => group.label)).toEqual(['Local', 'Remote · devbox']);
+  });
+
+  it('a remote machine’s job opens with Edit and no line to change it: Michi changes this computer’s jobs only', async () => {
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Nightly build' }));
+    const remote = await jobCell();
+    expect(within(remote).getByRole('heading', { name: 'Nightly build' })).toBeTruthy();
+    expect(within(remote).queryByRole('textbox')).toBeNull();
+    expect(within(remote).getByRole('button', { name: 'Edit' })).toBeTruthy();
+    // This computer's job has the line; the page's own line stays either way.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Morning digest' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Scheduled job' })).getByRole('textbox', { name: 'Change when or what' })).toBeTruthy());
+    expect(screen.getByRole('textbox', { name: 'Describe a new job' })).toBeTruthy();
   });
 
   it('keeps an unreachable machine listed, dimmed, without the jobs it last showed', async () => {
@@ -919,5 +974,214 @@ describe('recent run marks', () => {
     expect(row.querySelector('.sched-last-time')?.textContent).toBeTruthy();
     fireEvent.mouseEnter(strip);
     expect(await screen.findByRole('tooltip')).toHaveProperty('textContent', 'Recent runs: succeeded');
+  });
+});
+
+describe('Scheduled page: a job opens in a cell at the right (owner 2026-12-23)', () => {
+  beforeEach(() => resetScheduledJobsStore());
+
+  it('opens beside the list where list and cell fit, and in the dialog below that width', async () => {
+    layout.width = JOB_CELL_MIN_PAGE_WIDTH;
+    const view = render(<TerminalScheduled />);
+    const open = await screen.findByRole('button', { name: 'Open Morning digest' });
+    fireEvent.click(open);
+    const cell = await jobCell();
+    expect(cell.getAttribute('data-layout')).toBe('cell');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The list stays, and the open job's row wears the selected fill.
+    expect(cell.closest('.sched-host')!.getAttribute('data-job-view')).toBe('cell');
+    expect(open.closest('.sched-row')!.hasAttribute('data-current')).toBe(true);
+    expect(open.getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Open Paper watch' }).closest('.sched-row')!.hasAttribute('data-current')).toBe(false);
+    // Top to bottom: the icon row, the name, one line of when, the prompt, the runs, Details.
+    expect([...cell.querySelectorAll('.sched-cell-head button')].map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Edit', 'Run now', 'Pause job', 'More actions', 'Close']);
+    expect(within(cell).getByRole('heading', { level: 2, name: 'Morning digest' })).toBeTruthy();
+    expect(cell.querySelector('.sched-cell-when')?.textContent).toBe('Weekdays at 09:00 · in 3h');
+    expect(cell.querySelector('.sched-cell-prompt')?.textContent).toBe('Summarize overnight changes');
+    expect(await within(cell).findByText('Nothing unusual overnight.')).toBeTruthy();
+    expect([...cell.querySelectorAll('.sched-cell-body > *')].map((part) => part.className.split(' ')[0] || part.tagName))
+      .toEqual(['H2', 'sched-cell-when', 'sched-cell-prompt', 'H3', 'sched-runs', 'sched-detail-more']);
+    // Under Details: the date of the next run and the settings; the prompt is already above.
+    fireEvent.click(within(cell).getByRole('button', { name: 'Details' }));
+    expect(within(cell).getByText('Next run')).toBeTruthy();
+    expect(within(cell).getByText('In the workspace')).toBeTruthy();
+    expect(within(cell).queryByRole('heading', { name: 'Prompt' })).toBeNull();
+    view.unmount();
+
+    // One pixel narrower the list would not stay readable: today's dialog.
+    layout.width = JOB_CELL_MIN_PAGE_WIDTH - 1;
+    render(<TerminalScheduled />);
+    const dialog = await screen.findByRole('dialog', { name: 'Scheduled job' });
+    expect(within(dialog).getByRole('heading', { name: 'Morning digest' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Run now' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Delete Morning digest' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull();
+    expect(document.querySelector('.sched-host')!.hasAttribute('data-job-view')).toBe(false);
+    expect(document.querySelector('.sched-row[data-current]')).toBeNull();
+  });
+
+  it('an open cell stays when the page narrows under it, in the list’s place, instead of turning into a dialog', async () => {
+    const view = render(<TerminalScheduled />);
+    const open = await screen.findByRole('button', { name: 'Open Morning digest' });
+    fireEvent.click(open);
+    const cell = await jobCell();
+    // The line said at the cell's bottom docks the Michi panel beside the page: no room for the list and the cell.
+    layout.width = JOB_CELL_MIN_PAGE_WIDTH - 300;
+    view.rerender(<TerminalScheduled />);
+    expect(screen.getByRole('region', { name: 'Scheduled job' })).toBe(cell);
+    expect(cell.getAttribute('data-layout')).toBe('solo');
+    expect(cell.closest('.sched-host')!.getAttribute('data-job-view')).toBe('solo');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // It keeps the desktop's icon row, × included, and its line; another job opens in it too.
+    expect(within(cell).getByRole('button', { name: 'Close' })).toBeTruthy();
+    expect(within(cell).getByRole('textbox', { name: 'Change when or what' })).toBeTruthy();
+    act(() => requestScheduledJobDetail('job-2'));
+    expect(within(screen.getByRole('region', { name: 'Scheduled job' })).getByRole('heading', { name: 'Paper watch' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // With room again the list is back beside it.
+    layout.width = JOB_CELL_MIN_PAGE_WIDTH;
+    view.rerender(<TerminalScheduled />);
+    expect(screen.getByRole('region', { name: 'Scheduled job' }).getAttribute('data-layout')).toBe('cell');
+    // Closed and opened again on the narrow page, the job is in the dialog.
+    layout.width = JOB_CELL_MIN_PAGE_WIDTH - 300;
+    view.rerender(<TerminalScheduled />);
+    fireEvent.click(within(screen.getByRole('region', { name: 'Scheduled job' })).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull());
+    fireEvent.click(open);
+    expect(await screen.findByRole('dialog', { name: 'Scheduled job' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull();
+  });
+
+  it('shows nothing until the page is measured, so the job does not flash as a dialog first', async () => {
+    layout.width = 0;
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull();
+  });
+
+  it.each(['Escape', '×'])('%s closes the cell and returns focus to the job’s row', async (how) => {
+    render(<TerminalScheduled />);
+    const open = await screen.findByRole('button', { name: 'Open Morning digest' });
+    fireEvent.click(open);
+    const cell = await jobCell();
+    // The cell takes focus as it opens, as the dialog did.
+    expect(document.activeElement).toBe(cell);
+    if (how === 'Escape') fireEvent.keyDown(cell, { key: 'Escape' });
+    else fireEvent.click(within(cell).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull());
+    expect(document.activeElement).toBe(open);
+    expect(open.closest('.sched-row')!.hasAttribute('data-current')).toBe(false);
+  });
+
+  it('Esc leaves the cell open while a menu is up or a line is being typed', async () => {
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    const cell = await jobCell();
+    const line = within(cell).getByRole('textbox', { name: 'Change when or what' });
+    fireEvent.change(line, { target: { value: 'every two hours' } });
+    fireEvent.keyDown(line, { key: 'Escape' });
+    expect(screen.getByRole('region', { name: 'Scheduled job' })).toBe(cell);
+    fireEvent.change(line, { target: { value: '' } });
+    // The cell's own ⋯: Delete is here, and no View runs (they are on screen).
+    fireEvent.click(within(cell).getByRole('button', { name: 'More actions' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit', 'Pause', 'Duplicate', 'Delete…']);
+    expect(within(cell).getByRole('button', { name: 'More actions' }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'More actions for Morning digest' }).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(screen.getByRole('region', { name: 'Scheduled job' })).toBe(cell);
+  });
+
+  it('deletes the open job from the cell’s ⋯ and closes the cell', async () => {
+    state.remove.mockImplementation(async (id: string) => { state.jobs = state.jobs.filter((candidate) => candidate.id !== id); });
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    const cell = await jobCell();
+    fireEvent.click(within(cell).getByRole('button', { name: 'More actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Delete/ }));
+    await waitFor(() => expect(state.remove).toHaveBeenCalledWith('job-1'));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull());
+  });
+
+  it('runs, pauses and edits from the icon row; Edit opens the form over the cell', async () => {
+    state.runNow.mockResolvedValue(state.runs[0]);
+    state.update.mockImplementation(async (_id: string, patch: Partial<ScheduledJobDto>) => job({ ...patch }));
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    const cell = await jobCell();
+    fireEvent.click(within(cell).getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(state.runNow).toHaveBeenCalledWith('job-1'));
+    await waitFor(() => expect((within(cell).getByRole('switch', { name: 'Pause job' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(cell).getByRole('switch', { name: 'Pause job' }));
+    await waitFor(() => expect(state.update).toHaveBeenCalledWith('job-1', { enabled: false }));
+    await waitFor(() => expect((within(cell).getByRole('button', { name: 'Edit' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(cell).getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit scheduled job' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Scheduled job' })).toBe(cell);
+  });
+
+  it('keeps the last error, Stop run and the hint that a run is blocked', async () => {
+    state.jobs = [job({ lastStatus: 'failed', lastError: 'Script exited 1', activeRunId: 'run-9' }),
+      job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch' })];
+    state.blockedExecutions = [{ runId: 'old-run', jobId: 'deleted-job', workspaceId: 'ws-1', reason: 'unconfirmed_executor', since: now - 60_000 }];
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    const running = await jobCell();
+    expect(running.querySelector('.sched-cell-error')?.textContent).toBe('Script exited 1');
+    expect(within(running).queryByRole('button', { name: 'Run now' })).toBeNull();
+    state.cancel.mockResolvedValue(undefined);
+    fireEvent.click(within(running).getByRole('button', { name: 'Stop run' }));
+    await waitFor(() => expect(state.cancel).toHaveBeenCalledWith('job-1'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Paper watch' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Scheduled job' })).getByRole('heading', { name: 'Paper watch' })).toBeTruthy());
+    const blocked = within(screen.getByRole('region', { name: 'Scheduled job' })).getByRole('button', { name: 'Run now' });
+    expect(blocked.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(blocked);
+    expect(state.runNow).not.toHaveBeenCalled();
+    fireEvent.mouseEnter(blocked);
+    expect(await screen.findByRole('tooltip')).toHaveProperty('textContent', 'Confirm the previous execution has stopped first');
+  });
+
+  it('sends the line at the cell’s bottom to Michi with the job’s name and id', async () => {
+    render(<TerminalScheduled />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
+    const cell = await jobCell();
+    expect(cell.hasAttribute('data-ask-bar')).toBe(true);
+    const line = within(cell).getByRole('textbox', { name: 'Change when or what' });
+    expect(line.getAttribute('placeholder')).toBe('Change when or what');
+    fireEvent.change(line, { target: { value: 'run it at 8 instead' } });
+    fireEvent.keyDown(line, { key: 'Enter' });
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
+    expect(takeCompanionRequests()).toEqual([{ send: 'Change the scheduled job “Morning digest” (job id job-1): run it at 8 instead' }]);
+    // Michi asks before it changes the job (update_scheduled_job): nothing is saved from here.
+    expect(state.update).not.toHaveBeenCalled();
+  });
+
+  it('a phone shows the job in the list’s place: no close, and the action row is run, Edit, the switch, ⋯', async () => {
+    // No measured width is needed on a phone.
+    layout.width = 0;
+    await asPhone(async () => {
+      render(<TerminalScheduled />);
+      const open = await screen.findByRole('button', { name: 'Open Morning digest' });
+      fireEvent.click(open);
+      const cell = await jobCell();
+      expect(cell.getAttribute('data-layout')).toBe('page');
+      expect(cell.closest('.sched-host')!.getAttribute('data-job-view')).toBe('page');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(cell.querySelector('.sched-cell-head')).toBeNull();
+      expect(within(cell).queryByRole('button', { name: 'Close' })).toBeNull();
+      expect([...cell.querySelectorAll('.sched-cell-actions button')].map((button) => button.getAttribute('aria-label')))
+        .toEqual(['Run now', 'Edit', 'Pause job', 'More actions']);
+      expect(cell.querySelector('.sched-cell-prompt')!.nextElementSibling).toBe(cell.querySelector('.sched-cell-actions'));
+      expect(within(cell).getByRole('textbox', { name: 'Change when or what' })).toBeTruthy();
+      // The top bar's back returns to the list (the shell's history): the cell goes, and focus is on the row.
+      act(() => openScheduledHome());
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Scheduled job' })).toBeNull());
+      expect(document.activeElement).toBe(open);
+    });
   });
 });

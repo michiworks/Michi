@@ -49,7 +49,7 @@ import './WorkflowRunCard.css';
 
 const MONO = 'var(--font-mono)';
 
-/** A section's or a detail's label: a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css). */
+/** A section's or a detail's label: a small heading (index.css .t-small-heading) in the mono face. */
 const LABEL_CLASS = 't-small-heading wf-run__label';
 const labelStyle: React.CSSProperties = { fontFamily: MONO, fontSize: 'var(--fs-xs)' };
 

@@ -27,24 +27,24 @@ const started = (run: Parameters<typeof toolOutput>[0] = { status: 'workflow_sta
   tool: RUN_WORKFLOW, output: toolOutput(run), ask: '/review-loop 支付重试设计', reply: 'Started. The draft is done and round 2 of the review is running.',
 });
 
-const stageLabels = (card: Locator) => card.getByTestId('workflow-stage').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
+const stages = (card: Locator) => card.locator('.bgw-stage').evaluateAll((items) => items.map((item) => `${item.getAttribute('data-stage-name')}: ${item.getAttribute('data-stage-state')}`));
 
-const ASKS: Record<'tool' | 'question' | 'budget' | 'diverged', { approval: WorkflowApprovalDto; heading: string; group: string; source: string }> = {
+const ASKS: Record<'tool' | 'question' | 'budget' | 'diverged', { approval: WorkflowApprovalDto; group: string; source: string; asks: string }> = {
   tool: {
     approval: { id: 'ap_tool', nodeId: 'r2k', title: 'Run gh pr view 123', detail: 'gh pr view 123', requestedAt: Date.now(), options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] },
-    heading: 'Needs your approval', group: 'Approval needed: Run gh pr view 123', source: 'Sonnet 5',
+    group: 'Permission request', source: 'for Review loop · Sonnet 5', asks: 'Sonnet 5',
   },
   question: {
     approval: { id: 'ap_gate', kind: 'question', title: 'Both reviewers approved draft v3. Take it?', requestedAt: Date.now(), options: [{ optionId: 'take', name: 'Take it' }, { optionId: 'more', name: 'One more round' }] },
-    heading: 'Needs your answer', group: 'Answer needed: Both reviewers approved draft v3. Take it?', source: 'the script asks',
+    group: 'Answer needed', source: 'for Review loop', asks: 'the script asks',
   },
   budget: {
     approval: { id: 'ap_budget', kind: 'budget', title: 'This run used its 3.0M tokens', detail: 'Paused before Revise · round 3. Nothing new starts until you choose.', requestedAt: Date.now(), options: [{ optionId: 'more', name: '+50% and continue' }, { optionId: 'stop', name: 'Stop', kind: 'reject_once' }] },
-    heading: 'Needs you', group: 'Decision needed: This run used its 3.0M tokens', source: 'budget',
+    group: 'Answer needed', source: 'for Review loop', asks: 'budget',
   },
   diverged: {
     approval: { id: 'ap_replay', kind: 'diverged', title: 'This run took a different path after Michi updated', detail: 'Step 6 asks Sonnet 5 for a review the log does not have; 2 logged results went unused.', requestedAt: Date.now(), options: [{ optionId: 'new', name: 'Run the new steps' }, { optionId: 'stop', name: 'Stop', kind: 'reject_once' }] },
-    heading: 'Needs you', group: 'Decision needed: This run took a different path after Michi updated', source: 'replay',
+    group: 'Answer needed', source: 'for Review loop', asks: 'replay',
   },
 };
 
@@ -55,32 +55,35 @@ for (const layout of LAYOUTS) {
     test('running: runtimes, tokens against the limit, the recipe, numbered stages; a step opens its own branch (U1, U2, U8, U9, U10, U14, B)', async ({ page }, info) => {
       const { message, errors } = await openScriptChat(page, reviewRun(), started());
       const chat = message.getByTestId('workflow-run-card');
-      await expect(chat.getByTestId('workflow-runtimes')).toHaveText('ClaudeCodexKiro');
-      await expect(chat).toContainText('1.12M / 3M tokens');
-      await expect(chat.getByTestId('workflow-started-by')).toHaveText('Started from /review-loop');
-      await expect(chat.getByTestId('workflow-now')).toHaveText('❯GPT-6.1 solReading src/payments/retry.ts');
-      await expect(chat.getByTestId('workflow-now-step').locator('.wf-rt-dot')).toHaveCount(1);
+      const marks = () => chat.getByTestId('workflow-stage-row').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-mark')));
+      expect(await marks()).toEqual(['done', 'running', 'pending', 'pending']);
+      await expect(chat.getByTestId('workflow-now')).toHaveText('GPT-6.1 sol: Reading src/payments/retry.ts');
+      await expect(chat).not.toContainText(/tokens|Started from/);
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-run-chat-card.png`), animations: 'disabled' });
 
-      const { card } = await openDrawerCard(page, message);
-      expect(await stageLabels(card)).toEqual(['1. Draft, done', '2. Review, running, 2/3', '3. Revise, queued', '4. Decide, queued']);
-      await expect(card.getByTestId('workflow-runtimes')).toHaveText('ClaudeCodexKiro');
-      await expect(card.getByTestId('workflow-started-by')).toHaveText('Started from /review-loop · Settings › Workflows');
+      const { card, drawer } = await openDrawerCard(page, message);
+      expect(await stages(card)).toEqual(['Draft: done', 'Review: running', 'Revise: queued', 'Decide: queued']);
+      await expect(card.getByTestId('background-work-head')).toContainText('Stage 2 of 4');
+      await expect(card.getByTestId('background-work-meta')).toContainText('Started from /review-loop');
+      await expect(card.getByTestId('background-work-meta')).toContainText('Claude, Codex, Kiro');
       const rows = card.getByTestId('workflow-node');
-      await expect(rows.filter({ hasText: 'Sonnet 5' })).toContainText('APPROVED');
-      await rows.filter({ hasText: 'GPT-6.1 sol' }).getByRole('button').first().click();
-      const detail = card.getByTestId('workflow-node-detail');
-      await expect(detail).toContainText('Agent Run');
-      await expect(detail.getByRole('button', { name: 'Open run ›' })).toBeVisible();
+      await expect(rows.filter({ hasText: 'Sonnet 5' })).toHaveAttribute('data-node-status', 'completed');
+      await expect(rows.filter({ hasText: 'GPT-6.1 sol' })).toHaveAttribute('data-node-status', 'running');
       await page.screenshot({ path: info.outputPath(`${layout}-run-drawer-card.png`), animations: 'disabled' });
 
-      await card.getByRole('button', { name: 'Log 3' }).click();
+      await drawer.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('menuitem', { name: 'Log, 3' }).click();
       await expect(card.getByRole('list', { name: 'Workflow messages' })).toContainText('Resumed after the backend restarted · 7 steps kept, none rerun');
 
-      await card.getByRole('button', { name: /^1\. Draft/ }).click();
-      await card.getByTestId('workflow-node').filter({ hasText: 'Opus 5.5' }).getByRole('button').first().click();
-      await card.getByRole('button', { name: 'Open branch ›' }).click();
+      // An agent's page, and back to the workflow it is in.
+      await card.locator('[data-stage-name="Draft"]').getByTestId('workflow-stage').click();
+      await card.getByTestId('workflow-node').filter({ hasText: 'Opus 5.5' }).click();
+      await expect(drawer.getByTestId('background-work-step').getByTestId('background-work-head')).toContainText('Opus 5.5');
+      await drawer.getByRole('button', { name: /^Back to / }).click();
+      await expect(card).toBeVisible();
+      await card.getByTestId('workflow-node').filter({ hasText: 'Opus 5.5' }).click();
+      await drawer.getByRole('button', { name: 'Open chat' }).click();
       await expect(page.locator('.terminal-pane[data-node-id="wf-branch"]')).toBeVisible();
       expect(errors).toEqual([]);
     });
@@ -91,19 +94,17 @@ for (const layout of LAYOUTS) {
       });
       const chat = message.getByTestId('workflow-run-card');
       await expect(chat).toHaveAttribute('aria-label', 'Workflow respond-to-review, waiting');
-      await expect(chat.locator('.run-chip')).toContainText('Waiting');
-      await expect(chat.locator('.term-dot-i--run')).toHaveCount(0);
-      await expect(chat.getByTestId('workflow-now')).toHaveText(/^◷Waitinga new reviewer comment on CR-100000001 · next check in [23]m$/);
+      await expect(chat.getByTestId('workflow-stage-row').nth(1)).toHaveAttribute('data-mark', 'stopped');
+      await expect(chat.getByTestId('workflow-now')).toHaveText(/^Waiting: a new reviewer comment on CR-100000001 · next check in [23]m$/);
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-watch-chat-card.png`), animations: 'disabled' });
 
       const { card } = await openDrawerCard(page, message);
-      await expect(card.getByTestId('background-workflow-status')).toHaveAttribute('data-chip', 'waiting');
-      await expect(card.getByTestId('workflow-stage').nth(1)).toHaveAttribute('data-stage-state', 'watch');
+      await expect(card.locator('.bgw-stage').nth(1)).toHaveAttribute('data-stage-state', 'watch');
       const wait = card.getByTestId('workflow-node').filter({ hasText: 'CR-100000001' });
-      await expect(wait).toContainText(/Checked 2m ago · next in [23]m/);
       await wait.getByRole('button').first().click();
       const detail = card.getByTestId('workflow-node-detail');
+      await expect(detail).toContainText(/Checked 2m ago · next in [23]m/);
       await expect(detail.getByRole('link', { name: 'a new reviewer comment on CR-100000001 ↗' })).toHaveAttribute('href', 'https://reviews.example.org/reviews/CR-100000001');
       await expect(detail).toContainText('14 checks · gives up in 22h 4');
       await page.screenshot({ path: info.outputPath(`${layout}-watch-drawer-card.png`), animations: 'disabled' });
@@ -115,9 +116,9 @@ for (const layout of LAYOUTS) {
       ]);
 
       feed.set(watchRun(true));
-      await expect(card.getByTestId('background-workflow-status')).toHaveAttribute('data-chip', 'paused');
+      await expect(card.getByTestId('background-work-head')).toContainText('Paused');
       await expect(card).toContainText('Authentication expired · checks paused, 22h 48m left kept');
-      await expect(chat.getByTestId('workflow-now')).toHaveText('◷PausedAuthentication expired · the 22h 48m left resumes after you sign in');
+      await expect(chat).toContainText('Paused: Authentication expired · the 22h 48m left resumes after you sign in');
       // Paused, the wait can still be checked once the user signed in again, or given up.
       await expect(detail.getByRole('button', { name: 'Check now' })).toBeVisible();
       await expect(detail.getByRole('button', { name: 'Stop waiting' })).toBeVisible();
@@ -126,26 +127,32 @@ for (const layout of LAYOUTS) {
     });
 
     for (const [kind, ask] of Object.entries(ASKS)) {
-      test(`what needs you: ${kind} asks on the chat card and under "${ask.heading}" in Background work (U3, U4)`, async ({ page }, info) => {
+      test(`what needs you: ${kind} asks at the bottom of the pane and of its page in Background work (U3, U4)`, async ({ page }, info) => {
         const waiting = reviewRun({ approvals: [ask.approval] });
         const { message, requests, errors } = await openScriptChat(page, waiting, {
           ...started(), next: { answer: () => reviewRun({ approvals: [] }) },
         });
         const chat = message.getByTestId('workflow-run-card');
-        await expect(chat.locator('.run-chip')).toContainText('Needs you');
-        const group = chat.getByRole('group', { name: ask.group });
-        await expect(group).toContainText(ask.source);
-        await chat.scrollIntoViewIfNeeded();
+        await expect(chat.getByTestId('workflow-stage-row').nth(1)).toHaveAttribute('data-mark', 'waiting');
+        await expect(chat).toContainText(`Waiting for you: ${ask.approval.title}`);
+        await expect(chat.getByRole('button', { name: ask.approval.options[0].name, exact: true })).toHaveCount(0);
+        // The pane's bottom slot, where a command's approval is answered too.
+        const slot = page.locator('[data-permission-slot]').getByRole('group', { name: ask.group });
+        await expect(slot).toContainText(`${ask.approval.title} ${ask.source}`);
+        await expect(slot.getByRole('button')).toHaveText(ask.approval.options.map((option) => option.name));
         await page.screenshot({ path: info.outputPath(`${layout}-ask-${kind}-chat.png`), animations: 'disabled' });
 
-        const { card, drawer } = await openDrawerCard(page, message);
-        await expect(card.getByTestId('workflow-approvals')).toContainText(ask.heading);
+        const { drawer } = await openDrawerCard(page, message);
+        const bar = drawer.getByTestId('background-work-ask');
+        await expect(bar.getByRole('group', { name: ask.approval.title })).toContainText(ask.asks);
         await page.screenshot({ path: info.outputPath(`${layout}-ask-${kind}-drawer.png`), animations: 'disabled' });
         await approvalArmed(page);
-        await card.getByTestId('workflow-approvals').getByRole('button', { name: ask.approval.options[0].name }).click();
+        await bar.getByRole('button', { name: ask.approval.options[0].name }).click();
         await expect.poll(() => requests.filter((entry) => entry.command === 'answer').map((entry) => [entry.path, entry.body]))
           .toEqual([[`/workflow-runs/${RUN_ID}/approvals/${ask.approval.id}`, { optionId: ask.approval.options[0].optionId }]]);
-        await expect(drawer.getByTestId('workflow-approvals')).toHaveCount(0);
+        await expect(bar).toHaveCount(0);
+        // Answered in the drawer, it is gone from the pane.
+        await expect(slot).toHaveCount(0);
         expect(errors).toEqual([]);
       });
     }
@@ -157,18 +164,22 @@ for (const layout of LAYOUTS) {
       });
       const chat = message.getByTestId('workflow-run-card');
       await expect(chat).toContainText('1 failed');
-      await expect(chat.getByTestId('workflow-now')).toContainText('agents:');
-      const { card } = await openDrawerCard(page, message);
-      expect(await stageLabels(card)).toEqual(['1. Find callers, done', '2. Change each, running, 9/14, 1 failed', '3. Fix failures, queued']);
-      // Its band draws one segment per file; its outputs open on Show outputs, the done ones folded.
-      await expect(card.getByTestId('workflow-stage-counts')).toContainText('1 failed');
-      await card.getByTestId('workflow-outputs-toggle').click();
+      await expect(chat.getByTestId('workflow-now')).toContainText('agents: ');
+      const { card, drawer } = await openDrawerCard(page, message);
+      expect(await stages(card)).toEqual(['Find callers: done', 'Change each: running', 'Fix failures: queued']);
+      // One tick per file, and the done ones folded.
+      const change = card.locator('[data-stage-name="Change each"]');
+      await expect(change.getByTestId('workflow-stage')).toContainText('9 of 14');
+      await expect(change.locator('.bgw-ticks > i')).toHaveCount(14);
+      await expect(change.locator('.bgw-ticks > i[data-state="failed"]')).toHaveCount(1);
       await expect(card.getByTestId('workflow-done-fold')).toHaveText(/^9 done/);
       const failed = card.locator('[data-testid="workflow-node"][data-node-status="failed"]');
       await expect(failed).toHaveCount(1);
       await expect(failed).toContainText('invoice.ts');
-      await expect(failed).toContainText('Tests failed after the edit (3 of 41)');
       await page.screenshot({ path: info.outputPath(`${layout}-fanout-drawer.png`), animations: 'disabled' });
+      // Why it failed is inside it.
+      await failed.click();
+      await expect(drawer.getByTestId('background-work-step')).toContainText('Tests failed after the edit (3 of 41)');
       expect(errors).toEqual([]);
     });
 
@@ -177,12 +188,11 @@ for (const layout of LAYOUTS) {
       const { message, errors } = await openScriptChat(page, run, { ...started(), ask: '/review-loop 支付重试设计，这次最多 5 轮', reply: 'Running /review-loop with up to 5 rounds this time.' });
       const chat = message.getByTestId('workflow-run-card');
       await expect(chat.getByTestId('workflow-override')).toHaveText('This run allows up to 5 rounds instead of 3');
-      await expect(chat.getByTestId('workflow-started-by')).toHaveText('Opus 5.5 started your /review-loop');
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-recipe-overrides-chat.png`), animations: 'disabled' });
       const { card } = await openDrawerCard(page, message);
       await expect(card.getByTestId('workflow-override')).toHaveText('This run allows up to 5 rounds instead of 3');
-      await expect(card.getByTestId('workflow-started-by')).toHaveText('Opus 5.5 started your /review-loop · Settings › Workflows');
+      await expect(card.getByTestId('background-work-meta')).toContainText('Opus 5.5 started your /review-loop');
       expect(errors).toEqual([]);
     });
 

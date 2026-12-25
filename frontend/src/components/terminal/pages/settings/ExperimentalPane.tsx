@@ -8,7 +8,7 @@ import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SettingsErrorRow } from './SettingsStatus';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 
-type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'workflowsNeedApproval' | 'claudeCodeMode' | 'enableBotMode';
+type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'workflowsNeedApproval' | 'claudeCodeMode' | 'enableBotMode' | 'enableSteps';
 
 export function ExperimentalPane() {
   const { prefs, setPref, saveServerPref, saveUiOnlyServerPref } = usePrefs();
@@ -64,6 +64,12 @@ export function ExperimentalPane() {
         control={<Switch on={prefs.enableBotMode} busy={busy === 'enableBotMode'} aria-label="Bots"
           onChange={(on) => void toggle('enableBotMode', on)} />}>
         {saveError('enableBotMode')}
+      </SettingsRow>
+      <SettingsRow label="Steps for longer work"
+        description="New chats list the steps of longer work; open one to see what it did."
+        control={<Switch on={prefs.enableSteps} busy={busy === 'enableSteps'} aria-label="Steps for longer work"
+          onChange={(on) => void toggle('enableSteps', on)} />}>
+        {saveError('enableSteps')}
       </SettingsRow>
       <SettingsRow label="Digest"
         description="Summarize selected chats with sources." tip="Turning this off hides Digest and keeps existing digests."

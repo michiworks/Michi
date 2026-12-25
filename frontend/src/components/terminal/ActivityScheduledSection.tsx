@@ -19,11 +19,11 @@ import {
 import { useScheduledJobs } from './scheduled/useScheduledJobs';
 import { Row } from './primitives';
 import { ClockIcon } from './icons';
-import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
+import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { sameRowFields } from './ThreadRow';
-import { activityIndent, CARD_FILL, conversationRowBlock, rowPadding, type RowGeom } from './sidebarRowStyle';
+import { CARD_FILL, conversationRowBlock, rowPadding, type RowGeom } from './sidebarRowStyle';
 import { formatMichiAge } from './content/michiFormat';
 import { rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
@@ -182,10 +182,9 @@ export function ScheduledSectionHeader({ open, onToggle, geom, signals }: {
             }),
       }}
     >
-      {/* The phone drawer's › leads; the desktop's word starts on the spine and the › follows it. */}
-      {!geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
+      {/* The word starts on the spine and the › follows it. */}
       <span>Scheduled</span>
-      {geom.flush && <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>}
+      <span aria-hidden="true" className="sidebar-earlier__chevron" data-open={open || undefined}>›</span>
       {!geom.isCard && <UnreadDot mark={signals.unread} inline />}
       <span style={{ flex: 1 }} />
       <RowAttentionChip attention={signals.attention} />
@@ -236,7 +235,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
   const label = job.kind === 'job' ? job.name : fallback;
   const paused = job.kind === 'job' && job.paused;
   const unreadMark: UnreadMark = ownUnread ? 'self' : treeUnread ? 'within' : 'none';
-  const padding = rowPadding(geom, activityIndent(geom));
+  const padding = rowPadding(geom);
   const dim = paused && !isActive;
   return (
     <Row
@@ -263,7 +262,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
         ...(geom.isCard
           ? {
               // A thread row's (ThreadRow); the margin only where sidebar.css gives one.
-              ...conversationRowBlock(geom, !claimed),
+              ...conversationRowBlock(!claimed),
               paddingLeft: padding.paddingLeft,
               paddingRight: padding.paddingRight,
             }
@@ -273,7 +272,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
             }),
         background: isActive ? (geom.isCard ? CARD_FILL : 'var(--term-alt)') : 'transparent',
         color: ownUnread ? 'var(--term-fg)' : paused ? 'var(--term-muted)' : 'var(--term-mid)',
-        fontWeight: ownUnread ? unreadTitleWeight(geom) : 400,
+        fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
         fontSize: 'var(--sb-fs, var(--fs-xl))',
         fontFamily: 'var(--ui-font)',
       }}

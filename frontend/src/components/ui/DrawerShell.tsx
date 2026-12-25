@@ -52,9 +52,14 @@ export interface DrawerShellProps {
    *  swipe, the system Back) steps back one level instead of closing it,
    *  and the swipe shows the edge arrow rather than dragging the panel. */
   onBack?: () => void;
+  /** With onBack: where Back leads ("All"). The header then starts with "‹ All"
+   *  in the title's place, and × closes the drawer on a phone too. */
+  backLabel?: string;
+  /** × closes the drawer on a phone as well, where the header otherwise starts with Back. */
+  phoneClose?: boolean;
   motion?: 'standard' | 'instant';
   onPresenceChange?: (present: boolean) => void;
-  /** The header's title as written, e.g. "Settings" (the phone layout sets it in caps, mobile.css). */
+  /** The header's title as written, e.g. "Settings". */
   title: React.ReactNode;
   /** Right-aligned header controls (e.g. add / file buttons). */
   headerActions?: React.ReactNode;
@@ -65,7 +70,7 @@ export interface DrawerShellProps {
   closeOnEscape?: boolean;
   /** How the header offers onClose. 'close' (default) is the trailing ×.
    *  'back' puts a back chevron before the title instead. A phone, where the
-   *  drawer fills the screen and reads as a page, always shows 'back'. */
+   *  drawer fills the screen and reads as a page, shows 'back' (see phoneClose). */
   closeControl?: 'close' | 'back';
   /** Override the default CSS width (440px). Applied as an inline style. */
   width?: number;
@@ -84,6 +89,8 @@ export function DrawerShell({
   open,
   onClose,
   onBack,
+  backLabel,
+  phoneClose = false,
   motion: motionMode = 'standard',
   onPresenceChange,
   title,
@@ -154,7 +161,8 @@ export function DrawerShell({
   // and so does Back, dragging the panel off to the right. Its body text
   // reads a step larger (data-phone; the sizes are in mobile.css).
   const phone = usePhoneLayout();
-  const closeControl = phone ? 'back' : requestedCloseControl;
+  const closeControl = phone && !phoneClose ? 'back' : requestedCloseControl;
+  const level = !!onBack && backLabel !== undefined;
   const resize = phone ? null : requestedResize ?? null;
   const shownWidth = resize?.width ?? width;
   useBackLayer(open, {
@@ -198,7 +206,12 @@ export function DrawerShell({
         }}
       >
         <div className="ui-overlay-header">
-          {closeControl === 'back' ? (
+          {level ? (
+            <button type="button" className="drawer-shell-level" onClick={onBack} aria-label={`Back to ${backLabel}`} title={backLabel}>
+              <ChevronLeftIcon size="md" aria-hidden="true" />
+              <span>{backLabel}</span>
+            </button>
+          ) : closeControl === 'back' ? (
             // Back stretches over the title beside it (ST-20): the whole
             // top-left corner goes back, and the title stays a title.
             <span className="drawer-shell-back-target">
@@ -215,12 +228,12 @@ export function DrawerShell({
               <span className="ui-overlay-title">{title}</span>
             </span>
           ) : (
-            <span className="ui-overlay-title">▸ {title}</span>
+            <span className="ui-overlay-title">{title}</span>
           )}
-          {titleBadge}
-          <span style={{ flex: 1 }} />
+          {!level && titleBadge}
+          <span className="ui-overlay-trailing">
           {headerActions}
-          {closeControl === 'close' && (
+          {(level || closeControl === 'close') && (
             <HoverTip label="Close" kbd="Esc">
               <button
                 type="button"
@@ -232,6 +245,7 @@ export function DrawerShell({
               </button>
             </HoverTip>
           )}
+          </span>
         </div>
         {children}
         {resize && open && (

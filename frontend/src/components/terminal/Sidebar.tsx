@@ -22,7 +22,7 @@ import {
 import { SidebarTitleTip } from './sidebar/SidebarTitleTip';
 import type { PageId } from '../../state/commands';
 import { AREA_RAIL_WIDTH } from './rail/AreaRail';
-import { PhoneDrawerCloseContext, PhoneDrawerOpensContext } from './sidebar/phoneDrawer';
+import { PhoneDrawerCloseContext } from './sidebar/phoneDrawer';
 
 // Rail + sidebar must cover the Topbar Zone 1 button cluster so drag-resizing
 // can't push the left chrome narrower than its header icons (Topbar.tsx
@@ -241,15 +241,9 @@ export default function TerminalSidebar({
   const [overlayKept, setOverlayKept] = useState(false);
   if (overlayMode && narrowOverlayOpen && !overlayKept) setOverlayKept(true);
   if (!overlayMode && overlayKept) setOverlayKept(false);
-  const [overlayOpens, setOverlayOpens] = useState(0);
-  const [overlayWasOpen, setOverlayWasOpen] = useState(narrowOverlayOpen);
-  if (overlayWasOpen !== narrowOverlayOpen) {
-    setOverlayWasOpen(narrowOverlayOpen);
-    if (narrowOverlayOpen) setOverlayOpens((n) => n + 1);
-  }
 
   const d = SIDEBAR_DENSITY[prefs.sidebarDensity];
-  const geom = sidebarRowGeom(narrowMode);
+  const geom = sidebarRowGeom();
   const densityVars = {
     '--sb-fs': d.fs,
     '--sb-row-py': `${d.rowPy}px`,
@@ -364,7 +358,6 @@ export default function TerminalSidebar({
   if (overlayMode) {
     if (!overlayKept) return null;
     return (
-      <PhoneDrawerOpensContext.Provider value={overlayOpens}>
       <PhoneDrawerCloseContext.Provider value={closeOverlayForChoice}>
         <NarrowSidebarOverlay
           open={narrowOverlayOpen}
@@ -381,7 +374,6 @@ export default function TerminalSidebar({
           {body}
         </NarrowSidebarOverlay>
       </PhoneDrawerCloseContext.Provider>
-      </PhoneDrawerOpensContext.Provider>
     );
   }
 
@@ -617,9 +609,13 @@ function NarrowSidebarOverlay({
         onAnimationComplete={settle}
         style={{
           ...style,
-          // Parked: not rendered, its shadow off the screen's left edge too.
+          // Parked: its contents are not rendered, and the box itself paints
+          // nothing. Its width is a share of the screen, so it can end on half
+          // a pixel (331.5px at 390 wide); the box then reaches the screen's
+          // first column, where its border, fill and shadow drew a line.
+          // Opacity is not inherited, so this restyles no row (see above).
           contentVisibility: hidden ? 'hidden' : undefined,
-          boxShadow: hidden ? 'none' : style.boxShadow,
+          opacity: hidden ? 0 : undefined,
           x: drag?.x,
         }}
         {...handlers}
@@ -640,7 +636,7 @@ function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpe
   onNewThread?: () => void;
 }) {
   const { prefs } = usePrefs();
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
   const tabsId = useSidebarViewTabsId();
   const onActivate = React.useCallback(() => onNav('dashboard'), [onNav]);
   const onOpenWorkspaces = React.useCallback(() => onNav('workspaces'), [onNav]);
@@ -651,7 +647,8 @@ function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpe
     {!workspaceReady ? (
       <SkeletonList className="sidebar-loading" variant="side" slowAfterMs={false} label="Loading workspaces…" />
     ) : <>
-    <TreeSelectionBar />
+    {/* A workspace's page has the bar for the same selection; a phone's drawer covers that page. */}
+    {(phoneDrawer || activePage !== 'workspace-manage') && <TreeSelectionBar />}
     <SidebarViewPanel tabsId={tabsId}>
       {prefs.sidebarView === 'activity' ? (
         <ActivityView onActivate={onActivate} chatViewActive={activePage === 'dashboard'} phoneDrawer={phoneDrawer} />

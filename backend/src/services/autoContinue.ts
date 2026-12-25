@@ -138,6 +138,7 @@ import { isAssistantNode } from '../assistant/identity';
 import { requestAgentOwnerOrNull } from './agentOwner';
 import { openDbOrNull } from './db';
 import { log } from './logger';
+import { isAgentRunChatTurn } from './agentRunChatIdentity';
 import { chatTargetUnavailable } from './chatTarget';
 import { getNode } from './dbRepository';
 import { chatBlockAsk } from './pages/chatBlockWait';
@@ -622,6 +623,7 @@ export class AutoContinue {
   }
 
   private candidate(turn: CandidateTurn, dueAtFor: (work: boolean, n: number) => number): Candidate | null {
+    if (isAgentRunChatTurn(turn.fromTurnId)) return null;
     const row = this.nodeRow(turn.nodeId, turn.userMessageId);
     if (!row || !this.eligibleNode(turn.nodeId, row)) return null;
     const userMetadata = parseMetadata(row.metadata) as DurableMessageMetadata & Record<string, unknown>;
@@ -730,8 +732,8 @@ export class AutoContinue {
     const { hub } = this.deps;
     if (hub.isBusy(candidate.chatId)) return 'wait';
     if (hub.getPendingPermission(candidate.chatId) || hub.getPendingUserInput(candidate.chatId)) return 'wait';
-    // A card its reply shows waits on the user: a continuation would go on without their answer.
-    if (chatBlockAsk(candidate.agentOwner, candidate.nodeId)?.waiting) return 'wait';
+    // A card or next-step buttons its reply shows are the user's to answer: a continuation would go on without them.
+    if (chatBlockAsk(candidate.agentOwner, candidate.nodeId, { offers: true })?.waiting) return 'wait';
     return 'go';
   }
 

@@ -219,7 +219,7 @@ function waitingFor(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId:
   }
   if (row.replied) return null;
   const at = row.completed_at ?? row.updated_at ?? row.started_at ?? row.node_created_at;
-  // A reply with a form, poll, choice or buttons asks through them: it waits
+  // A reply with a form, poll or choice asks through it: it waits
   // while one of them does, until the card is abandoned, as Today lets it go.
   // Its stored text ends with their plain text, so a question mark there
   // says nothing (a skipped card ends the wait).

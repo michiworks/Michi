@@ -14,7 +14,7 @@ export const REVIEW_LOOP_WORKFLOW = `export const meta = {
   phases: [
     { title: 'Draft', detail: 'Drafts it', agents: ['author'] },
     { title: 'Review', detail: 'Reviews the draft', agents: ['codexRev', 'kiroRev'] },
-    { title: 'Revise', detail: 'If either wants changes, revises it and goes back to 2, up to 3 times', agents: ['author'] },
+    { title: 'Revise', detail: 'If either wants changes, revises it and has it reviewed again, up to 3 times', agents: ['author'] },
     { title: 'Decide', detail: 'You decide whether to take it' },
   ],
 }

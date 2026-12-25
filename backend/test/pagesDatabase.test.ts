@@ -84,7 +84,7 @@ test('schema and view validators reject unbounded or unsupported definitions', (
 
 test('every Michi view type saves on a native database and stays valid in its history', () => {
   const dated: PageDatabase = { ...db, columns: [...db.columns, { id: 'due', name: 'Due', type: 'date' }, { id: 'photo', name: 'Photo', type: 'image' }] };
-  for (const type of ['list', 'calendar', 'gallery', 'timeline'] as const) {
+  for (const type of ['list', 'calendar', 'gallery', 'timeline', 'plan'] as const) {
     const parsed = parsePageDatabaseOps([{ op: 'view.save', view: { id: type, name: type, type, config: { filters: [], match: 'all', sorts: [], date: 'due', planDate: 'due', cover: 'photo' } } }], 'user');
     assert.equal(parsed.ok, true, type);
     if (!parsed.ok) continue;

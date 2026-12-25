@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { nodeGypEnvironment, nodePtyWarning, removeUnusedSdkBinaries, runInstall } from './native-install.mjs';
+import { findPython, nodeGypEnvironment, nodePtyWarning, removeUnusedSdkBinaries, runInstall } from './native-install.mjs';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
@@ -16,6 +16,16 @@ test('installs point node-gyp at a Python it accepts', () => {
   assert.equal(nodeGypEnvironment(env, () => true, found), env);
   assert.equal(nodeGypEnvironment({ ...env, npm_config_python: '/x' }, () => false, found).npm_config_python, '/x');
   assert.equal(nodeGypEnvironment(env, () => false, () => null), env);
+});
+
+test('a Python that uv installed is found when PATH does not name it', (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'michi-native-install-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bin = path.join(home, '.local/share/uv/python/cpython-3.12.12-linux-x86_64-gnu/bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(path.join(bin, 'python3.12'), '');
+  assert.equal(findPython('python3.12', { PATH: '/nowhere', HOME: home }), path.join(bin, 'python3.12'));
+  assert.equal(findPython('python3.0', { PATH: '/nowhere', HOME: home }), null);
 });
 
 test('an install whose node-pty does not load says why in its log', () => {

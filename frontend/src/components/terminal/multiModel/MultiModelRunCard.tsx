@@ -801,16 +801,17 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
       className={onOpenDrawer ? 'workflow-run-card workflow-run-card--opens mm-card' : 'workflow-run-card mm-card'}
       data-testid="multi-model-card"
       data-phase={view.phase}
+      data-in-drawer={inDrawer || undefined}
       // A tap here opens the drawer; it does not reveal the message's actions (index.css's touch rule for them).
       data-tap-target={onOpenDrawer ? 'true' : undefined}
       aria-label={`Multi-model ${view.title}, ${chip.label.toLowerCase()}`}
       onClick={onOpenDrawer ? (event) => { if (cardClickOpens(event)) onOpenDrawer(); } : undefined}
     >
-      <div className="mm-head">
+      {!inDrawer && <div className="mm-head">
         <KindIcon kind="Multi-model" />
         <h3 className="title ellip">{view.title}</h3>
         <RunChip kind={view.phase} label={chip.label} color={RUN_CHIP_COLOR[chip.tone].color} fill={RUN_CHIP_COLOR[chip.tone].fill} time={chip.time} testId="mm-chip" />
-      </div>
+      </div>}
       {detail || retryInStatus ? (
         <div className="status" data-card-click="ignore">
           {detail && <span>{detail}</span>}

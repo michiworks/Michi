@@ -7,13 +7,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { BotTaskRef } from 'michi-shared';
 import TerminalShell from './TerminalShell';
 import { PrefsProvider, usePrefs, type Prefs } from '../../state/prefs';
 import { backTarget } from '../../lib/backStack';
 import { dispatchBotRoute, forgetBotRouteForTests, getBotRoute } from '../../state/bots/botRoute';
 import { isDashboardUncovered, isPageUncovered } from '../../state/panePresenceVisibility';
+import { resetWorkStoreForTests } from '../../state/bots/workStore';
 import type { BotModeSlots } from './bots/BotMode';
+import { bot, fixtureSnapshot } from './bots/work/workFixtures';
 
 const topbar = vi.hoisted(() => ({ page: '', phoneBack: undefined as (() => void) | undefined }));
 vi.mock('./Topbar', () => ({
@@ -25,22 +26,17 @@ vi.mock('./Topbar', () => ({
 }));
 vi.mock('./bots/botModeSlots', () => {
   const slots: BotModeSlots = {
-    botList: <div>Bot list</div>,
-    mainChat: (botId) => <div>Main chat of {botId}</div>,
-    task: (task) => <div>Task {task.rowId}</div>,
-    branch: (nodeId) => <div>Branch {nodeId}</div>,
-    tasks: (botId) => <div>Tasks of {botId}</div>,
-    ledger: () => <div>Ledger</div>,
+    list: <div>Bot list</div>,
+    main: (botId) => <div>Main chat of {botId}</div>,
+    side: (page) => <div>{page.kind === 'task' ? `Task ${page.taskId}` : page.kind === 'conversation' ? `Conversation ${page.nodeId}` : 'About'}</div>,
+    newBot: <div>New Bot form</div>,
     empty: 'No Bots yet',
   };
-  return { useBotModeSlots: () => slots, BotModeDialogs: () => null, firstBotId: () => null };
+  return { BOT_MODE_SLOTS: slots, BotSidebar: () => <div>Bot list</div> };
 });
-const readBotsAhead = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock('../../state/bots/botStore', () => ({
-  readBotsAhead,
-  useBots: () => ({ status: 'loading', bots: [] }),
-  getBotStore: () => ({ bots: { status: 'ready', bots: [] }, tasks: {}, ledgers: {} }),
-}));
+const work = vi.hoisted(() => ({ fetchBotsSnapshot: vi.fn() }));
+vi.mock('../../services/api/botWork', async (original) => ({ ...(await original<object>()), ...work }));
+vi.mock('../../state/bots/botsChangedFeed', () => ({ subscribeBotsChanged: () => () => {} }));
 vi.mock('./companion/CompanionPanel', () => ({ CompanionPanelHost: () => null }));
 vi.mock('./pages/Home', () => ({ default: () => <div>Conversation home</div> }));
 vi.mock('../NewWorkspaceDialog', () => ({ default: () => null }));
@@ -71,7 +67,6 @@ vi.mock('../../state/chatStore', async () => {
   };
 });
 
-const TASK: BotTaskRef = { workspaceId: 'w1', databaseId: 'tasks', rowId: 'a' };
 const wideWidth = window.innerWidth;
 const rail = (name: string) => screen.getByRole('navigation', { name: 'Areas' }).querySelector<HTMLButtonElement>(`[data-area="${name}"]`);
 const sidebar = () => document.querySelector<HTMLElement>('aside.terminal-sidebar')!;
@@ -82,6 +77,7 @@ function PrefHandle() {
   setPref = usePrefs().setPref;
   return null;
 }
+const BOTS = { ...fixtureSnapshot(), bots: [bot('builder', 'Builder', 0)] };
 const shell = () => render(<PrefsProvider><PrefHandle /><TerminalShell /></PrefsProvider>);
 const savedPrefs = (prefs: Record<string, unknown>) =>
   localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true, ...prefs }));
@@ -91,7 +87,8 @@ beforeEach(() => {
   forgetBotRouteForTests();
   topbar.page = '';
   topbar.phoneBack = undefined;
-  readBotsAhead.mockClear();
+  resetWorkStoreForTests();
+  work.fetchBotsSnapshot.mockReset().mockResolvedValue({ bots: [], tasks: [], decisions: [], now: {}, made: [], talk: [], suggestions: [] });
 });
 
 describe('TerminalShell: the Bots area', () => {
@@ -106,20 +103,20 @@ describe('TerminalShell: the Bots area', () => {
     expect(screen.queryByText('No Bots yet')).toBeNull();
   });
 
-  it('reads the Bots area\'s lists ahead of its first visit only while it is on', async () => {
+  it('reads the Bots ahead of the area’s first visit only while it is on', async () => {
     vi.useFakeTimers();
     try {
       savedPrefs({});
       const off = shell();
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-      expect(readBotsAhead).not.toHaveBeenCalled();
+      expect(work.fetchBotsSnapshot).not.toHaveBeenCalled();
       off.unmount();
       savedPrefs({ enableBotMode: true });
       shell();
       await act(async () => { await vi.advanceTimersByTimeAsync(1499); });
-      expect(readBotsAhead).not.toHaveBeenCalled();
+      expect(work.fetchBotsSnapshot).not.toHaveBeenCalled();
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      expect(readBotsAhead).toHaveBeenCalledTimes(1);
+      expect(work.fetchBotsSnapshot).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -127,12 +124,13 @@ describe('TerminalShell: the Bots area', () => {
 
   it('opens from the rail: Bot mode in the main column, the Bot list in the sidebar’s place, Conversations untouched', async () => {
     savedPrefs({ enableBotMode: true, sidebarView: 'activity' });
+    work.fetchBotsSnapshot.mockResolvedValue(BOTS);
     shell();
     await screen.findByText('Conversation home');
     expect(screen.getByRole('tablist', { name: 'Sidebar view' })).toBeTruthy();
 
     fireEvent.click(rail('bots')!);
-    expect(await screen.findByText('No Bots yet')).toBeTruthy();
+    expect(await screen.findByText('Main chat of builder')).toBeTruthy();
     expect(topbar.page).toBe('bots');
     expect(rail('bots')!.getAttribute('aria-current')).toBe('page');
     expect(within(sidebar()).getByText('Bot list')).toBeTruthy();
@@ -140,9 +138,9 @@ describe('TerminalShell: the Bots area', () => {
     expect(screen.queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
     expect(screen.queryByText('Conversation home')).toBeNull();
 
-    act(() => { dispatchBotRoute({ type: 'selectBot', botId: 'builder' }); });
+    act(() => { dispatchBotRoute({ type: 'task', taskId: 'a', botId: 'builder' }); });
     expect(screen.getByText('Main chat of builder')).toBeTruthy();
-    expect(screen.getByText('Tasks of builder')).toBeTruthy();
+    expect(screen.getByText('Task a')).toBeTruthy();
 
     // Ordinary Michi is as it was: the conversation lists, on the view the user had.
     fireEvent.click(rail('conversations')!);
@@ -172,33 +170,55 @@ describe('TerminalShell: the Bots area', () => {
   });
 });
 
+describe('TerminalShell: the count beside Bots', () => {
+  it('says how many questions wait, from any area, once the Bots were read ahead', async () => {
+    vi.useFakeTimers();
+    try {
+      savedPrefs({ enableBotMode: true });
+      work.fetchBotsSnapshot.mockResolvedValue(fixtureSnapshot());
+      shell();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(topbar.page).toBe('home');
+      expect(rail('bots')!.getAttribute('aria-label')).toBe('Bots, 3 need you');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('TerminalShell: Bot mode on a phone', () => {
-  beforeEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 }); });
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    work.fetchBotsSnapshot.mockResolvedValue(BOTS);
+  });
   afterEach(() => { Object.defineProperty(window, 'innerWidth', { configurable: true, value: wideWidth }); });
 
   const shownPage = () => document.querySelector<HTMLElement>('[data-bot-page][data-shown]')?.dataset.botPage;
 
   it('steps Back through the Bot route with the page’s one Back, then leaves the area', async () => {
     savedPrefs({ enableBotMode: true });
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
-    dispatchBotRoute({ type: 'openPanel', panel: 'tasks' });
-    dispatchBotRoute({ type: 'openTask', task: TASK });
+    dispatchBotRoute({ type: 'bot', botId: 'builder' });
     shell();
     await screen.findByText('Conversation home');
     expect(topbar.phoneBack).toBeUndefined();
 
     goTo('bots');
-    expect(await screen.findByText('Task a')).toBeTruthy();
-    expect(shownPage()).toBe('task');
+    expect(await screen.findByText('Main chat of builder')).toBeTruthy();
+    act(() => {
+      dispatchBotRoute({ type: 'task', taskId: 'a', botId: 'builder' });
+      dispatchBotRoute({ type: 'over', page: { kind: 'conversation', nodeId: 'n1' } });
+    });
+    expect(await screen.findByText('Conversation n1')).toBeTruthy();
+    expect(shownPage()).toBe('conversation');
     // The topbar's Back and the back stack's page layer are the same step.
     expect(topbar.phoneBack).toBeTypeOf('function');
     act(() => backTarget()?.back());
-    expect(shownPage()).toBe('tasks');
+    expect(shownPage()).toBe('task');
     act(() => topbar.phoneBack?.());
     expect(shownPage()).toBe('chat');
     act(() => backTarget()?.back());
-    expect(shownPage()).toBe('bots');
-    expect(getBotRoute().hostBotId).toBe('builder');
+    expect(shownPage()).toBe('list');
+    expect(getBotRoute().botId).toBe('builder');
 
     // From the Bot list, Back is the shell's: to the page Bot mode was opened from.
     act(() => backTarget()?.back());
@@ -208,7 +228,7 @@ describe('TerminalShell: Bot mode on a phone', () => {
 
   it('says the Bots area is covered while the drawer lies over it, for what counts as seen there', async () => {
     savedPrefs({ enableBotMode: true });
-    dispatchBotRoute({ type: 'selectBot', botId: 'builder' });
+    dispatchBotRoute({ type: 'bot', botId: 'builder' });
     shell();
     await screen.findByText('Conversation home');
     goTo('bots');
@@ -233,7 +253,7 @@ describe('TerminalShell: Bot mode on a phone', () => {
     await waitFor(() => expect(topbar.page).toBe('bots'));
     // The drawer stays for the Bot list, as it does for Pages' and Scheduled's lists.
     expect(within(sidebar()).getByText('Bot list')).toBeTruthy();
-    act(() => { dispatchBotRoute({ type: 'selectBot', botId: 'builder' }); });
+    act(() => { dispatchBotRoute({ type: 'bot', botId: 'builder' }); });
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Areas' })).toBeNull());
     expect(shownPage()).toBe('chat');
     expect(screen.getByText('Main chat of builder')).toBeTruthy();

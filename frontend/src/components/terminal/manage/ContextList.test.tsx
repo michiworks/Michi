@@ -119,7 +119,7 @@ describe('ContextList', () => {
     expect(onClearFilter).toHaveBeenCalledOnce();
     view.unmount();
     renderRow({ artifacts: [] });
-    expect(screen.getByText('no artifacts yet — add one above')).toBeTruthy();
+    expect(screen.getByText('No artifacts yet')).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -149,6 +149,6 @@ it('rolls an added document into the count and settles a filtered count immediat
   const heading = screen.getByText('Documents').parentElement!;
   expect(heading.querySelector('[aria-hidden="true"]')?.textContent).toBe('1');
   rerender(<ContextList {...props} artifacts={docs} filter="notes" />);
-  expect(heading.textContent).toBe('Documents· 1');
+  expect(heading.textContent).toBe('Documents 1');
   expect(heading.querySelector('[aria-hidden="true"]')).toBeNull();
 });

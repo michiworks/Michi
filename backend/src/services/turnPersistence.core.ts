@@ -48,6 +48,7 @@ import {
   TURN_SQL,
 } from './turnPersistence.recipes';
 import { appendTurnStreamEvents, type TurnWriteSnapshot } from './turnStreamEvents';
+import { isAgentRunChatTurn } from './agentRunChatIdentity';
 
 // ── DbPrimitives — the kitchen interface ───────────────────────────────────
 
@@ -409,7 +410,7 @@ function finalizeTurnRows(
   }
   let completionSeq: number | null = null;
   const scheduledInput = input?.scheduledJobId;
-  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput) {
+  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput && !isAgentRunChatTurn(snapshot.turnId)) {
     // Resolve the CURRENT workspace: a node may have moved since this turn began.
     const node = db.get<{ workspace_id: string }>('SELECT workspace_id FROM nodes WHERE id = ?', snapshot.nodeId);
     if (!node) throw new Error(`node ${snapshot.nodeId} does not exist`);

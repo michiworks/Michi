@@ -4,9 +4,8 @@ import { isListedThread, isSidebarConversationNode, isSidebarListedThread, isVis
 import { newestJobRuns } from './conversationOrigin';
 import { NodeStatusIndex } from './nodeStatusIndex';
 import {
-  branchSubtreeHasUnread, countUnread, selectableTreeIds, selectUnreadTotal, treeHasUnread, workspaceAttention, workspaceHasUnread,
+  countUnread, selectableTreeIds, selectUnreadTotal, treeHasUnread, workspaceAttention, workspaceHasUnread,
 } from './sidebarSelectors';
-import { buildTree } from './tree';
 
 // Bot conversations (a Bot's main chat, its task sessions, their branches)
 // stay out of the ordinary sidebar and Recent, and out of their counts and
@@ -54,8 +53,6 @@ describe('Bot conversations in the ordinary sidebar', () => {
     expect(countUnread([project], nodes, null, NodeStatusIndex.of(nodes).unreadCandidates().candidates)).toBe(0);
     expect(workspaceHasUnread(project, nodes, null)).toBe(false);
     expect(treeHasUnread({ rootNodeId: 'session' }, project.edges, nodes, null)).toBe(false);
-    const branches = buildTree('session', project.edges, () => true).children;
-    expect(branchSubtreeHasUnread(branches, nodes, null)).toBe(false);
     // A person's thread beside them still counts.
     const read = { ...nodes, mine: unread('mine') };
     expect(selectUnreadTotal([project], read, null)).toBe(1);

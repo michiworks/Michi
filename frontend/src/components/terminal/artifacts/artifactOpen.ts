@@ -149,8 +149,8 @@ export async function openArtifact(c: ArtifactEntry, context: {
         const stat = await electron.statFile(plan.external);
         if (stat && stat.size > MAX_PREVIEW_BYTES) {
           const confirmed = await confirmDialog({
-            title: 'File too large',
-            message: `This file is ${formatBytes(stat.size)} (over 5 MB). Open in external app?`,
+            title: 'Open in an external app?',
+            message: `This file is ${formatBytes(stat.size)}, over the 5 MB Michi can show.`,
             confirmLabel: 'Open externally',
             cancelLabel: 'Cancel',
             danger: false,

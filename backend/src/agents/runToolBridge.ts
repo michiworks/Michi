@@ -76,6 +76,8 @@ interface RepositoryPort {
   latestPermissionDenial(ownerUserId: string, runId: string, throughSeq: number): RunPermissionDenial | null;
   listInteractions?(ownerUserId: string, runId: string): AgentRunInteractionDtoV1[];
   getWatch(ownerUserId: string, watchId: string): AgentRunWatchDtoV1 | null;
+  /** A Parent chat's wake Watches that hold the Run and have not settled. */
+  listWakeWatchesForRun?(ownerUserId: string, runId: string): AgentRunWatchDtoV1[];
   updateWatch?(ownerUserId: string, watchId: string, addRunIds: readonly string[], condition?: WatchConditionV1): AgentRunWatchDtoV1 | null;
   updateWatchCondition?(ownerUserId: string, watchId: string, condition: WatchConditionV1): boolean;
 }
@@ -150,7 +152,7 @@ export function createAgentRunToolBridge(deps: AgentRunToolBridgeDeps): AgentRun
       switch (name) {
         case 'list_agents': return listAgents(deps, ownerUserId, workspaceId);
         case 'spawn_agent': return spawnAgent(deps, args, meta);
-        case 'check_agent': return checkAgent(deps, requiredString(args.runId, 'runId'));
+        case 'check_agent': return checkAgent(deps, requiredString(args.runId, 'runId'), meta.runtimeToolCallId ?? null);
         case 'wait_agent': return waitAgent(deps, args, boundedTimeout(args.timeoutMs, maxWaitMs), meta.runtimeToolCallId ?? null);
         case 'send_agent_input': return sendAgentInput(deps, args, meta.runtimeToolCallId ?? null);
         case 'cancel_agent': return cancelAgent(deps, args, meta.runtimeToolCallId ?? null);
@@ -427,10 +429,13 @@ async function parentRunView(deps: AgentRunToolBridgeDeps, run: AgentRunDtoV1) {
     ...(git ? { gitHandoff: git.status === 'ready' ? { ...git, instructions: describeGitHandoff(git) } : git } : {}) };
 }
 
-async function checkAgent(deps: AgentRunToolBridgeDeps, runId: string) {
+async function checkAgent(deps: AgentRunToolBridgeDeps, runId: string, runtimeToolCallId: string | null) {
   const thread = ownedRunOrNull(deps, runId) ? null : threadRunFor(deps, runId);
   if (thread) return { version: 1, run: threadRunView(thread) };
-  return { version: 1, run: await parentRunView(deps, ownedRun(deps, runId)) };
+  const run = ownedRun(deps, runId);
+  // An ended Run's view carries its result, as wait_agent's does.
+  if (isTerminalRunStatus(run.status)) await consumeRunWakes(deps, [runId, run.id], runtimeToolCallId);
+  return { version: 1, run: await parentRunView(deps, run) };
 }
 
 /** A thread Run header of the caller's owner and workspace, or null (an Agent Run's header is not one). */
@@ -505,6 +510,7 @@ async function waitAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unkn
       throw new Error('Run not found');
     }
     const result = await deps.coordinator.wait(deps.caller.ownerUserId, runId, timeoutMs, args.untilTerminal === true);
+    if (result.run && isTerminalRunStatus(result.run.status)) await consumeRunWakes(deps, [runId, result.run.id], runtimeToolCallId);
     return { version: 1, run: result.run ? await parentRunView(deps, result.run) : null,
       resultBundle: compactBundle(result.resultBundle), stillRunning: result.stillRunning };
   }
@@ -527,6 +533,27 @@ async function consumeWatchWake(deps: AgentRunToolBridgeDeps, watch: AgentRunWat
     }
   } catch {
     // No durably anchored turn: the wake stays owed.
+  }
+}
+
+/**
+ * wait_agent or check_agent returned an ended Run's result to the turn a wake Watch would
+ * wake with it: when that Watch holds only this Run, it fires now and its
+ * wake is withdrawn, as for a wait on the Watch. A Watch that also holds
+ * Runs this wait did not return still wakes. Never throws.
+ */
+async function consumeRunWakes(deps: AgentRunToolBridgeDeps, waited: readonly string[], runtimeToolCallId: string | null): Promise<void> {
+  if (!deps.repository.listWakeWatchesForRun || !deps.watches.consumed) return;
+  const { ownerUserId } = deps.caller;
+  try {
+    for (const held of deps.repository.listWakeWatchesForRun(ownerUserId, waited.at(-1)!)) {
+      if (!held.runIds.every((id) => waited.includes(id))) continue;
+      if (held.status === 'active') await deps.watches.evaluate(ownerUserId, held.id);
+      const watch = deps.repository.getWatch(ownerUserId, held.id);
+      if (watch) await consumeWatchWake(deps, watch, runtimeToolCallId);
+    }
+  } catch {
+    // The wake stays owed.
   }
 }
 

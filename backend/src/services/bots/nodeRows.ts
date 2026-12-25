@@ -12,23 +12,9 @@ export function isBotNode(nodeId: string): boolean {
   return !!(getDb().prepare('SELECT bot_id FROM nodes WHERE id=?').get(nodeId) as { bot_id: string | null } | undefined)?.bot_id;
 }
 
-/** A Bot conversation's workspace owner (null: a workspace without one); undefined for an ordinary node. */
-export function botNodeOwner(nodeId: string): { ownerUserId: string | null } | undefined {
-  if (!isDbOpen()) return undefined;
-  const node = getDb().prepare('SELECT n.bot_id,w.owner_user_id FROM nodes n JOIN workspaces w ON w.id=n.workspace_id WHERE n.id=?')
-    .get(nodeId) as { bot_id: string | null; owner_user_id: string | null } | undefined;
-  return node?.bot_id ? { ownerUserId: node.owner_user_id } : undefined;
-}
-
-/** The node's newest turn: latest start, then latest written. */
-export function latestTurnId(nodeId: string): string | undefined {
-  if (!isDbOpen()) return undefined;
-  return (getDb().prepare('SELECT turn_id FROM turns WHERE node_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1')
-    .get(nodeId) as { turn_id: string } | undefined)?.turn_id;
-}
-
-export function turnExists(turnId: string): boolean {
-  return isDbOpen() && getDb().prepare('SELECT 1 FROM turns WHERE turn_id=?').get(turnId) !== undefined;
+/** Whether the node is the conversation with a Bot, not one of its tasks. */
+export function isBotMainNode(nodeId: string): boolean {
+  return isDbOpen() && getDb().prepare('SELECT 1 FROM bots WHERE main_node_id=? AND archived_at IS NULL').get(nodeId) !== undefined;
 }
 
 /** The owner's live workspace used most recently, where the built-in Bot is placed. */

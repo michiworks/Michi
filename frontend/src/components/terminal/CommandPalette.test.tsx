@@ -11,6 +11,8 @@ const selectProject = vi.hoisted(() => vi.fn());
 const revealNode = vi.hoisted(() => vi.fn());
 const extraChats = vi.hoisted(() => [] as Array<{ id: string; title: string; projectId: string; projectName: string }>);
 
+// The nodes this window has loaded: none, unless a test says so.
+const snapshot = vi.hoisted(() => ({ nodes: {} as Record<string, unknown> }));
 vi.mock('../../state/chatStore', () => ({
   useChatStore: () => ({
     activeProject: {
@@ -36,7 +38,7 @@ vi.mock('../../state/chatStore', () => ({
     selectProject,
     revealNode,
   }),
-  useChatNodesSnapshot: () => ({}),
+  useChatNodesSnapshot: () => snapshot.nodes,
   selectAllChats: () => [
     ...extraChats,
     {
@@ -48,6 +50,10 @@ vi.mock('../../state/chatStore', () => ({
   ],
 }));
 
+// The two sets a conversation row's state reads, as the sidebar's rows do.
+const rowStates = vi.hoisted(() => ({ running: new Set<string>(), waiting: new Set<string>() }));
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => rowStates.running }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => rowStates.waiting }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null,
   usePrefs: () => ({
@@ -80,6 +86,9 @@ beforeEach(() => {
   extraChats.length = 0;
   messageSearch.status = 'ready';
   messageSearch.attempt = 0;
+  rowStates.running = new Set();
+  rowStates.waiting = new Set();
+  snapshot.nodes = {};
 });
 
 describe('CommandPalette workspace routing', () => {
@@ -88,7 +97,7 @@ describe('CommandPalette workspace routing', () => {
       id: `plan-${i}`, title: `Quarterly plan ${i}`, projectId: 'workspace-2', projectName: 'Workspace B',
     })), { id: 'exact', title: 'Quarterly plan', projectId: 'workspace-2', projectName: 'Workspace B' });
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
-    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'Quarterly plan' } });
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'Quarterly plan' } });
     const chats = screen.getByRole('list', { name: 'Chats' });
     expect(chats.querySelectorAll('.ui-menu-item')).toHaveLength(5);
     expect(chats.querySelector('.michi-menu-label')?.textContent).toBe('Quarterly plan');
@@ -99,7 +108,7 @@ describe('CommandPalette workspace routing', () => {
     const setPage = vi.fn();
     render(<CommandPalette activePage="home" setPage={setPage} onClose={vi.fn()} />);
 
-    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), {
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), {
       target: { value: 'Pricing' },
     });
     // Its name, marked where the words sit, with its workspace at the row's end.
@@ -115,19 +124,32 @@ describe('CommandPalette workspace routing', () => {
 });
 
 describe('CommandPalette quick number shortcuts', () => {
-  it('displays number shortcut badges and triggers result via Cmd+1 when searching', () => {
+  it('shows the row numbers only while the modifier is held, and runs a row with Cmd+1 when searching (owner 2026-12-23)', () => {
     const setPage = vi.fn();
     const onClose = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={onClose} />);
 
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     fireEvent.change(input, {
       target: { value: 'Workspace B' },
     });
 
-    // Match row exists and shows quick number shortcut
-    const badge = screen.getByText(/1$/);
-    expect(badge).not.toBeNull();
+    // At rest the first row ends with what it is; held, with its number instead.
+    const first = () => document.querySelector('[data-menu="palette"] .ui-menu-item')!;
+    const number = () => first().querySelector('.michi-menu-keys')?.textContent ?? null;
+    expect(number()).toBeNull();
+    // Chats lead the list (owner 2026-12-24): Workspace B's chat, then the workspace.
+    expect(first().querySelector('.michi-menu-where')?.textContent).toBe('Workspace B');
+    fireEvent.keyDown(input, { key: 'Meta', metaKey: true });
+    expect(number()).toMatch(/1$/);
+    expect(first().querySelector('.michi-menu-where')).toBeNull();
+    fireEvent.keyUp(input, { key: 'Meta', metaKey: false });
+    expect(number()).toBeNull();
+    // Held when the window loses focus (⌘Tab): the keyup never comes.
+    fireEvent.keyDown(input, { key: 'Control', ctrlKey: true });
+    expect(number()).toMatch(/1$/);
+    fireEvent.blur(window);
+    expect(number()).toBeNull();
 
     // Press Cmd+1 (or Ctrl+1)
     fireEvent.keyDown(input, {
@@ -136,7 +158,7 @@ describe('CommandPalette quick number shortcuts', () => {
     });
 
     expect(selectProject).toHaveBeenCalledWith('workspace-2');
-    expect(setPage).toHaveBeenCalledWith('home');
+    expect(revealNode).toHaveBeenCalledWith('chat-2');
     expect(onClose).toHaveBeenCalled();
   });
 });
@@ -148,7 +170,7 @@ describe('CommandPalette message search', () => {
     const onClose = vi.fn();
     const palette = () => <CommandPalette activePage="dashboard" setPage={setPage} onClose={onClose} />;
     const view = render(palette());
-    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'zzz-unmatched' } });
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'zzz-unmatched' } });
     expect(screen.getByText('Searching…')).toBeTruthy();
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
     expect(screen.getByText('Searching…')).toBeTruthy();
@@ -166,7 +188,7 @@ describe('CommandPalette message search', () => {
     markStructurePartial('local');
     try {
       render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
-      fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'zzz-unmatched' } });
+      fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'zzz-unmatched' } });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
       expect(screen.getByText('Searching…')).toBeTruthy();
       expect(screen.queryByText('No matches for “zzz-unmatched”')).toBeNull();
@@ -177,20 +199,56 @@ describe('CommandPalette message search', () => {
     }
   });
 
-  it('makes each matching message a row ↓ reaches, which opens its thread at that message', () => {
+  it('gives each conversation one row in two lines, which opens the sentence it shows (owner 2026-12-23)', () => {
     messageSearch.nodes = [{
       nodeId: 'n1', nodeTitle: 'Launch', workspaceId: 'workspace-1', workspaceName: 'Workspace A', treeId: null,
-      lastMessageAt: 1, totalMatches: 2, breadcrumb: ['Launch'],
-      snippets: [{ messageId: 'm1', role: 'user', snippet: 'first draft' }, { messageId: 'm2', role: 'assistant', snippet: 'second draft' }],
+      lastMessageAt: 1, totalMatches: 12, breadcrumb: ['Plan the release', 'Notes', 'Launch'],
+      snippets: [
+        { messageId: 'm1', role: 'user', snippet: 'a long opening that comes before the <mark>draft</mark>' },
+        { messageId: 'm2', role: 'assistant', snippet: 'The <mark>draft</mark> is ready' },
+        { messageId: 'm3', role: 'assistant', snippet: 'Send the second <mark>draft</mark>' },
+      ],
+    }, {
+      nodeId: 'n2', nodeTitle: 'Notes', workspaceId: 'workspace-1', workspaceName: 'Workspace A', treeId: null,
+      lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Notes'],
+      snippets: [{ messageId: 'm9', role: 'user', snippet: 'one <mark>draft</mark>' }],
     }];
+    // n1's turn runs and a question of it waits on the user; n2 has work still running after its turn.
+    snapshot.nodes = {
+      n1: { nodeId: 'n1', kind: 'chat', status: 'streaming', messages: [] },
+      n2: { nodeId: 'n2', kind: 'chat', status: 'idle', messages: [] },
+    };
+    rowStates.waiting = new Set(['n1']);
+    rowStates.running = new Set(['n2']);
     try {
       render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
-      const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+      const input = screen.getByPlaceholderText('Find or do anything');
       fireEvent.change(input, { target: { value: 'draft' } });
-      const activeRow = () => document.querySelector('[data-active="true"]')?.textContent ?? '';
-      for (let i = 0; i < 20 && activeRow() !== 'second draft'; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
+      const messages = screen.getByRole('list', { name: 'Messages' });
+      expect(messages.querySelector('.michi-menu-section')?.textContent).toBe('Messages · 2 chats');
+      const [first, second] = [...messages.querySelectorAll('.ui-menu-item')];
+      expect(messages.querySelectorAll('.ui-menu-item')).toHaveLength(2);
+      // Where it hangs, then its name; the parents are one run of text that gives way before the name.
+      expect(first.querySelector('.palette-crumb')?.textContent).toBe('Plan the release / Notes / ');
+      expect(first.querySelector('.palette-hit__name')?.textContent).toBe('Launch');
+      // Of the three sentences the backend sent, the one whose match stands nearest its start.
+      expect(first.querySelector('.palette-hit__line')?.textContent).toBe('The draft is ready');
+      expect(first.querySelector('.palette-hit__line mark')?.textContent).toBe('draft');
+      // The others are counted: the total less the one shown. One match alone says nothing.
+      expect(first.querySelector('.palette-more')?.textContent).toBe('+11 more');
+      expect(second.querySelector('.palette-more')).toBeNull();
+      expect(second.querySelector('.palette-crumb')).toBeNull();
+      // Its workspace, then its state as the sidebar reads it: waiting on the user before running.
+      expect(first.querySelector('.palette-hit__end')?.textContent).toBe('Workspace ANeeds you');
+      expect(first.querySelector('.palette-state')?.getAttribute('data-state')).toBe('needs-you');
+      expect(second.querySelector('.palette-hit__end')?.textContent).toBe('Workspace ARunning');
+      const activeRow = () => document.querySelector('[data-active="true"]');
+      for (let i = 0; i < 20 && activeRow() !== first; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
       fireEvent.keyDown(input, { key: 'Enter' });
       expect(revealNode).toHaveBeenCalledWith('n1', { workspaceId: 'workspace-1', messageId: 'm2' });
+      // The next ↓ is the next conversation, not another sentence of this one.
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(activeRow()).toBe(second);
     } finally {
       messageSearch.nodes = [];
     }
@@ -203,14 +261,58 @@ describe('CommandPalette message search', () => {
     const stop = receiveHomeDraft((text) => received.push(text));
     try {
       render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={onClose} />);
-      fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'zzz-unmatched' } });
-      // Not while the message search may still find something.
-      expect(screen.queryByText(paletteRow('New thread: “zzz-unmatched”'))).toBeNull();
+      fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'zzz-unmatched' } });
+      // While the message search may still find something, Start is there, under the list, but it is not
+      // what Enter means: it has no highlight and Enter leaves it be.
+      const input = screen.getByPlaceholderText('Find or do anything');
+      const waiting = screen.getByText(paletteRow('Start “zzz-unmatched”')).closest('li')!;
+      expect(waiting.closest('ul')?.getAttribute('aria-label')).toBe('Start');
+      expect(waiting.hasAttribute('data-active')).toBe(false);
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(received).toEqual([]);
+      expect(setPage).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
-      fireEvent.click(screen.getByText(paletteRow('New thread: “zzz-unmatched”')));
+      // Nothing found: it is the first of the rows that use the words anyway, and Enter runs it.
+      const start = screen.getByText(paletteRow('Start “zzz-unmatched”')).closest('li')!;
+      expect(start.closest('ul')?.getAttribute('aria-label')).toBe('Use it anyway');
+      expect(start.getAttribute('data-active')).toBe('true');
+      fireEvent.keyDown(input, { key: 'Enter' });
       expect(received).toEqual(['zzz-unmatched']);
       expect(setPage).toHaveBeenCalledWith('home');
       expect(onClose).toHaveBeenCalled();
+    } finally {
+      stop();
+      __resetHomeDraftForTests();
+    }
+  });
+
+  it('keeps Start as the last row of words that found something: Enter runs the best match, ↓ reaches Start', () => {
+    const setPage = vi.fn();
+    const onClose = vi.fn();
+    const received: string[] = [];
+    const stop = receiveHomeDraft((text) => received.push(text));
+    try {
+      render(<CommandPalette activePage="home" setPage={setPage} onClose={onClose} />);
+      const input = screen.getByPlaceholderText('Find or do anything');
+      // Nothing typed: no Start.
+      expect(screen.queryByRole('list', { name: 'Start' })).toBeNull();
+      fireEvent.change(input, { target: { value: 'Pricing' } });
+      const start = screen.getByText(paletteRow('Start “Pricing”')).closest('li')!;
+      // Under the list, not one of its groups, and not the highlighted row.
+      expect(start.closest('[data-menu="palette"]')).toBeNull();
+      expect(document.querySelector('[data-menu="palette"]')?.hasAttribute('data-start')).toBe(true);
+      expect(start.hasAttribute('data-active')).toBe(false);
+      for (let i = 0; i < 20 && start.getAttribute('data-active') !== 'true'; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(start.getAttribute('data-active')).toBe('true');
+      // The last row: ↓ stays on it.
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(start.getAttribute('data-active')).toBe('true');
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(received).toEqual(['Pricing']);
+      expect(setPage).toHaveBeenCalledWith('home');
+      expect(onClose).toHaveBeenCalled();
+      expect(revealNode).not.toHaveBeenCalled();
     } finally {
       stop();
       __resetHomeDraftForTests();
@@ -221,7 +323,7 @@ describe('CommandPalette message search', () => {
     messageSearch.status = 'error';
     const onClose = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={onClose} />);
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     fireEvent.change(input, { target: { value: 'zzz-unmatched' } });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
     expect(screen.getByRole('alert').textContent).toBe('Couldn’t search messages');
@@ -238,6 +340,60 @@ describe('CommandPalette message search', () => {
   });
 });
 
+describe('CommandPalette chats and messages first (owner 2026-12-24)', () => {
+  const draftHit: NodeGroupedResult = {
+    nodeId: 'n1', nodeTitle: 'Launch', workspaceId: 'workspace-1', workspaceName: 'Workspace A', treeId: null,
+    lastMessageAt: 1, totalMatches: 1, breadcrumb: ['Launch'],
+    snippets: [{ messageId: 'm1', role: 'user', snippet: 'open the <mark>settings</mark> draft' }],
+  };
+  const sections = () => [...document.querySelectorAll('[data-menu="palette"] > ul')].map((list) => list.getAttribute('aria-label'));
+  const activeRow = () => document.querySelector('[data-menu="palette"] [data-active="true"]');
+
+  it('lists Chats, then Messages, above the commands, and Enter opens the chat whose name holds the words', () => {
+    extraChats.push({ id: 'chat-settings', title: 'Redesign the Settings page', projectId: 'workspace-2', projectName: 'Workspace B' });
+    messageSearch.nodes = [draftHit];
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      const input = screen.getByPlaceholderText('Find or do anything');
+      fireEvent.change(input, { target: { value: 'Setting' } });
+      expect(sections().slice(0, 3)).toEqual(['Chats', 'Messages', 'Navigate']);
+      expect(activeRow()?.textContent).toContain('Redesign the Settings page');
+      // ↓ goes from the chat to the message, the order they show.
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(activeRow()?.querySelector('.palette-hit__name')?.textContent).toBe('Launch');
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(revealNode).toHaveBeenCalledWith('chat-settings');
+    } finally {
+      messageSearch.nodes = [];
+    }
+  });
+
+  it('highlights the first message unless a command is named by the words', () => {
+    messageSearch.nodes = [draftHit];
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      const input = screen.getByPlaceholderText('Find or do anything');
+      // "stg" finds Settings only as letters of its name, not as words in it.
+      fireEvent.change(input, { target: { value: 'stg' } });
+      expect(sections().slice(0, 2)).toEqual(['Messages', 'Navigate']);
+      expect(activeRow()?.querySelector('.palette-hit__name')?.textContent).toBe('Launch');
+      fireEvent.change(input, { target: { value: 'settings' } });
+      expect(activeRow()?.querySelector('.michi-menu-label')?.textContent).toBe('Settings');
+    } finally {
+      messageSearch.nodes = [];
+    }
+  });
+
+  it('still switches to a workspace typed by its name', () => {
+    extraChats.push({ id: 'chat-b', title: 'Workspace B notes', projectId: 'workspace-2', projectName: 'Workspace B' });
+    render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'workspace b' } });
+    expect(sections()[0]).toBe('Chats');
+    expect(activeRow()?.closest('ul')?.getAttribute('aria-label')).toBe('Workspaces');
+  });
+});
+
 describe('CommandPalette New temporary chat', () => {
   it('turns on Home’s temporary-chat switch and opens Home', () => {
     act(() => resetTemporaryChatDraft());
@@ -245,7 +401,7 @@ describe('CommandPalette New temporary chat', () => {
     const setPage = vi.fn();
     const onClose = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={onClose} />);
-    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'temporary' } });
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'temporary' } });
     fireEvent.click(screen.getByText(paletteRow('New temporary chat')));
     expect(draft.result.current).toBe(true);
     expect(setPage).toHaveBeenCalledWith('home');
@@ -258,7 +414,7 @@ describe('CommandPalette IME handling', () => {
   it.each([{ isComposing: true }, { keyCode: 229 }])('stays open on the Esc that dismisses IME candidates (%o)', (ime) => {
     const onClose = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={onClose} />);
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     fireEvent.keyDown(input, { key: 'Escape', ...ime });
     fireEvent.keyDown(input, { key: 'Enter', ...ime });
     expect(onClose).not.toHaveBeenCalled();

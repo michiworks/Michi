@@ -8,7 +8,7 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import ManageComposer, { __resetManageComposerSessionStateForTests } from './ManageComposer';
 import { bindPendingPrimaryAgent, copyWorkspaceFile, fetchRuntimeCatalog, importWorkspaceFileUpload, listPrimaryAgentDefinitions, saveAgentOptions, warmRuntimeCatalog } from '../../../services/api';
 import { toast } from 'sonner';
-import { pickModel as pickIn } from '../modelPickerTestUtils';
+import { pickEffort, pickGroup, pickModel as pickIn } from '../modelPickerTestUtils';
 
 // The agent switcher menu is a searchable ContextMenu: it renders a `filter…`
 // <input> (a second textbox) and fires its `run` after a ~160ms confirm blink.
@@ -531,7 +531,7 @@ describe('ManageComposer Home model defaults', () => {
   it('saves model and effort for the runtime the picker shows', async () => {
     await pickModel('Sonnet 5.5');
     await waitFor(() => expect(vi.mocked(saveAgentOptions).mock.calls).toEqual([[{ model: 'sonnet-5.5', expectedRuntime: 'kiro' }], [{ reasoning: 'medium', expectedRuntime: 'kiro' }]]));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+    pickEffort('High');
     await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'kiro' }));
     expect(storeState.refreshAgentStatus).toHaveBeenCalledTimes(3);
   });
@@ -567,14 +567,14 @@ describe('ManageComposer Home model defaults', () => {
     vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     const view = openRuntimes();
     expect(warmRuntimeCatalog).toHaveBeenCalledWith('claude', undefined, { connectionId: 'local' });
-    await pickIn('Claude', 'Sonnet 5.5');
+    pickGroup('Claude');
     await waitFor(() => expect(trigger()).toMatch(/^Model settings: Claude/));
     expect(screen.queryByText('Saving…')).toBeNull();
     await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'claude' }));
     expect(storeState.refreshAgentStatus).not.toHaveBeenCalled();
     await act(async () => finish({ ok: true }));
     // The model picked with it goes to the runtime just saved.
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ model: 'sonnet-5.5', expectedRuntime: 'claude' }));
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ model: 'opus-5.5', expectedRuntime: 'claude' }));
     expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
     storeState.agentStatus = { ...storeState.agentStatus as object, runtime: 'claude', label: 'Claude' };
     view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
@@ -585,7 +585,7 @@ describe('ManageComposer Home model defaults', () => {
     vi.mocked(toast.error).mockClear();
     vi.mocked(saveAgentOptions).mockResolvedValue({ ok: false, error: 'Unknown runtime: claude' });
     openRuntimes();
-    await pickIn('Claude', 'Sonnet 5.5');
+    pickGroup('Claude');
     await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledWith({ runtime: 'claude' }));
     await waitFor(() => expect(trigger()).toMatch(/^Model settings: Kiro/));
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('Couldn’t switch runtime', { description: 'Unknown runtime: claude' });
@@ -608,7 +608,7 @@ describe('ManageComposer Home model defaults', () => {
   it('follows status once the saved pick has reloaded it, whichever runtime it names', async () => {
     const saves = pendingSaves();
     const view = openRuntimes();
-    await pickIn('Claude', 'Sonnet 5.5');
+    pickGroup('Claude');
     await waitFor(() => expect(saves).toHaveLength(1));
     // Status reloaded before this save landed still shows the pick.
     storeState.agentStatus = { ...storeState.agentStatus as object };

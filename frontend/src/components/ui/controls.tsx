@@ -90,7 +90,8 @@ export interface SwitchProps {
  * Settings draws it larger (Settings.css).
  * A switch applies the moment it moves. A choice that waits for Save, Create
  * or Import is a Checkbox: people flip a switch and leave, and the change is
- * lost (https://www.nngroup.com/articles/toggle-switch-guidelines/).
+ * lost (https://www.nngroup.com/articles/toggle-switch-guidelines/). The one
+ * exception is New page's (owner 2026-12-23).
  */
 export function Switch({ on, onChange, disabled, busy, ...rest }: SwitchProps) {
   const ariaLabel = rest['aria-label'];

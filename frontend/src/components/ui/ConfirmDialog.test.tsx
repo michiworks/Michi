@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, afterEach } from 'vitest';
-import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react';
 import { ConfirmDialogHost, confirmDialog } from './ConfirmDialog';
 import { DrawerShell } from './DrawerShell';
 
@@ -34,11 +34,19 @@ describe('ConfirmDialog', () => {
     render(<ConfirmDialogHost />);
     let result: Promise<boolean>;
     act(() => {
-      result = confirmDialog({ message: 'Sure?' });
+      result = confirmDialog({ title: 'Sure?', message: 'It cannot be undone.' });
     });
     const btn = await screen.findByRole('button', { name: 'Cancel' });
     fireEvent.click(btn);
     await expect(result!).resolves.toBe(false);
+  });
+
+  it('asks its question as the title, with no ×, and starts on Cancel', async () => {
+    render(<ConfirmDialogHost />);
+    act(() => { void confirmDialog({ title: 'Delete “Notes”?', message: 'It goes to Trash.', confirmLabel: 'Delete' }); });
+    const dialog = screen.getByRole('dialog', { name: 'Delete “Notes”?' });
+    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Delete']);
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' })));
   });
 
   it('cancels only the confirmation on the first Escape and closes its drawer on the next', async () => {

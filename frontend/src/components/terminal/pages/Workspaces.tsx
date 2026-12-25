@@ -1,23 +1,21 @@
-import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
-import { GlyphSlot, GlyphSwap } from '../agentBlockMotion';
-import { RAPID_INPUT_MS } from '../sidebar/sidebarRowMotion';
 import React from 'react';
-import { AnimatePresence, motion, type Transition } from 'motion/react';
+import { AnimatePresence } from 'motion/react';
+import { plural } from 'michi-shared';
 import { useResortMotion } from '../../../motion/resort';
 import { useChatStore, useChatNodesSnapshot } from '../../../state/chatStore';
 import { useStreamingNodeIds } from '../../../state/nodeActivity';
 import { setManageWorkspaceId } from '../../../state/manageRoute';
-import { Dot } from '../primitives';
-import { initialOf, workspaceAccent } from '../workspaceAccent';
-import ContextMenu, { menuOpenKey, type MenuSection } from '../../ContextMenu';
-import { buildWorkspaceRowContextMenu } from '../../../lib/workspaceRowContextMenu';
+import ContextMenu, { MenuPresence, menuOpenKey, type MenuSection } from '../../ContextMenu';
+import {
+  buildWorkspaceRowContextMenu, threadsToTrash, type WorkspaceRowActionId, type WorkspaceRowActions,
+} from '../../../lib/workspaceRowContextMenu';
 import type { PageId } from '../../../state/commands';
 import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { getElectron } from '../../../lib/electronBridge';
-import { toast } from 'sonner';
-import { CloseIcon, MoreIcon, SearchIcon } from '../icons';
+import { ChevronDownIcon, PlusIcon } from '../icons';
+import { ActionMenu } from '../../ui/ActionMenu';
 import { Button } from '../../ui/controls';
-import { WorkspaceLocation } from '../../WorkspaceLocation';
+import { DisclosureChevron, timeDisclosureTurn } from '../primitives';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
 import { isSidebarConversationNode, isSidebarListedThread } from '../../../state/conversationVisibility';
@@ -26,18 +24,19 @@ import { threadTitle } from '../../../state/spaceConversations/liveStatus';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import {
   EmptyState,
-  formatAgo,
   formatRelative,
-  Highlight,
   matchesWorkspaceQuery,
   matchingNodes,
-  pathForQuery,
   type NodeMeta,
   type ThreadPreview,
   type WorkspaceCardData,
 } from './workspaceList';
-import PhoneWorkspaces from './WorkspacesPhone';
-import { InlineRenameInput } from '../../ui/InlineRenameInput';
+import { PHONE_HEAD_PX, useNoticeCornerBelow } from '../noticeCorner';
+import { InlineSearch } from './InlineSearch';
+import { WorkspaceListRow } from './WorkspaceListRow';
+import { useWorkspaceLive, workspaceRowState } from './workspaceLive';
+import { useChangeWorkspaceFolder } from './useChangeWorkspaceFolder';
+import { PhoneLiveFilter, PhoneTrashLink, useWorkspaceSheet, type LiveFilter } from './WorkspacesPhone';
 import './Workspaces.css';
 
 /** When the newest message this window has read of the node was written; 0 for none. */
@@ -141,68 +140,20 @@ function treeContains(snapshot: Record<string, ChatNodeState>, rootId: string, n
   return false;
 }
 
-type SortKey = 'name' | 'last';
-type SortDir = 'asc' | 'desc';
+type SortKey = 'last' | 'name';
+const SORT_LABEL: Record<SortKey, string> = { last: 'Last used', name: 'Name' };
 
-/** Names start A→Z; recency starts newest first. */
-const INITIAL_SORT_DIR: Record<SortKey, SortDir> = {
-  name: 'asc',
-  last: 'desc',
-};
-
-function compareBy(key: SortKey, a: WorkspaceCardData, b: WorkspaceCardData): number {
-  switch (key) {
-    case 'name':
-      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-    case 'last':
-    default:
-      return a.lastTs - b.lastTs;
-  }
+/** Pinned first, the newest pin on top as in the sidebar; then by last use or by name. */
+function compareCards(sort: SortKey, a: WorkspaceCardData, b: WorkspaceCardData): number {
+  if (a.pinnedAt !== null || b.pinnedAt !== null) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+  return (sort === 'name' && a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })) || b.lastTs - a.lastTs;
 }
 
-const ROW_HEIGHT = 37;
-/** Left gutter of the first column — room for the active row's accent bar. */
-const FIRST_CELL_PAD = 10;
+/** An archived workspace is not opened (Settings › Connections doesn't offer it
+ *  either) or pinned; it can be renamed, unarchived or deleted. */
+const ARCHIVED_HIDES: ReadonlySet<string> = new Set<WorkspaceRowActionId>(['manage', 'folder', 'pin', 'unpin']);
 
-const TH_STYLE: React.CSSProperties = {
-  padding: '0 12px 9px 0',
-  textAlign: 'left',
-  fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-  fontSize: 'var(--fs-sm)',
-  fontWeight: 500,
-  color: 'var(--term-muted)',
-  whiteSpace: 'nowrap',
-  borderBottom: '1px solid var(--term-line-s)',
-};
-
-const TD_STYLE: React.CSSProperties = {
-  height: ROW_HEIGHT,
-  padding: '0 12px 0 0',
-  borderBottom: '1px solid var(--term-line)',
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  fontSize: 'var(--fs-lg)',
-  color: 'var(--term-fg)',
-};
-
-const TD_NUMERIC: React.CSSProperties = {
-  ...TD_STYLE,
-  textAlign: 'right',
-  fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-  fontVariantNumeric: 'tabular-nums',
-  fontSize: 'var(--fs-md)',
-  color: 'var(--term-mid)',
-};
-
-const VISUALLY_HIDDEN: React.CSSProperties = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap',
-};
+interface RowMenu { id: string; row: HTMLElement; x: number; y: number; trigger?: HTMLElement }
 
 export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => void }) {
   const {
@@ -218,125 +169,53 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
   } = useChatStore();
   const nodesSnapshot = useChatNodesSnapshot();
   const streamingIds = useStreamingNodeIds();
-  const [menu, setMenu] = React.useState<{ id: string; x: number; y: number; trigger: HTMLElement } | null>(null);
-  const [renamingId, setRenamingId] = React.useState<string | null>(null);
-  const [sort, setSort] = React.useState<{ key: SortKey; dir: SortDir }>({ key: 'last', dir: 'desc' });
-
-  const changeFolder = React.useCallback(async (projectId: string) => {
-    if (projects.find((project) => project.id === projectId)?.backendConnectionId) {
-      toast.info('Remote workspace paths are edited as server paths from Workspace Manage.');
-      return;
-    }
-    const electron = getElectron();
-    if (!electron) {
-      toast.info('Linking a local folder requires the desktop app.');
-      return;
-    }
-    try {
-      const result = await electron.chooseFolder();
-      if (result.canceled || !result.path) return;
-      setProjectCwd(projectId, result.path);
-      toast.success('Workspace folder updated');
-    } catch (error) {
-      toast.error(`Could not update folder: ${(error as Error).message}`);
-    }
-  }, [projects, setProjectCwd]);
-
-  const menuSections = React.useMemo<MenuSection[]>(() => {
-    if (!menu) return [];
-    const p = projects.find((pp) => pp.id === menu.id);
-    if (!p) return [];
-    return buildWorkspaceRowContextMenu({
-      project: p,
-      actions: {
-        archiveProject,
-        unarchiveProject,
-        pinProject,
-        unpinProject,
-        deleteProject,
-        beginInlineRename: (id) => setRenamingId(id),
-        openManageWorkspace: (id) => {
-          setManageWorkspaceId(id);
-          onNav('workspace-manage');
-        },
-        changeFolder: (id) => { void changeFolder(id); },
-      },
-    });
-  }, [menu, projects, archiveProject, unarchiveProject, pinProject, unpinProject, deleteProject, changeFolder, onNav]);
-
-  const [query, setQuery] = React.useState('');
   const connections = useBackendConnections();
-  const searchRef = React.useRef<HTMLInputElement>(null);
   const phone = usePhoneLayout();
-  const liveMeasure = React.useRef<HTMLSpanElement>(null);
-  const [liveWidth, setWidth] = React.useState<number | null>(null);
-  React.useLayoutEffect(() => {
-    const node = liveMeasure.current;
-    if (!node) return;
-    const update = () => setWidth(node.getBoundingClientRect().width);
-    update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [phone]);
+  useNoticeCornerBelow(phone ? PHONE_HEAD_PX : 0);
+  const liveOf = useWorkspaceLive();
+  const changeFolder = useChangeWorkspaceFolder(projects, setProjectCwd);
+  const [menu, setMenu] = React.useState<RowMenu | null>(null);
+  const [sortMenu, setSortMenu] = React.useState<HTMLButtonElement | null>(null);
+  const [renamingId, setRenamingId] = React.useState<string | null>(null);
+  const [sort, setSort] = React.useState<SortKey>('last');
+  const [query, setQuery] = React.useState('');
+  const [liveFilter, setFilter] = React.useState<LiveFilter | null>(null);
+  const [showArchived, setShowArchived] = React.useState(false);
+  const archivedListId = React.useId();
+  const trimmed = query.trim();
+  // Only the phone has the filter's buttons, so only there does it apply.
+  const filter = phone ? liveFilter : null;
 
-  const allCards = React.useMemo(() => {
-    return projects
-      .filter((p) => !p.deletedAt && !p.archivedAt && !isSystemWorkspace(p))
-      .map((p) => buildCard(p, nodesSnapshot, streamingIds, activeProjectId))
-      .sort((a, b) => b.lastTs - a.lastTs);
-  }, [projects, nodesSnapshot, streamingIds, activeProjectId]);
+  const allCards = React.useMemo(() => projects
+    .filter((p) => !p.deletedAt && !p.archivedAt && !isSystemWorkspace(p))
+    .map((p) => buildCard(p, nodesSnapshot, streamingIds, activeProjectId)),
+  [projects, nodesSnapshot, streamingIds, activeProjectId]);
+  const archivedCards = React.useMemo(() => projects
+    .filter((p) => !p.deletedAt && !!p.archivedAt && !isSystemWorkspace(p))
+    .map((p) => buildCard(p, nodesSnapshot, streamingIds, activeProjectId))
+    .sort((a, b) => b.lastTs - a.lastTs),
+  [projects, nodesSnapshot, streamingIds, activeProjectId]);
+  const everyCard = React.useMemo(() => [...allCards, ...archivedCards], [allCards, archivedCards]);
+  const matching = React.useMemo(() => allCards
+    .filter((card) => matchesWorkspaceQuery(card, trimmed, connections))
+    .sort((a, b) => compareCards(sort, a, b)),
+  [allCards, trimmed, sort, connections]);
+  const archived = React.useMemo(
+    () => archivedCards.filter((card) => matchesWorkspaceQuery(card, trimmed, connections)),
+    [archivedCards, trimmed, connections],
+  );
+  const stateOf = (card: WorkspaceCardData) => workspaceRowState(card, liveOf(card.id));
+  const cards = filter ? matching.filter((card) => stateOf(card) === filter) : matching;
 
-  // Only the phone list shows archived workspaces (under a disclosure at its end).
-  const archivedCards = React.useMemo(() => {
-    if (!phone) return [];
-    return projects
-      .filter((p) => !p.deletedAt && !!p.archivedAt && !isSystemWorkspace(p))
-      .map((p) => buildCard(p, nodesSnapshot, streamingIds, activeProjectId))
-      .sort((a, b) => b.lastTs - a.lastTs);
-  }, [phone, projects, nodesSnapshot, streamingIds, activeProjectId]);
-
-  const cards = React.useMemo(() => {
-    const matching = allCards.filter((c) => matchesWorkspaceQuery(c, query, connections));
-    // allCards arrives newest-first; Array.prototype.sort is stable, so ties on
-    // the chosen column keep that recency order.
-    const sign = sort.dir === 'asc' ? 1 : -1;
-    return [...matching].sort((a, b) => sign * compareBy(sort.key, a, b));
-  }, [allCards, query, sort, connections]);
-
-  // A thread's send or reply moves its workspace up the Last column (its
-  // card's lastTs changes): rows glide to their new places, and land at once
-  // under the pointer. A sort or search the user changed re-renders in one
+  // A thread's send or reply moves its workspace up (its card's lastTs
+  // changes): rows glide to their new places, and land at once under the
+  // pointer. A sort, search or filter the user changed re-renders in one
   // frame (TR-28): the order from that change is frozen for its render.
-  const userOrder = `${sort.key}:${sort.dir}:${query}`;
+  const userOrder = `${sort}:${filter}:${query}`;
   const lastUserOrder = React.useRef(userOrder);
   const userChanged = lastUserOrder.current !== userOrder;
   React.useEffect(() => { lastUserOrder.current = userOrder; });
   const resort = useResortMotion(cards.map((card) => card.id).join(','), userChanged);
-
-  const lastSort = React.useRef(-Infinity);
-  const sortGeneration = React.useRef(0);
-  const toggleSort = (key: SortKey, pointer: boolean) => {
-    const now = performance.now();
-    if (!pointer || prefersReducedMotion() || now - lastSort.current < RAPID_INPUT_MS) sortGeneration.current++;
-    lastSort.current = now;
-    setSort((cur) =>
-      cur.key === key
-        ? { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: INITIAL_SORT_DIR[key] },
-    );
-  };
-
-  const totals = React.useMemo(() => {
-    let streaming = 0;
-    let lastTs = 0;
-    for (const c of allCards) {
-      streaming += c.streaming;
-      if (c.lastTs > lastTs) lastTs = c.lastTs;
-    }
-    return { streaming, lastTs };
-  }, [allCards]);
 
   const openNew = () => window.dispatchEvent(new CustomEvent('michi:open-new-workspace'));
   const openManage = (id: string) => {
@@ -344,514 +223,158 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
     onNav('workspace-manage');
   };
 
-  // A phone gets a list of its own: a 760px table only scrolls sideways there,
-  // hiding each workspace's activity and its actions.
+  const phoneSheet = useWorkspaceSheet({ cards: everyCard, projects, onRename: renameProject, onDelete: deleteProject });
+  const rowActions: WorkspaceRowActions = {
+    archiveProject,
+    unarchiveProject,
+    pinProject,
+    unpinProject,
+    deleteProject,
+    openManageWorkspace: openManage,
+    // Linking a folder needs the desktop app's folder picker: a phone does not offer it without one.
+    changeFolder: !phone || getElectron() ? (id) => { void changeFolder(id); } : undefined,
+    beginInlineRename: phone ? phoneSheet.openRename : setRenamingId,
+    requestDelete: phone ? phoneSheet.openDelete : undefined,
+  };
+  const menuProject = menu ? projects.find((project) => project.id === menu.id && !project.deletedAt) : undefined;
+  // The workspace went away underneath the menu (deleted elsewhere).
+  React.useEffect(() => {
+    if (menu && !menuProject) setMenu(null);
+  }, [menu, menuProject]);
+
+  const renderRow = (card: WorkspaceCardData, isArchived = false) => (
+    <WorkspaceListRow
+      key={card.id}
+      card={card}
+      state={stateOf(card)}
+      query={trimmed}
+      connections={connections}
+      phone={phone}
+      archived={isArchived}
+      menuOpen={menu?.id === card.id}
+      renaming={renamingId === card.id}
+      onOpen={() => openManage(card.id)}
+      onMenu={(row, point, trigger) => setMenu((open) => (
+        trigger && open?.trigger === trigger ? null : { id: card.id, row, trigger, ...point }
+      ))}
+      onRename={(name) => renameProject(card.id, name)}
+      onRenameEnd={() => setRenamingId(null)}
+      resort={isArchived ? undefined : resort}
+    />
+  );
+
+  const counts = { running: 0, waiting: 0 };
   if (phone) {
-    return (
-      <PhoneWorkspaces
-        cards={allCards}
-        archivedCards={archivedCards}
-        projects={projects}
-        connections={connections}
-        query={query}
-        onQueryChange={setQuery}
-        onOpen={openManage}
-        onNew={openNew}
-        onNav={onNav}
-        actions={{
-          archiveProject,
-          unarchiveProject,
-          pinProject,
-          unpinProject,
-          deleteProject,
-          openManageWorkspace: openManage,
-          // Linking a folder needs the desktop app's folder picker.
-          changeFolder: getElectron() ? (id) => { void changeFolder(id); } : undefined,
-        }}
-        onRename={renameProject}
-      />
-    );
+    for (const card of allCards) {
+      const state = stateOf(card);
+      if (state === 'running' || state === 'waiting') counts[state] += 1;
+    }
   }
+  const matchedThreads = phone && trimmed ? cards.reduce((sum, card) => sum + matchingNodes(card.nodes, trimmed).length, 0) : 0;
+  const emptyText = filter === 'waiting'
+    ? 'Nothing needs you right now.'
+    : filter === 'running' ? 'Nothing is running right now.' : `No workspaces match “${trimmed}”.`;
 
   return (
-    <div
-      className="term-scrollbar michi-workspaces"
-      style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: '40px 48px 56px',
-        background: 'var(--term-bg)',
-      }}
-    >
-      <header style={{
-        marginBottom: 28,
-      }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 16,
-            flexWrap: 'wrap',
-            marginBottom: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
-            <span aria-hidden ref={liveMeasure} className="workspaces-live workspaces-live--measure"><Dot color="var(--term-run)" size={6} /></span>
-            <h1
-              style={{
-                margin: 0,
-                fontFamily: 'var(--ui-font)',
-                fontSize: 'var(--fs-4xl)',
-                fontWeight: 700,
-                letterSpacing: 'var(--ls-tight)',
-                color: 'var(--term-fg)',
-              }}
-            >
-              Workspaces
-            </h1>
-            <span style={{
-              fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-              fontSize: 'var(--fs-md)',
-              color: 'var(--term-muted)',
-            }}>
-              {allCards.length}
-            </span>
-          </div>
+    <div className="ws-list ws-surface term-scrollbar">
+      <div className="ws-list__column">
+        <header className="ws-list__head">
+          <h1 className="ws-list__title">Workspaces</h1>
+          {allCards.length > 0 && (
+            <>
+              <InlineSearch label="Search workspaces" inputLabel="Filter workspaces" value={query} onChange={setQuery} />
+              <Button className="ws-fill-btn" onClick={openNew} aria-label="New workspace">
+                {phone ? <><PlusIcon aria-hidden="true" />New</> : 'New workspace'}
+              </Button>
+            </>
+          )}
+        </header>
 
-          <div className="michi-workspaces__actions" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, justifyContent: 'flex-end' }}>
-            {/* The shared page-search field and primary Button — the same
-                controls the Trash page's header uses. */}
-            <label className="ui-search" style={{ minWidth: 220, maxWidth: 320, flex: '0 1 280px' }}>
-              <SearchIcon aria-hidden="true" />
-              <input
-                ref={searchRef}
-                type="search"
-                aria-label="Filter workspaces"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter workspaces, machines, paths…"
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="Clear"
-                  onClick={() => { setQuery(''); searchRef.current?.focus(); }}
-                >
-                  <CloseIcon aria-hidden="true" />
-                </button>
+        {phone && <PhoneLiveFilter counts={counts} filter={filter} onFilter={setFilter} />}
+
+        {allCards.length === 0 ? <EmptyState onNew={openNew} /> : (
+          <>
+            <div className="ws-list__bar">
+              {phone && trimmed && cards.length > 0 && (
+                <span className="ws-list__note" role="status">
+                  {plural(cards.length, 'workspace')}
+                  {matchedThreads > 0 && ` · ${plural(matchedThreads, 'matching thread')}`}
+                </span>
               )}
-            </label>
-            {/* Same height as the search field beside it. */}
-            <Button variant="primary" onClick={openNew} style={{ height: 36, padding: '0 14px' }}>
-              + New workspace
-            </Button>
-          </div>
-        </div>
+              <button
+                type="button"
+                className="t-text-btn ws-list__sort"
+                aria-label={`Sort by: ${SORT_LABEL[sort]}`}
+                aria-haspopup="menu"
+                aria-expanded={!!sortMenu}
+                onClick={(event) => { const button = event.currentTarget; setSortMenu((open) => (open ? null : button)); }}
+              >
+                {SORT_LABEL[sort]}
+                <ChevronDownIcon size="sm" aria-hidden="true" />
+              </button>
+            </div>
+            {cards.length > 0
+              ? <ul className="ws-list__rows" aria-label="Workspaces" {...resort.listProps}>{cards.map((card) => renderRow(card))}</ul>
+              : <p className="ws-list__none">{emptyText}</p>}
+          </>
+        )}
 
-        {/* Only while something runs: a zero count and the newest row's own time say nothing more. */}
-        {totals.streaming > 0 && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 18,
-              flexWrap: 'wrap',
-              marginTop: 12,
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-md)',
-              color: 'var(--term-muted)',
-              letterSpacing: 'var(--ls-wide)',
-            }}
-          >
-            <Metric label="streaming" value={totals.streaming} color="var(--term-run)" pulse />
+        {archived.length > 0 && (
+          <div className="ws-list__archived">
+            <button
+              type="button"
+              className="ws-archived-toggle"
+              aria-expanded={showArchived}
+              aria-controls={archivedListId}
+              onClick={(event) => { timeDisclosureTurn(event); setShowArchived((open) => !open); }}
+            >
+              Archived {archived.length}
+              <DisclosureChevron open={showArchived} />
+            </button>
+            {showArchived && (
+              <ul id={archivedListId} className="ws-list__rows" aria-label="Archived workspaces">
+                {archived.map((card) => renderRow(card, true))}
+              </ul>
+            )}
           </div>
         )}
-      </header>
-
-      {cards.length === 0 ? (
-        allCards.length === 0 ? (
-          <EmptyState onNew={openNew} />
-        ) : (
-          <div
-            style={{
-              padding: '40px 20px',
-              textAlign: 'center',
-              color: 'var(--term-muted)',
-              fontSize: 'var(--fs-lg)',
-              border: '1px solid var(--term-line)',
-              background: 'var(--term-surface)',
-            }}
-          >
-            No workspaces match &ldquo;{query}&rdquo;.
-          </div>
-        )
-      ) : (
-        // One row per workspace, so twenty of them fit a screen and each column
-        // can be read straight down. Scrolls sideways rather than collapsing
-        // columns when the pane is too narrow for them.
-        <div className="michi-workspaces__table" role="region" aria-label="Workspaces" tabIndex={0} style={{ overflowX: 'auto' }}>
-          <table
-            style={{
-              width: '100%',
-              minWidth: 760,
-              borderCollapse: 'collapse',
-              tableLayout: 'fixed',
-              fontFamily: 'var(--ui-font)',
-            }}
-          >
-            <colgroup>
-              <col style={{ width: '22%' }} />
-              <col style={{ width: '23%' }} />
-              <col style={{ width: '25%' }} />
-              <col />
-              {/* Wide enough for "just now" at the mono caption size. */}
-              <col style={{ width: 78 }} />
-              <col style={{ width: 34 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <SortHeader label="Name" sortKey="name" sort={sort} generation={sortGeneration.current} onSort={toggleSort} first />
-                <th scope="col" style={TH_STYLE}>Path</th>
-                <th scope="col" style={TH_STYLE}>Connection</th>
-                <th scope="col" style={TH_STYLE}>{query.trim() ? 'Match' : 'Latest thread'}</th>
-                <SortHeader label="Last" sortKey="last" sort={sort} generation={sortGeneration.current} onSort={toggleSort} numeric />
-                <th scope="col" style={{ ...TH_STYLE, padding: 0 }}><span style={VISUALLY_HIDDEN}>Actions</span></th>
-              </tr>
-            </thead>
-            <tbody {...resort.listProps}>
-              {cards.map((w) => (
-                <WorkspaceTableRow
-                  key={w.id}
-                  w={w}
-                  liveWidth={liveWidth}
-                  resortDependency={resort.dependency}
-                  resortTransition={resort.transition}
-                  query={query.trim()}
-                  menuOpen={menu?.id === w.id}
-                  renaming={renamingId === w.id}
-                  onOpen={() => {
-                    setManageWorkspaceId(w.id);
-                    onNav('workspace-manage');
-                  }}
-                  onOpenMenu={(trigger) => {
-                    const rect = trigger.getBoundingClientRect();
-                    setMenu((open) => (open?.trigger === trigger ? null : { id: w.id, x: rect.right, y: rect.bottom + 4, trigger }));
-                  }}
-                  onRename={(name) => renameProject(w.id, name)}
-                  onRenameEnd={() => setRenamingId(null)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        {phone && <PhoneTrashLink onOpen={() => onNav('trash')} />}
+      </div>
 
       <AnimatePresence>
-        {menu && menuSections.length > 0 && (
-          <ContextMenu
-            key={menuOpenKey(menu)}
-            x={menu.x}
-            y={menu.y}
-            trigger={menu.trigger}
-            sections={menuSections}
-            onClose={() => setMenu(null)}
+        {sortMenu && (
+          <ActionMenu
+            anchor={sortMenu}
+            label="Sort by"
+            width={160}
+            onClose={() => setSortMenu(null)}
+            items={(['last', 'name'] as const).map((key) => ({
+              id: key, label: SORT_LABEL[key], checked: sort === key, onSelect: () => setSort(key),
+            }))}
           />
         )}
       </AnimatePresence>
+      <MenuPresence>{menu && menuProject && (
+        <ContextMenu
+          key={menuOpenKey(menu)}
+          x={menu.x}
+          y={menu.y}
+          anchor={menu.row}
+          trigger={menu.trigger}
+          onClose={() => setMenu(null)}
+          sections={buildWorkspaceRowContextMenu({
+            project: menuProject,
+            threadCount: threadsToTrash(menuProject, nodesSnapshot),
+            actions: rowActions,
+          })
+            .map((section): MenuSection => ({
+              ...section,
+              items: section.items.filter((item) => !menuProject.archivedAt || !ARCHIVED_HIDES.has(item.id)),
+            }))
+            .filter((section) => section.items.length > 0)}
+        />
+      )}</MenuPresence>
+      {phone && phoneSheet.sheet}
     </div>
-  );
-}
-
-function SortHeader({
-  label,
-  sortKey,
-  generation,
-  sort,
-  onSort,
-  numeric,
-  first,
-}: {
-  label: string;
-  sortKey: SortKey;
-  sort: { key: SortKey; dir: SortDir };
-  generation: number;
-  onSort: (key: SortKey, pointer: boolean) => void;
-  numeric?: boolean;
-  first?: boolean;
-}) {
-  const active = sort.key === sortKey;
-  const arrow = active ? (sort.dir === 'asc' ? '↑' : '↓') : '\u00a0';
-  return (
-    <th
-      scope="col"
-      aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-      style={{
-        ...TH_STYLE,
-        textAlign: numeric ? 'right' : 'left',
-        paddingLeft: first ? FIRST_CELL_PAD : 0,
-      }}
-    >
-      <button
-        type="button"
-        onClick={event => onSort(sortKey, event.detail > 0)}
-        style={{
-          display: 'inline-flex',
-          // Right-aligned columns put the arrow slot BEFORE the label, so the
-          // label's right edge stays flush with the numbers under it.
-          flexDirection: numeric ? 'row-reverse' : 'row',
-          alignItems: 'center',
-          gap: 4,
-          padding: 0,
-          border: 0,
-          background: 'transparent',
-          font: 'inherit',
-          letterSpacing: 'inherit',
-          textTransform: 'inherit',
-          color: active ? 'var(--term-fg)' : 'inherit',
-          cursor: 'pointer',
-        }}
-      >
-        {label}
-        {/* Fixed-width slot so the label doesn't shift when the arrow appears.
-            Never empty: an empty inline-block has no text baseline, and the
-            button would then sit lower than its neighbours. */}
-        <span aria-hidden style={{ display: 'inline-block', width: '1ch' }}>
-          <GlyphSwap key={generation} glyph={arrow}>{arrow}</GlyphSwap>
-        </span>
-      </button>
-    </th>
-  );
-}
-
-function WorkspaceTableRow({
-  w,
-  liveWidth,
-  query,
-  menuOpen,
-  renaming,
-  onOpen,
-  onOpenMenu,
-  onRename,
-  onRenameEnd,
-  resortDependency,
-  resortTransition,
-}: {
-  w: WorkspaceCardData;
-  liveWidth: number | null;
-  query: string;
-  menuOpen: boolean;
-  renaming: boolean;
-  onOpen: () => void;
-  onOpenMenu: (trigger: HTMLElement) => void;
-  onRename: (name: string) => void;
-  onRenameEnd: () => void;
-  /** The table's re-sort motion (motion/resort.ts): the row glides only when this changes. */
-  resortDependency: string;
-  resortTransition: Transition;
-}) {
-  // While the filter is active, the latest-thread cell shows the newest
-  // matching node instead, so the user sees *why* this row matched. Falls back
-  // to the latest thread if only name/cwd matched (no node-title hit).
-  const matchedNodes = React.useMemo(() => matchingNodes(w.nodes, query), [query, w.nodes]);
-  const topMatch = matchedNodes[0];
-  const latest = w.threads[0];
-  const accent = workspaceAccent(w.id);
-  const renameRef = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => {
-    if (renaming) {
-      requestAnimationFrame(() => {
-        renameRef.current?.focus();
-        renameRef.current?.select();
-      });
-    }
-  }, [renaming]);
-
-  return (
-    <motion.tr
-      layout="position"
-      layoutDependency={resortDependency}
-      transition={resortTransition}
-      data-testid={`workspace-table-row-${w.id}`}
-      // The whole row is a pointer target; keyboard users reach the same action
-      // through the name button below, whose click bubbles up to here.
-      onClick={() => { if (!renaming) onOpen(); }}
-      // Its fill is .workspaces-row's (Workspaces.css).
-      className="workspaces-row"
-      data-active={w.active || undefined}
-      style={{ cursor: 'pointer' }}
-    >
-      <td
-        style={{
-          ...TD_STYLE,
-          paddingLeft: FIRST_CELL_PAD,
-          // The active workspace: an accent bar down the row's leading edge.
-          boxShadow: w.active ? 'inset 2px 0 0 var(--term-accent)' : undefined,
-        }}
-      >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span
-            aria-hidden
-            style={{
-              width: 20,
-              height: 20,
-              background: accent,
-              // eslint-disable-next-line michi/no-hex-colour -- fixed workspace badge palette, not theme-driven
-              color: '#fff',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 'var(--fs-sm)',
-              fontWeight: 700,
-              flexShrink: 0,
-            }}
-          >
-            {initialOf(w.name)}
-          </span>
-          {renaming ? (
-            <InlineRenameInput
-              ref={renameRef}
-              value={w.name}
-              onCommit={onRename}
-              onEnd={onRenameEnd}
-              onClick={(e) => e.stopPropagation()}
-              onKeyDown={(e) => e.stopPropagation()}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontFamily: 'var(--ui-font)',
-                fontSize: 'var(--fs-lg)',
-                fontWeight: 500,
-                color: 'var(--term-fg)',
-                background: 'var(--term-bg)',
-                border: '1px solid var(--term-accent)',
-                padding: '2px 6px',
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
-            />
-          ) : (
-            // A real button, so the row's action is reachable and announced
-            // from the keyboard. It has no handler of its own: Enter / Space
-            // fire a click that bubbles to the row.
-            <button
-              type="button"
-              style={{
-                minWidth: 0,
-                padding: 0,
-                border: 0,
-                background: 'transparent',
-                font: 'inherit',
-                fontWeight: 500,
-                color: 'inherit',
-                textAlign: 'left',
-                cursor: 'pointer',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <Highlight text={w.name} q={query} />
-            </button>
-          )}
-          {liveWidth !== null && <AnimatePresence initial={false}>
-            {w.streaming > 0 && <GlyphSlot size={liveWidth} gap={10}>
-              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />Live</span>
-            </GlyphSlot>}
-          </AnimatePresence>}
-        </span>
-      </td>
-
-      <td
-        title={w.cwd}
-        style={{
-          ...TD_STYLE,
-          fontFamily: w.cwd ? 'var(--font-mono, ui-monospace, monospace)' : 'var(--ui-font)',
-          fontSize: 'var(--fs-md)',
-          color: 'var(--term-muted)',
-        }}
-      >
-        {w.cwd
-          ? <Highlight text={pathForQuery(w.cwd, query)} q={query} />
-          : 'quick chat · no folder'}
-      </td>
-
-      <td style={TD_STYLE}>
-        <WorkspaceLocation connectionId={w.backendConnectionId} separator=" - " />
-      </td>
-
-      <td style={{ ...TD_STYLE, color: 'var(--term-mid)' }}>
-        {topMatch ? (
-          <>
-            {topMatch.kind === 'digest' && (
-              <span style={{ color: 'var(--term-digest)', marginRight: 4 }}>●</span>
-            )}
-            <Highlight text={topMatch.title} q={query} />
-            {matchedNodes.length > 1 && (
-              <span style={{ color: 'var(--term-muted)', marginLeft: 8, fontSize: 'var(--fs-sm)' }}>
-                +{matchedNodes.length - 1}
-              </span>
-            )}
-          </>
-        ) : latest ? (
-          <Highlight text={latest.title} q={query} />
-        ) : (
-          <span style={{ color: 'var(--term-muted)' }}>—</span>
-        )}
-      </td>
-
-      <td style={{ ...TD_NUMERIC, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>
-        {formatRelative(w.lastTs)}
-      </td>
-
-      <td style={{ ...TD_STYLE, padding: 0, textOverflow: 'clip' }}>
-        <button
-          type="button"
-          title="More actions"
-          aria-label="More actions"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenMenu(e.currentTarget);
-          }}
-          className="t-hover-frame ws-table-more"
-          style={{
-            width: 24,
-            height: 24,
-            transition: 'opacity var(--t-soft), background var(--t-soft), border-color var(--t-soft)',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 'var(--fs-2xl)',
-            lineHeight: 1,
-            padding: 0,
-          }}
-        >
-          <MoreIcon />
-        </button>
-      </td>
-    </motion.tr>
-  );
-}
-
-function Metric({ label, value, color, pulse }: { label: string; value: number; color?: string; pulse?: boolean }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      {pulse && <Dot color={color || 'var(--term-run)'} size={6} pulse />}
-      <span
-        style={{
-          fontFamily: 'var(--font-mono, ui-monospace, monospace)',
-          fontVariantNumeric: 'tabular-nums',
-          color: color || 'var(--term-fg)',
-          fontSize: 'var(--fs-lg)',
-          fontWeight: 600,
-        }}
-      >
-        {value}
-      </span>
-      <span style={{ fontSize: 'var(--fs-2xs)', fontWeight: 500 }}>{label}</span>
-    </span>
   );
 }

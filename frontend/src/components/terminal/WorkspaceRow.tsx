@@ -9,8 +9,8 @@ import { usePrefs } from '../../state/prefs';
 import WorkspaceIcon from './WorkspaceIcon';
 import { workspaceAccent } from './workspaceAccent';
 import ThreadRow, { CARD_FILL, PinMark } from './ThreadRow';
-import { sidebarRowGeom, rowPadding, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
-import { ChevronRightIcon, FolderIcon, FolderOpenIcon, MoreIcon, PlusIcon } from './icons';
+import { sidebarRowGeom, rowPadding, spinePadding, WORKSPACE_ICON_GAP } from './sidebarRowStyle';
+import { ChevronRightIcon, MoreIcon, PlusIcon } from './icons';
 import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import { UnreadDot } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
@@ -34,7 +34,6 @@ import {
   workspaceHasUnreadAmong,
   treeHasUnreadAmong,
   orderPinnedFirst,
-  flattenBranches,
   showsFocusedBranch,
   nodeAttention,
   isNodeUnread,
@@ -134,7 +133,7 @@ interface Props {
   onRenameNode?: (nodeId: string, title: string) => void;
   /** Clear the renaming state. */
   onRenameEnd?: () => void;
-  /** The row is in the phone drawer: a thread's branches are drawn at one level (ST-36). */
+  /** The row is in the phone drawer, which lists no branches (ST-36). */
   phoneDrawer?: boolean;
 }
 
@@ -172,7 +171,7 @@ function WorkspaceRow({
 }: Props) {
   const { prefs } = usePrefs();
   const prefetchIntent = useTreePrefetchIntent(project.trees.find((tree) => tree.id === project.activeTreeId)?.rootNodeId ?? null);
-  const geom = sidebarRowGeom(phoneDrawer);
+  const geom = sidebarRowGeom();
   const accent = workspaceAccent(project.id);
   // When chat view is hidden (Map/Digest/etc.), surface a subtle marker on the
   // active workspace row so the user knows which workspace context they're in.
@@ -209,6 +208,7 @@ function WorkspaceRow({
   const sections = menu
     ? buildWorkspaceRowContextMenu({
         project,
+        threadCount: sortedTrees.filter((tree) => isNodeAlive(tree.rootNodeId)).length,
         actions: {
           archiveProject: actions.archiveProject,
           unarchiveProject: actions.unarchiveProject,
@@ -447,8 +447,6 @@ function WorkspaceRow({
           //   workspace name and its threads share one left edge. The folder
           //   glyph lands at x[6,21] — centered between the sidebar edge and
           //   the text.
-          // Card modes: the gap is the one rowGeom's workspaceIconSlot is built
-          // from, so the name and the threads indented under it cannot drift.
           gap: geom.workspaceAsHeader ? WORKSPACE_ICON_GAP : 6,
           // Classic: +--sb-inset on both sides indents the folder glyph + name;
           // the row box stays full-bleed (negative margin cancels the tree
@@ -459,29 +457,21 @@ function WorkspaceRow({
           // Activity's Today/Yesterday label — so a workspace no longer looks
           // like a peer of the threads beneath it. It stays a real button
           // (onClick / onContextMenu / draggable are untouched); only the paint
-          // changes. In the phone drawer a folder glyph in front of the name
-          // marks it as a container, and its threads step in to sit under the
-          // name. The desktop has no glyph: the name and its threads start on
-          // the one spine, and the name is the quieter of the two (owner
-          // 2026-12-23).
+          // changes. It has no folder glyph: the name and its threads start on
+          // the one spine, and the name is the quieter of the two, a step
+          // smaller and muted (owner 2026-12-23).
           ...(geom.workspaceAsHeader
             ? {
-                // Vertical padding is SYMMETRIC so the name and the folder glyph
-                // share one centre line. marginTop keeps 17px of air above the
-                // name; the 3px below binds the header to the threads it heads.
+                // marginTop keeps 17px of air above the name; the 3px below
+                // binds the header to the threads it heads.
                 // A folded workspace under a folded one takes 2px instead.
                 // A Row: its box bleeds as the thread rows' do (rowPadding).
                 padding: `3px ${rowPadding(geom).paddingRight} 3px ${rowPadding(geom).paddingLeft}`,
                 marginTop: 'var(--sb-ws-head-gap, 14px)',
                 ['--ws-head-right' as string]: rowPadding(geom).paddingRight,
-                // Phone drawer: the same size as the thread titles it heads — at
-                // 11.5px it read as a different tier of thing entirely. The
-                // folder glyph and the indent of its threads are what set it
-                // apart from a thread, so it keeps the rows' Regular weight.
-                // Desktop: with neither, it is a step smaller and muted.
-                fontSize: geom.flush ? 'var(--fs-lg)' : 'var(--sb-fs, var(--fs-xl))',
+                fontSize: 'var(--fs-lg)',
                 fontWeight: 400,
-                color: geom.flush ? 'var(--term-muted)' : 'var(--term-fg)',
+                color: 'var(--term-muted)',
                 // Translucent so it tints the sidebar glass instead of covering it.
                 background: menu || false ? CARD_FILL : undefined,
               }
@@ -495,29 +485,6 @@ function WorkspaceRow({
           fontFamily: 'var(--ui-font)',
         }}
       >
-        {/* Card modes in the phone drawer: a folder glyph in front of the name —
-            closed when the workspace is collapsed, open when its threads are
-            showing. Neutral ink rather than a per-workspace hue; the active
-            workspace's glyph is the darker one. The desktop has none: there a
-            folded workspace keeps the › after its name showing instead. */}
-        {geom.workspaceAsHeader && !geom.flush && (
-          <span
-            aria-hidden
-            data-testid="workspace-folder-icon"
-            data-open={workspaceExpanded || forceExpand ? 'true' : 'false'}
-            style={{
-              width: WORKSPACE_ICON_SIZE,
-              height: WORKSPACE_ICON_SIZE,
-              display: 'inline-flex',
-              flexShrink: 0,
-              color: false ? 'var(--term-accent)' : project.id === activeProjectId ? 'var(--term-fg)' : 'var(--term-mid)',
-            }}
-          >
-            {workspaceExpanded || forceExpand
-              ? <FolderOpenIcon size={WORKSPACE_ICON_SIZE} />
-              : <FolderIcon size={WORKSPACE_ICON_SIZE} />}
-          </span>
-        )}
         {!geom.workspaceAsHeader && (
           <WorkspaceIcon
             project={project}
@@ -588,8 +555,8 @@ function WorkspaceRow({
                     flexShrink: 0,
                     padding: '0 3px',
                     background: 'var(--term-alt)',
-                    // Room for the desktop's 13px text; the phone drawer's is 12px.
-                    lineHeight: geom.flush ? '15px' : '14px',
+                    // Room for its 13px text.
+                    lineHeight: '15px',
                   }}
                 >
                   +{project.folders!.length - 1}
@@ -609,7 +576,7 @@ function WorkspaceRow({
                   transition: 'transform var(--t-soft) ease-out',
                   transform: workspaceExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
                   // Without a folder glyph the › is what says a workspace is folded: it stays while it is.
-                  ...(menu || (geom.flush && !(workspaceExpanded || forceExpand)) ? { opacity: 1, pointerEvents: 'auto' as const } : {}),
+                  ...(menu || (geom.workspaceAsHeader && !(workspaceExpanded || forceExpand)) ? { opacity: 1, pointerEvents: 'auto' as const } : {}),
                 }}
               >
                 <ChevronRightIcon size="sm" />
@@ -675,7 +642,7 @@ function WorkspaceRow({
                 fontSize: 'var(--fs-md)',
                 color: 'var(--term-muted)',
                 padding: geom.isCard
-                  ? `4px ${spinePadding(geom, geom.titleX)} 4px ${spinePadding(geom, geom.titleX + geom.workspaceIconSlot)}`
+                  ? `4px ${spinePadding(geom, geom.titleX)} 4px ${spinePadding(geom, geom.titleX)}`
                   : '4px 8px',
               }}
             >
@@ -703,7 +670,6 @@ function WorkspaceRow({
               renamingNodeId,
               onRenameNode,
               onRenameEnd,
-              geom,
               shownTreeIds,
               phoneDrawer,
               resortDependency: resort.dependency,
@@ -721,7 +687,7 @@ function WorkspaceRow({
                 // spinePadding lands it on the same spine as the thread titles
                 // it pages in.
                 padding: geom.isCard
-                  ? `0 ${spinePadding(geom, geom.rightGap)} 0 ${spinePadding(geom, geom.titleX + geom.workspaceIconSlot)}`
+                  ? `0 ${spinePadding(geom, geom.rightGap)} 0 ${spinePadding(geom, geom.titleX)}`
                   : '0 8px 0 25px',
               }}
             >
@@ -756,7 +722,6 @@ function renderThread(args: {
   renamingNodeId?: string | null;
   onRenameNode?: (nodeId: string, title: string) => void;
   onRenameEnd?: () => void;
-  geom: RowGeom;
   shownTreeIds: readonly string[];
   phoneDrawer: boolean;
   /** The list's re-sort motion (motion/resort.ts): the row glides only when this changes. */
@@ -764,7 +729,6 @@ function renderThread(args: {
   resortTransition: Transition;
 }) {
   const {
-    geom,
     shownTreeIds,
     phoneDrawer,
     resortDependency,
@@ -791,9 +755,7 @@ function renderThread(args: {
   } = args;
   const isActive = tree.id === activeTreeId && project.id === activeProjectId;
   const rawRoot = buildTree(tree.rootNodeId, edges, isNodeAlive, cachedBranchChildrenOf(edges));
-  const root = phoneDrawer
-    ? flattenBranches(rawRoot, edges, nodePinnedAt)
-    : nodePinnedAt ? orderPinnedFirst(rawRoot, nodePinnedAt) : rawRoot;
+  const root = nodePinnedAt ? orderPinnedFirst(rawRoot, nodePinnedAt) : rawRoot;
   const hasBranches = root.children.length > 0;
   const marked = isActive && !(threadOpen && showsFocusedBranch(root, focusedNodeId, isBranchExpanded));
   const threadOpenStateValue = getSubtreeOpenState(tree.rootNodeId);
@@ -808,7 +770,7 @@ function renderThread(args: {
         openState={threadOpenStateValue}
         onActivate={(e?: React.MouseEvent) =>
           actions.clickThreadRow(tree, project, e, { hasBranches, expanded: threadOpen, isActive, shownTreeIds })}
-        onToggleExpand={() => actions.toggleThread(tree.id)}
+        onToggleExpand={phoneDrawer ? undefined : () => actions.toggleThread(tree.id)}
         onZoom={() => actions.zoomRow(tree.rootNodeId)}
         actions={{
           activateTree: actions.activateTree,
@@ -821,16 +783,12 @@ function renderThread(args: {
           moveTreeToWorkspace: actions.moveTreeToWorkspace,
         }}
         moveTargets={moveTargets}
-        indent={geom.workspaceIconSlot}
-        phoneDrawer={phoneDrawer}
       />
       {threadOpen && hasBranches && (
             <SidebarBranchGroup
               children={root.children}
               focusedNodeId={focusedNodeId}
               onOpenTree={() => actions.activateTree(tree.id)}
-              phoneDrawer={phoneDrawer}
-              baseIndent={geom.workspaceIconSlot}
               isFocused={(id) => id === focusedNodeId}
               isSelected={isBranchSelected}
               isExpanded={isBranchExpanded}

@@ -20,11 +20,22 @@ import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { TRANSITION } from '../../motion/tokens';
 import ContextMenu, { MenuPresence, menuOpenKey } from '../ContextMenu';
 import { PopoverSurface } from '../ui/Popover';
+import { InlineRenameInput } from '../ui/InlineRenameInput';
+import { buildTreeContextMenu } from '../../lib/treeContextMenu';
+import { exportPanelEvent } from '../../state/appEvents';
+import { isImeComposing } from '../../lib/ime';
 import { branchMotionAllowed, branchMotionReduced, isFreshBranch, playBranchFlight, type BranchFlightOrigin } from './branchMotion';
 import { ArtifactsIcon, BranchIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, DigestIcon, FolderOpenIcon, GlobeIcon, LockIcon, PagesIcon, PaneSwitchIcon, TerminalIcon } from './icons';
 import { TemporaryChatGlyph } from './TemporaryChat';
+import { AgentFace } from './backgroundWork/WorkFace';
 import { TerminalOffNote, useTerminalChoices } from './terminalChoices';
+import { isNodeUnread, nodeAttention, type RowAttention } from '../../state/sidebarSelectors';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
+import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
+import { UnreadDot, UNREAD_TITLE_WEIGHT } from './UnreadDot';
 import './mobile.css';
+
+const UNREAD_TITLE_STYLE: React.CSSProperties = { color: 'var(--term-fg)', fontWeight: UNREAD_TITLE_WEIGHT };
 
 /** A tap this recent is the gesture that started the branch. */
 const FLIGHT_TAP_MS = 2000;
@@ -38,6 +49,8 @@ interface TitleMenuProps {
   title: string;
   titlePaneId?: string;
   temporary?: boolean;
+  /** The Run this chat was opened from: its face stands before the title. */
+  agentRun?: string;
   drawerOpen?: boolean;
   page: PageId;
   onNav: (page: PageId) => void;
@@ -48,15 +61,16 @@ interface TitleMenuProps {
   toggleArtifacts: () => void;
 }
 
-export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, page, onNav, workspaceControls,
+export function MobilePaneSwitcher({ title, titlePaneId, temporary, agentRun, drawerOpen, page, onNav, workspaceControls,
   digestEnabled, unreadDigest, artifactsAsPages, toggleArtifacts }: TitleMenuProps) {
-  const { activeProject } = useChatProjects();
+  const { activeProject, focusedNodeId } = useChatProjects();
   const { openPanes, tabPanes, focusedPane, paneItems = {} } = useChatPanes();
-  const { openPane, focusPane, closePane, openLauncherPane, activateLauncherPane, openReviewPane, openTerminalPane, createBlankChild } = useChatActions();
+  const actions = useChatActions();
+  const { openPane, focusPane, closePane, openLauncherPane, activateLauncherPane, openReviewPane, openTerminalPane, createBlankChild } = actions;
   const readNode = useChatNodeReader();
   const [open, setOpen] = useState(false);
-  // An open pane's own menu (a long press on its row): what a tab's menu offers.
-  const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number; inTree?: boolean } | null>(null);
+  const [renamingNodeId, setRenamingNodeId] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const paneIcon = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -103,9 +117,33 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
     [rows, paneItems],
   );
   const temporaries = useStructuralSelector(temporariesSelector, shallowArrayEqual);
+  // Every branch has its own row here, so state never rolls up from its children.
+  const unreadSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>) => rows.map(row => {
+      const node = nodes[row.id];
+      return !paneItems[row.id] && !!node && isNodeUnread(node, focusedNodeId);
+    }),
+    [rows, paneItems, focusedNodeId],
+  );
+  const unreads = useStructuralSelector(unreadSelector, shallowArrayEqual);
+  const questions = useWaitingOnYouNodeIds();
+  const attentionSelector = useCallback((nodes: Record<string, ChatNodeState>): RowAttention[] => {
+    const now = Date.now();
+    return rows.map(row => paneItems[row.id] ? 'none' : nodeAttention(row.id, nodes[row.id], focusedNodeId, now, questions));
+  }, [rows, paneItems, focusedNodeId, questions]);
+  const attentions = useStructuralSelector(attentionSelector, shallowArrayEqual);
   const dismiss = (restore = true) => { setOpen(false); if (restore) trigger.current?.focus({ preventScroll: true }); };
   useEffect(() => { setOpen(false); }, [activeProject?.id, activeProject?.activeTreeId]);
-  useEffect(() => { if (!open) setRowMenu(null); }, [open]);
+  useEffect(() => { if (!open) { setRowMenu(null); setRenamingNodeId(null); } }, [open]);
+  const renameReturnFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const nodeId = renameReturnFocus.current;
+    if (nodeId && !renamingNodeId) {
+      renameReturnFocus.current = null;
+      Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button[data-pane-id]') ?? [])
+        .find(row => row.dataset.paneId === nodeId)?.focus({ preventScroll: true });
+    }
+  }, [renamingNodeId]);
 
   // A branch started in the background changes nothing on screen, so show it
   // leaving the tap for the switcher. Foreground branches push in (Dashboard).
@@ -138,11 +176,17 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
     (panel.current?.querySelector<HTMLButtonElement>('.mobile-pane-row[aria-current="page"]') ?? panel.current?.querySelector<HTMLButtonElement>('button'))?.focus({ preventScroll: true });
     const pointer = (event: PointerEvent) => {
       // A row's own menu is part of the list.
-      if ((event.target as Element | null)?.closest?.('[data-phone-menu]')) return;
-      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false);
+      if ((event.target as Element | null)?.closest?.('[data-phone-menu], [role="menu"]')) return;
+      if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) {
+        // Save an inline edit before unmounting it, even when the tap cannot take focus.
+        panel.current?.querySelector<HTMLInputElement>('.mobile-pane-rename')?.blur();
+        setOpen(false);
+      }
     };
     const key = (event: KeyboardEvent) => {
-      if (document.querySelector('[data-phone-menu]:not([aria-hidden="true"])')) return;
+      if (document.querySelector('[data-phone-menu]:not([aria-hidden="true"]), [role="menu"]:not([aria-hidden="true"])')) return;
+      // The field owns Escape and caret keys, including IME composition.
+      if ((event.target as Element | null)?.closest?.('.mobile-pane-rename')) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss(); }
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button:not(.mobile-pane-close)') ?? []);
@@ -157,7 +201,18 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
     return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key, true); };
   }, [open]);
   const working = rows.some((row, index) => row.id !== focusedPane && statuses[index] === 'streaming');
+  const waiting = rows.some((row, index) => row.id !== focusedPane && attentions[index] === 'waiting');
   const returnToChat = () => { if (page !== 'dashboard') onNav('dashboard'); };
+  const openRow = (nodeId: string) => {
+    if (panes.includes(nodeId)) focusPane(nodeId); else openPane(nodeId);
+    returnToChat(); dismiss();
+  };
+  const treeMenuSections = rowMenu?.inTree && activeProject
+    ? mobileTreeMenuSections(activeProject, rowMenu.id, readNode(rowMenu.id), actions, openRow, (nodeId) => {
+      setRowMenu(null);
+      setRenamingNodeId(nodeId);
+    })
+    : null;
   /** A pane chooser's choice, made here: a launcher opens and takes it, or, with none, stays to choose in. */
   const launch = (choice?: PaneLauncherChoice) => {
     try {
@@ -183,42 +238,59 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
       .then(returnToChat, openFailed);
   };
   return <>
-    <button ref={trigger} type="button" className="mobile-pane-trigger" aria-label={`Switch pane or view, ${title}`}
+    <button ref={trigger} type="button" className="mobile-pane-trigger" aria-label={`Switch pane or view, ${title}${waiting ? ', another conversation needs you' : ''}`}
       disabled={drawerOpen} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} data-working={working ? 'true' : undefined}
+      data-waiting={waiting ? 'true' : undefined}
       data-context-target={titleCanClose ? '' : undefined}
       onContextMenu={event => {
         event.preventDefault();
         if (titleCanClose) setRowMenu({ id: titlePaneId!, x: event.clientX, y: event.clientY });
       }} onClick={() => setOpen(value => !value)}>
-      <span className="mobile-pane-title">{temporary && <TemporaryChatGlyph size={16} inline />}{title}</span>
+      <span className="mobile-pane-title">{temporary && <TemporaryChatGlyph size={16} inline />}{agentRun && <span className="mobile-pane-title__face"><AgentFace seed={agentRun} size={18} /></span>}{title}</span>
       {count >= 2 && <><span ref={paneIcon} className="mobile-pane-icon"><PaneSwitchIcon size={20} liveLineClassName="mobile-pane-trigger__live" /></span>{count}</>}
-      <span className="mobile-pane-chevron" data-unread={unreadDigest || undefined}><ChevronDownIcon /></span>
+      <span className="mobile-pane-chevron" aria-hidden="true" data-unread={unreadDigest || undefined}><ChevronDownIcon /></span>
     </button>
     <AnimatePresence>{open && <PopoverSurface key="list" ref={panel} role="dialog" escapeLayer="over" aria-label="Branches and panes" left={8} right={8} top={52}
       maxHeight="calc(100dvh - 76px)" style={{ overflow: 'hidden' }} className="mobile-pane-list" glass exit={LIST_EXIT}>
       <div id={id} className="mobile-pane-menu" onBlur={event => {
         const next = event.relatedTarget as Element | null;
-        if (next && next !== trigger.current && !event.currentTarget.contains(next) && !next.closest('[data-phone-menu]')) setOpen(false);
+        if (next && next !== trigger.current && !event.currentTarget.contains(next) && !next.closest('[data-phone-menu], [role="menu"]')) setOpen(false);
       }}>
         <MenuTiles workspace={workspaceControls ? activeProject ?? undefined : undefined} page={page} onNav={onNav} digestEnabled={digestEnabled}
           unreadDigest={unreadDigest} artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts} trigger={trigger} launch={launch} openReview={() => reveal(openReviewPane)} openTerminal={() => reveal(openTerminalPane)} dismiss={dismiss} />
         <nav aria-label="Branches and panes" className="mobile-pane-rows">{rows.map((row, index) => {
           const isOpen = panes.includes(row.id);
+          const unread = unreads[index];
+          const attention = attentions[index];
+          const treeChat = row.inTree && !paneItems[row.id] && readNode(row.id)?.kind === 'chat';
+          const renaming = renamingNodeId === row.id;
+          // An input cannot be inside a button. Keep the row's box while it is renamed.
+          const RowTag = renaming ? 'div' : 'button';
+          // A waiting turn still streams; its state word takes the dot's place.
+          const running = attention === 'none' && statuses[index] === 'streaming';
           return <React.Fragment key={row.id}>
             {!row.inTree && rows[index - 1]?.inTree && <div className="michi-menu-divider" role="separator" style={{ '--m-separatorInset': '12px' } as React.CSSProperties} />}
             <div className="mobile-pane-item" data-current={focusedPane === row.id ? '' : undefined}
-            data-context-target={isOpen && !row.inTree ? '' : undefined}
+            data-context-target={!renaming && (treeChat || isOpen && !row.inTree) ? '' : undefined}
             onContextMenu={event => {
               event.preventDefault();
-              if (isOpen && !row.inTree) setRowMenu({ id: row.id, x: event.clientX, y: event.clientY });
+              if (!renaming && (treeChat || isOpen && !row.inTree)) setRowMenu({ id: row.id, x: event.clientX, y: event.clientY, inTree: treeChat });
             }}>
-            <button type="button" className="mobile-pane-row"
+            <RowTag type={renaming ? undefined : 'button'} className="mobile-pane-row" data-pane-id={row.id}
               style={{ '--pane-depth': Math.min(row.depth, 10) } as React.CSSProperties}
               aria-current={focusedPane === row.id ? 'page' : undefined}
-              onClick={() => { if (isOpen) focusPane(row.id); else openPane(row.id); returnToChat(); dismiss(); }}>
-              <span>{temporaries[index] && <TemporaryChatGlyph size={15} inline />}{titles[index]}</span>
-              {statuses[index] !== 'idle' && <i className={statuses[index] === 'streaming' ? 'mobile-pane-status term-dot-i--run' : 'mobile-pane-status'} data-status={statuses[index]} aria-label={statuses[index] === 'streaming' ? 'Working' : 'Error'} />}
-            </button>
+              aria-label={attentionLabel([titles[index], unread && 'unread', running && 'working'], attention)}
+              onClick={() => { if (!renaming) openRow(row.id); }}>
+              {!paneItems[row.id] && <UnreadDot mark={unread ? 'self' : 'none'} />}
+              {renaming
+                ? <MobilePaneRenameInput title={titles[index]} onCommit={name => actions.renameNode(row.id, name)} onEnd={restoreFocus => {
+                  renameReturnFocus.current = restoreFocus ? row.id : null;
+                  setRenamingNodeId(null);
+                }} />
+                : <span className="mobile-pane-row-title" style={unread ? UNREAD_TITLE_STYLE : undefined}>{temporaries[index] && <TemporaryChatGlyph size={15} inline />}{titles[index]}</span>}
+              <RowAttentionChip attention={attention} />
+              {running && <i className="mobile-pane-status term-dot-i--run" data-status="streaming" aria-hidden="true" />}
+            </RowTag>
             {isOpen && !row.inTree && <button type="button" className="mobile-pane-close" aria-label={`Close ${titles[index]}`}
               onClick={event => {
                 const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('.mobile-pane-row') ?? []);
@@ -240,7 +312,8 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
         </button>}
       </div>
     </PopoverSurface>}</AnimatePresence>
-    <MenuPresence>{rowMenu && <ContextMenu key={menuOpenKey(rowMenu)} x={rowMenu.x} y={rowMenu.y} onClose={() => setRowMenu(null)} sections={[{
+    {/* Rename takes keyboard ownership at once; an exiting phone menu would still catch Escape. */}
+    {!renamingNodeId && <MenuPresence>{rowMenu && <ContextMenu key={menuOpenKey(rowMenu)} x={rowMenu.x} y={rowMenu.y} onClose={() => setRowMenu(null)} sections={treeMenuSections ?? [{
       items: [
         { id: 'close', label: 'Close', run: () => closePane(rowMenu.id) },
         {
@@ -250,9 +323,38 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
           run: () => closeOtherPanes(rowMenu.id),
         },
       ],
-    }]} />}</MenuPresence>
+    }]} />}</MenuPresence>}
     {flight && createPortal(<span ref={chip} key={flight.id} className="mobile-branch-flight" aria-hidden="true"><BranchIcon size="lg" /></span>, document.body)}
   </>;
+}
+
+/** A single conversation's menu, with no selection mode in the title list. */
+function mobileTreeMenuSections(project: Project, nodeId: string, node: ChatNodeState | undefined,
+  actions: ReturnType<typeof useChatActions>, open: (nodeId: string) => void, rename: (nodeId: string) => void) {
+  return buildTreeContextMenu({
+    project, targetId: nodeId, nodes: node ? { [nodeId]: node } : {}, selection: new Set(),
+    actions: {
+      ...actions,
+      openPane: open,
+      focusOrOpen: open,
+      beginInlineRename: rename,
+      openExportPanel: () => exportPanelEvent.dispatch({}),
+    },
+  }).map(section => ({ ...section, items: section.items.filter(item => item.id !== 'select') }));
+}
+
+function MobilePaneRenameInput({ title, onCommit, onEnd }: {
+  title: string; onCommit: (name: string) => void; onEnd: (restoreFocus: boolean) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const keyboardEnd = useRef(false);
+  useLayoutEffect(() => {
+    input.current?.focus({ preventScroll: true });
+    input.current?.select();
+  }, []);
+  return <InlineRenameInput ref={input} className="mobile-pane-rename" aria-label="Conversation title"
+    value={title} onCommit={onCommit} onEnd={() => onEnd(keyboardEnd.current)} onClick={event => event.stopPropagation()}
+    onKeyDown={event => { keyboardEnd.current = !isImeComposing(event) && (event.key === 'Enter' || event.key === 'Escape'); }} />;
 }
 
 interface MenuTilesProps {

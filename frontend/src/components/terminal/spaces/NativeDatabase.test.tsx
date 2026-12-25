@@ -100,7 +100,7 @@ describe('NativeDatabase', () => {
     expect(onAskDraft).toHaveBeenCalledWith('draft text');
   });
 
-  it('heads a Space page block with the database title and the view kind, and keeps the editing bar in the view', () => {
+  it('heads a Space page block with the database title and count, its editing tools beside them', () => {
     const boards: PageDatabase = {
       ...database,
       views: [...database.views, { id: 'board', name: 'Board', type: 'board', position: 1, config: { filters: [], match: 'all', sorts: [] } }],
@@ -109,15 +109,15 @@ describe('NativeDatabase', () => {
     const { rerender } = render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId="board" presentation="page" />);
     const root = document.querySelector<HTMLElement>('[data-native-database][data-presentation="page"]')!;
     expect(within(root).getByRole('heading', { level: 2, name: 'Plan' })).toBeTruthy();
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Board');
-    // Editing stays where it was: the view's tabs, toolbar and New are all still there.
+    expect(root.querySelector('.michi-db__heading')?.textContent).toBe('Plan1');
+    expect(root.querySelector('.michi-db-board')).toBeTruthy();
     fireEvent.click(within(root).getByRole('tab', { name: 'Table' }));
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Table');
     expect(within(root).getByRole('button', { name: 'New' })).toBeTruthy();
     expect(within(root).getByRole('checkbox', { name: 'Select Task' })).toBeTruthy();
-    // Narrow (docked) shows a board as a table and says so.
+    // Narrow (docked) shows a board as a table.
     rerender(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId="board" presentation="page" compact />);
-    expect(document.querySelector('.native-db-head__tag')?.textContent).toBe('Table');
+    expect(document.querySelector('.michi-db-board')).toBeNull();
+    expect(document.querySelector('.michi-db-table')).toBeTruthy();
   });
 
   it('offers every Michi view, and Custom… asks the page assistant to build one', () => {
@@ -125,7 +125,7 @@ describe('NativeDatabase', () => {
     const { unmount } = render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" onAskDraft={onAskDraft} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add view' }));
     const menu = screen.getByRole('menu', { name: 'Add view' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Table', 'Board', 'List', 'Timeline', 'Calendar', 'Gallery', 'Custom…']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Table', 'Board', 'List', 'Timeline', 'Calendar', 'Plan', 'Gallery', 'Custom…']);
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Custom…' }));
     expect(onAskDraft).toHaveBeenCalledWith('Make a custom view of the “Plan” database that shows ');
     expect(screen.queryByRole('menu', { name: 'Add view' })).toBeNull();
@@ -145,8 +145,8 @@ describe('NativeDatabase', () => {
     expect(edit).toHaveBeenCalledWith([{ op: 'view.save', view: { id: expect.any(String), name: 'Calendar', type: 'calendar', config: { filters: [], match: 'all', sorts: [] } } }]);
   });
 
-  it('draws a list, calendar, gallery and timeline, beside the chat too', () => {
-    const types = ['list', 'calendar', 'gallery', 'timeline'] as const;
+  it('draws a list, calendar, gallery, timeline and plan, beside the chat too', () => {
+    const types = ['list', 'calendar', 'gallery', 'timeline', 'plan'] as const;
     const dated: PageDatabase = {
       ...database,
       columns: [...database.columns, { id: 'due', name: 'Due', type: 'date' }],
@@ -154,15 +154,12 @@ describe('NativeDatabase', () => {
       rows: [{ ...database.rows[0]!, values: { title: 'Task', due: '2026-10-21' } }],
     };
     hook.mockReturnValue({ database: dated, status: 'ready', error: null, stale: false, refresh: vi.fn(), edit: vi.fn() });
-    const drawn = { list: '.michi-db-list', calendar: '.michi-cal', gallery: '.michi-db-gallery', timeline: '.michi-db-timeline' };
-    const label = { list: 'List', calendar: 'Calendar', gallery: 'Gallery', timeline: 'Timeline' };
+    const drawn = { list: '.michi-db-list', calendar: '.michi-cal', gallery: '.michi-db-gallery', timeline: '.michi-db-timeline', plan: '.michi-db-plan' };
     for (const type of types) {
       const { rerender, unmount } = render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId={type} presentation="page" />);
       expect(document.querySelector(drawn[type]), type).toBeTruthy();
-      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(label[type]);
       rerender(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId={type} presentation="page" compact />);
       expect(document.querySelector(drawn[type]), type).toBeTruthy();
-      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(label[type]);
       unmount();
     }
   });
@@ -175,7 +172,7 @@ describe('NativeDatabase', () => {
     render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId="board" compact />);
     expect(document.querySelector('.michi-db-table')).toBeTruthy();
     expect(document.querySelector('.michi-db-board')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'More for Board' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Board' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
     expect(edit).toHaveBeenCalledWith([{ op: 'view.save', view: { id: expect.any(String), name: 'Board copy', type: 'board', config } }]);
   });
@@ -183,7 +180,8 @@ describe('NativeDatabase', () => {
   it('adds no heading outside a Space page', () => {
     render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" />);
     expect(document.querySelector('[data-native-database]')?.getAttribute('data-presentation')).toBeNull();
-    expect(document.querySelector('.native-db-head')).toBeNull();
+    expect(document.querySelector('.michi-db__heading')).toBeNull();
+    expect(screen.queryByRole('heading')).toBeNull();
   });
 });
 
@@ -195,15 +193,14 @@ const taskDb: PageDatabase = {
 const waitingCard: ThreadCardItem = { nodeId: 'n1', workspaceId: 'ws-1', title: 'Schema naming', state: 'waiting', summary: 'Which one?', at: 5, messageId: null };
 
 describe('NativeDatabase as a task board', () => {
-  it('heads the board with its own title, count and view, and opens a linked conversation from its card', async () => {
+  it('heads the board with its own title and count, and opens a linked conversation from its card', async () => {
     vi.mocked(fetchThreadStates).mockResolvedValue([waitingCard]);
     hook.mockReturnValue({ database: taskDb, status: 'ready', error: null, stale: false, refresh: vi.fn(), edit: vi.fn() });
     const onOpenThread = vi.fn();
     render(<NativeDatabase databaseId="db-tasks" workspaceId="ws-1" connectionId="local" viewId="tasks-board" presentation="page" heading="Release tasks" onOpenThread={onOpenThread} />);
     const root = document.querySelector<HTMLElement>('[data-native-database][data-tasks]')!;
     expect(within(root).getByRole('heading', { level: 2, name: 'Release tasks' })).toBeTruthy();
-    expect(root.querySelector('.native-db-head__count')?.textContent).toBe('1');
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Board');
+    expect(root.querySelector('.michi-db__heading')?.textContent).toBe('Release tasks1');
     fireEvent.click(await within(root).findByTitle('Schema naming'));
     expect(onOpenThread).toHaveBeenCalledWith(waitingCard);
     expect(fetchThreadStates).toHaveBeenCalledWith('local', { nodeIds: ['n1'], signal: expect.any(AbortSignal) });

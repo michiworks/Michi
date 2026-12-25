@@ -5,6 +5,7 @@ import { MichiBlock } from './MichiBlock';
 import type { MichiBlockCtx } from './blockTypes';
 import { MichiMantine } from './mantine/MichiMantine';
 import { chartSample } from './vendor-blocks/src/desk/component-samples';
+import { barValuesFit, type ChartData } from './vendor-blocks/src/desk/blocks/catalog/chart/kinds';
 import { CHART_KINDS, CHART_KIND_LABELS } from './vendor-blocks/shared/desk-catalog/index';
 
 vi.mock('../../../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <div data-testid="md">{text}</div> }));
@@ -60,4 +61,19 @@ describe('Desk-drawn chart block', () => {
     expect(label?.textContent).toBe('Chart · Weekly');
     expect(container.querySelector('.desk-chart')).toBeNull();
   });
+});
+
+describe('values over the bars in a conversation', () => {
+  const bars = (ys: number[][], extra = {}) => ({ type: 'chart', kind: 'bar', title: 'T', ...extra,
+    series: ys.map((values, i) => ({ label: `S${i}`, points: values.map((y, j) => ({ x: `d${j}`, y })) })) }) as unknown as ChartData;
+
+  it.each([
+    ['two short series', bars([[12, 18], [4, 7]]), 640, true],
+    ['the same on too narrow a box', bars([[12, 18], [4, 7]]), 60, false],
+    ['one series of long values', bars([[12000, 18000]]), 640, true],
+    ['two series whose values touch', bars([[12000, 18000], [4000, 7000]]), 640, false],
+    ['a stack', bars([[1, 2], [3, 4]], { stacked: true }), 640, false],
+    ['a value below zero', bars([[1, -2]]), 640, false],
+    ['a box not measured yet', bars([[1, 2]]), 0, false],
+  ])('%s', (_name, chart, width, fits) => expect(barValuesFit(chart, width, 13)).toBe(fits));
 });

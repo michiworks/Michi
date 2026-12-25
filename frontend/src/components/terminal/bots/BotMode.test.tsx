@@ -1,180 +1,135 @@
-import { useReducer } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useEffect, useReducer, useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { botTaskKey, type BotTaskRef } from 'michi-shared';
-import {
-  BOT_FOCUS_MAIN, INITIAL_BOT_ROUTE, botBranchKey, botRouteReducer, type BotRouteAction, type BotRouteState,
-} from '../../../state/bots/botRoute';
-import { BotMode, type BotModeLayout, type BotModeSlots } from './BotMode';
+import { INITIAL_BOT_ROUTE, botRouteReducer, type BotRouteAction, type BotRouteState } from '../../../state/bots/botRoute';
+import { PrefsProvider } from '../../../state/prefs';
+import { BotMode, type BotModeSlots } from './BotMode';
 
-const task = (rowId: string): BotTaskRef => ({ workspaceId: 'w1', databaseId: 'tasks', rowId });
-const A = task('a');
-const B = task('b');
-const C = task('c');
-
-const LAYOUT: BotModeLayout = { widthMode: 'half', defaultPaneWidth: 600, reduceMotion: false };
-
-/** Stand-ins for what the other lanes fill: each says what it was asked to show. */
+const unmounted = vi.fn();
+/** A Bot's conversation with a draft of its own, as the composer keeps one. */
+function Chat({ botId }: { botId: string }) {
+  const [draft, setDraft] = useState('');
+  useEffect(() => () => unmounted(botId), [botId]);
+  return <label>Chat of {botId}<input value={draft} onChange={(event) => setDraft(event.target.value)} /></label>;
+}
 const slots: BotModeSlots = {
-  botList: <div>Bot list</div>,
-  mainChat: (botId) => <div>Main chat of {botId}</div>,
-  mainCaption: (botId) => <span>{botId}</span>,
-  task: (ref, view) => <div>Task {ref.rowId} in {view.placement}{view.backPage ? `, back to ${view.backPage.kind}` : ''}</div>,
-  taskCaption: (ref) => <span>Caption {ref.rowId}</span>,
-  branch: (nodeId, view) => <div>Branch {nodeId} in {view.placement}{view.backPage ? `, back to ${view.backPage.kind}` : ''}</div>,
-  tasks: (botId) => <div>Tasks of {botId}</div>,
-  ledger: (botId) => <div>Ledger of {botId}</div>,
+  list: <div>Bot list</div>,
+  main: (botId) => <Chat botId={botId} />,
+  side: (page) => <div>{page.kind === 'task' ? `Task ${page.taskId} at ${page.stepId}` : page.kind === 'conversation' ? `Conversation ${page.nodeId}` : 'About'}</div>,
+  newBot: <div>New Bot form</div>,
   empty: 'No Bots yet',
 };
 
-const route = (actions: BotRouteAction[]) => actions.reduce(botRouteReducer, INITIAL_BOT_ROUTE);
-const builder = route([{ type: 'selectBot', botId: 'builder' }]);
+const run = (...actions: BotRouteAction[]) => actions.reduce(botRouteReducer, INITIAL_BOT_ROUTE);
+const BUILDER: BotRouteAction = { type: 'bot', botId: 'builder' };
+const TASK: BotRouteAction = { type: 'task', taskId: 'a', stepId: 's1', botId: 'builder' };
+const RAW: BotRouteAction = { type: 'over', page: { kind: 'conversation', nodeId: 'n1' } };
 
-let dispatched: BotRouteAction[] = [];
-let send: (action: BotRouteAction) => void = () => {};
-function Harness({ initial, phone = false, layout = LAYOUT }: { initial: BotRouteState; phone?: boolean; layout?: BotModeLayout }) {
-  const [state, dispatch] = useReducer(botRouteReducer, initial);
-  send = (action) => { dispatched.push(action); dispatch(action); };
-  return <BotMode route={state} dispatch={send} phone={phone} slots={slots} layout={layout} />;
+let dispatch: (action: BotRouteAction) => void = () => {};
+const send = (action: BotRouteAction) => act(() => dispatch(action));
+function Harness({ initial, phone = false, reduceMotion = false }: { initial: BotRouteState; phone?: boolean; reduceMotion?: boolean }) {
+  const [route, next] = useReducer(botRouteReducer, initial);
+  dispatch = next;
+  return <BotMode route={route} phone={phone} reduceMotion={reduceMotion} slots={slots} />;
 }
+const draft = () => screen.getByLabelText('Chat of builder') as HTMLInputElement;
+const at = (kind: string) => document.querySelector<HTMLElement>(`[data-bot-page="${kind}"], [data-bot-panel="${kind}"]`);
+const hidden = (element: HTMLElement | null) => !!element && !element.hasAttribute('data-shown') && element.hasAttribute('inert') && element.getAttribute('aria-hidden') === 'true';
+const shown = () => [...document.querySelectorAll<HTMLElement>('[data-shown]')].map((element) => element.dataset.botPage ?? element.dataset.botPanel);
 
-const pane = (id: string) => document.querySelector<HTMLElement>(`[data-bot-pane="${id}"]`)!;
-const page = (kind: string) => document.querySelector<HTMLElement>(`[data-bot-page="${kind}"]`);
-
-afterEach(() => {
-  dispatched = [];
-  vi.restoreAllMocks();
-});
+beforeEach(() => { unmounted.mockClear(); });
 
 describe('BotMode on a desktop', () => {
-  it('says there is no Bot before one is chosen, with no panel and no Bot list of its own', () => {
+  it('says there is no Bot before one is chosen, with no list of its own', () => {
     render(<Harness initial={INITIAL_BOT_ROUTE} />);
     expect(screen.getByText('No Bots yet')).toBeTruthy();
-    expect(screen.queryByRole('complementary')).toBeNull();
     expect(screen.queryByText('Bot list')).toBeNull();
   });
 
-  it('shows the host’s main chat and its Tasks panel; the Bot list is the sidebar’s', () => {
-    render(<Harness initial={builder} />);
-    expect(within(pane('main')).getByText('Main chat of builder')).toBeTruthy();
-    expect(within(screen.getByRole('complementary', { name: 'Tasks' })).getByText('Tasks of builder')).toBeTruthy();
-    expect(screen.queryByText('Bot list')).toBeNull();
-    expect(document.querySelectorAll('[data-bot-pane]')).toHaveLength(1);
-    // The panel is open: the main chat's caption needs no button for it.
-    expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
-  });
-
-  it('shows a task in the panel beside the main chat, with where its Back leads', () => {
-    render(<Harness initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openPanel', panel: 'tasks' }, { type: 'openTask', task: A }])} />);
-    expect(within(screen.getByRole('complementary', { name: 'Task' })).getByText('Task a in panel, back to tasks')).toBeTruthy();
-    expect(screen.getByText('Main chat of builder')).toBeTruthy();
-    expect(screen.queryByText('Tasks of builder')).toBeNull();
-  });
-
-  it('shows a branch in the panel as it shows a task: the main chat and the panes beside it stay, and it takes focus when pressed', () => {
-    render(<Harness initial={route([
-      { type: 'selectBot', botId: 'builder' }, { type: 'openTask', task: A }, { type: 'promoteTask', task: A },
-      { type: 'openTask', task: B }, { type: 'openBranch', nodeId: 'n-branch' },
-    ])} />);
-    const panel = screen.getByRole('complementary', { name: 'Branch' });
-    expect(panel.getAttribute('data-bot-panel')).toBe('branch');
-    expect(within(panel).getByText('Branch n-branch in panel, back to task')).toBeTruthy();
-    expect(document.querySelector(`[data-bot-entry="panel:${botBranchKey('n-branch')}"]`)).toBeTruthy();
-    expect(screen.getByText('Main chat of builder')).toBeTruthy();
-    expect([...document.querySelectorAll<HTMLElement>('[data-bot-pane]')].map((element) => element.dataset.botPane)).toEqual(['main', botTaskKey(A)]);
-
-    act(() => { send({ type: 'focus', target: BOT_FOCUS_MAIN }); });
-    dispatched = [];
-    fireEvent.mouseDown(within(panel).getByText(/Branch n-branch/));
-    expect(dispatched).toEqual([{ type: 'focus', target: { nodeId: 'n-branch' } }]);
-    expect(pane('main').hasAttribute('data-focused')).toBe(false);
-    // Its Back returns the panel to the task it was opened over.
-    act(() => { send({ type: 'back' }); });
-    expect(within(screen.getByRole('complementary', { name: 'Task' })).getByText(/Task b in panel/)).toBeTruthy();
-  });
-
-  it('shows the ledger in the panel', () => {
-    render(<Harness initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openPanel', panel: 'ledger' }])} />);
-    expect(within(screen.getByRole('complementary', { name: 'Ledger' })).getByText('Ledger of builder')).toBeTruthy();
-  });
-
-  it('puts promoted tasks beside the main chat, each with its caption and Close pane', () => {
-    render(<Harness initial={route([
-      { type: 'selectBot', botId: 'builder' },
-      { type: 'openTask', task: A }, { type: 'promoteTask', task: A },
-      { type: 'openTask', task: B }, { type: 'promoteTask', task: B },
-    ])} />);
-    const panes = [...document.querySelectorAll<HTMLElement>('[data-bot-pane]')].map((element) => element.dataset.botPane);
-    expect(panes).toEqual(['main', botTaskKey(A), botTaskKey(B)]);
-    expect(within(pane(botTaskKey(A))).getByText('Task a in pane')).toBeTruthy();
-    expect(within(pane(botTaskKey(A))).getByText('Caption a')).toBeTruthy();
-    expect(pane(botTaskKey(B)).hasAttribute('data-focused')).toBe(true);
-    expect(pane('main').hasAttribute('data-focused')).toBe(false);
-    // The main chat has no Close: it is never replaced or closed.
-    expect(within(pane('main')).queryByRole('button', { name: 'Close pane' })).toBeNull();
-
-    fireEvent.click(within(pane(botTaskKey(A))).getByRole('button', { name: 'Close pane' }));
-    expect(dispatched).toContainEqual({ type: 'closePane', task: A });
-    expect(pane(botTaskKey(A))).toBeNull();
-    expect(screen.getByText('Task b in pane')).toBeTruthy();
-  });
-
-  it('gives focus to the conversation pressed', () => {
-    render(<Harness initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openTask', task: A }, { type: 'promoteTask', task: A }])} />);
-    expect(pane(botTaskKey(A)).hasAttribute('data-focused')).toBe(true);
-    fireEvent.mouseDown(screen.getByText('Main chat of builder'));
-    expect(dispatched).toContainEqual({ type: 'focus', target: BOT_FOCUS_MAIN });
-    expect(pane('main').hasAttribute('data-focused')).toBe(true);
-    fireEvent.mouseDown(screen.getByText('Task a in pane'));
-    expect(pane(botTaskKey(A)).hasAttribute('data-focused')).toBe(true);
-    // A task in the panel takes it too.
-    act(() => { send({ type: 'openTask', task: B }); send({ type: 'focus', target: BOT_FOCUS_MAIN }); });
-    dispatched = [];
-    fireEvent.mouseDown(screen.getByText('Task b in panel, back to chat'));
-    expect(dispatched).toEqual([{ type: 'focus', target: B }]);
-    expect(pane('main').hasAttribute('data-focused')).toBe(false);
-  });
-
-  it('offers Tasks on the main chat’s caption while the panel is closed', () => {
-    render(<Harness initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openPanel', panel: null }])} />);
+  it('shows a Bot’s conversation alone, and a task beside it', () => {
+    render(<Harness initial={run(BUILDER)} />);
+    expect(screen.getByRole('region', { name: 'Main chat' })).toBeTruthy();
     expect(screen.queryByRole('complementary')).toBeNull();
-    fireEvent.click(within(pane('main')).getByRole('button', { name: 'Tasks' }));
-    expect(dispatched).toEqual([{ type: 'openPanel', panel: 'tasks' }]);
-    expect(screen.getByRole('complementary', { name: 'Tasks' })).toBeTruthy();
+    send(TASK);
+    expect(within(screen.getByRole('complementary', { name: 'Details' })).getByText('Task a at s1')).toBeTruthy();
+    expect(draft()).toBeTruthy();
   });
 
-  it('keeps each pane’s width and scrolls the strip once three no longer fit (ux-guidelines:162)', () => {
-    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-    render(<Harness initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openTask', task: A }, { type: 'promoteTask', task: A }])} layout={{ ...LAYOUT, reduceMotion: true }} />);
-    const strip = document.querySelector<HTMLElement>('.bot-mode__strip')!;
-    expect(strip.style.gridTemplateColumns).toBe('500px 500px');
-    expect(strip.style.overflowX).toBe('hidden');
-    act(() => { send({ type: 'openTask', task: B }); send({ type: 'promoteTask', task: B }); });
-    expect(strip.style.gridTemplateColumns).toBe('500px 500px 500px');
-    expect(strip.style.overflowX).toBe('auto');
-    // The pane that just opened is brought into view.
-    expect(strip.scrollLeft).toBe(500);
+  it('lays a conversation over the task’s page, which stays as it was left for Back', () => {
+    render(<Harness initial={run(TASK)} />);
+    const task = at('task');
+    send(RAW);
+    expect(shown()).toEqual(['conversation']);
+    expect(at('task')).toBe(task);
+    expect(hidden(task)).toBe(true);
+    send({ type: 'back' });
+    expect(shown()).toEqual(['task']);
+    expect(at('task')).toBe(task);
+    expect(at('conversation')).toBeNull();
+  });
+
+  it('keeps the conversation mounted, its draft too, as the right column opens and closes', () => {
+    render(<Harness initial={run(BUILDER)} />);
+    fireEvent.change(draft(), { target: { value: 'half a thought' } });
+    const input = draft();
+    send(TASK);
+    send(RAW);
+    send({ type: 'close' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(draft()).toBe(input);
+    expect(draft().value).toBe('half a thought');
+    expect(unmounted).not.toHaveBeenCalled();
+  });
+
+  it('keeps one width for whatever is on the right, half until its edge is moved', () => {
+    render(<PrefsProvider><Harness initial={run(TASK)} /></PrefsProvider>);
+    const side = screen.getByRole('complementary', { name: 'Details' });
+    vi.spyOn(side, 'getBoundingClientRect').mockReturnValue({ width: 600 } as DOMRect);
+    vi.spyOn(side.parentElement!, 'clientWidth', 'get').mockReturnValue(1200);
+    const edge = screen.getByRole('separator', { name: 'Resize details' });
+    expect(side.style.width).toBe('');
+    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
+    expect(side.style.width).toBe('624px');
+    send(RAW);
+    expect(screen.getByRole('complementary', { name: 'Details' }).style.width).toBe('624px');
+    fireEvent.doubleClick(edge);
+    expect(side.style.width).toBe('');
+  });
+
+  it('zooms a page to read over the conversation, which stays mounted and out of reach until it is put back', () => {
+    render(<PrefsProvider><Harness initial={run(TASK, RAW)} /></PrefsProvider>);
+    fireEvent.change(draft(), { target: { value: 'half a thought' } });
+    const input = draft();
+    const main = document.querySelector('[data-bot-pane="main"]')!;
+    send({ type: 'zoom', on: true });
+    expect(main.hasAttribute('inert')).toBe(true);
+    expect(screen.queryByRole('separator')).toBeNull();
+    // Back leads to the task, which is not one to zoom.
+    send({ type: 'back' });
+    expect(main.hasAttribute('inert')).toBe(false);
+    expect(draft()).toBe(input);
+    expect(draft().value).toBe('half a thought');
+  });
+
+  it('gives New Bot the whole area', () => {
+    render(<Harness initial={run(TASK, { type: 'new' })} />);
+    expect(screen.getByText('New Bot form')).toBeTruthy();
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.queryByText(/^Chat of/)).toBeNull();
   });
 
   it('fades in what arrives after the first render, and nothing under reduced motion', () => {
     const animate = vi.fn(() => ({}) as Animation);
     HTMLElement.prototype.animate = animate;
     try {
-      const view = render(<Harness initial={builder} />);
+      const view = render(<Harness initial={run(BUILDER)} />);
       expect(animate, 'what is there at mount renders settled').not.toHaveBeenCalled();
-      act(() => { send({ type: 'openTask', task: A }); });
-      expect(animate).toHaveBeenCalledTimes(1);
-      expect(animate.mock.contexts[0]).toBe(document.querySelector(`[data-bot-entry="panel:${botTaskKey(A)}"]`));
-      expect(animate.mock.calls[0]).toEqual([[{ opacity: 0 }, { opacity: 1 }], expect.objectContaining({ duration: 120 })]);
-      act(() => { send({ type: 'promoteTask', task: A }); });
-      // The new pane and the list the panel returned to; the main chat does not fade again.
-      expect(animate.mock.contexts.slice(1).map((element) => (element as HTMLElement).dataset.botEntry).sort())
-        .toEqual([botTaskKey(A), 'panel:tasks'].sort());
+      send(TASK);
+      expect(animate.mock.contexts).toEqual([at('task')]);
       view.unmount();
-
       animate.mockClear();
-      render(<Harness initial={builder} layout={{ ...LAYOUT, reduceMotion: true }} />);
-      act(() => { send({ type: 'openTask', task: C }); });
+      render(<Harness initial={run(BUILDER)} reduceMotion />);
+      send(TASK);
       expect(animate).not.toHaveBeenCalled();
     } finally {
       delete (HTMLElement.prototype as { animate?: unknown }).animate;
@@ -183,70 +138,34 @@ describe('BotMode on a desktop', () => {
 });
 
 describe('BotMode on a phone', () => {
-  const hidden = (element: HTMLElement | null) => !!element && !element.hasAttribute('data-shown') && element.hasAttribute('inert') && element.getAttribute('aria-hidden') === 'true';
-  const shownPages = () => [...document.querySelectorAll<HTMLElement>('[data-bot-page][data-shown]')].map((element) => element.dataset.botPage);
-
-  it('starts on the Bot list', () => {
+  it('starts on the list, not on an empty area', () => {
     render(<Harness phone initial={INITIAL_BOT_ROUTE} />);
-    expect(shownPages()).toEqual(['bots']);
-    expect(within(page('bots')!).getByText('Bot list')).toBeTruthy();
+    expect(shown()).toEqual(['list']);
     expect(screen.queryByText('No Bots yet')).toBeNull();
   });
 
-  it('shows one page at a time: the main chat over the Bot list, with Tasks one tap away', () => {
-    render(<Harness phone initial={builder} />);
-    expect(shownPages()).toEqual(['chat']);
-    expect(within(page('chat')!).getByText('Main chat of builder')).toBeTruthy();
-    expect(hidden(page('bots'))).toBe(true);
-    // No panel beside the chat, and no panes.
-    expect(screen.queryByRole('complementary')).toBeNull();
+  it('steps back one page at a time: conversation, task, chat, list, each as it was left', () => {
+    render(<Harness phone initial={run(BUILDER)} />);
+    fireEvent.change(draft(), { target: { value: 'half a thought' } });
+    send(TASK);
+    send(RAW);
+    const [chat, task] = [at('chat'), at('task')];
     expect(document.querySelector('[data-bot-pane]')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
-    expect(dispatched).toEqual([{ type: 'openPanel', panel: 'tasks' }]);
-    expect(shownPages()).toEqual(['tasks']);
-    expect(within(page('tasks')!).getByText('Tasks of builder')).toBeTruthy();
-    expect(hidden(page('chat'))).toBe(true);
+    expect([hidden(at('list')), hidden(chat), hidden(task)]).toEqual([true, true, true]);
+    const walked = [shown()];
+    for (let i = 0; i < 3; i += 1) {
+      send({ type: 'back' });
+      walked.push(shown());
+      if (i === 0) expect(at('task')).toBe(task);
+      if (i === 1) expect([at('chat'), draft().value]).toEqual([chat, 'half a thought']);
+    }
+    expect(walked).toEqual([['conversation'], ['task'], ['chat'], ['list']]);
   });
 
-  it('keeps the pages under the top one mounted, so Back finds Tasks and the chat as they were left', () => {
-    render(<Harness phone initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openPanel', panel: 'tasks' }])} />);
-    const tasks = page('tasks')!;
-    const chat = page('chat')!;
-    act(() => { send({ type: 'openTask', task: A }); });
-    expect(shownPages()).toEqual(['task']);
-    expect(screen.getByText('Task a in page')).toBeTruthy();
-    expect(page('tasks')).toBe(tasks);
-    expect(hidden(tasks)).toBe(true);
-
-    act(() => { send({ type: 'back' }); });
-    expect(shownPages()).toEqual(['tasks']);
-    expect(page('tasks')).toBe(tasks);
-    expect(page('task')).toBeNull();
-    act(() => { send({ type: 'back' }); });
-    expect(shownPages()).toEqual(['chat']);
-    expect(page('chat')).toBe(chat);
-    act(() => { send({ type: 'back' }); });
-    expect(shownPages()).toEqual(['bots']);
-  });
-
-  it('pushes a branch as a page over the task it was opened from, and Back returns to that task as it was left', () => {
-    render(<Harness phone initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openPanel', panel: 'tasks' }, { type: 'openTask', task: A }])} />);
-    const task = page('task')!;
-    act(() => { send({ type: 'openBranch', nodeId: 'n-branch' }); });
-    expect(shownPages()).toEqual(['branch']);
-    expect(within(page('branch')!).getByText('Branch n-branch in page')).toBeTruthy();
-    expect(page('task')).toBe(task);
-    expect(hidden(task)).toBe(true);
-    act(() => { send({ type: 'back' }); });
-    expect(shownPages()).toEqual(['task']);
-    expect(page('task')).toBe(task);
-    expect(page('branch')).toBeNull();
-  });
-
-  it('shows a promoted task as a page, never as a pane', () => {
-    render(<Harness phone initial={route([{ type: 'selectBot', botId: 'builder' }, { type: 'openTask', task: A }, { type: 'promoteTask', task: A }, { type: 'openTask', task: A }])} />);
-    expect(shownPages()).toEqual(['task']);
-    expect(document.querySelector('[data-bot-pane]')).toBeNull();
+  it('puts New Bot over the page it was opened from', () => {
+    render(<Harness phone initial={run(BUILDER, { type: 'new' })} />);
+    expect(shown()).toEqual(['new']);
+    send({ type: 'back' });
+    expect(shown()).toEqual(['chat']);
   });
 });

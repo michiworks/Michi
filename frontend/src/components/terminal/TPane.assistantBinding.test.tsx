@@ -72,6 +72,7 @@ vi.mock('../ContextMenu', async (importOriginal) => ({
 vi.mock('../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <span>{text}</span> }));
 
 import TPane from './TPane';
+import { pickEffort } from './modelPickerTestUtils';
 import * as api from '../../services/api';
 import { fetchAssistant, updateAssistantSettings } from '../../services/api/assistant';
 import { ChatProvider, useChatActions, useChatStore, useChatNodesSnapshot } from '../../state/chatStore';
@@ -153,7 +154,8 @@ describe('TPane — the assistant runs on its conversation\'s own settings', () 
     // A pick in the composer is saved for this conversation, never as the global or Meta agent settings.
     const saved = { ...INFO, conversation: { ...INFO.conversation, reasoning: 'high' as const }, conversationFollowsGlobal: false };
     vi.mocked(updateAssistantSettings).mockResolvedValue(saved);
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'High' }));
+    await screen.findByRole('slider', { name: 'Thinking effort' });
+    pickEffort('High');
     await waitFor(() => expect(updateAssistantSettings).toHaveBeenCalledWith({ reasoning: 'high', nodeId: 'n-sys' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /^Model settings: / }).getAttribute('aria-label')).toMatch(/High effort/));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });

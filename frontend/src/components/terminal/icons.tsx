@@ -3,8 +3,8 @@ import type { DelegationAccess } from 'michi-shared';
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
-  AtSign, Bell, BellOff, BellRing, Brain, Calendar, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
-  CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Gauge, Ghost,
+  AtSign, Bell, BellOff, BellRing, Brain, Calendar, CalendarRange, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
+  CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Folders, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound, Laptop,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
   Mic, Minus, Monitor, MoveRight, Network, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
@@ -97,33 +97,6 @@ export function HomeIcon({ size, ...rest }: IconProps) {
       <path d="M2.5 8 L8 3 L13.5 8" />
       <path d="M4 7.4 V13 H12 V7.4" />
       <path d="M6.8 13 V9.8 H9.2 V13" />
-    </svg>
-  );
-}
-
-export function MapIcon({ size, ...rest }: IconProps) {
-  // Top-down node graph — a root branching to two children: the dagre topology at a glance.
-  return (
-    <svg {...base(size, rest)}>
-      <circle cx="8" cy="3.4" r="1.5" />
-      <circle cx="4" cy="12.6" r="1.5" />
-      <circle cx="12" cy="12.6" r="1.5" />
-      <path d="M8 4.9V7.4" />
-      <path d="M8 7.4H4V11.1" />
-      <path d="M8 7.4H12V11.1" />
-    </svg>
-  );
-}
-
-export function BranchesIcon({ size, ...rest }: IconProps) {
-  // Vertical timeline — a spine with filled beads and body lines: read the branch log top to bottom.
-  return (
-    <svg {...base(size, rest)}>
-      <path d="M4 3.5V12.5" />
-      <path d="M7 4h5M7 8h4M7 12h5" />
-      <circle cx="4" cy="4" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="4" cy="8" r="1.2" fill="currentColor" stroke="none" />
-      <circle cx="4" cy="12" r="1.2" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -269,15 +242,6 @@ export function TaskItemIcon({ size, ...rest }: IconProps) {
   );
 }
 
-/** Nobody is on it (closed, not started): the empty ring. */
-export function EmptyRingIcon({ size, ...rest }: IconProps) {
-  return (
-    <svg {...base(size, rest, LINK_GRID)}>
-      <circle cx="7" cy="7" r="5" />
-    </svg>
-  );
-}
-
 export function RetryIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
@@ -347,6 +311,15 @@ export function CheckIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
       <path d="M3 8.5l3.5 3.5L13 5" />
+    </svg>
+  );
+}
+
+/** A step of a reply's list: still to do (a ring), or under way or blocked (a dot; its row gives the colour). */
+export function StepMarkIcon({ filled, size, ...rest }: FilledIconProps) {
+  return (
+    <svg {...base(size, rest, 16)}>
+      {filled ? <circle cx="8" cy="8" r="4" fill="currentColor" stroke="none" /> : <circle cx="8" cy="8" r="3.75" />}
     </svg>
   );
 }
@@ -981,6 +954,7 @@ export const BellRingIcon = fromLucide(BellRing, 'BellRingIcon');
 export const BellOffIcon = fromLucide(BellOff, 'BellOffIcon');
 export const BrainIcon = fromLucide(Brain, 'BrainIcon');
 export const CalendarIcon = fromLucide(Calendar, 'CalendarIcon');
+export const CalendarRangeIcon = fromLucide(CalendarRange, 'CalendarRangeIcon');
 export const ChartIcon = fromLucide(ChartColumn, 'ChartIcon');
 /** Close every fold of a list; ExpandAllIcon opens them. */
 export const CollapseAllIcon = fromLucide(ChevronsDownUp, 'CollapseAllIcon');
@@ -1030,6 +1004,8 @@ export const EyeOffIcon = fromLucide(EyeOff, 'EyeOffIcon');
 export const FilePlusIcon = fromLucide(FilePlus, 'FilePlusIcon');
 export const FlagIcon = fromLucide(Flag, 'FlagIcon');
 export const FolderInputIcon = fromLucide(FolderInput, 'FolderInputIcon');
+/** Every project: where a Bot that is not tied to one works. */
+export const FoldersIcon = fromLucide(Folders, 'FoldersIcon');
 export const GanttIcon = fromLucide(ChartGantt, 'GanttIcon');
 export const GaugeIcon = fromLucide(Gauge, 'GaugeIcon');
 export const GripIcon = fromLucide(GripVertical, 'GripIcon');

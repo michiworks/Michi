@@ -77,7 +77,7 @@ const SELF_SCOPED = new Set([
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',
     'set_follow_ups', 'report_conversation_no_change',
-    'ask_user', 'show_blocks', 'show_to_user', 'send_to_thread', 'memory_search', 'memory_save', 'memory_update', 'memory_delete',
+    'ask_user', 'show_blocks', 'show_to_user', 'steps', 'send_to_thread', 'memory_search', 'memory_save', 'memory_update', 'memory_delete',
     'list_ready_models', 'propose_multi_model_plan', 'propose_delegation_policy',
     'companion_items', 'companion_item', 'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes',
     'companion_goal_progress', 'companion_edit_goal', 'companion_edit_watch', 'companion_propose', 'companion_set_name',
@@ -257,7 +257,7 @@ describe('the chat policy by consequence (D19, Q26)', () => {
             resolveChatPolicy(owner, null, name, false, turnMode, false, { input: { task: 't' } }) === 'ask');
         assert.deepEqual(onPi('yolo'), [], 'the user\'s own turn follows its mode');
         noteMichiStartedTurn(node, 'turn-pi');
-        const expected = ['maintenance_call_tool', 'send_agent_input', 'spawn_agent', 'spawn_branches'];
+        const expected = ['create_routine', 'maintenance_call_tool', 'send_agent_input', 'spawn_agent', 'spawn_branches'];
         for (const turnMode of ['ask', 'trust', 'yolo'] as const) assert.deepEqual(onPi(turnMode), expected, turnMode);
         assert.deepEqual(starts.filter((name) => taintedMichiToolGate(node, name).kind === 'ask'), expected, 'the dispatch');
         assert.equal(forcedChatDecision(owner, 'spawn_agent', { input: { task: 't' } })?.reason, TAINTED_TOOL_ASK_REASON);

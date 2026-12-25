@@ -373,7 +373,7 @@ async function expectGrowAndFade(page: Page, trigger: Locator, surface: Locator,
   await expect(page.locator('[data-menu-motion="grow"]')).toHaveCount(0);
 }
 
-test('the Trash ⋯ menu (ActionMenu) and a database Filter panel (DbPopover) grow in and fade out like the right-click menu', async ({ page }) => {
+test('the Trash ⋯ menu (ActionMenu) and a database Filter by menu (DbPopover) grow in and fade out like the right-click menu', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const now = Date.now();
   const workspace = {
@@ -427,5 +427,5 @@ test('the Trash ⋯ menu (ActionMenu) and a database Filter panel (DbPopover) gr
   if (!(await pageRow.isVisible())) await sidebar.getByRole('button', { name: 'Expand Menus', exact: true }).click();
   await pageRow.click();
   await page.locator('[data-tasks]').hover();
-  await expectGrowAndFade(page, page.getByRole('button', { name: 'Filter', exact: true }), page.getByRole('dialog', { name: 'Filter' }));
+  await expectGrowAndFade(page, page.getByRole('button', { name: 'Filter', exact: true }), page.getByRole('menu', { name: 'Filter by' }));
 });

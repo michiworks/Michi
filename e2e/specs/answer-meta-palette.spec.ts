@@ -139,7 +139,8 @@ test.describe('command palette', () => {
     await expect(recent).toHaveCount(1);
     await expect(recent.first()).toContainText('Train tickets');
     await expect(recent.first().locator('.michi-menu-where')).toHaveText('Tokyo trip');
-    await expect(dialog.locator('.palette-hints')).toHaveText('↑↓move↵openescclose');
+    // No key hints under the list (owner 2026-12-23).
+    await expect(dialog.locator('.palette-hints, .ui-key-hints')).toHaveCount(0);
 
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);

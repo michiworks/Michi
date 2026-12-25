@@ -13,17 +13,22 @@ const state = vi.hoisted(() => ({
   panes: [] as string[], items: {} as Record<string, PaneItem>, focused: 'root', open: vi.fn(), focus: vi.fn(), close: vi.fn(),
   launcher: vi.fn(), activate: vi.fn(), list: vi.fn(), review: vi.fn(), terminal: vi.fn(), branch: vi.fn(),
   electron: null as { listDirectory?: () => void } | null, tabs: undefined as string[] | undefined,
+  questions: new Set<string>(),
+  rename: vi.fn(), pin: vi.fn(), unpin: vi.fn(), archive: vi.fn(), deleteNode: vi.fn(), trim: vi.fn(), extract: vi.fn(),
 }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: () => state.electron }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('../../services/api/terminals', () => ({ listTerminals: state.list }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => state.questions }));
 vi.mock('../../state/chatStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../../state/chatStore')>();
-  return { ...actual, useChatProjects: () => ({ activeProject: state.project }),
+  return { ...actual, useChatProjects: () => ({ activeProject: state.project, focusedNodeId: state.items[state.focused] ? null : state.focused }),
     useChatPanes: () => ({ openPanes: state.panes, tabPanes: state.tabs, focusedPane: state.focused, paneItems: state.items }),
     useChatActions: () => ({ openPane: state.open, focusPane: state.focus, closePane: state.close,
       openLauncherPane: state.launcher, activateLauncherPane: state.activate,
-      openReviewPane: state.review, openTerminalPane: state.terminal, createBlankChild: state.branch }),
+      openReviewPane: state.review, openTerminalPane: state.terminal, createBlankChild: state.branch,
+      renameNode: state.rename, pinNode: state.pin, unpinNode: state.unpin, archiveNode: state.archive,
+      deleteNode: state.deleteNode, trimNode: state.trim, extractNodeTree: state.extract }),
     useChatNodeReader: () => (id: string) => state.nodes[id],
     useStructuralSelector: (selector: (nodes: typeof state.nodes) => unknown) => selector(state.nodes),
   };
@@ -33,6 +38,8 @@ const menuProps = { title: 'root', titlePaneId: 'root', page: 'dashboard' as con
 vi.mock('./backgroundWork/BackgroundWorkButton', () => ({ useBackgroundWorkIndicator: () => state.work }));
 beforeEach(() => {
   state.work = null;
+  state.questions = new Set();
+  for (const action of [state.rename, state.pin, state.unpin, state.archive, state.deleteNode, state.trim, state.extract]) action.mockReset();
   state.open.mockReset(); state.focus.mockReset(); state.close.mockReset(); state.focused = 'root'; state.items = {};
   state.launcher.mockReset().mockReturnValue('pane:launcher:1');
   state.activate.mockReset().mockImplementation(async (id: string) => id);
@@ -411,5 +418,276 @@ describe('views and new panes', () => {
     expect(tiles(list)).toEqual(['Artifacts']);
     expect(within(list).queryByRole('button', { name: 'Blank branch' })).toBeNull();
     expect(state.list).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('row state', () => {
+  const patch = (id: string, fields: Partial<ChatNodeState>) => {
+    state.nodes = { ...state.nodes, [id]: { ...state.nodes[id], ...fields } };
+  };
+  const openList = async () => {
+    const view = render(<MobilePaneSwitcher {...menuProps} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Switch pane or view, root/ }));
+    await act(async () => {});
+    return { ...view, list: screen.getByRole('dialog', { name: 'Branches and panes' }) };
+  };
+  const rowOf = (list: HTMLElement, title: string) => within(list).getByRole('button', { name: new RegExp(`^${title}(,|$)`) });
+  const marks = (row: HTMLElement) => ({
+    name: row.getAttribute('aria-label'),
+    unread: row.querySelector('.sb-unread-dot')?.getAttribute('data-unread') ?? null,
+    word: row.querySelector('.sb-attn')?.textContent ?? null,
+    running: !!row.querySelector('.mobile-pane-status'),
+  });
+
+  it('marks only the unread conversation, before its heavier title, at any depth', async () => {
+    patch('closed', { completionSeq: 2, seenCompletionSeq: 1 });
+    const { list } = await openList();
+    const row = rowOf(list, 'closed');
+    expect(marks(row)).toEqual({ name: 'closed, unread', unread: 'self', word: null, running: false });
+    const dot = row.querySelector('.sb-unread-dot')!;
+    const title = row.querySelector<HTMLElement>('.mobile-pane-row-title')!;
+    expect(dot.nextElementSibling).toBe(title);
+    expect(dot.getAttribute('aria-hidden')).toBe('true');
+    expect(title.style.fontWeight).toBe('500');
+    expect(title.style.color).toBe('var(--term-fg)');
+    expect(row.style.getPropertyValue('--pane-depth')).toBe('2');
+    expect(marks(rowOf(list, 'child'))).toEqual({ name: 'child', unread: 'none', word: null, running: false });
+    expect(marks(rowOf(list, 'root'))).toEqual({ name: 'root', unread: 'none', word: null, running: false });
+  });
+
+  it('never marks the focused conversation unread, even with unseen completion facts', async () => {
+    patch('root', { completionSeq: 2, seenCompletionSeq: 1 });
+    const row = rowOf((await openList()).list, 'root');
+    expect(marks(row)).toEqual({ name: 'root', unread: 'none', word: null, running: false });
+    expect(row.querySelector<HTMLElement>('.mobile-pane-row-title')!.style.fontWeight).toBe('');
+  });
+
+  it.each([
+    ['a permission', { pendingPermission: { requestId: 1, title: 'Run command?', options: [] } }],
+    ['a turn question', { pendingUserInput: { requestId: 2, questions: [], answers: [] } }],
+  ])('says Needs you instead of running for %s', async (_name, pending) => {
+    patch('child', { status: 'streaming', ...pending });
+    const { list } = await openList();
+    const row = rowOf(list, 'child');
+    expect(marks(row)).toEqual({ name: 'child, needs you', unread: 'none', word: 'Needs you', running: false });
+    expect(row.querySelector('.sb-attn')!.getAttribute('aria-hidden')).toBe('true');
+    expect((row.querySelector('.sb-attn') as HTMLElement).style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-waiting-text)');
+    expect(marks(rowOf(list, 'root')).word).toBeNull();
+  });
+
+  it('marks a question held open after the turn, and clears it when answered', async () => {
+    state.questions = new Set(['closed']);
+    const { list, rerender } = await openList();
+    expect(marks(rowOf(list, 'closed'))).toEqual({ name: 'closed, needs you', unread: 'none', word: 'Needs you', running: false });
+    state.questions = new Set();
+    rerender(<MobilePaneSwitcher {...menuProps} />);
+    expect(marks(rowOf(list, 'closed'))).toEqual({ name: 'closed', unread: 'none', word: null, running: false });
+  });
+
+  it('uses the sidebar Failed word for an unseen failure alongside its unread mark', async () => {
+    const now = Date.now();
+    patch('child', { status: 'error', errorCompletedAt: now - 1000, viewedAt: now - 2000, lastAssistantAt: now - 1500 });
+    const row = rowOf((await openList()).list, 'child');
+    expect(marks(row)).toEqual({ name: 'child, unread, last turn failed', unread: 'self', word: 'Failed', running: false });
+    expect(row.querySelector('[data-status]')).toBeNull();
+    expect((row.querySelector('.sb-attn') as HTMLElement).style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
+  });
+
+  it.each([
+    ['already seen', 'child', (now: number) => ({ errorCompletedAt: now - 1000, viewedAt: now - 1000 })],
+    ['older than seven days', 'child', (now: number) => ({ errorCompletedAt: now - 7 * 24 * 60 * 60 * 1000 - 1000 })],
+    ['an interruption', 'child', (now: number) => ({ errorCompletedAt: now - 1000, errorKind: 'auth' })],
+    ['on the focused row', 'root', (now: number) => ({ errorCompletedAt: now - 1000 })],
+  ])('shows no failure mark when %s', async (_name, id, facts) => {
+    patch(id, { status: 'error', ...facts(Date.now()) });
+    expect(marks(rowOf((await openList()).list, id))).toEqual({ name: id, unread: 'none', word: null, running: false });
+  });
+
+  it('says Paused for a turn that will resume after sign-in', async () => {
+    patch('child', { status: 'error', errorPlan: { reason: 'auth', at: Date.now(), n: 1, of: 3 } });
+    const row = rowOf((await openList()).list, 'child');
+    expect(marks(row)).toEqual({ name: 'child, paused until signed in', unread: 'none', word: 'Paused', running: false });
+    expect((row.querySelector('.sb-attn') as HTMLElement).style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-waiting-text)');
+  });
+
+  it('keeps the running dot after the title with a spoken working state', async () => {
+    patch('child', { status: 'streaming' });
+    const row = rowOf((await openList()).list, 'child');
+    expect(marks(row)).toEqual({ name: 'child, working', unread: 'none', word: null, running: true });
+    const dot = row.querySelector('.mobile-pane-status')!;
+    expect(dot.previousElementSibling).toBe(row.querySelector('.mobile-pane-row-title'));
+    expect(dot.getAttribute('aria-hidden')).toBe('true');
+    expect(dot.classList.contains('term-dot-i--run')).toBe(true);
+  });
+
+  it.each(['review', 'terminal'] as const)('keeps a non-chat %s pane free of conversation marks', async kind => {
+    state.panes = [...state.panes, 'extra'];
+    state.items.extra = { id: 'extra', kind, title: 'Extra pane' } as PaneItem;
+    patch('extra', { ...state.nodes.child, nodeId: 'extra', completionSeq: 2, seenCompletionSeq: 1 });
+    state.questions = new Set(['extra']);
+    const row = rowOf((await openList()).list, 'Extra pane');
+    expect(marks(row)).toEqual({ name: 'Extra pane', unread: null, word: null, running: false });
+    expect(row.children).toHaveLength(1);
+  });
+
+  it('keeps browser panes out of the list even when a question shares their id', async () => {
+    state.panes = [...state.panes, 'browser'];
+    state.items.browser = { id: 'browser', kind: 'browser', title: 'Browser' } as PaneItem;
+    state.questions = new Set(['browser']);
+    const { list } = await openList();
+    expect(within(list).queryByRole('button', { name: 'Browser' })).toBeNull();
+    expect(marks(rowOf(list, 'root')).name).toBe('root');
+  });
+
+  it('tints the existing closed chevron for another waiting row even with one open pane', async () => {
+    state.panes = ['root'];
+    state.questions = new Set(['closed']);
+    const { rerender } = render(<MobilePaneSwitcher {...menuProps} />);
+    const trigger = screen.getByRole('button', { name: 'Switch pane or view, root, another conversation needs you' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.dataset.waiting).toBe('true');
+    expect(trigger.querySelector('.mobile-pane-chevron')?.getAttribute('aria-hidden')).toBe('true');
+    expect(trigger.querySelector('.mobile-pane-icon')).toBeNull();
+    // Only another listed conversation counts; the focused one is already visible.
+    state.questions = new Set(['root', 'other']);
+    rerender(<MobilePaneSwitcher {...menuProps} />);
+    expect(trigger.dataset.waiting).toBeUndefined();
+    expect(trigger.getAttribute('aria-label')).toBe('Switch pane or view, root');
+  });
+
+  it('keeps the live line while a different row needs you', () => {
+    patch('child', { status: 'streaming' });
+    state.questions = new Set(['closed']);
+    render(<MobilePaneSwitcher {...menuProps} />);
+    const trigger = screen.getByRole('button', { name: 'Switch pane or view, root, another conversation needs you' });
+    expect(trigger.dataset.working).toBe('true');
+    expect(trigger.dataset.waiting).toBe('true');
+    expect(trigger.querySelector('.mobile-pane-trigger__live')).not.toBeNull();
+  });
+});
+
+
+describe('conversation menus', () => {
+  beforeEach(() => { document.documentElement.dataset.reduceMotion = 'on'; });
+  afterEach(() => { delete document.documentElement.dataset.reduceMotion; });
+
+  /** An item by its label; a mouse window's menu puts the shortcut after it. */
+  const labelled = (label: string) => (name: string) => name.startsWith(label);
+  const item = (label: string) => screen.getByRole('menuitem', { name: labelled(label) });
+
+  const openRowMenu = async (name: string, props: Partial<Parameters<typeof MobilePaneSwitcher>[0]> = {}) => {
+    render(<MobilePaneSwitcher {...menuProps} {...props} />);
+    const trigger = screen.getByRole('button', { name: 'Switch pane or view, root' });
+    fireEvent.click(trigger);
+    await act(async () => {});
+    const list = screen.getByRole('dialog', { name: 'Branches and panes' });
+    const row = within(within(list).getByRole('navigation', { name: 'Branches and panes' })).getByRole('button', { name });
+    fireEvent.contextMenu(row, { clientX: 20, clientY: 80 });
+    return { trigger, list, row };
+  };
+
+  it('offers the branch menu on a closed in-tree chat, without selection or close actions', async () => {
+    const { trigger, row } = await openRowMenu('closed');
+    expect(row.parentElement!.getAttribute('data-context-target')).toBe('');
+    for (const name of ['Rename…', 'Pin', 'Branch new chat', 'Extract as new thread', 'Trim chat', 'Archive', 'Delete subtree']) {
+      expect(item(name)).toBeTruthy();
+    }
+    expect(screen.queryByRole('menuitem', { name: labelled('Select') })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /^Close/ })).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(state.open).not.toHaveBeenCalled();
+    fireEvent.click(item('Pin'));
+    expect(state.pin).toHaveBeenCalledWith('closed');
+  });
+
+  it('gives the root the builder’s protected menu', async () => {
+    await openRowMenu('root');
+    expect(item('Rename…')).toBeTruthy();
+    expect(item('Delete subtree (root protected)').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: labelled('Pin') })).toBeNull();
+  });
+
+  it.each(['child', 'closed'])('opens %s from its menu and returns to the conversation', async name => {
+    const onNav = vi.fn();
+    const { trigger } = await openRowMenu(name, { page: 'map', onNav });
+    fireEvent.click(item('Open in pane'));
+    expect(name === 'child' ? state.focus : state.open).toHaveBeenCalledWith(name);
+    expect(onNav).toHaveBeenCalledWith('dashboard');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('renames once through the existing field, keeping the title menu open', async () => {
+    const { trigger, list } = await openRowMenu('child');
+    fireEvent.click(item('Rename…'));
+    const input = within(list).getByRole('textbox', { name: 'Conversation title' });
+    expect(document.activeElement).toBe(input);
+    expect(document.querySelector('[role="menu"], [data-phone-menu]')).toBeNull();
+    // Focusing a portalled row menu or its field must not dismiss the list.
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.pointerDown(input);
+    fireEvent.click(input);
+    expect(state.open).not.toHaveBeenCalled();
+    expect(state.focus).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '  Better plan  ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+    expect(state.rename).toHaveBeenCalledExactlyOnceWith('child', 'Better plan');
+    expect(within(list).queryByRole('textbox')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(within(list).getByRole('button', { name: 'child' }));
+  });
+
+  it('Escape cancels only rename and returns focus to its row', async () => {
+    const { trigger, list } = await openRowMenu('closed');
+    fireEvent.click(item('Rename…'));
+    const input = within(list).getByRole('textbox', { name: 'Conversation title' });
+    fireEvent.change(input, { target: { value: 'Discarded name' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(state.rename).not.toHaveBeenCalled();
+    expect(within(list).queryByRole('textbox')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(within(list).getByRole('button', { name: 'closed' }));
+  });
+
+  it('leaves IME and text navigation keys to the rename field', async () => {
+    const { trigger, list } = await openRowMenu('child');
+    fireEvent.click(item('Rename…'));
+    const input = within(list).getByRole('textbox', { name: 'Conversation title' });
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Home' });
+    expect(document.activeElement).toBe(input);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(state.rename).not.toHaveBeenCalled();
+  });
+
+  it.each(['body', 'button'])('saves before an outside tap on a %s dismisses the title menu', async target => {
+    const { trigger, list } = await openRowMenu('child');
+    fireEvent.click(item('Rename…'));
+    const input = within(list).getByRole('textbox', { name: 'Conversation title' });
+    fireEvent.change(input, { target: { value: 'Saved on blur' } });
+    const outside = target === 'body' ? document.body : document.body.appendChild(document.createElement('button'));
+    try {
+      fireEvent.pointerDown(outside);
+      if (outside !== document.body) outside.focus();
+      expect(state.rename).toHaveBeenCalledExactlyOnceWith('child', 'Saved on blur');
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      if (outside !== document.body) expect(document.activeElement).toBe(outside);
+    } finally {
+      if (outside !== document.body) outside.remove();
+    }
+  });
+
+  it('keeps Close and Close others for a pane outside the tree', async () => {
+    state.panes = [...state.panes, 'review'];
+    state.items.review = { id: 'review', kind: 'review', title: 'Review' } as PaneItem;
+    const { row } = await openRowMenu('Review');
+    expect(row.parentElement!.getAttribute('data-context-target')).toBe('');
+    expect(screen.getByRole('menuitem', { name: 'Close' })).toBeTruthy();
+    expect(item('Close others')).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: labelled('Rename…') })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close' }));
+    expect(state.close).toHaveBeenCalledWith('review');
   });
 });

@@ -25,7 +25,7 @@ describe('FolderList label', () => {
     const { onUpdateLabel, field } = renderList();
     expect(field.value).toBe('docs');
     expect(screen.getByText('/code/docs')).toBeTruthy();
-    expect(document.querySelector<HTMLElement>('[aria-label="Remove folder"]')?.style.visibility).toBe('hidden');
+    expect(screen.queryByRole('button', { name: 'Remove folder' })).toBeNull();
     fireEvent.blur(field);
     expect(onUpdateLabel).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -63,8 +63,33 @@ describe('FolderList adding folders', () => {
     };
     const onAddFolder = vi.fn();
     render(<FolderList folders={eight} projectId="p1" onAddFolder={onAddFolder} onRemoveFolder={vi.fn()} onUpdateLabel={vi.fn()} />);
-    await act(async () => { fireEvent.click(screen.getByText('+ Add folder')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add folder' })); });
     expect(onAddFolder).toHaveBeenCalledExactlyOnceWith('p1', '/new', 'new');
     expect(vi.mocked(toast.error).mock.calls.flat().some((message) => String(message).startsWith('Maximum'))).toBe(false);
+  });
+
+  it('says why at the limit instead of opening the picker', () => {
+    const chooseFolders = vi.fn();
+    electron.current = { chooseFolders };
+    const ten: FolderEntry[] = Array.from({ length: 10 }, (_, i) => ({ id: `f${i}`, path: `/w/${i}`, addedAt: i }));
+    render(<FolderList folders={ten} projectId="p1" onAddFolder={vi.fn()} onRemoveFolder={vi.fn()} onUpdateLabel={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Maximum 10 folders reached');
+    expect(chooseFolders).not.toHaveBeenCalled();
+  });
+
+  it('takes a remote folder as a typed path', () => {
+    const onAddFolder = vi.fn();
+    render(<FolderList remote folders={folders} projectId="p1" onAddFolder={onAddFolder} onRemoveFolder={vi.fn()} onUpdateLabel={vi.fn()} />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }));
+    const field = screen.getByRole('textbox', { name: 'Remote folder path' });
+    expect(document.activeElement).toBe(field);
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Enter an absolute path on the remote server');
+    fireEvent.change(field, { target: { value: ' /srv/app ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(onAddFolder).toHaveBeenCalledExactlyOnceWith('p1', '/srv/app', 'app');
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });

@@ -30,15 +30,40 @@ export interface FinishedTurnSplit {
   notes: number;
 }
 
-const isLifted = (block: AssistantBlock) => block.kind === 'image' || block.kind === 'blocks' || block.kind === 'user-input';
+/** Images, blocks and questions: what a fold of the work around them leaves on screen. */
+export const isLiftedBlock = (block: AssistantBlock) => block.kind === 'image' || block.kind === 'blocks' || block.kind === 'user-input';
 
 /**
  * A call that did work: not one of Michi's that only shows the user something
  * or records something (shared MICHI_NOT_WORK_TOOL_ROLES, kept by the tool
  * register's ratchet), nor a runtime's plumbing (loading tool schemas, its plan).
  */
-function didWork(tool: ToolCallState): boolean {
+export function didReplyWork(tool: ToolCallState): boolean {
   return !isMichiNotWorkToolTitle(tool.title) && !isAgentPlumbingTool(tool);
+}
+
+/**
+ * The blocks of `tail`, cut off after `head`, as a run of their own. Tool and
+ * question blocks sit at a run-local raw offset: the answer text since the
+ * run's last thought (assistantBlocks.currentRunRawLength). The cut part drops
+ * the answer text left behind in `head`, or the weave would place its blocks
+ * mid-sentence and drop those past the end of its text.
+ */
+export function tailRun<Block extends AssistantBlock>(head: readonly Block[], tail: readonly Block[]): Block[] {
+  let behind = 0;
+  for (let i = head.length - 1; i >= 0; i--) {
+    const block = head[i];
+    if (block.kind === 'thinking') break;
+    if (block.kind === 'answer') behind += block.rawText.length;
+  }
+  return tail.map((block) => ((block.kind === 'tool' || block.kind === 'user-input') && block.section === 'answer'
+    ? { ...block, rawOffset: Math.max(0, block.rawOffset - behind) }
+    : block));
+}
+
+/** A lifted block out of its text: a question opens a run of its own. */
+export function liftedRun<Block extends AssistantBlock>(block: Block): Block {
+  return block.kind === 'user-input' ? { ...block, rawOffset: 0 } : block;
 }
 
 /**
@@ -71,7 +96,7 @@ export function splitFinishedTurn(
     return !!tool && isRunningStatus(tool.status);
   })) return null;
 
-  const work = head.filter((block) => !isLifted(block));
+  const work = head.filter((block) => !isLiftedBlock(block));
   const tools: ToolCallState[] = [];
   let items = 0;
   let notes = 0;
@@ -99,22 +124,8 @@ export function splitFinishedTurn(
   }
   if (items <= 1) return null;
 
-  // Tool and question blocks sit at a run-local raw offset: the answer text
-  // since the run's last thought (assistantBlocks.currentRunRawLength). The
-  // final part renders as a run of its own, so it drops the answer text left
-  // behind in the work, or the weave would place its blocks mid-sentence and
-  // drop those past the end of its text.
-  let behind = 0;
-  for (let i = head.length - 1; i >= 0; i--) {
-    const block = head[i];
-    if (block.kind === 'thinking') break;
-    if (block.kind === 'answer') behind += block.rawText.length;
-  }
-  const final = tail.map((block) => ((block.kind === 'tool' || block.kind === 'user-input') && block.section === 'answer'
-    ? { ...block, rawOffset: Math.max(0, block.rawOffset - behind) }
-    : block));
-  // Lifted out of its text, a question opens its own run.
-  const lifted = head.filter(isLifted).map((block) => (block.kind === 'user-input' ? { ...block, rawOffset: 0 } : block));
+  const final = tailRun(head, tail);
+  const lifted = head.filter(isLiftedBlock).map(liftedRun);
   return { work, lifted, final, tools, notes };
 }
 
@@ -131,7 +142,7 @@ function finishedAnswerBoundary(
   let lastWork = -1;
   blocks.forEach((block, i) => {
     const tool = toolOf(block);
-    if (tool && didWork(tool)) lastWork = i;
+    if (tool && didReplyWork(tool)) lastWork = i;
   });
 
   const answerAt = blocks.findIndex((block, i) => i > lastWork && showsText(block));

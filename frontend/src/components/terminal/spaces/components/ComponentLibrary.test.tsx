@@ -86,8 +86,8 @@ describe('ComponentLibrary insertion', () => {
     render(<><ConfirmDialogHost /><ComponentLibrary workspaceId="workspace-1" connectionId="local" /></>);
     fireEvent.click(await screen.findByRole('button', { name: /Risk card/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete component' });
-    expect(within(dialog).getByText('Delete Risk card? Existing references will show a fallback.')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', { name: 'Delete “Risk card”?' });
+    expect(within(dialog).getByText('Existing references will show a fallback.')).toBeTruthy();
     expect(api.deletePageComponent).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(api.deletePageComponent).toHaveBeenCalledWith(component.id, 'workspace-1', 'local', 4));

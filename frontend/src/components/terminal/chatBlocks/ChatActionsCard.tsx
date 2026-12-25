@@ -1,80 +1,99 @@
 import { useId, useState } from 'react';
-import { BusyLabel } from '../../ui/controls';
+import { Button } from '../../ui/controls';
+import type { PageBlock } from '../content/page/vendor-blocks/shared/desk-blocks';
 import { CHAT_BLOCK_STRINGS as s } from './chatBlockLocale';
-import { AnsweredCard, CantAnswer, CardHandoff, CardHead, CardRoot, EndedLine, ReadOnlyList, WaitingFoot } from './ChatBlockCard';
-import { tileStyle } from './cardTiles';
-import { promptOf, readAnswer, type ChatActions } from './chatAsk';
+import { AnswerRow, CantAnswer, CardBody, CardHandoff, CardHead, CardRoot, FootNote, PickedBox, PickedItem, ReadOnlyList, SendFailedFoot, SendsTip, errorText } from './ChatBlockCard';
 import { useChatBlockAnswer, type ChatCardHost, type ChatBlockAnswer } from './useChatBlockAnswer';
 
+/** An actions block as the display catalog reads it (asRichBlock), with the id Michi gave it. */
+export type ChatActions = Extract<PageBlock, { type: 'actions' }>;
+
+type Action = ChatActions['buttons'][number];
+
+const pressedOf = (value: unknown): number | null => {
+  const i = value && typeof value === 'object' ? (value as { button?: unknown }).button : undefined;
+  return typeof i === 'number' && Number.isInteger(i) && i >= 0 ? i : null;
+};
+
+/** The words a press sends, where they say more than its label; shown whole, line breaks kept. */
+const promptOf = (button: Action): string | undefined => (button.prompt.trim() !== button.label.trim() ? button.prompt.trim() : undefined);
+
 /**
- * Next-step buttons in a chat reply: unlike the options a poll picks from,
- * each is bordered and carries ↵, since one press sends. A button's label is
- * over the words it sends in the person's name, whole, so what a press says
- * is read before it is pressed; buttons that send only their label are a row
- * of compact ones instead. The reply's lead-in asks the question, so the card
- * is titled Next step; its footer holds only Skip. A press stores which
- * button it was and sends its prompt.
+ * Next steps in a chat reply: a wrapping row of buttons with no card, the
+ * first one primary (owner 2026-12-24). One press sends, so there is no Skip:
+ * writing another message is not choosing (the answered-in-chat state). What
+ * a press sends, where it says more than its label, is the button's tip and
+ * its description. A press stores which button it was and sends its prompt;
+ * the row then becomes that button's words, as an answered row.
  */
 export function ChatActionsCard(props: { actions: ChatActions; host: ChatCardHost }) {
   const answer = useChatBlockAnswer({ block: props.actions, ...props.host });
-  return <CardHandoff phase={answer.phase} loading={answer.loading}><ActionsContents actions={props.actions} answer={answer} /></CardHandoff>;
+  return <CardHandoff phase={answer.phase} loading={answer.loading}><ActionsContents {...props} answer={answer} /></CardHandoff>;
 }
 
-export function ActionsContents({ actions, answer }: { actions: ChatActions; answer: ChatBlockAnswer }) {
+function ActionsContents({ actions, answer }: Parameters<typeof ChatActionsCard>[0] & { answer: ChatBlockAnswer }) {
   const [pressed, setPressed] = useState<number | null>(null);
   const id = useId();
   const titleId = `${id}-title`;
   const { buttons } = actions;
 
   const press = (i: number) => {
-    if (answer.busy || answer.editing?.blocked) return;
+    if (answer.busy) return;
     const button = buttons[i];
     setPressed(i);
     answer.submit({ button: i, label: button.label }, button.prompt, button.label);
   };
+  const chosen = (answer.answer ? pressedOf(answer.answer.value) : null) ?? pressed;
+  const chosenButton = chosen !== null ? buttons[chosen] : undefined;
+  const chosenLabel = chosenButton?.label
+    ?? (answer.answer?.value && typeof answer.answer.value === 'object' ? String((answer.answer.value as { label?: unknown }).label ?? '') : '');
+  /** What the press sent, where it says more than its label: the row's hover text. */
+  const sent = chosenButton ? promptOf(chosenButton) : undefined;
+
   switch (answer.phase) {
     case 'skipped':
     case 'answered-in-chat':
     case 'pending':
-      return <EndedLine answer={answer} s={s} question={s.nextStep} />;
+      return <AnswerRow answer={answer} s={s} label={s.actions} />;
     case 'submitted':
-    case 'send-failed': {
-      const reading = readAnswer({ kind: 'actions', actions }, answer.answer?.value);
-      return <AnsweredCard answer={answer} s={s} reading={reading} sendTitle={reading.parts[0] ?? ''} />;
-    }
-    case 'preview':
+      // Only the button pressed, not the others it was offered with.
+      return <AnswerRow answer={answer} s={s} label={s.actions} result={chosenLabel || s.answeredInChat} detail={sent} />;
+    case 'send-failed':
       return (
         <CardRoot answer={answer} labelledBy={titleId}>
-          <CardHead title={s.nextStep} titleId={titleId} />
+          <CardHead waiting title={chosenLabel} titleId={titleId} />
+          <CardBody>
+            {sent && <PickedBox><PickedItem description={sent} /></PickedBox>}
+            <SendFailedFoot answer={answer} s={s} title={chosenLabel} />
+          </CardBody>
+        </CardRoot>
+      );
+    case 'preview':
+      return (
+        <CardRoot answer={answer} label={s.actions}>
           <ReadOnlyList items={buttons.map((button) => ({ label: button.label, description: promptOf(button) }))} />
           <CantAnswer s={s} />
         </CardRoot>
       );
     default: {
-      const flow = !buttons.some(promptOf);
+      const failed = errorText(answer.error, s);
       return (
-        <CardRoot answer={answer} labelledBy={titleId}>
-          <CardHead title={s.nextStep} titleId={titleId} />
-          <div className="t-cb-acts t-cb-tiles" data-flow={flow ? '' : undefined} style={flow ? undefined : tileStyle(buttons.length)}>
+        <CardRoot answer={answer} label={s.actions} bare>
+          <div className="t-cb-acts">
             {buttons.map((button, i) => {
               const sending = answer.busy === 'submit' && pressed === i;
               const prompt = promptOf(button);
-              return (
-                <button key={i} type="button" className="t-cb-act" aria-disabled={answer.busy || answer.editing?.blocked ? true : undefined} aria-busy={sending || undefined}
-                  onClick={() => press(i)}>
-                  <span className="t-cb-act__head">
-                    <span className="t-cb-act__label">{button.label}</span>
-                    {/* ↵ and Sending… share one cell, so the card keeps its width while it sends (ST-13). */}
-                    <span className="t-cb-act__go" aria-hidden={sending ? undefined : true}>
-                      <BusyLabel busy={sending} label={s.sending}>↵</BusyLabel>
-                    </span>
-                  </span>
-                  {prompt && <span className="t-cb-act__prompt">{prompt}</span>}
-                </button>
+              const act = (
+                <Button key={i} variant={i === 0 ? 'primary' : 'secondary'} size="decision" className="t-cb-act" busy={sending} busyLabel={s.sending}
+                  aria-disabled={answer.busy ? true : undefined} aria-describedby={prompt ? `${id}-p${i}` : undefined} onClick={() => press(i)}>
+                  {button.label}
+                </Button>
               );
+              return prompt ? <SendsTip key={i} text={prompt}>{act}</SendsTip> : act;
             })}
           </div>
-          <WaitingFoot answer={answer} s={s} onSkip={answer.skip} />
+          {buttons.map((button, i) => { const prompt = promptOf(button); return prompt && <span key={i} id={`${id}-p${i}`} className="t-cb-sr">{prompt}</span>; })}
+          {failed && <FootNote text={failed} urgent />}
         </CardRoot>
       );
     }

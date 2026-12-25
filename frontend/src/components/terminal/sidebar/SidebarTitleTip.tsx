@@ -24,5 +24,5 @@ function cutTitle(row: HTMLElement): React.ReactNode {
  * what they show. The row's accessible name already is its full title.
  */
 export function SidebarTitleTip({ sidebarRef }: { sidebarRef: React.RefObject<HTMLElement | null> }) {
-  return <ListHoverTip listRef={sidebarRef} itemOf={rowOf} labelOf={cutTitle} side="right" offset={sidebarRowGeom(false).inset + 8} />;
+  return <ListHoverTip listRef={sidebarRef} itemOf={rowOf} labelOf={cutTitle} side="right" offset={sidebarRowGeom().inset + 8} />;
 }

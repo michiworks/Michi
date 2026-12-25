@@ -6,8 +6,10 @@ import { enabledLibrarySkills } from "../services/skills/library";
 import { listBuiltinSkills } from "../services/skills/builtin";
 import { multiModelToolsEnabled } from "./builtinTools";
 import { customAgentsFeature } from "../services/customAgentsFeatureGate";
+import { STEPS_RULE } from "./stepsTool";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames";
 import { followUpSentinels, OVERVIEW_CONTENT, OVERVIEW_NO_RESTATE } from "./turnMetadataText";
+import { answerUiFeatureEnabled, answerUiInstruction } from "./answerUiGuidance";
 import { botProfile } from 'michi-runtime/internal/core/botProfile';
 import type { RuntimeToolProfile } from './types';
 
@@ -132,7 +134,7 @@ Style:
 - Don't invent tool calls for trivia you already know — only when lookup is genuinely needed.
 {{TOOL_CAPABILITIES}}
 
-${STRUCTURED_DECISIONS_INSTRUCTION}
+${STRUCTURED_DECISIONS_INSTRUCTION}{{ANSWER_UI}}
 
 Required final answer metadata:
 {{TITLE_INSTRUCTIONS}}{{FOLLOW_UPS_INSTRUCTIONS}}
@@ -340,8 +342,9 @@ function renderHead(
     const scopeSentinels = sentinels.length > 2
         ? `${sentinels.slice(0, -1).join(', ')}, or ${sentinels[sentinels.length - 1]}`
         : sentinels.join(' or ');
+    const crew = toolCapabilities === 'crew';
     return PREAMBLE_TEMPLATE
-        .replace("{{TOOL_CAPABILITIES}}", toolCapabilities === 'crew'
+        .replace("{{TOOL_CAPABILITIES}}", crew
             ? CREW_CAPABILITIES_SECTION
                 .replace("{{CREW_MULTI_MODEL}}", multiModelToolsEnabled() ? ", multi-model plans" : "")
                 .replace("{{CREW_AGENT_RUNS}}", customAgentsFeature.isEnabled() ? ", Agent Runs" : "")
@@ -353,6 +356,7 @@ function renderHead(
                 .replace("{{BRANCH_TOOL}}", customAgentsFeature.isEnabled() ? THREAD_SPAWN_TOOL : SPAWN_BRANCHES_TOOL)
                 .replace("{{MULTI_MODEL_TOOLS}}", multiModelToolsEnabled() ? MULTI_MODEL_TOOLS_LINE : "")
                 .replace("{{AGENT_RUN_TOOLS}}", customAgentsFeature.isEnabled() ? AGENT_RUN_TOOLS_LINE : ""))
+        .replace("{{ANSWER_UI}}", crew || !answerUiFeatureEnabled() ? "" : answerUiInstruction())
         .replace("{{BRANCH_OVERVIEW_INSTRUCTIONS}}", branchOverviewLine)
         .replace("{{METADATA_SCOPE_INSTRUCTIONS}}", metadataScopeLine.replace("{{SCOPE_SENTINELS}}", scopeSentinels))
         .replace("{{TITLE_INSTRUCTIONS}}", titleLine ? TITLE_SENTINEL_INSTRUCTION : NO_TITLE_INSTRUCTION)
@@ -370,7 +374,9 @@ function renderHead(
  * warm-pool chat has. `titleLine` false, for a runtime that titles the chat
  * beside the turn (Claude's sidecar title), asks for no [TITLE:] line: the
  * sidecar's title arrives first, and the line only delayed the answer's
- * first visible text.
+ * first visible text. `steps`: the session has the steps tool (stepsOffered),
+ * so the prompt ends with when to use it; a change of that switch replaces
+ * warm sessions (server.ts onPrefsWritten).
  */
 export function buildStableSystemPrompt(
     metadataOutputMode: MetadataOutputMode = 'sentinel',
@@ -379,6 +385,7 @@ export function buildStableSystemPrompt(
     toolCapabilities: ToolCapabilities = 'michi',
     artifactTools: readonly ArtifactToolName[] = ARTIFACT_TOOL_NAMES,
     titleLine: boolean = true,
+    steps: boolean = false,
 ): string {
     const head = buildMetadataSystemPrompt(metadataOutputMode, enableFollowUps, toolCapabilities, artifactTools, titleLine);
     // The Companion has no ask_user tool: its follow-ups are its [FOLLOW-UPS: …] line.
@@ -387,7 +394,16 @@ export function buildStableSystemPrompt(
         ? '\n\nUse AskUserQuestion or the Michi ask_user tool only for a small clarification that needs an answer before you can continue this turn,'
             + ' or for a choice whose options need explaining or a recommendation; both are connected to the user interface.'
             + ' For a typed answer to such a question (a number, a slider, a date or a time), use ask_user with a field.'
-        : ASK_USER_INSTRUCTION);
+        : ASK_USER_INSTRUCTION) + stepsRule(steps, toolCapabilities);
+}
+
+/**
+ * Last in the prompt: in the middle of it, before the answer's metadata rules,
+ * Claude and Kiro passed it over (4 of 4 jobs, 2026-12-23). Crew reaches
+ * Michi's tools through michi_call_tool, which draws no card.
+ */
+function stepsRule(steps: boolean | undefined, toolCapabilities: ToolCapabilities = 'michi'): string {
+    return steps && toolCapabilities === 'michi' ? `\n\n${STEPS_RULE}` : '';
 }
 
 /** Stable metadata-only prompt for runtimes whose custom-agent layer cannot
@@ -603,6 +619,8 @@ function renderAncestors(ancestors: AgentSession[]): string {
 export interface PreambleInput extends FirstTurnPrefixInput {
     enableFollowUps: boolean;
     toolCapabilities?: ToolCapabilities;
+    /** The session has the steps tool (stepsTool.ts stepsOffered). */
+    steps?: boolean;
 }
 
 /**
@@ -616,7 +634,8 @@ export interface PreambleInput extends FirstTurnPrefixInput {
 export function buildPreamble(input: PreambleInput): string {
     const head = renderHead(input.enableFollowUps, 'sentinel', input.toolCapabilities, input.artifactTools);
     const variable = buildFirstTurnPrefix(input);
+    const tail = `${stepsRule(input.steps, input.toolCapabilities)}${USER_SPEAK_TAIL}`;
     return variable
-        ? `${head}\n${variable}${USER_SPEAK_TAIL}`
-        : `${head}${USER_SPEAK_TAIL}`;
+        ? `${head}\n${variable}${tail}`
+        : `${head}${tail}`;
 }

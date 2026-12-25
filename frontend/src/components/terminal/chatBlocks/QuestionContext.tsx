@@ -7,7 +7,7 @@ const LINE_MAX_CHARS = 90;
 
 /**
  * What a long question says around its ask (questionText.askOf), under the
- * ask: a short one as a quiet line, a long one in a quiet box that shows its
+ * ask: a short one as a quiet line, a long one as text that shows its
  * first three lines until it is opened. The toggle goes away when the text
  * already fits. `onResize` tells a card that measures its own height (the
  * ask card's question track) that it changed.

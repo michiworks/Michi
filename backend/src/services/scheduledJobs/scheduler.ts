@@ -16,6 +16,8 @@ import { getScheduledJobSettings } from './settings';
 import { randomUUID } from 'node:crypto';
 import {
   SCHEDULED_JOB_LIMITS,
+  providerTurnErrorCode,
+  type RoutineReport,
   type ScheduledJobDto,
   type ScheduledJobPreviewResponse,
   type ScheduledJobRetryResponse,
@@ -50,6 +52,7 @@ import {
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import type { ScheduledJobEventBus } from './events';
+import type { ScheduledRunPolicy } from './runPolicy';
 import { isSkipNote, lateNote, skipNote, SKIP_REASONS, stopIsNotJobFailure } from './runNotes';
 import {
   toJobDto,
@@ -76,6 +79,8 @@ export interface ScheduledRunOutcome {
   status: ScheduledRunOutcomeStatus;
   summary: string | null;
   error: string | null;
+  report?: RoutineReport;
+  errorCode?: string;
   /** Explicit structured acknowledgments, never inferred from the assistant's prose. */
   conversationHandledTurnIds?: string[];
   conversationNoChangeReasons?: Record<string, string>;
@@ -130,6 +135,7 @@ export type ScheduledJobStartRefusal = 'running' | 'capacity' | 'unresolved_exec
 export { JobValidationError };
 
 export interface ScheduledJobSchedulerDeps {
+  runPolicy?: ScheduledRunPolicy;
   repository: ScheduledJobsRepository;
   executor: ScheduledJobExecutor;
   events: ScheduledJobEventBus;
@@ -186,6 +192,7 @@ export interface ScheduledCheckinOutcome {
 }
 
 interface ActiveRun {
+  outcome?: ScheduledRunOutcome;
   run: ScheduledJobRunRecord;
   lease: SchedulerLease;
   controller: AbortController;
@@ -771,6 +778,9 @@ export class ScheduledJobScheduler {
       const now = this.clock();
       for (const active of this.active.values()) if (active.executionEnded) this.releaseEndedExecution(active);
       if (!this.acquireOwnership(now) || !this.running) return;
+      try { await this.deps.runPolicy?.tick(now); }
+      catch (error) { log.warn('scheduler', 'run policy reconciliation failed', { error: String(error) }); }
+      if (!this.running) return;
       const stopped = () => this.stopped || !this.running;
       await sweepMetaAgentHome(this, now, stopped);
       if (stopped()) return;
@@ -940,6 +950,7 @@ export class ScheduledJobScheduler {
    * the Scheduled page and the log.
    */
   private skipOccurrence(job: ScheduledJobRecord, reason: string, now: number): void {
+    if (this.deps.runPolicy?.owns(job)) this.deps.runPolicy.skipped(job, job.nextRunAt ?? now);
     const note = skipNote(job.schedule, job.nextRunAt, reason);
     this.repo.updateJob(job.id, { nextRunAt: this.nextAfterScheduledRun(job, now), lastError: note, updatedAt: now });
     log.info('scheduler', 'skipped a due run', { jobId: job.id, dueAt: job.nextRunAt, reason });
@@ -992,6 +1003,10 @@ export class ScheduledJobScheduler {
 
   private launch(job: ScheduledJobRecord, trigger: ScheduledJobRunTrigger, now: number): RunAdmissionResult {
     if (!this.lease) return { run: null, reason: 'lease_lost' };
+    const policy = this.deps.runPolicy?.owns(job) ? this.deps.runPolicy : undefined;
+    if (policy?.held(job)) return { run: null, reason: 'not_due' };
+    if (policy) job = policy.prepare(job);
+    const policyNext = policy?.nextRunAt(job, now, trigger);
     const result = this.repo.claimRun({
       jobId: job.id,
       runId: `run-${randomUUID()}`,
@@ -999,7 +1014,8 @@ export class ScheduledJobScheduler {
       lease: this.lease,
       maxConcurrentRuns: this.maxConcurrentRuns,
       processExitStopsExecution: this.deps.executor.processExitStopsExecution === true,
-      nextRunAt: job.executionKind === 'maintenance' ? null : trigger === 'scheduled' ? this.nextAfterScheduledRun(job, now) : undefined,
+      nextRunAt: policyNext !== undefined ? policyNext
+        : job.executionKind === 'maintenance' ? null : trigger === 'scheduled' ? this.nextAfterScheduledRun(job, now) : undefined,
       requireDue: job.executionKind !== 'maintenance' && trigger === 'scheduled',
     });
     if (!result.run) return result;
@@ -1233,7 +1249,9 @@ export class ScheduledJobScheduler {
       }
       // Even after timeout, deletion, shutdown or ownership loss we await the
       // actual handle. A requested cancellation never releases admission.
-      const outcome = await done;
+      const completed = await done;
+      const outcome = this.deps.runPolicy?.owns(job) ? this.deps.runPolicy.settle(completed) : completed;
+      active.outcome = outcome;
       if (outcome.status !== 'cancelled') this.recordMetaAgentCheck(job, active, outcome.status === 'succeeded' ? null : outcome.error);
       if (active.finalized) return;
       let status: ScheduledJobRunStatus = active.stopCause
@@ -1289,6 +1307,7 @@ export class ScheduledJobScheduler {
         this.repo.quarantineExecution(run.id, active.lease, this.clock(), 'Run setup failed; the execution has not confirmed it stopped');
       }
       const message = error instanceof Error ? error.message : String(error);
+      active.outcome = { status: 'failed', summary: null, error: message, errorCode: providerTurnErrorCode(error) };
       this.recordMetaAgentCheck(job, active, error ?? message);
       if (!active.finalized && !this.repo.ownsRun(run.id, active.lease)) this.loseOwnership(active, this.clock());
       // A run stopped from outside (shutdown, lost ownership) is not the agent's failure: as after
@@ -1385,6 +1404,7 @@ export class ScheduledJobScheduler {
 
   private onAttention(job: ScheduledJobRecord, active: ActiveRun, kind: 'approval' | 'input'): void {
     if (active.finalized) return;
+    if (this.deps.runPolicy?.owns(job)) return;
     active.attentionRequested = true;
     try {
       if (!this.repo.markAttention(active.run.id, kind, active.lease)) {
@@ -1417,9 +1437,13 @@ export class ScheduledJobScheduler {
     let finished = false;
     try {
       job = this.repo.getJob(active.jobId)?.record ?? null;
-      const notify = !!job?.notify && (status === 'succeeded' || status === 'failed' || status === 'timed_out')
+      const policy = job && this.deps.runPolicy?.owns(job) ? this.deps.runPolicy : undefined;
+      const notify = !policy && !!job?.notify && (status === 'succeeded' || status === 'failed' || status === 'timed_out')
         && !(consumed && active.conversationBatch?.totalTurns === 0);
       finished = this.repo.finishRun(active.run.id, active.lease, { status, finishedAt: now, summary, error, notify,
+        ...(policy && job ? { afterFinish: (run: ScheduledJobRunRecord) => {
+          this.repo.updateJob(job!.id, policy.finished(job!, run, now, active.outcome?.report, active.outcome?.errorCode));
+        } } : {}),
         ...(consumed && active.conversationBatch ? { conversationProgress: {
           after: active.conversationBatch.after, nextAfter: active.conversationBatch.nextAfter,
           workspaceId: active.run.workspaceId, claimedBy: this.instanceId,
@@ -1435,6 +1459,12 @@ export class ScheduledJobScheduler {
       return;
     }
     if (!finished || !job) return;
+    if (this.deps.runPolicy?.owns(job)) {
+      this.repo.pruneRuns(job.id);
+      this.publish('finished', { ...job, notify: false }, this.repo.getRun(active.run.id)!);
+      this.rearm();
+      return;
+    }
 
     // A job's own run that met a usage limit or an expired sign-in is not its failure, as a Stop
     // (cancelled) is not: neither counts toward the auto-pause. Maintenance keeps counting them, as

@@ -7,7 +7,7 @@
  */
 import { test, beforeEach, afterEach, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import childProcess, { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -315,7 +315,7 @@ test('snapshots are private: backups/ becomes 0700, also when it existed wider, 
   initDb();
   closeDb();
   makePendingAgain(dbPath);
-  t.mock.method(fs, 'copyFileSync', () => {
+  t.mock.method(childProcess, 'execFileSync', () => {
     throw new Error('simulated copy failure');
   });
   initDb();
@@ -330,8 +330,8 @@ test('snapshots are private: backups/ becomes 0700, also when it existed wider, 
 test('a database file that cannot be copied is snapshotted with VACUUM INTO', (t) => {
   existingDbWithPendingMigration();
   const methods = copyMethods(t);
-  t.mock.method(fs, 'copyFileSync', (_from: fs.PathLike, to: fs.PathLike) => {
-    fs.writeFileSync(to, 'half a copy');
+  t.mock.method(childProcess, 'execFileSync', (_node: string, args: string[]) => {
+    fs.writeFileSync(args[args.length - 1], 'half a copy');
     throw new Error('simulated copy failure');
   });
 
@@ -358,6 +358,25 @@ test('a file copy is a self-contained rollback-journal database, like VACUUM INT
     assert.equal((snapshot.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode, 'delete');
   });
   assert.deepEqual(backups(), files, 'reading it does not create them either');
+});
+
+test('after a file copy this process still holds its lock: another program cannot have the database to itself', { skip: !POSIX }, (t) => {
+  const dbPath = existingDbWithPendingMigration();
+  const methods = copyMethods(t);
+  initDb();
+  assert.deepEqual(methods(), ['file copy']);
+
+  // Exclusive mode asks for the lock on the database file itself, the one an
+  // older SQLite (the system's sqlite3 or Python) takes when it closes a
+  // database, before it deletes the WAL. node:sqlite's own close also looks at
+  // the -shm file, so closing here would pass with the lock gone.
+  const other = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e', `
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec('PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE');
+    db.prepare('SELECT count(*) FROM sqlite_master').get();`, dbPath], { encoding: 'utf8' });
+
+  assert.match(other.stderr, /database is locked/);
 });
 
 test('a connection reading an older state makes the snapshot VACUUM INTO, within a second', (t) => {

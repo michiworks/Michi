@@ -6,9 +6,8 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 /**
  * The Background work drawer reads the unified Run tree from
  * /runs/subscribe: an Agent Run started under a Compare (here in its Codex
- * branch) is listed under the Compare's card, by name and unified status,
- * and the card says how many Runs it has. The branches stay the card's own
- * rows. Mocked: the Compare comes from the workflow-runs feed as today, the
+ * branch) is listed under the Compare's row, by name and unified status.
+ * The branches are inside the Compare. Mocked: the Compare comes from the workflow-runs feed as today, the
  * tree from the runs feed's snapshot.
  */
 
@@ -88,7 +87,7 @@ const workspace = {
   ],
 };
 
-test('the drawer nests the Agent Run a Compare branch started under the Compare card', async ({ page }) => {
+test('the drawer nests the Agent Run a Compare branch started under the Compare row', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   let runFeeds = 0;
@@ -124,23 +123,20 @@ test('the drawer nests the Agent Run a Compare branch started under the Compare 
   await page.getByTestId('pane-background-work-badge').click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
-  const family = drawer.getByTestId('background-run-family');
-  await expect(family.getByTestId('background-workflow-row')).toHaveAttribute('data-run-key', JSON.stringify(['local', RUN_ID]));
-  const children = family.getByTestId('background-run-children');
+  const compareRow = drawer.locator('[data-kind="multi"][data-testid="background-work-row"]');
+  await expect(compareRow).toContainText(view.title!);
+  const children = drawer.getByTestId('background-work-nested');
   await expect(children).toBeVisible();
   expect(runFeeds).toBeGreaterThan(0);
-  await expect(children.getByTestId('background-run-children-count')).toHaveText('Runs · 1');
-  // The branch chats are the card's own rows; only the Agent Run nests, at the branch's level.
-  const rows = children.getByTestId('background-run-child');
+  // The branch chats are inside the Compare; only the Agent Run nests, at the branch's level.
+  const rows = children.getByTestId('background-work-row');
   await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toHaveAttribute('data-run-id', 'tr-agent');
-  await expect(rows.first()).toHaveAttribute('data-depth', '0');
-  await expect(rows.first().getByTestId('background-run-child-name')).toHaveText('Check crash recovery in the extraction worker');
-  await expect(rows.first().getByTestId('background-run-child-status')).toHaveText('Running');
-  // Under the card, indented from its left edge.
-  const [cardBox, listBox] = await Promise.all([family.getByTestId('background-workflow-row').boundingBox(), children.boundingBox()]);
-  expect(listBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height - 1);
-  expect(listBox!.x).toBeGreaterThan(cardBox!.x);
+  await expect(rows.first()).toContainText('Check crash recovery in the extraction worker');
+  await expect(rows.first()).toHaveAttribute('data-state', 'running');
+  // Under its row, a step in.
+  const [parent, child] = await Promise.all([compareRow, rows.first()].map((row) => row.locator('.bgw-face, .bgw-tile').boundingBox()));
+  expect(child!.y).toBeGreaterThan(parent!.y + parent!.height);
+  expect(child!.x).toBeGreaterThan(parent!.x);
 
   await page.evaluate(async () => { await document.fonts.ready; });
   await children.scrollIntoViewIfNeeded();

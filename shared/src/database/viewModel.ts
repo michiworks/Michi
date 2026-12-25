@@ -504,6 +504,12 @@ export function boardGroupColumn(db: Pick<MichiDatabase, 'columns'>, config: Mic
   return db.columns.find((c) => c.id === config.group) ?? db.columns.find((c) => c.type === 'select');
 }
 
+/** A plan's times of day: the view's grouping when it is a single-select column, else the first one. */
+export function planTimeColumn(db: Pick<MichiDatabase, 'columns'>, config: MichiDbViewConfig): MichiDbColumn | undefined {
+  const selects = db.columns.filter((c) => c.type === 'select');
+  return selects.find((c) => c.id === config.group) ?? selects[0];
+}
+
 export const dateColumns = (db: Pick<MichiDatabase, 'columns'>) => db.columns.filter((c) => c.type === 'date');
 
 /** A date view's column: the view's `date` when it is a date column, else All threads' last activity, else the first date column. */
@@ -523,8 +529,14 @@ export function coverColumn(db: Pick<MichiDatabase, 'columns'>, config: MichiDbV
   return db.columns.find((c) => c.id === config.cover && c.type === 'image') ?? db.columns.find((c) => c.type === 'image');
 }
 
-/** The config a view is drawn with: a board with no grouping of its own splits by the first single-select column. */
+/** The config a view is drawn with: a board or a plan with no grouping of its own splits by the first single-select column. */
 export function effectiveConfig(db: Pick<MichiDatabase, 'columns'>, view: MichiDbView): MichiDbViewConfig {
+  if (view.type === 'plan') {
+    const by = planTimeColumn(db, view.config);
+    if (by?.id === view.config.group) return view.config;
+    const { group: _drop, ...rest } = view.config;
+    return by ? { ...rest, group: by.id } : rest;
+  }
   if (view.type !== 'board') return view.config;
   const by = boardGroupColumn(db, view.config);
   return by && by.id !== view.config.group ? { ...view.config, group: by.id } : view.config;

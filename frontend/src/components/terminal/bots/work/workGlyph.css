@@ -1,0 +1,11 @@
+/* A task's or a step's mark (WorkGlyph.tsx): a check, a cross and two bars in
+   the text's own gray, the spinner, a filled dot for what needs you, a dashed
+   ring for what waits. Failed is no red: it is news, not an alarm. */
+.work-glyph { display: grid; place-items: center; flex: none; width: 16px; height: 20px; color: var(--term-muted); }
+.work-glyph[data-state='working'] { color: var(--term-run); }
+.work-glyph[data-state='needs_you'] { color: var(--term-waiting); }
+.work-glyph[data-state='waiting'],
+.work-glyph[data-state='dropped'] { color: var(--term-faint); }
+.work-glyph__dot { box-sizing: border-box; width: 8px; height: 8px; border-radius: var(--ui-radius-pill); background: currentColor; }
+.work-glyph[data-state='waiting'] .work-glyph__dot,
+.work-glyph[data-state='dropped'] .work-glyph__dot { width: 10px; height: 10px; border: 1px dashed currentColor; background: none; }

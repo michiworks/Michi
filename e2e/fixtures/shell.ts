@@ -32,7 +32,7 @@ export async function openThreadView(page: Page, view: 'map' | 'digest'): Promis
   }
   await search.click();
   const label = view === 'map' ? 'Map' : 'Thread digest';
-  await page.getByPlaceholder('Search chats, commands, messages…').fill(label);
+  await page.getByPlaceholder('Find or do anything').fill(label);
   await paletteRow(page, label).click();
 }
 
@@ -137,6 +137,16 @@ export async function leaveSettings(page: Page): Promise<void> {
  * recent threads. A collapsed wide sidebar opens for the click and collapses
  * again; the narrow overlay closes by itself once a thread opens.
  */
+/**
+ * The Michi panel's header: its one row (the face, the name, Chat and Today,
+ * ⋯ and ×). It stands in the top bar while the panel is docked beside the
+ * page, outside the panel's own element, and in the panel over the page (a
+ * narrow window), so specs find it here, not inside the panel.
+ */
+export function companionHead(page: Page): Locator {
+  return page.locator('header.companion-head');
+}
+
 /**
  * The phone drawer while it is open or on its way out. Closed, it stays
  * mounted off screen, parked (data-parked, aria-hidden, content-visibility:

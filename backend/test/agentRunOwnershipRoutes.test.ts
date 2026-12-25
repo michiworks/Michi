@@ -80,7 +80,7 @@ describe('Agent Run ownership middleware mounted on production routes', () => {
       request('POST', '/agent-runs/run-a/cancel', 'owner-b', { version: 1, expectedAttemptId: null, reason: null }),
       request('POST', '/agent-runs/run-a/interactions/interaction-a/respond', 'owner-b', { version: 1, response: {} }),
       request('PATCH', '/agent-run-watches/watch-a', 'owner-b', { version: 1, addRunIds: [] }),
-      request('POST', '/agent-runs/run-a/continue-as-branch', 'owner-b', { version: 1, workspaceId: 'ws-a', includeTask: true, includeResult: false, includeTranscript: false, fallback: 'error' }),
+      request('POST', '/agent-runs/run-a/open-as-chat', 'owner-b', { version: 1, workspaceId: 'ws-a' }),
     ];
     const responses = await Promise.all(requests);
     assert.deepEqual(responses.map((response) => response.status), responses.map(() => 404));

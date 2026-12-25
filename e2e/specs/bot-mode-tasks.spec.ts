@@ -1,171 +1,227 @@
-import { expect, test } from '@playwright/test';
-import { bootBots, createBotsMock, openBots } from '../fixtures/botsFixtures';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { bootBots, botRow, createBotsMock, openBots, openFromTasks } from '../fixtures/botsFixtures';
 import { controlledStreamState, installControlledChatStream, pushChatStream } from '../fixtures/controlledChatStream';
 import { composerEditor } from '../fixtures/shell';
-import { approvalArmed } from '../fixtures/approvalArm';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test('Tasks groups waiting oldest first, includes failures and outgoing owners, and folds Done', async ({ page }) => {
-  const mock = createBotsMock();
-  Object.assign(mock.task('handoff'), { state: 'waiting_user', status: 'waiting',
-    request: { id: 'foreign-question', kind: 'choice', short: 'Review scope?', since: Date.now() - 2_000_000 } });
-  await bootBots(page, mock);
-  await openBots(page);
-  const panel = page.getByRole('complementary', { name: 'Builder tasks', exact: true });
-  const waiting = panel.getByRole('region', { name: 'Needs you 4', exact: true });
-  await expect(waiting.locator('.bot-task-row__name')).toHaveText([
-    'Choose migration', 'Review phone keyboard', 'Export PDF', 'Publish review',
-  ]);
-  const outgoing = waiting.getByRole('button', { name: /Review phone keyboard/ });
-  await expect(outgoing.locator('.bot-avatar__mark')).toHaveAttribute('data-shape', 'diamond');
-  await expect(outgoing).toContainText('Reviewer');
-  await expect(panel.getByRole('region', { name: 'Running 2', exact: true }).locator('.bot-task-row')).toHaveCount(2);
-  await expect(panel.getByRole('region', { name: 'To do 2', exact: true }).locator('.bot-task-row')).toHaveCount(2);
-  const done = panel.getByRole('button', { name: /^Done/ });
-  await expect(done).toHaveAttribute('aria-expanded', 'false');
-  await expect(panel.getByRole('button', { name: /Completed alignment/ })).toHaveCount(0);
-  await done.click();
-  await expect(panel.getByRole('button', { name: /Completed alignment/ })).toBeVisible();
-  await expect(panel.getByRole('button', { name: /Old completed task/ })).toHaveCount(0);
-  await expect(panel.getByRole('button', { name: '1 older · ⌘K' })).toBeVisible();
+const mainOf = (page: Page) => page.getByRole('region', { name: 'Main chat', exact: true });
+const sideOf = (page: Page) => page.getByRole('complementary', { name: 'Details' });
+
+/** What the composer covers of the talk is not in view; neither is what its top fade does. */
+const inView = (locator: Locator) => locator.evaluate((element) => {
+  const scroller = element.closest('.terminal-pane__transcript')!, style = getComputedStyle(scroller);
+  const box = element.getBoundingClientRect(), view = scroller.getBoundingClientRect();
+  return box.top >= view.top + parseFloat(style.scrollPaddingTop) - 1 && box.bottom <= view.top + scroller.clientHeight - parseFloat(style.scrollPaddingBottom) + 1;
 });
 
-test('an empty To do group is absent', async ({ page }) => {
-  const mock = createBotsMock();
-  mock.tasks.splice(0, mock.tasks.length, ...mock.tasks.filter((task) => !['idle', 'stopped'].includes(task.state)));
+test('from Needs you a question opens in its card; answered there, the next opens by itself, then its row says how it goes', async ({ page }) => {
+  const mock = createBotsMock({ cards: ['home'] });
   await bootBots(page, mock);
-  await openBots(page);
-  await expect(page.getByRole('complementary', { name: 'Builder tasks' }).getByRole('heading', { name: /^To do/ })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: /^Running/ })).toBeVisible();
+  await openBots(page, 'Builder');
+  await botRow(page, /^Which flight home\?/).click();
+  // The task belongs to Travel, so the main column turns to Travel.
+  const main = mainOf(page);
+  const card = main.getByRole('region', { name: 'Which flight home?', exact: true });
+  await expect(card).toContainText('Travel would pick this');
+  await expect(sideOf(page)).toHaveCount(0);
+  await expect.poll(() => inView(card)).toBe(true);
+  await card.getByRole('radio', { name: /^07:15/ }).check();
+  const book = card.getByRole('button', { name: 'Book it', exact: true });
+  // It keeps a primary button's look inside the card, whose own rows have none.
+  await expect(book).toHaveCSS('font-weight', '600');
+  await book.click();
+  await expect.poll(() => mock.sent('answer').map((req) => [req.path, req.body])).toEqual([['/bots/decisions/d-flight/answer', { option: 1 }]]);
+  await expect(card).toHaveCount(0);
+  const next = main.getByRole('region', { name: 'Pay Yuki a ¥8,000 deposit?', exact: true });
+  await expect(next).toBeVisible();
+  await expect(next).toBeFocused();
+  await expect(botRow(page, /^Which flight home\?/)).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Needs you, 2' })).toBeVisible();
+  await next.getByRole('radio', { name: /^Look for someone else/ }).check();
+  await next.getByRole('button', { name: 'Pay it', exact: true }).click();
+  // Nothing of this conversation waits any more: the keyboard is on the step it answered.
+  await expect(next).toHaveCount(0);
+  await expect(main.getByRole('button', { name: /Cat sitter/ })).toBeFocused();
+  await expect(main.locator('.ask-line')).toHaveCount(0);
 });
 
-test('foreign task keeps its host, shows source, goal and current Step; Stop then Mark done carry the row identity', async ({ page }) => {
-  const mock = createBotsMock();
-  const task = mock.task('handoff');
+test('a row that asks opens in place beside what is on the right; its words go to the task, and the Bot’s draft comes back', async ({ page }) => {
+  const mock = createBotsMock({ cards: ['home'] });
   await bootBots(page, mock);
   await openBots(page);
-  await page.locator('.bot-task-row').filter({ hasText: task.title }).click();
-  const detail = page.getByRole('region', { name: task.title, exact: true });
-  await expect(page.getByRole('region', { name: 'Main chat', exact: true })).toContainText('Builder main chat history stays here.');
-  await expect(detail).toContainText('Reviewer');
-  await expect(detail.getByRole('button', { name: /From Fix phone keyboard/ })).toBeVisible();
-  await expect(detail).toContainText(task.goal);
-  await expect(detail.getByRole('region', { name: 'Steps' })).toContainText('Now:Check patch');
-  await detail.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect.poll(() => mock.requests.filter((req) => req.path.endsWith('/handoff/stop'))).toEqual([
-    expect.objectContaining({ method: 'POST', body: { workspaceId: task.ref.workspaceId, databaseId: task.ref.databaseId } }),
-  ]);
-  await expect(detail.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
-  // The stopped row revision, returned by Stop, must be the one Mark done sends.
-  const stoppedRev = task.rev;
-  await detail.getByRole('button', { name: 'Mark done', exact: true }).click();
-  await expect.poll(() => mock.requests.filter((req) => req.path.endsWith('/handoff/done'))).toEqual([
-    expect.objectContaining({ method: 'POST', body: {
-      workspaceId: task.ref.workspaceId, databaseId: task.ref.databaseId, expectRev: stoppedRev,
-    } }),
-  ]);
-  await expect(detail.getByRole('button', { name: 'Mark done', exact: true })).toHaveCount(0);
-  await expect(page.locator('[data-bot-row="builder"]')).toHaveAttribute('aria-current', 'true');
+  await openFromTasks(page, 'Norway, next summer');
+  const main = mainOf(page), side = sideOf(page);
+  await expect(side.getByRole('heading', { name: 'Norway, next summer', exact: true })).toBeVisible();
+  await composerEditor(main).fill('For the Bot');
+  const row = main.getByRole('button', { name: /^Needs you: Flights/ });
+  await expect(row).toContainText('Which flight home?');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(side.getByRole('heading', { name: 'Norway, next summer', exact: true })).toBeVisible();
+  await expect(composerEditor(main)).toHaveText('');
+  await composerEditor(main).fill('The later one, if it is direct.');
+  await main.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect.poll(() => mock.sent('say').map((req) => [req.path, req.body])).toEqual([['/bots/work/flights/say', { text: 'The later one, if it is direct.', decisionId: 'd-flight' }]]);
+  await expect(main.getByRole('list', { name: 'What you said' })).toContainText('The later one, if it is direct.');
+  await side.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(side).toHaveCount(0);
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await expect(composerEditor(main)).toHaveText('For the Bot');
 });
 
-test('Steps show the current milestone and latest three completed, then disclose earlier history', async ({ page }) => {
-  const mock = createBotsMock();
-  await bootBots(page, mock);
+test('with the question scrolled away a line over the composer brings it back, and nothing moves when the line comes', async ({ page }) => {
+  await bootBots(page, createBotsMock({ cards: ['home'], since: 12 }));
   await openBots(page);
-  await page.locator('.bot-task-row').filter({ hasText: 'Fix phone keyboard' }).click();
-  const steps = page.getByRole('region', { name: 'Steps', exact: true });
-  await expect(steps.locator('.bot-step__text')).toHaveText([
-    'Run tests', 'Milestone 5: Checked 5', 'Milestone 4: Checked 4', 'Milestone 3: Checked 3',
-  ]);
-  await steps.getByRole('button', { name: '2 earlier' }).click();
-  await expect(steps).toContainText('Milestone 2');
-  await expect(steps).toContainText('Milestone 1');
+  const main = mainOf(page), line = main.locator('.ask-line');
+  await expect(main).toContainText('Later question 12');
+  await expect(line).toHaveAttribute('data-shown', '');
+  await expect(line).toContainText('Which flight home?2');
+  // At the end of the talk it lies over the room kept for it, not over the last words.
+  const transcript = main.locator('.terminal-pane__transcript');
+  await transcript.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => transcript.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
+  const last = await main.locator('.terminal-message-assistant').last().boundingBox();
+  expect((await line.boundingBox())!.y).toBeGreaterThanOrEqual(last!.y + last!.height);
+  await line.click();
+  const card = main.getByRole('region', { name: 'Which flight home?', exact: true });
+  await expect.poll(() => inView(card)).toBe(true);
+  await expect(card).toBeFocused();
+  await expect(line).not.toHaveAttribute('data-shown', '');
+  const height = await transcript.evaluate((element) => element.scrollHeight);
+  const box = await main.locator('.bot-composer > *').first().boundingBox();
+  await transcript.hover();
+  await page.mouse.wheel(0, 3000);
+  await expect(line).toHaveAttribute('data-shown', '');
+  await expect(line).toHaveText('Needs you: Which flight home?');
+  expect(await transcript.evaluate((element) => element.scrollHeight)).toBe(height);
+  expect(await main.locator('.bot-composer > *').first().boundingBox()).toEqual(box);
+  // Opened from Needs you while it is far off.
+  await botRow(page, /^Which flight home\?/).click();
+  await expect.poll(() => inView(card)).toBe(true);
 });
 
-test('open beside keeps the main chat and replaces the oldest of only two extra panes', async ({ page }) => {
+test('a question of a task with no card here opens the task at the step that asks', async ({ page }) => {
+  await bootBots(page, createBotsMock());
+  await openBots(page, 'Builder');
+  await botRow(page, /^Which flight home\?/).click();
+  await expect(mainOf(page)).toContainText('Travel main chat history stays here.');
+  const side = sideOf(page);
+  await expect(side.getByRole('heading', { name: 'Home for New Year', exact: true })).toBeVisible();
+  await expect(side.getByRole('region', { name: 'Which flight home?', exact: true })).toBeVisible();
+});
+
+test('an option keeps its name on one line beside facts that are words', async ({ page }) => {
+  await bootBots(page, createBotsMock({ change: (data) => {
+    data.decisions.find((decision) => decision.id === 'd-flight')!.options = [
+      { label: 'Throw an error', facts: ['divide(1, 0) throws RangeError', 'The mistake shows at once'] },
+      { label: 'Plain JavaScript result', facts: ['1/0 = Infinity, 0/0 = NaN', 'No check, like sum and multiply'] },
+    ];
+  } }));
+  await openBots(page);
+  await botRow(page, /^Which flight home\?/).click();
+  const label = sideOf(page).getByText('Plain JavaScript result', { exact: true });
+  await expect(label).toBeVisible();
+  expect((await label.boundingBox())!.height).toBeLessThan(24);
+});
+
+test('words on a task’s page show at once, go to the task, and answer the open question; Stop and Go on hold it and let it go', async ({ page }) => {
   const mock = createBotsMock();
   await bootBots(page, mock);
   await openBots(page);
-  const main = page.getByRole('region', { name: 'Main chat', exact: true });
-  await composerEditor(main).fill('Keep this host draft');
+  await openFromTasks(page, 'Norway, next summer');
+  const side = sideOf(page);
+  await composerEditor(side).fill('Only huts with a sauna.');
+  await side.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(side.getByRole('list', { name: 'What you said' })).toContainText('Only huts with a sauna.');
+  await expect.poll(() => mock.sent('say').map((req) => [req.path, req.body])).toEqual([['/bots/work/norway/say', { text: 'Only huts with a sauna.' }]]);
+  await expect(composerEditor(side)).toHaveText('');
+
+  await side.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(side.getByRole('button', { name: 'Go on', exact: true })).toBeVisible();
+  await expect.poll(() => mock.sent('halt').map((req) => req.path)).toEqual(['/bots/work/norway/halt']);
+  await side.getByRole('button', { name: 'Go on', exact: true }).click();
+  await expect(side.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
+
+  await botRow(page, /^Which flight home\?/).click();
+  await composerEditor(side).fill('The later one, if it is direct.');
+  await side.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect.poll(() => mock.sent('say').at(-1)?.body).toEqual({ text: 'The later one, if it is direct.', decisionId: 'd-flight' });
+});
+
+test('a task that several Bots share shows who does what, and closing it leaves the main chat and its draft as they were', async ({ page }) => {
+  await bootBots(page, createBotsMock());
+  await openBots(page, 'Builder');
+  const main = mainOf(page);
+  await composerEditor(main).fill('Keep this draft');
   // A DOM identity marker proves the main conversation is never remounted.
   await main.evaluate((node) => { node.setAttribute('data-e2e-main', 'original'); });
-  for (const rowId of ['running', 'asking', 'handoff']) {
-    await page.locator('.bot-task-row').filter({ hasText: mock.task(rowId).title }).click();
-    await page.getByRole('button', { name: 'Open beside the main chat', exact: true }).click();
-    await expect(page.locator('[data-bot-pane]')).toHaveCount(rowId === 'running' ? 2 : 3);
-  }
+  await openFromTasks(page, 'Comment drafts survive a restart');
+  const side = sideOf(page);
+  await expect(side.locator('.task-room__names')).toContainText('Frontend');
+  await expect(side.getByRole('list', { name: 'Steps' }).getByText('Test on Mac and Linux', { exact: true })).toBeVisible();
+  await side.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(side).toHaveCount(0);
   await expect(main).toHaveAttribute('data-e2e-main', 'original');
-  await expect(main).toContainText('Builder main chat history stays here.');
-  await expect(composerEditor(main)).toHaveText('Keep this host draft');
-  const panes = page.locator('[data-bot-pane]:not([data-bot-pane="main"])');
-  await expect(panes).toHaveCount(2);
-  await expect(page.locator('[data-bot-pane$="/running"]')).toHaveCount(0);
-  await expect(page.locator('[data-bot-pane$="/asking"]')).toBeVisible();
-  await expect(page.locator('[data-bot-pane$="/handoff"]')).toBeVisible();
-  expect(mock.requests.filter((req) => /\/(stop|cancel)$/.test(req.path))).toEqual([]);
+  await expect(composerEditor(main)).toHaveText('Keep this draft');
 });
 
-test('a branch of the main chat and of a task opens in the Bot panel from its row, with Back; the main chat stays and no Dashboard pane is made', async ({ page }) => {
+test('a reply that hands work over shows its words and one card, not the calls; the card opens the task', async ({ page }) => {
+  await installControlledChatStream(page);
   await bootBots(page, createBotsMock());
   await openBots(page);
-  const main = page.getByRole('region', { name: 'Main chat', exact: true });
-  await main.evaluate((node) => { node.setAttribute('data-e2e-main', 'original'); });
-  // A main chat's branch, from its row under the reply it was made from.
-  await main.getByRole('button', { name: 'Open branch: Main chat branch', exact: true }).click();
-  const panel = page.locator('[data-bot-panel="branch"]');
-  await expect(panel.getByRole('heading', { name: 'Main chat branch', exact: true })).toBeVisible();
-  await expect(panel).toContainText('Main chat branch history stays here.');
-  await expect(panel.getByRole('button', { name: /^From Builder · main chat/ })).toBeVisible();
-  await expect(main).toHaveAttribute('data-e2e-main', 'original');
-  await expect(main).toContainText('Builder main chat history stays here.');
-  await expect(page.locator('[data-bot-pane]')).toHaveCount(1);
-  await panel.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await expect(page.locator('[data-bot-panel="tasks"]')).toBeVisible();
-
-  // A task's branch, from the task in the panel: it says which task it hangs under, and Back returns to that task.
-  await page.locator('.bot-task-row').filter({ hasText: 'Fix phone keyboard' }).click();
-  const task = page.locator('[data-bot-panel="task"]');
-  await task.getByRole('button', { name: 'Open branch: Bot-only branch', exact: true }).click();
-  await expect(panel.getByRole('heading', { name: 'Bot-only branch', exact: true })).toBeVisible();
-  await expect(panel).toContainText('Bot-only branch history stays here.');
-  await expect(panel.getByRole('button', { name: /^From Fix phone keyboard/ })).toBeVisible();
-  await panel.getByRole('button', { name: 'Fix phone keyboard', exact: true }).click();
-  await expect(task.getByRole('heading', { name: 'Fix phone keyboard', exact: true })).toBeVisible();
-  await expect(main).toHaveAttribute('data-e2e-main', 'original');
-
-  await page.getByRole('navigation', { name: 'Areas' }).locator('[data-area="conversations"]').click();
-  await expect(page.locator('.bot-mode')).toHaveCount(0);
-  await expect(page.locator('[data-node-id="bot-branch"], [data-node-id="bot-main-branch"]')).toHaveCount(0);
+  const main = mainOf(page);
+  await composerEditor(main).fill('Plan Norway');
+  await main.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
+  const call = (id: string, title: string, output: string) => [
+    { event: 'tool_call', data: { toolCallId: id, title, kind: 'other', status: 'in_progress', inputJson: '{}' } },
+    { event: 'tool_call_update', data: { toolCallId: id, title, status: 'completed', output } },
+  ];
+  const card = JSON.stringify({ taskId: 'norway', title: 'Norway, next summer' });
+  await pushChatStream(page, [
+    { event: 'thought', data: { text: 'Which huts are open in June?' } },
+    ...call('t1', 'mcp__michi_internal__open_task', card),
+    ...call('t2', 'mcp__michi_internal__say_to_task', card),
+    { event: 'chunk', data: { text: 'I started on it.' } },
+    { event: 'done', data: { stopReason: 'end_turn' } },
+  ], true);
+  const reply = main.locator('.terminal-message-frame').last();
+  await expect(main).toContainText('I started on it.');
+  const cards = main.locator('.work-card').filter({ hasText: 'Norway, next summer' });
+  await expect(cards).toHaveCount(1);
+  await expect(main).not.toContainText('Which huts are open in June?');
+  await expect(main).not.toContainText(/open_task|say_to_task/);
+  await expect(reply.locator('.t-tool-row, [data-tool-group]')).toHaveCount(0);
+  await expect(sideOf(page)).toHaveCount(0);
+  await cards.getByRole('button').first().click();
+  await expect(sideOf(page).getByRole('heading', { name: 'Norway, next summer', exact: true })).toBeVisible();
+  await expect(main).toContainText('I started on it.');
 });
 
-test('a branch made from a selection in the main chat opens in the Bot panel at once and again from its row, and never joins the Dashboard or the sidebar', async ({ page }) => {
-  const mock = createBotsMock();
+test('a branch of the main chat opens beside it from its row and from a selection, and never joins the Dashboard or the sidebar', async ({ page }) => {
   await installControlledChatStream(page);
-  await bootBots(page, mock);
+  await bootBots(page, createBotsMock());
   await openBots(page);
-  const main = page.getByRole('region', { name: 'Main chat', exact: true });
-  const paragraph = main.locator('.terminal-message-assistant p').filter({ hasText: 'Builder main chat history stays here.' });
+  const main = mainOf(page), side = sideOf(page);
+  await main.evaluate((node) => { node.setAttribute('data-e2e-main', 'original'); });
+  await main.getByRole('button', { name: 'Open branch: Main chat branch', exact: true }).click();
+  await expect(side.getByRole('heading', { name: 'Main chat branch', exact: true })).toBeVisible();
+  await expect(side).toContainText('Main chat branch history stays here.');
+  await side.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(side).toHaveCount(0);
+
+  const paragraph = main.locator('.terminal-message-assistant p').filter({ hasText: 'Travel main chat history stays here.' });
   const box = (await paragraph.boundingBox())!;
   await page.mouse.click(box.x + 40, box.y + box.height / 2, { clickCount: 3 });
   await page.getByRole('group', { name: 'Selection actions' }).getByRole('button', { name: 'Branch', exact: true }).click();
   await page.getByRole('textbox', { name: 'Branch from selection' }).fill('Which files change?');
   await page.keyboard.press('Enter');
-  // The branch opens in the panel as it is made (spec UI16); the main chat stays.
   await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
-  const panel = page.locator('[data-bot-panel="branch"]');
-  await expect(panel).toBeVisible();
-  await expect(panel).toContainText('Which files change?');
-  await expect(panel.getByRole('button', { name: /^From Builder · main chat/ })).toBeVisible();
-  await expect(main).toContainText('Builder main chat history stays here.');
-  await panel.getByRole('button', { name: 'Tasks', exact: true }).click();
-  await expect(page.locator('[data-bot-panel="tasks"]')).toBeVisible();
-  // Its row under the reply opens it again.
-  const row = main.getByRole('button', { name: /^Open branch: (?!Main chat branch)/ });
-  await expect(row).toHaveCount(1);
-  await row.click();
-  await expect(panel).toContainText('Which files change?');
+  await expect(side).toContainText('Which files change?');
+  await expect(main).toHaveAttribute('data-e2e-main', 'original');
 
   await page.getByRole('navigation', { name: 'Areas' }).locator('[data-area="conversations"]').click();
   await expect(page.locator('.bot-mode')).toHaveCount(0);
@@ -175,73 +231,73 @@ test('a branch made from a selection in the main chat opens in the Bot panel at 
   await expect(page.locator('.terminal-pane').filter({ hasText: 'Which files change?' })).toHaveCount(0);
 });
 
-test('an open_task result makes a receipt without opening it; clicking opens the task', async ({ page }) => {
+test('a change of a task reaches the window on the connection it has, without a reload', async ({ page }) => {
   const mock = createBotsMock();
-  const task = mock.task('running');
-  await installControlledChatStream(page);
   await bootBots(page, mock);
   await openBots(page);
-  const main = page.getByRole('region', { name: 'Main chat', exact: true });
-  await composerEditor(main).fill('Fix the phone keyboard');
-  await main.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
-  await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
-  await pushChatStream(page, [
-    { event: 'tool_call', data: { toolCallId: 'open-task-1', title: 'mcp__michi_internal__open_task', kind: 'other',
-      status: 'in_progress', inputJson: JSON.stringify({ title: task.title, goal: task.goal }) } },
-    { event: 'tool_call_update', data: { toolCallId: 'open-task-1', title: 'mcp__michi_internal__open_task', status: 'completed',
-      output: JSON.stringify({ task: task.ref, botId: task.botId, sessionNodeId: task.sessionNodeId, title: task.title }) } },
-    { event: 'done', data: { stopReason: 'end_turn' } },
-  ], true);
-  const receipt = main.locator('.bot-task-receipt');
-  await expect(receipt).toContainText(task.title);
-  await expect(page.locator('[data-bot-panel="tasks"]')).toBeVisible();
-  await expect(page.locator('.bot-task-detail')).toHaveCount(0);
-  await receipt.click();
-  await expect(page.getByRole('region', { name: task.title, exact: true })).toBeVisible();
-  await expect(main).toContainText('Builder main chat history stays here.');
+  await openFromTasks(page, 'Norway, next summer');
+  const steps = sideOf(page).getByRole('list', { name: 'Steps' });
+  await expect(steps).toContainText('Budget');
+  await page.evaluate(() => { document.body.dataset.e2eDocument = 'original'; });
+  const connections = await mock.feedConnections(page);
+  mock.task('budget').title = 'Budget for two';
+  await mock.pushChanged(page, { change: 'work', botId: 'travel', workspaceId: 'w-michi', at: Date.now() });
+  await expect(steps).toContainText('Budget for two');
+  await expect(page.locator('body')).toHaveAttribute('data-e2e-document', 'original');
+  expect(await mock.feedConnections(page)).toBe(connections);
 });
 
-for (const [label, optionId] of [['Allow once', 'once'], ['Deny', 'deny']] as const) {
-  test(`approval reason, command and cwd stay on the one card; ${label} answers only that request`, async ({ page }) => {
-    const mock = createBotsMock({ approval: true });
-    await bootBots(page, mock);
-    await openBots(page);
-    await page.locator('.bot-task-row').filter({ hasText: 'Publish review' }).click();
-    const card = page.getByRole('group', { name: 'Permission request', exact: true });
-    await expect(card).toHaveCount(1);
-    await expect(card).toContainText('review-demo publish draft-7');
-    await expect(card).toContainText('/work/review');
-    await expect(card).toContainText('Builder suggests Allow: I checked the draft; publishing is an outbound action.');
-    await expect(page.getByRole('button', { name: 'Allow once', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Deny', exact: true })).toHaveCount(1);
-    await expect(page.getByRole('region', { name: 'Main chat', exact: true }).getByRole('button', { name: /Allow|Deny/ })).toHaveCount(0);
-    await approvalArmed(page);
-    await card.getByRole('button', { name: label, exact: true }).click();
-    await expect.poll(() => mock.requests.filter((req) => req.path.endsWith('/permission-response'))).toEqual([
-      expect.objectContaining({ method: 'POST', path: '/chats/session-approval/permission-response',
-        body: expect.objectContaining({ requestId: 42, optionId }) }),
-    ]);
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`a finished task's card says all of what it came to, under its name, at ${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const result = 'Seventeen of the thirty-eight can go, about 2.3 GiB. Twelve hold work that was never committed, so leave those until you have looked. The other nine are not merged yet or are in use today.';
+    await bootBots(page, createBotsMock({
+      change: (data) => {
+        Object.assign(data.tasks.find((task) => task.id === 'home')!, { outcome: 'done', closedAt: Date.now(), state: 'done', wait: null, result });
+        data.decisions = [];
+      },
+      cards: ['home'],
+    }));
+    await openBots(page, 'Travel');
+    const card = page.locator('.work-card').filter({ hasText: 'Home for New Year' });
+    const said = card.getByText(result);
+    await expect(said).toBeVisible();
+    const name = (await card.getByText('Home for New Year', { exact: true }).boundingBox())!, box = (await said.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(box.height).toBeGreaterThan(30);
+    expect(await said.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
   });
 }
 
-test('bots_changed refreshes the named task row on the same background connection without a reload', async ({ page }) => {
-  const mock = createBotsMock();
+test('a finished task opens with its answer and what it made; a page opens over it and Back returns', async ({ page }) => {
+  const mock = createBotsMock({
+    made: [{ id: 'pg-plan', botId: 'travel', title: 'New Year plan', path: 'plan.html', text: '<!doctype html><h1>New Year plan</h1>' }],
+    change: (data) => {
+      const home = data.tasks.find((task) => task.id === 'home')!;
+      Object.assign(home, {
+        outcome: 'done', closedAt: Date.now(), state: 'done', wait: null, result: 'Everything is booked.',
+        answer: '**All booked.** You fly at 10:20 on the 27th.\n\n| What | When |\n|---|---|\n| Pay Yuki | Dec 26 |\n| Check in | Dec 26, 10:20 |\n\n### Bring\n\n- Both passports\n- The gifts',
+      });
+      for (const step of data.tasks.filter((task) => task.parentId === 'home')) Object.assign(step, { outcome: 'done', closedAt: Date.now(), state: 'done', wait: null, result: step.result ?? 'Done' });
+      data.decisions = data.decisions.filter((one) => one.taskId !== 'flights' && one.taskId !== 'sitter');
+      data.made[0]!.nodeId = home.nodeId!;
+    },
+    cards: ['home'],
+  });
   await bootBots(page, mock);
-  await openBots(page);
-  const row = page.locator('.bot-task-row').filter({ hasText: 'Fix phone keyboard' });
-  await expect(row).toContainText('Run tests');
-  await page.evaluate(() => { document.body.dataset.e2eDocument = 'original'; });
-  const connections = await mock.feedConnections(page);
-  const before = mock.requests.length;
-  const task = mock.task('running');
-  task.steps[5] = { ...task.steps[5], text: 'Verify phone' };
-  task.rev++;
-  await mock.pushChanged(page, { change: 'task', botId: task.botId, workspaceId: task.ref.workspaceId, rowId: task.ref.rowId, at: Date.now() });
-  await expect(row).toContainText('Verify phone');
-  await expect(page.locator('body')).toHaveAttribute('data-e2e-document', 'original');
-  expect(await mock.feedConnections(page)).toBe(connections);
-  expect(mock.requests.slice(before).filter((req) => req.path === '/bots/builder/tasks/running')).toEqual([
-    expect.objectContaining({ method: 'GET', query: { workspaceId: task.ref.workspaceId, databaseId: task.ref.databaseId } }),
-  ]);
-  expect(mock.requests.slice(before).filter((req) => /^\/bots\/[^/]+\/tasks$/.test(req.path))).toEqual([]);
+  await openBots(page, 'Travel');
+  await mainOf(page).getByRole('button', { name: /Home for New Year Everything/ }).click();
+  const side = sideOf(page);
+  await expect(side.getByRole('table')).toBeVisible();
+  await expect(side.getByRole('list', { name: 'Steps' })).toHaveCount(0);
+  // Read from the top: the answer, then what it made, then the way there.
+  const tops = await Promise.all([side.getByText('All booked.'), side.getByRole('button', { name: /New Year plan/ }), side.getByRole('button', { name: /5 steps/ })]
+    .map(async (one) => (await one.boundingBox())!.y));
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
+  await side.getByRole('button', { name: /5 steps/ }).click();
+  await expect(side.getByRole('list', { name: 'Steps' })).toBeVisible();
+  await side.getByRole('button', { name: /New Year plan/ }).click();
+  await expect(page.frameLocator('[data-saved-page] iframe:not([data-next])').locator('h1')).toHaveText('New Year plan');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(side.getByText('All booked.')).toBeVisible();
 });

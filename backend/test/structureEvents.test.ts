@@ -366,7 +366,7 @@ describe('structure changes recorded by writes', () => {
     assert.equal(renamed.statusCode, 200);
     assert.deepEqual(origins(), ['node renamed window-a']);
 
-    // Continue as branch: the backend makes the thread, so the window that
+    // Open as chat: the backend makes the thread, so the window that
     // clicked must hear of it like every other window.
     const run = {
       id: 'run-1', workspaceId: 'ws-1', parentNodeId: null, parentRunId: null, parentMessageId: null,
@@ -376,15 +376,16 @@ describe('structure changes recorded by writes', () => {
     const router = express.Router();
     mountAgentRunActionRoutes(router, {
       actions: new AgentRunActionsService({
-        runs: { getRun: () => run, listAttempts: () => [], listEvents: () => [] },
+        runs: { getRun: () => run, listAttempts: () => [], listEvents: () => [], getInteraction: () => null },
+        chat: { hub: { onTurnFinalized: () => () => {}, requestedTurnStatus: () => 'completed', startRequestedSelfTurn: async () => { throw new Error('already started'); } }, coordinator: {} as import('../src/agents/runs/agentRunCoordinator').AgentRunCoordinator },
         definitions: { create: async () => { throw new Error('not used'); } },
       }),
       operationId: () => 'continue-1',
     });
     const continued = fakeResponse();
-    await routeHandler(router, 'post', '/agent-runs/:runId/continue-as-branch')({
+    await routeHandler(router, 'post', '/agent-runs/:runId/open-as-chat')({
       params: { runId: 'run-1' },
-      body: { version: 1, workspaceId: 'ws-1', includeTask: true, includeResult: false, includeTranscript: false, fallback: 'new_thread' },
+      body: { version: 1, workspaceId: 'ws-1' },
       headers,
       user: { id: LOCAL_AGENT_OWNER_ID },
     }, continued);

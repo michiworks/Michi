@@ -87,13 +87,14 @@ test('a long press on a sidebar thread lifts the row in its own shape and opens 
     const menu = page.getByRole('menu', { name: 'Actions' });
     await expect(menu).toBeVisible();
     await expect(menu.getByRole('menuitem')).toHaveText(['Rename…', 'Pin', 'Archive', 'Export this thread…', 'Delete thread']);
-    // The row hides behind a copy of itself: square, flush and as wide as the row.
+    // The row hides behind a copy of itself: in place, as wide as the row and with its corners.
+    const corner = await row.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius)));
     const lifted = page.locator('.phone-menu-lift');
     await expect(row).toBeHidden();
     await expect.poll(async () => {
       const box = (await lifted.boundingBox())!;
-      return [Math.round(box.x), Math.round(box.width), await lifted.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)];
-    }).toEqual([Math.round(rowBox.x), Math.round(rowBox.width), '0px']);
+      return [Math.round(box.x), Math.round(box.width), await lifted.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).borderTopLeftRadius)))];
+    }).toEqual([Math.round(rowBox.x), Math.round(rowBox.width), corner]);
     // Lifting the finger neither opened the thread nor closed the drawer.
     await expect(page.locator('.terminal-sidebar')).toBeVisible();
     await page.screenshot({ animations: 'disabled', path: info.outputPath('long-press-thread.png') });
@@ -172,7 +173,7 @@ test('a press that moves scrolls instead, and a tap still opens the thread', asy
   }
 });
 
-test('tree rows and titles have no Close menu; outside panes keep Close and Close others', async ({ browser, baseURL }) => {
+test('tree rows offer conversation actions and inline rename; outside panes keep Close and Close others', async ({ browser, baseURL }) => {
   const { context, page, cdp } = await phone(browser, baseURL);
   try {
     await boot(page);
@@ -187,8 +188,19 @@ test('tree rows and titles have no Close menu; outside panes keep Close and Clos
     const list = page.getByRole('navigation', { name: 'Branches and panes' });
     const branch = list.locator('.mobile-pane-item', { hasText: 'Alternative plan' });
     await longPress(page, cdp, branch);
-    await expect(menu).toHaveCount(0);
-    if (await trigger.getAttribute('aria-expanded') === 'false') await trigger.click();
+    await expect(menu.getByRole('menuitem', { name: 'Rename…', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Archive', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Delete subtree', exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Select', exact: true })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Rename…', exact: true }).tap();
+    const rename = list.getByRole('textbox', { name: 'Conversation title' });
+    await expect(rename).toBeFocused();
+    await rename.fill('A discarded title');
+    await rename.press('Escape');
+    await expect(rename).toHaveCount(0);
+    await expect(list.getByRole('button', { name: 'Alternative plan', exact: true })).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(list.getByRole('button', { name: /^Close / })).toHaveCount(0);
     await page.getByRole('dialog', { name: 'Branches and panes' }).getByRole('button', { name: 'Review', exact: true }).click();
     await trigger.click();

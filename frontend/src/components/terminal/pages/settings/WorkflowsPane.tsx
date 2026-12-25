@@ -59,7 +59,7 @@ function ReviewDialog({ review, onTrust, onRetry, onClose }: { review: Review; o
     : <>{entry.trust === 'changed' ? (review.whole ? 'It changed since you trusted it. This is the whole script as it is now.' : 'What changed since you trusted it.') : 'The whole script.'} Once
       you trust this version, /{entry.name} runs without a plan card, whether you type it or an agent picks it.</>;
   return (
-    <ModalShell open onClose={onClose} title={<span className="wf-lib-review-title">{review.viewOnly ? '' : 'Review '}/{entry.name}</span>} titleGlyph="±" aria-label={`${review.viewOnly ? '' : 'Review '}/${entry.name}`} width={880} maxHeight="84vh" captureEscape>
+    <ModalShell open onClose={onClose} title={<span className="wf-lib-review-title">{review.viewOnly ? '' : 'Review '}/{entry.name}</span>} aria-label={`${review.viewOnly ? '' : 'Review '}/${entry.name}`} width={880} maxHeight="84vh" captureEscape>
       <div className="wf-lib-review">
         <p className="wf-lib-review-intro">{intro}</p>
         <div className="wf-lib-review-diff term-scrollbar" data-testid="workflow-review-diff">

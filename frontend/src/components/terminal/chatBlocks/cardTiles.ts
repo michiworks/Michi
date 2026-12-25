@@ -1,7 +1,7 @@
 import type React from 'react';
 
 /**
- * How many columns a card's tiles (a poll's options, its buttons, a field's
+ * How many columns a card's tiles (a poll's options, a question's, a field's
  * options) take where `fit` fit across the card: the fewest rows, then as
  * even as they go, and never more columns than items. Six where four fit go
  * 3 × 2, not 4 + 2; four where three fit go 2 × 2; three where four fit take

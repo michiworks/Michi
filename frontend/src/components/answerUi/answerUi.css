@@ -1,0 +1,182 @@
+/* Answer UI: the components a ```ui fence composes. Every one looks right with no props set,
+   alone and beside the others, in the answer's own type and palette (ux-guidelines UX-VS-01). */
+
+.michi-answer-ui {
+  position: relative;
+  container-type: inline-size;
+}
+.aui-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  color: var(--term-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Layout ── */
+.aui-stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.aui-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.aui-row[data-align='start'] { align-items: flex-start; }
+.aui-row[data-align='end'] { align-items: flex-end; }
+.aui-row[data-align='baseline'] { align-items: baseline; }
+.aui-row[data-justify='between'] { justify-content: space-between; }
+.aui-row[data-justify='end'] { justify-content: flex-end; }
+.aui-grid {
+  display: grid;
+  /* --aui-want is the program's column count; a narrow pane caps it with --aui-cols. */
+  grid-template-columns: repeat(var(--aui-cols, var(--aui-want, 2)), minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+:is(.aui-stack, .aui-row, .aui-grid)[data-gap='none'] { gap: 0; }
+:is(.aui-stack, .aui-row, .aui-grid)[data-gap='xs'] { gap: 4px; }
+:is(.aui-stack, .aui-row, .aui-grid)[data-gap='sm'] { gap: 6px; }
+:is(.aui-stack, .aui-row, .aui-grid)[data-gap='lg'] { gap: 20px; }
+@container (max-width: 560px) { .aui-grid:is([data-cols='3'], [data-cols='4'], [data-cols='5'], [data-cols='6']) { --aui-cols: 2; } }
+@container (max-width: 400px) { .aui-grid { --aui-cols: 1; } }
+
+.aui-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  /* One means of separation, as the show_blocks card: a rule, no fill (UX-VS-02). */
+  border: 1px solid var(--term-line);
+  border-radius: 0;
+  background: transparent;
+}
+/* Above the answer's heading rule (.prose :where(h4)), the size of a #### heading. */
+.michi-answer-ui .aui-card .aui-card__title {
+  margin: 0;
+  font-size: 1em;
+  font-weight: 580;
+  line-height: 1.3;
+  color: var(--term-fg);
+}
+.aui-divider { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--term-line); }
+
+/* ── Text ── content, so its sizes follow the answer's body size, not the interface scale. */
+.aui-text { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.aui-text[data-size='sm'] { font-size: max(12px, 0.8125em); }
+.aui-text[data-size='lg'] { font-size: 1.125em; line-height: 1.4; }
+.aui-text[data-size='xl'] { font-size: 1.375em; font-weight: 600; line-height: 1.25; letter-spacing: var(--ls-tight); }
+.aui-text[data-weight='medium'] { font-weight: 500; }
+.aui-text[data-weight='bold'] { font-weight: 600; }
+.aui-text[data-mono] { font-family: var(--font-mono); }
+:is(.aui-text, .aui-stat)[data-tone='muted'] { color: var(--term-muted); }
+:is(.aui-text, .aui-stat)[data-tone='accent'] { color: var(--term-accent-text); }
+:is(.aui-text, .aui-stat)[data-tone='ok'] { color: var(--term-digest); }
+:is(.aui-text, .aui-stat)[data-tone='warn'] { color: var(--term-waiting-text); }
+:is(.aui-text, .aui-stat)[data-tone='danger'] { color: var(--term-danger-text); }
+
+.aui-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--ui-radius);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--term-mid);
+  background: var(--term-alt);
+}
+.aui-badge[data-tone='accent'] { color: var(--term-accent-text); background: color-mix(in srgb, var(--term-accent) 14%, transparent); }
+.aui-badge[data-tone='ok'] { color: var(--term-digest); background: color-mix(in srgb, var(--term-digest) 14%, transparent); }
+.aui-badge[data-tone='warn'] { color: var(--term-waiting-text); background: color-mix(in srgb, var(--term-waiting-text) 14%, transparent); }
+.aui-badge[data-tone='danger'] { color: var(--term-danger-text); background: color-mix(in srgb, var(--term-danger-text) 14%, transparent); }
+.aui-badge[data-tone='muted'] { color: var(--term-muted); }
+
+/* ── Data ── */
+.aui-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.aui-stat__label { font-size: var(--fs-sm); color: var(--term-muted); }
+.aui-stat__value {
+  font-size: 1.375em;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: var(--ls-tight);
+  color: inherit;
+}
+.aui-stat:not([data-tone]) .aui-stat__value { color: var(--term-fg); }
+.aui-stat__delta { font-size: var(--fs-sm); color: var(--term-muted); }
+
+.aui-table { overflow-x: auto; min-width: 0; }
+/* The answer's Markdown tables are framed; inside an interface a table is rules only. */
+.michi-answer-ui .aui-table table { width: 100%; margin: 0; table-layout: auto; border: 0; border-collapse: collapse; font-size: max(12px, 0.875em); }
+.michi-answer-ui .aui-table :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--term-line); text-align: left; vertical-align: top; background: none; }
+.michi-answer-ui .aui-table th { font-weight: 500; color: var(--term-muted); white-space: nowrap; }
+.michi-answer-ui .aui-table table tbody tr { background: none; }
+.aui-table :is(th, td):first-child { padding-left: 0; }
+.aui-table :is(th, td):last-child { padding-right: 0; }
+/* A number column takes only its width, so a lone text column holds the rest. */
+.michi-answer-ui .aui-table [data-num] { width: 1%; text-align: right; white-space: nowrap; }
+.michi-answer-ui .aui-table tbody tr:last-child td { border-bottom: 0; }
+
+.aui-progress { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.aui-progress__head { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-sm); color: var(--term-muted); }
+.aui-progress__head span:last-child { color: var(--term-fg); }
+.aui-progress__track { height: 6px; overflow: hidden; border-radius: var(--ui-radius-pill); background: var(--term-alt2); }
+.aui-progress__track span { display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--aui-fill, var(--term-mid)); transform-origin: left center; transition: transform var(--t-move) var(--t-ease-responsive); }
+.aui-progress[data-tone='accent'] { --aui-fill: var(--term-accent); }
+.aui-progress[data-tone='ok'] { --aui-fill: var(--term-digest); }
+.aui-progress[data-tone='warn'] { --aui-fill: var(--term-waiting-text); }
+.aui-progress[data-tone='danger'] { --aui-fill: var(--term-danger-text); }
+.aui-progress[data-tone='muted'] { --aui-fill: var(--term-muted); }
+
+.aui-chart { min-width: 0; }
+.aui-chart:not([data-titled]) .desk-block-title { display: none; }
+/* Above the answer's h2 rule, the size of a Card title. */
+.michi-answer-ui .aui-chart .desk-block-title { margin: 0 0 6px; font-size: 1em; font-weight: 580; line-height: 1.3; letter-spacing: 0; color: var(--term-fg); }
+/* One series needs no key: the answer's text says what the line is. */
+.aui-chart .desk-chart-legend:has(> li:only-child) { display: none; }
+
+/* ── Controls ── */
+.aui-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 360px; }
+.aui-row > .aui-field { flex: 1 1 180px; }
+.aui-field__label { font-size: var(--fs-sm); color: var(--term-muted); }
+.aui-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: var(--fs-sm); }
+.aui-input, .aui-select { width: 100%; max-width: 360px; }
+.aui-button { align-self: flex-start; }
+.aui-seg { align-self: flex-start; }
+
+/* ── Diagrams ── */
+.aui-svg { width: 100%; min-width: 0; }
+.aui-svg svg { display: block; overflow: visible; }
+.aui-svg-label { font-family: var(--ui-font); font-size: var(--fs-md); dominant-baseline: middle; }
+.aui-svg-label[data-size='md'] { font-size: var(--fs-xl); }
+.aui-svg-label[data-size='lg'] { font-size: var(--fs-2xl); font-weight: 600; }
+.aui-svg-label[data-size='xl'] { font-size: var(--fs-3xl); font-weight: 600; }
+
+/* ── Arriving ── each part comes in once while the answer is written (arrivals.ts), the way
+   a show_blocks set does; what stands for an amount grows to it (UX-MO-01). */
+@keyframes aui-arrive { from { opacity: 0; transform: translateY(6px); } }
+@keyframes aui-fill { from { transform: scaleX(0); } }
+@keyframes aui-rise { from { transform: scaleY(0); } }
+@keyframes aui-draw { from { clip-path: inset(-8px 100% -8px -8px); } to { clip-path: inset(-8px); } }
+.aui-root [data-arriving] { animation: aui-arrive var(--t-decay) cubic-bezier(0.23, 1, 0.32, 1) var(--aui-delay) backwards; }
+.aui-svg svg > [data-arriving] { animation-name: fadeIn; }
+[data-arriving] .aui-progress__track span { animation: aui-fill var(--t-slow) cubic-bezier(0.23, 1, 0.32, 1) var(--aui-delay) backwards; }
+[data-arriving] .recharts-bar-rectangle path { transform-box: fill-box; transform-origin: bottom; animation: aui-rise var(--t-slow) cubic-bezier(0.23, 1, 0.32, 1) var(--aui-delay) backwards; }
+[data-arriving] :is(.recharts-line, .recharts-line-dots) { animation: aui-draw var(--t-slow) var(--t-ease) var(--aui-delay) backwards; }
+
+/* ── The block in the answer ── */
+.michi-answer-ui__note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.michi-answer-ui > .michi-code-actions { top: 6px; right: 6px; }
+/* Beside the code block's own copy button when the code shows. */
+.michi-answer-ui[data-show-code] > .michi-code-actions { right: 40px; }
+/* Like the code block's copy: shows on hover, and always on touch. */
+@media (hover: hover) {
+  .michi-answer-ui:hover > .michi-code-actions .michi-code-copy { opacity: 1; pointer-events: auto; }
+}
+.prose .michi-answer-ui .michi-code-block { margin-block: 0; }

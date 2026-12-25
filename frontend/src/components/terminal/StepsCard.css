@@ -1,0 +1,42 @@
+/* ── A reply's steps (StepsCard.tsx) ─────────────────────────────────────────
+   One agent line (AgentLineBlocks.css) over the steps (WorkRow.css), on the
+   raised ground while open. Every row keeps that line's columns: 16px mark,
+   words, time, 12px chevron. */
+
+.steps-card { position: relative; isolation: isolate; }
+.steps-card[data-open] { margin-block: 20px; }
+/* The ground, 4px around the rows, which reach 4px past the prose themselves. */
+.steps-card[data-open] > .steps-card__run::before {
+  content: '';
+  position: absolute;
+  inset: -4px -8px -4px calc(-1 * var(--agent-line-hang) - 8px);
+  z-index: -1;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+}
+/* The rows measure the card, so they and its line move their mark inline at the same width. */
+.steps-card__run .agent-line-run { container-type: normal; }
+@container (max-width: 560px) {
+  .steps-card__heads, .steps-card__work, .steps-card__remark { --agent-line-hang: 0px; }
+}
+
+/* An opened step's rows stay in view while its work is read, right under the
+   pane's top fade (a sticky offset counts from inside the pane's padding). */
+.steps-card__heads {
+  margin: 0 -4px 0 calc(-1 * var(--agent-line-hang) - 4px);
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+}
+.steps-card__heads:has([aria-expanded='true']) { position: sticky; top: calc(-1 * var(--pane-pad-top, 0px)); z-index: 1; }
+
+.work-row.steps-card__step--before { color: var(--term-muted); font-size: var(--fs-lg); }
+
+/* The work of an opened step, under its words. */
+.steps-card__work { padding: 0 0 8px 24px; }
+.steps-card__remark {
+  --message-body-size: max(12px, calc(var(--message-body-size-base, 16px) * 0.875));
+  --message-body-leading: 1.57;
+  margin-left: calc(-1 * var(--agent-line-hang));
+  padding: 4px 0 6px;
+  color: var(--term-fg);
+}

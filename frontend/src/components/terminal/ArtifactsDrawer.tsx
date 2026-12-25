@@ -182,8 +182,8 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
 
   const confirmDelete = useCallback((c: ArtifactEntry) => {
     void confirmDialog({
-      title: 'Delete artifact',
-      message: `Delete artifact "${c.name}"?`,
+      title: `Delete “${c.name}”?`,
+      message: 'It is removed from this workspace’s artifacts.',
       confirmLabel: 'Delete',
     }).then((ok) => { if (ok) deleteContext(c.id); });
   }, [deleteContext]);

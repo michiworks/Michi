@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../../src/services/db';
-import { botTasks } from '../../src/services/bots/tasks';
 
 export function botFixtures(): void {
   let dir: string, data: string | undefined, cloud: string | undefined;
@@ -25,12 +24,10 @@ export function botFixtures(): void {
   });
 }
 export function seedBot(id: string, workspace = 'ws', owner = 'alice'): void {
-  getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,shape,color,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
-    VALUES(?,?,?,?,'hex','c1',?,?,'approve_for_me',1,1)`)
+  getDb().prepare(`INSERT INTO bots(id,owner_user_id,name,name_key,default_workspace_id,runtime_profile,permission_tier,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,'approve_for_me',1,1)`)
     .run(id, owner, id, id, workspace, JSON.stringify({ runtimeId: 'codex', providerId: 'openai', modelId: 'gpt', reasoning: 'high' }));
   getDb().prepare("INSERT INTO nodes(id,workspace_id,bot_id,kind,title,created_at) VALUES(?,?,?,'chat',?,1)")
     .run(`${id}-main`, workspace, id, id);
   getDb().prepare('UPDATE bots SET main_node_id=? WHERE id=?').run(`${id}-main`, id);
 }
-export const openTask = (operationId = 'op', botId = 'builder') =>
-  botTasks.openTask('alice', { botId, title: 'Fix phone', goal: 'Fix and verify', origin: 'bot', operationId });

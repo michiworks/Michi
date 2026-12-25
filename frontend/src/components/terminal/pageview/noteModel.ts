@@ -4,7 +4,7 @@
  * what each spot is called, and the page writes that add, edit, mark done and
  * remove a note. Pure: PageView, PageNotes and NotePins draw from it.
  */
-import { noteAnchorKey, SAVED_SOURCE_BLOCK_ID, type NoteAnchor, type PageBlock, type PageBlockInput, type PageDto, type PageEditOp } from 'michi-shared';
+import { noteAnchorKey, SAVED_SOURCE_BLOCK_ID, type NoteAnchor, type PageBlock, type PageBlockInput, type PageDto, type PageEditOp, type WorkEdit } from 'michi-shared';
 import { pageBlockTarget } from '../spaces/metaChat/blockTarget';
 
 /** The notes of a saved page: every block after its `saved-source` block (all of them while the sync restores a deleted one). */
@@ -41,8 +41,8 @@ export function noteTime(note: PageBlock): number | undefined {
   return note.edit?.at;
 }
 
-/** Open notes pinned to one spot, oldest first: a thread there. */
-export interface NoteSpot { key: string; anchor: NoteAnchor; notes: PageBlock[] }
+/** Open notes pinned to one spot, oldest first: a thread there; and what its Bot changed there, where it did. */
+export interface NoteSpot { key: string; anchor: NoteAnchor; notes: PageBlock[]; edits?: WorkEdit[] }
 
 /** The spots of the open pinned notes, in the order their first notes were added. */
 export function openSpots(notes: readonly PageBlock[]): NoteSpot[] {
@@ -56,6 +56,25 @@ export function openSpots(notes: readonly PageBlock[]): NoteSpot[] {
     else spots.set(key, { key, anchor, notes: [note] });
   }
   return [...spots.values()];
+}
+
+/** Where a change is marked: its note's spot, which may have moved since, else where the note was when it was read. */
+export function editAnchor(edit: WorkEdit, notes: readonly PageBlock[]): NoteAnchor | null {
+  const note = notes.find((one) => one.id === edit.noteId);
+  return (note && noteAnchor(note)) ?? edit.anchor;
+}
+
+/** The spots, with those a Bot changed, whose notes may all be done. */
+export function spotsWithEdits(spots: readonly NoteSpot[], edits: readonly WorkEdit[], notes: readonly PageBlock[]): readonly NoteSpot[] {
+  if (!edits.length) return spots;
+  const all = new Map(spots.map((spot) => [spot.key, spot]));
+  for (const edit of edits) {
+    const anchor = editAnchor(edit, notes);
+    if (!anchor) continue;
+    const key = noteAnchorKey(anchor), spot = all.get(key) ?? { key, anchor, notes: [] };
+    all.set(key, { ...spot, edits: [...(spot.edits ?? []), edit] });
+  }
+  return [...all.values()];
 }
 
 const clip = (text: string, max: number) => {

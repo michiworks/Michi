@@ -265,6 +265,10 @@ interface RowOptions {
   waiting: ReadonlySet<string>;
   /** Loops, folds and "N more" lists the user opened. */
   open: ReadonlySet<string>;
+  /** Rows before "N more"; ROW_CAP without it. */
+  cap?: number;
+  /** A failure before what waits for the person, where the page asks at its foot. */
+  failedFirst?: boolean;
 }
 
 /** An inner loop as one row: its attempt or round, why the last one did not pass, and its steps under it while they run. */
@@ -294,7 +298,9 @@ function melt(tree: NodeTree, group: Node): Node[] {
 /** Rows that run side by side: what needs you first, finished ones folded behind one line while others are open. */
 export function listRows(tree: NodeTree, members: readonly Node[], indent: number, foldKey: string, options: RowOptions): CardRow[] {
   const entries = members.map((node, index) => ({ node, index, state: nodeStateIn(tree, node, options.waiting) }));
-  entries.sort((a, b) => RANK[a.state] - RANK[b.state] || a.index - b.index);
+  const rank = (state: CardLeafState) => (options.failedFirst && state === 'failed' ? -1 : RANK[state]);
+  const cap = options.cap ?? ROW_CAP;
+  entries.sort((a, b) => rank(a.state) - rank(b.state) || a.index - b.index);
   const done = entries.filter((entry) => entry.state === 'completed');
   const openEntries = entries.filter((entry) => entry.state !== 'completed');
   const folds = done.length >= FOLD_MIN && openEntries.length > 0;
@@ -303,9 +309,9 @@ export function listRows(tree: NodeTree, members: readonly Node[], indent: numbe
     : [{ kind: 'leaf', key: entry.node.id, node: entry.node, state: entry.state, indent } as CardRow]));
   const shown = folds ? openEntries : entries;
   const moreKey = `${foldKey}:more`;
-  const capped = shown.length > ROW_CAP + 1 && !options.open.has(moreKey);
-  const rows = rowsOf(capped ? shown.slice(0, ROW_CAP) : shown);
-  if (capped) rows.push({ kind: 'more', key: moreKey, count: shown.length - ROW_CAP, indent });
+  const capped = shown.length > cap + 1 && !options.open.has(moreKey);
+  const rows = rowsOf(capped ? shown.slice(0, cap) : shown);
+  if (capped) rows.push({ kind: 'more', key: moreKey, count: shown.length - cap, indent });
   if (folds) {
     const key = `${foldKey}:done`;
     const open = options.open.has(key);

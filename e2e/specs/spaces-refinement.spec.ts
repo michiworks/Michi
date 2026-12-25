@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { PAGE_BLOCK_CATALOG, PAGE_BLOCK_TYPES, type PageLayoutRule } from 'michi-shared';
-import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
+import { bootWithWorkspace, installMockApi, chooseOption } from '../fixtures/mockApi';
 import { createPagesMockController } from '../fixtures/pagesFixtures';
 import { leaveSettings, openArea, openSettings } from '../fixtures/shell';
 
@@ -55,14 +55,16 @@ for (const palette of ['bone', 'monokai']) test(`Space settings and component pr
   await page.locator('.spaces-side').getByRole('button', { name: 'New page', exact: true }).click();
   const create = page.locator('.spaces-modal');
   await create.getByLabel('Name').fill('Launch plan');
-  await create.getByLabel('Starting point').selectOption('release');
-  await create.getByRole('button', { name: 'Create page' }).click();
+  await chooseOption(page, create, 'Start from', 'Release');
+  await create.getByRole('button', { name: 'Create', exact: true }).click();
   const space = page.locator('main.space-doc');
   await expect(space.getByRole('heading', { name: 'Launch plan', exact: true })).toBeVisible();
   await expect(space.getByText('The release is in review.')).toBeVisible();
   await page.screenshot({ path: resolve(evidence, `space-${palette}.png`) });
 
-  await space.getByRole('button', { name: 'Page settings', exact: true }).click();
+  // Page settings is the first item of the page's ⋯, in the top bar (owner 2026-12-23).
+  await page.locator('.terminal-topbar').getByRole('button', { name: 'Page actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Page settings', exact: true }).click();
   const settings = page.getByRole('region', { name: 'Page settings', exact: true });
   await expect(settings.getByText('No layout rules yet.')).toBeVisible();
   await settings.getByLabel('Page name').fill('Release plan');
@@ -92,7 +94,9 @@ for (const palette of ['bone', 'monokai']) test(`Space settings and component pr
   await expect(space.locator('[data-michi-block="metrics"]')).toBeVisible();
   expect(mock.pages.get('page-1')!.blocks.some(block => block.type === 'metrics')).toBe(true);
 
-  await space.getByRole('button', { name: 'Page settings', exact: true }).click();
+  // Page settings is the first item of the page's ⋯, in the top bar (owner 2026-12-23).
+  await page.locator('.terminal-topbar').getByRole('button', { name: 'Page actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Page settings', exact: true }).click();
   await expect(settings.getByLabel('Page name')).toHaveValue('Release plan');
   await settings.getByRole('button', { name: 'Delete rule: Put risks first' }).click();
   await expect(settings.getByText('No layout rules yet.')).toBeVisible();

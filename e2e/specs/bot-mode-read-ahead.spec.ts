@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { bootBots, createBotsMock, openBots } from '../fixtures/botsFixtures';
+import { bootBots, createBotsMock, openBots, openFromTasks } from '../fixtures/botsFixtures';
 
 test.use({ viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' });
 
@@ -7,7 +7,7 @@ declare global {
   interface Window { __botLoads: string[] }
 }
 
-/** Every loading state Bot mode can show: the area's code, the Bot list, Tasks and a conversation's skeleton. */
+/** Every loading state Bot mode can show: the area's code, the Bot list, a task and a conversation's skeleton. */
 const LOADING = '.ui-loading-note, .bot-mode [aria-busy="true"], aside.terminal-sidebar [aria-busy="true"], [data-testid="messages-loading"]';
 /** What loading the app reads: its modules, and conversation and Bot reads. Polls and feeds are left out: they never settle. */
 const LOADS = /^\/(src|node_modules|@fs|@id|@vite)\/|^\/api\/(bots|workspaces\/[^/]+\/trees)\//;
@@ -26,7 +26,7 @@ function settled(page: Page) {
   return () => expect.poll(() => inFlight <= 0 && Date.now() - changedAt >= QUIET_MS, { timeout: 30_000 }).toBe(true);
 }
 
-test('once the workspace has loaded, the Bots area opens on its Bots, Tasks and main chats with nothing left to load', async ({ page }) => {
+test('once the workspace has loaded, the Bots area opens on its Bots, their conversations and tasks with nothing left to load', async ({ page }) => {
   const mock = createBotsMock({ lazyBodies: true });
   const quiet = settled(page);
   await bootBots(page, mock);
@@ -39,11 +39,12 @@ test('once the workspace has loaded, the Bots area opens on its Bots, Tasks and 
     new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true });
   }, LOADING);
 
-  await openBots(page, 'michi');
+  await openBots(page, 'Michi');
   const main = page.getByRole('region', { name: 'Main chat', exact: true });
   await expect(main).toContainText('Michi main chat history stays here.');
-  await openBots(page, 'builder');
+  await openBots(page, 'Builder');
   await expect(main).toContainText('Builder main chat history stays here.');
-  await expect(page.locator('.bot-task-row').first()).toBeVisible();
+  await openFromTasks(page, 'Comment drafts survive a restart');
+  await expect(page.locator('[data-bot-panel="task"]').getByRole('list', { name: 'Steps' })).toBeVisible();
   expect(await page.evaluate(() => window.__botLoads)).toEqual([]);
 });

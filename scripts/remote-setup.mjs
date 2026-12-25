@@ -7,7 +7,8 @@
 // MICHI_REUSE_FROM names the checkout the update replaces (bin/michi
 // remote_update and buildRemoteUpdateScript both set it). When that checkout
 // was built from the same inputs, its work still holds:
-//   - the same package-lock.json: its node_modules are hard-linked, not installed
+//   - the same package-lock.json: its node_modules are hard-linked, not installed,
+//     unless they lack node-pty
 //   - the same sources for a part: its build output is copied, not rebuilt
 // Everything that differs is built from source as usual. Without
 // MICHI_REUSE_FROM (a first install) nothing is reused.
@@ -108,7 +109,10 @@ export function reusePlan({ root = ROOT, from, cache = null } = {}) {
   const sameLockfile = !!reuse && !!lockfile && sourceTree(reuse, 'package-lock.json') === lockfile;
   const cached = !!cache && !!lockfile && cachedLockfile(cache) === lockfile ? join(cache, 'tree') : null;
   // A release from before the build cache still has its own packages.
-  const modules = cached ?? (sameLockfile && existsSync(join(reuse, 'node_modules')) ? reuse : null);
+  const installed = cached ?? (sameLockfile && existsSync(join(reuse, 'node_modules')) ? reuse : null);
+  // npm drops node-pty when it cannot compile it. Reusing those packages would
+  // leave every later release without terminals, so they are installed again.
+  const modules = installed && installedNodePty(installed) ? installed : null;
   const unchanged = (dirs) => sameLockfile && !!modules && sameSources(reuse, root, dirs);
   return {
     from: reuse,

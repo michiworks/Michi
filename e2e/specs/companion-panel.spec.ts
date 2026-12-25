@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import { DEFAULT_COMPANION_SETTINGS, formatCompanionThreadMessage, type CompanionCardDto, type CompanionCheckinChangeDto } from '../../shared/src/companion';
 import { installMockApi } from '../fixtures/mockApi';
 import { companionItem, createCompanionMock, type CompanionMockController } from '../fixtures/companionFixtures';
-import { leaveSettings, openSettings, openThreadFromSidebar } from '../fixtures/shell';
+import { companionHead, leaveSettings, openSettings, openThreadFromSidebar } from '../fixtures/shell';
 
 const runs = { runtimeId: 'mock', providerId: null, modelId: null, reasoning: null };
 const conversation = {
@@ -112,7 +112,15 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   await button.click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
   await expect(panel).toBeVisible();
-  await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
+  // Docked, the panel's own × stands where the button was (owner 2026-12-23): the button is not shown,
+  // and the top bar's other buttons stand left of the panel's column.
+  await expect(button).toHaveCount(0);
+  const [cluster, column] = await Promise.all([page.locator('.terminal-topbar-right').boundingBox(), panel.boundingBox()]);
+  expect(Math.abs(cluster!.x + cluster!.width - column!.x)).toBeLessThanOrEqual(1);
+  const close = (await companionHead(page).getByRole('button', { name: 'Close Michi' }).boundingBox())!;
+  expect(close.x).toBeGreaterThan(column!.x);
+  expect(close.y + close.height).toBeLessThanOrEqual(44);
+  await expect(companionHead(page).getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
 
   const today = panel.getByRole('tabpanel', { name: 'Today' });
   // The header counts the rows below it, and each row says what waits and the one next step.
@@ -127,9 +135,8 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   await today.getByRole('button', { name: /Tucked away/ }).click();
   await expect(today.getByText('Quarterly planning')).toBeVisible();
   await page.screenshot({ path: info.outputPath('companion-today.png') });
-  // The new items on screen were marked seen: the badge clears.
+  // The new items on screen were marked seen.
   await expect.poll(() => companion.writes).toContain('POST /companion/items/seen');
-  await expect(button).toHaveAccessibleName('Michi');
 
   // The pointer brings up the row's bar in its trailing slot, over its time (2026-11-26), with its ⋯.
   const bar = page.getByRole('toolbar', { name: 'Actions' });
@@ -172,7 +179,7 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   // Nothing waits any more, and the header says so rather than a line written hours ago.
   await expect(today.getByRole('heading', { name: 'Nothing needs you' })).toBeVisible();
 
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   const chat = panel.getByRole('tabpanel', { name: 'Chat' });
   await expect(chat.getByText(welcome)).toBeVisible();
   await expect(chat.getByText('Got it, Sam.')).toBeVisible();
@@ -185,9 +192,12 @@ test('the Topbar button opens the Companion: Today lists what needs you, Snooze 
   expect(companion.writes).not.toContain('POST /companion/welcome');
 
   // Esc closes the panel; ⇧⌘J brings it back.
-  await panel.getByRole('tab', { name: /Chat/ }).focus();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).focus();
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
+  // Closed, the button is back with the focus, and it no longer counts what was seen.
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAccessibleName('Michi');
   await page.keyboard.press('ControlOrMeta+Shift+J');
   await expect(panel).toBeVisible();
   expect(errors).toEqual([]);
@@ -214,7 +224,7 @@ test('a proposal shows all that Apply will do before it can be applied, and noth
 
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   const chat = panel.getByRole('tabpanel', { name: 'Chat' });
   // The reply's pictures are their words.
   await expect(chat.getByText(welcome)).toBeVisible();
@@ -316,15 +326,14 @@ test('the first open shows Get started in Chat: nothing starts before Start, and
 
   await page.getByRole('button', { name: 'Michi', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   const card = panel.getByRole('region', { name: 'Get started' });
   await expect(panel.getByText(/I’m Michi\. I keep a home page for each workspace/)).toBeVisible();
   await expect(card.getByRole('checkbox', { name: /Keep workspace overviews up to date/ })).toBeChecked();
   await expect(card.getByRole('checkbox', { name: 'Watch: Michi conversations' })).not.toBeChecked();
   await expect(card.getByText(/Learn from conversations: Off/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('companion-get-started.png') });
-  // Opened once: no New dot any more. Nothing started: no welcome, no Start.
-  await expect(page.getByRole('button', { name: 'Michi', exact: true })).toBeVisible();
+  // Nothing started: no welcome, no Start.
   expect(companion.writes.filter((write) => write.includes('welcome') || write.includes('get-started'))).toEqual([]);
 
   await card.getByRole('checkbox', { name: /Watch:/ }).check();
@@ -352,7 +361,7 @@ test('while the agent takes its first look the header says so, and the panel ask
 
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   // One status line for the panel (§3.8): the first look, which has no Stop. Docked, it stands in the topbar.
   const caption = page.locator('.terminal-topbar [data-companion-caption]');
   await expect(caption.getByRole('status')).toHaveText('Taking a first look…');
@@ -376,7 +385,7 @@ test('watching as usual, the header says nothing but the name: the dot says it (
   await boot(page, companion, seeded, { openedBefore: true, prefs: { terminalPalette: 'black' } });
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   const caption = page.locator('.terminal-topbar [data-companion-caption]');
   await expect(caption.getByRole('status')).toHaveText('Watching');
   await expect(caption.locator('.companion-head__status')).toHaveCount(0);
@@ -392,14 +401,14 @@ test('a source Michi can’t check is named in the header, and its words open To
   await boot(page, companion, seeded, { openedBefore: true, prefs: { terminalPalette: 'black' } });
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   const caption = page.locator('.terminal-topbar [data-companion-caption]');
   const go = caption.getByRole('button', { name: 'Can’t check mail' });
   await expect(go).toBeVisible();
   await expect(caption.locator('.companion-head__status')).toHaveAttribute('data-tone', 'warn');
   await page.screenshot({ path: info.outputPath('companion-header-failing.png'), clip: { x: 0, y: 0, width: 1440, height: 120 } });
   await go.click();
-  await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(companionHead(page).getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('tabpanel', { name: 'Today' })).toContainText('Michi can’t check your mail right now: it took too long.');
   // On Today the health line is right below the header: the words stay, as words.
   await expect(caption.getByRole('button', { name: 'Can’t check mail' })).toHaveCount(0);
@@ -408,7 +417,7 @@ test('a source Michi can’t check is named in the header, and its words open To
   expect(errors).toEqual([]);
 });
 
-test('on a touch phone the header’s ⋯ and × take a finger, and Today’s refresh a 40px row, drawn as before', async ({ browser, baseURL }) => {
+test('on a touch phone the header’s ⋯ and × are 40px buttons side by side, and Today’s refresh a 40px row', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
@@ -416,27 +425,24 @@ test('on a touch phone the header’s ⋯ and × take a finger, and Today’s re
     await boot(page, companion, seeded, { openedBefore: true });
     await page.keyboard.press('ControlOrMeta+j');
     const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-    const head = panel.locator('.companion-head');
+    const head = companionHead(page);
     const more = head.getByRole('button', { name: 'Michi menu' });
     const close = head.getByRole('button', { name: 'Close Michi' });
     await expect(close).toBeVisible();
     const boxes = [(await more.boundingBox())!, (await close.boundingBox())!];
-    for (const box of boxes) expect(Math.round(box.height)).toBe(26);
-    // Down each one's middle, a finger lands on it over 40px; the two targets meet without overlapping.
+    // Each is its own 40px square (owner 2026-12-23): no target reaching past what is drawn.
+    for (const box of boxes) expect([Math.round(box.width), Math.round(box.height)]).toEqual([40, 40]);
     const hit = (x: number, y: number) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null, [x, y]);
-    const reach = (x: number, from: number, name: string) => page.evaluate(([x, from, name]) => {
-      let rows = 0;
-      for (let y = from - 20; y < from + 46; y += 1) if (document.elementFromPoint(x as number, y)?.closest('button')?.getAttribute('aria-label') === name) rows += 1;
-      return rows;
-    }, [x, from, name] as const);
-    for (const [box, name] of [[boxes[0], 'Michi menu'], [boxes[1], 'Close Michi']] as const) {
-      expect(await reach(box.x + box.width / 2, box.y, name)).toBeGreaterThanOrEqual(39);
-    }
-    const between = (boxes[0].x + boxes[0].width + boxes[1].x) / 2;
-    expect(await hit(between - 1, boxes[0].y + 13)).toBe('Michi menu');
-    expect(await hit(between + 1, boxes[0].y + 13)).toBe('Close Michi');
+    // They do not overlap, and both end inside the screen.
+    expect(boxes[0].x + boxes[0].width).toBeLessThanOrEqual(boxes[1].x + 0.5);
+    expect(boxes[1].x + boxes[1].width).toBeLessThanOrEqual(390);
+    expect(await hit(boxes[0].x + 20, boxes[0].y + 20)).toBe('Michi menu');
+    expect(await hit(boxes[1].x + 20, boxes[1].y + 20)).toBe('Close Michi');
+    // One row, 46px, under the phone's top bar, whose Michi button stays.
+    expect(Math.round((await head.locator('.companion-head__row').boundingBox())!.height)).toBe(46);
+    await expect(page.locator('[data-companion-button]')).toBeVisible();
 
-    await panel.getByRole('tab', { name: /Today/ }).tap();
+    await companionHead(page).getByRole('tab', { name: /Today/ }).tap();
     const refresh = panel.locator('.companion-refresh');
     await expect(refresh).toBeVisible();
     expect(Math.round((await refresh.boundingBox())!.height)).toBe(40);
@@ -445,7 +451,7 @@ test('on a touch phone the header’s ⋯ and × take a finger, and Today’s re
   }
 });
 
-test('on a phone a source Michi can’t check takes the place of Needs you, and opens Today', async ({ browser, baseURL }, info) => {
+test('on a phone a source Michi can’t check is named on a line under the name, and opens Today', async ({ browser, baseURL }, info) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
@@ -455,21 +461,24 @@ test('on a phone a source Michi can’t check takes the place of Needs you, and 
     await boot(page, companion, seeded, { openedBefore: true, prefs: { terminalPalette: 'black' } });
     await page.keyboard.press('ControlOrMeta+j');
     const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-    await panel.getByRole('tab', { name: /Chat/ }).tap();
-    const head = panel.locator('.companion-head');
+    await companionHead(page).getByRole('tab', { name: /Chat/ }).tap();
+    const head = companionHead(page);
     const go = head.getByRole('button', { name: 'Can’t check mail' });
     await expect(go).toBeVisible();
-    // A CR waits on the user (Today lists it below), yet the row has room for one of the two: the failure.
+    // A CR waits on the user too: the Today tab counts it, and there is no Needs you button.
     await expect(head.getByRole('button', { name: /Needs you/ })).toHaveCount(0);
-    // The row keeps to the screen: the words, ⋯ and × all inside it.
-    const box = (await head.locator('.companion-head__top').boundingBox())!;
-    for (const control of [go, head.getByRole('button', { name: 'Close Michi' })]) {
-      const at = (await control.boundingBox())!;
-      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-    }
+    await expect(head.getByRole('tab', { name: /Today/ }).locator('.companion-tab__count')).toHaveText('1');
+    // The words take a line of their own under the name, so the name and the tabs keep their width
+    // and ⋯ and × stay in the row above; everything keeps to the screen.
+    const row = (await head.locator('.companion-head__row').boundingBox())!;
+    const [name, words, close] = await Promise.all([head.locator('.companion-head__name').boundingBox(), go.boundingBox(), head.getByRole('button', { name: 'Close Michi' }).boundingBox()]);
+    expect(words!.y).toBeGreaterThanOrEqual(name!.y + name!.height - 1);
+    expect(Math.abs(words!.x - name!.x)).toBeLessThanOrEqual(1);
+    expect(close!.y + close!.height).toBeLessThanOrEqual(words!.y + 8);
+    for (const at of [words!, close!]) expect(at.x + at.width).toBeLessThanOrEqual(row.x + row.width + 0.5);
     await page.screenshot({ path: info.outputPath('companion-header-phone-failing.png'), clip: { x: 0, y: 0, width: 390, height: 140 } });
     await go.tap();
-    await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(companionHead(page).getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
     await expect(panel.getByRole('tabpanel', { name: 'Today' })).toContainText('Michi can’t check your mail right now');
     await expect(panel.getByRole('tabpanel', { name: 'Today' })).toContainText('CR-123456');
     expect(errors).toEqual([]);
@@ -493,7 +502,7 @@ test('a follow-up proposal shows the conversation it goes to, how its tools run 
 
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Chat/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Chat/ }).click();
   const proposal = panel.getByRole('group', { name: card.summary });
   const details = proposal.getByRole('region', { name: 'What Send does' });
   await expect(details).toContainText('Sends this follow-up to a conversation Michi started:');
@@ -730,7 +739,7 @@ test('docked, the panel opens and closes as a pane: the pane has its new width i
   expect(shown.at(-1)!.contentOpacity).toBe(1);
 
   const closing = record(45, 4);
-  await panel.getByRole('button', { name: 'Close Michi' }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
   const gone = frames.findIndex((frame, index) => !frame.panel && frames[index - 1]?.panel);
   const back = frames.findIndex((frame, index) => index > gone && frame.panel);
@@ -769,7 +778,7 @@ test('docked on Home, the page takes the room in the frame the panel closes, wit
     };
     requestAnimationFrame(tick);
   }));
-  await panel.getByRole('button', { name: 'Close Michi' }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
   const gone = frames.findIndex((frame) => !frame.panel);
   expect(gone).toBeGreaterThan(0);
@@ -860,7 +869,7 @@ test('docked on Home, the panel is flat: one line on its left, running on up thr
   }
 
   const closing = record(30);
-  await page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('button', { name: 'Close Michi' }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
   const gone = frames.findIndex((frame) => !frame.panel);
   expect(gone).toBeGreaterThan(0);
@@ -968,7 +977,7 @@ test('docked beside two panes, the panel leaves their widths alone: opening scro
   }), count);
 
   const closing = record(40);
-  await panel.getByRole('button', { name: 'Close Michi' }).click();
+  await companionHead(page).getByRole('button', { name: 'Close Michi' }).click();
   const frames = await closing;
   const gone = frames.findIndex((frame) => !frame.panel);
   expect(gone).toBeGreaterThan(0);
@@ -1050,7 +1059,7 @@ test('while Michi is off its button, ⌘J and its palette rows are gone; Setting
   await page.screenshot({ path: info.outputPath('michi-off-topbar.png') });
 
   const palette = page.getByRole('dialog', { name: 'Command palette' });
-  const search = palette.getByPlaceholder('Search chats, commands, messages…');
+  const search = palette.getByPlaceholder('Find or do anything');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await search.fill('Michi');
   await expect(palette.getByText('Turn Michi on', { exact: true })).toBeVisible();
@@ -1117,7 +1126,7 @@ test('on a phone a swipe right on an item marks it done, a long swipe left snooz
     await boot(page, companion, seeded, { openedBefore: true });
     await page.keyboard.press('ControlOrMeta+j');
     const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-    await panel.getByRole('tab', { name: /Today/ }).tap();
+    await companionHead(page).getByRole('tab', { name: /Today/ }).tap();
     const today = panel.getByRole('tabpanel', { name: 'Today' });
     const cdp = await context.newCDPSession(page);
     const swipe = async (row: Locator, from: number, to: number, look: (row: Locator) => Promise<void>) => {
@@ -1331,8 +1340,8 @@ test('on a phone the Michi button opens Chat with the keyboard down, and Chat sh
     await expect(chat.locator('.terminal-composer [contenteditable="true"]')).toBeVisible();
     await page.waitForTimeout(300);
     expect(await inComposer()).toBe(false);
-    await panel.getByRole('tab', { name: /Today/ }).tap();
-    await panel.getByRole('tab', { name: /Chat/ }).tap();
+    await companionHead(page).getByRole('tab', { name: /Today/ }).tap();
+    await companionHead(page).getByRole('tab', { name: /Chat/ }).tap();
     await expect(chat.getByText('Got it, Sam.')).toBeVisible();
     await page.waitForTimeout(300);
     expect(await inComposer()).toBe(false);
@@ -1351,7 +1360,7 @@ test('reviewed email fills an editable Ask without sending it', async ({ page })
   page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/chat/stream')) sends++; });
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
-  await panel.getByRole('tab', { name: /Today/ }).click();
+  await companionHead(page).getByRole('tab', { name: /Today/ }).click();
   // Michi's judgement waits behind Why; Ask is the menu's first entry.
   await expect(panel.getByText(reason)).toHaveCount(0);
   const row = panel.locator('[data-item-id="cmi-launch"] .companion-row__head');
@@ -1381,7 +1390,7 @@ test('Today applies a live group, disbands it and undoes just the remembered cho
   } });
   await page.locator('[data-companion-button]').click();
   const panel = page.getByRole('complementary', {name:'Michi', exact:true});
-  await panel.getByRole('tab', {name:/Today/}).click();
+  await companionHead(page).getByRole('tab', {name:/Today/}).click();
   const today = panel.getByRole('tabpanel', {name:'Today'});
   await today.getByRole('button', {name:'Apply'}).click();
   await today.getByRole('button', {name:/Marmot work/}).click();

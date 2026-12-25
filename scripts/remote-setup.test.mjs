@@ -82,6 +82,7 @@ function checkouts(change) {
   commit(old, 'first');
   // What npm install leaves behind, plus the build outputs of that revision.
   write(old, 'node_modules/pkg/index.js', 'module.exports = 1;\n');
+  write(old, 'node_modules/node-pty/package.json', '{"name":"node-pty"}\n');
   write(old, 'shared/dist/index.js', 'exports.shared = 1;\n');
   write(old, 'frontend/build/index.html', '<html></html>\n');
   git(root, 'clone', '-q', '--branch', 'dev', old, next);
@@ -119,6 +120,19 @@ test('a changed lockfile or another checkout is never reused', () => {
     assert.equal(plan.typecheck, false);
     const fresh = reusePlan({ root: fixture.next });
     assert.deepEqual([fresh.modules, fresh.shared, fresh.frontend, fresh.typecheck], [null, false, false, false]);
+  } finally { fixture.cleanup(); }
+});
+
+test('packages without node-pty are installed again, not reused', () => {
+  const fixture = checkouts({ 'backend/src/a.ts': 'changed\n' });
+  const cache = join(fixture.root, 'build-cache');
+  try {
+    installPackages(fixture.next);
+    rmSync(join(fixture.next, 'node_modules/node-pty'), { recursive: true });
+    assert.equal(movePackagesToCache({ root: fixture.next, cache, log: () => {} }), true);
+    assert.equal(reusePlan({ root: fixture.next, from: fixture.old, cache }).modules, null, 'from the cache');
+    rmSync(join(fixture.old, 'node_modules/node-pty'), { recursive: true });
+    assert.equal(reusePlan({ root: fixture.next, from: fixture.old }).modules, null, 'from the release it replaces');
   } finally { fixture.cleanup(); }
 });
 

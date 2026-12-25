@@ -3,7 +3,7 @@ import { bootBots, createBotsMock, openBots } from '../fixtures/botsFixtures';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test('New Bot has no permission or memory setting and creates the Bot with Trust, Michi Memory and every ledger', async ({ page }) => {
+test('New Bot asks for a face, a name, what it looks after, where and a model, and opens the Bot it made', async ({ page }) => {
   const mock = createBotsMock();
   await mock.install(page, true, { custom: async (route) => {
     if (!new URL(route.request().url()).pathname.endsWith('/agent/runtime-catalog')) return false;
@@ -17,41 +17,55 @@ test('New Bot has no permission or memory setting and creates the Bot with Trust
   await expect(page.locator('.home-page')).toBeVisible();
   await openBots(page);
   await page.getByRole('button', { name: 'New Bot', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'New Bot', exact: true });
-  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('radiogroup', { name: 'Permissions', exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('group', { name: 'Can read', exact: true })).toHaveCount(0);
-  await expect(dialog.getByText('Memory', { exact: true })).toHaveCount(0);
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Planner');
-  await dialog.getByRole('textbox', { name: 'Role', exact: true }).fill('Plan releases');
-  await dialog.getByRole('button', { name: /^Model / }).click();
+  const form = page.locator('.bot-surface-form');
+  await expect(form.getByText(/Permission|Memory/)).toHaveCount(0);
+  await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Planner');
+  await form.getByRole('textbox', { name: 'What does it look after?', exact: true }).fill('Plans releases.');
+  await form.getByRole('button', { name: /^Model/ }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });
   await picker.getByRole('menuitemradio', { name: 'Alternate model' }).click();
-  await expect(picker.getByRole('menuitemradio', { name: 'Alternate model' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
-  await expect.poll(() => mock.requests.filter((req) => req.method === 'POST' && req.path === '/bots')).toEqual([
-    expect.objectContaining({ body: expect.objectContaining({
-      name: 'Planner', role: 'Plan releases', permissionTier: 'trust', memoryMode: 'shared', readExclusions: [],
-      runtime: { runtimeId: 'mock', providerId: null, modelId: 'alternate-model', reasoning: null },
-    }) }),
+  await expect(picker).toHaveCount(0);
+  await form.getByRole('button', { name: 'Create Planner', exact: true }).click();
+  await expect.poll(() => mock.sent('profiles').map((req) => req.body)).toEqual([
+    expect.objectContaining({ name: 'Planner', charter: 'Plans releases.', runtime: expect.objectContaining({ runtimeId: 'mock', modelId: 'alternate-model' }) }),
   ]);
-  await expect(dialog).toHaveCount(0);
+  expect(mock.sent('profiles')[0].body).not.toHaveProperty('permissionTier');
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Main chat', exact: true }).getByRole('heading', { name: 'Planner', exact: true })).toBeVisible();
 });
 
-test('Michi has no Name row; Save sends only the changed field and original revision', async ({ page }) => {
+test('a Bot’s page saves a field as it is left, with the revision it read; Michi keeps its name and face', async ({ page }) => {
   const mock = createBotsMock();
   await bootBots(page, mock);
-  await openBots(page, 'michi');
-  await page.getByRole('button', { name: 'Bot settings', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Bot settings', exact: true });
-  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('radiogroup', { name: 'Shape', exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
-  await dialog.getByRole('textbox', { name: 'Role', exact: true }).fill('Coordinate the release');
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect.poll(() => mock.requests.filter((req) => req.method === 'PATCH' && req.path === '/bots/michi')).toEqual([
-    expect.objectContaining({ body: { role: 'Coordinate the release', expectRevision: 7 } }),
+  await openBots(page, 'Michi');
+  const side = page.getByRole('complementary', { name: 'Details' });
+  await page.getByRole('button', { name: 'Michi settings', exact: true }).click();
+  await expect(side.getByRole('heading', { name: 'Michi', exact: true })).toBeVisible();
+  await expect(side.getByRole('textbox', { name: 'Name', exact: true })).toHaveCount(0);
+  await expect(side.getByRole('button', { name: /Change its face|Archive/ })).toHaveCount(0);
+
+  await openBots(page, 'Travel');
+  await page.getByRole('button', { name: 'Travel settings', exact: true }).click();
+  const charter = side.getByRole('textbox', { name: 'What it looks after', exact: true });
+  await charter.fill('Plans every trip.');
+  await charter.blur();
+  await expect.poll(() => mock.sent('profile')).toEqual([
+    expect.objectContaining({ method: 'PATCH', path: '/bots/profiles/travel', body: { charter: 'Plans every trip.', expectRevision: 1 } }),
   ]);
-  await expect(dialog.getByRole('status')).toHaveText('Saved');
+  await expect(charter).toHaveValue('Plans every trip.');
+});
+
+test('Archive says what stops, takes the Bot out of the list, and Undo brings it back', async ({ page }) => {
+  await bootBots(page, createBotsMock());
+  await openBots(page, 'Travel');
+  await page.getByRole('button', { name: 'Travel settings', exact: true }).click();
+  await page.getByRole('complementary', { name: 'Details' }).getByRole('button', { name: /Archive/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Archive Travel?' }).or(page.getByRole('alertdialog', { name: 'Archive Travel?' }));
+  await expect(ask).toContainText('2 open tasks stop with it.');
+  await ask.getByRole('button', { name: 'Archive', exact: true }).click();
+  const travel = page.locator('.area-side .bot-row').filter({ hasText: 'Travel' });
+  await expect(travel).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(travel).toHaveCount(1);
 });

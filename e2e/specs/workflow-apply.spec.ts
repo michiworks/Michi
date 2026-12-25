@@ -30,8 +30,8 @@ for (const layout of LAYOUTS) {
       // Ended, the run is one line under the reply, not a card; the line keeps the changes count.
       const chat = message.getByTestId('workflow-run-line');
       await expect(chat).toHaveAttribute('data-status', 'completed');
-      await expect(chat.locator('.workflow-fold__status')).toContainText('Done');
-      await expect(chat.getByTestId('workflow-changes-line')).toHaveText('14 files changed in 14 worktrees · not applied yet');
+      await expect(chat.getByRole('button')).toHaveAccessibleName(/^Done: Migrate callers 14 files, not applied yet/);
+      await expect(chat.getByTestId('workflow-changes-line')).toHaveText('14 files, not applied yet');
       await expect(message.getByTestId('workflow-run-card')).toHaveCount(0);
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-end-chat-card.png`), animations: 'disabled' });
@@ -39,11 +39,11 @@ for (const layout of LAYOUTS) {
       const { card } = await openDrawerCard(page, message);
       const changes = card.getByTestId('workflow-changes');
       await expect(changes).toHaveAttribute('data-status', 'pending');
-      await expect(changes).toContainText('Changes · 14 files in 14 worktrees · not applied');
+      await expect(card.getByRole('heading', { name: 'Changes 14 files' })).toBeVisible();
       await expect(changes.getByRole('list', { name: 'Changed files' }).getByRole('listitem')).toHaveText([
         'src/payments/capture.ts+14−11', 'src/payments/refund.ts+9−9', 'src/orders/checkout.ts+22−18', '11 more+181−160',
       ]);
-      await expect(changes).toContainText('Apply puts all 14 worktrees into this checkout together. A step that conflicts is listed and left out; the rest still go in.');
+      await expect(changes).toContainText('A step that conflicts is left out and listed here.');
       await changes.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-end-drawer-changes.png`), animations: 'disabled' });
       expect(errors).toEqual([]);
@@ -69,10 +69,10 @@ for (const layout of LAYOUTS) {
       await changes.getByRole('button', { name: 'Apply to this checkout' }).click();
       await expect.poll(() => requests.filter((entry) => entry.command === 'apply').map((entry) => entry.path)).toEqual([`/workflow-scripts/${RUN_ID}/apply`]);
       await expect(changes).toHaveAttribute('data-status', 'conflict');
-      await expect(changes).toContainText('Applied, except 1 conflict');
+      await expect(card.getByRole('heading', { name: 'Applied, except 1 conflict' })).toBeVisible();
       await expect(changes.getByTestId('workflow-change-conflicts')).toHaveText('invoice.tssrc/billing/invoice.ts');
       await expect(changes.getByRole('button', { name: 'Apply to this checkout' })).toHaveCount(0);
-      await expect(message.getByTestId('workflow-changes-line')).toHaveText('Applied to this checkout · 1 step left out with conflicts');
+      await expect(message.getByTestId('workflow-changes-line')).toHaveText('applied, 1 step left out with conflicts');
       await changes.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-end-applied-conflict.png`), animations: 'disabled' });
       expect(errors).toEqual([]);
@@ -83,8 +83,8 @@ for (const layout of LAYOUTS) {
       const applied = await openScriptChat(page, base, { ...ended, next: { apply: () => migrateRun(true, { revision: 8, changes: { ...base.changes!, status: 'applied' } }) } });
       const { card } = await openDrawerCard(page, applied.message);
       await card.getByTestId('workflow-changes').getByRole('button', { name: 'Apply to this checkout' }).click();
-      await expect(card.getByTestId('workflow-changes')).toContainText('Applied · 14 files in this checkout');
-      await expect(applied.message.getByTestId('workflow-changes-line')).toHaveText('Applied 14 files to this checkout');
+      await expect(card.getByRole('heading', { name: 'Applied 14 files' })).toBeVisible();
+      await expect(applied.message.getByTestId('workflow-changes-line')).toHaveText('14 files, applied');
       await page.screenshot({ path: info.outputPath(`${layout}-end-applied.png`), animations: 'disabled' });
       expect(applied.errors).toEqual([]);
     });
@@ -104,8 +104,8 @@ for (const layout of LAYOUTS) {
       await expect(discard).not.toBeFocused();
       await discard.click();
       await expect.poll(() => requests.filter((entry) => entry.command === 'discard').map((entry) => entry.path)).toEqual([`/workflow-scripts/${RUN_ID}/discard`]);
-      await expect(changes).toContainText('Discarded · 14 files in 14 worktrees');
-      await expect(message.getByTestId('workflow-changes-line')).toHaveText('Discarded the changes in 14 worktrees');
+      await expect(card.getByRole('heading', { name: 'Discarded 14 files' })).toBeVisible();
+      await expect(message.getByTestId('workflow-changes-line')).toHaveText('14 files, discarded');
       await page.screenshot({ path: info.outputPath(`${layout}-end-discarded.png`), animations: 'disabled' });
       expect(errors).toEqual([]);
     });
@@ -114,10 +114,10 @@ for (const layout of LAYOUTS) {
       const base = migrateRun(true);
       const run = migrateRun(true, { changes: { ...base.changes!, status: 'conflict', conflicts: [{ agentRunId: 'ar_4', nodeId: 'f4', files: ['src/billing/invoice.ts'] }] } });
       const { message, errors } = await openScriptChat(page, run, ended);
-      await expect(message.getByTestId('workflow-changes-line')).toHaveText('Applied to this checkout · 1 step left out with conflicts');
+      await expect(message.getByTestId('workflow-changes-line')).toHaveText('applied, 1 step left out with conflicts');
       const { card } = await openDrawerCard(page, message);
       const changes = card.getByTestId('workflow-changes');
-      await expect(changes).toContainText('Applied, except 1 conflict');
+      await expect(card.getByRole('heading', { name: 'Applied, except 1 conflict' })).toBeVisible();
       await expect(changes.getByTestId('workflow-change-conflicts')).toHaveText('invoice.tssrc/billing/invoice.ts');
       await changes.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-end-conflict.png`), animations: 'disabled' });
@@ -145,7 +145,7 @@ for (const layout of LAYOUTS) {
       await row.getByRole('button', { name: 'Save' }).click();
       await expect.poll(() => requests.filter((entry) => entry.command === 'save').map((entry) => [entry.path, entry.body]))
         .toEqual([['/workflows/save', { workspaceId: 'wf-ws', source: 'personal', name: 'review-loop', runId: RUN_ID, expectedSha256: null }]]);
-      await expect(card.getByTestId('workflow-save')).toHaveText('Saved for you. Run it with /review-loop · it starts without a plan card next time');
+      await expect(card.getByTestId('workflow-save')).toHaveText('Saved for you. Run it with /review-loop');
       await page.screenshot({ path: info.outputPath(`${layout}-end-save-done.png`), animations: 'disabled' });
       expect(errors).toEqual([]);
     });
@@ -158,7 +158,7 @@ for (const layout of LAYOUTS) {
       });
       const { message, errors } = await openScriptChat(page, run, { ...ended, title: 'Payment retry design', reply: 'Done. Written to docs/payments-retry.md.' });
       const { card } = await openDrawerCard(page, message);
-      await expect(card.getByTestId('workflow-save')).toHaveText('Saved in this repo. Run it with /review-loop · it starts without a plan card next time');
+      await expect(card.getByTestId('workflow-save')).toHaveText('Saved in this repo. Run it with /review-loop');
       await expect(card.getByTestId('workflow-result')).toContainText('Payment retry design · draft v3');
       await page.screenshot({ path: info.outputPath(`${layout}-end-saved.png`), animations: 'disabled' });
       expect(errors).toEqual([]);

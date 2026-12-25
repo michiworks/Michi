@@ -263,7 +263,7 @@ describe('UserInputBanner answering', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     await landAnswer();
     const receipt = document.querySelector('.ask-resolved') as HTMLElement;
-    expect(within(receipt).getByText('(skipped)')).toBeTruthy();
+    expect(within(receipt).getByText('Skipped')).toBeTruthy();
     // Nothing was chosen: every option fades.
     expect(ghosts).toHaveLength(1);
     expect(ghosts[0].fades).toBe(3);
@@ -339,20 +339,16 @@ describe('UserInputBanner answering', () => {
     });
     render(<ResolvedUserInput userInput={two} />);
     const receipt = document.querySelector('.ask-resolved') as HTMLElement;
-    const rows = receipt.querySelectorAll('.ask-qa-pair');
-    expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toBe('Auth→Cookies');
-    expect(rows[0].querySelector('.ask-qa-check')).toBeTruthy();
-    expect(rows[0].querySelector('.ask-qa-answer.skipped')).toBeNull();
-    expect(rows[1].textContent).toBe('Ship it?→(skipped)');
-    expect(rows[1].querySelector('.ask-qa-check')).toBeNull();
-    expect(rows[1].querySelector('.ask-qa-answer.skipped')).toBeTruthy();
+    const rows = [...receipt.querySelectorAll('.t-cb-qa')];
+    expect(rows.map((row) => [row.textContent, row.getAttribute('data-mark')])).toEqual([['Auth → Cookies', 'done'], ['Ship it? → Skipped', 'stopped']]);
+    expect(rows.map((row) => row.querySelector('.t-cb-row__a')!.hasAttribute('data-quiet'))).toEqual([false, true]);
   });
 
-  it('waits on the person with the Needs you label and waiting dot', () => {
+  it('waits on the person with the yellow mark before the question, read as Needs you', () => {
     const { container } = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(container.querySelector('.ask-card-status')?.textContent).toBe('Needs you');
-    expect(container.querySelector('.ask-card-status-dot')).toBeTruthy();
+    const head = container.querySelector('.ask-card .work-row')!;
+    expect(head.getAttribute('data-mark')).toBe('waiting');
+    expect(head.querySelector('.sr-only')!.textContent).toBe('Needs you: ');
   });
 
   it('plays the entrance only for a request that just arrived', () => {
@@ -434,7 +430,7 @@ describe('UserInputBanner', () => {
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
     // Picking an option turns Other off but keeps what was typed.
     expect(other.value).toBe('Sessions');
-    expect(document.querySelector('.ask-card-opt-other')?.classList.contains('selected')).toBe(false);
+    expect(document.querySelector('.ask-card-opt-other')?.hasAttribute('data-on')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: /Send/ }));
     expect(onSubmit.mock.calls[0][0][0].answer).toBe('JWT');
   });
@@ -447,7 +443,7 @@ describe('UserInputBanner', () => {
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
     fireEvent.click(other);
     expect(screen.getByRole('radio', { name: /JWT/ }).getAttribute('aria-checked')).toBe('false');
-    expect(document.querySelector('.ask-card-opt-other')?.classList.contains('selected')).toBe(true);
+    expect(document.querySelector('.ask-card-opt-other')?.hasAttribute('data-on')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: /Send/ }));
     expect(onSubmit.mock.calls[0][0][0].answer).toBe('Sessions');
   });
@@ -668,13 +664,10 @@ describe('UserInputBanner', () => {
 describe('UserInputBanner question layout', () => {
   const longQuestion = 'The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race in `useChatBlockAnswer` takes longer but stops it for good. Which should I do?';
 
-  it('puts the header beside Needs you, and leads with the ask over its context', () => {
+  it('leads with the ask over its context', () => {
     const { container } = render(<UserInputBanner userInput={req({ questions: [{
       question: longQuestion, header: 'Flaky test', options: [{ label: 'Fix the race' }, { label: 'Add a CI retry' }], multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    const meta = container.querySelector('.ask-card-meta')!;
-    expect(meta.querySelector('.ask-card-kicker')?.textContent).toBe('Flaky test');
-    expect(meta.querySelector('.ask-card-status')?.textContent).toBe('Needs you');
     expect(container.querySelector('.ask-card-qtitle')?.textContent).toBe('Which should I do?');
     const context = container.querySelector('.t-q-context')!;
     expect(context.textContent).toContain('fails about one run in twenty.');
@@ -689,7 +682,6 @@ describe('UserInputBanner question layout', () => {
       options: [{ label: 'Run `test:file`', description: 'Only **this** file.' }, { label: 'Skip it' }],
       multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(container.querySelector('.ask-card-kicker')).toBeNull();
     const title = container.querySelector('.ask-card-qtitle')!;
     expect(title.querySelector('code')?.textContent).toBe('npm test');
     expect(title.querySelector('strong')?.textContent).toBe('now');
@@ -706,7 +698,7 @@ describe('UserInputBanner question layout', () => {
     expect(container.querySelector('.ask-card-qtitle')).toBeNull();
   });
 
-  it('shows Recommended at the row end and still sends the label as written', async () => {
+  it('shows Recommended after the name and still sends the label as written', async () => {
     const onSubmit = vi.fn();
     const userInput = req({ questions: [{
       question: 'Which fix?',
@@ -716,23 +708,23 @@ describe('UserInputBanner question layout', () => {
     const { container } = render(<UserInputBanner userInput={userInput} onSubmit={onSubmit} onSkip={() => {}} />);
     const fix = screen.getByRole('radio', { name: /Fix the race/ });
     expect(fix.querySelector('.ask-card-opt-name')?.textContent).toBe('Fix the race');
-    expect(fix.querySelector('.ask-card-rec')?.textContent).toBe('Recommended');
-    expect(fix.lastElementChild?.className).toBe('ask-card-rec');
+    expect(fix.querySelector('.t-cb-rec')?.textContent).toBe('Recommended');
     expect(fix.textContent).not.toMatch(/\(recommended\)/i);
-    expect(container.querySelectorAll('.ask-card-rec')).toHaveLength(1);
+    expect(container.querySelectorAll('.t-cb-rec')).toHaveLength(1);
     fireEvent.click(fix);
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(onSubmit).toHaveBeenCalledWith([{ question: 'Which fix?', answer: 'Fix the race (recommended)' }]);
 
     // The receipt names the pick as the card showed it.
     render(<ResolvedUserInput userInput={{ ...userInput, resolved: true, answers: [{ question: 'Which fix?', answer: 'Fix the race (recommended)' }] }} />);
-    expect(document.querySelector('.ask-resolved .ask-qa-answer')?.textContent).toBe('Fix the race');
+    expect(document.querySelector('.ask-resolved .t-cb-row__a')?.textContent).toBe('Fix the race');
   });
 
-  it('lays short options out as a row at their own width, and longer ones in the card\'s columns with Other counted (owner 2026-11-26)', () => {
+  it('lays every option in the card\'s columns, short ones too, with Other counted (owner 2026-12-24)', () => {
     const short = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
+    // Two short options and Other: two a row where two fit, three where three do.
     const row = short.container.querySelector('.ask-card-options') as HTMLElement;
-    expect(row.hasAttribute('data-flow')).toBe(true);
+    expect([row.style.getPropertyValue('--cb-at2'), row.style.getPropertyValue('--cb-at3')]).toEqual(['2', '3']);
     short.unmount();
 
     const long = render(<UserInputBanner userInput={req({ questions: [{
@@ -741,7 +733,6 @@ describe('UserInputBanner question layout', () => {
       multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
     const grid = long.container.querySelector('.ask-card-options') as HTMLElement;
-    expect(grid.hasAttribute('data-flow')).toBe(false);
     // Three options and Other: 2 × 2 where two or three fit, one row of four where four fit.
     expect(grid.style.getPropertyValue('--cb-at2')).toBe('2');
     expect(grid.style.getPropertyValue('--cb-at3')).toBe('2');
@@ -753,13 +744,11 @@ describe('UserInputBanner question layout', () => {
   it('types Other in place in its own row, chosen while it is the answer', () => {
     render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
     const tile = () => document.querySelector('.ask-card-opt-other') as HTMLElement;
-    expect(tile().classList.contains('has-text')).toBe(false);
+    expect(tile().hasAttribute('data-on')).toBe(false);
     fireEvent.change(screen.getByPlaceholderText('Other…'), { target: { value: 'Sessions' } });
-    expect(tile().classList.contains('has-text')).toBe(true);
-    expect(tile().classList.contains('selected')).toBe(true);
+    expect(tile().hasAttribute('data-on')).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));
-    expect(tile().classList.contains('has-text')).toBe(true);
-    expect(tile().classList.contains('selected')).toBe(false);
+    expect(tile().hasAttribute('data-on')).toBe(false);
   });
 
   it('shows Michi\'s own message approval whole in a box that names its recipient, never folded', () => {
@@ -780,7 +769,6 @@ describe('UserInputBanner question layout', () => {
     const { container } = render(<UserInputBanner userInput={req({ questions: [{
       question, header: 'Send msg', options: [{ label: 'Send' }, { label: "Don't send" }], multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(container.querySelector('.ask-card-kicker')?.textContent).toBe('Send msg');
     expect(container.querySelector('.ask-card-qtitle')?.textContent).toBe('Send this message to "Delegation wake test" in Michi?');
     expect(container.querySelector('.t-q-context')?.textContent).toBe('It runs in Trust: its tools run without asking.');
     const box = container.querySelector('.ask-card-msg')!;
@@ -820,7 +808,7 @@ describe('UserInputBanner question layout', () => {
       questions: [{ question: longQuestion, options: [], multiSelect: false }],
       answers: [{ question: longQuestion, answer: 'Fix the race' }],
     })} />);
-    expect(document.querySelector('.ask-qa-question')?.textContent).toBe('Which should I do?');
+    expect(document.querySelector('.t-cb-row__q')?.textContent).toBe('Which should I do?');
   });
 });
 

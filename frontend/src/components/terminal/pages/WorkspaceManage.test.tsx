@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import WorkspaceManage from './WorkspaceManage';
 
 const { uploadMock, downloadMock, openUrlMock } = vi.hoisted(() => ({ uploadMock: vi.fn(), downloadMock: vi.fn(), openUrlMock: vi.fn() }));
@@ -45,6 +45,13 @@ const baseStoreShape: any = {
   renameTree: vi.fn(),
   deleteTree: vi.fn(),
   setProjectInstructions: vi.fn(),
+  setProjectCwd: vi.fn(),
+  renameProject: vi.fn(),
+  archiveProject: vi.fn(),
+  unarchiveProject: vi.fn(),
+  pinProject: vi.fn(),
+  unpinProject: vi.fn(),
+  deleteProject: vi.fn(),
 };
 
 let mockNodes: Record<string, any> = {};
@@ -55,6 +62,9 @@ vi.mock('../../../state/chatStore', async () => {
     ...actual,
     useChatStore: () => baseStoreShape,
     useChatNodesSnapshot: () => mockNodes,
+    useNodesSelector: (selector: (nodes: any) => unknown) => selector(mockNodes),
+    useStructuralSelector: (selector: (nodes: any) => unknown) => selector(mockNodes),
+    useOptionalStructuralSelector: (selector: (nodes: any) => unknown) => selector(mockNodes),
   };
 });
 
@@ -63,6 +73,11 @@ vi.mock('../../../state/prefs', async () => {
   const actual: any = await vi.importActual('../../../state/prefs');
   return { ...actual, useDigestEnabled: () => prefsState.digestEnabled };
 });
+
+vi.mock('../../../services/api/threadLines', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../services/api/threadLines')>(),
+  fetchThreadLines: vi.fn(async () => new Map()),
+}));
 
 vi.mock('../manage/ManageComposer', () => ({
   default: ({ onSubmitted }: { onSubmitted: () => void }) => (
@@ -99,6 +114,14 @@ function seedWorkspace() {
   }];
 }
 
+/** Opens the page's ⋯ and picks one of its entries. */
+async function pageAction(name: RegExp | string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Workspace actions' }));
+  fireEvent.click(within(screen.getByRole('menu')).getByText(name));
+  // The menu confirms the pick before it runs it.
+  await screen.findByRole('toolbar');
+}
+
 describe('WorkspaceManage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -117,10 +140,61 @@ describe('WorkspaceManage', () => {
     expect(screen.queryByRole('tab', { name: /Digests/i })).toBeNull();
   });
 
-  it('shows empty state when workspace not found', () => {
+  it('says a workspace is gone, with the way to the list', () => {
     baseStoreShape.projects = [];
-    render(<WorkspaceManage workspaceId="missing" onNav={() => {}} />);
-    expect(screen.queryByText(/workspace not found/i)).not.toBeNull();
+    const onNav = vi.fn();
+    render(<WorkspaceManage workspaceId="missing" onNav={onNav} />);
+    expect(screen.getByText('Workspace not found')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Workspaces' }));
+    expect(onNav).toHaveBeenCalledWith('workspaces');
+  });
+
+  it('names the workspace as it is written, and calls Artifacts Pages where they are pages', () => {
+    seedWorkspace();
+    unifiedPages.supported = true;
+    try {
+      render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('web-platform');
+      expect(screen.getByText('This computer · ~/projects/web')).toBeTruthy();
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Threads1', 'Pages1', 'Digests0']);
+    } finally { unifiedPages.supported = false; }
+  });
+
+  it('renames in the head from the Workspace card, and archives with the list as the way out', async () => {
+    seedWorkspace();
+    const onNav = vi.fn();
+    render(<WorkspaceManage workspaceId="ws1" onNav={onNav} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const field = screen.getByRole('textbox', { name: 'Workspace name' });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    fireEvent.change(field, { target: { value: 'web' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(baseStoreShape.renameProject).toHaveBeenCalledWith('ws1', 'web');
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(baseStoreShape.archiveProject).toHaveBeenCalledWith('ws1');
+    expect(onNav).toHaveBeenCalledWith('workspaces');
+  });
+
+  it('offers the list row’s menu after Select threads, without Manage', () => {
+    seedWorkspace();
+    render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Workspace actions' }));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent?.replace(/[A-Z]$/, ''))).toEqual([
+      'Select threads', 'Change folder…', 'Rename…', 'Pin', 'Archive', 'Delete workspace…',
+    ]);
+  });
+
+  it('leaves selecting on Esc and on ×, clearing the selection', async () => {
+    seedWorkspace();
+    render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
+    await pageAction('Select threads');
+    expect(screen.getByRole('toolbar', { name: '0 selected' })).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(baseStoreShape.clearTreeSelection).toHaveBeenCalledOnce();
+    await pageAction('Select threads');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop selecting' }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
   it('shows its drop zone as "add as context" while files are dragged over it', () => {
@@ -148,7 +222,7 @@ describe('WorkspaceManage', () => {
     expect(baseStoreShape.selectProject).toHaveBeenCalledWith('ws1');
   });
 
-  it('selects all the threads the list shows: under the filter, no hidden helper, Trash or archive', () => {
+  it('selects all the threads the list shows: under the filter, no hidden helper, Trash or archive', async () => {
     seedWorkspace();
     const chat = (nodeId: string, title: string, extra: Record<string, unknown> = {}) => ({
       nodeId, projectId: 'ws1', kind: 'chat', title, status: 'idle', messages: [], followUps: [], createdAt: 0, ...extra,
@@ -170,7 +244,8 @@ describe('WorkspaceManage', () => {
       { id: 't-old', rootNodeId: 'old', createdAt: 0, lastActiveAt: 6, archivedAt: 7 },
     );
     render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select threads/ }));
+    await pageAction('Select threads');
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     fireEvent.change(screen.getByLabelText('Search this workspace'), { target: { value: 'test' } });
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
     expect(baseStoreShape.selectTrees).toHaveBeenCalledWith(['t1', 't2']);
@@ -179,15 +254,15 @@ describe('WorkspaceManage', () => {
 
   // Owner decision 15 (F23): a selection mixing archived and live threads
   // would leave only Unarchive and Delete.
-  it('leaves archived threads out of Select all even with the Archived lane open', () => {
+  it('leaves archived threads out of Select all even with the Archived lane open', async () => {
     seedWorkspace();
     mockNodes.old = { ...mockNodes.a, nodeId: 'old', title: 'Old chat' };
     const project = baseStoreShape.projects[0];
     project.chatIds.push('old');
     project.trees.push({ id: 't-old', rootNodeId: 'old', createdAt: 0, lastActiveAt: 6, archivedAt: 7 });
     render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: /Select threads/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Archived/ }));
+    await pageAction('Select threads');
+    fireEvent.click(screen.getByRole('button', { name: /^Archived/ }));
     expect(screen.getByText('Old chat')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
     expect(baseStoreShape.selectTrees).toHaveBeenCalledWith(['t1']);
@@ -222,15 +297,19 @@ describe('WorkspaceManage', () => {
       render(<WorkspaceManage workspaceId="ws1" onNav={onNav} />);
       fireEvent.click(screen.getByRole('tab', { name: /Digests/i }));
 
-      fireEvent.click(screen.getByRole('button', { name: /open/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Weekly digest' }));
       // revealNode opens a digest in its source's thread (navigateToNode.test).
       expect(baseStoreShape.revealNode).toHaveBeenCalledWith('digest', { workspaceId: 'ws1' });
       expect(onNav).toHaveBeenCalledWith('dashboard');
 
-      fireEvent.click(screen.getByRole('button', { name: /rebuild/i }));
+      const digestAction = (name: string) => {
+        fireEvent.click(screen.getByRole('button', { name: 'Actions for Weekly digest' }));
+        fireEvent.click(screen.getByRole('menuitem', { name }));
+      };
+      digestAction('Rebuild');
       expect(baseStoreShape.refreshDigest).toHaveBeenCalledWith('digest');
 
-      fireEvent.click(screen.getByRole('button', { name: /export/i }));
+      digestAction('Export…');
       expect(exportSpy).toHaveBeenCalledOnce();
       const event = exportSpy.mock.calls[0][0] as CustomEvent;
       expect(event.detail).toEqual({ projectId: 'ws1', digestNodeId: 'digest' });
@@ -257,7 +336,7 @@ it('classifies uploaded remote images and unknown formats without treating them 
 
 describe('WorkspaceManage artifact open', () => {
   function openArtifactRow(name: string) {
-    fireEvent.click(screen.getByRole('tab', { name: /Artifacts/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Artifacts|Pages/ }));
     fireEvent.mouseEnter(screen.getByText(name));
     fireEvent.click(screen.getByRole('button', { name: `Preview ${name}` }));
   }

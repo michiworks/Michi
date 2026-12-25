@@ -1,6 +1,7 @@
 import React from 'react';
 import { ModalShell } from './ModalShell';
 import { Button } from './controls';
+import './FormRows.css';
 
 /**
  * Themed replacement for the jarring native `window.confirm()` used across the
@@ -10,8 +11,9 @@ import { Button } from './controls';
  * non-React helpers (lib/*ContextMenu.ts) can use it without prop-threading.
  */
 export interface ConfirmOptions {
-  title?: string;
-  /** Body message. Newlines are preserved. */
+  /** The question: 'Delete “Notes”?'. It names the dialog. */
+  title: string;
+  /** What follows from saying yes, in a sentence, not the question again. Newlines are preserved. */
   message: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
@@ -30,8 +32,7 @@ let openConfirm: ((opts: ConfirmOptions) => Promise<boolean>) | null = null;
  */
 export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
   if (openConfirm) return openConfirm(opts);
-  const text = typeof opts.message === 'string' ? opts.message : opts.title ?? 'Are you sure?';
-  return Promise.resolve(window.confirm(text));
+  return Promise.resolve(window.confirm(typeof opts.message === 'string' ? `${opts.title}\n\n${opts.message}` : opts.title));
 }
 
 /** Mount once (App root). Registers the imperative `confirmDialog` handler. */
@@ -67,14 +68,14 @@ export function ConfirmDialogHost() {
     <ModalShell
       open={!!pending}
       onClose={() => close(false)}
-      title={pending?.title ?? 'Confirm'}
-      accent={pending?.danger === false ? 'var(--term-accent-text)' : 'var(--term-danger-text)'}
-      width={420}
+      title={pending?.title}
+      closeControl="none"
+      width={400}
       captureEscape
     >
       <div
         style={{
-          padding: '16px 16px 8px',
+          padding: '8px 20px 0',
           fontFamily: 'var(--ui-font)',
           fontSize: 'var(--fs-lg)',
           color: 'var(--term-mid)',
@@ -85,7 +86,7 @@ export function ConfirmDialogHost() {
       >
         {pending?.message}
       </div>
-      <div style={{ padding: '8px 16px 16px', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <div className="ui-dialog-footer">
         <Button variant="ghost" onClick={() => close(false)}>
           {pending?.cancelLabel ?? 'Cancel'}
         </Button>

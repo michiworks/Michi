@@ -4,7 +4,7 @@
 .workspace-toolbar .workspace-toolbar__trigger { display: none; }
 .mention-editor-placeholder { display: none; }
 /* The two clusters are in flow on phones; the conversation button takes the remaining width. */
-.mobile-pane-trigger { position: relative; display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 34px; align-self: center; padding: 0 8px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-mid); font: inherit; font-size: var(--fs-md); cursor: pointer; -webkit-app-region: no-drag; }
+.mobile-pane-trigger { position: relative; display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 34px; align-self: center; padding: 0 8px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-faint); font: inherit; font-size: var(--fs-md); cursor: pointer; -webkit-app-region: no-drag; }
 .mobile-pane-trigger::before { content: ''; position: absolute; inset: -4px 0; }
 .mobile-pane-trigger[aria-expanded='true'], .mobile-pane-trigger:active { background: var(--term-hover-bg, var(--term-alt)); }
 @media (hover: hover) { .mobile-pane-trigger:hover { background: var(--term-hover-bg, var(--term-alt)); } }
@@ -21,9 +21,12 @@
    done. A corner dot would read as an unread badge. */
 .mobile-pane-trigger__live { --live-delay: 300ms; transition: stroke var(--t-exit) var(--t-ease-sticky); }
 .mobile-pane-trigger[data-working='true'] .mobile-pane-trigger__live { stroke: var(--term-run); transition: stroke var(--t-enter) ease-out var(--live-delay); }
+/* The chevron is present even when a waiting branch has no open pane to count. */
+.mobile-pane-trigger[data-waiting='true'] .mobile-pane-chevron { color: var(--term-waiting-text); }
 /* Left-aligned after the left cluster; both clusters are in flow on a
    phone, so the title gets exactly the space between them. */
 .mobile-pane-title { min-width: 0; flex: 1; align-self: center; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; font-size: var(--pt-title, var(--fs-md)); font-weight: 600; letter-spacing: var(--ls-tight); color: var(--term-fg); }
+.mobile-pane-title__face { display: inline-block; margin-right: 8px; vertical-align: -3px; }
 .mobile-pane-list, .mobile-pane-menu { display: flex; flex-direction: column; min-height: 0; }
 .mobile-pane-list { padding: 8px; }
 .mobile-pane-rows { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -50,15 +53,18 @@
 .mobile-pane-item[data-current] { background: var(--term-accent-f); }
 @media (hover: hover) { .mobile-pane-item:not([data-current]):hover { background: var(--term-hover-bg, var(--term-alt)); } }
 .mobile-pane-item:not([data-current]):active { background: var(--term-hover-bg, var(--term-alt)); }
-.mobile-pane-row { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px 10px calc(12px + var(--pane-depth) * 22px); border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-fg); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
-.mobile-pane-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-pane-row { position: relative; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px 10px calc(12px + var(--pane-depth) * 22px); border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-fg); font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; }
+/* Only the title shrinks: the state word keeps its width and the close button its 44px. */
+.mobile-pane-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-pane-rename { flex: 1; min-width: 0; padding: 1px 4px; font: inherit; font-size: var(--fs-xl); background: var(--term-surface); border: 1px solid var(--term-accent); border-radius: var(--ui-radius-sm); color: var(--term-fg); outline: none; }
+/* A 6px dot in the padding, 3px before the title at every depth, never shifts it. */
+.mobile-pane-row > .sb-unread-dot { left: calc(3px + var(--pane-depth) * 22px); }
 .mobile-pane-row[aria-current] { color: var(--term-accent-text); }
 .mobile-pane-close { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-muted); cursor: pointer; }
 @media (hover: hover) { .mobile-pane-close:hover { color: var(--term-fg); } }
 .mobile-pane-row:focus-visible, .mobile-pane-close:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 /* Running is the spinner every running dot is (index.css .term-dot-i--run); a still dot would read as unread. */
 .mobile-pane-status { width: 6px; height: 6px; flex: none; border-radius: var(--ui-radius-pill); }
-.mobile-pane-status[data-status='error'] { background: var(--term-danger); }
 @media (prefers-reduced-motion: reduce) { .mobile-pane-trigger__live { transition: none !important; } }
 /* Placed and moved by branchMotion.ts; invisible until its animation starts. */
 .mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
@@ -79,25 +85,22 @@
   .terminal-topbar-right { position: relative !important; flex: none; padding: 0 8px !important; gap: 0 !important; transition: opacity var(--t-enter) var(--t-ease); }
   .terminal-topbar-main { margin-right: 0 !important; padding-left: 0 !important; }
   .terminal-topbar { --topbar-title-size: var(--pt-title); }
-  /* A pane caption that shows here (the browser dock's) keeps its title at
-     the caption's size and weight; 14px semibold is the desktop's
-     (index.css .pane-caption__title, which loads later, hence two classes). */
-  .pane-caption .pane-caption__title { font-size: inherit; font-weight: inherit; }
   /* Long crumbs ellipsize before the in-flow right cluster. */
   .terminal-topbar-breadcrumb { margin-left: 0 !important; padding-right: 8px !important; overflow: hidden; }
   /* The drawer overlays the shell: the title stays, the right cluster steps
      back and can't open menus over it. */
   .terminal-topbar[data-drawer-open] .terminal-topbar-right { opacity: .4; pointer-events: none; }
   .terminal-topbar[data-drawer-open] .t-sidebar-toggle { color: var(--term-fg) !important; }
-  /* One glyph size and colour across the bar, its glyphs solid (Topbar.tsx);
-     ≥ 40×44 targets. The right-hand buttons (Start a task, temporary chat,
+  /* One glyph size across the bar, its glyphs solid (Topbar.tsx); ≥ 40×44
+     targets. The glyphs rest --term-faint as on the desktop (owner 2026-12-23):
+     each button's own rule says so (.topbar-icon-btn, .t-sidebar-toggle,
+     .companion-topbar-btn), and so does the title's ⌄ (.mobile-pane-trigger).
+     The right-hand buttons (Start a task, a page's ⋯, temporary chat,
      Companion) are 40px squares, so an on state reads as a chip inside the
      44px bar. */
-  .terminal-topbar-controls > button,
-  .terminal-topbar :is(.topbar-start-task, .topbar-temporary-chat, .companion-topbar-btn):not(.is-on) { color: var(--term-mid) !important; }
-  .terminal-topbar :is(.topbar-start-task, .topbar-temporary-chat, .companion-topbar-btn) { min-width: 40px !important; height: 40px !important; }
+  .terminal-topbar :is(.topbar-start-task, .topbar-space-action, .topbar-temporary-chat, .companion-topbar-btn) { min-width: 40px !important; height: 40px !important; }
   .terminal-topbar-controls > button svg,
-  .terminal-topbar :is(.topbar-start-task, .topbar-temporary-chat, .companion-topbar-btn) svg,
+  .terminal-topbar :is(.topbar-start-task, .topbar-space-action, .topbar-temporary-chat, .companion-topbar-btn) svg,
   .workspace-toolbar .workspace-toolbar__trigger svg { width: var(--pt-icon); height: var(--pt-icon); }
   /* The Companion's badge keeps its desktop place on the glyph's corner. */
   .terminal-topbar .companion-topbar-btn { --glyph-inset: calc((40px - var(--pt-icon)) / 2); }
@@ -107,7 +110,7 @@
   /* Match the space after + to the sidebar glyph’s inset so the title and
      neighbouring icons have balanced gaps around their centred touch targets. */
   .terminal-topbar-controls:has(.t-sidebar-toggle) .topbar-new-chat { margin-right: calc((40px - var(--pt-icon) * 13 / 16) / 2); }
-  .terminal-topbar .workspace-toolbar__trigger { color: var(--term-mid); }
+  .terminal-topbar .workspace-toolbar__trigger { color: var(--term-faint); }
   .mobile-pane-icon svg { width: var(--pt-switch); height: var(--pt-switch); }
   .terminal-topbar .topbar-background-work { flex: 0 0 40px; width: 40px; min-width: 40px; height: 44px; padding: 0; font-size: var(--fs-md); }
   .topbar-background-work__needs-you { display: inline-flex; align-items: center; gap: inherit; color: var(--term-waiting-text); }
@@ -125,8 +128,6 @@
   --term-composer-shadow:
     0 12px 30px -12px color-mix(in srgb, var(--workspace-shadow-ink) 12%, transparent);
 }
-.terminal-composer__prompt { opacity: .65; }
-.terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .terminal-composer__prompt { opacity: 1; }
 .terminal-composer .t-action-btn {
   transition: background var(--t-soft) var(--t-ease), opacity var(--t-soft) var(--t-ease);
 }
@@ -330,56 +331,44 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
 /* Phone text size (Settings → Appearance → Text size: 小 / 中 / 大).
    prefs.tsx writes html[data-phone-text]; no attribute means 's', the
    default, so the first frame is already right. On a phone these replace the
-   desktop's Message size, Composer size and sidebar text sizes. 's' and 'm'
-   keep the chrome type scale from lg up and read the four small steps at
-   12px; 'l' steps the scale up 1px from md on, so every phone page grows
-   with it, and its three caption steps stay at 12px, the smallest text
-   there is. The composer stays at 16px or more: iOS zooms into a field set
-   smaller. */
+   desktop's Message size, Composer size and sidebar text sizes. The
+   smallest text is 13px in every preset, as on the desktop (owner
+   2026-12-23): 's' and 'm' read the chrome type scale as index.css :root
+   sets it; 'l' steps it up 1px from md on, so every phone page grows with
+   it, and its three caption steps stay at 13px. The composer stays at 16px
+   or more: iOS zooms into a field set smaller. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  /* The desktop's four small steps are 13px (index.css :root, owner
-     2026-12-23); the phone keeps 12px. html:root outranks index.css's :root
-     whatever the load order and ties with html[data-phone-text='l'] below,
-     which comes later and so still sets its own --fs-md. Everything on the
-     phone that read :root's value inherits this one: presets 's' and 'm',
-     a drawer's header and a Pages view (the two the drawer rule below
-     leaves out), and every sheet, menu and toast outside a drawer. */
-  html:root { --fs-2xs: 12px; --fs-xs: 12px; --fs-sm: 12px; --fs-md: 12px; }
-  /* A box the desktop made 1px taller for its 13px text keeps its height here
-     (html, so the rule wins wherever its sheet loads). */
-  html .michi-app-badge { line-height: 14px; }
   html {
     --pt-body: 14px; --pt-composer: 16px; --pt-title: 14px; --pt-row: 14px;
-    --pt-sub: 12px; --pt-tab: 12px; --pt-icon: 16px; --pt-switch: 18px;
+    --pt-sub: 13px; --pt-tab: 13px; --pt-icon: 16px; --pt-switch: 18px;
   }
   html[data-phone-text='m'] {
     --pt-body: 15px; --pt-composer: 16px; --pt-title: 15px; --pt-row: 15px;
-    --pt-sub: 12px; --pt-tab: 12px; --pt-icon: 17px; --pt-switch: 19px;
+    --pt-sub: 13px; --pt-tab: 13px; --pt-icon: 17px; --pt-switch: 19px;
   }
   html[data-phone-text='l'] {
     --pt-body: 17px; --pt-composer: 17px; --pt-title: 16px; --pt-row: 16px;
-    --pt-sub: 12px; --pt-tab: 12px; --pt-icon: 19px; --pt-switch: 21px;
-    --fs-2xs: 12px; --fs-xs: 12px; --fs-sm: 12px; --fs-md: 13px;
+    --pt-sub: 13px; --pt-tab: 13px; --pt-icon: 19px; --pt-switch: 21px;
+    --fs-2xs: 13px; --fs-xs: 13px; --fs-sm: 13px; --fs-md: 14px;
     --fs-lg: 14px; --fs-xl: 15px; --fs-2xl: 17px; --fs-3xl: 19px;
   }
-  /* A drawer fills the phone and is read at arm's length, so its body reads a
-     step above the preset: +3px for md to xl (+2px at 's', whose chrome is
-     the smallest). The caption steps, 2xs to sm, keep the sizes
-     they had wherever those were 12px or more, and read at 12px where they
-     were smaller. 2xl and up stay the preset's own. DrawerShell marks its
-     panel data-phone. The header keeps the preset's sizes, so its title has
-     room beside its badge and controls. So does a Pages view: it is a
-     document with px headings of its own, and reads as the same page does
-     inline. A custom property cannot refer to itself, hence one block per
-     preset. */
+  /* A drawer fills the phone and is read at arm's length, so its body reads
+     above the preset from md to xl: 14, 15 and 16px at 's', a step more at
+     'm' and two at 'l'. The caption steps, 2xs to sm, read at 13px, the
+     smallest text there is, and 'l' sets --fs-sm a step above them. 2xl and
+     up stay the preset's own. DrawerShell marks its panel data-phone. The
+     header keeps the preset's sizes, so its title has room beside its badge
+     and controls. So does a Pages view: it is a document with px headings of
+     its own, and reads as the same page does inline. A custom property
+     cannot refer to itself, hence one block per preset. */
   .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 12px; --fs-xs: 12px; --fs-sm: 12px; --fs-md: 14px; --fs-lg: 15px; --fs-xl: 16px;
+    --fs-2xs: 13px; --fs-xs: 13px; --fs-sm: 13px; --fs-md: 14px; --fs-lg: 15px; --fs-xl: 16px;
   }
   html[data-phone-text='m'] .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 12px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 16px; --fs-xl: 17px;
+    --fs-2xs: 13px; --fs-xs: 13px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 16px; --fs-xl: 17px;
   }
   html[data-phone-text='l'] .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 12px; --fs-xs: 13px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 17px; --fs-xl: 18px;
+    --fs-2xs: 13px; --fs-xs: 13px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 17px; --fs-xl: 18px;
   }
   /* <html> carries the desktop sizes inline (prefs.tsx), so the phone sizes
      go one level down; both message variables, because --message-body-size
@@ -394,116 +383,10 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
      sidebar density); every row is a full touch target. */
   .terminal-shell[data-sidebar-layout='overlay'] .terminal-sidebar-content {
     --sb-fs: var(--pt-row); --sb-ts-fs: var(--pt-sub);
-    --sb-caret-fs: var(--fs-xl); --sb-caret-color: var(--term-mid);
   }
 }
 @media (max-width: 700px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
   .terminal-shell[data-sidebar-layout='overlay'] .terminal-sidebar .t-row-hover { min-height: 44px; }
-}
-
-/* Small headings (owner 2026-12-23): the desktop sets them in sentence case
-   with no tracking, at 500 and --term-muted (index.css .t-small-heading and
-   each heading's own sheet). The phone layout keeps the look it had: caps,
-   the tracking, weight and colour each one had before. One rule per old
-   value; a heading is listed under each value it had. html, so a rule wins
-   wherever its sheet loads. A heading whose words were capitals in the
-   source is sentence case there now and is set in caps here. The phone's own
-   headings (.settings-phone__heading, .ws-phone__section) never changed. */
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  /* Caps, tracked --ls-caps-wide. */
-  html .michi-section-label__text,
-  html .michi-db-pop__caption,
-  html .michi-db-panel__cap,
-  html .michi-db-col__head .michi-db-group__label,
-  html .michi-doc-caption,
-  html .michi-doc-menu__caption,
-  html .michi-peek__caption,
-  html .michi-cal__weekday,
-  html .mm-picker .mm-picker__runtime,
-  html .terminal-settings[data-cards] .settings-section__title,
-  html .settings-window__heading,
-  html .appearance-preview__title,
-  html .delegation-step__label,
-  html .area-settings__kicker,
-  html .ui-overlay-title,
-  html .t-plan__kicker,
-  html .profile-sidenav h4,
-  html .heatmap-card__title h3,
-  html .profile-section__head h2,
-  html .digest-pane__tag,
-  html .digest-pane__kicker,
-  html .pane-caption__digest,
-  html .topbar-page-label,
-  html .chat-tree__section-label,
-  html .map-card__ribbon-label,
-  html .branches-kicker,
-  html .branches-directory__cap,
-  html .space-outline__cap,
-  html .digest-page__kicker,
-  html .wf-run__label { letter-spacing: var(--ls-caps-wide); text-transform: uppercase; }
-  /* Caps, tracked --ls-caps. */
-  html .artifacts-group__label,
-  html .home-card__kind,
-  html .settings-history__message h4,
-  html .phero__k,
-  html .gate-field-label,
-  html .setup-state-chip,
-  html .chat-tree__archived-toggle,
-  html .digest-list__tag,
-  html .maintenance-kicker,
-  html .wf-run__group-title,
-  html .wf-run__status,
-  html .map-zoom-fit { letter-spacing: var(--ls-caps); text-transform: uppercase; }
-  /* Tracked --ls-caps, in the case it is written in: the upload progress line. */
-  html .t-upload-progress__head { letter-spacing: var(--ls-caps); }
-  /* Caps, tracked --ls-wide. */
-  html .t-inherited-divider,
-  html .t-handoff-receipt__line,
-  html .t-handoff-receipt__body dt,
-  html .keys-add__label,
-  html .pane-chooser__section,
-  html .t-tag,
-  html .files-pane__section,
-  html .map-selection__label { letter-spacing: var(--ls-wide); text-transform: uppercase; }
-  /* Caps with no tracking. */
-  html .topbar-page-back,
-  html .map-card__merged,
-  html .digest-page__prompt-toggle { text-transform: uppercase; }
-  /* Weight: the ones that set none took their parent's. */
-  html .michi-doc-menu__caption,
-  html .ui-overlay-title,
-  html .t-plan__kicker,
-  html .t-inherited-divider,
-  html .t-handoff-receipt__line,
-  html .t-handoff-receipt__body dt,
-  html .phero__k,
-  html .keys-add__label,
-  html .digest-pane__kicker,
-  html .topbar-page-label,
-  html .map-card__ribbon-label,
-  html .branches-kicker,
-  html .branches-directory__cap,
-  html .space-outline__cap,
-  html .digest-page__kicker,
-  html .digest-page__prompt-toggle,
-  html .gate-field-label,
-  html .setup-state-chip,
-  html .chat-tree__archived-toggle,
-  html .maintenance-kicker,
-  html .pane-chooser__section { font-weight: inherit; }
-  html .artifacts-group__label { font-weight: 400; }
-  html .heatmap-card__title h3,
-  html .profile-section__head h2,
-  html .digest-list__tag,
-  html .wf-run__status,
-  html .files-pane__section { font-weight: 600; }
-  html .digest-pane__tag,
-  html .pane-caption__digest { font-weight: 700; }
-  /* Colour, where the desktop's is now --term-muted. */
-  html .heatmap-card__title h3,
-  html .profile-section__head h2 { color: var(--term-fg); }
-  html .map-card__ribbon-label,
-  html .branches-kicker { color: var(--term-accent-text); }
 }
 
 /* The root shows above and below the app (iOS status-bar band, overscroll):

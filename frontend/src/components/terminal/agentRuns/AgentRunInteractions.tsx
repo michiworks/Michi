@@ -2,8 +2,7 @@ import { useState, type MouseEvent } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { AgentInteractionKind, AgentRunInteractionDtoV1, JsonValue } from 'michi-shared';
 import { useFocusAfterAction } from '../../../hooks/useFocusAfterAction';
-import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
-import { Button } from '../../ui/controls';
+import { Button, type ButtonProps } from '../../ui/controls';
 import { permissionDecisionLook } from '../permissionCopy';
 import { useApprovalArm } from '../approvalArm';
 import { WORKFLOW_NEEDS_YOU_CHIP } from '../workflows/workflowPresentation';
@@ -56,23 +55,23 @@ function answerWords(interaction: AgentRunInteractionDtoV1): string {
 }
 
 /**
- * One thing the Run asked for, where it asked in the conversation: the
- * permission prompt's title, source and command well (PermissionBanner), with
- * Deny and Allow while it waits and the answer in words after.
+ * The answer to a waiting request: Allow once and Deny for a permission, a
+ * reply for a question. The words of the request are its caller's: a card in
+ * the flow, a card of the Background work list, or the bar at its foot.
+ * After an answer focus goes to the closest `[data-interaction]`.
  */
-export function AgentRunInteractionCard({ interaction, busy = false, onRespond }: {
+export function InteractionAnswer({ interaction, busy = false, size, onRespond }: {
   interaction: AgentRunInteractionDtoV1;
   /** A response is in flight: Allow and Deny stay, aria-disabled. */
   busy?: boolean;
-  onRespond?: (interaction: AgentRunInteractionDtoV1, response: JsonValue) => void;
+  size?: ButtonProps['size'];
+  onRespond: (interaction: AgentRunInteractionDtoV1, response: JsonValue) => void;
 }) {
   // An answered interaction drops Allow and Deny: focus goes to its box.
   const focusAfter = useFocusAfterAction(busy);
-  // Allow once first and primary on the desktop (owner 2026-12-23, permissionDesktopChoices); the phone keeps Deny first.
-  const phone = usePhoneLayout();
   const [answer, setAnswer] = useState('');
   const respond = (control: HTMLElement, response: JsonValue) => {
-    if (busy || !onRespond) return;
+    if (busy) return;
     const box = control.closest<HTMLElement>('[data-interaction]');
     focusAfter(() => box);
     onRespond(interaction, response);
@@ -82,6 +81,38 @@ export function AgentRunInteractionCard({ interaction, busy = false, onRespond }
   const decide = (event: MouseEvent<HTMLElement>, decision: 'allow' | 'deny') => {
     if (mayAnswer(event)) respond(event.currentTarget, { decision });
   };
+  if (interaction.kind === 'permission') {
+    return (
+      <div data-testid="pending-interaction-actions" className="agent-run-ask__actions">
+        {/* Allow once first and primary, Deny beside it, on the desktop and the phone (owner 2026-12-23, permissionDecisionLook). */}
+        <Button size={size} variant={permissionDecisionLook('allow_once').variant} className={permissionDecisionLook('allow_once').className} aria-disabled={busy || undefined} onClick={(event) => decide(event, 'allow')}>Allow once</Button>
+        <Button size={size} variant={permissionDecisionLook('reject_once').variant} className={permissionDecisionLook('reject_once').className} aria-disabled={busy || undefined} onClick={(event) => decide(event, 'deny')}>Deny</Button>
+      </div>
+    );
+  }
+  if (interaction.kind !== 'user_input' && interaction.kind !== 'context') return null;
+  return (
+    <form className="agent-run-ask__actions agent-run-ask__reply" onSubmit={(event) => {
+      event.preventDefault();
+      if (answer.trim()) respond(event.currentTarget, { text: answer.trim() });
+    }}>
+      <input className="ui-input" aria-label="Your reply" placeholder="Your reply" readOnly={busy}
+        value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
+      <Button type="submit" size={size} disabled={!answer.trim()} busy={busy} busyLabel="Sending…">Send reply</Button>
+    </form>
+  );
+}
+
+/**
+ * One thing the Run asked for, where it asked in the conversation: the
+ * permission prompt's title, source and command well (PermissionBanner), with
+ * Deny and Allow while it waits and the answer in words after.
+ */
+export function AgentRunInteractionCard({ interaction, busy = false, onRespond }: {
+  interaction: AgentRunInteractionDtoV1;
+  busy?: boolean;
+  onRespond?: (interaction: AgentRunInteractionDtoV1, response: JsonValue) => void;
+}) {
   const pending = interaction.status === 'pending';
   const denial = backendDenialReason(interaction);
   const { title, source, detail } = requestWords(interaction);
@@ -96,27 +127,7 @@ export function AgentRunInteractionCard({ interaction, busy = false, onRespond }
       {source && <div className="agent-run-ask__source">{source}</div>}
       {detail && <pre className="agent-run-ask__detail">{detail}</pre>}
       {denial && <div className="agent-run-ask__source">{denial}</div>}
-      {pending && onRespond && interaction.kind === 'permission' && (
-        <div data-testid="pending-interaction-actions" className="agent-run-ask__actions">
-          {phone ? <>
-            <Button className="t-permission-choice t-permission-choice--deny" aria-disabled={busy || undefined} onClick={(event) => decide(event, 'deny')}>Deny</Button>
-            <Button className="t-permission-choice" aria-disabled={busy || undefined} onClick={(event) => decide(event, 'allow')}>Allow once</Button>
-          </> : <>
-            <Button variant={permissionDecisionLook('allow_once').variant} className={permissionDecisionLook('allow_once').className} aria-disabled={busy || undefined} onClick={(event) => decide(event, 'allow')}>Allow once</Button>
-            <Button variant={permissionDecisionLook('reject_once').variant} className={permissionDecisionLook('reject_once').className} aria-disabled={busy || undefined} onClick={(event) => decide(event, 'deny')}>Deny</Button>
-          </>}
-        </div>
-      )}
-      {pending && onRespond && (interaction.kind === 'user_input' || interaction.kind === 'context') && (
-        <form className="agent-run-ask__actions agent-run-ask__reply" onSubmit={(event) => {
-          event.preventDefault();
-          if (answer.trim()) respond(event.currentTarget, { text: answer.trim() });
-        }}>
-          <input className="ui-input" aria-label="Your reply" placeholder="Your reply" readOnly={busy}
-            value={answer} onChange={(event) => setAnswer(event.currentTarget.value)} />
-          <Button type="submit" disabled={!answer.trim()} busy={busy} busyLabel="Sending…">Send reply</Button>
-        </form>
-      )}
+      {pending && onRespond && <InteractionAnswer interaction={interaction} busy={busy} onRespond={onRespond} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { SAVED_COLLECTION, type BlockSource, type PageBlock, type PageChangeDto, type PageEditOp, type PageSummaryDto } from 'michi-shared';
 import type { PagePaneItem } from '../../../state/paneItems';
 import type { Project } from '../../../state/chatTypes';
@@ -33,11 +33,34 @@ function pageReadOnlyReason(owner: Project | undefined, pageState: Pick<UsePageR
   return null;
 }
 
+/** What a host that draws the page's one row itself (Bot mode, beside its Bot) puts in it. */
+export interface PageHead {
+  title: string;
+  /** What the page is filed under, while its own title is in view: the row need not say the title again. */
+  under: string | null;
+  /** Leaves for the page in Pages; none for a saved page. */
+  openInPages?: () => void;
+}
+type RenderHead = (head: PageHead) => ReactNode;
+
+/** Whether an element is in view in what scrolls it; true until that is known. */
+function useInView(element: HTMLElement | null): boolean {
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    if (!element || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((entries) => setInView(entries[entries.length - 1].isIntersecting));
+    observer.observe(element);
+    return () => { observer.disconnect(); setInView(true); };
+  }, [element]);
+  return inView;
+}
+
 /**
  * A page in a pane. A saved page (an Artifact's, docs/features/unified-pages.md)
  * opens as its file in PageView; every other page keeps the document below (plan D8).
+ * With `head` the host draws the row over it, in place of the pane's own.
  */
-function PagePane({ item }: { item: PagePaneItem }) {
+function PagePane({ item, head }: { item: PagePaneItem; head?: RenderHead }) {
   const { projects } = useChatProjects();
   const owner = projects.find((project) => project.id === item.workspaceId);
   const pageState = usePage({
@@ -47,12 +70,17 @@ function PagePane({ item }: { item: PagePaneItem }) {
   });
   const readOnlyReason = pageReadOnlyReason(owner, pageState);
   if (pageState.page?.collection === SAVED_COLLECTION) {
-    return <PageView item={item} page={pageState.page} state={pageState} readOnlyReason={readOnlyReason} />;
+    return (
+      <>
+        {head?.({ title: pageState.page.title || 'Untitled page', under: null })}
+        <PageView item={item} page={pageState.page} state={pageState} readOnlyReason={readOnlyReason} hosted={!!head} />
+      </>
+    );
   }
-  return <NativePagePane item={item} pageState={pageState} readOnlyReason={readOnlyReason} />;
+  return <NativePagePane item={item} head={head} pageState={pageState} readOnlyReason={readOnlyReason} />;
 }
 
-function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneItem; pageState: UsePageResult; readOnlyReason: string | null }) {
+function NativePagePane({ item, head, pageState, readOnlyReason }: { item: PagePaneItem; head?: RenderHead; pageState: UsePageResult; readOnlyReason: string | null }) {
   const { projects } = useChatProjects();
   const { revealBackendNode } = useChatActions();
   const nodes = useChatNodesSnapshot();
@@ -62,6 +90,8 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
   const page = pageState.page;
   const changes = pageState.changes ?? [];
   const readOnly = readOnlyReason !== null;
+  const [titleRow, setTitleRow] = useState<HTMLElement | null>(null);
+  const titleInView = useInView(titleRow);
   const openStandalone = useCallback(() => openNativePageRoute({
     pageId: item.pageId,
     workspaceId: item.workspaceId,
@@ -143,15 +173,17 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
         : <p className="michi-doc-unknown" role="alert">This page is unavailable. It may have been deleted or disconnected from its backend.</p>;
     return (
       <section className="page-pane" aria-label={title} aria-busy={pageState.status === 'loading' || undefined} {...paneIdentity}>
-        <header className="page-pane-header">
-          <div className="page-pane-heading">
-            <span className="page-pane-tag">Page</span>
-            <strong title={title}>{title}</strong>
-          </div>
-          <div className="page-pane-actions">
-            <button type="button" className="space-helper-icon" onClick={openStandalone} aria-label="Open standalone" title="Open standalone"><MaximizeIcon /></button>
-          </div>
-        </header>
+        {head ? head({ title, under: null, openInPages: openStandalone }) : (
+          <header className="page-pane-header">
+            <div className="page-pane-heading">
+              <span className="page-pane-tag">Page</span>
+              <strong title={title}>{title}</strong>
+            </div>
+            <div className="page-pane-actions">
+              <button type="button" className="space-helper-icon" onClick={openStandalone} aria-label="Open standalone" title="Open standalone"><MaximizeIcon /></button>
+            </div>
+          </header>
+        )}
         {/* Unsheeted: a page that loads in a pane is most often a saved one, which fills the pane under its header. */}
         <div className="page-pane-pending">{body}</div>
       </section>
@@ -178,20 +210,22 @@ function NativePagePane({ item, pageState, readOnlyReason }: { item: PagePaneIte
       aria-label={page.title || 'Untitled page'}
       {...paneIdentity}
     >
-      <header className="page-pane-header">
-        <div className="page-pane-heading">
-          <span className="page-pane-tag">Page</span>
-          <strong title={pagePath.join(' / ')}>{page.title || 'Untitled page'}</strong>
-          <span className="page-pane-visibility">· {isCrossWorkspace ? `Belongs to ${ownerName}` : `${host?.name || ownerName} chats can read and write this`}</span>
-        </div>
-        <div className="page-pane-actions">
-          <button type="button" className="space-helper-icon" onClick={openStandalone} aria-label="Open standalone" title="Open standalone"><MaximizeIcon /></button>
-        </div>
-      </header>
+      {head ? head({ title: page.title || 'Untitled page', under: titleInView ? rootTitle ?? ownerName : null, openInPages: openStandalone }) : (
+        <header className="page-pane-header">
+          <div className="page-pane-heading">
+            <span className="page-pane-tag">Page</span>
+            <strong title={pagePath.join(' / ')}>{page.title || 'Untitled page'}</strong>
+            <span className="page-pane-visibility">· {isCrossWorkspace ? `Belongs to ${ownerName}` : `${host?.name || ownerName} chats can read and write this`}</span>
+          </div>
+          <div className="page-pane-actions">
+            <button type="button" className="space-helper-icon" onClick={openStandalone} aria-label="Open standalone" title="Open standalone"><MaximizeIcon /></button>
+          </div>
+        </header>
+      )}
       {readOnlyReason && <p className="page-pane-notice" role="status">{readOnlyReason}</p>}
       {pageState.error && <p className="page-pane-notice" role="alert">{pageState.error}</p>}
       <DocumentShell label={`${page.title || 'Untitled page'} document`} compact>
-        <DocumentHeader caption={rootTitle ? `Page · ${rootTitle}` : `Page · ${ownerName}`} title={page.title || 'Untitled page'} />
+        <DocumentHeader titleRef={setTitleRow} caption={head ? null : rootTitle ? `Page · ${rootTitle}` : `Page · ${ownerName}`} title={page.title || 'Untitled page'} />
         <NativePageDocument
           page={page}
           onEdit={onEdit}

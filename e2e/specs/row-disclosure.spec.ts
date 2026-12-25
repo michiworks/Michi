@@ -4,7 +4,7 @@ import { installMockApi } from '../fixtures/mockApi';
 /**
  * A transcript row that folds opens from anywhere on it, not only from its
  * chevron or a Show (UX-PD-02): a scheduled job's receipt, a sent message's
- * quote and comment, and a source line. The chevron's ::after covers the row; jsdom has no layout,
+ * quote and comment, an Answered line and a source line. The chevron's ::after covers the row; jsdom has no layout,
  * so only a browser can say what a click on the row's words lands on. A receipt with no details opens what it names
  * from anywhere on it: View's ::after covers the row (ST-20).
  */
@@ -143,8 +143,17 @@ test('a sent quote and comment unfold from their text', async ({ page }) => {
   await expect(quote).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('a source line folds from its words; a link in the line keeps its own click', async ({ page }) => {
+test('an Answered line and a source line fold from their words; a link in the line keeps its own click', async ({ page }) => {
   await boot(page);
+  const answered = page.locator('[data-msg-id="pick"]');
+  const answerToggle = answered.getByRole('button', { name: 'Answered “Trip details”' });
+  await expect(answerToggle).toHaveAttribute('aria-expanded', 'false');
+  await clickOn(page, answered.getByText('Answered “Trip details”', { exact: true }));
+  await expect(answerToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(answered.getByText('For “Trip details” I pick: Lisbon')).toBeVisible();
+  await clickOn(page, answered.getByText('Answered “Trip details”', { exact: true }));
+  await expect(answerToggle).toHaveAttribute('aria-expanded', 'false');
+
   const source = page.locator('[data-msg-id="u-self-rows-t1"]');
   const sourceToggle = source.getByRole('button', { name: 'From Today · Automatic' });
   // A Today step opens shown: its text is what Michi was asked to do.
@@ -170,9 +179,9 @@ test.describe('on a touch screen', () => {
     expect(await hit(box.y + box.height + 3)).toBe('Show full quote');
   });
 
-  test('a source line is a 40px target', async ({ page }) => {
+  test('an Answered line is a 40px target', async ({ page }) => {
     await boot(page);
-    const line = page.locator('[data-msg-id="u-self-rows-t1"] .t-fold-line');
+    const line = page.locator('[data-msg-id="pick"] .t-fold-line');
     expect(Math.round((await line.boundingBox())!.height)).toBe(40);
   });
 });

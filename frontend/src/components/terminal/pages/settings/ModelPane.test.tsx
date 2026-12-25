@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS } from '../../../../state/prefs';
-import { pickerGroups, pickModel } from '../../modelPickerTestUtils';
+import { pickEffort, pickerGroups, pickGroup, pickModel } from '../../modelPickerTestUtils';
 import { ModelPane } from './ModelPane';
 
 const setPref = vi.fn();
@@ -197,14 +197,12 @@ describe('ModelPane Kiro sidecar title setting', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^New chats Pi Opus 5\.5 · Low$/ })).toBeTruthy());
     fireEvent.click(await within(openPicker()).findByRole('menuitemradio', { name: 'Sonnet 5.5' }));
     await waitFor(() => expect(saveAgentOptions.mock.calls).toEqual([[{ model: 'sonnet-5.5', expectedRuntime: 'pi' }], [{ reasoning: 'low', expectedRuntime: 'pi' }]]));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
+    pickEffort('High');
     await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'pi' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Model settings' })).toBeNull());
     saveAgentOptions.mockClear();
-    openPicker();
-    await pickModel('P2 · Pi', 'Sonnet 5.5');
-    // The provider first: the backend switches the model to that provider's default, then the one picked replaces it.
-    await waitFor(() => expect(saveAgentOptions.mock.calls.slice(0, 2)).toEqual([[{ provider: 'p2', expectedRuntime: 'pi' }], [{ model: 'sonnet-5.5', expectedRuntime: 'pi' }]]));
+    pickGroup('P2 · Pi');
+    // The provider first: the backend switches the model to that provider's default, then the list's first replaces it.
+    await waitFor(() => expect(saveAgentOptions.mock.calls.slice(0, 2)).toEqual([[{ provider: 'p2', expectedRuntime: 'pi' }], [{ model: 'opus-5.5', expectedRuntime: 'pi' }]]));
   });
 
   it('announces a verification failure and flashes its visible note once', async () => {

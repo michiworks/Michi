@@ -1,3 +1,4 @@
+import './workControls.css';
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import { omittedItemsCount } from 'michi-shared';
 import MarkdownContent from '../../MarkdownContent';

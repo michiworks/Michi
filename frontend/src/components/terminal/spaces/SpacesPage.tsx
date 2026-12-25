@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useChatProjects } from '../../../state/chatStore';
 import { notifyPageChanged } from '../../../state/pages/pageEvents';
 import { backendConnectionIdForWorkspace, getKnownBackendConnections, LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { createPage } from '../../../services/api/pages';
 import { getPageMaintenance, setPageMaintenanceSpaceExcluded } from '../../../services/api/pageMaintenance';
-import { MaintenanceEnrollmentCheckbox } from './MaintenanceStatus';
+import { MaintenanceEnrollmentSwitch } from './MaintenanceStatus';
 import type { SpacesHomeTarget } from '../../../state/shellArea';
 import { useSpacesFirstRun } from '../../../state/metaAgent/spacesFirstRun';
 import { clearHeldWorkspaceHome, useHeldWorkspaceHome } from '../../../state/pages/workspaceHomeNav';
@@ -12,6 +12,7 @@ import type { OpenNativePageRoute } from '../../../state/pages/nativePageRoute';
 import type { SpaceRoute } from './SpaceView';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
+import { FormRow, MenuField } from '../../ui/FormRows';
 import { homeDateLabel } from './home/homeFormat';
 import './spaces.css';
 import '../rail/rail.css';
@@ -44,6 +45,7 @@ export function CreateSpaceDialog({ activeWorkspaceId, onClose, onCreated }: {
     .map((project) => ({ id: project.id, name: project.name })), [projects, connectionId]);
   const [workspaceId, setWorkspaceId] = useState('');
   const [title, setTitle] = useState('');
+  const nameId = useId();
   const [template, setTemplate] = useState<(typeof templates)[number]['value']>('blank');
   const [maintenanceEnabled, setMaintenanceEnabled] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -78,18 +80,27 @@ export function CreateSpaceDialog({ activeWorkspaceId, onClose, onCreated }: {
 
   return (
     // Esc, Back, the scrim and × close it, except while the page is being created.
-    <ModalShell open onClose={onClose} title="New page" width={440} dismissible={!creating} captureEscape>
-      <form className="spaces-modal" onSubmit={(event) => void submit(event)}>
-        {connections.length > 1 && <label>Backend<select className="ui-select" disabled={Boolean(createdPage)} value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
-          {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
-        </select></label>}
-        <label>Workspace<select className="ui-select" required disabled={Boolean(createdPage)} value={createdPage?.workspaceId ?? workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}><option value="" disabled>Select a workspace</option>{workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}</select></label>
-        <label>Name<input autoFocus maxLength={200} required disabled={Boolean(createdPage)} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Product research" /></label>
-        <label>Starting point<select className="ui-select" disabled={Boolean(createdPage)} value={template} onChange={(event) => setTemplate(event.target.value as typeof template)}>{templates.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-        <MaintenanceEnrollmentCheckbox checked={maintenanceEnabled} onChange={setMaintenanceEnabled} disabled={creating} />
-        {error && <p role="alert" className="spaces-form-error">{error}</p>}
-        {!workspaces.length && <p className="spaces-form-error">There are no workspaces on this backend yet.</p>}
-        <footer><Button variant="ghost" disabled={creating} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={creating} busyLabel="Creating…" disabled={!workspaceId || !title.trim()}>Create page</Button></footer>
+    // A window, so its menus open over it; an open menu takes Esc first.
+    <ModalShell open onClose={onClose} title="New page" width={480} dismissible={!creating} layer="window">
+      <form className="ui-form spaces-modal" onSubmit={(event) => void submit(event)}>
+        <FormRow label="Name" htmlFor={nameId}>
+          <input id={nameId} className="ui-form-field" autoFocus maxLength={200} required disabled={Boolean(createdPage)} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Product research" />
+        </FormRow>
+        {connections.length > 1 && <FormRow label="Backend" labelId={`${nameId}-backend`}>
+          <MenuField label="Backend" labelId={`${nameId}-backend`} disabled={Boolean(createdPage)} value={connectionId} onChange={setConnectionId}
+            options={connections.map((connection) => ({ value: connection.id, label: connection.name }))} />
+        </FormRow>}
+        <FormRow label="Workspace" labelId={`${nameId}-workspace`}>
+          <MenuField label="Workspace" labelId={`${nameId}-workspace`} disabled={Boolean(createdPage) || !workspaces.length} value={createdPage?.workspaceId ?? workspaceId} onChange={setWorkspaceId}
+            options={workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))} placeholder="Select a workspace" />
+        </FormRow>
+        <FormRow label="Start from" labelId={`${nameId}-template`}>
+          <MenuField label="Start from" labelId={`${nameId}-template`} disabled={Boolean(createdPage)} value={template} onChange={(value) => setTemplate(value as typeof template)} options={templates} />
+        </FormRow>
+        <FormRow><MaintenanceEnrollmentSwitch checked={maintenanceEnabled} onChange={setMaintenanceEnabled} disabled={creating} /></FormRow>
+        {error && <FormRow><p role="alert" className="ui-form-message">{error}</p></FormRow>}
+        {!workspaces.length && <FormRow><p className="ui-form-message">There are no workspaces on this backend yet.</p></FormRow>}
+        <footer className="ui-dialog-footer"><Button variant="ghost" disabled={creating} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={creating} busyLabel="Creating…" disabled={!workspaceId || !title.trim()}>Create</Button></footer>
       </form>
     </ModalShell>
   );

@@ -550,8 +550,8 @@ function KeyRow({
 
   const remove = async () => {
     if (!(await confirmDialog({
-      title: 'Clear API key',
-      message: `Clear the saved ${provider.label} API key?`,
+      title: `Clear the saved ${provider.label} API key?`,
+      message: 'It is deleted from Michi. To use it again, you have to paste it again.',
       confirmLabel: 'Clear',
     }))) return;
     await editor.clear();

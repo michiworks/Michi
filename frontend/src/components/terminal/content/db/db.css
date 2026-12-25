@@ -1,5 +1,5 @@
 /* Michi databases (All threads and the ones a person makes): view tabs,
-   toolbar and panels, the six views, cells and editors. Palette tokens
+   toolbar and panels, the views, cells and editors. Palette tokens
    only (--term-*, --sel-bar-*), so Monokai, Bone, Slate and Gruvbox all read. */
 
 .michi-db-mono {
@@ -11,7 +11,12 @@
 }
 
 /* ── Database: bar, tabs, toolbar ────────────────────────────── */
+/* Everything starts on the database's left edge: its title, its filters, each
+   view and a table's first column. A table's checkboxes hang in the margin
+   beside it; a phone's margin is too narrow, so there they take a column. */
 .michi-db {
+  --db-check: 24px;
+  --db-hang: 24px;
   position: relative;
   display: flex;
   flex: 1;
@@ -19,14 +24,40 @@
   min-height: 0;
   min-width: 0;
 }
+@media (hover: none), (max-width: 700px) {
+  .michi-db {
+    --db-check: 28px;
+    --db-hang: 0px;
+  }
+}
 .michi-db__bar {
+  position: relative;
   display: flex;
   flex-shrink: 0;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--term-line);
+  gap: 4px 12px;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+/* A long title gives way to the tools beside it. */
+.michi-db__heading {
+  display: flex;
+  align-items: center;
+  flex: 0 1000 auto;
+  gap: 8px;
+  min-width: 4em;
+}
+.michi-db__heading > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.michi-db__tools {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .michi-db__title {
   font-size: var(--fs-lg);
@@ -36,6 +67,10 @@
   display: flex;
   flex-direction: column;
 }
+/* A table scrolls itself, and its checkboxes hang outside this box. */
+.michi-db[data-view='table'] > .michi-db__body {
+  overflow: visible;
+}
 .michi-db-tabs {
   display: flex;
   align-items: center;
@@ -44,11 +79,14 @@
 }
 .michi-db-tabs__list {
   display: flex;
-  flex-wrap: wrap;
   gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .michi-db-tab {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   height: 26px;
@@ -71,10 +109,11 @@
   color: var(--term-fg);
 }
 .michi-db-tab:focus-visible,
-.michi-db-tool:focus-visible,
 .michi-db-icon-btn:focus-visible,
 .michi-db-link-btn:focus-visible,
-.michi-db-chip__x:focus-visible,
+.michi-db-filter__edit:focus-visible,
+.michi-db-filter__x:focus-visible,
+.michi-db-filters__btn:focus-visible,
 .michi-db-th__btn:focus-visible,
 .michi-db-cell:focus-visible,
 .michi-db-open:focus-visible,
@@ -104,46 +143,24 @@
   background: var(--term-hover-bg, var(--term-alt));
   color: var(--term-fg);
 }
+.michi-db-icon-btn[data-on='true'] {
+  color: var(--term-accent-text);
+}
 .michi-db-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
-  gap: 4px;
-}
-.michi-db-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-sm);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.michi-db-tool:hover,
-.michi-db-tool[aria-expanded='true'] {
-  background: var(--term-hover-bg, var(--term-alt));
-  color: var(--term-fg);
-}
-.michi-db-tool[data-on='true'] {
-  color: var(--term-fg);
-}
-.michi-db-tool__count {
-  margin-left: 2px;
-  color: var(--term-accent-text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  gap: 2px;
 }
 .michi-db-count {
-  padding: 0 6px;
+  flex-shrink: 0;
   color: var(--term-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.michi-db-toolbar > .michi-db-count {
+  padding-right: 6px;
 }
 .michi-db-link-btn {
   align-self: flex-start;
@@ -160,58 +177,103 @@
 }
 
 .michi-db-more {
-  margin: -56px 20px 72px;
+  margin-top: 8px;
 }
 
-/* ── Filter chips ────────────────────────────────────────────── */
-.michi-db-chips {
+/* ── Filters ─────────────────────────────────────────────────── */
+.michi-db-filters {
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--term-line);
+  margin-bottom: 8px;
 }
-.michi-db-chip {
+.michi-db-filter {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 4px 0 9px;
-  border: 1px solid var(--term-line);
+  max-width: 100%;
+  height: 26px;
   border-radius: var(--ui-radius-sm);
-  background: var(--term-surface);
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
+  background: color-mix(in srgb, var(--term-accent) 14%, transparent);
+  color: var(--term-accent-text);
+  font-size: var(--fs-md);
 }
-.michi-db-chip__x {
-  position: relative;
+.michi-db-filter[data-open='true'] {
+  background: color-mix(in srgb, var(--term-accent) 20%, transparent);
+}
+@media (hover: hover) {
+  .michi-db-filter:hover {
+    background: color-mix(in srgb, var(--term-accent) 20%, transparent);
+  }
+}
+.michi-db-filter__edit,
+.michi-db-filter__x {
   display: inline-flex;
   align-items: center;
+  height: 100%;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.michi-db-filter__edit {
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px 0 8px;
+}
+.michi-db-filter__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.michi-db-filter__text > b {
+  font-weight: 500;
+}
+.michi-db-filter__x {
+  flex-shrink: 0;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
   padding: 0;
+}
+@media (hover: hover) {
+  .michi-db-filter__x:hover {
+    color: var(--term-fg);
+  }
+}
+.michi-db-filters__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--term-muted);
+  font: inherit;
+  font-size: var(--fs-md);
   cursor: pointer;
 }
-.michi-db-chip__x:hover {
-  background: var(--term-alt);
+.michi-db-filters__btn[aria-expanded='true'] {
+  background: var(--term-hover-bg, var(--term-alt));
   color: var(--term-fg);
 }
-/* The 18px × takes clicks across 24px, the chip's height (ST-21). */
-.michi-db-chip__x::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
+@media (hover: hover) {
+  .michi-db-filters__btn:hover {
+    background: var(--term-hover-bg, var(--term-alt));
+    color: var(--term-fg);
+  }
 }
-.michi-db-chips .michi-db-link-btn {
-  align-self: center;
+/* Room under a number field for why its text was not taken. */
+.michi-db-filter__field {
+  position: relative;
+  display: flex;
+}
+.michi-db-filter__field > .michi-db-input {
+  flex: 1;
 }
 
 /* ── Popovers, menus, panels ─────────────────────────────────── */
@@ -259,7 +321,7 @@
   text-align: left;
   cursor: pointer;
 }
-.michi-db-mi:not(:disabled):hover,
+.michi-db-mi:not(:disabled, .michi-db-mi--choice):hover,
 .michi-db-mi:focus-visible {
   background: var(--term-hover-bg, var(--term-alt));
 }
@@ -272,6 +334,12 @@
 }
 .michi-db-mi[data-danger='true'] {
   color: var(--term-danger-text);
+}
+/* A setting on a menu's row: its choices are the buttons, not the row. */
+.michi-db-mi--choice {
+  box-sizing: border-box;
+  padding-right: 4px;
+  cursor: default;
 }
 .michi-db-mi__icon {
   display: inline-flex;
@@ -335,7 +403,7 @@
   font-size: var(--fs-sm);
   cursor: pointer;
 }
-.michi-db-seg button[aria-pressed='true'] {
+.michi-db-seg button:is([aria-pressed='true'], [aria-checked='true']) {
   background: var(--term-alt);
   color: var(--term-fg);
 }
@@ -344,15 +412,9 @@
   align-items: center;
   gap: 6px;
 }
-.michi-db-rule__value,
 .michi-db-rule__grow {
   flex: 1;
   min-width: 0;
-}
-/* Room under a number field for why its text was not taken. */
-.michi-db-rule__number {
-  position: relative;
-  display: flex;
 }
 .michi-db-grip {
   display: inline-flex;
@@ -564,14 +626,14 @@ textarea.michi-db-input {
 .michi-db-check-hit:has(.michi-db-check:enabled) {
   cursor: pointer;
 }
-.michi-db-td--check {
-  position: relative;
-}
+/* The first line of its row, over the title's focus ring. */
 .michi-db-td--check > .michi-db-check-hit,
 .michi-db-th--check > .michi-db-check-hit {
   position: absolute;
   inset: 0;
-  padding: 0 8px;
+  z-index: 1;
+  align-items: flex-start;
+  padding: 10px 0 0 4px;
 }
 .michi-db-cell > .michi-db-check-hit {
   flex: 1;
@@ -657,34 +719,38 @@ textarea.michi-db-input {
 .michi-db-table {
   flex: 1;
   min-height: 0;
-  padding: 0 20px 72px;
+  margin-left: calc(-1 * var(--db-hang));
   overflow: auto;
-  /* Rows scrolled into view (a focused cell) stop below the sticky header, and rows
-     coming and going above the fold never shift the view under it. */
-  scroll-padding-top: 36px;
+  /* Rows coming and going above the fold never shift the view under it. */
   overflow-anchor: none;
 }
+/* Its columns' own widths make its least width (TableView); past it, it scrolls. */
 .michi-db-grid {
-  width: max-content;
-  min-width: 100%;
-  border-collapse: collapse;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
   font-size: var(--fs-md);
 }
-.michi-db-th {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-raised);
-  min-width: 110px;
-  padding: 0;
+.michi-db-check-col {
+  width: var(--db-check);
+}
+.michi-db-th,
+.michi-db-td {
+  position: relative;
   border-bottom: 1px solid var(--term-line);
-  background: var(--term-bg);
+}
+.michi-db-th {
+  padding: 0;
   text-align: left;
-  font-weight: 500;
+  font-weight: 400;
 }
 .michi-db-th--check,
+.michi-db-td--check {
+  padding: 0;
+  border-bottom: 0;
+}
 .michi-db-th--add {
-  min-width: 0;
   padding: 0 8px;
 }
 .michi-db-th__btn {
@@ -692,17 +758,15 @@ textarea.michi-db-input {
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 9px 10px 8px;
+  height: 33px;
+  padding: 0 10px;
   border: 0;
   background: transparent;
   color: var(--term-muted);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   white-space: nowrap;
   cursor: pointer;
-}
-.michi-db-th[data-own='true'] .michi-db-th__btn {
-  color: var(--term-mid);
 }
 .michi-db-th__btn:hover,
 .michi-db-th__btn[aria-expanded='true'] {
@@ -712,19 +776,44 @@ textarea.michi-db-input {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The line under the header's edge while it is pointed at, focused or dragged (ResizeHandle). */
+.michi-db-th > .resize-handle {
+  right: -4px;
+}
+.michi-db-th > .resize-handle > .resize-handle__grip {
+  width: 2px;
+  height: 100%;
+  border-radius: 0;
+  background: var(--term-accent);
+}
+@media (hover: none) {
+  .michi-db-th > .resize-handle {
+    display: none;
+  }
+}
 .michi-db-td {
   height: 34px;
   padding: 0 10px;
   overflow: hidden;
-  border-bottom: 1px solid var(--term-line);
+  border-right: 1px solid color-mix(in srgb, var(--term-line) 75%, transparent);
+  vertical-align: top;
   white-space: nowrap;
 }
-.michi-db-td--check {
-  padding: 0 8px;
+.michi-db-td--check,
+.michi-db-td--fill {
+  border-right: 0;
+}
+/* The first column's text starts on the database's left edge; its focus ring reaches into the margin. */
+.michi-db-th--check + .michi-db-th > .michi-db-th__btn {
+  padding-left: 0;
+}
+.michi-db-td--check + .michi-db-td {
+  padding-left: 0;
+  overflow: visible;
 }
 .michi-db-td[data-editing='true'] {
   overflow: visible;
-  padding: 0 4px;
+  padding: 3px 4px;
   box-shadow: inset 0 0 0 1px var(--term-accent);
 }
 .michi-db-row:hover td {
@@ -741,52 +830,90 @@ textarea.michi-db-input {
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
+/* Every value starts on its row's first line, however many a text beside it takes. */
 .michi-db-cell {
+  position: relative;
   display: flex;
-  align-items: center;
+  box-sizing: border-box;
+  align-items: flex-start;
   gap: 6px;
   min-width: 0;
   height: 100%;
   min-height: 33px;
+  padding-block: 6.5px;
   overflow: hidden;
+  line-height: 20px;
 }
 /* The cell fills its td, padding and all, so its focus ring runs round the td's
    edge instead of over the value's first letters. */
 .michi-db-td > .michi-db-cell {
-  margin: 0 -10px;
-  padding: 0 10px;
+  margin-inline: -10px;
+  padding-inline: 10px;
+}
+.michi-db-td--check + .michi-db-td > .michi-db-cell {
+  margin-left: -4px;
+  padding-left: 4px;
 }
 .michi-db-cell[data-editable='true'] {
   cursor: text;
 }
 /* The title opens its row; its Rename button edits it. */
 .michi-db-cell[data-title='true'] {
+  font-weight: 500;
   cursor: pointer;
 }
 .michi-db-cell > .michi-db-text {
   flex: 1;
   min-width: 0;
 }
+/* How many lines of text a column shows is its own setting (ColumnMenu). */
+.michi-db-td:is([data-lines='2'], [data-lines='all']) .michi-db-text {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.michi-db-td[data-lines='2'] .michi-db-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.michi-db-td[data-lines='all'] .michi-db-text {
+  white-space: pre-line;
+}
+/* Over the end of the title, so a title keeps its width whether or not the pointer is on it. */
 .michi-db-open {
+  position: absolute;
+  top: 5px;
+  right: 6px;
   display: inline-flex;
-  flex-shrink: 0;
   align-items: center;
-  gap: 3px;
-  margin-left: auto;
-  padding: 1px 6px;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius-sm);
   background: var(--term-surface);
   color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-xs);
   cursor: pointer;
 }
+@media (hover: hover) {
+  .michi-db-open:hover {
+    color: var(--term-fg);
+  }
+}
+@media (hover: none) {
+  .michi-db-open {
+    position: static;
+    flex-shrink: 0;
+    margin: -2px 0;
+    border-color: transparent;
+    background: transparent;
+  }
+}
 .michi-db-group-row th {
-  height: 32px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 6px 0 0;
   border-bottom: 1px solid var(--term-line);
-  background: var(--term-surface);
   text-align: left;
   font-weight: 500;
 }
@@ -825,9 +952,13 @@ textarea.michi-db-input {
   color: var(--term-muted);
   font-size: var(--fs-sm);
 }
+.michi-db-table > .michi-db-empty {
+  margin-left: var(--db-hang);
+}
 .michi-db-new-row {
   display: block;
-  padding: 8px 10px;
+  margin-left: var(--db-hang);
+  padding: 8px 0;
   border: 0;
   background: transparent;
   color: var(--term-muted);
@@ -840,9 +971,22 @@ textarea.michi-db-input {
 }
 .michi-db-empty {
   margin: 0;
-  padding: 16px 20px;
+  padding: 10px 0;
   color: var(--term-muted);
   font-size: var(--fs-md);
+}
+
+/* A row's checkbox shows while the pointer or the keyboard is on the row, and
+   every one while any row is picked. A phone always shows them. */
+@media (hover: hover) and (min-width: 701px) {
+  :is(.michi-db-th--check, .michi-db-td--check) > .michi-db-check-hit {
+    opacity: 0;
+  }
+  .michi-db-grid[data-selecting] .michi-db-check-hit,
+  tr:hover > :is(.michi-db-th--check, .michi-db-td--check) > .michi-db-check-hit,
+  :is(.michi-db-th--check, .michi-db-td--check) > .michi-db-check-hit:has(:focus-visible) {
+    opacity: 1;
+  }
 }
 
 /* ── Board ───────────────────────────────────────────────────── */
@@ -852,7 +996,6 @@ textarea.michi-db-input {
   grid-auto-flow: column;
   align-items: start;
   gap: 12px;
-  padding: 16px 20px 72px;
 }
 .michi-db-col {
   display: flex;
@@ -959,7 +1102,6 @@ textarea.michi-db-input {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 20px 72px;
   overflow: auto;
 }
 .michi-db-dates {
@@ -1126,12 +1268,202 @@ textarea.michi-db-input {
   cursor: grab;
 }
 
+/* ── Plan ────────────────────────────────────────────────────── */
+.michi-db-plan {
+  container-type: inline-size;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 16px;
+}
+.michi-db-plan__grid {
+  display: grid;
+  grid-template-columns: 64px repeat(var(--times), minmax(112px, 1fr));
+  gap: 4px;
+}
+.michi-db-plan__head,
+.michi-db-plan__row {
+  display: contents;
+}
+.michi-db-plan__time {
+  margin: 0;
+  padding: 0 10px 4px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.michi-db-plan__day {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+.michi-db-plan__day[aria-current='date'] {
+  color: var(--term-accent);
+}
+.michi-db-plan__month {
+  white-space: nowrap;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+.michi-db-plan__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 56px;
+  border-radius: var(--ui-radius);
+}
+.michi-db-plan__cell[data-over='true'] {
+  outline: 1px dashed var(--term-accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--term-accent) 8%, transparent);
+}
+.michi-db-plan__cell[data-refused='true'] {
+  background: color-mix(in srgb, var(--term-danger) 6%, transparent);
+}
+/* The day's own heading for a time, where the columns have none. */
+.michi-db-plan__time--in {
+  display: none;
+}
+.michi-db-plan__card {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--ui-radius);
+  background: color-mix(in srgb, var(--term-fg) 7%, transparent);
+  font-size: var(--fs-md);
+}
+@media (hover: hover) {
+  .michi-db-plan__card:hover {
+    background: color-mix(in srgb, var(--term-fg) 11%, transparent);
+  }
+}
+.michi-db-plan__card[data-movable='true'] {
+  cursor: grab;
+}
+.michi-db-plan__card[data-later='true'] {
+  background: color-mix(in srgb, var(--term-fg) 3%, transparent);
+  color: var(--term-muted);
+}
+.michi-db-plan__card[data-selected='true'] {
+  background: var(--term-accent-f);
+}
+.michi-db-plan__card[aria-current='true'] {
+  box-shadow: inset 0 0 0 1px var(--term-accent);
+}
+.michi-db-plan__card[data-dragging='true'] {
+  opacity: 0.45;
+}
+.michi-db-plan__card.michi-db-ghost {
+  background: var(--term-surface);
+}
+.michi-db-plan__title {
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.michi-db-plan__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.michi-db-plan__add {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: none;
+  color: var(--term-muted);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .michi-db-plan__add:hover {
+    background: color-mix(in srgb, var(--term-fg) 4%, transparent);
+    color: var(--term-fg);
+  }
+}
+.michi-db-plan__add:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .michi-db-plan__add:not(:hover, :focus-visible) {
+    color: transparent;
+  }
+}
+.michi-db-plan__undated > .michi-db-plan__time {
+  padding-left: 0;
+}
+.michi-db-plan__undated > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 4px;
+}
+/* No room for the columns: a day at a time, its times one under the other. */
+@container (max-width: 480px) {
+  .michi-db-plan__grid {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .michi-db-plan__head {
+    display: none;
+  }
+  .michi-db-plan__row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .michi-db-plan__day {
+    flex-direction: row;
+    gap: 6px;
+    padding: 0;
+  }
+  .michi-db-plan__cell {
+    min-height: 0;
+  }
+  .michi-db-plan__time--in {
+    display: block;
+    padding: 4px 0 0;
+  }
+  .michi-db-plan__card {
+    box-sizing: border-box;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .michi-db-plan__cell[data-empty='true'] {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .michi-db-plan__cell[data-empty='true'] > .michi-db-plan__time--in {
+    padding: 0;
+  }
+  .michi-db-plan__add,
+  .michi-db-plan__add:not(:hover, :focus-visible) {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    color: var(--term-muted);
+  }
+}
+
 /* ── Gallery and list ────────────────────────────────────────── */
 .michi-db-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 12px;
-  padding: 16px 20px 72px;
 }
 .michi-db-gcard {
   overflow: hidden;
@@ -1159,7 +1491,6 @@ textarea.michi-db-input {
   flex-direction: column;
   gap: 16px;
   max-width: 960px;
-  padding: 16px 20px 72px;
   container-type: inline-size;
 }
 .michi-db-list__group {
@@ -1263,7 +1594,6 @@ textarea.michi-db-input {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 16px 20px;
   padding: 14px 16px;
   border: 1px dashed var(--term-line-s);
   border-radius: var(--ui-radius);

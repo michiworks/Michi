@@ -1,5 +1,6 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { WORK_TOOL } from 'michi-shared';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { chatPermissionMode, forcedChatDecision, resolveChatPolicy } from '../src/agents/permissionPolicy';
 import { ApprovalCoordinator } from 'michi-runtime/internal/core/approvals';
@@ -36,4 +37,39 @@ test('all Bot egress, including non-danger egress, asks under every tier and exi
     assert.equal(coordinator.policy(chatOwner('bot'), 'owner', 'Read', false, mode), 'allow');
   }
   assert.equal(resolveChatPolicy(chatOwner('bot'), 'owner', 'CronCreate', true, 'yolo'), 'deny');
+});
+
+test('a Bot moves its own tasks without a prompt in every mode; the same names on another server ask', () => {
+  configureRuntimeDeps({
+    dataDir: '/tmp/bot-permissions',
+    historyStore: { getNode: id => ({ id, workspace_id: 'ws', bot_id: 'b1', permission_mode: 'ask' }) as any, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null },
+    agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider: 'x', modelByRuntime: {}, reasoningByRuntime: {} }), resolveModel: () => '', resolveReasoning: () => undefined },
+  });
+  for (const mode of ['ask', 'trust', 'yolo'] as const) {
+    for (const name of Object.values(WORK_TOOL)) {
+      if (name === WORK_TOOL.edit || (name === WORK_TOOL.routine && mode === 'ask')) continue;
+      assert.equal(resolveChatPolicy(chatOwner('bot'), 'owner', `mcp____michi_internal____${name}`, true, mode), 'allow', `${mode} ${name}`);
+    }
+    assert.equal(resolveChatPolicy(chatOwner('bot'), 'owner', 'mcp__tracker__task_finish', true, mode), 'ask');
+  }
+});
+
+test('edit_place uses file-edit approvals under all four Bot tiers and runtime names', () => {
+  configureRuntimeDeps({
+    dataDir: '/tmp/bot-permissions',
+    historyStore: { getNode: id => ({ id, workspace_id: 'ws', bot_id: 'b1', permission_mode: 'ask' }) as any,
+      listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null },
+    agentConfig: { getAgentConfig: () => ({ runtime: 'pi', provider: 'x', modelByRuntime: {}, reasoningByRuntime: {} }),
+      resolveModel: () => '', resolveReasoning: () => undefined },
+  });
+  for (const tier of ['ask', 'approve_for_me', 'trust', 'yolo'] as const) {
+    const mode = tier === 'approve_for_me' ? 'ask' : tier;
+    for (const [name, native, host] of [
+      ['edit_place', false, false], ['edit_place', true, true],
+      ['mcp____michi_internal____edit_place', true, false], ['@michi/edit_place', true, false],
+    ] as const) {
+      assert.equal(callConsequence({ toolName: name, hostTool: host }).consequence, 'local', name);
+      assert.equal(resolveChatPolicy(chatOwner('bot'), 'owner', name, native, mode, host), mode === 'ask' ? 'ask' : 'allow', `${tier} ${name}`);
+    }
+  }
 });

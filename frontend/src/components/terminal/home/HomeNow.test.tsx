@@ -19,8 +19,11 @@ describe('HomeNow', () => {
     const view = render(<HomeNow waiting={2} since={since([])} going={[]} now={NOW} onOpenToday={vi.fn()} onOpen={vi.fn()} />);
     expect(screen.getByRole('button', { name: '2 need you, open Today' })).toBeTruthy();
     expect(screen.queryByRole('region')).toBeNull();
+    // One needs you: the verb follows the count, in the words and in the name.
+    view.rerender(<HomeNow waiting={1} since={since([])} going={[]} now={NOW} onOpenToday={vi.fn()} onOpen={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '1 needs you, open Today' }).textContent).toBe('1 needs youOpen Today');
     view.rerender(<HomeNow waiting={0} since={since(['a'])} going={[]} now={NOW} onOpenToday={vi.fn()} onOpen={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: /need you/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /needs? you/ })).toBeNull();
     expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Since you left, 1']);
     view.rerender(<HomeNow waiting={0} since={since([])} going={[row('g')]} now={NOW} onOpenToday={vi.fn()} onOpen={vi.fn()} />);
     expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Still going']);

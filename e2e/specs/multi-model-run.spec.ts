@@ -362,8 +362,8 @@ test('a row opens the Background work drawer, and Side by side opens the branche
   await card.getByTestId('mm-row').first().click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
-  // The drawer opens on the run's card, with the clicked row expanded.
-  const drawerCard = drawer.locator(`[data-background-work-key][data-run-key*="${RUN_ID}"]`);
+  // The drawer opens inside the run, with the clicked row expanded.
+  const drawerCard = drawer.getByTestId('background-work-multi');
   await expect(drawerCard).toHaveCount(1);
   await expect(drawerCard.locator('[data-testid="multi-model-row"][data-thread-key="t1"][data-step="0"] > button')).toHaveAttribute('aria-expanded', 'true');
   await expect(drawerCard.locator('[data-testid="multi-model-row"][data-thread-key="t2"][data-step="0"] > button')).toHaveAttribute('aria-expanded', 'false');

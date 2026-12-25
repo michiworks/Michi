@@ -1,0 +1,246 @@
+/* The blocks a reply shows and nobody answers (show_blocks): stats, charts and
+   the rest, in the conversation's look (owner 2026-12-24, step 10). Every rule
+   is under .t-chat-blocks: Pages draw the same blocks with the same renderers
+   (content/page/) and keep their own look. Where the structure differs too,
+   the renderer reads ctx.conversation and names its parts .t-db-*.
+   One size for content (--fs-xl), one for the rest (--fs-md); colour for a
+   state only. */
+
+/* What the blocks lay themselves out by: the reply's own width, since a pane can be narrow on a desktop. */
+.t-chat-blocks { container: chat-blocks / inline-size; width: 100%; }
+
+/* A display block keeps its own width and scrolls sideways rather than widening the pane. */
+.t-chat-blocks__item {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  font-size: var(--fs-xl);
+  line-height: 20px;
+}
+.t-chat-blocks__item.chat-ground { padding-bottom: 14px; }
+
+/* ── Stats: no frame, equal columns, at most four in a row ── */
+.t-cb-stats {
+  --stat-min: 96px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--stat-min), (100% - 72px) / 4), 1fr));
+  gap: 12px 24px;
+}
+/* A long figure is not broken in the middle: fewer columns instead. */
+.t-cb-stats[data-long] { --stat-min: min(100%, 144px); }
+.t-cb-stat { display: flex; flex-direction: column; min-width: 0; }
+.t-cb-stat__label { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.t-cb-stat__figure { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; min-width: 0; }
+.t-cb-stat__value,
+.t-chat-blocks__item :is(.desk-gauge-value, .desk-countdown, .desk-clock-time) {
+  min-width: 0;
+  color: var(--term-fg);
+  font-size: calc(var(--fs-2xl) + 4px);
+  font-weight: 500;
+  line-height: 30px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.t-cb-stat__delta { color: var(--term-muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.t-cb-stat .michi-doc-stat__spark { margin-top: 4px; color: var(--term-muted); }
+@container chat-blocks (width < 560px) {
+  .t-cb-stats { column-gap: 12px; }
+  .t-cb-stats[data-count='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* What has no ground takes a little more air from its neighbours. */
+.t-cb-stats:not(:last-child) { margin-bottom: 10px; }
+.t-chat-blocks__item:has([data-michi-block='chart']):not(:first-child) { margin-top: 4px; }
+
+/* ── A block's title, and the line it shares with its figures ── */
+.t-chat-blocks__item :is(.michi-doc-block-title, .desk-block-title, .michi-doc-callout__title) {
+  margin: 0 0 6px;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.t-chat-blocks__item .michi-doc-block-head { margin-bottom: 6px; }
+.t-chat-blocks__item .michi-doc-block-head .michi-doc-block-title { margin: 0; }
+.t-db-aside { margin-left: auto; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; font-variant-numeric: tabular-nums; }
+/* Small words in a block: the interface's face, never the page's monospace. */
+.t-chat-blocks__item :is(.michi-doc-label, .michi-doc-mono, .michi-doc-unknown, .michi-doc-chart__x, .michi-doc-dated__when, .michi-doc-pa__nums, .michi-doc-metric__value) {
+  font-family: var(--ui-font);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Charts: title and legend on one line, two series in the accent and grey, only the base line ── */
+.t-chat-blocks__item [data-michi-block='chart'] { font-size: var(--fs-md); }
+.t-chat-blocks__item div[data-michi-block='chart'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.t-chat-blocks__item div[data-michi-block='chart'] > .desk-chart { display: contents; }
+.t-chat-blocks__item div[data-michi-block='chart'] :is(.desk-chart-box, .desk-quiet) { flex: 0 0 100%; order: 3; min-width: 0; font-size: var(--fs-md); }
+.t-chat-blocks__item div[data-michi-block='chart'] > .desk-block-title { margin: 0; }
+.t-chat-blocks__item div[data-michi-block='chart'] > .michi-doc-label { order: 1; margin: 0; }
+.t-chat-blocks__item .desk-chart-legend { order: 2; gap: 4px 14px; margin: 0 0 0 auto; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+.t-chat-blocks__item .desk-chart-legend b { font-weight: 400; }
+.t-chat-blocks__item :is(.desk-chart-swatch, .michi-doc-chart__swatch) { width: 8px; height: 8px; }
+.t-chat-blocks__item .desk-chart-box text { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.t-chat-blocks__item .desk-chart[data-colors='2'] { --desk-chart-1: var(--term-line-s); }
+.t-chat-blocks__item .michi-doc-chart[data-series='2'] { --term-chart-1: var(--term-line-s); }
+.t-chat-blocks__item .michi-doc-chart__legend { margin-left: auto; }
+.t-chat-blocks__item .michi-doc-chart__plot { border-bottom-color: var(--term-line-s); }
+
+/* ── Rows of the steps family (WorkRow): milestones, a stepper. Read only, so no touch height and no chevron column ── */
+.t-db-rows { margin: 0; padding: 0; list-style: none; }
+.t-db-rows .work-row { grid-template-columns: 16px minmax(0, 1fr) auto; min-height: 32px; padding: 6px 0; user-select: text; }
+.t-db-rows .work-row > :nth-child(4):empty { display: none; }
+.t-db-rows .work-row[data-mark='pending'] { color: var(--term-fg); }
+.t-db-rows .work-row__second[data-tone='muted'] { white-space: normal; }
+
+/* ── keyvalue: the name over its value, up to three across ── */
+.t-db-kv {
+  --kv-min: 88px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--kv-min), (100% - 48px) / 3), 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.t-db-kv[data-long] { --kv-min: min(100%, 200px); }
+.t-db-kv > div { min-width: 0; }
+.t-db-kv dt { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.t-db-kv dd { margin: 0; color: var(--term-fg); overflow-wrap: anywhere; }
+@container chat-blocks (width < 560px) {
+  .t-db-kv { column-gap: 12px; }
+}
+
+/* ── progress: a 4px track, the plan as a tick, the figures on the title's line ── */
+.t-chat-blocks__item .michi-doc-progress { height: 4px; margin: 12px 0 6px; border-radius: var(--ui-radius-pill); background: var(--term-line-s); }
+.t-chat-blocks__item .michi-doc-progress__fill { height: 4px; border-radius: var(--ui-radius-pill); background: var(--term-fg); }
+.t-chat-blocks__item .michi-doc-progress__mark { top: -5px; bottom: -5px; width: 1.5px; background: var(--term-muted); opacity: 1; }
+
+/* ── pros and cons: a quiet + and − ── */
+.t-chat-blocks__item .michi-doc-pc { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
+.t-chat-blocks__item .michi-doc-pc ul { gap: 0; margin: 0; font-size: var(--fs-xl); }
+.t-chat-blocks__item .michi-doc-pc li { padding: 3px 0; overflow-wrap: anywhere; }
+.t-chat-blocks__item .michi-doc-pc__mark { color: var(--term-muted); }
+@container chat-blocks (width < 560px) {
+  .t-chat-blocks__item .michi-doc-pc { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── leaderboard: name, grey bar, number, the bars starting at one place ── */
+.t-db-board { display: grid; grid-template-columns: fit-content(45%) minmax(0, 1fr) max-content; margin: 0; padding: 0; list-style: none; }
+.t-db-board li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; column-gap: 14px; padding: 6px 0; }
+.t-db-board__name { min-width: 0; overflow-wrap: anywhere; }
+.t-db-board__name small { display: block; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+.t-db-board__bar { display: block; }
+.t-db-board__bar i { display: block; height: 4px; border-radius: var(--ui-radius-pill); background: var(--term-line-s); }
+.t-db-board__value { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── ring, gauge, rating: drawn in the text's colour on the grey of a track ── */
+.t-chat-blocks__item :is([data-michi-block='ring'], [data-michi-block='gauge'], [data-michi-block='rating']) {
+  --accent: var(--term-fg);
+  --subtle: var(--term-line-s);
+  --desk-done: var(--term-fg);
+}
+.t-chat-blocks__item .desk-rings { padding-top: 4px; }
+.t-chat-blocks__item .desk-ring-pct { font-size: var(--fs-xl); font-weight: 500; }
+.t-chat-blocks__item .desk-ring-label { font-size: var(--fs-md); line-height: 18px; color: var(--term-muted); }
+.t-chat-blocks__item .desk-gauge { padding-top: 4px; }
+.t-chat-blocks__item :is(.desk-gauge-value small, .desk-gauge-range) { color: var(--term-muted); font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-rate li { padding: 6px 0; border: 0; }
+.t-chat-blocks__item .desk-rate-label { font-size: var(--fs-xl); overflow-wrap: anywhere; }
+.t-chat-blocks__item .desk-rate-score { font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-rate-stars { --rating-color: var(--term-fg); --mantine-color-gray-3: var(--term-line-s); --mantine-color-dark-3: var(--term-line-s); }
+
+/* ── agenda, calendar: what the day or the month is stands on the title's line ── */
+.t-chat-blocks__item :is([data-michi-block='agenda'], [data-michi-block='calendar']) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
+.t-chat-blocks__item :is(.desk-agenda, .desk-time-cal, .desk-time-cal-list) { flex: 0 0 100%; min-width: 0; }
+.t-chat-blocks__item :is(.desk-agenda-date, .desk-time-cal-month) { margin: 0 0 6px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; line-height: 18px; }
+.t-chat-blocks__item .desk-block-title + :is(.desk-agenda-date, .desk-time-cal-month) { margin-left: auto; }
+.t-chat-blocks__item :is(.desk-agenda, .desk-agenda-row) { border: 0; }
+.t-chat-blocks__item .desk-agenda-row { padding: 6px 0; }
+.t-chat-blocks__item .desk-agenda-time { font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-agenda-title { font-size: var(--fs-xl); font-weight: 400; }
+.t-chat-blocks__item .desk-agenda-note { font-size: var(--fs-md); line-height: 18px; }
+.t-chat-blocks__item .desk-time-cal-num { font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-time-cal-num[data-today] { background: var(--term-fg); color: var(--term-alt); font-weight: 500; }
+.t-chat-blocks__item .desk-time-cal-dot { background: var(--term-muted); }
+.t-chat-blocks__item .desk-time-cal-list { font-size: var(--fs-xl); line-height: 20px; }
+.t-chat-blocks__item .desk-time-cal-day { font-size: var(--fs-md); }
+
+/* ── gantt: the plan's own scroller on the ground, its axis and today's line, no rules ── */
+.t-chat-blocks__item [data-michi-block='gantt'] { --desk-paper: var(--term-alt); --desk-edge: transparent; --desk-hover: transparent; }
+.t-chat-blocks__item .desk-bars { border: 0; font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-bars-count { font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-bars-ticks[data-row='major'] .desk-bars-tick { color: var(--term-muted); font-weight: 400; }
+.t-chat-blocks__item .desk-bars-today { background: var(--term-muted); }
+.t-chat-blocks__item :is(.desk-bar, .desk-bar[data-done]) { background: var(--term-line-s); }
+.t-chat-blocks__item :is(.desk-bar-done, .desk-bar[data-done='all'] .desk-bar-done) { background: var(--term-fg); }
+
+/* ── countdown, clocks: figures as the stats' ── */
+.t-chat-blocks__item .desk-countdown[data-over] { color: var(--term-muted); }
+.t-chat-blocks__item .desk-countdown-to { font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-clocks { grid-template-columns: repeat(auto-fit, minmax(max(96px, (100% - 72px) / 4), 1fr)); gap: 12px 24px; }
+.t-chat-blocks__item .desk-clock { gap: 0; padding: 0; border: 0; background: transparent; }
+.t-chat-blocks__item :is(.desk-clock-label, .desk-clock-date) { font-size: var(--fs-md); font-weight: 400; line-height: 18px; }
+.t-chat-blocks__item .desk-clock-bad { color: var(--term-danger-text); font-size: var(--fs-xl); font-weight: 400; line-height: 30px; }
+
+/* ── words: a quote, a status, a note ── */
+.t-chat-blocks__item .michi-doc-quote { padding: 0; border: 0; }
+.t-chat-blocks__item .michi-doc-quote blockquote { color: var(--term-fg); font-size: var(--fs-xl); line-height: 22px; overflow-wrap: anywhere; }
+.t-chat-blocks__item .michi-doc-quote figcaption { font-size: var(--fs-md); }
+.t-chat-blocks__item .michi-doc-divider { border-color: var(--term-line); }
+.t-chat-blocks__item .michi-doc-status { gap: 4px; }
+.t-chat-blocks__item .michi-doc-status__badge { gap: 8px; padding: 0; background: transparent; font-size: var(--fs-xl); font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+.t-chat-blocks__item .michi-doc-status__summary { font-size: var(--fs-xl); line-height: 20px; }
+.t-chat-blocks__item .michi-doc-status__note { margin: 0; line-height: 18px; }
+.t-chat-blocks__item .michi-doc-callout { --callout-lh: 20px; gap: 8px; padding: 0; background: transparent; font-size: var(--fs-xl); }
+.t-chat-blocks__item .michi-doc-callout__icon { height: 20px; }
+.t-chat-blocks__item .michi-doc-callout__body { gap: 0; }
+/* Tags are their own small grounds. */
+.t-chat-blocks__item .michi-doc-tag { padding: 3px 10px; background: var(--term-alt); font-weight: 400; }
+
+/* ── file, person, place on the ground; a link is a ground itself, so the whole of it answers the pointer ── */
+.t-chat-blocks__item :is(.desk-file-card, .desk-person-card, .desk-place-card) { padding: 0; border: 0; }
+.t-chat-blocks__item .desk-card-icon { margin-top: 1px; color: var(--term-muted); }
+.t-chat-blocks__item .desk-card-name { font-size: var(--fs-xl); font-weight: 500; overflow-wrap: anywhere; }
+.t-chat-blocks__item :is(.desk-card-meta, .desk-card-note, .desk-card-links, .desk-file-path) { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.t-chat-blocks__item .desk-file-path { font-family: var(--ui-font); }
+.t-chat-blocks__item .michi-doc-link-card { padding: 14px 16px; border: 0; border-radius: var(--ui-radius); background: var(--term-alt); }
+.t-chat-blocks__item a.michi-doc-link-card { transition: background var(--t-quick) var(--t-ease); }
+@media (hover: hover) {
+  .t-chat-blocks__item a.michi-doc-link-card:hover { background: color-mix(in srgb, var(--term-fg) 6%, var(--term-alt)); box-shadow: none; }
+}
+.t-chat-blocks__item a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-fg) 6%, var(--term-alt)); }
+.t-chat-blocks__item a.michi-doc-link-card:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.t-chat-blocks__item .michi-doc-link-card__title { font-size: var(--fs-xl); font-weight: 500; }
+.t-chat-blocks__item :is(.michi-doc-link-card__desc, .michi-doc-link-card__site) { color: var(--term-muted); font-family: var(--ui-font); }
+
+/* ── Surfaces of their own: code, a diff, a diagram's source, pictures, a page in a frame ── */
+.t-chat-blocks__item .michi-code-block { border: 0; border-radius: var(--ui-radius); background: var(--term-alt); }
+.t-chat-blocks__item .michi-code-header { border: 0; background: transparent; }
+.t-chat-blocks__item .desk-diff { border: 0; border-radius: var(--ui-radius); background: var(--term-alt); }
+.t-chat-blocks__item .desk-mermaid-src pre { padding: 0; border: 0; background: transparent; }
+.t-chat-blocks__item :is(.desk-media-img, .desk-compare-pics, .desk-carousel, .desk-embed) { border-radius: var(--ui-radius); }
+.t-chat-blocks__item .desk-media-caption { color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; }
+.t-chat-blocks__item .desk-media-missing { border: 0; border-radius: var(--ui-radius); background: var(--term-alt); font-size: var(--fs-md); }
+.t-chat-blocks__item .desk-embed { border: 0; background: var(--term-alt); }
+.t-chat-blocks__item .desk-embed-bar { flex-wrap: wrap; padding: 10px 16px; border: 0; background: transparent; }
+.t-chat-blocks__item .desk-embed-domain { font-weight: 500; }
+.t-chat-blocks__item .desk-embed-placeholder { background: transparent; }
+.t-chat-blocks__item .desk-embed-placeholder button { border: 0; background: var(--term-field); }
+
+/* ── Types only a page takes today, should a stored reply hold one ── */
+.t-chat-blocks__item :is(.michi-doc-metric, .michi-doc-option) { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.t-chat-blocks__item :is(.michi-doc-metric__value, .michi-doc-option__value) { font-family: var(--ui-font); font-weight: 500; }
+.t-chat-blocks__item .michi-doc-option__name { font-size: var(--fs-xl); font-weight: 500; }
+.t-chat-blocks__item .michi-doc-option__lines li:is([data-kind='pro'], [data-kind='con'])::before { color: var(--term-muted); font-family: var(--ui-font); }
+.t-chat-blocks__item :is(.michi-doc-checklist, .michi-doc-dated, .michi-doc-table) { font-size: var(--fs-xl); }
+.t-chat-blocks__item .michi-doc-checklist li { padding: 6px 0; }
+.t-chat-blocks__item .michi-doc-dated li { padding: 6px 0; border: 0; }
+.t-chat-blocks__item .michi-doc-steps__item { border: 0; }
+.t-chat-blocks__item .michi-doc-table { border: 0; }
+.t-chat-blocks__item .michi-doc-table td[data-type='date'] { font-family: var(--ui-font); }

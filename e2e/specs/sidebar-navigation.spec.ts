@@ -253,7 +253,7 @@ test('Recent releases the history revealed for an old chat when focus returns', 
   const sidebar = page.locator('.terminal-sidebar');
   await sidebar.getByText('Recent conversation 0', { exact: true }).click();
   await page.keyboard.press('ControlOrMeta+k');
-  await page.getByPlaceholder('Search chats, commands, messages…').fill('Oldest conversation');
+  await page.getByPlaceholder('Find or do anything').fill('Oldest conversation');
   await page.getByRole('list', { name: 'Chats', exact: true }).getByText('Oldest conversation', { exact: true }).click();
   const oldRow = sidebar.locator('[data-sidebar-row="recent-2000"]');
   await expect(oldRow).toBeInViewport();

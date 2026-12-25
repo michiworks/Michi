@@ -71,115 +71,122 @@
 }
 
 /* ── Header ─────────────────────────────────────────────────── */
+/* One row (owner 2026-12-23, mocks/michi-k #p2): the face, the name, Chat and
+   Today, the status's words when it has any, then ⋯ and ×. No line under it.
+   Docked, the row stands in the topbar over the panel's column (.companion-caption,
+   Topbar's data-companion-caption-host, which paints the panel's ground and
+   line there), so the panel starts at its body; otherwise it is the panel's
+   first row. */
 .companion-head {
   flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 8px 0 14px;
-  border-bottom: 1px solid var(--term-line);
+  min-width: 0;
+  color: var(--term-fg);
+  font-family: var(--ui-font);
 }
-.companion-head__top {
+.companion-head__row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
+  height: 44px;
+  padding: 0 9px 0 14px;
 }
-.companion-avatar {
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-accent);
+.companion-caption { flex: 1; }
+/* The topbar drags the window: what is pressed in the row does not. */
+.companion-caption :is(button, [role='tab']) { -webkit-app-region: no-drag; }
+/* The face (CompanionGlyph.tsx CompanionFace): the glyph's shape in the text
+   colour, its eyes in the ground's. Still at rest; its eyes look left and
+   right while it works; they shut and it sits a little flat when it can't
+   reach a source; faint when off. Reduced motion stills the eyes, looking
+   aside (index.css's catch-all runs the loop once, at once). */
+.companion-face { display: block; flex: none; overflow: visible; color: var(--term-fg); }
+.companion-face__body, .companion-face__eyes { transform-box: view-box; }
+.companion-face__body { transform-origin: 50% 93%; }
+.companion-face__eye { fill: var(--term-surface); }
+.companion-face__lid { fill: none; stroke: var(--term-surface); stroke-width: 4.4; stroke-linecap: round; }
+.companion-face[data-state='off'] { color: var(--term-faint); }
+.companion-face[data-state='failed'] .companion-face__body { transform: scale(1.05, 0.88); }
+.companion-face[data-state='working'] .companion-face__eyes {
+  transform: translate(7px, 3px);
+  animation: companion-face-scan var(--t-loop-slow) var(--t-ease) infinite;
 }
-/* Working: the dot's place holds the spinner (index.css .term-dot-i--run). */
-.companion-avatar[data-tone='working'] { background: transparent; }
-.companion-avatar[data-tone='off'] { background: var(--term-faint); }
-.companion-avatar[data-tone='warn'] { background: var(--term-danger); }
-/* The panel's name, in its header and in the topbar over it docked: a title, 14px semibold as a
-   conversation's is (owner 2026-12-23). The phone's one row keeps --fs-lg (data-compact below). */
+@keyframes companion-face-scan {
+  0%, 100% { transform: translate(-6px, 1px); }
+  45%, 55% { transform: translate(6px, 1px); }
+}
+/* The panel's name: a title, 14px semibold as a conversation's is (owner
+   2026-12-23). It gives way after the status's words have, never before. */
 .companion-head__name {
   font-size: var(--fs-xl);
   font-weight: 600;
+  line-height: 20px;
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 45%;
 }
+/* The words of a state that has any (UX-ST-01): against ⋯, and the first to
+   be cut short. */
 .companion-head__status {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
   font-size: var(--fs-sm);
   color: var(--term-muted);
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .companion-head__status[data-tone='warn'] { color: var(--term-danger-text, var(--term-danger)); }
-.companion-head__bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 .companion-tabs {
+  flex: none;
   display: flex;
-  gap: 2px;
-  margin-left: -6px;
+  gap: 4px;
 }
-.companion-head__bar .companion-needs-pill { margin-left: auto; align-self: center; }
-/* Docked, the name and status stand in the topbar (.companion-caption): one row, the tabs then ⋯ and ×. */
-.companion-head[data-captioned] { padding-top: 2px; }
+/* ⋯ and ×, at the row's end with or without words before them. */
 .companion-head__actions {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   margin-left: auto;
 }
-.companion-needs-pill + .companion-head__actions { margin-left: 0; }
-/* In the topbar over the docked panel (Topbar's data-companion-caption-host, which paints the panel's ground
-   and line there), left of its icons. */
-.companion-caption {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 calc(var(--companion-caption-actions, 0px) + 8px) 0 14px;
-  color: var(--term-fg);
-  font-family: var(--ui-font);
-}
-.companion-caption .companion-link-btn { -webkit-app-region: no-drag; }
-/* A phone's one row (CompanionHeader compact): the tabs' underline sits on the header's line. */
-.companion-head[data-compact] { padding-top: 2px; }
-.companion-head[data-compact] .companion-head__name { max-width: 30%; font-size: var(--fs-lg); }
-.companion-head[data-compact] .companion-tabs { margin-left: 4px; }
-.companion-head[data-compact] .companion-needs-pill { margin-left: auto; align-self: center; }
-/* The screen reader's status line can stand between the pill and ⋯ ×. */
-.companion-head[data-compact] .companion-needs-pill ~ .companion-head__actions { margin-left: 0; }
-.companion-head[data-compact] .companion-head__status { margin-left: 4px; text-align: right; }
-/* .t-underline-tab (index.css) draws the states; the underline sits on the header's line. */
+.companion-head__status + .companion-head__actions { margin-left: 0; }
+.companion-head__actions .t-icon-btn { width: 30px; height: 30px; }
+/* A tab has no underline: the selected one is the text colour and a step
+   heavier. Its label is always as wide as its heavier form (the hidden copy
+   under it), so selecting moves nothing (ST-23). */
 .companion-tab {
-  margin-bottom: -1px;
-  padding: 6px 8px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
   font: inherit;
   font-size: var(--fs-md);
+  line-height: 20px;
+  cursor: pointer;
 }
-/* A count on the accent takes the accent button's fill and ink (TK-04), which
-   read with any picked accent. The pill is its text and 2px: 15px on the desktop,
-   14px on a phone, where --fs-2xs is 12px in every scope. */
-.companion-tab__count {
-  margin-left: 5px;
-  padding: 0 5px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-accent-btn-bg);
-  color: var(--term-accent-btn-fg);
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
-  line-height: calc(var(--fs-2xs) + 2px);
-  vertical-align: 1px;
-}
+.companion-tab[aria-selected='true'] { color: var(--term-fg); }
+@media (hover: hover) { .companion-tab:hover { color: var(--term-fg); } }
+.companion-tab__label { display: inline-grid; }
+.companion-tab__label::after { content: attr(data-label); grid-area: 1 / 1; height: 0; visibility: hidden; font-weight: 500; }
+.companion-tab[aria-selected='true'] .companion-tab__label { font-weight: 500; }
+/* How many: Chat's new messages, and what waits in Today. A plain number in
+   the accent's text colour. */
+.companion-tab__count { color: var(--term-accent-text); font-variant-numeric: tabular-nums; font-weight: 400; }
+/* A phone (CompanionHeader compact): the row is 46px, and the status's words,
+   when there are any, take a short line of their own under the name; the name
+   and the tabs keep their width. */
+.companion-head[data-compact] .companion-head__row { flex-wrap: wrap; row-gap: 0; height: auto; min-height: 46px; padding: 0 4px 0 14px; }
+.companion-head[data-compact] .companion-tabs { margin-right: auto; }
+.companion-head[data-compact] .companion-head__status { order: 9; flex: 0 0 100%; margin-top: -6px; padding: 0 0 6px 36px; box-sizing: border-box; text-align: left; }
+.companion-head[data-compact] .companion-head__actions .t-icon-btn { width: 40px; height: 40px; }
+.companion-head[data-compact] .companion-tab { min-height: 40px; }
 .companion-body {
   flex: 1;
   min-height: 0;
@@ -243,21 +250,6 @@
 }
 /* A proposal shows its whole change in a box of its own: room for it and its buttons. */
 .companion-strip:has(.companion-card) { max-height: 55%; }
-.companion-needs-pill {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-.companion-needs-pill:hover { color: var(--term-fg); border-color: var(--term-line-s); }
 .companion-card {
   display: flex;
   flex-direction: column;
@@ -390,7 +382,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 6px 6px;
+  margin: 8px 6px 6px 20px;
 }
 .companion-section__head .michi-section-label { flex: 1; min-width: 0; }
 /* Michi cannot see or cannot think: one line per cause, over everything else. */
@@ -469,13 +461,17 @@
 .ui-sheet .companion-machine { min-height: 44px; font-size: var(--fs-lg); border-top: 1px solid var(--term-line); }
 
 /* How many things wait: counted from the rows below it, never written ahead of them. Expand all sits on its right.
-   On the desktop it is a small heading, "Needs you 7", the look of the groups' own (.t-small-heading,
-   owner 2026-12-23); the phone keeps its large "7 need you" (CompanionToday branches the words). */
+   A small heading, "Needs you 7", the look of the groups' own (.t-small-heading), on the desktop and the
+   phone alike (owner 2026-12-23).
+   One left edge (owner 2026-12-23): this heading, a group's heading (.companion-section__head) and the
+   icons of the rows and folds start 20px inside Today's padding. A row or a fold pads 12px and its 16px
+   glyph sits 8px inside its 32px box (.companion-row__icon centres it; .companion-fold__icon starts its
+   smaller glyph there). */
 .companion-today__top {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 2px 4px 10px;
+  margin: 2px 4px 10px 20px;
 }
 .companion-today__head {
   flex: 1;
@@ -484,26 +480,10 @@
   line-height: 1.3;
 }
 .companion-today__count { font-variant-numeric: tabular-nums; }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-today__head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    font-size: var(--fs-2xl);
-    font-weight: 500;
-    letter-spacing: var(--ls-tight);
-  }
-  .companion-today__count { font-size: var(--fs-4xl); font-weight: 600; line-height: 1; }
-}
 .companion-fold-all { flex-shrink: 0; }
 @media (hover: none) and (pointer: coarse) {
   /* Inside the panel, so .t-text-btn's own 26px (index.css, loaded later) does not win the tie. */
   .companion-panel .companion-fold-all, .companion-panel .companion-refresh { min-height: 40px; margin-block: -8px; }
-  /* The header's ⋯ and × take a finger, 40px high, and draw what they drew: 26px buttons 8px apart,
-     each target 34px wide, so the two meet without overlapping. The row sits 4px under the topbar,
-     so the target reaches 4px up and 10px down, over the empty top of what is under the header. */
-  .companion-head .t-icon-btn { position: relative; }
-  .companion-head .t-icon-btn::after { content: ''; position: absolute; z-index: 1; inset: -4px -4px -10px; }
 }
 
 /* Today's refresh (CompanionCheck.tsx, owner 2026-12-01): the ⟳ in the
@@ -603,10 +583,9 @@ button.companion-check__chip { cursor: pointer; }
 :root[data-reduce-motion='on'] [data-check='same'] > :is(.companion-check__same, .companion-check__meta) { animation-duration: 0s; }
 :root[data-reduce-motion='on'] :is(.companion-row, .companion-line)[data-check='changed'] > .companion-row__host > :is(.companion-row__head, .companion-line__head) { animation: none; }
 
-/* A section's rows (owner 2026-12-23): on the desktop no frame and no line
-   between rows; the small headings and the space between sections tell the
-   groups apart. The phone keeps its card per section (iOS inset grouped, M3
-   segmented lists), its rows split by a hairline that starts at their words. */
+/* A section's rows (owner 2026-12-23): no frame and no line between rows, on
+   the desktop and the phone alike; the small headings and the space between
+   sections tell the groups apart. */
 .companion-group {
   border-radius: var(--ui-radius);
   background: var(--term-surface);
@@ -615,22 +594,6 @@ button.companion-check__chip { cursor: pointer; }
 .companion-group > :is(.companion-row, .companion-fold, .companion-reminder),
 .companion-fold__body > :is(.companion-line, .companion-moved),
 .companion-members > .companion-line { position: relative; }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-group { border: 1px solid color-mix(in srgb, var(--term-line) 70%, transparent); }
-  .companion-group > :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add) + :is(.companion-row, .companion-fold, .companion-reminder, .companion-reminder-add)::after,
-  .companion-fold__body > :is(.companion-line, .companion-moved, .companion-row)::after,
-  .companion-members > .companion-line::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 54px;
-    right: 0;
-    height: 1px;
-    z-index: 2;
-    background: color-mix(in srgb, var(--term-line) 70%, transparent);
-    pointer-events: none;
-  }
-}
 
 /* A fold: one row of its card; its rows open under it in one frame (TR-18 one-frame disclosure). */
 .companion-fold { position: relative; }
@@ -657,18 +620,17 @@ button.companion-check__chip { cursor: pointer; }
 }
 .companion-fold__summary:active { background: var(--term-hover-bg, var(--term-alt)); }
 .companion-fold__summary:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+/* A fold's icon is the glyph alone, as a row's is (owner 2026-12-23). Its glyph is 14px, a row's 16px:
+   it starts where the row's does, 8px inside the box, instead of sitting centred 1px to the right. */
 .companion-fold__icon {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
   display: inline-grid;
-  place-items: center;
+  place-items: center start;
+  padding-left: 8px;
   border-radius: var(--ui-radius-sm);
   color: var(--term-muted);
-}
-/* A fold's icon is the glyph alone on the desktop, as a row's is (owner 2026-12-23); the phone keeps its tile. */
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-fold__icon { background: var(--term-alt); color: var(--term-mid); }
 }
 .companion-fold__words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .companion-fold__label,
@@ -756,9 +718,9 @@ button.companion-check__chip { cursor: pointer; }
 .companion-hit:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .companion-hit:disabled { cursor: progress; }
 
-/* A row's icon (owner 2026-12-23): on the desktop the glyph alone, muted for every source, in the same
-   32px box so the words keep their place. An item that interrupts (severity now) says so in its time. The
-   phone keeps its tiles, coloured by source, and its amber tile for an item that interrupts. */
+/* A row's icon (owner 2026-12-23): the glyph alone, muted for every source, in the same 32px box so the
+   words keep their place, on the desktop and the phone alike. An item that interrupts (severity now)
+   says so in its time. */
 .companion-row__icon {
   width: 32px;
   height: 32px;
@@ -770,13 +732,6 @@ button.companion-check__chip { cursor: pointer; }
 .companion-row__icon > svg { width: 16px; height: 16px; }
 /* Unless a check marks the row (queued, batch…), when the mark's own look wins. */
 .companion-row[data-now] .companion-row__age:is(:not([data-check]), [data-check='same']) > .companion-check__meta { color: var(--term-waiting-text); }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-row__icon { background: var(--term-alt); color: var(--term-mid); }
-  .companion-row__icon[data-source='michi'] { background: var(--term-accent-f); color: var(--term-accent); }
-  .companion-row__icon[data-source='cr'] { background: var(--term-mauve-f); color: var(--term-mauve); }
-  .companion-row[data-now] .companion-row__icon { background: var(--term-waiting-f); color: var(--term-waiting-text); }
-  .companion-row[data-now] .companion-row__age:is(:not([data-check]), [data-check='same']) > .companion-check__meta { color: var(--term-faint); }
-}
 .companion-row__main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .companion-row__line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-lg); line-height: 1.35; }
 :is(.companion-row__title, .companion-line__title) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -902,22 +857,9 @@ button.companion-check__chip { cursor: pointer; }
 .companion-row__tray > button:active { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
 .companion-row__host[data-swipe-armed] > .companion-row__tray > .companion-row__tray-ask { display: none; }
 
-/* Several items of one kind: their rows open under the group's row; on the phone one hairline apart
-   (the desktop draws no line between rows, owner 2026-12-23). */
+/* Several items of one kind: their rows open under the group's row, with no line between them
+   (owner 2026-12-23). */
 .companion-members { position: relative; }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-members::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 54px;
-    right: 0;
-    height: 1px;
-    z-index: 2;
-    background: color-mix(in srgb, var(--term-line) 70%, transparent);
-  }
-  .companion-members > .companion-line:first-child::after { content: none; }
-}
 .companion-members .companion-members .companion-line__head { padding-left: 66px; }
 
 /* Touch: rows tall enough to hit, ⋯ gone (a long press opens the same menu, a swipe the same steps) and its
@@ -979,9 +921,6 @@ button.companion-check__chip { cursor: pointer; }
 .companion-reminder__when { flex-shrink: 0; font-size: var(--fs-sm); color: var(--term-muted); }
 .companion-reminder[data-status='paused'] .companion-reminder__text { color: var(--term-muted); }
 .companion-reminder-add { position: relative; }
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-reminder-add > .companion-fold__icon { background: var(--term-accent-f); color: var(--term-accent); }
-}
 .companion-reminder-add[aria-expanded='true'] > .companion-fold__chev { transform: rotate(45deg); }
 .companion-reminder-form { display: flex; flex-direction: column; gap: 10px; padding: 4px 12px 12px 54px; }
 .ui-sheet__section .companion-reminder-form { padding: 0; }
@@ -1029,9 +968,8 @@ button.companion-check__chip { cursor: pointer; }
 .companion-topbar-btn { position: relative; }
 /* Resting faint ink at zero specificity so .t-icon-btn:hover and mobile.css win (ST-05). */
 :where(.companion-topbar-btn:not(.is-on)) { color: var(--term-faint); }
-/* The count is drawn on the phone layout only (owner 2026-12-23): the desktop's
-   button shows no number and no dot, and says the count in its accessible name.
-   The badge is its text and 2px, as .companion-tab__count is: 14px on a phone. */
+/* The count is not drawn, on the desktop or the phone (owner 2026-12-23): the
+   button shows no number and no dot, and says the count in its accessible name. */
 .companion-topbar-btn__badge {
   display: none;
   --badge: calc(var(--fs-2xs) + 2px);
@@ -1049,11 +987,6 @@ button.companion-check__chip { cursor: pointer; }
   line-height: var(--badge);
   text-align: center;
   pointer-events: none;
-}
-/* The phone layout's condition (mobile.css, hooks/usePhoneLayout.ts). An absolutely
-   placed span computes to block, so this is the box the phone drew before. */
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-topbar-btn > .companion-topbar-btn__badge { display: block; }
 }
 
 /* ── Settings › Companion ───────────────────────────────────── */
@@ -1385,12 +1318,6 @@ label.companion-settings-sub { cursor: pointer; }
   pointer-events: none;
 }
 .companion-line__icon > svg { width: 12px; height: 12px; }
-/* The desktop draws the glyph alone, muted for every source (owner 2026-12-23); the phone keeps its tiles. */
-@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .companion-line__icon { background: var(--term-alt); color: var(--term-mid); }
-  .companion-line__icon[data-source='michi'] { background: var(--term-accent-f); color: var(--term-accent); }
-  .companion-line__icon[data-source='cr'] { background: var(--term-mauve-f); color: var(--term-mauve); }
-}
 
 .companion-source-options { margin-inline: 0; padding-inline: 0; border: 0; min-width: 0; }
 .companion-source-options:disabled { opacity: .5; }

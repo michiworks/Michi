@@ -105,7 +105,7 @@ export interface ReadOnlyRunReach {
   readonly freeRoots: readonly string[];
   readonly michiRoots?: readonly string[];
   /**
-   * With `secretFiles`: whether every file of the cwd was looked at, so the
+   * With a secret scan: whether every file of the cwd was looked at, so the
    * secret-named ones (an `.env`, a key) are in deniedPaths. Codex's sandbox
    * denies paths, not names, so a Run that reaches the internet needs them
    * named; one whose scan stopped short stays offline.
@@ -117,26 +117,33 @@ export interface ReadOnlyRunReach {
 const SCAN_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'build', 'dist', 'target', '.next', '.cache']);
 /** How many entries a secret scan reads before giving up (the Run then stays offline). */
 const SCAN_LIMIT = 50_000;
+/** How many folders it reads at a time. */
+const SCAN_BATCH = 16;
+
+export interface SecretScan { files: string[]; complete: boolean }
 
 /**
  * The secret-named files under `root` (isCredentialPath: `.env`, keys,
  * credentials files), links not followed, skipping SCAN_SKIP folders;
  * `complete` is false when it stopped at SCAN_LIMIT entries or a folder it
- * could not read.
+ * could not read. Asynchronous: on a large checkout it takes half a second,
+ * which every window waited out while it held the event loop.
  */
-export function secretFilesUnder(root: string, limit = SCAN_LIMIT): { files: string[]; complete: boolean } {
+export async function secretFilesUnder(root: string, limit = SCAN_LIMIT): Promise<SecretScan> {
   const files: string[] = [];
   const pending = [root];
   let seen = 0;
   while (pending.length > 0) {
-    const dir = pending.pop()!;
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return { files, complete: false }; }
-    for (const entry of entries) {
-      if (++seen > limit) return { files, complete: false };
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) { if (!SCAN_SKIP.has(entry.name)) pending.push(full); continue; }
-      if (isCredentialPath(path.relative(root, full)) || isCredentialPath(entry.name)) files.push(full);
+    const dirs = pending.splice(-SCAN_BATCH);
+    let listings: fs.Dirent[][];
+    try { listings = await Promise.all(dirs.map((dir) => fs.promises.readdir(dir, { withFileTypes: true }))); } catch { return { files, complete: false }; }
+    for (const [index, entries] of listings.entries()) {
+      for (const entry of entries) {
+        if (++seen > limit) return { files, complete: false };
+        const full = path.join(dirs[index], entry.name);
+        if (entry.isDirectory()) { if (!SCAN_SKIP.has(entry.name)) pending.push(full); continue; }
+        if (isCredentialPath(path.relative(root, full)) || isCredentialPath(entry.name)) files.push(full);
+      }
     }
   }
   return { files, complete: true };
@@ -208,6 +215,12 @@ const unique = (paths: readonly string[]) => [...new Set(paths)];
  * worktree is inside it from running its tests (`Cannot read file
  * "../../../../package.json": permission denied`). A sibling Run's worktree
  * is not reached this way: it is denied as a whole folder.
+ *
+ * npm goes one step further: a `package.json` above the Run's that names
+ * `workspaces` makes it read theirs too, and it exits when one is denied
+ * (EACCES; a missing one it skips). install.sh puts a checkout in Michi's
+ * data folder, so each workspace there is denied entry by entry, but for its
+ * `package.json`.
  */
 function denyAround(dir: string, keep: readonly string[]): string[] {
   const within = keep.filter((root) => isWithinRoot(root, dir));
@@ -216,13 +229,35 @@ function denyAround(dir: string, keep: readonly string[]): string[] {
   const denied = MICHI_SECRETS.map((name) => path.join(dir, name));
   let entries: string[] = [];
   try { entries = fs.readdirSync(dir); } catch { /* nothing to split */ }
+  const workspaces = npmWorkspaces(dir);
   for (const name of entries) {
     if (name === 'package.json') continue;
     const child = path.join(dir, name);
-    if (!within.some((root) => isWithinRoot(root, child))) denied.push(child);
+    if (!within.some((root) => isWithinRoot(root, child))) denied.push(...(workspaces.has(name) ? denyAllButManifest(child) : [child]));
     else if (!within.includes(child)) denied.push(...denyAround(child, within));
   }
   return denied;
+}
+
+/** The folders directly in `dir` that its package.json names as npm workspaces, as Michi's own does. */
+function npmWorkspaces(dir: string): Set<string> {
+  try {
+    const { workspaces } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { workspaces?: unknown };
+    const named = Array.isArray(workspaces) ? workspaces : (workspaces as { packages?: unknown } | undefined)?.packages;
+    return new Set(Array.isArray(named) ? named.filter((name) => typeof name === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** `dir` as denied paths that leave only its package.json readable; whole when it is a link (bwrap cannot mount below one) or cannot be listed. */
+function denyAllButManifest(dir: string): string[] {
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return [dir];
+    return fs.readdirSync(dir).filter((name) => name !== 'package.json').map((name) => path.join(dir, name));
+  } catch {
+    return [dir];
+  }
 }
 
 /** The repository `dir` is in: its top folder and its git directory ('.git' itself, or the folder a worktree's `.git` file names). */
@@ -266,9 +301,9 @@ function sameRepositoryCheckouts(cwd: string): string[] {
   return roots.filter((root) => root !== checkout.top);
 }
 
-/** A read-only Run's reach in `cwd`. */
+/** A read-only Run's reach in `cwd`; `secrets` is the scan of that folder, for a Run going online. */
 export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources = defaultReachSources(),
-  options: { secretFiles?: boolean } = {}): ReadOnlyRunReach {
+  secrets: SecretScan | null = null): ReadOnlyRunReach {
   const root = canonicalPath(cwd);
   const skillRoots = sources.skillRoots.map(canonicalPath);
   const krb5 = sources.krb5ccname?.replace(/^FILE:/, '');
@@ -278,7 +313,6 @@ export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources =
     ...(krb5 && path.isAbsolute(krb5) ? [krb5] : []),
     ...(sources.relocatedCredentials ?? []),
   ].map(canonicalPath);
-  const secrets = options.secretFiles ? secretFilesUnder(root) : null;
   const michiRoots = unique(sources.michiDirs.map(canonicalPath));
   const michi = michiRoots.flatMap((dir) => denyAround(dir, [root, ...skillRoots]));
   return {

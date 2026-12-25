@@ -8,10 +8,11 @@ import type { AgentRunToolName } from './runToolBridge';
 import { PAGE_TOOL_NAMES } from './pageToolNames';
 import { scriptWorkflowsFeature } from '../services/workflows/featureGate';
 import { customAgentsFeature } from '../services/customAgentsFeatureGate';
+import { STEPS_TOOL, STEP_STATUSES, stepsFeature } from './stepsTool';
 import { SHOW_TO_USER_MAX_CHARS } from './showToUser';
 import {
     UPDATE_SETTINGS_DESCRIPTION, AGENT_WRITABLE_SETTINGS, ARTIFACT_NAME_MAX_BYTES, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
-    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS, type BotToolName,
+    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS, type WorkToolName,
 } from 'michi-shared';
 
 /**
@@ -71,7 +72,7 @@ export interface ParamField {
 }
 
 export type BuiltinToolName = "open_url"
-    | BotToolName
+    | WorkToolName
     | "manage_threads"
     | "read_settings" | "update_settings"
     | "update_workspace_instructions"
@@ -87,6 +88,7 @@ export type BuiltinToolName = "open_url"
     | "update_artifact"
     | "show_image"
     | "show_blocks"
+    | "steps"
     | "list_threads"
     | "search_messages"
     | "web_search"
@@ -128,7 +130,7 @@ const f = (
     opts: Omit<ParamField, 'type'> = {},
 ): ParamField => ({ type, ...opts });
 
-const JOB_SCHEDULE_FIELD = f({
+export const JOB_SCHEDULE_FIELD = f({
     object: {
         kind: f("string", { enum: ["every", "cron", "at"], description: "every: fixed interval; cron: 5-field cron expression; at: run once." }),
         everySeconds: f("number", { optional: true, description: `kind=every: interval in seconds, at least ${SCHEDULED_JOB_LIMITS.minEverySeconds} (3600 = hourly).` }),
@@ -528,7 +530,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         description: 'Configure an ordinary Page database after read_database. Uses the current database revision. Supports column.add, column.update, option.add and native view.save; no row operations or deletions. Changes to existing columns or human-edited views make the whole batch a proposal. Inspect applied/proposed before continuing. Task database configuration stays in the UI; custom component views use configure_database_view.',
         parameters: { object: {
             databaseId: f('string'), revision: f('integer'),
-            ops: f({ array: { object: { op: f('string') }, additionalProperties: true } }, { description: '1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?}}. option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:"all",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline. Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields.' }),
+            ops: f({ array: { object: { op: f('string') }, additionalProperties: true } }, { description: '1–50 operations. column.add: {column:{name,type,options?},after?}, no supplied id. column.update: {id,patch:{name?,type?,options?,editable?,width?,lines?}} (width 40–1000 px; lines 1, 2 or "all": how much of a text cell a table shows). option.add: {id,option:{value,label?,color?}}. view.save: {view:{id?,name,type,config:{filters:[],match:"all",sorts:[],group?,date?,planDate?,cover?,visible?}}}; type table/board/list/calendar/gallery/timeline/plan. plan suits an itinerary or a week\'s schedule, anything placed by day and time of day: a row per day (date: a date column), a column per option of group (a select such as Morning/Afternoon/Evening, options in that order). Omit view.id to create, use an existing ID to update. Config column references use IDs from read_database; add columns in a prior call before referencing their returned IDs. No source, ownership or permission fields.' }),
         } },
     },
     {
@@ -769,6 +771,20 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         },
     },
     {
+        name: STEPS_TOOL,
+        description:
+            "The todo tool: the steps of the current request, shown to the user while you work. Send the whole list each time.",
+        parameters: {
+            object: {
+                steps: f({ array: { object: {
+                    text: f("string", { description: "The step, as a short phrase that names its result." }),
+                    status: f("string", { enum: STEP_STATUSES }),
+                    note: f("string", { optional: true, description: "With blocked: what it waits for, in one short phrase." }),
+                } } }, { minItems: 1 }),
+            },
+        },
+    },
+    {
         name: "list_threads",
         description:
             "List threads (trees) and their nodes in this workspace as JSON. Use when user references prior work outside this thread. Not speculatively. Each thread has its own id (\"t-...\") and a nodes[] array; only node ids (\"n-...\") are valid input to read_node.",
@@ -863,9 +879,11 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     },
     {
         name: "report_conversation_no_change",
-        description: "Confirm specific source turns in an active scheduled conversation batch need no page change. Requires its batch token and a reason. This cannot confirm writes or modify a cursor directly. Ordinary chats have no active batch.",
+        description: "Report to an active scheduled run with its batch token. For a conversation batch, confirm turnIds need no page change, with a reason. For a Bot routine, report outcome: spoke, nothing (read successfully, no news), or could_not_read (a failure; include reason and any machine error code and source). This cannot confirm writes or modify a cursor. Ordinary chats have no active batch.",
         parameters: { object: {
-            batchToken: { type: "string" }, turnIds: { type: { array: "string" } }, reason: { type: "string" },
+            batchToken: { type: "string" }, turnIds: { type: { array: "string" }, optional: true }, reason: { type: "string", optional: true },
+            outcome: { type: "string", enum: ["spoke", "nothing", "could_not_read"], optional: true },
+            code: { type: "string", optional: true }, source: { type: "string", optional: true },
         } },
     },
     {
@@ -1161,6 +1179,7 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
     "update_user_instructions", "edit_skill", "edit_custom_agent", "save_workflow",
     "manage_threads",
     "show_to_user",
+    STEPS_TOOL,
     "propose_multi_model_plan",
     "list_ready_models",
     "propose_workflow",
@@ -1316,13 +1335,16 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     const scripts = scriptWorkflowsFeature.isEnabled();
     // Settings › Experimental › Agent Runs, read at call time like Workflows.
     const customAgents = customAgentsFeature.isEnabled();
+    // Settings › Experimental › Steps for longer work.
+    const steps = stepsFeature.isEnabled();
     // fetch_content follows web_search: the same deployment gate, then the same per-user setting in piTools.
     const enabled = BUILTIN_TOOLS.filter((tool) => (webSearch || (tool.name !== "web_search" && tool.name !== "fetch_content"))
         && (scheduling || !isScheduledJobToolName(tool.name))
         && (skills || (tool.name !== "michi_skills" && tool.name !== "edit_skill"))
         && (multiModel || !isMultiModelToolName(tool.name))
         && (scripts || (tool.name !== "list_workflows" && tool.name !== "save_workflow"))
-        && (customAgents || tool.name !== "edit_custom_agent"));
+        && (customAgents || tool.name !== "edit_custom_agent")
+        && (steps || tool.name !== STEPS_TOOL));
     if (!scripts) return enabled;
     return [...enabled.map((tool) => SCRIPT_RUN_PANE_TOOLS.get(tool.name) ?? tool), PROPOSE_WORKFLOW, RUN_WORKFLOW];
 }

@@ -17,6 +17,7 @@ import {
 } from '../../lib/inlineStreamRemend';
 import { markdownRemendEnabled } from './markdownRemendFlag';
 import { markdownReinterpretationHz } from './markdownReinterpretationFlag';
+import { AnswerUiTextOffsetContext } from '../answerUi/answerUiScope';
 
 export type MarkdownReinterpretStrategy =
   | { mode: 'fixed'; hz: number }
@@ -44,17 +45,20 @@ function MarkdownBlockInner({
   appendStreamingTail,
   ...markdownProps
 }: MarkdownBlockProps) {
+  // A ```ui fence names its program by its offset in the whole text (answerUiScope).
   return (
-    <MarkdownContent
-      {...markdownProps}
-      text={block.text}
-      revealTailChars={revealTailChars}
-      appendStreamingTail={appendStreamingTail}
-      displayContents
-      trimEdges={false}
-      trimFirstChild={first}
-      trimLastChild={last}
-    />
+    <AnswerUiTextOffsetContext.Provider value={block.start}>
+      <MarkdownContent
+        {...markdownProps}
+        text={block.text}
+        revealTailChars={revealTailChars}
+        appendStreamingTail={appendStreamingTail}
+        displayContents
+        trimEdges={false}
+        trimFirstChild={first}
+        trimLastChild={last}
+      />
+    </AnswerUiTextOffsetContext.Provider>
   );
 }
 

@@ -47,6 +47,24 @@ describe('ClaudeSession steer', () => {
     } finally { await session.dispose(); }
   });
 
+  test('a restricted chat, as a Bot\'s own conversation is, takes a steer', async () => {
+    const { session, child, query } = await newSession({ toolProfile: { restricted: true, allowedToolNames: ['open_task'] } });
+    query.cancelAsyncMessage = async () => true;
+    try {
+      const turn = startTurn(session, 'first');
+      await until(() => child.lines.length === 1, 'the prompt');
+      // A restricted session's init is checked against its tool list.
+      child.send({ type: 'system', subtype: 'init', session_id: 'ext-steer-1', capabilities: ['msg_lifecycle_v1'], tools: [], mcp_servers: [], permissionMode: 'default' });
+      await until(() => session.nativeSessionId === 'ext-steer-1', 'init');
+      assert.deepEqual(await session.steer('also say BANANA'), { accepted: true, pending: true });
+      assert.equal(child.lines[1].message.content, 'also say BANANA');
+      assert.deepEqual(await session.steer('/compact'), { accepted: false, reason: 'not_queued' });
+      child.lifecycle(child.lines[1].uuid, 'started');
+      child.result();
+      await turn.done;
+    } finally { await session.dispose(); }
+  });
+
   test('a steer the turn could not fold runs as the next CLI turn inside the same Michi turn', async () => {
     const { session, child, query } = await newSession();
     query.cancelAsyncMessage = async () => true;

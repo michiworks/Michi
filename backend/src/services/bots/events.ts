@@ -23,7 +23,7 @@ class BotEventBus {
   }
 
   publish(ownerUserId: string, event: Omit<BotsChangedEvent, 'at'>): void {
-    const key = `bots:${ownerUserId}:${event.change}:${event.botId}:${event.workspaceId}:${event.rowId ?? ''}`;
+    const key = `bots:${ownerUserId}:${event.change}:${event.botId}:${event.workspaceId}:${event.now?.taskId ?? ''}`;
     runAfterCommit(() => {
       const frame: BotsChangedEvent = { ...event, at: Date.now() };
       for (const listener of [...this.listeners]) {

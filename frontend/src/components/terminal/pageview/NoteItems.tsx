@@ -18,6 +18,8 @@ export interface NoteActions {
   /** Absent where the page cannot be written. */
   onDone?: (note: PageBlock, done: boolean) => void;
   onEdit?: (note: PageBlock, text: string) => Promise<boolean>;
+  /** A note whose words were already read keeps them. */
+  fixed?: (note: PageBlock) => boolean;
   onDelete?: (note: PageBlock) => void;
 }
 
@@ -52,7 +54,7 @@ export function NoteRuns({ notes, conversationTitle, actions, done = false, extr
 function NoteRow({ note, actions, done, extra }: { note: PageBlock; actions: NoteActions; done: boolean; extra: React.ReactNode }) {
   const [editing, setEditing] = useState(false);
   const markdown = isMarkdownNote(note);
-  const canEdit = !!actions.onEdit && markdown && !isAgentNote(note) && !done;
+  const canEdit = !!actions.onEdit && markdown && !isAgentNote(note) && !done && !actions.fixed?.(note);
   if (editing && actions.onEdit) {
     return (
       <div className="pv-note" data-note-id={note.id} data-editing="">

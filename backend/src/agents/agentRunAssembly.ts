@@ -321,6 +321,7 @@ export class AgentRunAssembly {
   readonly watches: AgentRunWatchCoordinator;
   readonly routeService: AgentRunRouteService;
   readonly sse: AgentRunSseDeps;
+  readonly actions: AgentRunActionsService;
   readonly resourceCleaner: AgentRunResourceCleaner;
 
   private readonly clock: AgentRunClock;
@@ -436,6 +437,7 @@ export class AgentRunAssembly {
       this.gitHandoff, deps.wakes ?? null);
     const api = new AgentRunApiService(this.coordinator, this.repository, this.watches);
     this.routeService = this.guardedRouteService(api);
+    this.actions = new AgentRunActionsService({ runs: this.repository, worktrees, definitions: this.definitionService, chat: { hub, coordinator: this.coordinator } });
     this.sse = { source: this.repository, events: this.coordinator.events, now: () => this.clock.now() };
     this.retention = deps.retention ?? new AgentRunRetention(this.repository, cleaner,
       new AgentRunActionsService({ runs: this.repository, worktrees, definitions: this.definitionService }),

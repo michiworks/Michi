@@ -18,14 +18,21 @@ export function refuseBotSettings(res: Response, identifier: string, userId?: st
   return true;
 }
 
-/** Session-open requests may repeat the persisted profile, but cannot choose another one. */
-export function refuseBotSelection(res: Response, node: NodeRow, body: Record<string, unknown>, userId?: string | null): boolean {
+/**
+ * A Bot's conversation opens on the settings stored for it. A window repeats
+ * the ones it last read, which the Bot's page or another window may have
+ * changed since: that is no choice, so the stored ones take their place in
+ * `body`. One made for this conversation alone is refused.
+ */
+export function openOnBotSettings(res: Response, node: NodeRow, body: Record<string, unknown>, userId?: string | null): boolean {
   if (!node.bot_id) return false;
-  const fields: Record<string, unknown> = {
+  if (body.agentDefinitionId || body.modeId || body.manualModelSelection === true) return refuseBotSettings(res, node.id, userId);
+  const stored: Record<string, unknown> = {
     runtimeId: node.runtime_id, providerId: node.provider_id, modelId: node.model_id, model: node.model_id,
     reasoning: node.reasoning, permissionMode: node.permission_mode, approveForMe: node.permission_approve_for_me === 1,
   };
-  const changed = Object.entries(fields).some(([key, value]) => body[key] !== undefined && (body[key] ?? null) !== (value ?? null));
-  if (!changed && !body.agentDefinitionId && !body.modeId && body.manualModelSelection !== true) return false;
-  return refuseBotSettings(res, node.id, userId);
+  for (const [key, value] of Object.entries(stored)) {
+    if (value == null) delete body[key]; else body[key] = value;
+  }
+  return false;
 }

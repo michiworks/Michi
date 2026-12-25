@@ -21,7 +21,7 @@ const KEEPALIVE_MS = 60_000;
 const MIN_GAP_MS = 5_000;
 /** While the user keeps typing, `composing` is repeated this often. */
 const COMPOSING_REPEAT_MS = 10_000;
-const PANEL_SELECTOR = '[data-companion-panel]';
+const PANEL_SELECTOR = '[data-companion-panel], [data-companion-caption]';
 
 let users = 0;
 let lastInputAt: number | null = null;

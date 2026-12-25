@@ -7,10 +7,11 @@ import { openThreadFromSidebar } from '../fixtures/shell';
  * Background commands, browser-side: a Claude chat whose agent left two
  * shell commands and a Monitor watch running. The workflow-runs feed lists
  * them (`background_tasks`); the pane badge counts the running ones, a
- * line under the reply names them, the Background work drawer lists them
- * in a Commands card, and opening a row
- * reads the command's output and offers Stop. Isolated: every backend
- * request is the mock's.
+ * card at the end of the transcript has a row for each and opens one in
+ * place on its last output. In the Background work drawer a command's page
+ * reads its output and offers Stop, and the list has the failed one on a
+ * card and those that run in rows. Isolated: every backend request is the
+ * mock's.
  */
 
 const NODE = 'cmd-node';
@@ -83,42 +84,51 @@ async function checkBackgroundCommands(page: Page, phone: boolean) {
     await expect(badge).toHaveText('2');
     await expect(badge).toHaveAttribute('aria-label', '2 commands running. Show background work');
   }
-  // The transcript says so too, under the reply, and opens the same drawer.
-  const line = page.getByTestId('background-commands-line');
-  await expect(line).toHaveText('2 commandsFull build of updated sample UI branch, Wait for sample UI build result');
-  await expect(line.locator('[data-spinner]')).toHaveCount(1);
-  const spinner = line.locator('[data-spinner]');
-  await expect.poll(() => spinner.locator('..').evaluate(el => getComputedStyle(el).animationName)).toBe('tspin');
+  // The transcript says so too, at its end: one row for each that runs, with still marks.
+  const atWork = page.getByTestId('at-work-card');
+  const running = atWork.getByTestId('at-work-row');
+  await expect(running).toHaveCount(2);
+  await expect(running.nth(0)).toContainText('Full build of updated sample UI branch');
+  await expect(running.nth(1)).toContainText('Wait for sample UI build result');
+  await expect(atWork.locator('[data-spinner]')).toHaveCount(0);
+  expect(reads).toBe(0);
+  // A row opens in place on the last lines the command wrote, and from there in the drawer.
+  await running.nth(0).getByRole('button').first().click();
+  await expect(running.nth(0).getByLabel('Latest output')).toContainText('Case4.test.tsx');
+  await expect(page.getByRole('dialog', { name: 'Background work' })).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
-  await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-line.png') });
-  await line.getByRole('button').click();
+  await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-card.png') });
+  await running.nth(0).getByRole('button', { name: 'Open in Background work' }).click();
 
-  const card = page.getByTestId('background-command-card');
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId('background-command-band')).toContainText('2 running');
-  const rows = card.getByTestId('background-command-row');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText('Full build of updated sample UI branch');
-  await expect(rows.nth(1)).toContainText('monitor');
-  await expect(rows.nth(2)).toContainText('exit 2');
-  // The row says what the command is for; its command line waits in the detail.
-  await expect(card).not.toContainText('npm run build');
-
-  await rows.nth(0).getByRole('button').first().click();
-  const output = card.getByTestId('background-command-output');
+  // The drawer opens inside the command it was opened from.
+  const drawer = page.getByRole('dialog', { name: 'Background work' });
+  const inside = drawer.getByTestId('background-work-command');
+  await expect(inside.getByTestId('background-work-head')).toContainText('Full build of updated sample UI branch');
+  const output = inside.getByTestId('background-command-output');
   await expect(output).toContainText('PASS src/components/Configuration/Case0.test.tsx');
   await expect(output).not.toContainText('\u001b');
-  await expect(card).toContainText('npm run build');
-  await expect(card).toContainText('of 47 KB');
+  await expect(inside).toContainText('npm run build');
+  await expect(inside).toContainText('of 47 KB');
   // It reads again while the command runs.
   await expect(output).toContainText('Case5.test.tsx', { timeout: 6_000 });
   await page.evaluate(() => document.fonts.ready);
   await page.getByRole('dialog').screenshot({ path: test.info().outputPath('background-commands-drawer.png') });
 
-  await card.getByTestId('background-command-stop').click();
+  await drawer.getByTestId('background-command-stop').click();
   await expect.poll(() => stops).toEqual([`/background-tasks/${NODE}/b-fps/stop`]);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect.poll(() => spinner.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
+
+  // Back on the list: the failed one asks for a look, the two that run have a row each.
+  await drawer.getByRole('button', { name: 'Back to All' }).click();
+  const failed = drawer.getByTestId('background-work-card');
+  await expect(failed).toHaveCount(1);
+  await expect(failed).toContainText('Type-check integration branch');
+  await expect(failed).toContainText('exit 2');
+  const rows = drawer.locator('[data-section="running"]').getByTestId('background-work-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Full build of updated sample UI branch');
+  await expect(rows.nth(1)).toContainText('Wait for sample UI build result');
+  // The row says what the command is for; its command line waits inside.
+  await expect(rows.nth(1)).not.toContainText('until grep');
   expect(errors).toEqual([]);
 }
 

@@ -164,6 +164,8 @@ describe('where a conversation Michi opened came from', () => {
     expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } }).startedFrom).toEqual({ kind: 'today', itemId: 'cmi-1', auto: true });
     expect(row({ startedFrom: { kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan' } }).startedFrom)
       .toEqual({ kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan' });
+    expect(row({ startedFrom: { kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan', agentRun: true } }).startedFrom)
+      .toEqual({ kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Demo video plan', agentRun: true });
     expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1' } }).startedFrom).toBeUndefined();
     expect(row({ startedFrom: { kind: 'thread', fromTitle: 'no id' } }).startedFrom).toBeUndefined();
     expect(row({ startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } }, 'assistant').startedFrom).toBeUndefined();

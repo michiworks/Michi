@@ -27,6 +27,9 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => store.nodes,
   selectAllChats: () => [],
 }));
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/navigateToNode', () => ({ navigateToNode: vi.fn() }));
@@ -40,7 +43,7 @@ beforeEach(() => {
 describe('CommandPalette — workspace order', () => {
   it('lists the other workspaces most recently used first, not in the order they were made', () => {
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
-    fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'ws' } });
+    fireEvent.change(screen.getByPlaceholderText('Find or do anything'), { target: { value: 'ws' } });
     const rows = [...screen.getByRole('list', { name: 'Workspaces' }).querySelectorAll('.ui-menu-item')].map((row) => row.textContent ?? '');
     expect(rows.map((text) => text.match(/^(\w+) ws/)?.[1])).toEqual(['New', 'Mid', 'Old']);
   });

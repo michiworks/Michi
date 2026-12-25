@@ -71,7 +71,7 @@ export default function BrowserDock({ items, focusedPane }: { items: BrowserPane
     {captionHost && createPortal(<div data-browser-caption style={{
       display: 'flex', alignItems: 'center', minWidth: 0, flex: 1,
       // Clears the topbar's icons, which lie over the Michi panel instead while it is docked.
-      paddingLeft: 12, paddingRight: 'max(0px, var(--browser-caption-actions, 0px) - var(--companion-dock-width, 0px))',
+      paddingLeft: 12, paddingRight: 'var(--browser-caption-actions, 0px)',
       // No focus dim: the native page cannot be dimmed, so dimming only its
       // caption and chrome would make them read as a darker frame.
       background: 'var(--term-pane-bg)', color: 'var(--term-fg)',

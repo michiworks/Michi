@@ -321,3 +321,41 @@ test('a command that fits shows no fade, and on a desktop its box stays 96px at 
   expect((await slot.boundingBox())!.height).toBeLessThanOrEqual(96);
   expect(errors).toEqual([]);
 });
+
+for (const phone of [false, true]) test(`a Recent row says what its conversation waits for, on one line (${phone ? 'phone drawer' : 'desktop'})`, async ({ page }, info) => {
+  const long: Waiting = { id: 'copy', title: 'Sync the two copies', waited: 20 * MINUTE, event: 'user_input_request', data: { requestId: 7, questions: [{
+    question: 'Which copy wins when both machines changed the same page since the last sync?\nThe local one is newer.', options: [], multiSelect: false,
+  }] } };
+  const command: Waiting = { id: 'prune', title: 'Tidy worktrees', waited: 5 * MINUTE, event: 'permission_request', data: {
+    requestId: 8, title: 'Approve bash?', detail: 'Command: git worktree prune', options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
+  } };
+  const errors = await boot(page, [conversations[0], long, command], [], phone ? PHONE : undefined);
+  if (phone) await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+  await page.locator('.terminal-sidebar').getByRole('tab', { name: /^Recent/ }).click();
+  const row = (id: string) => page.locator(`.terminal-sidebar [data-sidebar-row="${id}"]`);
+  const line = (id: string) => row(id).locator('[data-row-workspace]');
+  await expect(line('report')).toHaveText('Waiting work·Send it now?');
+  await expect(line('prune')).toHaveText('Waiting work·Run git worktree prune');
+  await expect(row('prune')).toHaveAccessibleName('Tidy worktrees, Waiting work, needs you: Run git worktree prune');
+  await expect(line('copy')).toContainText('·Which copy wins when both machines changed');
+  await expect(line('copy')).not.toContainText('The local one');
+  await expect(line(finished.id)).toHaveText('Waiting work');
+  await page.evaluate(() => document.fonts.ready);
+  const fit = await line('copy').evaluate((element) => {
+    const [name, question] = ['.sb-workspace-name', '.sb-attn'].map((selector) => element.querySelector<HTMLElement>(selector)!);
+    return { nameWhole: name.scrollWidth <= name.clientWidth, cut: question.scrollWidth > question.clientWidth,
+      inside: question.getBoundingClientRect().right <= element.getBoundingClientRect().right + 0.5, overflow: getComputedStyle(question).textOverflow };
+  });
+  expect(fit).toEqual({ nameWhole: true, cut: true, inside: true, overflow: 'ellipsis' });
+  // As tall as a row that waits for nothing.
+  const height = async (id: string) => (await row(id).boundingBox())!.height;
+  expect(await height('copy')).toBe(await height(finished.id));
+  if (!phone) {
+    await row('copy').hover();
+    const more = (await row('copy').locator('.row-kebab button').boundingBox())!;
+    const question = (await line('copy').locator('.sb-attn').boundingBox())!;
+    expect(question.x + question.width).toBeLessThanOrEqual(more.x);
+  }
+  await page.screenshot({ path: info.outputPath('recent-asks.png') });
+  expect(errors).toEqual([]);
+});

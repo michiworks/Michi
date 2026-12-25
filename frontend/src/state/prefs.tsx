@@ -108,6 +108,8 @@ export interface Prefs {
    *  'activity' = time-grouped flat list (Now / Today / Yesterday).
    *  Toggled via ⌥⌘U and the Structure/Activity tabs. */
   sidebarView: SidebarView;
+  /** Bots' sidebar shows only what needs the user: its eye button. */
+  botsNeedsYouOnly: boolean;
   /** Days a soft-deleted node stays in the trash before being purged. 0 = never auto-purge. */
   trashTTLDays: number;
   /** How much to dim unfocused panes. 0 = no dimming, 100 = maximum dimming. */
@@ -169,6 +171,8 @@ export interface Prefs {
   claudeCodeMode: boolean;
   /** Settings › Experimental › Bots: the shell offers the Bots area (Bot mode). Only the Michi app changes it. */
   enableBotMode: boolean;
+  /** Settings › Experimental › Steps for longer work: a reply whose agent lists its steps draws them as a card. */
+  enableSteps: boolean;
   /** When true, suppress all UI motion (drawer slide-ins, pane animations,
    *  scroll-to-view). Acts as an app-level override on top of the OS-level
    *  `prefers-reduced-motion` media query. Default false. */
@@ -218,6 +222,7 @@ export const DEFAULT_PREFS: Prefs = {
   windowGlass: true,
   sidebarCollapsed: false,
   sidebarView: 'structure',
+  botsNeedsYouOnly: false,
   singlePageMode: false,
   quoteMaxLines: 2,
   reduceMotion: false,
@@ -263,6 +268,7 @@ export const PREF_STORAGE = {
   windowGlass: 'local',
   sidebarCollapsed: 'local',
   sidebarView: 'local',
+  botsNeedsYouOnly: 'local',
   // A policy over the backend's data: the trash sweep deletes for good by it.
   trashTTLDays: 'server',
   focusDim: 'server',
@@ -290,6 +296,7 @@ export const PREF_STORAGE = {
   claudeSubagentEffort: 'server',
   claudeCodeMode: 'server',
   enableBotMode: 'server',
+  enableSteps: 'server',
   // Per device, like the OS reduced-motion setting it adds to.
   reduceMotion: 'local',
   globalPermissions: 'permissions',
@@ -461,6 +468,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.notificationSounds !== 'boolean') {
     merged.notificationSounds = DEFAULT_PREFS.notificationSounds;
   }
+  if (typeof merged.botsNeedsYouOnly !== 'boolean') merged.botsNeedsYouOnly = DEFAULT_PREFS.botsNeedsYouOnly;
   if (typeof merged.singlePageMode !== 'boolean') {
     merged.singlePageMode = DEFAULT_PREFS.singlePageMode;
   }
@@ -478,6 +486,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.claudeSubagentEffort !== 'string') merged.claudeSubagentEffort = DEFAULT_PREFS.claudeSubagentEffort;
   if (typeof merged.claudeCodeMode !== 'boolean') merged.claudeCodeMode = DEFAULT_PREFS.claudeCodeMode;
   if (typeof merged.enableBotMode !== 'boolean') merged.enableBotMode = DEFAULT_PREFS.enableBotMode;
+  if (typeof merged.enableSteps !== 'boolean') merged.enableSteps = DEFAULT_PREFS.enableSteps;
   if (
     merged.singlePaneContentWidth !== null &&
     merged.singlePaneContentWidth !== undefined &&

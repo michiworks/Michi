@@ -69,7 +69,7 @@ for (const runtimes of [['codex', 'claude'], []]) {
     await expect(dialog.getByLabel('Browse remote folder')).toHaveValue('/home/u/project');
     await dialog.getByRole('button', { name: 'Use this folder' }).click();
     await expect(dialog.getByPlaceholder('/home/you/project')).toHaveValue('/home/u/project');
-    await dialog.getByRole('button', { name: 'Create workspace', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(pageErrors).toEqual([]);
     await expect(page.getByRole('button', { name: 'project', exact: true }).first()).toBeVisible();

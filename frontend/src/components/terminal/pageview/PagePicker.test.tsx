@@ -38,7 +38,7 @@ const closeAtOnce = vi.fn();
 const onBrowsePages = vi.fn();
 const renderPicker = () => render(<PagePicker onClose={onClose} closeAtOnce={closeAtOnce} onBrowsePages={onBrowsePages} />);
 const field = () => screen.getByRole('combobox', { name: 'Find a page' });
-const options = () => screen.queryAllByRole('option').map((option) => option.querySelector('.pg-pick__title')?.textContent);
+const options = () => screen.queryAllByRole('option').map((option) => option.querySelector('.michi-menu-label')?.textContent);
 
 beforeEach(() => {
   seq += 1;
@@ -59,28 +59,53 @@ const notes = entry({ id: 'pg-ctx-2', title: 'Field notes', kind: 'markdown', co
 const plan = entry({ id: 'page-3', title: 'Roadmap', updatedAt: 40 });
 
 describe('the page picker', () => {
+  it('has the cursor in its field as it opens, and keeps it there', async () => {
+    directory([report, plan]);
+    renderPicker();
+    expect(document.activeElement).toBe(field());
+    // ModalShell places the first focus a frame later: it finds the field focused.
+    await act(async () => { await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))); });
+    expect(document.activeElement).toBe(field());
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+  });
+
+  it('marks the words typed, and takes the highlight only from a pointer that moves', async () => {
+    directory([report, notes, plan]);
+    renderPicker();
+    await waitFor(() => expect(options()).toHaveLength(3));
+    const selected = () => screen.getAllByRole('option').findIndex((option) => option.getAttribute('aria-selected') === 'true');
+    fireEvent.mouseMove(screen.getAllByRole('option')[2]!, { screenX: 5, screenY: 5 });
+    expect(selected()).toBe(0);
+    fireEvent.mouseMove(screen.getAllByRole('option')[2]!, { screenX: 5, screenY: 9 });
+    expect(selected()).toBe(2);
+    fireEvent.change(field(), { target: { value: 'MAP' } });
+    expect(document.querySelector('.palette-match')?.textContent).toBe('map');
+  });
+
   it('lists this conversation’s pages first, then the rest newest first, as a listbox the field drives', async () => {
     directory([report, notes, plan]);
     renderPicker();
     expect(screen.getByRole('status', { name: 'Loading pages…' })).toBeTruthy();
     await waitFor(() => expect(options()).toEqual(['Launch review', 'Field notes', 'Roadmap']));
     const groups = screen.getAllByRole('group');
-    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['From this conversation', 'Other pages']);
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual(['In this conversation', 'Other pages']);
     expect(within(groups[0]!).getAllByRole('option')).toHaveLength(1);
     expect(screen.getByRole('listbox', { name: 'Pages' }).id).toBe(field().getAttribute('aria-controls'));
     const first = screen.getAllByRole('option')[0]!;
     expect(first.getAttribute('aria-selected')).toBe('true');
     expect(field().getAttribute('aria-activedescendant')).toBe(first.id);
     expect(first.textContent).toContain('HTML');
-    expect(first.textContent).toContain('q4.html · 2 notes');
+    // The file name and the notes are the preview's; an ordinary page names no kind.
+    expect(first.textContent).not.toContain('q4.html');
+    expect(screen.getAllByRole('option')[2]!.textContent).toMatch(/^Roadmap\d+w$/);
   });
 
-  it('has one unlabeled list when nothing came from this conversation', async () => {
+  it('has one group, Pages, when nothing came from this conversation', async () => {
     state.focusedNodeId = null;
     directory([report, plan]);
     renderPicker();
     await waitFor(() => expect(options()).toEqual(['Roadmap', 'Launch review']));
-    expect(screen.queryByText('From this conversation')).toBeNull();
+    expect(screen.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual(['Pages']);
   });
 
   it('finds a page by title, old @name or file name, and says when nothing matches', async () => {
@@ -160,7 +185,7 @@ describe('the page picker', () => {
     const shot = await screen.findByTestId('resource');
     expect(shot.textContent).toBe('file:reports/q4.html');
     expect(shot.getAttribute('data-mode')).toBe('thumb');
-    expect(screen.getByLabelText('Preview of Launch review').textContent).toContain('Old name @launch_v2');
+    expect(screen.getByLabelText('Preview of Launch review').textContent).toMatch(/q4\.html · 2 notes · \d+w/);
     vi.useFakeTimers();
     try {
       fireEvent.keyDown(field(), { key: 'ArrowDown' });
@@ -186,8 +211,8 @@ describe('the page picker', () => {
 describe('grouping', () => {
   it('keeps the search inside each group', () => {
     const groups = groupPickerEntries([report, notes, plan], 'notes', 'n-here');
-    expect(groups).toEqual([{ label: null, items: [notes] }]);
-    expect(groupPickerEntries([report, notes], '', 'n-here').map((group) => group.label)).toEqual(['From this conversation', 'Other pages']);
+    expect(groups).toEqual([{ label: 'Pages', items: [notes] }]);
+    expect(groupPickerEntries([report, notes], '', 'n-here').map((group) => group.label)).toEqual(['In this conversation', 'Other pages']);
     expect(groupPickerEntries([], '', null)).toEqual([]);
   });
 });

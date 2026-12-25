@@ -2,6 +2,25 @@ import { useLayoutEffect, type RefObject } from 'react';
 
 /** How far from the window's right edge the notice corner sits (index.css reads it on .shell-notices). */
 const INSET = '--shell-notices-inset';
+/** How far below the topbar it starts (index.css, the toasts too). */
+const CLEAR = '--shell-notices-clear';
+/** A phone page's own head: 16px of padding and a 44px row (Workspaces.css, manage.css). */
+export const PHONE_HEAD_PX = 60;
+
+/**
+ * While the caller is mounted, the notice corner and the toasts start below a
+ * row of `height` px that the page keeps under the topbar, with controls at
+ * its right end. 0: the page has none there. Set on the root from here, not by
+ * `:root:has(…)` (PF-01).
+ */
+export function useNoticeCornerBelow(height: number): void {
+  useLayoutEffect(() => {
+    if (height <= 0) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty(CLEAR, `${height}px`);
+    return () => { root.style.removeProperty(CLEAR); };
+  }, [height]);
+}
 
 /**
  * While `on`, the shell's notice corner (ShellNotices) sits left of `panel`:

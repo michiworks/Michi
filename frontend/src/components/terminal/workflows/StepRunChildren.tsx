@@ -3,7 +3,7 @@ import type { RunSummaryV1, WorkflowNodeDto, WorkflowRunDtoV1 } from 'michi-shar
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
 import { serverEntityId } from '../../../config/backendIdentity';
 import { useOptionalRunsDomain, useRunChildren } from '../../../state/runsDomain';
-import { NestedRunRow } from '../backgroundWork/RunChildren';
+import { NestedRunRow } from '../backgroundWork/NestedRunRow';
 
 export function useCardRuns(run: WorkflowRunDtoV1 | null) {
   const subscribe = useOptionalRunsDomain()?.subscribeWorkspace;
@@ -30,7 +30,6 @@ export function StepRunChildren({ runId, workspaceId, step }: { runId: string; w
   if (!children.length) return null;
   return (
     <div data-card-click="ignore" className="workflow-step-runs">
-      {step && <div className="workflow-run-card__step">{step}</div>}
       <ul aria-label={step ? `Runs under ${step}` : 'Branch runs'}>
         {children.map((run) => (
           <NestedRunRow key={run.id} run={run} depth={0} rowKey={run.id} expanded={expanded === run.id}

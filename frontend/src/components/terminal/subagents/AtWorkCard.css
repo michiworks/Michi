@@ -1,0 +1,65 @@
+/* ── The agents and background commands at work (AtWorkCard.tsx) ─────────────
+   Rows (WorkRow.css) on the raised ground; what a row opens to starts under
+   its words and ends under its time. */
+
+.at-work { margin: 12px 0 8px; padding-block: 10px; font-family: var(--ui-font); }
+/* The rows' own 4px stay outside the ground's padding, so marks stand on its edge. */
+.at-work__rows { margin: 0 -4px; padding: 0; list-style: none; }
+.at-work__time { display: inline-flex; align-items: center; gap: 8px; }
+.at-work__more { color: var(--term-muted); }
+
+/* Opened, the body says it whole; a request that waits stays on the row. */
+.at-work .work-row[aria-expanded='true'] .work-row__second:not([data-tone='waiting']) { display: none; }
+
+.at-work .work-fold__body {
+  padding: 2px 24px 8px 28px;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  line-height: 18px;
+}
+.at-work__steps { margin: 0; padding: 0; list-style: none; }
+.at-work__steps > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 4px 0; }
+.at-work__steps > li[data-failed] > span:first-child { color: var(--term-danger-text); }
+.at-work__steps > li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-work__steps > li > span:last-child { font-variant-numeric: tabular-nums; }
+.at-work__words {
+  display: -webkit-box;
+  max-width: 70ch;
+  margin: 0;
+  padding: 2px 0 4px;
+  overflow: hidden;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.at-work__words[data-tone='failed'] { color: var(--term-danger-text); }
+.at-work__output {
+  margin: 2px 0 4px;
+  overflow: hidden;
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.at-work__open {
+  min-height: 24px;
+  margin: 2px 0 0 -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.at-work__open:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+@media (hover: hover) {
+  .at-work__open:hover { background: color-mix(in srgb, var(--term-fg) 6%, transparent); color: var(--term-fg); }
+}
+@media (pointer: coarse) {
+  .at-work__open { min-height: 44px; }
+}

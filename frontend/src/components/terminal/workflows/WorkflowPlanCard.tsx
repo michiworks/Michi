@@ -1,11 +1,9 @@
 import { Button } from '../../ui/controls';
-import { HoverTip } from '../../ui/Popover';
 import React, { useCallback, useId, useState } from 'react';
 import {
   joinAnd,
   type MultiModelModelPick,
   type WorkflowRunDtoV1,
-  type WorkflowScriptPhaseV1,
   type WorkflowScriptPlanViewV1,
   type WorkflowScriptRoleViewV1,
 } from 'michi-shared';
@@ -13,25 +11,23 @@ import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import type { WorkflowPendingKind } from '../../../state/workflowDomain';
 import { MenuPresence } from '../../ContextMenu';
 import { MultiModelModelPicker, useReadyModels } from '../multiModel/MultiModelModelPicker';
-import { WorkflowIcon } from '../icons';
-import { NeedsYouChip } from '../chatBlocks/NeedsYouChip';
+import { ChevronDownIcon } from '../icons';
+import { WorkRow } from '../WorkRow';
 import { workflowDisplayName } from '../backgroundWork/workflowCardModel';
-import { RuntimeDot } from './RuntimeDot';
 import { WORKFLOW_START_REQUESTED_LABEL } from './workflowPresentation';
-import './runChip.css';
 import './WorkflowRunCard.css';
 import './WorkflowPlanCard.css';
 
 /**
- * A script workflow's plan before Start (the B card, design §10.1), under
- * the reply that proposed it: the template's name, then `meta.phases` as
- * numbered plain-language steps, each step's roles as model buttons. A
- * button swaps the role's model by editing `meta` in place (U15); a role
- * that writes files carries ✎. Changes in words go through the composer,
- * and the agent revises the plan in place (a new version). Limits,
- * permissions and the body are in View script, which marks the lines Michi
- * changed. Only Start and Cancel act on the run. Read-only (a
- * Scheduled-only transcript) shows the plan without its controls.
+ * A script workflow's plan before Start, under the reply that proposed it:
+ * the template's name, then `meta.phases` as rows that say what each step
+ * does, with its roles' models at the end. A model is a button that swaps
+ * the role's model by editing `meta` in place (U15). Changes in words go
+ * through the composer, and the agent revises the plan in place (a new
+ * version). Limits, permissions, where the plan came from and the body are
+ * in View script, which marks the lines Michi changed. Only Start and Cancel
+ * act on the run. Read-only (a Scheduled-only transcript) shows the plan
+ * without its controls.
  */
 
 export interface WorkflowPlanCommands {
@@ -46,7 +42,7 @@ function rolePick(role: WorkflowScriptRoleViewV1): MultiModelModelPick {
   return { runtimeId: role.runtimeId, providerId: role.providerId, modelId: role.modelId };
 }
 
-/** Where the plan comes from, beside the eyebrow: "not saved", "built-in /compare · edited for this run", "your recipe /review-loop · trusted". */
+/** Where the plan comes from, over its script: "not saved", "built-in /compare · edited for this run", "your recipe /review-loop · trusted". */
 function originLine(plan: WorkflowScriptPlanViewV1): string {
   const edited = plan.proposedScript !== undefined;
   const template = plan.template;
@@ -74,11 +70,12 @@ function ScriptView({ plan }: { plan: WorkflowScriptPlanViewV1 }) {
   const view = scriptChanges(plan.script ?? '', plan.proposedScript);
   return (
     <>
-      {(view.added > 0 || view.removed > 0) && (
-        <p className="wf-plan-script-cap" data-testid="workflow-plan-script-changes">
-          Edited before Start · <span className="wf-plan-add">+{view.added}</span> <span className="wf-plan-del">−{view.removed}</span> lines
-        </p>
-      )}
+      <p className="wf-quiet wf-plan-script-cap">
+        <span data-testid="workflow-plan-origin">{originLine(plan)}</span>
+        {(view.added > 0 || view.removed > 0) && (
+          <span data-testid="workflow-plan-script-changes">Edited before Start <span className="wf-plan-add">+{view.added}</span> <span className="wf-plan-del">−{view.removed}</span></span>
+        )}
+      </p>
       <pre className="wf-plan-script term-scrollbar" data-testid="workflow-plan-script" tabIndex={0} aria-label="Workflow script, read-only">
         {view.lines.map((line, index) => (
           <React.Fragment key={index}>
@@ -91,31 +88,24 @@ function ScriptView({ plan }: { plan: WorkflowScriptPlanViewV1 }) {
   );
 }
 
-/** A role's model as a button that opens the picker; static where nothing can change it. */
-function RoleChip({ role, open, disabled, onToggle }: {
+/** A role's model as a button that opens the picker; plain words where nothing can change it. `last`: the row's chevron follows it. */
+function RoleModel({ role, open, disabled, last, onToggle }: {
   role: WorkflowScriptRoleViewV1;
   open: boolean;
   disabled: boolean;
+  last: boolean;
   onToggle?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const label = `${role.runtimeLabel} · ${role.modelLabel}`;
-  const content = (
-    <>
-      <RuntimeDot runtimeId={role.runtimeId} />
-      {role.modelLabel}
-      {role.access === 'write' && <span className="wf-plan-edit" title="Edits files" aria-label="Edits files">✎</span>}
-    </>
-  );
-  if (!onToggle) {
-    return <span className="wf-plan-chip" data-static="" data-unavailable={role.unavailable ? '' : undefined} title={label}>{content}</span>;
-  }
+  const label = `${role.runtimeLabel} · ${role.modelLabel}${role.access === 'write' ? ', edits files' : ''}`;
+  const unavailable = role.unavailable ? '' : undefined;
+  if (!onToggle) return <span className="wf-plan-model" data-unavailable={unavailable} title={label}>{role.modelLabel}{!last && ','}</span>;
   return (
     <button
       type="button"
-      className="wf-plan-chip"
+      className="wf-plan-model"
       data-testid="workflow-plan-model"
       data-role={role.key}
-      data-unavailable={role.unavailable ? '' : undefined}
+      data-unavailable={unavailable}
       data-picker-toggle
       aria-haspopup="dialog"
       aria-expanded={open}
@@ -124,79 +114,28 @@ function RoleChip({ role, open, disabled, onToggle }: {
       disabled={disabled}
       onClick={onToggle}
     >
-      {content}
+      {role.modelLabel}{last ? <ChevronDownIcon size="sm" /> : ','}
     </button>
   );
 }
 
-/** A role named again after its button: the model, not a second button. */
-function RoleName({ role }: { role: WorkflowScriptRoleViewV1 }) {
-  return <span className="wf-plan-name"><RuntimeDot runtimeId={role.runtimeId} />{role.modelLabel}</span>;
+/** What a step does, as its own sentence: a detail may be written to follow its models' names ("drafts the design"). */
+function stepSays(phase: { title: string; detail?: string }): string {
+  const text = phase.detail ?? phase.title;
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-interface StepModel {
-  phase: WorkflowScriptPhaseV1;
-  /** The roles this step names, each a button the first time the plan names it. */
-  roles: Array<{ role: WorkflowScriptRoleViewV1; chip: boolean }>;
-}
-
-function stepsOf(plan: WorkflowScriptPlanViewV1): StepModel[] {
-  const byKey = new Map(plan.roles.map((role) => [role.key, role]));
-  const named = new Set<string>();
-  return plan.phases.map((phase) => ({
-    phase,
-    roles: (phase.agents ?? []).flatMap((key) => {
-      const role = byKey.get(key);
-      if (!role) return [];
-      const chip = !named.has(key);
-      named.add(key);
-      return [{ role, chip }];
-    }),
-  }));
-}
-
-/**
- * One step as a sentence: the models, then what they do ("Opus 5.5 drafts
- * the design"). A detail written as its own sentence takes the models after
- * its opening clause ("If either wants changes, Opus 5.5 revises …"), or at
- * its end when it has none.
- */
-function StepText({ step, chipFor }: { step: StepModel; chipFor: (role: WorkflowScriptRoleViewV1) => React.ReactNode }) {
-  const detail = step.phase.detail ?? step.phase.title;
-  const names = step.roles.map(({ role, chip }) => (
-    <React.Fragment key={role.key}>{chip ? chipFor(role) : <RoleName role={role} />}</React.Fragment>
-  ));
-  if (names.length === 0) return <span>{detail}</span>;
-  const joined = names.flatMap((name, index) => [
-    ...(index === 0 ? [] : [<React.Fragment key={`sep${index}`}>{index === names.length - 1 ? ' and ' : ', '}</React.Fragment>]),
-    name,
-  ]);
-  if (/^[a-z]/.test(detail)) return <span>{joined} {detail}</span>;
-  const clause = detail.indexOf(', ');
-  const rest = clause > 0 ? detail.slice(clause + 2) : '';
-  if (/^[a-z]/.test(rest)) return <span>{detail.slice(0, clause + 2)}{joined} {rest}</span>;
-  return <span>{detail} <span className="wf-plan-by">· {joined}</span></span>;
-}
-
-/** The card's kind, as the run card names it: the icon, with its name on hover. */
-export function PlanKindIcon({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
-  return <HoverTip label="Workflow plan"><span className="workflow-run-card__icon-wrap"><WorkflowIcon size={size} className="workflow-run-card__icon" /></span></HoverTip>;
-}
-
-/** A plan cancelled or replaced before Start: one line. */
-function CancelledPlan({ run }: { run: WorkflowRunDtoV1 }) {
-  const replaced = run.statusDetail === 'Replaced by a newer plan';
+/** A plan that never starts (cancelled, or replaced by a later one): one quiet row, as a finished run's. */
+export function GonePlanLine({ name, says, testId, phase }: { name: string; says: string; testId: string; phase?: string }) {
   return (
-    <article className="workflow-run-card wf-plan-card wf-plan-card--gone" data-testid="workflow-plan-card" data-phase="cancelled" aria-label={`Workflow plan ${run.name}, ${replaced ? 'replaced' : 'cancelled'}`}>
-      <PlanKindIcon />
-      <span className="wf-plan-title-inline">{run.name}</span>
-      <span className="wf-plan-gone">{replaced ? 'Replaced by a newer plan' : 'Plan cancelled'}</span>
+    <article className="wf-chat-rows wf-ended" data-testid={testId} data-phase={phase} aria-label={`Workflow plan ${name}, ${says}`}>
+      <WorkRow mark="stopped" spoken="">{workflowDisplayName(name)} <span className="wf-quiet">{says}</span></WorkRow>
     </article>
   );
 }
 
 /**
- * The card for a script run before Start: the plan while proposed, one line
+ * The card for a script run before Start: the plan while proposed, one row
  * once cancelled. From Start on the run is WorkflowRunCard's. Nothing
  * without the run's plan view.
  */
@@ -213,16 +152,18 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
 }) {
   const plan = run.scriptPlan;
   const ready = useReadyModels(identity.backendConnectionId, run.workspaceId);
-  const [picker, setPicker] = useState<{ role: string; anchor: HTMLElement } | null>(null);
+  const [picker, setPicker] = useState<{ role: string; step: number; anchor: HTMLElement } | null>(null);
   const closePicker = useCallback(() => setPicker(null), []);
   const [showScript, setShowScript] = useState(false);
   const scriptId = useId();
   if (!plan) return null;
-  if (plan.phase === 'cancelled') return <CancelledPlan run={run} />;
+  if (plan.phase === 'cancelled') {
+    return <GonePlanLine name={run.name} says={run.statusDetail === 'Replaced by a newer plan' ? 'replaced by a newer plan' : 'cancelled'} testId="workflow-plan-card" phase="cancelled" />;
+  }
   if (plan.phase !== 'proposed') return null;
   const controls = readOnly ? null : commands;
   const busy = !!pending;
-  const steps = stepsOf(plan);
+  const roles = new Map(plan.roles.map((role) => [role.key, role]));
   const unavailable = plan.roles.filter((role) => role.unavailable);
   const startBlocked = unavailable.length > 0;
   const start = () => {
@@ -252,67 +193,71 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
       />
     );
   };
-  const chipFor = (role: WorkflowScriptRoleViewV1) => (
-    <RoleChip
-      role={role}
-      open={picker?.role === role.key}
-      disabled={busy}
-      onToggle={controls ? (event) => {
-        // The picker hangs under the model's step, as wide as the step.
-        const anchor = event.currentTarget.closest<HTMLElement>('li') ?? event.currentTarget;
-        setPicker((value) => (value?.role === role.key ? null : { role: role.key, anchor }));
-      } : undefined}
-    />
-  );
+  const waits = plan.startRequested ? <span role="status">{WORKFLOW_START_REQUESTED_LABEL}</span>
+    : plan.needsStart && <span data-testid="workflow-plan-why">{plan.needsStart}</span>;
   return (
-    <article className="workflow-run-card wf-plan-card" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
-      aria-label={`Workflow plan ${run.name}${plan.startRequested ? '' : ', needs your Start'}`}>
-      <div className="workflow-run-card__top">
-        <PlanKindIcon size="lg" />
-        <h3 className="workflow-run-card__title">{workflowDisplayName(run.name)}</h3>
-        {!plan.startRequested && <NeedsYouChip />}
+    <article className="chat-ground wf-chat wf-plan" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
+      aria-label={`Workflow plan ${run.name}${plan.startRequested ? '' : ', needs your Start'}`} data-tap-target="true">
+      <div className="wf-chat-rows">
+        <WorkRow className="wf-chat-title" mark={plan.startRequested ? 'pending' : 'waiting'} spoken={plan.startRequested ? '' : 'Needs you'}
+          second={waits} secondTone={plan.startRequested ? 'muted' : 'waiting'}>
+          <span role="heading" aria-level={3}>{workflowDisplayName(run.name)}</span>
+        </WorkRow>
+        <ol className="wf-plan-steps">
+          {plan.phases.map((phase, step) => {
+            const models = (phase.agents ?? []).flatMap((key) => roles.get(key) ?? []);
+            return (
+              <li key={`${step}:${phase.title}`} data-testid="workflow-plan-step">
+                <WorkRow mark="pending" spoken="" end={models.length > 0 ? models.map((role, index) => (
+                  <RoleModel
+                    key={role.key}
+                    role={role}
+                    last={index === models.length - 1}
+                    open={picker?.role === role.key && picker.step === step}
+                    disabled={busy}
+                    onToggle={controls ? (event) => {
+                      // The picker hangs under the model's step, as wide as the step.
+                      const anchor = event.currentTarget.closest<HTMLElement>('li') ?? event.currentTarget;
+                      setPicker((value) => (value?.role === role.key && value.step === step ? null : { role: role.key, step, anchor }));
+                    } : undefined}
+                  />
+                )) : undefined}>
+                  {stepSays(phase)}
+                </WorkRow>
+                {picker?.step === step && <MenuPresence>{pickerFor(picker.role, picker.anchor)}</MenuPresence>}
+              </li>
+            );
+          })}
+        </ol>
       </div>
-      {plan.startRequested ? <p className="wf-plan-why" role="status">{WORKFLOW_START_REQUESTED_LABEL}</p>
-        : plan.needsStart && <p className="wf-plan-why" data-testid="workflow-plan-why">{plan.needsStart}</p>}
-      <ol className="wf-plan-steps">
-        {steps.map((step, index) => (
-          <li key={`${index}:${step.phase.title}`} className="wf-plan-step" data-testid="workflow-plan-step">
-            <span className="wf-plan-n" aria-hidden>{index + 1}</span>
-            <StepText step={step} chipFor={chipFor} />
-            {picker && step.roles.some(({ role, chip }) => chip && role.key === picker.role) && (
-              <MenuPresence>{pickerFor(picker.role, picker.anchor)}</MenuPresence>
-            )}
-          </li>
-        ))}
-      </ol>
       {startBlocked && !plan.startRequested && (
-        <p className="wf-plan-why" role="status">
+        <p className="wf-line" data-tone="waiting" role="status">
           {joinAnd(unavailable.map((role) => role.modelLabel))} can&apos;t run now. Pick another model to start.
         </p>
       )}
-      {showScript && plan.script && <div id={scriptId}><ScriptView plan={plan} /></div>}
-      <div className="wf-plan-actions">
-        {plan.script && (
-          <Button aria-expanded={showScript} aria-controls={showScript ? scriptId : undefined} onClick={() => setShowScript((value) => !value)}>
-            {showScript ? 'Hide script' : 'View script'}
-          </Button>
-        )}
-        <span className="wf-plan-origin" data-testid="workflow-plan-origin">{originLine(plan)}</span>
-        <span className="wf-plan-spacer" />
-        {controls && (
-          <>
-            <Button variant="ghost" busy={pending === 'cancel'} busyLabel="Cancelling…" disabled={busy && pending !== 'cancel'} aria-disabled={busy || undefined}
+      {(controls || plan.script) && (
+        <div className="wf-plan-actions">
+          {controls && !plan.startRequested && (
+            <Button variant="primary" size="decision" busy={pending === 'start'} busyLabel="Starting…" disabled={startBlocked || (busy && pending !== 'start')} aria-disabled={busy || startBlocked || undefined}
+              title={startBlocked ? 'Pick another model for the one that can’t run now' : undefined} onClick={start}>
+              Start
+            </Button>
+          )}
+          {controls && (
+            <Button size="decision" busy={pending === 'cancel'} busyLabel="Cancelling…" disabled={busy && pending !== 'cancel'} aria-disabled={busy || undefined}
               onClick={() => { if (!busy) controls.cancel(); }}>
               Cancel
             </Button>
-            {!plan.startRequested && <Button variant="primary" busy={pending === 'start'} busyLabel="Starting…" disabled={startBlocked || (busy && pending !== 'start')} aria-disabled={busy || startBlocked || undefined}
-              title={startBlocked ? 'Pick another model for the one that can’t run now' : undefined} onClick={start}>
-              Start
-            </Button>}
-          </>
-        )}
-      </div>
-      {error && <div role="alert" className="wf-plan-error">{error}</div>}
+          )}
+          {plan.script && (
+            <button type="button" className="wf-text-btn wf-plan-script-toggle" aria-expanded={showScript} aria-controls={showScript ? scriptId : undefined} onClick={() => setShowScript((value) => !value)}>
+              {showScript ? 'Hide script' : 'View script'}
+            </button>
+          )}
+        </div>
+      )}
+      {showScript && plan.script && <div id={scriptId}><ScriptView plan={plan} /></div>}
+      {error && <p role="alert" className="wf-line" data-tone="failed">{error}</p>}
     </article>
   );
 }

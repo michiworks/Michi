@@ -11,7 +11,7 @@ import { installMockApi } from '../fixtures/mockApi';
 // delegation cards, a run's permission ask, branch anchors, show_blocks and
 // ask_user cards, the turn's receipt ledger, and a workflow's changes and save
 // rows. The pane also shows a real show_blocks set, poll and stats.
-const CARD_ROOTS = ['workflow-run-card', 'agent-run-ask', 't-branch-anchors-list', 't-cb-card', 't-cb-stats', 'ask-card', 'receipt-ledger__list', 'wf-changes', 'wf-save'];
+const CARD_ROOTS = ['workflow-run-card', 'agent-run-ask', 't-branch-anchors-list', 't-cb-card', 't-cb-stats', 'ask-card', 'chat-ground', 'receipt-ledger__list', 'wf-changes', 'wf-save'];
 
 const pane = (page: Page, id: string) => page.locator(`.terminal-pane[data-node-id="${id}"]`);
 const answer = (page: Page, id: string) => pane(page, id).getByText(`The ${id} layout is ready for review.`);
@@ -232,8 +232,8 @@ test.describe('pane focus recede', () => {
       };
       const control = 'button, input, select, textarea, label, [role="button"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [contenteditable="true"]';
       const result = {
-        // Each card's own stylesheet reached it: its frame is drawn.
-        unstyled: probes.filter((card) => getComputedStyle(card).borderTopWidth !== '1px').map((card) => card.className),
+        // Each card's own stylesheet reached it: its frame is drawn, it has a ground, or it lays out as a card with neither does.
+        unstyled: probes.filter((card) => getComputedStyle(card).borderTopWidth !== '1px' && getComputedStyle(card).display === 'block' && alpha(getComputedStyle(card).backgroundColor) === 0).map((card) => card.className),
         opaqueCards: probes.filter((card) => alpha(getComputedStyle(card).backgroundColor) >= 1).map((card) => card.className),
         // Anything else the pane holds that paints the unsunk surface, controls aside.
         islands: [...root.querySelectorAll<HTMLElement>('*')]

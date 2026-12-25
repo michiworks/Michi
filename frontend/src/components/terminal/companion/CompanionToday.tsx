@@ -12,6 +12,7 @@ import {
   SpinnerIcon, WarningIcon, type IconComponent,
 } from '../icons';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import { needYou } from '../../../lib/needYou';
 import { useMinuteClock } from '../content/home/useMinuteClock';
 import { CompanionApiError, checkCompanionNow, disbandCompanionGroup, type CompanionSnapshot } from '../../../services/api/companion';
 import {
@@ -278,7 +279,7 @@ const NONE_ENDED = '';
  * answered since: their rows leave in the frame the permission slot and the
  * Needs you notice let them go (UX-AT-07), not a snapshot later.
  */
-function useItemsStillWaiting(items: readonly CompanionItemDto[]): readonly CompanionItemDto[] {
+export function useItemsStillWaiting(items: readonly CompanionItemDto[]): readonly CompanionItemDto[] {
   const select = React.useCallback((nodes: Record<string, ChatNodeState>) => {
     const ended = items.filter((item) => waitEndedHere(item, nodes)).map((item) => item.id);
     return ended.length > 0 ? ended.join('\n') : NONE_ENDED;
@@ -485,21 +486,13 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
         </div>
       )}
       <div className="companion-today__top">
-        {/* The desktop's head is a small heading, as the groups' are (owner 2026-12-23); a phone keeps its large count. */}
-        {phone ? (
-          <h3 className="companion-today__head" tabIndex={-1}>
-            {view.waiting.count > 0
-              ? <><span className="companion-today__count">{view.waiting.count}</span> need you</>
-              : companionTodayHeadline(0)}
-          </h3>
-        ) : (
-          <h3 className="companion-today__head t-small-heading" tabIndex={-1}
-            aria-label={view.waiting.count > 0 ? `Needs you, ${view.waiting.count}` : undefined}>
-            {view.waiting.count > 0
-              ? <>Needs you <span className="companion-today__count">{view.waiting.count}</span></>
-              : companionTodayHeadline(0)}
-          </h3>
-        )}
+        {/* A small heading, as the groups' are, on the desktop and the phone alike (owner 2026-12-23). */}
+        <h3 className="companion-today__head t-small-heading" tabIndex={-1}
+          aria-label={view.waiting.count > 0 ? `Needs you, ${view.waiting.count}` : undefined}>
+          {view.waiting.count > 0
+            ? <>Needs you <span className="companion-today__count">{view.waiting.count}</span></>
+            : companionTodayHeadline(0)}
+        </h3>
         <CompanionRefreshButton lastCheckAt={snapshot.status.lastCheckAt} running={!!check && check.finishedAt === null} clock={clock} />
         {foldable.length > 0 && (
           <button type="button" className="t-text-btn companion-fold-all" onClick={() => setOpen(allOpen ? new Set() : new Set(foldable))}>
@@ -513,7 +506,7 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
         <AnimatePresence initial={false}>{view.waiting.rows.map(row)}</AnimatePresence>
         {view.waiting.spill.length > 0 && (
           <Fold id={SPILL} className="companion-fold--spill" open={open.has(SPILL)} onToggle={toggle} mark={markOf(view.waiting.spill)}
-            summary={`${view.waiting.spillCount} more need you`}
+            summary={`${view.waiting.spillCount} more ${needYou(view.waiting.spillCount)}`}
             meta={view.waiting.spill.length === 1 ? '1 row' : `${view.waiting.spill.length} rows`}>
             <AnimatePresence initial={false}>{view.waiting.spill.map(row)}</AnimatePresence>
           </Fold>

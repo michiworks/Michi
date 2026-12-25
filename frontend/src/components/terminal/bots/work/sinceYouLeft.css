@@ -1,0 +1,24 @@
+/* Since you left, in a Bot's conversation (SinceYouLeft.tsx). Its rows are
+   Home's (homeCards.css .home-now); this is the row for what the Bot decided. */
+.work-since { padding-bottom: 24px; }
+.work-since .home-now__row { border: 0; background-color: transparent; font-family: var(--ui-font); cursor: pointer; }
+.work-since__head { color: var(--term-muted); font: 500 var(--fs-sm)/1.4 var(--ui-font); }
+.work-since__picked {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 10px;
+  align-items: start;
+  padding: 7px 0;
+  color: var(--term-fg);
+  font: 400 var(--fs-xl)/20px var(--ui-font);
+}
+.work-since__title { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.work-since__question { grid-column: 2; color: var(--term-muted); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
+.work-since__change { position: relative; margin: -3px -8px -3px 0; }
+.work-since__options { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.work-since__options .ui-btn { max-width: 100%; white-space: normal; text-align: left; }
+.work-since__facts { color: var(--term-muted); }
+@media (pointer: coarse) {
+  .work-since__change::after { content: ''; position: absolute; inset: -9px -4px; }
+  .work-since__options .ui-btn { min-height: 44px; }
+}

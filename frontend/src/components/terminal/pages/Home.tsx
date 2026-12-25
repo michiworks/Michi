@@ -19,19 +19,14 @@ import { HomeCardGrid, HomeCardGridSkeleton } from '../home/HomeCards';
 import { useHomeRecommendations } from '../../../state/prefs';
 import { ONBOARDING_CARDS } from '../home/onboardingCards';
 import { HomeNow } from '../home/HomeNow';
-import { HomeRecent } from '../home/HomeRecent';
-import { HomeWorkStrip } from '../home/HomeWorkStrip';
 import { navPageEvent } from '../../../state/appEvents';
 import { useBackendScope } from '../../../hooks/useBackendScope';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { companionIsOff, useCompanion } from '../../../state/companion/companionStore';
-import { useCompanionName } from '../../../state/companion/companionName';
 import { openCompanionPanel } from '../../../state/companion/companionPanel';
+import { companionWaitingItems } from '../../../state/companion/companionToday';
 import { homeGreetingText } from '../../../state/home/homeGreeting';
-import { selectHomeRecent, type HomeRecentThread } from '../../../state/home/homeRecent';
-import { homeConversationCounts, homeWorkCounts } from '../../../state/home/homeWork';
 import { sameHomeRows, selectHomeSinceYouLeft, selectHomeStillGoing, type HomeNowRow } from '../../../state/home/homeNow';
-import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { useTemporaryChatDraft } from '../../../state/temporaryChatDraft';
 import { loadChatHomeDocument, loadedChatHomeDocument } from '../home/useHomePreload';
@@ -69,15 +64,6 @@ function openSpacesHome() {
   navPageEvent.dispatch({ page: entryPageForArea('spaces', 'home') });
 }
 
-const sameRecent = (a: readonly HomeRecentThread[], b: readonly HomeRecentThread[]) => a.length === b.length
-  && a.every((thread, index) => {
-    const other = b[index]!;
-    return thread.treeId === other.treeId && thread.projectId === other.projectId && thread.title === other.title && thread.workspaceName === other.workspaceName
-      && thread.overview === other.overview && thread.running === other.running && thread.unread === other.unread
-      && thread.waiting === other.waiting && thread.backendConnectionId === other.backendConnectionId
-      && thread.startedByMichi === other.startedByMichi && thread.at === other.at;
-  });
-
 export default function TerminalHome({ onSubmitted }: HomeProps) {
   const { activeProject, projects, selectProject, hydrated, enterChatsWorkspace, activateTree, revealNode, focusedNodeId } = useChatStore();
 
@@ -110,24 +96,11 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
 
   // Michi on (Q44, Q47): on this computer's backend, with its snapshot, not paused. A remote counts as off.
   const companion = useCompanion();
-  const name = useCompanionName();
   const local = useBackendScope().connectionId === LOCAL_BACKEND_CONNECTION_ID;
   const michiOn = local && companion.availability === 'available' && !!companion.snapshot && !companionIsOff(companion);
-  const delegations = companion.snapshot?.delegations;
-  const michiStarted = useMemo(() => new Set((delegations ?? []).map((delegation) => delegation.nodeId)), [delegations]);
   const waitingNodes = useWaitingOnYouNodeIds();
-  const recentSelector = useCallback(
-    (nodesMap: Record<string, ChatNodeState>) => selectHomeRecent(liveProjects, nodesMap, { michiStarted, waitingNodes }),
-    [liveProjects, michiStarted, waitingNodes],
-  );
-  const recent = useStructuralSelector(recentSelector, sameRecent);
-  const workSelector = useCallback(
-    (nodes: Record<string, ChatNodeState>) => homeConversationCounts(liveProjects, nodes, clock, waitingNodes),
-    [liveProjects, clock, waitingNodes],
-  );
-  const work = useStructuralSelector(workSelector, (a, b) => a.running === b.running && a.doneToday === b.doneToday);
-  // The desktop lists what finished unread and what still runs (HomeNow); the phone keeps the strip and the cards.
-  const phone = usePhoneLayout();
+  // What waits on the person is Today's own count; what finished unread and what still runs are listed (HomeNow), on the desktop and the phone alike.
+  const waiting = michiOn && companion.snapshot ? companionWaitingItems(companion.snapshot.items, clock).length : 0;
   const sinceSelector = useCallback(
     (nodes: Record<string, ChatNodeState>) => selectHomeSinceYouLeft(liveProjects, nodes, focusedNodeId ?? null),
     [liveProjects, focusedNodeId],
@@ -145,11 +118,6 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
     revealNode(row.nodeId, { workspaceId: row.projectId });
     navPageEvent.dispatch({ page: 'dashboard' });
   }, [homeProject?.id, selectProject, activateTree, revealNode]);
-  const openThread = useCallback((thread: HomeRecentThread) => {
-    if (thread.projectId !== homeProject?.id) selectProject(thread.projectId);
-    activateTree(thread.treeId, thread.projectId);
-    navPageEvent.dispatch({ page: 'dashboard' });
-  }, [homeProject?.id, selectProject, activateTree]);
   const [setIndex, setSetIndex] = useState(0);
   // The topbar's switch: the chat this Home starts next is temporary.
   const temporary = useTemporaryChatDraft();
@@ -235,7 +203,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
     markUsed(card);
   };
 
-  // A new user gets the getting-started cards; otherwise the cards the user chose, or Michi's work and the latest conversations.
+  // A new user gets the getting-started cards; otherwise the cards the user chose, or what waits, what finished unread and what still runs.
   const onboarding = loaded && hydrated && !hasConversation && !homeCards.cardsCustomized;
   let grid: React.ReactNode = null;
   if (onboarding) {
@@ -267,19 +235,10 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
       />
     );
   } else if (loaded && hydrated) {
-    // The phone, direction B (Q44): Michi's work in one line while it is on, then the latest conversations.
-    // The desktop (owner 2026-12-23): what waits, what finished unread and what still runs, each a plain row.
-    grid = phone ? (
+    // Owner 2026-12-23, the same on the desktop and the phone: what waits, what finished unread and what still runs, each a plain row.
+    grid = (
       <div className="home-default">
-        {michiOn && companion.snapshot && (
-          <HomeWorkStrip name={name} counts={homeWorkCounts(companion.snapshot, clock, work)} onOpenToday={() => openCompanionPanel({ tab: 'today' })} />
-        )}
-        {recent.length > 0 && <HomeRecent threads={recent} now={clock} name={name} onOpen={openThread} />}
-      </div>
-    ) : (
-      <div className="home-default">
-        <HomeNow waiting={michiOn && companion.snapshot ? homeWorkCounts(companion.snapshot, clock, work).waiting : 0} since={since} going={going}
-          now={clock} onOpenToday={() => openCompanionPanel({ tab: 'today' })} onOpen={openRow} />
+        <HomeNow waiting={waiting} since={since} going={going} now={clock} onOpenToday={() => openCompanionPanel({ tab: 'today' })} onOpen={openRow} />
       </div>
     );
   }
@@ -312,7 +271,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
               <h1 className="home-default-headline">
                 Another road diverged in a yellow wood.
               </h1>
-            ) : <HomeGreeting greeting={greeting} now={clock} pending={pending} />}
+            ) : <HomeGreeting greeting={greeting} pending={pending} />}
           </LabelSwap>
         </div>
         <div className="home-compose">

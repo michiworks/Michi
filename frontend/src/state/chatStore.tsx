@@ -143,6 +143,7 @@ import {
   backgroundReplayCursor,
   nextTurnSeq,
   installBackendWorkspaceNode,
+  NEEDS_WHOLE_READ,
   readAndInstallNode,
   reconcileBackgroundWorkspaceSnapshot,
   type BackgroundReplayGap,
@@ -1367,6 +1368,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             gap: { ...gap, nodeId },
           });
           if (!result) throw new Error(`Durable workspace snapshot omitted ${gap.chatId}`);
+          if (result.needsWholeRead) return NEEDS_WHOLE_READ;
           commitBackendInstall(result);
           return result.cursor;
         },
@@ -1927,7 +1929,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         return reduceProject(project, {
           type: 'upsert-context',
           projectId,
-          context: { id: contextId ?? existing?.id, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent', ...(pageId ? { pageId } : {}) },
+          context: { id: contextId ?? existing?.id, name, filePath, size, type: artifactTypeForPath(filePath), kind: 'embedded', source: 'agent', origin: existing?.origin ?? { nodeId }, ...(pageId ? { pageId } : {}) },
         });
       }));
       notifyArtifactPage(projectId, pageId);
@@ -4032,6 +4034,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             nodeId,
             connectionId,
           });
+          if (result?.needsWholeRead) return NEEDS_WHOLE_READ;
           if (result) commitBackendInstall(result);
           return !!result;
         },

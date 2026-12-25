@@ -3,14 +3,15 @@
  * (`DurableMessageMetadata.startedFrom`): a Today item's work
  * (backend services/companion/itemWork.ts; `auto` when Michi took that step
  * itself, not the user's ✦), or the chat that spawned it as a child thread
- * (backend services/spawnChild.ts). Windows name the source over the
+ * (backend services/spawnChild.ts; `agentRun` when it is a Run the person
+ * opened as a chat, services/agentRunActions.ts). Windows name the source over the
  * message in place of "Michi started this turn". It only labels the
  * message: the turn stays Michi's for the rules that tell the user's turns
  * from Michi's (backend turnGuard.ts).
  */
 export type StartedFromSource =
   | { kind: 'today'; itemId: string; auto: boolean }
-  | { kind: 'thread'; fromNodeId: string; fromTitle: string };
+  | { kind: 'thread'; fromNodeId: string; fromTitle: string; agentRun?: true };
 
 const MAX_ID_CHARS = 200;
 const MAX_TITLE_CHARS = 200;
@@ -29,7 +30,7 @@ export function parseStartedFromSource(value: unknown): StartedFromSource | unde
     const fromNodeId = id(source.fromNodeId);
     if (!fromNodeId) return undefined;
     const fromTitle = typeof source.fromTitle === 'string' ? source.fromTitle.slice(0, MAX_TITLE_CHARS) : '';
-    return { kind: 'thread', fromNodeId, fromTitle };
+    return { kind: 'thread', fromNodeId, fromTitle, ...(source.agentRun === true ? { agentRun: true as const } : {}) };
   }
   return undefined;
 }

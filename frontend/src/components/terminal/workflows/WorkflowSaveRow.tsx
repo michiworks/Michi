@@ -1,6 +1,7 @@
 import { BusyLabel } from '../../ui/controls';
 import { useId, useState } from 'react';
 import type { WorkflowSaveDto } from 'michi-shared';
+import '../backgroundWork/workControls.css';
 import './workflowScript.css';
 
 /**

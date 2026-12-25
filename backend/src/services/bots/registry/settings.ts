@@ -4,7 +4,7 @@ import { getNode } from '../../repository/nodes';
 import { recordStructureChange } from '../../structureEvents';
 import { revokeNodePermissionTrust } from '../../chatPermissions';
 
-export { assertChatSettingsEditable, refuseBotSelection, refuseBotSettings, BotSettingsError } from './chatSettingsGuard';
+export { assertChatSettingsEditable, openOnBotSettings, refuseBotSettings, BotSettingsError } from './chatSettingsGuard';
 
 /** Extra provider field remains internal until the shared pending-profile contract grows it. */
 export type BotPendingProfile = PendingChatModelChange & { providerId?: string | null };
@@ -26,8 +26,13 @@ export function writeBotPermission(nodeId: string, tier: BotPermissionTier): voi
   revokeNodePermissionTrust(nodeId);
 }
 
-/** Task states whose open work finishes on the settings it started with (mock app.js:663). */
-export const BOT_OPEN_WORK_STATES = ['running', 'asking_bot', 'waiting_user'] as const;
+/** Makes a conversation a Bot's, on the Bot's permissions. Its model is the caller's to have set. */
+export function joinBot(nodeId: string, botId: string): void {
+  const bot = getDb().prepare('SELECT permission_tier FROM bots WHERE id=?').get(botId) as { permission_tier: BotPermissionTier } | undefined;
+  if (!bot) throw new Error('Bot not found');
+  getDb().prepare('UPDATE nodes SET bot_id=? WHERE id=?').run(botId, nodeId);
+  writeBotPermission(nodeId, bot.permission_tier);
+}
 
 /**
  * Brings one Bot conversation to its Bot's current model and tier, from its

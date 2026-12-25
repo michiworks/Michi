@@ -77,6 +77,7 @@ Agent Runs, Pages upkeep and Michi’s own conversation do not have these tools,
 | Custom Agents / Agent Runs | Settings › Experimental › Agent Runs (server pref `enableAgentRuns`, off by default); no restart. Turning it off prevents new Runs |
 | Workflows | Settings › Experimental › Workflows (off by default; needs Agent Runs); turning it off prevents new workflows |
 | Claude Code Mode | Settings › Experimental › Claude Code Mode (off by default): new Claude chats; a chat keeps the mode it started in |
+| Steps for longer work | Settings › Experimental › Steps for longer work (server pref `enableSteps`, off by default): in new chats the agent lists the steps of longer work and the reply shows them as one card; open a step to see what was done for it. Turning it off shows those replies as ordinary ones again. Not in Crew chats |
 
 A disabled or absent control may mean the current runtime does not expose that capability. Changing a default does not migrate all existing sessions.
 

@@ -1,310 +1,162 @@
-import { createContext, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
-import { botTaskKey, type BotTaskRef } from 'michi-shared';
-import {
-  BOT_FOCUS_MAIN, botBranchKey, botPanelBackPage, type BotPage, type BotPanel, type BotRouteAction, type BotRouteState,
-} from '../../../state/bots/botRoute';
-import type { PaneWidthMode } from '../../../state/paneLayout';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { botPageKey, botRouteZoomed, type BotRouteState, type BotSidePage } from '../../../state/bots/botRoute';
 import { PaneShownContext, createPaneShownStore, setPaneHidden, type PaneShownStore } from '../../../hooks/paneShown';
-import { HoverTip } from '../../ui/Popover';
-import { CloseIcon, ListChecksIcon } from '../icons';
+import { usePanelWidth } from '../../../state/prefs';
+import ResizeHandle from '../../ResizeHandle';
 import { useNoticeCornerBeside } from '../noticeCorner';
-import { PANE_REVEAL_MS, paneEntrance } from '../paneMotion';
-import { scrollStripTo } from '../paneReveal';
-import { usePaneLayout } from '../usePaneLayout';
+import { paneEntrance } from '../paneMotion';
+import { useElementWidth } from '../review/useElementWidth';
 import './botMode.css';
 
-/** Where a task or a branch shows: the right panel, a pane beside the main chat (a task only), or a phone page. */
-export type BotTaskPlacement = 'panel' | 'pane' | 'page';
-
-export interface BotTaskView {
-  placement: BotTaskPlacement;
-  /** In the panel: the page its Back returns to (Tasks, the ledger, the main chat, another task or a branch). Null elsewhere. */
-  backPage: BotPage | null;
-}
-
-/**
- * Where the task inside it shows, for its head: a pane's caption already
- * names the task, and a pane or a phone page has no Back or Close of its own,
- * so the head there is one row (BotTaskDetail).
- */
-export const BotTaskPlacementContext = createContext<BotTaskPlacement>('panel');
-
-/**
- * What Bot mode shows, filled by the lanes that own each part. The shell
- * decides only where each goes and which are on screen.
- */
+/** What Bot mode shows (botModeSlots.tsx); BotMode decides where each goes and which are on screen. */
 export interface BotModeSlots {
-  /** The Bot list: the sidebar on a desktop (the shell puts it there), the first page on a phone. */
-  botList: ReactNode;
-  /** The host Bot's main chat: a real conversation pane. */
-  mainChat: (botId: string) => ReactNode;
-  /** The main chat's caption: the Bot's mark and name. */
-  mainCaption?: (botId: string) => ReactNode;
-  /** A task: its header, Steps and conversation. */
-  task: (task: BotTaskRef, view: BotTaskView) => ReactNode;
-  /** A promoted task pane's caption: its title and whose it is. */
-  taskCaption?: (task: BotTaskRef) => ReactNode;
-  /** A branch of a Bot's conversation: what it came from and its conversation. */
-  branch: (nodeId: string, view: BotTaskView) => ReactNode;
-  /** The host Bot's Tasks. */
-  tasks: (botId: string) => ReactNode;
-  /** The host Bot's ledger. */
-  ledger: (botId: string) => ReactNode;
-  /** Before any Bot is chosen (a desktop's main area). */
-  empty?: ReactNode;
-}
-
-export interface BotModeLayout {
-  widthMode: PaneWidthMode;
-  defaultPaneWidth: number;
-  reduceMotion: boolean;
+  /** The first page on a phone. A desktop has it in the shell's sidebar. */
+  list: ReactNode;
+  /** A Bot's conversation under its caption. */
+  main: (botId: string) => ReactNode;
+  side: (page: BotSidePage) => ReactNode;
+  newBot: ReactNode;
+  /** A desktop's main area while there is no Bot to show. */
+  empty: ReactNode;
 }
 
 interface BotModeProps {
   route: BotRouteState;
-  dispatch: (action: BotRouteAction) => void;
-  /** The phone layout (usePhoneLayout): one page at a time. */
+  /** One page at a time (usePhoneLayout). */
   phone: boolean;
+  reduceMotion: boolean;
   slots: BotModeSlots;
-  layout: BotModeLayout;
 }
 
+/** The narrowest the right column and the main column get beside one another (botMode.css has the same two). */
+const SIDE_MIN = 360;
+const MAIN_MIN = 400;
+
 /**
- * Bot mode's main area. Desktop: the host Bot's main chat, the tasks promoted
- * beside it (panes keep their width and the strip scrolls sideways), and the
- * right panel: Tasks, the ledger, a task or a branch. Phone: one page of the
- * route's stack; Back is the shell's.
+ * Bot mode's main area. Desktop: the Bot's conversation, and on its right the
+ * last page opened; zoomed, the list of tasks stands beside the page opened
+ * from it. Phone: one page at a time; Back is the shell's.
  */
 export function BotMode(props: BotModeProps) {
   return props.phone ? <BotModePhone {...props} /> : <BotModeDesktop {...props} />;
 }
 
-const MAIN_PANE = 'main';
-const NO_WIDTHS: readonly (number | undefined)[] = [];
-
-const panelEntryId = (panel: BotPanel) => (panel.kind === 'task' ? `panel:${botTaskKey(panel.task)}`
-  : panel.kind === 'branch' ? `panel:${botBranchKey(panel.nodeId)}` : `panel:${panel.kind}`);
-const PANEL_LABEL: Record<BotPanel['kind'], string> = { tasks: 'Tasks', ledger: 'Ledger', task: 'Task', branch: 'Branch' };
-
-/**
- * What arrives after the first render fades in over 120ms without moving
- * (paneMotion.ts); its frame is whole in the first frame. What is there at
- * mount renders settled, and reduced motion has no fade.
- */
-function useEntrances(root: RefObject<HTMLElement | null>, ids: readonly string[], reduceMotion: boolean) {
-  const previous = useRef<readonly string[] | null>(null);
-  // The same ids in a new array are not a change.
-  const key = ids.join('\n');
+function BotModeDesktop({ route, slots, reduceMotion }: BotModeProps) {
+  const { botId, making, side } = route;
+  const root = useRef<HTMLDivElement>(null);
+  const sideRef = useRef<HTMLElement>(null);
+  const pages = making || !botId ? [] : side.map((page) => ({ id: botPageKey(page), kind: page.kind, content: slots.side(page) }));
+  const open = pages.length > 0;
+  // One width for whatever is on the right, so the line between the two stays put as pages change.
+  const saved = usePanelWidth('bot-side');
+  const room = useElementWidth(root, open);
+  // Zoomed, or with no room for two, the page lies over the main column, which stays laid out under it.
+  const solo = open && room > 0 && room < SIDE_MIN + MAIN_MIN;
+  const zoomed = botRouteZoomed(route);
+  const covers = open && (solo || zoomed);
+  const split = zoomed && !solo && side.length > 1 && side[0].kind === 'tasks';
+  const mainRef = useRef<HTMLElement>(null);
+  const [mainShown] = useState(createPaneShownStore);
   useLayoutEffect(() => {
-    const before = previous.current;
-    previous.current = key ? key.split('\n') : [];
-    if (!before || reduceMotion) return;
-    for (const surface of root.current?.querySelectorAll<HTMLElement>('[data-bot-entry]') ?? []) {
-      const id = surface.dataset.botEntry ?? '';
-      if (before.includes(id) || typeof surface.animate !== 'function') continue;
-      const { frames, duration, easing } = paneEntrance();
-      surface.animate(frames, { duration, easing });
-    }
-  }, [key, reduceMotion, root]);
-}
-
-function BotModeDesktop({ route, dispatch, slots, layout: { widthMode, defaultPaneWidth, reduceMotion } }: BotModeProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const stripRef = useRef<HTMLDivElement>(null);
-  const { hostBotId, panel, panes, focus } = route;
-  // One array for as long as the same panes are open: the strip's layout and its reveal compare it by identity.
-  const paneKeys = panes.map(botTaskKey).join('\n');
-  const paneIds = useMemo(() => (paneKeys ? [MAIN_PANE, ...paneKeys.split('\n')] : [MAIN_PANE]), [paneKeys]);
-  const strip = usePaneLayout(stripRef, {
-    paneIds, customWidths: NO_WIDTHS, mode: widthMode, defaultPaneWidth, enabled: !!hostBotId,
-  });
-  const focusedPane = focus === BOT_FOCUS_MAIN ? MAIN_PANE : focus;
-
-  // The pane that takes focus shows whole. One that has just opened is scrolled to over time; the rest land at once.
-  const lastReveal = useRef<{ focused: string; ids: readonly string[]; ready: boolean } | null>(null);
-  const stopReveal = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => {
-    const previous = lastReveal.current;
-    lastReveal.current = { focused: focusedPane, ids: paneIds, ready: strip.ready };
-    const element = stripRef.current;
-    const index = paneIds.indexOf(focusedPane);
-    if (!element || !strip.ready || index < 0) return;
-    if (previous?.ready && previous.focused === focusedPane && previous.ids === paneIds) return;
-    stopReveal.current?.();
-    stopReveal.current = null;
-    const left = strip.positions[index];
-    const right = left + strip.widths[index];
-    let to = element.scrollLeft;
-    if (right > to + element.clientWidth) to = right - element.clientWidth;
-    if (left < to) to = left;
-    if (Math.abs(to - element.scrollLeft) < 0.5) return;
-    const opened = !!previous?.ready && !previous.ids.includes(focusedPane);
-    if (opened && !reduceMotion) stopReveal.current = scrollStripTo(element, to, PANE_REVEAL_MS, () => {});
-    else element.scrollLeft = to;
-  }, [focusedPane, paneIds, strip.ready, strip.positions, strip.widths, reduceMotion]);
-  useLayoutEffect(() => () => { stopReveal.current?.(); }, []);
-
-  const entryIds = useMemo(
-    () => (hostBotId ? [`main:${hostBotId}`, ...paneIds.slice(1), ...(panel ? [panelEntryId(panel)] : [])] : []),
-    [hostBotId, paneIds, panel],
-  );
-  useEntrances(rootRef, entryIds, reduceMotion);
-
-  // The shell's Needs you notice sits left of the panel, not over its head and its list.
-  const panelRef = useRef<HTMLElement>(null);
-  useNoticeCornerBeside(panelRef, !!hostBotId && !!panel);
-
-  if (!hostBotId) {
-    return <div ref={rootRef} className="bot-mode chat-bubbles" data-layout="desktop"><div className="bot-mode__empty">{slots.empty}</div></div>;
-  }
-  const panelFocus = panel?.kind === 'task' ? () => dispatch({ type: 'focus', target: panel.task })
-    : panel?.kind === 'branch' ? () => dispatch({ type: 'focus', target: { nodeId: panel.nodeId } }) : undefined;
+    setPaneHidden(mainShown, covers, true, !!mainRef.current?.contains(document.activeElement));
+  }, [covers, mainShown]);
+  useEntrances(root, reduceMotion);
+  // The shell's notices sit left of the column, not over its head. One that fills the area has nothing on its left.
+  useNoticeCornerBeside(sideRef, open && !covers);
   return (
-    <div ref={rootRef} className="bot-mode bot-mode--panes chat-bubbles" data-layout="desktop">
-      <div
-        ref={stripRef}
-        className="bot-mode__strip hide-sb"
-        style={{ gridTemplateColumns: strip.gridTemplateColumns, overflowX: strip.overflow ? 'auto' : 'hidden', paddingRight: strip.paddingRight }}
-      >
-        <section
-          className="bot-mode__pane"
-          data-bot-pane={MAIN_PANE}
-          data-focused={focusedPane === MAIN_PANE || undefined}
-          aria-label="Main chat"
-          style={strip.paneStyles[0]}
-          onMouseDown={() => dispatch({ type: 'focus', target: BOT_FOCUS_MAIN })}
-          onFocus={() => dispatch({ type: 'focus', target: BOT_FOCUS_MAIN })}
-        >
-          <header className="bot-mode__caption">
-            <span className="bot-mode__caption-title">{slots.mainCaption?.(hostBotId)}</span>
-            {!panel && <TasksButton onClick={() => dispatch({ type: 'openPanel', panel: 'tasks' })} />}
-          </header>
-          <div className="bot-mode__body" data-bot-entry={`main:${hostBotId}`}>{slots.mainChat(hostBotId)}</div>
-        </section>
-        {panes.map((task, index) => {
-          const id = botTaskKey(task);
-          return (
-            <section
-              key={id}
-              className="bot-mode__pane"
-              data-bot-pane={id}
-              data-focused={focusedPane === id || undefined}
-              aria-label="Task"
-              style={strip.paneStyles[index + 1]}
-              onMouseDown={() => dispatch({ type: 'focus', target: task })}
-              onFocus={() => dispatch({ type: 'focus', target: task })}
-            >
-              <header className="bot-mode__caption">
-                <span className="bot-mode__caption-title">{slots.taskCaption?.(task)}</span>
-                <HoverTip label="Close pane">
-                  <button type="button" className="t-icon-btn" aria-label="Close pane" onClick={() => dispatch({ type: 'closePane', task })}>
-                    <CloseIcon />
-                  </button>
-                </HoverTip>
-              </header>
-              <div className="bot-mode__body" data-bot-entry={id}>
-                <BotTaskPlacementContext.Provider value="pane">{slots.task(task, { placement: 'pane', backPage: null })}</BotTaskPlacementContext.Provider>
-              </div>
+    <div ref={root} className="bot-mode chat-bubbles" data-layout="desktop" data-side={covers ? (solo ? 'solo' : 'zoomed') : undefined}>
+      {making ? <div className="bot-mode__fill" data-bot-entry="new">{slots.newBot}</div>
+        : !botId ? <div className="bot-mode__empty">{slots.empty}</div> : (
+          <>
+            <section ref={mainRef} className="bot-mode__main" data-bot-pane="main" aria-label="Main chat" inert={covers || undefined}>
+              <PaneShownContext.Provider value={mainShown}>
+                <div key={botId} className="bot-mode__fill" data-bot-entry={`bot:${botId}`}>{slots.main(botId)}</div>
+              </PaneShownContext.Provider>
             </section>
-          );
-        })}
-      </div>
-      {panel && (
-        <aside
-          ref={panelRef}
-          className="bot-mode__panel"
-          data-bot-panel={panel.kind}
-          aria-label={PANEL_LABEL[panel.kind]}
-          // A task's or a branch's conversation in the panel takes focus as a pane does; the lists have none to take.
-          onMouseDown={panelFocus}
-          onFocus={panelFocus}
-        >
-          <div className="bot-mode__body" data-bot-entry={panelEntryId(panel)}>
-            {panel.kind === 'tasks' ? slots.tasks(hostBotId)
-              : panel.kind === 'ledger' ? slots.ledger(hostBotId)
-              : panel.kind === 'branch' ? slots.branch(panel.nodeId, { placement: 'panel', backPage: botPanelBackPage(route) })
-              : slots.task(panel.task, { placement: 'panel', backPage: botPanelBackPage(route) })}
-          </div>
-        </aside>
-      )}
+            {open && (
+              <aside ref={sideRef} className="bot-mode__side" aria-label="Details" data-split={split || undefined} style={covers || !saved?.width ? undefined : { width: saved.width }}>
+                <PageStack pages={pages} split={split} />
+                {saved && !covers && (
+                  <ResizeHandle paneRef={sideRef} side="left" label="Resize details" min={SIDE_MIN} max={() => (root.current?.clientWidth ?? 0) - MAIN_MIN}
+                    onResize={(width) => saved.set(Math.min(width, Math.max(SIDE_MIN, (root.current?.clientWidth ?? width + MAIN_MIN) - MAIN_MIN)))}
+                    onReset={saved.reset} />
+                )}
+              </aside>
+            )}
+          </>
+        )}
     </div>
   );
 }
 
-function TasksButton({ onClick }: { onClick: () => void }) {
-  return (
-    <HoverTip label="Tasks">
-      <button type="button" className="t-icon-btn" aria-label="Tasks" onClick={onClick}>
-        <ListChecksIcon />
-      </button>
-    </HoverTip>
-  );
+function BotModePhone({ route: { botId, inside, making, side }, slots, reduceMotion }: BotModeProps) {
+  const root = useRef<HTMLDivElement>(null);
+  useEntrances(root, reduceMotion);
+  const pages: StackPage[] = [{ id: 'list', kind: 'list', content: slots.list }];
+  if (botId && inside) {
+    pages.push({ id: `bot:${botId}`, kind: 'chat', content: slots.main(botId) });
+    for (const page of side) pages.push({ id: botPageKey(page), kind: page.kind, content: slots.side(page) });
+  }
+  if (making) pages.push({ id: 'new', kind: 'new', content: slots.newBot });
+  return <div ref={root} className="bot-mode chat-bubbles" data-layout="phone"><PageStack pages={pages} phone /></div>;
 }
 
-const BOT_LIST_PAGE = 'bots';
-const pageId = (page: BotPage) => (page.kind === 'task' ? `task:${botTaskKey(page.task)}`
-  : page.kind === 'branch' ? botBranchKey(page.nodeId) : page.kind);
+interface StackPage { id: string; kind: string; content: ReactNode }
 
 /**
- * One page at a time. The pages under the top one stay mounted and hidden, so
- * Back finds each as it was left: its scroll, its draft, what it had open.
+ * Pages over one another, the last one showing. Those under it stay mounted
+ * and hidden, so Back finds each as it was left: its scroll, its draft, what
+ * it had open. A hidden page's conversation stops its work and does not count
+ * as shown (hooks/paneShown.ts, state/bots/botModeShown.ts). `split`: the
+ * first one shows too, beside the last.
  */
-function BotModePhone({ route, dispatch, slots }: BotModeProps) {
-  const { hostBotId, stack } = route;
-  // Without a host there is nothing above the Bot list to show.
-  const pages = hostBotId ? stack : [];
-  const shownId = pages.length ? pageId(pages[pages.length - 1]) : BOT_LIST_PAGE;
-  const pageRefs = useRef(new Map<string, HTMLElement>());
-  // A hidden page's conversation stops its work as a hidden phone pane does (hooks/paneShown.ts).
+function PageStack({ pages, phone = false, split = false }: { pages: readonly StackPage[]; phone?: boolean; split?: boolean }) {
+  const elements = useRef(new Map<string, HTMLElement>());
   const shown = useRef(new Map<string, PaneShownStore>());
-  const shownStore = (id: string): PaneShownStore => {
+  const storeOf = (id: string): PaneShownStore => {
     let store = shown.current.get(id);
     if (!store) shown.current.set(id, store = createPaneShownStore());
     return store;
   };
-  const ids = [BOT_LIST_PAGE, ...pages.map(pageId)].join('\n');
+  const top = pages[pages.length - 1]?.id;
+  const list = split ? pages[0]?.id : undefined;
+  const ids = pages.map((page) => page.id).join('\n');
   useLayoutEffect(() => {
     const live = new Set(ids.split('\n'));
     for (const [id, store] of shown.current) {
       if (!live.has(id)) shown.current.delete(id);
-      else setPaneHidden(store, id !== shownId, true, !!pageRefs.current.get(id)?.contains(document.activeElement));
+      else setPaneHidden(store, id !== top && id !== list, true, !!elements.current.get(id)?.contains(document.activeElement));
     }
-  }, [ids, shownId]);
-
-  const page = (id: string, kind: string, content: ReactNode) => (
+  }, [ids, top, list]);
+  return pages.map(({ id, kind, content }) => (
     <div
       key={id}
-      ref={(element) => { if (element) pageRefs.current.set(id, element); else pageRefs.current.delete(id); }}
+      ref={(element) => { if (element) elements.current.set(id, element); else elements.current.delete(id); }}
       className="bot-mode__page"
-      data-bot-page={kind}
-      data-shown={id === shownId || undefined}
-      aria-hidden={id !== shownId || undefined}
-      inert={id !== shownId || undefined}
+      data-bot-entry={id}
+      // Where the window looks for a conversation Bot mode has up (state/attention/targetVisibility.ts).
+      {...{ [phone ? 'data-bot-page' : 'data-bot-panel']: kind }}
+      data-shown={id === top || id === list || undefined}
+      aria-hidden={(id !== top && id !== list) || undefined}
+      inert={(id !== top && id !== list) || undefined}
     >
-      <PaneShownContext.Provider value={shownStore(id)}>{content}</PaneShownContext.Provider>
+      <PaneShownContext.Provider value={storeOf(id)}>{content}</PaneShownContext.Provider>
     </div>
-  );
-  return (
-    <div className="bot-mode chat-bubbles" data-layout="phone">
-      {page(BOT_LIST_PAGE, BOT_LIST_PAGE, slots.botList)}
-      {hostBotId && pages.map((entry) => page(pageId(entry), entry.kind,
-        entry.kind === 'chat' ? (
-          <>
-            <header className="bot-mode__caption">
-              <span className="bot-mode__caption-title">{slots.mainCaption?.(hostBotId)}</span>
-              <TasksButton onClick={() => dispatch({ type: 'openPanel', panel: 'tasks' })} />
-            </header>
-            <div className="bot-mode__body">{slots.mainChat(hostBotId)}</div>
-          </>
-        ) : entry.kind === 'tasks' ? slots.tasks(hostBotId)
-          : entry.kind === 'ledger' ? slots.ledger(hostBotId)
-          : (
-            <BotTaskPlacementContext.Provider value="page">
-              {entry.kind === 'branch' ? slots.branch(entry.nodeId, { placement: 'page', backPage: null })
-                : slots.task(entry.task, { placement: 'page', backPage: null })}
-            </BotTaskPlacementContext.Provider>
-          ),
-      ))}
-    </div>
-  );
+  ));
+}
+
+/** What arrives after the first render fades in without moving (paneMotion.ts); what is there at mount is settled. */
+function useEntrances(root: RefObject<HTMLElement | null>, reduceMotion: boolean) {
+  const known = useRef<ReadonlySet<string> | null>(null);
+  useLayoutEffect(() => {
+    const before = known.current;
+    const entries = [...root.current?.querySelectorAll<HTMLElement>('[data-bot-entry]') ?? []];
+    known.current = new Set(entries.map((entry) => entry.dataset.botEntry ?? ''));
+    if (!before || reduceMotion) return;
+    for (const entry of entries) {
+      if (before.has(entry.dataset.botEntry ?? '') || typeof entry.animate !== 'function') continue;
+      const { frames, duration, easing } = paneEntrance();
+      entry.animate(frames, { duration, easing });
+    }
+  });
 }

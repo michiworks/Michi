@@ -54,9 +54,10 @@ export function useTerminalChoices(target: TerminalTarget | null) {
 }
 
 /** Why Terminal is off here, under the choice that names it. */
-export function TerminalOffNote({ off, ...rest }: { off: TerminalListResponse } & Omit<React.HTMLAttributes<HTMLDivElement>, 'role' | 'children'>) {
+export function TerminalOffNote({ off, style, ...rest }: { off: TerminalListResponse } & Omit<React.HTMLAttributes<HTMLDivElement>, 'role' | 'children'>) {
   return (
-    <div role="note" {...rest}>
+    // The backend's reason can name a folder longer than the pane is wide.
+    <div role="note" {...rest} style={{ overflowWrap: 'anywhere', ...style }}>
       {off.reason === 'phone-off'
         ? <>Terminals run on the machine Michi runs on, with your account, so the phone access link can&apos;t open them unless you allow it. Turn on <strong>Settings › Phone access › Terminal</strong> on your computer.</>
         : off.message}

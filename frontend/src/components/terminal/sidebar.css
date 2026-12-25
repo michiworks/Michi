@@ -47,14 +47,15 @@
 .sb-inner-state[data-inner-state='running'] { background: var(--term-run); }
 
 /* Chat's section labels are shared by every area; geometry comes from Sidebar.
+   A phone's list of Bots lies outside it and has rail.css's edges, as its rows do.
    Sentence case ("Pinned", "Projects"), like the rest of the sidebar's text. */
 .sidebar-section-label,
 .area-side__section {
   position: relative;
   display: flex;
   align-items: center;
-  padding: var(--sb-section-padding);
-  margin-top: var(--sb-section-top);
+  padding: var(--sb-section-padding, 0 16px 5px 20px);
+  margin-top: var(--sb-section-top, 8px);
   font-family: var(--ui-font);
   font-size: var(--fs-sm);
   font-weight: 400;
@@ -127,12 +128,9 @@
   flex: none;
   width: 26px;
   height: 26px;
-  color: var(--term-mid);
-}
-/* The desktop row's + rests faint, as the top bar's glyphs do (owner
-   2026-12-23). :where() keeps the rule as light as the one above, so the
-   icon button's hover, press and focus still colour it. */
-:where(.sidebar-view-bar[data-new-thread]) .sidebar-view-search {
+  /* Faint at rest, as the top bar's glyphs are (owner 2026-12-23): the
+     desktop row's +, and the phone drawer's Search and New thread. One class
+     deep, so the icon button's hover, press and focus still colour it. */
   color: var(--term-faint);
 }
 .sidebar-view-search + .sidebar-view-search {
@@ -427,6 +425,18 @@
 /* On a card's second line it follows the workspace name, at that line's size. */
 [data-row-workspace] > .sb-attn {
   font-size: inherit;
+}
+/* A question there is as long as it is written: it takes what the workspace
+   name leaves, and the name keeps to under half the line. */
+[data-row-workspace][data-asks] > .sb-attn {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-row-workspace][data-asks] > .sb-workspace-name {
+  flex-shrink: 0;
+  max-width: 45%;
 }
 .sb-attn-sep {
   flex: none;

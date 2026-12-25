@@ -441,8 +441,8 @@ export function createPagesMockController(): PagesMockController {
           return json(route, { error: { code: 'stale_revision', message: 'Database revision changed' } }, 409).then(() => true);
         }
         const ops = Array.isArray(body.ops) ? body.ops as Array<Record<string, unknown>> : [];
-        // A task database is edited as Michi does it: every op, row revisions, and a batch Undo can put back.
-        if (database.role === 'tasks') {
+        // A task database, and any database's columns and views, are edited as Michi does it: every op, row revisions, and a batch Undo can put back.
+        if (database.role === 'tasks' || ops.some((op) => !String(op.op).startsWith('row.'))) {
           const result = applyPageDatabaseOps(database, ops as unknown as PageDatabaseEditOp[], {
             actor: 'user', revision: database.revision + 1, now: now + database.revision, newId: (prefix) => `${prefix}-${++databaseCounter}`,
           });

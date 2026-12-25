@@ -1,113 +1,61 @@
 /*
- * Bot mode's main area (BotMode.tsx). Layout only: what each region holds
- * brings its own look.
+ * Bot mode's main area (BotMode.tsx): where each part goes, and the caption
+ * over a conversation. What a part holds brings its own look.
  */
 .bot-mode {
-  /* The right panel: its two lists, and a task's or a branch's conversation. */
-  --bot-panel-width: 340px;
-  --bot-panel-task-width: 420px;
-  --bot-caption-height: 40px;
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
+  gap: var(--term-dashboard-gap, 0px);
   position: relative;
-  background: var(--term-pane-bg, var(--term-surface));
   color: var(--term-fg);
   font-family: var(--ui-font);
 }
-
-/* With a Bot open, its panes and the right panel stand apart by the strip's
-   gap, which the one after casts the frame's line over, as on the Dashboard
-   (index.css --term-pane-line). */
-.bot-mode--panes {
-  gap: var(--term-dashboard-gap, 0px);
-  background: transparent;
+.bot-mode__main,
+.bot-mode__fill {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--term-pane-bg, var(--term-surface));
 }
-.bot-mode__strip > .bot-mode__pane + .bot-mode__pane,
-.bot-mode--panes > .bot-mode__panel {
+.bot-mode__side {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  /* Half, until its left edge is dragged. BotMode.tsx has the same two limits. */
+  width: calc(50% - var(--term-dashboard-gap, 0px) / 2);
+  min-width: 360px;
+  max-width: calc(100% - 400px);
+  min-height: 0;
+  /* The strip's gap is the line between them, as on the Dashboard (index.css --term-pane-line). */
   box-shadow: calc(-1 * var(--term-dashboard-gap, 0px)) 0 0 var(--term-pane-line, transparent);
 }
-
+/* Filling the area: zoomed, or with no room for two. The main column stays laid out under it, so it is where it was on return. */
+.bot-mode[data-side] > .bot-mode__side { position: absolute; inset: 0; width: auto; max-width: none; box-shadow: none; }
+.bot-mode[data-side] > .bot-mode__main { visibility: hidden; }
+.bot-mode[data-side='solo'] .bot-mode__zoom { display: none; }
+/* The list of tasks, zoomed, and the page opened from it. */
+.bot-mode__side[data-split] > .bot-mode__page:first-child { right: auto; width: 460px; }
+.bot-mode__side[data-split] > .bot-mode__page:not(:first-child) { left: 460px; border-left: 1px solid var(--term-line); }
+/* A page's text keeps a column to read, 900px and its sides, in a column wider than that. */
+.bot-mode__side .page-pane .branches-layout { box-sizing: border-box; width: 100%; max-width: 948px; margin-inline: auto; }
 .bot-mode__empty {
   flex: 1;
   min-width: 0;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
   padding: 24px;
+  background: var(--term-pane-bg, var(--term-surface));
   color: var(--term-muted);
   font-size: var(--fs-xl);
 }
 
-/* The main chat and the tasks beside it: each keeps its width, and the strip scrolls sideways. */
-.bot-mode__strip {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  grid-auto-rows: minmax(0, 1fr);
-  gap: var(--term-dashboard-gap, 0px);
-  padding: var(--term-dashboard-padding, 0px);
-  box-sizing: border-box;
-  overflow-y: hidden;
-}
-
-.bot-mode__pane {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--term-pane-bg, var(--term-surface));
-  overflow: clip;
-}
-
-.bot-mode__caption {
-  flex: none;
-  height: var(--bot-caption-height);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 var(--pane-gutter, 16px);
-  box-sizing: border-box;
-  color: var(--term-muted);
-  font-size: var(--fs-lg);
-}
-.bot-mode__pane[data-focused] .bot-mode__caption { color: var(--term-fg); }
-.bot-mode__caption-title {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.bot-mode__caption .t-icon-btn { color: var(--term-mid); }
-
-.bot-mode__body {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.bot-mode__panel {
-  flex: none;
-  /* Beside a narrow main area it gives way before the chat does. */
-  width: min(var(--bot-panel-width), 50%);
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--term-surface);
-}
-.bot-mode__panel[data-bot-panel='task'],
-.bot-mode__panel[data-bot-panel='branch'] { width: min(var(--bot-panel-task-width), 50%); }
-
-/* Phone: the pages of the stack lie over one another and only the top one shows. */
-.bot-mode[data-layout='phone'] { display: block; }
+/* Pages lie over one another and only the last one shows. */
 .bot-mode__page {
   position: absolute;
   inset: 0;
@@ -115,36 +63,44 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--term-pane-bg, var(--term-surface));
+  background: var(--term-surface);
   visibility: hidden;
 }
 .bot-mode__page[data-shown] { visibility: visible; }
-.bot-mode__page[data-bot-page='bots'],
-.bot-mode__page[data-bot-page='tasks'],
-.bot-mode__page[data-bot-page='ledger'] {
-  background: var(--term-surface);
-}
-.bot-mode[data-layout='phone'] .bot-mode__caption {
-  /* A touch target's height (mobile.css). */
-  --bot-caption-height: 44px;
-  font-size: var(--fs-xl);
-}
-.bot-mode[data-layout='phone'] .bot-mode__caption .t-icon-btn { min-width: 40px; min-height: 40px; }
 
-/* A caption's Bot or task: its mark and name, then whose it is when another Bot's. */
-.bot-mode__who {
-  display: inline-flex;
+.bot-mode__caption {
+  flex: none;
+  height: 44px;
+  display: flex;
   align-items: center;
   gap: 8px;
+  padding: 0 10px 0 16px;
+  box-sizing: border-box;
+  font-size: var(--fs-xl);
+}
+.bot-mode__caption > .t-icon-btn { flex: none; min-width: 30px; min-height: 30px; color: var(--term-muted); }
+.bot-mode__caption > .t-icon-btn[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+.bot-mode__caption > .t-icon-btn:first-child { margin-left: -8px; }
+.bot-mode__caption > .t-icon-btn:last-child,
+.bot-mode__actions { margin-left: auto; }
+.bot-mode__actions { flex: none; display: flex; gap: 2px; }
+.bot-mode__actions > .t-icon-btn { min-width: 30px; min-height: 30px; color: var(--term-muted); }
+.bot-mode__actions > .t-icon-btn[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+.bot-mode__made { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bot-mode__name,
+.bot-mode__place > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-mode__under { min-width: 0; overflow: hidden; color: var(--term-muted); font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.bot-mode__name { margin: 0; font-size: inherit; font-weight: 600; }
+.bot-mode__place {
   min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  color: var(--term-mid);
+  font-size: var(--fs-md);
 }
-.bot-mode__who-name {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.bot-mode__who-owner {
-  flex: none;
-  color: var(--term-muted);
-}
+.bot-mode__place > svg { flex: none; color: var(--term-muted); }
+
+.bot-mode[data-layout='phone'] .bot-mode__caption { padding-right: 4px; }
+.bot-mode[data-layout='phone'] .bot-mode__caption > .t-icon-btn { min-width: 44px; min-height: 44px; }

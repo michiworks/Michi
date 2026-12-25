@@ -69,7 +69,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 | Page | 块文档、数据库或看板 | Page / Pages | space, Spaces | 注释和类型残留 spaces |
 | Home | 问候 + composer 的入口页 | Home | — | 一词三义：Pages Home → Pages；workspace home → Overview |
 | Michi（Companion） | 常驻后台 agent，显示为它的名字；⌘J 面板 | 名字（默认 Michi） | your agent, Meta agent, Pages Assistant, Companion | 至少 6 个名字 |
-| Michi's work | Home 上 Michi 在做 / 在等 / 今天做完的一条 | Michi's work（只指 Home 条） | — | 权限文档里还指"Michi 发起的 turn"（`backend/src/docs/permissions.md`）→ 那一义在界面写 Started by Michi |
+| Michi's work | Home 上 Michi 在做 / 在等 / 今天做完的一条（2026-12-23 起桌面和手机的首页都没有这一条了） | Michi's work（只指 Home 条） | — | 权限文档里还指"Michi 发起的 turn"（`backend/src/docs/permissions.md`）→ 那一义在界面写 Started by Michi |
 | Check-in | Michi 定期复查并整理 Today 的一次运行 | check-in | — | — |
 | Pages upkeep | Michi 在对话安静后维护 Pages 的后台运行 | Pages upkeep（Settings › Michi 的分区标题是 Pages） | Pages 维护 | — |
 | Today | 等你处理的收件箱 | Today；状态词 Needs you | Waiting on you, On your plate | 同一概念四种说法 |
@@ -99,7 +99,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-IA-01** 每个对象只有一个"家"，其余入口都是指向它的链接。[DI][MESS]
 - 已定（owner 2026-11-26）：暂不加侧栏入口，Trash、Archived 从 Settings 进入即可。
-- Michi：thread 的家是侧栏 workspace 树；Map、⌘K、Today、Home 卡片只跳过去。Home 是入口页：问候、composer、Start here 卡，桌面上再加「N need you」一行、Since you left、Still going（2026-12-23），手机上是 Michi's work 条和 Jump back in 卡片，全部是链接。
+- Michi：thread 的家是侧栏 workspace 树；Map、⌘K、Today、Home 卡片只跳过去。Home 是入口页：问候、composer、Start here 卡，再加「N need you」一行、Since you left、Still going（2026-12-23，桌面和手机一样），全部是链接。
 - 差距：Trash、Archived 在 ⌘K 已有（Trash、Archived），缺侧栏入口。
 - 不要：在 Home、Pages、Companion 各放一份可编辑的同一对象；新 surface 自带一套名词。
 - 检查：新 surface 的 PR 填三栏：家（唯一可编辑处）/ 链接入口 / ⌘K 分组名。
@@ -122,7 +122,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-IA-05** 搜索与导航是一个系统：结果放回结构，并能在当前范围内再搜。[SUI][IFT]
 - 已定（owner 2026-11-26）：不做。
-- Michi：⌘K 消息结果按对话分组、带 workspace › thread 路径；无结果时保留 "Use it anyway" 兜底（New thread、Ask Michi）；空、无匹配、失败、未加载按 ST-15 分屏。
+- Michi：⌘K 消息结果按对话分组、带 workspace › thread 路径，每个对话一行、写一句命中的话（owner 2026-12-23）；打了字以后最后一行「Start “…”」一直在；无结果时保留 "Use it anyway" 兜底（Start、Ask Michi）；空、无匹配、失败、未加载按 ST-15 分屏。
 - 差距：排第一的对话下列 2–3 个关键节点直达；Map 或侧栏选中范围后"在此范围内搜索"，命中在 Map 上高亮。
 - 不要：平铺一串脱离结构的结果；因为有 ⌘K 就削弱侧栏树和 Map 的逐层可达。
 - 检查：⌘K 每条消息结果带 workspace › thread；在 Map 选中子树后搜索，结果只来自该子树。
@@ -170,7 +170,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-ST-01** 只显示与用户下一步相关的状态；正常零 UI，失败立即可见。[NIE][CALM] [OWNER 2026-11-20 m:e1v1；2026-11-12 m:5dv1]
 - 已定（owner 2026-11-26）：Authentication 失效不在顶栏加图标，留在 Today 的健康区。
-- 已定（owner 2026-12-09）：Michi 面板头部照常 Watching 时不出字，只留名字和点；工作中桌面保留文字（ST-02），手机只留脉动点；来源连续三次检查失败时写 `Can’t check mail ›`（用 Today 的词，多个写 `Can’t check 2 sources`），点开 Today 的健康区；托盘照常写 `Watching · checked 2m ago`（`shared/src/companionStatus.ts`）。
+- 已定（owner 2026-12-09）：Michi 面板头部照常 Watching 时不出字，只留名字和点；工作中桌面保留文字（ST-02），手机只留脉动点（2026-12-23 起点换成会动的标志，字的规矩不变，见「Michi 面板顶上」）；来源连续三次检查失败时写 `Can’t check mail ›`（用 Today 的词，多个写 `Can’t check 2 sources`），点开 Today 的健康区；托盘照常写 `Watching · checked 2m ago`（`shared/src/companionStatus.ts`）。
 - 已定（owner 2026-12-09）：Pages upkeep 只停了部分 workspace、别的照常更新时，只在 Pages 的 Details 里那个 workspace 的行显示：✕、`Stopped: <原因>`，按原因给 Retry · Change runtime，Open 保留；不出红框，Settings 和侧栏不亮红点。owner 知道这与「失败立即可见」冲突：Details 收起时看不到。全部停了照旧出红框（`frontend/src/state/metaAgent/metaAgentStatus.ts`）。
 - 已定（owner 2026-12-10）：面板开着时 ⌘J 一律关闭，焦点在页面上也一样，不再先把焦点移进输入框；⇧⌘J 在 Today 上一律关闭，在 Chat 上切到 Today（`frontend/src/state/companion/companionPanel.ts` 的 `toggleCompanionPanel`）。
 - 已定（owner 2026-12-20）：打开 Michi 面板的 Chat 不自动聚焦输入框（手机不弹键盘）：Michi 按钮、⌘J、切 tab、链接、通知、直接发送都不聚焦；⌘J 和 ⇧⌘J 把焦点放在面板的 tab 上。只有留了东西要写的打开才聚焦输入框（草稿、chip、Targeting，或 ⌘K 的 Ask、New conversation、行上的 Ask）。每个请求只用一回，切回 Chat 或重新打开不再聚焦（`companionPanel.ts` 的 `openCompanionPanel`、`toggleCompanionPanel`、`takeCompanionComposerFocus`、`takeCompanionPanelFocus`）。
@@ -203,7 +203,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-ST-06** 回到后台跑过的 pane，用未读位置定位，不加摘要页。[JOH] [OWNER 2026-11-17 `backend/src/db/migrations/0097_companion_no_brief.sql`]
 - 已实现（owner 2026-11-26）：回到有新消息的对话时停在首条未读，不加分隔线（owner 2026-11-27 去掉 New · N）；未读判断和侧栏同一来源（viewedAt）。
-- Michi：打开时停在首条未读，未读分隔线可见；仍在等你的审批、Ask 留在原位可见。Today 已去掉 brief 和 "Since you left"，pane 里也不加；桌面首页有 Since you left（2026-12-23），列没读的对话。
+- Michi：打开时停在首条未读，未读分隔线可见；仍在等你的审批、Ask 留在原位可见。Today 已去掉 brief 和 "Since you left"，pane 里也不加；首页有 Since you left（2026-12-23，桌面和手机一样），列没读的对话。
 - 不要：把用户扔到 200 条消息的最底部；回来时弹一张摘要卡。
 - 检查：后台完成后切回，首屏有未读分隔线。
 
@@ -228,7 +228,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-AG-02** 审批少而准：卡上是真实动作；所有入口一套按钮。[KRUG][NIE]
 - 已定（owner 2026-12-21）：Today 开的 CR Review、Self-review 对话开在委派策略里 `review` 规则指定的模型上，没有这条规则时用全局设置。`propose_delegation_policy` 一次只改一条规则，默认存在当前生效的那一层，卡片列出会被遮住的规则。
-- Michi：权限卡第一行写会发生什么（`Run npm install`、`Write 3 files in src/`），高代价操作显示命令和路径（detail 区）；"只显示 purpose"只用于工具调用行，权限卡先写动作、再写命令和目录（§4，`ef6e8a178`）；默认焦点不在 Allow；选 Always allow this tool / Never allow 后，toast 只写结果和 Undo。审批入口（pane 槽位、workflow 卡、多模型卡、Background work、角落卡）用同一套按钮文案和顺序（桌面：Allow once、Deny、右边小字的持久选项；手机：拒绝在前，见 2026-12-23「等你的」一表；顺序和轻重只在 `permissionCopy.ts` 定一次），个别入口只给子集（Michi 发起的 turn 只有 Deny 和 Allow once，`backend/src/docs/permissions.md`）。
+- Michi：权限卡第一行写会发生什么（`Run npm install`、`Write 3 files in src/`），高代价操作显示命令和路径（detail 区）；"只显示 purpose"只用于工具调用行，权限卡先写动作、再写命令和目录（§4，`ef6e8a178`）；默认焦点不在 Allow；选 Always allow this tool / Never allow 后，toast 只写结果和 Undo。审批入口（pane 槽位、workflow 卡、多模型卡、Background work、角落卡）用同一套按钮文案和顺序，桌面和手机一样（Allow once、Deny、小字的持久选项；手机只是排法不同，见 2026-12-23「等你的」一表；顺序和轻重只在 `permissionCopy.ts` 定一次），个别入口只给子集（Michi 发起的 turn 只有 Deny 和 Allow once，`backend/src/docs/permissions.md`）。
 - 不要：一天里在同一位置批几十次同样的请求；"输入 DELETE 以确认"；看不到命令就批 rm、git push。
 - 检查：不展开任何东西，权限卡上能读出命令或目标路径；五处入口的按钮文案来自同一组常量。
 
@@ -240,7 +240,6 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-AG-04** 提问一次一个、好答、可忽略；答一处，处处收起。[HALL][AF] [OWNER 2026-11-16 c:1ru]
 - Michi：每次回复最多一个交互块，表单最多 `CHAT_BLOCK_LIMITS.formFields` 个字段，字段默认可不填、不严肃标必填；优先 2–5 个选项加 Other…，默认安全项；长任务开始前一次问完再自主跑；`show_blocks` 卡在本人发出别的消息后收成 "Answered in chat"。
-- 已定（owner 2026-12-23）：`show_blocks` 卡只在等回答时存在，不写 Needs you、不加亮条，只用橙点标出还没答的字段；选项直接摊开，不用下拉框；答完卡片消失，回答就是本人的一条消息，点开看明细、能改（`frontend/src/components/terminal/chatBlocks/AnswerBubble.tsx`）；跳过收成一行灰字。
 - 已定：`ask_user` 卡也收成 Answered in chat：提问等待时发消息，提问跳过，支持 steer 的 runtime 让消息立刻进本轮（§4，`5c18de352`）。
 - 不要：开放大文本框问"你想怎么做"；后台 turn 跑了很久才问第一个问题；问 agent 读文件就能知道的事。
 - 检查：同一个 Ask 在 pane、角落卡、Today 任一处回答，另外两处同帧收起；`shared/src/pages/chatBlocks.ts` 的上限有测试；工具说明写明这些约束。
@@ -403,7 +402,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 篇幅 | 按钮 1–3 个词；状态 6 个词以内；说明最多一行 |
 | 语法 | 按钮以动词开头；状态用名词或过去分词（Saved、Stopped） |
 | 标点 | ’ 和 … 用单个字符；标签和名称末尾不加句号 |
-| 大小写 | sentence case，aria-label 首字母大写；桌面的小标题也是 sentence case（owner 2026-12-22），全大写只留给文件类型标签这类数据和缩写；手机布局的小标题暂时仍是全大写 |
+| 大小写 | sentence case，aria-label 首字母大写；桌面的小标题也是 sentence case（owner 2026-12-22），全大写只留给文件类型标签这类数据和缩写；手机布局的小标题也一样（owner 2026-12-23，见第 9 步「手机」一表） |
 | 失败 | 目标不在屏幕上：ST-17 的 `Couldn’t <verb> <object>: <reason>` toast；原位失败：按 UX-CT-03 三段，位置按 ST-17 |
 
 **UX-CT-01** 先删整句，再压短；说明只留会改变决定的那一句。[KRUG][SWUX] [OWNER 2026-11-12 m:5av1；2026-11-20 m:dsv1]
@@ -533,18 +532,18 @@ Voice chart（写作时逐行自查）[SWUX]：
 - 检查：一个不需要你的后台 turn 完成：在场时只有外围痕迹，离开时多一条通知，Today 不新增条目。
 
 **UX-AT-05** Home 问候实时但安静：有新内容才原地替换。[IFT] [OWNER 2026-11-12 m:6pv1]
-- Michi：问候是 Michi 最近写的 headline，过了新鲜窗口就用时段问候（`frontend/src/state/home/homeGreeting.ts`）；一帧原地替换（TR-41），不挪布局；问候里不放计数，在做、在等的计数在 Michi's work 条。
+- Michi：问候是 Michi 最近写的 headline，过了新鲜窗口就用时段问候（`frontend/src/state/home/homeGreeting.ts`）；一帧原地替换（TR-41），不挪布局；问候里不放计数，等你的数在问候下面「N need you」那一行（Michi's work 条 2026-12-23 去掉了）。
 - 已定：问候跟着当前状态，Today 有条目变化或完成就退回时段问候，没有固定窗口（§4，`66283bb51`）。
 - 不要：按 token 流式改写；每次刷新换一种说法；恢复 brief（2026-11-17 已删）。
 - 检查：后台没有变化时 Home 的文字不变；Home 和 Today 的组件不再读任何 brief 数据（`backend/src/db/migrations/0097_companion_no_brief.sql` 之后已无来源）。
 
 **UX-AT-06** 自动开始的并列更新可以停：跟随、冻结都在用户手里。[WCAG 2.2.2][PICK]
-- Michi：向上滚即停止自动跟随，滚回底部恢复；移出窗格条的 pane 冻结（MO-25）；Scheduled 触发的 turn、agent 扇出的分支同样适用；Home 问候和 Michi's work 条按 UX-AT-05 只在变化时替换。
+- Michi：向上滚即停止自动跟随，滚回底部恢复；移出窗格条的 pane 冻结（MO-25）；Scheduled 触发的 turn、agent 扇出的分支同样适用；Home 问候按 UX-AT-05 只在变化时替换（Michi's work 条 2026-12-23 去掉了）。
 - 不要：只能靠 Stop（取消 agent）才能让旁边的更新停下。
 - 检查：三类自动开始的更新都有停止跟随的办法。
 
 **UX-AT-07** 等你的事一个队列、一个键。[NIE][DI]
-- 已实现（owner 2026-11-26）：角落卡是一个队列：问题和工具审批按等待时长排并标出等了多久，头条是审批时直接给 Allow once / Deny（桌面的顺序，owner 2026-12-23；手机仍是 Deny / Allow once）；Today 的 Needs you 先放打断类，其余按等待时长；在角落回答后 Today 同帧收起。
+- 已实现（owner 2026-11-26）：角落卡是一个队列：问题和工具审批按等待时长排并标出等了多久，头条是审批时直接给 Allow once / Deny（owner 2026-12-23，桌面和手机同一个顺序）；Today 的 Needs you 先放打断类，其余按等待时长；在角落回答后 Today 同帧收起。
 - 差距：workflow 和多模型的审批、Agent Run 的提问还不在队列里。
 - Michi：所有待审批和 Ask 按等待时长排进一个队列，Today 的 Needs you 组是它的视图；不配快捷键（§4）；从 Today 打开等得最久的一项时聚焦那张卡（焦点不落在 Allow，UX-AG-02）；在任一入口回答，其余入口同帧收起（UX-AG-04、UX-IA-09）。
 - 不要：审批分散在 pane 槽位、workflow 卡、多模型卡、Background work、角落卡，各有各的次序。
@@ -661,7 +660,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-LR-02** 在日常入口教快捷键：菜单、HoverTip、⌘K 行尾显示同一个键。[AF][CG]
 - 已定（owner 2026-11-26）：不做。
-- Michi：⌘K 行显示命令自身的快捷键，与 ⌘1–9 位置键并列，或只在按住 ⌘ 时显示位置键；Undo 按钮的 HoverTip 带 ⌘Z，toast 正文不放键帽。
+- Michi：⌘K 行显示命令自身的快捷键，与 ⌘1–9 位置键并列，或只在按住 ⌘ 时显示位置键（owner 2026-12-23 起用后一种）；Undo 按钮的 HoverTip 带 ⌘Z，toast 正文不放键帽。
 - 差距：直接用 HoverTip 的 26 处中 7 处有 `kbd`，另有 TopbarIconButton 的 6 处 `tooltipKbd`。
 - 不要：快捷键只写在 Settings › Keyboard shortcuts；对已经在用快捷键的人继续提示。
 - 检查：任一有快捷键的命令，三个入口显示同一个键。
@@ -741,6 +740,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 不在焦点的 pane 等你时，顶栏不再有全局的等待计数 | 算满足 UX-AT-03（阻塞事件立即进侧栏点和后台计数）：那个 pane 的 caption 徽章、侧栏点和 Michi 铃铛都显示（**owner 2026-12-23**：桌面的 Michi 铃铛不再显示数字，caption 徽章和侧栏点照旧；手机的铃铛照旧） | UX-AT-03 | 已定 · 2026-12-08 |
 | 只显示一个对话时（手机、Tabs、放大的 pane）顶栏后台按钮说谁 | 只说屏幕上这个对话；别的 pane 的后台工作不再借用它，免得它们的短命令让按钮一出一没。Map 和 Digest 上没有对话，仍说打开的 pane；手机 ≡ 菜单里的 Background work 行不变 | UX-AT-03、UX-AT-04 | 已定 · 2026-12-19 |
 | caption 上 Restricted 的写法 | `🔒 1`，Restricted 一词放 HoverTip | UX-CT-01、UX-PD-03 | 已定、已实现 · `d57ce3e87` |
+| caption 上几个转圈 | 最多一个：对话在回答时标题前的点转，徽章是静止的 `◆ 3`；答完了后台还在跑，徽章转；等你时徽章照旧是 `⏸ 1 · Needs you`。这是「运行中的点和图标换成 spinner」的例外，只在 caption 里 | UX-AT-04、UX-MO-01 | 已定（owner 2026-12-23）、已实现 |
 
 2026-12-21 owner 看完 mock 后定了下表：
 
@@ -748,65 +748,69 @@ Voice chart（写作时逐行自查）[SWUX]：
 |---|---|---|---|
 | 桌面停靠布局里区域之间、pane 之间的分隔线 | 侧栏、顶栏、阅读区之间六个配色都不画线，只靠色调区分；底色和图层颜色不变。Settings › Appearance 的 Pane dividers 开关删除，存着的 `paneRules` 值读到即丢。**owner 2026-12-23 改了 pane 之间这一处**：pane 之间、浏览器停靠栏左边、停靠的 Michi 面板左边各画一条 1px 细线，从窗口顶到窗口底，颜色是 `--term-pane-line`（配色自己的 line 54% 混 surface，Black `#1f1f1f`、Bone `#eae7df`）；`--term-dashboard-gap` 从 4px 改成这 1px（取代 2026-12-21 的“pane 之间留 4px 间隙、露出边框色、不画线”；owner 在 `mocks/michi-float/` 看了现在、细线和三档浮起后选了细线：粗细 1、颜色淡、底边同色）。别处仍不画线 | UX-VS-02 | 已定（owner 2026-12-21，pane 之间 owner 2026-12-23）、已实现 |
 | 停靠的 Michi 面板（⌘J） | 平的、占位、贴住窗口右边：外框宽度不变（pane 让出的空间不变），面板直接画自己的底色（弹窗的底色 `.ui-raised-grounds`，只有 Black 抬亮，沿用 2026-12-08 的 `DIALOG_LIFT`），左边一条 1px 细线（一直通到顶栏顶），底下一条 1px 细线，两条和 pane 之间的线同色（`--term-pane-line`）；上边和右边不画线，没有阴影和圆角（**owner 2026-12-23**，取代 2026-12-21 的“浮起成卡片：四周留 4px 间隙、4px 圆角、`--term-float-shadow`、不画边框”，那张卡片的阴影把左边和底下的间隙压成了两种颜色）。Black 下面板比线亮（`#242424` 对 `#1f1f1f`），线很淡，owner 接受 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
-| 侧栏 Recent 行第二行的 summary | 去掉：第二行只留 workspace 名、远程的云和 `Needs you` / `Turn failed`，不显示 branch overview 的第一句，行上也不再带它的 aria-description；不做成可选项，也不做两行、三行（owner 在 `mocks/sidebar-summary-ba/` 看了现在、去掉、两行、三行四种：两行、三行每行高 73 / 90px，一屏 8 个对话只看得到 6 / 4 个，内容仍是过程）。手机首页的 Jump back in 卡片照旧显示整条 overview（桌面首页 2026-12-23 起没有卡片，Since you left 只写 overview 的第一句） | UX-PD-03、UX-CT-01 | 已定（owner 2026-12-21）、已实现 · `d2ca554f5` |
+| 侧栏 Recent 行第二行的 summary | 去掉：第二行只留 workspace 名、远程的云和 `Needs you` / `Turn failed`，不显示 branch overview 的第一句，行上也不再带它的 aria-description；不做成可选项，也不做两行、三行（owner 在 `mocks/sidebar-summary-ba/` 看了现在、去掉、两行、三行四种：两行、三行每行高 73 / 90px，一屏 8 个对话只看得到 6 / 4 个，内容仍是过程）。**owner 2026-12-23 改了等你的那几个字**：`Needs you` 换成它在等的具体事，也就是问题的第一句，或审批的用途、命令、文件（`Run git worktree prune`），几件一起等时写等得最久的那件；一行放不下就省略，行高不变，workspace 名最多占这一行的 45%；手机同桌面。问题只在后端或 Agent Run 手里、窗口里没有原文时仍写 `Needs you`，`Turn failed` 不变（owner 在 `mocks/bots-ask/` 看了前后对照）。首页 2026-12-23 起桌面和手机都没有 Jump back in 卡片，Since you left 只写 overview 的第一句（原来写的「手机首页的卡片照旧显示整条 overview」被同一天「手机同桌面」取代） | UX-PD-03、UX-CT-01 | 已定（owner 2026-12-21，等你的写法 owner 2026-12-23）、已实现 · `d2ca554f5` |
 
 2026-12-23 owner 看完排版页（`mocks/michi-layout/`）后定了下表：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 桌面侧栏的字从哪开始 | 齐一条线：workspace 名、对话标题、「Show more」「No threads」、Recent 的日期小标题和它下面的标题，都从侧栏内 x=12 开始；分支每深一层再进 14px（第一层 26）。行的底色块从 x=4 开始（原来 10），右边不变（离侧栏右边 10）。为此桌面的 workspace 名前不再有文件夹图标，名字改成 `--term-muted`、13px，折起的 workspace 名字后面的 `›` 平时也显示（展开的仍是移上去才显示）；「Earlier · N」和 Recent 的「Scheduled」的 `›` 挪到文字后面；置顶星星从标题左边的空处挪到标题行末尾、状态字之前，`⋯` 出现时让位。Pages、Scheduled 等别的侧栏：内容位置不动，只有底色块跟着从 x=4 开始。手机抽屉（含窄窗口的浮层）保持原样：文件夹图标、标题在 31、分支每层 12、星星在左边空处。已定（owner 2026-12-23），取代原来“对话和分支按 workspace 的文件夹图标一层层缩进（桌面 31 / 51 / 71）” | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
+| 桌面侧栏的字从哪开始 | 齐一条线：workspace 名、对话标题、「Show more」「No threads」、Recent 的日期小标题和它下面的标题，都从侧栏内 x=12 开始；分支每深一层再进 14px（第一层 26）。行的底色块从 x=4 开始（原来 10），右边不变（离侧栏右边 10）。为此桌面的 workspace 名前不再有文件夹图标，名字改成 `--term-muted`、13px，折起的 workspace 名字后面的 `›` 平时也显示（展开的仍是移上去才显示）；「Earlier · N」和 Recent 的「Scheduled」的 `›` 挪到文字后面；置顶星星从标题左边的空处挪到标题行末尾、状态字之前，`⋯` 出现时让位。Pages、Scheduled 等别的侧栏：内容位置不动，只有底色块跟着从 x=4 开始。手机抽屉（含窄窗口的浮层）当时保持原样，**第 9 步改为**和桌面一样（见手机一表「抽屉里的行」）。已定（owner 2026-12-23），取代原来“对话和分支按 workspace 的文件夹图标一层层缩进（桌面 31 / 51 / 71）” | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 
-2026-12-23 owner 看完颜色和字的 mock（`mocks/michi-color/`）后定了下表。只改桌面，手机（含窄窗口的手机布局）的字号、字重照旧，手机在第 9 步单独定：
+2026-12-23 owner 看完颜色和字的 mock（`mocks/michi-color/`）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 青色留在哪、输入框底色、首页问候、时间的颜色 | 都保持现在：提示符、右上角数字、回答里的文件名、Michi 的点仍是强调色；输入框仍是最深的底（2026-12-17 的决定不变）；问候 34；时间和说明一样灰。（同一天稍后，只有桌面输入框里的 `›_` 被下面「对话和输入框」表里的「输入框的 15 个元素」取代；⌘K、新建 workspace、Digest、Ask 弹窗里的提示符和手机的 `›_` 仍是强调色） | UX-VS-07 | 已定（owner 2026-12-23），不用改 |
-| 最小的字 | 桌面 12 → 13：`--fs-2xs`、`--fs-xs`、`--fs-sm`、`--fs-md` 都是 13px，名字留着；手机在 `mobile.css` 的手机条件里钉回 12px（`l` 档仍是它自己的 12/12/12/13）。放不下的固定框给出 1px：Today 标签和右上角数字的小圆角块是字高加 2px（桌面 15、手机 14），Pages 菜单类型列桌面 80px | UX-VS-07 | 已定（owner 2026-12-23）、已实现，取代 2026-12-13「12px 及以上不动」 |
-| 对话的标题 | 14px、600：pane 顶上的标题（只有标题，旁边的徽章、锁、Review 开关照旧）、顶栏面包屑的最后一段、Michi 面板的名字 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 小标题 | 都是灰的：13px、500、`--term-muted`。Home 的 Start here、Jump back in 和 Today 的 On your plate 本来就是这样，随最小字号到 13px；mock 里 Today 的 Needs you 等分组标题在产品里没有对应元素 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 没读的对话 | 桌面标题 600 → 500，手机抽屉仍 600 | UX-AT-03 | 已定（owner 2026-12-23）、已实现 |
-| 全大写的小标题 | 桌面的小标题、分区标签、kicker、列头、抽屉和弹窗的标题不再全大写，也不加字距：句首大写，13px、500、`--term-muted`（带状态的颜色照旧，如弹窗标题的强调色、Stale 标签、工作流状态）。源码里写成大写的字也改成句首大写（PINNED → Pinned、THREAD DIGEST → Thread digest、NEW WORKSPACE → New workspace，顶栏的 MAP、PAGES、SCHEDULED 等）。缩写保持大写（CR、API、TL;DR）；文件类型标签（MARKDOWN、JSON）是数据，不改；Landing page 不改。Map 的缩放条上 FIT 也改成 Fit、不加字距，上传进度那一行（uploading 1/2 · 文件名 · 40%）不加字距（owner 2026-12-23 补定，原来这两处没把握先留着）；Map 其它地方不变。手机布局在 `mobile.css` 用一块规则保持原来的全大写、字距、字重和颜色，第 9 步再定。owner 2026-12-22 定 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
-| 主按钮的颜色 | 桌面的主按钮（`<Button variant="primary">`、输入框的 Send，以及照它画的 Apply、便签的 Send、Settings 预览里的 Send）不用强调色：正文色做底、页面底色做字（`--term-primary-btn-*`，tokens.ts `primaryButtonFor`），六个配色一样，悬停和按下往字色走 12%。颜色只留给状态。Stop、危险按钮、焦点环、开着的开关、勾选框、计数等仍用强调色；手机布局的主按钮暂时仍是强调色。owner 2026-12-22 定，取代 2026-12-13「主按钮仍用强调色」 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
+| 青色留在哪、输入框底色、首页问候、时间的颜色 | 都保持现在：提示符、右上角数字、回答里的文件名、Michi 的点仍是强调色；输入框仍是最深的底（2026-12-17 的决定不变）；问候 34；时间和说明一样灰。（同一天稍后，只有桌面输入框里的 `›_` 被下面「对话和输入框」表里的「输入框的 15 个元素」取代；Digest、Ask 弹窗里的提示符仍是强调色，新建 workspace 的同一天晚些去掉了，见「弹窗和抽屉的标题」一表；⌘K 的提示符同一天去掉了，见「⌘K 的样子」；手机的 `›_` 同一天跟了桌面的颜色，见「输入框的 15 个元素」） | UX-VS-07 | 已定（owner 2026-12-23），不用改 |
+| 最小的字 | 12 → 13：`--fs-2xs`、`--fs-xs`、`--fs-sm`、`--fs-md` 都是 13px，名字留着；手机也是 13（`mobile.css` 里钉回 12px 的那条规则已删，手机字号档见第 9 步一表）。放不下的固定框给出 1px：Today 标签和右上角数字的小圆角块是字高加 2px（15），Pages 菜单类型列 80px | UX-VS-07 | 已定（owner 2026-12-23）、已实现，取代 2026-12-13「12px 及以上不动」 |
+| 对话的标题 | 14px、600：pane 顶上的标题（只有标题，旁边的徽章、锁、Review 开关照旧）、顶栏面包屑的最后一段、Michi 面板的名字。手机一样；只有手机顶栏的标题仍跟手机字号档走（小 14、中 15、大 16，都是 600） | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 小标题 | 都是灰的：13px、500、`--term-muted`。Home 的 Start here、Jump back in（同一天稍后随卡片去掉）和 Today 的 On your plate 本来就是这样，随最小字号到 13px；mock 里 Today 的 Needs you 等分组标题在产品里没有对应元素 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 没读的对话 | 标题 600 → 500，手机抽屉也是 500 | UX-AT-03 | 已定（owner 2026-12-23）、已实现 |
+| 全大写的小标题 | 桌面的小标题、分区标签、kicker、列头、抽屉和弹窗的标题不再全大写，也不加字距：句首大写，13px、500、`--term-muted`（带状态的颜色照旧，如 Stale 标签、工作流状态；抽屉和弹窗的标题 2026-12-23 改为 16px、600、正文色，见「弹窗和抽屉的标题」一表）。源码里写成大写的字也改成句首大写（PINNED → Pinned、THREAD DIGEST → Thread digest、NEW WORKSPACE → New workspace，顶栏的 MAP、PAGES、SCHEDULED 等）。缩写保持大写（CR、API、TL;DR）；文件类型标签（MARKDOWN、JSON）是数据，不改；Landing page 不改。Map 的缩放条上 FIT 也改成 Fit、不加字距，上传进度那一行（uploading 1/2 · 文件名 · 40%）不加字距（owner 2026-12-23 补定，原来这两处没把握先留着）；Map 其它地方不变。手机布局一样：`mobile.css` 里保持全大写、字距、字重和颜色的那块规则已删（第 9 步）。owner 2026-12-22 定 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
+| 主按钮的颜色 | 主按钮（`<Button variant="primary">`、输入框的 Send，以及照它画的 Apply、便签的 Send、Settings 预览里的 Send）不用强调色：正文色做底、页面底色做字（`--term-primary-btn-*`，tokens.ts `primaryButtonFor`），六个配色一样，悬停和按下往字色走 12%。颜色只留给状态。Stop、危险按钮、焦点环、开着的开关、勾选框、计数等仍用强调色；手机布局的主按钮一样，不再用强调色（第 9 步）。owner 2026-12-22 定，取代 2026-12-13「主按钮仍用强调色」 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
 
-2026-12-23 owner 看完侧栏和顶栏的 mock（`mocks/michi-side/`，D、E 两处是 2026-12-22 在 `mocks/michi-v2/` 的 75 处里选的 11、12 号）后定了下表。只改桌面，手机（含抽屉）照旧，第 9 步再定：
+2026-12-23 owner 看完侧栏和顶栏的 mock（`mocks/michi-side/`，D、E 两处是 2026-12-22 在 `mocks/michi-v2/` 的 75 处里选的 11、12 号）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 左上角的光、一行的状态、分支的字、太长的标题 | 都保持现在：侧栏角上那一点青色的光；行尾发光的竖线；分支 14px；标题太长时渐渐淡掉 | UX-VS-07 | 已定（owner 2026-12-23），不用改 |
-| 最左边的图标 | 选中的那个不再用强调色：底 `--term-alt2`、图标 `--term-fg`；没选中的、悬停的不变。手机抽屉的那排标签照旧 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
+| 最左边的图标 | 选中的那个不再用强调色：底 `--term-alt2`、图标 `--term-fg`；没选中的、悬停的不变。手机没有这一列，抽屉顶上那排标签本来就不用强调色（选中的是 `--term-alt` 底、`--term-fg` 字），没有改 | UX-VS-07 | 已定（owner 2026-12-22）、已实现 |
 | 左上角的标志 | 去掉方块，小字：不再用 `/favicon.png` 的 26px 方块，改成没有底的兔子标记（就是 `CompanionGlyph`），颜色 `--term-fg`，占原来 26px 的位置；「Michi」18px/700 → 15px/600（`--fs-brand`，像首页问候一样是它自己的一档），字距 0，平时不透明度 1。悬停和按下抬起和旁边收起侧栏按钮一样的底。点它回首页不变。手机布局本来就不显示这个标志 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 右上角 Michi 按钮上的数字 | 桌面不显示，也不换成点；读屏标签仍报「Michi, N new」，有事等你时点开仍落在 Today，计数的逻辑保留。手机布局照旧显示数字。取代 2026-11-29「徽章只在有数时出现」和 2026-12-08「Michi 铃铛也显示」在桌面的部分 | UX-AT-03、UX-LR-01 | 已定（owner 2026-12-23）、已实现 |
-| 侧栏的行距 | 默认档（Comfortable）里相邻两条对话从 37 变成 34：上 6、一行 21、下 7，行与行之间不留 1px 外边距，所以悬停的底和当前行的底紧挨着。Recent 的两行式条目跟着用同样的内边距（一条 57.5 → 55.5，相邻 67.5 → 65.5），里面的 Scheduled 任务行 34。分支行（27 + 1）、workspace 之间的距离、Pages 和 Scheduled 侧栏的行、Compact（31）和 Airy（39）不变；手机抽屉不变 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| 列表的标题和加号 | 桌面去掉「Workspaces … All N ›」那一行，列表直接从第一个 workspace 开始；Workspaces 页仍用 ⌘O 和 ⌘K 打开。Pinned 的小标题留着（不再带 All N ›），没置顶的那组不再有小标题，两组之间只靠 workspace 名上方的 14px 分开。New thread 的 + 从顶栏挪到「By workspace / Recent」那一行的右边，26 × 26，离侧栏右边 12，平时 `--term-faint`（和顶栏其它图标一样），悬停和按下照旧；提示、快捷键、读屏标签照旧。看不到对话列表时（侧栏收起、在 Pages / Scheduled / Bots、workspace 还没准备好）+ 留在顶栏原来的位置，任何时候只有一个。取代代码里「+ 在侧栏开关时位置不变」的做法（没有对应的 已定 行）。手机抽屉照旧 | UX-VS-02 | 已定（owner 2026-12-22）、已实现 |
+| 右上角 Michi 按钮上的数字 | 桌面不显示，也不换成点；读屏标签仍报「Michi, N new」，有事等你时点开仍落在 Today，计数的逻辑保留。手机也不显示（见首页和 Michi 面板一表里「右上角 Michi 按钮上的数字（手机）」）。取代 2026-11-29「徽章只在有数时出现」和 2026-12-08「Michi 铃铛也显示」在桌面的部分 | UX-AT-03、UX-LR-01 | 已定（owner 2026-12-23）、已实现 |
+| 侧栏的行距 | 默认档（Comfortable）里相邻两条对话从 37 变成 34：上 6、一行 21、下 7，行与行之间不留 1px 外边距，所以悬停的底和当前行的底紧挨着。Recent 的两行式条目跟着用同样的内边距（一条 57.5 → 55.5，相邻 67.5 → 65.5），里面的 Scheduled 任务行 34。分支行（27 + 1）、workspace 之间的距离、Pages 和 Scheduled 侧栏的行、Compact（31）和 Airy（39）不变；手机抽屉不变（行高是手机的触摸高度，第 9 步的例外） | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 列表的标题和加号 | 桌面去掉「Workspaces … All N ›」那一行，列表直接从第一个 workspace 开始；Workspaces 页仍用 ⌘O 和 ⌘K 打开。Pinned 的小标题留着（不再带 All N ›），没置顶的那组不再有小标题，两组之间只靠 workspace 名上方的 14px 分开。New thread 的 + 从顶栏挪到「By workspace / Recent」那一行的右边，26 × 26，离侧栏右边 12，平时 `--term-faint`（和顶栏其它图标一样），悬停和按下照旧；提示、快捷键、读屏标签照旧。看不到对话列表时（侧栏收起、在 Pages / Scheduled / Bots、workspace 还没准备好）+ 留在顶栏原来的位置，任何时候只有一个。取代代码里「+ 在侧栏开关时位置不变」的做法（没有对应的 已定 行）。手机抽屉照旧（第 9 步的例外）：「Workspaces … All N ›」那一行留着，All N › 是手机去 Workspaces 页的入口；抽屉那一行自己的 Search 和 New thread 也留着。**手机的图标颜色跟桌面（owner 2026-12-23「手机直接按照电脑的版本做就行了」）**：顶栏的图标（≡、标题旁的 ⌄、New thread、Temporary chat、页面的三个按钮、Michi、收起的工具菜单）平时 `--term-faint`，抽屉这一行的 Search 和 New thread 也是；抽屉里对话行的 › 是 `--term-muted`（原来这些都是 `--term-mid`）。抽屉开着时 ≡ 仍是 `--term-fg`。触摸大小不变。抽屉顶上那排带字的标签不变（没选中的仍是 `--term-mid`，见「最左边的图标」）：它的字和图标一个颜色，13px 的字用 `--term-faint` 对比度不够 | UX-VS-02 | 已定（owner 2026-12-22、2026-12-23）、已实现 |
 
-2026-12-23 owner 看完对话和输入框的 mock（`mocks/michi-chat/`）后定了下表。只改桌面，手机照旧，第 9 步再定：
+2026-12-23 owner 看完对话和输入框的 mock（`mocks/michi-chat/`）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步和各行（没有悬停，所以最新回答的 meta 行常显；输入框只跟颜色和线粗）：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 做完以后、表格的字、输入框里的提示、输入框的大小 | 都保持现在：做完收成一行，写做了什么；表格的字 13；输入框里没有提示；输入框两行，按钮一直在 | UX-VS-07 | 已定（owner 2026-12-23），不用改 |
-| 我说的话 | 桌面上用户气泡的底色和卡片一样：在聚焦的 pane 上合成出来正好是 `--term-alt`（Bone `#efece5`，原来是文字色 4% 的 `#f6f6f6`；Black 只差一级，看不出）。画的是半透明的墨（`tokens.ts` `bubbleLiftFor`，`--term-user-bubble-alt`，透明度 16%），不是不透明的 `--term-alt`：未聚焦的 pane 只沉底色（owner 2026-11-17），不透明的气泡不会跟着沉，浅色配色沉到底时反而比 pane 亮。手机布局和 Bot 的气泡照旧 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
+| 我说的话 | 桌面上用户气泡的底色和卡片一样：在聚焦的 pane 上合成出来正好是 `--term-alt`（Bone `#efece5`，原来是文字色 4% 的 `#f6f6f6`；Black 只差一级，看不出）。画的是半透明的墨（`tokens.ts` `bubbleLiftFor`，`--term-user-bubble-alt`，透明度 16%），不是不透明的 `--term-alt`：未聚焦的 pane 只沉底色（owner 2026-11-17），不透明的气泡不会跟着沉，浅色配色沉到底时反而比 pane 亮。手机布局一样（owner 2026-12-23「手机直接按照电脑的版本做就行了」，原来留着 4% 的底）；Bot 的气泡照旧 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 | 复制、重试、分支（owner 2026-12-22 选的） | 桌面上用鼠标时，每条回答下面的 meta 行（复制、重试、分支，时间 · tokens · `◇ N agents`）平时都不显示，最新一条也一样；鼠标移到那条回答上、或键盘焦点进到回答里才显示。位置一直留着，显示时什么都不挪。图标不换。例外：最新回答的 meta 行里有 `◇ N agents`（2026-12-15 定的常显）时，整行照旧常显，三个按钮也在（owner 2026-12-23 定：留着）。触屏和手机布局照旧：最新回答常显。「Explore further」不在这一行里，照旧常显 | UX-PD-01 | 已定（owner 2026-12-22）、已实现 |
-| 输入框里的字 | 工具条上的 chip（Ask、模型名、首页的 workspace 名，以及 +、@、话筒这些图标）平时都是 `--term-muted`、字重 400；悬停、按下、菜单开着仍是 `--term-fg`，禁用仍是 `--term-faint`，YOLO 仍是危险色。字距和输入框的其它元素见下一行。手机布局的 chip 照旧 | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
-| 输入框的 15 个元素（owner 逐个选的，`mocks/michi-first/`） | 桌面上所有 ComposerShell（pane、Home、Manage、Michi 面板）一起改，手机照旧。**换成第一版的**：`›_` 是 `--font-mono`、13px、500，平时 `--term-faint`，输入框在用（焦点在里面或它的菜单开着）时 `--term-fg`，行高仍是正文那一行，所以多行时停在第一行；排队的消息用同样两个字撑那一列，跟着变。工具条上每个 chip 的图标和 Branch 都画 1px 的线（＋、@、话筒，以及 owner 同一天补定的盾牌、模型的线条图标、effort、闪电、文件夹、Branch），画出来仍是 12.5；模型的品牌标是实心的，不受影响；发送的箭头和上下文圆环不变。chip 的字距 0。`›_` 和 ＋ 画出来的左边都在框内 15（原来 22）；chip、＋ @ 话筒、Branch 的盒子高 28，宽度不变，所以图标之间仍隔 21.5。Branch 的颜色跟着 chip 变灰。**保持现在的**：底色最深；点进去边框不变、加阴影；Ask 前有图标；发送按钮 30、离右边和底边各 15；框高不变（两行，上下留白照旧）；宽度占满；离底边 12；打的字 15；没有提示。别处的图标不动 | UX-VS-01、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 输入框里的字 | 工具条上的 chip（Ask、模型名、首页的 workspace 名，以及 +、@、话筒这些图标）平时都是 `--term-muted`、字重 400；悬停、按下、菜单开着仍是 `--term-fg`，禁用仍是 `--term-faint`，YOLO 仍是危险色。字距和输入框的其它元素见下一行。手机布局一样用 `--term-muted`、400（owner 2026-12-23「手机直接按照电脑的版本做就行了」；输入框只跟颜色和线粗），触摸高度 40 和字距是手机自己的 | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
+| 输入框的 15 个元素（owner 逐个选的，`mocks/michi-first/`） | 桌面上所有 ComposerShell（pane、Home、Manage、Michi 面板）一起改。手机只跟颜色和线粗（owner 2026-12-23「手机直接按照电脑的版本做就行了」）：图标和 Branch 一样画 1px 的线，`›_` 平时 `--term-faint`、在用时 `--term-fg`（原来是强调色、平时 65% 透明度）；字体字号（跟输入的字，不小于 16）、盒子高 40、两行排法、手机模型选择器不变。**换成第一版的**：`›_` 是 `--font-mono`、13px、500，平时 `--term-faint`，输入框在用（焦点在里面或它的菜单开着）时 `--term-fg`，行高仍是正文那一行，所以多行时停在第一行；排队的消息用同样两个字撑那一列，跟着变。工具条上每个 chip 的图标和 Branch 都画 1px 的线（＋、@、话筒，以及 owner 同一天补定的盾牌、模型的线条图标、effort、闪电、文件夹、Branch），画出来仍是 12.5；模型的品牌标是实心的，不受影响；发送的箭头和上下文圆环不变。chip 的字距 0。`›_` 和 ＋ 画出来的左边都在框内 15（原来 22）；chip、＋ @ 话筒、Branch 的盒子高 28，宽度不变，所以图标之间仍隔 21.5。Branch 的颜色跟着 chip 变灰。**保持现在的**：底色最深；点进去边框不变、加阴影；Ask 前有图标；发送按钮 30、离右边和底边各 15；框高不变（两行，上下留白照旧）；宽度占满；离底边 12；打的字 15；没有提示。别处的图标不动 | UX-VS-01、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 
-2026-12-23 owner 看完首页和 Michi 面板的 mock（`mocks/michi-home/`）后定了下表。只改桌面，手机照旧，第 9 步再定：
+2026-12-23 owner 看完首页和 Michi 面板的 mock（`mocks/michi-home/`）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | Chat 和 Today；几个 CR | 都保持现在：两个标签；几个 CR 合成一行、带头像（2026-11-22 的决定不变） | UX-PD-03 | 已定（owner 2026-12-23），不用改 |
-| 首页，输入框下面；写不写「等你的」 | 桌面的首页默认布局里不再有 Michi's work 那一条和 Jump back in 的三张卡片，换成三段，没内容的那一段不出现，三段都空时输入框下面什么都没有：①「● N need you … Open Today ›」一行，只在 Michi 开着且有事等你时出现，N 和 Today 的等你的是同一个数，整行点开 Today；② Since you left 和总数：你自己的对话里做完了还没读的（和侧栏 Recent 标签上的未读数是同一批，同一个遍历 `visitProjectUnread`，不含 Scheduled 那几行和临时对话），最新三条，每条灰勾、标题、右边时间，第二行是它的 overview 第一句，没有 overview 就只有一行；多出的写「N more」，点了在原地展开，焦点落在新出现的第一行，不跳去侧栏；选哪些行只在 `state/home/homeNow.ts` 的 `selectHomeSinceYouLeft` 定；③ Still going：正在跑、没在等你的，最多三条，转圈加标题（对话上没有「正在做什么」的数据，所以没有第二行）。不列后台任务和 Michi 自己的改动（2026-11-26）；Bots 的对话照旧不出现。推荐、Page、自定义和隐藏这几种首页不变。侧栏预读改成读首页真正列出的未读行（上限 3）。取代 2026-11-12「首页 = 一行工作 + 3 张最近对话的卡片」和 2026-12-22「不去掉 Jump back in」在桌面上的部分；手机照旧 | UX-PD-03、UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
-| 首页的日期 | 桌面的首页不再有「Wed, Dec 23」那一行；问候和输入框的位置不变（问候区最小高度没改，只有三行以上的问候会跟着上移）。临时对话的「Temporary chat」不是日期，照旧。取代 owner 2026-12-22 选的「要」 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| Today 最上面 | 大字「7 need you」换成小标题「Needs you 7」：`.t-small-heading`（13px、500、`--term-muted`），数字同字号同色、等宽数字；读屏读「Needs you, 7」。没有等你的时仍写原来那句，同样是小标题。右边的刷新和时间、Expand all 照旧 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
-| Today 的一组 | 去掉外框和行与行之间的线，分组靠小标题和间距。行、折叠行（Tucked away 等）、Remind me 和行内小图标都去掉底色块，只画 `--term-muted` 的图标，图标的盒子大小不变，文字不挪。打断类的条目（severity now）原来靠黄色的图标底块标出，现在改成它的时间是黄色（`--term-waiting-text`）；有检查标记（排队、批量）的行仍用标记自己的颜色 | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 首页，输入框下面；写不写「等你的」 | 首页默认布局里不再有 Michi's work 那一条和 Jump back in 的三张卡片（桌面和手机一样），换成三段，没内容的那一段不出现，三段都空时输入框下面什么都没有：①「● N need you … Open Today ›」一行，只在 Michi 开着且有事等你时出现，N 和 Today 的等你的是同一个数，整行点开 Today；② Since you left 和总数：你自己的对话里做完了还没读的（和侧栏 Recent 标签上的未读数是同一批，同一个遍历 `visitProjectUnread`，不含 Scheduled 那几行和临时对话），最新三条，每条灰勾、标题、右边时间，第二行是它的 overview 第一句，没有 overview 就只有一行；多出的写「N more」，点了在原地展开，焦点落在新出现的第一行，不跳去侧栏；选哪些行只在 `state/home/homeNow.ts` 的 `selectHomeSinceYouLeft` 定；③ Still going：正在跑、没在等你的，最多三条，转圈加标题（对话上没有「正在做什么」的数据，所以没有第二行）。不列后台任务和 Michi 自己的改动（2026-11-26）；Bots 的对话照旧不出现。推荐、Page、自定义和隐藏这几种首页不变。侧栏预读改成读首页真正列出的未读行（上限 3）。取代 2026-11-12「首页 = 一行工作 + 3 张最近对话的卡片」和 2026-12-22「不去掉 Jump back in」。手机同桌面（owner 2026-12-23「手机直接按照电脑的版本做就行了」，mock `mocks/michi-phone/`）：同样的三段、同样的字和顺序，没有日期那一行；Michi's work 条和卡片两种布局都没有了，代码也删了（`HomeWorkStrip`、`HomeRecent`），侧栏预读在手机上也只读未读行。手机只留触摸高度：「need you」一行、每一行和「N more」至少 44px，只有一行字的行在 44px 里居中；桌面上没有悬停才出现的东西，所以手机上不用另外显示什么。这取代 2026-12-22 手机首页的「等你的在最上面」和「不去掉 Jump back in」，以及之前「卡片只留在手机上」的说明 | UX-PD-03、UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
+| 首页的日期 | 首页不再有「Wed, Dec 23」那一行，手机也一样（同一天「手机同桌面」，取代之前「手机留着日期」）；问候和输入框的位置不变（问候区最小高度没改，只有三行以上的问候会跟着上移）。临时对话的「Temporary chat」不是日期，照旧。取代 owner 2026-12-22 选的「要」 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| Today 最上面 | 大字「7 need you」换成小标题「Needs you 7」：`.t-small-heading`（13px、500、`--term-muted`），数字同字号同色、等宽数字；读屏读「Needs you, 7」。没有等你的时仍写原来那句，同样是小标题。右边的刷新和时间、Expand all 照旧。手机一样（owner 2026-12-23「手机直接按照电脑的版本做就行了」，表头的「手机照旧」不再管这一行）：不再有大字「7 need you」 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| Today 的一组 | 去掉外框和行与行之间的线，分组靠小标题和间距。行、折叠行（Tucked away 等）、Remind me 和行内小图标都去掉底色块，只画 `--term-muted` 的图标，图标的盒子大小不变，文字不挪。打断类的条目（severity now）原来靠黄色的图标底块标出，现在改成它的时间是黄色（`--term-waiting-text`）；有检查标记（排队、批量）的行仍用标记自己的颜色。手机一样（owner 2026-12-23「手机直接按照电脑的版本做就行了」，表头的「手机照旧」不再管这一行）：没有外框、分隔线和图标底色块，行高仍是手机的触摸高度（行 60，折叠行和行内条目 48） | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 右上角 Michi 按钮上的数字（手机） | 手机也不显示数字，也不换成点，和桌面一样；读屏标签仍报「Michi, N new」，有事等你时点开仍落在 Today，计数的逻辑保留。取代 2026-11-29「徽章只在有数时出现」和 2026-12-08「Michi 铃铛也显示」在手机上的部分，以及 2026-12-23 侧栏和顶栏一表里的「手机布局照旧显示数字」 | UX-AT-03、UX-LR-01 | 已定（owner 2026-12-23）、已实现 |
+| Today 的左边 | 最上面的小标题、分组的小标题（On your plate）、行的图标、折叠行和 Remind me 的图标从同一条线开始：Today 的内边距里再进 20px。行没有动，两个小标题右移（原来是 4px 和 6px）；折叠行的图标 14px，原来在盒子里居中，比行的 16px 图标靠右 1px，改成和它从同一处开始。图标的盒子大小不变，文字不挪。行内的 12px 小图标仍在行图标正下方居中。桌面和手机一样 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 数到 1 时的「need you」 | 数字后面跟这两个词的地方，1 写「1 needs you」，其余仍是「N need you」：首页那一行和它的读屏标签、Today 标签上数字的读屏标签、Today 里的「N more need you」、Pages 的 topic-map 上数字的读屏标签。动词只在 `frontend/src/lib/needYou.ts` 写一次 | §2.4 | 已定（owner 2026-12-23）、已实现 |
 
-2026-12-23 owner 看完「等你的」的 mock（`mocks/michi-wait/`）后定了下表。只改桌面，手机照旧，第 9 步再定：
+2026-12-23 owner 看完「等你的」的 mock（`mocks/michi-wait/`）后定了下表。手机同桌面（owner 2026-12-23），例外见第 9 步和各行：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | CR、任务失败从哪看到；批准一条命令在哪 | 都保持现在：打开 Michi 才看到；批准在对话底部。后者取消了 2026-12-22 选的「批准命令单独一页」 | UX-AG-02 | 已定（owner 2026-12-23），不用改 |
-| 批准的按钮 | 一个主按钮：Allow once 是主按钮（`<Button variant="primary">`，和别的主按钮同一套 `--term-primary-btn-*`），Deny 是它右边的次按钮，会持续的选项（Always allow、Trust、Never allow）是这一排最右边的小字按钮，平时 `--term-muted`、400，悬停、按下、键盘焦点时 `--term-fg`；放不下时小字换到下一行。Always allow 写成「Always allow this tool in this chat」，下面那行「Always allow covers this tool in this chat only.」去掉；Trust 那行说明照旧。pane 底部、workflow 卡、多模型卡、Background work、角落卡一起改，顺序和轻重只在 `permissionCopy.ts`（`permissionDesktopChoices`、`permissionDecisionLook`）定一次；只有 Deny 和 Allow once 的地方不多出 Always。默认焦点仍不在 Allow（横幅、角落卡、workflow 按钮和 Background work 的单测都检查渲染后焦点不在任何按钮上）。Michi 自己问的批准（角落卡里的，和对话里的那张卡）在桌面上是同一个顺序和轻重：批准的那个在最前、是主按钮（删除类的仍是危险色），拒绝是它右边的次按钮，别的选项（比如「Send, and stop asking」）是最右边的小字；样子取自 `permissionCopy.ts`（`approvalDesktopChoices`、`permissionWeightLook`），没有第二套。对话里那张卡的这一组按钮仍靠右，左边是为什么要问的那句。焦点仍不落在批准上。取代 2026-12-13 的 C「三个一样重」在桌面上的部分；手机仍是拒绝在前、一样重，Michi 自己问的批准在手机上也照旧 | UX-AG-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 批准的按钮 | 一个主按钮：Allow once 是主按钮（`<Button variant="primary">`，和别的主按钮同一套 `--term-primary-btn-*`），Deny 是它右边的次按钮，会持续的选项（Always allow、Trust、Never allow）是这一排最右边的小字按钮，平时 `--term-muted`、400，悬停、按下、键盘焦点时 `--term-fg`；放不下时小字换到下一行。Always allow 写成「Always allow this tool in this chat」，下面那行「Always allow covers this tool in this chat only.」去掉；Trust 那行说明照旧。pane 底部、workflow 卡、多模型卡、Background work、角落卡一起改，顺序和轻重只在 `permissionCopy.ts`（`permissionChoices`、`permissionDecisionLook`）定一次；只有 Deny 和 Allow once 的地方不多出 Always。默认焦点仍不在 Allow（横幅、角落卡、workflow 按钮和 Background work 的单测都检查渲染后焦点不在任何按钮上）。Michi 自己问的批准（角落卡里的，和对话里的那张卡）是同一个顺序和轻重：批准的那个在最前、是主按钮（删除类的仍是危险色），拒绝是它右边的次按钮，别的选项（比如「Send, and stop asking」）是最右边的小字；样子取自 `permissionCopy.ts`（`approvalChoices`、`permissionWeightLook`），没有第二套。对话里那张卡的这一组按钮仍靠右，左边是为什么要问的那句。焦点仍不落在批准上。**手机同桌面**（owner 2026-12-23「手机直接按照电脑的版本做就行了」，mock 在 `mocks/michi-phone/`）：顺序、轻重、文字都一样，组件里不再按手机分支，`permissionCopy.ts` 只剩一个排序（`permissionChoices`）和一套文字（Always allow 在手机上也写「Always allow this tool in this chat」，那行说明也去掉）。手机只有排法不同，只写在 CSS 的手机条件里：Allow once 和 Deny 并排各占半行（只有其中一个时占整行），小字的持久选项各占下面一行；按钮仍是手机上决定类按钮的触控高度（`--btn-decision-h`，触屏 40px），没有变矮。这个排法用在 pane 底部的批准条、角落卡和对话里 Michi 自己问的那张卡（手机上为什么要问的那句在按钮上面，不在左边）；workflow 卡、多模型卡、Background work 的行照它们原来的排法，只换顺序和轻重。Michi 自己问的批准在手机上也是批准在前、主按钮，删除类仍是危险色。焦点仍不落在任何按钮上。取代 2026-12-13 的 C「手机上三个按钮一样重、主按钮用强调色」（桌面和手机都不再用），也取代本表原来「手机仍是拒绝在前、一样重，Michi 自己问的批准在手机上也照旧」的说法；旧样子的 CSS（`.t-permission-group`、`.t-permission-choice`）已删 | UX-AG-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | 批准的按钮刚出现时 | 按钮出现在原位后的 400ms 内不接点击，键盘按键也一样；只有单击算数，双击的第二下不算。计时按每一条请求算：下一条请求顶上来，重新等 400ms。这样本来点输入框的那一下不会批准命令，双击也不会连着批准下一条。桌面和手机都这样。规则只在 `approvalArm.ts`（`useApprovalArm`）写一次，pane 底部的批准条、角落卡、对话里 Michi 自己问的批准、workflow 卡、多模型卡、Background work 都用它；对话里重新载入时已经在的批准卡不等（原来就这样）。单测里这个等待是 0（`setupTests.ts`），`approvalArm.test.tsx` 用真实的 400ms；e2e 在点之前等 `approvalArmed(page)` | UX-AG-02 | 已定（owner 2026-12-23）、已实现 |
-| 状态的记号 | 「● Needs you」只用在说「现在要不要你」的地方：Scheduled 侧栏里失败的任务（黄色 `--term-waiting-text`，原来是红色的 Failed），和 Scheduled 列表里还没有运行历史时的「Last run」那一格（黄点 `--term-waiting` 加 Needs you，原来是红叉加 Failed）。超时和失败一样算 Needs you；登录过期仍写它自己的话。读屏在词后面读出「: last run failed / timed out」。同一格里做完的画 `--term-muted` 的勾，词仍是 Succeeded。最近几次运行的那一串点是历史，和任务详情、运行页一样仍用绿点、红叉（owner 在第 8 步选了「时间，几个点」；一串点里混一个只差颜色的黄点违反 UX-ST-07）。Today 里做完的行画的是来源图标，没有状态点，没东西可改。手机照旧 | UX-ST-07、UX-AT-04 | 已定（owner 2026-12-23）、已实现 |
+| 状态的记号 | 「● Needs you」只用在说「现在要不要你」的地方：Scheduled 侧栏里失败的任务（黄色 `--term-waiting-text`，原来是红色的 Failed），和 Scheduled 列表里还没有运行历史时的「Last run」那一格（黄点 `--term-waiting` 加 Needs you，原来是红叉加 Failed）。超时和失败一样算 Needs you；登录过期仍写它自己的话。读屏在词后面读出「: last run failed / timed out」。同一格里做完的画 `--term-muted` 的勾，词仍是 Succeeded。最近几次运行的那一串点是历史，和任务详情、运行页一样仍用绿点、红叉（owner 在第 8 步选了「时间，几个点」；一串点里混一个只差颜色的黄点违反 UX-ST-07）。Today 里做完的行画的是来源图标，没有状态点，没东西可改。手机一样（owner 2026-12-23「手机直接按照电脑的版本做就行了」）：抽屉里 Scheduled 的列表写黄色的 Needs you；「Last run」那一格在窄页面上本来就不显示，横屏的手机上和桌面一样 | UX-ST-07、UX-AT-04 | 已定（owner 2026-12-23）、已实现 |
+| 一件一页（C） | 选第 1 种（owner 2026-12-23）：不加新的一页。从 Today 的 Needs you 点开一件事，照旧打开它（owner 2026-11-23 Q6 不变：Michi 看过的 CR 先开它的对话，CR 在旁边的浏览器里），上面多一行：「2 of 4」、上一件、下一件、Reviewed。数字和顺序就是 Today 的 Needs you（`companionTodaySteps`：折在「N more need you」里的也算，一组里的按组里的顺序）。上一件、下一件和点那一行走同一条路（`useOpenCompanionItem`）。Reviewed 用的是那一行的 Done（`dismiss`），然后打开下一件，这一行留下「Reviewed <标题> · Undo」，Undo 用原来的 `restore`；最后一件 Reviewed 之后只剩这一句。这些只记在内存里，重新载入就没了，不存，后端不改。从 Today 点开的对话里答了批准或提问，也算做完、跳到下一件（owner 之前选的「答完一件：自动下一件」），这一行写「Answered <标题>」，没有 Undo；批准选的是 Allow 还是 Deny 前端没有记，所以不分开写。最后一件答完留在原地；不是从 Today 点开的对话答完不动。关掉这件事的对话、或者它的位置换成了别的对话，这一行就没了。mock 里每件事的那句「要做什么」不显示：条目上没有这样的数据。这一行放在顶栏下面、单独一行（owner 2026-12-23 选 A）：不盖顶栏里各个 pane 的标题，也不挤进 Michi 面板；只占内容那一列，下面的页面跟着变矮；底色 `--term-surface`，下面一条 1px 的 `--term-pane-line`，桌面高 36、手机 44。左边是「← 2 of 4 → Reviewed」，右边是上一件的那句。手机上两样同时在时放不下标题，那句只写「Reviewed · Undo」（标题照旧读给读屏）；只剩那句时写全。关掉 Michi 时这一行也不出现 | UX-AT-07 | 已定（owner 2026-12-23）。已实现 |
 
 2026-12-23 owner 看完 Pages 的 mock（`mocks/michi-pages/`）后定了下表。手机同桌面（owner 2026-12-23「手机直接按照电脑的版本做就行了」），例外写在各行里：
 
@@ -815,6 +819,85 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 组件库放哪 | 进 Settings › Michi 的 Pages 分区：一行「Components」，按 Browse 在这一行里展开组件库，再按 Done 收起；⌘K 和设置搜索里输入 Components 能找到。Pages 侧栏底部不再有「Pages settings」一行，桌面和手机都没有（那一页原来只有 Pages upkeep 和组件库，前者本来就在 Settings › Michi；那一页也删了）。每个 Page 自己的 Page settings 里的「Browse components」照旧。这是 line 629「Pages settings 与 Settings › Michi 的 Pages 分区合一」的做法；也取代 `96629efb`「组件库从 Settings 移到 Pages settings」 | UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
 | 侧栏最上面的 Overview、All tasks 和底部的 Pages settings | 只留 All tasks，排在最后（Databases 下面，隔 14px）。最上面是一行小标题「Pages」，右边是 New page 的 ＋（`--term-faint`）。桌面去掉 Overview 一行：左边 rail 的 Pages 图标一直打开它（`entryPageForArea`）。手机留着这一行，排在「Pages」标题下面：手机没有 rail，抽屉顶上的 Pages 标签虽然也回到 Overview，但抽屉不会收起。第一次读取时的转圈从 Overview 那一行移到「Pages」旁边。没有任何 Page 时只有标题上的 ＋ 和一句「No pages yet.」，不再另有一行 New page。底部的 Pages settings 去掉（见上一行）。Databases 一段不变 | UX-IA-01、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
 | 页面那一列 | 图标留着，不再阶梯缩进。「Pages」、workspace 名、页面图标、数据库图标、All tasks 的图标都从同一条线开始（侧栏 x=12，和对话列表一样；行的底色从 x=4 开始）。workspace 名是 13px、`--term-muted`、400，行高 26，上面隔 14px，没有圆点；页面行 34px 一行；子页面每层缩进 14px。workspace 的 › 平时不占位置，鼠标或键盘在这一行、或 workspace 折起来时出现在名字后面，和对话列表一样；名字的按钮只有名字那么宽，行的其余部分用鼠标点也打开这个 workspace。当前页面的图标是 `--term-mid`，靠底色表示选中。这些规则桌面和手机共用；只有行高（34、26、28）在桌面的媒体查询里（手机条件取反），手机保留自己的行高。手机没有悬停，› 一直显示（`@media (hover: hover)` 之外不隐藏） | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 右上角的按钮 | 三个图标一直显示，在顶栏右边、Michi 按钮的左边：Start a task（带加号的对话气泡）、Open beside chat、⋯（Page actions）。26px 的按钮、间隔 4px，每个有 HoverTip，读屏标签是原来的（「Start a task from this page」「Open beside chat」「Page actions」）。标题那一行不再有齿轮和 ⋯：⋯ 移到顶栏，Page settings 是它菜单里的第一项。菜单仍由页面自己画，挂在顶栏的按钮下面；菜单打开的面板关掉后，焦点回到这个 ⋯。在 Page settings 里再点 ⋯，先回到页面再开菜单。只读和归档的页面：菜单项照旧禁用。手机：同样的图标，40px 的触摸大小，没有 Open beside chat（手机一次只显示一格）；面包屑因此更短，页面标题在下面的大标题里看全。Pages 的 Overview 和 workspace 首页只有 Start a task | UX-IA-01、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 刚改过的标记 | 只写时间（标题下面那一行「Updated just now」，现在就是这样）：不加底色，不在那一句旁边放 Undo。Undo 仍在 Activity 和块的工具条里。取代 2026-12-22 选的「刚改过的那一句：要」 | UX-AG-08 | 已定（owner 2026-12-23），不用改 |
+
+2026-12-23 owner 看完 Scheduled、Settings 和 ⌘K 的 mock（`mocks/michi-tools/`）后定了下表。手机同桌面（owner 2026-12-23）：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| Scheduled 的页头 | 只有标题「Scheduled」。去掉任务数、「Runs while Michi is open」那一行和齿轮。「Run in background」的提示条照旧。Settings › Scheduled jobs 从 Settings 和 ⌘K 进。取代 line 627 里 owner 2026-11-26 定的页头齿轮。页头右边的「Create with agent」和「New job」两个按钮也去掉了，换成页面底部的一行（见下面「新建任务」）；只有 Michi 用不了时 New job 还在页头 | UX-SE-03、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 调色板怎么选 | Settings › Appearance 的 Palette：一行三个，占满这一段的宽度，间隔 14px，缩略图高 92px。上面 Theme 那一组的缩略图不变 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| ⌘K 找得到什么 | 输入文字后，在 Chats 后面多两组：Pages 和 Scheduled。Pages 是当前 workspace 的页面目录，用选页面和 @ 同一个匹配（`pageMatchesQuery`：标题、旧的 @名字、路径、地址），新的在前；Scheduled 按任务名匹配，不搜提示词和步骤。每组最多 5 行，行尾写它是什么：页面写「Page」，任务写多久跑一次（「Every hour」；原来写 workspace 名，同一天稍后改，见「⌘K 的样子」）。输入框空着时两组都不列，也不去读页面目录。选页面在对话旁边打开它；选任务打开 Scheduled 里的那个任务 | UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
+| ⌘K 底下的按键提示 | 去掉（↑↓ move、↵ open、esc close 那一行）。别处的 `KeyHints` 照旧 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| ⌘K 的样子（owner 2026-12-23 13:49，`mocks/michi-k/` 的 `#k2`：「2 分组，有标题（前面不显示状态）」「前面的图标：不要」「也搜步骤：不要」「最后一行 Start：要」「每个对话显示一条匹配而不是多条」） | 位置、宽 720、高度上限、分组的顺序和每组上限、搜索和排序不变。**输入框**高 58、字 17（`--fs-palette`，它自己的一档），没有 `›_`，下面没有线，提示语「Find or do anything」。**分组标题**留着：13、`--term-muted`，上面空 14。**行**高 40、字 14、字重 400、`--term-mid`，前面没有图标（命令也没有），字和标题、输入的字左边对齐（框内 20）；选中的行只换底色。命中的词加粗（600）、`--term-fg`，不用强调色。**行尾**用界面字体、13、`--term-muted`（mock 里 workspace 和上级更浅一档；产品的 `--term-faint` 在 Bone 上 13px 的字只有 3.6:1，所以用 `--term-muted`）：对话（Recent、Chats、Messages）写 workspace，再写 Running、Needs you（`--term-waiting-text`）或时间，状态读侧栏那一套（`nodeAttention` 的 waiting、`nodeOpenState` 的 streaming；Recent 的一行是一个 thread，像侧栏折起的 thread 一样算上分支），先 Needs you 后 Running，其余写时间；页面写 Page，任务写多久跑一次；This chat、Workspaces、Settings 照旧。**快捷键**：命令自己的键一直显示；⌘1–9 平时不显示，打了字以后按住 ⌘ 或 Ctrl 时写在前九行的行尾、代替原来的字，松开或窗口失焦就收回（line 663 的后一种）。**Messages**：标题仍是「Messages · N chats」；每个对话一行、两排、只选中一次：上一排是「上级 / 上级 / 名字」（上级 `--term-muted`，太长时先缩上级，名字最后才截）加 workspace 和状态或时间，下一排是一句命中的话（后端给的最多三句里关键词最靠前的一句），右边「+N more」（总数减 1，为 0 不写）；Enter 和点击直接到那一句。**最后一行「Start “…”」**：打了字就在，固定在列表下面，列表在它上面 18px 渐隐；动作是把这些字放进 Home 的输入框、不发送（原来的 New thread 兜底），没有当前 workspace 时不出。搜索还没回来、列表里只有它时，它不带选中的底色，Enter 不触发，点击仍然可以。什么都没搜到时照旧是「Use it anyway」标题，下面 Start 和 Ask Michi。**手机**：对话的行不写上级和 workspace，行高 46，输入框高 54，容器照旧。取代：line 762「⌘K 的提示符仍是强调色」（只取代 ⌘K）；2026-12-22「⌘K 拿这句话开始：不要」；本表「⌘K 找得到什么」里页面和任务的行尾 | UX-IA-05、UX-LR-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| Michi 面板顶上（owner 2026-12-23 13:49，`mocks/michi-k/` 的 `#p2`：「2 合成一行」） | 只有一行：标志、名字（14/600）、Chat、Today、状态的字、⋯、×。**桌面停靠时**这一行高 44，画在顶栏里面板那一列上（`data-companion-caption-host`），面板内容从顶栏下面开始，原来 36 的标签行没有了；它仍算面板的一部分（焦点和指针在里面算在面板里：Esc、⌘W、归还焦点都认它）。没有那一列时（窄窗口、手机）同一行画在面板自己里面。行下面不画线。**标志**是 `CompanionGlyph` 的形状、26，眼睛用底色画在上面（`CompanionFace`），代替原来的点：平时不动；工作中眼睛左右看（2.4s 一个来回，减弱动效时不动、停在看向一边）；连不上时闭眼、身子压扁一点；Off 时用 `--term-faint`。读屏的状态句照旧。**标签** 13，没有下划线：选中的 `--term-fg`、500，没选中的 `--term-muted`；标签的宽度一直按 500 留好，选中时别的东西不挪（ST-23）；键盘操作不变。标签后面的数字是强调色的字，没有底：Chat 是新消息数，Today 是等你的条数（`waiting.length`，看过还没处理的也算）。**「Needs you (N)」按钮去掉**，由 Today 后面的数字代替。**状态的字**照 line 173：平时没有；工作中「Checking in… · Stop」；连不上「Can’t check mail ›」；放不下时先截状态，再截名字，标签不截。**顶栏右边那一组**（Temporary、新 pane、Artifacts、页面的按钮、更新提示等）在面板停靠时整组移到面板那一列的左边，和面板关着时一样贴着最右的 pane，最右 pane 的标题照旧给它让位（`captionFade.ts`）；Michi 按钮这时不显示，× 在它的位置；关上以后按钮回来，焦点还给它（从别处打开的，焦点仍回原处）。⌘J 照旧。**手机**：一行高 46，⋯ 和 × 各 40；有要说的状态（Stop、连不上、Off）时在名字下面多一小行，名字和标签不缩；只是在工作时不写字（line 173）；手机顶栏的 Michi 按钮照旧。面板仍是平的，左边和底边的线不变（line 749）。取代：标签下面的下划线和那一行 36 的标签栏；标签上的数字药丸；line 173 里的「点」 | UX-ST-01、UX-ST-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 页面底部的一行输入框 | 每个 Page 底部固定一行输入框，提示语「Say what to change」，和正文一样宽、左右对齐。样子取对话输入框的：同一个底色（`--term-composer-bg`）、边框和阴影，左边是灰色的 `›_`（`--term-faint`，光标在里面时变成文字色），右边是 30px 的发送按钮（`.t-action-btn.is-primary`，和对话输入框的 Send 是同一套）。只有一行纯文本，没有附件、模型和 @。按 Enter 或点发送，这句话交给 Michi 面板直接发出，说的是整页（面板里写「Targeting: 页面标题」，不带 block），然后输入框清空并让出焦点；空的不发，输入法选字的那一下 Enter 不发。页面在它下面滚动，快到输入框时渐隐到页面的底色；页面底部照旧留 120px（手机再加安全区），最后一块不会被挡住，内容不满一屏时输入框也在最下面。不显示：页面只读（workspace 已归档、连接断开、还没读到）；Michi 关着，或这个 backend 没有 Michi；远程机器上的页面（⌘J 面板读不到远程页面，见 UX-IA-10 的差距，所以不给这个入口，也没有另写原因）；All tasks、Overview、workspace 首页和 Page settings。手机同桌面，只有这几处不同：输入框高 52px、发送按钮 40px；输入的字至少 16px；键盘弹起时输入框升到键盘上面（`useKeyboardLift`，和手机对话输入框用同一个读数），底部一直留安全区，发送后键盘收起。组件是 `AskBar`（`frontend/src/components/terminal/AskBar.tsx`），提示语、读屏名称和发送都是参数，Scheduled 页以后用同一个 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 点开一个任务 | 不再弹窗。桌面：任务在 Scheduled 页右边的一格里打开，宽 560px，左边一条 1px 的线（`--term-pane-line`，和 pane 之间那条同色）；列表留在左边、变窄，打开的那一行有底色（`--term-fg` 6%）。这一格从上到下：右上角一排图标（铅笔是 Edit、运行或 Stop run、开关、⋯、关闭）；任务名 22px / 600；一行什么时候跑（「Every hour · in 24m」，没有下一次时写原因：Paused、Workspace archived 等）；提示词（长的在自己那几行里滚动）；Runs，每次带结果；Details 折叠行（下一次运行的日期和各项设置）。上次的错误（`lastError`）、只在 Scheduled 显示的任务保留多少次运行的说明、Stop run、运行被拦住时的提示都留着；Delete 在 ⋯ 里。一次运行在哪打开不变。从侧栏、对话里的回执、运行页、⌘K 进来的都落在这一格。打开时焦点进这一格；Esc 和 × 关闭，焦点回到列表里那一行（正在输入框里打字、菜单或弹窗开着时 Esc 不关它）。页面宽度不到 920px 时（窗口窄，或 Michi 面板停靠在旁边）点开任务仍用原来的弹窗：920 = 列表 360 + 这一格 560，列表再窄，任务名就只剩十来个字母。已经在这一格里打开的任务不会变成弹窗：页面在它下面变窄时（在它底部那一行说完话，Michi 面板停靠到旁边），这一格占掉列表的位置，× 回到列表，地方够了列表再回到左边；弹窗会盖住面板和面板里的确认卡。手机：任务占整屏，顶栏的「<」回列表，没有关闭；动作排在提示词下面一排：运行、Edit、开关、⋯。另外，窄列表里一行的时间放不下时换到第二行，不再压到运行按钮上（行里别的不变）。取代原来的任务详情弹窗（只在窄页面保留） | UX-IA-01、UX-PD-02 | 已定（owner 2026-12-23）、已实现 |
+| 改一个任务 | 打开的任务那一格底部固定一行输入框（`AskBar`），提示语「Change when or what」。这句话交给 Michi 面板直接发出。面板的请求只带得了页面或 block，带不了任务，所以发出的话前面写明任务名和 id（「Change the scheduled job “名字” (job id …): 你写的话」），Michi 靠它知道改哪个。改动照旧先过 Michi 自己的确认卡（`update_scheduled_job`），这一行不直接存任何东西。Edit 表单不变，从铅笔和 ⋯ 进。不显示这一行、只留 Edit：Michi 关着，或这个 backend 没有 Michi；远程机器上的任务（Michi 只改这台电脑上的任务）。窄页面的弹窗里没有这一行。手机同桌面，键盘弹起时这一行升到键盘上面 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 新建任务 | Scheduled 页底部固定一行输入框（`AskBar`），提示语「What should run, and when?」，和列表一样宽；列表在它下面滚动，底部留出它的位置。它取代页头的「Create with agent」和「New job」两个按钮，发出的方式和原来的 Create with agent 一样：这句话交给 Michi 面板直接发出，新任务默认放进 New job 预选的那个 workspace。New job 表单从 ⌘K 的「New scheduled job」打开（Actions 一组）。没有这一行、New job 仍在页头：Michi 关着，这个 backend 没有 Michi，这台电脑没有能排任务的 workspace，或这个服务器不跑定时任务（Michi 只在这台电脑上建任务）。还没有任务时，空状态的图标和那句话照旧，按钮按同一条：有底部这一行就不放按钮。手机同桌面，键盘弹起时这一行升到键盘上面 | UX-IA-10、UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+
+2026-12-23 owner 定了第 9 步「手机」：「手机直接按照电脑的版本做就行了」。mock 在 `mocks/michi-phone/`。颜色、字重、线的粗细、大小写、按钮的顺序和轻重、一屏有哪几段、文字，手机和桌面一样；下表写手机留着什么，和这一步改了什么：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 手机留着什么 | 只留这几样：① 触摸高度：按钮和行保持手机的高度（原来 44 的仍是 44），桌面侧栏 34px 的行距和输入框 28px 的 chip 不搬到手机；② 输入框里打的字至少 16px（否则 iOS 会放大页面）；③ 手机没有悬停，桌面悬停才出现的东西（复制、重试、分支，行尾的开关和 ⋯）在手机上一直显示；④ 放不下两栏，桌面在旁边打开的东西在手机上占满整屏；⑤ 手机没有别的路可走的入口留着（抽屉里的「All N ›」，桌面用 ⌘O；抽屉自己的 Search 和 New thread；Pages 抽屉的 Overview）；⑥ 单独定过的留着：PhoneModelPicker（2026-12-22）、手机输入框的两行排法、首页输入框里的提示。手机布局的条件仍是 `@media (max-width: 700px), (pointer: coarse) and (max-height: 500px)`，对应 `usePhoneLayout()`。不再为了恢复旧样子加 `usePhoneLayout()` 分支或只给手机的 CSS | UX-VS-07、UX-PD-03 | 已定（owner 2026-12-23） |
+| 最小的字和全大写 | 手机最小的字 13px，和桌面一样：`mobile.css` 里把四个小档钉回 12px 的规则删了。手机字号档（小 / 中 / 大）跟着走，每一档的每一级都不小于 13：小、中两档的界面字就是桌面的那套；大档从 `--fs-md` 起各加 1px（13 / 13 / 13 / 14 / 14 / 15 / 17 / 19）；副标题和抽屉标签（`--pt-sub`、`--pt-tab`）12 → 13；抽屉里的小字三档都是 13（大档的 `--fs-sm` 14），正文那几级不变。没有东西全大写：顶栏的「Pages」、Today 的「On your plate」、Settings 和 Workspaces 手机列表的分组标题都是句首大写、不加字距、13px、500、`--term-muted`（带状态的颜色照旧；抽屉和弹窗的标题同一天晚些改为 16px、600、正文色）；文件类型标签（MARKDOWN、PAGE）是数据，和桌面一样仍大写。pane 标题和 Michi 面板的名字在手机上也是 14px、600。取代 2026-11-29、2026-12-08「手机最小的字 12」、2026-12-13「界面字号下限」在手机上的部分，以及 2026-12-23 颜色和字一表里「手机钉回 12px」「手机保持全大写」的说法 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 主按钮 | 手机的主按钮和桌面同一个：正文色做底、页面底色做字（`--term-primary-btn-*`），不用强调色；`index.css` 里手机条件下把强调色放回去的规则删了。`<Button variant="primary">`、输入框和页面底部那一行的 Send、Apply、便签的 Send、Settings 预览里的 Send 一起变。Stop、危险按钮、开着的开关、计数照旧。取代 2026-12-13「手机主按钮用强调色」和 2026-12-23 颜色和字一表里「手机布局的主按钮暂时仍是强调色」 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 |
+| 抽屉和顶栏 | 没读的对话标题在抽屉里也是 500（原来 600）。抽屉顶上那排标签选中时本来就是 `--term-alt` 底、`--term-fg` 字，不用强调色，没有改。行高、「Workspaces … All N ›」那一行、抽屉自己的 Search 和 New thread 属于上面「手机留着什么」。图标的颜色见「列表的标题和加号」那一行，抽屉里的行见下一行 | UX-VS-07、UX-AT-03 | 已定（owner 2026-12-23）、已实现 |
+| 抽屉里的行 | 和桌面一样（2026-12-23 排版一表「桌面侧栏的字从哪开始」）：workspace 名、对话标题、Recent 的小标题和标题都从 x=12 开始，底色块从 x=4 开始；workspace 名前没有文件夹图标，名字 13px、`--term-muted`；「Earlier · N」和「Scheduled」的 `›` 在文字后面；置顶星星在标题行末尾。原来是文件夹图标、标题在 31（Recent 24）、星星在左边空处。每行仍是 44px 的触摸高度；手机没有悬停，workspace 名后面的 `›` 和 + 一直显示。桌面和抽屉用同一份 `sidebarRowGeom()`，不再各有一份 | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-23「手机直接按照电脑的版本做就行了」）、已实现 |
+| 抽屉里的分支 | 抽屉不列分支：每个对话只占一条，没有 `›`，当前对话也不自己展开；桌面上展开着的，抽屉里也不展开（`sidebarExpanded` 里对话那一部分，抽屉不读也不写）。点一条打开这个对话的开头，分支从对话顶上的标题菜单去。这一条替它的分支说话：任何一个分支没读、在跑、Needs you、Failed 都画在这一条上，读屏的名字带「N branches」；正在看的是分支时，标出它所属的对话。取代 ST-36 原来的抽屉规则（2026-11-15：当前对话自己展开，所有分支只缩一级，行尾 40×40 的 `›`），和 owner 2026-12-08 说的「手机版的 side panel 不再显示树结构」一致 | UX-VS-02、UX-PD-03 | 已定（owner 2026-12-23）、已实现 |
+| 标题菜单里的分支 | 点对话顶上的标题打开的那张列表，现在是手机上唯一列分支的地方，所以每一条说自己的状态（不替下面的分支说），规则、词和颜色同桌面的分支行：没读是标题前 6px 的绿点加 500 的标题，等你是「Needs you」，要重新登录是「Paused」，失败是「Failed」（看过或过了时限就不再说，不再另有红点），在跑是标题后面转的点；读屏的名字里带同样的词。正在看的那条不算没读。别的分支在等你时，关着的标题后面那个 `⌄` 变成 `--term-waiting-text`，读屏多一句「another conversation needs you」。长按一条打开它自己的菜单（Open、Rename、Pin、Branch、Extract、Trim、Archive、Delete，没有 Select），原来在抽屉的分支行上；树以外的 pane 仍是 Close、Close others | UX-AT-03、UX-AT-04、UX-PD-03 | 已定（状态 owner 2026-12-08，菜单随抽屉去掉分支移过来）、已实现 |
+| Page 的面包屑 | 手机上打开一个 Page 时，顶栏只写这一页的名字，不写「Pages › workspace ›」：右边有三个按钮时名字被挤得只剩一个字。名字仍是标题那一档（600），太长时省略，完整的名字在下面的大标题里；页面还没报出名字时先写「Pages」，顶栏不会空着。Pages 的 Overview（「Pages」）和 workspace 首页（「Pages › workspace」）不变；桌面的面包屑不变 | UX-IA-01 | 已定（owner 2026-12-23）、已实现 |
+| 批准按钮的触摸高度 | 保持 40px（`--btn-decision-h`，ST-21），不抬到 44：owner 2026-12-23 选了不改 | UX-AG-02 | 已定（owner 2026-12-23），不用改 |
+
+2026-12-23 owner 看完弹窗和 Workspaces 页面的 mock（`mocks/michi-modal/`，每个单独选）后定了下表。桌面和手机一样，例外写在行里：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 弹窗和抽屉的标题 | 16px、600、正文色（`--term-fg`），从左边 20px 开始；没有 `▸`、图标、强调色或危险色，标题下面没有线；右上角 × 32px（手机 44px）。例外：Bot 的表单标题前留着它的头像。所有带标题的 ModalShell 和 DrawerShell 都一样。取代 2026-12-22「弹窗标题的强调色照旧」 | UX-VS-07 | 已定（owner 2026-12-23「正文色」）、已实现 |
+| 弹窗的玻璃 | 留着：底色、模糊、Black 抬亮一档都不变。弹窗里的填色都是半透明的（正文色 6%），玻璃从填色下面透出来 | UX-VS-02 | 已定（owner 2026-12-23「把玻璃效果都给我去了」指 mock 里漏画，不许去掉） |
+| Pages（页面选择） | 选 B：⌘K 的样子加预览。宽 960，左边 400 是列表（分组标题、一行一个、类型只在不是普通 page 时写、时间对齐成一列），右边是选中那一页的标题、一行说明和内容；文件名和 notes 数只在预览里写。没有标题栏、图标、计数、×、按键提示。打开就能打字。没有匹配、出错、还没有 page 时只剩一栏。手机一栏，没有预览 | UX-VS-01 | 已定（owner 2026-12-23「B 加预览」）、已实现 |
+| Move thread | 宽 480，和 ⌘K 同一个样子；标题并进输入框的提示语（Move “名字” to…），行尾是那个 workspace 上次用的时间 | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
+| New workspace、New page、页面的改名和移动 | 同一种行（`ui/FormRows`）：左边 88px 灰色标签，右边 36 高的填色框（手机 44），没有边框；菜单都用 `MenuField`，不用浏览器自带的下拉框。New workspace 仍是 Name、Machine、Folders 三行，去掉 `▸`、`›_`、横线、按键提示和 Folders 下面的说明。New page 的 Name 在第一行，「Keep up to date from threads」是开关，按 Create 才生效（开关一动就生效这条规则的唯一例外） | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
+| 确认框 | 宽 400：标题就是问题（Delete “名字”?），正文一句后果（Its 465 threads go to Trash. You can restore them.），然后 Cancel 和动作；没有 ×。Esc 和点外面仍是取消。所有 `confirmDialog` 都这样写 | UX-CT-01 | 已定（owner 2026-12-23）、已实现 |
+| 表格放大 | 标题 Table，右边 Copy、Download、× 三个图标；没有外框和竖线，行之间一条 1px 线，列头灰 | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
+| Export | 宽 560，Save as… 在标题那一行，底下的按钮条和 Close 去掉；预览第一块是对话名和一行说明。存出的文件不变 | UX-VS-01 | 已定（owner 2026-12-23）、已实现 |
+| 页面的名字和返回 | Workspaces 列表和 workspace 页：名字只写一次，写在页面里，不写在顶栏；返回只有一个，桌面是顶栏的「Workspaces」，手机是顶栏的 ‹。Scheduled 的顶栏没改 | UX-VS-01 | 已定（owner 2026-12-23「两个Workspace」「出现了两层返回」）、已实现 |
+| Workspaces 列表 | 一行一个，不是卡片也不是表格：首字母方块（workspace 的颜色调淡）、名字、下面一行灰字是最近的对话（搜索时写为什么命中），右边是状态（Needs you 压过 Running，再是 Failed）和时间。置顶的在最前，没有小标题；按 Last used 或 Name 排；Archived N 在最后就地展开。手机同一种行，状态只画点 | UX-VS-01 | 已定（owner 2026-12-23「B2的主界面」）、已实现 |
+| Workspace 页 | 左边一栏：名字、输入框、Threads / Pages（或 Artifacts）/ Digests、正在跑和等你的对话做成卡片（最多 4 张，列表里不重复），下面按 Pinned / Today / Yesterday / Earlier 分组，一行是标题加一句最近结果。右边一栏三张卡片：Instructions、Folders、Workspace（改名、归档、删除），滚动时留在原位；放不下两栏时和手机一样，三张卡片进 Settings 标签。卡片只有填色，没有边框和阴影。选择对话时只有一条操作条，侧栏不再另出一条 | UX-VS-01 | 已定（owner 2026-12-23「B2的主界面+ B1的右侧设计」「Workspace的设置」不能少）、已实现 |
+
+2026-12-24 owner 定了第 10 步「对话里的模块」（mock `mocks/michi-cards/`，22 题逐个选）。对话里要你回答的卡片、workflow、agent 和命令都用步骤卡（`StepsCard`）那一套：灰底、没有框、状态用行首的记号说。桌面和手机一样，手机只留触摸高度。表里的灰底是 `--term-alt`、`--ui-radius`、内边距 14 / 16，填色是 `--term-field`（深色主题比灰底再亮一档，浅色主题是 `--term-surface`）；灰底和行的共用实现是 `WorkRow.tsx/.css`（`.chat-ground`、`WorkRow`、`WorkFold`），灰底在 pane 里画的是同一个颜色的半透明墨（`--term-user-bubble-alt`），所以跟着不在焦点的 pane 一起沉（owner 2026-11-17）；记号是 16px 一格：做完灰勾、在跑 `--term-run` 的静止的点（和步骤卡一样，一张卡里不转好几个圈）、等你 `--term-waiting` 的点、没开始空圈、失败 `--term-danger-text` 的叉。侧边栏（Background work）不在这张表里，见下一张。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 要你回答的卡片，外框 | 灰底，没有框。取代 2026-11-25「方框加左边黄条」（TK-05 的条、kicker、右上角的 Needs you 牌子都去掉）：标题前一个等你的黄点，读屏读「Needs you」；标题 14 / 600，内容从标题的字开始（左 24，卡片窄于 560px 时齐左边）。`show_blocks` 的 form、poll、choice 和 `ask_user` 是同一个外框 | UX-AG-03、UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 选项 | 每个选项一格填色，没有边框，前面仍是方的或圆的勾选框（选中时强调色）；选中的字 500。「Other…」没有填色和虚线，单独剩一格时占满一行。列数照旧由 `cardTiles` 定（窄于 600px 一列，每格至少约 250px），短选项也排成等宽的格 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 填写的地方 | 下拉、输入框、日期、数字没有边框，只有填色，高 36（手机 44，字 16）；标签在上面，13、400、`--term-muted`，说明在下面。卡片不窄于 560px 时排两列，多行文字、多选占满一行，剩单独一格时也占满。滑块的轨道和圆点用 `--term-fg`，不用强调色。勾选框仍是强调色 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 提交的按钮 | 位置不变：Skip 和主按钮在右下角，主按钮在最右 | UX-AG-02 | 已定（owner 2026-12-24），不用改 |
+| 提问卡的快捷键提示 | 去掉「↑↓ Move · 1–3 Pick · ↵ Send」这一行，按键照样能用。Other… 的位置、Waiting for you、Used AskUserQuestion 暂时不改 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 答完以后 | 灰底，答案都列着：第一行灰勾、标题（600）、右边时间；下面是「标签 → 答案」，卡片不窄于 560px 时两列。只有一个答案的（choice、poll、ask_user）是灰底里的一行：灰勾、问题 → 答案、时间。取代「一行 40px 带框」 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 数字（stat） | 没有框，占满一行、等宽分列（最多 4 列，窄时换行）：标签 13 灰，数字 20 / 500，变化写在数字后面、13 灰，不用颜色也不带箭头图标的颜色；小折线用 `--term-muted` | UX-VS-05、UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 图表 | 第一组数据用强调色，第二组 `--term-line-s`；三组以上仍用 `--term-chart-*`。标题 13 / 500 灰，图例在标题那一行右边；柱上直接写数字（放得下时），没有虚线网格，只有底下一条线 | UX-VS-05 | 已定（owner 2026-12-24）、已实现 |
+| 别的内容块（keyvalue、progress、milestones、pros-cons、leaderboard 等） | 每块一个灰底，块之间 10。标题 13 / 500 灰，内容 14 / 400，没有等宽字、彩色上边线和行线：进度是 4px 的灰轨道和 `--term-fg` 的条，数字写在标题那一行右边；milestones 是步骤的行（勾或空圈、名字、右边日期）；pros、cons 前面是灰的 +、−；leaderboard 是名字、灰条、数字。只改对话里的样子，Pages 里不变 | UX-VS-07 | 已定（owner 2026-12-24）、已实现 |
+| 下一步（actions） | 一排按钮，没有卡片：第一个是主按钮，其余次按钮，放不下时换行；点了就发。没有 Skip，也没有「Next step」和 Needs you：发了别的消息就算不选，对话也不算在等你（Home、Today、侧栏、通知都不算；自动继续和 Michi 自己的跟进仍然不替你选）。按钮带的那句话和字不一样时，悬停或长按能看到全文 | UX-AG-02 | 已定（owner 2026-12-24）、已实现 |
+| 开始前的计划（workflow plan） | 灰底，标题前黄点；每一步一行空圈、写做什么，右边灰字是模型，点了换；底下 Start（主）、Cancel（次），最右小字 View script | UX-AG-05 | 已定（owner 2026-12-24）、已实现 |
+| 跑着的 workflow | 灰底：第一行 workflow 图标、名字（600）、右边总时间；每个阶段一行：记号、名字、时间，正在做的那一步第二行写现在在做什么（一行，13 灰）。没有描述、彩色进度条、等宽的「现在」一条、runtime 圆点、tokens 和「Started from」：这些在侧边栏。卡片就代表那次调用，不再有「Used run_workflow」一行（计划也一样） | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| workflow 中途要你批准 | 按钮在对话底部，和批准一条命令是同一个位置、同一种条，写明是哪个 workflow；卡片里那一步是黄点，第二行黄字「Waiting for you: …」。这个对话自己的批准先出，然后按等的时间排。左侧栏那一行同时写 Needs you | UX-AG-02、UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
+| workflow 跑完 | 一行：灰勾（失败是红叉）、名字、灰字结果（「14 files, not applied yet」）、时间、›。没有方块图标和竖线。两个以上仍合成一行计数 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 几个 agent 和后台命令 | 合成一张灰底：每个 agent、每条命令一行：记号、名字、时间，在跑的第二行写现在在做什么，失败的第二行红字写原因。取代三种样子的三行（「Started N agents」「Subagents … Details」、命令那一行）。全部做完时照 2026-12-15：收成 meta 行里的「◇ N agents」 | UX-AG-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 点开这些行 | 在对话里原地展开，不开侧边栏：agent 是最近三步或结果，workflow 的阶段是里面的 agent 和结果，跑完的 workflow 是改动和 Apply。侧边栏仍从顶上的徽章打开，展开的最后有一个小字「Open in Background work」 | UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 白色主题「正在跑」的颜色 | Bone 的 `--term-run` 从砖红改成蓝灰（`#4a5f86`，底 `#e9eef5`，比 White 的 `#3e5c84` 略蓝，蓝黄色盲也能和完成的绿分开）：砖红的点和失败的红叉太像 | TK-05 | 已定（owner 2026-12-24）、已实现 |
+
+2026-12-24 owner 定了 Background work 抽屉（mock `mocks/michi-agents/`）：少字、多图，能进到一个 agent 里看，能把它变成对话，看得到 workflow 的阶段，等你的在最上面。抽屉里最小 13px，颜色只表示状态，分组没有框。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 列表 | 三段：Needs you 是卡片（问你的在前、等得最久的最前，然后是失败和没应用的改动），按钮就在卡片上，点别处进到里面；Running 一项一行，workflow 那行有阶段条和「2 of 4」，超过 6 行收进「N more」，它启动的 Run 缩进在下面；做完的收成「✓ N done ›」，打开抽屉时还在跑的那些做完后留在原位。谁算 Needs you 只由 `state/needsYou.ts` 定 | UX-AT-03、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 点开一项 | 换成这一项自己的一页，左上「‹ All」回到列表原来的位置；workflow 里的 agent 再进一层。agent 是一段对话：任务、每一步、现在在做什么、结果、改动；workflow 是竖着的阶段，正在做的那个展开，一个 agent 一格。取代行内展开 | UX-PD-01、UX-IA-06 | 已定（owner 2026-12-24）、已实现 |
+| 把 agent 变成对话 | 「Open as chat」，跑着时也有，失败的在卡片上就有；取代只在结束后有的「Continue as branch」。它成为原对话下的一个分支，第一条是它的任务，步骤实时出现；Enter 排队、Steer 立刻送给它，Stop 停它，结果仍回原对话。同一个 agent 只有一个这样的对话 | UX-AG-03 | 已定（owner 2026-12-24）、已实现 |
+| agent 的样子 | 小脸（`BotFace`，由它的 Run id 生成）：抽屉里、它变成的对话在侧栏和 pane 标题前（代替圆点）都是同一张；workflow 阶段里的小脸用颜色说状态 | UX-VS-01 | 已定（owner 2026-12-24）、已实现 |
+| 手机 | 同样几页占满屏幕，触摸高度 44，系统的返回退一层 | UX-IA-06 | 已定（owner 2026-12-24）、已实现 |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
 
@@ -845,7 +928,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 展开的 subagent 默认显示多少 | L：运行中显示最近 3 步（最新在上，只读）；Steps、Task 各一条折叠行，Task 露出 2 行；等你处理时请求排最前，不显示最近 3 步；页脚一行，左边 runtime，右边 Stop 或 Continue as branch | UX-PD-01、UX-PD-02 | 已定、已实现 · `c3b22d94c` |
+| 展开的 subagent 默认显示多少 | L：运行中显示最近 3 步（最新在上，只读）；Steps、Task 各一条折叠行，Task 露出 2 行；等你处理时请求排最前，不显示最近 3 步；页脚一行，左边 runtime，右边 Stop 或 Continue as branch | UX-PD-01、UX-PD-02 | 抽屉里已被 2026-12-24 的「点开一项」取代；对话里仍用，按钮是 Stop 和 Open as chat |
 | Done 时 Result 默认多长 | 8 行，超出才有折叠行，点开显示全文 | UX-PD-01 | 已定、已实现 · `c3b22d94c` |
 | runtime 那一行放哪 | 留在页脚；放不下的项整项不显示（手机上只剩 runtime） | UX-PD-03 | 已定、已实现 · `c3b22d94c` |
 
@@ -921,8 +1004,8 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 胶囊形 | 芯片、胶囊按钮、tab、分段控件、标签改成 4px；计数 Badge、点、开关、头像保持圆 | UX-VS-07 | 已定、已实现 · `eff30fc26` |
 | 大圆角 | 桌面 8px → 4px；手机上和 composer 一起圆的那一族仍是 8px（TK-Q4）；对话气泡 2026-12-20 起桌面和手机都是 12px（UX-VS-07 已定） | UX-VS-07 | 已定、已实现 · `eff30fc26`、`7d49e77c4` |
 | 线条图标描边 | 1.25px → 1.5px（空状态 30px 图标仍是 1.3） | UX-VS-07 | 已定、已实现 · `eff30fc26` |
-| 界面字号下限 | 9–11px 一律抬到 12px，12px 及以上不动；`--fs-2xs`、`--fs-xs`、`--fs-sm` 留着，手机字号档按它们分档。**owner 2026-12-23 改了桌面**：桌面最小的字 12 → 13（四个小档 `--fs-2xs`…`--fs-md` 都是 13px），手机仍是 12px，见 2026-12-23 颜色和字一表 | UX-VS-07 | 已定、已实现 · `530c871c8`、`9d22e08d2`；桌面 2026-12-23 取代 |
-| 文字画的符号 | `›`、`±`、`↑↓↵`、InfoTip 的 `?`、单字符键帽也跟着到 12px，不开例外；2026-12-23 起桌面跟着 token 到 13px，仍不开例外 | UX-VS-07 | 已定（owner 2026-12-13）、保持现状 · `530c871c8` |
+| 界面字号下限 | 9–11px 一律抬到 12px，12px 及以上不动；`--fs-2xs`、`--fs-xs`、`--fs-sm` 留着，手机字号档按它们分档。**owner 2026-12-23 改了**：最小的字 12 → 13（四个小档 `--fs-2xs`…`--fs-md` 都是 13px），手机也是 13，见 2026-12-23 颜色和字一表和第 9 步「手机」一表 | UX-VS-07 | 已定、已实现 · `530c871c8`、`9d22e08d2`；2026-12-23 取代 |
+| 文字画的符号 | `›`、`±`、`↑↓↵`、InfoTip 的 `?`、单字符键帽也跟着到 12px，不开例外；2026-12-23 起桌面和手机都跟着 token 到 13px，仍不开例外 | UX-VS-07 | 已定（owner 2026-12-13）、保持现状 · `530c871c8` |
 | 离开动效 | 模态框、toast、notice、列表项离开：165ms，Sticky 曲线 `cubic-bezier(1, 0, 0.83, 1)`；菜单淡出 80ms 不变 | UX-MO-01 | 已定、已实现 · `fdc23119e` |
 | 分支飞行 | 250ms，Expressive 曲线 `cubic-bezier(0.84, 0, 0.16, 1)` | UX-MO-01 | 已定、已实现 · `fdc23119e` |
 | 回弹 | 任务完成 ✓ 和看板卡片重排不再用弹簧：✓ 165ms Expressive，卡片 250ms Responsive `cubic-bezier(0, 0, 0, 1)`；Map 卡片和 caption 圆点入场的过冲照旧（MO-Q3） | UX-MO-01 | 已定、已实现 · `fdc23119e`、`94b3efd67` |
@@ -954,10 +1037,50 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 问题 | 决定 | 准则 | 状态 |
 |---|---|---|---|
-| 换 runtime 要点两下，排版挤 | 左侧竖栏：★ 常用、各 runtime、一条细线、Pi 的各 provider，点一下只显示那一组；放不下时竖栏自己滚，边缘淡出。搜索横跨列表和思考档两列，搜全部模型。右列顶上写所指模型的名字，Ultracode、Ultrafast 在列底。区域和上下文后缀（US、Global、1M）写成灰色小字。宽 456px、高 404px 不随内容变，行高 34px，手机 44px | UX-VS-02、UX-PD-03 | 已定、已实现 |
+| 换 runtime 要点两下，排版挤 | 左侧竖栏：★ 常用、各 runtime、一条细线、Pi 的各 provider，点一下只显示那一组；放不下时竖栏自己滚，边缘淡出。搜索横跨列表和思考档两列，搜全部模型。右列顶上写所指模型的名字，Ultracode、Ultrafast 在列底。区域和上下文后缀（US、Global、1M）写成灰色小字。宽 456px、高 404px 不随内容变，行高 34px，手机 44px。**owner 2026-12-23 改了**：竖栏带名字，右列的思考档和开关移到右下，宽 480px，见下表 | UX-VS-02、UX-PD-03 | 已定、已实现；2026-12-23 部分取代 |
 | 打开时停在哪一组 | 正在用的模型在常用里就停在常用，否则停在它的 runtime；↑↓ 到头接着进下一组 | UX-IA-11 | 已实现 |
-| 沿用 2026-12-21 | ★ 在最前、⌘1–5、实心 ★ 表示钉住、常用里只画彩色图标不写 runtime 名；点模型行不关，点思考档才关（只在桌面） | UX-IA-06 | 已定 |
+| 沿用 2026-12-21 | ★ 在最前、⌘1–5、实心 ★ 表示钉住、常用里只画彩色图标不写 runtime 名；点模型行不关，点思考档才关（只在桌面；**owner 2026-12-23 改为**点思考档也不关） | UX-IA-06 | 已定；2026-12-23 部分取代 |
 | 手机用哪一版 | 桌面才用竖栏。手机回到 2026-12-21 之前那一版：Runtime、Provider、Model 三行摘要，各点进自己的列表，下面是思考档滑杆和 Ultracode、速度开关；没有常用、⌘1–5 和搜索模型（`PhoneModelPicker.tsx`）。取代上面「行高手机 44px」和 2026-12-21 的手机抽屉 | UX-PD-03 | 已定（owner 2026-12-22）、已实现 · `40883a395` |
+
+2026-12-23 owner 看完模型选单的新排法（`mocks/model-picker-v5/`，A 左栏带名字、B 只有图标；滑杆 1 去掉点、2 断开成段、3 不用滑杆）后选 A + 1，只改桌面：
+
+| 问题 | 决定 | 准则 | 状态 |
+|---|---|---|---|
+| 三块怎么排 | 左边选 runtime，右上选模型，右下是思考档和开关。左栏是图标加名字（★ Favorites、各 runtime、一条细线、Pi 的各 provider），点一下只换右边的列表，不换模型（**owner 2026-12-24 改为**同时换模型，见下一行）。宽 480px、高 404px 不随内容变 | UX-VS-02、UX-PD-03 | 已定（owner 2026-12-23）、已实现 · `ae8d6eb84` |
+| 点左栏的 runtime | 直接换到它列表里的第一个模型，不用再点一次；这次打开里用过它的，换回当时的模型和思考档。还在加载的，等模型到了再换。点 ★ Favorites 和 ↑↓ 只看不换 | UX-IA-06 | 已定（owner 2026-12-24）、已实现 |
+| 右下写什么 | 始终是正在用的模型：图标、名字，同一行右边是它有的开关（Ultracode；Fast、Ultrafast 只能开一个），下面是思考档滑杆。鼠标指着别的模型时不跟着变。没有思考档的写 No effort levels，高度不变 | UX-ST-01、UX-VS-02 | 已定（owner 2026-12-23）、已实现 · `ae8d6eb84` |
+| 滑杆 | 没有点，档名写在下面，拖动或点档名都行；搜索框里 ← → 换档。手机的滑杆不变 | UX-VS-07 | 已定（owner 2026-12-23）、已实现 · `ae8d6eb84` |
+| 什么时候关 | 选模型、选思考档都不关；Esc、点外面、在正在用的模型上按 Enter 关，⌘1–5 选完就关 | UX-IA-06 | 已定（owner 2026-12-23）、已实现 · `ae8d6eb84` |
+
+2026-12-23 owner 看完数据库表格的 mock（`mocks/db-table-notion/`，A 视图和工具跟标题同一行、B 单独一行）后选 A，长文字「可以自己调节」：
+
+| 问题 | 决定 | 准则 | 状态 |
+|---|---|---|---|
+| 标题、筛选、表头和表格怎么对齐 | 都从正文那条线开始，表头和工具后面没有底色；行的勾选框悬在左边页边。视图和工具跟标题同一行，工具只留图标，鼠标或键盘在数据库里时才出现；手机上一直在，放不下就换行 | UX-VS-02、UX-VS-07 | 已定（owner 2026-12-23）、已实现 · `9e212b66b` |
+| 筛选怎么显示 | 标题下面一行，每个条件一个胶囊：点开就改，× 去掉，中间的 and / or 点一下互换。工具栏里不再另写一遍 | UX-ST-01、UX-VS-02 | 已定（owner 2026-12-23）、已实现 · `9e212b66b`（`FilterRow.tsx`） |
+| 长文字和列宽 | 列宽按类型定，长文字占剩下的宽度、显示两行。拖列边改宽度；列菜单的 Lines 选 1、2 或 All | UX-VS-04 | 已定（owner 2026-12-23）、已实现 · `9e212b66b`（`tableLayout.ts`、`useColumnResize.ts`） |
+| 列之间的竖线 | 要，同 Notion | UX-VS-02 | 已定（owner 2026-12-23）、已实现 · `9e212b66b` |
+
+2026-12-23 owner 看完 Bots 的新界面（`mocks/bots-work/`）后定了下表，规则全文在[状态页](../features/bots.md)：
+
+| 问题 | 决定 | 准则 | 状态 |
+|---|---|---|---|
+| Bot 的对话里显示什么 | 只显示任务卡，不显示 working、thinking 和工具行；想看过程点 Open conversation | UX-PD-01、UX-ST-01 | 已定（owner 2026-12-23） |
+| 做完的任务卡写什么 | 名字，下面是完整的一句结论，换行显示、不截断，桌面和手机一样 | UX-PD-01 | 已定（owner 2026-12-24） |
+| 需要我定的事放哪 | 左栏的 Needs you；点开的是那个 Bot 的对话，问题在任务卡那一步上原地打开，没有单独的一页。取代同一天早些时候的「点开的是那件任务的页面」（mock `mocks/bots-ask/`「放进 Michi」） | UX-IA-11、UX-AT-03 | 已定（owner 2026-12-23） |
+| 左栏的任务和 Bot | 不显示进度，不画竖条 | UX-PD-03 | 已定（owner 2026-12-23） |
+| 和 Bot 说话的输入框 | 一行，没有模型和权限 | UX-IN-04 | 已定（owner 2026-12-23） |
+| Bot 正在回复时发消息 | 默认 Steer，直接进正在跑的回复；runtime 不收时留在队列，回复结束再发，不弹报错。普通对话照旧先排队 | UX-AG-04 | 已定（owner 2026-12-24）、已实现 |
+| 任务进行中说一句话 | 先停下这一步来读；目标按他说的重写，点开看原话；做完以后再说，同一件任务重新打开 | UX-AG-04 | 已定（owner 2026-12-23） |
+| 任务的目标改写后标不标 | 平时完全不标改了什么；只有人在这一页上现场说话引起的改动，亮一两秒就淡掉。取代「新的字有底色，下次打开才没」 | UX-AG-04、UX-ST-01 | 已定（owner 2026-12-24）、已实现 |
+| Bot 自己能定什么 | 能反悔、在它职责之内的它定，记下来让人改；花钱、对外、删除、发布一定问人 | UX-AG-01 | 已定（owner 2026-12-23） |
+| 定时任务没跑成 | 先自己再试一次，还不行才问人，同一个原因只问一次 | UX-AT-03 | 已定（owner 2026-12-23） |
+| Bot 的记忆 | 不逐条列出来 | UX-PD-01 | 已定（owner 2026-12-23） |
+| Bot 的任务在哪看全 | Bot 顶上的 Tasks，在右边一栏：Needs you、Working、Waiting、Suggested、Made、Done，加 Scheduled 和 Every Bot；问题在行里直接答；占满时列表和任务并排（mock `mocks/bots-tasks/`）。取代「右边不放任务列表」 | UX-IA-11、UX-PD-01 | 已定（owner 2026-12-24）、已实现 |
+| 左栏还放不放任务 | 不放，只留 Needs you 和 Bot | UX-PD-03 | 已定（owner 2026-12-24）、已实现 |
+| Bot 自己提议下一件事 | 只来自做完的任务和有发现的定时运行，每个 Bot 最多 2 条；拒绝过的不再提，过期自己消失；不通知、不计数、不进 Needs you；按了 Start 才做，花钱和对外照样问 | UX-AG-01、UX-AT-03 | 已定（owner 2026-12-24）、已实现 |
+| 右边一栏多宽 | 没拖过时和对话各占一半；左边的线能拖，拖到头停住，不会因此占满或关闭。全部页面共用一个宽度并记住（mock `mocks/bots-side-width/`，A）。⤢ 在 Bots 里占满，不再跳去 Pages | UX-VS-04 | 已定（owner 2026-12-24）、已实现 |
+| 任务做完以后，任务页先显示什么 | 完整回答，下面是这件任务做的页面和 Artifacts（点了在右边原地打开），任务原文和步骤收成一行 `N steps`。进行中和停了时照旧先显示步骤，做的东西列在下面（mock `mocks/bots-task-result/`） | UX-PD-01 | 已定（owner 2026-12-24）、已实现（`TaskPage.tsx`） |
 
 2026-12-22 owner 看完整个界面和交互的 Review（`mocks/ui-review-1222/`，34 处 Before / After）后逐项定了下表，其余 28 处照 After 改：
 
@@ -971,6 +1094,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 最后一轮折成「Talked with …」时，Explore further 的开关放哪 | 折叠行下面单独一行，文字和右边的 ⌄ 接在页脚那一列上；折叠行的气泡和时间行的图标一样大（14px）。那一轮用 show_to_user 发出的回复自己带时间行时，开关仍在时间行 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 | 14px 和 16px 图标怎么分 | 「⋯」和手机列表行尾的 › 用 14px；Page 标题旁的「⋯」跟设置图标一起用 16px，手机 Workspaces 卡片的「⋯」仍是 20px；大图查看器的关闭和工具栏都用 16px。回复下方的折叠行和后台命令行跟时间行的图标一样大：桌面 14px、触屏 16px，中线相同；后台命令行的 › 和对话里其他可展开的行用同一个画法（`TurningChevronRightIcon`）。发送按钮不跟这一列对齐：它在输入框里离右边和下边一样远 | UX-VS-02 | 已定（owner 2026-12-23）、已实现 |
 | 打开对话后光标放哪 | 直接进输入框；有问题或审批在等时、键盘走到侧栏行时、手机上和 Michi 面板里都不动焦点 | UX-IN-04 | 已定（owner 2026-12-22）、已实现 · `5d2fc5806` |
+| agent 列出的步骤怎么显示 | 一张卡片代替零散的工具行，步骤在卡片里原地展开，不另开 pane；开始前的调用收成第一行「Ran N commands」。做完折成一行，有步骤卡住时不折、黄字写在等什么。小活不列步骤，由 agent 判断。Settings › Experimental 的开关，默认关 | UX-PD-01、UX-AG-02 | 已定（owner 2026-12-23）、已实现（`StepsCard.tsx`，[状态页](../features/steps-card.md)） |
 
 ## 5. 设计评审清单
 

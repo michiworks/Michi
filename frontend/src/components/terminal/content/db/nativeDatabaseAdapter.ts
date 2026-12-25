@@ -1,14 +1,5 @@
-import type { MichiDatabase, MichiDbColumn, MichiDbEditOp, MichiDbNewView } from 'michi-shared';
-import type { PageDatabase, PageDatabaseColumn, PageDatabaseEditOp, PageDatabaseNewView, PageDatabaseView } from 'michi-shared';
-import { BOT_TASK_COLUMN_ID } from 'michi-shared';
-
-/** A column as the database UI takes it. The Bot column is the server's
- * (it adds it and its options, and refuses a Bot cell written here): built
- * in and read-only, so it can be sorted, filtered and hidden, but not
- * edited, renamed, retyped or deleted. */
-function viewColumn(column: PageDatabaseColumn): MichiDbColumn {
-  return column.id === BOT_TASK_COLUMN_ID ? { ...column, builtin: true, editable: false } : { ...column };
-}
+import type { MichiDatabase, MichiDbEditOp, MichiDbNewView } from 'michi-shared';
+import type { PageDatabase, PageDatabaseEditOp, PageDatabaseNewView, PageDatabaseView } from 'michi-shared';
 
 /** Presentation-only conversion. Row revision and human ownership metadata are
  * carried through unchanged so callers can build conflict-checked writes. */
@@ -18,7 +9,7 @@ export function pageDatabaseForMichiView(database: PageDatabase): MichiDatabase 
     title: database.title,
     kind: 'user',
     ...(database.role ? { role: database.role } : {}),
-    columns: database.columns.map(viewColumn),
+    columns: database.columns.map((column) => ({ ...column })),
     views: database.views.map((view) => ({ ...view, config: { ...view.config } })),
     rows: database.rows.map((row) => ({ ...row, values: { ...row.values }, edited: { ...row.edited } })),
     updatedAt: database.updatedAt,

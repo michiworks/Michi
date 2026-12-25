@@ -12,6 +12,10 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'node:crypto';
+import { botRoutines } from './services/bots/work/routines';
+import { workTasks } from './services/bots/work/tasks';
+import { workDecisions } from './services/bots/work/decisions';
+import { watchWorkNow } from './services/bots/work/now';
 import { branchRoleRefusal, createSpawnChild, spawnRefusal } from './services/spawnChild';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { setupSpaFallback } from './routes/spaFallback';
@@ -65,11 +69,12 @@ import { readPrefs } from './services/prefsConfig';
 import { setPrefsWrittenHandler } from './services/prefsApply';
 import { claudeSubagentDefaultsTracker } from './agents/claudeSubagentDefaults';
 import { claudeCodeModeTracker } from './agents/michiClaudeOptions';
+import { stepsFeature } from './agents/stepsTool';
 import { setupPaneInspectionRoutes } from './routes/paneInspection';
 import { setupPeerRoutes } from './routes/peer';
 import { setupConversationUpdatesRoutes } from './routes/conversationUpdates';
 import { setupPagesRoutes } from './routes/pages';
-import { setupBotRoutes } from './routes/bots';
+import { setupBotWorkRoutes } from './routes/botWork';
 import { setupSpacesHomeRoutes } from './routes/spacesHome';
 import { chatHubLiveWait, configureHomeLiveWait } from './services/pages/homeSections';
 import { setupHomeCardsRoutes } from './routes/homeCards';
@@ -79,6 +84,7 @@ import { chatHubLiveTurn, configureProgressCardLiveTurns } from './services/page
 import { configurePagePreview, createPagePreviewMiddleware } from './services/pages/pagePreview';
 import { setupPageHelperRoutes } from './routes/pageHelpers';
 import { setupPageComponentRoutes } from './routes/pageComponents';
+import { setupAnswerUiSandboxRoutes } from './routes/answerUiSandbox';
 import { setupBlockSubmissionRoutes } from './routes/blockSubmissions';
 import { setupPageMaintenanceRoutes } from './routes/pageMaintenance';
 import { configurePaneInspectionEventBus } from './services/paneInspectionSubscribe';
@@ -188,7 +194,8 @@ import { refreshRuntimeModelsInBackground } from './agents/runtimeModelRefresh';
 import { createAgentRunAssembly, type AgentRunAssembly } from './agents/agentRunAssembly';
 import { configureCustomAgentEditTool } from './agents/customAgentEditTool';
 import { chatHub } from './agents/chatHub';
-import { failBotTaskTurn, installBotTaskStop } from './services/bots/taskLifecycle';
+import { installWorkTurns } from './services/bots/work/turns';
+import { workSpeech } from './services/bots/work/speech';
 import { configureThreadMessaging } from './agents/threadMessageTool';
 import { isRegisteredLiveSession } from './agents/requestedTurnStart';
 import { chatHubAwaitingUser } from './services/chatAwaitingUser';
@@ -243,7 +250,7 @@ import { chatTargetUnavailable } from './services/chatTarget';
 import { reconcileWakesAtBoot } from './services/wakes/wakeBoot';
 import { WakeDispatcher } from './services/wakes/wakeDispatcher';
 import { WakeSourceRegistry } from './services/wakes/wakeSources';
-import { createBotWakeSource, installBotLedgerWakes } from './services/bots/wakes';
+import { createWorkWakeSource, sweepWork } from './services/bots/work/wakes';
 import { createThreadReplyWakeSource } from './services/wakes/threadReplyWakeSource';
 import { recordUntrustedSource } from './services/turnTrust';
 import { oweWake } from './services/wakes/wakeStore';
@@ -362,6 +369,8 @@ customAgentsFeature.apply(readPrefs());
 scriptWorkflowsFeature.apply(readPrefs());
 // Bots: Bot wakes run, and a Kiro session group lists the Bot tools, only while Settings › Experimental › Bots is on.
 botModeFeature.apply(readPrefs());
+// Steps for longer work: the tool and its prompt rule, while Settings › Experimental has it on.
+stepsFeature.apply(readPrefs());
 // The Michi app that forked this backend gets the UI token over the fork's IPC channel (services/uiToken.ts).
 offerUiTokenToParent();
 // Unified pages (services/pages/savedPages.ts): every Artifact is a page. Boot
@@ -608,9 +617,8 @@ const wakeDispatcher = new WakeDispatcher({
 });
 // A send_to_thread wake's reply, once its target turn ended.
 wakeSources.register(createThreadReplyWakeSource());
-wakeSources.register(createBotWakeSource(id => wakeDispatcher.schedule(id)));
-installBotLedgerWakes();
-chatHub.onTurnFinalized(failBotTaskTurn);
+// The turns a Bot's task is owed (services/bots/work/wakes.ts).
+wakeSources.register(createWorkWakeSource(id => wakeDispatcher.schedule(id)));
 // A reply from another machine's thread to a send_to_thread there (services/crossMachine/crossMachineWrites.ts).
 wakeSources.register(createPeerReplyWakeSource());
 configureThreadMessaging({
@@ -629,7 +637,6 @@ configureThreadMessaging({
 // send_to_thread wake chain the stopped turn is part of.
 chatHub.onCancel(({ turnId }) => wakeDispatcher.callerStopped(turnId));
 chatHub.onCancel(({ turnId }) => settleStoppedThreadWakes(turnId));
-installBotTaskStop(chatHub);
 // An archived or deleted chat (with its thread or workspace) takes no more
 // turns: its wakes settle and its live session goes (ChatManager.releaseRetiredSessions).
 structureEvents.subscribe({
@@ -652,6 +659,8 @@ const autoContinue = new AutoContinue({
   // A turn this machine's Auth lapsed under goes on once it is renewed; cloud mode has no Auth of the user's.
 });
 autoContinue.start();
+// What Bots work on follows the turns of its conversations (services/bots/work/turns.ts).
+const botWork = installWorkTurns({ carriesOn: nodeId => autoContinue.pending().some(one => one.nodeId === nodeId) });
 // Multi-model plans (services/multiModel/): proposed by a chat agent, run by
 // the backend once the user presses Start.
 const multiModelStore = new SqliteMultiModelStore();
@@ -1008,6 +1017,7 @@ const maintenanceReads = new BackgroundReader(getDbPath());
 const companionReads = new BackgroundReader(getDbPath());
 const scheduledJobScheduler = scheduledJobExecutor
   ? new ScheduledJobScheduler({
+      runPolicy: botRoutines,
       repository: new ScheduledJobsRepository(),
       executor: scheduledJobExecutor,
       events: scheduledJobEvents,
@@ -1029,6 +1039,10 @@ const scheduledJobScheduler = scheduledJobExecutor
       },
     })
   : null;
+if (scheduledJobScheduler) {
+  botRoutines.attachScheduler(scheduledJobScheduler);
+  botRoutines.registerWorkServices({ tasks: workTasks, decisions: workDecisions });
+}
 // Tombstones for deleted/rejected memories are written on every backend; extraction runs only with the scheduler.
 installMemoryExtractionHooks();
 // Memory is on for everyone and nothing waits for approval: once per database, the retired explicit-only mode
@@ -1161,7 +1175,7 @@ void listeningPromise.then(() => startNativeMemoryImport());
 // questions a restart left), the dispatcher delivers the wakes owed at boot
 // and every one owed since. Nothing awaits a delivery.
 void Promise.all([agentRunRecoveryPromise.catch(() => undefined), listeningPromise])
-  .then(() => wakeDispatcher.open(bootAt));
+  .then(() => { wakeDispatcher.open(bootAt); botWork.boot(); });
 // Cross-machine writes (P1): what another machine asked of this one and a restart left half
 // done goes on from the step it reached; this machine pulls the replies to what it asked of others.
 if (process.env.MICHI_CLOUD !== '1') {
@@ -1416,6 +1430,7 @@ app.use('/api', setupCustomAgentRoutes({
 app.use('/api', setupAgentRunRoutes({
   service: agentRunAssembly.routeService,
   sse: agentRunAssembly.sse,
+  actions: agentRunAssembly.actions,
   isEnabled: customAgentsControl.isEnabled,
 }));
 app.use('/api', setupDelegationPolicyRoutes({ isEnabled: customAgentsControl.isEnabled, uiOnlyWrites: () => scriptWorkflowsFeature.isEnabled() }));
@@ -1565,11 +1580,13 @@ const onPrefsWritten = async () => {
   }
   if (scriptWorkflowsFeature.apply(prefs)) scriptWorkflows.featureSwitched();
   // Bot wakes parked while Bots was off are delivered now.
-  if (botModeFeature.apply(prefs) && botModeFeature.isEnabled()) wakeDispatcher.resumeKind('bot');
+  if (botModeFeature.apply(prefs) && botModeFeature.isEnabled()) { wakeDispatcher.resumeKind('bot'); sweepWork(); }
   reconcileRuntimeWithRegistered(listRuntimes().map((r) => r.id));
-  // A process reads Settings › Claude subagent defaults and Code Mode when it starts: new chats must not take a warm one started before.
+  // A process reads Settings › Claude subagent defaults and Code Mode when it starts, and its prompt has the steps rule or not:
+  // new chats must not take a warm one started before.
   const claudeSpawnChanged = claudeSubagentDefaults.changed(prefs);
-  if (claudeCodeModeSetting.changed(prefs) || claudeSpawnChanged) for (const runtime of listRuntimes()) runtime.refreshWarmSessions?.();
+  const stepsChanged = stepsFeature.apply(prefs);
+  if (claudeCodeModeSetting.changed(prefs) || claudeSpawnChanged || stepsChanged) for (const runtime of listRuntimes()) runtime.refreshWarmSessions?.();
 };
 setPrefsWrittenHandler(onPrefsWritten);
 app.use('/api', setupPersistenceRoutes({ onPrefsWritten }));
@@ -1594,12 +1611,14 @@ app.use('/api', setupConversationUpdatesRoutes());
 // Another machine's Michi reads threads here through its saved connection (docs/features/cross-machine-collaboration.md).
 if (process.env.MICHI_CLOUD !== '1') app.use('/api', setupPeerRoutes());
 app.use('/api', setupPagesRoutes());
-app.use('/api', setupBotRoutes());
+app.use('/api', setupBotWorkRoutes(workSpeech));
+watchWorkNow(chatHub);
 app.use('/api', setupSpacesHomeRoutes({ liveWait: (nodeId) => chatHubLiveWait(chatHub, nodeId) }));
 app.use('/api', setupHomeCardsRoutes());
 app.use('/api', setupReviewReadRoutes({ service: () => reviewReads.service }));
 app.use('/api', setupPageHelperRoutes());
 app.use('/api', setupPageComponentRoutes());
+app.use('/api', setupAnswerUiSandboxRoutes());
 app.use('/api', setupBlockSubmissionRoutes());
 configureProgressCardLiveTurns((nodeId) => chatHubLiveTurn(chatHub, nodeId));
 configureHomeLiveWait((nodeId) => chatHubLiveWait(chatHub, nodeId));
@@ -1782,6 +1801,7 @@ const gracefulShutdown = async (): Promise<void> => {
   stopWorkflowStarts();
   chatHub.prepareForShutdown();
   // Pending wakes stay pending for the next boot; no retry starts any more.
+  botWork.close();
   wakeDispatcher.stop();
   // Decides pending notifications while the database is open; ignores teardown.
   attentionService.stop();

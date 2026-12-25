@@ -3,6 +3,7 @@ import { buildCommands, CommandContext, commandScore, matchRanges, rankCommands,
 import type { Project, Tree } from './chatTypes';
 import { resolveKeymap } from './keymap';
 import { formatChord } from '../lib/chord';
+import { takeNewScheduledJobRequest } from './newScheduledJob';
 
 function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
   return {
@@ -56,7 +57,7 @@ describe('buildCommands', () => {
     const ctx = makeCtx({ focusedChat, cancelStream });
     const commands = buildCommands(ctx);
     expect(commands[0]).toMatchObject({
-      id: 'chat.stop', group: 'this-chat', icon: 'stop', label: 'Stop reply', meta: 'Review the change',
+      id: 'chat.stop', group: 'this-chat', label: 'Stop reply', meta: 'Review the change',
     });
     expect(commands[0].keys).toBeUndefined();
     commands[0].run();
@@ -97,13 +98,28 @@ describe('buildCommands', () => {
     expect(actions.indexOf('skills.open')).toBeGreaterThan(actions.indexOf('action.permissions'));
   });
 
+  it('offers New scheduled job, which opens Scheduled and asks it for the New job form', () => {
+    takeNewScheduledJobRequest();
+    const setPage = vi.fn();
+    const command = buildCommands(makeCtx({ hasActiveProject: true, setPage })).find((c) => c.id === 'scheduled.new')!;
+    expect(command).toMatchObject({ group: 'action', label: 'New scheduled job' });
+    expect(rankCommands(buildCommands(makeCtx({ hasActiveProject: true })), 'new sched').map((c) => c.id)).toContain('scheduled.new');
+    command.run();
+    expect(setPage).toHaveBeenCalledWith('scheduled');
+    // The page takes the request once it is on screen (Scheduled.test.tsx).
+    expect(takeNewScheduledJobRequest()).toBe(true);
+    expect(takeNewScheduledJobRequest()).toBe(false);
+    // Without a workspace there is nowhere to schedule a job.
+    expect(buildCommands(makeCtx()).some((c) => c.id === 'scheduled.new')).toBe(false);
+  });
+
   it('offers New temporary chat right after New thread, where the shell can start one', () => {
     const createTemporaryChat = vi.fn();
     const actions = buildCommands(makeCtx({ hasActiveProject: true, createTemporaryChat })).filter((c) => c.group === 'action');
     const ids = actions.map((c) => c.id);
     expect(ids[ids.indexOf('thread.new') + 1]).toBe('thread.new-temporary');
     const command = actions.find((c) => c.id === 'thread.new-temporary')!;
-    expect(command).toMatchObject({ label: 'New temporary chat', icon: 'ghost' });
+    expect(command).toMatchObject({ label: 'New temporary chat' });
     command.run();
     expect(createTemporaryChat).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'thread.new-temporary')).toBe(false);
@@ -115,7 +131,7 @@ describe('buildCommands', () => {
     const ids = actions.map((c) => c.id);
     expect(ids[ids.indexOf('thread.new-temporary') + 1]).toBe('action.terminal');
     const command = actions.find((c) => c.id === 'action.terminal')!;
-    expect(command).toMatchObject({ label: 'Open terminal', icon: 'terminal', keys: expect.stringMatching(/`$/) });
+    expect(command).toMatchObject({ label: 'Open terminal', keys: expect.stringMatching(/`$/) });
     command.run();
     expect(openTerminal).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'action.terminal')).toBe(false);
@@ -153,7 +169,7 @@ describe('Bot mode commands', () => {
   });
 
   const chats = [{ id: 'bot-task', title: 'Fix phone keyboard', projectId: 'w2', projectName: 'Michi' }];
-  const recentThreads = [{ treeId: 't1', projectId: 'w2', rootNodeId: 'bot-task', name: 'Fix phone keyboard', projectName: 'Michi' }];
+  const recentThreads = [{ treeId: 't1', projectId: 'w2', rootNodeId: 'bot-task', name: 'Fix phone keyboard', projectName: 'Michi', at: 1 }];
 
   it('hands a Bot’s conversation to Bot mode instead of switching workspace and opening a pane (D13)', () => {
     const ctx = makeCtx({ allChats: chats, recentThreads, openThread: vi.fn(), openBotConversation: vi.fn(() => true) });
@@ -235,8 +251,8 @@ describe('workspace commands', () => {
 
   it('finds a chat by the workspace it lives in, and marks where the words sit in a name', () => {
     const rows: Command[] = [
-      { id: 'a', group: 'chat', icon: 'chat', label: 'Fireworks', where: 'Tokyo trip', run: () => {} },
-      { id: 'b', group: 'chat', icon: 'chat', label: 'Groceries', run: () => {} },
+      { id: 'a', group: 'chat', label: 'Fireworks', where: 'Tokyo trip', run: () => {} },
+      { id: 'b', group: 'chat', label: 'Groceries', run: () => {} },
     ];
     expect(rankCommands(rows, 'tokyo').map((c) => c.id)).toEqual(['a']);
     expect(matchRanges('Fireworks', ' WORK ')).toEqual([[4, 8]]);
@@ -246,7 +262,7 @@ describe('workspace commands', () => {
 });
 
 describe('ranking', () => {
-  const row = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, group: 'nav', icon: 'home', label, run: () => {}, ...extra });
+  const row = (id: string, label: string, extra: Partial<Command> = {}): Command => ({ id, group: 'nav', label, run: () => {}, ...extra });
   const ids = (cmds: Command[], query: string) => rankCommands(cmds, query).map((c) => c.id);
 
   it('finds each word on its own, in any order', () => {
@@ -319,10 +335,11 @@ describe('recent threads', () => {
     const openThread = vi.fn();
     const cmds = buildCommands(makeCtx({
       openThread,
-      recentThreads: [{ treeId: 't1', projectId: 'w1', rootNodeId: 'n1', name: 'Fireworks', projectName: 'Tokyo trip' }],
+      recentThreads: [{ treeId: 't1', projectId: 'w1', rootNodeId: 'n1', name: 'Fireworks', projectName: 'Tokyo trip', at: 42 }],
     }));
     const row = cmds.find((c) => c.group === 'recent')!;
-    expect([row.label, row.where, row.icon, row.prefetchNodeId]).toEqual(['Fireworks', 'Tokyo trip', 'chat', 'n1']);
+    // Its last activity goes with it: the palette writes it at the row's end.
+    expect([row.label, row.where, row.prefetchNodeId, row.at]).toEqual(['Fireworks', 'Tokyo trip', 'n1', 42]);
     row.run();
     expect(openThread).toHaveBeenCalledWith('w1', 't1');
     expect(buildCommands(makeCtx({ recentThreads: [] })).some((c) => c.group === 'recent')).toBe(false);

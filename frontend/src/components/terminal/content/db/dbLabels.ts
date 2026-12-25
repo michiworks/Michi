@@ -43,6 +43,7 @@ export const VIEW_TYPE_LABEL: Record<MichiDbViewType, string> = {
   calendar: 'Calendar',
   gallery: 'Gallery',
   timeline: 'Timeline',
+  plan: 'Plan',
   custom: 'Custom',
 };
 
@@ -150,6 +151,14 @@ export function filterChipText(db: DbRef, columns: readonly MichiDbColumn[], f: 
   const head = `${columnName(db, column)} ${OP_LABEL[f.op]}`;
   if (NO_VALUE_OPS.has(f.op)) return head;
   return `${head} ${filterValueText(db, column, f.value)}`.trim();
+}
+
+/** What follows the column's name on its filter pill: `: Stalled`, ` contains hotel`, ` is empty`; nothing until it has a value. */
+export function filterPillText(db: DbRef, column: MichiDbColumn, f: MichiDbFilter): string {
+  if (NO_VALUE_OPS.has(f.op)) return ` ${OP_LABEL[f.op]}`;
+  const value = filterValueText(db, column, f.value);
+  if (!value) return '';
+  return f.op === 'is' ? `: ${value}` : ` ${OP_LABEL[f.op]} ${value}`;
 }
 
 /** How a sort direction reads for a column's type. */

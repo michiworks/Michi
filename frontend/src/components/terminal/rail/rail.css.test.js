@@ -19,9 +19,11 @@ it('marks the area in view with the ink on a raised step, not with the accent (o
   expect(body('.area-rail__btn:hover')).toBe('background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg);');
 });
 
-it('leaves the phone drawer\'s tab row its own current state', () => {
+it('marks the phone drawer\'s open area in the ink too: a selected tab\'s pill, no accent', () => {
   const tab = body(".area-tabs__btn:active,\n.area-tabs__btn[aria-current='page'],\n.area-tabs__btn[aria-expanded='true']");
-  expect(tab).not.toContain('--term-alt2');
+  expect(tab).toBe('background: var(--term-alt); color: var(--term-fg);');
+  // The tabs' label is the phone preset's tab step, which is never under 13px (mobile.css).
+  expect(body('.area-tabs__btn')).toContain('font-size: var(--pt-tab, var(--fs-2xs));');
 });
 
 it('says a failed scheduled job needs you in the waiting text hue on the desktop (owner 2026-12-23)', () => {

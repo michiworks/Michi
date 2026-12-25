@@ -224,8 +224,8 @@ describe('ThreadRow', () => {
       expect(more.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('reads the desktop\'s conversation-row padding, and its caret reaches into that padding; the phone drawer keeps --sb-row-py', () => {
-      const { rerender } = renderThreadRow({ hasBranches: true });
+    it('reads the conversation-row padding, and its caret reaches into that padding', () => {
+      renderThreadRow({ hasBranches: true });
       const caret = () => row().querySelector('[data-card-caret]') as HTMLElement;
       expect([row().style.paddingTop, row().style.paddingBottom, row().style.marginBlock]).toEqual([
         'var(--sb-conv-py, var(--sb-row-py, 4px))',
@@ -233,13 +233,6 @@ describe('ThreadRow', () => {
         'var(--sb-conv-my, 1px)',
       ]);
       expect(caret().style.marginBlock).toBe('calc(-1 * var(--sb-conv-py, var(--sb-row-py, 4px)))');
-      rerender({ phoneDrawer: true });
-      expect([row().style.paddingTop, row().style.paddingBottom, row().style.marginBlock]).toEqual([
-        'var(--sb-row-py, 4px)',
-        'calc(var(--sb-row-py, 4px) + 1px)',
-        '',
-      ]);
-      expect(caret().style.marginBlock).toBe('calc(-1 * var(--sb-row-py, 4px))');
     });
 
     it('keeps the current Activity row clear of its ⋯ in card rows', () => {
@@ -249,19 +242,7 @@ describe('ThreadRow', () => {
       expect(row().style.paddingRight).toBe('calc(32px)');
     });
 
-    it('hangs a pinned card row\'s star in the gutter before the title in the phone drawer, where choosing the row leaves it', () => {
-      const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
-      const { rerender } = renderThreadRow({ tree, subtitle: 'Michi', isActive: false, phoneDrawer: true });
-      const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
-      expect(star().style.position).toBe('absolute');
-      expect(star().style.left).toBe('-12px');
-      expect(star().nextElementSibling?.textContent).toBe('Root title');
-      rerender({ isActive: true });
-      expect(star().style.left).toBe('-12px');
-      expect(star().nextElementSibling?.textContent).toBe('Root title');
-    });
-
-    it('puts a pinned desktop row\'s star at the title line\'s end, where it gives way to the hover ⋯ unless the row keeps that room', () => {
+    it('puts a pinned row\'s star at the title line\'s end, where it gives way to the hover ⋯ unless the row keeps that room', () => {
       const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
       const { rerender } = renderThreadRow({ tree, isActive: false });
       const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
@@ -314,7 +295,40 @@ describe('ThreadRow', () => {
       expect(row().hasAttribute('aria-description')).toBe(false);
       mockStoreState.node.pendingPermission = { requestId: 'q', title: 'Run', options: [] } as unknown as ChatNodeState['pendingPermission'];
       rerender({});
-      expect(workspace()?.textContent).toBe('Michi·Needs you');
+      expect(workspace()?.textContent).toBe('Michi·Run');
+    });
+
+    it('says what a waiting thread asks, the longest wait first, and Needs you where its words are not known', () => {
+      const asks = (question: string, since: number) => ({ requestId: since, since, questions: [{ question, options: [], multiSelect: false }] }) as unknown as ChatNodeState['pendingUserInput'];
+      mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [
+        { source: 'n1', target: 'b1', kind: 'branch' }, { source: 'n1', target: 'b2', kind: 'branch' }, { source: 'n1', target: 'gone', kind: 'branch' },
+      ] }];
+      mockStoreState.node.pendingUserInput = asks('Which copy wins?\nThe local one is newer.', 30);
+      mockStoreState.nodes = {
+        b1: { ...makeNode(), nodeId: 'b1', pendingUserInput: asks('Publish the release?', 10) },
+        b2: { ...makeNode(), nodeId: 'b2', pendingUserInput: asks('Later?', 20) },
+        gone: { ...makeNode(), nodeId: 'gone', deletedAt: 1, pendingUserInput: asks('Deleted?', 1) },
+      };
+      const { rerender } = renderThreadRow({ subtitle: 'Michi', hasBranches: true });
+      expect(workspace()?.textContent).toBe('Michi·Publish the release?');
+      expect(workspace()?.querySelector<HTMLElement>('.sb-attn')?.dataset.attn).toBe('waiting');
+      expect(row().getAttribute('aria-label')).toBe('Root title, Michi, 2 branches, needs you: Publish the release?');
+      // Expanded, each branch speaks for itself: the row says its root's own question, first line only.
+      rerender({ expanded: true });
+      expect(workspace()?.textContent).toBe('Michi·Which copy wins?');
+      // Answered here, and still waiting through a question only the backend holds: no words to say.
+      mockStoreState.node.pendingUserInput = null;
+      const card = {
+        id: 'attn-1', key: 'node:n1', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target: { type: 'node', nodeId: 'n1', workspaceId: 'p1' }, createdAt: 1, claimedByWindowId: null, claimedAt: null,
+      };
+      try {
+        act(() => receiveServerAttentionFrame('local', 'attention_notification', JSON.stringify(card)));
+        expect(workspace()?.textContent).toBe('Michi·Needs you');
+        expect(workspace()?.hasAttribute('data-asks')).toBe(false);
+      } finally {
+        act(() => resetServerAttentionStore());
+      }
     });
 
     it('places the faint remote cloud immediately after the workspace name', () => {
@@ -337,14 +351,8 @@ describe('ThreadRow', () => {
       expect(rail()!.dataset.rail).toBe('unread');
       expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(row().querySelector('.sb-unread-dot')).toBeNull();
-      // Medium on the desktop (owner 2026-12-23).
+      // Medium (owner 2026-12-23).
       expect(row().style.fontWeight).toBe('500');
-    });
-
-    it('keeps an unread root Semibold in the phone drawer', () => {
-      mockStoreState.node = unreadRoot();
-      renderThreadRow({ isActive: false, phoneDrawer: true });
-      expect(row().style.fontWeight).toBe('600');
     });
 
     it('paints the same green rail for a collapsed thread hiding an unread branch, until it is expanded', () => {
@@ -356,6 +364,18 @@ describe('ThreadRow', () => {
       expect(rail()!.style.bottom).toBe('5px');
       rerender({ isActive: false, hasBranches: true, expanded: true });
       expect(rail()).toBeNull();
+    });
+
+    it('sums up its branches with no caret where the list shows none (the phone drawer)', () => {
+      mockStoreState.nodes = { b1: { ...makeNode(), nodeId: 'b1', title: 'Branch', lastAssistantAt: 5, viewedAt: 1 } };
+      mockStoreState.projects = [{ id: 'p1', edges: [{ source: 'n1', target: 'b1', kind: 'branch' } as ProjectEdge] }];
+      renderThreadRow({ isActive: true, hasBranches: true, expanded: false, onToggleExpand: undefined });
+      expect(rail()!.dataset.rail).toBe('unread');
+      expect(row().getAttribute('aria-label')).toBe('Root title, 1 branch');
+      expect(row().querySelector('[data-card-caret]')).toBeNull();
+      expect(row().hasAttribute('aria-expanded')).toBe(false);
+      // No caret keeps the room of the current row's ⋯, so the padding does.
+      expect(row().style.paddingRight).toBe('calc(32px)');
     });
 
     it('shows an unread reply over an open pane, and a run over both', () => {

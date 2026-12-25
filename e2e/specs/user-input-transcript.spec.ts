@@ -40,14 +40,13 @@ for (const touch of [false, true]) {
       await push('user_input_request', { requestId: 1, interactionId: 'e2e:input:1', questions: [{ id: 'q1', question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green (recommended)' }], multiSelect: false }] });
       const options = page.getByRole('radiogroup', { name: 'Which color?' });
       await expect(options).toBeVisible();
-      await expect(options.locator('.ask-card-key')).toHaveText(['1', '2', '3']);
-      await expect(options.locator('.ask-card-rec')).toHaveText('Recommended');
+      await expect(options.locator('.t-cb-rec')).toHaveText('Recommended');
       const card = page.locator('.ask-question-card');
       await expect(card).toHaveCSS('border-radius', '4px');
       await expect(card).toHaveCSS('border-top-width', '0px');
-      if (touch) await expect(card.locator('.ask-card-shortcuts')).toBeHidden();
-      else await expect(card.locator('.ask-card-shortcuts')).toBeVisible();
-      expect(await page.getByRole('radio', { name: 'Blue' }).evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(touch ? 44 : 38, 1);
+      // The keys work without a line that names them (owner 2026-12-24).
+      await expect(card.locator('kbd')).toHaveCount(0);
+      expect(await page.getByRole('radio', { name: 'Blue' }).evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(touch ? 44 : 36, 1);
       if (touch) {
         await page.getByRole('radio', { name: 'Blue' }).tap();
       } else {
@@ -79,7 +78,7 @@ for (const touch of [false, true]) {
       await expect(page.locator('.ask-resolved')).toHaveCount(2);
       await expect(page.locator('.ask-resolved').getByText('Which color?', { exact: true })).toBeVisible();
       await expect(page.locator('.ask-resolved').getByText('Continue now?', { exact: true })).toBeVisible();
-      await expect(page.locator('.ask-resolved').getByText('(skipped)', { exact: true })).toBeVisible();
+      await expect(page.locator('.ask-resolved').getByText('Skipped', { exact: true })).toBeVisible();
       expect(responses[0]).toMatchObject({ requestId: 1, answers: [{ id: 'q1', answer: 'Blue' }] });
       expect(responses[1]).toMatchObject({ requestId: 2, skip: true });
     });

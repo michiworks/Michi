@@ -8,8 +8,8 @@ import { installMockApi } from '../fixtures/mockApi';
  * launch turn ended with its agent still in the background (no outcome
  * yet). The workflow-runs feed says which background agents a live agent
  * process still tracks: a `background_subagents` snapshot per connection,
- * then deltas. While the feed lists the agent, the pane badge and the
- * transcript line say it runs; once a delta drops it, the process that ran
+ * then deltas. While the feed lists the agent, the pane badge and its row in
+ * the card under the reply say it runs; once a delta drops it, the process that ran
  * it has ended and both read stopped. A feed that then disconnects keeps
  * that last word for agents started before the disconnect, so the stopped
  * agent does not light up again while the feed reconnects.
@@ -112,35 +112,31 @@ test('a background agent reads stopped once the feed stops listing it, and stays
   const { message, errors, connections, releaseSecond } = await openChat(page);
   try {
     const badge = page.getByTestId('pane-background-work-badge');
-    const delegation = message.getByTestId('subagent-card');
-    // The default (card) chrome; a completed group may start collapsed.
-    if (!(await delegation.isVisible())) await message.locator('button[data-toolgroup-header]').first().click();
-    const line = delegation.getByTestId('subagent-summary');
-    // (The line's hidden hint "Show in background work" is not its status.)
-    const inBackground = /in background(?! work)/i;
+    const row = message.getByTestId('at-work-row');
+    const head = row.getByRole('button').first();
 
     // The first connection's snapshot listed the agent and the client is
     // reconnecting: its last word still says the agent runs.
     await expect.poll(connections).toBe(2);
     await expect(badge).toHaveText('1');
     await expect(badge).toHaveAttribute('aria-label', '1 subagent running. Show background work');
-    await expect(line).toContainText('Explore');
-    await expect(line).toHaveText(inBackground);
+    await expect(head).toHaveAccessibleName(/^In progress: Run the slow suite/);
+    // The card has it, so the call that started it draws no line.
+    await expect(message.getByTestId('subagent-card')).toHaveCount(0);
 
     // The second connection lists it in its snapshot, then a delta drops it:
     // the process that ran it ended before it reported back.
     releaseSecond();
     await expect(badge).toHaveCount(0);
-    await expect(line).toContainText(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);
-    await expect(line).toContainText(/stopped/i);
-    await expect(line).not.toHaveText(inBackground);
+    await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+    await head.click();
+    await expect(row).toContainText(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);
 
     // That connection ended too and the backend is unreachable now: the
     // agent started before the disconnect, so it stays stopped.
     await expect.poll(connections).toBeGreaterThanOrEqual(3);
     await expect(badge).toHaveCount(0);
-    await expect(line).toContainText(/stopped/i);
-    await expect(line).not.toHaveText(inBackground);
+    await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
     expect(errors).toEqual([]);
   } finally {
     releaseSecond();
@@ -176,16 +172,16 @@ test('an agent the backend records as ended reads stopped with its reason, whate
   const message = page.locator('[data-msg-id="answer"]');
   await expect(message).toBeVisible();
   const badge = page.getByTestId('pane-background-work-badge');
-  const delegation = message.getByTestId('subagent-card');
-  if (!(await delegation.isVisible())) await message.locator('button[data-toolgroup-header]').first().click();
-  const line = delegation.getByTestId('subagent-summary');
+  const row = message.getByTestId('at-work-row');
+  const head = row.getByRole('button').first();
 
   await expect(badge).toHaveCount(0);
-  await expect(line).toContainText(/stopped/i);
-  await expect(line).toContainText(SUBAGENT_SESSION_ENDED_ERROR.split('\n')[0]);
+  await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
+  await head.click();
+  await expect(row).toContainText(SUBAGENT_SESSION_ENDED_ERROR.split('\n')[0]);
   // Later connections list it live again without its end: still stopped.
   await expect.poll(() => connections).toBeGreaterThanOrEqual(2);
   await expect(badge).toHaveCount(0);
-  await expect(line).toContainText(/stopped/i);
+  await expect(head).toHaveAccessibleName(/^Stopped: Run the slow suite/);
   expect(errors).toEqual([]);
 });

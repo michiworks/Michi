@@ -1,105 +1,453 @@
-/* Workspace Manage page (pages/WorkspaceManage.tsx). */
+/* A workspace's page (pages/WorkspaceManage.tsx): its lists in one column and
+   its settings as cards beside them, or in a tab of their own where the page
+   is too narrow for both (data-wide says which; the page measures itself). */
+.wm-frame {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--term-page-bg, var(--term-bg));
+  color: var(--term-fg);
+  font-family: var(--ui-font);
+}
+/* The page's one scroller. */
+.wm {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.wm__grid {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 680px);
+  justify-content: center;
+  gap: 40px;
+  min-height: 100%;
+  padding: 34px 36px 80px;
+}
+.wm[data-wide] .wm__grid { grid-template-columns: minmax(0, 680px) 320px; }
+.wm__main { display: flex; flex-direction: column; min-width: 0; }
+/* It stays while the threads scroll, and scrolls by itself when it is taller than the page. */
+.wm__side {
+  position: sticky;
+  top: 34px;
+  align-self: start;
+  box-sizing: border-box;
+  max-height: calc(var(--wm-height, 100vh) - 58px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.wm__side,
+.wm__settings { display: flex; flex-direction: column; gap: 12px; }
+.wm__settings { padding-top: 12px; }
+.wm__side > *,
+.wm__settings > * { flex: none; }
 
-/* Chats / Artifacts / Digests: .t-underline-tab (index.css) draws their
-   states; here the page's size, with the underline on the strip's line. */
-.manage-tab {
+/* Head */
+.wm-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+.wm-head__text { flex: 1; min-width: 0; }
+.wm-head__name {
+  margin: 0;
+  overflow: hidden;
+  /* One step between the page (22) and the display (28) headings. */
+  font-size: calc(var(--fs-4xl) + 4px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: var(--ls-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wm-head__field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  margin: 0 0 0 -7px;
+  padding: 0 6px;
+  border: 1px solid var(--term-accent);
+  border-radius: var(--ui-radius);
+  background: var(--ws-card);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: calc(var(--fs-4xl) + 4px);
+  font-weight: 600;
+  letter-spacing: var(--ls-tight);
+  -webkit-app-region: no-drag;
+}
+.wm-head__place {
+  overflow: hidden;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  color: var(--term-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wm-head__more.t-icon-btn { min-width: 32px; min-height: 32px; margin-right: -8px; color: var(--term-muted); -webkit-app-region: no-drag; }
+
+/* Tabs: words alone; the selected one in full colour and weight. */
+.wm-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; margin-top: 8px; }
+.wm-tabs .ws-search-btn { margin-right: -8px; }
+.wm-tabs__list { flex: 1; display: flex; gap: 20px; min-width: 0; }
+.wm-tab {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  margin-bottom: -1px;
-  padding: 10px 18px 12px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
   font-size: var(--fs-xl);
-  font-weight: 400;
-  line-height: 1.2;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--t-quick) var(--t-ease);
 }
-.manage-tabs--compact .manage-tab { min-height: 44px; padding: 10px 12px 12px; }
-.manage-tab__count { color: var(--term-muted); font-size: var(--fs-md); }
+.wm-tab[aria-selected='true'] { color: var(--term-fg); }
+/* The label is as wide as its bold form at all times, so choosing a tab moves nothing. */
+.wm-tab__label { display: inline-grid; text-align: left; }
+.wm-tab__label::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.wm-tab[aria-selected='true'] .wm-tab__label { font-weight: 600; }
+@media (hover: hover) {
+  .wm-tab:hover { color: var(--term-fg); }
+}
+.wm-tab:active { color: var(--term-fg); }
+.wm-tab:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.wm-tab__count { color: var(--term-muted); font-size: var(--fs-lg); font-weight: 400; font-variant-numeric: tabular-nums; }
 
-/* A list row whose button stretches over it, with its own buttons above. It
-   lights for the pointer and for keyboard focus, not for a click's focus. */
-.manage-row {
-  position: relative;
-  transition: background var(--t-quick) var(--t-ease);
+/* Now: what runs or waits for the user. */
+.wm-now {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
 }
-.manage-row__open {
+.wm-now__card {
+  position: relative;
   min-width: 0;
+  padding: 14px 16px;
+  border-radius: var(--ui-radius);
+  background: var(--ws-card);
+  transition: background-color var(--t-quick) var(--t-ease);
+}
+@media (hover: hover) {
+  .wm-now__card:hover { background: var(--ws-card-up); }
+}
+.wm-now__card:has(.wm-row__open:active) { background: var(--ws-card-up); }
+.wm-now__card:has(.wm-row__open:focus-visible) { outline: var(--focus-ring); outline-offset: -2px; }
+.wm-now__top { display: flex; align-items: center; justify-content: space-between; height: 20px; }
+.wm-row__open.wm-now__title { display: block; width: 100%; margin-top: 6px; font-weight: 600; }
+.wm-now__line {
+  overflow: hidden;
+  height: 1.4em;
+  margin-top: 2px;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  color: var(--term-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Rows of every list. Their fill reaches 12px past the text on both sides. */
+.wm-heading { margin: 0; padding: 18px 0 5px; line-height: 1.4; }
+.wm-heading__count { font-weight: 400; font-variant-numeric: tabular-nums; }
+.wm-rows { margin: 0 -12px; padding: 0; list-style: none; }
+.wm-rows--first { margin-top: 10px; }
+.wm-rows--branches { margin: 0 0 0 24px; }
+.wm-row {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--ui-radius);
+  transition: background-color var(--t-quick) var(--t-ease);
+}
+.wm-row--note { font-size: var(--fs-lg); color: var(--term-muted); }
+@media (hover: hover) {
+  .wm-row:not(.wm-row--note):hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
+/* A tap shows its press, hover or not. */
+.wm-row:has(.wm-row__open:active) { background: var(--term-hover-bg, var(--term-alt)); }
+.wm-row:has(.wm-row__open:is(:focus-visible, :has(:focus-visible))) {
+  background: var(--term-hover-bg, var(--term-alt));
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.wm-row[data-selected],
+.wm-row[data-checked] { background: color-mix(in srgb, var(--term-accent) 14%, transparent); }
+@media (hover: hover) {
+  .wm-row:is([data-selected], [data-checked]):not(.wm-row--note):hover { background: color-mix(in srgb, var(--term-accent) 20%, transparent); }
+}
+/* The title is the row's button (its checkbox's label while selecting); its ::after covers the row. */
+.wm-row__open {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  line-height: 1.4;
   text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
 }
-.manage-row__open::after { content: ''; position: absolute; inset: 0; }
+.wm-row__open::after { content: ''; position: absolute; inset: 0; }
 /* The row draws the ring instead. */
-.manage-row__open:focus-visible { outline: 2px solid transparent; }
-.manage-row__above { position: relative; z-index: 1; }
+.wm-row__open:focus-visible,
+.wm-row__open :focus-visible { outline: 2px solid transparent; }
+.wm-row .wm-row__title { max-width: 62%; }
+.wm-row__pick { display: flex; align-items: center; gap: 12px; max-width: none; }
+.wm-row__pick .wm-row__title { overflow: hidden; max-width: none; text-overflow: ellipsis; }
+.wm-row__pick .ui-checkbox { position: relative; z-index: 1; }
+.wm-threads[data-selecting] { -webkit-user-select: none; user-select: none; }
+.wm-row[data-archived] .wm-row__title { color: var(--term-mid); }
+.wm-row__line {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  color: var(--term-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A thread's line comes in on its own; its row was there before it. */
+.wm-line-in { animation: fadeIn var(--t-brief) var(--t-ease); }
+@media (prefers-reduced-motion: reduce) {
+  .wm-line-in { animation: none; }
+}
+:root[data-reduce-motion='on'] .wm-line-in { animation: none; }
+.wm-row__meta { flex: none; font-size: var(--fs-lg); color: var(--term-muted); white-space: nowrap; }
+.wm-row__branches.t-text-btn { flex: none; z-index: 1; gap: 3px; padding: 4px 6px; margin: 0 -6px; color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.wm-row__type {
+  flex: none;
+  width: 40px;
+  padding: 1px 0;
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+}
+/* The age and the ⋯ share one place: with a pointer the ⋯ takes it while the
+   row is hovered, holds keyboard focus or has its menu open. A touch screen
+   has both, side by side. */
+.wm-row__end { flex: none; position: relative; display: grid; align-items: center; justify-items: end; min-width: 34px; }
+.wm-row__end > * { grid-area: 1 / 1; }
+.wm-row__age,
+.wm-artifact__size { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; color: var(--term-muted); white-space: nowrap; }
+.wm-row__more.t-icon-btn { z-index: 1; margin-right: -5px; color: var(--term-muted); }
+.wm-artifact__end { min-width: 64px; }
+.wm-artifact__actions { position: relative; z-index: 1; display: inline-flex; gap: 4px; margin-right: -5px; }
+.wm-icon-btn { color: var(--term-muted); }
+.wm-icon-btn[aria-pressed='true'] > svg { color: var(--term-accent); }
+.wm-icon-btn[data-danger='true'] > svg { color: var(--term-danger-text); }
 @media (hover: hover) {
-  .manage-row:hover { background: var(--term-hover-bg, var(--term-alt)); }
-}
-/* A tap shows its press, hover or not. */
-.manage-row:has(.manage-row__open:active) { background: var(--term-hover-bg, var(--term-alt)); }
-.manage-row:has(.manage-row__open:focus-visible) {
-  background: var(--term-hover-bg, var(--term-alt));
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-}
-.manage-row[data-selected='true'] { background: color-mix(in srgb, var(--term-accent) 14%, transparent); }
-/* The ⋯ keeps its hit area without making the row taller; a finger-sized one on touch. */
-.manage-row__more { flex-shrink: 0; align-self: center; margin-block: -4px; }
-@media (hover: none) and (pointer: coarse) {
-  .manage-row__more { min-width: 40px; min-height: 36px; margin: -9px -8px -9px 0; }
-}
-
-/* Thread groups are split by a hairline that a lit row hides. */
-.chat-tree-block + .chat-tree-block { border-top: 1px solid color-mix(in srgb, var(--term-line) 45%, transparent); }
-@media (hover: hover) {
-  .chat-tree-block:has(.manage-row:hover),
-  .chat-tree-block:has(.manage-row:hover) + .chat-tree-block { border-top-color: transparent; }
-}
-
-/* Artifact rows: the size at rest; with a pointer, the row's actions take its
-   place while the row is hovered or holds keyboard focus. A touch screen has
-   no hover, so there they sit side by side. Only the actions take clicks: a
-   click on the size selects the row like any other. */
-.manage-artifact__end { display: grid; align-items: center; justify-items: end; pointer-events: none; }
-.manage-artifact__end > * { grid-area: 1 / 1; }
-.manage-artifact__actions { pointer-events: auto; }
-@media (hover: hover) {
-  .manage-artifact__actions { opacity: 0; pointer-events: none; }
-  .manage-row:is(:hover, :has(:focus-visible)) .manage-artifact__actions { opacity: 1; pointer-events: auto; }
-  .manage-row:is(:hover, :has(:focus-visible)) .manage-artifact__size { opacity: 0; }
+  .t-reveal-host:is(:hover, :has(:focus-visible), :has(.wm-row__more[aria-expanded='true'])) .wm-row__age { opacity: 0; }
+  /* A row without a ⋯ keeps its age. */
+  .wm-threads[data-selecting] .t-reveal-host .wm-row__age { opacity: 1; }
+  .wm-artifact__actions { opacity: 0; pointer-events: none; }
+  .wm-row:is(:hover, :has(:focus-visible)) .wm-artifact__actions { opacity: 1; pointer-events: auto; }
+  .wm-row:is(:hover, :has(:focus-visible)) .wm-artifact__size { opacity: 0; }
 }
 @media (hover: none) {
-  .manage-artifact__end { display: flex; gap: 12px; }
+  .wm-row__end { display: flex; justify-content: flex-end; gap: 6px; }
 }
 
-/* Icon buttons in rows: quiet at rest, with the tone of what they do. */
-.manage-icon-btn { color: var(--term-muted); }
-.manage-icon-btn[aria-pressed='true'] > svg { color: var(--term-accent); }
-.manage-icon-btn[data-danger='true'] > svg { color: var(--term-danger-text); }
+.wm-strip { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 12px; }
+.wm-strip__meta { font-size: var(--fs-lg); color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.wm-archived { padding-top: 14px; }
+.wm-empty { display: flex; align-items: center; gap: 8px; padding: 20px 0; font-size: var(--fs-xl); color: var(--term-muted); }
+.wm-gone {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--term-page-bg, var(--term-bg));
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xl);
+}
 
-/* Folders: a name that renames on click, and the dashed Add folder. */
-.manage-folder__name {
+/* The selection bar: the lists' last item, held at the window's bottom while
+   more of them lies below, so the last row is never under it. */
+.wm-selbar {
+  position: sticky;
+  bottom: 20px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 2px;
+  margin-top: auto;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--ui-radius-lg);
+  white-space: nowrap;
+  animation: fadeIn var(--t-brief) var(--t-ease);
+}
+.wm-threads[data-selecting] { padding-bottom: 16px; }
+.wm-selbar__count { margin-right: 10px; font-size: var(--fs-lg); color: var(--term-mid); font-variant-numeric: tabular-nums; }
+.wm-selbar__count strong { color: var(--term-fg); font-weight: 600; }
+.wm-selbar .t-text-btn { min-height: 28px; }
+
+/* Settings cards */
+.wm-card { padding: 14px 16px 16px; border-radius: var(--ui-radius); background: var(--ws-card); }
+.wm-card__head { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin-bottom: 8px; }
+.wm-card__title { margin: 0; font-size: var(--fs-xl); font-weight: 600; line-height: 1.4; }
+.wm-card__head .t-text-btn,
+.wm-card__add.t-icon-btn { margin-right: -8px; color: var(--term-muted); }
+.wm-card__add.t-icon-btn { margin-right: -5px; }
+.wm-card__add[aria-disabled='true'] { opacity: 0.5; }
+.wm-card__none { font-size: var(--fs-lg); color: var(--term-muted); }
+.wm-card__actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -8px -4px; }
+.t-text-btn[data-danger]:is(.wm-card__actions *, .wm-selbar *) { color: var(--term-danger-text); }
+.wm-card .t-text-btn { font-size: var(--fs-lg); }
+@media (hover: hover) {
+  .wm-card :is(.t-text-btn, .t-icon-btn):hover:not(:disabled) { background: var(--ws-card-up); }
+}
+.wm-field {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius);
+  background: var(--ws-card-up);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-lg);
+}
+.wm-field::placeholder { color: var(--term-mid); }
+.wm-instructions__text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--fs-lg);
+  line-height: 1.55;
+  color: var(--term-mid);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+}
+.wm-instructions__field {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  height: 150px;
+  min-height: 80px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--ws-card-up);
+  color: var(--term-fg);
+  font: inherit;
+  font-size: var(--fs-lg);
+  line-height: 1.55;
+  resize: vertical;
+}
+.wm-instructions__field:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.wm-instructions__foot { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.wm-instructions__count { flex: 1; min-width: 0; font-size: var(--fs-lg); line-height: 1.4; color: var(--term-muted); font-variant-numeric: tabular-nums; }
+
+.wm-folder-path { display: flex; gap: 6px; margin-bottom: 8px; }
+.wm-folder-path .wm-field { flex: 1; height: 28px; padding: 0 8px; }
+.wm-folder { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.wm-folder__text { flex: 1; min-width: 0; }
+.wm-folder__name {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--term-fg);
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
+  font: inherit;
+  font-size: var(--fs-xl);
   font-weight: 500;
+  line-height: 20px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.manage-folder__name { cursor: pointer; }
+button.wm-folder__name { cursor: text; }
 @media (hover: hover) {
-  button.manage-folder__name:hover { background: var(--term-hover-bg, var(--term-alt)); }
+  button.wm-folder__name:hover { background: var(--ws-card-up); }
 }
-button.manage-folder__name:active { background: var(--term-hover-bg, var(--term-alt)); }
-.manage-folder__add { width: 100%; margin-top: 8px; border-style: dashed; }
+button.wm-folder__name:active { background: var(--ws-card-up); }
+/* As tall as the name it takes the place of. */
+.wm-folder__field { display: block; width: 100%; height: 20px; padding: 0 4px; border-color: var(--term-accent); font-size: var(--fs-xl); }
+.wm-folder__path { overflow: hidden; font-size: var(--fs-lg); line-height: 1.4; color: var(--term-muted); text-overflow: ellipsis; white-space: nowrap; }
+.wm-folder__lock { flex: none; display: inline-flex; color: var(--term-muted); }
+.wm-folder__remove.t-icon-btn { flex: none; margin-right: -5px; color: var(--term-muted); }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .wm__grid { gap: 0; padding: 16px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .wm-head { gap: 12px; margin-bottom: 18px; }
+  .wm-head__more.t-icon-btn { min-width: 44px; min-height: 44px; margin-right: -12px; }
+  .wm-tabs { min-height: 44px; }
+  .wm-tabs__list { gap: 16px; }
+  .wm-tab { align-items: center; min-width: 44px; min-height: 44px; }
+  .wm-now { grid-template-columns: minmax(0, 1fr); }
+  .wm-now__top { height: 24px; }
+  .wm-row__open { font-size: var(--fs-2xl); }
+  /* Title with the age beside it, the line under both, then the row's buttons. */
+  .wm-row {
+    display: grid;
+    grid-template-areas: 'type pick state branches age more' 'type line line line line more';
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+    align-content: center;
+    gap: 1px 0;
+    height: 58px;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .wm-row:has(.wm-row__branches) { grid-template-areas: 'type pick state branches age more' 'type line line branches . more'; }
+  .wm-row[data-one-line] { grid-template-areas: 'type pick state branches age more'; }
+  .wm-row[data-one-line] .wm-row__line { display: none; }
+  .wm-row .wm-row__open { grid-area: pick; }
+  .wm-row .wm-row__title { max-width: none; }
+  .wm-row__line { grid-area: line; font-size: var(--fs-xl); }
+  .wm-row__type { grid-area: type; margin-right: 10px; }
+  .wm-row__meta { display: none; }
+  .wm-row > .ws-state { grid-area: state; margin-left: 8px; }
+  .wm-row > .wm-row__branches.t-text-btn { grid-area: branches; min-width: 44px; min-height: 44px; margin: 0; justify-content: center; }
+  .wm-row > .wm-row__end { display: contents; }
+  .wm-row > .wm-row__end > :is(.wm-row__age, .wm-artifact__size) { grid-area: age; align-self: center; margin-left: 8px; opacity: 1; }
+  .wm-row > .wm-row__end > .wm-row__more { grid-area: more; align-self: center; }
+  .wm-row__more.t-icon-btn { min-width: 44px; min-height: 44px; margin-right: -12px; opacity: 1; pointer-events: auto; }
+  .wm-now__top .wm-row__end { display: flex; gap: 0; }
+  .wm-now__top .wm-row__age { opacity: 1; }
+  .wm-row--note { display: flex; }
+  .wm-selbar { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .wm-selbar :is(.t-text-btn, .t-icon-btn) { min-width: 44px; min-height: 44px; justify-content: center; }
+  .wm-card .t-text-btn,
+  .wm-card .t-icon-btn,
+  .wm-card .ui-btn { min-width: 44px; min-height: 44px; justify-content: center; }
+  /* Taller to the finger only: the heads stay as high as the one without a button. */
+  .wm-card__head :is(.t-text-btn, .t-icon-btn) { margin-block: -9px; }
+  .wm-card .wm-card__add.t-icon-btn,
+  .wm-card .wm-folder__remove.t-icon-btn { margin-right: -14px; }
+  .wm-tabs .ws-search-btn { margin-right: -14px; }
+  .wm-field,
+  .wm-instructions__field,
+  .wm-head__field { font-size: var(--fs-2xl); }
+  .wm-folder-path .wm-field { height: 44px; }
+  .wm-folder { min-height: 56px; }
+  button.wm-folder__name { padding: 6px 0; margin: -6px 0; }
+}

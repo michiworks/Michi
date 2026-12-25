@@ -1,7 +1,9 @@
+import { AgentRunChatSession } from '../agents/runs/agentRunChatSession';
+import { isAgentRunChatNode } from '../services/agentRunChatIdentity';
 import { setSessionHandoffReceipt } from '../services/handoffReceipt';
 import { isReasoningLevel, type HandoffReceipt } from 'michi-shared';
 import { chatModelSelectionResponse, clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
-import { refuseBotSelection, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
+import { openOnBotSettings, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
 import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
 import { beginSse } from "../services/httpSse";
 import { getAcpRegistryService } from '../agents/acpRegistryAgents';
@@ -25,7 +27,7 @@ import { ensureWorkConversationCwd } from "../services/workConversationWorktree"
 import { randomUUID } from "node:crypto";
 import { CheckinSessionError, ChatManager, ExtraContext, PrimaryAgentBindingError, primaryAgentSessionOptions } from "../services/chatManager";
 import { assistantPurposeOf, assistantTargetWorkspace, checkinNodesAmong, isAssistantNode } from "../assistant/identity";
-import { bindBotUserInput } from '../agents/botUserInput';
+import { workRequestAnswered } from '../services/bots/work/interactions';
 import { companionStartTaint } from "../assistant/startTaint";
 import { sessionReplayTranscript } from "../agents/sessionReplayView";
 import { getCompanionSettings } from "../services/companion/settings";
@@ -905,7 +907,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const nodeRow = getNode(resolvedNodeId);
             const chatRow = getNode(chatId);
             const row = nodeRow ?? chatRow;
-            if (row && refuseBotSelection(res, row, req.body ?? {}, req.user?.id)) return;
+            if (row && openOnBotSettings(res, row, req.body ?? {}, req.user?.id)) return;
             if (row?.maintenance_job_id) {
                 return res.status(409).json({ error: 'Scheduled maintenance nodes cannot be loaded through ordinary session recovery', code: 'MAINTENANCE_PROFILE_LOCKED' });
             }
@@ -989,10 +991,10 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             // Loading a running workflow branch may attach to its live turn. A later send ensures its own selection.
             const canReuse = live?.runtimeId === runtimeId && live.isAlive?.() !== false
                 && (matchesSessionMcpPolicy(live) || turnBusy(resolvedNodeId))
-                && live.nativeEngine === runtime.nativeEngine
                 && (!requestedModel || live.currentModelId === requestedModel)
-                && (live.nativeSessionId ?? live.id) === nativeResumeIdFor(runtime, row)
-                && (live.runtimeProfileHash ?? null) === (primaryAgent?.profileHash ?? null);
+                && (live instanceof AgentRunChatSession || (live.nativeEngine === runtime.nativeEngine
+                    && (live.nativeSessionId ?? live.id) === nativeResumeIdFor(runtime, row)
+                    && (live.runtimeProfileHash ?? null) === (primaryAgent?.profileHash ?? null)));
             if (!canReuse && turnBusy(resolvedNodeId)) {
                 throw new TurnBusyError('Cannot reload an active turn');
             }
@@ -1009,7 +1011,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 ...primaryAgentSessionOptions(primaryAgent),
             };
             const nativeResumeEnabled = isNativeResumeEnabled(runtimeId, req.user?.id);
-            const compatible = runtimeChanged || (runtime.capabilities.nativeResume && !nativeResumeEnabled);
+            const compatible = runtimeChanged || (runtime.capabilities.nativeResume && !nativeResumeEnabled)
+                || (isAgentRunChatNode(row) && !row?.acp_session_id && !row?.external_session_id);
             // Posted check-ins replay as one-line facts (DESIGN-v2 §2.8 T2).
             const transcript = compatible ? replayTranscript(resolvedNodeId, req.user?.id) : [];
             const inherited = !canReuse && compatible ? rebuildInheritance({
@@ -1099,7 +1102,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
         const durableNode = getNode(nodeId);
         if (!durableNode) return res.status(409).json({ code: 'NODE_NOT_PERSISTED', error: 'durable node prerequisite required' });
-        if (refuseBotSelection(res, durableNode, body, req.user?.id)) return;
+        if (openOnBotSettings(res, durableNode, body, req.user?.id)) return;
         if (durableNode.maintenance_job_id) {
             return res.status(409).json({ error: 'Scheduled maintenance nodes can only be opened by their managed job', code: 'MAINTENANCE_PROFILE_LOCKED' });
         }
@@ -1159,7 +1162,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             let branchBoundary: BranchBoundary | undefined;
             let branchContext: ReturnType<typeof toBranchContext> | undefined;
             const row = getNode(nodeId);
-            const freshBranch = !!row?.parent_node_id && !row.acp_session_id && !row.external_session_id;
+            const freshBranch = !!row?.parent_node_id && !row.acp_session_id && !row.external_session_id && !isAgentRunChatNode(row);
             // Only a selection the user made for this branch is checked against the catalog;
             // one inherited from the parent was validated when the parent bound it.
             const explicitBranchSelection = body.branchSelection !== undefined || body.manualModelSelection === true;
@@ -1308,12 +1311,13 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const legacyBinding = existingChatId
                 ? getNodeSessionBinding(existingChatId, michiUserId)
                 : null;
-            const hasResumeBinding = !!persistedBinding || legacyBinding?.nodeId === nodeId;
+            const mirrorHistory = isAgentRunChatNode(row) && !row?.acp_session_id && !row?.external_session_id;
+            const hasResumeBinding = !!persistedBinding || legacyBinding?.nodeId === nodeId || mirrorHistory;
             const existingSignature = boundSignature ?? readExistingSignature(row, body, nodeId);
             const nativeResumeAvailable =
                 runtime.capabilities.nativeResume &&
                 typeof runtime.loadSession === "function" &&
-                hasResumeBinding;
+                hasResumeBinding && !mirrorHistory;
             const decision = chooseResumeStrategy({
                 existingChatId: hasResumeBinding ? nodeId : null,
                 liveSessionMatches: !!liveSession && liveSession.isAlive?.() !== false && liveSession.runtimeId === targetSignature.runtimeId
@@ -2123,11 +2127,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 return res.status(400).json({ error: 'inChatAnswer must be a string when provided' });
             }
             if (session.skipUserInput && typeof inChatAnswer === 'string' && inChatAnswer.trim()) {
-                bindBotUserInput({ nodeId, ownerUserId: req.user?.id ?? null }, {
-                    event: 'user_input_resolved',
-                    data: { requestId, interactionId: pending.interactionId,
-                        answers: [{ question: pending.questions[0]?.question ?? '', answer: inChatAnswer }], outcome: 'answered' },
-                });
+                workRequestAnswered(pending.turnId, 'input', requestId, inChatAnswer.trim());
             }
             const result = skipSessionUserInput(session, requestId, interactionId);
             return result.ok ? res.json({ ok: true }) : res.status(result.status).json({ error: result.error });

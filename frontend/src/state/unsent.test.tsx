@@ -5,8 +5,7 @@ import type { BlockSubmission } from 'michi-shared';
 import type { UserInputRequest } from './chatTypes';
 import { UnsentContext, UnsentStore } from './unsent';
 import UserInputBanner from '../components/terminal/UserInputBanner';
-import { ChatFormCard } from '../components/terminal/chatBlocks/ChatFormCard';
-import type { ChatForm } from '../components/terminal/chatBlocks/chatAsk';
+import { ChatFormCard, type ChatForm } from '../components/terminal/chatBlocks/ChatFormCard';
 import { ChatChoiceCard } from '../components/terminal/chatBlocks/ChatChoiceCard';
 import type { ChatCardHost } from '../components/terminal/chatBlocks/useChatBlockAnswer';
 import { useComposerAttachments } from '../components/terminal/useComposerAttachments';
@@ -106,10 +105,9 @@ const form: ChatForm = { id: 'same-block', type: 'form', title: 'Details', promp
 const formCard = (nodeId: string, shown = form, submissions: ChatCardHost['submissions'] = null) =>
   <ChatFormCard form={shown} host={{ nodeId, messageId: 'same-message', submissions, send: () => true }} />;
 const nameField = () => screen.getByLabelText('Name') as HTMLInputElement;
-const ownColor = () => screen.getByRole('textbox', { name: /^Color:/ }) as HTMLInputElement;
 
 const choiceCard = (nodeId: string, multi = true, options = ['Mon', 'Tue', 'Wed']) =>
-  <ChatChoiceCard ask={{ kind: 'poll', block: { id: 'poll', type: 'poll', question: 'When?', options, multi }, question: 'When?', options, multi }}
+  <ChatChoiceCard kind="poll" block={{ id: 'poll', type: 'poll', question: 'When?', options, multi }} question="When?" options={options} multi={multi}
     host={{ nodeId, messageId: 'same-message', submissions: null, send: () => true }} />;
 const ticked = () => screen.getAllByRole<HTMLInputElement>('checkbox').filter((box) => box.checked).length;
 
@@ -149,19 +147,22 @@ describe('a form left half filled', () => {
   it('comes back with its fields and own answers, in its own conversation only, and takes no focus', () => {
     let view = show(formCard('a'));
     fireEvent.change(nameField(), { target: { value: 'Sample' } });
-    fireEvent.change(ownColor(), { target: { value: 'Green' } });
+    fireEvent.change(screen.getByLabelText('Color'), { target: { value: 'own' } });
+    const own = screen.getByRole('textbox', { name: /^Color:/ });
+    expect(document.activeElement).toBe(own);
+    fireEvent.change(own, { target: { value: 'Green' } });
     view.unmount();
 
     view = show(formCard('b'));
     expect(nameField().value).toBe('');
-    expect(ownColor().value).toBe('');
+    expect(screen.queryByRole('textbox', { name: /^Color:/ })).toBeNull();
     view.unmount();
 
     const outside = document.createElement('input');
     document.body.append(outside); outside.focus();
     show(formCard('a'));
     expect(nameField().value).toBe('Sample');
-    expect(ownColor().value).toBe('Green');
+    expect((screen.getByRole('textbox', { name: /^Color:/ }) as HTMLInputElement).value).toBe('Green');
     expect(document.activeElement).toBe(outside);
     outside.remove();
   });

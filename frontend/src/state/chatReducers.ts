@@ -51,6 +51,30 @@ const samePermission = (a: PermissionRequest, b: PermissionRequest) => a.request
 const sameUserInput = (held: UserInputRequest, incoming: UserInputRequest) => !held.resolved && !held.interrupted
   && (held.interactionId && incoming.interactionId ? held.interactionId === incoming.interactionId : held.requestId === incoming.requestId);
 
+/** Whether `message` holds the card of `request`. */
+function holdsRequest(message: ChatMessage | undefined, request: Pick<UserInputRequest, 'requestId' | 'interactionId'>): boolean {
+  return !!message?.blocks?.some((block) => block.kind === 'user-input' && block.requestId === request.requestId
+    && (!request.interactionId || !block.interaction || block.interaction.interactionId === request.interactionId));
+}
+
+/**
+ * Whether the node waits on a question asked in the message at `index`: the
+ * turn that asks is the one its backend runs. That is the last message's
+ * turn, or the one before it while the message sent after it still waits to
+ * start (409 turn_active): a reply can show its follow-ups, take the next
+ * send and then go on. A turn that started owns the node's question.
+ */
+function asksForRunningTurn(n: ChatNodeState, index: number): boolean {
+  return index === n.messages.length - 1 || (index >= 0 && n.status === 'streaming' && n.activeTurnId === undefined);
+}
+
+/** The node's question once the turn of `messageId` ended behind a newer send: its own unanswered one ends with it. */
+function questionAfterOlderTurn(n: ChatNodeState, messageId: string): ChatNodeState['pendingUserInput'] {
+  const pending = n.pendingUserInput;
+  if (!pending || pending.resolved) return pending;
+  return holdsRequest(n.messages.find((message) => message.id === messageId), pending) ? null : pending;
+}
+
 /** The node roster is live chrome for the latest turn only. A late event
  *  from an older turn (still draining after the next send) updates its own
  *  message but must not repopulate the new turn's roster. */
@@ -805,6 +829,7 @@ export function reduceNodes(
             ...completion,
             messages: msgs,
             lastAssistantAt,
+            pendingUserInput: questionAfterOlderTurn(n, action.assistantId),
             backgroundTurnAssistantId:
               n.backgroundTurnAssistantId === action.assistantId
                 ? undefined
@@ -953,13 +978,14 @@ export function reduceNodes(
               n.status === 'idle' ? false : n.visibleResponseComplete,
             backgroundTurnAssistantId: undefined,
             messages: msgs,
+            pendingUserInput: questionAfterOlderTurn(n, action.assistantId),
             followUpsGenerating: false,
           },
         };
       }
       const latestAssistantId = [...n.messages].reverse().find((message) => message.role === 'assistant')?.id;
       if (latestAssistantId && latestAssistantId !== action.assistantId) {
-        return { ...nodes, [action.nodeId]: { ...n, messages: msgs } };
+        return { ...nodes, [action.nodeId]: { ...n, messages: msgs, pendingUserInput: questionAfterOlderTurn(n, action.assistantId) } };
       }
       return {
         ...nodes,
@@ -1131,7 +1157,7 @@ export function reduceNodes(
       }
       // receivedAt: the live ask card plays its entrance only for a request that
       // just arrived; hydrated ones carry no stamp and render settled.
-      const pendingUserInput = lastIdx === msgs.length - 1
+      const pendingUserInput = asksForRunningTurn(n, lastIdx)
         ? keepWaitStart({ ...action.userInput, receivedAt: action.userInput.receivedAt ?? Date.now() }, n.pendingUserInput, sameUserInput)
         : n.pendingUserInput;
       return { ...nodes, [action.nodeId]: { ...n, messages: msgs, pendingUserInput } };

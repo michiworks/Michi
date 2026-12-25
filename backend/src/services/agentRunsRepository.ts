@@ -558,6 +558,15 @@ export class AgentRunsRepository {
       WHERE m.run_id = ? AND w.status = 'active'`).all(runId) as Array<{ id: string; ownerUserId: string }>;
   }
 
+  /** The wake Watches of a Parent chat that hold the Run and have not settled: active, or fired. */
+  listWakeWatchesForRun(ownerUserId: string, runId: string): AgentRunWatchDtoV1[] {
+    requireOwner(ownerUserId);
+    const rows = getDb().prepare(`SELECT w.id FROM agent_run_watch_members m JOIN agent_run_watches w ON w.id = m.watch_id
+      WHERE m.run_id = ? AND w.owner_user_id = ? AND w.completion_behavior = 'wake' AND w.parent_node_id IS NOT NULL
+        AND w.status IN ('active','fired') ORDER BY w.created_at, w.id`).all(runId, ownerUserId) as Array<{ id: string }>;
+    return rows.map(({ id }) => this.getWatch(ownerUserId, id)).filter((watch): watch is AgentRunWatchDtoV1 => !!watch);
+  }
+
   listActiveWatchesForRecovery(afterId: string | null = null, limit = 100): AgentRunWatchDtoV1[] {
     return this.listWatchesForRecovery('active', afterId, limit);
   }

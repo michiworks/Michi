@@ -757,17 +757,27 @@ export interface CompanionTodayInput {
   activity: readonly CompanionRunDto[];
 }
 
-/** Everything Today draws, from the snapshot it already has. */
-export function companionTodayView(input: CompanionTodayInput, now: number): CompanionTodayView {
-  const places = group(input.items, now);
-  const name = input.settings.displayName;
-
-  // What interrupts (severity now) first, then the longest wait (owner, AT-07); the kind only breaks ties.
+/** Needs you's rows in Today's order: what interrupts (severity now) first, then the longest wait (owner, AT-07); the kind only breaks ties. */
+function waitingRowsOf(places: ReturnType<typeof group>, now: number, name: string): CompanionTodayEntry[] {
   const interrupts = (items: readonly CompanionItemDto[]) => items.some((item) => item.severity === 'now');
   const waitingKinds = [...(places.get(WAITING)?.entries() ?? [])]
     .map(([kind, value]) => ({ kind, ...value }))
     .sort((a, b) => Number(interrupts(b.items)) - Number(interrupts(a.items)) || oldestWait(a.items) - oldestWait(b.items) || a.rank - b.rank);
-  const waitingRows = waitingKinds.map((kind) => waitingEntry(kind.kind, kind.items, now, name)).filter((entry): entry is CompanionTodayEntry => entry !== null);
+  return waitingKinds.map((kind) => waitingEntry(kind.kind, kind.items, now, name)).filter((entry): entry is CompanionTodayEntry => entry !== null);
+}
+
+/**
+ * Needs you's rows alone, shown and spilled, as Today orders them: what the
+ * line over an open item counts and steps through (companionTodayLine.ts).
+ */
+export function companionTodayWaitingRows(items: readonly CompanionItemDto[], name: string, now: number): CompanionTodayEntry[] {
+  return waitingRowsOf(group(items, now), now, name);
+}
+
+/** Everything Today draws, from the snapshot it already has. */
+export function companionTodayView(input: CompanionTodayInput, now: number): CompanionTodayView {
+  const places = group(input.items, now);
+  const waitingRows = waitingRowsOf(places, now, input.settings.displayName);
   const shown = waitingRows.length === COMPANION_TODAY_ROWS + 1 ? waitingRows.length : COMPANION_TODAY_ROWS;
   const rows = waitingRows.slice(0, shown);
   const spill = waitingRows.slice(shown);

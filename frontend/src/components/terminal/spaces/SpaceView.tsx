@@ -16,15 +16,18 @@ import { pageIsWithin, pageSpaceSubtree, usePageActions } from './usePageActions
 import NativePageDocument, { companionBlockTarget, spaceBlockTitle, useCompanionTargeting } from './NativePageDocument';
 import { dispatchPageHelperDraft } from '../../../state/pages/pageHelperDraft';
 import { openCompanionPanel, type CompanionPanelTarget } from '../../../state/companion/companionPanel';
+import { useCompanionAssistant, useCompanionOff } from '../../../state/companion/companionStore';
+import { companionReadsConnection } from '../../../state/metaAgent/remoteSpaces';
+import { AskBar } from '../AskBar';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import NativeDatabase from './NativeDatabase';
 import { NativeTaskView } from './NativeTaskView';
 import SpaceOutline from './SpaceOutline';
 import './spaces.css';
-import './pageActions.css';
+import '../../ui/FormRows.css';
 import { DocumentShell } from '../content/page/DocumentShell';
 import { MichiMenu } from '../content/page/MichiMenu';
-import { GridIcon, KanbanIcon, MoreIcon, SettingsIcon, TableIcon } from '../icons';
-import { HoverTip } from '../../ui/Popover';
+import { GridIcon, KanbanIcon, TableIcon } from '../icons';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
@@ -32,7 +35,7 @@ import { useSpaces } from '../../../state/pages/useSpaces';
 import { formatMichiAgo } from '../content/michiFormat';
 // A Space page is laid out like the workspace homes: their column, header and block styles.
 import './home/home.css';
-import { publishSpaceTopbar } from '../../../state/pages/spaceTopbar';
+import { publishSpaceTopbar, spaceActionsButton } from '../../../state/pages/spaceTopbar';
 import { PageChanges } from './PageChanges';
 import { PageChangeTargets } from './PageChangeTargets';
 import { pageChangeHandlers } from './nativePageHost';
@@ -147,13 +150,20 @@ function FieldDialog({ prompt, onClose }: { prompt: FieldPrompt; onClose(): void
       setBusy(false);
     }
   };
+  const fieldId = React.useId();
+  const field = {
+    id: fieldId, className: 'ui-form-field', 'aria-label': prompt.label === 'Name' ? 'Name' : undefined, value, disabled: busy, autoFocus: true,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValue(event.target.value),
+  };
   return <ModalShell open onClose={cancel} title={prompt.title} width={420} dismissible={!busy} captureEscape>
-    <form className="page-action-form" onSubmit={(event) => void submit(event)}>
-      <label>{prompt.label}{prompt.multiline
-        ? <textarea className="ui-input" rows={8} spellCheck={false} value={value} disabled={busy} autoFocus onChange={(event) => setValue(event.target.value)} />
-        : <input className="ui-input" value={value} disabled={busy} autoFocus onFocus={(event) => event.target.select()} onChange={(event) => setValue(event.target.value)} />}</label>
-      {error && <p role="alert">{error}</p>}
-      <footer>
+    <form className="ui-form" onSubmit={(event) => void submit(event)}>
+      {/* A name needs no label under its dialog's title; what a field takes (its range, its shape) does. */}
+      {prompt.label !== 'Name' && <label className="ui-form-label" htmlFor={fieldId}>{prompt.label}</label>}
+      {prompt.multiline
+        ? <textarea {...field} rows={8} spellCheck={false} data-mono />
+        : <input {...field} onFocus={(event) => event.target.select()} />}
+      {error && <p role="alert" className="ui-form-message">{error}</p>}
+      <footer className="ui-dialog-footer">
         <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
         <Button busy={busy} busyLabel={prompt.busyLabel} type="submit" variant="primary" disabled={!value.trim()}>{prompt.action}</Button>
       </footer>
@@ -241,20 +251,18 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
   // The Spaces sidebar carries the page tree; the outline (Move, headings) opens as a panel from the page menu.
   const [panel, setPanel] = React.useState<'pages' | 'maintenance' | 'components' | 'activity' | 'settings' | null>(null);
   const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
-  // A closing panel gives focus to the header control panels open from, once
-  // the page shows it again: the gear for settings, the ⋯ for the rest (ST-10).
-  const settingsButtonRef = React.useRef<HTMLButtonElement>(null);
-  const actionsButtonRef = React.useRef<HTMLButtonElement>(null);
-  const panelReturn = React.useRef<React.RefObject<HTMLButtonElement | null> | null>(null);
+  // A closing panel gives focus to the control panels open from, once the page shows it again:
+  // the top bar's ⋯ (spaceTopbar), which holds Page settings and the rest (ST-10).
+  const panelReturn = React.useRef(false);
   const closePanel = () => {
     if (!panel) return;
-    panelReturn.current = panel === 'settings' ? settingsButtonRef : actionsButtonRef;
+    panelReturn.current = true;
     setPanel(null);
   };
   React.useLayoutEffect(() => {
     if (panel || !panelReturn.current) return;
-    panelReturn.current.current?.focus({ preventScroll: true });
-    panelReturn.current = null;
+    panelReturn.current = false;
+    spaceActionsButton()?.focus({ preventScroll: true });
   }, [panel]);
   const layoutRules = useLayoutRulesMenu({ pageId: route.pageId, backendConnectionId: route.backendConnectionId, readOnly });
   const [componentInsertAfter, setComponentInsertAfter] = React.useState<string | null | undefined>(undefined);
@@ -371,7 +379,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
   }, {
     id: 'native-database-ref', label: 'Database', glyph: <TableIcon />, sub: 'Create or link a database', onSelect: () => {
       // Add below's editor closes with this pick and takes its button along: the menu hangs from the block it was open under.
-      const anchor = addAnchor?.closest<HTMLElement>('.michi-doc-block') ?? actionsButtonRef.current;
+      const anchor = addAnchor?.closest<HTMLElement>('.michi-doc-block') ?? spaceActionsButton();
       setActionError(null);
       void (async () => {
         try {
@@ -399,6 +407,12 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
   }))];
   // Blocks are the panel's targets: Ask <name>, and a click while the panel is open (DESIGN-v2 §1.3).
   const targeting = useCompanionTargeting(page, spaceBlockTitle, readOnly);
+  // The bar at the bottom says what to change on the whole page: only where the panel can open
+  // and read the page (not read-only, archived or offline; Michi on; a page on this computer).
+  const assistantStatus = useCompanionAssistant().status;
+  const companionOff = useCompanionOff();
+  const phone = usePhoneLayout();
+  const askBar = !readOnly && !companionOff && assistantStatus !== 'unsupported' && companionReadsConnection(route.backendConnectionId);
   const openExactSource = (source: { kind: 'chat' | 'helper'; nodeId: string; turnId: string; assistantId: string }) => {
     if (onOpenSource) return Promise.resolve(onOpenSource(source)).then((result) => result !== false);
     return revealPageSource(identity, source, revealBackendNode);
@@ -458,11 +472,18 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
     if (!page) return;
     openPagePane({ pageId: route.pageId, workspaceId: route.workspaceId, backendConnectionId: route.backendConnectionId, title: page.title });
   }, [openPagePane, page, route.backendConnectionId, route.pageId, route.workspaceId]);
+  // The page's ⋯ is the top bar's button: it opens the menu under itself, and closes it again. Page settings
+  // takes the page's place and the menu's with it, so from there ⋯ first brings the page back.
+  const toggleActions = React.useCallback((anchor: HTMLElement) => {
+    setPanel((open) => (open === 'settings' ? null : open));
+    setMenuAnchor((open) => (open ? null : anchor));
+  }, []);
+  const actionsOpen = Boolean(menuAnchor);
   React.useEffect(() => {
     if (!page) return undefined;
-    publishSpaceTopbar({ title: page.title || 'Untitled page', onOpenBeside: openBeside });
+    publishSpaceTopbar({ title: page.title || 'Untitled page', onOpenBeside: openBeside, onToggleActions: toggleActions, actionsOpen });
     return undefined;
-  }, [openBeside, page]);
+  }, [openBeside, page, toggleActions, actionsOpen]);
   React.useEffect(() => () => publishSpaceTopbar(null), []);
   const { spaces } = useSpaces(route.backendConnectionId);
   const conversationScope = React.useMemo(() => ({
@@ -509,8 +530,15 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
   return <DocumentShell
     label={page.title || 'Untitled page'}
     {...shell}
-    data={arriving ? { 'data-arriving': '' } : undefined}
+    data={{ ...(arriving ? { 'data-arriving': '' } : {}), ...(askBar ? { 'data-ask-bar': '' } : {}) }}
     after={<>
+    {/* Last in the scroller's flow: it sticks to the bottom and the page scrolls under it (askBar.css). */}
+    {askBar && <AskBar className="space-ask-bar" hint="Say what to change" label="Say what to change" onSend={(text) => openCompanionPanel({
+      send: text,
+      target: { pageId: page.id, workspaceId: route.workspaceId, backendConnectionId: route.backendConnectionId, title: page.title || 'Untitled page' },
+      // On a phone the panel takes the screen: it does not take the keyboard back up after the send.
+      focusComposer: !phone,
+    })} />}
     {/* The skeleton fades out under the page as it arrives, in a copy of the column laid over it. */}
     {arriving && <div className="area-settings__doc spaces-home__doc spaces-arrival-ghost" aria-hidden="true" inert>{skeletonBars}</div>}
     <AnimatePresence>{menuAnchor && <MichiMenu
@@ -520,6 +548,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
       width={232}
       align="end"
       entries={[
+        { id: 'settings', label: 'Page settings', disabled: readOnly, onSelect: () => setPanel('settings') },
         { id: 'rename', label: 'Rename', disabled: readOnly, onSelect: () => { const summary = pageTree.find((item) => item.id === page.id); if (summary) void rename(summary); } },
         { id: 'child', label: 'Add a page inside', disabled: readOnly, onSelect: () => void createChild(page.id) },
         { id: 'pages', label: 'Page outline', sub: 'Move pages and jump to headings', onSelect: () => setPanel('pages') },
@@ -550,9 +579,6 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
     <header className="spaces-home__head">
       <div className="spaces-home__title-row michi-doc-title-row">
         <h1 className="spaces-home__title"><CjkWrap text={page.title || 'Untitled page'} /></h1>
-        <span className="spaces-home-spacer" />
-        {!readOnly && <HoverTip label="Page settings"><button ref={settingsButtonRef} type="button" className="michi-doc-title__open" aria-label="Page settings" onClick={() => setPanel('settings')}><SettingsIcon size="lg" /></button></HoverTip>}
-        <HoverTip label="Page actions"><button ref={actionsButtonRef} type="button" className="michi-doc-title__open space-doc__menu" aria-label="Page actions" aria-haspopup="menu" aria-expanded={Boolean(menuAnchor)} onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}><MoreIcon size="lg" /></button></HoverTip>
       </div>
       <p className="michi-doc-meta space-doc__source"><CompanionGlyph size={12} /><span>{meta}</span></p>
     </header>

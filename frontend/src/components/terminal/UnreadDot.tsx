@@ -20,14 +20,8 @@
  */
 export type UnreadMark = 'none' | 'self' | 'within';
 
-/**
- * An unread row's title weight, beside its state rail: Medium on the desktop
- * (owner 2026-12-23), Semibold in the phone drawer, as it was. `flush` is the
- * row geometry's own mark of the desktop (sidebarRowGeom).
- */
-export function unreadTitleWeight(geom: { flush: boolean }): number {
-  return geom.flush ? 500 : 600;
-}
+/** An unread row's title weight, beside its state rail: Medium, on the desktop and in the phone drawer (owner 2026-12-23). */
+export const UNREAD_TITLE_WEIGHT = 500;
 
 export function UnreadDot({ mark, left, inline = false }: {
   mark: UnreadMark;

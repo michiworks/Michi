@@ -28,6 +28,11 @@ vi.mock('../../hooks/useNow', async (importOriginal) => {
     return actual.useNow(intervalMs, enabled);
   } };
 });
+const { rowRenders } = vi.hoisted(() => ({ rowRenders: { count: 0 } }));
+vi.mock('./WorkRow', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./WorkRow')>();
+  return { ...actual, WorkFold: (props: Parameters<typeof actual.WorkFold>[0]) => { rowRenders.count += 1; return actual.WorkFold(props); } };
+});
 vi.mock('./icons', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./icons')>();
   const counted = <P,>(name: string, Icon: (props: P) => React.ReactNode) => (props: P) => {
@@ -109,6 +114,24 @@ describe('PaneMessageList render performance', () => {
     // A chunk commit: a new node and messages array, every other field kept.
     rerender(renderList({ ...node, messages: [u1, makeMsg('a1', 'assistant', 'stream one two', true)] }, onOpenBranch));
     expect(Object.fromEntries(chromeRenders)).toEqual(before);
+  });
+
+  it.each(['its own', 'a later'])('renders no row of the agents at work on a chunk of %s reply', (which) => {
+    const agent = {
+      sessionId: 'w', sessionName: '', agentName: 'Explore', initialQuery: 'Check w', status: 'terminated' as const, background: true, group: '', dependsOn: [],
+    };
+    const u1 = makeMsg('u1', 'user', 'question');
+    const launch = { ...makeMsg('a1', 'assistant', 'one', which === 'its own'), subagents: [agent] };
+    const messages = (text: string) => (which === 'its own' ? [u1, { ...launch, text }] : [u1, launch, makeMsg('u2', 'user', 'more'), makeMsg('a2', 'assistant', text, true)]);
+    const onOpenBranch = vi.fn();
+    rowRenders.count = 0;
+    chromeRenders.clear();
+    const { rerender } = render(renderList(makeNode(messages('one')), onOpenBranch));
+    // The card's clock reads useNow once per render of the card, as the activity row does.
+    const before = { rows: rowRenders.count, clocks: chromeRenders.get('activity row') };
+    expect(before.rows).toBeGreaterThan(0);
+    rerender(renderList(makeNode(messages('one two')), onOpenBranch));
+    expect({ rows: rowRenders.count, clocks: chromeRenders.get('activity row') }).toEqual(before);
   });
 
   it('does not re-render stable assistant markdown when only the streaming tail changes', () => {

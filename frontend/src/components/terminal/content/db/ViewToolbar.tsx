@@ -1,30 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { CloseIcon, FilterIcon, GripIcon, RowsIcon, SlidersIcon, SortIcon } from '../../icons';
-import type { MichiDatabase, MichiDbColumn, MichiDbFilter, MichiDbFilterOp, MichiDbSort, MichiDbView, MichiDbViewConfig } from 'michi-shared';
+import type { MichiDatabase, MichiDbColumn, MichiDbSort, MichiDbView, MichiDbViewConfig } from 'michi-shared';
+import { HoverTip } from '../../../ui/Popover';
 import { DbPopover, DbSwitch } from './DbPopover';
-import { boardGroupColumn, coverColumn, isActiveFilter, isThreadsDb, NO_VALUE_OPS, OPS_FOR, parseNumberText, shownColumns, titleColumn, type CellValue } from './dbModel';
-import { columnName, filterChipText, OP_LABEL, optionName, sortLabel } from './dbLabels';
+import { FilterColumnMenu } from './FilterRow';
+import { boardGroupColumn, coverColumn, dateColumn, dateColumns, isActiveFilter, isThreadsDb, planTimeColumn, shownColumns, titleColumn } from './dbModel';
+import { columnName, sortLabel } from './dbLabels';
 import { toggleColumnOp, viewSave } from './dbOps';
 import type { GroupPrefs } from './dbPrefs';
 import type { DbEdit } from './views/viewTypes';
-import { isImeComposing } from '../../../../lib/ime';
 
 const GROUPABLE = new Set<MichiDbColumn['type']>(['select', 'multi', 'app', 'checkbox', 'date', 'number', 'progress', 'text']);
 
 export type ToolbarPanel = 'filter' | 'sort' | 'group' | 'properties';
 type Panel = ToolbarPanel;
 
-/** Views that draw a row's columns (All threads' board and gallery draw their own fixed facts). */
+/** Views that draw a row's columns (All threads' board, gallery and plan draw their own fixed facts). */
 function drawsColumns(db: MichiDatabase, view: MichiDbView): boolean {
   if (view.type === 'table' || view.type === 'list') return true;
-  return (view.type === 'board' || view.type === 'gallery') && !isThreadsDb(db);
+  return (view.type === 'board' || view.type === 'gallery' || view.type === 'plan') && !isThreadsDb(db);
 }
 
 /**
- * What the view shows, each part in its own panel: Properties (which
- * columns), Filter (with its count), Sort, Group: <column>. Changes are saved on the view at once (Michi keeps
- * them); how groups read (counts, sums, empty groups) stays on this machine.
+ * What the view shows, each part an icon: Filter (a column to filter by; the
+ * conditions stand in the filter row), Sort, Group and Properties (which
+ * columns) open a panel. Filter, Sort and Group light up while they change
+ * what is shown. Changes are saved on the view at once (Michi keeps them); how
+ * groups read (counts, sums, empty groups) stays on this machine.
  */
 export function ViewToolbar({
   db,
@@ -34,7 +37,7 @@ export function ViewToolbar({
   prefs,
   onPrefs,
   count,
-  right,
+  onFilter,
   openPanel,
   onPanel,
 }: {
@@ -44,10 +47,9 @@ export function ViewToolbar({
   edit: DbEdit;
   prefs: GroupPrefs;
   onPrefs: (next: GroupPrefs) => void;
-  /** Rows the view shows. */
-  count: number;
-  /** Drawn before the count (All threads' Chatted only switch). */
-  right?: React.ReactNode;
+  /** How many rows the view shows; omitted where the database's title says it. */
+  count?: string;
+  onFilter: (column: MichiDbColumn) => void;
   openPanel: Panel | null;
   onPanel: (panel: Panel | null) => void;
 }) {
@@ -56,32 +58,32 @@ export function ViewToolbar({
   const active = view.config.filters.filter((f) => isActiveFilter(db.columns, f)).length;
   const group = config.group ? db.columns.find((c) => c.id === config.group) : undefined;
   const sorted = view.config.sorts.filter((s) => db.columns.some((c) => c.id === s.column));
-  const unit = isThreadsDb(db) ? 'thread' : 'row';
 
-  const tool = (panel: Panel, icon: React.ReactNode, label: React.ReactNode, on: boolean, name: string) => (
-    <button
-      ref={(el) => { buttons.current[panel] = el; }}
-      type="button"
-      className="michi-db-tool"
-      data-on={on ? 'true' : undefined}
-      aria-haspopup="dialog"
-      aria-expanded={openPanel === panel}
-      aria-label={name}
-      onClick={() => onPanel(openPanel === panel ? null : panel)}
-    >
-      {icon}
-      {label}
-    </button>
+  const tool = (panel: Panel, icon: React.ReactNode, on: boolean, name: string) => (
+    <HoverTip label={name} disabled={openPanel === panel}>
+      <button
+        ref={(el) => { buttons.current[panel] = el; }}
+        type="button"
+        className="michi-db-icon-btn"
+        data-on={on ? 'true' : undefined}
+        aria-haspopup={panel === 'filter' ? 'menu' : 'dialog'}
+        aria-expanded={openPanel === panel}
+        aria-label={name}
+        onClick={() => onPanel(openPanel === panel ? null : panel)}
+      >
+        {icon}
+      </button>
+    </HoverTip>
   );
 
   return (
     <div className="michi-db-toolbar" role="toolbar" aria-label="View settings">
-      {right}
-      {drawsColumns(db, view) && tool('properties', <SlidersIcon aria-hidden="true" />, 'Properties', !!view.config.visible, 'Properties')}
-      {tool('filter', <FilterIcon aria-hidden="true" />, <>Filter{active > 0 && <span className="michi-db-tool__count">{active}</span>}</>, active > 0, active ? `Filter, ${active} on` : 'Filter')}
-      {tool('sort', <SortIcon aria-hidden="true" />, 'Sort', sorted.length > 0, 'Sort')}
-      {tool('group', <RowsIcon aria-hidden="true" />, <>{group ? `Group: ${columnName(db, group)}` : 'Group'}</>, !!group, group ? `Group: ${columnName(db, group)}` : 'Group')}
-      <span className="michi-db-count michi-db-mono">{count} {unit}{count === 1 ? '' : 's'}</span>
+      {count !== undefined && <span className="michi-db-count">{count}</span>}
+      {tool('filter', <FilterIcon aria-hidden="true" />, active > 0, active ? `Filter, ${active} on` : 'Filter')}
+      {tool('sort', <SortIcon aria-hidden="true" />, sorted.length > 0, 'Sort')}
+      {/* A board is always grouped, so its Group says nothing by being lit. */}
+      {view.type === 'plan' ? tool('group', <RowsIcon aria-hidden="true" />, false, 'Days and times') : tool('group', <RowsIcon aria-hidden="true" />, !!group && view.type !== 'board', group ? `Group: ${columnName(db, group)}` : 'Group')}
+      {drawsColumns(db, view) && tool('properties', <SlidersIcon aria-hidden="true" />, false, 'Properties')}
 
       <AnimatePresence>
         {openPanel === 'properties' && buttons.current.properties && (
@@ -90,9 +92,7 @@ export function ViewToolbar({
           </DbPopover>
         )}
         {openPanel === 'filter' && buttons.current.filter && (
-          <DbPopover key="filter" anchor={buttons.current.filter} label="Filter" align="end" width={440} onClose={() => onPanel(null)}>
-            <FilterPanel db={db} config={view.config} save={save} />
-          </DbPopover>
+          <FilterColumnMenu key="filter" db={db} anchor={buttons.current.filter} align="end" onPick={onFilter} onClose={() => onPanel(null)} />
         )}
         {openPanel === 'sort' && buttons.current.sort && (
           <DbPopover key="sort" anchor={buttons.current.sort} label="Sort" align="end" width={320} onClose={() => onPanel(null)}>
@@ -100,35 +100,11 @@ export function ViewToolbar({
           </DbPopover>
         )}
         {openPanel === 'group' && buttons.current.group && (
-          <DbPopover key="group" anchor={buttons.current.group} label="Group" align="end" width={260} onClose={() => onPanel(null)}>
-            <GroupPanel db={db} view={view} config={config} save={save} prefs={prefs} onPrefs={onPrefs} />
+          <DbPopover key="group" anchor={buttons.current.group} label={view.type === 'plan' ? 'Days and times' : 'Group'} align="end" width={260} onClose={() => onPanel(null)}>
+            {view.type === 'plan' ? <PlanPanel db={db} config={view.config} save={save} prefs={prefs} onPrefs={onPrefs} /> : <GroupPanel db={db} view={view} config={config} save={save} prefs={prefs} onPrefs={onPrefs} />}
           </DbPopover>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-/** The view's conditions as removable chips, and Clear. */
-export function FilterChips({ db, view, edit }: { db: MichiDatabase; view: MichiDbView; edit: DbEdit }) {
-  const filters = view.config.filters;
-  const shown = filters.map((f, i) => ({ f, i })).filter(({ f }) => isActiveFilter(db.columns, f));
-  if (!shown.length) return null;
-  const put = (next: MichiDbFilter[], label: string) => { void edit([viewSave(view, { ...view.config, filters: next })], label); };
-  return (
-    <div className="michi-db-chips" role="group" aria-label="Filters">
-      {shown.map(({ f, i }) => {
-        const text = filterChipText(db, db.columns, f);
-        return (
-          <span key={i} className="michi-db-chip">
-            {text}
-            <button type="button" className="michi-db-chip__x" aria-label={`Remove filter ${text}`} onClick={() => put(filters.filter((_, j) => j !== i), 'Removed a filter')}>
-              <CloseIcon size="sm" aria-hidden="true" />
-            </button>
-          </span>
-        );
-      })}
-      <button type="button" className="michi-db-link-btn" onClick={() => put([], 'Cleared the filters')}>Clear</button>
     </div>
   );
 }
@@ -138,7 +114,7 @@ export function FilterChips({ db, view, edit }: { db: MichiDatabase; view: Michi
 /**
  * The columns a view can draw besides its title: a gallery card shows no
  * text column (nor the cover, drawn as its picture), and a board card leaves
- * out the column its lanes are grouped by.
+ * out the column its lanes are grouped by, a plan card the two that place it.
  */
 function drawableColumns(db: MichiDatabase, view: MichiDbView): MichiDbColumn[] {
   const title = titleColumn(db)?.id;
@@ -150,6 +126,10 @@ function drawableColumns(db: MichiDatabase, view: MichiDbView): MichiDbColumn[] 
   if (view.type === 'board') {
     const by = boardGroupColumn(db, view.config)?.id;
     return rest.filter((c) => c.id !== by);
+  }
+  if (view.type === 'plan') {
+    const placed = [dateColumn(db, view.config)?.id, planTimeColumn(db, view.config)?.id];
+    return rest.filter((c) => !placed.includes(c.id));
   }
   return rest;
 }
@@ -172,192 +152,6 @@ function PropertiesPanel({ db, view, edit }: { db: MichiDatabase; view: MichiDbV
         />
       ))}
     </div>
-  );
-}
-
-// ── Filter ───────────────────────────────────────────────────────────
-
-/**
- * The conditions being edited. One still waiting for a value (or for an
- * operator that needs none) stays in the panel only: the shared view gets a
- * condition once it means something. A change made elsewhere meanwhile (a
- * chip's ×, an undo) starts the list over from what is saved, keeping the
- * unfinished ones.
- */
-function useFilterDrafts(db: MichiDatabase, config: MichiDbViewConfig, save: (c: MichiDbViewConfig, label: string) => void) {
-  const complete = (f: MichiDbFilter) => isActiveFilter(db.columns, f);
-  const savedKey = JSON.stringify(config.filters);
-  const [draft, setDraft] = useState({ key: savedKey, rules: config.filters });
-  let rules = draft.rules;
-  if (draft.key !== savedKey) {
-    rules = [...config.filters, ...draft.rules.filter((f) => !complete(f))];
-    setDraft({ key: savedKey, rules });
-  }
-  const put = (next: MichiDbFilter[], match = config.match) => {
-    const kept = next.filter(complete);
-    const key = JSON.stringify(kept);
-    setDraft({ key, rules: next });
-    if (key !== savedKey || match !== config.match) save({ ...config, filters: kept, match }, 'Changed the filters');
-  };
-  return { rules, put };
-}
-
-function FilterPanel({ db, config, save }: { db: MichiDatabase; config: MichiDbViewConfig; save: (c: MichiDbViewConfig, label: string) => void }) {
-  const { rules: filters, put } = useFilterDrafts(db, config, save);
-  const set = (i: number, f: MichiDbFilter) => put(filters.map((x, j) => (j === i ? f : x)));
-  const fresh = (c: MichiDbColumn): MichiDbFilter => ({ column: c.id, op: OPS_FOR[c.type][0] });
-  const first = titleColumn(db) ?? db.columns[0];
-  return (
-    <div className="michi-db-panel">
-      <div className="michi-db-panel__head">
-        <span className="michi-db-panel__cap">Filter</span>
-        <div className="michi-db-seg" role="group" aria-label="Match">
-          {(['all', 'any'] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={config.match === m} onClick={() => put(filters, m)}>
-              {m === 'all' ? 'All of' : 'Any of'}
-            </button>
-          ))}
-        </div>
-      </div>
-      {!filters.length && <p className="michi-db-panel__empty">No filters</p>}
-      {filters.map((f, i) => {
-        const c = db.columns.find((x) => x.id === f.column);
-        return (
-          <div key={i} className="michi-db-rule">
-            <select
-              className="ui-select michi-db-select"
-              aria-label={`Filter ${i + 1} column`}
-              value={f.column}
-              onChange={(event) => {
-                const next = db.columns.find((x) => x.id === event.currentTarget.value);
-                if (next) set(i, fresh(next));
-              }}
-            >
-              {!c && <option value={f.column}>Removed column</option>}
-              {db.columns.map((x) => <option key={x.id} value={x.id}>{columnName(db, x)}</option>)}
-            </select>
-            {c && (
-              <select
-                className="ui-select michi-db-select"
-                aria-label={`Filter ${i + 1} condition`}
-                value={f.op}
-                onChange={(event) => {
-                  const op = event.currentTarget.value as MichiDbFilterOp;
-                  set(i, NO_VALUE_OPS.has(op) ? { column: f.column, op } : { ...f, op });
-                }}
-              >
-                {OPS_FOR[c.type].map((op) => <option key={op} value={op}>{OP_LABEL[op]}</option>)}
-              </select>
-            )}
-            {c && !NO_VALUE_OPS.has(f.op) && (
-              <ValueInput
-                key={`${f.column}\n${f.op}`}
-                db={db}
-                column={c}
-                filter={f}
-                label={`Filter ${i + 1} value`}
-                onChange={(value) => set(i, value === undefined ? { column: f.column, op: f.op } : { ...f, value })}
-              />
-            )}
-            <button type="button" className="michi-db-icon-btn" aria-label={`Remove filter ${i + 1}`} onClick={() => put(filters.filter((_, j) => j !== i))}>
-              <CloseIcon aria-hidden="true" />
-            </button>
-          </div>
-        );
-      })}
-      {first && (
-        <button type="button" className="michi-db-link-btn" onClick={() => put([...filters, fresh(first)])}>+ Add filter</button>
-      )}
-    </div>
-  );
-}
-
-/** The value a condition waits for, by column type. Typed text is saved on Enter or leaving the field, not on every key. */
-function ValueInput({ db, column: c, filter: f, label, onChange }: { db: MichiDatabase; column: MichiDbColumn; filter: MichiDbFilter; label: string; onChange: (value: CellValue | undefined) => void }) {
-  if (c.type === 'select' || c.type === 'multi' || (c.type === 'app' && c.options?.length)) {
-    const value = typeof f.value === 'string' ? f.value : Array.isArray(f.value) ? f.value[0] ?? '' : '';
-    return (
-      <select className="ui-select michi-db-select michi-db-rule__value" aria-label={label} value={value} onChange={(event) => onChange(event.currentTarget.value || undefined)}>
-        <option value="">Pick one</option>
-        {(c.options ?? []).map((o) => <option key={o.value} value={o.value}>{optionName(db, c, o.value)}</option>)}
-      </select>
-    );
-  }
-  if (c.type === 'date') {
-    return (
-      <input
-        type="date"
-        className="michi-db-input michi-db-rule__value"
-        aria-label={label}
-        value={typeof f.value === 'string' ? f.value.slice(0, 10) : ''}
-        onChange={(event) => onChange(event.currentTarget.value || undefined)}
-      />
-    );
-  }
-  if (c.type === 'number' || c.type === 'progress') return <NumberValue pct={c.type === 'progress'} filter={f} label={label} onChange={onChange} />;
-  return <Typed label={label} start={typeof f.value === 'string' ? f.value : ''} placeholder="Value" onCommit={(text) => onChange(text.trim() ? text : undefined)} />;
-}
-
-/** Read as a cell reads it (40%, 1,200); text that is not a number keeps the condition's value and says so. */
-function NumberValue({ pct, filter: f, label, onChange }: { pct: boolean; filter: MichiDbFilter; label: string; onChange: (value: CellValue | undefined) => void }) {
-  const [bad, setBad] = useState(false);
-  const start = typeof f.value === 'number' ? String(pct ? Math.round(f.value * 100) : f.value) : '';
-  return (
-    <span className="michi-db-rule__value michi-db-rule__number">
-      <Typed
-        label={label}
-        start={start}
-        placeholder={pct ? '%' : 'Value'}
-        invalid={bad}
-        onEdit={() => setBad(false)}
-        onCommit={(text) => {
-          const r = parseNumberText(text, pct);
-          if (!r.ok) setBad(true);
-          else onChange(r.value ?? undefined);
-        }}
-      />
-      {bad && <span className="michi-db-editor__error" role="alert">{pct ? 'Type a percent, like 40' : 'Type a number'}</span>}
-    </span>
-  );
-}
-
-function Typed({ label, start, placeholder, invalid, onEdit, onCommit }: {
-  label: string;
-  start: string;
-  placeholder: string;
-  invalid?: boolean;
-  onEdit?: () => void;
-  onCommit: (text: string) => void;
-}) {
-  const [text, setText] = useState(start);
-  const sent = useRef(start);
-  const latest = useRef(text);
-  latest.current = text;
-  const commit = () => {
-    if (latest.current === sent.current) return;
-    sent.current = latest.current;
-    onCommit(latest.current);
-  };
-  const commitRef = useRef(commit);
-  commitRef.current = commit;
-  // The panel closing takes the field away without a blur; what was typed is kept all the same.
-  useEffect(() => () => commitRef.current(), []);
-  return (
-    <input
-      className="michi-db-input michi-db-rule__value"
-      aria-label={label}
-      aria-invalid={invalid || undefined}
-      placeholder={placeholder}
-      value={text}
-      onChange={(event) => { setText(event.currentTarget.value); onEdit?.(); }}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && !isImeComposing(event)) {
-          event.preventDefault();
-          commit();
-        }
-      }}
-    />
   );
 }
 
@@ -484,6 +278,31 @@ function GroupPanel({
         />
       ))}
       <DbSwitch label="Hide empty groups" checked={prefs.hideEmpty} onChange={(on) => onPrefs({ ...prefs, hideEmpty: on })} />
+    </div>
+  );
+}
+
+/** Which column is a plan's day and which its time of day; both fall back to the first that fits, as the plan does. */
+function PlanPanel({ db, config, save, prefs, onPrefs }: {
+  db: MichiDatabase;
+  config: MichiDbViewConfig;
+  save: (c: MichiDbViewConfig, label: string) => void;
+  prefs: GroupPrefs;
+  onPrefs: (next: GroupPrefs) => void;
+}) {
+  const pick = (label: string, columns: MichiDbColumn[], value: string | undefined, put: (id: string) => MichiDbViewConfig) => columns.length > 0 && (
+    <>
+      <span className="michi-db-panel__cap">{label}</span>
+      <select className="ui-select michi-db-select" aria-label={label} value={value} onChange={(event) => save(put(event.currentTarget.value), 'Changed the plan')}>
+        {columns.map((c) => <option key={c.id} value={c.id}>{columnName(db, c)}</option>)}
+      </select>
+    </>
+  );
+  return (
+    <div className="michi-db-panel">
+      {pick('Day', dateColumns(db), dateColumn(db, config)?.id, (date) => ({ ...config, date }))}
+      {pick('Time of day', db.columns.filter((c) => c.type === 'select'), planTimeColumn(db, config)?.id, (group) => ({ ...config, group }))}
+      <DbSwitch label="Hide empty times" checked={prefs.hideEmpty} onChange={(on) => onPrefs({ ...prefs, hideEmpty: on })} />
     </div>
   );
 }

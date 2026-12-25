@@ -442,7 +442,7 @@ test.describe('the compare skin', () => {
     await card.getByTestId('mm-row').first().click();
     const drawer = page.getByRole('dialog', { name: 'Background work' });
     await expect(drawer).toBeVisible();
-    const item = drawer.getByTestId('background-workflow-row');
+    const item = drawer.getByTestId('background-work-multi');
     await expect(item).toHaveCount(1);
     await expect(item.getByTestId('multi-model-card')).toBeVisible();
     await expect(item.getByTestId('mm-row')).toHaveCount(4);
@@ -539,7 +539,7 @@ for (const width of WIDTHS) {
         await card.getByTestId('mm-row').first().click();
         const drawer = page.getByRole('dialog', { name: 'Background work' });
         await expect(drawer).toBeVisible();
-        await expect(drawer.getByTestId('background-workflow-row').getByTestId('multi-model-card')).toBeVisible();
+        await expect(drawer.getByTestId('background-work-multi').getByTestId('multi-model-card')).toBeVisible();
         await settle(page, drawer);
         await page.screenshot({ path: `${SHOTS}/f-drawer-${tag}.png`, animations: 'disabled' });
         expect(errors).toEqual([]);

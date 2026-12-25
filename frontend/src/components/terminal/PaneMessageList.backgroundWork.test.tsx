@@ -68,7 +68,7 @@ const withLaterTurn: ChatNodeState = {
 
 const run: WorkflowRunDtoV1 = {
   version: 1, id: 'wfr_1', runtime: 'claude', nativeId: 'w1', workspaceId: 'obs-ws', nodeId: 'obs-node', parentToolCallId: 'toolu_wf',
-  name: 'read-probe', status: 'running', nodes: [], log: [], actions: ['stop'], startedAt: 1, updatedAt: 1, revision: 1,
+  name: 'read-probe', status: 'running', nodes: [{ id: 's', kind: 'phase', title: 'Read', status: 'running' }, { id: 'a', parentId: 's', kind: 'agent', title: 'reader', status: 'running' }], log: [], actions: ['stop'], startedAt: 1, updatedAt: 1, revision: 1,
 };
 
 const noop = () => {};
@@ -125,11 +125,12 @@ describe('PaneMessageList background work links', () => {
     expect(requests).toEqual([{ nodeId: 'obs-node', focus: { kind: 'subagent', sessionId: 'toolu_agent' } }]);
   });
 
-  it('a workflow card opens the drawer on its run instead of a pane', async () => {
+  it('an opened stage of a workflow card opens the drawer on its run instead of a pane', async () => {
     const requests = recordRequests();
     renderList();
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Open workflow read-probe' }));
+    fireEvent.click(screen.getAllByTestId('workflow-stage-row')[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Background work' }));
     expect(requests).toEqual([{ nodeId: 'obs-node', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }]);
   });
 
@@ -145,19 +146,16 @@ describe('PaneMessageList background work links', () => {
   });
 
   // WebKit drops a tap whose hover makes something visible: a tap on the
-  // card that faded in the message's actions only opened the run on the
+  // card that faded in the message's actions only opened its row on the
   // second tap. The card is a tap target, so index.css's touch rule leaves
   // the actions alone. (The latest answer's actions are always shown, so this
   // is about an earlier one.)
-  it('a tap on a workflow card opens the run, as a tap target that reveals no message actions', async () => {
-    const requests = recordRequests();
+  it('a workflow card is a tap target that reveals no message actions', async () => {
     renderList(withLaterTurn);
     await act(async () => {});
     const block = document.querySelector('[data-msg-id="answer"]')!.firstElementChild as HTMLElement;
     const card = within(block).getByTestId('workflow-run-card');
     expect(card.closest('[data-tap-target]')).not.toBeNull();
-    fireEvent.click(within(block).getByText('Read probe'));
-    expect(requests).toHaveLength(1);
   });
 
   it('a later reply streaming does not re-render the message with the workflow card', async () => {

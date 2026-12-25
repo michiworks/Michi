@@ -43,7 +43,7 @@ export function NativeTaskView({ workspaceId, connectionId, viewId, title, compa
   }
   return (
     <section className="native-task-view" data-native-task-view="" aria-label={heading}>
-      <div className="native-db-head"><h2 className="spaces-home-h2">{heading}</h2></div>
+      <div className="michi-db__bar"><h2 className="spaces-home-h2">{heading}</h2></div>
       {tasks.databaseId === undefined && !tasks.error ? (
         <p className="michi-doc-unknown" role="status">Reading the task board…</p>
       ) : (

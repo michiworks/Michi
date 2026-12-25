@@ -55,7 +55,7 @@ async function openDeleteFromMenu() {
   expect(document.activeElement).toBe(deleteItem);
   // Native Enter activation produces this click in Chromium.
   fireEvent.click(deleteItem);
-  const dialog = await screen.findByRole('dialog', { name: 'Delete scheduled job?' });
+  const dialog = await screen.findByRole('dialog', { name: 'Delete “Paused job”?' });
   return { trigger, dialog };
 }
 
@@ -63,10 +63,10 @@ describe('Scheduled menu confirmation focus', () => {
   it.each(['Escape', 'Cancel'])('returns focus to More actions after %s without deleting or disabling the trigger', async (dismiss) => {
     const { trigger, dialog } = await openDeleteFromMenu();
     expect((trigger as HTMLButtonElement).disabled).toBe(false);
-    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' })));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' })));
     if (dismiss === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
     else fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete scheduled job?' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete “Paused job”?' })).toBeNull());
     expect(document.activeElement).toBe(trigger);
     expect(state.remove).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Open Paused job' })).toBeTruthy();

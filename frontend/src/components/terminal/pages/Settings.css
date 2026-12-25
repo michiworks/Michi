@@ -206,8 +206,10 @@
 /* Palette: each one a small window in its own colours, its name under it;
    the current one is ringed in the accent. */
 .settings-themes { display: grid; grid-template-columns: repeat(4, minmax(0, 88px)); gap: 10px; margin-top: 2px; }
-/* Palettes: the light row, then the dark one. */
-.settings-themes--palettes { grid-template-columns: repeat(3, minmax(0, 88px)); }
+/* Palettes: the light row, then the dark one. Three a row across the section, each window large enough
+   to read (owner 2026-12-23). */
+.settings-themes--palettes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.settings-themes--palettes .settings-theme__thumb { height: 92px; }
 .settings-theme {
   display: flex;
   flex-direction: column;
@@ -509,8 +511,6 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .settings-phone__group--account { margin-top: 8px; }
 .settings-phone__row {
@@ -953,7 +953,7 @@
   color: var(--term-faint);
   font-size: var(--composer-body-size);
 }
-/* The preview's Send wears the real one's recipe (index.css .ui-btn--primary): the text colour under the page colour, and on the phone layout the accent pair, so a picked accent shows the ink it gets there. */
+/* The preview's Send wears the real one's recipe (index.css .ui-btn--primary): the text colour under the page colour. */
 .appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg); }
 
 /* Focus lands on the section's heading when it opens; it is not a control. */

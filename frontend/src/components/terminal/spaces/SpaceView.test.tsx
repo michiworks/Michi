@@ -33,6 +33,10 @@ vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
 vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
 
 import SpaceView from './SpaceView';
+import { SpaceTopbarActions } from './SpaceTopbarActions';
+
+/** The page with its ⋯ (Page actions), which the top bar draws (owner 2026-12-23). */
+const PageWithTopbar = (props: React.ComponentProps<typeof SpaceView>) => <><SpaceTopbarActions page="space" /><SpaceView {...props} /></>;
 
 /** Answers the two dialogs a component's insert asks in: its properties, then its height. */
 async function answerComponentDialogs(props = '{"title":"demo"}', height = '320') {
@@ -65,7 +69,7 @@ describe('SpaceView components', () => {
   });
 
   it('opens the workspace component library and inserts the chosen enabled version as a bounded native block', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Components/ }));
     const library = screen.getByLabelText('Mock component library');
@@ -83,17 +87,17 @@ describe('SpaceView components', () => {
   it('hands a page skeleton watched on screen over to the page as Home does', () => {
     mocks.loading = true;
     const route = { type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' } as const;
-    const { rerender } = render(<SpaceView route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    const { rerender } = render(<PageWithTopbar route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     expect(screen.getByRole('status').textContent).toBe('Loading page…');
     mocks.loading = false;
-    rerender(<SpaceView route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    rerender(<PageWithTopbar route={route} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     const main = screen.getByRole('main', { name: 'Project Space' });
     expect(main.hasAttribute('data-arriving')).toBe(true);
     expect(main.querySelector('.spaces-arrival-ghost .michi-doc-skeleton')).toBeTruthy();
   });
 
   it('opens a menu panel above the page and closes it out of reach while it goes', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Activity/ }));
     const panel = screen.getByRole('region', { name: 'Activity' });
@@ -107,17 +111,39 @@ describe('SpaceView components', () => {
     await waitFor(() => expect(panel.isConnected).toBe(false));
   });
 
-  it('starts focus on Back in the settings that replace the page, and gives it to the gear when they close', () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Page settings' }));
+  it('has no gear or ⋯ in its title row: Page settings is the first item of the top bar\'s ⋯ (owner 2026-12-23)', () => {
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    expect(document.querySelector('.michi-doc-title-row button')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Page settings' })).toBeNull();
+    const actions = screen.getByRole('button', { name: 'Page actions' });
+    expect(actions.closest('.space-topbar-actions')).not.toBeNull();
+    expect(actions.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(actions);
+    expect(actions.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('menuitem')[0].textContent).toBe('Page settings');
+    // The same button closes the menu.
+    fireEvent.click(actions);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('starts focus on Back in the settings that replace the page, and gives it to the top bar\'s ⋯ when they close', () => {
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Page settings' }));
     const back = screen.getByRole('button', { name: '← Back to page' });
     expect(document.activeElement).toBe(back);
     fireEvent.click(back);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Page settings' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Page actions' }));
+    // From its settings, ⋯ brings the page back and opens the menu on it.
+    fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Page settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
+    expect(screen.queryByRole('button', { name: '← Back to page' })).toBeNull();
+    expect(screen.getByRole('menu')).toBeTruthy();
   });
 
   it('lists the page\'s layout rules from the Page actions menu', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     await waitFor(() => expect(mocks.layoutRules).toHaveBeenCalledWith('page-1', 'backend-1', expect.any(AbortSignal)));
     fireEvent.click(screen.getByRole('button', { name: 'Page actions' }));
     await waitFor(() => expect(screen.getByRole('menuitem', { name: /Layout preferences/ }).textContent).toContain('1'));
@@ -126,7 +152,7 @@ describe('SpaceView components', () => {
   });
 
   it('offers Component from the native page insertion menu and keeps the top insertion anchor', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Component' }));
     expect(screen.getByLabelText('Mock component library')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Insert enabled component v3' }));
@@ -137,7 +163,7 @@ describe('SpaceView components', () => {
   });
 
   it('asks for a component\'s properties and height in a dialog, and keeps an answer it cannot use there', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Component' }));
     fireEvent.click(screen.getByRole('button', { name: 'Insert enabled component v3' }));
     const props = await screen.findByRole('textbox', { name: /^JSON object/ }) as HTMLTextAreaElement;
@@ -165,7 +191,7 @@ describe('SpaceView components', () => {
 
   it('lists the workspace\'s databases under New database and links the one picked', async () => {
     mocks.listDatabases.mockResolvedValue([{ id: 'db-1', title: 'Roadmap' }, { id: 'db-2', title: '' }]);
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Database' }));
     const menu = await screen.findByRole('menu', { name: 'Add database' });
     expect(mocks.listDatabases).toHaveBeenCalledWith('workspace-1', { backendConnectionId: 'backend-1', workspaceId: 'workspace-1' });
@@ -178,7 +204,7 @@ describe('SpaceView components', () => {
 
   it('names a new database in a dialog, shows a failure there, then creates and links it', async () => {
     mocks.createDatabase.mockRejectedValueOnce(new Error('Workspace is archived'));
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Database' }));
     const menu = await screen.findByRole('menu', { name: 'Add database' });
     // A workspace with no databases offers only the new one.
@@ -202,14 +228,14 @@ describe('SpaceView components', () => {
 
   it('says why the databases could not be listed, and opens no menu', async () => {
     mocks.listDatabases.mockRejectedValue(new Error('Backend unavailable'));
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Database' }));
     expect(await screen.findByText('Backend unavailable')).toBeTruthy();
     expect(screen.queryByRole('menu', { name: 'Add database' })).toBeNull();
   });
 
   it('prefills the page helper from component asks without sending immediately', () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Ask component' }));
     expect(drafts[0]).toMatchObject({
       backendConnectionId: 'backend-1', workspaceId: 'workspace-1', pageId: 'page-1',
@@ -218,14 +244,14 @@ describe('SpaceView components', () => {
   });
 
   it('adds a task board from the page\u2019s + menu, making the workspace\u2019s task database first', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Task board' }));
     await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith([{ op: 'insert', block: { type: 'task-view' }, after: null }]));
     expect(mocks.openTasks).toHaveBeenCalledWith({ backendConnectionId: 'backend-1', workspaceId: 'workspace-1' });
   });
 
   it('adds a task board at the foot of a container\u2019s section too', async () => {
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Slot Task board' }));
     await waitFor(() => expect(mocks.slotInsert).toHaveBeenCalledWith({ type: 'task-view' }));
     expect(mocks.edit).not.toHaveBeenCalled();
@@ -233,7 +259,7 @@ describe('SpaceView components', () => {
 
   it('says why a task board could not be added, and adds none', async () => {
     mocks.openTasks.mockRejectedValue(new Error('Workspace is archived'));
-    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    render(<PageWithTopbar route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Task board' }));
     expect(await screen.findByText('Workspace is archived')).toBeTruthy();
     expect(mocks.edit).not.toHaveBeenCalled();

@@ -15,6 +15,7 @@ import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { AGENT_RUN_TOOL_NAMES } from '../src/agents/runToolBridge';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
+import { stepsFeature } from '../src/agents/stepsTool';
 import { chatOwner, runOwner } from './helpers/owners';
 
 const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); } };
@@ -122,6 +123,31 @@ test('with Workflows on, MCP and Pi give the pane tools the same workflow run fi
   }
   const until = (mcpTools.find(tool => tool.name === 'wait_pane')!.inputSchema.properties as any).until;
   assert.deepEqual(normalize(until).enum, ['changed', 'terminal', 'step_settled', 'run_terminal', 'needs_input']);
+});
+
+test('with Steps on, a chat has the same steps tool on MCP and Pi, and an Agent Run has none', async t => {
+  configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: '/tmp/mcp-parity' });
+  t.after(() => { __resetRuntimeDeps(); stepsFeature.apply(null); });
+  const run = runOwner('run-fixture', 'attempt-fixture');
+  const Type = (await loadPiTypebox()).Type;
+  const pi = (owner: ReturnType<typeof chatOwner>) => buildPiTools({ bridge: {} as any, cwd: '/tmp', parentChatId: 'p', workspaceId: null, enableFollowUps: true,
+    imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type, owner, todoList: { items: [] } as any });
+  const names = (tools: Array<{ name: string }>) => tools.map(tool => tool.name).filter(name => name === 'steps' || name === 'todo');
+  assert.deepEqual([names(await catalog(t)), names(pi(chatOwner('node-fixture')))], [[], ['todo']], 'off: nothing new');
+
+  stepsFeature.apply({ enableSteps: true });
+  const mcp = (await catalog(t)).find(tool => tool.name === 'steps')!;
+  const tool = pi(chatOwner('node-fixture')).find(tool => tool.name === 'steps')!;
+  assert.equal(tool.description, mcp.description);
+  assert.deepEqual(normalize(JSON.parse(JSON.stringify(tool.parameters))), normalize(mcp.inputSchema));
+  assert.deepEqual(names(pi(chatOwner('node-fixture'))), ['steps'], 'one list per reply: not Pi’s own too');
+  assert.deepEqual(names(pi(run)), ['todo']);
+  assert.deepEqual(names(await catalog(t, { owner: run, onSubmitAgentResult: () => ({}) })), []);
+  assert.deepEqual(names(await catalog(t, { exposedToolNames: new Set(['read_node']) })), [], 'an allow-list has to name it');
+
+  const args = { steps: [{ text: 'Find the cause', status: 'in_progress' }, { text: 'Fix it', status: 'pending' }] };
+  const answer: any = await (await connect(t)).callTool({ name: 'steps', arguments: args });
+  assert.deepEqual([answer.content, (await tool.execute('call', args)).content], [[{ type: 'text', text: 'Shown.' }], [{ type: 'text', text: 'Shown.' }]]);
 });
 
 test('unsupported optional MCP capabilities are absent even when explicitly allowlisted', async t => {

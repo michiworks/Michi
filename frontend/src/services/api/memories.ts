@@ -88,10 +88,11 @@ function isMemoryChangedEvent(value: unknown): value is MemoryChangedEvent {
     && optionalString(value.nodeId) && (value.supersedesId === undefined || value.supersedesId === null || typeof value.supersedesId === 'string');
 }
 
-async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<unknown> {
+async function request(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<unknown> {
   const options: RequestInit = {
     ...(init.signal ? { signal: init.signal } : {}),
     ...(init.method ? { method: init.method } : {}),
+    ...(init.keepalive ? { keepalive: true } : {}),
     ...(init.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
   };
   const response = await fetch(`${API_BASE_URL}${path}`, options);
@@ -155,9 +156,10 @@ export async function updateMemory(id: string, patch: MemoryUpdateRequest): Prom
   return recordOf(await request(`/memories/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }));
 }
 
-export async function deleteMemory(id: string, expectedVersion?: number): Promise<void> {
+/** `keepalive`: it still goes out when the window is closing. */
+export async function deleteMemory(id: string, expectedVersion?: number, { keepalive }: { keepalive?: boolean } = {}): Promise<void> {
   const query = expectedVersion === undefined ? '' : `?expectedVersion=${expectedVersion}`;
-  await request(`/memories/${encodeURIComponent(id)}${query}`, { method: 'DELETE' });
+  await request(`/memories/${encodeURIComponent(id)}${query}`, { method: 'DELETE', keepalive });
 }
 
 /** The mode, and the one-time notice's state where the backend has it. */

@@ -524,6 +524,7 @@ function failedJobRows(owner: string, now: number, jobId?: string): JobRow[] {
         ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
       WHERE (j.enabled=1 OR (j.run_mode='unattended' AND json_extract(j.schedule, '$.kind')='at'))
         AND j.execution_kind='scheduled'
+        AND j.bot_id IS NULL
         AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND ${OWNER_SQL}
         AND (r.status IN ('failed','timed_out') OR (j.run_mode='unattended' AND r.status='interrupted'))
         AND NOT ${laterTurnInRunThread('completed')}

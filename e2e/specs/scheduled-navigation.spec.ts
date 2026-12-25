@@ -51,20 +51,39 @@ async function boot(page: Page) {
 test('ordinary job details and sidebar selection restore together after closing', async ({ page }) => {
   await boot(page);
   await openArea(page, 'scheduled');
-  await page.getByRole('button', { name: 'Open Morning digest', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Scheduled job', exact: true });
-  await expect(dialog.getByRole('heading', { name: 'Morning digest', exact: true })).toBeVisible();
+  const open = page.getByRole('button', { name: 'Open Morning digest', exact: true });
+  await open.click();
+  // The job opens in a cell beside the list (owner 2026-12-23), not in a dialog over it.
+  const job = page.getByRole('region', { name: 'Scheduled job', exact: true });
+  await expect(job.getByRole('heading', { name: 'Morning digest', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(open).toBeVisible();
+  await expect(open).toHaveAttribute('aria-current', 'true');
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await expect(job).toBeHidden();
+  await expect(open).toBeFocused();
   const row = page.locator('.scheduled-side').getByRole('button', { name: 'Morning digest', exact: true });
   await expect(row).not.toHaveAttribute('aria-current');
   await page.getByRole('button', { name: 'Navigate back', exact: true }).click();
-  await expect(dialog).toBeVisible();
+  await expect(job).toBeVisible();
   await expect(page.locator('.scheduled-side [aria-label="Morning digest"]')).toHaveAttribute('aria-current', 'true');
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await job.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(job).toBeHidden();
   await row.click();
-  await expect(dialog).toBeVisible();
+  await expect(job).toBeVisible();
+});
+
+test('a page too narrow for the list and the cell opens the job in its dialog', async ({ page }) => {
+  // 300px of sidebar leave the page 600px: under the 920px the list and the 560px cell need.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await boot(page);
+  await openArea(page, 'scheduled');
+  await page.getByRole('button', { name: 'Open Morning digest', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Scheduled job', exact: true });
+  await expect(dialog.getByRole('heading', { name: 'Morning digest', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Scheduled job', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 });
 
 for (const width of [1440, 390]) {
@@ -77,7 +96,8 @@ for (const width of [1440, 390]) {
       await (width === 390
         ? page.locator('.scheduled-side').getByRole('button', { name: 'Morning digest', exact: true })
         : page.getByRole('button', { name: 'Open Morning digest', exact: true })).click();
-      await page.getByRole('dialog', { name: 'Scheduled job', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
+      // The job's cell: beside the list at 1440, the whole screen on a phone.
+      await page.getByRole('region', { name: 'Scheduled job', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
       const editor = page.getByRole('dialog', { name: 'Edit scheduled job', exact: true });
       await expect(editor.getByRole('radio', { name: 'Interactive', exact: true })).toBeChecked();
       await editor.getByRole('radio', { name: 'Unattended', exact: true }).check();

@@ -49,11 +49,12 @@ import { FindHiddenContext, type FindProbe } from './findFolds';
 import { SubagentSummaryLine } from './subagents/SubagentRoster';
 import { useBackgroundWorkNodeId } from './backgroundWork/backgroundWorkEvents';
 import { useSubagentTones } from './backgroundWork/useConversationSubagent';
+import { AtWorkAgentsContext } from './subagents/atWorkAgents';
 import { isAgentRunSessionId } from './agentRuns/agentRunSubagent';
 import { delegationName, delegationStatus, ownGroupTools, subagentDisplayName, subagentToolStatus, subagentsForTool, type SubagentTone } from './subagents/subagentPresentation';
 // A spinner appears only once a run has lasted SPINNER_DELAY_MS, then spins until the run ends.
 import { DUR, SPINNER_DELAY_MS } from '../../motion/tokens';
-import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
+import { useMetaChatDecorations, type MetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import {
   ChatIcon,
@@ -68,6 +69,7 @@ import {
   MergeIcon,
   SearchIcon,
   SpinnerIcon,
+  StepMarkIcon,
   SubagentIcon,
   TurningChevronRightIcon,
   type IconComponent,
@@ -153,7 +155,7 @@ function useLiveTicker(active: boolean, deadlines: ReadonlyArray<number | undefi
  * reload resumes the same count; legacy runs without a start count from mount.
  * Ticks on whole seconds, at the spinner delay and at the end of a gap.
  */
-function useRunClock(active: boolean, startedAt: number | undefined, clockKey: string | undefined, gapSince?: number) {
+export function useRunClock(active: boolean, startedAt: number | undefined, clockKey: string | undefined, gapSince?: number) {
   const [mountedAt] = useState(() => backendNow(clockKey));
   const start = startedAt ?? mountedAt;
   const now = backendNow(clockKey);
@@ -176,7 +178,10 @@ function useGapSince(key: string | null, endedAt: number | undefined, clockKey?:
 
 /* ── Glyphs (lg; decorative) ── */
 
-export type LineGlyph = OutcomeIcon | 'spin' | 'steps' | 'thread' | 'wait';
+export type LineGlyph = OutcomeIcon | 'spin' | 'steps' | 'thread' | 'wait' | 'dot';
+
+/** How a step at work is marked: a spinner in the transcript, the running dot inside Background work. */
+export const LiveGlyphContext = createContext<'spin' | 'dot'>('spin');
 
 /** Thinking is the agent's own work; a delegation is a subagent's. */
 const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
@@ -194,13 +199,19 @@ const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
   thread: ChatIcon,
   /** A step held for your approval (UX-AG-03). */
   wait: HandIcon,
+  /** Under way, where a list marks it as WorkRow does. */
+  dot: LiveDot,
 };
 
-function Glyph({ name, size = 'lg' }: { name: LineGlyph; size?: IconSize }) {
+function LiveDot(props: React.ComponentProps<IconComponent>) {
+  return <StepMarkIcon {...props} filled />;
+}
+
+export function Glyph({ name, size = 'lg' }: { name: LineGlyph; size?: IconSize }) {
   if (name === 'spin') {
     return <SpinnerIcon size={size} variant="line" className="agent-line-spin" data-spinner="spinning" />;
   }
-  const tone = name === 'fail' ? ' is-fail' : name === 'wait' ? ' is-wait' : '';
+  const tone = name === 'fail' ? ' is-fail' : name === 'wait' ? ' is-wait' : name === 'dot' ? ' is-run' : '';
   const Icon = ICONS[name];
   return <Icon size={size} className={`agent-line__svg${tone}`} />;
 }
@@ -215,18 +226,18 @@ function LineIcon({ name, size }: { name: LineGlyph; size?: IconSize }) {
 }
 
 /** A duration for eyes and its spelled-out form for screen readers. */
-function Duration({ text, spoken }: { text: string; spoken: string }) {
+export function Duration({ text, spoken }: { text: string; spoken: string }) {
   return <><span aria-hidden>{text}</span><span className="sr-only">{spoken}</span></>;
 }
 
-const settledDuration = (ms: number) => ({ text: formatDurationMs(ms), spoken: spokenDurationMs(ms) });
-const liveDuration = (ms: number) => ({ text: formatElapsedMs(ms), spoken: spokenDurationMs(ms, true) });
+export const settledDuration = (ms: number) => ({ text: formatDurationMs(ms), spoken: spokenDurationMs(ms) });
+export const liveDuration = (ms: number) => ({ text: formatElapsedMs(ms), spoken: spokenDurationMs(ms, true) });
 
 /* ── The row ── */
 
 type RestKind = 'record' | 'error' | 'cmd' | 'thought';
 
-interface LineView {
+export interface LineView {
   icon: LineGlyph;
   iconSize?: IconSize;
   lead: string;
@@ -352,7 +363,7 @@ function FitSentence({ phrases, dropped, full }: { phrases: readonly OutcomePhra
  * aria-controls), a plain row when there is nothing to open. A step row's
  * command or error describes it rather than naming it.
  */
-function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }: {
+export function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }: {
   view: LineView;
   live: boolean;
   step?: boolean;
@@ -567,8 +578,8 @@ function LinePayload({ tool, recovered }: { tool: ToolCallState; recovered: bool
 
 /* ── Step rows ── */
 
-function stepIcon(tool: ToolCallState, age: number, loud: boolean): LineGlyph {
-  if (isRunningStatus(tool.status)) return age < SPINNER_DELAY_MS ? toolOutcomeIcon(tool) : 'spin';
+function stepIcon(tool: ToolCallState, age: number, loud: boolean, liveGlyph: 'spin' | 'dot'): LineGlyph {
+  if (isRunningStatus(tool.status)) return liveGlyph === 'spin' && age < SPINNER_DELAY_MS ? toolOutcomeIcon(tool) : liveGlyph;
   return loud ? 'fail' : toolOutcomeIcon(tool);
 }
 
@@ -583,6 +594,7 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
   const awaiting = useContext(AwaitingApprovalContext);
   const running = isRunningStatus(tool.status);
   const waiting = running && awaiting === tool.id;
+  const liveGlyph = useContext(LiveGlyphContext);
   const pathRoots = useContext(ToolPathRootsContext);
   const step = stepView(tool, recovered, pathRoots);
   const hasPayload = !!(tool.inputJson || tool.output || tool.hasOutput);
@@ -594,7 +606,7 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
   const label = useMetaChatDecorations()?.toolLine?.(tool) ?? null;
   const findProbe: FindProbe = (query) => query.tool(tool);
   const view: LineView = {
-    icon: waiting ? 'wait' : stepIcon(tool, age, step.loud),
+    icon: waiting ? 'wait' : stepIcon(tool, age, step.loud, liveGlyph),
     lead: label ?? step.lead,
     rest: label && step.restKind !== 'error' ? undefined : step.rest,
     restKind: step.restKind,
@@ -632,7 +644,8 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
  * spawned to wake, notify or detach, Claude's `run_in_background`) settles at
  * launch: the line says it started and stays so, never a running step of a
  * turn that has moved on (UX-AG-03, owner 2026-12-09). Its state is the
- * conversation's Subagents line's and the drawer's to show.
+ * conversation's card's (AtWorkCard) and the drawer's to show. While that
+ * card stands, the agents in it have no line here (AtWorkAgentsContext).
  */
 /** SubagentSummaryLine resets margins and width inline; the line's hang is put back here. */
 const SUB_LINE_STYLE: React.CSSProperties = {
@@ -673,6 +686,20 @@ function rosterLine(entry: SubagentInfo): AgentLineProps {
 /** Its turn did not wait for it: the line records the launch. */
 function isLaunched(line: AgentLineProps): boolean {
   return line.subagent?.background === true;
+}
+
+type AtWorkIds = ReadonlySet<string>;
+
+/** The lines of the agents the conversation's card does not show. */
+function linesOutsideCard(lines: AgentLineProps[], atWork: AtWorkIds): AgentLineProps[] {
+  return atWork.size === 0 ? lines : lines.filter((line) => !line.subagent || !atWork.has(line.subagent.sessionId));
+}
+
+/** The conversation's card shows every agent this call started: the call has no line. */
+function isInCard(tool: ToolCallState, subagents: readonly SubagentInfo[] | undefined, atWork: AtWorkIds): boolean {
+  if (atWork.size === 0) return false;
+  const linked = subagentsForTool(tool, subagents);
+  return linked.length > 0 && linked.every((entry) => atWork.has(entry.sessionId));
 }
 
 function AgentLine({ line }: { line: AgentLineProps }) {
@@ -803,7 +830,8 @@ export function MessageAgentRuns({ subagents, toolCalls }: { subagents?: readonl
     const ids = new Set(toolCalls.map((tool) => tool.id));
     return (subagents ?? []).filter((entry) => isAgentRunSessionId(entry.sessionId) && !(entry.parentToolCallId && ids.has(entry.parentToolCallId)));
   }, [subagents, toolCalls]);
-  const lines = useMemo(() => unplaced.map(rosterLine), [unplaced]);
+  const atWork = useContext(AtWorkAgentsContext);
+  const lines = useMemo(() => linesOutsideCard(unplaced.map(rosterLine), atWork), [unplaced, atWork]);
   if (lines.length === 0) return null;
   return (
     <div className="agent-line-group" data-testid="message-agent-runs">
@@ -847,12 +875,17 @@ interface LineRunProps {
  * with the thought's conclusion. One call opens its payload directly.
  */
 export function LineRun({
-  items, live, phase, startedAt, durationMs, subagents, renderProse, thoughtStyle, enter = false, kind,
+  items: allItems, live, phase, startedAt, durationMs, subagents, renderProse, thoughtStyle, enter = false, kind,
 }: LineRunProps) {
   const turn = useContext(AgentTurnContext);
   const awaiting = useContext(AwaitingApprovalContext);
   const pathRoots = useContext(ToolPathRootsContext);
   const clockKey = turn?.clockKey;
+  const atWork = useContext(AtWorkAgentsContext);
+  const items = useMemo(
+    () => (atWork.size === 0 ? allItems : allItems.filter((item) => item.kind !== 'tool' || !isInCard(item.tool, subagents, atWork))),
+    [allItems, subagents, atWork],
+  );
   const tools = useMemo(() => items.flatMap((i) => (i.kind === 'tool' ? [i.tool] : [])), [items]);
   const recovered = useMemo(() => turn?.recovered ?? findRecoveries(tools), [turn, tools]);
   const textItems = items.filter((i): i is Extract<LineRunItem, { kind: 'text' }> => i.kind === 'text');
@@ -957,6 +990,9 @@ export function LineRun({
   const { meta, ...words } = view;
   // Each live lead stays ≥ 400ms; a user opening the run changes it at once.
   const shown = useDwell(words, words.lead, LABEL_DWELL_MS, live && !drawer.open);
+
+  // All it did was start agents the card shows.
+  if (!live && items.length === 0 && allItems.length > 0) return null;
 
   const lastTextKey = textItems[textItems.length - 1]?.key;
   const streamingText = (key: string) => live && phase === 'thinking' && key === lastTextKey;
@@ -1074,16 +1110,17 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
 }
 
 type StepEntry =
-  | { kind: 'item'; item: LineRunItem }
+  | { kind: 'item'; item: StepRowItem }
   | { kind: 'agents'; key: string; lines: AgentLineProps[] };
 
 /** A run's steps, delegations side by side joined into one entry of their agents' lines. */
-function stepEntries(items: readonly LineRunItem[], subagents: readonly SubagentInfo[] | undefined): StepEntry[] {
+function stepEntries(items: readonly StepRowItem[], subagents: readonly SubagentInfo[] | undefined, atWork: AtWorkIds): StepEntry[] {
   const out: StepEntry[] = [];
   for (const item of items) {
     const info = item.kind === 'tool' ? delegationToolInfo(item.tool, subagents) : null;
     if (item.kind === 'tool' && info) {
-      const lines = delegationLines(item.tool, info, subagentsForTool(item.tool, subagents));
+      const lines = linesOutsideCard(delegationLines(item.tool, info, subagentsForTool(item.tool, subagents)), atWork);
+      if (lines.length === 0) continue;
       const last = out[out.length - 1];
       if (last?.kind === 'agents') last.lines.push(...lines);
       else out.push({ kind: 'agents', key: item.key, lines });
@@ -1096,19 +1133,60 @@ function stepEntries(items: readonly LineRunItem[], subagents: readonly Subagent
   return out;
 }
 
-function StepList({ items, live, recovered, subagents, clockKey, renderProse, thoughtStyle, streamingText }: {
-  items: readonly LineRunItem[];
-  live: boolean;
+/** A row of an opened run; `node` is one its caller draws. */
+export type StepRowItem = LineRunItem | { kind: 'node'; key: string; node: React.ReactNode };
+
+interface StepRowsProps {
+  items: readonly StepRowItem[];
   recovered: ReadonlyMap<string, string>;
   subagents?: readonly SubagentInfo[];
   clockKey?: string;
   renderProse?: LineRunProps['renderProse'];
   thoughtStyle?: LineRunProps['thoughtStyle'];
-  streamingText: (key: string) => boolean;
-}) {
+  streamingText?: (key: string) => boolean;
+}
+
+/** A run's steps as rows, each call opening its payload in place. */
+export function StepRows({ items, recovered, subagents, clockKey, renderProse, thoughtStyle, streamingText }: StepRowsProps) {
   const [atMount] = useState(() => new Set(items.map((i) => i.key)));
+  const atWork = useContext(AtWorkAgentsContext);
+  return (
+    <ul className="agent-line-steps" role="list">
+      {stepEntries(items, subagents, atWork).map((entry) => {
+        if (entry.kind === 'agents') {
+          const cls = atMount.has(entry.key) ? undefined : 'is-new';
+          return <li key={entry.key} className={cls}><AgentLines lines={entry.lines} /></li>;
+        }
+        const { item } = entry;
+        const cls = atMount.has(item.key) ? undefined : 'is-new';
+        if (item.kind === 'node') return <li key={item.key} className={cls}>{item.node}</li>;
+        if (item.kind === 'text') {
+          // A part boundary alone ("\n" before a call) says nothing.
+          if (!item.text.trim()) return null;
+          // No glyph: between step rows, only calls carry an icon. The prose
+          // starts at the rows' icon edge.
+          const thoughtCls = ['agent-line-steps__thought', thoughtStyle && `agent-line-steps__thought--${thoughtStyle}`, cls].filter(Boolean).join(' ');
+          return (
+            <li key={item.key} className={thoughtCls}>
+              <div className="agent-line-thought" data-find-skip>
+                {renderProse ? renderProse(item.text, !!streamingText?.(item.key), item.key) : <p>{item.text}</p>}
+              </div>
+            </li>
+          );
+        }
+        return (
+          <li key={item.key} className={cls}>
+            <LineStep tool={item.tool} recovered={recovered.has(item.tool.id)} clockKey={clockKey} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function StepList({ live, ...rows }: StepRowsProps & { live: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { more, onScroll } = useStepScroll(scrollRef, live, items.length);
+  const { more, onScroll } = useStepScroll(scrollRef, live, rows.items.length);
   // Scrollable, the list is a named region a keyboard can scroll; short, it adds no tab stop.
   const region = more !== '';
   return (
@@ -1122,35 +1200,7 @@ function StepList({ items, live, recovered, subagents, clockKey, renderProse, th
         aria-label={region ? 'Steps' : undefined}
         onScroll={onScroll}
       >
-        <ul className="agent-line-steps" role="list">
-          {stepEntries(items, subagents).map((entry) => {
-            if (entry.kind === 'agents') {
-              const cls = atMount.has(entry.key) ? undefined : 'is-new';
-              return <li key={entry.key} className={cls}><AgentLines lines={entry.lines} /></li>;
-            }
-            const { item } = entry;
-            const cls = atMount.has(item.key) ? undefined : 'is-new';
-            if (item.kind === 'text') {
-              // A part boundary alone ("\n" before a call) says nothing.
-              if (!item.text.trim()) return null;
-              // No glyph: between step rows, only calls carry an icon. The prose
-              // starts at the rows' icon edge.
-              const thoughtCls = ['agent-line-steps__thought', thoughtStyle && `agent-line-steps__thought--${thoughtStyle}`, cls].filter(Boolean).join(' ');
-              return (
-                <li key={item.key} className={thoughtCls}>
-                  <div className="agent-line-thought" data-find-skip>
-                    {renderProse ? renderProse(item.text, streamingText(item.key), item.key) : <p>{item.text}</p>}
-                  </div>
-                </li>
-              );
-            }
-            return (
-              <li key={item.key} className={cls}>
-                <LineStep tool={item.tool} recovered={recovered.has(item.tool.id)} clockKey={clockKey} />
-              </li>
-            );
-          })}
-        </ul>
+        <StepRows {...rows} />
       </div>
     </div>
   );
@@ -1168,15 +1218,18 @@ export function LineToolGroup({ tools, subagents, live = false }: {
   live?: boolean;
 }) {
   const items = useMemo<LineRunItem[]>(() => tools.map((tool) => ({ kind: 'tool', key: tool.id, tool })), [tools]);
+  const atWork = useContext(AtWorkAgentsContext);
   const delegations = tools.map((t) => delegationToolInfo(t, subagents));
   if (delegations.every(Boolean)) {
+    const lines = linesOutsideCard(tools.flatMap((t, i) => delegationLines(t, delegations[i]!, subagentsForTool(t, subagents))), atWork);
+    if (lines.length === 0) return null;
     return (
       <div className="agent-line-group">
-        <AgentLines lines={tools.flatMap((t, i) => delegationLines(t, delegations[i]!, subagentsForTool(t, subagents)))} />
+        <AgentLines lines={lines} />
       </div>
     );
   }
-  const active = tools.some((t) => isRunningStatus(t.status)) || live;
+  const active = tools.some((t) => isRunningStatus(t.status) && !isInCard(t, subagents, atWork)) || live;
   return (
     <div className="agent-line-group">
       <LineRun items={items} live={active} subagents={subagents} kind="group" />
@@ -1225,13 +1278,40 @@ function turnedAwayFrag(outcome: ReturnType<typeof summarizeOutcome>, named: boo
   return counts.length ? { tone: 'calm', text: counts.join(' · ') } : null;
 }
 
+/** What a turn's work did, beside "Worked for …": "edited 2 files, ran 5 commands · 1 note", failures apart. */
+export function workRecord({ tools, notes, subagents, recovered = findRecoveries(tools), workLine }: {
+  tools: readonly ToolCallState[];
+  notes: number;
+  subagents?: readonly SubagentInfo[];
+  recovered?: ReadonlyMap<string, string>;
+  /** A window that words its own tools (the Companion's workLine) says what the turn did. */
+  workLine?: MetaChatDecorations['workLine'];
+}): Pick<LineView, 'rest' | 'restKind' | 'frag'> {
+  // Counted by each call's own status: a delegation counts as its launch chip ended.
+  const shown = ownGroupTools(tools, subagents);
+  const outcome = summarizeOutcome(shown, recovered);
+  const work = workLine?.(shown) ?? summarizeWork(shown).text;
+  const rest = [
+    work && work.charAt(0).toLowerCase() + work.slice(1),
+    notes > 0 ? `${notes}\u00A0${notes === 1 ? 'note' : 'notes'}` : '',
+  ].filter(Boolean).join(' · ');
+  return {
+    rest: rest || undefined,
+    restKind: 'record',
+    frag: outcome.unrecovered > 0
+      ? { tone: 'calm', text: `${outcome.unrecovered}\u00A0failed` }
+      : outcome.failed > 0 ? { tone: 'calm', text: `${outcome.failed}\u00A0failed`, more: ', rerun passed' }
+        : turnedAwayFrag(outcome, false),
+  };
+}
+
 /**
  * A finished turn's work, folded into one line above its final answer (see
  * workFold.splitFinishedTurn): "Worked for 1m 5s" with what it did and the
  * prose it folded, failures apart. Opening it shows the work as it rendered
  * while the turn ran, hung under the row's icon and a step quieter.
  */
-export function LineWorkFold({ tools, notes, durationMs, subagents, find, foldKey, startOpen, children }: {
+export function LineWorkFold({ tools: allTools, notes, durationMs, subagents, find, foldKey, startOpen, children }: {
   /** See useLineDrawer. */
   foldKey?: string;
   startOpen?: () => boolean;
@@ -1245,6 +1325,11 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, foldKe
 }) {
   const turn = useContext(AgentTurnContext);
   const workLine = useMetaChatDecorations()?.workLine;
+  const atWork = useContext(AtWorkAgentsContext);
+  const tools = useMemo(
+    () => (atWork.size === 0 ? allTools : allTools.filter((tool) => !isInCard(tool, subagents, atWork))),
+    [allTools, subagents, atWork],
+  );
   const drawer = useLineDrawer(foldKey, startOpen);
   const bodyId = useId();
   const bodies = useDeferredToolBodies();
@@ -1252,29 +1337,16 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, foldKe
   const loadBodies = bodies?.load;
   useEffect(() => { if (drawer.open && anyDeferred) loadBodies?.(); }, [drawer.open, anyDeferred, loadBodies]);
   const view = useMemo<LineView>(() => {
-    const recovered = turn?.recovered ?? findRecoveries(tools);
-    // Counted by each call's own status: a delegation counts as its launch chip ended.
-    const shown = ownGroupTools(tools, subagents);
-    const outcome = summarizeOutcome(shown, recovered);
-    // A window that words its own tools (the Companion's workLine) says what the turn did.
-    const work = workLine?.(shown) ?? summarizeWork(shown).text;
-    const rest = [
-      work && work.charAt(0).toLowerCase() + work.slice(1),
-      notes > 0 ? `${notes}\u00A0${notes === 1 ? 'note' : 'notes'}` : '',
-    ].filter(Boolean).join(' · ');
     const dur = durationMs != null ? settledDuration(durationMs) : null;
     return {
       icon: 'steps',
       lead: dur ? `Worked for ${dur.text}` : 'Worked',
       leadNode: dur ? <>Worked for <Duration {...dur} /></> : undefined,
-      rest: rest || undefined,
-      restKind: 'record',
-      frag: outcome.unrecovered > 0
-        ? { tone: 'calm', text: `${outcome.unrecovered}\u00A0failed` }
-        : outcome.failed > 0 ? { tone: 'calm', text: `${outcome.failed}\u00A0failed`, more: ', rerun passed' }
-          : turnedAwayFrag(outcome, false),
+      ...workRecord({ tools, notes, subagents, recovered: turn?.recovered, workLine }),
     };
   }, [turn, tools, subagents, notes, durationMs, workLine]);
+  // All its calls started agents the card shows: a fold would open on nothing.
+  if (tools.length === 0 && allTools.length > 0 && notes === 0) return <>{children}</>;
   return (
     <div className="agent-line-workfold">
       <div className="agent-line-run agent-line-run--workfold">

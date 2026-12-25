@@ -49,6 +49,17 @@ describe('PaneCaption', () => {
     expect(badge.style.fontSize).toBe('var(--fs-xs)');
   });
 
+  it("shows an agent's face, with what it does, in the dot's place", () => {
+    const { container, rerender } = render(<PaneCaption {...baseProps} agentRun="run-1" streaming />);
+    const caption = container.querySelector('.pane-caption')!;
+    expect(caption.firstElementChild?.getAttribute('class')).toBe('bot-face');
+    expect(caption.firstElementChild?.getAttribute('data-mood')).toBe('working');
+    rerender(<PaneCaption {...baseProps} agentRun="run-1" error />);
+    expect(caption.firstElementChild?.getAttribute('data-mood')).toBe('failed');
+    rerender(<PaneCaption {...baseProps} />);
+    expect(container.querySelector('.bot-face')).toBeNull();
+  });
+
   it('starts a drag with the pane MIME type', () => {
     render(<PaneCaption {...baseProps} />);
     const root = screen.getByText('research-plan').parentElement!;
@@ -120,6 +131,16 @@ describe('PaneCaption', () => {
       expect(badge.getAttribute('aria-label')).toBe('Background work · Running 4 · Restricted 1 · Write · Outside the worktree.');
       fireEvent.mouseEnter(badge);
       expect(screen.getByRole('tooltip').textContent).toBe('Background work · Running 4 · Restricted 1 · Write · Outside the worktree.');
+    });
+
+    it.each([undefined, AgentRunStatus.Running, 'active'] as const)('has one spinner in the caption: the title\'s, then the badge\'s (run state %s)', (runStatus) => {
+      const running = work({ subagents: 3, workflows: 0 }, runStatus ? { runStatus, needsYouCount: 0 } : {});
+      const { container, rerender } = render(<PaneCaption {...baseProps} streaming backgroundWork={running} />);
+      const spins = () => [container.querySelectorAll('.term-dot-i--run').length, container.querySelectorAll('.agent-glyph-run').length];
+      expect(spins()).toEqual([1, 0]);
+      expect(screen.getByTestId('pane-background-work-badge').querySelectorAll('svg')).toHaveLength(1);
+      rerender(<PaneCaption {...baseProps} backgroundWork={running} />);
+      expect(spins()).toEqual([0, 1]);
     });
 
     it('is hidden while nothing runs and on non-chat panes', () => {

@@ -1,148 +1,168 @@
-import type { BotTaskRef } from 'michi-shared';
+import { taskMap, topTask, type BotConversationPlace, type BotsSnapshot, type DecisionDto } from 'michi-shared';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { entityConnectionId } from '../../config/backendIdentity';
-import { fetchBotNodeBinding } from '../../services/api/bots';
+import { fetchConversationPlace } from '../../services/api/botWork';
 import { navPageEvent } from '../appEvents';
 import { requestMessageJump } from '../sourceNav/sourceNav';
-import { dispatchBotRoute } from './botRoute';
-import { allLoadedTasks, getBotStore, loadBots, type BotStoreState } from './botStore';
+import { dispatchBotRoute, getBotRoute } from './botRoute';
+import { getWorkStore } from './workStore';
+
+type ParentOf = (nodeId: string) => string | null | undefined;
+
+let parentOf: ParentOf | null = null;
 
 /**
- * Where a conversation belongs in Bot mode: a Bot's main chat, a Bot task
- * (its session), or a branch under either. `botId` is the Bot that owns it.
+ * Bot mode is on screen, and `next` says what a conversation hangs under as
+ * this window holds it. Returns what ends that.
  */
-export type BotDestination =
-  | { kind: 'main'; botId: string }
-  | { kind: 'task'; botId: string; task: BotTaskRef }
-  | { kind: 'branch'; botId: string; nodeId: string };
-
-type BotDestinationLookup = (nodeId: string) => BotDestination | null;
-
-let lookup: BotDestinationLookup | null = null;
-
-/**
- * The one place that knows which conversations are a Bot's: the lane that
- * loads Bots and their tasks registers its lookup here. Until one is
- * registered no conversation is a Bot's and every destination is ordinary.
- * Returns what removes it.
- */
-export function registerBotDestinationLookup(next: BotDestinationLookup): () => void {
-  lookup = next;
-  return () => { if (lookup === next) lookup = null; };
+export function registerBotNodeParents(next: ParentOf): () => void {
+  parentOf = next;
+  return () => { if (parentOf === next) parentOf = null; };
 }
 
-/**
- * Opens a Bot's conversation the Bot mode way (owner decision D13): a task
- * or a branch in the current host's right panel, whoever owns it; a main
- * chat as that Bot. False for any other conversation, which the caller opens
- * as before. Call it only while Bot mode is on screen.
- */
-export function openBotConversation(nodeId: string, opts: { messageId?: string } = {}): boolean {
-  const destination = lookup?.(nodeId) ?? null;
-  if (!destination) return false;
-  showBotDestination(destination, nodeId, opts.messageId);
-  return true;
+/** The conversations above `nodeId`, the nearest first. */
+function* above(nodeId: string): Generator<string> {
+  const seen = new Set([nodeId]);
+  for (let at = parentOf?.(nodeId); at && !seen.has(at); at = parentOf?.(at)) {
+    seen.add(at);
+    yield at;
+  }
 }
 
-function showBotDestination(destination: BotDestination, nodeId: string, messageId?: string): void {
-  if (destination.kind === 'main') dispatchBotRoute({ type: 'selectBot', botId: destination.botId });
-  else if (destination.kind === 'task') dispatchBotRoute({ type: 'openTask', task: destination.task, ownerBotId: destination.botId });
-  else dispatchBotRoute({ type: 'openBranch', nodeId: destination.nodeId, ownerBotId: destination.botId });
+/** The task a conversation was made for; its inline steps are worked in it too. */
+const taskIn = ({ tasks }: Pick<BotsSnapshot, 'tasks'>, nodeId: string) =>
+  tasks.find((task) => task.nodeId === nodeId && task.place === 'own');
+
+/**
+ * Where Bot mode shows a conversation, from the Bots and tasks this window
+ * has read and the branches it holds. Null when it is no live Bot's, or when
+ * only the backend can say (fetchConversationPlace).
+ */
+export function knownBotPlace(snapshot: Pick<BotsSnapshot, 'bots' | 'tasks'>, nodeId: string): BotConversationPlace | null {
+  const live = snapshot.bots.filter((bot) => bot.archivedAt === null);
+  const own = (id: string): BotConversationPlace | null => {
+    const bot = live.find((entry) => entry.nodeId === id);
+    if (bot) return { botId: bot.id, at: 'main', taskId: null, stepId: null };
+    const task = taskIn(snapshot, id);
+    if (!task || !live.some((entry) => entry.id === task.botId)) return null;
+    const top = topTask(taskMap(snapshot.tasks), task.id) ?? task;
+    return { botId: task.botId, at: 'task', taskId: top.id, stepId: top.id === task.id ? null : task.id };
+  };
+  const place = own(nodeId);
+  if (place) return place;
+  for (const id of above(nodeId)) {
+    const under = own(id);
+    if (under) return { ...under, at: 'aside' };
+  }
+  return null;
+}
+
+/** Whether the right column has a conversation, or the page of the task it was made for. */
+function isOnSide(nodeId: string): boolean {
+  const { tasks } = getWorkStore().snapshot;
+  const task = taskIn({ tasks }, nodeId);
+  const topId = task ? topTask(taskMap(tasks), task.id)?.id : undefined;
+  return getBotRoute().side.some((page) => (page.kind === 'conversation' ? page.nodeId === nodeId : page.kind === 'task' && page.taskId === topId));
+}
+
+/** The Bot a top task belongs to. A step's conversation may be another Bot's. */
+const ownerOf = (taskId: string, fallback: string) => getWorkStore().snapshot.tasks.find((task) => task.id === taskId)?.botId ?? fallback;
+
+function showPlace({ botId, at, taskId, stepId }: BotConversationPlace, nodeId: string, messageId?: string): void {
+  if (at === 'main') dispatchBotRoute({ type: 'bot', botId });
+  else if (at === 'aside' || !taskId) {
+    // A branch opened from what the right column shows lies over it, so Back returns there.
+    if ([...above(nodeId)].some(isOnSide)) dispatchBotRoute({ type: 'over', page: { kind: 'conversation', nodeId } });
+    else dispatchBotRoute({ type: 'conversation', nodeId, botId });
+  } else if (messageId) dispatchBotRoute({ type: 'conversation', nodeId, botId: ownerOf(taskId, botId), task: { taskId, stepId } });
+  else dispatchBotRoute({ type: 'task', taskId, stepId, botId: ownerOf(taskId, botId) });
   // The pane carries the jump out once it shows the message, even when it mounts later.
   if (messageId) requestMessageJump(nodeId, messageId);
 }
 
 /**
- * The place Bot mode has for a conversation of its own: a live Bot's main
- * chat, a task's session, or a branch under either (owner 2026-12-18). The
- * backend says which it is, so a task this window has not read (an older
- * Done one) is found too. Null for an archived Bot's conversation, and when
- * the backend cannot be asked.
+ * Opens a Bot's conversation while Bot mode is on screen. False for any other
+ * conversation, and for one this window has not read; the caller goes on to
+ * revealBotConversation, or opens it as before.
  */
-async function ownBotDestination(nodeId: string): Promise<BotDestination | null> {
-  try {
-    const binding = await fetchBotNodeBinding(nodeId);
-    if (!binding) return null;
-    if (getBotStore().bots.status !== 'ready') await loadBots();
-    if (!getBotStore().bots.bots.some((bot) => bot.id === binding.botId)) return null;
-    if (binding.role === 'main') return { kind: 'main', botId: binding.botId };
-    if (binding.role === 'branch') return { kind: 'branch', botId: binding.botId, nodeId };
-    return binding.task ? { kind: 'task', botId: binding.botId, task: binding.task } : null;
-  } catch {
-    return null;
-  }
+export function openBotConversation(nodeId: string, opts: { messageId?: string } = {}): boolean {
+  const place = parentOf ? knownBotPlace(getWorkStore().snapshot, nodeId) : null;
+  if (!place) return false;
+  showPlace(place, nodeId, opts.messageId);
+  return true;
 }
 
 /**
  * Opens a Bot's conversation from anywhere in Michi (a notification, Today,
  * a link, search; owner 2026-12-18): the Bots area comes on screen and shows
- * it as openBotConversation does, a task or a branch in the current host's
- * panel (D6, D13). `botId` is the conversation's own (ChatNodeState.botId):
- * with none, or for another machine's conversation (Bots live on this
- * window's backend), the answer is false at once and the caller opens it as
- * before. Otherwise the open is taken. Bot mode on screen answers from what
- * it has read, so a branch made a moment ago opens before the backend knows
- * it; else the backend is asked. A conversation Bot mode has no place for
- * (an archived Bot's, a failed read) goes to `ordinary`. Call it only while
- * Settings › Experimental › Bots is on.
+ * it. `botId` is the conversation's own (ChatNodeState.botId): with none, or
+ * for another machine's conversation (Bots live on this window's backend),
+ * the answer is false at once and the caller opens it as before. Otherwise
+ * the open is taken. Bot mode on screen answers from what it has read, so a
+ * branch made a moment ago opens before the backend knows it; else the
+ * backend is asked. A conversation Bot mode has no place for (an archived
+ * Bot's, a failed read) goes to `ordinary`. Call it only while Settings ›
+ * Experimental › Bots is on.
  */
 export function revealBotConversation(
   nodeId: string,
   opts: { botId: string | null | undefined; messageId?: string; ordinary: () => void },
 ): boolean {
   if (!opts.botId || entityConnectionId(nodeId) !== LOCAL_BACKEND_CONNECTION_ID) return false;
-  const known = lookup?.(nodeId) ?? null;
-  if (known) {
+  const reveal = (place: BotConversationPlace) => {
     navPageEvent.dispatch({ page: 'bots' });
-    showBotDestination(known, nodeId, opts.messageId);
-    return true;
-  }
-  void ownBotDestination(nodeId).then((destination) => {
-    if (!destination) {
-      opts.ordinary();
-      return;
-    }
-    navPageEvent.dispatch({ page: 'bots' });
-    showBotDestination(destination, nodeId, opts.messageId);
-  });
+    showPlace(place, nodeId, opts.messageId);
+  };
+  const known = parentOf ? knownBotPlace(getWorkStore().snapshot, nodeId) : null;
+  if (known) reveal(known);
+  else void fetchConversationPlace(nodeId).catch(() => null).then((place) => (place ? reveal(place) : opts.ordinary()));
   return true;
 }
 
 /**
- * A branch just made under a Bot's conversation (a selection's Branch, a
- * card's) opens at once where Bot mode shows a branch: the host's right
- * panel, the main chat staying, or a phone page (spec UI16). `botId` is its
- * parent's, which a branch inherits.
+ * A branch just made under a Bot's conversation opens at once, over what it
+ * was made from. `botId` is its parent's, which a branch inherits.
  */
 export function openNewBotBranch(nodeId: string, botId: string): void {
   navPageEvent.dispatch({ page: 'bots' });
-  showBotDestination({ kind: 'branch', botId, nodeId }, nodeId);
+  showPlace({ botId, at: 'aside', taskId: null, stepId: null }, nodeId);
+}
+
+/** A question on a page of its own, beside its Bot: its task at the step that asks, or, with no task here, the conversation it was asked in. */
+export function openDecisionPage(decision: DecisionDto): void {
+  const { bots, tasks } = getWorkStore().snapshot;
+  const top = decision.taskId ? topTask(taskMap(tasks), decision.taskId) : null;
+  const { id: decisionId, botId, nodeId } = decision;
+  if (top) dispatchBotRoute({ type: 'task', taskId: top.id, stepId: top.id === decision.taskId ? null : decision.taskId, botId: top.botId, decisionId });
+  else if (bots.some((bot) => bot.nodeId === nodeId)) dispatchBotRoute({ type: 'bot', botId, decisionId });
+  else dispatchBotRoute({ type: 'conversation', nodeId, botId, decisionId });
+}
+
+const openings = new Set<(decisionId: string) => void>();
+
+/** Hears each question openDecision opens in a conversation, one that is open there already too: it comes into view again. */
+export function subscribeDecisionOpened(listener: (decisionId: string) => void): () => void {
+  openings.add(listener);
+  return () => { openings.delete(listener); };
 }
 
 /**
- * Where a conversation belongs, from the Bots and tasks this window has
- * read: a Bot's main chat, a task's session, or a branch: a conversation
- * that hangs, through `parentOf`, under one of those. A conversation a task's
- * row lists that is none of these opens that task. Null when it is no Bot's.
+ * A question in Needs you: open in its task's card, in the conversation with
+ * the Bot the task belongs to. A task whose card is not there (another Bot
+ * handed it over, a routine opened it) opens on its page. The task says which
+ * reply drew its card; `hasCard` finds one that a later reply drew.
  */
-export function botDestinationIn(
-  store: BotStoreState,
-  nodeId: string,
-  parentOf: (nodeId: string) => string | null | undefined = () => null,
-): BotDestination | null {
-  const tasks = allLoadedTasks(store);
-  const botOf = (id: string) => store.bots.bots.find((entry) => entry.mainNodeId === id)?.id
-    ?? tasks.find((entry) => entry.sessionNodeId === id)?.botId;
-  const bot = store.bots.bots.find((entry) => entry.mainNodeId === nodeId);
-  if (bot) return { kind: 'main', botId: bot.id };
-  const session = tasks.find((entry) => entry.sessionNodeId === nodeId);
-  if (session) return { kind: 'task', botId: session.botId, task: session.ref };
-  const seen = new Set([nodeId]);
-  for (let above = parentOf(nodeId); above && !seen.has(above); above = parentOf(above)) {
-    seen.add(above);
-    const botId = botOf(above);
-    if (botId) return { kind: 'branch', botId, nodeId };
-  }
-  const listed = tasks.find((entry) => entry.conversationIds.includes(nodeId));
-  return listed ? { kind: 'task', botId: listed.botId, task: listed.ref } : null;
+export function openDecision(decision: DecisionDto, hasCard: (nodeId: string) => boolean = () => false): void {
+  const { bots, tasks } = getWorkStore().snapshot;
+  const top = decision.taskId ? topTask(taskMap(tasks), decision.taskId) : null;
+  const bot = top && bots.find((one) => one.id === top.botId);
+  if (!bot || !(top.from?.nodeId === bot.nodeId || hasCard(bot.nodeId))) { openDecisionPage(decision); return; }
+  dispatchBotRoute({ type: 'bot', botId: bot.id, decisionId: decision.id });
+  for (const listener of [...openings]) listener(decision.id);
+}
+
+/** A top task's page, beside the Bot it belongs to. `botId`: whose it is when this window has not read it. */
+export function openBotTask(taskId: string, stepId?: string, botId?: string): void {
+  const owner = getWorkStore().snapshot.tasks.find((task) => task.id === taskId)?.botId ?? botId;
+  if (owner) dispatchBotRoute({ type: 'task', taskId, stepId, botId: owner });
 }

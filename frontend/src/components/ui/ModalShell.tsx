@@ -32,12 +32,12 @@ export interface ModalShellProps {
   /** Set while the modal shows a level inside it: Back (the phone's back
    *  swipe, the system Back) steps back one level instead of closing it. */
   onBack?: () => void;
-  /** Header title, as written (the phone layout sets it in caps, mobile.css). Omit for a chrome-less modal. */
+  /** Header title, as written. Omit for a chrome-less modal. */
   title?: React.ReactNode;
-  /** Optional glyph before the title: an icon (BranchIcon for move, CompanionGlyph for Michi's own) or a pane-kind mark (± for a diff). */
+  /** A picture that says whose dialog it is (a Bot's avatar), before the title. Not for decoration: a title is plain words. */
   titleGlyph?: React.ReactNode;
-  /** Accent color for the title tag + glyph (role color). */
-  accent?: string;
+  /** 'close' (default) is the trailing ×. 'none' for a question its own buttons answer (Confirm); Escape and the scrim still dismiss. */
+  closeControl?: 'close' | 'none';
   /** Panel width in px. Default 480. */
   width?: number;
   /** Panel height cap. Default comes from .ui-modal-positioner (min(70vh, 640px));
@@ -147,7 +147,7 @@ export function ModalShell({
   onBack,
   title,
   titleGlyph,
-  accent = 'var(--term-accent)',
+  closeControl = 'close',
   width = 480,
   maxHeight,
   captureEscape = false,
@@ -223,7 +223,7 @@ export function ModalShell({
       onClose={onClose}
       title={title}
       titleGlyph={titleGlyph}
-      accent={accent}
+      closeControl={closeControl}
       width={width}
       maxHeight={maxHeight}
       anchor={anchor}
@@ -257,7 +257,7 @@ interface ModalLayersProps {
   onClose: () => void;
   title?: React.ReactNode;
   titleGlyph?: React.ReactNode;
-  accent: string;
+  closeControl: 'close' | 'none';
   width: number;
   maxHeight?: string;
   anchor: 'center' | 'top';
@@ -281,7 +281,7 @@ function ModalLayers({
   onClose,
   title,
   titleGlyph,
-  accent,
+  closeControl,
   width,
   maxHeight,
   anchor,
@@ -394,7 +394,7 @@ function ModalLayers({
           // title, e.g. the diff viewer names itself by file path.
           aria-labelledby={title && !ariaLabel ? titleId : undefined}
           aria-label={ariaLabel}
-          style={{ width, maxWidth: '92vw' }}
+          style={{ width }}
           variants={PANEL_VARIANTS}
           custom={onScreen}
           // A zooming panel's motion is useZoomPanel's: it waits, hidden, while the glass captures.
@@ -405,18 +405,12 @@ function ModalLayers({
         >
         {glass.layer}
         {title && (
-          <div className="ui-overlay-header" style={{ justifyContent: 'space-between' }}>
-            <span
-              className="ui-overlay-title"
-              id={titleId}
-              style={{ color: accent, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              {titleGlyph ? <span aria-hidden style={{ display: 'inline-flex' }}>{titleGlyph}</span> : null}
-              {title}
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div className="ui-overlay-header" data-close={closeControl}>
+            {titleGlyph ? <span aria-hidden className="ui-overlay-glyph">{titleGlyph}</span> : null}
+            <span className="ui-overlay-title" id={titleId}>{title}</span>
+            <span className="ui-overlay-trailing">
               {headerTrailing}
-              {dismissible && (
+              {dismissible && closeControl === 'close' && (
                 <HoverTip label="Close" kbd="Esc">
                   <button
                     type="button"

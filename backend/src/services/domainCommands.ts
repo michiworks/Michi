@@ -170,6 +170,9 @@ function originConflict(of: 'node' | 'message'): DomainError {
  * upsert: no window changes an artifact's origin once made, so that is the
  * origin it was made with (or one dropped here before), gone since.
  *
+ * A write that names no thread leaves the one stored: a window that heard an
+ * agent save the artifact may not know which thread it was.
+ *
  * Anything else that does not resolve in this workspace stays a conflict:
  * another workspace's thread, live or purged (as assertEntityWorkspace
  * treats it); the origin of a new artifact that is not there; and a thread
@@ -181,14 +184,17 @@ function contextOrigin(
   payload: Record<string, unknown>,
   batchNodeIds: ReadonlySet<string>,
 ): { nodeId: string | null; messageId: string | null } {
-  const nodeId = optionalString(payload.origin_node_id);
-  const messageId = optionalString(payload.origin_message_id);
+  const held = getDb().prepare('SELECT origin_node_id, origin_message_id FROM contexts WHERE id = ?')
+    .get(id) as { origin_node_id: string | null; origin_message_id: string | null } | undefined;
+  const from = optionalString(payload.origin_node_id) ? payload : held ?? payload;
+  const nodeId = optionalString(from.origin_node_id);
+  const messageId = optionalString(from.origin_message_id);
   const none = { nodeId: null, messageId: null };
   if (nodeId) {
     const node = getDb().prepare('SELECT workspace_id, purged_at FROM nodes WHERE id = ?')
       .get(nodeId) as { workspace_id: string; purged_at: number | null } | undefined;
     if (node && node.workspace_id === workspaceId && node.purged_at != null) return none;
-    if (!node && !batchNodeIds.has(nodeId) && getDb().prepare('SELECT 1 FROM contexts WHERE id = ?').get(id)) return none;
+    if (!node && !batchNodeIds.has(nodeId) && held) return none;
     if (!node || node.workspace_id !== workspaceId || node.purged_at != null) throw originConflict('node');
   }
   if (messageId) {

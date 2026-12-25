@@ -46,7 +46,7 @@ vi.mock('../../../state/chatStore', async () => {
       unpinProject: vi.fn(), renameProject: vi.fn(), setProjectCwd: vi.fn(),
     }),
     useChatNodesSnapshot: () => nodes,
-    useNodesSelector: () => new Set<string>(),
+    useNodesSelector: (selector: (n: Record<string, ChatNodeState>) => unknown) => selector(nodes),
     useStructuralSelector: (selector: (n: Record<string, ChatNodeState>) => unknown) => selector(nodes),
   };
 });
@@ -64,8 +64,8 @@ beforeEach(() => {
 describe('the assistant workspace stays hidden', () => {
   it('is not on the Workspaces page', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
-    expect(screen.getByTestId('workspace-table-row-w1')).toBeTruthy();
-    expect(screen.queryByTestId('workspace-table-row-sys')).toBeNull();
+    expect(screen.getByTestId('workspace-list-row-w1')).toBeTruthy();
+    expect(screen.queryByTestId('workspace-list-row-sys')).toBeNull();
   });
 
   it('is not in Home’s workspace chip', () => {

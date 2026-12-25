@@ -4,14 +4,14 @@ import type { SubagentInfo } from '../../shared/src/subagents';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
 
-// The answer's footer reads as one column: the meta line, the Subagents count
-// line and the Explore further rows share one icon centre and one text start
+// The answer's footer reads as one column: the meta line and the Explore
+// further rows share one icon centre and one text start
 // on the left, and one edge on the right. The send button keeps its own corner,
 // as far from the composer's right as from its bottom (composer-alignment). Before
 // the fix the icon centres were 7/8/13px, the text 24/28px and the right edges
 // 11/2/21px in from the row (dev a6db017b2).
 
-// Failed: a roster that is all Done has no line of its own (owner 2026-12-15).
+// Failed: a roster that is all Done has no card (owner 2026-12-15).
 const subagent: SubagentInfo = {
   sessionId: 'agent-1', parentToolCallId: 'agent-1', sessionName: 'Review the diff', agentName: 'Explore',
   initialQuery: 'Review the diff', description: 'Review the diff', status: 'terminated', outcome: 'failed', error: 'Tool crashed', background: true,
@@ -77,7 +77,7 @@ async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo
   await openThreadFromSidebar(page, 'Footer');
   const pane = page.locator('.terminal-pane[data-node-id="root"]');
   await expect(pane.locator('.t-followup-row')).toHaveCount(2);
-  if (agent === subagent) await expect(pane.locator('.agent-line-run--roster')).toBeVisible();
+  if (agent === subagent) await expect(pane.getByTestId('at-work-card')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   return pane;
 }
@@ -111,16 +111,13 @@ for (const density of ['compact', 'airy'] as const) {
       return {
         icon: {
           copy: (ink('.t-answer-meta [data-message-action="copy"]')?.cx ?? NaN) - edge,
-          roster: (ink('.agent-line-run--roster .agent-line__ico')?.cx ?? NaN) - edge,
           lead: (ink('.t-followup-row .t-followup-lead')?.cx ?? NaN) - edge,
         },
         text: {
-          roster: textStart('.agent-line-run--roster .agent-line__txt') - edge,
           follow: textStart('.t-followup-row .t-followup-text') - edge,
         },
         right: {
           toggle: right - (ink('.t-followups-meta-toggle')?.right ?? NaN),
-          details: right - (ink('.agent-line-run--roster .agent-line > svg:last-of-type')?.right ?? NaN),
           branch: right - (ink('.t-followup-row .t-followup-branch-glyph')?.right ?? NaN),
         },
       };
@@ -163,23 +160,21 @@ for (const density of ['compact', 'airy'] as const) {
         const el = root.querySelector(sel)!;
         return el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) - edge.left;
       };
-      const roster = ink('.agent-line-run--roster .agent-line__ico');
       const copy = ink('.t-answer-meta [data-message-action="copy"]');
       const fold = ink('.agent-line-collabfold .agent-line__ico');
       const lead = ink('.t-followup-row .t-followup-lead');
       const toggle = ink('.t-followups-toggle .t-followups-chevron');
       const secondLead = rows[1].getBoundingClientRect().top - edge.top;
       return {
-        icon: { roster: roster.cx - edge.left, copy: copy.cx - edge.left, fold: fold.cx - edge.left, lead: lead.cx - edge.left },
-        text: { roster: text('.agent-line-run--roster .agent-line__txt'), fold: text('.agent-line-collabfold .agent-line__txt'), toggle: text('.t-followups-toggle'), follow: text('.t-followup-text') },
+        icon: { copy: copy.cx - edge.left, fold: fold.cx - edge.left, lead: lead.cx - edge.left },
+        text: { fold: text('.agent-line-collabfold .agent-line__txt'), toggle: text('.t-followups-toggle'), follow: text('.t-followup-text') },
         width: { copy: copy.width, fold: fold.width },
         right: {
-          details: edge.right - ink('.agent-line-run--roster .agent-line > svg:last-of-type').right,
           chevron: edge.right - ink('.agent-line-collabfold .agent-line__chev').right,
           toggle: edge.right - toggle.right,
           branch: edge.right - ink('.t-followup-branch-glyph').right,
         },
-        step: { meta: copy.cy - roster.cy, fold: fold.cy - copy.cy, toggle: toggle.cy - fold.cy, follow: lead.cy - toggle.cy, next: secondLead },
+        step: { fold: fold.cy - copy.cy, toggle: toggle.cy - fold.cy, follow: lead.cy - toggle.cy, next: secondLead },
       };
     });
     console.log(density, JSON.stringify(m));
@@ -200,14 +195,14 @@ for (const density of ['compact', 'airy'] as const) {
   });
 }
 
-// The commands line under a reply is one more line of that footer; and a touch
-// screen, which draws the meta line's glyphs at 16px, draws the lines' so too.
+// A touch screen, which draws the meta line's glyphs at 16px, draws the fold's so too.
 for (const touch of [false, true]) {
   test.describe(touch ? 'touch' : 'pointer', () => {
     test.use({ hasTouch: touch, isMobile: touch });
-    test('the fold and the background commands line keep the meta line\'s column and glyph size', async ({ page }) => {
+    test('the fold keeps the meta line\'s column and glyph size, and the commands at work join the agents\' card', async ({ page }) => {
       const pane = await boot(page, 'compact', subagent, true, { background: true, ...(touch && { viewport: { width: 390, height: 844 } }) });
-      await expect(pane.getByTestId('background-commands-line')).toBeVisible();
+      await expect(pane.getByTestId('at-work-card')).toHaveCount(1);
+      await expect(pane.getByTestId('at-work-row')).toHaveText([/Review the diff/, /Build the branch/]);
       if (touch) await pane.getByRole('button', { name: 'Explore further, 2' }).click();
       await expect(pane.locator('.t-followup-row').first()).toBeVisible();
       if (process.env.MICHI_ALIGN_SHOTS) await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/lines-${touch ? 'touch' : 'pointer'}.png`, animations: 'disabled' });
@@ -219,25 +214,16 @@ for (const touch of [false, true]) {
           return { cx: b.left + b.width / 2 - edge.left, right: edge.right - b.right };
         };
         const width = (sel: string) => parseFloat(getComputedStyle(root.querySelector(sel)!).width);
-        // The chevron as drawn: two drawings can share one box.
-        const drawn = (sel: string) => {
-          const b = root.querySelector(`${sel} path`)!.getBoundingClientRect();
-          return { width: Math.round(b.width * 10) / 10, height: Math.round(b.height * 10) / 10 };
-        };
-        const copy = '.t-answer-meta [data-message-action="copy"]', fold = '.agent-line-collabfold .agent-line__ico', line = '.background-commands-line .agent-line__ico';
+        const copy = '.t-answer-meta [data-message-action="copy"]', fold = '.agent-line-collabfold .agent-line__ico';
         return {
-          icon: { copy: at(copy).cx, fold: at(fold).cx, line: at(line).cx, lead: at('.t-followup-lead').cx },
-          width: { copy: width(`${copy} svg`), fold: width(`${fold} svg`), line: width(`${line} svg`) },
-          chevron: { fold: at('.agent-line-collabfold .agent-line__chev').right, line: at('.background-commands-line .agent-line__chev').right },
-          drawn: { fold: drawn('.agent-line-collabfold .agent-line__chev'), line: drawn('.background-commands-line .agent-line__chev') },
+          icon: { copy: at(copy).cx, fold: at(fold).cx, lead: at('.t-followup-lead').cx },
+          width: { copy: width(`${copy} svg`), fold: width(`${fold} svg`) },
         };
       });
       console.log(touch, JSON.stringify(m));
       const spread = (o: Record<string, number>) => Math.max(...Object.values(o)) - Math.min(...Object.values(o));
       expect.soft(spread(m.icon), JSON.stringify(m.icon)).toBeLessThanOrEqual(1.5);
-      expect.soft(m.width).toEqual(touch ? { copy: 16, fold: 16, line: 16 } : { copy: 14, fold: 14, line: 14 });
-      expect.soft(spread(m.chevron), JSON.stringify(m.chevron)).toBeLessThanOrEqual(0.5);
-      expect.soft(m.drawn.line).toEqual(m.drawn.fold);
+      expect.soft(m.width).toEqual(touch ? { copy: 16, fold: 16 } : { copy: 14, fold: 14 });
     });
   });
 }
@@ -260,7 +246,7 @@ test('on a phone the folded suggestions keep a toggle under a collaboration fold
 // Owner 2026-12-15 (mocks/subagents-done-recede, B): all Done, the meta line counts them.
 test('a roster that is all Done is a part of the meta line, its diamond on the text', async ({ page }) => {
   const pane = await boot(page, 'airy', done);
-  await expect(pane.locator('.agent-line-run--roster')).toHaveCount(0);
+  await expect(pane.getByTestId('at-work-card')).toHaveCount(0);
   const count = pane.locator('.t-answer-meta [data-testid="message-subagents-meta"]');
   await expect(count).toHaveText('1 agent');
   const m = await count.evaluate((button) => {

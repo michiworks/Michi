@@ -152,7 +152,7 @@ describe('UserInputBanner approvals', () => {
     ]);
   });
 
-  it('on the phone keeps the choices as they were: the quiet decline, the approving one, then any other', () => {
+  it('on the phone draws the choices as the desktop does: the approving one first and primary, the decline, then any other as small words', () => {
     const width = window.innerWidth;
     const resize = (value: number) => act(() => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value });
@@ -163,10 +163,12 @@ describe('UserInputBanner approvals', () => {
       render(<UserInputBanner userInput={request({ approve: 'Send', decline: "Don't send" }, {}, ['Send', 'Send, and stop asking for this conversation', "Don't send"])}
         onSubmit={vi.fn()} onSkip={vi.fn()} />);
       expect(screen.getAllByRole('button').map((button) => [labelOf(button), button.className])).toEqual([
-        ["Don't send", 'ui-btn ui-btn--ghost ui-btn--decision ask-approval-choice'],
-        ['Send', 'ui-btn ui-btn--primary ui-btn--decision ask-approval-choice'],
-        ['Send, and stop asking for this conversation', 'ui-btn ui-btn--decision ask-approval-choice'],
+        ['Send', 'ui-btn ui-btn--primary ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--primary'],
+        ["Don't send", 'ui-btn ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--secondary'],
+        ['Send, and stop asking for this conversation', 'ui-btn ui-btn--ghost ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--lasting'],
       ]);
+      // Nothing takes the focus by itself (UX-AG-02).
+      expect(document.activeElement).toBe(document.body);
     } finally {
       resize(width);
     }
@@ -180,12 +182,11 @@ describe('UserInputBanner approvals', () => {
   it('the receipt names what it acted on; a decline takes the quiet mark', () => {
     const answered = (answer: string) => ({ ...request(create), resolved: true, answers: [{ id: 'q1', question: QUESTION, answer }] });
     const { container, unmount } = render(<ResolvedUserInput userInput={answered('Create')} />);
-    expect(container.querySelector('.ask-qa-question')?.textContent).toBe('Digest');
-    expect(container.querySelector('.ask-qa-answer')?.textContent).toBe('Create');
-    expect(container.querySelector('.ask-qa-check')).toBeTruthy();
+    expect(container.querySelector('.t-cb-row__q')?.textContent).toBe('Digest');
+    expect(container.querySelector('.t-cb-row__a')?.textContent).toBe('Create');
+    expect(container.querySelector('.work-row')!.getAttribute('data-mark')).toBe('done');
     unmount();
     const declined = render(<ResolvedUserInput userInput={answered('Cancel')} />);
-    expect(declined.container.querySelector('.ask-qa-check')).toBeNull();
-    expect(declined.container.querySelector('.ask-qa-mark--dot')).toBeTruthy();
+    expect(declined.container.querySelector('.work-row')!.getAttribute('data-mark')).toBe('stopped');
   });
 });

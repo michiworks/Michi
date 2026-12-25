@@ -62,6 +62,9 @@ export const SERVER_PREF_KEYS = [
   'claudeCodeMode',
   // Settings › Experimental › Bots: whether this window's shell offers Bot mode (the Bots area). Only the UI changes it.
   'enableBotMode',
+  // Settings › Experimental › Steps for longer work: agents list a longer job's steps and the
+  // reply shows them as a card (backend/src/agents/stepsTool.ts).
+  'enableSteps',
   // Composer dictation: 'auto' or one DICTATION_LANGUAGES code (dictation.ts).
   'dictationLanguage',
   // Settings › Keyboard shortcuts: the user's changes to the default keys (keymap.ts).
@@ -109,6 +112,7 @@ export const SERVER_PREF_SYNC = {
   claudeCodeMode: 'local',
   // An experiment tried on one machine at a time.
   enableBotMode: 'local',
+  enableSteps: 'local',
   // The languages you speak go with you, not with a machine.
   dictationLanguage: 'shared',
   // Chords say Mod, not ⌘ or Ctrl, so one set fits every machine.
@@ -149,6 +153,7 @@ export const SERVER_PREF_AGENT = {
   claudeSubagentEffort: 'card',
   claudeCodeMode: 'ui',
   enableBotMode: 'ui',
+  enableSteps: 'free',
   dictationLanguage: 'free',
   keybindings: 'ui',
 } as const satisfies Record<ServerPrefKey, AgentSettingTier>;
@@ -308,6 +313,7 @@ export const SERVER_PREF_DEFAULTS = {
   claudeSubagentEffort: '',
   claudeCodeMode: false,
   enableBotMode: false,
+  enableSteps: false,
   dictationLanguage: 'auto',
   keybindings: {} as KeybindingOverrides,
 } as const satisfies Record<ServerPrefKey, unknown>;

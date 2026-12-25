@@ -8,6 +8,9 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
@@ -25,7 +28,7 @@ describe('CommandPalette highlight', () => {
   it('leaves an empty query\'s number shortcuts unbound', () => {
     const setPage = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={vi.fn()} />);
-    fireEvent.keyDown(screen.getByPlaceholderText('Search chats, commands, messages…'), { key: '1', metaKey: true });
+    fireEvent.keyDown(screen.getByPlaceholderText('Find or do anything'), { key: '1', metaKey: true });
     expect(setPage).not.toHaveBeenCalled();
   });
 
@@ -33,7 +36,7 @@ describe('CommandPalette highlight', () => {
     store.activeProject = { id: 'workspace-1', name: 'Workspace A', trees: [], activeTreeId: null, chatIds: [] };
     const setPage = vi.fn();
     render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={vi.fn()} />);
-    const input = screen.getByPlaceholderText('Search chats, commands, messages…');
+    const input = screen.getByPlaceholderText('Find or do anything');
     const shown = rows().map(label);
     expect(shown[0]).toBe('Home');
     const opening = shown.indexOf('Ask Michi');
@@ -48,7 +51,11 @@ describe('CommandPalette highlight', () => {
     expect(label(filtered[0])).toBe('Settings');
     expect(filtered.length).toBeGreaterThan(1);
     expect(filtered[0].dataset.active).toBe('true');
-    expect(filtered[0].querySelector('.michi-menu-keys')?.textContent).toMatch(/1$/);
+    // Its number shows while the modifier is held, not at rest (owner 2026-12-23).
+    expect(filtered[0].querySelector('.michi-menu-keys')?.textContent ?? '').not.toMatch(/1$/);
+    fireEvent.keyDown(input, { key: 'Meta', metaKey: true });
+    expect(rows()[0].querySelector('.michi-menu-keys')?.textContent).toMatch(/1$/);
+    fireEvent.keyUp(input, { key: 'Meta' });
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(activeLabel()).toBe(label(filtered[1]));
     fireEvent.keyDown(input, { key: '1', metaKey: true });

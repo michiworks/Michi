@@ -856,7 +856,7 @@ function ZoomPill({ camera }: { camera: MapCameraController }) {
         aria-pressed={auto}
         onClick={onFit}
         title="Fit map to the visible area"
-        // Sentence case with no tracking on the desktop (owner 2026-12-23); the phone layout sets it in tracked caps (mobile.css).
+        // Sentence case with no tracking, on the desktop and the phone (owner 2026-12-23).
         style={{
           borderLeft: GLASS_BORDER, borderRadius: 0,
           fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)',

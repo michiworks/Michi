@@ -1,0 +1,35 @@
+/* What a Bot remembers (BotMemoryView.tsx): sentences that run on as text.
+   The person's own are in the text colour, what the Bot learned a step
+   under it, and what it learned since the last look on a fill. */
+.bot-memory { padding-top: 24px; }
+.bot-memory__from { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--term-muted); font-size: var(--fs-md); }
+.bot-memory__who { display: flex; align-items: center; gap: 10px; }
+.bot-memory__title { min-width: 0; margin: 0; outline: none; font-size: var(--fs-4xl); font-weight: 600; line-height: 1.3; letter-spacing: var(--ls-tight); overflow-wrap: anywhere; }
+.bot-memory__topic { margin-top: 20px; }
+.bot-memory__topic > .t-small-heading { margin: 0 0 4px; line-height: 1.4; }
+.bot-memory__lines { font-size: var(--fs-xl); line-height: 1.8; overflow-wrap: anywhere; }
+.bot-memory__line {
+  padding: 2px 0;
+  border-radius: var(--ui-radius-sm);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: var(--term-muted);
+  cursor: pointer;
+  transition: background var(--t-quick) var(--t-ease);
+}
+.bot-memory__line[data-said] { color: var(--term-fg); }
+/* --term-muted on this fill is under 4.5:1 on the light palettes. */
+.bot-memory__line[data-new]:not([data-said]) { background: var(--term-alt2); color: var(--term-mid); }
+@media (hover: hover) { .bot-memory__line:hover { background: var(--term-hover-bg); } }
+.bot-memory__line[aria-expanded='true'] { background: var(--term-alt2); }
+.bot-memory__line:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.bot-memory__edit { margin: 4px -10px 8px; }
+.bot-memory__edit > .bot-field { line-height: 1.6; }
+.bot-memory__buttons { display: flex; gap: 6px; margin: 8px 10px 0; }
+.bot-memory__foot { margin: 22px 0 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
+.bot-memory__failed { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--term-muted); font-size: var(--fs-md); }
+
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .bot-memory { padding-top: 12px; }
+  .bot-memory__lines { font-size: var(--fs-2xl); line-height: 2; }
+}

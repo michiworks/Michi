@@ -112,27 +112,3 @@ export function textWidth(text: string): number {
   for (const ch of text) width += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? 2 : 1;
   return width;
 }
-
-/** Options this short (and with no description) keep their own width in a row, instead of filling columns. */
-const SHORT_OPTION_WIDTH = 24;
-
-export function areShortOptions(options: ReadonlyArray<{ label: string; description?: string }>): boolean {
-  return options.length > 0 && options.every((option) => !option.description && textWidth(option.label) <= SHORT_OPTION_WIDTH);
-}
-
-const MONTH_DAY = /^\d{1,2}(?:[/.月-]\d{1,2})?[日号]?$/;
-const WEEKDAY = /^(?:[周週]|星期)?[一二三四五六日天月火水木金土]$|^(?:mon|tue|wed|thu|fri|sat|sun)$/i;
-/** A strip fits a week across a phone's card. */
-const STRIP = { min: 3, max: 7 };
-
-/**
- * Options that are each a day and its weekday ("5/10 周一", "Mon 10"), as the
- * two parts a strip of days stacks; null for any other set.
- */
-export function stripParts(options: readonly string[]): Array<[string, string]> | null {
-  if (options.length < STRIP.min || options.length > STRIP.max) return null;
-  const parts = options.map((option) => option.trim().split(/\s+/));
-  const dated = parts.every((part) => part.length === 2
-    && ((MONTH_DAY.test(part[0]) && WEEKDAY.test(part[1])) || (WEEKDAY.test(part[0]) && MONTH_DAY.test(part[1]))));
-  return dated ? parts.map(([top, under]) => [top, under]) : null;
-}

@@ -15,10 +15,13 @@ import { isSubagentActive } from '../../state/backgroundWork';
 import { isRunningStatus, isHiddenInternalTool, toolSpanMs } from './toolCallGrouping';
 import { AgentTurnContext, LineRun, LineWorkFold, MessageAgentRuns, useAgentTurnInfo, type LineRunItem } from './AgentLineBlocks';
 import { splitFinishedTurn } from './workFold';
+import { hasSteps, splitSteps, type StepSplit } from './stepParts';
+import { StepsCard } from './StepsCard';
 import { isEmptyReply, isPersonTranscriptMessage } from './messageRuns';
 import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
-import { subagentTone, visibleGroupTools } from './subagents/subagentPresentation';
-import { MessageSubagents, MessageSubagentsMeta } from './subagents/SubagentRoster';
+import { sameRoster, visibleGroupTools } from './subagents/subagentPresentation';
+import { MessageSubagentsMeta } from './subagents/SubagentRoster';
+import { AtWorkCard } from './subagents/AtWorkCard';
 import { DiffReceipt } from './DiffReceipt';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
@@ -65,8 +68,9 @@ import { isFresh } from '../../motion/useFresh';
 import { BranchQuoteMarks } from './BranchQuoteMarks';
 import { ImageBlockView } from './ImageBlockView';
 import { ChatBlocksView, heldBlockSets, type DrawnBlockSets } from './ChatBlocksView';
-import { BlockAnswerEditor, BlockAnswerMessage } from './chatBlocks/BlockAnswerMessage';
+import { CHAT_BLOCK_STRINGS } from './chatBlocks/chatBlockLocale';
 import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
+import { withoutWorkflowCardCalls } from './workflows/scriptToolResult';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer, openPaneModelPicker } from './paneFocus';
@@ -101,6 +105,7 @@ import type { MultiModelBranchControls } from './multiModelBranch';
 import { TurnEndNote } from './TurnEndNote';
 import { MarkdownLinkRendererContext } from '../markdownLinkRenderer';
 import { TURN_TAINT_LINE, type TurnTaintNote } from '../../state/companion/turnTaintNote';
+import { AnswerUiScopeContext } from '../answerUi/answerUiScope';
 
 const StreamingMarkdownContent = React.lazy(() => import('./StreamingMarkdownContent'));
 
@@ -491,6 +496,21 @@ export type ThoughtSegment =
   | { key: string; kind: 'text'; text: string }
   | { key: string; kind: 'tools'; tools: ToolCallState[] };
 
+/** A thought chunk in an opened block or step: Markdown, or Codex's headings. */
+function renderThoughtProse(runtimeId: string | null | undefined, chunk: string, streaming: boolean | undefined, key?: string) {
+  if (runtimeId === 'codex') return <CodexStepList key={key} text={chunk} streaming={streaming} />;
+  const prose = { text: chunk, size: 'xs', className: '[&_a]:underline' } as const;
+  const settled = <MarkdownContent key={key} {...prose} />;
+  if (!streaming || !streamingMarkdownBlocksEnabled()) return settled;
+  // The streaming segment re-parses at the answer's cadence (MO-18), not on
+  // every commit; it takes no character fade, which stays the answer's.
+  return (
+    <React.Suspense key={key} fallback={settled}>
+      <StreamingMarkdownContent {...prose} />
+    </React.Suspense>
+  );
+}
+
 export function TermThoughtBlock({
   text,
   streaming,
@@ -528,19 +548,7 @@ export function TermThoughtBlock({
   // streamed here, or the tool-span for hydrated turns.
   const dur = activityWindowMs(startedAt, endedAt) ?? liveElapsed ?? durationMs;
 
-  const thoughtProse = (chunk: string, chunkStreaming: boolean | undefined, key?: string) => {
-    if (runtimeId === 'codex') return <CodexStepList key={key} text={chunk} streaming={chunkStreaming} />;
-    const prose = { text: chunk, size: 'xs', className: '[&_a]:underline' } as const;
-    const settled = <MarkdownContent key={key} {...prose} />;
-    if (!chunkStreaming || !streamingMarkdownBlocksEnabled()) return settled;
-    // The streaming segment re-parses at the answer's cadence (MO-18), not on
-    // every commit; it takes no character fade, which stays the answer's.
-    return (
-      <React.Suspense key={key} fallback={settled}>
-        <StreamingMarkdownContent {...prose} />
-      </React.Suspense>
-    );
-  };
+  const thoughtProse = (chunk: string, chunkStreaming: boolean | undefined, key?: string) => renderThoughtProse(runtimeId, chunk, chunkStreaming, key);
 
   // One disclosure line, the same box live and settled.
   const items: LineRunItem[] = segments
@@ -794,6 +802,7 @@ const USER_MENTION_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile
  *  renders CR, task and ticket links as smart links. */
 const ANSWER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
   mermaid: true,
+  answerUi: true,
   tableControls: true,
 };
 
@@ -806,6 +815,8 @@ function renderSegments(
     /** The last segment is the newest content of a streaming turn. */
     liveTail?: boolean;
     runTarget?: CodeBlockRunTarget | null;
+    /** The message and run the text is in: with the segment it scopes each ```ui program (answerUiScope). */
+    answerUiScope?: string;
   },
 ) {
   let chipIdx = 0;
@@ -813,10 +824,13 @@ function renderSegments(
     ? segments.reduce((last, seg, index) => (seg.kind === 'text' ? index : last), -1)
     : -1;
   const useStreamingBlocks = lastTextIndex >= 0 && streamingMarkdownBlocksEnabled();
+  const scoped = (segmentIndex: number, key: string, node: React.ReactNode) => opts?.answerUiScope
+    ? <AnswerUiScopeContext.Provider key={key} value={`${opts.answerUiScope}:${segmentIndex}`}>{node}</AnswerUiScopeContext.Provider>
+    : node;
   return segments.map((seg, segmentIndex) => {
     if (seg.kind === 'text') {
       if (useStreamingBlocks && segmentIndex === lastTextIndex) {
-        return (
+        return scoped(segmentIndex, `text-${chipIdx}`, (
           <React.Suspense
             key={`text-${chipIdx}`}
             fallback={(
@@ -837,9 +851,9 @@ function renderSegments(
               features={ANSWER_FEATURES}
             />
           </React.Suspense>
-        );
+        ));
       }
-      return (
+      return scoped(segmentIndex, `text-${chipIdx}`, (
         <CodeBlockRunContext.Provider key={`text-${chipIdx}`} value={opts?.streamingMarkdownBlocks || seg.revealTailChars ? null : opts?.runTarget ?? null}>
         <MarkdownContent
           text={seg.text}
@@ -849,7 +863,7 @@ function renderSegments(
           features={ANSWER_FEATURES}
         />
         </CodeBlockRunContext.Provider>
-      );
+      ));
     }
     if (seg.kind === 'user-input') {
       chipIdx += 1;
@@ -889,6 +903,8 @@ interface AnswerRunViewProps {
   onSmoothingChange?: (isSmoothing: boolean) => void;
   /** This run is the newest content of a streaming turn (ToolCallGroup `live`). */
   liveTail?: boolean;
+  /** The message and run, which name the run's ```ui programs. */
+  answerUiScope?: string;
 }
 
 function AnswerRunViewInner({
@@ -900,6 +916,7 @@ function AnswerRunViewInner({
   runtimeId,
   onSmoothingChange,
   liveTail,
+  answerUiScope,
 }: AnswerRunViewProps) {
   const toolsById = useMemo(() => toolMap(tools), [tools]);
   const { segments, isSmoothing } = useAnswerRunStream(blocks, toolsById, incomingCarry, runtimeId);
@@ -913,7 +930,7 @@ function AnswerRunViewInner({
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={turnLive || streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail, runTarget })}
+      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail, runTarget, answerUiScope })}
     </MarkdownTableLiveContext.Provider>
   );
 }
@@ -926,7 +943,8 @@ const AnswerRunView = React.memo(AnswerRunViewInner, (prev, next) =>
   prev.subagents === next.subagents &&
   prev.runtimeId === next.runtimeId &&
   prev.onSmoothingChange === next.onSmoothingChange &&
-  prev.liveTail === next.liveTail,
+  prev.liveTail === next.liveTail &&
+  prev.answerUiScope === next.answerUiScope,
 );
 
 /* ── Agent-run clustering ──
@@ -1125,7 +1143,7 @@ function LegacyAssistantBody({
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={!!m.streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing, runTarget })}
+      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing, runTarget, answerUiScope: m.id })}
     </MarkdownTableLiveContext.Provider>
   );
 }
@@ -1148,15 +1166,20 @@ interface BlockAssistantRunsProps {
  * turn is over, not just its visible answer (`turnActive`), the answer has
  * finished revealing and no background agent it started still runs.
  */
-function BlockAssistantBody({ turnActive, turnDurationMs, steers: replySteers, m: message, ...rest }: BlockAssistantRunsProps & {
+function BlockAssistantBody({ turnActive, turnDurationMs, showSteps, steers: replySteers, m: message, ...rest }: BlockAssistantRunsProps & {
   turnActive: boolean;
+  /** Settings › Experimental › Steps for longer work: a reply that lists its steps draws them as a card. */
+  showSteps?: boolean;
   /** The turn's duration from its usage summary, when known. */
   turnDurationMs?: number;
   /** Messages steered into the turn, shown where they arrived (steerPlacement). */
   steers?: readonly SteerInterjection[];
 }) {
-  // A finished show_blocks call whose blocks the reply draws has no row: its cards say what it did.
-  const shownBlocks = useMemo(() => withoutDrawnBlocksCalls(message.blocks, message.toolCalls), [message.blocks, message.toolCalls]);
+  // A finished show_blocks call whose blocks the reply draws, or a workflow call whose card it has, has no row: the card says what it did.
+  const shownBlocks = useMemo(
+    () => withoutWorkflowCardCalls(withoutDrawnBlocksCalls(message.blocks, message.toolCalls), message.toolCalls),
+    [message.blocks, message.toolCalls],
+  );
   const m = useMemo(() => (shownBlocks === message.blocks ? message : { ...message, blocks: shownBlocks }), [message, shownBlocks]);
   // A steered message counts the reply's own blocks above it, a hidden row too: it stays under the same ones.
   const steers = useMemo(() => steersAmong(replySteers, message.blocks, shownBlocks), [replySteers, message.blocks, shownBlocks]);
@@ -1185,7 +1208,7 @@ function BlockAssistantBody({ turnActive, turnDurationMs, steers: replySteers, m
     : { ...m, blocks: segment.blocks, streaming: false })), [m, segments]);
   if (!segments || !stretches) {
     // Keyed like the first stretch, so the body stays mounted when a message is steered in.
-    return <BlockAssistantStretch key="head" {...props} settled={settled} turnDurationMs={turnDurationMs} onSmoothingChange={reportSmoothing} />;
+    return <BlockAssistantStretch key="head" {...props} showSteps={showSteps} settled={settled} turnDurationMs={turnDurationMs} onSmoothingChange={reportSmoothing} />;
   }
   const last = segments.length - 1;
   return (
@@ -1200,6 +1223,8 @@ function BlockAssistantBody({ turnActive, turnDurationMs, steers: replySteers, m
               key={key}
               {...props}
               m={stretches[k]}
+              showSteps={showSteps}
+              steered={k > 0}
               settled={settled}
               onSmoothingChange={k === last ? reportSmoothing : undefined}
               hidePendingIndicator={k === last ? props.hidePendingIndicator : true}
@@ -1231,17 +1256,26 @@ function readsWork(reading: PaneReading | null, messageId: string, final: readon
 /**
  * One stretch of the assistant body (all of it without steered messages). A
  * finished stretch folds its work into one LineWorkFold row above its final
- * answer (workFold.splitFinishedTurn).
+ * answer (workFold.splitFinishedTurn); one whose agent listed its steps draws
+ * its work in their card, live and finished (StepsStretch).
  */
-function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssistantRunsProps & {
+function BlockAssistantStretch({ settled, turnDurationMs, showSteps, steered = false, ...props }: BlockAssistantRunsProps & {
   settled: boolean;
   turnDurationMs?: number;
+  showSteps?: boolean;
+  /** It follows a message steered in. */
+  steered?: boolean;
 }) {
   const { m, showThoughts, subagents, onSmoothingChange } = props;
   const reading = useContext(PaneReadingContext);
+  const live = !!m.streaming;
+  const steps = useMemo(
+    () => (showSteps ? splitSteps(m.blocks, m.toolCalls, { live, steered, subagents }) : null),
+    [showSteps, m.blocks, m.toolCalls, live, steered, subagents],
+  );
   const split = useMemo(
-    () => (settled ? splitFinishedTurn(m.blocks, m.toolCalls, showThoughts) : null),
-    [settled, m.blocks, m.toolCalls, showThoughts],
+    () => (settled && !steps ? splitFinishedTurn(m.blocks, m.toolCalls, showThoughts) : null),
+    [settled, steps, m.blocks, m.toolCalls, showThoughts],
   );
   const parts = useMemo(() => split && {
     work: { ...m, blocks: split.work },
@@ -1253,6 +1287,7 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
     const span = activityWindow(m.blocks ?? [], toolMap(m.toolCalls));
     return activityWindowMs(span.startedAt, span.endedAt);
   }, [split, turnDurationMs, m.blocks, m.toolCalls]);
+  if (steps) return <StepsStretch {...props} split={steps} settled={settled} turnDurationMs={turnDurationMs} />;
   if (!split || !parts) return <BlockAssistantRuns {...props} />;
   const findWork: FindProbe = (query) => split.tools.some(query.tool) || query.answers(split.work);
   return (
@@ -1263,6 +1298,54 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
       </LineWorkFold>
       {split.lifted.length > 0 && <BlockAssistantRuns {...props} m={parts.lifted} onSmoothingChange={undefined} />}
       <BlockAssistantRuns {...props} m={parts.final} onSmoothingChange={onSmoothingChange} />
+    </>
+  );
+}
+
+/** What the agent says between two calls of a step: the answer's Markdown at a step's size. */
+function renderRemark(text: string, streaming: boolean) {
+  const prose = { text, size: 'xs', features: ANSWER_FEATURES } as const;
+  const settled = <MarkdownContent {...prose} />;
+  if (!streaming || !streamingMarkdownBlocksEnabled()) return settled;
+  return <React.Suspense fallback={settled}><StreamingMarkdownContent {...prose} /></React.Suspense>;
+}
+
+/** A stretch whose agent listed its steps: their card, and the answer under it (stepParts.ts). */
+function StepsStretch({ split, settled, turnDurationMs, ...props }: BlockAssistantRunsProps & {
+  split: StepSplit;
+  settled: boolean;
+  turnDurationMs?: number;
+}) {
+  const { m, showThoughts, subagents, runtimeId } = props;
+  const reading = useContext(PaneReadingContext);
+  const toolsById = useMemo(() => toolMap(m.toolCalls), [m.toolCalls]);
+  const worked = useMemo(() => activityWindow(m.blocks ?? [], toolsById), [m.blocks, toolsById]);
+  const parts = useMemo(() => ({
+    above: { ...m, blocks: split.above, streaming: false },
+    lifted: { ...m, blocks: split.lifted },
+    rest: { ...m, blocks: split.rest },
+  }), [m, split]);
+  return (
+    <>
+      {split.above.length > 0 && <BlockAssistantRuns {...props} m={parts.above} onSmoothingChange={undefined} />}
+      <StepsCard
+        foldKey={`${m.id}:${split.id}`}
+        split={split}
+        toolsById={toolsById}
+        live={!!m.streaming}
+        settled={settled}
+        startedAt={worked.startedAt}
+        durationMs={turnDurationMs ?? activityWindowMs(worked.startedAt, worked.endedAt)}
+        showThoughts={showThoughts}
+        subagents={subagents}
+        readsCard={() => readsWork(reading, m.id, split.rest)}
+        renderThought={(text, streaming, key) => renderThoughtProse(runtimeId, text, streaming, key)}
+        renderRemark={renderRemark}
+        thoughtStyle={runtimeId === 'codex' ? 'headings' : undefined}
+      />
+      {split.lifted.length > 0 && <BlockAssistantRuns {...props} m={parts.lifted} onSmoothingChange={undefined} hidePendingIndicator />}
+      {/* Always there: with no answer yet it says nothing is still being revealed. */}
+      <BlockAssistantRuns {...props} m={parts.rest} hidePendingIndicator />
     </>
   );
 }
@@ -1332,6 +1415,7 @@ function BlockAssistantRuns({
                 isDark={isDark}
                 subagents={subagents}
                 runtimeId={runtimeId}
+                answerUiScope={`${m.id}:${run.id}`}
                 liveTail={!!m.streaming && clusterIndex === clusters.length - 1 && run === lastRun}
               />
             ));
@@ -1390,6 +1474,7 @@ function BlockAssistantRuns({
             subagents={subagents}
             runtimeId={runtimeId}
             onSmoothingChange={run.id === tailAnswerRunId ? onSmoothingChange : undefined}
+            answerUiScope={`${m.id}:${run.id}`}
             liveTail={!!m.streaming && clusterIndex === clusters.length - 1}
           />
         );
@@ -2078,6 +2163,8 @@ interface MessageBlockProps {
   onBranch?: () => void;
   copyText: () => string;
   showThoughts: boolean;
+  /** A reply that lists its steps draws them as a card (StepsCard). */
+  showSteps?: boolean;
   density: TerminalDensity;
   usageInfo?: TurnUsageInfo | null;
   /** The run's last part: the throttled tries Michi made before its answer came through (meta line). */
@@ -2180,9 +2267,10 @@ interface MessageBlockProps {
   /** The follow-ups under this answer: its meta line ends in their toggle. */
   followUpsToggle?: FollowUpsToggle;
   /** The conversation's inline roster (inlineSubagentRoster) when this
-   *  answer's meta line is the one under it: its Subagents line sits above
-   *  the meta line, which counts it instead once all are Done. */
+   *  answer's meta line is the one under it: that line counts it once all are Done. */
   rosterSubagents?: readonly SubagentInfo[];
+  /** Until then the roster's card (AtWorkCard) stands above that line. */
+  rosterCard?: boolean;
   /** Hide the in-bubble pending dots because the pane's activity row already
    *  shows a labelled status (e.g. "Restoring original Claude session"). */
   hidePendingIndicator?: boolean;
@@ -2521,6 +2609,7 @@ function MessageBlockInner({
   onBranch,
   copyText,
   showThoughts,
+  showSteps,
   density,
   usageInfo,
   retries = 0,
@@ -2563,6 +2652,7 @@ function MessageBlockInner({
   actionsAtRest,
   followUpsToggle,
   rosterSubagents,
+  rosterCard,
   hidePendingIndicator,
   highlight,
   fresh,
@@ -2572,7 +2662,8 @@ function MessageBlockInner({
   // A system input shows its caption until opened, unless its line opens shown; a click decides after that.
   const [planBodyToggled, setPlanBodyOpen] = useState<boolean>();
   const planOpenedByClick = useRef(false);
-  // The text a source line folds (FoldLine).
+  const [answerOpen, setAnswerOpen] = useState(false);
+  // The text an Answered or source line folds (FoldLine); a message shows at most one of them.
   const foldBodyId = useId();
   const [editText, setEditText] = useState(m.text);
   const editAreaRef = useRef<HTMLTextAreaElement>(null);
@@ -2615,8 +2706,10 @@ function MessageBlockInner({
   const isUser = m.role === 'user';
   const personMessage = isPersonTranscriptMessage(m);
   // What the user handed over from Today with ✦ (they read and sent its
-  // message) reads as theirs, under its source. The turn stays Michi's.
-  const handedOver = isUser && m.startedFrom?.kind === 'today' && !m.startedFrom.auto ? m.startedFrom : undefined;
+  // message), and the task of an agent they opened as a chat, read as theirs,
+  // under their source. The turn stays Michi's.
+  const from = isUser ? m.startedFrom : undefined;
+  const handedOver = from && (from.kind === 'today' ? !from.auto : from.agentRun) ? from : undefined;
   const ownBubble = personMessage || !!handedOver;
   // A Chinese, Japanese or Korean message says so on its container, which its
   // streamed segments inherit: the CJK face and a screen reader's voice follow
@@ -2670,6 +2763,7 @@ function MessageBlockInner({
     );
   }, [contextNames, isUser, m.mentions]);
   const userMarkdown = (text: string) => userTextToMarkdown(highlightUserMentions(text));
+  const blockAnswerWords = personMessage && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;
   const plan = isUser ? m.threadMessage?.plan : undefined;
   const scheduledPrompt = isUser && !ownBubble && !!m.scheduledJobId && !m.threadMessage && !m.companionSend;
   const systemLine = scheduledPrompt ? undefined : systemInputLine(m, ownBubble, onMentionClick);
@@ -2680,118 +2774,6 @@ function MessageBlockInner({
   // A turn that failed before it wrote anything: the error tail stands alone,
   // without a "> michi" label over an empty body.
   const emptyFailedReply = !isUser && !!isErrorTail && !m.streaming && isEmptyReply(m) && !subagents?.length;
-  const plainEditor = () => (
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-      <div className="terminal-message-user-editing">
-        <textarea
-          ref={editAreaRef}
-          className="user-edit-area"
-          aria-label="Edit message"
-          value={editText}
-          onChange={(e) => setEditText(e.target.value)}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              if (turnRunning) return;
-              const trimmed = editText.trim();
-              if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
-              else cancelEdit();
-            }
-          }}
-          spellCheck={false}
-        />
-        <div className="user-edit-footer">
-          <button className="user-edit-action" onClick={cancelEdit}>
-            Cancel <kbd>Esc</kbd>
-          </button>
-          <span className="user-edit-hint" id={`${editHintId}-edit`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
-          <button
-            className="user-edit-action"
-            aria-disabled={turnRunning || undefined}
-            aria-describedby={turnRunning ? `${editHintId}-edit` : undefined}
-            onClick={() => {
-              if (turnRunning) return;
-              const trimmed = editText.trim();
-              if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
-              else cancelEdit();
-            }}
-          >
-            Resend <kbd>{kbd('mod', 'enter')}</kbd>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-  const plainBubble = () => (
-    <div style={ownBubble ? { display: 'flex', justifyContent: 'flex-end' } : undefined}>
-      <div
-        className={`terminal-message ${ownBubble ? 'terminal-message-user' : 'terminal-message-system'}`}
-        lang={lang}
-        data-density={density}
-        onClick={onMentionClick ? (e) => {
-          const chip = (e.target as HTMLElement).closest('[data-mention]');
-          if (chip) {
-            const el = chip as HTMLElement;
-            const name = el.dataset.mention!;
-            const kind = el.dataset.mentionKind ?? 'context';
-            // A chat's node id, or a page's id (kind 'page').
-            const refId = el.dataset.nodeId ?? el.dataset.pageId;
-            onMentionClick(name, kind, refId);
-          }
-        } : undefined}
-        style={{
-          fontFamily: 'var(--ui-font)',
-          lineHeight: 'var(--message-body-leading)',
-          letterSpacing: 0,
-          color: 'var(--term-fg)',
-          wordBreak: 'break-word',
-        }}
-      >
-        {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
-        {handedOver && <div className="terminal-message-thread-source">From <TodayItemLink itemId={handedOver.itemId} /></div>}
-        {m.blockAnswer?.title && <div className="terminal-message-thread-source">{m.blockAnswer.title}</div>}
-        {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
-        {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
-        {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
-        {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} origin={quoteOrigin} onOpenOrigin={onOpenQuoteOrigin} />}
-        {m.attachments && m.attachments.length > 0 && (
-          <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
-        )}
-        {m.streaming ? (
-          <MarkdownContent
-            text={userMarkdown(m.text)}
-            size="sm"
-            className={isDark ? 'prose-invert' : ''}
-            features={userFeatures}
-          />
-        ) : reviewHead !== undefined ? (
-          <ReviewPromptText
-            text={m.text}
-            head={reviewHead}
-            renderText={(text) => (
-              <MarkdownContent
-                text={userMarkdown(text)}
-                size="sm"
-                className={isDark ? 'prose-invert' : ''}
-                features={userFeatures}
-              />
-            )}
-          />
-        ) : (
-          <CollapsibleUserText contentKey={m.text}>
-            <MarkdownContent
-              text={userMarkdown(m.text)}
-              size="sm"
-              className={isDark ? 'prose-invert' : ''}
-              features={userFeatures}
-            />
-          </CollapsibleUserText>
-        )}
-      </div>
-    </div>
-  );
   const contents = (
     <>
       <BranchQuoteMarks anchors={quoteAnchors} replyQuotes={replyQuotes} onOpenBranch={onOpenBranch}>
@@ -2822,15 +2804,73 @@ function MessageBlockInner({
         <AnimatePresence initial={false}>
         <UserMessageLayer key={editing && personMessage ? 'editor' : 'message'}>
         {editing && personMessage ? (
-          // An answer to a card is changed on that card again, not as the text it sent.
-          m.blockAnswer
-            ? <BlockAnswerEditor message={m} note={turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT} blocked={turnRunning}
-                onSave={(text) => onEditSave?.(text)} onCancel={cancelEdit} plain={plainEditor()} />
-            : plainEditor()
-        ) : personMessage && m.blockAnswer ? (
-          // An answer to a card a reply showed (show_blocks) reads as the answer, not as the text it sent.
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <BlockAnswerMessage message={m} lang={lang} onEdit={onEdit} plain={plainBubble()} />
+            <div className="terminal-message-user-editing">
+              <textarea
+                ref={editAreaRef}
+                className="user-edit-area"
+                aria-label="Edit message"
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    if (turnRunning) return;
+                    const trimmed = editText.trim();
+                    if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
+                    else cancelEdit();
+                  }
+                }}
+                spellCheck={false}
+              />
+              <div className="user-edit-footer">
+                <button className="user-edit-action" onClick={cancelEdit}>
+                  Cancel <kbd>Esc</kbd>
+                </button>
+                <span className="user-edit-hint" id={`${editHintId}-edit`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
+                <button
+                  className="user-edit-action"
+                  aria-disabled={turnRunning || undefined}
+                  aria-describedby={turnRunning ? `${editHintId}-edit` : undefined}
+                  onClick={() => {
+                    if (turnRunning) return;
+                    const trimmed = editText.trim();
+                    if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
+                    else cancelEdit();
+                  }}
+                >
+                  Resend <kbd>{kbd('mod', 'enter')}</kbd>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : blockAnswerWords && m.blockAnswer ? (
+          // An answer to a block a reply showed (show_blocks): the block itself
+          // shows what was picked, so the message is one line, its text a click away.
+          // Its words follow the card's: Chinese for a Chinese title.
+          <div className="t-block-answer">
+            <FoldLine
+              className="t-block-answer__line"
+              lead={<span className="t-block-answer__mark" aria-hidden>↳</span>}
+              open={answerOpen}
+              onToggle={() => setAnswerOpen((open) => !open)}
+              controls={answerOpen ? foldBodyId : undefined}
+            >
+              {m.blockAnswer.title ? blockAnswerWords.answered(m.blockAnswer.title) : blockAnswerWords.answeredUntitled}
+            </FoldLine>
+            {answerOpen && (
+              <div
+                id={foldBodyId}
+                className="terminal-message terminal-message-user"
+                lang={lang}
+                data-density={density}
+                style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
+              >
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
+              </div>
+            )}
           </div>
         ) : scheduledPrompt ? (
           <ScheduledPrompt text={m.text} lang={lang}>
@@ -2864,7 +2904,74 @@ function MessageBlockInner({
               </div>
             </Reveal>
           </div>
-        ) : plainBubble()}
+        ) : (
+        <div style={ownBubble ? { display: 'flex', justifyContent: 'flex-end' } : undefined}>
+          <div
+            className={`terminal-message ${ownBubble ? 'terminal-message-user' : 'terminal-message-system'}`}
+            lang={lang}
+            data-density={density}
+            onClick={onMentionClick ? (e) => {
+              const chip = (e.target as HTMLElement).closest('[data-mention]');
+              if (chip) {
+                const el = chip as HTMLElement;
+                const name = el.dataset.mention!;
+                const kind = el.dataset.mentionKind ?? 'context';
+                // A chat's node id, or a page's id (kind 'page').
+                const refId = el.dataset.nodeId ?? el.dataset.pageId;
+                onMentionClick(name, kind, refId);
+              }
+            } : undefined}
+            style={{
+              fontFamily: 'var(--ui-font)',
+              lineHeight: 'var(--message-body-leading)',
+              letterSpacing: 0,
+              color: 'var(--term-fg)',
+              wordBreak: 'break-word',
+            }}
+          >
+            {(m.threadMessage || m.companionSend) && <ThreadMessageSourceLine message={m} freshContext={freshContext} onMentionClick={onMentionClick} />}
+            {handedOver && <div className="terminal-message-thread-source">From {handedOver.kind === 'today' ? <TodayItemLink itemId={handedOver.itemId} />
+              : <SpawnParentLink fromNodeId={handedOver.fromNodeId} fromTitle={handedOver.fromTitle} onMentionClick={onMentionClick} />}</div>}
+            {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
+            {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
+            {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
+            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} origin={quoteOrigin} onOpenOrigin={onOpenQuoteOrigin} />}
+            {m.attachments && m.attachments.length > 0 && (
+              <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
+            )}
+            {m.streaming ? (
+              <MarkdownContent
+                text={userMarkdown(m.text)}
+                size="sm"
+                className={isDark ? 'prose-invert' : ''}
+                features={userFeatures}
+              />
+            ) : reviewHead !== undefined ? (
+              <ReviewPromptText
+                text={m.text}
+                head={reviewHead}
+                renderText={(text) => (
+                  <MarkdownContent
+                    text={userMarkdown(text)}
+                    size="sm"
+                    className={isDark ? 'prose-invert' : ''}
+                    features={userFeatures}
+                  />
+                )}
+              />
+            ) : (
+              <CollapsibleUserText contentKey={m.text}>
+                <MarkdownContent
+                  text={userMarkdown(m.text)}
+                  size="sm"
+                  className={isDark ? 'prose-invert' : ''}
+                  features={userFeatures}
+                />
+              </CollapsibleUserText>
+            )}
+          </div>
+        </div>
+        )}
         </UserMessageLayer>
         </AnimatePresence>
         </div>
@@ -2893,7 +3000,8 @@ function MessageBlockInner({
           {/* Earlier runs keep their columns while the tail drains. Each run also
               sees its own backlog in the commit that updates its markdown. */}
           <MarkdownTableLiveContext.Provider value={!!m.streaming || !!hideActions}>
-          {showThoughts && m.plan && m.plan.length > 0 && (
+          {/* One list per reply: the agent's own steps take the runtime's plan's place. */}
+          {showThoughts && m.plan && m.plan.length > 0 && !(showSteps && hasSteps(m.blocks ?? [], m.toolCalls)) && (
             <TermPlanBlock entries={m.plan} />
           )}
           {!hasAssistantBlocks(m) && showThoughts && m.thought && (
@@ -2907,6 +3015,7 @@ function MessageBlockInner({
               m={m}
               isDark={isDark}
               showThoughts={showThoughts}
+              showSteps={showSteps}
               subagents={subagents}
               runtimeId={runtimeId}
               onSmoothingChange={onVisibleSmoothingChange}
@@ -2993,7 +3102,7 @@ function MessageBlockInner({
       {!isUser && changesReceipt && workspaceId !== undefined && (
         <DiffReceipt message={m} workspaceId={workspaceId} enter={changesReceiptEnters} />
       )}
-      {!isUser && rosterSubagents && <MessageSubagents subagents={rosterSubagents} />}
+      {!isUser && rosterSubagents && rosterCard && <AtWorkCard nodeId={nodeId ?? null} workspaceId={workspaceId} agents={rosterSubagents} />}
       {!(m.streaming || hideActions || runContinues || editing || confirmRetry) && (
         isUser ? (
           // In a pane transcript the row floats under the message, over the
@@ -3098,18 +3207,6 @@ function sameItems<T>(a: readonly T[] | undefined, b: readonly T[] | undefined):
   return a.length === b.length && a.every((item, i) => item === b[i]);
 }
 
-/**
- * The inline roster is rebuilt with each stream chunk: the same agents in
- * the same tones are the same roster. MessageSubagentsMeta reads each
- * agent's live tone itself.
- */
-function sameRoster(a: readonly SubagentInfo[] | undefined, b: readonly SubagentInfo[] | undefined): boolean {
-  if (a === b) return true;
-  if (!a?.length || !b?.length) return !a?.length && !b?.length;
-  return a.length === b.length
-    && a.every((agent, i) => agent.sessionId === b[i].sessionId && subagentTone(agent) === subagentTone(b[i]));
-}
-
 function childAnchorsEqual(
   a: MessageBlockProps['turnAnchors'],
   b: MessageBlockProps['turnAnchors'],
@@ -3147,6 +3244,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.index === next.index &&
   prev.isDark === next.isDark &&
   prev.showThoughts === next.showThoughts &&
+  !!prev.showSteps === !!next.showSteps &&
   prev.density === next.density &&
   !!prev.onRetry === !!next.onRetry &&
   prev.retryModels === next.retryModels &&
@@ -3196,6 +3294,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   !!prev.actionsAtRest === !!next.actionsAtRest &&
   prev.followUpsToggle === next.followUpsToggle &&
   sameRoster(prev.rosterSubagents, next.rosterSubagents) &&
+  !!prev.rosterCard === !!next.rosterCard &&
   prev.highlight === next.highlight,
   // `fresh` is left out on purpose: it is read on mount only and turns false
   // a second later, which must not re-render every recent message. So is

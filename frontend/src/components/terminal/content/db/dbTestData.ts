@@ -179,8 +179,9 @@ export function applyOpsLocally(db: MichiDatabase, ops: readonly MichiDbEditOp[]
         const i = colAt(op.id);
         if (i < 0) break;
         const c = columns[i];
-        // A built-in column's name, type and options are the thread's; only its width is layout.
-        const patch = c.builtin ? (op.patch.width !== undefined ? { width: op.patch.width } : {}) : op.patch;
+        // A built-in column's name, type and options are the thread's; only its width and lines are layout.
+        const { width, lines } = op.patch;
+        const patch = c.builtin ? { ...(width === undefined ? {} : { width }), ...(lines === undefined ? {} : { lines }) } : op.patch;
         columns = columns.map((x, j) => (j === i ? { ...x, ...patch } : x));
         break;
       }

@@ -4,8 +4,8 @@ import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 // A send bumps its thread's lastActiveAt (touch-tree) and sortTrees puts the
 // thread first in its workspace (design-ba/g3 #sec-resort, approved
-// 2026-11-30): in the sidebar's By-workspace list and in the Workspaces table
-// sorted by Last, the rows between glide to their new places over DUR.move on
+// 2026-11-30): in the sidebar's By-workspace list and in the Workspaces
+// list by Last used, the rows between glide to their new places over DUR.move on
 // EASE.drawer, land at once when the pointer is over the list (MO-02, TR-28),
 // and land at once under reduced motion (MO-15).
 
@@ -145,11 +145,11 @@ for (const trigger of ['os', 'setting']) test(`under reduced motion (${trigger})
   expect(path(frames, 'newest').length, 'one jump, no frames between').toBeLessThanOrEqual(2);
 });
 
-// The Workspaces table, sorted by Last: a reply arriving in a thread (a
+// The Workspaces list by Last used: a reply arriving in a thread (a
 // turn_start frame on the background feed, whose messages carry a new
 // createdAt) moves its workspace up.
-const TABLE_ROWS = '.terminal-content-col tbody tr[data-testid^="workspace-table-row-"]';
-const tableWorkspace = (id: string, name: string, at: number) => ({
+const LIST_ROWS = '.terminal-content-col [data-testid^="workspace-list-row-"]';
+const listWorkspace = (id: string, name: string, at: number) => ({
   workspace: { id, name, active_tree_id: `tree-${id}`, created_at: at },
   trees: [{ id: `tree-${id}`, workspace_id: id, root_node_id: `node-${id}`, name: `${name} thread`, created_at: at, last_active_at: at }],
   nodes: [{ id: `node-${id}`, kind: 'chat', workspace_id: id, tree_id: `tree-${id}`, acp_session_id: `node-${id}`, runtime_id: 'mock', title: `${name} thread`, status: 'idle', created_at: at }],
@@ -161,7 +161,7 @@ const tableWorkspace = (id: string, name: string, at: number) => ({
   artifacts: [],
 });
 
-async function bootTable(page: Page) {
+async function bootList(page: Page, thirdName = 'Gamma') {
   let deliver!: (body: string) => void;
   const feed = new Promise<string>((resolve) => { deliver = resolve; });
   await page.addInitScript(() => {
@@ -169,7 +169,7 @@ async function bootTable(page: Page) {
     localStorage.setItem('michi:migrated', '1');
   });
   await installMockApi(page, {
-    workspaces: [tableWorkspace('first', 'Alpha', 3_000_000), tableWorkspace('second', 'Beta', 2_000_000), tableWorkspace('third', 'Gamma', 1_000_000)],
+    workspaces: [listWorkspace('first', 'Alpha', 3_000_000), listWorkspace('second', 'Beta', 2_000_000), listWorkspace('third', thirdName, 1_000_000)],
     backgroundFeed: (connection) => (connection === 1 ? feed : ': keepalive\n\n'),
     custom: async (route) => {
       const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
@@ -182,7 +182,7 @@ async function bootTable(page: Page) {
   await page.goto('/');
   await expect(page.locator('.home-page')).toBeVisible();
   await page.keyboard.press('ControlOrMeta+O');
-  await expect(page.locator(TABLE_ROWS)).toHaveCount(3);
+  await expect(page.locator(LIST_ROWS)).toHaveCount(3);
   // A reply from the agent in one thread: its turn starts, says a word and ends.
   return (id: string) => {
     const nodeId = `node-${id}`;
@@ -192,44 +192,43 @@ async function bootTable(page: Page) {
   };
 }
 
-const tableOrder = (page: Page) => page.locator(TABLE_ROWS).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.replace('workspace-table-row-', '')));
+const listOrder = (page: Page) => page.locator(LIST_ROWS).evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')!.replace('workspace-list-row-', '')));
 
-test('a reply in a thread moves its workspace up the Workspaces table by Last: the rows glide', async ({ page }) => {
-  const deliver = await bootTable(page);
-  expect(await tableOrder(page)).toEqual(['first', 'second', 'third']);
+test('a reply in a thread moves its workspace up the Workspaces list by Last used: the rows glide', async ({ page }) => {
+  const deliver = await bootList(page);
+  expect(await listOrder(page)).toEqual(['first', 'second', 'third']);
   // The pointer rests on the sidebar.
   await page.mouse.move(120, 600);
-  const read = await record(page, TABLE_ROWS, 'data-testid');
+  const read = await record(page, LIST_ROWS, 'data-testid');
   deliver('third');
-  await expect.poll(() => tableOrder(page)).toEqual(['third', 'first', 'second']);
-  await settled(page, TABLE_ROWS);
+  await expect.poll(() => listOrder(page)).toEqual(['third', 'first', 'second']);
+  await settled(page, LIST_ROWS);
   await page.waitForTimeout(100);
   const frames = await read();
-  const risen = path(frames, 'workspace-table-row-third');
+  const risen = path(frames, 'workspace-list-row-third');
   expect(risen.length, 'frames between the two places').toBeGreaterThanOrEqual(4);
   risen.slice(1).forEach((top, i) => expect(top, `frame ${i + 1} moves one way`).toBeLessThanOrEqual(risen[i]));
-  expect(path(frames, 'workspace-table-row-first').length, 'the row above it glides down').toBeGreaterThanOrEqual(4);
+  expect(path(frames, 'workspace-list-row-first').length, 'the row above it glides down').toBeGreaterThanOrEqual(4);
 });
 
-test('the Workspaces table re-sorts at once under the pointer', async ({ page }) => {
-  const deliver = await bootTable(page);
-  const over = await page.locator(TABLE_ROWS).first().boundingBox();
+test('the Workspaces list re-sorts at once under the pointer', async ({ page }) => {
+  const deliver = await bootList(page);
+  const over = await page.locator(LIST_ROWS).first().boundingBox();
   await page.mouse.move(over!.x + over!.width / 2, over!.y + over!.height / 2);
-  const read = await record(page, TABLE_ROWS, 'data-testid');
+  const read = await record(page, LIST_ROWS, 'data-testid');
   deliver('third');
-  await expect.poll(() => tableOrder(page)).toEqual(['third', 'first', 'second']);
+  await expect.poll(() => listOrder(page)).toEqual(['third', 'first', 'second']);
   await page.waitForTimeout(300);
-  expect(path(await read(), 'workspace-table-row-third').length, 'one jump, no frames between').toBeLessThanOrEqual(2);
+  expect(path(await read(), 'workspace-list-row-third').length, 'one jump, no frames between').toBeLessThanOrEqual(2);
 });
 
-test('a sort the user changes re-renders the Workspaces table in one frame', async ({ page }) => {
-  await bootTable(page);
+test('a sort the user changes re-renders the Workspaces list in one frame', async ({ page }) => {
+  await bootList(page, 'Aardvark');
   await page.mouse.move(120, 600);
-  const read = await record(page, TABLE_ROWS, 'data-testid');
-  // Alpha, Beta, Gamma are already in Name order: the first click changes nothing, the second reverses it.
-  await page.getByRole('button', { name: /^Name/ }).click();
-  await page.getByRole('button', { name: /^Name/ }).click();
-  await expect.poll(() => tableOrder(page)).toEqual(['third', 'second', 'first']);
+  const read = await record(page, LIST_ROWS, 'data-testid');
+  await page.getByRole('button', { name: 'Last used' }).click();
+  await page.getByRole('menuitemradio', { name: 'Name' }).click();
+  await expect.poll(() => listOrder(page)).toEqual(['third', 'first', 'second']);
   await page.waitForTimeout(300);
-  expect(path(await read(), 'workspace-table-row-third').length, 'one jump, no frames between').toBeLessThanOrEqual(2);
+  expect(path(await read(), 'workspace-list-row-third').length, 'one jump, no frames between').toBeLessThanOrEqual(2);
 });

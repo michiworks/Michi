@@ -1,6 +1,6 @@
 /**
  * ⌘K in Bot mode (owner decision D13): a Bot's conversation opens in Bot
- * mode (its task in the current Bot's right panel) instead of as a pane.
+ * mode (its task's page beside the Bot it belongs to) instead of as a pane.
  * From any other area it goes to revealNode alone, which opens it in the
  * Bots area (owner 2026-12-18). Every other row, and every row while Bots
  * is off, opens as it always has.
@@ -39,6 +39,9 @@ vi.mock('../../state/chatStore', () => ({
     { id: 'chat-2', title: 'Pricing', projectId: 'workspace-2', projectName: 'Workspace B' },
   ],
 }));
+// The two sets a conversation row's state reads, as the sidebar's rows do: none here.
+vi.mock('../../state/runningWork', () => ({ useRunningWorkNodeIds: () => new Set<string>() }));
+vi.mock('../../state/attention/waitingNodes', () => ({ useWaitingOnYouNodeIds: () => new Set<string>() }));
 vi.mock('../../state/prefs', () => ({
   usePrefsContext: () => null, usePrefs: () => ({ prefs: store.prefs, setPref: vi.fn() }) }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
@@ -56,7 +59,7 @@ beforeEach(() => {
   store.searchNodes = [];
 });
 
-const input = () => screen.getByPlaceholderText('Search chats, commands, messages…');
+const input = () => screen.getByPlaceholderText('Find or do anything');
 const pick = (name: string) => {
   fireEvent.change(input(), { target: { value: name } });
   fireEvent.click(screen.getByText(paletteRow(name)).closest('li')!);
@@ -95,7 +98,8 @@ describe('CommandPalette in Bot mode', () => {
     render(<CommandPalette activePage="bots" setPage={vi.fn()} onClose={vi.fn()} />);
     fireEvent.change(input(), { target: { value: 'blur' } });
     const activeRow = () => document.querySelector('[data-active="true"]')?.textContent ?? '';
-    for (let i = 0; i < 20 && activeRow() !== 'blur the input first'; i += 1) fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    // The conversation's one row shows the sentence, and opens it.
+    for (let i = 0; i < 20 && !activeRow().includes('blur the input first'); i += 1) fireEvent.keyDown(input(), { key: 'ArrowDown' });
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(store.openBotConversation).toHaveBeenCalledWith('task-session', { messageId: 'm2' });
     expect(store.revealNode).not.toHaveBeenCalled();

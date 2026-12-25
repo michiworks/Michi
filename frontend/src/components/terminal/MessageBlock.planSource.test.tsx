@@ -336,6 +336,19 @@ describe('MessageBlock: who sent the input', () => {
     expect(onMentionClick).toHaveBeenCalledWith('Demo video plan', 'node', 'n-parent');
   });
 
+  it('shows the task of an agent opened as a chat as its first message, under the chat it came from', () => {
+    const onMentionClick = vi.fn();
+    const { container, getByRole, getByText, queryByRole } = renderMessage(
+      { id: 'u-self-n3-t1', text: 'Count the notes.', startedFrom: { kind: 'thread', fromNodeId: 'n-parent', fromTitle: 'Notes', agentRun: true } },
+      { onEdit: vi.fn(), onMentionClick },
+    );
+    expect(getByText('Count the notes.').closest('.terminal-message-user')).toBeTruthy();
+    expect(container.querySelector('.terminal-message-thread-source')?.textContent).toBe('From Notes');
+    expect(queryByRole('button', { name: /Edit and resend/ })).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'Notes' }));
+    expect(onMentionClick).toHaveBeenCalledWith('Notes', 'node', 'n-parent');
+  });
+
   it('keeps the same handoff text in a bubble when the person sends it', () => {
     const text = 'Background Agent work reached its Watch condition.';
     const { getByText, getByRole } = renderMessage({ text }, { onEdit: vi.fn() });

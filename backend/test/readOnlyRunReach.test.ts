@@ -36,7 +36,7 @@ describe('a read-only Run\'s reach', () => {
       'without a skill folder in it, the whole folder');
   });
 
-  it('denies credential stores a variable moved, and, for a Run going online, the secret-named files of its cwd', () => {
+  it('denies credential stores a variable moved, and, for a Run going online, the secret-named files of its cwd', async () => {
     assert.deepEqual(relocatedCredentialPaths({ CODEX_HOME: '/opt/codex', CLAUDE_CONFIG_DIR: '/opt/claude', AWS_SHARED_CREDENTIALS_FILE: '/opt/aws/creds',
       AWS_CONFIG_FILE: 'relative/config', KUBECONFIG: `/k/one${path.delimiter}/k/two` }), ['/opt/codex/auth.json', '/opt/claude/.credentials.json', '/opt/aws/creds', '/k/one', '/k/two']);
     const moved = path.join(fx.realHome, 'elsewhere', 'auth.json');
@@ -47,13 +47,28 @@ describe('a read-only Run\'s reach', () => {
     const vendored = path.join(fx.worktree, 'node_modules', 'pkg', '.env');
     for (const file of [env, key, vendored]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'placeholder'); }
     try {
-      const online = readOnlyRunReach(fx.worktree, fx.sources, { secretFiles: true });
+      const online = readOnlyRunReach(fx.worktree, fx.sources, await secretFilesUnder(fx.worktree));
       assert.equal(online.secretFilesComplete, true);
       assert.ok(online.deniedPaths.includes(canonicalPath(env)) && online.deniedPaths.includes(canonicalPath(key)));
       assert.ok(!online.deniedPaths.includes(canonicalPath(vendored)), 'dependencies are not scanned');
       assert.ok(!readOnlyRunReach(fx.worktree, fx.sources).deniedPaths.includes(canonicalPath(env)), 'an offline Run is not scanned');
-      assert.equal(secretFilesUnder(fx.worktree, 1).complete, false, 'a scan past its limit says it stopped short');
+      assert.equal((await secretFilesUnder(fx.worktree, 1)).complete, false, 'a scan past its limit says it stopped short');
     } finally { for (const file of [env, key, vendored]) fs.rmSync(file, { force: true }); }
+  });
+
+  it('lets other work run during a secret scan of many folders, and says it is incomplete when one cannot be read', async () => {
+    const root = fs.mkdtempSync(path.join(fx.worktree, 'many-'));
+    for (let i = 0; i < 100; i++) fs.mkdirSync(path.join(root, `folder-${i}`, 'inner'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'folder-7', 'inner', '.env'), 'placeholder');
+    try {
+      let turns = 0;
+      const tick = () => { turns++; next = setImmediate(tick); };
+      let next = setImmediate(tick);
+      const scan = await secretFilesUnder(root).finally(() => clearImmediate(next));
+      assert.deepEqual(scan, { files: [path.join(root, 'folder-7', 'inner', '.env')], complete: true });
+      assert.ok(turns > 0, 'the event loop turned while it scanned');
+      assert.equal((await secretFilesUnder(path.join(root, 'gone'))).complete, false);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
   it('splits Michi\'s data folder around a Run whose worktree is inside it, still denying its secrets', () => {
@@ -75,6 +90,36 @@ describe('a read-only Run\'s reach', () => {
     assert.ok(!inside.deniedPaths.includes(path.join(michi, 'package.json')));
     assert.notEqual(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'package.json') }).reach, 'denied');
     assert.equal(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'agent-runs', 'worktrees', 'other-run', 'package.json') }).reach, 'denied');
+  });
+
+  it('leaves the package.json of each npm workspace beside a Run\'s worktree readable, and nothing else in it', () => {
+    // npm reads the package.json above the Run's and the one of every workspace it names; a denied one stops it (EACCES).
+    const michi = path.join(fx.realHome, '.michi');
+    const cwd = path.join(michi, 'agent-runs', 'worktrees', 'this-run');
+    const linked = path.join(fx.outside, 'linked-workspace');
+    const original = fs.readFileSync(path.join(michi, 'package.json'));
+    fs.mkdirSync(cwd, { recursive: true });
+    for (const dir of [path.join(michi, 'frontend', 'src'), path.join(michi, 'not-a-workspace'), linked]) fs.mkdirSync(dir, { recursive: true });
+    fs.symlinkSync(linked, path.join(michi, 'linked'));
+    for (const file of ['frontend/package.json', 'frontend/.env', 'not-a-workspace/package.json', 'linked/package.json']) fs.writeFileSync(path.join(michi, file), '{}');
+    const deniedWith = (manifest: string) => {
+      fs.writeFileSync(path.join(michi, 'package.json'), manifest);
+      return readOnlyRunReach(cwd, fx.sources).deniedPaths;
+    };
+    try {
+      const denied = deniedWith(JSON.stringify({ workspaces: ['frontend', 'linked', 'missing', 'agent-runs', 7] }));
+      assert.ok(!denied.includes(path.join(michi, 'frontend')) && !denied.includes(path.join(michi, 'frontend', 'package.json')));
+      for (const entry of ['frontend/src', 'frontend/.env', 'not-a-workspace', 'linked', 'data.db', 'agent-runs/worktrees/other-run']) {
+        assert.ok(denied.includes(path.join(michi, entry)), entry);
+      }
+      assert.ok(!denied.some((entry) => entry.startsWith(path.join(michi, 'linked') + path.sep)), 'bwrap cannot mount under a linked folder');
+      assert.ok(!deniedWith('{"workspaces":{"packages":["frontend"]}}').includes(path.join(michi, 'frontend')), 'the object form npm also takes');
+      for (const manifest of ['{}', 'null', 'not json']) assert.ok(deniedWith(manifest).includes(path.join(michi, 'frontend')), manifest);
+    } finally {
+      fs.writeFileSync(path.join(michi, 'package.json'), original);
+      for (const entry of ['frontend', 'not-a-workspace', 'linked']) fs.rmSync(path.join(michi, entry), { recursive: true, force: true });
+      fs.rmSync(linked, { recursive: true, force: true });
+    }
   });
 
   it('reads its cwd; refuses credentials however a file tool names them; asks outside; frees the places the user named', () => {

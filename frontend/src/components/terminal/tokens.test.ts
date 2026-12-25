@@ -181,7 +181,7 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
   });
 
   it('reads the accent button ink (the surface) on its accent fill', () => {
-    // Counts, an on switch, a tick; and .ui-btn--primary / .t-action-btn.is-primary on the phone layout.
+    // Counts, an on switch, a tick.
     expect(contrastRatio(p.surface, p.accent)).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -227,10 +227,11 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     }
   });
 
-  it('runs in the palette’s own accent, or in a hue of its own where the accent is the ink', () => {
-    if (p.accent === p.fg) {
+  it('runs in the palette’s own accent, or in a hue of its own where the accent is the ink or reads as failed', () => {
+    if (p.accent === p.fg || name === 'bone') {
       // White and Black: ink-coloured running read as body text at the ink's
-      // full contrast, so running takes a hue apart from the text and the other states.
+      // full contrast. Bone: its rust dot read as failed (owner 2026-12-24).
+      // Running takes a hue apart from the text and the other states.
       for (const [state, hue] of Object.entries({ text: p.fg, tools: p.mauve, waiting: p.select, done: p.digest, failed: p.danger })) {
         expect(apartForEveryone(p.run, hue), `running vs ${state}`).toBeGreaterThanOrEqual(8);
       }
@@ -362,8 +363,8 @@ describe('the primary button', () => {
 });
 
 describe('the accent button', () => {
-  // An accent fill that carries ink: counts, an on switch, a tick, Mantine's filled primary, and the
-  // primary button on the phone layout (index.css). The desktop's primary button is the block above.
+  // An accent fill that carries ink: counts, an on switch, a tick, Mantine's filled primary. The primary
+  // button, on the desktop and the phone, is the block above.
   /** The sRGB channels, unrounded, of a `#hex` or of a `color-mix(in srgb, A N%, #b)` whose A is either. */
   function channelsOf(color: string): number[] {
     const mix = color.match(/^color-mix\(in srgb, (.+) (\d+)%, (#[0-9a-f]{6})\)$/i);
@@ -538,17 +539,6 @@ describe('Bot colors', () => {
   });
 });
 
-describe('Bot task states', () => {
-  // A Bot task's running words take --term-mid and its failed words --term-danger-text
-  // (bots/botTasks.css, checked by botTasks.css.test.js); the spinner alone is in --term-run.
-  // In the running hue they sat 17 from Bone's failed crimson and read as one.
-  it.each(Object.entries(PALETTES))('keeps a running task’s words apart from a failed one’s on %s', (name, p) => {
-    const vars = cssVarsFor(name as keyof typeof PALETTES, p.accent);
-    const failed = resolveMix(vars['--term-danger-text']);
-    expect(deltaE2000(linearAs(vars['--term-mid'], 'normal'), linearAs(failed, 'normal'))).toBeGreaterThanOrEqual(20);
-  });
-});
-
 describe('chart series', () => {
   const hex = (value: string): string => {
     if (value.startsWith('#')) return value;
@@ -616,6 +606,24 @@ describe('dialogs over their scrim', () => {
     const own = { alt: p.alt, alt2: p.alt2, line: p.line, 'line-s': p.lineS, 'accent-f': p.accentF, 'mauve-f': p.mauveF };
     for (const [key, color] of Object.entries(own)) {
       expect(contrastRatio(vars[`--term-dialog-${key}`], surface)).toBeGreaterThanOrEqual(contrastRatio(color, p.surface) - 0.01);
+    }
+  });
+});
+
+describe('fields on the dialog glass', () => {
+  // ui/FormRows.css: a field is the text colour at 6% (10% hovered) over glass that is 88% surface.
+  // The worst thing behind it is solid ink, under the scrim; the blur only ever averages less.
+  it.each(Object.entries(PALETTES))('keeps a %s field\'s words readable whatever lies behind the dialog', (name, p) => {
+    const dark = DARK_PALETTES.has(name as keyof typeof PALETTES);
+    const surface = cssVarsFor(name as keyof typeof PALETTES, p.accent)['--term-dialog-surface'];
+    for (const behind of [p.bg, p.fg]) {
+      const dimmed = dark ? mixSrgb('#000000', behind, 0.42) : mixSrgb(p.fg, behind, 0.2);
+      const glass = mixSrgb(surface, dimmed, 0.88);
+      for (const fill of [0.06, 0.1]) {
+        const field = mixSrgb(p.fg, glass, fill);
+        expect(contrastRatio(p.fg, field)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(p.mid, field)).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 });

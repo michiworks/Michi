@@ -4,7 +4,7 @@
   gap: 6px;
   padding: 0 8px;
   /* The model's name is the toolbar's one ink word, except where the toolbar
-     sets its chips' ink (index.css --composer-chip-ink: the desktop's muted). */
+     sets its chips' ink (index.css --composer-chip-ink: muted). */
   color: var(--composer-chip-ink, var(--term-fg));
 }
 /* The effort dial and a speed tier's bolt after the name: quiet, and never
@@ -44,33 +44,29 @@
 .composer-picker { --picker-row: 34px; -webkit-app-region: no-drag; display: flex; padding: 0; letter-spacing: 0; border-radius: var(--ui-radius); color: var(--term-fg); font-size: var(--fs-md); }
 .composer-picker button, .composer-picker input { font: inherit; letter-spacing: 0; }
 .composer-picker-body { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.composer-picker-frame, .composer-picker-columns { display: flex; flex: 1; min-width: 0; min-height: 0; }
-.composer-picker-panel, .composer-picker-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.composer-picker-frame { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.composer-picker-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 
-/* The rail: favorites, the runtimes, then Pi's providers below one line. */
-.composer-picker-rail { display: flex; flex: 0 0 48px; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0 6px; border-right: 1px solid var(--term-line); overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
-.composer-picker-rail-button { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; background: transparent; border: 0; border-radius: var(--ui-radius); color: var(--term-fg); cursor: pointer; }
-.composer-picker-rail-button[aria-pressed='true'] { background: var(--term-alt2); }
-.composer-picker-rail-gap { flex: 0 0 4px; }
-.composer-picker-rail-line { flex: 0 0 1px; width: 20px; margin: 5px 0; background: var(--term-line); }
+/* The rail: favorites, the runtimes, then Pi's providers below one line. Named, so an initial need not be guessed. */
+.composer-picker-rail { box-sizing: border-box; display: flex; flex: 0 0 134px; flex-direction: column; gap: 1px; padding: 6px; border-right: 1px solid var(--term-line); overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.composer-picker-rail-button { display: flex; align-items: center; gap: 9px; flex: none; height: 32px; padding: 0 8px; background: transparent; border: 0; border-radius: var(--ui-radius); color: var(--term-mid); text-align: left; cursor: pointer; }
+.composer-picker-rail-button[aria-pressed='true'] { background: var(--term-alt2); color: var(--term-fg); }
+.composer-picker-rail-line { flex: 0 0 1px; margin: 5px 8px; background: var(--term-line); }
 .composer-picker-rail[data-fade-top='true'] { mask-image: linear-gradient(to bottom, transparent, black 16px); }
 .composer-picker-rail[data-fade-bottom='true'] { mask-image: linear-gradient(to top, transparent, black 16px); }
 .composer-picker-rail[data-fade-top='true'][data-fade-bottom='true'] { mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 16px), transparent); }
 
-/* One line of titles above both columns, then rows of one height on one grid. */
+/* Beside it: search, the models in rows of one height, then the footer. */
 .composer-picker .michi-menu-search { flex: none; display: flex; align-items: center; gap: 10px; height: 44px; margin: 0; padding: 0 16px; border-bottom: 1px solid var(--term-line); }
 .composer-picker .michi-menu-search input { min-height: 0; height: 20px; padding: 0; font-size: var(--fs-lg); }
 .composer-picker-search-icon { flex: none; color: var(--term-mid); }
-.composer-picker-title { display: flex; flex: none; align-items: center; gap: 6px; height: 32px; padding: 4px 10px 0; color: var(--term-muted); font-size: var(--fs-md); }
-.composer-picker-title-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-picker-main { padding: 0 6px; }
-.composer-picker-content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; position: relative; padding-bottom: 6px; }
+.composer-picker-content { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; position: relative; padding: 6px; }
 
 .composer-picker-model { display: flex; align-items: center; min-width: 0; height: var(--picker-row); padding-right: 6px; border-radius: var(--ui-radius); font-size: var(--fs-lg); }
 .composer-picker-model[data-highlighted='true'] { background: var(--term-hover-bg, var(--term-alt)); }
 .composer-picker-model-select { display: flex; align-items: center; gap: 10px; flex: 1; height: 100%; min-width: 0; padding: 0 0 0 10px; text-align: left; background: transparent; color: inherit; border: 0; cursor: pointer; }
 .composer-picker-model-select:disabled { opacity: .5; cursor: not-allowed; }
-.composer-picker-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-picker-note { margin-left: 7px; color: var(--term-muted); font-size: var(--fs-md); }
 .composer-picker-mark { display: inline-flex; flex: none; color: var(--term-mid); }
 .composer-picker-mark[data-runtime='claude'] { color: #c67f60; }
@@ -87,21 +83,34 @@
 .composer-picker-check { display: inline-flex; justify-content: flex-end; width: 22px; flex: none; color: var(--term-accent-text); }
 .composer-picker-running { width: 5px; height: 5px; flex: none; border-radius: var(--ui-radius-pill); background: var(--term-mid); }
 
-.composer-picker-effort { box-sizing: border-box; display: flex; flex: 0 0 140px; flex-direction: column; min-width: 0; padding: 0 6px 6px; border-left: 1px solid var(--term-line); overflow-y: auto; }
-.composer-picker-effort-level { display: flex; align-items: center; width: 100%; height: var(--picker-row); padding: 0 10px; color: var(--term-fg); font-size: var(--fs-lg); border: 0; background: transparent; border-radius: var(--ui-radius); text-align: left; cursor: pointer; }
-.composer-picker-effort-level > span:first-child { flex: 1; }
-.composer-picker-extras { flex: none; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--term-line); }
-.composer-picker-switch-wrap { display: flex; }
-.composer-picker-switch { display: flex; flex: 1; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: var(--picker-row); padding: 0 6px 0 10px; font-size: var(--fs-lg); color: var(--term-mid); background: transparent; border: 0; border-radius: var(--ui-radius); cursor: pointer; text-align: left; }
-.composer-picker-switch .composer-picker-copy { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The footer: the model in use, its switches, and its effort. One height for every model, so no row moves under the pointer. */
+.composer-picker-footer { box-sizing: border-box; flex: none; height: 94px; padding: 9px 16px 0; border-top: 1px solid var(--term-line); }
+.composer-picker-in-use { display: flex; align-items: center; gap: 10px; height: 24px; font-size: var(--fs-lg); }
+.composer-picker-in-use > .composer-picker-name { flex: 1; min-width: 0; }
+.composer-picker-switch { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 24px; margin-left: 2px; padding: 0; font-size: var(--fs-lg); color: var(--term-muted); background: transparent; border: 0; border-radius: var(--ui-radius); cursor: pointer; }
 .composer-picker-switch[aria-checked='true'] { color: var(--term-fg); }
-.composer-picker-switch .composer-picker-caption { display: none; }
 .composer-picker-switch[data-unavailable='true'] { color: var(--term-mid); }
 .composer-picker-switch[data-unavailable='true'][aria-checked='true'] .ui-switch { background: var(--term-mid); }
-.composer-picker-switch .ui-switch { flex: none; }
+.composer-picker-no-effort { margin: 12px 0 0; color: var(--term-faint); font-size: var(--fs-md); }
+/* A stop sits half a thumb in from the track's ends; its name centres on it. */
+.composer-picker-effort { --thumb: 12px; position: relative; margin-top: 6px; }
+.composer-picker-range, .composer-picker-levels > span { --stop: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--effort)); }
+.composer-picker-range { appearance: none; box-sizing: border-box; display: block; position: relative; z-index: 1; width: 100%; height: 42px; margin: 0; padding: 0 0 20px; background: transparent; cursor: pointer; }
+.composer-picker-range::-webkit-slider-runnable-track { height: 4px; border-radius: var(--ui-radius-pill); background: linear-gradient(to right, var(--term-fg) var(--stop), var(--term-line-s) var(--stop)); }
+.composer-picker-range::-moz-range-track { height: 4px; border-radius: var(--ui-radius-pill); background: linear-gradient(to right, var(--term-fg) var(--stop), var(--term-line-s) var(--stop)); }
+.composer-picker-range::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: 18px; margin-top: -7px; border: 0; border-radius: var(--ui-radius-sm); background: var(--term-fg); box-shadow: 0 0 0 3px var(--term-surface); }
+.composer-picker-range::-moz-range-thumb { width: var(--thumb); height: 18px; border: 0; border-radius: var(--ui-radius-sm); background: var(--term-fg); box-shadow: 0 0 0 3px var(--term-surface); }
+.composer-picker-range:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.composer-picker-range:disabled { opacity: .5; cursor: not-allowed; }
+.composer-picker-levels { position: absolute; right: 0; bottom: 0; left: 0; height: 20px; color: var(--term-faint); font-size: var(--fs-md); line-height: 20px; }
+.composer-picker-levels > span { position: absolute; left: var(--stop); transform: translateX(-50%); white-space: nowrap; }
+.composer-picker-levels > span:first-child { left: 0; transform: none; }
+.composer-picker-levels > span:last-child { right: 0; left: auto; transform: none; }
+.composer-picker-levels > span[data-lit='true'] { color: var(--term-fg); }
 
 .composer-picker-status { margin: 0; padding: 6px 10px; color: var(--term-mid); font-size: var(--fs-md); line-height: 18px; overflow-wrap: anywhere; }
-.composer-picker-error, .composer-picker-group-error { color: var(--term-danger-text); }
+.composer-picker-error { color: var(--term-danger-text); }
+.composer-picker-retry { display: flex; align-items: center; justify-content: space-between; min-height: var(--picker-row); padding: 0 6px 0 10px; color: var(--term-danger-text); font-size: var(--fs-md); }
 .composer-picker-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0; width: 24px; height: 24px; border: 0; background: transparent; border-radius: var(--ui-radius); color: var(--term-mid); cursor: pointer; }
 .composer-picker-skeletons { display: grid; flex: 1; }
 .composer-picker-skeletons > span { display: flex; align-items: center; height: var(--picker-row); padding: 0 10px; }
@@ -112,7 +121,8 @@
   .composer-picker-model:hover .composer-picker-pin { opacity: 1; }
   .composer-picker-pin:hover { color: var(--term-fg); }
   .composer-picker-pin[aria-pressed='true']:hover { color: var(--term-select); }
-  .composer-picker-rail-button:not([aria-pressed='true']):hover, .composer-picker-effort-level:hover, .composer-picker-icon:hover, .composer-picker-switch:hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .composer-picker-rail-button:not([aria-pressed='true']):hover, .composer-picker-icon:hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .composer-picker-switch:hover { color: var(--term-fg); }
 }
 @media (prefers-reduced-motion: reduce) { .composer-picker-running { animation: none; } }
 @media (max-width: 640px) {

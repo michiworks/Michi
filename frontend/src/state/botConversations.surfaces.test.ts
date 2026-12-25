@@ -2,15 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { hydrateBackendWorkspaces } from './chatHydration';
 import type { ChatNodeState, Project, Tree } from './chatTypes';
 import { pickLandingTreeId, pickReopenNodeId } from './conversationVisibility';
-import { selectHomeRecent } from './home/homeRecent';
+import { selectHomeSinceYouLeft, selectHomeStillGoing } from './home/homeNow';
 import { workspaceLastUsedAt } from './home/homeWorkspaceOrder';
 import { reconcileWorkspaceStructure } from './structureMerge';
 import { sidebarPreloadTargets } from './useSidebarPreload';
 
 // Bot conversations (a Bot's main chat, its task sessions, their branches)
-// stay out of what ordinary Michi lists beyond the sidebar too: Home's Jump
-// back in, the landing thread and ⌘\ (owner 2026-12-18). The surfaces that
-// live in components have their case in their own test files.
+// stay out of what ordinary Michi lists beyond the sidebar too: Home's Since
+// you left and Still going, the landing thread and ⌘\ (owner 2026-12-18).
+// The surfaces that live in components have their case in their own test files.
 
 const node = (nodeId: string, over: Partial<ChatNodeState> = {}): ChatNodeState => ({
   nodeId, chatId: null, projectId: 'p1', kind: 'chat', title: nodeId, messages: [], followUps: [], status: 'idle', ...over,
@@ -32,9 +32,13 @@ function world() {
 }
 
 describe('Bot conversations on Home', () => {
-  it('are not among Jump back in’s cards', () => {
+  it('are not among its rows, finished unread or still going', () => {
     const { nodes, project } = world();
-    expect(selectHomeRecent([project], nodes).map((thread) => thread.rootNodeId)).toEqual(['mine']);
+    const unread = { completionSeq: 2, seenCompletionSeq: 1, lastCompletedAt: 5 };
+    const finished = { ...nodes, mine: { ...nodes.mine, ...unread }, main: { ...nodes.main, ...unread } };
+    expect(selectHomeSinceYouLeft([project], finished, null).rows.map((row) => row.nodeId)).toEqual(['mine']);
+    const running = { ...nodes, mine: { ...nodes.mine, status: 'streaming' as const } };
+    expect(selectHomeStillGoing([project], running, new Set()).map((row) => row.nodeId)).toEqual(['mine']);
   });
 
   it('do not count as the person’s use of a workspace', () => {
@@ -42,13 +46,15 @@ describe('Bot conversations on Home', () => {
     expect(workspaceLastUsedAt(project, nodes)).toBe(10);
   });
 
-  it('are not preloaded as Home’s recents', () => {
+  it('are not preloaded as Home’s rows', () => {
     const { nodes, project } = world();
     const elsewhere: Project = { id: 'p2', name: 'Two', createdAt: 1, activeTreeId: 't-b', chatIds: ['b'], edges: [], trees: [tree('t-b', 'b', 5)] };
-    const waiting = (id: string, over: Partial<ChatNodeState> = {}) => node(id, { messagesLoaded: false, messageCount: 1, ...over });
+    // Every thread finished unread, the Bot's two after the person's.
+    const waiting = (id: string, over: Partial<ChatNodeState> = {}) =>
+      node(id, { messagesLoaded: false, messageCount: 1, completionSeq: 2, seenCompletionSeq: 1, lastCompletedAt: id === 'mine' ? 1 : 2, ...over });
     const held = { ...Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, waiting(id, { botId: n.botId })])), b: waiting('b', { projectId: 'p2' }) };
     const prefs = { sidebarExpanded: { workspaces: {}, threads: {}, branches: {} }, workspaceOrder: [], sidebarThreadLimit: 5 };
-    // p2 is on screen; p1 is folded, so only Home's recents and its active thread are read ahead.
+    // p2 is on screen; p1 is folded, so only Home's unread rows and its active thread are read ahead.
     expect(sidebarPreloadTargets([elsewhere, project], held, prefs, 'p2', 1_000).map((target) => target.treeId)).toEqual(['t-mine']);
   });
 });

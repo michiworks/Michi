@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { MaintenanceEnrollmentCheckbox, MaintenanceStatus } from './MaintenanceStatus';
+import { MaintenanceEnrollmentSwitch, MaintenanceStatus } from './MaintenanceStatus';
 import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
 
 const state = vi.hoisted(() => ({
@@ -23,11 +23,12 @@ vi.mock('../../../state/pages/usePageMaintenance', () => ({
 }));
 
 describe('MaintenanceStatus', () => {
-  it('keeps enrollment a labelled native checkbox until the page is created', () => {
+  it('keeps enrollment a switch its words press too', () => {
     const onChange = vi.fn();
-    render(<MaintenanceEnrollmentCheckbox checked={false} onChange={onChange} />);
-    const checkbox = screen.getByRole('checkbox', { name: /Keep up to date from this workspace’s threads/ });
-    fireEvent.click(checkbox);
+    render(<MaintenanceEnrollmentSwitch checked={false} onChange={onChange} />);
+    expect(screen.getByRole('switch', { name: 'Keep up to date from threads' }).getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByText('Keep up to date from threads'));
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith(true);
   });
 

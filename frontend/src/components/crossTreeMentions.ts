@@ -4,16 +4,13 @@ import { findTreeIdForNode } from '../state/tree';
 import { isSidebarConversationNode } from '../state/conversationVisibility';
 import { hasMentionableContent, type CrossTreeGroup } from './mentionItems';
 
-/** Upper bound on cross-tree candidates so the @ popup stays scannable. */
-export const CROSS_TREE_MENTION_CAP = 50;
-
-
 /**
  * Collect @-mentionable nodes from threads OTHER than `excludeTreeId`, grouped
  * by thread and ordered by the thread's `lastActiveAt` descending. Archived
  * threads, deleted nodes, non-chat nodes, empty nodes, page helpers, Meta
- * agent maintenance runs and Bots' conversations are skipped. Total
- * candidates are capped at CROSS_TREE_MENTION_CAP.
+ * agent maintenance runs and Bots' conversations are skipped. All of them are
+ * returned: the menu caps what it lists once it has matched what was typed
+ * (buildAtMentionItems), so typing also finds an old thread.
  *
  * Pass `excludeTreeId: null` to include every thread — the Home composer has
  * no current thread, so every conversation in the workspace is "cross-tree".
@@ -40,15 +37,12 @@ export function collectCrossTreeGroups(
     if (bucket) bucket.push(nd);
     else byTree.set(treeId, [nd]);
   }
-  let totalCount = 0;
   for (const tree of otherTrees) {
-    if (totalCount >= CROSS_TREE_MENTION_CAP) break;
-    const treeNodes = (byTree.get(tree.id) ?? []).slice(0, CROSS_TREE_MENTION_CAP - totalCount);
+    const treeNodes = byTree.get(tree.id) ?? [];
     if (treeNodes.length > 0) {
       const rootNode = nodesMap[tree.rootNodeId];
       const treeTitle = tree.name || rootNode?.title || chatLabel(rootNode) || `Thread ${tree.id.slice(0, 6)}`;
       groups.push({ treeTitle, nodes: treeNodes });
-      totalCount += treeNodes.length;
     }
   }
   return groups;

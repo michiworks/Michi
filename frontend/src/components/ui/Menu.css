@@ -81,10 +81,19 @@
   --m-minHeight: 32px;
   --m-maxHeight: none;
 }
-/* Rows inset by the list padding line up with the palette's prompt row (14px). */
-.michi-menu-scope[data-menu='palette'] {
-  --m-minHeight: 34px;
-  --m-rowX: 8px;
+/* The command palette's rows, which the Pages picker and Move thread wear too
+   (ui/paletteList.tsx; owner 2026-12-23, mocks/michi-k): 40px, regular,
+   in --term-mid, with no glyph before them. A row's words start 20px in (the
+   list's 8px and the row's 12px), on the edge of the input's and the
+   headings'. Start, held under the list, is one of them. */
+.michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) {
+  --m-minHeight: 40px;
+  --m-rowX: 12px;
+  --m-rowY: 0px;
+  --m-fontSize: var(--fs-xl);
+  --m-weight: 400;
+  padding: 0 8px 8px;
+  color: var(--term-mid);
 }
 .michi-menu[data-menu='agents'] {
   --m-width: 480px;
@@ -148,43 +157,72 @@
    list with nothing to scroll that also would not hand the wheel on
    (overscroll-behavior: contain), so the palette never moved. */
 .michi-menu-scope .michi-menu-list { overflow: visible; overscroll-behavior: auto; }
-.michi-menu-scope[data-menu='palette'] { overscroll-behavior: contain; }
+/* A row brought into view stops above the fade; the last one reaches the end, where there is none. */
+.michi-menu-scope[data-menu='palette'] { overscroll-behavior: contain; scroll-padding-bottom: 36px; }
 /* Rows cut off at the palette's lower edge fade out there, until scrolled to the end. */
 .michi-menu-scope[data-menu='palette'][data-clipped] {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
 }
+/* With Start under it the list ends where Start begins, and fades over 18px. */
+.michi-menu-scope[data-menu='palette'][data-start] { padding-bottom: 0; scroll-padding-bottom: 18px; }
+.michi-menu-scope[data-menu='palette'][data-start][data-clipped] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent);
+}
+.palette-start { flex-shrink: 0; overflow: visible; padding-top: 6px; }
+/* The palette's input: 58px, with no prompt before it and no rule under it. */
+.palette-prompt { display: flex; align-items: center; flex-shrink: 0; }
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 58px;
+  padding: 0 20px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--term-fg);
+  caret-color: var(--term-fg);
+  font-family: var(--ui-font);
+  font-size: var(--fs-palette);
+}
+.palette-input::placeholder { color: var(--term-faint); opacity: 1; }
+/* A row keeps its ink when it is the highlighted one: the fill says so. */
+.michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) .ui-menu-item,
+.michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) .ui-menu-item[data-active='true']:not([data-danger='true']) { color: var(--term-mid); }
+.michi-menu-scope[data-menu='palette'] .michi-menu-section { padding: 14px var(--m-rowX) 4px; line-height: 20px; }
+.michi-menu-scope[data-menu='palette'] > ul:first-child > .michi-menu-section { padding-top: 2px; }
 /* The palette's one line when nothing shows: searching, or what found nothing.
    A failed message search says so in danger words, above its Retry row. */
 .palette-empty { padding: 10px var(--m-rowX) 6px; color: var(--term-mid); font-size: var(--m-fontSize); }
 .palette-empty[role='alert'] { color: var(--term-danger-text); }
-/* The typed words inside a row's name. */
-.palette-match { background: none; color: var(--term-accent-text); font-weight: 500; }
-/* Message results, one group per conversation. Space parts the groups; inside
-   one, the conversation's row leads and its snippets read as quieter lines
-   under its name. Parent titles of a branch stay muted before its own. */
-.michi-menu-scope[data-menu='palette'] .palette-result ~ .palette-result { margin-top: 8px; }
-.palette-crumb { color: var(--term-muted); }
-.palette-time { font-variant-numeric: tabular-nums; }
-/* A message snippet under its result is a row of its own, so ↑/↓ reach it;
-   a compact one under a mouse. */
-.michi-menu-scope[data-menu='palette'] .palette-snippet {
-  padding-left: calc(var(--m-rowX) + var(--m-iconSize) + var(--m-gap));
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-  font-weight: 400;
-  line-height: 1.55;
+/* The typed words inside a row's name: bold, in the text colour. */
+.palette-match { background: none; color: var(--term-fg); font-weight: 600; }
+/* A row's end, in the interface's type: the workspace it lives in, then its
+   state or its time, what it is, or its keys. All --term-muted, the caption's
+   own colour: --term-faint is under 4.5:1 for 13px words on the light palettes. */
+.michi-menu-scope[data-menu='palette'] .michi-menu-keys { font-family: inherit; }
+.palette-state { flex-shrink: 0; color: var(--term-muted); font-size: var(--m-captionSize); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.palette-state[data-state='needs-you'] { color: var(--term-waiting-text); }
+/* A message result: one row in two lines. Above, where the conversation hangs
+   and its name, with its workspace and state at the end; below, one sentence
+   that matched and how many more there are. The parents give way first; the
+   name is cut last. */
+.michi-menu-scope[data-menu='palette'] .palette-hit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 1px var(--m-gap);
+  min-height: 58px;
+  padding: 8px var(--m-rowX);
 }
-@media (pointer: fine) {
-  .michi-menu-scope[data-menu='palette'] .palette-result { --m-minHeight: 30px; }
-  .michi-menu-scope[data-menu='palette'] .palette-snippet { --m-minHeight: 24px; --m-rowY: 2px; }
-}
-.palette-more {
-  padding: 0 var(--m-rowX) 2px calc(var(--m-rowX) + var(--m-iconSize) + var(--m-gap));
-  color: var(--term-muted);
-  font-size: var(--fs-sm);
-  font-weight: 400;
-}
+.palette-hit__title { display: flex; min-width: 0; line-height: 21px; color: var(--term-fg); }
+.palette-crumb { flex: 0 9 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--term-muted); }
+.palette-hit__name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.palette-hit__end { display: flex; align-items: baseline; justify-content: flex-end; gap: var(--m-gap); line-height: 21px; white-space: nowrap; }
+.michi-menu-scope[data-menu='palette'] .palette-hit__end .michi-menu-where { max-width: 180px; }
+.palette-hit__line { grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; }
+.palette-more { grid-column: 2; text-align: right; color: var(--term-muted); font-size: var(--m-captionSize); line-height: 18px; font-variant-numeric: tabular-nums; }
 .michi-menu-divider { height: 1px; margin: 4px var(--m-separatorInset); background: var(--term-line); list-style: none; }
 .michi-menu-section { padding: 6px var(--m-rowX) 4px; color: var(--term-muted); font-size: var(--m-captionSize); list-style: none; }
 .michi-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -222,8 +260,6 @@
    caps, each group followed by its verb. Its caller places it. */
 .ui-key-hints { display: flex; align-items: center; gap: 16px; flex-shrink: 0; color: var(--term-muted); font-family: var(--ui-font); font-size: var(--fs-sm); }
 .ui-key-hints kbd { display: inline-block; min-width: 16px; margin-right: 5px; padding: 0 4px; border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 16px; text-align: center; color: var(--term-mid); }
-/* The palette has no title bar: its keys sit in a hint row under the list. */
-.palette-hints { padding: 8px 14px; border-top: 1px solid var(--term-line); }
 /* The / menu: `/name` rows, and the highlighted row's detail beside them
    (under them on a narrow window). The typed part of each name stands out.
    A list with no detail beside it (the /agent picker, a touch screen) fills
@@ -274,7 +310,13 @@
      chooser's, the New workspace dialog's), and in the palette no shortcut at
      a row's end; a result's time stays. */
   .ui-key-hints { display: none; }
-  .michi-menu-scope[data-menu='palette'] .michi-menu-keys:not(.palette-time) { display: none; }
+  .michi-menu-scope[data-menu='palette'] .michi-menu-keys { display: none; }
+  /* The palette on a phone: 46px rows, and a conversation's row without its
+     parents or its workspace. */
+  .palette-input { height: 54px; padding: 0 18px; }
+  .michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) { --m-rowX: 10px; }
+  .michi-menu-scope:is([data-menu='palette'], [data-menu='palette-start']) .ui-menu-item { min-height: 46px; }
+  .palette-crumb, .palette-ws { display: none; }
 }
 /* The context-usage hover reads as a label, not a menu column: hug the content
    and keep the row inset small so it does not double the surface padding. */

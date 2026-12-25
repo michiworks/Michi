@@ -1,6 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ClockIcon, CloseIcon, FolderIcon, MoreIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon, SpinnerIcon, StopIcon } from '../icons';
-import { CompanionGlyph } from '../companion/CompanionGlyph';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ClockIcon, CloseIcon, FolderIcon, MoreIcon, PlayIcon, PlusIcon, SearchIcon, SpinnerIcon, StopIcon } from '../icons';
 import { toast } from 'sonner';
 import { AnimatePresence } from 'motion/react';
 import { menuOpenKey } from '../../ContextMenu';
@@ -18,8 +17,6 @@ import { Button, Switch } from '../../ui/controls';
 import { ErrorDetails } from '../../ui/ErrorDetails';
 import { TrashIconButton } from './TrashControls';
 import { GlyphSwap, LabelSwap } from '../agentBlockMotion';
-import { requestSettings } from '../rail/settingsRequests';
-import { SETTINGS_PAGES } from '../rail/settingsPages';
 import { SearchHighlight } from '../../ui/SearchHighlight';
 import { HoverTip } from '../../ui/Popover';
 import {
@@ -34,15 +31,18 @@ import { entityConnectionId } from '../../../config/backendIdentity';
 import { useScheduledJobs } from '../scheduled/useScheduledJobs';
 import { useBackgroundService } from '../scheduled/useBackgroundService';
 import { ScheduledJobEditor, formValueFromJob, type JobFormValue } from '../scheduled/ScheduledJobEditor';
-import { ScheduledJobDetail, StatusDot } from '../scheduled/ScheduledJobDetail';
+import { ScheduledJobCell, ScheduledJobDetail, StatusDot } from '../scheduled/ScheduledJobDetail';
 import { ScheduledRunPage } from '../scheduled/ScheduledRunPage';
 import { ScheduledJobMenu } from '../scheduled/ScheduledJobMenu';
 import { ScheduledBlockedExecutions } from '../scheduled/ScheduledBlockedExecutions';
 import { openCompanionPanel } from '../../../state/companion/companionPanel';
 import { useCompanionAssistant, useCompanionOff } from '../../../state/companion/companionStore';
-import { useCompanionName } from '../../../state/companion/companionName';
 import { publishCompanionScheduleWorkspace } from '../../../state/companion/companionScreen';
 import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun, useScheduledRoute } from '../scheduled/scheduledNav';
+import { takeNewScheduledJobRequest, useNewScheduledJobRequest } from '../../../state/newScheduledJob';
+import { AskBar } from '../AskBar';
+import { escapeIsForPage } from '../escapeLayers';
+import { useElementWidth } from '../review/useElementWidth';
 import { NEEDS_YOU_LABEL, RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, needsYouReason, relativePastTime, runStatusTone } from '../scheduled/scheduleModel';
 import { jobRowNote, runMarks } from '../scheduled/jobRowNote';
 import { useScheduledJobRead } from '../../../state/scheduledRunNotice';
@@ -59,10 +59,21 @@ import { useBackendConnections } from '../../../state/useBackendConnections';
 
 type EditorState = { job: ScheduledJobDto | null; initial?: JobFormValue } | null;
 
-/** "Create with agent": New job's conversational twin, in the agent's panel. */
-export const CREATE_WITH_AGENT_LABEL = 'Create with agent';
+/** The open job's cell beside the list, in px (owner 2026-12-23). */
+const JOB_CELL_WIDTH = 560;
+/**
+ * The narrowest list that still reads beside the cell: with the page's 36px sides and the row's run, switch and ⋯,
+ * 360px leaves a job's name about 110px, some fifteen letters. Narrower, and the names are cut to a few letters.
+ */
+const JOB_LIST_MIN_WIDTH = 360;
+/** Below this page width (a narrow window, the Michi panel docked beside) the job opens in its dialog instead of the cell. */
+export const JOB_CELL_MIN_PAGE_WIDTH = JOB_LIST_MIN_WIDTH + JOB_CELL_WIDTH;
+/**
+ * How the open job shows: in the cell beside the list; in the list's place, on a phone ('page') or while a page that
+ * had room for the cell is too narrow for both ('solo'); or in the dialog.
+ */
+type JobView = 'cell' | 'solo' | 'page' | 'dialog';
 // Scheduled's settings have one home, in Settings: this page links there, never a copy (UX-SE-03).
-const SETTINGS_LINK_LABEL = `Settings › ${SETTINGS_PAGES.scheduled.label}`;
 const NO_JOB_IDS: readonly string[] = [];
 /** A run's status and time swap in place (LabelSwap) at the right edge of their column, the old and new value sharing one cell. */
 const SWAP_END: React.CSSProperties = { justifyItems: 'end' };
@@ -81,7 +92,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   const connections = useBackendConnections();
   // Each machine runs its own jobs: this computer's and every remote connection's are listed.
   const remoteConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
-  const { jobs: allJobs, machines, scheduler, loading, error, unavailable, refresh, upsert, remove } = useScheduledJobs(remoteConnectionIds);
+  const { jobs: allJobs, machines, loading, error, unavailable, refresh, upsert, remove } = useScheduledJobs(remoteConnectionIds);
   // An unreachable machine stays listed, dimmed, without what it last showed.
   const recoveryIssues = useVisibleRemoteRecoveryIssues();
   const offline = useMemo(() => new Set(recoveryIssues.map((issue) => issue.connectionId)), [recoveryIssues]);
@@ -131,7 +142,6 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
     if (!needle) return jobs;
     return jobs.filter((job) => job.name.toLocaleLowerCase().includes(needle) || job.prompt.toLocaleLowerCase().includes(needle));
   }, [jobs, needle]);
-  const companionName = useCompanionName();
   // Machine by machine (this computer first), then workspace by workspace.
   const sections = useMemo(() => {
     const byWorkspace = new Map<string, ScheduledJobDto[]>();
@@ -166,6 +176,8 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
     }
   }, [detailId, managedIds]);
   const menuJob = menu ? jobs.find((job) => job.id === menu.jobId) ?? null : null;
+  // The ⋯ of the open job's cell, not of its row.
+  const menuInCell = !!menu?.anchor.closest('.sched-cell');
 
   const withBusy = async (job: ScheduledJobDto, verb: string, action: () => Promise<void>) => {
     setBusyJobs((current) => new Set(current).add(job.id));
@@ -190,10 +202,10 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
     // Keep the menu's trigger enabled while confirming so dismissing the
     // dialog can return focus to it. Only the delete request makes the row busy.
     const confirmed = await confirmDialog({
-      title: 'Delete scheduled job?',
+      title: `Delete “${job.name}”?`,
       message: job.visibility === 'scheduled'
-        ? `Delete “${job.name}”? Its runs’ threads, which show only in Scheduled, are deleted with it. Threads you moved to the workspace stay.`
-        : `Delete “${job.name}”? Threads from earlier runs stay in their workspace.`,
+        ? 'Its runs’ threads, which show only in Scheduled, are deleted with it. Threads you moved to the workspace stay.'
+        : 'Threads from earlier runs stay in their workspace.',
       confirmLabel: 'Delete job',
     });
     if (!confirmed) return;
@@ -249,28 +261,83 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   const retryingService = service.busy && retryingServiceError !== null;
   const serviceError = service.error ?? (retryingService ? retryingServiceError : null);
 
-  const serviceRunning = !!service.status?.running || !!scheduler?.serviceMode;
   const total = jobs.length;
   const localTotal = useMemo(() => jobs.filter((job) => entityConnectionId(job.id) === LOCAL_BACKEND_CONNECTION_ID).length, [jobs]);
-  const subtitle = serviceRunning
-    ? 'Runs in the background, even when Michi is closed'
-    : service.available ? 'Runs while Michi is open' : 'Runs while the Michi server is running';
 
-  // "Create with agent" is New job's conversational twin: offered wherever New
-  // job is, it opens the agent's one panel (DESIGN-v2 §1.2). Each message sent
-  // from here tells the agent which workspace a new job goes in by default:
-  // the one New job preselects (§1.3).
+  // A job is made in one line at the page's bottom (owner 2026-12-23), sent to
+  // the agent's one panel (DESIGN-v2 §1.2). Each message sent from here tells
+  // the agent which workspace a new job goes in by default: the one New job
+  // preselects (§1.3).
   const assistant = useCompanionAssistant();
   // Off (Q29), the agent's panel does not open: New job stays.
   const off = useCompanionOff();
-  const agentAvailable = hydrated && !loading && !unavailable && localProjects.length > 0 && assistant.status !== 'unsupported' && !off;
+  const agentPossible = assistant.status !== 'unsupported' && !off;
+  const agentAvailable = hydrated && !loading && !unavailable && localProjects.length > 0 && agentPossible;
   const scheduleWorkspaceId = agentAvailable ? agentWorkspaceId || null : null;
   useEffect(() => {
     publishCompanionScheduleWorkspace(scheduleWorkspaceId);
     return () => publishCompanionScheduleWorkspace(undefined);
   }, [scheduleWorkspaceId]);
+  const phone = usePhoneLayout();
   // The job belongs where it was made (Q14): the agent's one conversation, never a new one per job.
-  const createWithAgent = () => openCompanionPanel({ tab: 'chat', focusComposer: true });
+  // On a phone the panel takes the screen: it does not take the keyboard back up after the send.
+  const createWithAgent = (text: string) => openCompanionPanel({ send: text, focusComposer: !phone });
+  // A panel request carries a page or a block, never a job: the line names the job and its id, for update_scheduled_job.
+  const changeWithAgent = (job: ScheduledJobDto, text: string) => openCompanionPanel({
+    send: `Change the scheduled job “${job.name}” (job id ${job.id}): ${text}`, focusComposer: !phone,
+  });
+  // New job stays in the head only where the line at the bottom is not: the agent is off or cannot make jobs here.
+  // While the list loads and the line may still come, the head waits empty instead of showing a button that leaves.
+  const newJobInHead = !agentAvailable && !(agentPossible && (loading || !hydrated)) && (total > 0 || loading || !hydrated || unavailable);
+
+  // ⌘K's "New scheduled job" opens the form once the list has loaded.
+  const newJobRequested = useNewScheduledJobRequest();
+  const createJobRef = useRef(createJob);
+  createJobRef.current = createJob;
+  useEffect(() => {
+    if (!newJobRequested || loading || !hydrated) return;
+    if (takeNewScheduledJobRequest() && canCreateJob) void createJobRef.current();
+  }, [newJobRequested, loading, hydrated, canCreateJob]);
+
+  // The open job: a cell beside the list where both fit, the list's place on a phone, the dialog otherwise.
+  const runPage = !!(detailJob && detailRunId && !editor);
+  const host = useRef<HTMLDivElement>(null);
+  const hostWidth = useElementWidth(host, !runPage);
+  const openJob = detailJob && !detailRunId ? detailJob : null;
+  const fits = hostWidth >= JOB_CELL_MIN_PAGE_WIDTH;
+  // A job that opened in the cell stays in it when the page narrows under it: the line said at its bottom docks the
+  // Michi panel beside the page, and a dialog coming up then would cover the panel and its approval card. The cell
+  // takes the list's place until there is room for both again.
+  const inCell = useRef(false);
+  if (!openJob || phone) inCell.current = false;
+  else if (hostWidth > 0 && fits) inCell.current = true;
+  // Unmeasured (0), nothing shows yet: the job does not flash as a dialog before it lands in the cell.
+  const jobView: JobView | null = !openJob ? null
+    : phone ? 'page' : hostWidth === 0 ? null : fits ? 'cell' : inCell.current ? 'solo' : 'dialog';
+  const cellJobId = openJob && jobView && jobView !== 'dialog' ? openJob.id : null;
+  // Closing the cell (×, Esc, the phone's back) returns focus to the job's row. The dialog restores focus itself.
+  const lastCellJobId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const closed = lastCellJobId.current;
+    lastCellJobId.current = cellJobId;
+    if (!closed || cellJobId || jobView === 'dialog') return;
+    for (const row of host.current?.querySelectorAll<HTMLElement>('.sched-row[data-job-id]') ?? []) {
+      if (row.dataset.jobId === closed) row.querySelector<HTMLElement>('.trash-row-open')?.focus({ preventScroll: true });
+    }
+  }, [cellJobId, jobView]);
+  // Esc on the page closes the cell: not one a menu, a dialog or the panel beside takes (escapeLayers), and not out of a line being typed.
+  const cellOpen = !!cellJobId;
+  useEffect(() => {
+    if (!cellOpen) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (!escapeIsForPage(event)) return;
+      if (event.target instanceof HTMLInputElement && event.target.value) return;
+      event.preventDefault();
+      openScheduledHome();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cellOpen]);
 
   // A run opens as its conversation, in place of the list.
   if (detailJob && detailRunId && !editor) {
@@ -283,31 +350,23 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
   }
 
   return (
-    <>
-      <div className="terminal-scheduled term-scrollbar" style={{ background: pageBackground('scheduled') }} aria-busy={loading || !hydrated}>
+    <div ref={host} className="sched-host" data-job-view={cellJobId ? jobView ?? undefined : undefined}
+      style={{ '--sched-ground': pageBackground('scheduled') } as React.CSSProperties}>
+      <div className="terminal-scheduled term-scrollbar" style={{ background: pageBackground('scheduled') }} aria-busy={loading || !hydrated}
+        data-ask-bar={agentAvailable ? '' : undefined}>
         <div className="sched-content">
           <header className="sched-heading">
-            <div className="sched-heading-text">
-              <div className="sched-heading-title"><h1>Scheduled</h1>{total > 0 && <span aria-label={plural(total, 'job')}>{total}</span>}</div>
-              <p className="sched-subtitle"><ClockIcon aria-hidden="true" />{subtitle}</p>
-            </div>
-            <div className="sched-heading-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {!unavailable && (
-                <TrashIconButton icon={SettingsIcon} tooltip={SETTINGS_LINK_LABEL} aria-label={SETTINGS_LINK_LABEL}
-                  onClick={() => requestSettings('scheduled')} />
-              )}
-              {agentAvailable && (
-                <Button size="sm" onClick={createWithAgent}
-                  title={`Describe a job to ${companionName}: what to do, where, and when`}>
-                  <CompanionGlyph />{CREATE_WITH_AGENT_LABEL}
-                </Button>
-              )}
-              {(total > 0 || loading || !hydrated || unavailable) && (
+            {/* Only the title (owner 2026-12-23): no count, no line about when jobs run, no gear, and no buttons
+                where the line at the page's bottom makes a job. Settings › Scheduled jobs opens from Settings and
+                from ⌘K; so does the New job form ("New scheduled job"). */}
+            <h1>Scheduled</h1>
+            {newJobInHead && (
+              <div className="sched-heading-actions" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <Button variant="primary" size="sm" disabled={!canCreateJob || openingEditor} onClick={() => void createJob()}>
                   <PlusIcon aria-hidden="true" />New job
                 </Button>
-              )}
-            </div>
+              </div>
+            )}
           </header>
 
           <ScheduledBlockedExecutions executions={blockedExecutions} jobs={jobs}
@@ -363,9 +422,10 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
             <div className="sched-empty">
               <ClockIcon size={30} aria-hidden="true" />
               <p>Run a prompt on a schedule.</p>
-              {canCreateJob
+              {/* With the line at the bottom the empty page has no button, as its head has none. */}
+              {!agentAvailable && (canCreateJob
                 ? <Button variant="primary" size="sm" disabled={openingEditor} onClick={() => void createJob()}><PlusIcon aria-hidden="true" />New job</Button>
-                : <Button size="sm" variant="ghost" onClick={() => onNav?.('workspaces')}>Create a workspace first</Button>}
+                : <Button size="sm" variant="ghost" onClick={() => onNav?.('workspaces')}>Create a workspace first</Button>)}
             </div>
           ) : filtered.length === 0 ? (
             <div className="sched-empty">
@@ -387,12 +447,13 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
                     <JobRow key={job.id} job={job} now={now} query={query} busy={busyJobs.has(job.id)} runBlocked={blockedMachines.has(section.connectionId)}
                       machine={remoteMachineName(section.connectionId, connections)}
                       workspaceArchived={!!group.project?.archivedAt}
-                      menuOpen={menu?.jobId === job.id}
+                      menuOpen={menu?.jobId === job.id && !menuInCell}
+                      current={jobView === 'cell' && cellJobId === job.id}
                       onOpen={() => requestScheduledJobDetail(job.id)}
                       onRunNow={() => { void runNow(job); }}
                       onStop={() => { void stop(job); }}
                       onToggle={(enabled) => { void setEnabled(job, enabled); }}
-                      onMenu={(anchor) => setMenu((current) => current?.jobId === job.id ? null : { jobId: job.id, anchor })} />
+                      onMenu={(anchor) => setMenu((current) => current?.anchor === anchor ? null : { jobId: job.id, anchor })} />
                   ))}
                 </div>
               </section>
@@ -410,46 +471,65 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
           })}
           </>}
         </div>
-
-        <AnimatePresence>{menu && menuJob && (
-          <ScheduledJobMenu key={menuOpenKey(menu)} anchor={menu.anchor} row={menu.anchor.closest<HTMLElement>('.sched-row')} paused={!menuJob.enabled || menuJob.autoPaused} onClose={() => setMenu(null)} actions={{
-            onEdit: () => setEditor({ job: menuJob }),
-            onRuns: () => requestScheduledJobDetail(menuJob.id),
-            onToggle: () => { void setEnabled(menuJob, !menuJob.enabled || menuJob.autoPaused); },
-            onDuplicate: () => duplicate(menuJob),
-            onDelete: () => { void removeJob(menuJob); },
-          }} />
-        )}</AnimatePresence>
-        {/* Closing fades each dialog out with the props it last had open;
-            Edit hands the detail over to the editor in one cross-fade. */}
-        <AnimatePresence>
-          {detailJob && !editor && !detailRunId && (
-            <ScheduledJobDetail key="detail" job={detailJob} now={now} busy={busyJobs.has(detailJob.id)} runBlocked={blockedMachines.has(entityConnectionId(detailJob.id))}
-              workspaceName={projectById.get(detailJob.workspaceId)?.name ?? 'Unavailable workspace'}
-              workspaceArchived={!!projectById.get(detailJob.workspaceId)?.archivedAt}
-              onClose={() => openScheduledHome()}
-              onEdit={() => setEditor({ job: detailJob })}
-              onRunNow={() => { void runNow(detailJob); }}
-              onCancelRun={() => { void stop(detailJob); }}
-              onDelete={() => { void removeJob(detailJob); }}
-              onOpenRun={(run) => { void openRun(run); }} />
-          )}
-        </AnimatePresence>
-        <AnimatePresence>
-          {editor && (
-            <ScheduledJobEditor key="editor" job={editor.job} initial={editor.initial} projects={editorProjects(schedulable, editor.job, projectById)}
-              defaultWorkspaceId={defaultWorkspaceId}
-              onClose={() => setEditor(null)}
-              onSaved={(saved) => {
-                upsert(saved);
-                setEditor(null);
-                toast.success(editor.job ? 'Job saved' : `Scheduled “${saved.name}”`);
-                void refresh();
-              }} />
-          )}
-        </AnimatePresence>
+        {/* Last in the scroller's flow: it sticks to the bottom and the list scrolls under it (askBar.css). */}
+        {agentAvailable && <AskBar className="sched-ask-bar" hint="What should run, and when?" label="Describe a new job" onSend={createWithAgent} />}
       </div>
-    </>
+
+      {openJob && cellJobId && jobView && jobView !== 'dialog' && (
+        <ScheduledJobCell job={openJob} layout={jobView} now={now} busy={busyJobs.has(openJob.id)} runBlocked={blockedMachines.has(entityConnectionId(openJob.id))}
+          workspaceName={projectById.get(openJob.workspaceId)?.name ?? 'Unavailable workspace'}
+          workspaceArchived={!!projectById.get(openJob.workspaceId)?.archivedAt}
+          menuOpen={menu?.jobId === openJob.id && menuInCell}
+          onClose={() => openScheduledHome()}
+          onEdit={() => setEditor({ job: openJob })}
+          onRunNow={() => { void runNow(openJob); }}
+          onCancelRun={() => { void stop(openJob); }}
+          onToggle={(enabled) => { void setEnabled(openJob, enabled); }}
+          onMenu={(anchor) => setMenu((current) => current?.anchor === anchor ? null : { jobId: openJob.id, anchor })}
+          onOpenRun={(run) => { void openRun(run); }}
+          // Michi changes jobs on this computer only: another machine's job has Edit alone.
+          onAsk={agentAvailable && entityConnectionId(openJob.id) === LOCAL_BACKEND_CONNECTION_ID ? (text) => changeWithAgent(openJob, text) : undefined} />
+      )}
+
+      <AnimatePresence>{menu && menuJob && (
+        <ScheduledJobMenu key={menuOpenKey(menu)} anchor={menu.anchor} row={menu.anchor.closest<HTMLElement>('.sched-row')} paused={!menuJob.enabled || menuJob.autoPaused} onClose={() => setMenu(null)} actions={{
+          onEdit: () => setEditor({ job: menuJob }),
+          // The open job's own menu has no View runs: they are on screen.
+          onRuns: menuInCell ? undefined : () => requestScheduledJobDetail(menuJob.id),
+          onToggle: () => { void setEnabled(menuJob, !menuJob.enabled || menuJob.autoPaused); },
+          onDuplicate: () => duplicate(menuJob),
+          onDelete: () => { void removeJob(menuJob); },
+        }} />
+      )}</AnimatePresence>
+      {/* Closing fades each dialog out with the props it last had open;
+          Edit hands the detail over to the editor in one cross-fade. */}
+      <AnimatePresence>
+        {detailJob && !editor && !detailRunId && jobView === 'dialog' && (
+          <ScheduledJobDetail key="detail" job={detailJob} now={now} busy={busyJobs.has(detailJob.id)} runBlocked={blockedMachines.has(entityConnectionId(detailJob.id))}
+            workspaceName={projectById.get(detailJob.workspaceId)?.name ?? 'Unavailable workspace'}
+            workspaceArchived={!!projectById.get(detailJob.workspaceId)?.archivedAt}
+            onClose={() => openScheduledHome()}
+            onEdit={() => setEditor({ job: detailJob })}
+            onRunNow={() => { void runNow(detailJob); }}
+            onCancelRun={() => { void stop(detailJob); }}
+            onDelete={() => { void removeJob(detailJob); }}
+            onOpenRun={(run) => { void openRun(run); }} />
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {editor && (
+          <ScheduledJobEditor key="editor" job={editor.job} initial={editor.initial} projects={editorProjects(schedulable, editor.job, projectById)}
+            defaultWorkspaceId={defaultWorkspaceId}
+            onClose={() => setEditor(null)}
+            onSaved={(saved) => {
+              upsert(saved);
+              setEditor(null);
+              toast.success(editor.job ? 'Job saved' : `Scheduled “${saved.name}”`);
+              void refresh();
+            }} />
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -463,7 +543,7 @@ function editorProjects(choices: Project[], job: ScheduledJobDto | null, byId: M
   return current ? [current, ...same] : same;
 }
 
-function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived, menuOpen, onOpen, onRunNow, onStop, onToggle, onMenu }: {
+function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived, menuOpen, current, onOpen, onRunNow, onStop, onToggle, onMenu }: {
   job: ScheduledJobDto;
   now: number;
   query: string;
@@ -473,6 +553,8 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
   machine: string | null;
   workspaceArchived: boolean;
   menuOpen: boolean;
+  /** Open in the cell beside the list: the row wears its fill. */
+  current: boolean;
   onOpen: () => void;
   onRunNow: () => void;
   onStop: () => void;
@@ -491,13 +573,13 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
   const phone = usePhoneLayout();
   // On a phone a long press opens the row's ⋯ menu, as it does on a sidebar thread.
   return (
-    <article className="trash-row sched-row" data-paused={!active || undefined} data-context-target={phone ? '' : undefined}
+    <article className="trash-row sched-row" data-job-id={job.id} data-current={current || undefined} data-paused={!active || undefined} data-context-target={phone ? '' : undefined}
       onContextMenu={phone ? (event) => {
         event.preventDefault();
         const more = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
         if (more && !busy && !menuOpen) onMenu(more);
       } : undefined}>
-      <button type="button" className="trash-row-open" aria-label={`Open ${job.name}`} aria-describedby={metaId} onClick={onOpen}>
+      <button type="button" className="trash-row-open" aria-label={`Open ${job.name}`} aria-describedby={metaId} aria-current={current ? 'true' : undefined} onClick={onOpen}>
         <span className="trash-row-icon">
           <GlyphSwap glyph={running ? 'running' : 'idle'} justify="center">
             {running ? <SpinnerIcon size="lg" className="sched-spin" aria-hidden="true" /> : <ClockIcon size="lg" aria-hidden="true" />}
@@ -526,8 +608,8 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
             {(running || job.lastStatus) && (() => {
               const status = running ? 'running' : job.lastStatus!;
               const strip = !!marks && marks.length > 0;
-              // The desktop names a failed last run by what it asks of the user (owner 2026-12-23); the job's detail says how it failed.
-              const needsYou = !phone && !strip && runStatusTone(status) === 'error';
+              // A failed last run is named by what it asks of the user (owner 2026-12-23); the job's detail says how it failed.
+              const needsYou = !strip && runStatusTone(status) === 'error';
               const streak = !running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : '';
               return (
                 <LabelSwap k={status} style={SWAP_END}>
@@ -540,7 +622,7 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
                       </HoverTip>
                     ) : (
                       <>
-                        <StatusDot status={status} summary={!phone} />
+                        <StatusDot status={status} summary />
                         {needsYou
                           ? <span>{NEEDS_YOU_LABEL}<span className="sr-only">: {needsYouReason(status)}</span>{streak}</span>
                           : <>{RUN_STATUS_LABELS[status]}{streak}</>}

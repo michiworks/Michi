@@ -28,7 +28,7 @@ export function answerAgentRunPermission(resource: LocatedAgentRun, interactionI
   return respondAgentRunInteraction(target, interactionId, { version: 1, response: { decision } });
 }
 
-export function requestSource(request: JsonValue): string | undefined {
+function requestSource(request: JsonValue): string | undefined {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return undefined;
   return typeof request.source === 'string' ? request.source : undefined;
 }

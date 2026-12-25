@@ -1,4 +1,5 @@
-import { collectCrossTreeGroups, CROSS_TREE_MENTION_CAP } from './crossTreeMentions';
+import { collectCrossTreeGroups } from './crossTreeMentions';
+import { buildAtMentionItems, CROSS_TREE_MENTION_CAP } from './mentionItems';
 import type { ChatNodeState, Project, Tree } from '../state/chatTypes';
 
 const mkNode = (nodeId: string, title: string, msgCount: number, parentNodeId?: string): ChatNodeState => ({
@@ -75,21 +76,23 @@ describe('collectCrossTreeGroups', () => {
     expect(collectCrossTreeGroups(blank, project, 'tA')).toEqual([]);
   });
 
-  it('caps total candidates at CROSS_TREE_MENTION_CAP', () => {
+  it('lists the most recent threads up to the cap, and finds an older one by typing its name', () => {
     const nodes: Record<string, ChatNodeState> = {};
     const chatIds: string[] = [];
     const trees: Tree[] = [];
     for (let i = 0; i < CROSS_TREE_MENTION_CAP + 10; i += 1) {
       const id = `r${i}`;
-      nodes[id] = mkNode(id, `Root ${i}`, 1);
+      nodes[id] = mkNode(id, i === 0 ? 'Ablation study' : `Root ${i}`, 1);
       chatIds.push(id);
       trees.push(mkTree(`t${i}`, id, i));
     }
     const project: Project = { id: 'p1', name: 'P', chatIds, edges: [], createdAt: 1, trees, activeTreeId: null };
     const groups = collectCrossTreeGroups(nodes, project, null);
-    const total = groups.reduce((n, g) => n + g.nodes.length, 0);
-    expect(total).toBe(CROSS_TREE_MENTION_CAP);
-    // Most recently active thread comes first.
-    expect(groups[0].treeTitle).toBe(`Root ${CROSS_TREE_MENTION_CAP + 9}`);
+    const listed = buildAtMentionItems('', [], [], '', groups);
+    expect(listed).toHaveLength(CROSS_TREE_MENTION_CAP);
+    // Most recently active thread comes first; the oldest one is past the cap.
+    expect(listed[0].label).toBe(`Root ${CROSS_TREE_MENTION_CAP + 9}`);
+    expect(listed.map((item) => item.label)).not.toContain('Ablation study');
+    expect(buildAtMentionItems('ablation', [], [], '', groups).map((item) => item.label)).toEqual(['Ablation study']);
   });
 });

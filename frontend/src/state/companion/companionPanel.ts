@@ -104,8 +104,8 @@ export interface CompanionPanelState {
 
 const SESSION_KEY = 'michi:companion-panel';
 const OPENED_KEY = 'michi:companion:opened';
-/** The panel's root; Esc, ⌘W and the focus checks find it by this attribute. */
-const COMPANION_PANEL_SELECTOR = '[data-companion-panel]';
+/** The panel's root, and its header's row where that stands in the topbar (docked); Esc, ⌘W and the focus checks find them by these attributes. */
+const COMPANION_PANEL_SELECTOR = '[data-companion-panel], [data-companion-caption]';
 
 function readSession(): { open: boolean; tab: CompanionTab } {
   try {
@@ -152,6 +152,8 @@ const focusTaken = { composer: 0, panel: 0 };
 let returnFocusTo: HTMLElement | null = null;
 /** That element, kept while the page it is on is inert under the phone panel (takeCompanionReturnFocus). */
 let pendingReturnFocus: HTMLElement | null = null;
+/** A close found no Michi button to give focus to: docked, the panel's × stands in its place (takeCompanionButtonFocus). */
+let buttonFocusPending = false;
 /** What the shell shows now (an area, Pages' view), as noteCompanionScreen was told. */
 let screen: string | null = null;
 /** What the shell showed when the target was set: the target is about that screen only (F1a-review #9). */
@@ -208,6 +210,7 @@ export function openCompanionPanel(req: OpenCompanionPanelRequest = {}): void {
     try { window.localStorage.setItem(OPENED_KEY, '1'); } catch { /* next load keeps the first-open Chat default */ }
   }
   if (!state.open) noteReturnFocus();
+  buttonFocusPending = false;
   const request: CompanionPanelRequest = {
     ...(req.draft !== undefined ? { draft: req.draft } : {}),
     ...(req.send !== undefined ? { send: req.send } : {}),
@@ -247,8 +250,9 @@ export function closeCompanionPanel(): void {
     const active = document.activeElement;
     if (!active || active === document.body || isInCompanionPanel(active)) {
       const back = returnFocusTo?.isConnected ? returnFocusTo : document.querySelector<HTMLElement>('[data-companion-button]');
-      if (back?.closest('[inert]')) pendingReturnFocus = back;
-      else back?.focus({ preventScroll: true });
+      if (!back) buttonFocusPending = true;
+      else if (back.closest('[inert]')) pendingReturnFocus = back;
+      else back.focus({ preventScroll: true });
     }
   }
   returnFocusTo = null;
@@ -276,6 +280,13 @@ export function toggleCompanionPanel(tab: CompanionTab): void {
 function needsReview(): boolean {
   const { snapshot } = getCompanionState();
   return !!snapshot && companionTodayNeedsReview(snapshot.items, Date.now());
+}
+
+/** The Michi button, back in the topbar after a close that had nowhere to put focus, takes it: once. */
+export function takeCompanionButtonFocus(): boolean {
+  const pending = buttonFocusPending;
+  buttonFocusPending = false;
+  return pending;
 }
 
 /** The element a close left focus for while its page was inert, once; null when there is none or it is gone. */
@@ -435,6 +446,7 @@ export function resetCompanionPanelForTests(patch: Partial<CompanionPanelState> 
   focusTaken.panel = 0;
   returnFocusTo = null;
   pendingReturnFocus = null;
+  buttonFocusPending = false;
   openSources = [];
   screen = null;
   targetScreen = null;

@@ -61,6 +61,7 @@ vi.mock('../services/api', () => ({
 
 
 import { ChatProvider, useChatStore } from './chatStore';
+import { outlined } from '../test/structureGuardsStub';
 import { PrefsProvider } from './prefs';
 import type { SubscribeBackgroundOptions } from '../services/api/stream';
 import type { StreamHandlers } from '../services/chatStreamEvents';
@@ -116,6 +117,25 @@ describe('ChatProvider installing a node from the backend', () => {
     api.applyWorkspaceCommands.mockClear();
     api.subscribeBackground.mockClear();
     api.fetchWorkspaceStructure.mockReset().mockImplementation(async () => api.workspace());
+  });
+
+  it.each(installs)('reads whole rows for that node only, and for all when another thread is new, at %s', async (_name, install) => {
+    const { result } = await hydrated();
+    const server = api.workspace();
+    api.fetchWorkspaceStructure.mockImplementation(async (_id, _signal, whole) =>
+      (whole ? outlined(server, (nodeId) => (whole as string[]).includes(nodeId)) : server));
+    const wholeRows = () => api.fetchWorkspaceStructure.mock.calls.map((call) => call[2]);
+
+    await act(async () => { await install(); });
+    await act(async () => {});
+    expect(wholeRows()).toEqual([['n1']]);
+
+    server.trees.push({ ...server.trees[0], id: 't3', root_node_id: 'n3' });
+    server.nodes.push({ ...server.nodes[0], id: 'n3', tree_id: 't3', acp_session_id: 'n3' });
+    api.fetchWorkspaceStructure.mockClear();
+    await act(async () => { await install(); });
+    await waitFor(() => expect(wholeRows()).toEqual([['n1'], undefined]));
+    await waitFor(() => expect(result.current.projects[0].chatIds).toContain('n3'));
   });
 
   it.each(installs)('keeps a thread archived just before %s', async (_name, install) => {

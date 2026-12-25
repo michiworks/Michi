@@ -2,11 +2,10 @@ import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { usePaneShown } from '../../hooks/paneShown';
 
 /**
- * The conversations Bot mode has up in this window: a Bot's main chat, the
- * tasks promoted beside it and the task session in the right panel; on a
- * phone, only the one on the top page of the stack (the pages under it are
- * hidden and inert). Each BotConversation names its own while it is mounted
- * on a page that is not hidden, and Bot mode is mounted only while the Bots
+ * The conversations Bot mode has up in this window: a Bot's own and the
+ * one the last page on its right shows; on a phone, only the one on the top
+ * page of the stack (the pages under it are hidden and inert). Each
+ * BotConversation names its own while it is mounted on a page that is not hidden, and Bot mode is mounted only while the Bots
  * area is the current page, so nothing here outlives what the window shows.
  *
  * This is Bot mode's side of "shown in this window", beside the Dashboard

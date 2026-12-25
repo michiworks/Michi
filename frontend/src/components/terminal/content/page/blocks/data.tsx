@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BlockProps } from '../blockTypes';
 import { isPlanSchedule, list, num, objects, pct, planActualModel, planScheduleModel, str, timelineWhen } from '../michiPageModel';
-import { ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon } from '../../../icons';
+import { ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, MinusIcon, PlusIcon } from '../../../icons';
 import { Button } from '../../../../ui/controls';
 import { useBlockSend } from '../vendor-blocks/src/desk/blocks/catalog/interactive/useBlockSend';
 import { SubmitFailedNote, SubmittedNote } from '../vendor-blocks/src/desk/blocks/catalog/interactive/SubmittedNote';
@@ -70,14 +70,19 @@ export function StatBlock({ block }: BlockProps) {
 }
 
 /** Share done, with a tick where the plan expected it by now. */
-export function ProgressBlock({ block }: BlockProps) {
+export function ProgressBlock({ block, ctx }: BlockProps) {
   const actual = Math.min(1, Math.max(0, num(block.actual) ?? 0));
   const rawExpected = num(block.expected);
   const expected = rawExpected == null ? null : Math.min(1, Math.max(0, rawExpected));
   const words = `actual ${pct(actual)}${expected == null ? '' : ` · plan by now ${pct(expected)}`}`;
   return (
     <div data-michi-block="progress">
-      <BlockTitle text={str(block.title)} />
+      {ctx.conversation ? (
+        <div className="michi-doc-block-head">
+          {str(block.title).trim() ? <BlockTitle text={str(block.title)} /> : <span />}
+          <span className="t-db-aside" aria-hidden="true">{pct(actual)}{expected != null && `, plan says ${pct(expected)}`}</span>
+        </div>
+      ) : <BlockTitle text={str(block.title)} />}
       <div
         className="michi-doc-progress"
         role="progressbar"
@@ -90,7 +95,7 @@ export function ProgressBlock({ block }: BlockProps) {
         <span className="michi-doc-progress__fill" style={{ width: pct(actual) }} />
         {expected != null && <span className="michi-doc-progress__mark" style={{ left: pct(expected) }} />}
       </div>
-      <div className="michi-doc-progress__legend" aria-hidden="true">{words}</div>
+      {!ctx.conversation && <div className="michi-doc-progress__legend" aria-hidden="true">{words}</div>}
     </div>
   );
 }
@@ -351,18 +356,23 @@ export function ChoiceBlock({ block, ctx }: BlockProps) {
   </fieldset>;
 }
 
-export function ProsConsBlock({ block }: BlockProps) {
+/** What speaks for it and against it; a conversation marks the sides with a quiet + and −, and says their heads to a screen reader only. */
+export function ProsConsBlock({ block, ctx }: BlockProps) {
   const pros = list(block.pros).map(str).filter((s) => s.trim());
   const cons = list(block.cons).map(str).filter((s) => s.trim());
   const title = str(block.title).trim();
   // Under the block's own title the sides are subheads; without one they are its headings.
   const SideHead = title ? 'h4' : 'h3';
+  const sideMark = (kind: 'pro' | 'con') => {
+    if (ctx.conversation) return kind === 'pro' ? <PlusIcon /> : <MinusIcon />;
+    return kind === 'pro' ? <CheckIcon /> : <CloseIcon />;
+  };
   const side = (kind: 'pro' | 'con', head: string, items: string[]) => items.length > 0 && (
     <div>
-      <SideHead className="michi-doc-label">{head}</SideHead>
+      <SideHead className={ctx.conversation ? 'sr-only' : 'michi-doc-label'}>{head}</SideHead>
       <ul>
         {items.map((t, i) => (
-          <li key={i}><span className="michi-doc-pc__mark" data-kind={kind} aria-hidden="true">{kind === 'pro' ? <CheckIcon /> : <CloseIcon />}</span>{t}</li>
+          <li key={i}><span className="michi-doc-pc__mark" data-kind={kind} aria-hidden="true">{sideMark(kind)}</span>{t}</li>
         ))}
       </ul>
     </div>

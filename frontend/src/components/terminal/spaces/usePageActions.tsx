@@ -7,7 +7,7 @@ import { notifyPageChanged } from '../../../state/pages/pageEvents';
 import { recordUndo } from '../../../state/undoStack';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
-import './pageActions.css';
+import { MenuField } from '../../ui/FormRows';
 
 const named = (title: string) => `“${title || 'Untitled page'}”`;
 
@@ -155,20 +155,18 @@ export function usePageActions(options: {
     move: (page: PageSummaryDto) => open('move', page),
     trash: (page: PageSummaryDto) => { void moveToTrash(page); },
     // Closing fades the dialog out with the action it last showed.
-    dialog: <AnimatePresence>{action && <ModalShell key="page-action" open onClose={close} title={TITLES[action.kind]} width={420} dismissible={!busy} captureEscape>
-      <form className="page-action-form" onSubmit={event => void submit(event)}>
+    dialog: <AnimatePresence>{action && <ModalShell key="page-action" open onClose={close} title={TITLES[action.kind]} width={420} dismissible={!busy} layer="window">
+      <form className="ui-form" onSubmit={event => void submit(event)}>
         {action.kind === 'move'
-          ? <label>Move under<select className="ui-select" value={value} disabled={busy || options.readOnly} onChange={event => setValue(event.target.value)}>
-            <option value="">Top level (new page)</option>
-            {destinations.map(page => <option key={page.id} value={page.id}>{page.title || 'Untitled page'}</option>)}
-          </select></label>
-          : <label>Name<input className="ui-input" value={value} disabled={busy || options.readOnly} autoFocus onFocus={event => event.target.select()} onChange={event => setValue(event.target.value)} /></label>}
-        {error && <p role="alert">{error}</p>}
-        {options.readOnly && <p role="status">Page changes are unavailable. Reconnect before editing.</p>}
-        <footer>
+          ? <MenuField label="Move under" value={value} disabled={busy || options.readOnly} onChange={setValue}
+            options={[{ value: '', label: 'Top level (new page)' }, ...destinations.map(page => ({ value: page.id, label: page.title || 'Untitled page' }))]} />
+          : <input className="ui-form-field" aria-label="Name" value={value} disabled={busy || options.readOnly} autoFocus onFocus={event => event.target.select()} onChange={event => setValue(event.target.value)} />}
+        {error && <p role="alert" className="ui-form-message">{error}</p>}
+        {options.readOnly && <p role="status" className="ui-form-message">Page changes are unavailable. Reconnect before editing.</p>}
+        <footer className="ui-dialog-footer">
           <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
           <Button busy={busy} busyLabel="Saving…" type="submit" variant="primary" disabled={options.readOnly || ((action.kind === 'create' || action.kind === 'rename') && !value.trim())}>
-            {action.kind === 'create' ? 'Create page' : action.kind === 'move' ? 'Move' : 'Save'}
+            {action.kind === 'create' ? 'Create' : action.kind === 'move' ? 'Move' : 'Save'}
           </Button>
         </footer>
       </form>

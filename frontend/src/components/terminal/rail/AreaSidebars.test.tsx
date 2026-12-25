@@ -52,7 +52,7 @@ describe('ScheduledSidebar', () => {
     expect(row('Digest').querySelector('.scheduled-side__failed')).toBeNull();
     expect(row('Digest').hasAttribute('data-paused')).toBe(false);
     expect(row('Digest').querySelector('.area-side__sub')!.textContent).toMatch(/^Every hour/);
-    // The desktop says what the failure asks of the user, in the waiting hue; a screen reader also hears why.
+    // It says what the failure asks of the user, in the waiting hue; a screen reader also hears why.
     expect(row('Failing').querySelector('.area-side__sub')!.textContent).toMatch(/^Needs you: last run failed · Every hour/);
     expect(row('Failing').querySelector('.scheduled-side__failed')!.firstChild!.textContent).toBe('Needs you');
     expect(row('Failing').querySelector('.scheduled-side__failed')!.hasAttribute('data-needs-you')).toBe(true);
@@ -62,15 +62,15 @@ describe('ScheduledSidebar', () => {
     expect(row('Resting').querySelector('.scheduled-side__failed')).toBeNull();
   });
 
-  it('keeps Failed, in the danger text colour, in the phone layout', () => {
+  it('says Needs you in the phone layout too (owner 2026-12-23: the phone follows the desktop)', () => {
     store.jobs = [{ ...digest, id: 'job-2', name: 'Failing', lastStatus: 'failed' }];
     const desktopWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
     try {
       render(<ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} />);
       const failed = screen.getByRole('button', { name: 'Failing' }).querySelector('.scheduled-side__failed')!;
-      expect(screen.getByRole('button', { name: 'Failing' }).querySelector('.area-side__sub')!.textContent).toMatch(/^Failed · Every hour/);
-      expect(failed.hasAttribute('data-needs-you')).toBe(false);
+      expect(screen.getByRole('button', { name: 'Failing' }).querySelector('.area-side__sub')!.textContent).toMatch(/^Needs you: last run failed · Every hour/);
+      expect(failed.hasAttribute('data-needs-you')).toBe(true);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: desktopWidth });
     }

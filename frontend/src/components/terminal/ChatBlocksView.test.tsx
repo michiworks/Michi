@@ -36,15 +36,15 @@ function draw(host: ChatBlocksHost | null, blocks: AssistantBlock[] = [shown([FO
   return render(<ChatBlocksHostContext.Provider value={host}><ChatBlocksView blocks={blocks} messageId="a-1" live={live} drawn={drawn} /></ChatBlocksHostContext.Provider>);
 }
 const card = (name: string) => screen.getByRole('group', { name });
+/** The time a card was submitted, as its row shows it; null before that. */
+const submittedAt = (el: HTMLElement) => el.querySelector('.work-row__end time')?.textContent ?? null;
+const isSubmitted = (name: string) => expect(submittedAt(card(name))).toMatch(/^\d\d:\d\d$/);
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const reply = (extra: Partial<ReplyFollowUps>): ChatBlockFollowUps => ({
-  replies: new Map([['a-1', { usersAfter: 0, queued: new Set<string>(), answered: new Set<string>(), ...extra }]]), answers: new Map(), streaming: false,
+  replies: new Map([['a-1', { usersAfter: 0, queued: new Set<string>(), ...extra }]]), streaming: false,
 });
-/** An answered form's fields, label → value: its answer opened (AnswerBubble). */
-const answerRows = (el: HTMLElement) => {
-  fireEvent.click(within(el).getByRole('button', { expanded: false }));
-  return [...el.querySelectorAll('.t-cb-kv dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
-};
+/** A card's answers as text, label → value (AnswerList). */
+const answerRows = (el: HTMLElement) => [...el.querySelectorAll('.t-cb-kv dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
 
 describe('ChatBlocksView', () => {
   it('draws each block a person answers as a card of its own, under one title, and display blocks in the reply’s flow', () => {
@@ -55,11 +55,11 @@ describe('ChatBlocksView', () => {
     // The set's title names the region; the agent's lead-in heads it, so it is not drawn again.
     const region = screen.getByRole('region', { name: 'Trip' });
     expect(within(region).queryByText('Trip')).toBeNull();
-    for (const name of ['Details', 'Which day?', 'Seat?', 'Next step']) expect(card(name)).toBeTruthy();
+    for (const name of ['Details', 'Which day?', 'Seat?', 'Actions']) expect(card(name)).toBeTruthy();
     expect([...container.querySelectorAll('[data-block-id]')].map((el) => el.getAttribute('data-block-id')))
       .toEqual(['cb-form', 'cb-poll', 'cb-choice', 'cb-actions', 's1', 's2', 'kv']);
-    // A card is there only while it waits, so none says so.
-    expect(screen.queryByText('Needs you')).toBeNull();
+    // A card waiting on the person opens with the waiting mark; next-step buttons, which need no answer, do not.
+    expect([...container.querySelectorAll('[data-mark="waiting"] .t-cb-title')].map((el) => el.textContent)).toEqual(['Details', 'Which day?', 'Seat?']);
     expect(container.querySelectorAll('.run-chip')).toHaveLength(0);
     // Stats that come together sit in one row, with no frame of their own.
     expect(container.querySelectorAll('.t-cb-stats')).toHaveLength(1);
@@ -105,16 +105,13 @@ describe('ChatBlocksView', () => {
       { messageId: 'a-1', blockId: 'cb-form', title: 'Details' },
     ]);
     // Each card is now what was sent, in place: no controls to send it again.
-    expect(screen.getAllByText('Submitted')).toHaveLength(4);
-    expect(document.querySelectorAll('[data-card-handoff] > .t-cb-card[data-bare="answer"] > .t-cb-answer')).toHaveLength(4);
+    for (const name of ['Which day?', 'Seat?', 'Actions', 'Details']) isSubmitted(name);
+    expect(document.querySelectorAll('[data-card-handoff] > .t-cb-card[data-row]')).toHaveLength(4);
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
     expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
-    // Buttons answer with the one pressed; opened, with the words it sent.
-    const booked = card('Book it');
-    fireEvent.click(within(booked).getByRole('button', { name: 'Book it' }));
-    expect(within(booked).getByText('Book the trip')).toBeTruthy();
-    // A form reads as its answers in brief; opened, every field with one, label → value.
-    expect(card('Details').querySelector('.t-cb-answer__text')!.textContent).toBe('Paris · 3 nights');
+    // The buttons are now only the one pressed.
+    expect(card('Actions').querySelector('.work-row__text')!.textContent).toBe('Book it');
+    // A form is its title's row with every answer under it, label → value.
     expect(answerRows(card('Details'))).toEqual([['City', 'Paris'], ['Nights', '3 nights']]);
   });
 
@@ -130,11 +127,11 @@ describe('ChatBlocksView', () => {
     const seat = within(card('Seat?'));
     fireEvent.click(seat.getByRole('radio', { name: 'Aisle' }));
     fireEvent.change(seat.getByRole('textbox', { name: 'Other' }), { target: { value: ' Exit row ' } });
-    // One pick: typing drops the option; picking one again clears the words.
+    // One pick: typing drops the option; picking one again sets the words aside, and coming back to them takes them again.
     expect(seat.getByRole<HTMLInputElement>('radio', { name: 'Aisle' }).checked).toBe(false);
     fireEvent.click(seat.getByRole('radio', { name: 'Window' }));
-    expect(seat.getByRole<HTMLInputElement>('textbox', { name: 'Other' }).value).toBe('');
-    fireEvent.change(seat.getByRole('textbox', { name: 'Other' }), { target: { value: ' Exit row ' } });
+    expect(seat.getByRole('textbox', { name: 'Other' }).closest('.t-cb-own')!.hasAttribute('data-on')).toBe(false);
+    fireEvent.focus(seat.getByRole('textbox', { name: 'Other' }));
     expect(seat.getByRole<HTMLInputElement>('radio', { name: 'Window' }).checked).toBe(false);
     fireEvent.click(seat.getByRole('button', { name: 'Send' }));
 
@@ -146,14 +143,15 @@ describe('ChatBlocksView', () => {
     fireEvent.click(day.getByRole('button', { name: 'Vote' }));
 
     const launch = within(card('Launch'));
-    fireEvent.click(launch.getByRole('radio', { name: 'EU' }));
-    fireEvent.change(launch.getByRole('textbox', { name: 'Region: Other' }), { target: { value: ' NA + JP ' } });
-    expect(launch.getByRole<HTMLInputElement>('radio', { name: 'EU' }).checked).toBe(false);
-    fireEvent.change(launch.getByRole('textbox', { name: 'Gamma: Other' }), { target: { value: 'Half' } });
-    fireEvent.click(launch.getByRole('radio', { name: 'On' }));
-    expect(launch.getByRole<HTMLInputElement>('textbox', { name: 'Gamma: Other' }).value).toBe('');
+    expect(launch.queryByRole('textbox', { name: 'Region: Other' })).toBeNull();
+    fireEvent.change(launch.getByRole('combobox', { name: 'Region' }), { target: { value: 'own' } });
+    const region = launch.getByRole('textbox', { name: 'Region: Other' });
+    expect(document.activeElement).toBe(region);
+    fireEvent.change(region, { target: { value: ' NA + JP ' } });
+    fireEvent.change(launch.getByRole('combobox', { name: 'Gamma' }), { target: { value: 'own' } });
+    fireEvent.change(launch.getByRole('combobox', { name: 'Gamma' }), { target: { value: '1' } });
     fireEvent.click(launch.getByRole('checkbox', { name: 'Blue' }));
-    fireEvent.change(launch.getByRole('textbox', { name: 'Tags: Other' }), { target: { value: 'Green' } });
+    fireEvent.change(launch.getByRole('textbox', { name: 'Other' }), { target: { value: 'Green' } });
     fireEvent.click(launch.getByRole('button', { name: 'Send' }));
 
     expect(send.mock.calls.map(([text]) => text)).toEqual([
@@ -166,14 +164,13 @@ describe('ChatBlocksView', () => {
     expect(answerRows(card('Launch'))).toEqual([['Region', 'NA + JP'], ['Tags', 'Blue, Green'], ['Gamma', 'On']]);
   });
 
-  it('sends a form with empty fields as empty, required or not, and says it has no answers', () => {
+  it('sends a form with empty fields as empty, required or not, and shows a dash for them', () => {
     const send = vi.fn((_text: string) => true);
     draw({ nodeId: 'n', send }, [shown([FORM])]);
     expect(screen.queryByText('*')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(send).toHaveBeenCalledExactlyOnceWith('Plan my trip\n\n{"city":"","nights":null}', expect.anything(), expect.any(Function));
-    expect(within(card('Details')).getByText('No answers')).toBeTruthy();
-    expect(within(card('Details')).queryByRole('button')).toBeNull();
+    expect(answerRows(card('Details'))).toEqual([['City', '—'], ['Nights', '—']]);
   });
 
   it('turns back a value it cannot read beside its field, and moves focus there', () => {
@@ -210,7 +207,7 @@ describe('ChatBlocksView', () => {
     fireEvent.click(within(zh).getByRole('radio', { name: '周一一早' }));
     fireEvent.click(within(zh).getByRole('button', { name: 'Vote' }));
     expect(send).toHaveBeenCalledWith('For “哪天出发？” I pick: 周一一早', expect.anything(), expect.any(Function));
-    expect(within(card('哪天出发？')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('哪天出发？');
   });
 
   it('is a preview where the thread cannot answer: what each card asks, as plain text, with no controls and a quiet line saying so', () => {
@@ -219,10 +216,10 @@ describe('ChatBlocksView', () => {
       expect(container.querySelectorAll('.t-chat-blocks button, .t-chat-blocks input, .t-chat-blocks select')).toHaveLength(0);
       expect([...card('Which day?').querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Monday', 'Tuesday']);
       // A button with words of its own shows them after its label.
-      expect([...card('Next step').querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Book it — Book the trip']);
-      expect([...card('Details').querySelectorAll('.t-cb-kv__row')].map((row) => row.textContent)).toEqual(['City—', 'Nights—']);
-      // Nothing waits on the person here: no chip, no status line, and each card says it cannot be answered here.
-      expect(container.querySelector('.run-chip')).toBeNull();
+      expect([...card('Actions').querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Book it — Book the trip']);
+      expect(answerRows(card('Details'))).toEqual([['City', '—'], ['Nights', '—']]);
+      // Nothing waits on the person here: no waiting mark, no status line, and each card says it cannot be answered here.
+      expect(container.querySelector('[data-mark="waiting"]')).toBeNull();
       expect(container.querySelector('[role="status"]')).toBeNull();
       expect(container.querySelector('[data-disabled]')).toBeNull();
       expect(screen.getAllByText('Can’t answer here')).toHaveLength(4);
@@ -262,11 +259,15 @@ describe('ChatBlocksView', () => {
 });
 
 describe('ChatBlocksView: how a card reads what the agent wrote', () => {
-  it('says how many to pick only where it is several, under the question', () => {
-    draw({ nodeId: 'n', send: () => true }, [shown([POLL, { ...POLL, id: 'cb-many', question: 'Which days?', multi: true }])]);
+  it('heads each card with its title beside the waiting mark, read as Needs you, and tells assistive tech where several can be picked', () => {
+    draw({ nodeId: 'n', send: () => true }, [shown([FORM, POLL, { ...POLL, id: 'cb-many', question: 'Which days?', multi: true }, CHOICE])]);
     // A poll of several picks names its options' group too: the card is the outer one.
-    expect(screen.getAllByRole('group', { name: 'Which days?' })[0].querySelector('.t-cb-head')!.textContent).toBe('Which days?Pick any');
-    expect(card('Which day?').querySelector('.t-cb-head')!.textContent).toBe('Which day?');
+    const head = (name: string) => screen.getAllByRole('group', { name })[0].querySelector('.work-row')!.textContent;
+    const names = ['Details', 'Which day?', 'Which days?', 'Seat?'];
+    expect(names.map(head)).toEqual(names.map((name) => `Needs you: ${name}`));
+    const many = screen.getAllByRole('group', { name: 'Which days?' })[1];
+    expect(document.getElementById(many.getAttribute('aria-describedby')!)!.textContent).toBe('Pick any');
+    expect(screen.getByRole('radiogroup', { name: 'Which day?' }).hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('titles a long question with its ask and puts what it says around it under it', () => {
@@ -294,83 +295,62 @@ describe('ChatBlocksView: how a card reads what the agent wrote', () => {
     expect(two.closest('.t-cb-opt')!.querySelector('.t-cb-rec')!.textContent).toBe('Recommended');
     // A time is never split as a name and its description.
     expect(zh.getByRole('radio', { name: '10:30 开会' })).toBeTruthy();
-    expect(card('按哪种方式压缩？').querySelector('.t-cb-opts')!.getAttribute('data-layout')).toBe('rows');
+    const tiles = card('按哪种方式压缩？').querySelector<HTMLElement>('.t-cb-opts')!;
+    expect(tiles.style.getPropertyValue('--cb-at2')).toBe('2');
+    expect(tiles.style.getPropertyValue('--cb-at4')).toBe('4');
     fireEvent.click(two);
     fireEvent.click(zh.getByRole('button', { name: 'Send' }));
     await flush();
     expect(api.create).toHaveBeenCalledWith('local', 'ws', expect.objectContaining({ value: 1, text: 'For “按哪种方式压缩？” I pick: 两栏布局：左侧分组导航固定（推荐）' }));
     expect(send).toHaveBeenCalledExactlyOnceWith('For “按哪种方式压缩？” I pick: 两栏布局：左侧分组导航固定（推荐）', expect.anything(), expect.any(Function),
       expect.any(Promise));
-    // The answer names the pick as its option did.
-    expect(card('按哪种方式压缩？').querySelector('.t-cb-answer__text')!.textContent).toBe('两栏布局');
+    // The receipt names the pick as its tile did, the option as written on hover.
+    const answer = card('按哪种方式压缩？').querySelector('.t-cb-row__a')!;
+    expect(answer.textContent).toBe('两栏布局');
+    expect(answer.getAttribute('title')).toBe(options[1]);
   });
 
-  it('lays a form’s options out by what they are: short ones side by side, days as a strip, long or recommended ones one a row', () => {
-    const form = { type: 'form', id: 'cb-look', title: 'Look', prompt: 'Go', fields: [
-      { key: 'a', label: 'Meal', type: 'select', options: ['Lunch', 'Dinner'] },
-      { key: 'b', label: 'Days', type: 'multiselect', options: ['5/10 周一', '5/11 周二', '5/12 周三'], default: ['5/10 周一', '5/11 周二', '5/12 周三'] },
-      { key: 'c', label: 'Plan', type: 'select', options: ['Ship (recommended)', 'Wait'] },
-      { key: 'd', label: 'Path', type: 'select', options: ['Keep the button that is already there', 'Wait'] },
-    ] };
-    draw({ nodeId: 'n', send: () => true }, [shown([form])]);
-    const layout = (name: string) => [...card('Look').querySelectorAll('.t-cb-opts')].find((el) => el.getAttribute('aria-labelledby') === screen.getByText(name).id)!.getAttribute('data-layout');
-    expect(['Meal', 'Days', 'Plan', 'Path'].map(layout)).toEqual(['chips', 'strip', 'rows', 'rows']);
-    // Neighbours picked together share one outline: it starts at the first and ends at the last, and breaks where one is taken out.
-    const ends = () => screen.getAllByRole('checkbox').map((box) => { const chip = box.closest('.t-cb-chip')!; return [chip.hasAttribute('data-from'), chip.hasAttribute('data-to')]; });
-    expect(ends()).toEqual([[true, false], [false, false], [false, true]]);
-    fireEvent.click(screen.getByRole('checkbox', { name: '5/11 周二' }));
-    expect(ends()).toEqual([[true, true], [false, false], [true, true]]);
+  it('lays short options in the same equal columns, the own answer one more tile', () => {
+    draw({ nodeId: 'n', send: () => true }, [shown([POLL])]);
+    const tiles = card('Which day?').querySelector<HTMLElement>('.t-cb-opts')!;
+    expect([tiles.style.getPropertyValue('--cb-at2'), tiles.style.getPropertyValue('--cb-at3')]).toEqual(['2', '3']);
+    expect([...tiles.children].map((el) => el.classList.contains('t-cb-own'))).toEqual([false, false, true]);
   });
 
-  it('marks the field still empty until it has an answer, and takes a pick back when it is pressed again', () => {
-    const form = { type: 'form', id: 'cb-need', title: 'Need', prompt: 'Go', fields: [
-      { key: 'city', label: 'City', type: 'select', options: ['Tokyo', 'Paris'] },
-      { key: 'n', label: 'People', type: 'number', min: 1, max: 14, unit: 'people' },
-      { key: 'x', label: 'Notes', type: 'text' },
-    ] };
-    const send = vi.fn((_text: string) => true);
-    draw({ nodeId: 'n', send }, [shown([form])]);
-    const needs = () => [...card('Need').querySelectorAll('.t-cb-field')].map((el) => el.hasAttribute('data-need'));
-    expect(needs()).toEqual([true, true, false]);
-    fireEvent.click(screen.getByRole('radio', { name: 'Paris' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Increase People' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Increase People' }));
-    expect(needs()).toEqual([false, false, false]);
-    fireEvent.click(screen.getByRole('radio', { name: 'Paris' }));
-    expect(needs()).toEqual([true, false, false]);
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(send).toHaveBeenCalledExactlyOnceWith('Go\n\n{"city":null,"n":2,"x":""}', expect.anything(), expect.any(Function));
-  });
-
-  it('folds a long list to its first options; showing the rest moves the focus to the first of them', () => {
-    const options = Array.from({ length: 12 }, (_, i) => `City ${i + 1}`);
-    const field = { key: 'c', label: 'City', type: 'select', options };
-    const first = draw({ nodeId: 'n', send: () => true }, [shown([{ type: 'form', id: 'cb-many', title: 'Where', prompt: 'Go', fields: [field] }])]);
-    expect(screen.getAllByRole('radio')).toHaveLength(8);
-    fireEvent.click(screen.getByRole('button', { name: 'Show 4 more' }));
-    expect(screen.getAllByRole('radio')).toHaveLength(12);
-    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'City 9' }));
-    first.unmount();
-    // A pick among the rest is never hidden.
-    draw({ nodeId: 'n', send: () => true }, [shown([{ type: 'form', id: 'cb-many', title: 'Where', prompt: 'Go', fields: [{ ...field, default: 'City 11' }] }])]);
-    expect(screen.getAllByRole('radio')).toHaveLength(12);
-  });
-
-  it('shows what each Next step sends in full, line breaks kept, on cards evened into columns; buttons that send their label are a row', () => {
-    const prompt = 'Implement B in its own worktree.\nRun the tests, then commit to dev with a long message that never fits on one line of a narrow pane';
-    const buttons = Array.from({ length: 6 }, (_, i) => ({ label: `Plan ${i + 1}`, prompt: i === 0 ? prompt : `Do plan ${i + 1}` }));
-    draw({ nodeId: 'n', send: () => true }, [shown([{ type: 'actions', id: 'cb-six', buttons }, { type: 'actions', id: 'cb-short', buttons: [{ label: 'Yes', prompt: 'Yes' }, { label: 'No', prompt: 'No' }] }])]);
-    const [six, short] = screen.getAllByRole('group', { name: 'Next step' });
-    const acts = six.querySelector<HTMLElement>('.t-cb-acts')!;
-    expect(acts.querySelector('.t-cb-act__prompt')!.textContent).toBe(prompt);
-    // Six where four fit go three and three.
-    expect([acts.style.getPropertyValue('--cb-at3'), acts.style.getPropertyValue('--cb-at4')]).toEqual(['3', '3']);
-    expect(acts.hasAttribute('data-flow')).toBe(false);
-    // No indicator: these send on a press.
-    expect(six.querySelector('.t-cb-act .t-cb-ind')).toBeNull();
-    const row = short.querySelector<HTMLElement>('.t-cb-acts')!;
-    expect(row.hasAttribute('data-flow')).toBe(true);
-    expect(row.querySelector('.t-cb-act__prompt')).toBeNull();
+  it('draws next steps as a row of buttons, the first one primary, with no card, title or Skip; what a press sends is its description and its tip', () => {
+    const prompt = 'Implement B in its own worktree.\nRun the tests, then commit to dev';
+    draw({ nodeId: 'n', send: () => true }, [shown([{ type: 'actions', id: 'cb-next', buttons: [{ label: 'Build B', prompt }, { label: 'Not yet', prompt: 'Not yet' }] }])]);
+    const next = card('Actions');
+    expect(next.classList.contains('chat-ground')).toBe(false);
+    expect(next.querySelector('.work-row')).toBeNull();
+    const [build, notYet, ...rest] = within(next).getAllByRole('button');
+    expect(rest).toEqual([]);
+    expect([build, notYet].map((button) => button.classList.contains('ui-btn--primary'))).toEqual([true, false]);
+    expect(document.getElementById(build.getAttribute('aria-describedby')!)!.textContent).toBe(prompt);
+    // A button that sends its own label has nothing more to say.
+    expect(notYet.hasAttribute('aria-describedby')).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    fireEvent.focus(build);
+    expect(screen.getByRole('tooltip').textContent).toBe(prompt);
+    fireEvent.blur(build);
+    // A long press shows it too, and sends nothing.
+    // jsdom's PointerEvent drops the pointer type.
+    vi.stubGlobal('PointerEvent', class extends MouseEvent {
+      pointerType: string;
+      constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; }
+    });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(build, { pointerType: 'touch' });
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(screen.getByRole('tooltip').textContent).toBe(prompt);
+      fireEvent.pointerUp(build, { pointerType: 'touch' });
+      fireEvent.click(build, { detail: 1 });
+      expect(submittedAt(card('Actions'))).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -416,13 +396,13 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
 
     draw(host(send, reply({ usersAfter: 1 })), [shown([POLL])]);
     await flush();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('Which day?');
     expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
     expect(screen.queryByRole('radio')).toBeNull();
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('draws a checkbox beside its label and a short range as a stepper; submitted, the answer opens to every field', async () => {
+  it('lays the fields two by two, words over several lines across the row and a checkbox beside its label; submitted, every field is listed under the title', async () => {
     const form = { type: 'form', id: 'cb-owners', title: 'Owners', prompt: 'Assign', fields: [
       ...['a', 'b'].map((key) => ({ key, label: key, type: 'select', options: ['Ann', 'Bo'] })),
       { key: 'due', label: 'Due', type: 'date' },
@@ -434,13 +414,17 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     const first = draw(host(() => true), [shown([form])]);
     await flush();
     const owners = card('Owners');
-    // A checkbox is the native box with its label beside it, its help under them.
+    const fields = owners.querySelector<HTMLElement>('.t-cb-form')!;
+    expect([...fields.children].map((el) => el.getAttribute('data-place'))).toEqual(['half', 'half', 'half', 'half', 'row', 'row']);
+    // A checkbox is a native one under its drawn box, with its label beside it and its help under them.
     const box = within(owners).getByRole<HTMLInputElement>('checkbox', { name: 'Confirmed' });
     expect(box.type).toBe('checkbox');
-    expect([...box.closest('.t-cb-check')!.children].map((el) => el.tagName)).toEqual(['INPUT', 'SPAN']);
+    expect(box.closest('.t-cb-tick')!.querySelector('.t-cb-ind')).toBeTruthy();
     expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent).toBe('Tell the owners');
-    // A whole number of a short range is a stepper.
-    expect(within(within(owners).getByRole('group', { name: 'Reviewers' })).getAllByRole('button')).toHaveLength(2);
+    // A number shows its range inside its box, and reads it with the box.
+    const reviewers = within(owners).getByRole('textbox', { name: 'Reviewers' });
+    expect(reviewers.closest('.t-cb-num')!.querySelector('.t-cb-num__range')!.textContent).toBe('1–5');
+    expect(reviewers.getAttribute('aria-describedby')!.split(' ').map((ref) => document.getElementById(ref)!.textContent)).toEqual(['1–5']);
     first.unmount();
 
     api.stored = [{ blockId: 'cb-owners', signature: blockSubmissionSignature(form),
@@ -448,18 +432,19 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     const answered = draw(host(() => true, reply({ usersAfter: 1 })), [shown([form])]);
     await flush();
     const receipt = card('Owners');
-    expect(receipt.querySelector('.t-cb-answer__text')!.textContent).toBe('Ann · Bo · 2026-12-01 · 2 · Confirmed · Soon\nand often');
-    expect(within(receipt).getByText('Submitted')).toBeTruthy();
+    expect(receipt.getAttribute('data-row')).toBe('stack');
+    isSubmitted('Owners');
     expect(answerRows(receipt)).toEqual([['a', 'Ann'], ['b', 'Bo'], ['Due', '2026-12-01'], ['Reviewers', '2'], ['Confirmed', 'Yes'], ['Note', 'Soon\nand often']]);
     expect(within(receipt).queryByRole('textbox')).toBeNull();
     answered.unmount();
 
-    // Stored but not sent: the same answer, saying so.
+    // Stored but not sent: the same list in a filled box, and the waiting mark in place of the ✓.
     api.stored = [{ ...api.stored[0], submittedAt: Date.now() - 10 * 60_000 }];
     draw(host(() => true, reply({})), [shown([form])]);
     await flush();
     const failed = card('Owners');
-    expect(failed.querySelector('.t-cb-answer')).toBeTruthy();
+    expect(failed.querySelector('.t-cb-picked .t-cb-kv')).toBeTruthy();
+    expect(failed.querySelector('.work-row')!.getAttribute('data-mark')).toBe('waiting');
     expect(within(failed).getByRole('button', { name: 'Send again' })).toBeTruthy();
   });
 
@@ -479,6 +464,20 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     expect(screen.getByRole('slider', { name: 'Share' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(send).toHaveBeenCalledExactlyOnceWith('Use these\n\n{"lines":4,"pct":0}', expect.anything(), expect.any(Function));
+  });
+
+  it('draws a multiselect as tiles whose box is always there, and its own answer as one more tile', () => {
+    const form = { type: 'form', id: 'cb-tags', title: 'Tags', prompt: 'Tag it', fields: [
+      { key: 'tags', label: 'Tags', type: 'multiselect', options: ['Red', 'Blue'] },
+    ] };
+    draw({ nodeId: 'n', send: () => true }, [shown([form])]);
+    const red = screen.getByRole('checkbox', { name: 'Red' });
+    const tile = red.closest('.t-cb-tiles > .t-cb-opt')!;
+    expect(tile.querySelector('.t-cb-ind')).toBeTruthy();
+    fireEvent.click(red);
+    expect((red as HTMLInputElement).checked).toBe(true);
+    expect(tile.querySelector('.t-cb-ind')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Other' }).closest('.t-cb-opt.t-cb-own')).toBeTruthy();
   });
 
   it('Skip stores a skip and sends nothing; the card is one quiet line, after a reload too', async () => {
@@ -550,7 +549,7 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Tuesday' }));
     fireEvent.click(screen.getByRole('button', { name: 'Vote' }));
     await flush();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('Which day?');
     await act(async () => refuse!());
     expect(screen.getByRole('alert').textContent).toBe('Couldn’t send. Your answer is saved.');
     expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
@@ -560,7 +559,7 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     expect(send).toHaveBeenLastCalledWith('For “Which day?” I pick: Tuesday', { messageId: 'a-1', blockId: 'cb-poll', title: 'Which day?' },
       expect.any(Function));
     expect(api.create).toHaveBeenCalledTimes(1);
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('Which day?');
   });
 
   it('never says Submitted for an answer the thread refused as it was sent; an unstored one gets its controls back', async () => {
@@ -572,7 +571,7 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Tuesday' }));
     fireEvent.click(screen.getByRole('button', { name: 'Vote' }));
     await flush();
-    expect(screen.queryByText('Submitted')).toBeNull();
+    expect(submittedAt(card('Which day?'))).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe('Couldn’t send. Your answer is saved.');
     recorded.unmount();
     // Where the host keeps no submissions, nothing is saved: the pick stays, to try again.
@@ -612,7 +611,7 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
       const send = vi.fn((_text: string) => true);
       draw(host(send, reply({})), [shown([POLL])]);
       await flush();
-      expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+      isSubmitted('Which day?');
       await act(async () => { vi.advanceTimersByTime(4_000); });
       expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
       await act(async () => { vi.advanceTimersByTime(1_000); });
@@ -637,24 +636,10 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     for (const followUps of [reply({ usersAfter: 1 }), reply({ queued: new Set(['cb-poll']) }), { ...reply({}), streaming: true }]) {
       const view = draw(host(send, followUps), [shown([POLL])]);
       await flush();
-      expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
+      isSubmitted('Which day?');
       view.unmount();
     }
     expect(send).not.toHaveBeenCalled();
-  });
-
-  it('leaves the answer to the message that carries it, and holds it in its place while it waits in the queue', async () => {
-    api.list.mockResolvedValue([pollSubmission()]);
-    const sent = draw(host(() => true, reply({ usersAfter: 1, answered: new Set(['cb-poll']) })), [shown([POLL])]);
-    await flush();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
-    expect(sent.container.querySelector('.t-cb-answer')).toBeNull();
-    sent.unmount();
-    draw(host(() => true, reply({ queued: new Set(['cb-poll']) })), [shown([POLL])]);
-    await flush();
-    expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
-    expect(card('Which day?').querySelector('.t-cb-after')!.textContent).toBe('Queued');
   });
 
   it('collapses an unanswered card to one line once the person writes after its reply; a stored answer keeps its receipt', async () => {
@@ -671,7 +656,8 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     expect(within(seat).getByText('Answered in chat')).toBeTruthy();
     expect(within(seat).queryByRole('radio')).toBeNull();
     expect(within(seat).queryByRole('button')).toBeNull();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    expect(seat.querySelector('[data-mark="waiting"]')).toBeNull();
+    isSubmitted('Which day?');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -679,44 +665,35 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     api.list.mockResolvedValue([pollSubmission({ signature: 'poll-older-1' })]);
     draw(host(() => true, reply({ usersAfter: 1 })), [shown([POLL])]);
     await flush();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('Which day?');
     expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
   });
 
-  it('keeps a pressed card as wide while it sends: ↵ and Sending… share one cell on its label’s row (ST-13)', async () => {
+  it('keeps a pressed button as wide while it sends: its label and Sending… share one cell (ST-13)', async () => {
     api.list.mockResolvedValue([]);
     api.create.mockReturnValue(new Promise(() => {}));
     draw(host(() => true), [shown([{ ...ACTIONS, buttons: [...ACTIONS.buttons, { label: 'Wait', prompt: 'Hold the booking for a day' }] }])]);
     await flush();
     const press = screen.getByRole('button', { name: /^Book it/ });
-    const go = press.querySelector('.t-cb-act__head > .t-cb-act__go')!;
-    const layers = () => [...go.querySelectorAll('.ui-busy-label > span')].map((el) => [el.textContent, el.getAttribute('aria-hidden')]);
-    expect(layers()).toEqual([['↵', null], ['Sending…', 'true']]);
+    const layers = () => [...press.querySelectorAll('.ui-busy-label > span')].map((el) => [el.textContent, el.getAttribute('aria-hidden')]);
+    expect(layers()).toEqual([['Book it', null], ['Sending…', 'true']]);
     fireEvent.click(press);
     expect(press.getAttribute('aria-busy')).toBe('true');
-    expect(layers()).toEqual([['↵', 'true'], ['Sending…', null]]);
-    // The card says it is busy; the other card stays, inert, and nothing more is sent.
-    expect(card('Next step').getAttribute('data-busy')).toBe('submit');
+    expect(layers()).toEqual([['Book it', 'true'], ['Sending…', null]]);
+    // The card says it is busy; the other button stays, inert, and nothing more is sent.
+    expect(card('Actions').getAttribute('data-busy')).toBe('submit');
     const other = screen.getByRole('button', { name: /^Wait/ });
     expect(other.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(other);
     expect(api.create).toHaveBeenCalledTimes(1);
   });
 
-  it('lets buttons be skipped too: the skip is stored, nothing is sent', async () => {
-    api.list.mockImplementation(async () => api.stored);
-    storing();
-    const send = vi.fn((_text: string) => true);
-    draw(host(send), [shown([ACTIONS])]);
+  it('shows buttons skipped before Skip was gone as skipped', async () => {
+    api.list.mockResolvedValue([{ blockId: 'cb-actions', signature: blockSubmissionSignature(ACTIONS), value: null, text: '', submittedAt: Date.now() }]);
+    draw(host(() => true), [shown([ACTIONS])]);
     await flush();
-    const actions = card('Next step');
-    // Its rows are the actions; the footer holds only Skip.
-    expect(within(actions).getAllByRole('button')).toHaveLength(2);
-    fireEvent.click(within(actions).getByRole('button', { name: 'Skip' }));
-    await flush();
-    expect(api.create).toHaveBeenCalledWith('local', 'ws', expect.objectContaining({ blockId: 'cb-actions', value: null, text: '' }));
-    expect(send).not.toHaveBeenCalled();
-    expect(within(card('Next step')).getByText('Skipped')).toBeTruthy();
+    expect(within(card('Actions')).getByText('Skipped')).toBeTruthy();
+    expect(within(card('Actions')).queryByRole('button')).toBeNull();
   });
 
   it('says what a primary action sends in its description, not on a line of its own', async () => {
@@ -732,15 +709,15 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     expect(document.getElementById(within(card('Which day?')).getByRole('button', { name: 'Vote' }).getAttribute('aria-describedby')!)!.textContent).toBe('Sends your pick');
   });
 
-  it('answered in the chat: a link to the message that answered where it is known, else plain words; buttons then answer their Next step', async () => {
+  it('answered in the chat: a link to the message that answered where it is known, else plain words; buttons nobody pressed too', async () => {
     api.list.mockResolvedValue([]);
     const withMessage = reply({ usersAfter: 1, firstAfterId: 'u-9' });
     const view = draw(host(() => true, withMessage), [shown([POLL, { ...ACTIONS, buttons: [...ACTIONS.buttons, { label: 'Not yet', prompt: 'Not yet' }] }])]);
     await flush();
     fireEvent.click(within(card('Which day?')).getByRole('button', { name: 'Answered in chat ↓' }));
     expect(jump).toHaveBeenCalledExactlyOnceWith('n', 'u-9');
-    const actions = card('Next step');
-    expect(actions.getAttribute('data-bare')).toBe('line');
+    const actions = card('Actions');
+    expect(actions.hasAttribute('data-row')).toBe(true);
     expect(within(actions).getByRole('button', { name: 'Answered in chat ↓' })).toBeTruthy();
     expect(actions.textContent).not.toContain('Book it');
     view.unmount();
@@ -755,7 +732,7 @@ describe('ChatBlocksView with the thread’s block submissions', () => {
     draw(host(undefined, reply({})), [shown([POLL])]);
     await flush();
     expect(within(card('Which day?')).getByText('Monday')).toBeTruthy();
-    expect(within(card('Which day?')).getByText('Submitted')).toBeTruthy();
+    isSubmitted('Which day?');
     expect(screen.queryByRole('button')).toBeNull();
     expect(api.create).not.toHaveBeenCalled();
   });

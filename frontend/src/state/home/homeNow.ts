@@ -1,3 +1,4 @@
+import { firstSentence } from 'michi-shared';
 import type { ChatNodeState, Project, Tree } from '../chatTypes';
 import { isSystemWorkspace } from '../assistant/systemWorkspace';
 import { cachedBranchChildrenOf } from '../branchChildrenCache';
@@ -7,7 +8,7 @@ import { nodeDisplayTitle, threadDisplayTitle } from '../displayTitle';
 import { visitProjectUnread } from '../sidebarSelectors';
 import { nodeAwaiting } from '../spaceConversations/liveStatus';
 
-/** A conversation or a branch on the desktop Home, under "Since you left" or "Still going": one row that opens it. */
+/** A conversation or a branch on Home, under "Since you left" or "Still going": one row that opens it. */
 export interface HomeNowRow {
   projectId: string;
   treeId: string;
@@ -29,16 +30,7 @@ export interface HomeSinceYouLeft {
 /** Rows Home shows before "N more" opens the rest, and the most "Still going" lists. */
 export const HOME_NOW_ROWS = 3;
 
-/** The sentence a row shows: up to the first sentence end of `text`, on one line. */
-export function firstSentence(text: string | null | undefined): string | null {
-  const line = (text ?? '').replace(/\s+/g, ' ').trim();
-  if (!line) return null;
-  // A full stop followed by a space or the end (not "v1.2" or "index.css"), or a CJK sentence end.
-  const end = /[.!?](?=\s|$)|[。！？]/.exec(line);
-  return end ? line.slice(0, end.index + 1) : line;
-}
-
-/** The newest overview entry of one conversation, as the sidebar's walk reads a branch's (treeOverview.ts). */
+/** The newest overview entry of one conversation or branch: the last nonblank one, the later of two written at the same time. */
 function newestOverview(node: Pick<ChatNodeState, 'branchOverviewEntries'>): string | null {
   const last = (node.branchOverviewEntries ?? []).reduce<{ at: number; text: string } | null>(
     (best, entry) => entry.text.trim() && (!best || entry.at >= best.at) ? entry : best,
@@ -121,6 +113,24 @@ export function selectHomeStillGoing(
     }
   }
   return rows.sort((a, b) => b.at - a.at).slice(0, HOME_NOW_ROWS);
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** When a row finished: "2h ago" today, then "Yesterday", the weekday within a week, and "Nov 3" before. */
+export function homeWhen(at: number, now: number): string {
+  const day = new Date(now);
+  const startOfToday = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  if (at >= startOfToday) {
+    const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+    if (minutes < 1) return 'Just now';
+    return minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
+  }
+  const then = new Date(at);
+  if (at >= startOfToday - 86_400_000) return 'Yesterday';
+  if (at >= startOfToday - 6 * 86_400_000) return WEEKDAYS[then.getDay()]!;
+  return `${MONTHS[then.getMonth()]} ${then.getDate()}`;
 }
 
 /** Equal row lists: what a structural selector compares, so Home re-renders only when a row changes. */

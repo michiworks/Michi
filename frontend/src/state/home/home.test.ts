@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatNodeState, Project } from '../chatTypes';
 import { homeGreetingText, timeOfDayGreeting } from './homeGreeting';
-import { homeRecentStatus, homeWhen, selectHomeRecent } from './homeRecent';
-import { homeConversationCounts, homeWorkCounts } from './homeWork';
+import { homeWhen } from './homeNow';
 import { workspacesByRecentUse } from './homeWorkspaceOrder';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -31,107 +30,14 @@ describe('Home greeting (Q45)', () => {
   });
 });
 
-describe('Jump back in (Q46)', () => {
-  const projects = [
-    { id: 'p1', name: 'Michi', createdAt: 0, activeTreeId: null, chatIds: [], edges: [{ id: 'e', source: 'a', target: 'a2', kind: 'branch' }], trees: [
-      { id: 't-a', rootNodeId: 'a', createdAt: 0, lastActiveAt: 50 },
-      { id: 't-helper', rootNodeId: 'helper', createdAt: 0, lastActiveAt: 60 },
-      { id: 't-archived', rootNodeId: 'old', createdAt: 0, lastActiveAt: 70, archivedAt: 71 },
-      { id: 't-b', rootNodeId: 'b', createdAt: 0, lastActiveAt: 40 },
-    ] },
-    { id: 'ws-assistant', name: 'Assistant', createdAt: 0, system: 'assistant', activeTreeId: null, chatIds: [], edges: [], trees: [{ id: 't-v', rootNodeId: 'v', createdAt: 0, lastActiveAt: 99 }] },
-    { id: 'p2', name: 'ExampleSuite', createdAt: 0, activeTreeId: null, chatIds: [], edges: [], trees: [
-      { id: 't-c', rootNodeId: 'c', createdAt: 0, lastActiveAt: 30 },
-      { id: 't-d', rootNodeId: 'd', createdAt: 0, lastActiveAt: 20 },
-    ] },
-  ] as unknown as Project[];
-  const nodes = {
-    a: node('a', { title: 'Fix pane focus', branchOverviewEntries: [{ at: 0, text: 'Legacy line.' }, { at: 2, text: 'Found it.' }] }),
-    a2: node('a2', { branchOverviewEntries: [{ at: 9, text: 'Fixed after a reload.' }], status: 'streaming' }),
-    helper: node('helper', { pageId: 'pg' }),
-    old: node('old'),
-    b: node('b', { title: 'Kiro flake', completionSeq: 3, seenCompletionSeq: 2 }),
-    v: node('v'),
-    c: node('c', { title: 'Release notes', branchOverviewEntries: [{ at: 0, text: 'First.' }, { at: 0, text: 'Second, legacy.' }] }),
-    d: node('d'),
-  };
-
-  it('takes the three latest listed conversations of the user\'s workspaces, with the newest line their agent wrote', () => {
-    const recent = selectHomeRecent(projects, nodes, { michiStarted: new Set(['b']) });
-    expect(recent.map((thread) => [thread.workspaceName, thread.title, thread.overview, thread.running, thread.unread, thread.startedByMichi])).toEqual([
-      ['Michi', 'Fix pane focus', 'Fixed after a reload.', true, false, false],
-      ['Michi', 'Kiro flake', null, false, true, true],
-      ['ExampleSuite', 'Release notes', 'Second, legacy.', false, false, false],
-    ]);
-    expect(selectHomeRecent(projects, nodes, { limit: 5 }).map((thread) => thread.treeId)).toEqual(['t-a', 't-b', 't-c', 't-d']);
-  });
-
-  it('leaves temporary chats out, and the next latest conversation takes the place', () => {
-    const withTemporary = projects.map((project) => (project.id === 'p1'
-      ? { ...project, trees: [...project.trees, { id: 't-temp', rootNodeId: 'temp', createdAt: 0, lastActiveAt: 80 }] }
-      : project)) as Project[];
-    const recent = selectHomeRecent(withTemporary, { ...nodes, temp: node('temp', { title: 'Off the record', temporary: true }) });
-    expect(recent.map((thread) => thread.treeId)).toEqual(['t-a', 't-b', 't-c']);
-    expect(selectHomeRecent(withTemporary, { ...nodes, temp: node('temp', { title: 'Kept', temporary: false }) }).map((thread) => thread.treeId))
-      .toEqual(['t-temp', 't-a', 't-b']);
-  });
-
-  it('says what a conversation is doing, or when it was last active', () => {
-    const today = { running: false, waiting: false, unread: false, startedByMichi: false, at: NOW - 2 * 3_600_000 };
-    expect(homeRecentStatus({ ...today, running: true, startedByMichi: true }, NOW, 'Robin')).toBe('Started by Robin · running');
-    expect(homeRecentStatus({ ...today, running: true }, NOW, 'Robin')).toBe('Running');
-    expect(homeRecentStatus({ ...today, unread: true }, NOW, 'Robin')).toBe('Done · 2h ago');
-    expect(homeRecentStatus({ ...today, startedByMichi: true }, NOW, 'Robin')).toBe('Started by Robin · 2h ago');
-    expect(homeRecentStatus({ ...today, unread: true, at: NOW - 20_000 }, NOW, 'Robin')).toBe('Done · just now');
-    expect(homeRecentStatus({ ...today, waiting: true, running: true, unread: true }, NOW, 'Robin')).toBe('Needs you');
-  });
-
-  it('keeps a branch request ahead of running or done until it is resolved', () => {
-    const pending = { requestId: 1, questions: [], answers: [], resolved: false };
-    const read = (resolved: boolean, waitingNodes = new Set<string>()) => selectHomeRecent(projects, {
-      ...nodes,
-      a2: { ...nodes.a2, pendingUserInput: { ...pending, resolved } },
-    }, { waitingNodes });
-    expect(read(false)[0].waiting).toBe(true);
-    expect(read(true)[0].waiting).toBe(false);
-    expect(read(true, new Set(['a2']))[0].waiting).toBe(true);
-    const permission = selectHomeRecent(projects, {
-      ...nodes,
-      a2: { ...nodes.a2, pendingPermission: { requestId: 1, title: 'Run tests', options: [] } },
-    });
-    expect(permission[0].waiting).toBe(true);
-  });
-
-  it('carries the workspace connection into the card and clears it when the workspace becomes local', () => {
-    const remote = projects.map(project => project.id === 'p1' ? { ...project, backendConnectionId: 'remote-dev' } : project);
-    expect(selectHomeRecent(remote, nodes)[0].backendConnectionId).toBe('remote-dev');
-    expect(selectHomeRecent(projects, nodes)[0].backendConnectionId).toBeUndefined();
-  });
-
-  it('dates a card the way the sidebar reads: today\'s age, Yesterday, the weekday, then the date', () => {
+describe('a row’s time', () => {
+  it('reads the way the sidebar does: today\'s age, Yesterday, the weekday, then the date', () => {
+    expect(homeWhen(NOW - 20_000, NOW)).toBe('Just now');
     expect(homeWhen(NOW - 5 * 60_000, NOW)).toBe('5m ago');
+    expect(homeWhen(NOW - 2 * 3_600_000, NOW)).toBe('2h ago');
     expect(homeWhen(at(2026, 11, 11, 23), NOW)).toBe('Yesterday');
     expect(homeWhen(at(2026, 11, 10, 9), NOW)).toBe('Tue');
     expect(homeWhen(at(2026, 11, 3, 9), NOW)).toBe('Nov 3');
-  });
-});
-
-describe('the work strip (Q44)', () => {
-  it('counts the conversations Michi follows, what waits on the user and today\'s finished ones', () => {
-    const item = (subtype: string, changedAt: number) => ({ subtype, changedAt, severity: 'digest', facts: {}, id: subtype + changedAt }) as never;
-    const counts = homeWorkCounts({
-      delegations: [{ state: 'following' }, { state: 'following' }, { state: 'closed' }] as never,
-      counts: { needsYou: 3, newItems: 0, unreadMessages: 0 },
-      items: [
-        // Waiting is counted from the items, the way Today counts them: not from the backend's buckets.
-        item('cr_needs_attention', NOW),
-        item('michi_waiting', NOW),
-        item('michi_done', at(2026, 11, 12, 9)),
-        item('michi_done', at(2026, 11, 11, 23)),
-        item('cr_merged', NOW),
-      ],
-    }, NOW, { running: 2, doneToday: 1 });
-    expect(counts).toEqual({ working: 2, waiting: 2, doneToday: 1 });
   });
 });
 
@@ -159,16 +65,4 @@ describe('the workspace chip order', () => {
     expect(workspacesByRecentUse(projects, nodes, 'active').map((p) => p.id))
       .toEqual(['active', 'viewed', 'new', 'chatted', 'maintained', 'archived']);
   });
-});
-
-it('counts each running or completed conversation once, with completion facts rather than recent activity', () => {
-  const trees = ['run', 'done', 'draft', 'old', 'wait', 'archived'].map(id => ({ id, rootNodeId: id, lastActiveAt: NOW, archivedAt: id === 'archived' ? 1 : undefined }));
-  const projects = [{ id: 'p', trees, edges: [{ id: 'e', source: 'run', target: 'branch', kind: 'branch' }] }] as unknown as Project[];
-  const nodes = {
-    run: node('run', { status: 'streaming' }), branch: node('branch', { status: 'streaming' }),
-    done: node('done', { lastCompletedAt: NOW - 1000 }), draft: node('draft'),
-    old: node('old', { lastCompletedAt: NOW - 86400000 }), wait: node('wait', { lastCompletedAt: NOW - 1000 }),
-    archived: node('archived', { status: 'streaming' }),
-  };
-  expect(homeConversationCounts(projects, nodes, NOW, new Set(['wait']))).toEqual({ running: 1, doneToday: 1 });
 });

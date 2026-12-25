@@ -477,6 +477,48 @@ it('does not attach an older assistant usage, warning or question to the latest 
   expect(state.n.usageSummary).toBeUndefined();
 });
 
+describe('a question asked while the user\'s next message waits for its turn', () => {
+  // The reply showed its follow-ups, so the composer sent the next message; the backend holds it
+  // (409 turn_active) because the first turn went on, and that turn then asks.
+  const ask = { requestId: 7, interactionId: 'old-ask', questions: [{ id: 'q', question: 'Change your instructions?', options: [{ label: 'Save' }, { label: 'Cancel' }], multiSelect: false }], answers: [] };
+  const asked = () => {
+    let state: Record<string, ChatNodeState> = { n: { nodeId: 'n', chatId: 'chat', projectId: 'ws', kind: 'chat', status: 'streaming', activeTurnId: 'old-turn', messages: [
+      { id: 'u-old', role: 'user', text: 'Add it', toolCalls: [] },
+      { id: 'old', role: 'assistant', text: '', toolCalls: [], blocks: [], streaming: true },
+    ], followUps: [] } };
+    state = reduceNodes(state, { type: 'visible-response-complete', nodeId: 'n', assistantId: 'old' });
+    state = reduceNodes(state, { type: 'user-send', nodeId: 'n', assistantId: 'waiting', userText: 'Add it, please' });
+    return reduceNodes(state, { type: 'user-input-request', nodeId: 'n', assistantId: 'old', userInput: ask });
+  };
+
+  it('can be answered: the running turn waits on it', () => {
+    let state = asked();
+    expect(state.n.messages.map((message) => message.id)).toEqual(['u-old', 'old', 'u-waiting', 'waiting']);
+    expect(state.n.pendingUserInput).toMatchObject({ requestId: 7, interactionId: 'old-ask' });
+    expect(state.n.pendingUserInput?.resolved).toBeFalsy();
+    state = reduceNodes(state, { type: 'user-input-resolved', nodeId: 'n', requestId: 7, interactionId: 'old-ask', answers: [{ question: 'Change your instructions?', answer: 'Save' }], outcome: 'answered' });
+    expect(state.n.pendingUserInput?.resolved).toBe(true);
+    expect(state.n.status).toBe('streaming');
+  });
+
+  it.each([
+    ['done', { type: 'done', nodeId: 'n', assistantId: 'old' }],
+    ['error', { type: 'error', nodeId: 'n', assistantId: 'old', message: 'failed' }],
+  ] as const)('stops waiting when its own turn ends without an answer (%s)', (_name, end) => {
+    const state = reduceNodes(asked(), end as ChatAction);
+    expect(state.n.pendingUserInput).toBeNull();
+    expect(state.n.status).toBe('streaming');
+  });
+
+  it('leaves the newer turn\'s own question alone when the older turn ends', () => {
+    let state = asked();
+    state = reduceNodes(state, { type: 'active-turn', nodeId: 'n', assistantId: 'waiting', turnId: 'new-turn' });
+    state = reduceNodes(state, { type: 'user-input-request', nodeId: 'n', assistantId: 'waiting', userInput: { ...ask, requestId: 8, interactionId: 'new-ask' } });
+    state = reduceNodes(state, { type: 'done', nodeId: 'n', assistantId: 'old' });
+    expect(state.n.pendingUserInput).toMatchObject({ requestId: 8, interactionId: 'new-ask' });
+  });
+});
+
 it('a failed turn asks its backend whether Michi will continue it, and the line gets the answer for that turn', async () => {
   const plan = { reason: 'throttled', at: 120_000, n: 2, of: 5 };
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ turnId: 'self-turn-1', plan }), {

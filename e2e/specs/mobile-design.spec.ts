@@ -100,7 +100,7 @@ test('desktop keeps Map in the command palette and Digest on its shortcut withou
   await expect(topbar.getByRole('button', { name: 'Digest', exact: true })).toHaveCount(0);
   await expect(topbar.locator('.shell-badge-dot')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+k');
-  await page.getByPlaceholder('Search chats, commands, messages…').fill('Map');
+  await page.getByPlaceholder('Find or do anything').fill('Map');
   await paletteRow(page, 'Map').click();
   await expect(topbar).toHaveAttribute('data-page', 'map');
   await page.keyboard.press('ControlOrMeta+d');
@@ -143,25 +143,28 @@ test('a phone lists workspaces as rows, acts on them from a menu beside the row 
     // Workspaces is the "All N ›" link on the drawer's Projects header.
     await page.getByRole('button', { name: /^All \d+ workspaces$/ }).click();
     // The Workspaces page's row, not the parked drawer's.
-    const row = page.locator('.terminal-content-col').getByTestId('workspace-row-design');
+    const row = page.locator('.terminal-content-col').getByTestId('workspace-list-row-design');
     await expect(row).toBeVisible();
     await expect(page.getByRole('table')).toHaveCount(0);
     // Search reaches thread titles and marks the hit.
+    await page.getByRole('button', { name: 'Search workspaces' }).click();
     const search = page.getByRole('searchbox', { name: 'Filter workspaces' });
     await search.fill('quieter');
     await expect(row.locator('mark')).toHaveText('quieter');
+    // The emptied field stays through the next tap, so no row moves from under the finger.
     await search.fill('');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-    for (const control of [row.getByRole('button', { name: 'More actions' }), page.getByRole('button', { name: 'New workspace' }), search]) {
+    for (const control of [row.getByRole('button', { name: 'More actions' }), page.getByRole('button', { name: 'New workspace' }), page.locator('.terminal-content-col .ui-search')]) {
       expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     }
     await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-workspaces.png') });
 
     const rowBox = (await row.boundingBox())!;
+    const rowRadius = await row.evaluate((el) => getComputedStyle(el).borderTopLeftRadius);
     await row.getByRole('button', { name: 'More actions' }).tap();
     const menu = page.getByRole('menu', { name: 'Actions' });
     await expect(menu).toBeVisible();
-    // The row lifts out in its own shape, square and full width, and the menu
+    // The row lifts out in its own shape, and the menu
     // opens beside it on screen; the row itself hides behind its copy.
     const lifted = page.locator('.phone-menu-lift');
     await expect(lifted).toBeVisible();
@@ -169,7 +172,7 @@ test('a phone lists workspaces as rows, acts on them from a menu beside the row 
     await expect.poll(async () => {
       const box = (await lifted.boundingBox())!;
       return [Math.round(box.x), Math.round(box.width), await lifted.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)];
-    }).toEqual([Math.round(rowBox.x), Math.round(rowBox.width), '0px']);
+    }).toEqual([Math.round(rowBox.x), Math.round(rowBox.width), rowRadius]);
     const menuBox = (await menu.boundingBox())!;
     expect(menuBox.x).toBeGreaterThanOrEqual(0);
     expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390);
@@ -184,14 +187,18 @@ test('a phone lists workspaces as rows, acts on them from a menu beside the row 
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(row).toContainText('Field notes');
 
-    // A tap opens the workspace; on a phone its side panels follow the lists.
+    // A tap opens the workspace; on a phone its settings are a tab beside the lists.
     await row.getByRole('button', { name: /Field notes/ }).tap();
     const manage = page.getByTestId('workspace-manage');
     await expect(manage).toBeVisible();
     expect(await manage.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-    const tabs = (await page.getByRole('tab', { name: /^Chats/ }).boundingBox())!;
-    const settings = (await page.getByRole('complementary', { name: 'Workspace settings' }).boundingBox())!;
+    await expect(page.getByRole('tab', { name: /^Threads/ })).toHaveAttribute('aria-selected', 'true');
+    const tab = page.getByRole('tab', { name: 'Settings' });
+    await tab.tap();
+    const tabs = (await tab.boundingBox())!;
+    expect(tabs.height).toBeGreaterThanOrEqual(44);
+    const settings = (await page.getByRole('region', { name: 'Folders' }).boundingBox())!;
     expect(settings.y).toBeGreaterThan(tabs.y + tabs.height);
     expect(settings.x).toBeGreaterThanOrEqual(0);
     expect(settings.x + settings.width).toBeLessThanOrEqual(390);
@@ -206,10 +213,11 @@ test('resizing to desktop restores its original design without losing the draft'
   const editor = page.getByRole('textbox', { name: 'Message' });
   await editor.fill('Keep this draft through resize');
   await expect(page.locator('.home-greeting__text')).toBeVisible();
+  // Home has no Jump back in cards (owner 2026-12-23), on the phone or the desktop.
+  await expect(page.getByRole('region', { name: 'Jump back in' })).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();
   await expect(page.locator('.home-page h1')).toHaveText(/^Good (morning|afternoon|evening)$/);
-  // The desktop Home has no Jump back in cards (owner 2026-12-23): they are the phone's.
   await expect(page.getByRole('region', { name: 'Jump back in' })).toHaveCount(0);
   await expect(editor).toHaveText('Keep this draft through resize');
   await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '16px 21px 4px 14px');

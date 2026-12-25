@@ -140,51 +140,52 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   await expect(line).toContainText('Done');
   await expect(message.getByTestId('subagent-detail')).toHaveCount(0);
 
-  // Clicking it opens the drawer on that agent, expanded to task and result.
+  // Clicking it opens the drawer inside that agent, on its task and result.
   await line.click();
   await expect(drawer).toBeVisible();
-  const agentRow = drawer.getByTestId('background-subagent-row');
-  await expect(agentRow).toHaveAttribute('data-subagent-id', 'toolu_agent');
-  await expect(agentRow.getByTestId('subagent-task')).toHaveText('Find every place the session cookie is read.');
-  await expect(agentRow.getByTestId('subagent-result').locator('strong')).toHaveText('Three readers');
+  const agent = drawer.getByTestId('background-work-agent');
+  await expect(agent.getByTestId('background-work-task')).toHaveText('Find every place the session cookie is read.');
+  await expect(agent.getByTestId('background-work-result').locator('strong')).toHaveText('Three readers');
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
 
   // Workflow card under the launching message, live from the stream.
   const card = message.getByTestId('workflow-run-card');
   await expect(card).toContainText('Read probe');
-  // The card counts stages (K15); agent counts live in the drawer.
-  await expect(card).toContainText('read · 1/1');
-  await expect(card.getByTestId('workflow-now-step')).toHaveText('beta');
-  await expect(card.getByTestId('workflow-now')).toContainText('Checking the beta marker');
+  // One row per stage; agent counts live in the drawer.
+  const stage = card.getByTestId('workflow-stage-row');
+  await expect(stage).toHaveAttribute('data-mark', 'running');
+  await expect(card.getByTestId('workflow-now')).toHaveText('beta: Checking the beta marker');
   await expect(card.getByTestId('workflow-now')).not.toContainText('Read beta.txt');
-  // The card carries no run controls; a click anywhere on it shows the run
-  // in the drawer, not in a pane.
+  // The card carries no run controls. A stage opens in place to its agents,
+  // and from there the run opens in the drawer, not in a pane.
   await expect(card.getByRole('button', { name: /^(Stop|Pause) workflow/ })).toHaveCount(0);
-  await card.getByTestId('workflow-now').click();
+  await stage.click();
+  await expect(card.getByTestId('workflow-stage-agent')).toHaveCount(2);
+  await card.getByRole('button', { name: 'Open in Background work' }).click();
   await expect(drawer).toBeVisible();
   await expect(page.getByTestId('workflow-run-pane')).toHaveCount(0);
-  const runRow = drawer.getByTestId('background-workflow-row');
-  await expect(runRow).toHaveAttribute('aria-label', 'Workflow read-probe, running');
-  // Opened from its card on the running phase: its counts, its agents one line each behind Show outputs.
-  await expect(runRow.getByRole('button', { name: /^read, running, 1\/2/ })).toHaveAttribute('aria-expanded', 'true');
-  await expect(runRow.getByTestId('workflow-node')).toHaveCount(0);
-  await runRow.getByTestId('workflow-outputs-toggle').click();
-  await expect(runRow.getByTestId('workflow-node')).toHaveCount(2);
-  const beta = runRow.getByRole('button', { name: /^beta, running/ });
-  await expect(beta).toContainText('Checking the beta marker');
-  await expect(beta).not.toContainText('Read beta.txt');
-  await beta.click();
-  await expect(beta.locator('..').getByTestId('workflow-node-detail')).toContainText('Read beta.txt');
-  const alpha = runRow.getByRole('button', { name: /^alpha, done/ });
-  await alpha.click();
-  await expect(alpha.locator('..').getByTestId('workflow-node-detail')).toContainText('ALPHA_MARKER=A');
+  const run = drawer.getByTestId('background-work-workflow');
+  await expect(run.getByTestId('background-work-head')).toContainText('Read probe');
+  // The phase at work stands open: its count, and its agents with their state.
+  const read = run.locator('[data-stage-name="read"]');
+  await expect(read.getByTestId('workflow-stage')).toHaveAttribute('aria-expanded', 'true');
+  await expect(read.getByTestId('workflow-stage')).toContainText('1 of 2');
+  await expect(run.getByTestId('workflow-node')).toHaveCount(2);
   await page.screenshot({ path: info.outputPath('background-work-drawer.png'), animations: 'disabled' });
+  // Into an agent and back.
+  const step = drawer.getByTestId('background-work-step');
+  await run.getByRole('button', { name: /^Running: beta/ }).click();
+  await expect(step).toContainText('Read beta.txt');
+  await drawer.getByRole('button', { name: 'Back to Read probe' }).click();
+  await run.getByRole('button', { name: /^Done: alpha/ }).click();
+  await expect(step).toContainText('ALPHA_MARKER=A');
+  await drawer.getByRole('button', { name: 'Back to Read probe' }).click();
 
-  await runRow.getByRole('button', { name: 'Stop workflow read-probe' }).click();
+  await drawer.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect.poll(() => actions).toEqual(['stop']);
-  await expect(runRow.getByTestId('background-workflow-status')).toContainText('Stopped');
-  await expect(runRow.getByRole('button', { name: 'Stop workflow read-probe' })).toHaveCount(0);
+  await expect(run.getByTestId('background-work-head')).toContainText('Stopped');
+  await expect(drawer.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
   // Stopped, the run is one line where its card was.
@@ -198,42 +199,49 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   expect(errors).toEqual([]);
 });
 
-test('a workflow step\'s approval is answered from its card', async ({ page }) => {
+/** The pane's bottom slot, where a command's approval is answered too. */
+const slot = (page: Page) => page.getByRole('group', { name: 'Permission request' });
+
+test('a workflow step\'s approval is answered at the bottom of the pane, which gives the composer back', async ({ page }) => {
   const { message, answers, errors } = await openChat(page, awaitingApproval());
   const card = message.getByTestId('workflow-run-card');
-  const approval = card.getByRole('group', { name: 'Approval needed: Read beta.txt' });
-  await expect(approval).toBeVisible();
-  await expect(approval).toContainText('beta');
-  await expect(approval).toContainText('fs_read beta.txt');
+  await expect(card.getByTestId('workflow-stage-row')).toHaveAttribute('data-mark', 'waiting');
+  await expect(card).toContainText('Waiting for you: Read beta.txt');
+  await expect(card.getByRole('button', { name: 'Allow once' })).toHaveCount(0);
+  await expect(slot(page)).toContainText('Read beta.txt for Read probe · beta');
+  await expect(slot(page)).toContainText('fs_read beta.txt');
+  await expect(page.locator('.terminal-composer')).toHaveCount(0);
   await approvalArmed(page);
-  await approval.getByRole('button', { name: 'Allow once' }).click();
+  await slot(page).getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 'appr_1', optionId: 'allow_once' }]);
-  await expect(card.getByTestId('workflow-approval')).toHaveCount(0);
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.locator('.terminal-composer')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
 test('a workflow step\'s approval is answered in the drawer opened from the pane badge', async ({ page }) => {
   const { message, answers, errors } = await openChat(page, awaitingApproval());
   const card = message.getByTestId('workflow-run-card');
-  await expect(card.getByTestId('workflow-approval')).toHaveCount(1);
+  await expect(card).toContainText('Waiting for you: Read beta.txt');
+  await expect(slot(page)).toBeVisible();
 
   await page.getByTestId('pane-background-work-badge').click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
-  // Opened without a focus: the card says it waits on you and carries the
-  // approval itself; its agents stay folded.
-  const runRow = drawer.getByTestId('background-workflow-row');
-  await expect(runRow).toHaveAttribute('aria-label', 'Workflow read-probe, needs approval');
-  await expect(drawer.getByTestId('background-work-waiting')).toHaveText('1 needs you');
-  await expect(runRow.getByRole('button', { name: /^read, waiting for you/ })).toHaveAttribute('aria-expanded', 'false');
-  const approval = runRow.getByRole('group', { name: 'Approval needed: Read beta.txt' });
-  await expect(approval).toContainText('fs_read beta.txt');
+  // The badge opens the list: the run is on a card under Needs you, answered there.
+  const waiting = drawer.locator('[data-section="needs"]').getByTestId('background-work-card');
+  await expect(waiting).toHaveAttribute('data-reason', 'asks');
+  await expect(waiting).toContainText('Read beta.txt');
+  await expect(waiting).toContainText('fs_read beta.txt');
   await approvalArmed(page);
-  await approval.getByRole('button', { name: 'Allow once' }).click();
+  await waiting.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 'appr_1', optionId: 'allow_once' }]);
-  await expect(runRow.getByTestId('workflow-approval')).toHaveCount(0);
-  await expect(runRow).toHaveAttribute('aria-label', 'Workflow read-probe, running');
+  await expect(waiting).toHaveCount(0);
+  await expect(drawer.locator('[data-section="running"]').getByTestId('background-work-row')).toContainText('Read probe');
   await page.keyboard.press('Escape');
-  await expect(card.getByTestId('workflow-approval')).toHaveCount(0);
+  await expect(card).not.toContainText('Waiting for you');
+  // Answered there, it is gone here.
+  await expect(slot(page)).toHaveCount(0);
+  await expect(page.locator('.terminal-composer')).toBeVisible();
   expect(errors).toEqual([]);
 });

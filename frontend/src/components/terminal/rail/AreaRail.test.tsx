@@ -55,9 +55,21 @@ describe('AreaRail', () => {
     const dot = screen.getByRole('button', { name: 'Scheduled' }).querySelector('.area-rail__dot');
     expect(dot).not.toBeNull();
     expect(dot?.hasAttribute('data-set')).toBe(false);
-    view.rerender(<AreaRail area="conversations" onSelect={vi.fn()} badges={{ spacesWaiting: 2, scheduledRunning: true, conversationsDone: true, settingsAlert: true }} />);
+    view.rerender(<AreaRail area="conversations" onSelect={vi.fn()} badges={{ spacesWaiting: 2, scheduledRunning: true, conversationsDone: true, settingsAlert: true, botsWaiting: 0 }} />);
     expect(screen.getByRole('button', { name: 'Scheduled, running' }).querySelector('[data-tone="run"][data-set]')).toBe(dot);
     expect(screen.getByRole('button', { name: 'Conversations, finished' }).querySelector('[data-tone="done"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Settings, needs attention' }).querySelector('[data-tone="warn"]')).not.toBeNull();
+  });
+
+  it('counts what waits on the person beside Bots, and shows nothing at 0', () => {
+    const badges = { spacesWaiting: 0, scheduledRunning: false, conversationsDone: false, settingsAlert: false };
+    const rail = (botsWaiting: number) => <AreaRail area="conversations" onSelect={vi.fn()} botMode badges={{ ...badges, botsWaiting }} />;
+    const view = render(rail(3));
+    expect(screen.getByRole('button', { name: 'Bots, 3 need you' }).textContent).toContain('3');
+    view.rerender(rail(12));
+    expect(screen.getByRole('button', { name: 'Bots, 12 need you' }).textContent).toContain('9+');
+    view.rerender(rail(0));
+    expect(screen.getByRole('button', { name: 'Bots' }).textContent).not.toMatch(/\d/);
+    expect(document.querySelector('.area-rail__dot--count[data-set]')).toBeNull();
   });
 });

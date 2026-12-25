@@ -669,14 +669,27 @@ describe('AskUserNotice on a phone', () => {
   });
   afterEach(() => phoneWidth(width));
 
-  it("keeps Michi's own approval as it was: the decline first, both alike", () => {
+  it("draws Michi's own approval as the desktop does: the approving choice first and primary, the decline beside it", () => {
     withNodes({ job: jobNode() });
     render(<AskUserNotice />);
     const choices = within(card()).getAllByRole('button', { name: /^(Cancel|Create)$/ });
     expect(choices.map((button) => [labelOf(button), button.className])).toEqual([
-      ['Cancel', 'ui-btn ui-btn--decision ask-notice-cta'],
-      ['Create', 'ui-btn ui-btn--decision ask-notice-cta'],
+      ['Create', 'ui-btn ui-btn--primary ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--primary'],
+      ['Cancel', 'ui-btn ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--secondary'],
     ]);
+    // Nothing takes the focus by itself (UX-AG-02).
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('draws a tool approval as the desktop does: Allow once first and primary, then Deny', () => {
+    withNodes({ a: approvingNode('a', 'Deploy', 1, now - MINUTE) });
+    render(<AskUserNotice />);
+    const choices = within(card()).getAllByRole('button', { name: /^(Deny|Allow once)$/ });
+    expect(choices.map((button) => [labelOf(button), button.className])).toEqual([
+      ['Allow once', 'ui-btn ui-btn--primary ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--primary'],
+      ['Deny', 'ui-btn ui-btn--decision ask-notice-cta t-permission-decision t-permission-decision--secondary'],
+    ]);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('shows Home only the longest wait, the rest behind +N more', () => {
@@ -706,7 +719,7 @@ describe('AskUserNotice on a phone', () => {
     rerender(view);
     expect(await screen.findByRole('button', { name: 'Needs you, 2' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
-    expect(announce).toHaveBeenCalledWith('Approval: B');
+    await waitFor(() => expect(announce).toHaveBeenCalledWith('Approval: B'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Needs you, 2' }));
     expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();

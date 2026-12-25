@@ -1,13 +1,19 @@
 import React from 'react';
-import { AnimatePresence } from 'motion/react';
-import type { ChatNodeState, Project, Tree } from '../../../state/chatTypes';
-import { deriveTreeRows, deriveArchivedTreeRows, firstUserSnippet, type TreeRow } from './derive';
-import { relativeTime } from '../../../lib/relativeTime';
-import ContextMenu, { menuOpenKey } from '../../ContextMenu';
+import type { ChatNodeState, Project } from '../../../state/chatTypes';
+import {
+  deriveArchivedTreeRows, deriveTreeRows, groupTreeRows, threadBucket, type ThreadBucket, type ThreadGroup, type TreeRow,
+} from './derive';
+import ContextMenu, { MenuPresence, menuOpenKey } from '../../ContextMenu';
 import { buildThreadRowContextMenu } from '../../../lib/threadRowContextMenu';
-import { HoverTip } from '../../ui/Popover';
-import { BranchIcon, MoreIcon, StarIcon } from '../icons';
+import { formatMichiAge } from '../content/michiFormat';
+import { BranchIcon, MoreIcon } from '../icons';
+import { LiveState } from '../pages/LiveState';
+import { DisclosureChevron, timeDisclosureTurn } from '../primitives';
+import { LoadMoreSentinel } from './LoadMoreSentinel';
 import ManageListEmpty from './ManageListEmpty';
+import { NowCard } from './NowCards';
+import type { ThreadLiveState } from './useLiveThreads';
+import { createThreadLineStore, useThreadLines, type LineTarget, type ThreadLineStore } from './useThreadLines';
 import './manage.css';
 
 export interface ChatTreeListMenuActions {
@@ -25,10 +31,6 @@ export interface BulkActions {
   treeSelection: ReadonlySet<string>;
   toggleTreeSelection: (treeId: string) => void;
   clearTreeSelection: () => void;
-  selectAllTrees: () => void;
-  bulkArchiveTrees: () => void;
-  bulkDeleteTrees: () => void;
-  bulkUnarchiveTrees: () => void;
 }
 
 interface Props {
@@ -36,58 +38,22 @@ interface Props {
   nodes: Record<string, ChatNodeState>;
   filter: string;
   onClearFilter?: () => void;
-  onOpen: (chatId: string) => void;
+  onOpen: (nodeId: string) => void;
   menuActions?: ChatTreeListMenuActions;
   bulkActions?: BulkActions;
   manageMode?: boolean;
+  /** The threads that run or wait for the user now, by tree id (useLiveThreads). */
+  live?: ReadonlyMap<string, ThreadLiveState>;
+  /** The page's, so its lines outlast a change of tab; the list's own without one. */
+  lineStore?: ThreadLineStore;
 }
 
-interface TreeGroup {
-  treeId: string;
-  title: string;
-  lastActiveAt: number;
-  pinned: boolean;
-  root: Extract<TreeRow, { kind: 'root' }>;
-  branches: Extract<TreeRow, { kind: 'branch' }>[];
-  overflow: Extract<TreeRow, { kind: 'overflow' }> | null;
-}
-
-function rowsToGroups(rows: TreeRow[]): TreeGroup[] {
-  const groups: TreeGroup[] = [];
-  let current: TreeGroup | null = null;
-  for (const row of rows) {
-    if (row.kind === 'label') {
-      // Label rows mark the start of a new tree but we'll attach data on root.
-      continue;
-    }
-    if (row.kind === 'root') {
-      current = {
-        treeId: row.treeId,
-        title: '',
-        lastActiveAt: 0,
-        pinned: row.pinned,
-        root: row,
-        branches: [],
-        overflow: null,
-      };
-      groups.push(current);
-    } else if (row.kind === 'branch' && current && current.treeId === row.treeId) {
-      current.branches.push(row);
-    } else if (row.kind === 'overflow' && current && current.treeId === row.treeId) {
-      current.overflow = row;
-    }
-  }
-  // Backfill title + lastActiveAt from the label row pass.
-  for (const row of rows) {
-    if (row.kind !== 'label') continue;
-    const g = groups.find((x) => x.treeId === row.treeId);
-    if (g) {
-      g.title = row.title;
-      g.lastActiveAt = row.lastActiveAt;
-    }
-  }
-  return groups;
-}
+/** The rows a long list starts with, and how many each step adds. */
+export const ROW_STEP = 100;
+/** The threads shown as cards; further live ones stay in the list, marked. */
+const MAX_NOW = 4;
+const NO_LIVE: ReadonlyMap<string, ThreadLiveState> = new Map();
+const NO_TARGETS: LineTarget[] = [];
 
 export default function ChatTreeList({
   workspace,
@@ -98,498 +64,287 @@ export default function ChatTreeList({
   menuActions,
   bulkActions,
   manageMode = false,
+  live = NO_LIVE,
+  lineStore,
 }: Props) {
-  const rows = React.useMemo(
-    () => deriveTreeRows(workspace, nodes, filter),
-    [workspace, nodes, filter],
-  );
-  const archivedRows = React.useMemo(
-    () => deriveArchivedTreeRows(workspace, nodes, filter),
-    [workspace, nodes, filter],
-  );
-  const groups = React.useMemo(() => rowsToGroups(rows), [rows]);
-  const archivedGroups = React.useMemo(() => rowsToGroups(archivedRows), [archivedRows]);
-  const pinned = groups.filter((g) => g.pinned);
-  const rest = groups.filter((g) => !g.pinned);
+  const norm = filter.trim().toLowerCase();
+  const groups = React.useMemo(() => groupTreeRows(deriveTreeRows(workspace, nodes, filter)), [workspace, nodes, filter]);
+  const archivedGroups = React.useMemo(() => groupTreeRows(deriveArchivedTreeRows(workspace, nodes, filter)), [workspace, nodes, filter]);
 
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [menu, setMenu] = React.useState<{ x: number; y: number; tree: Tree } | null>(null);
-  const [archivedExpanded, setArchivedExpanded] = React.useState(false);
+  const now = React.useMemo(() => (norm || manageMode || live.size === 0 ? [] : groups
+    .filter((group) => live.has(group.treeId))
+    .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+    .slice(0, MAX_NOW)), [groups, live, norm, manageMode]);
+  const listed = React.useMemo(() => {
+    if (now.length === 0) return groups;
+    const shown = new Set(now.map((group) => group.treeId));
+    return groups.filter((group) => !shown.has(group.treeId));
+  }, [groups, now]);
+
+  // A search starts from its first rows again.
+  const listKey = `${workspace.id}:${norm}`;
+  const [limits, setLimits] = React.useState({ key: listKey, live: ROW_STEP, archived: ROW_STEP });
+  const limit = limits.key === listKey ? limits : { key: listKey, live: ROW_STEP, archived: ROW_STEP };
+  const more = (lane: 'live' | 'archived') => setLimits({ ...limit, [lane]: limit[lane] + ROW_STEP });
+
+  const [archivedOpen, setArchivedOpen] = React.useState(false);
   const archivedListId = React.useId();
-  const lastClickedRef = React.useRef<string | null>(null);
+  const rows = React.useMemo(() => listed.slice(0, limit.live), [listed, limit.live]);
+  const archivedRows = React.useMemo(() => (archivedOpen ? archivedGroups.slice(0, limit.archived) : []), [archivedOpen, archivedGroups, limit.archived]);
 
-  const treeById = React.useMemo(() => {
-    const m = new Map<string, Tree>();
-    for (const t of workspace.trees) m.set(t.id, t);
-    return m;
-  }, [workspace.trees]);
+  // Selecting shows no lines, so it asks for none.
+  const targets = React.useMemo(() => (manageMode ? NO_TARGETS
+    : [...now, ...rows, ...archivedRows].map((group) => ({ nodeId: group.nodeId, activeAt: group.lastActiveAt }))),
+  [manageMode, now, rows, archivedRows]);
+  const ownLines = React.useMemo(() => createThreadLineStore(workspace.id), [workspace.id]);
+  const lines = useThreadLines(lineStore ?? ownLines, targets, norm !== '');
 
-  const allVisibleTreeIds = React.useMemo(() => {
-    const ids: string[] = [];
-    for (const g of groups) ids.push(g.treeId);
-    if (archivedExpanded) {
-      for (const g of archivedGroups) ids.push(g.treeId);
-    }
-    return ids;
-  }, [groups, archivedGroups, archivedExpanded]);
+  // Branch rows open from a row's count. A search that hits a branch opens
+  // that thread's by itself; what is opened or closed there stays with that search.
+  const [toggled, setToggled] = React.useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const branchKey = (treeId: string) => (norm ? `${norm}\n${treeId}` : treeId);
+  const branchesOpen = (group: ThreadGroup) => group.branches.length > 0 && (toggled.get(branchKey(group.treeId))
+    ?? (norm !== '' && group.branches.some((branch) => (branch.node.title ?? '').toLowerCase().includes(norm))));
 
-  const handleTreeCheck = React.useCallback((treeId: string, shiftKey: boolean) => {
-    if (!bulkActions || !manageMode) return;
-    if (shiftKey && lastClickedRef.current) {
-      const startIdx = allVisibleTreeIds.indexOf(lastClickedRef.current);
-      const endIdx = allVisibleTreeIds.indexOf(treeId);
-      if (startIdx >= 0 && endIdx >= 0) {
-        const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-        for (let i = lo; i <= hi; i++) {
-          if (!bulkActions.treeSelection.has(allVisibleTreeIds[i])) {
-            bulkActions.toggleTreeSelection(allVisibleTreeIds[i]);
-          }
-        }
+  const [menu, setMenu] = React.useState<{ x: number; y: number; treeId: string } | null>(null);
+  const menuTree = menu ? workspace.trees.find((tree) => tree.id === menu.treeId) : undefined;
+
+  const lastClicked = React.useRef<string | null>(null);
+  const check = (treeId: string, range: boolean) => {
+    if (!bulkActions) return;
+    const order = [...listed, ...(archivedOpen ? archivedGroups : [])].map((group) => group.treeId);
+    const from = range && lastClicked.current ? order.indexOf(lastClicked.current) : -1;
+    const to = order.indexOf(treeId);
+    if (from >= 0 && to >= 0) {
+      for (const id of order.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+        if (!bulkActions.treeSelection.has(id)) bulkActions.toggleTreeSelection(id);
       }
-    } else {
-      bulkActions.toggleTreeSelection(treeId);
-    }
-    lastClickedRef.current = treeId;
-  }, [bulkActions, manageMode, allVisibleTreeIds]);
-
-  const openMenuForTree = (tree: Tree | undefined, x: number, y: number) => {
-    if (!tree || !menuActions) return;
-    setMenu({ x, y, tree });
+    } else bulkActions.toggleTreeSelection(treeId);
+    lastClicked.current = treeId;
   };
 
-  const closeMenu = () => setMenu(null);
-
-  const menuSections = menu && menuActions
-    ? buildThreadRowContextMenu({
-        treeId: menu.tree.id,
-        tree: menu.tree,
-        treeSelection: bulkActions?.treeSelection,
-        clearTreeSelection: bulkActions?.clearTreeSelection,
-        actions: {
-          activateTree: menuActions.activateTree,
-          archiveTree: menuActions.archiveTree,
-          unarchiveTree: menuActions.unarchiveTree,
-          pinTree: menuActions.pinTree,
-          unpinTree: menuActions.unpinTree,
-          renameTree: menuActions.renameTree,
-          deleteTree: menuActions.deleteTree,
-          exportTree: menuActions.exportTree,
-        },
-      })
-    : [];
+  // The rows are memoised: they get one set of handlers for life, which reads this render's.
+  const handlers: RowHandlers = {
+    open: onOpen,
+    menu: (treeId, x, y) => setMenu({ treeId, x, y }),
+    check,
+    toggleBranches: (group) => {
+      const next = !branchesOpen(group);
+      setToggled((prev) => new Map(prev).set(branchKey(group.treeId), next));
+    },
+  };
+  const latest = React.useRef(handlers);
+  latest.current = handlers;
+  const stable = React.useMemo<RowHandlers>(() => ({
+    open: (nodeId) => latest.current.open(nodeId),
+    menu: (treeId, x, y) => latest.current.menu(treeId, x, y),
+    check: (treeId, range) => latest.current.check(treeId, range),
+    toggleBranches: (group) => latest.current.toggleBranches(group),
+  }), []);
 
   if (groups.length === 0 && archivedGroups.length === 0) {
-    return <ManageListEmpty query={filter.trim()} empty="no chats yet — start one above" onClearFilter={onClearFilter} />;
+    return <ManageListEmpty query={filter.trim()} empty="No threads yet" onClearFilter={onClearFilter} />;
   }
 
-  const renderGroup = (g: TreeGroup, isArchived?: boolean) => (
-    <TreeBlock
-      key={g.treeId}
-      group={g}
-      tree={treeById.get(g.treeId)}
-      selectedId={selectedId}
-      onSelect={(id) => {
-        if (manageMode && bulkActions) return;
-        setSelectedId(id);
-        onOpen(id);
-      }}
-      onContextMenu={(e, tree) => {
-        if (!tree || !menuActions) return;
-        e.preventDefault();
-        openMenuForTree(tree, e.clientX, e.clientY);
-      }}
-      onMoreClick={(rect, tree) => openMenuForTree(tree, rect.right, rect.bottom)}
+  const renderRow = (group: ThreadGroup, archived = false) => (
+    <ThreadItem
+      key={group.treeId}
+      group={group}
+      line={manageMode ? '' : lines.get(group.nodeId)}
+      state={archived ? undefined : live.get(group.treeId)}
+      archived={archived}
+      selecting={manageMode}
+      checked={manageMode && !!bulkActions?.treeSelection.has(group.treeId)}
       menuEnabled={!!menuActions && !manageMode}
-      menuOpen={menu?.tree.id === g.treeId}
-      manageMode={manageMode}
-      checked={bulkActions ? bulkActions.treeSelection.has(g.treeId) : false}
-      onCheck={(shiftKey) => handleTreeCheck(g.treeId, shiftKey)}
-      isArchived={isArchived}
+      menuOpen={menu?.treeId === group.treeId}
+      branchesOpen={!manageMode && branchesOpen(group)}
+      handlers={stable}
     />
   );
+  const sections: Array<{ bucket: ThreadBucket; rows: ThreadGroup[] }> = [];
+  for (const group of rows) {
+    const bucket = threadBucket(group);
+    const last = sections[sections.length - 1];
+    if (last?.bucket === bucket) last.rows.push(group);
+    else sections.push({ bucket, rows: [group] });
+  }
 
   return (
-    <>
-      <div role="list" style={manageMode ? { userSelect: 'none' } : undefined}>
-        {pinned.length > 0 && (
-          <>
-            <SectionLabel icon={<StarIcon size="sm" fill="currentColor" />} text="Pinned" tone="pin" />
-            {pinned.map((g) => renderGroup(g))}
-            <div style={{ height: 6 }} />
-            <SectionLabel text="Recent" />
-          </>
-        )}
-        {rest.map((g) => renderGroup(g))}
-      </div>
+    <div className="wm-threads" data-selecting={manageMode || undefined}>
+      {now.length > 0 && (
+        <ul className="wm-now" aria-label="Now">
+          {now.map((group) => (
+            <NowCard
+              key={group.treeId}
+              group={group}
+              edges={workspace.edges}
+              state={live.get(group.treeId)!}
+              line={lines.get(group.nodeId)}
+              menuOpen={menu?.treeId === group.treeId}
+              onOpen={() => onOpen(group.nodeId)}
+              onMenu={menuActions && ((x, y) => setMenu({ treeId: group.treeId, x, y }))}
+            />
+          ))}
+        </ul>
+      )}
+      {sections.map(({ bucket, rows: bucketRows }) => (
+        <section key={bucket} aria-label={bucket}>
+          <h2 className="t-small-heading wm-heading">{bucket}</h2>
+          <ul className="wm-rows">{bucketRows.map((group) => renderRow(group))}</ul>
+        </section>
+      ))}
+      {rows.length < listed.length && <LoadMoreSentinel key={`${listKey}:${rows.length}`} onLoadMore={() => more('live')} />}
 
-      {/* Archived section */}
       {archivedGroups.length > 0 && (
-        <div style={{ marginTop: 16 }}>
+        <div className="wm-archived">
           <button
             type="button"
-            aria-expanded={archivedExpanded}
+            className="ws-archived-toggle"
+            aria-expanded={archivedOpen}
             aria-controls={archivedListId}
-            onClick={() => setArchivedExpanded((v) => !v)}
-            className="t-small-heading chat-tree__archived-toggle"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              width: '100%',
-              padding: '10px 10px',
-              border: 'none',
-              borderTop: '1px solid var(--term-line)',
-              borderBottom: archivedExpanded ? '1px solid var(--term-line)' : 'none',
-              background: 'var(--term-alt)',
-              cursor: 'pointer',
-              fontFamily: 'var(--ui-font)',
-              fontSize: 'var(--fs-sm)',
-              textAlign: 'left',
-            }}
+            onClick={(event) => { timeDisclosureTurn(event); setArchivedOpen((open) => !open); }}
           >
-            <span style={{ fontSize: 'var(--fs-2xs)', transition: 'transform var(--t-soft)', transform: archivedExpanded ? 'rotate(90deg)' : 'none' }}>
-              ▶
-            </span>
-            Archived
-            <span style={{ fontWeight: 600, color: 'var(--term-fg)', fontSize: 'var(--fs-sm)', letterSpacing: 0, textTransform: 'none' }}>
-              {archivedGroups.length}
-            </span>
+            Archived {archivedGroups.length.toLocaleString('en-US')}
+            <DisclosureChevron open={archivedOpen} />
           </button>
-          {archivedExpanded && (
-            <div role="list" id={archivedListId} style={manageMode ? { userSelect: 'none' } : undefined}>
-              {archivedGroups.map((g) => renderGroup(g, true))}
-            </div>
+          {archivedOpen && (
+            <ul id={archivedListId} className="wm-rows" aria-label="Archived">{archivedRows.map((group) => renderRow(group, true))}</ul>
           )}
+          {archivedOpen && archivedRows.length < archivedGroups.length
+            && <LoadMoreSentinel key={`${listKey}:${archivedRows.length}`} onLoadMore={() => more('archived')} />}
         </div>
       )}
 
-      <AnimatePresence>
-        {menu && (
+      <MenuPresence>
+        {menu && menuTree && menuActions && (
           <ContextMenu
             key={menuOpenKey(menu)}
             x={menu.x}
             y={menu.y}
-            sections={menuSections}
-            onClose={closeMenu}
+            sections={buildThreadRowContextMenu({
+              treeId: menuTree.id,
+              tree: menuTree,
+              treeSelection: bulkActions?.treeSelection,
+              clearTreeSelection: bulkActions?.clearTreeSelection,
+              actions: menuActions,
+            })}
+            onClose={() => setMenu(null)}
           />
         )}
-      </AnimatePresence>
-    </>
-  );
-}
-
-
-function SectionLabel({
-  text,
-  icon,
-  tone,
-}: {
-  text: string;
-  icon?: React.ReactNode;
-  tone?: 'pin';
-}) {
-  return (
-    <div
-      className="t-small-heading chat-tree__section-label"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6,
-        fontSize: 'var(--fs-sm)',
-        padding: '6px 18px 14px',
-        fontFamily: 'var(--ui-font)',
-      }}
-    >
-      {icon && (
-        <span
-          style={{
-            color: tone === 'pin' ? 'var(--term-select)' : 'inherit',
-            display: 'inline-flex',
-          }}
-        >
-          {icon}
-        </span>
-      )}
-      {text}
+      </MenuPresence>
     </div>
   );
 }
 
-interface TreeBlockProps {
-  group: TreeGroup;
-  tree: Tree | undefined;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
-  onContextMenu: (e: React.MouseEvent, tree: Tree | undefined) => void;
-  onMoreClick: (rect: DOMRect, tree: Tree | undefined) => void;
-  menuEnabled: boolean;
-  /** The tree's menu is open, from its ⋯ or a right click. */
-  menuOpen: boolean;
-  manageMode?: boolean;
-  checked?: boolean;
-  /** Shift extends the selection from the last box checked. */
-  onCheck?: (shiftKey: boolean) => void;
-  isArchived?: boolean;
+interface RowHandlers {
+  open: (nodeId: string) => void;
+  menu: (treeId: string, x: number, y: number) => void;
+  /** `range` extends the selection from the last box checked (Shift). */
+  check: (treeId: string, range: boolean) => void;
+  toggleBranches: (group: ThreadGroup) => void;
 }
 
-function TreeBlock({
-  group,
-  tree,
-  selectedId,
-  onSelect,
-  onContextMenu,
-  onMoreClick,
-  menuEnabled,
-  menuOpen,
-  manageMode,
-  checked,
-  onCheck,
-  isArchived,
-}: TreeBlockProps) {
+const ThreadItem = React.memo(function ThreadItem({
+  group, line, state, archived, selecting, checked, menuEnabled, menuOpen, branchesOpen, handlers,
+}: {
+  group: ThreadGroup;
+  /** '' once the thread is known to have none; undefined while that is not known. */
+  line: string | undefined;
+  state: ThreadLiveState | undefined;
+  archived: boolean;
+  selecting: boolean;
+  checked: boolean;
+  menuEnabled: boolean;
+  menuOpen: boolean;
+  branchesOpen: boolean;
+  handlers: RowHandlers;
+}) {
+  const branchListId = React.useId();
+  const branchCount = group.branches.length;
   return (
-    <div
-      className="chat-tree-block"
-      style={{
-        padding: '2px 0',
-        transition: 'border-color var(--t-soft)',
-        opacity: isArchived && !manageMode ? 0.7 : 1,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
-        {manageMode && (
-          <label
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 28,
-              height: 36,
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
+    <li>
+      <div
+        className="wm-row t-reveal-host"
+        data-archived={archived || undefined}
+        data-checked={checked || undefined}
+        data-one-line={line === '' || undefined}
+        data-context-target={menuEnabled ? '' : undefined}
+        onContextMenu={(event) => {
+          if (!menuEnabled) return;
+          event.preventDefault();
+          handlers.menu(group.treeId, event.clientX, event.clientY);
+        }}
+      >
+        {selecting ? (
+          <label className="wm-row__open wm-row__pick">
             <input
               type="checkbox"
-              aria-label={`Select ${group.title || group.root.node.title || 'Untitled'}`}
-              checked={!!checked}
+              className="ui-checkbox"
+              aria-label={`Select ${group.title}`}
+              checked={checked}
               // A checkbox's change comes from its click, which carries Shift.
-              onChange={(e) => onCheck?.((e.nativeEvent as MouseEvent).shiftKey)}
-              style={{ width: 14, height: 14, margin: 0, accentColor: 'var(--term-accent)', cursor: 'pointer' }}
+              onChange={(event) => handlers.check(group.treeId, (event.nativeEvent as MouseEvent).shiftKey)}
             />
+            <span className="wm-row__title">{group.title}</span>
           </label>
+        ) : (
+          <button type="button" className="wm-row__open wm-row__title" title={group.title} onClick={() => handlers.open(group.nodeId)}>
+            {group.title}
+          </button>
         )}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <ChatRow
-            row={group.root}
-            title={group.title}
-            isBranch={false}
-            selected={selectedId === group.root.nodeId}
-            onSelect={onSelect}
-            onContextMenu={(e) => onContextMenu(e, tree)}
-            onMoreClick={(r) => onMoreClick(r, tree)}
-            menuEnabled={menuEnabled}
-            menuOpen={menuOpen}
-            isArchived={isArchived}
-          />
-        </div>
-      </div>
-      {!manageMode && group.branches.map((b) => (
-        <ChatRow
-          key={b.nodeId}
-          row={b}
-          isBranch
-          selected={selectedId === b.nodeId}
-          onSelect={onSelect}
-          onContextMenu={(e) => e.preventDefault()}
-          onMoreClick={() => undefined}
-          menuEnabled={false}
-        />
-      ))}
-      {!manageMode && group.overflow && (
-        <div
-          style={{
-            paddingLeft: 40,
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-sm)',
-            color: 'var(--term-muted)',
-          }}
-        >
-          … +{group.overflow.count} deeper
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface ChatRowProps {
-  row: Extract<TreeRow, { kind: 'root' | 'branch' }>;
-  /** The thread's name, for a root row; a branch shows its own title. */
-  title?: string;
-  isBranch: boolean;
-  selected: boolean;
-  onSelect: (id: string) => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-  onMoreClick: (rect: DOMRect) => void;
-  menuEnabled: boolean;
-  menuOpen?: boolean;
-  isArchived?: boolean;
-}
-
-function ChatRow({
-  row,
-  title,
-  isBranch,
-  selected,
-  onSelect,
-  onContextMenu,
-  onMoreClick,
-  menuEnabled,
-  menuOpen = false,
-  isArchived,
-}: ChatRowProps) {
-  const node = row.node;
-  const snippet = firstUserSnippet(node);
-  const isRoot = row.kind === 'root';
-  const branchCount = !isBranch && row.kind === 'root' ? row.branchCount : 0;
-
-  return (
-    <div
-      role="listitem"
-      className="manage-row t-reveal-host"
-      data-selected={selected}
-      data-pinned={isRoot && row.kind === 'root' ? row.pinned : false}
-      data-context-target={menuEnabled && !isBranch ? '' : undefined}
-      onContextMenu={onContextMenu}
-      style={{
-        padding: '6px 10px 6px 8px',
-        marginLeft: isBranch ? 18 : 0,
-      }}
-    >
-      {selected && (
-        <span
-          aria-hidden
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: 2,
-            background: 'var(--term-accent)',
-          }}
-        />
-      )}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-        {isBranch && (
-          <span
-            style={{
-              color: 'var(--term-faint, var(--term-muted))',
-              fontSize: 'var(--fs-md)',
-              lineHeight: 1.2,
-              flexShrink: 0,
-            }}
+        <span className="wm-row__line">{line && <span className="wm-line-in">{line}</span>}</span>
+        {state && <LiveState tone={state} dotOnly />}
+        {!selecting && branchCount > 0 && (
+          <button
+            type="button"
+            className="t-text-btn wm-row__branches"
+            aria-label={`${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`}
+            aria-expanded={branchesOpen}
+            aria-controls={branchListId}
+            onClick={() => handlers.toggleBranches(group)}
           >
-            ›
-          </span>
+            <BranchIcon size="sm" aria-hidden="true" />
+            {branchCount}
+          </button>
         )}
-        <button
-          type="button"
-          className="manage-row__open"
-          onClick={() => onSelect(node.nodeId)}
-          style={{
-            fontFamily: 'var(--ui-font)',
-            fontSize: isBranch ? 'var(--fs-xl)' : 'var(--fs-2xl)',
-            lineHeight: 1.3,
-            fontWeight: 500,
-            color: isArchived ? 'var(--term-muted)' : 'var(--term-fg)',
-            flex: 1,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {title || node.title || 'Untitled'}
-          {isArchived && (
-            <span
-              style={{
-                marginLeft: 8,
-                fontSize: 'var(--fs-2xs)',
-                padding: '1px 5px',
-                border: '1px solid var(--term-line)',
-                color: 'var(--term-muted)',
-                letterSpacing: 'var(--ls-wide)',
-                verticalAlign: 'middle',
-                fontWeight: 400,
-              }}
-            >
-              archived
-            </span>
-          )}
-        </button>
-        <span
-          style={{
-            fontSize: 'var(--fs-md)',
-            color: 'var(--term-muted)',
-            fontVariantNumeric: 'tabular-nums',
-            flexShrink: 0,
-            fontFamily: 'var(--ui-font)',
-          }}
-        >
-          {(() => {
-            const lastTs = node.messages.reduce((max, m) => Math.max(max, m.createdAt ?? 0), node.releasedLastMessageAt ?? 0);
-            return lastTs > 0 ? relativeTime(lastTs) : '—';
-          })()}
-        </span>
-        {branchCount > 0 && (
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 3,
-              fontSize: 'var(--fs-md)',
-              color: 'var(--term-muted)',
-              flexShrink: 0,
-              fontFamily: 'var(--ui-font)',
-            }}
-          >
-            <BranchIcon size="sm" /> {branchCount}
-          </span>
-        )}
-        {isRoot && menuEnabled && (
-          <HoverTip label="More actions">
+        <span className="wm-row__end">
+          <span className="wm-row__age">{group.lastActiveAt ? formatMichiAge(group.lastActiveAt) : ''}</span>
+          {menuEnabled && (
             <button
               type="button"
-              className="t-icon-btn t-reveal manage-icon-btn manage-row__above manage-row__more"
+              className="t-icon-btn t-reveal wm-row__more"
               aria-label="More actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoreClick(e.currentTarget.getBoundingClientRect());
+              onClick={(event) => {
+                const box = event.currentTarget.getBoundingClientRect();
+                handlers.menu(group.treeId, box.right, box.bottom);
               }}
             >
-              <MoreIcon />
+              <MoreIcon aria-hidden="true" />
             </button>
-          </HoverTip>
-        )}
+          )}
+        </span>
       </div>
-      {snippet && (
-        <div
-          style={{
-            marginTop: 1,
-            marginLeft: isBranch ? 16 : 0,
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-lg)',
-            lineHeight: 1.4,
-            color: 'var(--term-muted)',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {snippet}
-        </div>
+      {branchesOpen && (
+        <ul id={branchListId} className="wm-rows wm-rows--branches">
+          {group.branches.map((branch) => <BranchItem key={branch.nodeId} branch={branch} onOpen={handlers.open} />)}
+          {group.deeper > 0 && <li className="wm-row wm-row--note">… +{group.deeper} deeper</li>}
+        </ul>
       )}
-    </div>
+    </li>
+  );
+});
+
+function BranchItem({ branch, onOpen }: { branch: Extract<TreeRow, { kind: 'branch' }>; onOpen: (nodeId: string) => void }) {
+  const { node } = branch;
+  const title = node.title || 'Untitled';
+  const at = node.messages.reduce((max, message) => Math.max(max, message.createdAt ?? 0), node.releasedLastMessageAt ?? 0);
+  return (
+    <li className="wm-row" data-one-line="">
+      <button type="button" className="wm-row__open wm-row__title" title={title} onClick={() => onOpen(node.nodeId)}>{title}</button>
+      <span className="wm-row__line" />
+      <span className="wm-row__end"><span className="wm-row__age">{at > 0 ? formatMichiAge(at) : ''}</span></span>
+    </li>
   );
 }

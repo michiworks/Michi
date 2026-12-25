@@ -1,7 +1,7 @@
 import type {
   AllTasksDto, MichiDatabase, MichiDbCellValue, MichiDbEditOp, MichiDbRow, PageDatabase, PageDatabaseEditOp, ThreadCardItem,
 } from 'michi-shared';
-import { allTasksColumns, ALL_TASKS_COLUMN, ALL_TASKS_DATABASE_ID, BOT_TASK_COLUMN_ID, taskThreadIds, TASK_COLUMN } from 'michi-shared';
+import { allTasksColumns, ALL_TASKS_COLUMN, ALL_TASKS_DATABASE_ID, taskThreadIds, TASK_COLUMN } from 'michi-shared';
 import { entityConnectionId } from '../../../../config/backendIdentity';
 
 const CORE = [TASK_COLUMN.task, TASK_COLUMN.status, TASK_COLUMN.threads, TASK_COLUMN.next] as const;
@@ -60,8 +60,6 @@ export function allTasksBoard(dto: AllTasksDto): MichiDatabase {
       values: {
         ...Object.fromEntries(CORE.filter((id) => row.values[id] !== undefined).map((id) => [id, row.values[id] as MichiDbCellValue])),
         [ALL_TASKS_COLUMN.workspace]: workspaceOf.get(databaseId)!,
-        // No Bot column here, but a Bot's task still keeps its Status (rowCellEditable).
-        ...((row.values[BOT_TASK_COLUMN_ID] ?? null) === null ? {} : { [BOT_TASK_COLUMN_ID]: row.values[BOT_TASK_COLUMN_ID] as MichiDbCellValue }),
       },
       ...(row.body === undefined ? {} : { body: row.body }),
       position,

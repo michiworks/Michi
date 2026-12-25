@@ -91,7 +91,7 @@ it('shows running as the spinner: one ring for the spinner and for a running dot
   expect(rule(css, '.agent-glyph-run')).toContain('animation: tspin var(--t-loop-fast) linear infinite');
   // A phone's pane status and the other dots take the same class instead of a loop of their own.
   expect(rule(read('components/terminal/mobile.css'), '.mobile-pane-status')).not.toContain('animation');
-  expect(readFileSync(join(src, 'components/terminal/MobilePaneSwitcher.tsx'), 'utf8')).toContain("'mobile-pane-status term-dot-i--run'");
+  expect(readFileSync(join(src, 'components/terminal/MobilePaneSwitcher.tsx'), 'utf8')).toContain('"mobile-pane-status term-dot-i--run"');
 });
 
 it('keeps a live label and the Map’s streaming card still', () => {
