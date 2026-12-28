@@ -1,0 +1,28 @@
+name: Re-run build without a runner
+
+# GitHub cancels a macOS job that found no free runner after about 15 minutes
+# in the queue. This re-runs such a build; the script decides which ones.
+# workflow_run only uses the copy of this file on the default branch.
+on:
+  workflow_run:
+    workflows: [Build Signed DMG]
+    types: [completed]
+
+permissions:
+  actions: write   # re-run the build
+  checks: read     # read why the job was cancelled
+  contents: read   # check out the script
+
+jobs:
+  rerun:
+    # A run cancelled by hand concludes as "cancelled", not "failure".
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45  # includes the longest wait, 30 minutes
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/ci/rerun-unacquired-runner.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
